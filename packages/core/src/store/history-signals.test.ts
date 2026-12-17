@@ -273,6 +273,99 @@ describe('interrupted tool calls', () => {
   });
 });
 
+describe('deliberate stops', () => {
+  const failed = agentWithToolError;
+  const digest = (threads: Thread[]) => digestHistorySignals({ sinceMs: WEEK_AGO, untilMs: NOW, threads });
+  const reason = "Paused for the night at the person's request; resume tomorrow with the client-journal id fix on #603.";
+  const cutOff =
+    'The tool call was interrupted before a result was received. It may or may not have completed on the server — verify before assuming it succeeded, and retry if needed.';
+  // Two parallel waits the stop cut off, saved as the stopped turn unwound.
+  const stoppedTurn = (ts = '2026-12-02T10:00:03.000Z'): ThreadMessage => ({
+    role: 'agent',
+    text: 'Waiting on CI.',
+    ts,
+    parts: [
+      { type: 'tool', id: 't1', name: 'mcp__sideboard_rpc__wait_for_job', status: 'error', result: cutOff },
+      { type: 'tool', id: 't2', name: 'mcp__sideboard_rpc__wait_for_job', status: 'error', result: cutOff },
+    ],
+  });
+  const stopped = (kind: 'stop' | 'crash', note: string, messages: ThreadMessage[]) =>
+    thread(kind, messages, {
+      status: 'stopped',
+      agent: 'claude',
+      lastError: note,
+      stop: { kind, reason: note, at: '2026-12-02T10:00:01.000Z' },
+      updatedAt: '2026-12-02T10:00:03.000Z',
+    });
+
+  it('does not count a stop_chat with a reason as a failed chat, nor the calls it cut off as errors', () => {
+    const d = digest([stopped('stop', reason, [stoppedTurn()])]);
+    expect(d.signals).toEqual([]);
+    expect(d.stops).toBe(1);
+    expect(d.interrupts).toBe(2);
+    expect(formatHistorySignals(d)).toContain('Skipped 1 chat stopped on purpose');
+  });
+
+  it('after archive, skips the stop but still counts the turn errors it can no longer place', () => {
+    // Archive drops the record and its time, keeping only the reason, so a cut-off call
+    // there may predate the stop. Here a restart cut the turn off an hour before a
+    // stop_chat with a reason, then the chat was archived.
+    const d = digest([
+      thread('archived', [failed('mcp__sideboard__wait_for_turn', 'Connection closed', '2026-12-02T09:00:00.000Z')], {
+        agent: 'claude',
+        lastError: reason,
+        stop: null,
+        updatedAt: '2026-12-02T11:00:00.000Z',
+      }),
+    ]);
+    expect(d.signals).toHaveLength(1);
+    expect(d.signals[0]).toMatchObject({
+      kind: 'tool-error',
+      owner: 'sideboard',
+      label: 'mcp__sideboard__wait_for_turn: Connection closed',
+      count: 1,
+    });
+    expect(d.stops).toBe(1);
+    expect(d.interrupts).toBe(0);
+  });
+
+  it('still counts a crash stop and the calls it cut off', () => {
+    const d = digest([stopped('crash', 'Process died (exit 137)', [stoppedTurn()])]);
+    expect(d.signals.find((s) => s.kind === 'failed-chat')).toMatchObject({
+      owner: 'sideboard',
+      label: 'claude chat failed: Process died',
+    });
+    expect(d.signals.find((s) => s.kind === 'tool-error')).toMatchObject({ owner: 'sideboard', count: 2 });
+    expect(d.stops).toBe(0);
+    expect(d.interrupts).toBe(0);
+  });
+
+  it('still counts a real error in the stopped turn, and a cut-off turn saved before the stop', () => {
+    const real: ThreadMessage = {
+      role: 'agent',
+      text: '',
+      ts: '2026-12-02T10:00:03.000Z',
+      parts: [{ type: 'tool', id: 't1', name: 'mcp__sideboard__create_workspace', status: 'error', result: '{"error":"Workspace cap reached"}' }],
+    };
+    const d = digest([
+      stopped('stop', reason, [real]),
+      // A restart cut this turn off an hour before someone stopped the idle chat.
+      thread('earlier', [stoppedTurn('2026-12-02T09:00:00.000Z')], {
+        status: 'stopped',
+        agent: 'claude',
+        lastError: 'Stopped by the user',
+        stop: { kind: 'stop', reason: 'Stopped by the user', at: '2026-12-02T10:00:01.000Z' },
+      }),
+    ]);
+    expect(d.signals.map((s) => s.label).sort()).toEqual([
+      'mcp__sideboard__create_workspace: Workspace cap reached',
+      `mcp__sideboard_rpc__wait_for_job: ${normalizeSignalText(cutOff)}`,
+    ]);
+    expect(d.stops).toBe(2);
+    expect(d.interrupts).toBe(0);
+  });
+});
+
 describe('parseHistorySince', () => {
   it('reads relative windows and ISO dates', () => {
     expect(parseHistorySince('7d', NOW)).toBe(WEEK_AGO);
