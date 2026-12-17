@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.393] - 2026-12-17
+
+### Changed
+
+- **Worker news reaches an orchestrator inside its wait.** While an orchestrator waits on one chat with `wait_for_turn` or `wait_for_job`, a sibling finishing, failing, asking, or calling `notify_orchestrator` ends the wait early with that news as `events`, delivered there instead of as a later turn. Child notices never interrupt an orchestrator's turn, whatever Settings → Follow-up says, so a worker is no longer cut off mid-merge. Notices the orchestrator already read with `wait_for_turn` or `get_turn_result` are dropped, and whatever is left runs as one turn. A notice is consumed only by a wait whose reply reaches the orchestrator (#644).
+
+### Fixed
+
+- **An overdue automation no longer hangs launch.** Sideboard could sit at 100% CPU with no window when an overdue automation fired at launch. Each occurrence now fires at most once, even across a crash or relaunch, and a failed fire leaves no empty chat. After 3 failed runs in a row an automation backs off and shows in Needs you with **Run now** and **Turn off** (#643).
+
 ## [0.1.392] - 2026-12-17
 
 ### Changed
