@@ -155,6 +155,21 @@ await step('setup', async () => {
   results.probeAddress = probeM?.private_ip ?? null;
   await install(state.probeApp, state.probeMachine);
 });
+// S3b check 5: the host machine's real mount layout, so the connector launcher's rules (visible mounts, stacked
+// points, copies of hidden paths on the same device) can be checked against a Fly Machine, not only Docker.
+await step('host mount layout (S3b check 5)', async () => {
+  const mountinfo = await exec(state.hostApp, state.hostMachine, ['cat', '/proc/self/mountinfo']);
+  const upper = await exec(state.hostApp, state.hostMachine, ['sh', '-c', 'if [ -e /.fly-upper-layer/upper/.fly ]; then ls -la /.fly-upper-layer/upper/.fly; else echo absent; fi']);
+  writeFileSync(join(dir, 'host-mountinfo.txt'), `${redact(mountinfo.out)}\n`);
+  const stacked = Object.entries(
+    mountinfo.out.split('\n').filter(Boolean).reduce((acc, l) => ((acc[l.split(' ')[4]] = (acc[l.split(' ')[4]] ?? 0) + 1), acc), {}),
+  ).filter(([, n]) => n > 1);
+  results.checks['host mount layout'] = {
+    result: mountinfo.code === 0 ? 'recorded' : 'ERROR',
+    out: { mounts: mountinfo.out.split('\n').filter(Boolean).length, stackedPoints: Object.fromEntries(stacked), flyUpperLayer: redact(upper.out), file: 'host-mountinfo.txt' },
+  };
+});
+
 await step('cold starts: first create, two at once', async () => {
   const repo = { repo: 'octocat/Hello-World', branch: 'master' };
   const [a, b] = await Promise.all([control('/create', { project: '/a', title: 'A', ...repo }), control('/create', { project: '/b', title: 'B', ...repo })]);

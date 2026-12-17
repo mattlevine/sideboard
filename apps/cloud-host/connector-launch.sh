@@ -15,7 +15,8 @@
 # namespace only); a private writable /tmp; no /data (the vault, its key, the ACME account
 # key and the relay host secret live there); no /.fly (a Fly Machine's API socket); no
 # /.sprite (a Sprite's api.sock, bin and log); no /etc/sideboard (a Sprite host's
-# host-env.json, vault key and Sprites tokens); a /dev with the standard nodes only;
+# host-env.json, vault key and Sprites tokens), each resolved through symlinks and hidden again
+# wherever else the same device shows its content (a bind or a second mount); a /dev with the standard nodes only;
 # /proc/sys and /sys read-only; uid and gid `connector`, no groups, no capabilities,
 # no_new_privs; and an environment of PATH and CONNECTOR_IPC_FD only.
 set -eu
@@ -63,39 +64,59 @@ exec /usr/bin/unshare --mount --pid --fork --kill-child --propagation private --
   mount --bind /proc/sys /proc/sys && mount -o remount,bind,ro,nosuid,nodev,noexec /proc/sys || fail "cannot make /proc/sys read-only"
   # A private writable /tmp. The host data volume and the Machines API socket are not in this namespace.
   mount -t tmpfs -o nosuid,nodev,noexec,size=16m,mode=1777 tmpfs /tmp || fail "cannot mount /tmp"
-  # Hiding is by path, so fail closed when what a hidden path holds is also reachable through another visible mount:
-  # the same device with a root at, inside or above that of the hidden path (a bind of /data, of /etc, or of / elsewhere).
+  # Hiding is by path. Each hidden path is resolved first (a symlink hides its target). Before anything is hidden, every
+  # other place its content is reachable is found: a visible mount on the same device as the mount holding it, or as
+  # any mount at or under it, whose root is inside that content (hidden whole) or above it (hidden at the matching
+  # sub-path), as a bind of /etc/sideboard, of /data/sub, of /etc, of / or an rbind of / would be. Each gets the same
+  # empty read-only tmpfs as the path itself, and every one must then read empty. Any error stops startup.
+  [ -e /data ] || fail "no /data"
   hide=""
-  for p in /data /.fly /.sprite /etc/sideboard; do [ ! -e "$p" ] || hide="$hide $p"; done
-  exposed=$(visible | awk -v hide="$hide" "
+  for p in /data /.fly /.sprite /etc/sideboard; do
+    [ -e "$p" ] || continue
+    r=$(readlink -f "$p") || fail "cannot resolve $p"
+    [ -d "$r" ] || fail "$p is not a directory"
+    hide="$hide $r"
+  done
+  copies=$(visible | awk -v hide="$hide" "
     function under(a, b) { return a == b || b == \"/\" || substr(a, 1, length(b) + 1) == b \"/\" }
+    function at(e, f,   tail) {
+      if (under(rt[e], f)) return pt[e]
+      tail = rt[e] == \"/\" ? f : substr(f, length(rt[e]) + 1)
+      return (pt[e] == \"/\" ? \"\" : pt[e]) tail
+    }
     { pt[NR] = \$1; dev[NR] = \$3; rt[NR] = \$4 }
     END {
       n = split(hide, hs, \" \")
       for (h = 1; h <= n; h++) {
-        P = hs[h]; c = 0
+        P = hs[h]; c = 0; ns = 0
         for (i = 1; i <= NR; i++) if (under(P, pt[i]) && (!c || length(pt[i]) > length(pt[c]))) c = i
-        if (!c) continue
-        rel = pt[c] == \"/\" ? P : substr(P, length(pt[c]) + 1)
-        fsroot = (rt[c] == \"/\" ? \"\" : rt[c]) rel; if (fsroot == \"\") fsroot = \"/\"
-        for (i = 1; i <= NR; i++) {
-          if (i == c || under(pt[i], P) || dev[i] != dev[c]) continue
-          if (under(rt[i], fsroot) || under(fsroot, rt[i])) print P \" at \" pt[i]
+        if (c) {
+          rel = pt[c] == \"/\" ? P : substr(P, length(pt[c]) + 1)
+          f = (rt[c] == \"/\" ? \"\" : rt[c]) rel; if (f == \"\") f = \"/\"
+          ns++; sm[ns] = c; sf[ns] = f
         }
+        for (i = 1; i <= NR; i++) if (i != c && under(pt[i], P)) { ns++; sm[ns] = i; sf[ns] = rt[i] }
+        for (s = 1; s <= ns; s++)
+          for (e = 1; e <= NR; e++) {
+            if (e == sm[s] || dev[e] != dev[sm[s]] || under(pt[e], P)) continue
+            if (under(rt[e], sf[s]) || under(sf[s], rt[e])) print at(e, sf[s])
+          }
       }
-    }")
-  [ -z "$exposed" ] || fail "a hidden path is also mounted elsewhere: $exposed"
-  mount -t tmpfs -o ro,nosuid,nodev,noexec,size=4k,mode=0000 tmpfs /data || fail "cannot hide /data"
-  # The host control sockets and secrets of each platform: a Fly Machine (/.fly) and a Sprite (/.sprite, /etc/sideboard).
-  for p in /.fly /.sprite /etc/sideboard; do
-    if [ -d "$p" ]; then mount -t tmpfs -o ro,nosuid,nodev,noexec,size=4k,mode=0000 tmpfs "$p" || fail "cannot hide $p"; fi
-  done
+    }" | sort -u)
+  set -f
+  hidden=""
+  hide_dir() {
+    for h in $hidden; do case "$1" in "$h"/*) return 0 ;; esac; done
+    [ -d "$1" ] || fail "cannot hide $1: not a directory"
+    mount -t tmpfs -o ro,nosuid,nodev,noexec,size=4k,mode=0000 tmpfs "$1" || fail "cannot hide $1"
+    hidden="$hidden $1"
+  }
+  for r in $hide; do hide_dir "$r"; done
+  for t in $copies; do hide_dir "$t"; done
+  for t in $hide $copies; do [ -z "$(ls -A "$t" 2>/dev/null)" ] || fail "$t is not hidden"; done
   # Verify the inventory before dropping privileges: the only visible writable mounts are this namespace own /tmp, /dev and /proc.
   bad=$(visible | awk "{ n = split(\$2, o, \",\"); rw = 0; for (i = 1; i <= n; i++) if (o[i] == \"rw\") rw = 1; if (rw && \$1 != \"/tmp\" && \$1 != \"/dev\" && \$1 != \"/proc\") print \$1 }")
   [ -z "$bad" ] || fail "writable mounts left: $bad"
-  for p in /data /.fly /.sprite /etc/sideboard; do
-    [ ! -d "$p" ] || [ -z "$(ls -A "$p")" ] || fail "$p is not hidden"
-  done
   exec /usr/bin/setpriv --reuid=connector --regid=connector --clear-groups --no-new-privs \
     --inh-caps=-all --ambient-caps=-all --bounding-set=-all \
     -- /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin CONNECTOR_IPC_FD=3 \

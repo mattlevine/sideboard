@@ -79,6 +79,30 @@ function mountPoints(mounts: Mount[]): string[] {
   return [...new Set(mounts.map((m) => m.point.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)))))];
 }
 
+/**
+ * Lay out `setup` (as root), start a child, and check from the child's own root and working directory that each
+ * copy of hidden content lists empty (as root) and that its canary cannot be read (as uid connector). `teardown` runs after.
+ */
+async function startsWithCopiesHidden(tag: string, setup: string, teardown: string, copies: string[]): Promise<void> {
+  sh('root', setup);
+  let pid: string | null = null;
+  try {
+    const r = await launchFrom(tag, ['-u', 'sideboard', name, 'node', 'DRIVER_JS'], childPids());
+    pid = r.pid;
+    expect(r.log).toBe('');
+    expect(pid).not.toBeNull();
+    for (const c of copies) {
+      expect(docker('exec', '-u', 'root', name, 'nsenter', '-t', pid!, '-m', '-r', '-w', '--', 'ls', '-A', c)).toBe('');
+      const read = sh('root', `nsenter -t ${pid} -m -r -w -- setpriv --reuid=connector --regid=connector --clear-groups sh -c 'cat ${c}/* ${c}/*/* 2>&1; ls ${c} 2>&1'`);
+      expect(read.out).not.toContain(CANARY);
+    }
+  } finally {
+    if (pid) sh('root', `kill ${pid}`);
+    for (let i = 0; i < 25 && pid && childPids().includes(pid); i++) await sleep(200);
+    sh('root', teardown);
+  }
+}
+
 /** Start a host driver (uid sideboard by default) through `cmd`; resolves to its exit line, or null if a child started instead. */
 async function launchFrom(tag: string, cmd: string[], before: string[]): Promise<{ log: string; pid: string | null }> {
   const log = `/tmp/driver-${tag}.log`;
@@ -340,38 +364,78 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     }
   }, 30_000);
 
-  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a mount stacked on / (a read-only bind over the root, inside unshare -m, with a writable mount under the old root) stops startup', () => {
-    // After the bind, absolute paths resolve through the read-only top, so this driver reports on its own stdout.
-    put(
-      '/opt/driver-exit.js',
-      `const { spawn } = require('node:child_process');
-const child = spawn('sudo', ['-n', '-C', '4', '/usr/local/bin/sideboard-connector-launch'], { env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, stdio: ['ignore', 'ignore', 'pipe', 'pipe'] });
-let err = '';
-child.stderr.on('data', (d) => (err += d));
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a mount stacked on / (a bind over the root, made read-only from its own top, with a writable mount under the old root) stops startup', async () => {
+    // A host shell in its own mount namespace stacks a bind on / and keeps the old root, with a writable /mnt/rw, as its own.
+    docker('exec', '-d', '-u', 'root', name, 'unshare', '-m', 'sh', '-c', 'mkdir -p /mnt/rw && mount -t tmpfs -o mode=0777 tmpfs /mnt/rw && mount --bind / / && exec sleep 3607');
+    let shell = '';
+    for (let i = 0; i < 25 && !shell; i++) {
+      await sleep(200);
+      shell = sh('root', "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null | grep -q '^sleep 3607' && echo ${p#/proc/}; done").out.split(/\s+/)[0] ?? '';
+    }
+    expect(shell).not.toBe('');
+    try {
+      // Read-only from a process whose / is the top (entering the namespace lands on its top-most root).
+      docker('exec', '-u', 'root', name, 'nsenter', '-t', shell, '-m', '--', 'mount', '-o', 'remount,bind,ro', '/');
+      // Ground truth for the layout: the top refuses a write; the old root (the shell's own) has a writable /mnt/rw.
+      expect(sh('root', `nsenter -t ${shell} -m -- sh -c ': > /sbx-top-probe'`).ok).toBe(false);
+      expect(sh('root', `nsenter -t ${shell} -m -r -w -- sh -c ': > /mnt/rw/probe && echo written'`).out).toBe('written');
+      // The host side runs from the shell's own root and working directory.
+      put(
+        '/opt/driver-exit.js',
+        `const { spawn } = require('node:child_process');
+const child = spawn('sudo', ['-n', '-C', '4', '/usr/local/bin/sideboard-connector-launch'], { env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
 child.stdio[3].on('data', () => {});
-child.on('exit', (c) => { console.log('exit ' + c + ' ' + err.trim()); process.exit(0); });
-setTimeout(() => { console.log('still running ' + err.trim()); child.kill(); process.exit(0); }, 8000);
+child.on('exit', (c) => { console.log('exit ' + c); process.exit(0); });
+setTimeout(() => { console.log('still running'); process.exit(0); }, 8000);
 `,
-    );
-    const out = execFileSync(
-      'docker',
-      ['exec', '-u', 'root', name, 'unshare', '-m', 'sh', '-c', 'mkdir -p /mnt/rw && mount -t tmpfs -o mode=0777 tmpfs /mnt/rw && mount --bind / / && mount -o remount,bind,ro / && exec setpriv --reuid=sideboard --regid=sideboard --init-groups node /opt/driver-exit.js'],
-      { encoding: 'utf8', timeout: 30_000 },
-    ).trim();
-    expect(out).toMatch(/^exit 78 .*a mount is stacked on \//);
+      );
+      const before = childPids();
+      const out = execFileSync('docker', ['exec', '-u', 'root', name, 'nsenter', '-t', shell, '-m', '-r', '-w', '--', 'setpriv', '--reuid=sideboard', '--regid=sideboard', '--init-groups', 'node', '/opt/driver-exit.js'], { encoding: 'utf8', timeout: 30_000 }).trim();
+      // No child ran, so nothing could write /mnt/rw: the launcher exited without starting one.
+      expect(out).toBe('exit 78');
+      expect(childPids()).toEqual(before);
+    } finally {
+      sh('root', `kill ${shell}`);
+    }
   }, 30_000);
 
-  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) hiding is by path, so a hidden path also mounted elsewhere (a bind of /etc/sideboard) stops startup', async () => {
-    sh('root', 'mkdir -p /mnt/sbx && mount --bind /etc/sideboard /mnt/sbx');
-    try {
-      const before = childPids();
-      const r = await launchFrom('bind', ['-u', 'sideboard', name, 'node', 'DRIVER_JS'], before);
-      if (r.pid) sh('root', `kill ${r.pid}`);
-      expect(r.pid).toBeNull();
-      expect(r.log).toMatch(/exit 78/);
-    } finally {
-      sh('root', 'umount /mnt/sbx');
-    }
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) hiding is by path, so a copy elsewhere is hidden too: a bind of /etc/sideboard, then the child starts and /mnt/sbx refuses a read', async () => {
+    await startsWithCopiesHidden('sbx', 'mkdir -p /mnt/sbx && mount --bind /etc/sideboard /mnt/sbx', 'umount /mnt/sbx', ['/mnt/sbx']);
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) the root disk mounted again (a bind of / at /mnt/rootb): its /etc/sideboard, /.sprite and /.fly are hidden at the matching paths', async () => {
+    await startsWithCopiesHidden('rootb', 'mkdir -p /mnt/rootb && mount --bind / /mnt/rootb', 'umount /mnt/rootb', ['/mnt/rootb/etc/sideboard', '/mnt/rootb/.sprite', '/mnt/rootb/.fly']);
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) an rbind of / at /mnt/rb: every copy of a hidden path in it, /data (another device) included, is hidden', async () => {
+    await startsWithCopiesHidden('rb', 'mkdir -p /mnt/rb && mount --rbind / /mnt/rb', 'umount -R /mnt/rb', ['/mnt/rb/etc/sideboard', '/mnt/rb/.sprite', '/mnt/rb/data']);
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a bind of /data/sub elsewhere is hidden whole', async () => {
+    await startsWithCopiesHidden(
+      'datasub',
+      `mkdir -p /data/sub /mnt/ds && echo ${CANARY} > /data/sub/v && chown -R sideboard:sideboard /data/sub && mount --bind /data/sub /mnt/ds`,
+      'umount /mnt/ds; rm -rf /data/sub',
+      ['/mnt/ds'],
+    );
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a symlinked hidden path is hidden at its target: /.sprite pointing into /srv, with /srv bound elsewhere', async () => {
+    await startsWithCopiesHidden(
+      'symlink',
+      'mkdir -p /srv /mnt/srvb && mv /.sprite /srv/sprite && ln -s /srv/sprite /.sprite && mount --bind /srv /mnt/srvb',
+      'umount /mnt/srvb; rm /.sprite && mv /srv/sprite /.sprite',
+      ['/.sprite', '/srv/sprite', '/mnt/srvb/sprite'],
+    );
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a separate mount under a hidden path (a tmpfs at /etc/sideboard/keys) bound elsewhere is hidden too', async () => {
+    await startsWithCopiesHidden(
+      'keys',
+      `mkdir -p /etc/sideboard/keys /mnt/k && mount -t tmpfs -o mode=0700 tmpfs /etc/sideboard/keys && echo ${CANARY} > /etc/sideboard/keys/k && mount --bind /etc/sideboard/keys /mnt/k`,
+      'umount /mnt/k; umount /etc/sideboard/keys; rmdir /etc/sideboard/keys',
+      ['/mnt/k'],
+    );
   }, 30_000);
 
   it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) the launcher takes no arguments and the host cannot run anything else as root', () => {
