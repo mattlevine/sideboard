@@ -3,7 +3,8 @@ import { dropSyncEvents } from '../store/orchestrator-sync.js';
 import { readThread, updateThread, withThreadLock } from '../store/thread-store.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import type { WakeKind } from '../types/queued-wake.js';
-import type { MessagePart, OrchestratorEvent, Thread, ThreadStatus } from '../types/thread.js';
+import type { OrchestratorEvent, Thread, ThreadStatus } from '../types/thread.js';
+import { isTurnEndKind, pruneQueuedWake, type QueuedWake } from './queued-wake.js';
 import { pruneSeenWake, wakeQueueEditPatch } from './wake-drain.js';
 
 /**
@@ -38,21 +39,33 @@ export function waitInboxReady(callerId: string | null | undefined): boolean {
   return Boolean(t?.queuedWake && t.queue.includes(t.queuedWake.text));
 }
 
-/** The wait in flight, as a tool part: the chat it waits on reports its own turn end in the wait's fields. */
-export function waitingOnPart(chatId: string): MessagePart {
-  return { type: 'tool', id: `wait-inbox-${chatId}`, name: 'wait_for_turn', status: 'running', input: { ref: chatId } } as MessagePart;
+/**
+ * What the wait's own result reports: `wait_for_turn` on `chatId`, finished or
+ * still running. A finished result is that chat's newest turn end, so that one
+ * item is not repeated as an event. A running result reports no turn end: an
+ * earlier failure of a restarted chat stays an event.
+ */
+export type WaitReports = { chatId: string; stillRunning: boolean };
+
+/** Drop the newest turn end of the chat a finished wait result already reports. */
+function withoutReported(wake: QueuedWake | null, reports: WaitReports | undefined): QueuedWake | null {
+  if (!wake || !reports || reports.stillRunning) return wake;
+  const child = wake.children.find((c) => c.childId === reports.chatId);
+  const last = child?.items.filter((i) => isTurnEndKind(i.kind)).at(-1);
+  return last ? pruneQueuedWake(wake, (c, i) => c === child && i === last) : wake;
 }
 
 /**
- * Take the caller's queued wake into a wait result. `waitingOn` is the chat a
- * `wait_for_turn` waits on: its turn end is that wait's own result, not an
- * event. The caller's live turn parts count too where this process runs the
- * turn (the desktop's Agent RPC host). Empty when there is no wake or nothing
- * in it was news.
+ * Take the caller's queued wake into a wait result. Call it only on the path
+ * that returns that result to the caller: what it takes is delivered, so it
+ * leaves the queue for good. `reports` is what the result itself says
+ * (`WaitReports`). The caller's finished live reads count too where this
+ * process runs the turn (the desktop's Agent RPC host). Empty when there is no
+ * wake or nothing in it was news.
  */
 export async function takeWaitEvents(
   callerId: string | null | undefined,
-  opts: { waitingOn?: string; emit?: (event: OrchestratorEvent) => void } = {},
+  opts: { reports?: WaitReports; emit?: (event: OrchestratorEvent) => void } = {},
 ): Promise<WaitEvent[]> {
   if (!callerId || !waitInboxReady(callerId)) return [];
   const taken = await withThreadLock(callerId, async () => {
@@ -60,8 +73,7 @@ export async function takeWaitEvents(
     const wake = thread?.queuedWake;
     const index = wake ? thread.queue.indexOf(wake.text) : -1;
     if (!thread || !wake || index < 0) return null;
-    const live = [...readTurnLiveParts(callerId), ...(opts.waitingOn ? [waitingOnPart(opts.waitingOn)] : [])];
-    const left = pruneSeenWake(thread, wake, live);
+    const left = withoutReported(pruneSeenWake(thread, wake, readTurnLiveParts(callerId)), opts.reports);
     const removed = removeQueuedItem(thread.queue, thread.queueAttachments, index);
     // An outside orchestrator's inbox can sit `queued`; a Sideboard-run parent is mid-turn here.
     const idle = removed.queue.length === 0 && thread.status === 'queued';

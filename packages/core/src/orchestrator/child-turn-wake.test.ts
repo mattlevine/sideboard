@@ -151,7 +151,10 @@ describe('child turn wakes', () => {
     expect(h.wakes.pendingFor(lead.id)).toEqual([]);
   });
 
-  it('never wakes for a turn the orchestrator is waiting on with wait_for_turn', () => {
+  it('queues a turn the orchestrator is waiting on at once, for that wait to take (was: dropped)', () => {
+    // A wait in flight has delivered nothing yet: if the chat restarts before the
+    // wait reads it, dropping this turn end would lose it. The wait that takes the
+    // wake drops it only when its own result is that finished turn (wait-inbox.ts).
     const lead = orch('Lead');
     const a = worker('alpha', lead);
     const h = harness([lead, a]);
@@ -159,7 +162,8 @@ describe('child turn wakes', () => {
     h.live.set(lead.id, [waitPart(a.id, { status: 'running', startedAt: h.now() - 5_000 })]);
     h.ended(a.id);
     h.fire();
-    expect(h.sends).toHaveLength(0);
+    expect(h.sends).toHaveLength(1);
+    expect(h.sends[0]!.followUp).toBe('queue');
     expect(h.wakes.pendingFor(lead.id)).toEqual([]);
   });
 

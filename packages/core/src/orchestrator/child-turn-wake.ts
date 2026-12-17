@@ -18,9 +18,10 @@ import { buildQueuedWake, type WakeNotice } from './queued-wake.js';
  * turn's real outcome (a stopped or archived turn is canceled, whatever the
  * chat's status says afterwards). Halt notices (`child-halt.ts`) and the other
  * turn ends go through one coalescer, so children settling together cost one
- * wake. An orchestrator already watching the child (`wait_for_turn` /
- * `get_turn_result` in flight, or one that returned the finished turn; for a
- * canceled turn, its own stop or archive of that chat) is not woken. No
+ * wake. An orchestrator that already read the finished turn (`wait_for_turn`
+ * / `get_turn_result` returned it; for a canceled turn, its own stop or
+ * archive of that chat) is not woken. A read still in flight has delivered
+ * nothing, so that news is queued and the wait that takes it decides. No
  * notice interrupts a running orchestrator, whatever Settings → Follow-up
  * says: each is folded into the orchestrator's one queued wake
  * (`queued-wake.ts`, on disk with its queue). An orchestrator blocked in
@@ -236,8 +237,9 @@ export class ChildTurnWakes {
     if (settled.outcome === 'asked' || thread.queue.length > 0) return;
     // Slack / cloud coordinators post every turn's reply outbound; a completed
     // turn keeps the deferred-report wake (`child-report.ts`) there.
+    // An outbound coordinator blocked in a wait still gets it there, as an event.
     const outbound = isSlackCoordinatorThread(target.orchestrator) || isCloudCoordinatorThread(target.orchestrator);
-    if (settled.outcome === 'completed' && outbound) return;
+    if (settled.outcome === 'completed' && outbound && !this.ownerWaiting(target.orchestrator.id)) return;
     this.add(target.orchestrator.id, {
       childId: thread.id,
       outcome: settled.outcome,
@@ -250,7 +252,7 @@ export class ChildTurnWakes {
 
   /**
    * `send` for a halt notice (`notifyParentOfChildHalt`): coalesced with other
-   * turn ends, dropped when the orchestrator is already watching that child.
+   * turn ends, dropped when the orchestrator already read that child's finished turn.
    * `immediate` (a force-stop) folds it into the queued wake now instead of
    * after the window. It still never interrupts the orchestrator's turn.
    */
@@ -338,8 +340,9 @@ export class ChildTurnWakes {
       return refs.get(ref)!;
     };
     const news = entries.flatMap((e) => {
+      // A wait still in flight on that child has delivered nothing yet: queue it, and the wait that takes it decides (`wait-inbox.ts`).
       const seen = observeChild(parts, e.childId, e.at, resolve, { canceled: e.outcome === 'canceled' });
-      if (seen === 'in-flight' || seen === 'seen') return [];
+      if (seen === 'seen') return [];
       const child = this.host.find(e.childId);
       return child ? [{ ...e, child, via: e.viaId ? this.host.find(e.viaId) ?? null : null }] : [];
     });

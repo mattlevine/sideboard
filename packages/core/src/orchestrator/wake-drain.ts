@@ -88,8 +88,9 @@ export function recentTurnParts(thread: Thread, n = 2): MessagePart[] {
  * Drop the items the parent already has: news its current turn (`live`, while
  * it runs) or its previous turn read with wait_for_turn / get_turn_result on
  * that child after the event (a turn end it saw finished, or a block or
- * question it saw), or a question the person has since answered. A wait still
- * in flight on that child gets its turn end there. Null when nothing is left.
+ * question it saw), or a question the person has since answered. A read still
+ * in flight has delivered nothing yet, so it drops nothing (the wait that
+ * takes the wake says what its own result reports). Null when nothing is left.
  */
 export function pruneSeenWake(thread: Thread, wake: QueuedWake, live: readonly MessagePart[] = []): QueuedWake | null {
   const done = recentTurnParts(thread);
@@ -99,9 +100,10 @@ export function pruneSeenWake(thread: Thread, wake: QueuedWake, live: readonly M
     const since = Number.isFinite(at) ? at : 0;
     if (isTurnEndKind(item.kind)) {
       const opts = { canceled: item.kind === 'canceled' };
-      // The newest watch on that child decides: a live one (in flight counts), else the last turns'.
-      const now = observeChild(live, c.childId, since, resolveRef, opts);
-      if (now === 'seen' || now === 'in-flight') return true;
+      // The newest finished watch on that child decides: this turn's live one, else the last turns'.
+      const finished = live.filter((p) => p.type !== 'tool' || p.status !== 'running');
+      const now = observeChild(finished, c.childId, since, resolveRef, opts);
+      if (now === 'seen') return true;
       return now === null && observeChild(done, c.childId, since, resolveRef, opts) === 'seen';
     }
     if (item.kind === 'input-required' && item.askKey && !askStillPending(readThread(c.childId), item.askKey)) return true;

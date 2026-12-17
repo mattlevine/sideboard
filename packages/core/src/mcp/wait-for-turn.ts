@@ -3,7 +3,7 @@ import { needsCoordinatorAction, type TaskState } from '../orchestrator/task-sta
 import type { AgentBlockSource } from '../types/agent-block.js';
 import type { TokenUsage } from '../types/thread.js';
 import { waitingChildNext } from '../orchestrator/notify-orchestrator.js';
-import { waitEventFields, waitInboxReady, type WaitEvent } from '../orchestrator/wait-inbox.js';
+import { waitEventFields, waitInboxReady, type WaitEvent, type WaitReports } from '../orchestrator/wait-inbox.js';
 import type { Orchestrator } from '../orchestrator/orchestrator.js';
 
 /**
@@ -184,32 +184,59 @@ export function waitForTurnToolResult(input: {
 }
 
 /**
- * MCP `wait_for_turn` / Agent RPC `turn.wait`: wait on `ref`, returning early
- * when `callerId` has news, which comes back as `events` (`wait-inbox.ts`).
+ * Wait on `ref`, returning early (still running) when `callerId` has news. It
+ * takes nothing: the caller takes the news (`withWaitEvents`) on the path that
+ * returns the result, so an abandoned wait (an Agent RPC hold that timed out)
+ * can never consume an event.
  */
+export async function waitForTurnUntilNews(
+  orch: Pick<Orchestrator, 'waitForTurn' | 'getTurnResult'>,
+  ref: string,
+  timeoutMs: number,
+  callerId?: string | null,
+): Promise<WaitForTurnToolResult> {
+  const thread = await orch.waitForTurn(ref, timeoutMs, { resolveIfStillRunning: true, until: () => waitInboxReady(callerId) });
+  const r = orch.getTurnResult(thread.id);
+  return waitForTurnToolResult({
+    id: thread.id,
+    status: r.status,
+    taskState: r.taskState,
+    text: r.text,
+    lastError: r.lastError,
+    stillRunning: r.stillRunning,
+    progress: r.progress,
+    lastActivityAt: r.lastActivityAt,
+    usage: r.usage,
+    blockedReason: r.blockedReason,
+    blockedSource: r.blockedSource,
+  });
+}
+
+/**
+ * `result` plus the caller's news as `events` (`wait-inbox.ts`), taken now.
+ * Call it only where `result` goes back to the caller. `reports`: what a
+ * `wait_for_turn` result says about its own chat (omit for a job wait).
+ */
+export async function withWaitEvents<T extends object>(
+  orch: Pick<Orchestrator, 'takeWaitEvents'>,
+  callerId: string | null | undefined,
+  result: T,
+  reports?: WaitReports,
+): Promise<T & { events?: WaitEvent[]; eventsHint?: string }> {
+  if (!waitInboxReady(callerId)) return result;
+  return { ...result, ...waitEventFields(await orch.takeWaitEvents(callerId, { reports })) };
+}
+
+/** What a `wait_for_turn` result reports about the chat it waited on. */
+export const turnReports = (r: Pick<WaitForTurnToolResult, 'id' | 'stillRunning'>): WaitReports => ({ chatId: r.id, stillRunning: r.stillRunning });
+
+/** MCP `wait_for_turn`: one call that waits and returns, so it takes the news itself. */
 export async function waitForTurnWithEvents(
   orch: Pick<Orchestrator, 'waitForTurn' | 'getTurnResult' | 'takeWaitEvents'>,
   ref: string,
   timeoutMs: number,
   callerId?: string | null,
 ): Promise<WaitForTurnToolResult> {
-  const thread = await orch.waitForTurn(ref, timeoutMs, { resolveIfStillRunning: true, until: () => waitInboxReady(callerId) });
-  const events = waitInboxReady(callerId) ? await orch.takeWaitEvents(callerId, { waitingOn: thread.id }) : [];
-  const r = orch.getTurnResult(thread.id);
-  return {
-    ...waitForTurnToolResult({
-      id: thread.id,
-      status: r.status,
-      taskState: r.taskState,
-      text: r.text,
-      lastError: r.lastError,
-      stillRunning: r.stillRunning,
-      progress: r.progress,
-      lastActivityAt: r.lastActivityAt,
-      usage: r.usage,
-      blockedReason: r.blockedReason,
-      blockedSource: r.blockedSource,
-    }),
-    ...waitEventFields(events),
-  };
+  const result = await waitForTurnUntilNews(orch, ref, timeoutMs, callerId);
+  return withWaitEvents(orch, callerId, result, turnReports(result));
 }

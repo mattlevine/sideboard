@@ -164,7 +164,7 @@ describe('events delivered into the wait', () => {
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(returned.id).toBe(a.id);
     expect(returned.status).toBe('running');
-    const events = await h.orch.takeWaitEvents(parent.id, { waitingOn: a.id });
+    const events = await h.orch.takeWaitEvents(parent.id, { reports: { chatId: a.id, stillRunning: true } });
     expect(events).toEqual([
       expect.objectContaining({ chatId: b.id, title: 'bravo', kind: 'completed', status: 'idle', summary: 'PR #7 is ready' }),
     ]);
@@ -189,7 +189,7 @@ describe('events delivered into the wait', () => {
     const returned = await waiting;
     expect(returned.status).toBe('idle');
     await tick(50);
-    expect(await h.orch.takeWaitEvents(parent.id, { waitingOn: a.id })).toEqual([]);
+    expect(await h.orch.takeWaitEvents(parent.id, { reports: { chatId: a.id, stillRunning: false } })).toEqual([]);
     expect(readThread(parent.id)!.queue).toEqual([]);
     await h.endParentTurn([waitPart(a.id, 'done', '{"stillRunning":false,"taskState":"completed"}')]);
     expect(h.prompts).toEqual([]);
@@ -205,7 +205,7 @@ describe('events delivered into the wait', () => {
     await vi.waitFor(() => expect(readThread(parent.id)!.queue).toHaveLength(1), { timeout: 2_000 });
     expect(waitInboxReady(parent.id)).toBe(true);
     // The next wait_for_turn on A returns A's finish in its own fields, and takes the wake.
-    expect(await takeWaitEvents(parent.id, { waitingOn: a.id })).toEqual([]);
+    expect(await takeWaitEvents(parent.id, { reports: { chatId: a.id, stillRunning: false } })).toEqual([]);
     expect(readThread(parent.id)!.queue).toEqual([]);
   });
 
@@ -283,7 +283,7 @@ describe('events delivered into the wait', () => {
     await tick(1_500); // past the old deferred-interrupt retry
     expect(h.kill).not.toHaveBeenCalled();
     expect(readThread(parent.id)!.steerRequest ?? null).toBeNull();
-    const events = await h.orch.takeWaitEvents(parent.id, { waitingOn: a.id });
+    const events = await h.orch.takeWaitEvents(parent.id, { reports: { chatId: a.id, stillRunning: true } });
     expect(events.map((e) => [e.title, e.kind])).toEqual(
       expect.arrayContaining([
         ['bravo', 'failed'],
@@ -322,15 +322,18 @@ describe('events delivered into the wait', () => {
     expect(after.status).not.toBe('queued');
   });
 
-  it('an Agent RPC hold ends on events, not only when the chat stops running', async () => {
+  it('an Agent RPC hold ends when the caller has news, not only when the chat stops running', async () => {
     let calls = 0;
+    let news = false;
     const last = await holdUntilDone({
       holdMs: 5_000,
       sliceMs: 1_000,
-      slice: async () => (++calls === 1 ? { stillRunning: true } : { stillRunning: true, events: [{ chatId: 'b' }] }),
+      // The second slice returns early because news arrived; it takes nothing itself.
+      slice: async () => ((news = ++calls === 2), { stillRunning: true }),
       onProgress: () => undefined,
+      done: () => news,
     });
     expect(calls).toBe(2);
-    expect(last).toMatchObject({ stillRunning: true, events: [{ chatId: 'b' }] });
+    expect(last).toEqual({ stillRunning: true });
   });
 });

@@ -302,7 +302,7 @@ import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
 import { peekOrchestratorTurnInbox } from './sync-digest.js';
 import { createChildTurnWakes } from './child-turn-wake.js';
-import { takeWaitEvents, type WaitEvent } from './wait-inbox.js';
+import { takeWaitEvents, type WaitEvent, type WaitReports } from './wait-inbox.js';
 import type { WakeNotice } from './queued-wake.js';
 import { crashStrandedWake, dropWakeSteer, pruneWakeForDigest, takeQueuedPrompt, wakeQueueEditPatch, wakeSteerGate } from './wake-drain.js';
 import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
@@ -2966,7 +2966,7 @@ export class Orchestrator {
   }
 
   /** A wait in `callerId`'s turn takes its queued wake as events (`wait-inbox.ts`). */
-  takeWaitEvents(callerId: string | null | undefined, opts: { waitingOn?: string } = {}): Promise<WaitEvent[]> { return takeWaitEvents(callerId, { ...opts, emit: (e) => this.emit(e) }); }
+  takeWaitEvents(callerId: string | null | undefined, opts: { reports?: WaitReports } = {}): Promise<WaitEvent[]> { return takeWaitEvents(callerId, { ...opts, emit: (e) => this.emit(e) }); }
 
   getThreadUsage(threadRef: string): {
     /** Billed totals across all agent turns (includes costUsd when providers reported it). */

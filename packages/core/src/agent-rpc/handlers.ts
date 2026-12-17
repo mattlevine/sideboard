@@ -6,11 +6,11 @@ import {
   waitForDetachedJob,
   type WaitForJobResult,
 } from '../mcp/wait-for-job.js';
-import { waitForTurnWithEvents, type WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
+import { turnReports, waitForTurnUntilNews, withWaitEvents, type WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 import { macosComputerUseRunner, performComputerUse } from '../computer-use/computer-use.js';
 import { computerUseEnabled } from '../store/app-settings.js';
 import { stampPresentedDecision } from '../orchestrator/agent-block.js';
-import { waitEventFields, waitInboxReady } from '../orchestrator/wait-inbox.js';
+import { waitInboxReady, type WaitReports } from '../orchestrator/wait-inbox.js';
 import { resolveFileRefContent } from '../util/file-ref-node.js';
 import { handlePermissionAsk } from './permission-handler.js';
 import { createWorkspaceInCloud } from '../cloud/cloud-create.js';
@@ -165,11 +165,16 @@ export type JobWaitFn = (
   opts?: { timeoutMs?: number; until?: () => boolean },
 ) => Promise<WaitForJobResult>;
 
-/** The caller's queued wake as wait events (`wait-inbox.ts`), on the desktop's orchestrator so the queue change is emitted. */
-async function takeCallerEvents(callerId: string | null | undefined) {
-  if (!waitInboxReady(callerId)) return {};
+/**
+ * The reply plus the caller's news as `events` (`wait-inbox.ts`), taken here,
+ * once the hold is over, on the desktop's orchestrator (so the queue change is
+ * emitted). Slices only return early for news; a slice a timed-out hold
+ * abandoned never takes it.
+ */
+async function withCallerEvents<T extends object>(callerId: string | null | undefined, reply: T, reports?: WaitReports) {
+  if (!waitInboxReady(callerId)) return reply;
   const { getOrchestrator } = await import('../orchestrator/orchestrator.js');
-  return waitEventFields(await getOrchestrator().takeWaitEvents(callerId));
+  return withWaitEvents(getOrchestrator(), callerId, reply, reports);
 }
 
 /** Test seam: a shorter hold than `AGENT_RPC_JOB_HOLD_MAX_MS`. */
@@ -191,14 +196,12 @@ export async function handleJobWait(
   const last = await holdUntilDone({
     holdMs: opts.holdMs ?? AGENT_RPC_JOB_HOLD_MAX_MS,
     sliceMs: AGENT_RPC_JOB_SLICE_MS,
-    slice: async (timeoutMs) => {
-      const result = await waitFn(cwd, id, { timeoutMs, until: () => waitInboxReady(ctx.threadId) });
-      return { ...result, ...(await takeCallerEvents(ctx.threadId)) };
-    },
+    slice: (timeoutMs) => waitFn(cwd, id, { timeoutMs, until: () => waitInboxReady(ctx.threadId) }),
     onProgress: (result) => ctx.notify('runtime.progress', result),
     onLate: (pending) => lateJobDeltas.keep(key, pending),
+    done: () => waitInboxReady(ctx.threadId),
   });
-  return lateJobDeltas.merge(key, last ?? holdElapsedJobResult(id));
+  return withCallerEvents(ctx.threadId, lateJobDeltas.merge(key, last ?? holdElapsedJobResult(id)));
 }
 
 export async function handleJobStop(
@@ -212,7 +215,7 @@ export async function handleJobStop(
   return stopDetachedJob(jobCwd(rec), id, reason ? { reason } : undefined);
 }
 
-/** `callerId`: the chat whose turn waits; its children's news returns the wait early as `events`. */
+/** `callerId`: the chat whose turn waits; its children's news returns the wait early (the handler takes it as `events`). */
 export type TurnWaitFn = (
   ref: string,
   timeoutMs: number,
@@ -225,7 +228,7 @@ async function defaultTurnWait(
   callerId?: string | null,
 ): Promise<WaitForTurnToolResult> {
   const { getOrchestrator } = await import('../orchestrator/orchestrator.js');
-  return waitForTurnWithEvents(getOrchestrator(), ref, timeoutMs, callerId);
+  return waitForTurnUntilNews(getOrchestrator(), ref, timeoutMs, callerId);
 }
 
 export async function handleTurnWait(
@@ -249,8 +252,10 @@ export async function handleTurnWait(
     sliceMs: AGENT_RPC_JOB_SLICE_MS,
     slice: (timeoutMs) => waitFn(ref, timeoutMs, ctx.threadId ?? null),
     onProgress: (result) => ctx.notify('runtime.progress', result),
+    done: () => waitInboxReady(ctx.threadId),
   });
-  return last ?? holdElapsedTurnResult(ref);
+  const reply = last ?? holdElapsedTurnResult(ref);
+  return withCallerEvents(ctx.threadId, reply, turnReports(reply));
 }
 
 async function handleComputerAct(
