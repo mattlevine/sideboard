@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.391] - 2026-12-17
+
+### Added
+
+- **Light mode.** Settings → Appearance has System, Light and Dark; every pair of colors the app renders is checked for contrast in both themes (#622).
+- **Your own cloud, in preview.** Settings → Advanced → Cloud workspaces (preview) turns on a self-hosted cloud host that you deploy into your own Fly and Sprites accounts with `sideboard cloud` (init, plan, deploy, status, rotate, destroy). It pairs with this Mac by a code you approve, holds your vault, and has **Lock my cloud** from the desktop or the phone (#593, #594, #595, #626).
+  - **Cloud workspaces** run in your own Fly Machines or Sprites, each with its own firewall, egress allow list, spend limits and a dollar budget (#601, #602, #603, #606, #609, #611, #614, #615, #616).
+  - **On Sprites, the cloud host is a Sprite too**, with no public route: workspaces reach it only through a service grant your login creates. Lock, `status` and `destroy` act only on resources this Mac can prove are its own stack's (#630).
+  - **API keys as Sprites Connectors**: a workspace uses your key through the platform's gateway without ever holding it, each key revocable on its own (#621).
+  - **One MCP broker in the cloud host**, with a tool policy you set (#600).
+  - **claude.ai and other assistants through your cloud host**, with an isolated connector process and its own address on the edge (#623, #624, #627, #628, #633).
+- **The Lead guides first-run setup** and proposes settings changes that you confirm (#625).
+- **Closed pill** for pull requests closed without merging, in the desktop sidebar and on the phone; a reopened one comes back (#605, #607).
+
+### Changed
+
+- **One attention model per chat.** Needs you, the dock, the phone and notifications agree, and a notification opens the chat it is about (#618).
+- **One pull request label per workspace**, and Board cards lead with their state (#620).
+- **Add agent opens your default agent** without a picker (#619).
+- **An orchestrator gets one wake per batch of worker updates**, and a wake never restarts a chat you stopped (#612).
+- **The sidebar's Orchestration +** opens the create dialog again (#604).
+
+### Fixed
+
+- **Many small desktop and phone fixes** from a UI review: hover cards fit their chat, chats are named for their purpose, a turn shows one duration, the Changes row's layout, the agent picker wraps, Needs you fills its width, and phone asks answer per question with Other… (#617).
+- **Phone tables** keep rendering during a live turn, and table links still open on tap (#586); **the phone bundles again** after core's import change (#608).
+- **Dev port ranges skip the OS ephemeral range** (#613), and **the Cursor runtime stages croner** (#597).
+
 ## [0.1.390] - 2026-12-14
 
 ### Added
