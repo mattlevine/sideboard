@@ -3635,6 +3635,8 @@ The transport held: the grant plus the router's pinned per-boot client key, with
 10. **Each command has its own org token** (`sprites/org-session.ts`). The mint returns no id, so the description carries a nonce, `<base> #<12 hex>`, and the session finds its one token by that exact description. `close` revokes that id only, and a failed revoke is thrown and reported. Audits exempt only the sessions open in this process, by id: a session token another command left behind is listed, worded as one ("a command running now, or one that ended without revoking it").
 11. **The link grant is matched by service and id**, in `ensureLinkGrant` and in `status`. A grant of another service with the id `<stack>-link` is not ours to replace.
 
+**Real Sprites, run 8 (2026-12-17, stack `sbsp-e2cb47`): 37 of 37 rows pass**, in 10 minutes for 1.71¢ against a $1 cap; teardown verified 0 Sprites, grants, connectors and tokens left. The host came up in `deploy`'s order (create, env tool, secrets, then the setup) with the fail-closed wrapper reading both `s2dial` and `s2fly` on a real VM (H-3, H-6), and H-5 ran the new host Lock: the link cut, no checkpoint left, the host cold. `scripts/cloud-sec/sprites-results.json` is that run.
+
 Spec alignment, in the same change:
 - **`idle_stop`** from stack.toml now reaches the host's pool through `deploy --workspaces` (`SIDEBOARD_CLOUD_SPRITES.idleStopMs`). §21.24c says so.
 - **`cloud plan`** quotes $12–16 a month for a Sprites stack's host, and $2.34 for a Machines stack's.
