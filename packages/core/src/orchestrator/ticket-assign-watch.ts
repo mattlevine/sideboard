@@ -19,6 +19,7 @@ import {
 import { resolveNewThreadOptions } from '../store/thread-option-defaults.js';
 import { listThreads } from '../store/thread-store.js';
 import { listWorkspaces } from '../store/workspaces.js';
+import { scheduleFailureStreak } from '../store/schedule-health.js';
 import type { AgentKind, Thread, ThreadAttachment } from '../types/thread.js';
 
 /** Open at most this many new workspaces per check, so a burst cannot fork the machine. */
@@ -296,7 +297,8 @@ export async function fireTicketAssigned(schedule: ScheduledTask): Promise<Sched
   const result = await pollTicketAssignments(schedule, { baseline });
   if (result.holdBaseline) ticketAssignNeedsBaseline = true;
   else ticketAssignNeedsBaseline = false;
-  if (result.quiet) return postponeSchedule(schedule.id);
+  // A quiet poll is a success. After failures it writes one run so the streak (and Needs you) clears.
+  if (result.quiet && scheduleFailureStreak(schedule) === 0) return postponeSchedule(schedule.id);
   return recordScheduleRun(schedule.id, {
     ...(result.threadId ? { lastThreadId: result.threadId } : {}),
     lastError: result.error,

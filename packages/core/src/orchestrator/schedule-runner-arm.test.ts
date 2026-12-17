@@ -316,6 +316,95 @@ describe('schedule runner arming', () => {
     expect(fires).toHaveLength(4);
     expect(fires[3]! - fires[2]!).toBeGreaterThanOrEqual(15 * 60_000);
   });
+
+  it('expires a fire stuck in this process after 30 minutes and ignores its late completion', async () => {
+    const { store, runner, health } = { ...(await load()), health: await import('../store/schedule-health.js') };
+    const schedule = dailyReview(store);
+    vi.setSystemTime(new Date('2026-12-17T08:40:00.000Z'));
+    const stuck = deferred<Thread>();
+    const discarded: string[] = [];
+    let starts = 0;
+    runner.setScheduleFireHooks({
+      findThread: (id) => chat(id), // Empty: the prompt never went in.
+      send: async () => chat('unused'),
+      startOrchestration: (opts) => {
+        starts += 1;
+        if (starts === 1) {
+          opts.onChatCreated?.('stuck-here');
+          return stuck.promise;
+        }
+        return Promise.resolve(chat('second'));
+      },
+      discardChat: async (id) => {
+        discarded.push(id);
+      },
+    });
+    runner.armSchedules();
+    await vi.advanceTimersByTimeAsync(runner.SCHEDULE_MIN_ARM_DELAY_MS);
+    expect(starts).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(store.getSchedule(schedule.id)?.pendingRun?.pid).toBe(process.pid);
+    expect(store.getSchedule(schedule.id)?.runs).toHaveLength(0);
+
+    // Past 30 minutes the fire is stale: claim released, a failed run recorded, its empty chat removed.
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    const expired = store.getSchedule(schedule.id)!;
+    expect(expired.pendingRun).toBeNull();
+    expect(expired.runs).toHaveLength(1);
+    expect(expired.runs[0]).toMatchObject({ threadId: null, error: runner.INTERRUPTED_RUN_ERROR });
+    expect(health.scheduleFailureStreak(expired)).toBe(1);
+    expect(discarded).toEqual(['stuck-here']);
+
+    // The job is free again: Run now fires.
+    const again = await runner.fireSchedule(schedule.id);
+    expect(starts).toBe(2);
+    expect(again.lastThreadId).toBe('second');
+
+    // The stale fire finishing late writes nothing.
+    stuck.resolve(chat('stuck-here', { queue: ['late'] }));
+    await vi.advanceTimersByTimeAsync(runner.SCHEDULE_MIN_ARM_DELAY_MS);
+    const after = store.getSchedule(schedule.id)!;
+    expect(after.runs).toHaveLength(2);
+    expect(after.lastThreadId).toBe('second');
+    expect(after.lastError).toBeNull();
+    expect(after.pendingRun).toBeNull();
+  });
+
+  it('clears the failure streak when a ticket poll succeeds quietly', async () => {
+    const { store, runner } = await load();
+    const health = await import('../store/schedule-health.js');
+    const { updateAdvancedSettings } = await import('../store/app-settings.js');
+    updateAdvancedSettings({ ticketAssignOpensWorkspace: true });
+    runner.setTicketAssignHooks({
+      list: async () => ({
+        tickets: [{ source: 'linear' as const, identifier: 'ENG-1', title: 'Login', url: '', projects: [] }],
+        failedPrefixes: [],
+      }),
+      workspaces: () => [],
+      findExisting: () => false,
+      open: async () => ({ id: 'ws' }),
+    });
+    const schedule = store.createSchedule({
+      name: 'Ticket assigned',
+      prompt: '',
+      when: { kind: 'ticket-assigned' },
+      createdBy: 'ui',
+    });
+    await runner.fireSchedule(schedule.id); // Baseline.
+    for (let i = 0; i < 3; i += 1) store.recordScheduleRun(schedule.id, { lastError: 'Linear is down' });
+    expect(health.scheduleNeedsAttention(store.getSchedule(schedule.id)!)).toBe(true);
+
+    // Linear is back and nothing new is assigned: a quiet, successful poll.
+    const after = await runner.fireSchedule(schedule.id);
+    expect(health.scheduleFailureStreak(after)).toBe(0);
+    expect(health.scheduleNeedsAttention(after)).toBe(false);
+    expect(after.lastError).toBeNull();
+    // A quiet poll with nothing to clear still writes no run row.
+    const rows = after.runs.length;
+    const quiet = await runner.fireSchedule(schedule.id);
+    expect(quiet.runs).toHaveLength(rows);
+  });
 });
 
 describe('schedule health', () => {

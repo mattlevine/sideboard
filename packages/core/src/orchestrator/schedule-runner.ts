@@ -45,8 +45,11 @@ export const SCHEDULE_MIN_ARM_DELAY_MS = 1_000;
 /** Look again at a job another live process is firing. */
 const FOREIGN_CLAIM_RECHECK_MS = 60_000;
 
-/** A claim older than this is stale even if its pid is alive (a recycled pid). */
-const CLAIM_STALE_MS = 30 * 60_000;
+/**
+ * A fire older than this is stale: a claim from a live pid (it may be recycled)
+ * or a fire in this process that never finished. Its run is recorded as failed.
+ */
+export const SCHEDULE_FIRE_STALE_MS = 30 * 60_000;
 
 export const INTERRUPTED_RUN_ERROR = 'Sideboard quit or stalled while this run was starting.';
 
@@ -80,8 +83,16 @@ export interface ScheduleFireDeps {
 
 let fireHooks: ScheduleFireDeps | null = null;
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
-/** Jobs this process is firing. Arming skips them; each fire re-arms when it finishes. */
-const firing = new Set<string>();
+/**
+ * Jobs this process is firing. Arming skips them; each fire re-arms when it
+ * finishes. A watchdog expires one stuck past {@link SCHEDULE_FIRE_STALE_MS},
+ * and the stale fire's late result is ignored (it is no longer the entry here).
+ */
+interface LocalFire {
+  startedAt: number;
+  watchdog: ReturnType<typeof setTimeout>;
+}
+const firing = new Map<string, LocalFire>();
 let rearmTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Test injection. */
@@ -96,6 +107,7 @@ export function formatScheduledPrompt(name: string, prompt: string): string {
 export function clearScheduleTimers(): void {
   for (const timer of timers.values()) clearTimeout(timer);
   timers.clear();
+  for (const fire of firing.values()) clearTimeout(fire.watchdog);
   firing.clear();
   if (rearmTimer) clearTimeout(rearmTimer);
   rearmTimer = null;
@@ -194,9 +206,35 @@ async function discardEmptyChat(deps: ScheduleFireDeps | null, id: string): Prom
 
 /** Another fire, here or in a live process, owns this claim. */
 function claimIsLive(id: string, claim: ScheduleRunClaim, now = Date.now()): boolean {
-  if (claim.pid === process.pid) return firing.has(id);
-  if (now - new Date(claim.at).getTime() > CLAIM_STALE_MS) return false;
+  if (claim.pid === process.pid) return firingHere(id, now);
+  if (now - new Date(claim.at).getTime() > SCHEDULE_FIRE_STALE_MS) return false;
   return isPidAlive(claim.pid);
+}
+
+/** A fire in this process that is still within its time. A stale one is expired first. */
+function firingHere(id: string, now = Date.now()): boolean {
+  const fire = firing.get(id);
+  if (!fire) return false;
+  if (now - fire.startedAt < SCHEDULE_FIRE_STALE_MS) return true;
+  expireLocalFire(id, fire);
+  return false;
+}
+
+/**
+ * Give up on a fire in this process that never finished: forget it, settle its
+ * claim as an interrupted run (a failure unless the prompt went in), and re-arm.
+ */
+function expireLocalFire(id: string, fire: LocalFire): void {
+  if (firing.get(id) !== fire) return;
+  clearTimeout(fire.watchdog);
+  firing.delete(id);
+  try {
+    const live = getSchedule(id);
+    if (live?.pendingRun?.pid === process.pid) settleInterruptedRun(live, live.pendingRun);
+  } catch {
+    // Best-effort: the next arm settles a leftover claim.
+  }
+  scheduleRearm();
 }
 
 /**
@@ -236,18 +274,29 @@ function scheduleRearm(): void {
 export async function fireSchedule(id: string): Promise<ScheduledTask> {
   const found = getSchedule(id);
   if (!found) throw new Error(`Automation not found: ${id}`);
-  if (firing.has(found.id)) return found;
-  if (found.pendingRun && claimIsLive(found.id, found.pendingRun)) return found;
-  firing.add(found.id);
+  if (firingHere(found.id)) return found;
+  const fresh = getSchedule(found.id) ?? found; // Expiring a stale fire here rewrites the row.
+  if (fresh.pendingRun && claimIsLive(fresh.id, fresh.pendingRun)) return fresh;
+  const fire: LocalFire = {
+    startedAt: Date.now(),
+    watchdog: setTimeout(() => expireLocalFire(fresh.id, fire), SCHEDULE_FIRE_STALE_MS),
+  };
+  fire.watchdog.unref?.();
+  firing.set(fresh.id, fire);
+  /** False once the watchdog expired this fire: its late result writes nothing. */
+  const current = () => firing.get(fresh.id) === fire;
   let schedule: ScheduledTask;
   const firedAt = new Date();
   try {
-    if (found.pendingRun) settleInterruptedRun(found, found.pendingRun);
-    schedule = claimScheduleRun(found.id, firedAt);
+    if (fresh.pendingRun) settleInterruptedRun(fresh, fresh.pendingRun);
+    schedule = claimScheduleRun(fresh.id, firedAt);
   } catch (err) {
-    firing.delete(found.id);
+    clearTimeout(fire.watchdog);
+    firing.delete(fresh.id);
     throw err;
   }
+  const record = (result: Parameters<typeof recordScheduleRun>[1]): ScheduledTask =>
+    current() ? recordScheduleRun(schedule.id, result) : (getSchedule(schedule.id) ?? schedule);
   let deps: ScheduleFireDeps | null = null;
   const opened: { chat: string | null } = { chat: null };
   try {
@@ -269,7 +318,7 @@ export async function fireSchedule(id: string): Promise<ScheduledTask> {
         attachments: schedule.attachments,
         options: scheduleSendOptions(schedule),
       });
-      return recordScheduleRun(schedule.id, {
+      return record({
         lastThreadId: sent.id,
         lastError: null,
         firedAt,
@@ -294,7 +343,7 @@ export async function fireSchedule(id: string): Promise<ScheduledTask> {
         noteScheduleRunChat(schedule.id, threadId);
       },
     });
-    return recordScheduleRun(schedule.id, {
+    return record({
       lastThreadId: created.id,
       lastError: null,
       firedAt,
@@ -304,13 +353,16 @@ export async function fireSchedule(id: string): Promise<ScheduledTask> {
     const kept = opened.chat && !(await discardEmptyChat(deps, opened.chat)) ? opened.chat : null;
     const lastError = err instanceof Error ? err.message : String(err);
     if (!getSchedule(schedule.id)) return { ...schedule, pendingRun: null, lastError };
-    return recordScheduleRun(schedule.id, { lastThreadId: kept, lastError, firedAt });
+    return record({ lastThreadId: kept, lastError, firedAt });
   } finally {
-    firing.delete(schedule.id);
-    try {
-      releaseScheduleClaim(schedule.id);
-    } catch {
-      // Best-effort: a stale claim is settled on the next arm.
+    if (current()) {
+      clearTimeout(fire.watchdog);
+      firing.delete(schedule.id);
+      try {
+        releaseScheduleClaim(schedule.id);
+      } catch {
+        // Best-effort: a stale claim is settled on the next arm.
+      }
     }
     scheduleRearm();
   }
@@ -342,8 +394,8 @@ function rearmLive(id: string): void {
 function armOne(schedule: ScheduledTask): void {
   clearTimer(schedule.id);
   // Already firing here: that fire re-arms when it finishes, success or not.
-  if (firing.has(schedule.id)) return;
-  let task = schedule;
+  if (firingHere(schedule.id)) return;
+  let task = getSchedule(schedule.id) ?? schedule; // Expiring a stale fire rewrites the row.
   const claim = task.pendingRun;
   if (claim) {
     if (claimIsLive(task.id, claim)) {
@@ -360,7 +412,7 @@ function armOne(schedule: ScheduledTask): void {
     if (!live?.enabled) return;
     const due = scheduleAutoFireAt(live);
     if (due == null) return;
-    if (due > Date.now() + 1_000 || live.pendingRun || firing.has(live.id)) {
+    if (due > Date.now() + 1_000 || live.pendingRun || firingHere(live.id)) {
       armOne(live);
       return;
     }
