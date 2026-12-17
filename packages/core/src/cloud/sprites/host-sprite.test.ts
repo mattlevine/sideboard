@@ -142,8 +142,10 @@ describe('the host Sprite’s scripts (§21.24)', () => {
   });
 
   it('the setup’s sudoers rule parses with the real visudo (the original sudo’s; on stdin, so a test file’s owner does not matter)', () => {
-    const visudo = ['/usr/sbin/visudo', '/usr/bin/visudo'].find((p) => existsSync(p));
-    if (!visudo) return; // no original sudo here (sudo-rs has none)
+    // Only the original sudo's visudo: the host Sprite selects it (§21.24b). Some CI runners ship sudo-rs's, which
+    // cannot read stdin and is what the setup replaces; macOS and Debian have the original.
+    const visudo = ['/usr/sbin/visudo', '/usr/bin/visudo'].find((p) => existsSync(p) && /^visudo version 1\./.test(spawnSync(p, ['-V'], { encoding: 'utf8' }).stdout ?? ''));
+    if (!visudo) return;
     const r = spawnSync(visudo, ['-cf', '-'], { input: `${CONNECTOR_SUDOERS.join('\n')}\n`, encoding: 'utf8' });
     expect(`${r.status} ${r.stdout}${r.stderr}`.trim()).toBe('0 stdin: parsed OK');
   });
