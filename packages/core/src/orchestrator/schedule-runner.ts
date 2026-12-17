@@ -6,16 +6,14 @@ import { isThisProcessDesktopHost } from '../store/desktop-host.js';
 import { isPidAlive } from './agent-pid.js';
 import { resolveOrchestratorDefaults } from '../store/app-settings.js';
 import {
-  claimScheduleRun,
   deleteSchedule,
   getSchedule,
   listSchedules,
-  noteScheduleRunChat,
   recordScheduleRun,
-  releaseScheduleClaim,
   type ScheduleRunClaim,
   type ScheduledTask,
 } from '../store/schedules.js';
+import { claimScheduleRun, noteScheduleRunChat, releaseScheduleClaim } from '../store/schedule-claim.js';
 import { scheduleAutoFireAt } from '../store/schedule-health.js';
 import { findThreadByRef } from '../store/thread-store.js';
 import { persistPendingFileAttachments } from '../composer/stage-files.js';

@@ -19,7 +19,7 @@ beforeEach(() => {
   (window as unknown as { sideboard: unknown }).sideboard = {
     runSchedule,
     updateSchedule,
-    listSchedules: async () => [],
+    listSchedules: async () => [failing],
     onSchedulesChanged: () => () => {},
   };
   container = document.createElement('div');
@@ -45,7 +45,7 @@ const failing = {
 
 describe('Needs you → automations that keep failing', () => {
   it('names the automation and its streak, and Run now / Turn off act on it', async () => {
-    act(() => root.render(createElement(NeedsYouAutomations, { automations: [failing] })));
+    await act(async () => root.render(createElement(NeedsYouAutomations)));
     const text = container.textContent ?? '';
     expect(text).toContain('Brightsy daily AI cost review');
     expect(text).toContain('failed 3 runs in a row');

@@ -35,7 +35,7 @@ CLI and MCP run **without** the desktop. Prefer fixing core + CLI first.
 | Agent adapter | `packages/core/src/agents/` — see [../agent-adapters.md](../agent-adapters.md) |
 | MCP tools | `packages/core/src/mcp/` (legacy stdio). New agent host methods: [agent-rpc.md](agent-rpc.md) |
 | Turn taskState | `packages/core/src/orchestrator/task-state.ts`, `threads/injected-notices.ts` (Slack replies only) — [agent-orchestration.md](agent-orchestration.md) |
-| Automations | `packages/core/src/store/schedules.ts`, `packages/core/src/orchestrator/schedule-runner.ts` |
+| Automations | `packages/core/src/store/schedules.ts`, `packages/core/src/store/schedule-claim.ts`, `packages/core/src/store/schedule-health.ts`, `packages/core/src/orchestrator/schedule-runner.ts` |
 | GitHub edge watch | `packages/core/src/orchestrator/github-edge.ts`, `packages/core/src/orchestrator/github-edge-watch.ts`, `packages/core/src/threads/wake-on-github-edges.ts` |
 | Orchestration thread cap | `packages/core/src/mcp/create-orch-child.ts`, `maxOrchThreads` in `packages/core/src/store/app-settings.ts` |
 | Orchestration plan | `packages/core/src/order/`, `packages/core/src/plan/` |

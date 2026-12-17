@@ -22,7 +22,13 @@ import {
   caffeinateWhileSchedulesEnabled,
   updateAdvancedSettings,
 } from './app-settings.js';
-import { normalizeAttachments, normalizeRunList } from './schedule-task-normalize.js';
+import {
+  normalizeAttachments,
+  normalizeAutonomy,
+  normalizeClaim,
+  normalizeOptionalBool,
+  runsFromStored,
+} from './schedule-task-normalize.js';
 import { scheduleDisplayName, syncTicketAssignSwitch } from './ticket-assign-schedule.js';
 
 export type {
@@ -180,49 +186,6 @@ function nowIso(d: Date = new Date()): string {
   return d.toISOString();
 }
 
-function normalizeOptionalBool(raw: unknown): boolean | null {
-  if (raw === true || raw === false) return raw;
-  return null;
-}
-
-function normalizeAutonomy(raw: unknown): Autonomy | null {
-  return raw === 'default' || raw === 'full' ? raw : null;
-}
-
-/**
- * Prefer the stored log. Older files only have lastRunAt / lastThreadId /
- * lastError, so that single fire becomes the first run until the next write.
- */
-function runsFromStored(raw: {
-  runs?: unknown;
-  lastRunAt?: string | null;
-  lastThreadId?: string | null;
-  lastError?: string | null;
-}): ScheduleRunRecord[] {
-  if (Array.isArray(raw.runs)) return normalizeRunList(raw.runs, SCHEDULE_RUN_HISTORY_LIMIT);
-  if (typeof raw.lastRunAt === 'string' && raw.lastRunAt.trim()) {
-    const one: ScheduleRunRecord = {
-      at: raw.lastRunAt,
-      threadId: raw.lastThreadId?.trim() || null,
-    };
-    if (typeof raw.lastError === 'string' && raw.lastError.trim()) one.error = raw.lastError;
-    return [one];
-  }
-  return [];
-}
-
-function normalizeClaim(raw: unknown): ScheduleRunClaim | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const row = raw as Partial<ScheduleRunClaim>;
-  if (typeof row.at !== 'string' || Number.isNaN(new Date(row.at).getTime())) return null;
-  if (typeof row.pid !== 'number' || !Number.isInteger(row.pid) || row.pid <= 0) return null;
-  return {
-    at: row.at,
-    pid: row.pid,
-    threadId: typeof row.threadId === 'string' && row.threadId.trim() ? row.threadId.trim() : null,
-  };
-}
-
 function normalizeTask(raw: ScheduledTask): ScheduledTask {
   const when = normalizeWhen(raw.when);
   const agent =
@@ -248,7 +211,7 @@ function normalizeTask(raw: ScheduledTask): ScheduledTask {
     lastRunAt: raw.lastRunAt ?? null,
     lastThreadId: raw.lastThreadId ?? null,
     lastError: raw.lastError ?? null,
-    runs: runsFromStored(raw),
+    runs: runsFromStored(raw, SCHEDULE_RUN_HISTORY_LIMIT),
     pendingRun: normalizeClaim(raw.pendingRun),
     createdBy:
       raw.createdBy === 'mcp' || raw.createdBy === 'cli' || raw.createdBy === 'ui'
@@ -283,6 +246,21 @@ function readAll(): ScheduledTask[] {
 
 function writeAll(rows: ScheduledTask[]): void {
   writePrivateFile(schedulesPath(), `${JSON.stringify(rows, null, 2)}\n`);
+}
+
+/** Read-modify-write one row by exact id. `edit` returns null to leave it. Null when the id is gone. */
+export function editScheduleRow(
+  id: string,
+  edit: (prev: ScheduledTask) => ScheduledTask | null,
+): ScheduledTask | null {
+  const rows = readAll();
+  const idx = rows.findIndex((row) => row.id === id);
+  if (idx < 0) return null;
+  const next = edit(rows[idx]);
+  if (!next) return rows[idx];
+  rows[idx] = next;
+  writeAll(rows);
+  return next;
 }
 
 function buildTask(input: CreateScheduledTaskInput, now: Date): ScheduledTask {
@@ -509,51 +487,4 @@ export function recordScheduleRun(
   rows[idx] = next;
   writeAll(rows);
   return next;
-}
-
-/**
- * Claim the due occurrence before any slow work: advance `nextRunAt` (a one-shot
- * turns off) and stamp {@link ScheduleRunClaim}. `recordScheduleRun` with the same
- * `firedAt` lands on the same next run and clears the claim.
- */
-export function claimScheduleRun(
-  id: string,
-  at: Date = new Date(),
-  pid: number = process.pid,
-): ScheduledTask {
-  const rows = readAll();
-  const idx = rows.findIndex((row) => row.id === id);
-  if (idx < 0) throw new Error(`Automation not found: ${id}`);
-  const prev = rows[idx];
-  const next: ScheduledTask = {
-    ...prev,
-    enabled: prev.when.kind === 'once' ? false : prev.enabled,
-    nextRunAt:
-      prev.when.kind === 'once' ? prev.nextRunAt : computeNextRunAt(prev.when, at).toISOString(),
-    pendingRun: { at: nowIso(at), pid, threadId: null },
-    updatedAt: nowIso(at),
-  };
-  rows[idx] = next;
-  writeAll(rows);
-  return next;
-}
-
-/** Remember the fresh chat a claimed fire opened, so a crash can clean it up. */
-export function noteScheduleRunChat(id: string, threadId: string): void {
-  const rows = readAll();
-  const idx = rows.findIndex((row) => row.id === id);
-  const prev = idx >= 0 ? rows[idx] : null;
-  if (!prev?.pendingRun) return;
-  rows[idx] = { ...prev, pendingRun: { ...prev.pendingRun, threadId } };
-  writeAll(rows);
-}
-
-/** Drop a claim no result cleared (the job was deleted, or a path wrote no run). */
-export function releaseScheduleClaim(id: string, pid: number = process.pid): void {
-  const rows = readAll();
-  const idx = rows.findIndex((row) => row.id === id);
-  const prev = idx >= 0 ? rows[idx] : null;
-  if (!prev?.pendingRun || prev.pendingRun.pid !== pid) return;
-  rows[idx] = { ...prev, pendingRun: null };
-  writeAll(rows);
 }

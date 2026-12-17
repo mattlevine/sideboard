@@ -263,7 +263,8 @@ describe('schedule runner arming', () => {
     const schedule = dailyReview(store);
     vi.setSystemTime(new Date('2026-12-17T08:40:00.000Z'));
     // The parent process stands in for an MCP or CLI process mid-fire.
-    store.claimScheduleRun(schedule.id, new Date(), process.ppid);
+    const { claimScheduleRun } = await import('../store/schedule-claim.js');
+    claimScheduleRun(schedule.id, new Date(), process.ppid);
     let starts = 0;
     runner.setScheduleFireHooks({
       findThread: () => null,

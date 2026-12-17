@@ -1,15 +1,17 @@
 import { useState } from 'react';
-import type { ScheduledTask } from '@sideboard-ai/core';
 import { scheduleFailureStreak } from '@sideboard/schedule-health';
 import { errorText } from '../lib/ipc-error';
-import { applySchedules } from '../lib/schedules-status';
+import { applySchedules, useFailingAutomations } from '../lib/schedules-status';
 import '../styles/connectors.css';
+
+export { useFailingAutomations };
 
 /**
  * Automations that keep failing, above the Needs you inbox. Their automatic
  * runs already wait longer between tries; Run now tries once more, Turn off stops it.
  */
-export function NeedsYouAutomations({ automations }: { automations: ScheduledTask[] }) {
+export function NeedsYouAutomations() {
+  const automations = useFailingAutomations();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
   if (automations.length === 0) return null;
