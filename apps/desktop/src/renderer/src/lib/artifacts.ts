@@ -30,6 +30,10 @@ export interface ChatArtifact {
   phase?: string;
   /** Log artifacts: replace the buffer instead of appending. */
   mode?: 'append' | 'replace';
+  /** The tool call that presented this version (a republish is a new call). */
+  presentedBy?: string;
+  /** Fences: the turn and fence index, stable while the fence streams in and after it is stored. */
+  anchor?: string;
 }
 
 const FENCE_RE = /```([a-zA-Z0-9_+-]*)[^\n]*\n([\s\S]*?)(?:```|$)/g;
@@ -199,10 +203,21 @@ export function mergeAppendableArtifact(prev: ChatArtifact, next: ChatArtifact):
   };
 }
 
+/**
+ * Which turn a fence belongs to: when its first part started. The same while
+ * the turn streams and after it is stored (parts keep `startedAt`), unlike the
+ * `live` / `msg-N` id prefixes. Undefined for an old message without parts.
+ */
+export function fenceTurnKey(parts: MessagePart[] | undefined): string | undefined {
+  const started = parts?.find((part) => typeof part.startedAt === 'number')?.startedAt;
+  return started == null ? undefined : `t${started}`;
+}
+
 /** Extract fenced artifacts from markdown agent text. */
 export function extractFenceArtifacts(
   text: string,
   idPrefix = 'fence',
+  turnKey?: string,
 ): ChatArtifact[] {
   if (!text || !text.includes('```')) return [];
   const out: ChatArtifact[] = [];
@@ -251,6 +266,7 @@ export function extractFenceArtifacts(
       language: lang,
       content,
       source: 'fence',
+      ...(turnKey ? { anchor: `${turnKey}:${index}` } : {}),
     });
     index += 1;
   }
@@ -483,6 +499,7 @@ export function extractToolArtifacts(
         status: parseLogStatus(record.status) ?? parseLogStatus(input?.status),
         phase: str(record.phase) ?? str(input?.phase),
         mode,
+        presentedBy: part.id,
       });
     }
   }
@@ -504,7 +521,7 @@ export function extractArtifacts(
       ?.filter((p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text')
       .map((p) => p.text)
       .join('\n\n') || text;
-  const fromFences = extractFenceArtifacts(textSource, idPrefix);
+  const fromFences = extractFenceArtifacts(textSource, idPrefix, fenceTurnKey(parts));
   // Prefer tool artifacts; append fence ones that aren't already covered by tool content.
   const toolContents = new Set(fromTools.map((a) => a.content.trim()));
   const fences = fromFences.filter((a) => !toolContents.has(a.content.trim()));

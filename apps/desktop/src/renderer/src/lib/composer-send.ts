@@ -41,7 +41,6 @@ export type ComposerSendInput = {
   setDismissedPlanQuestionsId: (signature: string) => void;
   setPendingAttachments: Dispatch<SetStateAction<ThreadAttachment[]>>;
   setPendingFollowUps: Dispatch<SetStateAction<PendingFollowUp[]>>;
-  suppressArtifactAutoOpen: MutableRefObject<boolean>;
   setBusy: Dispatch<SetStateAction<boolean>>;
   onRefresh: () => void;
   clearPendingSend: () => void;
@@ -176,7 +175,6 @@ async function deliverSend(input: ComposerSendInput, text: string): Promise<'ok'
   const snapshotAttachments = [...(input.attachments ?? [])];
   beginPendingSend(input, text, snapshotAttachments);
   clearComposerIfUnchanged(input, text);
-  input.suppressArtifactAutoOpen.current = false;
   if (!input.followUpBusy) input.setBusy(true);
   try {
     await window.sideboard.sendToThread(input.threadId, text);

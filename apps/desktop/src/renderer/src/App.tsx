@@ -77,6 +77,7 @@ import {
   subscribeChatSeen,
   unreadWorktreeKey,
 } from './lib/unread-worktrees';
+import { loadChatPaneLedgers } from './lib/right-pane-ledger';
 import { useNeedsYouCount, useNeedsYouReviews } from './lib/needs-you-reviews';
 import { reviewRequestedChatIds } from './lib/home-board';
 import { readWorktreeSort, writeWorktreeSort } from './lib/worktree-sort';
@@ -901,6 +902,11 @@ export function App() {
   useEffect(() => {
     setOpenFilePath(null);
   }, [selectedId]);
+
+  // Each chat's side column (open tabs, closes) restores from this once it is read.
+  useEffect(() => {
+    void loadChatPaneLedgers();
+  }, []);
 
   // Seen marks are shared with the phone (core store/chat-seen.ts). Load them,
   // re-render on change, and refresh when the window comes back (the phone

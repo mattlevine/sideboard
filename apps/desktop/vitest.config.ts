@@ -21,6 +21,8 @@ export default defineConfig({
       '@sideboard/usage-on-limit': core('store/usage-on-limit.ts'),
       '@sideboard/app-theme': core('store/app-theme.ts'),
       '@sideboard/context-estimate': core('composer/context-estimate.ts'),
+      // Tests only: compaction's archive must keep what the side column reopens.
+      '@sideboard/context-compact': core('composer/context-compact.ts'),
       '@sideboard/worktree-labels': core('git/worktree-labels.ts'),
       '@sideboard/brightsy-targets': core('agents/brightsy-targets.ts'),
       '@sideboard/gh-errors': core('git/gh-errors.ts'),

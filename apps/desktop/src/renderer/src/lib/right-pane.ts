@@ -7,6 +7,7 @@ import {
 import {
   extractArtifacts,
   extractToolArtifacts,
+  fenceTurnKey,
   flattenToolInput,
   latestArtifact,
   mergeAppendableArtifact,
@@ -80,6 +81,10 @@ export interface SchemaPaneContent {
   /** Inline record for form mode. */
   record?: SchemaRecord;
   source: 'fence' | 'tool';
+  /** The tool call that presented this version (a republish is a new call). */
+  presentedBy?: string;
+  /** Fences: the turn and fence index (see `fenceTurnKey`). */
+  anchor?: string;
 }
 
 export type FilesDatasourceKind = 'brightsy' | 'memory';
@@ -92,6 +97,8 @@ export interface FilesPaneContent {
   datasource: FilesDatasourceKind;
   path?: string;
   source: 'fence' | 'tool';
+  /** The tool call that presented this version (a republish is a new call). */
+  presentedBy?: string;
 }
 
 export type DocumentPaneContent = ChatArtifact & { pane: 'document' };
@@ -245,6 +252,7 @@ export function extractFilesPanes(parts: MessagePart[] | undefined): FilesPaneCo
       datasource,
       path: str(merged.path),
       source: 'tool',
+      presentedBy: part.id,
     });
   }
   return out;
@@ -252,8 +260,30 @@ export function extractFilesPanes(parts: MessagePart[] | undefined): FilesPaneCo
 
 const SCHEMA_FENCE_RE = /```schema[^\n]*\n([\s\S]*?)(?:```|$)/gi;
 
+/** Id prefix for a turn's ```schema fences, from its document prefix (`fence`, `live`, `msg-N`). */
+function schemaFencePrefix(idPrefix: string): string {
+  return idPrefix
+    .replace(/^fence/, 'schema-fence')
+    .replace(/^live$/, 'schema-live')
+    .replace(/^msg-/, 'schema-msg-');
+}
+
+/** Text a turn's fences are read from: its text parts, else the flat text. */
+function fenceText(text: string, parts: MessagePart[] | undefined): string {
+  return (
+    parts
+      ?.filter((p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text')
+      .map((p) => p.text)
+      .join('\n\n') || text
+  );
+}
+
 /** Extract ```schema fences (JSON payload matching present_schema shape). */
-export function extractSchemaFencePanes(text: string, idPrefix = 'schema-fence'): SchemaPaneContent[] {
+export function extractSchemaFencePanes(
+  text: string,
+  idPrefix = 'schema-fence',
+  turnKey?: string,
+): SchemaPaneContent[] {
   if (!text || !/```schema/i.test(text)) return [];
   const out: SchemaPaneContent[] = [];
   let match: RegExpExecArray | null;
@@ -281,7 +311,14 @@ export function extractSchemaFencePanes(text: string, idPrefix = 'schema-fence')
         input: asRecord(parsed) ?? { title: 'Schema', mode: 'table', datasource: 'inline' },
       },
     ];
-    out.push(...extractSchemaPanes(fakeParts).map((p) => ({ ...p, source: 'fence' as const })));
+    out.push(
+      ...extractSchemaPanes(fakeParts).map((p) => ({
+        ...p,
+        source: 'fence' as const,
+        presentedBy: undefined,
+        ...(turnKey ? { anchor: `${turnKey}:s${index}` } : {}),
+      })),
+    );
     index += 1;
   }
   return out;
@@ -301,13 +338,7 @@ export function extractRightPaneContents(
   }
   const schemas = [
     ...toolPanes,
-    ...extractSchemaFencePanes(
-      parts
-        ?.filter((p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text')
-        .map((p) => p.text)
-        .join('\n\n') || text,
-      idPrefix.replace('fence', 'schema-fence'),
-    ),
+    ...extractSchemaFencePanes(fenceText(text, parts), schemaFencePrefix(idPrefix), fenceTurnKey(parts)),
   ];
   const docs = extractArtifacts(text, parts, idPrefix, options);
   return [...schemas, ...docs];
@@ -450,13 +481,7 @@ export function latestRightPaneContent(
   }
   const panes = [
     ...toolPanes,
-    ...extractSchemaFencePanes(
-      parts
-        ?.filter((p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text')
-        .map((p) => p.text)
-        .join('\n\n') || text,
-      idPrefix.replace(/^fence/, 'schema-fence').replace(/^live$/, 'schema-live').replace(/^msg-/, 'schema-msg-'),
-    ),
+    ...extractSchemaFencePanes(fenceText(text, parts), schemaFencePrefix(idPrefix), fenceTurnKey(parts)),
   ];
   if (panes.length) return panes[panes.length - 1]!;
   return latestArtifact(text, parts, idPrefix, options);

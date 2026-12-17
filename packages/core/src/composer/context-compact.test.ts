@@ -492,6 +492,23 @@ describe('context compact', () => {
     ]);
   });
 
+  it('keeps calls that presented a side column pane, so the Artifacts menu can reopen them', () => {
+    const ts = '2026-12-01T00:00:00.000Z';
+    const present = {
+      type: 'tool' as const,
+      id: 'toolu_report',
+      name: 'mcp__sideboard__present_artifact',
+      status: 'done' as const,
+      input: { artifact_id: 'report', title: 'Report', type: 'markdown', content: '# Report' },
+    };
+    const read = { type: 'tool' as const, id: 't1', name: 'Read', status: 'done' as const, result: 'SECRET-TOOL-BODY' };
+    const [archived] = messagesForCompactArchive([msg('agent', 'Here it is.', { ts, parts: [read, present] })]);
+    expect(archived?.parts).toEqual([present]);
+    expect(JSON.stringify(archived)).not.toContain('SECRET-TOOL-BODY');
+    // A turn whose only output was the pane still archives it.
+    expect(compactArchiveProse(msg('agent', '', { ts, parts: [present] }))?.parts).toEqual([present]);
+  });
+
   it('maybeCompactContext keeps compacted turns for search, not the session seed', async () => {
     const messages = fatThread(20, 6_000);
     const marker = 'UNIQUE-SEARCH-PHRASE';

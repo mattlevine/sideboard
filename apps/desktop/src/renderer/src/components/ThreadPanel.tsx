@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import type {
@@ -39,7 +40,6 @@ import {
   addOpeningPane,
   latestShowPlanSignature,
   renameOpenPane,
-  restoredRightPaneSession,
   turnOpeningPanes,
   sameRightPane,
   showPlanOpenSignature,
@@ -51,14 +51,22 @@ import {
   type SchemaPaneContent,
 } from '../lib/right-pane';
 import {
-  getClosedRightPane,
   getRememberedRightPaneSession,
-  isRightPaneSuppressed,
+  liftRightPaneClose,
   rememberClosedRightPane,
   rememberRightPaneSession,
   reopenRightPane,
-  setRightPaneSuppressed,
+  restoreRightPaneSession,
 } from '../lib/right-pane-memory';
+import {
+  chatPaneEntries,
+  chatPaneLedgersLoaded,
+  isPaneClosed,
+  mayAutoOpen,
+  onChatPaneLedgersLoaded,
+  paneKey,
+} from '../lib/right-pane-ledger';
+import { EarlierArtifactsButton } from './EarlierArtifactsButton';
 import { forwardOccupancyTokens, threadHasCompactedContext } from '@sideboard/context-estimate';
 import {
   contextMeterTooltip,
@@ -468,8 +476,6 @@ export function ThreadPanel({
   const workspaceRef = useRef<HTMLDivElement>(null);
   const prevRightTabCount = useRef(0);
   const [filePicker, setFilePicker] = useState<RightColumnFilePicker | null>(null);
-  /** After the user closes the pane, skip auto-open until a different artifact. */
-  const suppressArtifactAutoOpen = useRef(isRightPaneSuppressed(thread.id));
   /** Last show_plan result already opened, so a refresh does not restore a closed tab. */
   const showPlanSigRef = useRef('');
 
@@ -1402,7 +1408,6 @@ export function ThreadPanel({
       setDismissedPlanQuestionsId,
       setPendingAttachments,
       setPendingFollowUps,
-      suppressArtifactAutoOpen,
       setBusy,
       onRefresh,
       clearPendingSend,
@@ -1841,7 +1846,6 @@ export function ThreadPanel({
   }, [chatSearchOpen, chatSearchHitCount, chatSearchQuery]);
 
   function openRightPane(next: RightPaneContent) {
-    suppressArtifactAutoOpen.current = false;
     setRightSession((prev) => reopenRightPane(thread.id, prev, next));
     onShowChat?.();
   }
@@ -1851,38 +1855,26 @@ export function ThreadPanel({
     setFilePicker((fp) => (fp?.returnTabId === id ? null : fp));
     setRightSession((prev) => {
       if (!prev) return prev;
-      const closed = prev.tabs.find((t) => t.id === id) ?? null;
+      const closed = prev.tabs.find((t) => t.id === id);
+      if (closed) rememberClosedRightPane(thread.id, closed);
       const tabs = prev.tabs.filter((t) => t.id !== id);
-      if (!tabs.length) {
-        rememberClosedRightPane(thread.id, closed);
-        suppressArtifactAutoOpen.current = true;
-        rememberRightPaneSession(thread.id, null);
-        return null;
-      }
+      if (!tabs.length) return rememberRightPaneSession(thread.id, null);
       const activeId =
         prev.activeId === id ? tabs[tabs.length - 1]!.id : prev.activeId;
-      const session = { tabs, activeId };
-      rememberRightPaneSession(thread.id, session);
-      return session;
+      return rememberRightPaneSession(thread.id, { tabs, activeId });
     });
   }
 
   function activateRightTab(id: string) {
     setRightSession((prev) => {
       if (!prev) return prev;
-      const session = { ...prev, activeId: id };
-      rememberRightPaneSession(thread.id, session);
-      return session;
+      return rememberRightPaneSession(thread.id, { ...prev, activeId: id });
     });
   }
 
   function updateSchemaTab(next: SchemaPaneContent) {
     setRightSession((prev) => {
-      if (!prev) {
-        const session = { tabs: [next], activeId: next.id };
-        rememberRightPaneSession(thread.id, session);
-        return session;
-      }
+      if (!prev) return rememberRightPaneSession(thread.id, { tabs: [next], activeId: next.id });
       const tabs = prev.tabs.map((t) => {
         if (t.id === next.id) return next;
         if (t.id === prev.activeId && isSchemaPane(t) && !prev.tabs.some((x) => x.id === next.id)) {
@@ -1890,9 +1882,7 @@ export function ThreadPanel({
         }
         return t;
       });
-      const session = { tabs, activeId: next.id };
-      rememberRightPaneSession(thread.id, session);
-      return session;
+      return rememberRightPaneSession(thread.id, { tabs, activeId: next.id });
     });
   }
 
@@ -1924,8 +1914,7 @@ export function ThreadPanel({
         const activeFiles = filesTabs.find((t) => t.id === prev.activeId);
         if (activeFiles) filesTab = activeFiles;
       }
-      const session = { tabs: nextTabs, activeId: filesTab.id };
-      rememberRightPaneSession(thread.id, session);
+      const session = rememberRightPaneSession(thread.id, { tabs: nextTabs, activeId: filesTab.id });
       if (opts.picker) {
         setFilePicker({
           request: opts.picker,
@@ -1967,12 +1956,12 @@ export function ThreadPanel({
   // full transcript replaces the slim list row: a pane presented a few turns
   // back (the Lead's show_plan) is only in the full transcript.
   const transcriptLoaded = !thread.listPreview;
+  /** What this chat had open last time is read at startup; restore waits for it. */
+  const ledgerLoaded = useSyncExternalStore(onChatPaneLedgersLoaded, chatPaneLedgersLoaded);
+  const restoreReady = transcriptLoaded && ledgerLoaded;
   /** First open of this chat this session (ThreadPanel is keyed by chat). */
-  const firstOpen = useRef(
-    getRememberedRightPaneSession(thread.id) === undefined && !isRightPaneSuppressed(thread.id),
-  );
+  const firstOpen = useRef(getRememberedRightPaneSession(thread.id) === undefined);
   useLayoutEffect(() => {
-    suppressArtifactAutoOpen.current = isRightPaneSuppressed(thread.id);
     showPlanSigRef.current = latestShowPlanSignature(thread.messages);
     const remembered = getRememberedRightPaneSession(thread.id);
     if (remembered !== undefined) {
@@ -1982,32 +1971,45 @@ export function ThreadPanel({
       setRightSession(remembered);
       return;
     }
-    const session =
-      suppressArtifactAutoOpen.current || !transcriptLoaded
-        ? null
-        : restoredRightPaneSession(thread.messages);
+    // Last time's open tabs (closes and retirements kept), once the full transcript is here.
+    const session = restoreReady
+      ? restoreRightPaneSession(thread.id, [
+          ...(thread.compactedMessages ?? []),
+          ...thread.messages,
+        ])
+      : null;
     prevRightTabCount.current = session?.tabs.length ?? 0;
-    if (session) {
-      applyFirstOpenSplit();
-      rememberRightPaneSession(thread.id, session);
-    }
+    if (session) applyFirstOpenSplit();
     setRightSession(session);
-  }, [thread.id, transcriptLoaded]); // intentionally not thread.messages — avoid resetting form on each turn update
+  }, [thread.id, restoreReady]); // intentionally not thread.messages — avoid resetting form on each turn update
 
   // The plan this chat owns joins once, after the restore, unless the person
   // closed the column for this chat (the header Plan button still reopens it).
   // A set_plan retitle renames its open tab.
   useEffect(() => {
-    if (!transcriptLoaded || planPane === undefined) return;
+    if (!restoreReady || planPane === undefined) return;
     const opening = firstOpen.current;
     firstOpen.current = false;
-    if (!planPane || (opening && isRightPaneSuppressed(thread.id))) return;
+    if (!planPane || (opening && isPaneClosed(thread.id, planPane))) return;
     setRightSession((prev) => {
       const next = opening ? addOpeningPane(prev, planPane) : renameOpenPane(prev, planPane);
-      if (next !== prev) rememberRightPaneSession(thread.id, next);
-      return next;
+      return next !== prev ? rememberRightPaneSession(thread.id, next) : prev;
     });
-  }, [thread.id, transcriptLoaded, planPane]);
+  }, [thread.id, restoreReady, planPane]);
+
+  // Everything this chat presented that is not in the column now (closed or retired).
+  const paneEntries = useMemo(
+    () =>
+      transcriptLoaded
+        ? chatPaneEntries([...(thread.compactedMessages ?? []), ...thread.messages])
+        : [],
+    [transcriptLoaded, thread.messages, thread.compactedMessages],
+  );
+  const earlierPanes = useMemo(() => {
+    const shown = new Set((rightSession?.tabs ?? []).map(paneKey));
+    if (planPane) shown.add(paneKey(planPane));
+    return paneEntries.filter((entry) => !shown.has(entry.key));
+  }, [paneEntries, rightSession, planPane]);
 
   useLayoutEffect(() => {
     const n = rightSession?.tabs.length ?? 0;
@@ -2023,48 +2025,47 @@ export function ThreadPanel({
   useEffect(() => {
     if (!chatViewOpen) return;
 
+    // A pane the person closed opens again only for a newer version of it.
+    const allowed = (pane: RightPaneContent) => mayAutoOpen(thread.id, pane);
+
     if (showStreaming) {
       const planPanes = showPlanPanes(liveParts);
-      const candidate = latestRightPaneContent(liveOutput, liveParts, 'live');
+      const latest = latestRightPaneContent(liveOutput, liveParts, 'live');
+      const candidate = latest && allowed(latest) ? latest : null;
       const sig = showPlanOpenSignature(liveParts);
       const fresh = sig !== '' && sig !== showPlanSigRef.current;
-      const focus = candidate ?? (fresh ? planPanes[planPanes.length - 1] : null);
-      if (!focus && planPanes.length === 0) return;
-      if (focus && suppressArtifactAutoOpen.current) {
-        const closed = getClosedRightPane(thread.id);
-        if (closed && sameRightPane(closed, focus)) return;
-        suppressArtifactAutoOpen.current = false;
-        setRightPaneSuppressed(thread.id, false);
-      }
+      const shown = fresh ? planPanes.filter(allowed) : planPanes;
+      if (!candidate && shown.length === 0) return;
       if (fresh) showPlanSigRef.current = sig;
+      for (const pane of fresh ? [...shown, candidate] : [candidate]) {
+        if (pane) liftRightPaneClose(thread.id, pane);
+      }
       setRightSession((prev) => {
-        let next = applyShownPanes(prev, planPanes, fresh ? 'insert' : 'update');
+        let next = applyShownPanes(prev, shown, fresh ? 'insert' : 'update');
         if (candidate) {
           next = upsertRightPaneTab(next?.tabs ?? [], candidate, {
             activate: false,
             activeId: next?.activeId,
           });
         }
-        if (!next) return prev;
-        rememberRightPaneSession(thread.id, next);
-        return next;
+        if (!next || next === prev) return prev;
+        return rememberRightPaneSession(thread.id, next);
       });
       return;
     }
 
     let freshOpening: RightPaneContent[] | null = null;
     let freshSig = '';
-    if (!suppressArtifactAutoOpen.current) {
-      for (let i = thread.messages.length - 1; i >= 0; i--) {
-        const m = thread.messages[i];
-        if (m?.role !== 'agent') continue;
-        const sig = showPlanOpenSignature(m.parts);
-        if (sig && sig !== showPlanSigRef.current) {
-          freshOpening = turnOpeningPanes(m, i);
-          freshSig = sig;
-        }
-        break;
+    for (let i = thread.messages.length - 1; i >= 0; i--) {
+      const m = thread.messages[i];
+      if (m?.role !== 'agent') continue;
+      const sig = showPlanOpenSignature(m.parts);
+      if (sig && sig !== showPlanSigRef.current) {
+        freshOpening = turnOpeningPanes(m, i).filter(allowed);
+        freshSig = sig;
+        for (const pane of freshOpening) liftRightPaneClose(thread.id, pane);
       }
+      break;
     }
 
     setRightSession((prev) => {
@@ -2084,22 +2085,19 @@ export function ThreadPanel({
         if (m?.role !== 'agent') continue;
         const candidate = latestRightPaneContent(m.text, m.parts, `msg-${i}`);
         if (!candidate) {
-          if (next !== prev && next) rememberRightPaneSession(thread.id, next);
-          return next;
+          return next !== prev ? rememberRightPaneSession(thread.id, next) : next;
         }
         const settled = finalizeRightPaneAfterStream(candidate, m.parts);
         const liveIdx = findLiveTabReplaceIndex(next.tabs, settled);
         if (liveIdx < 0) {
-          if (next !== prev && next) rememberRightPaneSession(thread.id, next);
-          return next;
+          return next !== prev ? rememberRightPaneSession(thread.id, next) : next;
         }
         const session = upsertRightPaneTab(next.tabs, settled, {
           activate: false,
           activeId: next.activeId,
           replaceId: next.tabs[liveIdx]!.id,
         });
-        rememberRightPaneSession(thread.id, session);
-        return session;
+        return rememberRightPaneSession(thread.id, session);
       }
       return next;
     });
@@ -2190,6 +2188,7 @@ export function ThreadPanel({
         rightSidebarToggle={
           <>
             <PlanHeaderButton plan={planPane} showing={rightColumnOpen && rightPane?.id === planPane?.id} onOpen={openRightPane} />
+            <EarlierArtifactsButton entries={earlierPanes} onOpen={openRightPane} />
             {rightSidebarToggle}
           </>
         }
