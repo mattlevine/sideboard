@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -141,19 +141,11 @@ describe('the host Sprite’s scripts (§21.24)', () => {
     expect(setup).not.toMatch(/bwrap|bubblewrap/); // S3b runs as root through sudo: no user namespaces
   });
 
-  it('the setup’s sudoers rule parses with the real visudo, and admits exactly the launcher with no arguments', () => {
-    // Run only where the original visudo exists (Linux CI with sudo installed); on a Mac there is none.
-    let visudo = '';
-    try {
-      visudo = execFileSync('sh', ['-c', 'command -v visudo'], { encoding: 'utf8' }).trim();
-    } catch {
-      return;
-    }
-    if (!visudo) return;
-    const dir = mkdtempSync(join(tmpdir(), 'sbsp-sudoers-'));
-    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    writeFileSync(join(dir, 'rule'), `${CONNECTOR_SUDOERS.join('\n')}\n`, { mode: 0o440 });
-    expect(() => execFileSync(visudo, ['-cf', join(dir, 'rule')], { stdio: 'pipe' })).not.toThrow();
+  it('the setup’s sudoers rule parses with the real visudo (the original sudo’s; on stdin, so a test file’s owner does not matter)', () => {
+    const visudo = ['/usr/sbin/visudo', '/usr/bin/visudo'].find((p) => existsSync(p));
+    if (!visudo) return; // no original sudo here (sudo-rs has none)
+    const r = spawnSync(visudo, ['-cf', '-'], { input: `${CONNECTOR_SUDOERS.join('\n')}\n`, encoding: 'utf8' });
+    expect({ status: r.status, out: `${r.stdout}${r.stderr}`.trim() }).toMatchObject({ status: 0 });
   });
 
   it('the launcher drops to sideboard with no groups, without no_new_privs (S3b’s launcher is reached through setuid sudo), and passes the platform CA paths sudo dropped, only those that exist (SP check H-3, in-process half)', () => {
