@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Thread, ThreadMessage } from '../types/thread.js';
 import { GLOBAL_WORKSPACE_ID } from './global-workspace.js';
-import { isInterruptedToolResult } from './history-interrupts.js';
+import { isDeliberateStop, isInterruptedToolResult, isStoppedTurn } from './history-interrupts.js';
 import { threadsDir } from './paths.js';
 import { listThreads } from './thread-store.js';
 
@@ -51,10 +51,13 @@ export interface HistorySignalsDigest {
   until: string;
   scanned: { chats: number; messages: number; runLogs: number };
   /**
-   * Tool results a person's Stop or mid-turn message caused. Not friction a
-   * Sideboard fix removes, so they are counted here instead of as signals.
+   * Tool results a person's Stop, a deliberate stop, or a mid-turn message
+   * caused. Not friction a Sideboard fix removes, so they are counted here
+   * instead of as signals.
    */
   interrupts: number;
+  /** Chats stopped on purpose (Stop, `stop_chat`, `force_stop`): counted here, not as failed chats. */
+  stops: number;
   signals: HistorySignal[];
 }
 
@@ -189,6 +192,7 @@ type Bucket = Omit<HistorySignal, 'chats'> & { chatIds: Set<string> };
 class SignalCollector {
   private readonly buckets = new Map<string, Bucket>();
   interrupts = 0;
+  stops = 0;
 
   add(
     key: string,
@@ -279,10 +283,11 @@ function collectMessage(
   }
 
   if (message.role !== 'agent') return;
+  const stoppedTurn = isStoppedTurn(thread, message, next);
   for (const [index, part] of (message.parts ?? []).entries()) {
     if (part.type !== 'tool' || part.status !== 'error') continue;
     const raw = extractErrorText(part.result);
-    if (isInterruptedToolResult(raw, message, index, next)) {
+    if (isInterruptedToolResult(raw, message, index, next, stoppedTurn)) {
       collector.interrupts += 1;
       continue;
     }
@@ -310,7 +315,10 @@ function collectThreadState(
   const base = { chatId: thread.id, title: thread.title ?? '', repo: repoOf(thread) };
 
   const lastError = thread.lastError?.trim();
-  if (lastError || thread.status === 'error' || thread.status === 'broken') {
+  if (isDeliberateStop(thread)) {
+    // Its lastError is the stop's reason, not a failure. A crash stop still counts below.
+    collector.stops += 1;
+  } else if (lastError || thread.status === 'error' || thread.status === 'broken') {
     const line = headline(lastError ?? '') || thread.status;
     const norm = normalizeSignalText(line);
     collector.add(
@@ -396,6 +404,7 @@ export function digestHistorySignals(input: DigestHistorySignalsInput): HistoryS
     until: new Date(untilMs).toISOString(),
     scanned: { chats, messages, runLogs },
     interrupts: collector.interrupts,
+    stops: collector.stops,
     signals: collector.ranked(input.limit ?? HISTORY_SIGNALS_LIMIT_DEFAULT),
   };
 }
@@ -453,7 +462,12 @@ export function formatHistorySignals(digest: HistorySignalsDigest): string {
     `Local history ${day(digest.since)} → ${day(digest.until)}: ${chats} chats, ${messages} messages, ${runLogs} run logs`,
   ];
   if (digest.interrupts > 0) {
-    lines.push(`Skipped ${plural(digest.interrupts, 'tool call')} a person interrupted (Stop or a mid-turn message); not counted as errors.`);
+    lines.push(
+      `Skipped ${plural(digest.interrupts, 'tool call')} a person interrupted (Stop, stop_chat, or a mid-turn message); not counted as errors.`,
+    );
+  }
+  if (digest.stops > 0) {
+    lines.push(`Skipped ${plural(digest.stops, 'chat')} stopped on purpose (Stop, stop_chat, force_stop); not counted as failed chats.`);
   }
   if (digest.signals.length === 0) {
     lines.push('No recurring friction in this window.');
