@@ -29,6 +29,8 @@ export type QueuedSend = { opId: string; text: string; at: number };
 export type Chat = {
   chatId: string;
   title: string;
+  /** The title is the first message's opening, not one a sender gave: it never becomes the workspace's title (S3b, §17.2). */
+  autoTitle?: boolean;
   state: 'open' | 'archived';
   owner: string | null;
   turns: Turn[];

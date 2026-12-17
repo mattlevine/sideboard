@@ -56,6 +56,9 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
     for (const c of goneConnectors) host.audit('secret-revoked', { id: c.id, name: c.name, project: c.project, version: 1 });
     if (goneConnectors.length > 0) host.workspaceHooks?.revoked(goneConnectors.map((c) => ({ project: c.project, name: c.name })));
   }
+  // S3b (§17.5): every revoke-connector is marked in the connector's store and fsynced here, before
+  // the log-ack that follows this merge is signed; in-flight calls of that grant answer 401.
+  host.connector?.applyLog();
   const effective = host.logEntries.filter((e) => state.valid.has(e.id) && isRevocation(e.kind)).map((e) => e.id);
   const known = host.appliedIds();
   const fresh = effective.filter((id) => !known.has(id));
@@ -80,12 +83,14 @@ export function lockNow(host: CloudHost) {
   } catch {
     // No readable vault: nothing to revoke.
   }
+  // S3b: every assistant grant revoked and the connector's tunnel closed, before the statement says so (§17.5).
+  const connector = host.connector?.lock() ?? { grantsRevoked: 0, tunnelClosed: true };
   host.store.wipeSecrets();
   host.mcpBroker?.grantsDropped(grants);
   host.store.markLocked();
   resolveCards(host, 'locked');
   if (!ledgerFind(host.ledger, 'lock').length) host.appendLedger('lock', { lockIds: host.state.lockIds.join(',') });
-  host.audit('locked', { lockIds: host.state.lockIds, machinesStopped, vaultDeleted: true, upstreamRevocations: grants.length });
+  host.audit('locked', { lockIds: host.state.lockIds, machinesStopped, vaultDeleted: true, upstreamRevocations: grants.length, connectorGrantsRevoked: connector.grantsRevoked, tunnelClosed: connector.tunnelClosed });
   const body = {
     kind: 'lock-confirm' as const,
     host: host.identity.publicKey,
@@ -95,6 +100,7 @@ export function lockNow(host: CloudHost) {
     machinesStopped,
     vaultDeleted: true,
     upstreamRevocations: grants.length,
+    connector,
     answering: false as const,
     time: host.now(),
     ...(host.spritesStack ? { macHalf: 'sprites' as const } : {}),

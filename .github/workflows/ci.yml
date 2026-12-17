@@ -75,6 +75,8 @@ jobs:
         run: node scripts/cloud-sec/checks.mjs --slice s3 --out .context/cloud-sec/s3-checks.md src/cloud
       - name: Sprites provider checks (fake Sprites; §21.13)
         run: node scripts/cloud-sec/checks.mjs --slice spc --out .context/cloud-sec/sp-checks.md src/cloud/sprites src/cloud/workspace/sprites-workspace.test.ts
+      - name: S3b checks (assistants on the cloud host)
+        run: node scripts/cloud-sec/checks.mjs --slice s3b-b --out .context/cloud-sec/s3b-checks.md
       - name: Checklist tables
         if: always()
         run: |
@@ -82,6 +84,7 @@ jobs:
           cat .context/cloud-sec/s2-checks.md >> "$GITHUB_STEP_SUMMARY" || true
           cat .context/cloud-sec/s3-checks.md >> "$GITHUB_STEP_SUMMARY" || true
           cat .context/cloud-sec/sp-checks.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat .context/cloud-sec/s3b-checks.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

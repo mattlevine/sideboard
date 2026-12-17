@@ -31,6 +31,8 @@ export type LockConfirm = {
   machinesStopped: number;
   vaultDeleted: boolean;
   upstreamRevocations: number;
+  /** S3b (§17.5): "tunnel closed, grants revoked", host-confirmed. Absent from hosts before S3b. */
+  connector?: { grantsRevoked: number; tunnelClosed: boolean };
   answering: false;
   time: number;
   /** `sprites`: the stack's Sprites credentials end only on the Mac, with its Fly login (§21.22a). */

@@ -331,7 +331,7 @@ export class HostWorkspaces {
       }
       const entry = host.journal.append(e.kind, { ...body, workspace: ws }, e.id);
       applyWorkspaceEntry(this.rows, entry);
-      if (e.kind === 'row' && typeof body.title === 'string') host.machines.update(ws, { title: String(body.title).slice(0, 200) });
+      if (e.kind === 'row' && typeof body.title === 'string' && body.autoTitle !== true) host.machines.update(ws, { title: String(body.title).slice(0, 200) }); // never a chat's auto title (S3b, §17.2)
       host.machines.update(ws, { lastActivity: host.now() });
     }
   }

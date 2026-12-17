@@ -34,11 +34,30 @@ export type JournalClient = {
 export type CatchUpResult = { path: 'pages' | 'snapshot'; applied: number; snapshotReason?: string };
 
 /** What a card shows beside its signed fields (S3: "Allow `<tool>` on `<server>`?"); never signed. */
-function displayOf(raw: unknown): { title: string; detail?: string } | null {
+function displayOf(raw: unknown): HostCard['display'] | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = raw as Record<string, unknown>;
   if (typeof d.title !== 'string') return null;
-  return { title: d.title.slice(0, 200), ...(typeof d.detail === 'string' ? { detail: d.detail.slice(0, 400) } : {}) };
+  const consent = consentOf(d.consent);
+  return { title: d.title.slice(0, 200), ...(typeof d.detail === 'string' ? { detail: d.detail.slice(0, 400) } : {}), ...(consent ? { consent } : {}) };
+}
+
+/** S3b: a consent card's display (never signed): exactly three codes, the redirect host, how the app was identified, its own name. */
+function consentOf(raw: unknown): NonNullable<HostCard['display']>['consent'] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const c = raw as Record<string, unknown>;
+  const strs = (v: unknown, max: number, n: number) => (Array.isArray(v) && v.length <= n && v.every((x) => typeof x === 'string' && x.length <= max) ? (v as string[]) : null);
+  const codes = strs(c.codes, 16, 3);
+  if (!codes || codes.length !== 3 || typeof c.redirectHost !== 'string' || typeof c.clientName !== 'string') return null;
+  if (c.verification !== 'cimd' && c.verification !== 'dcr') return null;
+  return {
+    codes,
+    redirectHost: c.redirectHost.slice(0, 253),
+    verification: c.verification,
+    clientName: c.clientName.slice(0, 80),
+    scopes: strs(c.scopes, 64, 8) ?? [],
+    projectNames: strs(c.projectNames, 80, 64) ?? [],
+  };
 }
 
 function card(e: JournalEntry): HostCard {

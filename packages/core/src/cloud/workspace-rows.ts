@@ -66,7 +66,8 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
   const chatId = str(b.chatId, 64);
   switch (e.kind) {
     case 'row':
-      if (typeof b.title === 'string') row.title = str(b.title);
+      // A chat's auto title (its first message's opening) is not the workspace's title (S3b, §17.2), on the host or a client.
+      if (typeof b.title === 'string' && b.autoTitle !== true) row.title = str(b.title);
       if (typeof b.machine === 'string') row.machine = str(b.machine, 40);
       if (typeof b.setup === 'string') row.setup = str(b.setup, 40);
       if (b.archiving === true && row.lifecycle === 'live') row.lifecycle = 'archiving';

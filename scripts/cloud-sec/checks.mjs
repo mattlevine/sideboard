@@ -23,6 +23,11 @@
  * halves that prove it locally (in-process, Docker, the fake Fly) and, when
  * the rest needs a real Fly account, what only the fixture can show. Such a
  * row reads "partial (needs Fly)", never "pass".
+ *
+ * S3b (`--slice s3b-a` … `s3b-d`, or `s3b` for the whole stack) has 14 rows,
+ * tagged `(s3b check N…)`, with `partial: <reason>` as above. Each row names
+ * the stacked PR that completes it (S3B_OWNER); an earlier PR reports it as
+ * "not in this slice". Row 14 needs S4 and is never S3b's.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -42,11 +47,13 @@ const S2 = slice.startsWith('s2');
 const S3 = slice === 's3';
 /** `--slice spa|spb|spc`: the Sprites provider's table (§21.13) from tests tagged `(SP check S2-2, <half>)`. */
 const SP = /^sp[abc]$/.test(slice);
+/** `--slice s3b-b` (or `s3b`): S3b's checklist (§16 S3b, checks 1–14). */
+const S3B = slice === 's3b' || slice.startsWith('s3b-');
 /** `--s2 s2a --s2-out file`: the S2 table from the same run as S1's (CI runs the Docker e2es once). */
 const s2Also = S2 ? null : flag('--s2');
 const s2Out = flag('--s2-out');
 const files = args.filter((a, i) => !a.startsWith('--') && !['--out', '--slice', '--s2', '--s2-out'].includes(args[i - 1]));
-const targets = files.length > 0 ? files : S2 || S3 || SP ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
+const targets = files.length > 0 ? files : S3B ? ['src/cloud', 'src/relay/edge-http-cloud.test.ts'] : S2 || S3 || SP ? ['src/cloud'] : ['src/cloud', 'src/relay/cloud-relay.test.ts', 'src/relay/cloud-relay-review.test.ts', 'src/relay/cloud-evidence.test.ts', 'src/remote/phone-cloud.test.ts'];
 
 /** Checks whose full proof needs more than one place; the row passes only with every half. */
 const HALVES = {
@@ -95,6 +102,7 @@ for (const file of results.testResults ?? []) {
 const TAG_S1 = /\(checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
 const TAG_S2 = /\(S2 checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
 const TAG_S3 = /\(s3 checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
+const TAG_S3B = /\(s3b checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;
 const TAG = S2 ? TAG_S2 : TAG_S1;
 function collect(tag) {
   const byCheck = new Map();
@@ -187,6 +195,46 @@ if (SP) {
   }
   process.exit(spFailed ? 1 : 0);
 }
+
+/**
+ * S3b's fourteen rows. The stacked PR that completes each (a: relay, b: host
+ * connector, c: child, launcher and edge e2e, d: desktop, phone and the Lead's
+ * companion). Row 14 is S4's (transcripts after egress rules).
+ */
+const S3B_OWNER = { 1: 's3b-c', 2: 's3b-b', 3: 's3b-b', 4: 's3b-b', 5: 's3b-c', 6: 's3b-b', 7: 's3b-c', 8: 's3b-c', 9: 's3b-b', 10: 's3b-c', 11: 's3b-b', 12: 's3b-d', 13: 's3b-b', 14: 'S4' };
+const S3B_ORDER = ['s3b-a', 's3b-b', 's3b-c', 's3b-d'];
+function s3bReport(out) {
+  const at = slice === 's3b' ? S3B_ORDER.length - 1 : S3B_ORDER.indexOf(slice);
+  const rowsByCheck = collect(TAG_S3B);
+  const lines = ['| Check | Result | Covered by |', '|---|---|---|'];
+  let bad = run.status !== 0;
+  for (let n = 1; n <= 14; n++) {
+    const rows = rowsByCheck.get(n) ?? [];
+    const passing = rows.filter((r) => r.status === 'passed');
+    const reasons = [...new Set(passing.filter((r) => r.scope.startsWith('partial:')).map((r) => r.scope.slice('partial:'.length).trim()))];
+    const full = passing.some((r) => !r.scope.startsWith('partial:'));
+    const owner = S3B_OWNER[n];
+    const ours = S3B_ORDER.includes(owner) && S3B_ORDER.indexOf(owner) <= at;
+    let result;
+    if (rows.some((r) => r.status === 'failed')) result = 'FAIL';
+    else if (!ours) result = passing.length ? `partial so far (completed in ${owner})${reasons.length ? `: ${reasons.join('; ')}` : ''}` : `not in ${slice} (${owner})`;
+    else if (passing.length === 0) result = 'MISSING';
+    else if (full) result = reasons.length ? `pass, with a known gap: ${reasons.join('; ')}` : 'pass';
+    else result = `partial: ${reasons.join('; ')}`;
+    if (result === 'FAIL' || result === 'MISSING') bad = true;
+    const covered = [...new Set(rows.map((r) => `${r.status === 'passed' ? '✓' : r.status === 'failed' ? '✗' : '(not run)'} \`${r.file.split('/').pop()}\` ${r.title.replace(TAG_S3B, '').trim()}`))].join('<br>');
+    lines.push(`| ${n} | ${result} | ${covered || '—'} |`);
+  }
+  const table = lines.join('\n');
+  console.log(`\n${table}\n`);
+  if (out) {
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, `${table}\n`);
+  }
+  return bad;
+}
+
+if (S3B) process.exit(s3bReport(outPath) ? 1 : 0);
 
 const lines = ['| Check | Result | Covered by |', '|---|---|---|'];
 let failed = run.status !== 0;

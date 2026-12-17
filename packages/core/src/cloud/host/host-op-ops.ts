@@ -152,6 +152,21 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     host.reply(channel, result(receipt));
     return;
   }
+  if (kind === 'assistants') {
+    // S3b: Settings → Cloud → Assistants, from any of the person's enrolled devices (never an assistant).
+    const p = (payload ?? {}) as Record<string, unknown>;
+    const change = {
+      ...(typeof p.on === 'boolean' ? { on: p.on } : {}),
+      ...(Array.isArray(p.projects) ? { projects: p.projects.filter((x): x is string => typeof x === 'string').slice(0, 256) } : {}),
+      ...(typeof p.dailyCreates === 'number' ? { dailyCreates: p.dailyCreates } : {}),
+    };
+    void host.connector.change(change, row.client!).then((r) => {
+      const receipt: Receipt = r.ok ? { opId, fp, owner: 'host', state: 'applied', outcome: {}, at } : { opId, fp, owner: 'host', state: 'refused', outcome: { reason: r.reason }, at };
+      host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
+      host.reply(channel, result(receipt));
+    });
+    return;
+  }
   // S2b's workspace operations the cloud host owns (`create`, `wake`): the receipt is written with the effect.
   // A host deployed without `--workspaces` has no hooks: say what to run, not a protocol error (docs/cloud-preview.md).
   if (!host.workspaceHooks && (kind === 'create' || kind === 'wake')) return refuse(NO_WORKSPACES_REASON);
@@ -205,12 +220,17 @@ function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId:
     pending,
   });
   if (!checked.ok) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: checked.reason }, at });
+  // S3b: an expired consent, or an assistant's card signed by anyone but a phone, is refused before any receipt applies.
+  const gate = host.connector?.precommit(card, checked.signer);
+  if (gate) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: gate }, at });
   // First valid answer wins: the journal records it, then the receipt.
   resolveCard(host, card.askId, row.client!, { decision: checked.decision, opId });
   host.audit('card-answered', { askId: card.askId, kind: card.kind, decision: checked.decision, client: row.client, opId });
   save({ opId, fp, owner: 'host', state: 'applied', outcome: { decision: checked.decision, askId: card.askId }, at });
   // After the commit: an mcp-write answer releases (or refuses) the call it holds.
   host.mcpBroker.cardAnswered(card, checked.payload, checked.signer);
+  // S3b: a consent, or an assistant's merge or archive ask, takes effect only here, after the commit.
+  if (card.kind === 'connector-consent' || card.kind === 'merge' || card.kind === 'archive') host.connector?.cardAnswered(card, checked.payload, checked.signer);
 }
 
 export async function handleOpStatus(host: CloudHost, channel: string, message: AppMessage): Promise<void> {
