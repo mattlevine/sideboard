@@ -15,7 +15,7 @@ import { bundleDigest, uploadBundle } from './template-setup.js';
  * |--------------------------------|----------------------------------------------------------------------------|
  * | createApp                      | create it: `auto_idle: false`, URL sprite/admins, its spend limit, no labels |
  * | set/unset/listSecrets          | `/etc/sideboard/host-env.json` (0400 root), through the root-only env tool  |
- * | createVolume / listVolumes     | its own disk (`/data`, 0700 `sbhost`): nothing to create                    |
+ * | createVolume / listVolumes     | its own disk (`/data`, 0700 `sideboard`): nothing to create                    |
  * | createMachine                  | upload the host bundle, check its SHA-256 against the image digest, set up, start `link` |
  * | restartMachine / waitMachine   | restart `link` (the env file is read at each start)                         |
  * | exec                           | the exec API, as root                                                        |
@@ -29,6 +29,7 @@ import { bundleDigest, uploadBundle } from './template-setup.js';
 
 export const HOST_BUNDLE_IMAGE = 'sideboard-cloud-host-bundle';
 const BUNDLE_PATH = '/tmp/sideboard-cloud-host.tgz';
+const SETUP_PATH = '/tmp/sideboard-host-setup.sh';
 /** The description of the short-lived org token this adapter holds; `status`'s token audit knows it. */
 export const hostAccessDescription = (stack: string) => `sideboard ${stack} host access`;
 
@@ -170,7 +171,9 @@ export class SpritesHostFly implements FlyApi {
     if (hostBundleImage(bytes) !== spec.image) throw new Error(`the host bundle for ${release} is ${hostBundleImage(bytes)}, not the pinned ${spec.image}`);
     const api = await this.api();
     const sha256 = await uploadBundle(api, this.name, bytes, BUNDLE_PATH);
-    const r = await this.root(['sh', '-c', hostSetupScript({ path: BUNDLE_PATH, sha256 })], 600_000);
+    // Through a file: the exec API refuses any argument over 8,192 bytes (measured, 400 `invalid_argv`). No secret is in it.
+    await api.writeFile(this.name, SETUP_PATH, hostSetupScript({ path: BUNDLE_PATH, sha256 }), '0700');
+    const r = await this.root(['sh', SETUP_PATH], 600_000);
     if (r.exitCode !== 0 || !r.stdout.includes('host-ready')) throw new Error(`the host setup failed: ${(r.stderr || r.stdout).slice(-300)}`);
     await this.envTool('apply', { env: spec.env });
     await api.putService(this.name, HOST_LINK_SERVICE, linkService(release, spec.image));

@@ -3419,11 +3419,11 @@ The question was whether the cloud host itself can run on a Sprite, reached by i
    - The name is outside `<stack>-ws-`. No stack token can therefore start, stop, exec into, checkpoint or suspend it, and nothing in the VM holds a token that can.
    - The host runs the same code as the image (`startCloudHostFromEnv`). It ships as the `apps/cloud-host` bundle, whose SHA-256 the Mac checks on the Sprite before anything runs, as the template does. Upgrade uploads the next bundle and restarts the service; `/data` stays.
 2. **Setup, as root, at every boot.**
-   - The host runs as uid `sbhost`, never `sprite`, which has passwordless sudo.
-   - nftables drops `sbhost`'s traffic to `198.18.0.0/15`: the control API could suspend or checkpoint the host. The rules are lost on a cold start, so the `link` service's root wrapper reinstalls them on every start, before it starts the host.
-   - `/data` is 0700 `sbhost`.
+   - The host runs as uid `sideboard` 10001, as on the cloud host image, never `sprite`, which has passwordless sudo. (The first build used `sbhost` 10020; S3b's launcher and sudoers name `sideboard`, §21.24b.)
+   - nftables drops `sideboard`'s and `connector`'s traffic to `198.18.0.0/15`: the control API could suspend or checkpoint the host. The rules are lost on a cold start, so the `link` service's root wrapper reinstalls them on every start, before it starts the host.
+   - `/data` is 0700 `sideboard`.
 3. **Credentials.**
-   - The env that was Fly secrets is written by the Mac through the API to `/etc/sideboard/host.env` (0400 root), which the wrapper reads before dropping to `sbhost`.
+   - The env that was Fly secrets is written by the Mac through the API to `/etc/sideboard/host.env` (0400 root), which the wrapper reads before dropping to `sideboard`.
    - That covers the vault key, the three Sprites tokens, the enrollment values and `SIDEBOARD_CLOUD_SPRITES`.
    - It is not in the service env, because the API returns that in plain text on `GET /services`, and a checkpoint holds both anyway.
    - The invariant: **the host Sprite has no checkpoint and is never suspended**, so no copy of `/data`, that file or tmpfs is at rest anywhere but the live disk.
@@ -3472,8 +3472,8 @@ Code: `sprites/host-sprite.ts` (setup, wrapper, launcher, env tool, grant, postu
 - **The host Sprite.**
   - Created with `auto_idle: false` and caps of 2 GiB and 2 vCPU (billed on use).
   - URL `sprite`/`admins`, no labels, and its own spend limit, sent in an update of its own: the API refuses a spend limit combined with any other field (400 `spend_limit_cannot_be_combined_with_other_fields`, fixture run 1).
-  - The root wrapper reinstalls the `sbhost` firewall and closes the control socket on every start.
-  - The launcher drops to `sbhost` with no groups and no new privileges. It passes the egress CA paths only if they exist.
+  - The root wrapper reinstalls the firewall for `sideboard` and `connector`, closes the control socket, and makes `/etc/resolv.conf` a regular file, on every start.
+  - The launcher drops to `sideboard` with no groups. It does not set no_new_privs, because S3b's launcher is reached through setuid `sudo`. It passes the egress CA paths only if they exist.
 - **Credentials.**
   - The env file is `{version, env, secrets}`, 0400 root. A root-only tool changes it: `names`, `env`, or `apply` of a patch file, which it deletes on read. Values travel only from the Mac to the Sprite.
   - Nothing is ever put in a service env.
@@ -3493,9 +3493,10 @@ Code: `sprites/host-sprite.ts` (setup, wrapper, launcher, env tool, grant, postu
 |---|---|
 | H-1 | `hostPosture` is clean, and a stranger's GET of the host's URL is refused |
 | H-2 | The host ran the whole run with no stop or wake and no checkpoint; its cost per hour |
-| H-3 | The host runs as uid 10020. The env file is `400 root`, and `sbhost` cannot read it. `sbhost` cannot reach `sprite.internal`. No credential is in the services API's answer. The host's egress is recorded |
+| H-3 | The host runs as uid 10001 (`sideboard`; 10020 in runs 1–6). The env file is `400 root`, and the host's uid cannot read it or reach `sprite.internal`. No credential is in the services API's answer. The host's egress is recorded |
 | H-4 | From a workspace, the router answers `sideboard` and `egress` and never `agent`. From a Sprite without the stack's label, the name resolves but the router never answers |
 | H-5 | The Mac's Lock deleted the link grant and left the host cold |
+| H-6 | The host Sprite is ready for S3b's launcher. The original sudo is setuid. `sideboard` and `connector` have no other groups. `resolv.conf` is a file. Root holds the five capability bits and can make a mount and pid namespace with a fresh `/proc`. Every mount can be remounted read-only. The connector uid reaches DNS and the internet but not `sprite.internal` (run 7 onward; in run 6 this row was the bubblewrap probe) |
 
 What the runs found, each fixed with a test that fails without the fix:
 1. **Run 1:** the spend-limit rule above.
@@ -3524,36 +3525,73 @@ What the runs found, each fixed with a test that fails without the fix:
 
 **Spend for this change:** 6.25¢ for the spike and 5.91¢ for the five fixture runs (0.03, 0.92, 1.67, 1.54 and 1.75), plus under 0.1¢ for the bundle check: about 12.2¢ in all, at list prices.
 
-### 21.24b The host Sprite and S3b's sandbox (2026-12-16)
+### 21.24b The host Sprite and S3b's connector (2026-12-16)
 
-S3b's connector runs in a bubblewrap sandbox under `setpriv`, so the host Sprite must carry both tools and allow user namespaces. Measured on a throwaway Sprite (Ubuntu 26.04.1, kernel `6.1.189-s2`, no AppArmor user-namespace restriction):
+S3b's connector child (#627: `apps/cloud-host/connector-launch.sh`, `cloud/host/connector-launch.ts`) is launched as root through one `sudo` rule. The launcher makes mount and pid namespaces with `unshare` and drops to uid `connector` with `setpriv`. It needs no user namespaces and no bubblewrap. The host Sprite provides what the cloud host image does (`sprites/host-sprite.ts`):
 
-- **User namespaces work for a non-root uid.** `unshare --user --map-root-user` as uid 10020 ran.
-- **A fresh `/proc` did not, at first.** bwrap with a new pid namespace failed with `Can't mount proc on /newroot/proc: Operation not permitted`, as `unshare --pid --mount-proc` did. bwrap without a fresh proc worked.
-  - The cause is the platform's tmpfs over the file `/proc/sys/kernel/random/boot_id`. While a file under `/proc` is overmounted, the kernel does not count `/proc` as fully visible, and it refuses a new proc mount in a user namespace. The binfmt_misc mount sits on an empty directory, which the kernel allows.
-- **The fix, in a private mount namespace only.** Root unmounts that overmount there and then starts bwrap as a non-root uid. The sandbox then had its own user, pid, ipc and uts namespaces and a fresh `/proc`, and its egress worked. The host's uid-based nftables rule still applied inside it: a blocked address got 000. The Sprite's own mount namespace kept the platform's mount.
+| S3b needs | The host Sprite |
+|---|---|
+| uid `sideboard` 10001 runs the host | Created by the setup; the launcher runs the host as `sideboard`, with no groups, from `/app/dist/index.js` |
+| uid `connector` 10004:10004, home `/nonexistent`, `nologin`, no other groups | Created by the setup, which checks `id` gives `10004:10004:10004` |
+| `/usr/local/bin/sideboard-connector-launch` 0755 root | Installed from the bundle's `connector-launch.sh` (`pnpm deploy` of `apps/cloud-host` carries it, measured) |
+| `/etc/sudoers.d/sideboard-connector` 0440, the three lines | Written exactly, checked by `visudo -cf` before it replaces anything. A bundle without the launcher gets neither file |
+| `/app/dist/connector-child.cjs` | In the bundle; the setup stops if the launcher is there but the child is not |
+| `/usr/bin/sudo` setuid root | A Sprite's `/usr/bin/sudo` is **sudo-rs 0.2.13** (measured), which lacks `-C` and `closefrom_override`. The setup installs the original sudo (1.9.17) and selects it with `update-alternatives`, then checks both its version and the setuid bit. The platform's own rule (`sprite ALL=(ALL) NOPASSWD:ALL`) keeps working |
+| No `no_new_privs` on the host | The host's launcher no longer sets it: setuid `sudo` would not elevate under it. The host's only sudo right is the one rule |
+| `unshare`, `setpriv`, `mount`, `umount`, `mknod`, `awk`, `env`, `sh`, `node` | Checked by the setup. Nothing is installed at run time |
+| `/tmp`, `/dev`, `/proc` and `/sys`; `/etc/resolv.conf` in the root filesystem | The mount points are checked. On a Sprite, `/etc/resolv.conf` is a **link into `/.fly/run`** (measured), which the launcher hides, so the wrapper replaces it with a copy at every boot |
+| Root with CAP_SYS_ADMIN, MKNOD, SETUID, SETGID and SETPCAP; mount and pid namespaces; no seccomp or LSM in the way | Root in the Sprite's VM; fixture row H-6 checks the capability bits and makes a mount and pid namespace with a fresh `/proc` |
+| Egress: relay HTTPS, ACME through the relay, the edge's WSS, and DNS | The host Sprite has no network policy, so egress is direct. The firewall drops `sideboard`'s and `connector`'s traffic to `198.18.0.0/15` (the control API and any service grant) and to the 6PN, and nothing else |
 
-What SP-e does with this (`sprites/host-sprite.ts`):
-1. **The host's setup installs `bubblewrap`** (`setpriv` and `unshare` come with util-linux) and checks all three exist.
-2. **The root wrapper starts the host in that private mount namespace**, after the firewall: `unshare --mount --propagation private` removes the `boot_id` overmount there, then execs the launcher. The host and every child it starts, the connector's sandbox included, can mount a fresh `/proc`.
-3. **The setup fails closed.** Unless `sbhost` can start a bwrap sandbox with its own user, pid and proc namespaces inside that namespace (`SANDBOX_PROBE`), it stops before `host-ready`. A host that S3b could not sandbox is never deployed.
-4. **Fixture row H-6.** From root on the live host Sprite, `nsenter` into the host process's mount namespace and start that sandbox as uid 10020. As the control, the same command in the Sprite's default namespace must fail.
+**Paths for S3b to hide in the child's namespace:**
+- `/data`: the host's data, as on the image.
+- `/etc/sideboard`: 0700 root, holding `host-env.json` (0400 root), the host's env with the vault key and the Sprites tokens.
+- `/.sprite`: the Sprite's control socket `/.sprite/api.sock`, plus `bin` and `log`. The wrapper makes the socket 0600 root at every boot.
+- `/.fly`: `AGENTS.md`, `bin`, `etc` and `run`, which holds the platform's `resolv.conf`.
 
-**Run 6 (`sbsp-cf85e6`): 37 of 37 rows pass, for 1.58¢.** H-6 was `host-ns: uid=10020 pids=5` (a fresh proc showing only the sandbox's own processes). The default namespace gave `Can't mount proc on /newroot/proc`, as expected for the control. The host's setup, including its fail-closed probe, ran on a real Sprite. Teardown was verified.
+The control API is also reachable over the network as `sprite.internal`. For the connector uid, the firewall refuses that.
 
-The connector's own uid and its launch belong to S3b (`serve-cloud.ts`'s connector launcher), and SP-e changes neither. Its uid goes in `HOST_CHILD_UIDS` (`sprites/host-sprite.ts`), which is empty until S3b fixes its name and number. For each child uid listed there:
-- the setup creates it, with no login and no home;
-- the wrapper's firewall drops its traffic to the service proxy and the control API, exactly as for `sbhost`;
-- the setup fails closed unless that uid passes the same bubblewrap probe.
+**S3b check 5 on a real host Sprite (2026-12-16).**
+- **Setup.** S3b's bundle from #627 was deployed by SP-e's adapter and set up in 131 s. The setup installed the launcher, the exact sudoers rule (`sudo -l` lists only it) and the child.
+- **The probes.** The driver ran as `sideboard` exactly as `isolatedLauncher()` spawns the launcher, and the probes of `connector-isolation-e2e.test.ts` ran as root over the exec API.
+- **As shipped, the launcher fails closed:** `writable mounts left: /run`.
+  - A Sprite stacks two tmpfs mounts at `/run` (mount ids 42 and 46), and three proc mounts at `/proc`.
+  - The remount loop works by path, so it reaches only the top `/run`. The hidden one stays `rw` in `/proc/self/mountinfo`, and the inventory refuses it.
+  - **The change S3b needs:** the inventory judges only the visible (last-mounted) entry at each mount point. The hidden one cannot be reached by path.
+- **With that one line changed** (on the test Sprite only, not in any product code), every probe passed:
+  - the environment held only `PATH` and `CONNECTOR_IPC_FD=3`;
+  - fd 3 was the only socket, and fds 0–2 were `/dev/null`;
+  - uid and gid were 10004 four times each, with no groups, `NoNewPrivs` 1, and all capability sets zero;
+  - the `/data` canaries were unreadable inside and outside the child's namespace, and so was `/etc/sideboard/host-env.json`;
+  - `/.sprite/api.sock` was visible in the child's namespace but refused (EACCES). **S3b should still hide `/.sprite`**, as it does `/.fly`;
+  - the visible writable mounts were only the child's own `/proc`, `/dev` and `/tmp`; `/data` and `/.fly` were empty tmpfs, and `/dev` held the six standard nodes;
+  - the child's pid namespace held only itself;
+  - DNS and the internet worked from the child (200), and `sprite.internal` did not (000);
+  - a second launch with an unnamed mount exited 78, and the first child kept running;
+  - `sudo` refused anything but the launcher with no arguments.
+- **What the run found in SP-e, now fixed:**
+  - The exec API refuses any argument over **8,192 bytes** (`invalid_argv`; measured, 8,192 runs and 8,193 fails), so the setup now goes through a file. The fake platform enforces the same limit.
+  - The wrapper's DNAT rule sat in a `${DIAL:+…}` expansion, and the new uid set's braces ended it early. nft got a broken ruleset and `set -e` stopped the wrapper before the socket `chmod`, so the connector reached the control API and the socket. The rule is now built in a variable, and its test runs the wrapper through `/bin/sh` instead of a regex.
 
-Root, `sprite`, `sbhost` and the workspace uids are refused, as are numbers outside 10021–10099.
+**Run 7 (`sbsp-217904`): 37 of 37 rows pass on real Sprites, for 1.74¢.** H-6 saw:
+- sudo `1.9.17p2`, `-rwsr-xr-x`;
+- `sideboard` 10001 and `connector` 10004, each with only its own group;
+- `resolv.conf` a regular file;
+- root's `CapEff` `000001ffffffffff`;
+- a fresh pid namespace with 3 processes;
+- every mount remounted read-only with 0 failures;
+- the connector uid with internet 200, DNS working, and the control API at 000.
+
+The host came up in 23 s.
+
+The bubblewrap measurements from earlier the same day are not used: S3b runs as root and needs no user namespaces. One finding stays true for any future user-namespace sandbox. A user namespace cannot mount a fresh `/proc` on a Sprite while the platform's tmpfs over `/proc/sys/kernel/random/boot_id` is there.
 
 ### 21.24c Decisions: the host's cost, and idle stop (approved 2026-12-16)
 
 **1. A Sprites stack's host is a Sprite, at about $12 a month instead of $2.34.**
 - **Decision.** The host runs on `<stack>-host` with `auto_idle: false`. A Machines stack keeps its $2.34 Machine host.
 - **What it costs.**
-  - The spike's quiet window measured $12.19 a month, and the fixture runs measured $13.89–$15.79 with setup included.
+  - The spike's quiet window measured $12.19 a month, and the fixture runs measured $13.89–$19.39 with setup included.
   - About three quarters of it is memory in use (about 0.6 GiB, the VM included). Storage writes are about $3.
   - A smaller VM did not help: 0.5 GiB halved the memory and nearly tripled the writes ($13.10).
 - **Why it is worth that:**

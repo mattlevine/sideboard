@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -9,7 +9,7 @@ import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprite
 import { hostGuest } from '../testing/sprites-host-guest.js';
 import { SPRITE_CA_ENV } from '../workspace/sprites-supervisor.js';
 import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
-import { ensureLinkGrant, SANDBOX_PROBE, sandboxProbe, hostEnvToolScript, hostLauncherScript, hostPosture, hostSetupScript, hostWrapperScript, HOST_ENV_PATH, HOST_UID, linkGrant } from './host-sprite.js';
+import { CONNECTOR_LAUNCH, CONNECTOR_SUDOERS, CONNECTOR_SUDOERS_PATH, CONNECTOR_UID, ensureLinkGrant, hostEnvToolScript, hostLauncherScript, hostPosture, hostSetupScript, hostWrapperScript, HOST_ENV_PATH, HOST_UID, linkGrant } from './host-sprite.js';
 import { bundleDigest } from './template-setup.js';
 import { SpritesHttp } from './sprites-http.js';
 
@@ -25,6 +25,37 @@ let cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c();
 });
+
+/**
+ * The wrapper as a shell runs it (a regex standing in for the shell once hid a broken expansion): `nft` is a stub
+ * that reports the platform's DNAT port and records the ruleset it is given; the socket, resolv.conf and the final
+ * exec point into a temp dir. Returns the ruleset nft received and what ran after it.
+ */
+function runWrapper(): { ruleset: string; ran: string; sockMode: string; resolv: { link: boolean; body: string } } {
+  const dir = mkdtempSync(join(tmpdir(), 'sbsp-wrapper-'));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'nft'), `#!/bin/sh\nif [ "$1" = list ]; then echo '  chain output { type nat hook output priority -100; ip daddr 198.18.0.0/15 dnat to 127.0.0.1:44199 }'; else cat > ${join(dir, 'ruleset')}; fi\n`, { mode: 0o755 });
+  mkdirSync(join(dir, 'sprite'));
+  writeFileSync(join(dir, 'sprite', 'api.sock'), '', { mode: 0o666 });
+  mkdirSync(join(dir, 'flyrun'));
+  writeFileSync(join(dir, 'flyrun', 'resolv.conf'), 'nameserver 127.0.0.1\n');
+  symlinkSync(join(dir, 'flyrun', 'resolv.conf'), join(dir, 'resolv.conf'));
+  const script = hostWrapperScript()
+    .replaceAll('/.sprite/api.sock', join(dir, 'sprite', 'api.sock'))
+    .replaceAll('/.fly/run/resolv.conf', join(dir, 'flyrun', 'resolv.conf'))
+    .replaceAll('/etc/resolv.conf', join(dir, 'resolv.conf'))
+    .replace(/^exec \/usr\/local\/bin\/node .*$/m, `echo EXEC > ${join(dir, 'ran')}`);
+  writeFileSync(join(dir, 'wrapper.sh'), script);
+  execFileSync('/bin/sh', [join(dir, 'wrapper.sh')], { env: { PATH: `${bin}:/usr/bin:/bin` } });
+  return {
+    ruleset: readFileSync(join(dir, 'ruleset'), 'utf8'),
+    ran: existsSync(join(dir, 'ran')) ? readFileSync(join(dir, 'ran'), 'utf8').trim() : '',
+    sockMode: (statSync(join(dir, 'sprite', 'api.sock')).mode & 0o777).toString(8),
+    resolv: { link: lstatSync(join(dir, 'resolv.conf')).isSymbolicLink(), body: readFileSync(join(dir, 'resolv.conf'), 'utf8') },
+  };
+}
 
 describe('the host Sprite’s scripts (§21.24)', () => {
   it('the env tool merges a patch, deletes it, keeps the file 0400, and never prints a value (run for real) (SP check H-3, in-process half)', () => {
@@ -56,71 +87,91 @@ describe('the host Sprite’s scripts (§21.24)', () => {
     expect(JSON.parse(run('names')).version).toBe(2);
   });
 
-  it('the host uid reaches nothing behind the platform’s service proxy or control API, on every boot; the rest of its traffic is untouched (SP check H-3, in-process half)', () => {
-    const script = hostWrapperScript();
-    const body = script.slice(script.indexOf('<<EOF_NFT\n') + 10, script.indexOf('\nEOF_NFT'));
-    const rules = body.replace(/\$\{DIAL:\+(.*)\}/, (_m, line: string) => line.replace('$DIAL', '44199'));
-    const sbhost = (daddr: string, dport: number, more: object = {}) => verdict(rules, { uid: HOST_UID, daddr, dport, proto: 'tcp', ...more });
+  it('the host uid reaches nothing behind the platform’s service proxy or control API, on every boot; the rest of its traffic is untouched; run by a real shell (SP check H-3, in-process half)', () => {
+    const w = runWrapper();
+    const host = (daddr: string, dport: number, more: object = {}) => verdict(w.ruleset, { uid: HOST_UID, daddr, dport, proto: 'tcp', ...more });
     // sprite.internal (suspend, checkpoint) and any service grant, by their original destination before the DNAT.
-    expect(sbhost('127.0.0.1', 44199, { origDaddr: '198.18.0.2', origDport: 80 })).toBe('drop');
-    expect(sbhost('198.18.0.7', 8791)).toBe('drop');
-    expect(sbhost('127.0.0.1', 44199)).toBe('drop'); // the DNAT target straight
-    expect(sbhost('fdaa::3', 53)).toBe('drop');
+    expect(host('127.0.0.1', 44199, { origDaddr: '198.18.0.2', origDport: 80 })).toBe('drop');
+    expect(host('198.18.0.7', 8791)).toBe('drop');
+    expect(host('127.0.0.1', 44199)).toBe('drop'); // the DNAT target straight, through the line built from the stub's port
+    expect(host('fdaa::3', 53)).toBe('drop');
     // The relay, the edge, the Sprites API: allowed. Root (the wrapper) keeps the control socket's network.
-    expect(sbhost('3.231.209.127', 443)).toBe('accept');
-    expect(verdict(rules, { uid: 0, daddr: '127.0.0.1', dport: 44199, proto: 'tcp', origDaddr: '198.18.0.2', origDport: 80 })).toBe('accept');
-    expect(script.indexOf('nft -f -')).toBeLessThan(script.indexOf('exec unshare --mount'));
-    expect(script).toContain('chmod 0600 /.sprite/api.sock');
-    expect(rules).not.toMatch(/\blog\b/); // the Sprite kernel has no nft log (phase 3)
+    expect(host('3.231.209.127', 443)).toBe('accept');
+    expect(verdict(w.ruleset, { uid: 0, daddr: '127.0.0.1', dport: 44199, proto: 'tcp', origDaddr: '198.18.0.2', origDport: 80 })).toBe('accept');
+    // Everything after the firewall ran: the socket closed to all but root, then the host.
+    expect(w.sockMode).toBe('600');
+    expect(w.ran).toBe('EXEC');
+    expect(w.ruleset).not.toMatch(/\blog\b/); // the Sprite kernel has no nft log (phase 3)
   });
 
-  it('the host and its children run where bubblewrap can mount a fresh /proc: a private mount namespace without the boot_id overmount, entered after the firewall (SP check H-6, in-process half)', () => {
-    const w = hostWrapperScript();
-    const last = w.trim().split('\n').at(-1)!;
-    expect(last).toMatch(/^exec unshare --mount --propagation private -- sh -c 'umount \/proc\/sys\/kernel\/random\/boot_id 2>\/dev\/null; exec "\$@"' sideboard-host \/usr\/local\/bin\/node /);
-    expect(w.indexOf('nft -f -')).toBeLessThan(w.indexOf('unshare --mount'));
-    const setup = hostSetupScript({ path: '/tmp/sideboard-cloud-host.tgz', sha256: bundleDigest(Buffer.from('b')) });
-    expect(setup).toContain('apt-get install -y -q --no-install-recommends bubblewrap');
-    expect(setup).toContain('for tool in bwrap setpriv unshare;');
-    // Fails closed before host-ready unless sbhost can start a sandbox with its own user, pid and proc, in that namespace.
-    const probe = setup.indexOf(SANDBOX_PROBE);
-    expect(probe).toBeGreaterThan(0);
-    expect(probe).toBeLessThan(setup.indexOf('echo host-ready'));
-    expect(SANDBOX_PROBE).toMatch(/^unshare --mount .* setpriv --reuid=10020 .* bwrap --unshare-user --unshare-pid .* --proc \/proc /);
-  });
-
-  it('a child uid (S3b’s connector) is created without a login, firewalled like sbhost, and must pass the sandbox probe; reserved names and numbers are refused (SP check H-6, in-process half)', () => {
-    const child = [{ name: 'connector', uid: HOST_UID + 1 }];
-    const setup = hostSetupScript({ path: '/tmp/sideboard-cloud-host.tgz', sha256: bundleDigest(Buffer.from('b')) }, child);
-    expect(setup).toContain(`useradd --system --uid ${HOST_UID + 1} --gid connector --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin connector`);
-    const probe = setup.indexOf(sandboxProbe(HOST_UID + 1));
-    expect(probe).toBeGreaterThan(setup.indexOf(SANDBOX_PROBE));
-    expect(probe).toBeLessThan(setup.indexOf('echo host-ready'));
-    const w = hostWrapperScript(child);
-    const rules = w.slice(w.indexOf('<<EOF_NFT\n') + 10, w.indexOf('\nEOF_NFT')).replace(/\$\{DIAL:\+(.*)\}/, (_m, line: string) => line.replace('$DIAL', '44199'));
-    for (const uid of [HOST_UID, HOST_UID + 1]) expect(verdict(rules, { uid, daddr: '127.0.0.1', dport: 44199, proto: 'tcp', origDaddr: '198.18.0.2', origDport: 80 })).toBe('drop');
-    expect(verdict(rules, { uid: HOST_UID + 1, daddr: '3.231.209.127', dport: 443, proto: 'tcp' })).toBe('accept'); // the edge tunnel dials out
-    // With no child listed, nothing changes for sbhost.
-    expect(hostWrapperScript([])).toBe(hostWrapperScript());
-    for (const bad of [[{ name: 'sprite', uid: HOST_UID + 1 }], [{ name: 'connector', uid: 0 }], [{ name: 'connector', uid: 10002 }], [{ name: 'a', uid: HOST_UID + 1 }, { name: 'b', uid: HOST_UID + 1 }]]) {
-      expect(() => hostSetupScript({ path: '/tmp/x.tgz', sha256: bundleDigest(Buffer.from('b')) }, bad)).toThrow(/reserved|must be in|twice|invalid/);
+  it('the connector’s uid is firewalled like the host’s, and /etc/resolv.conf becomes a regular file before the host starts (S3b); run by a real shell (SP check H-6, in-process half)', () => {
+    const w = runWrapper();
+    for (const uid of [HOST_UID, CONNECTOR_UID]) {
+      expect(verdict(w.ruleset, { uid, daddr: '127.0.0.1', dport: 44199, proto: 'tcp', origDaddr: '198.18.0.2', origDport: 80 })).toBe('drop');
+      expect(verdict(w.ruleset, { uid, daddr: '127.0.0.1', dport: 44199, proto: 'tcp' })).toBe('drop');
+      expect(verdict(w.ruleset, { uid, daddr: '3.231.209.127', dport: 443, proto: 'tcp' })).toBe('accept'); // relay, ACME, the edge tunnel
+      expect(verdict(w.ruleset, { uid, daddr: '127.0.0.1', dport: 53, proto: 'udp' })).toBe('accept'); // the platform resolver
     }
+    // The platform's link into /.fly/run (which the connector's launcher hides) is replaced by a copy, before the exec.
+    expect(w.resolv).toEqual({ link: false, body: 'nameserver 127.0.0.1\n' });
+    expect(w.ran).toBe('EXEC');
   });
 
-  it('the launcher drops to sbhost with no groups and no new privileges, and passes the platform CA paths sudo dropped, only those that exist (SP check H-3, in-process half)', () => {
+  it('the setup gives S3b what the host image does: the original sudo, setuid; sideboard 10001 and connector 10004 with no other groups; the launcher and its exact sudoers rule, checked, only from a bundle that has them (SP check H-6, in-process half)', () => {
+    const setup = hostSetupScript({ path: '/tmp/sideboard-cloud-host.tgz', sha256: bundleDigest(Buffer.from('b')) });
+    expect(setup).toContain('update-alternatives --set sudo "$SUDO_WS"');
+    expect(setup).toContain("grep -q '^Sudo version 1\\.'");
+    expect(setup).toContain('[ -u "$(readlink -f /usr/bin/sudo)" ]');
+    expect(setup).toContain(`for spec in sideboard:${HOST_UID}:/data connector:${CONNECTOR_UID}:/nonexistent; do`);
+    expect(setup).toContain('= "$uid:$uid:$uid" ] ||'); // uid:gid:groups, nothing else
+    for (const t of ['setpriv', 'unshare', 'nsenter', 'mount', 'umount', 'mknod', 'awk', 'visudo']) expect(setup).toMatch(new RegExp(`for tool in [^;]*\\b${t}\\b`));
+    expect(CONNECTOR_SUDOERS).toEqual([
+      'Defaults!/usr/local/bin/sideboard-connector-launch closefrom_override',
+      'Defaults!/usr/local/bin/sideboard-connector-launch !requiretty',
+      'sideboard ALL=(root) NOPASSWD: /usr/local/bin/sideboard-connector-launch ""',
+    ]);
+    // Installed only from a bundle that carries the launcher and the child; checked by visudo before it replaces anything.
+    const block = setup.slice(setup.indexOf('if [ -f /app/connector-launch.sh ]'), setup.indexOf('fi\n', setup.indexOf('if [ -f /app/connector-launch.sh ]')));
+    expect(block).toContain('test -f /app/dist/connector-child.cjs ||');
+    expect(block).toContain(`install -o root -g root -m 0755 /app/connector-launch.sh ${CONNECTOR_LAUNCH}`);
+    expect(block.indexOf('visudo -cf')).toBeLessThan(block.indexOf(`mv -f ${CONNECTOR_SUDOERS_PATH}.new ${CONNECTOR_SUDOERS_PATH}`));
+    expect(block).toContain('chmod 0440');
+    expect(block).toContain(`rm -f ${CONNECTOR_LAUNCH} ${CONNECTOR_SUDOERS_PATH}`); // a bundle without them leaves neither
+    expect(setup.indexOf(block)).toBeLessThan(setup.indexOf('echo host-ready'));
+    expect(setup).not.toMatch(/bwrap|bubblewrap/); // S3b runs as root through sudo: no user namespaces
+  });
+
+  it('the setup’s sudoers rule parses with the real visudo, and admits exactly the launcher with no arguments', () => {
+    // Run only where the original visudo exists (Linux CI with sudo installed); on a Mac there is none.
+    let visudo = '';
+    try {
+      visudo = execFileSync('sh', ['-c', 'command -v visudo'], { encoding: 'utf8' }).trim();
+    } catch {
+      return;
+    }
+    if (!visudo) return;
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-sudoers-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, 'rule'), `${CONNECTOR_SUDOERS.join('\n')}\n`, { mode: 0o440 });
+    expect(() => execFileSync(visudo, ['-cf', join(dir, 'rule')], { stdio: 'pipe' })).not.toThrow();
+  });
+
+  it('the launcher drops to sideboard with no groups, without no_new_privs (S3b’s launcher is reached through setuid sudo), and passes the platform CA paths sudo dropped, only those that exist (SP check H-3, in-process half)', () => {
     const l = hostLauncherScript();
-    expect(l).toContain("'--reuid=sbhost', '--regid=sbhost', '--clear-groups', '--no-new-privs'");
+    expect(l).toContain("'--reuid=sideboard', '--regid=sideboard', '--clear-groups', '--',");
+    expect(l).not.toContain('no-new-privs');
+    expect(l).toContain('"/app/dist/index.js"'); // the image's path, which S3b's launcher names
     for (const [k, v] of Object.entries(SPRITE_CA_ENV)) expect(l).toContain(`"${k}":"${v}"`);
     expect(l).toContain('.filter(([, p]) => fs.existsSync(p))'); // the host Sprite has no egress proxy, so no CA file (run 2)
     expect(l).not.toMatch(/uid: 0|spawn\('\/usr\/local\/bin\/node'/); // never the host as root
   });
 
-  it('the setup checks the bundle’s pinned digest first, makes sbhost (never the sudo user), and carries no credential', () => {
+  it('the setup checks the bundle’s pinned digest first, makes sideboard (never the sudo user), and carries no credential', () => {
     const digest = bundleDigest(Buffer.from('host bundle'));
     const script = hostSetupScript({ path: '/tmp/sideboard-cloud-host.tgz', sha256: digest });
     expect(script.split('\n')[2]).toBe(`echo "${digest}  /tmp/sideboard-cloud-host.tgz" | sha256sum -c - >/dev/null`);
-    expect(script).toContain(`useradd --system --uid ${HOST_UID} --gid sbhost`);
-    expect(script).toContain('chown sbhost:sbhost /data && chmod 0700 /data');
+    expect(script).toContain('useradd --system --uid "$uid" --gid "$name" --no-create-home --home-dir "$home" --shell /usr/sbin/nologin "$name"');
+    expect(script).toContain('chown sideboard:sideboard /data && chmod 0700 /data');
     expect(script).toMatch(/chmod 0700 \/etc\/sideboard/);
     expect(script).not.toMatch(/fm2_|FlyV1|sbm_|SIDEBOARD_CLOUD_VAULT_KEY=/);
     expect(() => hostSetupScript({ path: '/tmp/x.tgz', sha256: 'unpinned' })).toThrow(/pinned/);

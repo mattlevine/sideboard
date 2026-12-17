@@ -12,7 +12,8 @@ import type { ExecHandler } from './fake-sprites.js';
  */
 export function hostGuest(): ExecHandler {
   return (s, argv, user) => {
-    const sh = argv[0] === 'sh' && argv[1] === '-c' ? (argv[2] ?? '') : null;
+    // `sh -c <script>`, or `sh <file>` (the setup goes through a file: the exec API caps an argument at 8 KiB).
+    const sh = argv[0] === 'sh' && argv[1] === '-c' ? (argv[2] ?? '') : argv[0] === 'sh' && argv.length === 2 ? (s.disk.get(argv[1]!) ?? null) : null;
     const assemble = sh && /^cat (\S+\.part\d{3}( \S+\.part\d{3})*) \| base64 -d > (\/tmp\/sideboard-cloud-host\.tgz) && rm -f /.exec(sh);
     if (assemble) {
       const parts = assemble[1]!.split(' ');
@@ -27,7 +28,7 @@ export function hostGuest(): ExecHandler {
       const bytes = pinned ? Buffer.from(s.disk.get(pinned[2]!) ?? '', 'base64') : null;
       if (!pinned || !bytes || bundleDigest(bytes) !== pinned[1]) return { exitCode: 1, stdout: '', stderr: 'sha256sum: WARNING: 1 computed checksum did NOT match' };
       s.disk.delete(pinned[2]!);
-      s.disk.set('/app-host/dist/index.js', '');
+      s.disk.set('/app/dist/index.js', '');
       if (!s.disk.has(HOST_ENV_PATH)) s.disk.set(HOST_ENV_PATH, JSON.stringify({ version: 0, env: {}, secrets: {} }));
       return { exitCode: 0, stdout: 'host-ready\n', stderr: '' };
     }

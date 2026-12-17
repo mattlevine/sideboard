@@ -64,10 +64,10 @@ export const SP_CHECKS = {
   // The host on a Sprite (§21.24): replaced X-6 (the public route's restart), which no longer exists.
   'H-1': { owner: 'spc', local: ['fake sprites'], sprites: 'the real host Sprite’s posture: never idle, private URL, no labels, no checkpoint, `link` only, the one grant' },
   'H-2': { owner: 'spc', local: ['fake sprites'], sprites: 'the host Sprite running the whole run with no stop or wake, and its cost per hour' },
-  'H-3': { owner: 'spc', local: ['in-process half'], sprites: 'the host runs as sbhost; the env file is 0400 root; sbhost reaches no control API; no credential in a service env' },
+  'H-3': { owner: 'spc', local: ['in-process half'], sprites: 'the host runs as sideboard (10001); the env file is 0400 root; sideboard reaches no control API; no credential in a service env' },
   'H-4': { owner: 'spc', local: ['in-process half', 'fake sprites'], sprites: 'sideboard and egress reach the link from a workspace, agent never; a Sprite without the label never' },
   'H-5': { owner: 'spc', local: ['fake sprites'], sprites: 'the Mac’s Lock deletes the link grant first and cold-stops the host last' },
-  'H-6': { owner: 'spc', local: ['in-process half'], sprites: 'in the live host’s mount namespace, sbhost starts bubblewrap with its own user, pid and proc (S3b’s connector sandbox); the Sprite’s default namespace cannot' },
+  'H-6': { owner: 'spc', local: ['in-process half'], sprites: 'the host Sprite is ready for S3b’s launcher: the original sudo setuid, sideboard and connector uids, resolv.conf a file, root’s capabilities, a mount and pid namespace with a fresh /proc, every mount remountable read-only, the connector uid online but off the control API' },
   'S4-1': { owner: 'spc', local: ['fake sprites'], sprites: 'the harness through a real Connector' },
   'S4-2': { owner: 'spc', local: ['fake sprites'] },
   'S4-3': { owner: 'spc', local: ['fake sprites'] },

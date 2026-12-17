@@ -14,7 +14,7 @@ import { addPhone, approveAsOwner } from './flows.js';
  * The cloud host of the Sprites fixture (scripts/cloud-sec/sprites-fixture.sh;
  * docs/system/self-hosted-cloud.md §21.13, §21.24), on the stack's host Sprite
  * as the `link` service: installed by the production adapter (host-fly.ts), run
- * by the real wrapper as `sbhost` behind its firewall, with the stack's tokens
+ * by the real wrapper as `sideboard` behind its firewall, with the stack's tokens
  * from the root-only env file. Core's real cloud host, Sprites pool and router
  * on 8791 from this commit, with what the person would supply played
  * in-process: a relay on loopback and the owner's approval with canary keys

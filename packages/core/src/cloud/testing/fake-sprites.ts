@@ -77,6 +77,8 @@ export const IDLE_RATES = { cpuPerSec: 0.005, memoryBytes: 380e6, writesPerSec: 
 export type ExecHandler = (sprite: FakeSprite, argv: string[], user: string) => ExecResult | null;
 
 export const IDLE_MS = 30_000;
+/** The exec API's limit on one argument, in bytes (measured: 8,192 runs, 8,193 is `invalid_argv`). */
+export const EXEC_ARG_MAX = 8192;
 const MAX_HOLD_MS = 3_600_000;
 
 /** Platform presets for `{ include }`: the OS package mirrors a Sprite's `apt-get` uses (Ubuntu 26.04, measured working in phase 3). */
@@ -315,6 +317,8 @@ export class FakeSprites {
 
   exec(t: FakeToken, name: string, argv: string[], user: string): ExecResult {
     this.check(t, 'exec', name);
+    // Measured: any argument over 8,192 bytes is refused (`invalid_argv`, SP-e).
+    if (argv.some((a) => Buffer.byteLength(a) > EXEC_ARG_MAX)) throw new FakeSpritesError(400, { error: { code: 'invalid_argv', message: 'Invalid argv.' } });
     const s = this.get(name);
     this.wake(s);
     s.lastActivity = this.now();

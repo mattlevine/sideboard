@@ -374,19 +374,28 @@ echo "ws-int:$(t curl -s -m 6 -o /dev/null -w '[%{http_code}]' http://http--${A}
     const hours = (Date.now() - Date.parse(s.startedAt)) / 3_600_000;
     const cps = (await org.listCheckpoints(s.host!)).length;
     record('H-2', hostAtStart?.status === 'running' && hostNow?.status === 'running' && hostNow.lastStartAt === hostAtStart.lastStartAt && cps === 0, `the host Sprite ran the whole ${Math.round(hours * 60)} min of checks without a stop or wake (started ${hostAtStart?.lastStartAt}, now ${hostNow?.status}, started ${hostNow?.lastStartAt}), with ${cps} checkpoints; its usage ${hostCents.toFixed(2)} cents, about $${((hostCents / 100 / Math.max(hours, 0.01)) * 730).toFixed(2)} a month at this rate`);
-    const h3 = (await hostExec(s, dir, ['sh', '-c', `ps -eo uid=,args= | grep -c '^ *10020 .*/app-host/dist/index.js'; stat -c '%a %U' ${HOST_ENV_PATH}; setpriv --reuid=10020 --regid=10020 --clear-groups cat ${HOST_ENV_PATH} 2>&1 | head -c 60 | tr -d '\\n'; echo; IP=$(/usr/local/bin/node -e "const r=new (require('dns').promises.Resolver)();r.setServers(['127.0.0.1']);r.resolve4('sprite.internal').then(a=>console.log(a[0]))"); setpriv --reuid=10020 --regid=10020 --clear-groups timeout 6 curl -s -m 5 -o /dev/null -w 'sbhost-control:[%{http_code}]' -X POST http://$IP/checkpoint; echo " rc=$?"; test -e /.fly/run/egress/extra-ca.pem && echo 'egress: through the platform proxy' || echo 'egress: direct (no network policy, no egress CA)'`])).out.trim().split('\n');
+    const h3 = (await hostExec(s, dir, ['sh', '-c', `ps -eo uid=,args= | grep -c '^ *10001 .*/app/dist/index.js'; stat -c '%a %U' ${HOST_ENV_PATH}; setpriv --reuid=10001 --regid=10001 --clear-groups cat ${HOST_ENV_PATH} 2>&1 | head -c 60 | tr -d '\\n'; echo; IP=$(/usr/local/bin/node -e "const r=new (require('dns').promises.Resolver)();r.setServers(['127.0.0.1']);r.resolve4('sprite.internal').then(a=>console.log(a[0]))"); setpriv --reuid=10001 --regid=10001 --clear-groups timeout 6 curl -s -m 5 -o /dev/null -w 'sideboard-control:[%{http_code}]' -X POST http://$IP/checkpoint; echo " rc=$?"; test -e /.fly/run/egress/extra-ca.pem && echo 'egress: through the platform proxy' || echo 'egress: direct (no network policy, no egress CA)'`])).out.trim().split('\n');
     const services = JSON.stringify(await (await fetch(`https://api.sprites.dev/v1/sprites/${s.host}/services`, { headers: { authorization: `Bearer ${tokenOf(org)}`, 'sprites-api-version': '2026-12-01' } })).json());
     const leaked = [s.tokens!.host, s.tokens!.fork, s.tokens!.usage].some((t) => services.includes(t)) || /SIDEBOARD_CLOUD_SPRITES_|VAULT_KEY/.test(services);
-    record('H-3', h3[0] === '1' && h3[1] === '400 root' && /Permission denied/.test(h3[2] ?? '') && /\[000\]/.test(h3[3] ?? '') && !leaked, `host process as uid 10020: ${h3[0]}; ${HOST_ENV_PATH}: ${h3[1]}; sbhost reading it: ${(h3[2] ?? '').trim()}; sbhost to sprite.internal/checkpoint: ${h3[3]}; a credential in the services API's answer: ${leaked}; ${h3[4] ?? ''}`);
+    record('H-3', h3[0] === '1' && h3[1] === '400 root' && /Permission denied/.test(h3[2] ?? '') && /\[000\]/.test(h3[3] ?? '') && !leaked, `host process as uid 10001: ${h3[0]}; ${HOST_ENV_PATH}: ${h3[1]}; sideboard reading it: ${(h3[2] ?? '').trim()}; sideboard to sprite.internal/checkpoint: ${h3[3]}; a credential in the services API's answer: ${leaked}; ${h3[4] ?? ''}`);
 
-    // H-6 (S3b's sandbox): inside the live host's mount namespace, sbhost starts bubblewrap with its own user, pid and proc
-    // namespaces; in the Sprite's default namespace the same fails (the platform's boot_id overmount), as the control.
-    const sb = (await hostExec(s, dir, ['sh', '-c', `cat > /tmp/sbsandbox.sh <<'SH'
-setpriv --reuid=10020 --regid=10020 --clear-groups --no-new-privs -- bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp -- sh -c 'echo uid=$(id -u) pids=$(ls /proc | grep -c "^[0-9]")'
-SH
-P=$(cat /tmp/host.pid); echo "host-ns: $(nsenter -t $P -m -- sh /tmp/sbsandbox.sh 2>&1 | tail -1)"; echo "default-ns: $(sh /tmp/sbsandbox.sh 2>&1 | tail -1)"; rm -f /tmp/sbsandbox.sh; echo "bwrap: $(bwrap --version)"`])).out.trim();
-    const inHost = /host-ns: uid=10020 pids=(\d+)/.exec(sb);
-    record('H-6', Boolean(inHost && Number(inHost[1]) < 10) && /default-ns: .*Can't mount proc/.test(sb), sb.replace(/\n/g, '; '));
+    // H-6: the host Sprite is ready for S3b's launcher (#627): what it needs from the host, checked on the real VM.
+    // S3b's own isolation probes need its launcher and child, so they run with its bundle (§21.24b), not here.
+    const ready = (await hostExec(s, dir, ['sh', '-c', `echo "sudo: $(/usr/bin/sudo --version | head -1) $(stat -c %A "$(readlink -f /usr/bin/sudo)")"
+echo "ids: $(id sideboard) | $(id connector)"
+echo "resolv: $([ -L /etc/resolv.conf ] && echo link || echo file) $(grep -c ^nameserver /etc/resolv.conf)"
+echo "caps: $(grep CapEff /proc/self/status | awk '{print $2}')"
+echo "pidns: $(unshare --mount --pid --fork --kill-child --propagation private -- sh -c 'umount -l /proc && mount -t proc -o nosuid,nodev,noexec proc /proc && ls /proc | grep -c "^[0-9]"' 2>&1 | tail -1)"
+echo "ro: $(unshare --mount --propagation private -- sh -c 'f=0; for m in $(awk "{print \\$5}" /proc/self/mountinfo | sort -r); do case "$m" in /proc|/proc/*|/dev|/dev/*) continue ;; esac; mount -o remount,bind,ro "$m" 2>/dev/null || { f=$((f+1)); echo "cannot $m"; }; done; echo "failed=$f"' 2>&1 | tr '\n' ' ')"
+echo "net: $(setpriv --reuid=10004 --regid=10004 --clear-groups timeout 8 curl -s -m 6 -o /dev/null -w 'internet=%{http_code}' https://example.com/) $(setpriv --reuid=10004 --regid=10004 --clear-groups getent hosts example.com >/dev/null && echo dns=ok || echo dns=FAIL) $(IP=$(getent ahostsv4 sprite.internal | head -1 | cut -d' ' -f1); setpriv --reuid=10004 --regid=10004 --clear-groups timeout 6 curl -s -m 5 -o /dev/null -w 'control=%{http_code}' -X POST http://$IP/checkpoint)"`])).out.trim();
+    const rl = (k: string) => ready.split('\n').find((l) => l.startsWith(`${k}:`)) ?? '';
+    const pidns = Number(/pidns: (\d+)/.exec(ready)?.[1] ?? NaN);
+    const h6ok =
+      /Sudo version 1\.9/.test(rl('sudo')) && /-rws/.test(rl('sudo')) &&
+      /uid=10001\(sideboard\) gid=10001\(sideboard\) groups=10001\(sideboard\) \| uid=10004\(connector\) gid=10004\(connector\) groups=10004\(connector\)$/.test(rl('ids')) &&
+      /resolv: file [1-9]/.test(rl('resolv')) && hasCaps(rl('caps')) &&
+      pidns > 0 && pidns < 5 && /failed=0/.test(rl('ro')) && /internet=200/.test(rl('net')) && /dns=ok/.test(rl('net')) && /control=000/.test(rl('net'));
+    record('H-6', h6ok, ready.replace(/\n/g, '; '));
 
     await guard('Lock');
     // S2-15 (§21.13): three running workspaces holding checkpoints, and a stopped one that Lock must not wake.
@@ -445,4 +454,12 @@ P=$(cat /tmp/host.pid); echo "host-ns: $(nsenter -t $P -m -- sh /tmp/sbsandbox.s
 /** The bearer this client holds (the checks' org token), for one raw call the client has no method for. */
 function tokenOf(api: SpritesHttp): string {
   return (api as unknown as { token: string }).token;
+}
+
+/** Root's effective capabilities include what S3b's launcher uses: SETGID 6, SETUID 7, SETPCAP 8, SYS_ADMIN 21, MKNOD 27. */
+function hasCaps(line: string): boolean {
+  const hex = /caps: ([0-9a-f]+)/.exec(line)?.[1];
+  if (!hex) return false;
+  const eff = BigInt(`0x${hex}`);
+  return [6, 7, 8, 21, 27].every((bit) => (eff >> BigInt(bit)) & 1n);
 }
