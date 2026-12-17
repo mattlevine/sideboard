@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.392] - 2026-12-17
+
+### Changed
+
+- **Close means closed in the side column.** A closed artifact stays closed across chat switches, restarts and new turns, and comes back only when you open it or an agent presents a new version. Artifacts nobody touched in 24 hours retire from the strip (at most 5 tabs), and the chat header's **Artifacts** menu lists and reopens everything closed or retired (#641).
+
+### Fixed
+
+- **`sideboard history signals` no longer counts a deliberate stop as a failed chat**, or the tool calls that stop cut off as tool errors; crash stops and real tool errors still count (#640).
+
 ## [0.1.391] - 2026-12-17
 
 ### Added
