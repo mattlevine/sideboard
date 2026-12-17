@@ -14,6 +14,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { hostMountLayout } from './fly-fixture-host-mounts.mjs';
 
 const dir = process.argv[2];
 if (!dir) throw new Error('usage: fly-fixture-checks.mjs <state dir>');
@@ -155,6 +156,7 @@ await step('setup', async () => {
   results.probeAddress = probeM?.private_ip ?? null;
   await install(state.probeApp, state.probeMachine);
 });
+await step('host mount layout (S3b check 5)', async () => void (results.checks['host mount layout'] = await hostMountLayout({ exec, app: state.hostApp, machine: state.hostMachine, dir, redact })));
 await step('cold starts: first create, two at once', async () => {
   const repo = { repo: 'octocat/Hello-World', branch: 'master' };
   const [a, b] = await Promise.all([control('/create', { project: '/a', title: 'A', ...repo }), control('/create', { project: '/b', title: 'B', ...repo })]);
