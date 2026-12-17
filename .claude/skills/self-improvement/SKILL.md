@@ -116,7 +116,7 @@ A `skipped` or `deferred` slice stays out until a new dated fact makes that outc
 Entry kinds:
 
 - **product** — one slice with its repo paths, anywhere in the repo. Name the surface (board, orchestrator, phone, Slack, or skills), and the dated fact and URL when there is one; a missing fact does not block the slice.
-- **roadmap change** — queued as `product` with `docs/ROADMAP.md` in `files`, when the slice is the wrong path: the old line, the new line, why. Lines under Decided, Later, Open decisions, or Not building change the same way when keeping them is not the best path.
+- **roadmap** — the old line, the new line, why; `files` includes `docs/ROADMAP.md`. Use it when the slice is the wrong path. Lines under Decided, Later, Open decisions, or Not building change the same way when keeping them is not the best path.
 - **convention** — a UI convention (board, phone) or coding convention (`docs/system/conventions.md`) in the way: current behavior, better behavior, paths.
 - **marketing** — a sentence in `README.md`, `site/index.html`, or the compare notes that is false, or true but telling a stale story. Quote it, write the replacement, give the prompting fact. Compare copy names all three compare paths; a public category claim also names `docs/brand/content-brand-guide.md` (Category, required terms, claim 10). Prefer "ADE" or "agent development environment" for the category, and never write that the file editor, terminal, or URL preview is absent.
 - **prior-call** — a call in the log that the peer, product, pitch, roadmap, or a supported agent has moved past: the old call and why it should move.
@@ -166,9 +166,9 @@ Upsert one row per recommendation; never one that would open an empty worktree.
 | Field | Meaning |
 | --- | --- |
 | `id` | `YYYY-MM-DD-<kind>-<slug>`, slug a few kebab words from the summary; the same entry on the same day keeps its id. |
-| `kind` | `product`, `marketing`, `convention`, or `prior-call`. |
-| `files` | Paths the child may edit. Product and convention rows never have empty `files`; convention rows include `docs/system/conventions.md` when a coding convention changes. Compare copy includes all three compare paths. `docs/ROADMAP.md` only when the line itself changes. `[]` only for a prior call that names no file. |
-| `quote` | Product: the roadmap line from `origin/main`. Marketing: the sentence to replace. Convention: the current behavior. Prior call: the old call. |
+| `kind` | `product`, `roadmap`, `marketing`, `convention`, or `prior-call`. |
+| `files` | Paths the child may edit. Product, roadmap, and convention rows never have empty `files`; convention rows include `docs/system/conventions.md` when a coding convention changes. Compare copy includes all three compare paths. `docs/ROADMAP.md` only when the line itself changes. `[]` only for a prior call that names no file. |
+| `quote` | Product or roadmap: the roadmap line from `origin/main`. Marketing: the sentence to replace. Convention: the current behavior. Prior call: the old call. |
 | `replacement` | Product: the slice, Done-when if the roadmap states one, and the dated fact, so the child builds only that slice. Otherwise the new wording, behavior, or call. A signal row gives label and count, never an excerpt. |
 | `url` | The dated source, or `""` (always `""` for a history signal). |
 | `status` | `pending`, `approved`, `skipped`, `deferred`, or `shipped`. |
@@ -184,7 +184,7 @@ Each selected row is approved. Unselected rows stay `pending` unless the person 
 **Approve:**
 
 - A prior-call row: rewrite that line in the log now, keeping the old wording under today's report. With empty `files`, set it `shipped`.
-- A product, marketing, or convention row with empty `files` should not exist; set it `deferred` and open nothing.
+- Any other row with empty `files` should not exist; set it `deferred` and open nothing.
 - Otherwise set the row `approved` and `create_workspace` on the Sideboard repo from `main` (`sourceType: branch`, `sourceRef: main`, `repoPath` from `list_projects`, `title` from the summary, the same `tags` such as `self-improvement` on every workspace this run opens). Then `send_to_chat` a brief from the row's fields plus **Test** below. The child implements only what `replacement` names, only on `files`, and opens a draft PR (`gh pr create --draft --assignee @me -R mattlevine/sideboard`) without merging. When `site/docs/compare/index.html` is in `files`, the child edits that HTML by hand to match the markdown; `scripts/render-site-docs.py` strips the live chrome.
 - Loop `wait_for_turn` on every child until none is running. A row is `shipped` when its draft PR URL is back; a child that fails or returns no URL puts its row back to `pending`.
 
