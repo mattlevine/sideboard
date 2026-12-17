@@ -1,46 +1,164 @@
-# Contributors sign CLA.md by commenting on the pull request.
-# Signatures are committed to signatures/version1/cla.json on main.
-# Do not add that file by hand — an existing file makes the first run fail.
+# Contributors sign CLA.md by commenting on the pull request with the exact
+# sentence in SIGN_PHRASE below. Signatures are committed to
+# signatures/version1/cla.json on main. A material CLA change should use a new
+# signatures path (version2) so previous signatures do not cover the new text.
 #
-# pull_request_target runs this file from the default branch, with the
-# repository token. This workflow must not check out the pull request head.
+# Why not pull_request_target: GitHub blocks that event on public repositories
+# by default (https://gh.io/securely-using-pull_request_target). Every run was
+# a startup_failure with no log. So:
+#   - pull_request runs the check. A fork's token is read-only, so for a fork
+#     the job result is the check and the commit status write is skipped.
+#   - issue_comment runs from main with the repository token. It records a
+#     signature, sets the `CLA` commit status, and re-runs the failed check.
 #
-# Pinned to contributor-assistant/github-action v2.6.1
-# (ca4a40a7d1004f18d9960b404b97e5f30a505a08). That repository is archived.
-# A material CLA change should use a new path-to-signatures (version2)
-# so previous signatures do not cover the new text.
+# Safety rules:
+#   - Never check out pull request code here, and never run it. The script
+#     below reads only the GitHub API, and reads signatures from main.
+#   - pull_request runs this file from the pull request's own merge commit,
+#     so a pull request that edits this file can change its own check. Review
+#     any outside change to this file. A sign or recheck comment always runs
+#     the copy on main.
+#
+# Logins ending in [bot] (dependabot[bot], renovate[bot], …) are exempt.
 
 name: CLA
 
 on:
+  pull_request:
+    types: [opened, reopened, synchronize]
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [opened, closed, synchronize]
 
 permissions:
-  contents: write
-  pull-requests: write
-  statuses: write
+  contents: write # commit a new signature to main (issue_comment only)
+  pull-requests: read
+  statuses: write # the `CLA` commit status
+  actions: write # re-run the failed check after a signature
 
 jobs:
   cla:
+    # issue_comment also fires on issues. Only a pull request comment should
+    # sign or recheck.
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.issue.pull_request &&
+       (github.event.comment.body == 'recheck' ||
+        github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
     runs-on: ubuntu-latest
     steps:
-      - name: CLA Assistant
-        # issue_comment also fires on issues. Only a pull request comment should
-        # sign or recheck. pull_request_target has no comment body.
-        if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
-        uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check CLA signatures
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
-          path-to-signatures: signatures/version1/cla.json
-          path-to-document: https://github.com/mattlevine/sideboard/blob/main/CLA.md
-          branch: main
-          # GitHub Apps that open pull requests (dependabot[bot], renovate[bot], …).
-          # The pinned assistant escapes this pattern and only expands `*`,
-          # so `*[bot]` matches a login containing `[bot]`, not a glob class.
-          allowlist: '*[bot]'
-          # The signature record is the JSON file. Leave merged pull requests open for discussion.
-          lock-pullrequest-aftermerge: false
+          script: |
+            const SIGN_PHRASE = 'I have read the CLA Document and I hereby sign the CLA';
+            const SIGNATURES = 'signatures/version1/cla.json';
+            const BRANCH = 'main';
+            const DOCUMENT = 'https://github.com/mattlevine/sideboard/blob/main/CLA.md';
+            const { owner, repo } = context.repo;
+            const isBot = (login) => login.endsWith('[bot]');
+
+            async function readSignatures() {
+              const { data } = await github.rest.repos.getContent({ owner, repo, path: SIGNATURES, ref: BRANCH });
+              const record = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+              return { fileSha: data.sha, record };
+            }
+
+            // The pull request author and every commit author. A commit whose
+            // author is not linked to a GitHub account cannot sign, so it fails.
+            const pullNumber = context.eventName === 'pull_request'
+              ? context.payload.pull_request.number
+              : context.payload.issue.number;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              owner, repo, pull_number: pullNumber, per_page: 100,
+            });
+            const people = new Map([[pr.user.id, pr.user.login]]);
+            const unlinked = new Set();
+            for (const c of commits) {
+              if (c.author?.id) people.set(c.author.id, c.author.login);
+              else unlinked.add(c.commit.author?.email || c.commit.author?.name || c.sha.slice(0, 7));
+            }
+
+            let { fileSha, record } = await readSignatures();
+            const signedIds = () => new Set(record.signedContributors.map((s) => s.id));
+            let unsigned = [...people].filter(([id, login]) => !isBot(login) && !signedIds().has(id));
+
+            // A sign comment records the commenter, if they are one of this
+            // pull request's unsigned contributors. Retry on a concurrent write.
+            const comment = context.eventName === 'issue_comment' ? context.payload.comment : null;
+            const signer = comment?.body === SIGN_PHRASE ? comment.user : null;
+            if (signer && unsigned.some(([id]) => id === signer.id)) {
+              for (let attempt = 1; !signedIds().has(signer.id); attempt++) {
+                record.signedContributors.push({
+                  name: signer.login,
+                  id: signer.id,
+                  comment_id: comment.id,
+                  created_at: comment.created_at,
+                  repoId: context.payload.repository.id,
+                  pullRequestNo: pullNumber,
+                });
+                try {
+                  await github.rest.repos.createOrUpdateFileContents({
+                    owner, repo, path: SIGNATURES, branch: BRANCH, sha: fileSha,
+                    message: `@${signer.login} has signed the CLA in #${pullNumber}`,
+                    content: Buffer.from(JSON.stringify(record, null, 2)).toString('base64'),
+                  });
+                } catch (error) {
+                  if (attempt >= 5 || ![409, 422].includes(error.status)) throw error;
+                  ({ fileSha, record } = await readSignatures());
+                }
+              }
+              unsigned = unsigned.filter(([id]) => id !== signer.id);
+              await github.rest.reactions.createForIssueComment({ owner, repo, comment_id: comment.id, content: '+1' });
+              core.info(`Recorded a CLA signature for @${signer.login}.`);
+            }
+
+            const missing = [
+              ...unsigned.map(([, login]) => `@${login}`),
+              ...[...unlinked].map((who) => `${who} (commit author not linked to a GitHub account)`),
+            ];
+            const ok = missing.length === 0;
+            const description = ok
+              ? 'All contributors have signed the CLA.'
+              : `Needs a CLA signature: ${missing.join(', ')}`;
+
+            try {
+              await github.rest.repos.createCommitStatus({
+                owner, repo, sha: pr.head.sha, context: 'CLA',
+                state: ok ? 'success' : 'failure',
+                description: description.slice(0, 140),
+                target_url: DOCUMENT,
+              });
+            } catch (error) {
+              // A fork's pull_request token is read-only. The job result is the check.
+              if (error.status !== 403) throw error;
+              core.info('This token cannot write commit statuses. The job result is the check.');
+            }
+
+            if (context.eventName === 'issue_comment') {
+              // Turn a failed pull_request check green once everyone has signed.
+              if (ok) {
+                const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+                  owner, repo, workflow_id: 'cla.yml', event: 'pull_request', head_sha: pr.head.sha, per_page: 100,
+                });
+                for (const run of runs) {
+                  if (run.head_sha === pr.head.sha && run.status === 'completed' && run.conclusion === 'failure') {
+                    await github.rest.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: run.id });
+                    core.info(`Re-ran CLA check run ${run.id}.`);
+                  }
+                }
+              }
+              core.info(description);
+              return;
+            }
+
+            if (!ok) {
+              await core.summary
+                .addHeading('CLA signature needed')
+                .addRaw(`${description}\n\nRead [CLA.md](${DOCUMENT}), then comment on this pull request with exactly:\n\n`)
+                .addCodeBlock(SIGN_PHRASE)
+                .write();
+              core.setFailed(`${description}. Read ${DOCUMENT} and comment exactly: ${SIGN_PHRASE}`);
+            } else {
+              core.info(description);
+            }
