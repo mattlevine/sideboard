@@ -80,6 +80,8 @@ export interface SchemaPaneContent {
   /** Inline record for form mode. */
   record?: SchemaRecord;
   source: 'fence' | 'tool';
+  /** The tool call that presented this version (a republish is a new call). */
+  presentedBy?: string;
 }
 
 export type FilesDatasourceKind = 'brightsy' | 'memory';
@@ -92,6 +94,8 @@ export interface FilesPaneContent {
   datasource: FilesDatasourceKind;
   path?: string;
   source: 'fence' | 'tool';
+  /** The tool call that presented this version (a republish is a new call). */
+  presentedBy?: string;
 }
 
 export type DocumentPaneContent = ChatArtifact & { pane: 'document' };
@@ -245,6 +249,7 @@ export function extractFilesPanes(parts: MessagePart[] | undefined): FilesPaneCo
       datasource,
       path: str(merged.path),
       source: 'tool',
+      presentedBy: part.id,
     });
   }
   return out;
@@ -281,7 +286,7 @@ export function extractSchemaFencePanes(text: string, idPrefix = 'schema-fence')
         input: asRecord(parsed) ?? { title: 'Schema', mode: 'table', datasource: 'inline' },
       },
     ];
-    out.push(...extractSchemaPanes(fakeParts).map((p) => ({ ...p, source: 'fence' as const })));
+    out.push(...extractSchemaPanes(fakeParts).map((p) => ({ ...p, source: 'fence' as const, presentedBy: undefined })));
     index += 1;
   }
   return out;

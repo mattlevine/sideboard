@@ -8,8 +8,10 @@ import {
   notificationPrefs,
   pruneChatSeen,
   readChatSeenMap,
+  readRightPaneLedgers,
   readThread,
   startAttentionWatch,
+  writeRightPaneLedger,
 } from '@sideboard-ai/core';
 import { AttentionNotifier, AttentionOpenQueue, type DesktopNotice } from './attention-notify';
 
@@ -39,6 +41,11 @@ export function installAttention(opts: {
   });
   ipcMain.handle('importChatSeen', (_e, map: Record<string, string>) =>
     importChatSeen(map && typeof map === 'object' ? map : {}),
+  );
+  // The side column's per-chat open tabs and closes (renderer lib/right-pane-ledger.ts).
+  ipcMain.handle('getRightPaneLedgers', () => readRightPaneLedgers());
+  ipcMain.handle('setRightPaneLedger', (_e, id: string, ledger: unknown) =>
+    writeRightPaneLedger(String(id), ledger ?? null),
   );
 
   // A click's destination waits here until the renderer takes it (a closed window is recreated first).

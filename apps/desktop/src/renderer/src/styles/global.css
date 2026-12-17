@@ -1301,6 +1301,30 @@ body.resizing-panels webview {
   min-width: 0;
 }
 
+/* Chat header: artifacts that left the side column (closed or retired). */
+.earlier-artifacts-menu button {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 360px;
+}
+
+.earlier-artifacts-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.earlier-artifacts-age {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
 .right-column-tab-close {
   flex-shrink: 0;
   opacity: 0.55;

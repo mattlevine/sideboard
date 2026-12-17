@@ -30,6 +30,8 @@ export interface ChatArtifact {
   phase?: string;
   /** Log artifacts: replace the buffer instead of appending. */
   mode?: 'append' | 'replace';
+  /** The tool call that presented this version (a republish is a new call). */
+  presentedBy?: string;
 }
 
 const FENCE_RE = /```([a-zA-Z0-9_+-]*)[^\n]*\n([\s\S]*?)(?:```|$)/g;
@@ -483,6 +485,7 @@ export function extractToolArtifacts(
         status: parseLogStatus(record.status) ?? parseLogStatus(input?.status),
         phase: str(record.phase) ?? str(input?.phase),
         mode,
+        presentedBy: part.id,
       });
     }
   }

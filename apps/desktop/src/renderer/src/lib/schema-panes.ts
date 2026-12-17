@@ -158,6 +158,7 @@ export function extractSchemaPanes(parts: MessagePart[] | undefined): SchemaPane
       records,
       record,
       source: 'tool',
+      presentedBy: part.id,
     });
   }
   return out;

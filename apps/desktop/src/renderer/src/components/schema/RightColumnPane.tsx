@@ -88,7 +88,8 @@ interface Props {
   }) => void;
 }
 
-function tabKind(content: RightPaneContent): string {
+/** Short kind label for a tab or a list row (DOC, CMS, FILES). */
+export function tabKind(content: RightPaneContent): string {
   if (isSchemaPane(content)) return 'CMS';
   if (isFilesPane(content)) return 'FILES';
   return 'DOC';

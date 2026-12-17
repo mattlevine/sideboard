@@ -1,10 +1,17 @@
 import { ipcRenderer } from 'electron';
 import type { IpcApi } from '@sideboard-ai/core';
 
-/** Seen marks and notification clicks (docs/system/attention.md; main: `attention-main.ts`). */
+/** Seen marks, notification clicks, and the side column ledger (docs/system/attention.md; main: `attention-main.ts`). */
 export const attentionApi: Pick<
   IpcApi,
-  'getChatSeen' | 'markChatSeen' | 'markChatUnseen' | 'importChatSeen' | 'onOpenAttention' | 'takeOpenAttention'
+  | 'getChatSeen'
+  | 'markChatSeen'
+  | 'markChatUnseen'
+  | 'importChatSeen'
+  | 'onOpenAttention'
+  | 'takeOpenAttention'
+  | 'getRightPaneLedgers'
+  | 'setRightPaneLedger'
 > = {
   getChatSeen: () => ipcRenderer.invoke('getChatSeen'),
   markChatSeen: (id, at) => ipcRenderer.invoke('markChatSeen', id, at),
@@ -16,4 +23,6 @@ export const attentionApi: Pick<
     return () => void ipcRenderer.removeListener('app:open-attention', handler);
   },
   takeOpenAttention: () => ipcRenderer.invoke('attention:take-open'),
+  getRightPaneLedgers: () => ipcRenderer.invoke('getRightPaneLedgers'),
+  setRightPaneLedger: (id, ledger) => ipcRenderer.invoke('setRightPaneLedger', id, ledger),
 };
