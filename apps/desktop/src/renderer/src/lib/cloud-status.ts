@@ -86,11 +86,13 @@ export function needsYouSettledEmpty(input: {
   reviews: number;
   connectorPending: number;
   mcpSignIns: number;
+  /** Automations that failed too many runs in a row. */
+  automations?: number;
   cloud: MacCloudStatus | null;
   cloudRows: readonly CloudBoardRow[];
   /** Notices dismissed on this Mac (useDismissedNotices). */
   dismissedNotices?: readonly string[];
 }): boolean {
-  const { reviewsReady, reviewsError, rows, reviews, connectorPending, mcpSignIns, cloud, cloudRows, dismissedNotices } = input;
-  return reviewsReady && !reviewsError && rows === 0 && reviews === 0 && connectorPending === 0 && mcpSignIns === 0 && !cloudHasRows(cloud, dismissedNotices) && openCloudQuestions(cloudRows) === 0;
+  const { reviewsReady, reviewsError, rows, reviews, connectorPending, mcpSignIns, automations = 0, cloud, cloudRows, dismissedNotices } = input;
+  return reviewsReady && !reviewsError && rows === 0 && reviews === 0 && connectorPending === 0 && mcpSignIns === 0 && automations === 0 && !cloudHasRows(cloud, dismissedNotices) && openCloudQuestions(cloudRows) === 0;
 }

@@ -3841,6 +3841,7 @@ export async function startOrchestration(opts: {
   ephemeralAutomationId?: string;
   /** Sidebar / History label. Defaults to the soccer nickname. */
   ephemeralTitle?: string;
+  onChatCreated?: (threadId: string) => void; // See markEphemeralAutomation.
 }): Promise<Thread> {
   const repoPath = opts.repoPath?.trim();
   const goal = opts.goal.trim();
@@ -3897,10 +3898,7 @@ export async function startOrchestration(opts: {
   });
 
   const { updateThread: upd } = await import('../store/thread-store.js');
-  const updated = upd(thread.id, {
-    sourceType: 'orchestration',
-    sourceRef: goal,
-  });
+  const updated = upd(thread.id, { sourceType: 'orchestration', sourceRef: goal });
   const ready = markEphemeralAutomation(updated.id, opts);
   if (goal) {
     return orch.send(ready.id, goal);

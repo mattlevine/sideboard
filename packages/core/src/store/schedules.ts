@@ -22,7 +22,13 @@ import {
   caffeinateWhileSchedulesEnabled,
   updateAdvancedSettings,
 } from './app-settings.js';
-import { normalizeAttachments, normalizeRunList } from './schedule-task-normalize.js';
+import {
+  normalizeAttachments,
+  normalizeAutonomy,
+  normalizeClaim,
+  normalizeOptionalBool,
+  runsFromStored,
+} from './schedule-task-normalize.js';
 import { scheduleDisplayName, syncTicketAssignSwitch } from './ticket-assign-schedule.js';
 
 export type {
@@ -57,6 +63,19 @@ export interface ScheduleRunRecord {
   error?: string;
 }
 
+/**
+ * A fire that has claimed its occurrence and not yet recorded a result. Written
+ * before the slow work starts, with `nextRunAt` already advanced, so a crash or
+ * relaunch mid-start never fires the same occurrence again.
+ */
+export interface ScheduleRunClaim {
+  at: string;
+  /** Process doing the fire. A dead pid means the fire was interrupted. */
+  pid: number;
+  /** Fresh chat the fire opened, once it exists. Removed if the prompt never sent. */
+  threadId: string | null;
+}
+
 export interface ScheduledTask {
   id: string;
   name: string;
@@ -89,6 +108,8 @@ export interface ScheduledTask {
   lastError: string | null;
   /** Newest first. Capped at {@link SCHEDULE_RUN_HISTORY_LIMIT}. */
   runs: ScheduleRunRecord[];
+  /** Set while a fire is starting. Absent on older files. */
+  pendingRun?: ScheduleRunClaim | null;
   createdBy: ScheduleCreatedBy;
   createdAt: string;
   updatedAt: string;
@@ -165,37 +186,6 @@ function nowIso(d: Date = new Date()): string {
   return d.toISOString();
 }
 
-function normalizeOptionalBool(raw: unknown): boolean | null {
-  if (raw === true || raw === false) return raw;
-  return null;
-}
-
-function normalizeAutonomy(raw: unknown): Autonomy | null {
-  return raw === 'default' || raw === 'full' ? raw : null;
-}
-
-/**
- * Prefer the stored log. Older files only have lastRunAt / lastThreadId /
- * lastError, so that single fire becomes the first run until the next write.
- */
-function runsFromStored(raw: {
-  runs?: unknown;
-  lastRunAt?: string | null;
-  lastThreadId?: string | null;
-  lastError?: string | null;
-}): ScheduleRunRecord[] {
-  if (Array.isArray(raw.runs)) return normalizeRunList(raw.runs, SCHEDULE_RUN_HISTORY_LIMIT);
-  if (typeof raw.lastRunAt === 'string' && raw.lastRunAt.trim()) {
-    const one: ScheduleRunRecord = {
-      at: raw.lastRunAt,
-      threadId: raw.lastThreadId?.trim() || null,
-    };
-    if (typeof raw.lastError === 'string' && raw.lastError.trim()) one.error = raw.lastError;
-    return [one];
-  }
-  return [];
-}
-
 function normalizeTask(raw: ScheduledTask): ScheduledTask {
   const when = normalizeWhen(raw.when);
   const agent =
@@ -221,7 +211,8 @@ function normalizeTask(raw: ScheduledTask): ScheduledTask {
     lastRunAt: raw.lastRunAt ?? null,
     lastThreadId: raw.lastThreadId ?? null,
     lastError: raw.lastError ?? null,
-    runs: runsFromStored(raw),
+    runs: runsFromStored(raw, SCHEDULE_RUN_HISTORY_LIMIT),
+    pendingRun: normalizeClaim(raw.pendingRun),
     createdBy:
       raw.createdBy === 'mcp' || raw.createdBy === 'cli' || raw.createdBy === 'ui'
         ? raw.createdBy
@@ -257,6 +248,21 @@ function writeAll(rows: ScheduledTask[]): void {
   writePrivateFile(schedulesPath(), `${JSON.stringify(rows, null, 2)}\n`);
 }
 
+/** Read-modify-write one row by exact id. `edit` returns null to leave it. Null when the id is gone. */
+export function editScheduleRow(
+  id: string,
+  edit: (prev: ScheduledTask) => ScheduledTask | null,
+): ScheduledTask | null {
+  const rows = readAll();
+  const idx = rows.findIndex((row) => row.id === id);
+  if (idx < 0) return null;
+  const next = edit(rows[idx]);
+  if (!next) return rows[idx];
+  rows[idx] = next;
+  writeAll(rows);
+  return next;
+}
+
 function buildTask(input: CreateScheduledTaskInput, now: Date): ScheduledTask {
   const prompt = input.prompt.trim();
   const when = normalizeWhen(input.when);
@@ -288,6 +294,7 @@ function buildTask(input: CreateScheduledTaskInput, now: Date): ScheduledTask {
     lastThreadId: null,
     lastError: null,
     runs: [],
+    pendingRun: null,
     createdBy: input.createdBy,
     createdAt: ts,
     updatedAt: ts,
@@ -436,6 +443,7 @@ export function postponeSchedule(id: string, at: Date = new Date()): ScheduledTa
   const next: ScheduledTask = {
     ...prev,
     nextRunAt: computeNextRunAt(prev.when, at).toISOString(),
+    pendingRun: null,
     updatedAt: nowIso(at),
   };
   rows[idx] = next;
@@ -473,6 +481,7 @@ export function recordScheduleRun(
       result.lastThreadId !== undefined ? result.lastThreadId : prev.lastThreadId,
     lastError: result.lastError ?? null,
     runs: [entry, ...prev.runs].slice(0, SCHEDULE_RUN_HISTORY_LIMIT),
+    pendingRun: null,
     updatedAt: at,
   };
   rows[idx] = next;

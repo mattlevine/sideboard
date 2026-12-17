@@ -1,5 +1,5 @@
-import type { ThreadAttachment } from '../types/thread.js';
-import type { ScheduleRunRecord } from './schedules.js';
+import type { Autonomy, ThreadAttachment } from '../types/thread.js';
+import type { ScheduleRunClaim, ScheduleRunRecord } from './schedules.js';
 
 const ATTACHMENT_KINDS = new Set<ThreadAttachment['kind']>([
   'transcript',
@@ -52,4 +52,50 @@ export function normalizeRunList(raw: unknown, limit: number): ScheduleRunRecord
     if (out.length >= limit) break;
   }
   return out;
+}
+
+export function normalizeOptionalBool(raw: unknown): boolean | null {
+  if (raw === true || raw === false) return raw;
+  return null;
+}
+
+export function normalizeAutonomy(raw: unknown): Autonomy | null {
+  return raw === 'default' || raw === 'full' ? raw : null;
+}
+
+/**
+ * Prefer the stored log. Older files only have lastRunAt / lastThreadId /
+ * lastError, so that single fire becomes the first run until the next write.
+ */
+export function runsFromStored(
+  raw: {
+    runs?: unknown;
+    lastRunAt?: string | null;
+    lastThreadId?: string | null;
+    lastError?: string | null;
+  },
+  limit: number,
+): ScheduleRunRecord[] {
+  if (Array.isArray(raw.runs)) return normalizeRunList(raw.runs, limit);
+  if (typeof raw.lastRunAt === 'string' && raw.lastRunAt.trim()) {
+    const one: ScheduleRunRecord = {
+      at: raw.lastRunAt,
+      threadId: raw.lastThreadId?.trim() || null,
+    };
+    if (typeof raw.lastError === 'string' && raw.lastError.trim()) one.error = raw.lastError;
+    return [one];
+  }
+  return [];
+}
+
+export function normalizeClaim(raw: unknown): ScheduleRunClaim | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const row = raw as Partial<ScheduleRunClaim>;
+  if (typeof row.at !== 'string' || Number.isNaN(new Date(row.at).getTime())) return null;
+  if (typeof row.pid !== 'number' || !Number.isInteger(row.pid) || row.pid <= 0) return null;
+  return {
+    at: row.at,
+    pid: row.pid,
+    threadId: typeof row.threadId === 'string' && row.threadId.trim() ? row.threadId.trim() : null,
+  };
 }

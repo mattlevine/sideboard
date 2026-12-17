@@ -30,20 +30,30 @@ export function ephemeralRunReadyToArchive(
  * Name a fresh automation chat. `ephemeralAutomationId` marks a run that
  * archives when it finishes. A kept chat (archive off) still takes the title
  * and is not marked, so it stays in the sidebar under the job name.
+ * `onChatCreated` then hears the chat exists, before its goal is sent, so an
+ * automation can remove it if the send never happens.
  */
 export function markEphemeralAutomation(
   threadId: string,
-  opts: { ephemeralAutomationId?: string; ephemeralTitle?: string },
+  opts: {
+    ephemeralAutomationId?: string;
+    ephemeralTitle?: string;
+    onChatCreated?: (threadId: string) => void;
+  },
 ): Thread {
   const id = opts.ephemeralAutomationId?.trim();
   const title = opts.ephemeralTitle?.trim();
   const current = readThread(threadId);
   if (!current) throw new Error(`Thread not found: ${threadId}`);
-  if (!id && !title) return current;
-  return updateThread(threadId, {
-    ...(id ? { ephemeralAutomationId: id } : {}),
-    ...(title ? { title, userSetTitle: true } : {}),
-  });
+  const named =
+    id || title
+      ? updateThread(threadId, {
+          ...(id ? { ephemeralAutomationId: id } : {}),
+          ...(title ? { title, userSetTitle: true } : {}),
+        })
+      : current;
+  opts.onChatCreated?.(named.id);
+  return named;
 }
 
 /** Archive a finished one-off run and drop archived runs beyond the last five. */

@@ -44,6 +44,7 @@
       "@sideboard/phone-artifact": ["../../packages/core/src/remote/phone-artifact.ts"],
       "@sideboard/mcp-ui": ["../../packages/core/src/mcp-ui/client.ts"],
       "@sideboard/listener-batch-window": ["../../packages/core/src/listeners/batch-window.ts"],
+      "@sideboard/schedule-health": ["../../packages/core/src/store/schedule-health.ts"],
       "@sideboard/orchestrator-ancestor": ["../../packages/core/src/orchestrator/orchestrator-ancestor.ts"],
       "@sideboard/tool-images": ["../../packages/core/src/agents/tool-images.ts"],
       "@sideboard/mcp-policy-widen": ["../../packages/core/src/cloud/mcp-policy-widen.ts"],

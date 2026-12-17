@@ -154,6 +154,10 @@ export default defineConfig({
           __dirname,
           '../../packages/core/src/listeners/batch-window.ts',
         ),
+        '@sideboard/schedule-health': resolve(
+          __dirname,
+          '../../packages/core/src/store/schedule-health.ts',
+        ),
         '@sideboard/orchestrator-ancestor': resolve(
           __dirname,
           '../../packages/core/src/orchestrator/orchestrator-ancestor.ts',
