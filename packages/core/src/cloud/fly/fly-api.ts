@@ -29,6 +29,11 @@ export type FlyMachineSpec = {
 export type FlyExecResult = { stdout: string; stderr: string; exitCode: number };
 
 export interface FlyApi {
+  /**
+   * `deploy` only, for an app that already exists: finish a setup an earlier create left incomplete (the Sprites
+   * host, host-fly.ts). Read-only commands never call it. Fly apps have nothing to finish, so it is optional.
+   */
+  prepareApp?(name: string): Promise<void>;
   /** The orgs this token can use (`GET /v1/tokens/current`); Fly returns no email there. */
   whoami(): Promise<{ orgs: string[] }>;
   getApp(name: string): Promise<{ name: string; org: string; network: string } | null>;

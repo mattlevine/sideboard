@@ -51,6 +51,8 @@ export function memoryBirthRecord(): HostBirthRecord {
   return { read: () => b, write: (x) => void (b = x) };
 }
 export const NOT_OURS_NETWORK = '(a Sprite this Mac did not create)';
+/** The error code a read gets from a host whose setup an interrupted create left incomplete. */
+export const HOST_SETUP_INCOMPLETE = 'host_setup_incomplete';
 
 export type SpritesHostFlyDeps = {
   stack: string;
@@ -117,8 +119,8 @@ export class SpritesHostFly implements FlyApi {
 
   /**
    * What `createApp` sets up after the create, idempotent: the URL, the spend limit, then the env tool and its file
-   * (last, so a tool in place means the rest is done). A create interrupted part-way is finished by the next command
-   * that needs the tool (second review, 4): `deploy` skips `createApp` for a host that already exists.
+   * (last, so a tool in place means the rest is done). A create interrupted part-way is finished by `deploy`'s next
+   * run through `prepareApp` (second review, 4), never by a read-only command (third review, 4).
    */
   private async converge(api: SpritesApi): Promise<void> {
     // Two updates: the platform refuses a spend limit with any other field (measured, 400 `spend_limit_cannot_be_combined_with_other_fields`).
@@ -131,13 +133,29 @@ export class SpritesHostFly implements FlyApi {
     this.envReady = true;
   }
 
-  /** Once per session, before the env tool's first use: is it there? If not, finish the setup. */
+  /**
+   * Once per session, before the env tool's first use: is it there? A read-only check. If not, the host's setup is
+   * incomplete, and that is reported (409 `host_setup_incomplete`) rather than repaired: `plan` and `status` change
+   * nothing (§9.1, third review, 4), and `deploy` finishes it first through `prepareApp`.
+   */
   private async ensureEnvTool(): Promise<void> {
     if (this.envReady) return;
-    const { api } = await this.mine();
+    await this.mine();
     const r = await this.root(['sh', '-c', hostEnvCheckScript()]);
-    if (r.exitCode === 0 && r.stdout.includes('env-present')) this.envReady = true;
-    else await this.converge(api);
+    if (r.exitCode !== 0 || !r.stdout.includes('env-present')) throw new SpritesApiError(409, HOST_SETUP_INCOMPLETE, `the host Sprite ${this.name}'s setup is incomplete; run sideboard cloud deploy`);
+    this.envReady = true;
+  }
+
+  /** `deploy` only, for a host that already exists: finish a setup an earlier `createApp` left incomplete. Ours only. */
+  async prepareApp(name: string): Promise<void> {
+    this.own(name);
+    const { api, sprite } = await this.mine();
+    if (this.envReady) return;
+    if (sprite.status === 'running') {
+      const r = await this.root(['sh', '-c', hostEnvCheckScript()]);
+      if (r.exitCode === 0 && r.stdout.includes('env-present')) return void (this.envReady = true);
+    }
+    await this.converge(api);
   }
 
   private async root(argv: string[], timeoutMs = 60_000): Promise<FlyExecResult> {

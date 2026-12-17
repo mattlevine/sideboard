@@ -5,7 +5,7 @@ import { withOrgSession } from '../sprites/org-session.js';
 import { ensureProjectTemplate, ensureTemplate, mintStackTokens, revokeTokens } from '../sprites/provision.js';
 import type { ConnectorKind } from '../sprites/connectors.js';
 import type { SpritesApi } from '../sprites/sprites-api.js';
-import { ensureLinkGrant, hostPosture, type HostBirth } from '../sprites/host-sprite.js';
+import { ensureLinkGrant, hostOwnership, hostPosture, type HostBirth } from '../sprites/host-sprite.js';
 import { hostLinkAddress } from '../sprites/naming.js';
 import { templateSetupScript, uploadBundle } from '../sprites/template-setup.js';
 import type { StackConfig } from '../stack-config.js';
@@ -53,6 +53,9 @@ const BUNDLE_PATH = '/tmp/sideboard-workspace.tgz';
 
 export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: SpritesDeployDeps }, config: StackConfig): Promise<{ template: string; root: string; tokens: string[]; unexpectedTokens: string[] }> {
   const s = deps.sprites;
+  // The host first (third review): before a root is minted or a template touched. `hostMachine` lists a machine only
+  // for the host Sprite this Mac created (host-fly.ts), so a replacement or a half-made host stops here.
+  if (!(await hostMachine(deps, config))) throw new Error('Deploy the cloud host first (sideboard cloud deploy); nothing was changed.');
   const description = `sideboard ${config.name} stack root`;
   const rootToken = await s.mintOrgToken(await s.flyLoginToken(), config.sprites.org, description);
   const admin = s.api(rootToken);
@@ -88,7 +91,6 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     const tokens = await mintStackTokens(admin, { stack: config.name, release: config.release, maxSprites: config.sprites.maxSprites, projectTemplates: Object.values(projectTemplates).map((t) => t.name) });
     children = [tokens.fork.id, tokens.host.id, tokens.usage.id];
     const app = hostAppName(config.name);
-    if (!(await hostMachine(deps, config))) throw new Error('Deploy the cloud host first.');
     await ensureLinkGrant(admin, config.name);
     const spritesEnv = {
       stack: config.name,
@@ -155,10 +157,15 @@ export async function spritesStatusProblems(deps: CloudCliDeps & { sprites: Spri
   const problems: string[] = [];
   try {
     await withOrgSession((d) => deps.sprites.mintOrgToken(fly, config.sprites.org, d), deps.sprites.api, `sideboard ${config.name} status`, async ({ api: admin }) => {
+      // Ownership first (third review, 1): the stack's workspaces are changed only once the host is this Mac's.
+      const owner = await hostOwnership(admin, config.name, st?.hostBirth);
       if (!st?.root) problems.push('Cloud workspaces on Sprites are not deployed yet (deploy --workspaces).');
+      // This Mac's own previous roots, by recorded id: provably ours whatever the host is.
       await revokePending(admin, deps).catch((err) => problems.push(`A previous Sprites stack root is still live: ${err instanceof Error ? err.message : String(err)}.`));
-      const limits = await applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
-      if (limits.set.length) deps.out(`Spend limit set on ${limits.set.length} new workspace(s).`);
+      if (owner === 'ours') {
+        const limits = await applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
+        if (limits.set.length) deps.out(`Spend limit set on ${limits.set.length} new workspace(s).`);
+      } else if (owner === 'not-ours') problems.push(`Spend limits were not applied: the ${config.name}-ws- Sprites may be another stack's while ${config.name}-host is not this Mac's.`);
       problems.push(...(await hostPosture(admin, config.name, { birth: st?.hostBirth })));
       const audit = await auditOrgTokens(admin, new Set([...(st?.root ? [st.root] : []), ...(st?.pendingRevoke ?? []), ...(st?.tokenIds ?? [])]));
       for (const t of audit.unexpected) problems.push(unexpectedTokenLine(t));

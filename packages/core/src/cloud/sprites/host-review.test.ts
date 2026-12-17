@@ -1,28 +1,21 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { deploy, ENROLL_TOKEN_ENV, OWNER_SECRET_ENV, VAULT_KEY_ENV, type CloudCliDeps } from '../cli/deploy.js';
-import { spritesStatusProblems } from '../cli/deploy-sprites.js';
+import { deploy, ENROLL_TOKEN_ENV, OWNER_SECRET_ENV, VAULT_KEY_ENV } from '../cli/deploy.js';
 import { destroy, plan, rotateVaultKey, status } from '../cli/manage.js';
-import { destroySpritesStack, followForgottenDevice, lockSpritesStack, macBirthRecord, type SpritesMacDeps } from '../cli/sprites-mac.js';
+import { destroySpritesStack, followForgottenDevice, lockSpritesStack } from '../cli/sprites-mac.js';
 import { idleMs } from '../cli/workspaces.js';
-import { generateSigningKeyPair } from '../keys.js';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
-import { defaultStackConfig, formatStackConfig, parseStackConfig, readStackConfig, writeStackConfig } from '../stack-config.js';
-import { startCliStack } from '../testing/cli-stack.js';
-import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
+import { defaultStackConfig, formatStackConfig, parseStackConfig } from '../stack-config.js';
+import { startFakeSprites } from '../testing/fake-sprites-http.js';
 import { runHostWrapper, type WrapperWorld } from '../testing/host-wrapper-run.js';
 import { verdict } from '../testing/nft-eval.js';
 import type { ExecHandler } from '../testing/fake-sprites.js';
-import { hostGuest } from '../testing/sprites-host-guest.js';
-import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
 import { CONNECTOR_UID, ensureLinkGrant, hostPosture, HOST_ENV_PATH, HOST_UID } from './host-sprite.js';
 import { auditOrgTokens, unexpectedTokenLine } from './mac-ops.js';
 import { workspaceSpriteName } from './naming.js';
 import { openOrgSession } from './org-session.js';
-import { SpritesApiError, type SpritesApi } from './sprites-api.js';
+import type { SpritesApi } from './sprites-api.js';
 import { mintOrgToken, SpritesHttp } from './sprites-http.js';
+import { bareHost as harnessHost, cliOnSprites as harnessCli, failing, ORG, spritesDeps, statusOf } from '../testing/host-review-harness.js';
 
 /**
  * The security review of #630 (docs/system/self-hosted-cloud.md §21.24d): one test per reproduction, each through
@@ -30,69 +23,13 @@ import { mintOrgToken, SpritesHttp } from './sprites-http.js';
  * the fake platform. Each fails without its fix.
  */
 
-const ORG = 'matt-levine-454';
 let cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c();
 });
-
-/** `api` with `method` refused (503) while `when(args)` holds: a transient platform error. */
-function failing(api: SpritesApi, method: keyof SpritesApi, when: (...args: unknown[]) => boolean): SpritesApi {
-  return new Proxy(api, {
-    get(target, prop, recv) {
-      const v = Reflect.get(target, prop, recv) as unknown;
-      if (typeof v !== 'function') return v;
-      const f = (v as (...a: unknown[]) => unknown).bind(target);
-      return prop === method ? (...a: unknown[]) => (when(...a) ? Promise.reject(new SpritesApiError(503, 'unavailable', 'try again')) : f(...a)) : f;
-    },
-  });
-}
-
-const spritesDeps = (server: FakeSpritesServer, wrap: (a: SpritesApi) => SpritesApi = (a) => a) => ({
-  flyLoginToken: async () => server.fake.flyLogin,
-  mintOrgToken: (_f: string, org: string, d: string) => mintOrgToken(server.fake.flyLogin, org, d, server.url),
-  api: (t: string) => wrap(new SpritesHttp(t, server.url)),
-  bundle: async () => Buffer.from('workspace bundle'),
-});
-
-/** The CLI on a Sprites stack: the real relay and Mac state (cli-stack.ts), the host adapter on the fake platform. */
-async function cliOnSprites(first?: ExecHandler) {
-  const stack = await startCliStack();
-  cleanup.push(() => stack.close());
-  const server = await startFakeSprites();
-  cleanup.push(() => server.close());
-  const execs: { sprite: string; argv: string[] }[] = [];
-  server.fake.onExec((s, argv) => (execs.push({ sprite: s.name, argv }), null));
-  if (first) server.fake.onExec(first);
-  server.fake.onExec(hostGuest());
-  const identity = generateSigningKeyPair().publicKey;
-  server.fake.onExec((_s, argv) => (argv.join(' ') === 'cat /data/identity.pub' ? { exitCode: 0, stdout: `${identity}\n`, stderr: '' } : null));
-  writeStackConfig(defaultStackConfig({ name: 'matt', release: '0.1.392', org: 'sideboard-stack', spritesOrg: ORG }), stack.dir);
-  const bundle = Buffer.from('host bundle');
-  const fly = new SpritesHostFly({ stack: 'matt', flyOrg: 'sideboard-stack', spendLimitCents: 2000, birth: macBirthRecord(stack.dir), admin: () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription('matt')), hostBundle: async () => bundle });
-  cleanup.push(() => fly.close());
-  const deps: CloudCliDeps = { ...stack.deps, fly, resolveImage: async () => hostBundleImage(bundle), sprites: spritesDeps(server) };
-  return { stack, server, fly, deps, execs, dir: stack.dir, admin: new SpritesHttp(server.fake.orgToken(), server.url) };
-}
-
-/** A host Sprite created and set up through the adapter, with nothing else deployed (no root, no template). */
-async function bareHost(wrap?: (a: SpritesApi) => SpritesApi) {
-  const server = await startFakeSprites();
-  cleanup.push(() => server.close());
-  server.fake.onExec(hostGuest());
-  const dir = mkdtempSync(join(tmpdir(), 'sbsp-review-'));
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-  writeStackConfig(defaultStackConfig({ name: 'sbsp', release: '0.9.1', org: 'personal', spritesOrg: ORG }), dir);
-  const bundle = Buffer.from('host bundle');
-  const fly = new SpritesHostFly({ stack: 'sbsp', flyOrg: 'personal', spendLimitCents: 2000, birth: macBirthRecord(dir), admin: () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription('sbsp')), hostBundle: async () => bundle });
-  cleanup.push(() => fly.close());
-  await fly.createApp({ name: 'sbsp-host', org: 'personal', network: 'sbsp-cloud' });
-  await fly.createMachine('sbsp-host', { name: 'sbsp-host', region: 'iad', image: hostBundleImage(bundle), env: {}, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': 'sbsp', 'sideboard-role': 'host', 'sideboard-release': '0.9.1' }, services: [], restart: 'always' });
-  const mac: SpritesMacDeps = spritesDeps(server, wrap);
-  return { server, dir, fly, mac, admin: new SpritesHttp(server.fake.orgToken(), server.url) };
-}
-
-const statusOf = (dir: string, server: FakeSpritesServer) => spritesStatusProblems({ dir, out: () => {}, sprites: spritesDeps(server) } as unknown as CloudCliDeps & { sprites: ReturnType<typeof spritesDeps> }, readStackConfig(dir)!);
+const track = (fn: () => Promise<void> | void) => void cleanup.push(fn);
+const cliOnSprites = (first?: ExecHandler) => harnessCli(track, first);
+const bareHost = (wrap?: (a: SpritesApi) => SpritesApi) => harnessHost(track, wrap);
 
 describe('the host on a Sprite: the security review of #630', () => {
   it('1: the first deploy sets the host’s secrets before its machine exists, through the real deploy order, and they reach the env file; plan quotes the Sprite’s cost', async () => {

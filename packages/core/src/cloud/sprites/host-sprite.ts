@@ -59,6 +59,16 @@ export type HostBirth = { createdAt: number; url: string | null };
 export const birthOf = (s: Sprite): HostBirth => ({ createdAt: s.createdAt, url: s.publicUrl ?? null });
 export const sameBirth = (a: HostBirth | undefined, s: Sprite): boolean => !!a && a.createdAt > 0 && a.createdAt === s.createdAt && a.url === (s.publicUrl ?? null);
 
+/**
+ * Whether the host Sprite is this stack's (its birth matches this Mac's record), read before any command changes
+ * anything that carries the stack's names: a workspace's spend limit, the template, the grant, a checkpoint (third
+ * review). `absent` proves nothing either way, so callers that would change a workspace treat it as not ours.
+ */
+export async function hostOwnership(api: SpritesApi, stack: string, birth: HostBirth | undefined, opts?: { capMs?: number }): Promise<'ours' | 'absent' | 'not-ours'> {
+  const host = await api.getSprite(hostSpriteName(stack), opts);
+  return !host ? 'absent' : sameBirth(birth, host) ? 'ours' : 'not-ours';
+}
+
 /** Caps, not reservations: CPU and memory are billed on use (§21.24 measured ~0.6 GiB in use). */
 export const HOST_SPRITE_CONFIG: Sprite['config'] = { autoIdle: false, maxRamGb: 2, maxCpus: 2 };
 

@@ -3,7 +3,7 @@ import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { deleteStackConnectors } from '../sprites/connectors.js';
 import { deleteCheckpointsWhileRunning } from '../sprites/lock-order.js';
 import type { HostBirthRecord } from '../sprites/host-fly.js';
-import { linkGrant, sameBirth, type HostBirth } from '../sprites/host-sprite.js';
+import { hostOwnership, linkGrant, sameBirth, type HostBirth } from '../sprites/host-sprite.js';
 import { applySpendLimits } from '../sprites/mac-ops.js';
 import { hostSpriteName, stackPrefix, workspacePrefix } from '../sprites/naming.js';
 import { withOrgSession } from '../sprites/org-session.js';
@@ -80,7 +80,11 @@ export async function limitNewWorkspaces(dir: string, deps: SpritesMacDeps, spri
   const notSet = (why: string) => `Its spend limit is not set yet (${why.replace(/\.$/, '')}). Run sideboard cloud status to set it.`;
   if (!sprite) return notSet('your cloud host did not name the new Sprite');
   try {
-    const done = await withOrgToken(deps, config, 'spend limit', (admin) => applySpendLimits(admin, config.name, config.sprites.spendLimitCents));
+    const done = await withOrgToken(deps, config, 'spend limit', async (admin) => {
+      // Ownership first (third review): no workspace of the stack's names is changed unless the host is this Mac's.
+      if ((await hostOwnership(admin, config.name, spritesState(dir).hostBirth)) !== 'ours') throw new Error(`${hostSpriteName(config.name)} is not the host this Mac created`);
+      return applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
+    });
     return done.set.includes(sprite) || done.ok.includes(sprite) ? null : notSet(`Sprites did not list ${sprite} yet`);
   } catch (err) {
     return notSet(String(err instanceof Error ? err.message : err));
@@ -139,25 +143,43 @@ const stopReserve = (budgetMs: number) => Math.min(10_000, Math.floor(budgetMs /
  * bounded (second review, 6): the checkpoints get the budget less a reserve, and the final lookup and the stop
  * always get that reserve. Every failure is reported, so the next Lock retries; nothing is swallowed.
  */
-async function lockHost(admin: SpritesApi, stack: string, budgetMs: number): Promise<{ host: SpritesLockResult['host']; failed: string[] }> {
+async function lockHost(admin: SpritesApi, stack: string, birth: HostBirth | undefined, budgetMs: number): Promise<{ host: SpritesLockResult['host']; failed: string[] }> {
   const deadline = Date.now() + budgetMs;
   const reserve = stopReserve(budgetMs);
   const left = () => deadline - Date.now();
   const forCheckpoints = () => left() - reserve;
   const name = hostSpriteName(stack);
   const failed: string[] = [];
+  const replaced = () => ({ host: 'not-ours' as const, failed: [...failed, `${name} was replaced during Lock by a Sprite this Mac did not create; Lock left it alone`] });
+  // Right before each change to the host, it is read again (third review, 2): a Sprite created under its name
+  // mid-Lock gets none of its checkpoints deleted and is not stopped.
+  const stillOurs = async (cap: number, what: string) => {
+    const now = await within(cap, `reading ${name} before ${what}`, (capMs) => admin.getSprite(name, { capMs }));
+    return !!now && sameBirth(birth, now);
+  };
   try {
     const cps = await within(forCheckpoints(), `listing ${name}'s checkpoints`, (capMs) => admin.listCheckpoints(name, { capMs }));
-    for (const cp of cps) await within(forCheckpoints(), `deleting checkpoint ${cp.id}`, (capMs) => admin.deleteCheckpoint(name, cp.id, { capMs })).catch((err) => failed.push(`the host's checkpoint ${cp.id} (${msg(err)})`));
+    for (const cp of cps) {
+      if (!(await stillOurs(forCheckpoints(), `deleting checkpoint ${cp.id}`))) return replaced();
+      await within(forCheckpoints(), `deleting checkpoint ${cp.id}`, (capMs) => admin.deleteCheckpoint(name, cp.id, { capMs })).catch((err) => failed.push(`the host's checkpoint ${cp.id} (${msg(err)})`));
+    }
     const still = await within(forCheckpoints(), `listing ${name}'s checkpoints again`, (capMs) => admin.listCheckpoints(name, { capMs }));
     if (still.length) failed.push(`the host's checkpoint(s) ${still.map((c) => c.id).join(', ')}, still there: each holds a copy of the vault's disk and key`);
   } catch (err) {
     failed.push(`the host's checkpoints (${msg(err)})`);
   }
   // Always the stop, even when the checkpoint step failed or ran out of time: it clears the host's memory and tmpfs.
-  // The lookup gets a third of what is left; if it fails, the stop is sent anyway.
-  const now = await within(Math.floor(left() / 3), `reading ${name} before its stop`, (capMs) => admin.getSprite(name, { capMs })).catch(() => null);
-  if (now?.status === 'cold') return { host: failed.length ? 'failed' : 'stopped', failed };
+  // The lookup gets a third of what is left, and must find the Sprite this Mac created (third review, 2): one it
+  // cannot read is reported and not stopped, one created under its name is left alone.
+  let now;
+  try {
+    now = await within(Math.floor(left() / 3), `reading ${name} before its stop`, (capMs) => admin.getSprite(name, { capMs }));
+  } catch (err) {
+    return { host: 'failed', failed: [...failed, `the host Sprite's cold stop (not sent: ${msg(err)})`] };
+  }
+  if (!now) return { host: failed.length ? 'failed' : 'absent', failed };
+  if (!sameBirth(birth, now)) return replaced();
+  if (now.status === 'cold') return { host: failed.length ? 'failed' : 'stopped', failed };
   const stopped = await within(left(), `${name}'s cold stop`, () => admin.stopSprite(name, { cold: true })).then(
     () => true,
     (err: unknown) => (failed.push(`the host Sprite's cold stop (${msg(err)})`), false),
@@ -176,7 +198,8 @@ async function cutLink(admin: SpritesApi, stack: string): Promise<boolean> {
 
 /** A Sprites stack this Mac runs (or ran): Lock and `destroy` act on it whether or not a live root is still recorded. */
 function spritesStack(dir: string): StackConfig | null {
-  const config = readStackConfig(dir);
+  // Lenient (third review, 3): Lock, forget and destroy never depend on settings only deploy uses (idle_stop).
+  const config = readStackConfig(dir, { teardown: true });
   return config && config.workspaces.provider === 'sprites' && config.sprites.org ? config : null;
 }
 
@@ -227,7 +250,7 @@ export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defau
         (err: unknown) => stopFailed.push(`${s.name}'s cold stop (${msg(err)})`),
       );
     }
-    const host = owner.state === 'absent' ? { host: 'absent' as const, failed: [] } : await lockHost(admin, config.name, budgetMs);
+    const host = owner.state === 'absent' ? { host: 'absent' as const, failed: [] } : await lockHost(admin, config.name, st.hostBirth, budgetMs);
     // The deleted connectors' records go too: nothing recorded survives Lock to be rotated or revived (§21.23).
     // `lockedAt` records that Lock ran, not that it finished: `failed` says what is left, and the next Lock retries it.
     setSprites(dir, { lockedAt: Date.now(), connectors: {} });

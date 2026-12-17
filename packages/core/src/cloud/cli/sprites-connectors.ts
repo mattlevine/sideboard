@@ -112,7 +112,7 @@ const dropRecord = (dir: string, connectionId: string) =>
  * then answers 404 at once, measured) and the record dropped. A connection already gone counts as done.
  */
 export async function deleteConnectorKey(dir: string, deps: SpritesMacDeps, connectionId: string): Promise<void> {
-  const config = readStackConfig(dir);
+  const config = readStackConfig(dir, { teardown: true }); // a revoke never depends on deploy-only settings (third review, 3)
   if (!config || config.workspaces.provider !== 'sprites' || !config.sprites.org) throw new Error('This stack does not run its workspaces on Sprites.');
   await withOrgToken(deps, config, 'revoke', async (admin) => {
     await admin.deleteConnection(connectionId).catch((err: unknown) => {

@@ -114,7 +114,13 @@ export function idleStopMs(text: string): number {
   return ms;
 }
 
-export function parseStackConfig(text: string): StackConfig {
+/**
+ * `teardown`: for Lock, the forgotten-device cleanup and `destroy` (third review, 3). They must work with any
+ * stack.toml that names the stack, so settings only `deploy` uses (`idle_stop`) are read as written, unchecked.
+ */
+export type StackConfigReadOptions = { teardown?: boolean };
+
+export function parseStackConfig(text: string, opts: StackConfigReadOptions = {}): StackConfig {
   let raw: Record<string, unknown>;
   try {
     raw = parseToml(text) as Record<string, unknown>;
@@ -161,7 +167,7 @@ export function parseStackConfig(text: string): StackConfig {
       provider,
       size: wsSize,
       volumeGb: num(ws, 'volume_gb', 10, 1, 500),
-      idleStop: checkedIdleStop(str(ws, 'idle_stop', '15m')),
+      idleStop: opts.teardown ? str(ws, 'idle_stop', '15m') : checkedIdleStop(str(ws, 'idle_stop', '15m')),
       idleMode: 'stop',
       archiveAfter: str(ws, 'archive_after', '14d'),
       egress: 'allowlist',
@@ -221,9 +227,9 @@ max_monthly_cents    = ${c.limits.maxMonthlyCents}
 `;
 }
 
-export function readStackConfig(dir = macCloudDir()): StackConfig | null {
+export function readStackConfig(dir = macCloudDir(), opts: StackConfigReadOptions = {}): StackConfig | null {
   const path = stackConfigPath(dir);
-  return existsSync(path) ? parseStackConfig(readFileSync(path, 'utf8')) : null;
+  return existsSync(path) ? parseStackConfig(readFileSync(path, 'utf8'), opts) : null;
 }
 
 export function writeStackConfig(config: StackConfig, dir = macCloudDir()): void {

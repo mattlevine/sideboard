@@ -3650,3 +3650,23 @@ Spec alignment, in the same change:
 6. **Lock's last host calls are bounded.** See 7 above: the final lookup gets a third of what is left, the stop the rest, and a stop that never answers is a reported failure.
 7. **`idle_stop` is checked when stack.toml is read**: 1 minute to 24 hours, the range both hosts accept. Outside it, `stack.toml` is refused with the reason, where a host used to fall back to its default (6 or 15 minutes).
 
+**The third review (2026-12-17)** confirmed the six second-review fixes and found four more. The rule they share: **nothing that carries the stack's names changes before the host's ownership is verified, and a read-only command writes nothing.** Tests: `sprites/host-review-3.test.ts`.
+1. **Status changed a foreign workspace's spend limit.** `status` now reads the host's ownership (`hostOwnership`) before anything else and reapplies spend limits only when the host is this Mac's; otherwise it says why it did not. The same gate covers a create's spend limit from this Mac (`limitNewWorkspaces`), and `deploy --workspaces` checks the host before it mints a root or touches a template.
+2. **Lock could delete a replacement's checkpoints.** Lock reads the host again right before each checkpoint delete and before the stop. A Sprite created under the host's name mid-Lock gets nothing deleted and is not stopped, and Lock reports `not-ours`. A host it cannot read before the stop is reported and not stopped.
+3. **An invalid `idle_stop` blocked an emergency Lock.** Lock, the forgotten-device cleanup, a connector key's revoke and `destroy` read stack.toml with `{ teardown: true }`, which leaves deploy-only settings (`idle_stop`) unchecked. `deploy` still refuses the value.
+4. **`plan` repaired a half-made host.** Reads no longer finish an interrupted create: the env tool's presence check is read-only, and a missing tool is a 409 `host_setup_incomplete`. `plan` reports "setup incomplete; run deploy". Only `deploy`, after its ownership check, finishes the setup (`FlyApi.prepareApp`).
+
+Every command path, audited against both rules:
+
+| Command | Changes before ownership? | Writes though read-only? |
+|---|---|---|
+| `plan` (read-only, §9.1) | Reads only an owned host; none | No: a half-made host is reported, not repaired |
+| `status` (finishes a bootstrap and reapplies limits, by design) | No: ownership is read first; bootstrap, exec and limits only for an owned host | Its writes are gated on ownership; against a foreign or half-made host it makes none |
+| `cloud status`'s workspaces lines | No: Sprites stacks have no workspaces app | No |
+| Lock, and the forgotten-device cleanup | No: ownership first; only this Mac's roots, by id, when not ours; rechecked before each host change | n/a |
+| `destroy` | No: ownership first; nothing deleted when not ours | n/a |
+| `rotate vault-key` | No: no machine is listed for a host that is not ours | n/a |
+| `deploy` / `deploy --workspaces` | No: `getApp` refuses a foreign host before any write; `--workspaces` checks the host before minting | n/a |
+
+A table-driven test runs `plan`, `status` and the workspaces lines against a foreign host and against a half-made host, and asserts the fake platform recorded no changing call besides the command's own session token.
+
