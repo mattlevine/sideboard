@@ -145,7 +145,7 @@ describe('the host Sprite’s scripts (§21.24)', () => {
     const visudo = ['/usr/sbin/visudo', '/usr/bin/visudo'].find((p) => existsSync(p));
     if (!visudo) return; // no original sudo here (sudo-rs has none)
     const r = spawnSync(visudo, ['-cf', '-'], { input: `${CONNECTOR_SUDOERS.join('\n')}\n`, encoding: 'utf8' });
-    expect({ status: r.status, out: `${r.stdout}${r.stderr}`.trim() }).toMatchObject({ status: 0 });
+    expect(`${r.status} ${r.stdout}${r.stderr}`.trim()).toBe('0 stdin: parsed OK');
   });
 
   it('the launcher drops to sideboard with no groups, without no_new_privs (S3b’s launcher is reached through setuid sudo), and passes the platform CA paths sudo dropped, only those that exist (SP check H-3, in-process half)', () => {
