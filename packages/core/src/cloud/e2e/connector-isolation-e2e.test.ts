@@ -49,25 +49,50 @@ function sh(user: string, script: string): { ok: boolean; out: string } {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Mount = { id: string; parent: string; point: string; opts: string; fstype: string };
+/** A file in the container, written as root (stdin, so no quoting). */
+function put(path: string, content: string): void {
+  execFileSync('docker', ['exec', '-i', '-u', 'root', name, 'sh', '-c', `cat > ${path}`], { input: content, stdio: ['pipe', 'ignore', 'pipe'] });
+}
+
+/** Every connector child running in the container (uid connector). */
+function childPids(): string[] {
+  const out = sh('root', "for p in /proc/[0-9]*; do grep -q connector-child.cjs $p/cmdline 2>/dev/null && grep -q '^Uid:[[:space:]]*10004' $p/status 2>/dev/null && echo ${p#/proc/}; done").out;
+  return out.split(/\s+/).filter(Boolean);
+}
+
 /**
- * The mounts a path reaches, as the launcher judges them: one covered by another mount on the same point
- * is unreachable, and so is everything hanging (at a longer path) under a covered mount. Walking up, a step
- * down a stack at one point is the mount that covers its parent, so it does not hide itself.
+ * Ground truth for writability: from the child's own root and working directory (`nsenter -r -w`; a plain
+ * `nsenter -m` walks from the inspector's root, which hides a stacked or covered layout), try to create a file
+ * in each directory (or open each file for append). Prints `writable <path>`, `refused <path>` or `absent <path>`.
  */
-function visibleMounts(mounts: Mount[]): Mount[] {
-  const byId = new Map(mounts.map((m) => [m.id, m]));
-  const covered = new Set(mounts.filter((m) => byId.get(m.parent)?.point === m.point && m.parent !== m.id).map((m) => m.parent));
-  const hidden = (m: Mount): boolean => {
-    if (covered.has(m.id)) return true;
-    for (let cur = m, k = 0; k < 4096; k++) {
-      const up = byId.get(cur.parent);
-      if (!up || up === cur) return false;
-      if (up.point !== cur.point && covered.has(up.id)) return true;
-      cur = up;
-    }
-    return false;
-  };
-  return mounts.filter((m) => !hidden(m));
+const PROBE = `for p in "$@"; do
+  if [ -d "$p" ]; then f="$p/.sbx-probe-$$"; if ( : > "$f" ) 2>/dev/null; then rm -f "$f"; echo "writable $p"; else echo "refused $p"; fi
+  elif [ -e "$p" ]; then if ( : >> "$p" ) 2>/dev/null; then echo "writable $p"; else echo "refused $p"; fi
+  else echo "absent $p"; fi
+done`;
+function probeWrites(pid: string, paths: string[]): Map<string, string> {
+  const out = docker('exec', '-u', 'root', name, 'nsenter', '-t', pid, '-m', '-r', '-w', '--', 'sh', '-c', PROBE, 'probe', ...paths);
+  return new Map(out.split('\n').filter(Boolean).map((l) => { const [state, ...rest] = l.split(' '); return [rest.join(' '), state!]; }));
+}
+/** The child's mount points, decoded from mountinfo's octal escapes. */
+function mountPoints(mounts: Mount[]): string[] {
+  return [...new Set(mounts.map((m) => m.point.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)))))];
+}
+
+/** Start a host driver (uid sideboard by default) through `cmd`; resolves to its exit line, or null if a child started instead. */
+async function launchFrom(tag: string, cmd: string[], before: string[]): Promise<{ log: string; pid: string | null }> {
+  const log = `/tmp/driver-${tag}.log`;
+  sh('root', `rm -f ${log}`);
+  put(`/opt/driver-${tag}.js`, DRIVER.replaceAll('/tmp/driver.log', log));
+  docker('exec', '-d', ...cmd.map((c) => c.replaceAll('DRIVER_JS', `/opt/driver-${tag}.js`)));
+  for (let i = 0; i < 60; i++) {
+    await sleep(200);
+    const fresh = childPids().find((p) => !before.includes(p));
+    if (fresh) return { log: '', pid: fresh };
+    const out = sh('root', `cat ${log} 2>/dev/null`).out;
+    if (out.includes('exit')) return { log: out, pid: null };
+  }
+  return { log: sh('root', `cat ${log} 2>/dev/null`).out, pid: null };
 }
 
 /** The host's side: what isolatedLauncher() spawns, as uid sideboard, holding fd 3 open. */
@@ -208,16 +233,19 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
   });
 
   it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) no privileged mounts: /proc/sys and /sys read-only, no writable host path, only the standard device nodes', () => {
-    // Judged by the mount a path reaches (a covered mount at a stacked point is unreachable), as the launcher judges them.
-    const visible = visibleMounts(info.mounts);
-    const byPoint = new Map(visible.map((m) => [m.point, m]));
-    const ro = (point: string) => byPoint.get(point)?.opts.split(',').includes('ro');
-    expect(ro('/')).toBe(true);
-    expect(ro('/proc/sys')).toBe(true);
-    expect(ro('/sys')).toBe(true);
-    // The only writable mounts are the child's own: a private /tmp, a fresh /dev tmpfs, its own /proc.
-    const writable = visible.filter((m) => m.opts.split(',').includes('rw')).map((m) => `${m.point} ${m.fstype}`);
-    for (const w of writable) expect(['/tmp tmpfs', '/dev tmpfs', '/proc proc']).toContain(w);
+    // Ground truth, not a copy of the launcher's rule: from the child's own root and working directory, every
+    // mount point (and ./) refuses a new file, except the child's own /tmp and /dev. Paths under /proc are files
+    // of the child's own fresh proc (root can open those for write without effect), so /proc/sys is judged by a
+    // real sysctl file instead: an empty append to it must be refused.
+    const points = mountPoints(info.mounts).filter((p) => !p.startsWith('/proc/'));
+    const result = probeWrites(info.pid!, [...points, '.', '/proc/sys/kernel/hostname']);
+    const writable = [...result].filter(([, state]) => state === 'writable').map(([path]) => path).sort();
+    expect(writable).toEqual(['/dev', '/tmp']);
+    expect(result.get('.')).toBe('refused');
+    expect(result.get('/')).toBe('refused');
+    expect(result.get('/sys')).toBe('refused');
+    expect(result.get('/proc/sys/kernel/hostname')).toBe('refused');
+    const byPoint = new Map(info.mounts.map((m) => [m.point, m]));
     expect(byPoint.get('/data')?.fstype).toBe('tmpfs');
     const dev = sh('root', `nsenter -t ${info.pid} -m -- ls -A /dev`).out.split(/\s+/).sort();
     expect(dev).toEqual(['full', 'null', 'random', 'tty', 'urandom', 'zero']);
@@ -232,9 +260,7 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     expect(host.filter((p) => p === '/run').length).toBeGreaterThanOrEqual(2);
     expect(host.filter((p) => p === '/proc').length).toBeGreaterThanOrEqual(3);
     // The child started (beforeAll), and the /run a path reaches in its namespace is read-only.
-    const write = sh('root', `nsenter -t ${info.pid} -m -- sh -c 'touch /run/x'`);
-    expect(write.ok).toBe(false);
-    expect(write.out).toMatch(/Read-only file system/);
+    expect(probeWrites(info.pid!, ['/run']).get('/run')).toBe('refused');
   });
 
   it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) no /.sprite (api.sock, bin, log) and no /etc/sideboard (host-env.json, the vault key, Sprites tokens) in the child’s namespace', () => {
@@ -244,7 +270,7 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
     // Inside the child's namespace both are empty, unreadable tmpfs.
     for (const p of ['/.sprite', '/etc/sideboard']) {
       expect(sh('root', `nsenter -t ${info.pid} -m -- ls -A ${p}`).out).toBe('');
-      expect(visibleMounts(info.mounts).find((m) => m.point === p)?.fstype).toBe('tmpfs');
+      expect(probeWrites(info.pid!, [p]).get(p)).toBe('refused');
     }
     const read = sh('root', `nsenter -t ${info.pid} -m -- setpriv --reuid=connector --regid=connector --clear-groups cat /etc/sideboard/host-env.json /.sprite/log/sprite.log`);
     expect(read.ok).toBe(false);
@@ -291,6 +317,62 @@ describe.skipIf(!RUN)('S3b check 5: the connector child’s isolation, as the pr
       sh('root', "umount '/mnt/s/c d'; umount /mnt/s; umount /mnt/s");
     }
   });
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) the host working directory is not inherited: one on a mount covered after the host entered it leaves the child in /, unable to write through ./', async () => {
+    sh('root', 'mkdir -p /mnt/wd && mount -t tmpfs -o mode=0777 tmpfs /mnt/wd');
+    const before = childPids();
+    let pid: string | null = null;
+    try {
+      // The host shell enters /mnt/wd, then root covers it before the launcher runs: the shell keeps the covered tmpfs as ./.
+      const started = launchFrom('wd', ['-u', 'sideboard', '-w', '/mnt/wd', name, 'sh', '-c', 'sleep 1; exec node DRIVER_JS'], before);
+      await sleep(300);
+      sh('root', 'mount -t tmpfs tmpfs /mnt/wd');
+      pid = (await started).pid;
+      expect(pid).not.toBeNull();
+      expect(sh('root', `readlink /proc/${pid}/cwd`).out).toBe('/');
+      const result = probeWrites(pid!, ['.', '/mnt/wd']);
+      expect(result.get('.')).toBe('refused');
+      expect(result.get('/mnt/wd')).toBe('refused');
+    } finally {
+      if (pid) sh('root', `kill ${pid}`);
+      for (let i = 0; i < 25 && pid && childPids().includes(pid); i++) await sleep(200);
+      sh('root', 'umount /mnt/wd; umount /mnt/wd');
+    }
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a mount stacked on / (a read-only bind over the root, inside unshare -m, with a writable mount under the old root) stops startup', () => {
+    // After the bind, absolute paths resolve through the read-only top, so this driver reports on its own stdout.
+    put(
+      '/opt/driver-exit.js',
+      `const { spawn } = require('node:child_process');
+const child = spawn('sudo', ['-n', '-C', '4', '/usr/local/bin/sideboard-connector-launch'], { env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, stdio: ['ignore', 'ignore', 'pipe', 'pipe'] });
+let err = '';
+child.stderr.on('data', (d) => (err += d));
+child.stdio[3].on('data', () => {});
+child.on('exit', (c) => { console.log('exit ' + c + ' ' + err.trim()); process.exit(0); });
+setTimeout(() => { console.log('still running ' + err.trim()); child.kill(); process.exit(0); }, 8000);
+`,
+    );
+    const out = execFileSync(
+      'docker',
+      ['exec', '-u', 'root', name, 'unshare', '-m', 'sh', '-c', 'mkdir -p /mnt/rw && mount -t tmpfs -o mode=0777 tmpfs /mnt/rw && mount --bind / / && mount -o remount,bind,ro / && exec setpriv --reuid=sideboard --regid=sideboard --init-groups node /opt/driver-exit.js'],
+      { encoding: 'utf8', timeout: 30_000 },
+    ).trim();
+    expect(out).toMatch(/^exit 78 .*a mount is stacked on \//);
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) hiding is by path, so a hidden path also mounted elsewhere (a bind of /etc/sideboard) stops startup', async () => {
+    sh('root', 'mkdir -p /mnt/sbx && mount --bind /etc/sideboard /mnt/sbx');
+    try {
+      const before = childPids();
+      const r = await launchFrom('bind', ['-u', 'sideboard', name, 'node', 'DRIVER_JS'], before);
+      if (r.pid) sh('root', `kill ${r.pid}`);
+      expect(r.pid).toBeNull();
+      expect(r.log).toMatch(/exit 78/);
+    } finally {
+      sh('root', 'umount /mnt/sbx');
+    }
+  }, 30_000);
 
   it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) the launcher takes no arguments and the host cannot run anything else as root', () => {
     expect(sh('sideboard', 'sudo -n -C 4 /usr/local/bin/sideboard-connector-launch --evil').ok).toBe(false);

@@ -22,12 +22,17 @@ set -eu
 [ "$#" -eq 0 ] || { echo "sideboard-connector-launch takes no arguments" >&2; exit 64; }
 exec /usr/bin/unshare --mount --pid --fork --kill-child --propagation private -- /bin/sh -eu -c '
   fail() { echo "sideboard-connector-launch: $*; not starting the connector" >&2; exit 78; }
+  # The working directory of the host is not inherited: one on a covered mount, or under /data, would survive hiding
+  # by path (the child could write or read through ./). And a mount stacked on / would cover the root this
+  # process actually walks from, so the visible rule below would skip every mount under it.
+  cd / || fail "cannot change to /"
+  [ "$(awk "\$5 == \"/\"" /proc/self/mountinfo | wc -l)" -eq 1 ] || fail "a mount is stacked on /"
   # The visible mounts, as "<point> <options>". A mount is covered when another mount sits on it at the same
   # point. It is visible when it is not covered and every mount it hangs under at a different path is visible:
   # walking up, a step down a stack at one point (a mount sitting on its parent) does not hide the parent for
   # this path, and a parent at a shorter path that is covered hides everything under it.
   visible() {
-    awk "{ par[NR] = \$2; pt[NR] = \$5; opt[NR] = \$6; row[\$1] = NR }
+    awk "{ par[NR] = \$2; pt[NR] = \$5; opt[NR] = \$6; dev[NR] = \$3; rt[NR] = \$4; row[\$1] = NR }
       END {
         for (i = 1; i <= NR; i++) { p = row[par[i]]; if (p && p != i && pt[p] == pt[i]) covered[p] = 1 }
         for (i = 1; i <= NR; i++) {
@@ -37,7 +42,7 @@ exec /usr/bin/unshare --mount --pid --fork --kill-child --propagation private --
             if (pt[p] != pt[j] && covered[p]) hidden = 1
             j = p
           }
-          if (!hidden) print pt[i], opt[i]
+          if (!hidden) print pt[i], opt[i], dev[i], rt[i]
         }
       }" /proc/self/mountinfo
   }
@@ -58,6 +63,28 @@ exec /usr/bin/unshare --mount --pid --fork --kill-child --propagation private --
   mount --bind /proc/sys /proc/sys && mount -o remount,bind,ro,nosuid,nodev,noexec /proc/sys || fail "cannot make /proc/sys read-only"
   # A private writable /tmp. The host data volume and the Machines API socket are not in this namespace.
   mount -t tmpfs -o nosuid,nodev,noexec,size=16m,mode=1777 tmpfs /tmp || fail "cannot mount /tmp"
+  # Hiding is by path, so fail closed when what a hidden path holds is also reachable through another visible mount:
+  # the same device with a root at, inside or above that of the hidden path (a bind of /data, of /etc, or of / elsewhere).
+  hide=""
+  for p in /data /.fly /.sprite /etc/sideboard; do [ ! -e "$p" ] || hide="$hide $p"; done
+  exposed=$(visible | awk -v hide="$hide" "
+    function under(a, b) { return a == b || b == \"/\" || substr(a, 1, length(b) + 1) == b \"/\" }
+    { pt[NR] = \$1; dev[NR] = \$3; rt[NR] = \$4 }
+    END {
+      n = split(hide, hs, \" \")
+      for (h = 1; h <= n; h++) {
+        P = hs[h]; c = 0
+        for (i = 1; i <= NR; i++) if (under(P, pt[i]) && (!c || length(pt[i]) > length(pt[c]))) c = i
+        if (!c) continue
+        rel = pt[c] == \"/\" ? P : substr(P, length(pt[c]) + 1)
+        fsroot = (rt[c] == \"/\" ? \"\" : rt[c]) rel; if (fsroot == \"\") fsroot = \"/\"
+        for (i = 1; i <= NR; i++) {
+          if (i == c || under(pt[i], P) || dev[i] != dev[c]) continue
+          if (under(rt[i], fsroot) || under(fsroot, rt[i])) print P \" at \" pt[i]
+        }
+      }
+    }")
+  [ -z "$exposed" ] || fail "a hidden path is also mounted elsewhere: $exposed"
   mount -t tmpfs -o ro,nosuid,nodev,noexec,size=4k,mode=0000 tmpfs /data || fail "cannot hide /data"
   # The host control sockets and secrets of each platform: a Fly Machine (/.fly) and a Sprite (/.sprite, /etc/sideboard).
   for p in /.fly /.sprite /etc/sideboard; do
