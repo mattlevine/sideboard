@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
+import { waitInboxReady } from '../orchestrator/wait-inbox.js';
 import { needsCoordinatorAction } from '../orchestrator/task-state.js';
 import { listBranches, listPrs, resolveProjectRemoteTag, canonicalizeRepoPath } from '../git/worktree.js';
 import { listIssues } from '../integrations/issues.js';
@@ -58,11 +59,7 @@ import {
   MAX_RUN_LOG_CHARS,
   sliceRunLogOutput,
 } from '../store/run-log.js';
-import {
-  mcpWaitTaskHint,
-  mcpWaitForTurnTimeoutMs,
-  waitForTurnToolResult,
-} from './wait-for-turn.js';
+import { mcpWaitTaskHint, mcpWaitForTurnTimeoutMs, waitForTurnWithEvents, withWaitEvents } from './wait-for-turn.js';
 import {
   mcpWaitForJobTimeoutMs,
   stopDetachedJob,
@@ -211,6 +208,8 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
   /** The orchestrator this caller acts as: its Sideboard chat's env id, or the one an outside chat runs. */
   const callerOrchestratorId = (): string | undefined =>
     process.env.SIDEBOARD_ORCHESTRATOR_THREAD_ID?.trim() || outsideOrch?.currentId() || undefined;
+  /** Whose queued wake a wait takes (`wait-inbox.ts`): the orchestrator, else this chat (a review it requested). */
+  const waitCallerId = (): string | undefined => callerOrchestratorId() || process.env[SIDEBOARD_THREAD_ID_ENV]?.trim() || undefined;
   // Worktree profile: present_* / ask_user / wait_for_job / stop_job /
   // list_run_scripts / run_dev_script / stop_dev_script / get_run_log /
   // notify_orchestrator / viewer context + Account issue tools
@@ -508,11 +507,14 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
           .describe('Job id given to detached-job.cjs start'),
         timeoutMs: z.number().optional(),
       },
-      async ({ id, timeoutMs }) => {
+      async ({ id, timeoutMs }, extra) => {
+        const caller = waitCallerId();
         const result = await waitForDetachedJob(process.cwd(), id, {
           timeoutMs: mcpWaitForJobTimeoutMs(timeoutMs),
+          until: () => waitInboxReady(caller),
         });
-        return mcpJson(result);
+        // A cancelled call's reply is never read: leave the news queued.
+        return mcpJson(extra.signal.aborted ? result : await withWaitEvents(orch, caller, result));
       },
     );
 
@@ -714,7 +716,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
           .enum(['input-required', 'blocked'])
           .optional()
           .describe(
-            'blocked (default): you need the coordinator; interrupts its turn (queue kept). Not on Needs you; it sees blockedReason until the next user message here. input-required: waiting on the user here; queues behind its turn.',
+            'blocked (default): you need the coordinator. Not on Needs you; it sees blockedReason until the next user message here. input-required: waiting on the user here.',
           ),
       },
       async ({ message, reason }) => {
@@ -1154,31 +1156,12 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
   if (shouldRegisterMcpWaitForTurn()) {
   server.tool(
     'wait_for_turn',
-    'Wait for a chat\'s current or queued turn. Returns within 45s. taskState: submitted, working, input-required, completed, failed, canceled. stillRunning (submitted or working): text and usage are empty, progress is the live step; call again. blockedReason: why it waits on a person. failed: lastError, and failureClass auth, quota, or refused is not retryable. hint is the next step. Finished: text and usage (tokens, costUsd) are this turn\'s.',
+    'Wait for a chat\'s current or queued turn. Returns within 45s. taskState: submitted, working, input-required, completed, failed, canceled. stillRunning (submitted or working): text and usage are empty, progress is the live step; call again. blockedReason: why it waits on a person. failed: lastError, and failureClass auth, quota, or refused is not retryable. hint is the next step. Finished: text and usage (tokens, costUsd) are this turn\'s. May return early with events: news from your other chats, delivered here instead of a later turn.',
     {
       ref: z.string(),
       timeoutMs: z.number().optional(),
     },
-    async ({ ref, timeoutMs }) => {
-      const thread = await orch.waitForTurn(ref, mcpWaitForTurnTimeoutMs(timeoutMs), {
-        resolveIfStillRunning: true,
-      });
-      const result = orch.getTurnResult(thread.id);
-      return mcpJson(
-        waitForTurnToolResult({
-          id: thread.id,
-          status: result.status,
-          taskState: result.taskState,
-          text: result.text,
-          lastError: result.lastError,
-          stillRunning: result.stillRunning,
-          progress: result.progress,
-          lastActivityAt: result.lastActivityAt,
-          usage: result.usage,
-          blockedReason: result.blockedReason, blockedSource: result.blockedSource,
-        }),
-      );
-    },
+    async ({ ref, timeoutMs }, extra) => mcpJson(await waitForTurnWithEvents(orch, ref, mcpWaitForTurnTimeoutMs(timeoutMs), waitCallerId(), extra.signal)),
   );
   }
 

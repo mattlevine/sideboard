@@ -41,6 +41,8 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
   slice: (timeoutMs: number) => Promise<T>;
   onProgress: (result: T) => void;
   onLate?: (pending: Promise<T>) => void;
+  /** Also end the hold after a slice once this holds (the caller has news: `wait-inbox.ts`). */
+  done?: () => boolean;
 }): Promise<T | undefined> {
   const deadline = Date.now() + opts.holdMs;
   let last: T | undefined;
@@ -54,7 +56,7 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
       return last;
     }
     last = result;
-    if (!last.stillRunning) return last;
+    if (!last.stillRunning || opts.done?.()) return last;
     opts.onProgress(last);
   }
 }

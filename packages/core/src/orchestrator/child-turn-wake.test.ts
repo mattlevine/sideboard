@@ -72,7 +72,6 @@ function harness(threads: Thread[]) {
     send: async (id, prompt, opts) => {
       sends.push({ id, prompt, followUp: opts.followUp });
     },
-    haltFollowUp: () => 'steer',
     recordTurn: (input) => {
       const id = `ev-${recorded.length + 1}`;
       recorded.push({ id, ...input });
@@ -152,7 +151,10 @@ describe('child turn wakes', () => {
     expect(h.wakes.pendingFor(lead.id)).toEqual([]);
   });
 
-  it('never wakes for a turn the orchestrator is waiting on with wait_for_turn', () => {
+  it('queues a turn the orchestrator is waiting on at once, for that wait to take (was: dropped)', () => {
+    // A wait in flight has delivered nothing yet: if the chat restarts before the
+    // wait reads it, dropping this turn end would lose it. The wait that takes the
+    // wake drops it only when its own result is that finished turn (wait-inbox.ts).
     const lead = orch('Lead');
     const a = worker('alpha', lead);
     const h = harness([lead, a]);
@@ -160,7 +162,8 @@ describe('child turn wakes', () => {
     h.live.set(lead.id, [waitPart(a.id, { status: 'running', startedAt: h.now() - 5_000 })]);
     h.ended(a.id);
     h.fire();
-    expect(h.sends).toHaveLength(0);
+    expect(h.sends).toHaveLength(1);
+    expect(h.sends[0]!.followUp).toBe('queue');
     expect(h.wakes.pendingFor(lead.id)).toEqual([]);
   });
 
@@ -182,7 +185,7 @@ describe('child turn wakes', () => {
     expect(h.sends[0]!.prompt).toContain(`sideboard://chat/${b.id}`);
   });
 
-  it('sends a halt now with the halt follow-up unless the wait loop is on that child, and records it once', async () => {
+  it('folds halts into one queued wake, never an interrupt, and records each once', async () => {
     const lead = orch('Lead');
     const a = worker('alpha', lead, { status: 'error', lastError: 'exit 1' });
     const b = worker('bravo', lead, { status: 'error', lastError: 'quota' });
@@ -194,13 +197,13 @@ describe('child turn wakes', () => {
     void h.wakes.childHalted(b, lead.id, 'Sideboard: child worktree bravo error before finishing');
     expect(h.recorded).toEqual([]); // the turns are still unwinding
     h.fire();
-    await vi.waitFor(() => expect(h.sends).toHaveLength(2));
-    // bravo's wait loop will show it: folded into the queued wake, no interrupt.
-    // alpha's halt interrupts.
-    expect(h.sends).toEqual([
-      { id: lead.id, prompt: 'Sideboard: child worktree bravo error before finishing', followUp: 'queue' },
-      { id: lead.id, prompt: 'Sideboard: child worktree alpha error before finishing', followUp: 'steer' },
-    ]);
+    await vi.waitFor(() => expect(h.sends).toHaveLength(1));
+    // Was: alpha's halt steered the running lead. A child notice never interrupts:
+    // both fold into the one queued wake (a wait in that turn takes it).
+    expect(h.sends[0]).toMatchObject({ id: lead.id, followUp: 'queue' });
+    expect(h.sends[0]!.prompt).toContain('2 chats you own finished their turns');
+    expect(h.sends[0]!.prompt).toContain('alpha');
+    expect(h.sends[0]!.prompt).toContain('bravo');
     expect(h.wakes.pendingFor(lead.id)).toEqual([]);
     // Each turn's end records its outcome and adds no second wake.
     h.inFlight.clear();

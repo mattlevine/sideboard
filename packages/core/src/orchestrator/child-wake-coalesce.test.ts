@@ -11,7 +11,7 @@ import { ChildTurnWakes } from './child-turn-wake.js';
 import { notifyOrchestrator, resetNotifyOrchestratorForTests } from './notify-orchestrator.js';
 import { Orchestrator } from './orchestrator.js';
 import { pruneWakeForDigest } from './wake-drain.js';
-import { buildQueuedWake, renderWake, wakeFollowUp, wakeSteerVerdict, type WakeNotice } from './queued-wake.js';
+import { buildQueuedWake, renderWake, type WakeNotice } from './queued-wake.js';
 
 /**
  * Child → parent notices fold into one queued wake per parent
@@ -109,7 +109,6 @@ describe('child → parent wakes coalesce', () => {
       turnInFlight: () => false,
       liveParts: () => [],
       send: (id, prompt, opts) => orch.send(id, prompt, opts),
-      haltFollowUp: () => 'steer',
       recordTurn: () => `ev-${Math.random().toString(36).slice(2)}`,
       now: () => clock,
       setTimer: (fn) => {
@@ -157,7 +156,7 @@ describe('child → parent wakes coalesce', () => {
       expect(after.queuedWake?.children.map((c) => [c.childId, c.notices])).toEqual([[child.id, 3]]);
     });
 
-    it('three blocked notices from one child: one wake at the front, the parent prompt untouched', async () => {
+    it('three blocked notices from one child: one wake behind the queued prompt, the parent prompt untouched', async () => {
       asMcpProcess();
       const lead = orchestration('Lead', { status: 'running', queue: ['Then tag v2'] });
       const child = workspace('panel', lead.id);
@@ -168,14 +167,15 @@ describe('child → parent wakes coalesce', () => {
       }
       const after = readThread(lead.id)!;
       // Was: ['Ship the release\n\n<n1>\n\n<n2>\n\n<n3>', 'Ship the release\n\n<n1>\n\n<n2>', …].
+      // Was: the wake steered to the front. It no longer interrupts, so it waits behind the person's message.
       expect(after.queue).toHaveLength(2);
-      expect(after.queue[1]).toBe('Then tag v2');
-      expect(after.queue[0]).not.toContain('Ship the release');
-      expect(after.queue[0]).toContain('"VPN up, CI red"');
-      expect(after.queue[0]).toContain('earlier: "Waiting on VPN"; "Still no VPN"');
+      expect(after.queue[0]).toBe('Then tag v2');
+      expect(after.queue[1]).not.toContain('Ship the release');
+      expect(after.queue[1]).toContain('"VPN up, CI red"');
+      expect(after.queue[1]).toContain('earlier: "Waiting on VPN"; "Still no VPN"');
       expect(after.messages.at(-1)?.text).toBe('Ship the release');
-      // Handed to the desktop host to interrupt (at a safe point).
-      expect(after.steerRequest?.requestId).toBeTruthy();
+      // Was: handed to the desktop host to interrupt. A child notice never interrupts.
+      expect(after.steerRequest ?? null).toBeNull();
     });
 
     it('a child that ends three turns while its parent runs queues one wake (finished 3 turns)', async () => {
@@ -212,20 +212,8 @@ describe('child → parent wakes coalesce', () => {
     });
   });
 
-  describe('interrupt or queue', () => {
-    it('only a blocked child, a halt, or a question the orchestrator may answer interrupts', () => {
-      const opts = (answer: boolean, halt: 'queue' | 'steer' = 'steer') => ({ haltFollowUp: () => halt, answerAsks: () => answer });
-      expect(wakeFollowUp('blocked', opts(false))).toBe('steer');
-      expect(wakeFollowUp('input-required', opts(false))).toBe('queue');
-      expect(wakeFollowUp('input-required', opts(true))).toBe('steer');
-      expect(wakeFollowUp('failed', { ...opts(false), halt: true })).toBe('steer');
-      expect(wakeFollowUp('failed', { ...opts(false, 'queue'), halt: true })).toBe('queue');
-      expect(wakeFollowUp('canceled', { ...opts(false), halt: true })).toBe('steer');
-      expect(wakeFollowUp('completed', opts(true))).toBe('queue');
-      expect(wakeFollowUp('failed', opts(true))).toBe('queue'); // a recorded turn end, not a halt notice
-    });
-
-    it('input-required interrupts only when Settings lets orchestrators answer asks', async () => {
+  describe('never interrupts (was: interrupt or queue)', () => {
+    it('a question queues whether or not Settings lets orchestrators answer asks', async () => {
       asMcpProcess();
       const lead = orchestration('Lead', { status: 'running' });
       const child = workspace('panel', lead.id);
@@ -235,67 +223,34 @@ describe('child → parent wakes coalesce', () => {
       updateDefaultsSettings({ orchestratorsAnswerAsks: true });
       resetNotifyOrchestratorForTests();
       await notifyOrchestrator({ child, reason: 'input-required', message: 'Asked the user: B?', send: (id, p, o) => orch.send(id, p, o) });
-      expect(readThread(lead.id)!.steerRequest?.requestId).toBeTruthy();
+      expect(readThread(lead.id)!.steerRequest ?? null).toBeNull();
       expect(readThread(lead.id)!.queue).toHaveLength(1);
     });
 
-    const notice = (childId: string, kind: WakeNotice['kind'], interrupt: boolean) => ({
-      childId,
-      label: childId,
-      kind,
-      text: 'x',
-      at: '2026-12-15T10:00:00.000Z',
-      interrupt,
-    });
-    const tool = (name: string, status: 'running' | 'done', ref?: string, result?: string): MessagePart =>
-      ({ type: 'tool', id: `${name}-${ref}-${status}`, name, status, input: ref ? { ref } : {}, ...(result ? { result } : {}) }) as MessagePart;
-    const resolve = (ref: string) => ref;
-
-    it('interrupts only at a safe point in the running turn', () => {
-      const wake = buildQueuedWake(null, [notice('a', 'blocked', true)]);
-      // The turn has not replied: stopping it would drop the prompt it started with.
-      expect(wakeSteerVerdict([], wake, resolve)).toBe('wait');
-      // A push or a create_workspace is running: wait for the gap after it.
-      expect(wakeSteerVerdict([tool('Bash', 'running')], wake, resolve)).toBe('wait');
-      expect(wakeSteerVerdict([tool('mcp__sideboard__create_workspace', 'running')], wake, resolve)).toBe('wait');
-      // Between tool calls, or inside a wait on another child: interrupt now.
-      expect(wakeSteerVerdict([tool('Bash', 'done')], wake, resolve)).toBe('now');
-      expect(wakeSteerVerdict([tool('mcp__sideboard__wait_for_turn', 'running', 'b')], wake, resolve)).toBe('now');
-      expect(wakeSteerVerdict([tool('mcp__sideboard__wait_for_job', 'running')], wake, resolve)).toBe('now');
-    });
-
-    it('never interrupts a wait loop already on that child, nor for queue-only news', () => {
-      const blocked = buildQueuedWake(null, [notice('a', 'blocked', true)]);
-      expect(wakeSteerVerdict([tool('mcp__sideboard__wait_for_turn', 'running', 'a')], blocked, resolve)).toBe('after-turn');
-      expect(
-        wakeSteerVerdict([tool('mcp__sideboard__wait_for_turn', 'done', 'a', '{"stillRunning":true}')], blocked, resolve),
-      ).toBe('after-turn');
-      const routine = buildQueuedWake(null, [notice('a', 'completed', false)]);
-      expect(wakeSteerVerdict([tool('Bash', 'done')], routine, resolve)).toBe('after-turn');
-      // A routine entry rides along with an urgent one: the urgent one decides.
-      const mixed = buildQueuedWake(routine, [notice('b', 'blocked', true)]);
-      expect(wakeSteerVerdict([tool('mcp__sideboard__wait_for_turn', 'running', 'a')], mixed, resolve)).toBe('now');
-    });
-
-    it('the desktop host defers the interrupt while a tool runs, then steers once it is done', async () => {
-      asDesktopHost();
-      const lead = orchestration('Lead', { status: 'running' });
-      const child = workspace('panel', lead.id);
-      const { orch, internal } = orchestrator();
-      internal.drainQueue = vi.fn().mockResolvedValue(undefined);
-      const kill = busy(internal, lead.id);
-      noteTurnLiveEvent(lead.id, { type: 'tool_use', id: 'push', name: 'Bash', input: { command: 'git push' } });
-      try {
-        await notifyOrchestrator({ child, reason: 'blocked', message: 'Need creds', send: (id, p, o) => orch.send(id, p, o) });
-        expect(kill).not.toHaveBeenCalled();
-        expect(readThread(lead.id)!.steerRequest?.claimedAt ?? null).toBeNull();
-        noteTurnLiveEvent(lead.id, { type: 'tool_result', id: 'push', content: 'ok' });
-        await vi.waitFor(() => expect(kill).toHaveBeenCalledOnce(), { timeout: 3_000 });
-        expect(readThread(lead.id)!.queue[0]).toContain('Need creds');
-      } finally {
-        clearTurnLive(lead.id);
-      }
-    });
+    for (const at of ['between tool calls', 'inside a wait on another child'] as const) {
+      it(`the desktop host never stops the turn for a blocked child, ${at}`, async () => {
+        asDesktopHost();
+        const lead = orchestration('Lead', { status: 'running' });
+        const child = workspace('panel', lead.id);
+        const { orch, internal } = orchestrator();
+        internal.drainQueue = vi.fn().mockResolvedValue(undefined);
+        const kill = busy(internal, lead.id);
+        if (at === 'between tool calls') {
+          noteTurnLiveEvent(lead.id, { type: 'tool_use', id: 'push', name: 'Bash', input: { command: 'git push' } });
+          noteTurnLiveEvent(lead.id, { type: 'tool_result', id: 'push', content: 'ok' });
+        } else {
+          noteTurnLiveEvent(lead.id, { type: 'tool_use', id: 'w', name: 'mcp__sideboard__wait_for_turn', input: { ref: 'other' } });
+        }
+        try {
+          await notifyOrchestrator({ child, reason: 'blocked', message: 'Need creds', send: (id, p, o) => orch.send(id, p, o) });
+          await new Promise((r) => setTimeout(r, 1_500));
+          expect(kill).not.toHaveBeenCalled();
+          expect(readThread(lead.id)!.queue[0]).toContain('Need creds');
+        } finally {
+          clearTurnLive(lead.id);
+        }
+      });
+    }
   });
 
   it('a sub-orchestrator chain: grandchild → sub-orchestrator → lead, one wake per level', async () => {

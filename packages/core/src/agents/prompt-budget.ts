@@ -58,6 +58,9 @@ import {
  * and tool descriptions (Unhobble the harness). lead.turn-block is mostly the
  * person's memory at its cap. coordinator.agents-md raised 2026-12-16 for the
  * "Setting things up" lines (guided setup, person-confirmed settings cards).
+ * tool-descriptions raised 2026-12-17 for wait_for_turn's `events` (a wait
+ * returns early with news from the caller's other chats), net of a cut to
+ * notify_orchestrator's reason text.
  */
 export const PROMPT_WORD_BUDGETS = {
   'coordinator.agents-md': 960,
@@ -85,7 +88,7 @@ export const PROMPT_WORD_BUDGETS = {
   'env.directive': 42,
   'env.reminder': 15,
   'plan-mode-off.reminder': 29,
-  'tool-descriptions': 5170,
+  'tool-descriptions': 5194,
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;

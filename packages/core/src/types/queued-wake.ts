@@ -34,8 +34,6 @@ export type WakeItem = {
   eventId?: string;
   askKey?: string;
   prompt?: string;
-  /** This notice may interrupt the parent's running turn (`wakeFollowUp`). */
-  interrupt?: boolean;
 };
 
 /** One child's folded news. */
@@ -51,7 +49,7 @@ export type QueuedWakeChild = {
 };
 
 export type QueuedWake = {
-  /** Stable for this wake: a deferred interrupt (`SteerRequest.wakeId`) is bound to it. */
+  /** Stable for this wake. (Older builds bound a deferred interrupt to it: `SteerRequest.wakeId`.) */
   id: string;
   /** The queue item this record renders to. */
   text: string;
