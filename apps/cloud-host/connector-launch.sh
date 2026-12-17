@@ -74,6 +74,8 @@ exec /usr/bin/unshare --mount --pid --fork --kill-child --propagation private --
   for p in /data /.fly /.sprite /etc/sideboard; do
     [ -e "$p" ] || continue
     r=$(readlink -f "$p") || fail "cannot resolve $p"
+    # The lists below are space separated, and mountinfo escapes whitespace and backslashes: refuse any other name.
+    case "$r" in *[!A-Za-z0-9._/-]*) fail "$p resolves to a name this launcher does not handle" ;; esac
     [ -d "$r" ] || fail "$p is not a directory"
     hide="$hide $r"
   done
@@ -104,9 +106,15 @@ exec /usr/bin/unshare --mount --pid --fork --kill-child --propagation private --
       }
     }" | sort -u)
   set -f
-  hidden=""
+  # The child has its own /tmp already, which covers any copy under the host /tmp.
+  hidden="/tmp"
   hide_dir() {
     for h in $hidden; do case "$1" in "$h"/*) return 0 ;; esac; done
+    # Never hide the root, or a directory the rest of this launch needs: say so rather than fail later.
+    [ "$1" != / ] || fail "a copy of a hidden path is the root itself"
+    for need in /etc /usr /bin /lib /sbin /app; do
+      case "$need" in "$1"|"$1"/*) fail "a copy of a hidden path would cover $need, which the connector needs" ;; esac
+    done
     [ -d "$1" ] || fail "cannot hide $1: not a directory"
     mount -t tmpfs -o ro,nosuid,nodev,noexec,size=4k,mode=0000 tmpfs "$1" || fail "cannot hide $1"
     hidden="$hidden $1"

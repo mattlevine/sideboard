@@ -103,6 +103,21 @@ async function startsWithCopiesHidden(tag: string, setup: string, teardown: stri
   }
 }
 
+/** Lay out `setup` (as root), start the launcher from the host side, and expect it to refuse: exit 78, no child. */
+async function refusesToStart(tag: string, setup: string, teardown: string): Promise<void> {
+  sh('root', setup);
+  try {
+    const before = childPids();
+    const r = await launchFrom(tag, ['-u', 'sideboard', name, 'node', 'DRIVER_JS'], before);
+    if (r.pid) sh('root', `kill ${r.pid}`);
+    expect(r.pid).toBeNull();
+    expect(r.log).toMatch(/exit 78/);
+    expect(childPids()).toEqual(before);
+  } finally {
+    sh('root', teardown);
+  }
+}
+
 /** Start a host driver (uid sideboard by default) through `cmd`; resolves to its exit line, or null if a child started instead. */
 async function launchFrom(tag: string, cmd: string[], before: string[]): Promise<{ log: string; pid: string | null }> {
   const log = `/tmp/driver-${tag}.log`;
@@ -436,6 +451,41 @@ setTimeout(() => { console.log('still running'); process.exit(0); }, 8000);
       'umount /mnt/k; umount /etc/sideboard/keys; rmdir /etc/sideboard/keys',
       ['/mnt/k'],
     );
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a hidden path that resolves to a name with whitespace stops startup: /.sprite pointing at "/srv/s p", where /srv/s and /p exist', async () => {
+    await refusesToStart(
+      'space',
+      'mkdir -p /srv/s /p && mv /.sprite "/srv/s p" && ln -s "/srv/s p" /.sprite',
+      'rm -f /.sprite; mv "/srv/s p" /.sprite; rmdir /srv/s /p',
+    );
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a hidden path that resolves to a name with a backslash stops startup: a literal \\040 name, also bound elsewhere', async () => {
+    await refusesToStart(
+      'backslash',
+      'mkdir -p /srv /mnt/ab && mv /.sprite "/srv/a\\\\040b" && ln -s "/srv/a\\\\040b" /.sprite && mount --bind "/srv/a\\\\040b" /mnt/ab',
+      'umount /mnt/ab; rm -f /.sprite; mv "/srv/a\\\\040b" /.sprite',
+    );
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a copy under the host /tmp is covered by the child own /tmp: a bind of /etc/sideboard at /tmp/esb, the child starts and /tmp/esb is absent', async () => {
+    sh('root', 'mkdir -p /tmp/esb && mount --bind /etc/sideboard /tmp/esb');
+    let pid: string | null = null;
+    try {
+      const r = await launchFrom('tmpcopy', ['-u', 'sideboard', name, 'node', 'DRIVER_JS'], childPids());
+      pid = r.pid;
+      expect(pid).not.toBeNull();
+      expect(probeWrites(pid!, ['/tmp/esb']).get('/tmp/esb')).toBe('absent');
+    } finally {
+      if (pid) sh('root', `kill ${pid}`);
+      for (let i = 0; i < 25 && pid && childPids().includes(pid); i++) await sleep(200);
+      sh('root', 'umount /tmp/esb; rmdir /tmp/esb');
+    }
+  }, 30_000);
+
+  it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) a copy that would cover a directory the connector needs stops startup with a reason: a bind of /etc inside /data', async () => {
+    await refusesToStart('etcdata', 'mkdir -p /data/etcb && mount --bind /etc /data/etcb', 'umount /data/etcb; rmdir /data/etcb');
   }, 30_000);
 
   it('(s3b check 5, partial: Docker on Linux with the real image and launcher; needs a run on a real Fly Machine and a Sprite) the launcher takes no arguments and the host cannot run anything else as root', () => {
