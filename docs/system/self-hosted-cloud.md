@@ -3656,17 +3656,25 @@ Spec alignment, in the same change:
 3. **An invalid `idle_stop` blocked an emergency Lock.** Lock, the forgotten-device cleanup, a connector key's revoke and `destroy` read stack.toml with `{ teardown: true }`, which leaves deploy-only settings (`idle_stop`) unchecked. `deploy` still refuses the value.
 4. **`plan` repaired a half-made host.** Reads no longer finish an interrupted create: the env tool's presence check is read-only, and a missing tool is a 409 `host_setup_incomplete`. `plan` reports "setup incomplete; run deploy". Only `deploy`, after its ownership check, finishes the setup (`FlyApi.prepareApp`).
 
-Every command path, audited against both rules:
+Every command path, audited against both rules (updated by the fourth review). Each row is driven from its real entry point: the CLI rows through `sideboard cloud …` itself (`packages/cli/src/cloud-command.test.ts`, commander and the CLI's own config read and deps), the Lock rows through `MacCloudAgent` (`sprites/host-review-4.test.ts`: the desktop's `lockMyCloud`, and the phone's Lock the Mac follows).
 
-| Command | Changes before ownership? | Writes though read-only? |
-|---|---|---|
-| `plan` (read-only, §9.1) | Reads only an owned host; none | No: a half-made host is reported, not repaired |
-| `status` (finishes a bootstrap and reapplies limits, by design) | No: ownership is read first; bootstrap, exec and limits only for an owned host | Its writes are gated on ownership; against a foreign or half-made host it makes none |
-| `cloud status`'s workspaces lines | No: Sprites stacks have no workspaces app | No |
-| Lock, and the forgotten-device cleanup | No: ownership first; only this Mac's roots, by id, when not ours; rechecked before each host change | n/a |
-| `destroy` | No: ownership first; nothing deleted when not ours | n/a |
-| `rotate vault-key` | No: no machine is listed for a host that is not ours | n/a |
-| `deploy` / `deploy --workspaces` | No: `getApp` refuses a foreign host before any write; `--workspaces` checks the host before minting | n/a |
+| Command | Changes before ownership? | Writes though read-only? | Entry-point test |
+|---|---|---|---|
+| `plan` (read-only, §9.1) | Reads only an owned host; none | No: a half-made host is reported, not repaired | CLI, foreign host: no changing call |
+| `status` (finishes a bootstrap and reapplies limits, by design) | No: ownership is read first; bootstrap, exec and limits only for an owned host, and limits only after a completed `deploy --workspaces` | Its writes are gated; against a foreign or half-made stack it makes none | CLI, foreign host; core table, both scenarios with a $5 workspace |
+| `cloud status`'s workspaces lines | No: Sprites stacks have no workspaces app | No | CLI (part of `status`) |
+| Lock (desktop), and the forgotten-device cleanup (after the phone's Lock) | No: ownership first; only this Mac's roots, by id, when not ours; rechecked before each host change; the link cut only takes a grant naming this host | n/a | `MacCloudAgent`, foreign host and an old `idle_stop` |
+| `destroy` | No: ownership first; with no host, only on this Mac's record of deploying (or of a destroy it began); nothing deleted otherwise | n/a | CLI, foreign host, no host, and an old `idle_stop` |
+| `rotate vault-key` | No: no machine is listed for a host that is not ours | n/a | CLI, foreign host |
+| `rotate fly-token` | Refused on Sprites before anything is minted (fourth review, 1) | n/a | CLI, foreign host and none |
+| `deploy` / `deploy --workspaces` | No: `getApp` refuses a foreign host before any write; `--workspaces` checks the host before minting | n/a | CLI, foreign host |
+| `deploy --recover` | Refused on Sprites before any call | n/a | CLI, foreign host |
 
 A table-driven test runs `plan`, `status` and the workspaces lines against a foreign host and against a half-made host, and asserts the fake platform recorded no changing call besides the command's own session token.
+
+**The fourth review (2026-12-17)** confirmed the third round and widened the audit to every row above. Tests: `sprites/host-review-4.test.ts`, `packages/cli/src/cloud-command.test.ts`.
+1. **`rotate fly-token` minted a Fly token on a Sprites stack.** A Sprites host holds no Fly token, so the command now refuses on Sprites before it mints anything, as `deploy --recover` does.
+2. **`destroy` treated a missing host as proof.** With no host Sprite, `destroy` deletes on Sprites only if this Mac's own state records deploying the stack there (a root or its pending revoke, the template or tokens, the host's birth) or a destroy it began (`destroying`, set once ownership is proven, so a retry after the host's delete cleared its birth still finishes). Otherwise it deletes nothing there and says so. Lock and `destroy` cut the link only if the grant `<stack>-link` names `sprite.sprite:<stack>-host`; a same-id grant to another Sprite is left alone.
+3. **`status` limited a half-made stack's workspaces.** Spend limits are reapplied only for this Mac's host and only after a completed `deploy --workspaces` (its root recorded at the cutover).
+4. **The CLI's `destroy` read stack.toml strictly** before the lenient core path. `sideboard cloud` now takes its I/O from one `CloudCliIo` (config dir, Fly token, Sprites API base, relay, prompt, output) and reads stack.toml with `{ teardown: true }` for `destroy`. The desktop's stack view reads it the same way. The CLI's `tsconfig` drops `rootDir` (it emits nothing; tsup builds it) so its entry-point tests can use core's test platform.
 

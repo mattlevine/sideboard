@@ -169,6 +169,7 @@ export async function destroy(deps: CloudCliDeps, confirm: string): Promise<void
   // Mac. A failure stops here with everything kept, so `destroy` again retries.
   const gone = await destroySpritesStack(deps.dir ?? macCloudDir(), deps.sprites ?? defaultSpritesMacDeps());
   if (gone.destroyed.length) deps.out(`Destroyed ${gone.destroyed.length} Sprite(s); the stack's Sprites tokens and Connectors are revoked.`);
+  if (gone.skipped) deps.out(gone.skipped);
   const app = hostAppName(config.name);
   const existing = await deps.fly.getApp(app);
   if (existing) {

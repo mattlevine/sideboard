@@ -7,6 +7,7 @@ import { macBirthRecord, type SpritesMacDeps } from '../cli/sprites-mac.js';
 import { generateSigningKeyPair } from '../keys.js';
 import { defaultStackConfig, readStackConfig, writeStackConfig } from '../stack-config.js';
 import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from '../sprites/host-fly.js';
+import { isSessionToken } from '../sprites/org-session.js';
 import { SpritesApiError, type SpritesApi } from '../sprites/sprites-api.js';
 import { mintOrgToken, SpritesHttp } from '../sprites/sprites-http.js';
 import { startCliStack } from './cli-stack.js';
@@ -80,3 +81,21 @@ export async function bareHost(track: Track, wrap?: (a: SpritesApi) => SpritesAp
 }
 
 export const statusOf = (dir: string, server: FakeSpritesServer) => spritesStatusProblems({ dir, out: () => {}, sprites: spritesDeps(server) } as unknown as CloudCliDeps & { sprites: ReturnType<typeof spritesDeps> }, readStackConfig(dir)!);
+
+/**
+ * What changed on the platform since `from` (an index into `fake.calls`): every call but a read, an exec (judged by
+ * `execsSince`), and the command's own session token (its mint and its revoke).
+ */
+export function changingCallsSince(server: FakeSpritesServer, from: number): string[] {
+  const sessionToken = (id: string) => [...server.fake.tokens.values()].some((t) => t.id === id && isSessionToken(t));
+  return server.fake.calls.slice(from).map((x) => x.op).filter((op) => {
+    if (op.startsWith('GET ') || /\/exec$/.test(op)) return false;
+    if (/^POST \/v1\/organizations\/[^/]+\/tokens$/.test(op)) return false;
+    const revoke = /^DELETE \/v1\/tokens\/([^/]+)$/.exec(op);
+    return !(revoke && sessionToken(revoke[1]!));
+  });
+}
+
+/** Execs since `from` that are not the env tool's read-only presence check. */
+export const changingExecsSince = (execs: { argv: string[] }[], from: number): string[] => execs.slice(from).map((e) => e.argv.join(' ')).filter((a) => !/echo env-present$/.test(a));
+

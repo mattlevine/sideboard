@@ -22,7 +22,7 @@ export type CloudStackView = {
 };
 
 export function cloudStackView(dir = macCloudDir()): CloudStackView | null {
-  const config = readStackConfig(dir);
+  const config = readStackConfig(dir, { teardown: true }); // a view never fails on a deploy-only setting (fourth review, 4)
   if (!config) return null;
   const state = readMacCloudState(dir);
   return {

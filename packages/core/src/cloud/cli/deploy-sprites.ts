@@ -162,7 +162,9 @@ export async function spritesStatusProblems(deps: CloudCliDeps & { sprites: Spri
       if (!st?.root) problems.push('Cloud workspaces on Sprites are not deployed yet (deploy --workspaces).');
       // This Mac's own previous roots, by recorded id: provably ours whatever the host is.
       await revokePending(admin, deps).catch((err) => problems.push(`A previous Sprites stack root is still live: ${err instanceof Error ? err.message : String(err)}.`));
-      if (owner === 'ours') {
+      // Only for this Mac's host, and only after a completed `deploy --workspaces` (its root recorded at the cutover):
+      // a half-made stack's workspaces are not yet this stack's to limit (fourth review, 3).
+      if (owner === 'ours' && st?.root) {
         const limits = await applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
         if (limits.set.length) deps.out(`Spend limit set on ${limits.set.length} new workspace(s).`);
       } else if (owner === 'not-ours') problems.push(`Spend limits were not applied: the ${config.name}-ws- Sprites may be another stack's while ${config.name}-host is not this Mac's.`);

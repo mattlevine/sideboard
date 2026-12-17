@@ -30,6 +30,7 @@ import {
   resolveCloudHostImage,
   resolveWorkspaceImage,
   type CloudCliDeps,
+  type StackConfigReadOptions,
 } from '@sideboard-ai/core';
 import { CLI_VERSION } from './version.js';
 
@@ -41,7 +42,7 @@ import { CLI_VERSION } from './version.js';
  * only from a terminal, never from an agent or a tool.
  */
 
-function flyToken(): string {
+function defaultFlyToken(): string {
   const fromEnv = process.env.FLY_API_TOKEN?.trim();
   if (fromEnv) return fromEnv;
   for (const bin of ['fly', 'flyctl']) {
@@ -67,23 +68,71 @@ function bundleAt(env: string): Buffer {
   return readFileSync(path);
 }
 
-function spritesDeps(): NonNullable<CloudCliDeps['sprites']> {
+/**
+ * Everything the cloud commands take from this Mac and the outside world. Production uses `defaultCloudCliIo()`; the
+ * entry-point tests (cloud-command.test.ts) pass a temp config dir, the fake Sprites API and a local relay, and drive
+ * the same commander wiring, so what each command reads, and how strictly, is what ships.
+ */
+export type CloudCliIo = {
+  /** `~/.sideboard/cloud` (stack.toml and state.json). */
+  dir: string;
+  flyToken(): string;
+  /** The Sprites API base; the real one by default. */
+  spritesApi?: string;
+  relay(): { origin: string; relayUrl: string; accountToken: string };
+  /** Fly (a Machines stack's host); the real Machines API by default. */
+  fly?(token: string): CloudCliDeps['fly'];
+  tokens?: CloudCliDeps['tokens'];
+  hostBundle(): Buffer;
+  workspaceBundle(): Buffer;
+  wireguardList(org: string): Promise<string>;
+  isTTY(): boolean;
+  ask(question: string): Promise<string>;
+  out(line: string): void;
+  err(line: string): void;
+};
+
+export function defaultCloudCliIo(): CloudCliIo {
   return {
-    flyLoginToken: async () => flyToken(),
-    mintOrgToken: (fly, org, description) => mintOrgToken(fly, org, description),
-    api: (token) => new SpritesHttp(token),
-    bundle: async () => bundleAt('SIDEBOARD_SPRITES_BUNDLE'),
+    dir: macCloudDir(),
+    flyToken: defaultFlyToken,
+    relay: () => {
+      const integrations = loadAppSettings().integrations;
+      const relayUrl = remoteRelayUrl(integrations.remoteRelayUrl);
+      return { origin: remoteAccountHttpOrigin(relayUrl), relayUrl, accountToken: integrations.remoteAccountToken?.trim() ?? '' };
+    },
+    hostBundle: () => bundleAt('SIDEBOARD_SPRITES_HOST_BUNDLE'),
+    workspaceBundle: () => bundleAt('SIDEBOARD_SPRITES_BUNDLE'),
     wireguardList: async (org) => execFileSync('fly', ['wireguard', 'list', org], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }),
+    isTTY: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    ask: (question) => {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      return new Promise((resolve) => rl.question(question, (answer) => {
+        rl.close();
+        resolve(answer.trim());
+      }));
+    },
+    out: (line) => console.log(line),
+    err: (line) => console.error(line),
   };
 }
 
-/** Host Sprites this command opened: each holds a short-lived org token that `run` revokes when the command ends. */
-const openHosts: SpritesHostFly[] = [];
+function spritesDeps(io: CloudCliIo): NonNullable<CloudCliDeps['sprites']> {
+  return {
+    flyLoginToken: async () => io.flyToken(),
+    mintOrgToken: (fly, org, description) => mintOrgToken(fly, org, description, io.spritesApi),
+    api: (token) => new SpritesHttp(token, io.spritesApi),
+    bundle: async () => io.workspaceBundle(),
+    wireguardList: (org) => io.wireguardList(org),
+  };
+}
 
-function deps(): CloudCliDeps {
-  const integrations = loadAppSettings().integrations;
-  const relayUrl = remoteRelayUrl(integrations.remoteRelayUrl);
-  const config = readStackConfig();
+/**
+ * One command's dependencies. `teardown` (fourth review, 4): `destroy` reads stack.toml leniently here too, as the
+ * core path does, so a setting only `deploy` uses (an old `idle_stop`) never blocks it.
+ */
+function cliDeps(io: CloudCliIo, openHosts: SpritesHostFly[], opts: StackConfigReadOptions = {}): CloudCliDeps {
+  const config = readStackConfig(io.dir, opts);
   // A Sprites stack's host is a Sprite (§21.24): the host's deploy, status and destroy drive it through the same calls.
   const onSprites = config?.workspaces.provider === 'sprites' && config.sprites.org ? config : null;
   const host = onSprites
@@ -91,51 +140,42 @@ function deps(): CloudCliDeps {
         stack: onSprites.name,
         flyOrg: onSprites.fly.org,
         spendLimitCents: onSprites.sprites.spendLimitCents,
-        birth: macBirthRecord(macCloudDir()),
-        admin: () => orgSession((description) => mintOrgToken(flyToken(), onSprites.sprites.org, description), (t) => new SpritesHttp(t), hostAccessDescription(onSprites.name)),
-        hostBundle: async () => bundleAt('SIDEBOARD_SPRITES_HOST_BUNDLE'),
+        birth: macBirthRecord(io.dir),
+        admin: () => orgSession((description) => mintOrgToken(io.flyToken(), onSprites.sprites.org, description, io.spritesApi), (t) => new SpritesHttp(t, io.spritesApi), hostAccessDescription(onSprites.name)),
+        hostBundle: async () => io.hostBundle(),
       })
     : null;
   if (host) openHosts.push(host);
   return {
-    fly: host ?? new FlyHttp(flyToken()),
-    relay: { origin: remoteAccountHttpOrigin(relayUrl), relayUrl, accountToken: integrations.remoteAccountToken?.trim() ?? '' },
-    resolveImage: host ? async () => hostBundleImage(bundleAt('SIDEBOARD_SPRITES_HOST_BUNDLE')) : (release) => resolveCloudHostImage(release),
-    tokens: new FlyctlTokens(),
+    fly: host ?? (io.fly ? io.fly(io.flyToken()) : new FlyHttp(io.flyToken())),
+    relay: io.relay(),
+    resolveImage: host ? async () => hostBundleImage(io.hostBundle()) : (release) => resolveCloudHostImage(release),
+    tokens: io.tokens ?? new FlyctlTokens(),
     resolveWorkspaceImage: (release) => resolveWorkspaceImage(release),
-    sprites: spritesDeps(),
-    out: (line) => console.log(line),
+    sprites: spritesDeps(io),
+    dir: io.dir,
+    out: (line) => io.out(line),
   };
 }
 
-function humanOnly(name: string): void {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new Error(`sideboard cloud ${name} is human-only: run it yourself in a terminal.`);
-  }
-}
-
-function ask(question: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise((resolve) => rl.question(question, (answer) => {
-    rl.close();
-    resolve(answer.trim());
-  }));
-}
-
-function run(fn: () => Promise<unknown>): () => Promise<void> {
-  return async () => {
+export function registerCloudCommand(program: Command, io: CloudCliIo = defaultCloudCliIo()): void {
+  /** Host Sprites this command opened: each holds a short-lived org token that `run` revokes when the command ends. */
+  const openHosts: SpritesHostFly[] = [];
+  const deps = (opts?: StackConfigReadOptions) => cliDeps(io, openHosts, opts);
+  const humanOnly = (name: string): void => {
+    if (!io.isTTY()) throw new Error(`sideboard cloud ${name} is human-only: run it yourself in a terminal.`);
+  };
+  const ask = (question: string) => io.ask(question);
+  const run = (fn: () => Promise<unknown>): (() => Promise<void>) => async () => {
     try {
       await fn();
     } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
+      io.err(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
     } finally {
-      for (const h of openHosts.splice(0)) await h.close().catch((err: unknown) => console.error(`Revoking the host Sprite's access token failed (${err instanceof Error ? err.message : String(err)}); status flags it.`));
+      for (const h of openHosts.splice(0)) await h.close().catch((err: unknown) => io.err(`Revoking the host Sprite's access token failed (${err instanceof Error ? err.message : String(err)}); status flags it.`));
     }
   };
-}
-
-export function registerCloudCommand(program: Command): void {
   const cloud = program.command('cloud').description('Your self-hosted cloud host on Fly (preview)');
   cloud
     .command('init')
@@ -180,18 +220,18 @@ export function registerCloudCommand(program: Command): void {
         const ws = await cloudWorkspacesStatus(d).catch(() => null);
         if (ws) s.problems.push(...ws.problems);
         if (opts.json) {
-          console.log(JSON.stringify({ ...s, workspaces: ws }, null, 2));
+          io.out(JSON.stringify({ ...s, workspaces: ws }, null, 2));
           return;
         }
         if (ws) {
-          console.log(`Workspaces token expires ${ws.tokenExpiresAt ? new Date(ws.tokenExpiresAt).toISOString().slice(0, 10) : 'unknown'}`);
-          for (const p of ws.peers) console.log(`WireGuard peer ${p.name} (${p.region})${p.flagged ? ' — not the stack’s; remove it' : ''}`);
+          io.out(`Workspaces token expires ${ws.tokenExpiresAt ? new Date(ws.tokenExpiresAt).toISOString().slice(0, 10) : 'unknown'}`);
+          for (const p of ws.peers) io.out(`WireGuard peer ${p.name} (${p.region})${p.flagged ? ' — not the stack’s; remove it' : ''}`);
         }
-        console.log(`${s.app}: ${s.machine ? s.machine.state : 'no machine'} · release ${s.release}`);
-        if (s.code) console.log(`Code ${s.code}${s.keyMatches === false ? ' (does NOT match the key this Mac pinned)' : ''}`);
-        if (s.relay) console.log(`Relay: ${s.relay.online ? 'online' : 'offline'}, ${s.relay.ownerBound ? 'approved' : 'waiting for approval'}`);
-        console.log(`Owner secret: ${s.ownerSecret}`);
-        for (const p of s.problems) console.log(`Problem: ${p}`);
+        io.out(`${s.app}: ${s.machine ? s.machine.state : 'no machine'} · release ${s.release}`);
+        if (s.code) io.out(`Code ${s.code}${s.keyMatches === false ? ' (does NOT match the key this Mac pinned)' : ''}`);
+        if (s.relay) io.out(`Relay: ${s.relay.online ? 'online' : 'offline'}, ${s.relay.ownerBound ? 'approved' : 'waiting for approval'}`);
+        io.out(`Owner secret: ${s.ownerSecret}`);
+        for (const p of s.problems) io.out(`Problem: ${p}`);
         if (s.problems.length > 0) process.exitCode = 2;
       })(),
     );
@@ -212,7 +252,7 @@ export function registerCloudCommand(program: Command): void {
     .action(
       run(async () => {
         humanOnly('destroy');
-        const d = deps();
+        const d = deps({ teardown: true });
         const answer = await ask('Type the stack name to destroy it: ');
         await cloudDestroy(d, answer);
       }),

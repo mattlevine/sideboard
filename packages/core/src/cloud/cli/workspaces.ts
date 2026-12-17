@@ -179,8 +179,20 @@ export async function workspacesStatus(deps: CloudCliDeps & { tokens: FlyTokens 
   return { problems, peers, tokenExpiresAt: t?.expiresAt ?? null };
 }
 
-/** `rotate fly-token` (§2.4): new token, set it, update the host, revoke the old one. */
+/**
+ * A Sprites stack has no workspaces app and no Fly deploy token: its host holds Sprites tokens under the stack root
+ * (§21.3), which `deploy --workspaces` mints and Lock revokes. So `rotate fly-token` refuses there, before it mints
+ * anything (fourth review, 1), as `deploy --recover` does.
+ */
+function refuseFlyTokenOnSprites(config: StackConfig): void {
+  if (config.workspaces.provider === 'sprites') {
+    throw new Error('rotate fly-token is for cloud workspaces on Fly Machines. This stack runs them on Sprites, whose host holds no Fly token: run sideboard cloud deploy --workspaces to renew its Sprites tokens. Nothing was changed.');
+  }
+}
+
+/** `rotate fly-token` (§2.4): new token, set it, update the host, revoke the old one. Machines stacks only. */
 export async function rotateFlyToken(deps: CloudCliDeps & { tokens: FlyTokens; resolveWorkspaceImage: (release: string) => Promise<string> }, config: StackConfig): Promise<TokenState> {
+  refuseFlyTokenOnSprites(config);
   const old = tokenState(deps);
   const image = (readMacCloudState(deps.dir).stack?.workspacesImage as string | undefined) ?? (await deps.resolveWorkspaceImage(config.release));
   const { token, state } = await mint(deps, config);
@@ -195,8 +207,10 @@ export async function rotateFlyToken(deps: CloudCliDeps & { tokens: FlyTokens; r
 /** `sideboard cloud rotate fly-token`, from stack.toml. */
 export async function cloudRotateFlyToken(deps: CloudCliDeps): Promise<void> {
   const { requireConfig } = await import('./deploy.js');
+  const config = requireConfig(deps);
+  refuseFlyTokenOnSprites(config);
   if (!deps.tokens || !deps.resolveWorkspaceImage) throw new Error('Rotating the workspaces-app token needs flyctl on this Mac.');
-  await rotateFlyToken({ ...deps, tokens: deps.tokens, resolveWorkspaceImage: deps.resolveWorkspaceImage }, requireConfig(deps));
+  await rotateFlyToken({ ...deps, tokens: deps.tokens, resolveWorkspaceImage: deps.resolveWorkspaceImage }, config);
 }
 
 /** `status`'s workspaces lines, from stack.toml; null when this stack has no workspaces app. */

@@ -9,7 +9,7 @@ import { updateMacCloudState } from '../mac-state.js';
 import { readStackConfig, stackConfigPath } from '../stack-config.js';
 import type { ExecHandler } from '../testing/fake-sprites.js';
 import type { FakeSpritesServer } from '../testing/fake-sprites-http.js';
-import { bareHost, cliOnSprites, ORG, spritesDeps, statusOf } from '../testing/host-review-harness.js';
+import { bareHost, changingCallsSince, changingExecsSince, cliOnSprites, ORG, spritesDeps, statusOf } from '../testing/host-review-harness.js';
 import { HOST_ENV_TOOL_PATH } from '../testing/sprites-host-guest.js';
 import { workspaceSpriteName } from './naming.js';
 import { isSessionToken } from './org-session.js';
@@ -136,7 +136,11 @@ describe('the host on a Sprite: the third review of #630', () => {
       async () => {
         const c = await cliOnSprites(track, killFirstEnvInstall('matt-host'));
         await deploy(c.deps, { waitForApprovalMs: 0 }).catch(() => {});
-        return { c };
+        // A workspace of the stack's names on a stack whose workspaces were never deployed (fourth review, 3).
+        const ws = workspaceSpriteName('matt', '/repo/a', 'op1');
+        await c.admin.createSprite({ name: ws });
+        await c.admin.updateSprite(ws, { spendLimitCents: 500 });
+        return { c, ws };
       },
     ],
   ];
@@ -147,18 +151,13 @@ describe('the host on a Sprite: the third review of #630', () => {
         const calls = c.server.fake.calls.length;
         const execs = c.execs.length;
         await run(c.deps);
-        const sessionToken = (id: string) => [...c.server.fake.tokens.values()].some((t) => t.id === id && isSessionToken(t));
-        const changing = c.server.fake.calls.slice(calls).map((x) => x.op).filter((op) => {
-          if (op.startsWith('GET ') || /\/exec$/.test(op)) return false;
-          if (/^POST \/v1\/organizations\/[^/]+\/tokens$/.test(op)) return false; // the command's own session token…
-          const revoke = /^DELETE \/v1\/tokens\/([^/]+)$/.exec(op);
-          return !(revoke && sessionToken(revoke[1]!)); // …and its revoke
-        });
+        const changing = changingCallsSince(c.server, calls);
         expect(changing).toEqual([]);
         // A read of the host is the env tool's presence check at most; on a host that is not this Mac's, nothing runs.
         const ran = c.execs.slice(execs).map((e) => e.argv.join(' '));
-        expect(ran.filter((a) => !/echo env-present$/.test(a))).toEqual([]);
-        if (ws) expect([ran, c.server.fake.get(ws).spendLimitCents]).toEqual([[], 500]);
+        expect(changingExecsSince(c.execs, execs)).toEqual([]);
+        if (ws) expect(c.server.fake.get(ws).spendLimitCents).toBe(500);
+        if (scenario.includes('did not create')) expect(ran).toEqual([]);
       });
     }
   }

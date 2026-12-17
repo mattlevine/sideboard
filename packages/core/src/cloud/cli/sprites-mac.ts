@@ -190,10 +190,29 @@ async function lockHost(admin: SpritesApi, stack: string, birth: HostBirth | und
 /** Delete the one grant to the host (§21.24): every workspace's open link ends within seconds (measured 1.4 s). Absent is done. */
 async function cutLink(admin: SpritesApi, stack: string): Promise<boolean> {
   const g = linkGrant(stack);
+  // Only a grant that names this stack's host Sprite (fourth review, 2): one with the same service and id that targets
+  // another Sprite is not this stack's, and is left alone. Unreadable grants count as not cut, so Lock retries.
+  const have = await admin.listGrants().then(
+    (all) => all.find((x) => x.service === g.service && x.id === g.id),
+    () => 'unread' as const,
+  );
+  if (have === 'unread') return false;
+  if (!have || !have.targetLabels.includes(`sprite.sprite:${hostSpriteName(stack)}`)) return true;
   return admin.deleteGrant(g.service, g.id).then(
     () => true,
     (err: unknown) => isNotFound(err),
   );
+}
+
+/**
+ * Recorded proof that this Mac deployed the stack on Sprites (fourth review, 2), for when the host Sprite is gone and
+ * cannot prove it: a stack root or its pending revoke, the template or tokens a `deploy --workspaces` recorded, the
+ * host's birth record, or a destroy this Mac began (`destroying`, so a half-finished teardown can be retried after the
+ * host's delete has cleared its birth). Lock's own mark (`lockedAt`) is not proof: Lock runs on stacks it does not own.
+ */
+function deployedFromThisMac(dir: string): boolean {
+  const st = spritesState(dir) as SpritesState & { template?: string; tokenIds?: string[]; destroying?: number };
+  return Boolean(st.root || (st.pendingRevoke ?? []).length || st.template || (st.tokenIds ?? []).length || st.hostBirth || st.destroying);
 }
 
 /** A Sprites stack this Mac runs (or ran): Lock and `destroy` act on it whether or not a live root is still recorded. */
@@ -264,7 +283,7 @@ export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defau
  * the stack (templates and workspaces), its Connectors, and its roots. Throws
  * if any of it failed; the root ids stay recorded, so `destroy` again retries.
  */
-export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Promise<{ destroyed: string[] }> {
+export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Promise<{ destroyed: string[]; skipped?: string }> {
   // A Sprites stack, live root or not (second review, 1): after a Lock the root is gone but its Sprites are not.
   const config = spritesStack(dir);
   if (!config) return { destroyed: [] };
@@ -275,6 +294,13 @@ export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Pr
     const host = hostSpriteName(config.name);
     if (owner.state === 'not-ours') throw new Error(`${host} is not the Sprite this Mac created (its creation time or URL differ). Nothing was deleted: the stack's grant, connectors and Sprites may be another stack's.`);
     if (owner.state === 'unknown') throw new Error(`Could not read ${host} (${owner.why}). Nothing was deleted; run sideboard cloud destroy again.`);
+    // A missing host proves nothing (fourth review, 2): without this Mac's own record of deploying the stack, the
+    // stack's names may be another stack's, so nothing on Sprites is deleted (the rest of destroy still runs).
+    if (owner.state === 'absent' && !deployedFromThisMac(dir)) {
+      return { destroyed: [], skipped: `Nothing on Sprites was deleted: ${host} does not exist and this Mac has no record of deploying ${config.name} there. Delete any ${stackPrefix(config.name)} Sprites in the Sprites dashboard if they are yours.` };
+    }
+    // From here this Mac owns the teardown; the mark lets a retry finish it after the host's delete clears its birth.
+    setSprites(dir, { destroying: Date.now() });
     const failed: string[] = [];
     const destroyed: string[] = [];
     // The host Sprite itself goes with the host app (host-fly.ts deleteApp); its grant goes first here.
@@ -292,6 +318,7 @@ export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Pr
     return { destroyed };
   });
 }
+
 
 /** The Mac's half of Lock, as one line for the Lock result (or nothing for a Machines stack). */
 export async function lockSpritesText(dir: string, deps?: SpritesMacDeps): Promise<string | undefined> {
