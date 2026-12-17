@@ -8,6 +8,7 @@ import { ROUTER_PORT } from '../workspace/wire.js';
 import { ADOPT_ENV, parseAdoptEnv } from './pool-adopt.js';
 import { parseSpritesEnv, SPRITES_SECRET_ENV, startSpritesPool, type SpritesServe } from '../sprites/serve-sprites.js';
 import type { SpritesApi } from '../sprites/sprites-api.js';
+import { startConnectorFromEnv, type ConnectorRunner } from './connector-launch.js';
 
 /**
  * `sideboard serve --cloud`: the cloud host process (docs/system/self-hosted-cloud.md
@@ -32,6 +33,7 @@ import type { SpritesApi } from '../sprites/sprites-api.js';
  *
  * Sprites (§21, sprites/serve-sprites.ts): SIDEBOARD_CLOUD_SPRITES and its two tokens run
  * the pool on Sprites instead, with the router on loopback behind the one public route.
+ * S3b: the assistant connector (connector-launch.ts `startConnectorFromEnv`); no listener, the child dials out.
  *
  * Every secret is read once and removed from `process.env`.
  */
@@ -88,7 +90,7 @@ export function vaultKeysFromEnv(env: NodeJS.ProcessEnv): { generation: number; 
   return out.sort((a, b) => a.generation - b.generation);
 }
 
-export type CloudServeHandle = { host: CloudHost; pool: WorkspacePoolManager | null; stop: () => void };
+export type CloudServeHandle = { host: CloudHost; pool: WorkspacePoolManager | null; connector: ConnectorRunner | null; stop: () => void };
 
 export type ServeOptions = {
   /** Tests: the Machines API for the workspaces app (default: FlyHttp with the token). */
@@ -154,12 +156,16 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
       (err: unknown) => log(`workspace router did not start: ${err instanceof Error ? err.message : String(err)}`),
     );
   }
+  // S3b: the assistant connector, started only when the person turns Assistants on.
+  const connector = host.locked ? null : startConnectorFromEnv(host, env, relayUrl, log);
   return {
     host,
     pool,
+    connector,
     stop: () => {
       void sprites?.route.close();
       sprites?.watcher.close();
+      connector?.close();
       pool?.close();
       workspaces?.close();
       host.stop();

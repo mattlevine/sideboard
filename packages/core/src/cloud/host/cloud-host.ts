@@ -83,6 +83,7 @@ export class CloudHost implements HostOpContext {
   spritesStack = false;
   /** Sprites: connector keys as revocable items (host-ops.ts status; serve-sprites.ts withholds a revoked one). */
   connectorItems: { id: string; name: string; project: string }[] = [];
+  lockSigned: Promise<void> | null = null; // S3b: Lock waits (bounded) for the connector's tunnel before it signs
   readonly journal: HostJournal;
   readonly journalPageMs: number;
   /** R4: `booted` once the relay's copies are first merged; `ending` from drain() and stop(). R6: `features`, in the signed `ready`. */
@@ -102,8 +103,7 @@ export class CloudHost implements HostOpContext {
   mcp: CloudMcpBroker = stubMcpBroker(this);
   /** S3: the shared broker behind `mcp` (shared-broker.ts): card answers, Lock, revocation and hold reach it here. */
   readonly mcpBroker: SharedMcpBroker;
-  /** S3b: the assistant connector's trusted half (connector.ts). Revocation, Lock and card answers reach it here. */
-  readonly connector: CloudConnector;
+  readonly connector: CloudConnector; // S3b: the assistant connector's trusted half (connector.ts)
 
   constructor(readonly opts: CloudHostOptions) {
     this.now = opts.now ?? Date.now;
@@ -111,7 +111,6 @@ export class CloudHost implements HostOpContext {
     const store = opts.store;
     this.journalPageMs = opts.journalPageMs ?? 250;
     this.journal = new HostJournal(store.dir, this.now);
-    // S3b: this host enforces `revoke-connector` and serves the connector (§19.1 R3, R6).
     this.features = opts.features === undefined ? { proto: 1, journal: 1, logKinds: [...KNOWN_LOG_KINDS], connector: true } : opts.features;
     this.identity = store.identity();
     this.locked = store.locked();
@@ -466,8 +465,9 @@ export class CloudHost implements HostOpContext {
     }
     if (this.locked) {
       this.audit('handshake-refused', { reason: 'locked' });
-      if (row.role !== 'pending' && this.lockStatement) this.reply(channel, { type: 'lock-confirmed', statement: this.lockStatement });
-      this.closeChannel(channel, 'locked');
+      const answer = () => (row.role !== 'pending' && this.lockStatement && this.reply(channel, { type: 'lock-confirmed', statement: this.lockStatement }), this.closeChannel(channel, 'locked'));
+      if (!this.lockStatement && this.lockSigned) void this.lockSigned.then(answer); // signed after the connector's tunnel closed
+      else answer();
       return;
     }
     for (const step of row.session.receive(msg.frame)) {

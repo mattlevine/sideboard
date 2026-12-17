@@ -3,8 +3,12 @@
 # then relay + edge + a Mac connector in a throwaway store, driven by the MCP SDK
 # client and the MCP Inspector. Nothing public: every name is *.mcp.localhost.
 #   scripts/mcp-edge-local-e2e.sh            (needs Docker and a built core: pnpm --filter @sideboard-ai/core build)
+#   scripts/mcp-edge-local-e2e.sh --cloud    S3b: a cloud host instead of a Mac (its connector child, consent on a
+#                                            phone client, the Mac off); needs Docker only
 # Exits non-zero when any check fails; the checks are in $OUT/result.json.
 set -euo pipefail
+CLOUD=0
+[ "${1:-}" = "--cloud" ] && CLOUD=1
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${E2E_OUT:-$(mktemp -d /tmp/sb-edge-e2e.XXXX)}"
 mkdir -p "$OUT"
@@ -42,6 +46,18 @@ curl -fsS --cacert "$OUT/pebble-api.pem" "https://localhost:$PEBBLE_MGMT_PORT/ro
 curl -fsS --cacert "$OUT/pebble-api.pem" "https://localhost:$PEBBLE_MGMT_PORT/intermediates/0" > "$OUT/pebble-intermediate.pem"
 cat "$OUT/pebble-api.pem" "$OUT/pebble-root.pem" > "$OUT/trust.pem"
 
+if [ "$CLOUD" = 1 ]; then
+  ( cd "$ROOT/packages/core" && pnpm exec tsup scripts/cloud-edge-local-e2e.ts --format esm -d "$DIST" --target es2022 \
+      --define.__SIDEBOARD_CORE_VERSION__='"e2e"' --silent \
+    && pnpm exec tsup src/cloud/connector/child-main.ts --format cjs -d "$DIST/child" --target node22 --silent )
+  mkdir -p "$OUT/home"
+  env -i PATH="$PATH" HOME="$OUT/home" NODE_EXTRA_CA_CERTS="$OUT/trust.pem" E2E_OUT="$OUT/cloud" \
+    E2E_ACME_DIRECTORY="https://localhost:$ACME_PORT/dir" E2E_DNS_MANAGEMENT="http://127.0.0.1:$DNS_MGMT_PORT" \
+    E2E_CONNECTOR_CHILD="$DIST/child/child-main.cjs" \
+    node "$DIST/cloud-edge-local-e2e.js"
+  echo "result: $OUT/cloud/result.json"
+  exit 0
+fi
 ( cd "$ROOT/packages/core" && pnpm exec tsup scripts/edge-local-e2e.ts --format esm -d "$DIST" --target es2022 \
     --define.__SIDEBOARD_CORE_VERSION__='"e2e"' --silent )
 mkdir -p "$OUT/home" "$OUT/appdata"

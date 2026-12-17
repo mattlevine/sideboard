@@ -84,13 +84,12 @@ export function lockNow(host: CloudHost) {
     // No readable vault: nothing to revoke.
   }
   // S3b: every assistant grant revoked and the connector's tunnel closed, before the statement says so (§17.5).
-  const connector = host.connector?.lock() ?? { grantsRevoked: 0, tunnelClosed: true };
+  const connector = host.connector?.lock() ?? { grantsRevoked: 0, tunnel: Promise.resolve(true) };
   host.store.wipeSecrets();
   host.mcpBroker?.grantsDropped(grants);
   host.store.markLocked();
   resolveCards(host, 'locked');
   if (!ledgerFind(host.ledger, 'lock').length) host.appendLedger('lock', { lockIds: host.state.lockIds.join(',') });
-  host.audit('locked', { lockIds: host.state.lockIds, machinesStopped, vaultDeleted: true, upstreamRevocations: grants.length, connectorGrantsRevoked: connector.grantsRevoked, tunnelClosed: connector.tunnelClosed });
   const body = {
     kind: 'lock-confirm' as const,
     host: host.identity.publicKey,
@@ -100,20 +99,25 @@ export function lockNow(host: CloudHost) {
     machinesStopped,
     vaultDeleted: true,
     upstreamRevocations: grants.length,
-    connector,
+    connector: { grantsRevoked: connector.grantsRevoked, tunnelClosed: false },
     answering: false as const,
     time: host.now(),
     ...(host.spritesStack ? { macHalf: 'sprites' as const } : {}),
   };
-  host.lockStatement = signHostStatement(host.identity.secretKey, body);
-  for (const [channel, row] of host.sessions) {
-    if (row.role === 'pending') continue;
-    host.reply(channel, { type: 'lock-confirmed', statement: host.lockStatement });
-  }
-  // Let the confirmations flush through the relay, then stop answering for good.
-  setTimeout(() => {
-    for (const [channel] of host.sessions) host.closeChannel(channel, 'locked');
-    host.stop();
-  }, 300).unref?.();
+  // S3b: "tunnel closed" only once the connector child has exited, within a bounded wait (§17.5); then the statement is signed.
+  host.lockSigned = connector.tunnel.then((tunnelClosed) => {
+    body.connector.tunnelClosed = tunnelClosed;
+    host.audit('locked', { lockIds: host.state.lockIds, machinesStopped, vaultDeleted: true, upstreamRevocations: grants.length, connectorGrantsRevoked: connector.grantsRevoked, tunnelClosed });
+    host.lockStatement = signHostStatement(host.identity.secretKey, body);
+    for (const [channel, row] of host.sessions) {
+      if (row.role === 'pending') continue;
+      host.reply(channel, { type: 'lock-confirmed', statement: host.lockStatement });
+    }
+    // Let the confirmations flush through the relay, then stop answering for good.
+    setTimeout(() => {
+      for (const [channel] of host.sessions) host.closeChannel(channel, 'locked');
+      host.stop();
+    }, 300).unref?.();
+  });
   return body;
 }
