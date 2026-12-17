@@ -57,7 +57,7 @@ export async function cliOnSprites(track: Track, first?: ExecHandler) {
   server.fake.onExec((_s, argv) => (argv.join(' ') === 'cat /data/identity.pub' ? { exitCode: 0, stdout: `${identity}\n`, stderr: '' } : null));
   writeStackConfig(defaultStackConfig({ name: 'matt', release: '0.1.392', org: 'sideboard-stack', spritesOrg: ORG }), stack.dir);
   const bundle = Buffer.from('host bundle');
-  const fly = new SpritesHostFly({ stack: 'matt', flyOrg: 'sideboard-stack', spendLimitCents: 2000, birth: macBirthRecord(stack.dir), admin: () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription('matt')), hostBundle: async () => bundle });
+  const fly = new SpritesHostFly({ stack: 'matt', flyOrg: 'sideboard-stack', spendLimitCents: 2000, spritesOrg: ORG, birth: macBirthRecord(stack.dir), admin: () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription('matt')), hostBundle: async () => bundle });
   track(() => fly.close());
   const deps: CloudCliDeps = { ...stack.deps, fly, resolveImage: async () => hostBundleImage(bundle), sprites: spritesDeps(server) };
   return { stack, server, fly, deps, execs, dir: stack.dir, admin: new SpritesHttp(server.fake.orgToken(), server.url) };
@@ -72,7 +72,7 @@ export async function bareHost(track: Track, wrap?: (a: SpritesApi) => SpritesAp
   track(() => rmSync(dir, { recursive: true, force: true }));
   writeStackConfig(defaultStackConfig({ name: 'sbsp', release: '0.9.1', org: 'personal', spritesOrg: ORG }), dir);
   const bundle = Buffer.from('host bundle');
-  const fly = new SpritesHostFly({ stack: 'sbsp', flyOrg: 'personal', spendLimitCents: 2000, birth: macBirthRecord(dir), admin: () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription('sbsp')), hostBundle: async () => bundle });
+  const fly = new SpritesHostFly({ stack: 'sbsp', flyOrg: 'personal', spendLimitCents: 2000, spritesOrg: ORG, birth: macBirthRecord(dir), admin: () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription('sbsp')), hostBundle: async () => bundle });
   track(() => fly.close());
   await fly.createApp({ name: 'sbsp-host', org: 'personal', network: 'sbsp-cloud' });
   await fly.createMachine('sbsp-host', { name: 'sbsp-host', region: 'iad', image: hostBundleImage(bundle), env: {}, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': 'sbsp', 'sideboard-role': 'host', 'sideboard-release': '0.9.1' }, services: [], restart: 'always' });
@@ -98,4 +98,11 @@ export function changingCallsSince(server: FakeSpritesServer, from: number): str
 
 /** Execs since `from` that are not the env tool's read-only presence check. */
 export const changingExecsSince = (execs: { argv: string[] }[], from: number): string[] => execs.slice(from).map((e) => e.argv.join(' ')).filter((a) => !/echo env-present$/.test(a));
+
+/** The host adapter the CLI would build for `stack` in `org` on this Mac (its config dir and birth record). */
+export function adapterFor(c: { server: FakeSpritesServer; dir: string }, stack: string, org = ORG, track?: Track): SpritesHostFly {
+  const fly = new SpritesHostFly({ stack, flyOrg: 'sideboard-stack', spendLimitCents: 2000, spritesOrg: org, birth: macBirthRecord(c.dir), admin: () => orgSession(async (d) => c.server.fake.orgToken(d), (t) => new SpritesHttp(t, c.server.url), hostAccessDescription(stack)), hostBundle: async () => Buffer.from('host bundle') });
+  track?.(() => fly.close());
+  return fly;
+}
 

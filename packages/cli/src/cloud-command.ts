@@ -141,6 +141,7 @@ function cliDeps(io: CloudCliIo, openHosts: SpritesHostFly[], opts: StackConfigR
         flyOrg: onSprites.fly.org,
         spendLimitCents: onSprites.sprites.spendLimitCents,
         birth: macBirthRecord(io.dir),
+        spritesOrg: onSprites.sprites.org,
         admin: () => orgSession((description) => mintOrgToken(io.flyToken(), onSprites.sprites.org, description, io.spritesApi), (t) => new SpritesHttp(t, io.spritesApi), hostAccessDescription(onSprites.name)),
         hostBundle: async () => io.hostBundle(),
       })

@@ -1,15 +1,16 @@
 import { hostAppName } from '../fly/fly-api.js';
-import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
+import { macCloudDir, readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { auditOrgTokens, applySpendLimits, spritesPeers, unexpectedTokenLine, urlPosture } from '../sprites/mac-ops.js';
 import { withOrgSession } from '../sprites/org-session.js';
 import { ensureProjectTemplate, ensureTemplate, mintStackTokens, revokeTokens } from '../sprites/provision.js';
 import type { ConnectorKind } from '../sprites/connectors.js';
 import type { SpritesApi } from '../sprites/sprites-api.js';
-import { ensureLinkGrant, hostOwnership, hostPosture, type HostBirth } from '../sprites/host-sprite.js';
+import { ensureLinkGrant, hostPosture, type HostBirth } from '../sprites/host-sprite.js';
 import { hostLinkAddress } from '../sprites/naming.js';
 import { templateSetupScript, uploadBundle } from '../sprites/template-setup.js';
 import type { StackConfig } from '../stack-config.js';
 import { hostMachine, restartWithPending, type CloudCliDeps } from './deploy.js';
+import { mayChangeCaps } from './sprites-mac.js';
 import { idleMs } from './workspaces.js';
 
 /**
@@ -112,7 +113,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     committed = true;
     // The previous root stays pending until the host runs on the new tokens; a failed restart keeps both alive.
     const pendingRevoke = prior && prior !== rootId ? [prior] : [];
-    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), root: rootId, tokenIds: children, template: template.name, checkpoint: template.checkpoint, hostAddress: hostLinkAddress(config.name), pendingRevoke, needsDeploy: false, lockedAt: undefined } } }), deps.dir);
+    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), deployedFor: { stack: config.name, org: config.sprites.org }, root: rootId, tokenIds: children, template: template.name, checkpoint: template.checkpoint, hostAddress: hostLinkAddress(config.name), pendingRevoke, needsDeploy: false, lockedAt: undefined } } }), deps.dir);
     await restartWithPending(deps, config, version);
   } catch (err) {
     // Before the cutover the host never saw these tokens: revoking the root ends every one this run minted.
@@ -158,16 +159,16 @@ export async function spritesStatusProblems(deps: CloudCliDeps & { sprites: Spri
   try {
     await withOrgSession((d) => deps.sprites.mintOrgToken(fly, config.sprites.org, d), deps.sprites.api, `sideboard ${config.name} status`, async ({ api: admin }) => {
       // Ownership first (third review, 1): the stack's workspaces are changed only once the host is this Mac's.
-      const owner = await hostOwnership(admin, config.name, st?.hostBirth);
+      const owner = await mayChangeCaps(admin, deps.dir ?? macCloudDir(), config);
       if (!st?.root) problems.push('Cloud workspaces on Sprites are not deployed yet (deploy --workspaces).');
       // This Mac's own previous roots, by recorded id: provably ours whatever the host is.
       await revokePending(admin, deps).catch((err) => problems.push(`A previous Sprites stack root is still live: ${err instanceof Error ? err.message : String(err)}.`));
       // Only for this Mac's host, and only after a completed `deploy --workspaces` (its root recorded at the cutover):
       // a half-made stack's workspaces are not yet this stack's to limit (fourth review, 3).
-      if (owner === 'ours' && st?.root) {
+      if (owner.completed) {
         const limits = await applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
         if (limits.set.length) deps.out(`Spend limit set on ${limits.set.length} new workspace(s).`);
-      } else if (owner === 'not-ours') problems.push(`Spend limits were not applied: the ${config.name}-ws- Sprites may be another stack's while ${config.name}-host is not this Mac's.`);
+      } else if (!owner.may && owner.why !== 'no-record') problems.push(`Spend limits were not applied: the ${config.name}-ws- Sprites may be another stack's while ${config.name}-host is not this Mac's.`);
       problems.push(...(await hostPosture(admin, config.name, { birth: st?.hostBirth })));
       const audit = await auditOrgTokens(admin, new Set([...(st?.root ? [st.root] : []), ...(st?.pendingRevoke ?? []), ...(st?.tokenIds ?? [])]));
       for (const t of audit.unexpected) problems.push(unexpectedTokenLine(t));

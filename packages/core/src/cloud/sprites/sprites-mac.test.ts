@@ -57,7 +57,7 @@ async function deployed(server: FakeSpritesServer, dir: string) {
   // The host Sprite, through the adapter the CLI uses; the grant; and the workspace's open link to it.
   server.fake.onExec(hostGuest());
   const bundle = Buffer.from('host bundle');
-  const hostFly = new SpritesHostFly({ stack: STACK, flyOrg: 'personal', spendLimitCents: 2000, birth: macBirthRecord(dir), admin: async () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription(STACK)), hostBundle: async () => bundle });
+  const hostFly = new SpritesHostFly({ stack: STACK, flyOrg: 'personal', spendLimitCents: 2000, spritesOrg: ORG, birth: macBirthRecord(dir), admin: async () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription(STACK)), hostBundle: async () => bundle });
   await hostFly.createApp({ name: `${STACK}-host`, org: 'personal', network: `${STACK}-cloud` });
   await hostFly.createMachine(`${STACK}-host`, { name: `${STACK}-host`, region: 'iad', image: hostBundleImage(bundle), env: {}, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': STACK, 'sideboard-role': 'host', 'sideboard-release': '0.9.1' }, services: [], restart: 'always' });
   await ensureLinkGrant(admin, STACK);

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { hostAppName, stackNetworkName, STACK_LABEL, type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume } from '../fly/fly-api.js';
-import { birthOf, ensureLinkGrant, hostEnvBootstrapScript, hostEnvCheckScript, sameBirth, type HostBirth, hostEnvTool, hostSetupScript, HOST_SPRITE_CONFIG, linkGrant, linkService, parseLinkDescription } from './host-sprite.js';
+import { birthOf, deleteLinkGrant, ensureLinkGrant, hostEnvBootstrapScript, hostEnvCheckScript, stackOwnership, type HostBirth, hostEnvTool, hostSetupScript, HOST_SPRITE_CONFIG, linkGrant, linkService, parseLinkDescription } from './host-sprite.js';
 import { hostSpriteName, HOST_LINK_SERVICE } from './naming.js';
 import { openOrgSession } from './org-session.js';
 import { isNotFound, SpritesApiError, type Sprite, type SpritesApi } from './sprites-api.js';
@@ -58,6 +58,8 @@ export type SpritesHostFlyDeps = {
   stack: string;
   /** The host Sprite's birth record on this Mac (ownership, review 2). */
   birth: HostBirthRecord;
+  /** The Sprites org the stack lives in: every ownership proof names it (fifth review). */
+  spritesOrg: string;
   flyOrg: string;
   spendLimitCents: number;
   /** An org-login client for the Sprites org, and how to revoke it when done (`close`). */
@@ -93,10 +95,10 @@ export class SpritesHostFly implements FlyApi {
     if (app !== hostAppName(this.d.stack)) throw new Error(`Sprites stack ${this.d.stack}: no app ${app} (only ${hostAppName(this.d.stack)}, the host Sprite)`);
   }
 
-  /** The host Sprite, only if this Mac created it. */
+  /** The host Sprite, and whether `stackOwnership` (host-sprite.ts) lets this Mac change it. */
   private async ours(api: SpritesApi): Promise<{ sprite: Sprite | null; ours: boolean }> {
     const sprite = await api.getSprite(this.name);
-    return { sprite, ours: !!sprite && sameBirth(this.d.birth.read(), sprite) };
+    return { sprite, ours: !!sprite && stackOwnership({ stack: this.d.stack, org: this.d.spritesOrg }, { birth: this.d.birth.read() }, sprite).may };
   }
 
   /**
@@ -195,7 +197,7 @@ export class SpritesHostFly implements FlyApi {
       await api.createSprite({ name: this.name, config: HOST_SPRITE_CONFIG });
       const created = await api.getSprite(this.name);
       if (!created || created.createdAt <= 0) throw new Error(`the platform did not list ${this.name} with its creation time after creating it`);
-      this.d.birth.write(birthOf(created));
+      this.d.birth.write({ ...birthOf(created), stack: this.d.stack, org: this.d.spritesOrg });
     }
     await this.converge(api);
   }
@@ -205,10 +207,8 @@ export class SpritesHostFly implements FlyApi {
     const api = await this.api();
     const have = await this.ours(api);
     if (have.sprite && !have.ours) throw new Error(`${this.name} is not the Sprite this Mac created (its creation time or URL differ); nothing was deleted.`);
-    const g = linkGrant(this.d.stack);
-    await api.deleteGrant(g.service, g.id).catch((err: unknown) => {
-      if (!isNotFound(err)) throw err;
-    });
+    // Only a grant that names this host (fifth review, 3): a same-id grant to another Sprite is left.
+    if (!(await deleteLinkGrant(api, this.d.stack))) throw new Error(`the link grant ${linkGrant(this.d.stack).id} could not be read or deleted; nothing else was deleted`);
     if (have.sprite)
       await api.destroySprite(this.name).catch((err: unknown) => {
         if (!isNotFound(err)) throw err;

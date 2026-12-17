@@ -3,12 +3,12 @@ import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { deleteStackConnectors } from '../sprites/connectors.js';
 import { deleteCheckpointsWhileRunning } from '../sprites/lock-order.js';
 import type { HostBirthRecord } from '../sprites/host-fly.js';
-import { hostOwnership, linkGrant, sameBirth, type HostBirth } from '../sprites/host-sprite.js';
+import { deleteLinkGrant, readStackOwnership, stackOwnership, type HostBirth, type Ownership, type OwnershipRecord, type StackKey } from '../sprites/host-sprite.js';
 import { applySpendLimits } from '../sprites/mac-ops.js';
 import { hostSpriteName, stackPrefix, workspacePrefix } from '../sprites/naming.js';
 import { withOrgSession } from '../sprites/org-session.js';
 import { revokeTokens } from '../sprites/provision.js';
-import { isNotFound, type SpritesApi } from '../sprites/sprites-api.js';
+import { isNotFound, type Sprite, type SpritesApi } from '../sprites/sprites-api.js';
 import { mintOrgToken, SpritesHttp } from '../sprites/sprites-http.js';
 import { readStackConfig, type StackConfig } from '../stack-config.js';
 
@@ -51,7 +51,7 @@ export function defaultSpritesMacDeps(): SpritesMacDeps {
   };
 }
 
-type SpritesState = { root?: string; pendingRevoke?: string[]; lockedAt?: number; hostBirth?: HostBirth };
+type SpritesState = { root?: string; pendingRevoke?: string[]; lockedAt?: number; hostBirth?: HostBirth; deployedFor?: StackKey; destroying?: StackKey | number };
 const spritesState = (dir: string) => (readMacCloudState(dir).stack?.sprites ?? {}) as SpritesState;
 const setSprites = (dir: string, patch: Partial<SpritesState> & Record<string, unknown>) =>
   updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), ...patch } } }), dir);
@@ -59,6 +59,26 @@ const setSprites = (dir: string, patch: Partial<SpritesState> & Record<string, u
 export async function withOrgToken<T>(deps: SpritesMacDeps, config: StackConfig, what: string, fn: (admin: SpritesApi) => Promise<T>): Promise<T> {
   const fly = await deps.flyLoginToken();
   return withOrgSession((d) => deps.mintOrgToken(fly, config.sprites.org, d), deps.api, `sideboard ${config.name} ${what}`, (s) => fn(s.api));
+}
+
+const keyOf = (config: StackConfig): StackKey => ({ stack: config.name, org: config.sprites.org });
+/** This Mac's ownership record (host-sprite.ts `stackOwnership`), each entry keyed by stack and org. */
+function recordOf(dir: string): OwnershipRecord {
+  const st = spritesState(dir);
+  return { birth: st.hostBirth, deployedFor: st.deployedFor, destroying: typeof st.destroying === 'object' ? st.destroying : undefined };
+}
+/** Whether this Mac's record is this stack's (so its recorded roots are this stack's to revoke). */
+const recordIsThisStacks = (dir: string, key: StackKey) => [recordOf(dir).birth, recordOf(dir).deployedFor, recordOf(dir).destroying].some((e) => e?.stack === key.stack && e?.org === key.org);
+
+/**
+ * Spend caps (a create's, `status`'s) change only on a stack this Mac may change whose host is its own and whose
+ * `deploy --workspaces` it completed (fourth review, 3; fifth review).
+ */
+export async function mayChangeCaps(admin: SpritesApi, dir: string, config: StackConfig): Promise<Ownership & { completed: boolean }> {
+  const key = keyOf(config);
+  const own = await readStackOwnership(admin, key, recordOf(dir));
+  const d = recordOf(dir).deployedFor;
+  return { ...own, completed: own.may && own.via === 'host' && d?.stack === key.stack && d?.org === key.org };
 }
 
 /** The host Sprite's birth record (host-fly.ts, review 2), kept in `state.json` next to the stack's other Sprites state. */
@@ -81,8 +101,9 @@ export async function limitNewWorkspaces(dir: string, deps: SpritesMacDeps, spri
   if (!sprite) return notSet('your cloud host did not name the new Sprite');
   try {
     const done = await withOrgToken(deps, config, 'spend limit', async (admin) => {
-      // Ownership first (third review): no workspace of the stack's names is changed unless the host is this Mac's.
-      if ((await hostOwnership(admin, config.name, spritesState(dir).hostBirth)) !== 'ours') throw new Error(`${hostSpriteName(config.name)} is not the host this Mac created`);
+      // Ownership first (third review; fifth review: the one decision, keyed by stack and org).
+      const own = await mayChangeCaps(admin, dir, config);
+      if (!own.completed) throw new Error(own.may ? `${config.name}'s workspaces are not deployed from this Mac yet` : `${hostSpriteName(config.name)} is not the host this Mac created`);
       return applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
     });
     return done.set.includes(sprite) || done.ok.includes(sprite) ? null : notSet(`Sprites did not list ${sprite} yet`);
@@ -116,20 +137,6 @@ async function within<T>(capMs: number, what: string, f: (capMs: number) => Prom
   }
 }
 
-/**
- * Who owns the host Sprite, read first, before Lock or `destroy` changes anything (second review, 1). `not-ours`:
- * a Sprite of the host's name that this Mac did not create, so the stack's grant, connectors and Sprites may be
- * another stack's. `unknown`: it could not be read. Bounded like every request Lock makes.
- */
-async function hostOwner(admin: SpritesApi, stack: string, birth: HostBirth | undefined, capMs: number): Promise<{ state: 'ours' | 'absent' | 'not-ours' | 'unknown'; why?: string }> {
-  const name = hostSpriteName(stack);
-  try {
-    const host = await within(capMs, `reading ${name}`, (c) => admin.getSprite(name, { capMs: c }));
-    return { state: !host ? 'absent' : sameBirth(birth, host) ? 'ours' : 'not-ours' };
-  } catch (err) {
-    return { state: 'unknown', why: msg(err) };
-  }
-}
 
 /** Lock time for the host: what the checkpoints may use, and what is always kept for the final lookup and the cold stop. */
 export const HOST_LOCK_BUDGET_MS = 30_000;
@@ -143,7 +150,10 @@ const stopReserve = (budgetMs: number) => Math.min(10_000, Math.floor(budgetMs /
  * bounded (second review, 6): the checkpoints get the budget less a reserve, and the final lookup and the stop
  * always get that reserve. Every failure is reported, so the next Lock retries; nothing is swallowed.
  */
-async function lockHost(admin: SpritesApi, stack: string, birth: HostBirth | undefined, budgetMs: number): Promise<{ host: SpritesLockResult['host']; failed: string[] }> {
+async function lockHost(admin: SpritesApi, key: StackKey, record: OwnershipRecord, budgetMs: number): Promise<{ host: SpritesLockResult['host']; failed: string[] }> {
+  const stack = key.stack;
+  // Each change to the host is preceded by a fresh read through the one decision (fifth review).
+  const mine = (sprite: Sprite | null) => !!sprite && stackOwnership(key, record, sprite).may;
   const deadline = Date.now() + budgetMs;
   const reserve = stopReserve(budgetMs);
   const left = () => deadline - Date.now();
@@ -155,7 +165,7 @@ async function lockHost(admin: SpritesApi, stack: string, birth: HostBirth | und
   // mid-Lock gets none of its checkpoints deleted and is not stopped.
   const stillOurs = async (cap: number, what: string) => {
     const now = await within(cap, `reading ${name} before ${what}`, (capMs) => admin.getSprite(name, { capMs }));
-    return !!now && sameBirth(birth, now);
+    return mine(now);
   };
   try {
     const cps = await within(forCheckpoints(), `listing ${name}'s checkpoints`, (capMs) => admin.listCheckpoints(name, { capMs }));
@@ -178,7 +188,7 @@ async function lockHost(admin: SpritesApi, stack: string, birth: HostBirth | und
     return { host: 'failed', failed: [...failed, `the host Sprite's cold stop (not sent: ${msg(err)})`] };
   }
   if (!now) return { host: failed.length ? 'failed' : 'absent', failed };
-  if (!sameBirth(birth, now)) return replaced();
+  if (!mine(now)) return replaced();
   if (now.status === 'cold') return { host: failed.length ? 'failed' : 'stopped', failed };
   const stopped = await within(left(), `${name}'s cold stop`, () => admin.stopSprite(name, { cold: true })).then(
     () => true,
@@ -187,33 +197,7 @@ async function lockHost(admin: SpritesApi, stack: string, birth: HostBirth | und
   return { host: stopped && !failed.length ? 'stopped' : 'failed', failed };
 }
 
-/** Delete the one grant to the host (§21.24): every workspace's open link ends within seconds (measured 1.4 s). Absent is done. */
-async function cutLink(admin: SpritesApi, stack: string): Promise<boolean> {
-  const g = linkGrant(stack);
-  // Only a grant that names this stack's host Sprite (fourth review, 2): one with the same service and id that targets
-  // another Sprite is not this stack's, and is left alone. Unreadable grants count as not cut, so Lock retries.
-  const have = await admin.listGrants().then(
-    (all) => all.find((x) => x.service === g.service && x.id === g.id),
-    () => 'unread' as const,
-  );
-  if (have === 'unread') return false;
-  if (!have || !have.targetLabels.includes(`sprite.sprite:${hostSpriteName(stack)}`)) return true;
-  return admin.deleteGrant(g.service, g.id).then(
-    () => true,
-    (err: unknown) => isNotFound(err),
-  );
-}
 
-/**
- * Recorded proof that this Mac deployed the stack on Sprites (fourth review, 2), for when the host Sprite is gone and
- * cannot prove it: a stack root or its pending revoke, the template or tokens a `deploy --workspaces` recorded, the
- * host's birth record, or a destroy this Mac began (`destroying`, so a half-finished teardown can be retried after the
- * host's delete has cleared its birth). Lock's own mark (`lockedAt`) is not proof: Lock runs on stacks it does not own.
- */
-function deployedFromThisMac(dir: string): boolean {
-  const st = spritesState(dir) as SpritesState & { template?: string; tokenIds?: string[]; destroying?: number };
-  return Boolean(st.root || (st.pendingRevoke ?? []).length || st.template || (st.tokenIds ?? []).length || st.hostBirth || st.destroying);
-}
 
 /** A Sprites stack this Mac runs (or ran): Lock and `destroy` act on it whether or not a live root is still recorded. */
 function spritesStack(dir: string): StackConfig | null {
@@ -240,23 +224,26 @@ function spritesStack(dir: string): StackConfig | null {
 export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defaultSpritesMacDeps(), opts: { hostBudgetMs?: number } = {}): Promise<SpritesLockResult | null> {
   const config = spritesStack(dir);
   if (!config) return null;
-  const st = spritesState(dir) as SpritesState & { template?: string };
-  const recorded = Boolean(st.root || (st.pendingRevoke ?? []).length || st.template || st.lockedAt || st.hostBirth);
+  const key = keyOf(config);
   return withOrgToken(deps, config, 'lock', async (admin) => {
     const budgetMs = opts.hostBudgetMs ?? HOST_LOCK_BUDGET_MS;
-    // Ownership first (second review, 1): nothing below runs against a stack whose host this Mac did not create.
-    const owner = await hostOwner(admin, config.name, st.hostBirth, stopReserve(budgetMs));
-    if (!recorded && owner.state === 'absent') return null;
-    if (owner.state === 'not-ours' || owner.state === 'unknown') {
-      // Only what is provably this Mac's: the stack roots it minted, by id. The grant, connectors and Sprites of this
-      // stack's names are left alone, and their records kept, so a later Lock can finish once the host is settled.
-      const revokeFailed = await revokeStackRoots(admin, dir);
-      setSprites(dir, { lockedAt: Date.now() });
-      const host = hostSpriteName(config.name);
-      const why = owner.state === 'not-ours' ? `${host}, which is not the Sprite this Mac created` : `${host} (could not read it: ${owner.why})`;
-      return { stopped: [], connectorsDeleted: [], failed: [`${why}: only this Mac's stack tokens were revoked; the stack's grant, connectors and Sprites were left alone`, ...revokeFailed], linkCut: false, hostStopped: false, host: owner.state === 'not-ours' ? 'not-ours' : 'failed' };
+    // Ownership first, through the one decision (host-sprite.ts `stackOwnership`, fifth review): nothing below runs
+    // against a stack this Mac cannot prove is its own. `lockedAt` and a refusal are never proof.
+    const host = hostSpriteName(config.name);
+    const record = recordOf(dir);
+    const own = await within(stopReserve(budgetMs), `reading ${host}`, (capMs) => readStackOwnership(admin, key, record, { capMs })).catch((err: unknown) => msg(err));
+    if (typeof own !== 'string' && !own.may && own.why === 'no-record') return null;
+    if (typeof own === 'string' || !own.may) {
+      // Only what is provably this stack's from this Mac: the roots it recorded for this exact stack and org, by id.
+      // The grant, connectors and Sprites of the stack's names are left alone, and their records kept.
+      const ours = recordIsThisStacks(dir, key);
+      const revokeFailed = ours ? await revokeStackRoots(admin, dir) : [];
+      if (ours) setSprites(dir, { lockedAt: Date.now() });
+      const why = typeof own === 'string' ? `${host} (could not read it: ${own})` : own.why === 'not-this-macs-host' ? `${host}, which is not the Sprite this Mac created` : own.detail;
+      const did = ours ? "only this Mac's stack tokens were revoked" : 'nothing was changed';
+      return { stopped: [], connectorsDeleted: [], failed: [`${why}: ${did}; the stack's grant, connectors and Sprites were left alone`, ...revokeFailed], linkCut: false, hostStopped: false, host: typeof own === 'string' ? 'failed' : 'not-ours' };
     }
-    const linkCut = await cutLink(admin, config.name);
+    const linkCut = await deleteLinkGrant(admin, config.name);
     const revokeFailed = await revokeStackRoots(admin, dir);
     const connectors = await deleteStackConnectors(admin, config.name);
     const stopped: string[] = [];
@@ -269,12 +256,12 @@ export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defau
         (err: unknown) => stopFailed.push(`${s.name}'s cold stop (${msg(err)})`),
       );
     }
-    const host = owner.state === 'absent' ? { host: 'absent' as const, failed: [] } : await lockHost(admin, config.name, st.hostBirth, budgetMs);
+    const hostDone = own.via === 'host' ? await lockHost(admin, key, record, budgetMs) : { host: 'absent' as const, failed: [] };
     // The deleted connectors' records go too: nothing recorded survives Lock to be rotated or revived (§21.23).
     // `lockedAt` records that Lock ran, not that it finished: `failed` says what is left, and the next Lock retries it.
     setSprites(dir, { lockedAt: Date.now(), connectors: {} });
-    const failed = [...(linkCut ? [] : ['the link grant']), ...revokeFailed, ...connectors.failed, ...stopFailed, ...host.failed];
-    return { stopped, connectorsDeleted: connectors.deleted, failed, linkCut, hostStopped: host.host === 'stopped', host: host.host };
+    const failed = [...(linkCut ? [] : ['the link grant']), ...revokeFailed, ...connectors.failed, ...stopFailed, ...hostDone.failed];
+    return { stopped, connectorsDeleted: connectors.deleted, failed, linkCut, hostStopped: hostDone.host === 'stopped', host: hostDone.host };
   });
 }
 
@@ -290,21 +277,26 @@ export async function destroySpritesStack(dir: string, deps: SpritesMacDeps): Pr
   return withOrgToken(deps, config, 'destroy', async (admin) => {
     // Ownership first (second review, 1): a host Sprite this Mac did not create means the stack's names may be another
     // stack's, so nothing is deleted. The host's own delete (host-fly.ts deleteApp) checks again.
-    const owner = await hostOwner(admin, config.name, spritesState(dir).hostBirth, 30_000);
+    // The one decision, keyed by stack and org (fifth review).
+    const key = keyOf(config);
     const host = hostSpriteName(config.name);
-    if (owner.state === 'not-ours') throw new Error(`${host} is not the Sprite this Mac created (its creation time or URL differ). Nothing was deleted: the stack's grant, connectors and Sprites may be another stack's.`);
-    if (owner.state === 'unknown') throw new Error(`Could not read ${host} (${owner.why}). Nothing was deleted; run sideboard cloud destroy again.`);
-    // A missing host proves nothing (fourth review, 2): without this Mac's own record of deploying the stack, the
-    // stack's names may be another stack's, so nothing on Sprites is deleted (the rest of destroy still runs).
-    if (owner.state === 'absent' && !deployedFromThisMac(dir)) {
-      return { destroyed: [], skipped: `Nothing on Sprites was deleted: ${host} does not exist and this Mac has no record of deploying ${config.name} there. Delete any ${stackPrefix(config.name)} Sprites in the Sprites dashboard if they are yours.` };
+    const own = await readStackOwnership(admin, key, recordOf(dir), { capMs: 30_000 }).catch((err: unknown) => {
+      throw new Error(`Could not read ${host} (${msg(err)}). Nothing was deleted; run sideboard cloud destroy again.`);
+    });
+    if (!own.may) {
+      // No host and no record of this stack: its names may be another stack's, so nothing on Sprites is deleted (the
+      // rest of destroy still runs). A record for another stack or org stops destroy whole, and the record is kept.
+      if (own.why === 'no-record') return { destroyed: [], skipped: `Nothing on Sprites was deleted: ${own.detail}. Delete any ${stackPrefix(config.name)} Sprites in the Sprites dashboard if they are yours.` };
+      if (own.why === 'record-for-another-stack') throw new Error(`Nothing was deleted: ${own.detail}. Destroy that stack with its own stack.toml first.`);
+      throw new Error(`${host} is not the Sprite this Mac created (its creation time or URL differ). Nothing was deleted: the stack's grant, connectors and Sprites may be another stack's.`);
     }
-    // From here this Mac owns the teardown; the mark lets a retry finish it after the host's delete clears its birth.
-    setSprites(dir, { destroying: Date.now() });
+    // From here this Mac owns the teardown; the mark, keyed like every proof, lets a retry finish it after the host's
+    // delete clears its birth.
+    setSprites(dir, { destroying: { ...key } });
     const failed: string[] = [];
     const destroyed: string[] = [];
     // The host Sprite itself goes with the host app (host-fly.ts deleteApp); its grant goes first here.
-    if (!(await cutLink(admin, config.name))) failed.push('the link grant');
+    if (!(await deleteLinkGrant(admin, config.name))) failed.push('the link grant');
     for (const s of await admin.listSprites()) {
       if (!s.name.startsWith(stackPrefix(config.name))) continue;
       await admin.destroySprite(s.name).then(

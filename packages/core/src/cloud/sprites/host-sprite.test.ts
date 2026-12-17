@@ -155,7 +155,7 @@ async function platform() {
   server.fake.onExec(hostGuest());
   const admin = new SpritesHttp(server.fake.orgToken(), server.url);
   const bundle = Buffer.from('host bundle');
-  const fly = new SpritesHostFly({ stack: STACK, flyOrg: 'personal', spendLimitCents: 2000, birth: memoryBirthRecord(), admin: async () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription(STACK)), hostBundle: async () => bundle });
+  const fly = new SpritesHostFly({ stack: STACK, flyOrg: 'personal', spendLimitCents: 2000, spritesOrg: 'matt-levine-454', birth: memoryBirthRecord(), admin: async () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription(STACK)), hostBundle: async () => bundle });
   const spec = (image: string) => ({ name: HOST, region: 'iad', image, env: { SIDEBOARD_CLOUD_LABEL: STACK }, guest: { cpuKind: 'shared' as const, cpus: 1, memoryMb: 256 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': STACK, 'sideboard-role': 'host', 'sideboard-release': '0.9.1' }, services: [] as [], restart: 'always' as const });
   return { server, admin, bundle, fly, spec };
 }

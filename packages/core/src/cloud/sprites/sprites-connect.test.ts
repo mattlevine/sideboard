@@ -129,7 +129,7 @@ describe('connector keys after the second review (#621)', () => {
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     writeStackConfig(defaultStackConfig({ name: STACK, release: '0.9.1', org: 'personal', spritesOrg: ORG }), dir);
     // A deployed stack: the Mac's Lock acts on it.
-    updateMacCloudState((st) => ({ ...st, stack: { sprites: { template: 'sbsp-ws-tpl-0-9-1' } } }), dir);
+    updateMacCloudState((st) => ({ ...st, stack: { sprites: { template: 'sbsp-ws-tpl-0-9-1', deployedFor: { stack: STACK, org: ORG } } } }), dir);
     const value = canary();
     saveEnvironmentPatch({ ANTHROPIC_API_KEY: value });
     stack = await startCloudStack();

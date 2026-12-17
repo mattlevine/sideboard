@@ -131,7 +131,7 @@ async function upHost(dir: string, api: SpritesHttp): Promise<void> {
   const bundle = readFileSync(join(dir, 'host-bundle.tgz'));
   const app = hostAppName(s.stack);
   const birth = { read: () => readState(dir).hostBirth, write: (b: HostBirth | undefined) => writeState(dir, { ...readState(dir), hostBirth: b }) };
-  const fly = new SpritesHostFly({ stack: s.stack, flyOrg: 'personal', spendLimitCents: 100, birth, admin: async () => ({ api, revoke: async () => {} }), hostBundle: async () => bundle });
+  const fly = new SpritesHostFly({ stack: s.stack, flyOrg: 'personal', spendLimitCents: 100, spritesOrg: s.org, birth, admin: async () => ({ api, revoke: async () => {} }), hostBundle: async () => bundle });
   const t0 = Date.now();
   if (await fly.getApp(app)) throw new Error(`${app} already exists`);
   await fly.createApp({ name: app, org: 'personal', network: stackNetworkName(s.stack) });

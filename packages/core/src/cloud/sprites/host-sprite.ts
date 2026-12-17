@@ -55,18 +55,71 @@ export const CONNECTOR_SUDOERS = [`Defaults!${CONNECTOR_LAUNCH} closefrom_overri
  * creation time and its `*.sprites.app` URL, whose suffix is random. A later Sprite of the same name matches
  * neither, so the name alone never makes a Sprite this stack's host (review 2).
  */
-export type HostBirth = { createdAt: number; url: string | null };
+export type HostBirth = { createdAt: number; url: string | null; stack?: string; org?: string };
 export const birthOf = (s: Sprite): HostBirth => ({ createdAt: s.createdAt, url: s.publicUrl ?? null });
 export const sameBirth = (a: HostBirth | undefined, s: Sprite): boolean => !!a && a.createdAt > 0 && a.createdAt === s.createdAt && a.url === (s.publicUrl ?? null);
 
+/** A stack, by its name and its Sprites org: the key every ownership proof must carry (fifth review). */
+export type StackKey = { stack: string; org: string };
 /**
- * Whether the host Sprite is this stack's (its birth matches this Mac's record), read before any command changes
- * anything that carries the stack's names: a workspace's spend limit, the template, the grant, a checkpoint (third
- * review). `absent` proves nothing either way, so callers that would change a workspace treat it as not ours.
+ * What this Mac recorded, each entry keyed by stack and org (state.json `stack.sprites`): the host's birth (written
+ * at its create), a completed `deploy --workspaces` (`deployedFor`, at its cutover), a destroy it began once
+ * ownership was proven (`destroying`). Nothing else is proof: not `lockedAt`, not a refusal, not `cloud init`.
  */
-export async function hostOwnership(api: SpritesApi, stack: string, birth: HostBirth | undefined, opts?: { capMs?: number }): Promise<'ours' | 'absent' | 'not-ours'> {
-  const host = await api.getSprite(hostSpriteName(stack), opts);
-  return !host ? 'absent' : sameBirth(birth, host) ? 'ours' : 'not-ours';
+export type OwnershipRecord = { birth?: HostBirth; deployedFor?: StackKey; destroying?: StackKey };
+export type Ownership =
+  | { may: true; via: 'host' | 'deploy-record' | 'host-record' | 'teardown'; detail: string }
+  | { may: false; why: 'not-this-macs-host' | 'record-for-another-stack' | 'no-record'; detail: string };
+
+/**
+ * The one decision: may this Mac change this stack's resources on Sprites (its host, workspaces, grant, checkpoints,
+ * connectors, spend caps)? `host` is a fresh read of `<stack>-host`, or null when it does not exist.
+ * - A host that exists is this stack's only if this Mac's birth record names this stack and org and matches it.
+ * - With no host, only a record for this exact stack and org counts: a completed deploy, the host's birth (its
+ *   delete was this Mac's), or a destroy this Mac began.
+ * - A record for another stack or org (`cloud init` of another stack on this Mac) proves nothing here and is kept.
+ */
+export function stackOwnership(key: StackKey, record: OwnershipRecord, host: Sprite | null): Ownership {
+  const keyed = (k: { stack?: string; org?: string } | undefined) => !!k && k.stack === key.stack && k.org === key.org;
+  const entries = [record.birth, record.deployedFor, record.destroying].filter(Boolean) as { stack?: string; org?: string }[];
+  const elsewhere = entries.length > 0 && !entries.some(keyed);
+  const other = elsewhere ? entries.find((e) => !keyed(e)) : undefined;
+  const otherText = `this Mac's Sprites record is for stack ${JSON.stringify(other?.stack ?? '?')} in org ${JSON.stringify(other?.org ?? '?')}, not ${key.stack} in ${key.org}`;
+  const name = hostSpriteName(key.stack);
+  if (host) {
+    if (keyed(record.birth) && sameBirth(record.birth, host)) return { may: true, via: 'host', detail: `${name} is the Sprite this Mac created` };
+    if (elsewhere) return { may: false, why: 'record-for-another-stack', detail: otherText };
+    return { may: false, why: 'not-this-macs-host', detail: `${name} is not the Sprite this Mac created (its creation time or URL differ, or this Mac has no record of creating it)` };
+  }
+  if (keyed(record.deployedFor)) return { may: true, via: 'deploy-record', detail: `this Mac deployed ${key.stack} in ${key.org}` };
+  if (keyed(record.birth)) return { may: true, via: 'host-record', detail: `this Mac created ${name} in ${key.org}` };
+  if (keyed(record.destroying)) return { may: true, via: 'teardown', detail: `this Mac began destroying ${key.stack} in ${key.org}` };
+  if (elsewhere) return { may: false, why: 'record-for-another-stack', detail: otherText };
+  return { may: false, why: 'no-record', detail: `${name} does not exist and this Mac has no record of deploying ${key.stack} there (org ${key.org})` };
+}
+
+/** `stackOwnership` with a fresh read of the host (bounded by `capMs` when given). A failed read throws. */
+export async function readStackOwnership(api: SpritesApi, key: StackKey, record: OwnershipRecord, opts?: { capMs?: number }): Promise<Ownership> {
+  return stackOwnership(key, record, await api.getSprite(hostSpriteName(key.stack), opts));
+}
+
+/**
+ * Delete the stack's link grant (`<stack>-link` on `link`), only if it names this stack's host Sprite; a same-id
+ * grant that targets another Sprite is not this stack's and is left. For `cutLink` and `deleteApp` alike, each after
+ * `stackOwnership` allowed the change. True when no grant of ours is left; false when it could not be read or deleted.
+ */
+export async function deleteLinkGrant(api: SpritesApi, stack: string): Promise<boolean> {
+  const g = linkGrant(stack);
+  const have = await api.listGrants().then(
+    (all) => all.find((x) => x.service === g.service && x.id === g.id),
+    () => 'unread' as const,
+  );
+  if (have === 'unread') return false;
+  if (!have || !have.targetLabels.includes(`sprite.sprite:${hostSpriteName(stack)}`)) return true;
+  return api.deleteGrant(g.service, g.id).then(
+    () => true,
+    (err: unknown) => (err as { status?: number }).status === 404,
+  );
 }
 
 /** Caps, not reservations: CPU and memory are billed on use (§21.24 measured ~0.6 GiB in use). */

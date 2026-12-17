@@ -37,7 +37,7 @@ async function stack(seed = true) {
   await admin.createSprite({ name: 'other-sprite' });
   // The stack's host, created from this Mac (its birth recorded): spend limits change workspaces only under it (third review).
   await admin.createSprite({ name: `${STACK}-host` });
-  updateMacCloudState((st) => ({ ...st, stack: { sprites: { hostBirth: birthOf((server.fake.view(server.fake.get(`${STACK}-host`)))) } } }), dir);
+  updateMacCloudState((st) => ({ ...st, stack: { sprites: { hostBirth: { ...birthOf(server.fake.view(server.fake.get(`${STACK}-host`))), stack: STACK, org: ORG }, deployedFor: { stack: STACK, org: ORG } } } }), dir);
   return { server, dir };
 }
 
