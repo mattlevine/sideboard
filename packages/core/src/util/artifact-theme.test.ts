@@ -22,6 +22,9 @@ describe('injectArtifactTheme', () => {
     expect(out).toContain(`:root:not([data-sb-own-bg]){background-color:${ARTIFACT_THEME_COLORS.light.bg}}`);
     // While measuring, the base layer takes sentinel colors and outranks its other rules.
     expect(out).toContain(':root[data-sb-measure][data-sb-measure][data-sb-measure]{background-color:rgb(1, 2, 4);color:rgb(1, 2, 3)}');
+    // Quirks-mode tables inherit the base text color; transitions pause while measuring.
+    expect(out).toContain(':where(table){color:inherit}');
+    expect(out).toContain(':root[data-sb-still],:root[data-sb-still] body{transition:none!important}');
   });
 
   it('never inverts or filters a page', () => {
@@ -116,7 +119,9 @@ type PageModel = {
   text?: string | ((scheme: Scheme) => string);
 };
 
-function runThemeScript(page: PageModel, theme: Scheme): Record<string, string> {
+type Probe = { throws?: boolean; reads?: Array<Record<string, string>> };
+
+function runThemeScript(page: PageModel, theme: Scheme, probe: Probe = {}): Record<string, string> {
   const html = injectArtifactTheme('<html><head></head><body><p>x</p></body></html>', theme);
   const script = /<script data-sideboard-artifact-theme>([\s\S]*?)<\/script>/.exec(html)![1];
   const attrs: Record<string, string> = {};
@@ -130,6 +135,8 @@ function runThemeScript(page: PageModel, theme: Scheme): Record<string, string> 
   const pick = (v: PageModel[keyof PageModel], scheme: Scheme) => (typeof v === 'function' ? v(scheme) : v);
   const base = { dark: { bg: 'rgb(18, 18, 18)', text: 'rgb(237, 237, 237)' }, light: { bg: 'rgb(255, 255, 255)', text: 'rgb(29, 29, 31)' } };
   const getComputedStyle = (el: unknown) => {
+    probe.reads?.push({ ...attrs });
+    if (probe.throws && 'data-sb-measure' in attrs) throw new Error('detection failed');
     const scheme = (attrs['data-sb-base'] as Scheme) || theme;
     const measuring = 'data-sb-measure' in attrs;
     const baseText = measuring ? 'rgb(1, 2, 3)' : 'data-sb-own-text' in attrs ? undefined : base[scheme].text;
@@ -180,5 +187,32 @@ describe('theme script decisions (review #650 reproductions)', () => {
     };
     expect(runThemeScript(page, 'dark')['data-sb-base']).toBe('dark');
     expect(runThemeScript(page, 'light')['data-sb-base']).toBe('light');
+  });
+
+  it('composites a translucent body tint over the root: 8% black over white is light', () => {
+    const attrs = runThemeScript({ rootBg: 'rgb(255, 255, 255)', bodyBg: 'rgba(0, 0, 0, 0.08)' }, 'dark');
+    expect(attrs['data-sb-base']).toBe('light');
+    expect('data-sb-own-bg' in attrs).toBe(true);
+  });
+
+  it('composites a tint with no root background over the theme palette', () => {
+    expect(runThemeScript({ bodyBg: 'rgba(0, 0, 0, 0.08)' }, 'dark')['data-sb-base']).toBe('dark');
+    expect(runThemeScript({ bodyBg: 'rgba(0, 0, 0, 0.08)' }, 'light')['data-sb-base']).toBe('light');
+  });
+
+  it('measures only while transitions are suspended, and lifts both afterward', () => {
+    const reads: Array<Record<string, string>> = [];
+    const attrs = runThemeScript({ bodyBg: 'rgb(18, 18, 18)' }, 'light', { reads });
+    const measuring = reads.filter((a) => 'data-sb-measure' in a);
+    expect(measuring.length).toBeGreaterThan(0);
+    expect(measuring.every((a) => 'data-sb-still' in a)).toBe(true);
+    expect('data-sb-measure' in attrs || 'data-sb-still' in attrs).toBe(false);
+  });
+
+  it('never leaves a sentinel on when detection throws, and falls back to the theme', () => {
+    const attrs = runThemeScript({ text: 'rgb(0, 0, 0)' }, 'dark', { throws: true });
+    expect('data-sb-measure' in attrs).toBe(false);
+    expect('data-sb-still' in attrs).toBe(false);
+    expect(attrs['data-sb-base']).toBe('dark');
   });
 });

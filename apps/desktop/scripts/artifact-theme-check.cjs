@@ -70,6 +70,15 @@ body{background:#fafafa;color:#111}
   blackText: `<!DOCTYPE html><html><head><style>body{color:#000}</style></head><body><p>Explicit black text, no background.</p></body></html>`,
   // Finding 3: light-dark() with no color-scheme of its own follows the theme, both ways.
   lightDark: `<!DOCTYPE html><html><head><style>body{background:light-dark(#ffffff,#101010);color:light-dark(#111111,#eeeeee)}</style></head><body><p>light-dark() colors.</p></body></html>`,
+  // Final review finding 1: a fragment (quirks mode) with a plain table; cells must not keep a sentinel.
+  quirksTable: '<table border="1"><tr><th>Check</th><th>Result</th></tr><tr><td>relay</td><td>pass</td></tr></table>',
+  // Finding 2: transitions on html/body must not be measured mid-way (bg only, no text color).
+  transition: `<!DOCTYPE html><html><head><style>
+:root{--bg:#fafafa}@media (prefers-color-scheme: dark){:root{--bg:#0b0b0f}}
+html,body{transition:background-color 1s linear,color 1s linear}body{background:var(--bg)}
+</style></head><body><p>Background transitions, no text color.</p></body></html>`,
+  // Finding 3: an 8% black tint over a white root is light, not black.
+  translucent: `<!DOCTYPE html><html><head><style>html{background:#fff}body{background:rgba(0,0,0,.08);margin:0;min-height:100vh}</style></head><body><p>Translucent body tint.</p></body></html>`,
 };
 
 /** [page][theme] → the background the text must sit on: exact rgb, or a predicate. */
@@ -86,6 +95,9 @@ const EXPECT = {
   bodyOverRoot: { dark: [18, 18, 18], light: [18, 18, 18] },
   blackText: { dark: LIGHT, light: LIGHT },
   lightDark: { dark: [16, 16, 16], light: [255, 255, 255] },
+  quirksTable: { dark: [18, 18, 18], light: [255, 255, 255] },
+  transition: { dark: DARK, light: LIGHT },
+  translucent: { dark: [235, 235, 235], light: [235, 235, 235] },
 };
 
 // Finding 4: a fixed-size SVG with no viewBox scrolls; one with a viewBox scales to fit.
@@ -123,23 +135,33 @@ const PROBE = `(() => {
   function rgb(c) {
     const cv = document.createElement('canvas'); cv.width = cv.height = 1;
     const x = cv.getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1);
-    const d = x.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3]];
+    const d = x.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255];
+  }
+  function over(top, under) {
+    const a = top[3];
+    return [0, 1, 2].map((i) => top[i] * a + under[i] * (1 - a)).concat(1);
   }
   const root = document.documentElement, body = document.body;
   const hs = getComputedStyle(root), bs = getComputedStyle(body);
-  // What the text sits on: the body's background, else the root's, else the canvas.
-  const layers = [bs.backgroundColor, hs.backgroundColor].map(rgb).filter((p) => p[3] > 0);
+  // What the text sits on: body over root over Chromium's canvas for the used color-scheme.
   const scheme = hs.colorScheme;
   const darkCanvas = scheme.includes('dark') && (!scheme.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
-  const bg = layers[0] || (darkCanvas ? [18, 18, 18, 255] : [255, 255, 255, 255]);
-  const textEl = body.querySelector('p, h1') || body;
+  let bg = darkCanvas ? [18, 18, 18, 1] : [255, 255, 255, 1];
+  for (const layer of [hs.backgroundColor, bs.backgroundColor].map(rgb)) if (layer[3] > 0) bg = over(layer, bg);
+  const textEl = body.querySelector('p, h1, td') || body;
   const svg = body.querySelector('svg');
+  // No sentinel (rgb(1, 2, 3) text, rgb(1, 2, 4) background) may be left on any element.
+  const sentinel = [...document.querySelectorAll('*')].some((el) => {
+    const cs = getComputedStyle(el);
+    return cs.color === 'rgb(1, 2, 3)' || cs.backgroundColor === 'rgb(1, 2, 4)';
+  });
   return {
     dataTheme: root.getAttribute('data-theme'),
     prefersDark: matchMedia('(prefers-color-scheme: dark)').matches,
     colorScheme: scheme,
-    bg: bg.slice(0, 3),
+    bg: bg.slice(0, 3).map(Math.round),
     text: rgb(getComputedStyle(textEl).color).slice(0, 3),
+    sentinel,
     svgWidth: svg ? svg.getBoundingClientRect().width : null,
     scrolls: document.scrollingElement.scrollWidth > document.scrollingElement.clientWidth,
     viewport: document.scrollingElement.clientWidth,
@@ -182,6 +204,7 @@ function judge(name, theme, r) {
   if (!ok) errors.push(`background rgb(${r.bg}) is wrong for ${theme}`);
   const ratio = contrast(r.bg, r.text);
   if (ratio < 4.5) errors.push(`text rgb(${r.text}) on rgb(${r.bg}) is ${ratio.toFixed(2)}:1`);
+  if (r.sentinel) errors.push('a sentinel color is left on screen');
   return { errors, ratio };
 }
 
@@ -235,11 +258,12 @@ async function main() {
 
   // Live switch both ways, same document (no reload).
   for (const [from, to] of [['light', 'dark'], ['dark', 'light']]) {
-    for (const name of ['aware', 'plain', 'mediaOnly', 'lightDark', 'blackText']) {
+    for (const name of ['aware', 'plain', 'mediaOnly', 'lightDark', 'blackText', 'quirksTable', 'transition', 'translucent']) {
       nativeTheme.themeSource = from;
       const win = await open(name);
       const before = await probe(win);
       nativeTheme.themeSource = to;
+      // Well inside the transition page's 1s transition.
       await wait(300);
       const after = await probe(win);
       const { errors } = judge(name, to, after);
