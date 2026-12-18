@@ -12,13 +12,21 @@
  *   every frame, so the attribute, the media query, and the app always agree
  *   and a theme switch updates an open artifact without a reload. The phone
  *   app is dark only, so its pages are fixed dark.
- * - A base layer (`@layer`, so any unlayered page rule beats it) with
- *   `color-scheme` and Sideboard's background and text tokens, so a page that
- *   sets no colors stays readable in both themes.
- * - Once the page's styles load, the script checks whether the page colors
- *   `html` or `body` itself. If it does, the base layer is turned off and only
- *   `color-scheme` is set to match the page's own background (or its text when
- *   it sets no background), unless the page declares `color-scheme` itself.
+ * - A base layer (`@layer`, so any unlayered page rule beats it): a palette
+ *   (`color-scheme`, background, text) chosen by `data-sb-base`.
+ * - Once the page's styles load (and on every theme change), the script
+ *   measures what the page colors itself. It turns on a measuring rule that
+ *   gives the base layer sentinel colors, so "the page set it" is simply
+ *   "the computed value is not the sentinel" (explicit black text included),
+ *   and the active `color-scheme` stays in place, so `light-dark()` resolves
+ *   for the current theme. Then:
+ *   - the background the body text sits on is the body's if opaque, else the
+ *     page's `html` background, else none (the base layer's);
+ *   - the base palette complements what the page set: that background's
+ *     lightness, else the page's text color, else the theme;
+ *   - the base background is dropped when the page paints its own
+ *     (`data-sb-own-bg`), and the base text color when the page sets text
+ *     (`data-sb-own-text`).
  *   Nothing is ever inverted or filtered.
  */
 
@@ -33,6 +41,12 @@ export const ARTIFACT_THEME_COLORS = {
 /** Marks the injected style and script (and makes injection idempotent). */
 export const ARTIFACT_THEME_MARK = 'data-sideboard-artifact-theme';
 
+/**
+ * Sentinel colors the base layer takes while the script measures. No page
+ * picks them by design; one that does is read as unstyled, which is harmless.
+ */
+export const ARTIFACT_THEME_SENTINEL = { text: [1, 2, 3], bg: [1, 2, 4] } as const;
+
 export interface ArtifactThemeOptions {
   /**
    * Follow `prefers-color-scheme` inside the frame (desktop, where Electron's
@@ -43,10 +57,20 @@ export interface ArtifactThemeOptions {
 
 function baseLayerCss(): string {
   const { dark, light } = ARTIFACT_THEME_COLORS;
+  const [tr, tg, tb] = ARTIFACT_THEME_SENTINEL.text;
+  const [br, bg, bb] = ARTIFACT_THEME_SENTINEL.bg;
+  const darkBase = ':root[data-sb-base="dark"]';
   return (
     '@layer sideboard-artifact-base{' +
-    `:root{color-scheme:light;background:${light.bg};color:${light.text}}` +
-    `:root[data-theme="dark"]{color-scheme:dark;background:${dark.bg};color:${dark.text}}` +
+    ':root{color-scheme:light}' +
+    `${darkBase}{color-scheme:dark}` +
+    `:root:not([data-sb-own-bg]){background-color:${light.bg}}` +
+    `${darkBase}:not([data-sb-own-bg]){background-color:${dark.bg}}` +
+    `:root:not([data-sb-own-text]){color:${light.text}}` +
+    `${darkBase}:not([data-sb-own-text]){color:${dark.text}}` +
+    // Repeated attribute: outranks every rule above while measuring.
+    ':root[data-sb-measure][data-sb-measure][data-sb-measure]' +
+    `{background-color:rgb(${br}, ${bg}, ${bb});color:rgb(${tr}, ${tg}, ${tb})}` +
     '}'
   );
 }
@@ -58,11 +82,10 @@ function baseLayerCss(): string {
 function themeScript(theme: ArtifactTheme, follow: boolean): string {
   return `(function () {
   var T = ${JSON.stringify(theme)}, F = ${follow ? 'true' : 'false'};
+  var TEXT = ${JSON.stringify(ARTIFACT_THEME_SENTINEL.text)}, BG = ${JSON.stringify(ARTIFACT_THEME_SENTINEL.bg)};
   var root = document.documentElement;
   var mq = F && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-  var ownScheme = false;
   function current() { return mq ? (mq.matches ? 'dark' : 'light') : T; }
-  function apply() { root.setAttribute('data-theme', current()); }
   function rgba(c) {
     var m = /^rgba?\\(([^)]*)\\)/.exec(c || '');
     if (m) {
@@ -79,35 +102,33 @@ function themeScript(theme: ArtifactTheme, follow: boolean): string {
       return [d[0], d[1], d[2], d[3] / 255];
     } catch (e) { return null; }
   }
-  function opaque(c) { var p = rgba(c); return !!p && p[3] > 0.05; }
-  function light(p) { return !!p && (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) / 255 > 0.5; }
+  function is(p, s) { return !!p && p[0] === s[0] && p[1] === s[1] && p[2] === s[2]; }
+  function opaque(p) { return !!p && p[3] > 0.05; }
+  function light(p) { return (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) / 255 > 0.5; }
+  function flag(name, on) { if (on) root.setAttribute(name, ''); else root.removeAttribute(name); }
   function decide() {
-    var base = document.querySelector('style[${ARTIFACT_THEME_MARK}]');
+    var t = current();
+    root.setAttribute('data-theme', t);
     var body = document.body;
-    if (!base || !body) return;
-    if (ownScheme) { root.style.removeProperty('color-scheme'); ownScheme = false; }
-    base.disabled = true;
+    if (!body) { root.setAttribute('data-sb-base', t); return; }
+    // Measure under the theme's color-scheme, with sentinels in the base layer.
+    root.setAttribute('data-sb-base', t);
+    root.setAttribute('data-sb-measure', '');
     var hs = getComputedStyle(root), bs = getComputedStyle(body);
-    var probe = document.createElement('span');
-    probe.style.color = 'initial';
-    root.appendChild(probe);
-    var plainText = getComputedStyle(probe).color;
-    root.removeChild(probe);
-    var bg = opaque(hs.backgroundColor) ? hs.backgroundColor : opaque(bs.backgroundColor) ? bs.backgroundColor : '';
-    var image = hs.backgroundImage !== 'none' || bs.backgroundImage !== 'none';
-    var text = bs.color !== plainText;
-    if (!bg && !image && !text) { base.disabled = false; return; }
-    var scheme = hs.colorScheme;
-    if (scheme && scheme !== 'normal') return;
-    var dark = bg ? !light(rgba(bg)) : text ? light(rgba(bs.color)) : current() === 'dark';
-    root.style.setProperty('color-scheme', dark ? 'dark' : 'light');
-    ownScheme = true;
+    var text = rgba(bs.color), bodyBg = rgba(bs.backgroundColor), rootBg = rgba(hs.backgroundColor);
+    var image = bs.backgroundImage !== 'none' || hs.backgroundImage !== 'none';
+    root.removeAttribute('data-sb-measure');
+    var ownText = !!text && !is(text, TEXT);
+    var behind = opaque(bodyBg) ? bodyBg : !is(rootBg, BG) && opaque(rootBg) ? rootBg : null;
+    var base = behind ? (light(behind) ? 'light' : 'dark') : ownText ? (light(text) ? 'dark' : 'light') : t;
+    flag('data-sb-own-bg', !!behind || image);
+    flag('data-sb-own-text', ownText);
+    root.setAttribute('data-sb-base', base);
   }
-  apply();
+  decide();
   if (mq) {
-    var onChange = function () { apply(); decide(); };
-    if (mq.addEventListener) mq.addEventListener('change', onChange);
-    else if (mq.addListener) mq.addListener(onChange);
+    if (mq.addEventListener) mq.addEventListener('change', decide);
+    else if (mq.addListener) mq.addListener(decide);
   }
   document.addEventListener('DOMContentLoaded', decide);
   window.addEventListener('load', decide);
@@ -117,7 +138,7 @@ function themeScript(theme: ArtifactTheme, follow: boolean): string {
 const DOCTYPE_RE = /^\s*<!doctype[^>]*>/i;
 const HTML_TAG_RE = /<html(\s[^>]*)?>/i;
 const HEAD_TAG_RE = /<head(\s[^>]*)?>/i;
-const DATA_THEME_ATTR_RE = /\sdata-theme\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi;
+const DATA_THEME_ATTR_RE = /\sdata-(?:theme|sb-[a-z-]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi;
 
 /**
  * Add the theme layer to an artifact document: `data-theme` on `<html>`, then
@@ -138,7 +159,7 @@ export function injectArtifactTheme(
   out = out.replace(HTML_TAG_RE, (_tag, attrs: string | undefined) => {
     tagged = true;
     const rest = (attrs ?? '').replace(DATA_THEME_ATTR_RE, '');
-    return `<html${rest} data-theme="${theme}">`;
+    return `<html${rest} data-theme="${theme}" data-sb-base="${theme}">`;
   });
   if (HEAD_TAG_RE.test(out)) return out.replace(HEAD_TAG_RE, (tag) => `${tag}${block}`);
   if (tagged) return out.replace(HTML_TAG_RE, (tag) => `${tag}<head>${block}</head>`);
@@ -168,7 +189,8 @@ export function artifactSvgPage(svg: string): string {
   return (
     '<!DOCTYPE html><html><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    `<style>html,body{margin:0}body{padding:16px}svg{max-width:100%;height:auto}${paper}</style>` +
+    // Only an SVG with a viewBox can scale down; a fixed-size one scrolls instead of being clipped.
+    `<style>html,body{margin:0}body{padding:16px}body>svg[viewBox]{max-width:100%;height:auto}${paper}</style>` +
     `</head><body>${svg.trim()}</body></html>`
   );
 }

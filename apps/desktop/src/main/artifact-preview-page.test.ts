@@ -60,7 +60,7 @@ describe('artifact preview page', () => {
 
   it('prepare adds the theme layer that follows the app theme', () => {
     const out = prepareArtifactPreviewHtml('<html><head></head><body>x</body></html>', 'light');
-    expect(out).toContain('<html data-theme="light">');
+    expect(out).toContain('<html data-theme="light" data-sb-base="light">');
     expect(out).toContain('data-sideboard-artifact-theme');
     expect(out).toContain('F = true');
   });

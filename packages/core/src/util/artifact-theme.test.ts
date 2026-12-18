@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   ARTIFACT_THEME_COLORS,
@@ -13,12 +14,14 @@ const STYLED = '<!DOCTYPE html><html lang="en"><head><style>body{background:#fff
 describe('injectArtifactTheme', () => {
   it('sets data-theme on <html> and puts the theme layer before the page’s own styles', () => {
     const out = injectArtifactTheme(STYLED, 'dark', { follow: true });
-    expect(out).toMatch(/^<!DOCTYPE html><html lang="en" data-theme="dark"><head><style data-sideboard-artifact-theme>/);
+    expect(out).toMatch(/^<!DOCTYPE html><html lang="en" data-theme="dark" data-sb-base="dark"><head><style data-sideboard-artifact-theme>/);
     // The page's own rule comes after ours, and ours sits in a cascade layer, so the page wins.
     expect(out.indexOf(ARTIFACT_THEME_MARK)).toBeLessThan(out.indexOf('body{background:#fffbe6}'));
     expect(out).toContain('@layer sideboard-artifact-base{');
-    expect(out).toContain(`:root[data-theme="dark"]{color-scheme:dark;background:${ARTIFACT_THEME_COLORS.dark.bg}`);
-    expect(out).toContain(`:root{color-scheme:light;background:${ARTIFACT_THEME_COLORS.light.bg}`);
+    expect(out).toContain(`:root[data-sb-base="dark"]:not([data-sb-own-bg]){background-color:${ARTIFACT_THEME_COLORS.dark.bg}}`);
+    expect(out).toContain(`:root:not([data-sb-own-bg]){background-color:${ARTIFACT_THEME_COLORS.light.bg}}`);
+    // While measuring, the base layer takes sentinel colors and outranks its other rules.
+    expect(out).toContain(':root[data-sb-measure][data-sb-measure][data-sb-measure]{background-color:rgb(1, 2, 4);color:rgb(1, 2, 3)}');
   });
 
   it('never inverts or filters a page', () => {
@@ -32,15 +35,16 @@ describe('injectArtifactTheme', () => {
     expect(fixed).toContain('var T = "dark", F = false');
   });
 
-  it('replaces a data-theme the page hard-coded', () => {
-    const out = injectArtifactTheme('<html data-theme="light" class="a"><body>x</body></html>', 'dark');
-    expect(out).toMatch(/^<html class="a" data-theme="dark"><head><style data-sideboard-artifact-theme>/);
+  it('replaces a data-theme (and any data-sb-* flag) the page hard-coded', () => {
+    const out = injectArtifactTheme('<html data-theme="light" class="a" data-sb-own-bg="1"><body>x</body></html>', 'dark');
+    expect(out).not.toContain('data-sb-own-bg="1"');
+    expect(out).toMatch(/^<html class="a" data-theme="dark" data-sb-base="dark"><head><style data-sideboard-artifact-theme>/);
     expect(out).not.toContain('data-theme="light" class');
   });
 
   it('adds a head when there is none, and keeps a fragment’s doctype first', () => {
     expect(injectArtifactTheme('<html><body>x</body></html>', 'dark')).toMatch(
-      /^<html data-theme="dark"><head><style data-sideboard-artifact-theme>/,
+      /^<html data-theme="dark" data-sb-base="dark"><head><style data-sideboard-artifact-theme>/,
     );
     const fragment = injectArtifactTheme('<!doctype html><h1>Hi</h1>', 'light');
     expect(fragment.startsWith('<!doctype html><style data-sideboard-artifact-theme>')).toBe(true);
@@ -49,7 +53,7 @@ describe('injectArtifactTheme', () => {
 
   it('does not mistake <header> for <head>', () => {
     const out = injectArtifactTheme('<html><header>top</header><body>x</body></html>', 'dark');
-    expect(out).toContain('<html data-theme="dark"><head><style data-sideboard-artifact-theme>');
+    expect(out).toContain('<html data-theme="dark" data-sb-base="dark"><head><style data-sideboard-artifact-theme>');
     expect(out).toContain('<header>top</header>');
   });
 
@@ -75,19 +79,106 @@ describe('artifact SVG pages', () => {
     expect(paper).toContain('html{color-scheme:light}');
     expect(paper).toContain(`background:${ARTIFACT_THEME_COLORS.light.bg}`);
   });
+
+  it('only shrinks an SVG that can scale (has a viewBox); a fixed-size one scrolls', () => {
+    const page = artifactSvgPage('<svg width="900" height="80"><path stroke="currentColor"/></svg>');
+    expect(page).toContain('body>svg[viewBox]{max-width:100%;height:auto}');
+    expect(page).not.toMatch(/(^|[^>])svg\{max-width/);
+  });
 });
 
 describe('phone artifact documents', () => {
   it('themes HTML artifacts dark (the phone app is dark only) and keeps the viewport', () => {
     const out = phoneDocumentHtml('html', '<html><head><title>t</title></head><body>x</body></html>');
-    expect(out).toContain('<html data-theme="dark">');
+    expect(out).toContain('<html data-theme="dark" data-sb-base="dark">');
     expect(out).toContain('name="viewport"');
     expect(out).toContain('var T = "dark", F = false');
   });
 
   it('wraps a bare SVG in a themed page', () => {
     const out = phoneDocumentHtml('svg', '<svg><circle fill="currentColor"/></svg>');
-    expect(out).toContain('<html data-theme="dark">');
+    expect(out).toContain('<html data-theme="dark" data-sb-base="dark">');
     expect(out).toContain('<circle fill="currentColor"/>');
+  });
+});
+
+/**
+ * DOM-free reproductions of the review findings on #650: run the injected
+ * script in `vm` against a small model of computed styles. The base layer's
+ * values come from the root's attributes (as in the real CSS); a page value,
+ * when set, wins (unlayered beats the layer). `light-dark()` pages resolve
+ * against the used color-scheme, which is `data-sb-base` when the page sets none.
+ */
+type Scheme = 'light' | 'dark';
+type PageModel = {
+  rootBg?: string | ((scheme: Scheme) => string);
+  bodyBg?: string | ((scheme: Scheme) => string);
+  text?: string | ((scheme: Scheme) => string);
+};
+
+function runThemeScript(page: PageModel, theme: Scheme): Record<string, string> {
+  const html = injectArtifactTheme('<html><head></head><body><p>x</p></body></html>', theme);
+  const script = /<script data-sideboard-artifact-theme>([\s\S]*?)<\/script>/.exec(html)![1];
+  const attrs: Record<string, string> = {};
+  const root = {
+    setAttribute: (k: string, v: string) => { attrs[k] = v; },
+    removeAttribute: (k: string) => { delete attrs[k]; },
+    getAttribute: (k: string) => attrs[k] ?? null,
+  };
+  const body = {};
+  const listeners: Array<() => void> = [];
+  const pick = (v: PageModel[keyof PageModel], scheme: Scheme) => (typeof v === 'function' ? v(scheme) : v);
+  const base = { dark: { bg: 'rgb(18, 18, 18)', text: 'rgb(237, 237, 237)' }, light: { bg: 'rgb(255, 255, 255)', text: 'rgb(29, 29, 31)' } };
+  const getComputedStyle = (el: unknown) => {
+    const scheme = (attrs['data-sb-base'] as Scheme) || theme;
+    const measuring = 'data-sb-measure' in attrs;
+    const baseText = measuring ? 'rgb(1, 2, 3)' : 'data-sb-own-text' in attrs ? undefined : base[scheme].text;
+    const baseBg = measuring ? 'rgb(1, 2, 4)' : 'data-sb-own-bg' in attrs ? 'rgba(0, 0, 0, 0)' : base[scheme].bg;
+    const color = pick(page.text, scheme) ?? baseText ?? 'rgb(0, 0, 0)';
+    if (el === root) return { backgroundColor: pick(page.rootBg, scheme) ?? baseBg, backgroundImage: 'none', color };
+    return { backgroundColor: pick(page.bodyBg, scheme) ?? 'rgba(0, 0, 0, 0)', backgroundImage: 'none', color };
+  };
+  const document = {
+    documentElement: root,
+    body,
+    addEventListener: (_: string, fn: () => void) => listeners.push(fn),
+  };
+  const window = { addEventListener: (_: string, fn: () => void) => listeners.push(fn) };
+  runInNewContext(script, { document, window, getComputedStyle });
+  for (const fn of listeners) fn();
+  return attrs;
+}
+
+describe('theme script decisions (review #650 reproductions)', () => {
+  it('an unstyled page takes the theme palette', () => {
+    expect(runThemeScript({}, 'dark')).toEqual({ 'data-theme': 'dark', 'data-sb-base': 'dark' });
+    expect(runThemeScript({}, 'light')).toEqual({ 'data-theme': 'light', 'data-sb-base': 'light' });
+  });
+
+  it('decides from the background behind the text: a dark body over a white root is dark', () => {
+    const attrs = runThemeScript({ rootBg: 'rgb(255, 255, 255)', bodyBg: 'rgb(18, 18, 18)' }, 'light');
+    expect(attrs['data-sb-base']).toBe('dark');
+    expect('data-sb-own-bg' in attrs).toBe(true);
+    expect('data-sb-own-text' in attrs).toBe(false);
+  });
+
+  it('falls back to the root background when the body is transparent', () => {
+    expect(runThemeScript({ rootBg: 'rgb(32, 48, 64)' }, 'light')['data-sb-base']).toBe('dark');
+  });
+
+  it('treats explicit black text as set, so the page gets a light background', () => {
+    const attrs = runThemeScript({ text: 'rgb(0, 0, 0)' }, 'dark');
+    expect(attrs['data-sb-base']).toBe('light');
+    expect('data-sb-own-text' in attrs).toBe(true);
+    expect('data-sb-own-bg' in attrs).toBe(false);
+  });
+
+  it('measures light-dark() under the current theme, so it is not stuck in light', () => {
+    const page: PageModel = {
+      bodyBg: (s) => (s === 'dark' ? 'rgb(16, 16, 16)' : 'rgb(255, 255, 255)'),
+      text: (s) => (s === 'dark' ? 'rgb(238, 238, 238)' : 'rgb(17, 17, 17)'),
+    };
+    expect(runThemeScript(page, 'dark')['data-sb-base']).toBe('dark');
+    expect(runThemeScript(page, 'light')['data-sb-base']).toBe('light');
   });
 });

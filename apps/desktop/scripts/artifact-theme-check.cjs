@@ -2,23 +2,49 @@
  * Real-Chromium check that artifact pages follow Sideboard's theme.
  *
  * Loads artifact documents in an iframe (as the side column does), with the
- * theme layer from core `artifact-theme.ts`, under Electron
- * `nativeTheme.themeSource` light and dark (what Settings → Appearance sets),
- * whatever macOS is set to. Reads computed colors in the frame and fails on a
- * wrong theme, text below WCAG AA on its background, a page whose own
- * background was replaced, or a theme switch that reloaded the page.
+ * theme layer from core `util/artifact-theme.ts` (compiled from source, so a
+ * stale `dist` cannot hide a change), under Electron `nativeTheme.themeSource`
+ * light and dark (what Settings → Appearance sets), whatever macOS is set to.
+ * Reads computed colors in the frame and fails on a wrong theme, text below
+ * WCAG AA on the background it sits on, a page whose own background was
+ * replaced, a clipped SVG, or a theme switch that reloaded the page.
  *
- *   pnpm --filter @sideboard-ai/core build
- *   cd apps/desktop && env -u ELECTRON_RUN_AS_NODE npx electron scripts/artifact-theme-check.cjs
+ *   node apps/desktop/scripts/artifact-theme-check.cjs
  *
- * Not in CI: CI runs on Linux without Electron. Run it when changing
+ * Plain `node` (or an Electron with ELECTRON_RUN_AS_NODE set, as in agent
+ * shells) relaunches itself under Electron with that variable removed. Not in
+ * CI: CI runs on Linux without Electron. Run it when changing
  * packages/core/src/util/artifact-theme.ts or the artifact pane's frame.
  */
 const path = require('node:path');
+const fs = require('node:fs');
+
+if (!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) {
+  // Under Node, `require('electron')` is the path to the Electron binary.
+  const electronBin = require('electron');
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const run = require('node:child_process').spawnSync(electronBin, [__filename], { stdio: 'inherit', env });
+  if (run.error) console.error(run.error);
+  process.exit(run.status ?? 1);
+}
+
 const { app, BrowserWindow, nativeTheme, protocol } = require('electron');
-const { injectArtifactTheme } = require(path.join(__dirname, '../../../packages/core/dist/index.cjs'));
 
 const SCHEME = 'sbtheme';
+const DEADLINE_MS = 90_000;
+
+function loadArtifactTheme() {
+  const ts = require('typescript');
+  const file = path.join(__dirname, '../../../packages/core/src/util/artifact-theme.ts');
+  const out = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const mod = { exports: {} };
+  new Function('module', 'exports', 'require', out)(mod, mod.exports, require);
+  return mod.exports;
+}
+const { injectArtifactTheme, artifactSvgPage } = loadArtifactTheme();
 
 const PAGES = {
   // Follows the authoring guidance: variables, dark values under the media query and [data-theme].
@@ -38,9 +64,15 @@ body{background:#fafafa;color:#111}
   ownDark: `<!DOCTYPE html><html><head><style>body{background:#1b2a1b}</style></head><body><p>Own dark background, no text color.</p></body></html>`,
   htmlBg: `<!DOCTYPE html><html><head><style>html{background:#203040;color:#fff}</style></head><body><p>Background on html.</p></body></html>`,
   textOnly: `<!DOCTYPE html><html><head><style>body{color:#333}</style></head><body><p>Dark text, no background.</p></body></html>`,
+  // Review #650 finding 1: the text sits on the body's background, not the root's.
+  bodyOverRoot: `<!DOCTYPE html><html><head><style>html{background:white}body{background:#121212;margin:0;min-height:100vh}</style></head><body><p>Dark body on a white root, no text color.</p></body></html>`,
+  // Finding 2: explicit black is a set color, not the browser default.
+  blackText: `<!DOCTYPE html><html><head><style>body{color:#000}</style></head><body><p>Explicit black text, no background.</p></body></html>`,
+  // Finding 3: light-dark() with no color-scheme of its own follows the theme, both ways.
+  lightDark: `<!DOCTYPE html><html><head><style>body{background:light-dark(#ffffff,#101010);color:light-dark(#111111,#eeeeee)}</style></head><body><p>light-dark() colors.</p></body></html>`,
 };
 
-/** [theme, page] → what the frame must show. `bg` is the expected effective background, or a predicate. */
+/** [page][theme] → the background the text must sit on: exact rgb, or a predicate. */
 const DARK = (rgb) => lum(rgb) < 0.2;
 const LIGHT = (rgb) => lum(rgb) > 0.8;
 const EXPECT = {
@@ -51,6 +83,19 @@ const EXPECT = {
   ownDark: { dark: [27, 42, 27], light: [27, 42, 27] },
   htmlBg: { dark: [32, 48, 64], light: [32, 48, 64] },
   textOnly: { dark: LIGHT, light: LIGHT },
+  bodyOverRoot: { dark: [18, 18, 18], light: [18, 18, 18] },
+  blackText: { dark: LIGHT, light: LIGHT },
+  lightDark: { dark: [16, 16, 16], light: [255, 255, 255] },
+};
+
+// Finding 4: a fixed-size SVG with no viewBox scrolls; one with a viewBox scales to fit.
+const SVG_PAGES = {
+  svgFixed: artifactSvgPage(
+    '<svg width="900" height="80" stroke="currentColor" fill="none"><rect x="2" y="2" width="896" height="76"/></svg>',
+  ),
+  svgViewBox: artifactSvgPage(
+    '<svg width="900" height="80" viewBox="0 0 900 80" stroke="currentColor" fill="none"><rect x="2" y="2" width="896" height="76"/></svg>',
+  ),
 };
 
 function host(name) {
@@ -82,18 +127,22 @@ const PROBE = `(() => {
   }
   const root = document.documentElement, body = document.body;
   const hs = getComputedStyle(root), bs = getComputedStyle(body);
+  // What the text sits on: the body's background, else the root's, else the canvas.
   const layers = [bs.backgroundColor, hs.backgroundColor].map(rgb).filter((p) => p[3] > 0);
-  // No author or base background: Chromium's canvas for the root's used color-scheme.
   const scheme = hs.colorScheme;
   const darkCanvas = scheme.includes('dark') && (!scheme.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
   const bg = layers[0] || (darkCanvas ? [18, 18, 18, 255] : [255, 255, 255, 255]);
-  const text = rgb(getComputedStyle(body.querySelector('p, h1') || body).color);
+  const textEl = body.querySelector('p, h1') || body;
+  const svg = body.querySelector('svg');
   return {
     dataTheme: root.getAttribute('data-theme'),
     prefersDark: matchMedia('(prefers-color-scheme: dark)').matches,
-    colorScheme: hs.colorScheme,
+    colorScheme: scheme,
     bg: bg.slice(0, 3),
-    text: text.slice(0, 3),
+    text: rgb(getComputedStyle(textEl).color).slice(0, 3),
+    svgWidth: svg ? svg.getBoundingClientRect().width : null,
+    scrolls: document.scrollingElement.scrollWidth > document.scrollingElement.clientWidth,
+    viewport: document.scrollingElement.clientWidth,
     loadedAt: window.__loadedAt || (window.__loadedAt = performance.timeOrigin),
   };
 })()`;
@@ -108,9 +157,16 @@ async function open(name) {
     webPreferences: { backgroundThrottling: false },
   });
   await win.loadURL(`${SCHEME}://host/${name}`);
-  for (let i = 0; i < 50 && !win.webContents.mainFrame.frames[0]; i++) await wait(20);
-  await wait(150);
-  return win;
+  for (let i = 0; i < 100; i++) {
+    const frame = win.webContents.mainFrame.frames[0];
+    if (frame && (await frame.executeJavaScript('document.readyState').catch(() => '')) === 'complete') {
+      await wait(50);
+      return win;
+    }
+    await wait(20);
+  }
+  win.destroy();
+  throw new Error(`${name}: the artifact frame never finished loading`);
 }
 
 async function probe(win) {
@@ -129,49 +185,72 @@ function judge(name, theme, r) {
   return { errors, ratio };
 }
 
+function judgeSvg(name, r) {
+  const errors = [];
+  if (name === 'svgFixed') {
+    if (Math.round(r.svgWidth) !== 900) errors.push(`svg drawn ${r.svgWidth}px wide, want 900 (clipped or squeezed)`);
+    if (!r.scrolls) errors.push('a 900px svg does not scroll in a narrow pane');
+  } else if (r.svgWidth > r.viewport) {
+    errors.push(`a viewBox svg is ${r.svgWidth}px in a ${r.viewport}px pane (should scale down)`);
+  }
+  return errors;
+}
+
 async function main() {
   protocol.handle(SCHEME, (request) => {
     const url = new URL(request.url);
     const name = url.pathname.replace(/^\//, '');
-    const body =
-      url.hostname === 'host'
-        ? host(name)
-        : injectArtifactTheme(PAGES[name], nativeTheme.shouldUseDarkColors ? 'dark' : 'light', { follow: true });
+    const theme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+    const page = PAGES[name] ?? SVG_PAGES[name];
+    const body = url.hostname === 'host' ? host(name) : injectArtifactTheme(page, theme, { follow: true });
     return new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
   });
 
   const lines = [`macOS appearance: ${nativeTheme.shouldUseDarkColors ? 'Dark' : 'Light'} (before themeSource)`];
   let failures = 0;
+  const report = (errors, line) => {
+    failures += errors.length;
+    lines.push(`${errors.length ? 'FAIL' : 'ok  '} ${line}${errors.length ? ` — ${errors.join('; ')}` : ''}`);
+  };
+
   for (const theme of ['dark', 'light']) {
     nativeTheme.themeSource = theme;
     for (const name of Object.keys(PAGES)) {
       const win = await open(name);
       const r = await probe(win);
       const { errors, ratio } = judge(name, theme, r);
-      failures += errors.length;
-      lines.push(
-        `${errors.length ? 'FAIL' : 'ok  '} app ${theme.padEnd(5)} ${name.padEnd(9)} bg rgb(${r.bg}) text rgb(${r.text}) ${ratio.toFixed(1)}:1 scheme=${r.colorScheme}${errors.length ? ` — ${errors.join('; ')}` : ''}`,
+      report(
+        errors,
+        `app ${theme.padEnd(5)} ${name.padEnd(12)} bg rgb(${r.bg}) text rgb(${r.text}) ${ratio.toFixed(1)}:1 scheme=${r.colorScheme}`,
       );
+      win.destroy();
+    }
+    for (const name of Object.keys(SVG_PAGES)) {
+      const win = await open(name);
+      const r = await probe(win);
+      report(judgeSvg(name, r), `app ${theme.padEnd(5)} ${name.padEnd(12)} svg ${Math.round(r.svgWidth)}px in ${r.viewport}px, scrolls=${r.scrolls}`);
       win.destroy();
     }
   }
 
-  // Live switch: open in Light, switch to Dark, same document (no reload).
-  for (const name of ['aware', 'plain', 'mediaOnly']) {
-    nativeTheme.themeSource = 'light';
-    const win = await open(name);
-    const before = await probe(win);
-    nativeTheme.themeSource = 'dark';
-    await wait(300);
-    const after = await probe(win);
-    const { errors } = judge(name, 'dark', after);
-    if (after.loadedAt !== before.loadedAt) errors.push('the frame reloaded');
-    if (before.dataTheme !== 'light') errors.push(`started as ${before.dataTheme}`);
-    failures += errors.length;
-    lines.push(
-      `${errors.length ? 'FAIL' : 'ok  '} live light→dark ${name.padEnd(9)} bg rgb(${before.bg}) → rgb(${after.bg}), data-theme ${before.dataTheme} → ${after.dataTheme}, same document${errors.length ? ` — ${errors.join('; ')}` : ''}`,
-    );
-    win.destroy();
+  // Live switch both ways, same document (no reload).
+  for (const [from, to] of [['light', 'dark'], ['dark', 'light']]) {
+    for (const name of ['aware', 'plain', 'mediaOnly', 'lightDark', 'blackText']) {
+      nativeTheme.themeSource = from;
+      const win = await open(name);
+      const before = await probe(win);
+      nativeTheme.themeSource = to;
+      await wait(300);
+      const after = await probe(win);
+      const { errors } = judge(name, to, after);
+      if (after.loadedAt !== before.loadedAt) errors.push('the frame reloaded');
+      if (before.dataTheme !== from) errors.push(`started as ${before.dataTheme}`);
+      report(
+        errors,
+        `live ${from}→${to} ${name.padEnd(12)} bg rgb(${before.bg}) → rgb(${after.bg}), data-theme ${before.dataTheme} → ${after.dataTheme}, same document`,
+      );
+      win.destroy();
+    }
   }
 
   nativeTheme.themeSource = 'system';
@@ -184,7 +263,11 @@ protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 app.on('window-all-closed', () => {});
-app.whenReady().then(main, (err) => {
-  console.error(err);
+setTimeout(() => {
+  console.error(`artifact-theme-check: no result after ${DEADLINE_MS / 1000}s`);
+  app.exit(2);
+}, DEADLINE_MS).unref();
+app.whenReady().then(main).catch((err) => {
+  console.error('artifact-theme-check failed before finishing:', err);
   app.exit(1);
 });
