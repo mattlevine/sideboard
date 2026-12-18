@@ -598,8 +598,7 @@ function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChatSummary
   return base;
 }
 
-/** `nonOwners`: chats whose workspace's failing CI belongs to a sibling (`prNonOwnerIds`), the same rule as the desktop. */
-function summarize(thread: Thread, viewer?: PhoneHeaderViewer, nonOwners: ReadonlySet<string> = prNonOwnerIds(listThreads())): PhoneChatSummary {
+function summarize(thread: Thread, viewer?: PhoneHeaderViewer, /** failing CI belongs to a sibling (`prNonOwnerIds`) */ nonOwners: ReadonlySet<string> = prNonOwnerIds(listThreads())): PhoneChatSummary {
   const pr = phonePrPill(thread, viewer ?? phoneHeaderViewer(thread));
   return {
     id: thread.id,
