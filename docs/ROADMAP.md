@@ -6,6 +6,8 @@ Inputs: the code as it is today, 30 days of this Mac's chat history (`sideboard 
 
 Revised 2026-12-14 against Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (2026-12-08): give agents the goal, the reason, and what done looks like; remove structure the model no longer needs; keep what enforces a boundary or what measurement shows helps.
 
+Updated 2026-12-18 with what shipped on main through #650.
+
 ## What Sideboard should be
 
 Sideboard is where a developer runs a fleet of coding agents — any agent, on any machine — and turns intent into verified, merged changes while spending their attention only on decisions. It is for a solo developer first and for teams after that.
@@ -26,14 +28,14 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 
 | Part | Today | Best in class elsewhere |
 |-|-|-|
-| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs, Brief me on demand; no email or acting on Needs you yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
+| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs, Brief me on demand, guided setup; it answers its workers' plain questions; no email, and it does not act on reviews or Proof yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
 | 2. Any agent | Eight harnesses; quota failover by account or agent; cost per turn recorded; no routing | Orca (27 harnesses, mid-chat switch), Emdash (34) |
-| 3. Anywhere | This Mac only, kept awake by a connected phone | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
+| 3. Anywhere | This Mac, kept awake by a connected phone. A self-hosted cloud preview (Settings → Advanced, off by default): `sideboard cloud` deploys a cloud host and workspaces on Fly Sprites in the person's own Fly account | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
 | 4. Proof | Before/after window capture on UI slices, a different harness reviews by default, pairs in the desktop Proof tab, on the phone with Approve and Send back, and on the draft PR (#543, #548, #559, #570) | Warp (agent video per change), Impeccable Loop |
 | 5. Attention | Needs you on desktop Home and phone, push alerts, dictation | Impeccable Loop (cards, draw, Touch ID), Orca Activity inbox |
 | 6. Triggers | Schedules, ticket-assigned, GitHub wakes, Slack, repo listeners; six separate systems | Orca Bots (Gmail, Calendar, webhooks, cloud-held) |
 | 7. Workbench | Editor, terminal, URL preview, Review tab, `attach` | Orca (embedded browser, annotations), Conductor / Kepler (multi-repo) |
-| Improves itself | Self-improvement loop, repo skills, history signals; a replay suite of 4 tasks, and prompt and skill PRs must carry its compare table; nothing routes from it yet. Prompts and skills still prescribe procedures: 14,163 injected words, 10,307 of them tool descriptions | Anthropic's prompt and harness audits, judged by before and after evals; Claude Code cut over 80% of its system prompt with no loss on coding evals ([Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)) |
+| Improves itself | Self-improvement loop, repo skills, history signals; a replay suite of 4 tasks, and prompt and skill PRs must carry its compare table; nothing routes from it yet. Injected prompts are 8,665 words, 5,236 of them tool descriptions (2026-12-18, down from 14,163 and 10,307 on 2026-12-14); the review skill still prescribes procedures | Anthropic's prompt and harness audits, judged by before and after evals; Claude Code cut over 80% of its system prompt with no loss on coding evals ([Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)) |
 
 Friction on this Mac (2026-11-11 → 2026-12-11, 206 chats): two of three pushbacks were about actions that left the Mac ("don't merge it", "don't post on X about this"); `wait_for_job` timed out at 180 s twice; Cursor turns ended early four times; the digest counts a person's interrupt as a tool error (22×); agents tripped on tool rules seven times.
 
@@ -57,6 +59,8 @@ Removed 2026-12-14, see Decided. The number stays so later item numbers do not m
 
 **Done when** none of these shows up for two weeks.
 
+**Shipped:** `wait_for_job` returns within its hold (#539, 2026-12-12); a Cursor turn that ends early resumes once (#545, 2026-12-12); `history signals` no longer counts a deliberate stop or the tool call it cut off as a failure (#640, 2026-12-17). Also reliability work: child → parent wakes fold into one queued wake per orchestrator (#612), and child notices go into the parent's wait, never a steer (#644). The two-week watch runs to 2026-12-31.
+
 ### 4. Proof on every change
 
 A UI change carries before and after images or a recording of the window under test. Each PR gets one completion check against its Done-when. A specific failure goes back to the worker, with a limit on retries. A second harness reviews only where outcome data (item 8) shows it catches misses the first one does not. The evidence shows on Needs you and the phone, and goes on the PR.
@@ -71,6 +75,8 @@ Audit the injected prompts, the orchestrator playbook, and the self-improvement 
 
 **Done when** the words in the prompt word budget fall by at least half from 14,163 on 2026-12-14, the self-improvement and review skills (6,251 and 5,424 words) fall by half, the replay pass rate holds within its noise band, and cost per task falls.
 
+**Shipped:** injected words cut about 43% and workspaces named for the work (#591, 2026-12-14); the self-improvement skill rewritten as goal, boundaries, and done, 6,251 → 3,094 words (#639, 2026-12-17). On 2026-12-18 `pnpm --filter @sideboard-ai/core prompt-budget` counts 8,665 words over 26 surfaces (the same 26 were 14,471 before #591), 40% down. Left: the prompt budget to half, and the review skill, still 5,456 words.
+
 ## Next — first quarter of 2027
 
 ### 6. The lead agent
@@ -81,8 +87,10 @@ Slices, in order:
 
 1. **Shipped (2026-12-12):** the lead as home (Lead nav item, landed on at launch), the identity record, role and memory on its page with Undo, `lead_memory` with its memory rules (no secrets, no instructions from inbound content). New orchestration goes to the lead, and the Orchestration list is the rest of the fleet under it. The phone and the person's own Slack DMs reach the lead; a channel @mention keeps its own coordinator, because that reply is public and the memory is private.
 2. Email reaches the lead. There is no inbound email path today; it arrives with item 10.
-3. The lead acts on Needs you: answers its workers' asks and reviews, and leaves the person only the questions meant for them.
+3. The lead acts on Needs you. **Asks shipped (2026-12-14, #589):** any orchestrator, the lead included, answers its own workers' plain questions (`answer_ask`, a Settings → Agents switch, off by default); a question marked `forPerson` stays with the person. Left: the lead acts on review results and Proof on Needs you.
 4. Its own schedules and triggers (item 10).
+
+Also shipped (2026-12-16, #625): the lead's guided setup. It reads settings and walks setup steps, and a settings change goes through a card the person confirms; keys never pass through the chat.
 
 **Done when** a week of inbound work is triaged, done or delegated, and reported on without the person opening a chat to start it.
 
@@ -90,8 +98,17 @@ Slices, in order:
 
 1. The desktop becomes a client of any host (`sideboard serve`), listed by host.
 2. A Linux host.
-3. **Your cloud, then Sideboard Cloud.** Self-hosted first (decided 2026-12-14): the person deploys cloud workspaces into their own Fly account with `sideboard cloud` ([system/self-hosted-cloud.md](system/self-hosted-cloud.md)), one stack per person, behind a preview switch until its security slices pass. The preview runs Claude on API keys, Bedrock or Vertex; in-machine sign-in to the harness is the next step. Sideboard Cloud later runs the same stack on Sideboard's machines and bills for the compute like any SaaS: a Sideboard account, a plan or metered usage, and a payment method. A cloud workspace shows on the same board, queue, and phone as a local one.
+3. **Your cloud, then Sideboard Cloud.** Self-hosted first (decided 2026-12-14): the person deploys cloud workspaces on Fly Sprites in their own Fly account with `sideboard cloud` ([system/self-hosted-cloud.md](system/self-hosted-cloud.md)), one stack per person, behind a preview switch until its security slices pass. The preview runs Claude on API keys, Bedrock or Vertex; in-machine sign-in to the harness is the next step. Sideboard Cloud later runs the same stack on Sideboard's machines and bills for the compute like any SaaS: a Sideboard account, a plan or metered usage, and a payment method. A cloud workspace shows on the same board, queue, and phone as a local one.
 4. The relay holds inbound events while a host sleeps.
+
+Step 3 progress, behind Settings → Advanced → Cloud workspaces (preview), off by default (#626, 2026-12-16):
+
+- S1: the relay's cloud device, the cloud host, and `sideboard cloud` (#593, #594, #595).
+- S2a, S2b, S2d: the workspace image, the workspace pool, catch-up and recovery (#601, #602, #603); S2's Fly checks on a fixture (#606, #609).
+- S3: the MCP broker in the cloud host (#600).
+- The Sprites provider: the amendment ([self-hosted-cloud.md §21](system/self-hosted-cloud.md), #611) and SP-a to SP-e (#614, #615, #616, #621, #630).
+- S3b-a to S3b-d: assistants on the cloud host (#623, #624, #627, #628).
+- The relay moved to its own app, and sideboard.cloud retired (#610).
 
 **Done when** the laptop closes, work continues on another host or in Sideboard Cloud, and the phone and the reopened laptop show it. A new user can start a cloud workspace and pay for it without setting up a machine.
 
@@ -141,4 +158,4 @@ One Triggers list and one settings page for schedules, follow-ups, tickets, GitH
 
 ## Open questions
 
-1. **Sideboard Cloud's shape:** flat plans or metered usage, and whether a cloud workspace can reach a private network. (The provider is Fly first, behind a provider interface; self-hosted comes first. See [system/self-hosted-cloud.md](system/self-hosted-cloud.md).)
+1. **Sideboard Cloud's shape:** flat plans or metered usage, and whether a cloud workspace can reach a private network. (The provider is Fly Sprites first, behind a provider interface; self-hosted comes first. See [system/self-hosted-cloud.md](system/self-hosted-cloud.md).)
