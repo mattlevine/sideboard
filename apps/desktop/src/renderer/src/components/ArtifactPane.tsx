@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { artifactSvgPage } from '@sideboard/artifact-theme';
 import { wrapReactArtifactHtml, type ChatArtifact } from '../lib/artifacts';
 import { refreshLiveWaterfall, type LiveWaterfall } from '../lib/live-waterfall';
 import { PLAN_PANE_ID } from '../lib/right-pane';
@@ -216,10 +217,7 @@ export function ArtifactPane({
   const previewSrcDoc = useMemo(() => {
     if (artifact.kind === 'svg') {
       const trimmed = artifact.content.trim();
-      if (/^<svg[\s>]/i.test(trimmed)) {
-        // theme-constant: an SVG artifact is drawn for a white page (dark strokes on transparent).
-        return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:16px;background:#fff;}</style></head><body>${trimmed}</body></html>`;
-      }
+      if (/^<svg[\s>]/i.test(trimmed)) return artifactSvgPage(trimmed);
     }
     if (artifact.kind === 'react') {
       return wrapReactArtifactHtml(shown.content);

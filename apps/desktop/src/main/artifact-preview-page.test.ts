@@ -6,7 +6,7 @@ import {
   injectArtifactNavigationGuard,
 } from './artifact-nav-guard';
 import {
-  ARTIFACT_PREVIEW_BOOT_BG,
+  artifactPreviewBootBg,
   artifactPreviewUrl,
   injectArtifactPreviewBoot,
   mcpUiPreviewUrl,
@@ -41,12 +41,28 @@ describe('artifact preview page', () => {
     expect(parseArtifactPreviewId(mcpUiPreviewUrl('mcpui-ab12cd34', 2))).toBe('mcpui-ab12cd34');
   });
 
-  it('serves a dark missing page that pings the parent instead of white 404 copy', () => {
-    const html = missingArtifactPreviewHtml();
-    expect(html).toContain(ARTIFACT_PREVIEW_BOOT_BG);
-    expect(html).toContain(ARTIFACT_MISSING_MSG);
-    expect(html.toLowerCase()).not.toContain('preview missing');
-    expect(html).toContain('color-scheme');
+  it('serves a blank missing page in the pane color that pings the parent instead of 404 copy', () => {
+    for (const theme of ['dark', 'light'] as const) {
+      const html = missingArtifactPreviewHtml(theme);
+      expect(html).toContain(artifactPreviewBootBg(theme));
+      expect(html).toContain(ARTIFACT_MISSING_MSG);
+      expect(html.toLowerCase()).not.toContain('preview missing');
+      expect(html).toContain(`<meta name="color-scheme" content="${theme}">`);
+    }
+    expect(artifactPreviewBootBg('dark')).not.toBe(artifactPreviewBootBg('light'));
+  });
+
+  it('covers the page in the current theme’s color, not always dark', () => {
+    const html = '<!DOCTYPE html><html><head></head><body><h1>Hi</h1></body></html>';
+    expect(injectArtifactPreviewBoot(html, 'light')).toContain(`background:${artifactPreviewBootBg('light')}`);
+    expect(injectArtifactPreviewBoot(html, 'light')).not.toContain('color-scheme:dark');
+  });
+
+  it('prepare adds the theme layer that follows the app theme', () => {
+    const out = prepareArtifactPreviewHtml('<html><head></head><body>x</body></html>', 'light');
+    expect(out).toContain('<html data-theme="light">');
+    expect(out).toContain('data-sideboard-artifact-theme');
+    expect(out).toContain('F = true');
   });
 
   it('injects a boot cover and is idempotent', () => {

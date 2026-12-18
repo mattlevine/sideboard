@@ -20,6 +20,7 @@ export default defineConfig({
       '@sideboard/claude-usage': core('agents/claude-usage.ts'),
       '@sideboard/usage-on-limit': core('store/usage-on-limit.ts'),
       '@sideboard/app-theme': core('store/app-theme.ts'),
+      '@sideboard/artifact-theme': core('util/artifact-theme.ts'),
       '@sideboard/context-estimate': core('composer/context-estimate.ts'),
       // Tests only: compaction's archive must keep what the side column reopens.
       '@sideboard/context-compact': core('composer/context-compact.ts'),

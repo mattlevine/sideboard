@@ -1,17 +1,12 @@
 export * from './types/thread.js';
 export type { PeerNote } from './types/peer-note.js';
 export type { ExternalOrchestratorHost } from './types/external-host.js';
-export type {
-  AgentBlock,
-  AgentBlockSource,
-  AgentDecision,
-  AgentDecisionField,
-  AgentPermissionPrompt,
-} from './types/agent-block.js';
+export type { AgentBlock, AgentBlockSource, AgentDecision, AgentDecisionField, AgentPermissionPrompt } from './types/agent-block.js';
 export { answerToolPermission } from './agents/tool-permission.js';
 export * from './types/thinking-effort.js';
 export * from './store/paths.js';
 export * from './store/app-settings.js';
+export * from './util/artifact-theme.js';
 export { applySavedEnvironment, applySharedAppEnvironment, threadChildEnv } from './store/env-scope.js';
 export { saveEnvironmentPatch } from './store/env-vars.js';
 export * from './integrations/mcp-servers.js';

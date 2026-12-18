@@ -1,3 +1,4 @@
+import { artifactSvgPage, injectArtifactTheme } from '../../packages/core/src/util/artifact-theme';
 import type { PhoneRightHeader } from './phone-right-header';
 
 /** Display rules for the phone list, chat header, and document viewer. Plain TS so core tests can import it. */
@@ -86,4 +87,15 @@ export function withPhoneViewport(html: string): string {
   if (/<head(?:\s[^>]*)?>/i.test(html)) return html.replace(/<head(?:\s[^>]*)?>/i, (head) => `${head}${PHONE_VIEWPORT}`);
   if (/<html(?:\s[^>]*)?>/i.test(html)) return html.replace(/<html(?:\s[^>]*)?>/i, (tag) => `${tag}<head>${PHONE_VIEWPORT}</head>`);
   return `${PHONE_VIEWPORT}${html}`;
+}
+
+/**
+ * The WebView document for an HTML or SVG artifact (or an `.svg` file). The
+ * phone app is dark only, so the page gets Sideboard's dark theme: `data-theme`,
+ * `color-scheme`, and a base layer the page's own CSS overrides (core
+ * `artifact-theme.ts`). A bare SVG not drawn for the theme keeps a white page.
+ */
+export function phoneDocumentHtml(kind: 'html' | 'svg', content: string): string {
+  const page = kind === 'html' || /<html[\s>]/i.test(content) ? withPhoneViewport(content) : artifactSvgPage(content);
+  return injectArtifactTheme(page, 'dark');
 }
