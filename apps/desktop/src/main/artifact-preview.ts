@@ -1,4 +1,4 @@
-import { app, ipcMain, protocol } from 'electron';
+import { app, ipcMain, nativeTheme, protocol } from 'electron';
 import { closeMcpUiHost, mcpUiContentSecurityPolicy } from '@sideboard-ai/core';
 import { registerMcpUiIpc } from './mcp-ui-ipc';
 import {
@@ -50,9 +50,11 @@ export function bindArtifactPreviewProtocol(): void {
   protocol.handle(ARTIFACT_PREVIEW_SCHEME, (request) => {
     const id = parseArtifactPreviewId(request.url);
     const html = id ? htmlById.get(id) : undefined;
+    // Settings → Appearance as Electron resolved it (System follows macOS).
+    const theme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
     if (id?.startsWith('mcpui-')) {
       if (!html) {
-        return new Response(missingArtifactPreviewHtml(), {
+        return new Response(missingArtifactPreviewHtml(theme), {
           status: 404,
           headers: { 'content-type': 'text/html; charset=utf-8' },
         });
@@ -65,12 +67,12 @@ export function bindArtifactPreviewProtocol(): void {
       });
     }
     if (!html) {
-      return new Response(missingArtifactPreviewHtml(), {
+      return new Response(missingArtifactPreviewHtml(theme), {
         status: 404,
         headers: { 'content-type': 'text/html; charset=utf-8' },
       });
     }
-    return new Response(prepareArtifactPreviewHtml(html), {
+    return new Response(prepareArtifactPreviewHtml(html, theme), {
       headers: {
         'content-type': 'text/html; charset=utf-8',
         // Artifacts are agent-authored demos; allow typical inline JS/CSS + CDNs.

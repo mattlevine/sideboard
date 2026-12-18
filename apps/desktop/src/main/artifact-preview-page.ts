@@ -1,12 +1,19 @@
 import {
+  ARTIFACT_THEME_COLORS,
+  injectArtifactTheme,
+  type ArtifactTheme,
+} from '@sideboard-ai/core';
+import {
   ARTIFACT_MISSING_MSG,
   injectArtifactNavigationGuard,
 } from './artifact-nav-guard';
 
 export const ARTIFACT_PREVIEW_SCHEME = 'sideboard-artifact';
 
-/** Dark chrome of the desktop pane — keep the iframe from painting white. */
-export const ARTIFACT_PREVIEW_BOOT_BG = '#121212';
+/** The pane's `--bg` per theme, so the iframe never paints the other color while loading. */
+export function artifactPreviewBootBg(theme: ArtifactTheme): string {
+  return ARTIFACT_THEME_COLORS[theme].bg;
+}
 
 export function artifactPreviewUrl(id: string, rev = 0): string {
   return `${ARTIFACT_PREVIEW_SCHEME}://preview/${encodeURIComponent(id)}?v=${rev}`;
@@ -36,17 +43,18 @@ export function parseArtifactPreviewId(requestUrl: string): string {
 }
 
 /**
- * Shown when the map has no HTML. Must not paint light-on-white — the parent
- * keeps a loader up and republishes. Invisible dark page + postMessage.
+ * Shown when the map has no HTML. Must not flash copy or the other theme's
+ * color — the parent keeps a loader up and republishes. Blank page in the
+ * pane's color + postMessage.
  */
-export function missingArtifactPreviewHtml(): string {
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><style>html,body{margin:0;height:100%;background:${ARTIFACT_PREVIEW_BOOT_BG}}</style></head><body><script>try{parent.postMessage({type:${JSON.stringify(ARTIFACT_MISSING_MSG)},url:String(location.href)},'*')}catch(e){}</script></body></html>`;
+export function missingArtifactPreviewHtml(theme: ArtifactTheme = 'dark'): string {
+  return `<!DOCTYPE html><html data-theme="${theme}"><head><meta charset="utf-8"><meta name="color-scheme" content="${theme}"><style>html,body{margin:0;height:100%;background:${artifactPreviewBootBg(theme)}}</style></head><body><script>try{parent.postMessage({type:${JSON.stringify(ARTIFACT_MISSING_MSG)},url:String(location.href)},'*')}catch(e){}</script></body></html>`;
 }
 
 /** Cover unstyled HTML until load; nav-guard script removes it and pings ready. */
-export function injectArtifactPreviewBoot(html: string): string {
+export function injectArtifactPreviewBoot(html: string, theme: ArtifactTheme = 'dark'): string {
   if (html.includes('data-sideboard-artifact-boot')) return html;
-  const style = `<style data-sideboard-artifact-boot>html{color-scheme:dark}#sideboard-artifact-boot{position:fixed;inset:0;z-index:2147483647;background:${ARTIFACT_PREVIEW_BOOT_BG}}</style>`;
+  const style = `<style data-sideboard-artifact-boot>#sideboard-artifact-boot{position:fixed;inset:0;z-index:2147483647;background:${artifactPreviewBootBg(theme)}}</style>`;
   const cover = `<div id="sideboard-artifact-boot" data-sideboard-artifact-boot></div>`;
   let out = html;
   if (/<head[\s>]/i.test(out)) {
@@ -64,6 +72,11 @@ export function injectArtifactPreviewBoot(html: string): string {
   return out;
 }
 
-export function prepareArtifactPreviewHtml(html: string): string {
-  return injectArtifactNavigationGuard(injectArtifactPreviewBoot(html));
+/**
+ * The served artifact page: theme layer (follows Sideboard's theme live, see
+ * core `artifact-theme.ts`), boot cover, then the nav/ready guard.
+ */
+export function prepareArtifactPreviewHtml(html: string, theme: ArtifactTheme = 'dark'): string {
+  const themed = injectArtifactTheme(html, theme, { follow: true });
+  return injectArtifactNavigationGuard(injectArtifactPreviewBoot(themed, theme));
 }

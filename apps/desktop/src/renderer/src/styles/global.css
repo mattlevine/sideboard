@@ -555,7 +555,7 @@ body.resizing-panels webview {
   width: 100%;
   border: 0;
   background: var(--bg);
-  color-scheme: dark;
+  /* Inherits the app's color-scheme, so it matches the page's injected theme. */
 }
 
 /* In-flight rev: load off-screen so Chromium never paints about:blank / FOUC. */

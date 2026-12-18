@@ -60,7 +60,10 @@ import {
  * "Setting things up" lines (guided setup, person-confirmed settings cards).
  * tool-descriptions raised 2026-12-17 for wait_for_turn's `events` (a wait
  * returns early with news from the caller's other chats), net of a cut to
- * notify_orchestrator's reason text.
+ * notify_orchestrator's reason text. ui.artifact-directive and tool-descriptions
+ * raised 2026-12-18 so documents follow the app's light/dark theme: the authoring
+ * line (theme variables, body background, currentColor) and present_artifact's
+ * theme contract.
  */
 export const PROMPT_WORD_BUDGETS = {
   'coordinator.agents-md': 960,
@@ -70,7 +73,7 @@ export const PROMPT_WORD_BUDGETS = {
   'worktree.directive': 615,
   'worktree.reminder': 29,
   'claude-subagent.reminder': 97,
-  'ui.artifact-directive': 65,
+  'ui.artifact-directive': 90,
   'ui.reminder': 30,
   'issue-tools.directive': 132,
   'issue-tools.reminder': 29,
@@ -88,7 +91,7 @@ export const PROMPT_WORD_BUDGETS = {
   'env.directive': 42,
   'env.reminder': 15,
   'plan-mode-off.reminder': 29,
-  'tool-descriptions': 5194,
+  'tool-descriptions': 5236,
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;

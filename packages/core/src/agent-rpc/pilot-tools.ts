@@ -36,7 +36,7 @@ export const PILOT_TOOL_FIELDS = {
 
 export const PILOT_TOOL_DESCRIPTIONS: Record<PilotToolName, string> = {
   present_artifact:
-    'Show a document or a live log in Sideboard’s side column. html, svg, markdown, and react replace the pane; do not also paste the body in chat. react is one default-export component that imports only react and react-dom. log appends to the pane with the same artifact_id.',
+    'Show a document or a live log in Sideboard’s side column. html, svg, markdown, and react replace the pane; do not also paste the body in chat. react is one default-export component that imports only react and react-dom. log appends to the pane with the same artifact_id. html, svg, and react follow Sideboard’s light/dark theme (root data-theme, matching prefers-color-scheme); a page with no colors gets a readable default.',
   wait_for_job:
     'Wait for a detached job started with detached-job.cjs, for up to about 45s on MCP or 2 minutes on Agent RPC. Returns new output as delta, which Sideboard appends to the job’s log pane. stillRunning true means it has not finished: call again, or stop_job if it is hung; ending the turn sends the person nothing later. When false, ok or failed is the result.',
   stop_job:

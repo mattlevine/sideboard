@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import WebView from 'react-native-webview';
-import { withPhoneViewport } from './phone-display';
+import { phoneDocumentHtml } from './phone-display';
 import { highlightCode } from './code-highlight';
 import { languageFromPath } from './code-language';
 import type { FilePathLink } from './file-link';
@@ -119,11 +119,6 @@ export function viewerFromPhoneReply(
     return { handled: true, viewer: { status: 'error', title: current.title, message } };
   }
   return { handled: false };
-}
-
-function viewerHtml(kind: 'html' | 'svg', content: string): string {
-  if (kind === 'html' || /<html[\s>]/i.test(content)) return withPhoneViewport(content);
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;background:${palette.elevated}}svg{max-width:100%;height:auto}</style></head><body>${content}</body></html>`;
 }
 
 function FileText({
@@ -260,7 +255,7 @@ function ViewerBody({
     );
   }
   if (viewer.status === 'artifact' && (viewer.kind === 'html' || viewer.kind === 'svg')) {
-    return <ViewerWeb html={viewerHtml(viewer.kind, viewer.content)} />;
+    return <ViewerWeb html={phoneDocumentHtml(viewer.kind, viewer.content)} />;
   }
   if (viewer.status === 'artifact' && viewer.kind === 'markdown') {
     return (
@@ -281,7 +276,7 @@ function ViewerBody({
     return <DirectoryList path={viewer.path} content={viewer.content} onOpenPath={onOpenPath} />;
   }
   if (viewer.status === 'file' && viewer.mime === 'image/svg+xml') {
-    return <ViewerWeb html={viewerHtml('svg', viewer.content)} />;
+    return <ViewerWeb html={phoneDocumentHtml('svg', viewer.content)} />;
   }
   if (
     viewer.status === 'file' &&

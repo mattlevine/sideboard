@@ -10,6 +10,7 @@ export function formatArtifactDirective(): string {
   return [
     'Sideboard side column (desktop UI): present_artifact, present_schema, present_files, and ask_user render here. claude.ai’s “Artifact” tool does not exist; never say artifacts, the CMS UI, or the Files column are unavailable.',
     '- A fenced block tagged `html` (preferred), `svg`, or `markdown` holding a full document also opens it.',
+    '- Documents follow the app’s light/dark theme: colors as `:root` CSS variables, dark values under `@media (prefers-color-scheme: dark)` and `[data-theme="dark"]`, an explicit `body` background, SVG in `currentColor`.',
     '- Links: `[label](sideboard://artifact/<id or title>)` opens that pane; `[label](sideboard://file/<path>#L12-L40)` or a repo-relative link opens a file.',
   ].join('\n');
 }
