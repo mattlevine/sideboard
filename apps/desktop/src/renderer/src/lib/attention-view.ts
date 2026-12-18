@@ -6,17 +6,20 @@ import {
   type Attention,
   type ChatAttention,
 } from './home-board';
+import { isPrOwnerChat } from './pr-owner-chats';
 import { chatSeenAt, isReviewRequestedChat } from './unread-worktrees';
 
 /**
  * One chat's attention state as the desktop shows it. The chat on screen is
  * being seen, so an unseen turn never makes it ready for review there; a
- * pending review request still does.
+ * pending review request still does. Failing CI is the workspace's PR
+ * owner's state only (`isPrOwnerChat`).
  */
 export function chatAttentionView(thread: Thread, opts: { active?: boolean } = {}): ChatAttention {
   return chatAttention(thread, {
     seenAt: opts.active ? null : chatSeenAt(thread),
     reviewRequested: isReviewRequestedChat(thread.id),
+    prOwner: isPrOwnerChat(thread.id),
   });
 }
 

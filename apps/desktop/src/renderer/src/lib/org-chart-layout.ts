@@ -2,6 +2,7 @@ import type { Thread } from '@sideboard-ai/core';
 import { orgDisplayName } from '@sideboard/org-tree';
 import { agentKindLabel } from './agent-kind-label';
 import { chatAttention, type AttentionThread } from './home-board';
+import { isPrOwnerChat } from './pr-owner-chats';
 import { buildOrgTree, orgRollupBadge, type OrgTreeNode } from './org-chart';
 
 /**
@@ -85,7 +86,7 @@ type ChatFields = Pick<Thread, 'id' | 'title' | 'agent' | 'acpHarness' | 'status
 
 /** From the chat's attention state: needs input > failed > working > the rest. */
 export function orgCardStatus(thread: ChatFields): { status: OrgCardStatus; reason: string | null } {
-  const state = chatAttention(thread);
+  const state = chatAttention(thread, { prOwner: isPrOwnerChat(thread.id) });
   if (state.attention === 'needs_input') return { status: 'blocked', reason: state.reason || null };
   if (state.attention === 'failed') return { status: 'error', reason: state.reason || null };
   if (state.attention === 'working') return { status: 'running', reason: null };

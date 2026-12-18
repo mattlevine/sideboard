@@ -2,6 +2,8 @@ import { lastAssistantMessageText } from '../agents/message-parts.js';
 import { resolveOrchestratorAncestor, type AncestorNode } from '../orchestrator/orchestrator-ancestor.js';
 import type { AgentBlockSource } from '../types/agent-block.js';
 import type { MessagePart, Thread } from '../types/thread.js';
+import { normalizeWorktreePath } from '../git/worktree-labels.js';
+import { REVIEW_TAB_TITLE } from '../review/review-write-gate.js';
 import { personNeedsYouBlock } from './agent-block-view.js';
 import { isClosedPrState, isMergedPrState, isOpenPrState } from './pr-state.js';
 
@@ -87,6 +89,12 @@ export type AttentionContext = {
   seenAt?: string | null;
   /** GitHub lists this chat's pull request under `review-requested:@me`. */
   reviewRequested?: boolean;
+  /**
+   * `false`: another chat in this workspace owns its pull request
+   * ({@link prNonOwnerIds}), so failing CI is that chat's state, not this one's.
+   * Omitted: this chat is the owner (a workspace with one chat).
+   */
+  prOwner?: boolean;
 };
 
 /** Collapse whitespace so a reason fits on one line. */
@@ -187,7 +195,9 @@ export function hasUnseenTurn(thread: AttentionThread, seenAt: string | null | u
  *    or its process died (`stopped` with a `crash` stop record). An
  *    intentional stop (`stop.kind` 'stop') is not a failure.
  * 4. `working`: running or queued.
- * 5. `failed`: the open pull request's CI is failing (`prChecksFailed`).
+ * 5. `failed`: the open pull request's CI is failing (`prChecksFailed`),
+ *    on the workspace's PR owner only (`ctx.prOwner`). Its other chats keep
+ *    the quiet PR label.
  * 6. `done`: the pull request merged or closed.
  * 7. `ready_for_review`: your review is requested on its pull request, or
  *    the latest finished turn is unseen (see {@link hasUnseenTurn}).
@@ -213,7 +223,7 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
     return { attention: 'working', cause: thread.status, reason: '', at: thread.updatedAt };
   }
 
-  if (thread.prChecksFailed === true && isOpenPrState(thread.prUrl, thread.prState)) {
+  if (thread.prChecksFailed === true && ctx.prOwner !== false && isOpenPrState(thread.prUrl, thread.prState)) {
     return { attention: 'failed', cause: 'ci', reason: 'CI failing', at: thread.updatedAt };
   }
 
@@ -238,6 +248,51 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
   }
 
   return { attention: 'idle', cause: 'none', reason: '', at: thread.updatedAt };
+}
+
+export type PrOwnerThread = Pick<Thread, 'id' | 'status' | 'createdAt' | 'title' | 'worktreePath' | 'reviewRequestedBy'>;
+
+/** A review chat: the Review tab, or one an orchestrator's `request_review` opened. */
+function isReviewChat(thread: Pick<PrOwnerThread, 'title' | 'reviewRequestedBy'>): boolean {
+  return (thread.title ?? '').trim() === REVIEW_TAB_TITLE || Boolean(thread.reviewRequestedBy?.trim());
+}
+
+/**
+ * The chat that speaks for a workspace's pull request: the oldest live chat
+ * that is not a review chat (the worker the PR came from; forks and chat tabs
+ * are younger), else the oldest live chat. `null` when none is live.
+ */
+export function prOwnerOf<T extends PrOwnerThread>(group: readonly T[]): T | null {
+  const live = group
+    .filter((t) => t.status !== 'archived')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return live.find((t) => !isReviewChat(t)) ?? live[0] ?? null;
+}
+
+/**
+ * Chats that share a checkout with their workspace's PR owner ({@link prOwnerOf})
+ * and are not it. A pull request belongs to the workspace, so its failing CI is
+ * one Needs you row, one red chat and one notification: the owner's. Pass
+ * `prOwner: !set.has(id)` to {@link chatAttention}. Decided 2026-12-18
+ * (docs/system/attention.md).
+ */
+export function prNonOwnerIds(threads: readonly PrOwnerThread[]): Set<string> {
+  const groups = new Map<string, PrOwnerThread[]>();
+  for (const t of threads) {
+    const path = t.worktreePath?.trim();
+    if (!path || t.status === 'archived') continue;
+    const key = normalizeWorktreePath(path);
+    const list = groups.get(key) ?? [];
+    list.push(t);
+    groups.set(key, list);
+  }
+  const out = new Set<string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const owner = prOwnerOf(group);
+    for (const t of group) if (t.id !== owner?.id) out.add(t.id);
+  }
+  return out;
 }
 
 /** The most urgent state in a group (a workspace's chats, an orchestrator's tree). */

@@ -12,7 +12,7 @@ import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import { phoneArtifactAckText, phoneSchemaSubmitText } from '../remote/phone-outbound.js';
 import { personNeedsYouBlock, threadCardBlockFields, worktreeBoardStatus } from './agent-block-view.js';
 import { issueBlockedByIds } from './issue-blocked-view.js';
-import { chatAttention, type Attention, type AttentionCause } from './attention.js';
+import { chatAttention, prNonOwnerIds, type Attention, type AttentionCause } from './attention.js';
 import { classifyThreadColumn, classifyWorktreeColumn } from './board-column.js';
 import { isClosedUnmergedGroup, isMergedPrState, isOpenPrState } from './pr-state.js';
 import {
@@ -331,7 +331,7 @@ type NeedsYouThread = Pick<
   Thread,
   'id' | 'title' | 'status' | 'sourceType' | 'repoPath' | 'parentThreadId' | 'createdAt' | 'quotaContinuationIds'
   | 'agentBlock' | 'dismissedQuestionSignature' | 'lastError' | 'updatedAt' | 'subOrchestrator'
-  | 'prUrl' | 'prState' | 'prChecksFailed'
+  | 'prUrl' | 'prState' | 'prChecksFailed' | 'worktreePath' | 'reviewRequestedBy'
 > & {
   messages?: Thread['messages'];
 };
@@ -341,6 +341,7 @@ type NeedsYouThread = Pick<
  * then every chat that failed (workers too — the orchestrator is woken as
  * well, but the person sees it). Newest first within a group.
  * Ready-for-review pull requests are separate rows (`NeedsYouReviewPr`).
+ * A workspace's failing CI is one row, on its PR owner (`prNonOwnerIds`).
  * `archived`: unused, kept for callers that pass parents.
  */
 export function listNeedsYouChats<T extends NeedsYouThread>(
@@ -348,8 +349,9 @@ export function listNeedsYouChats<T extends NeedsYouThread>(
   _archived: readonly T[] = [],
 ): NeedsYouChat<T>[] {
   const rows: NeedsYouChat<T>[] = [];
+  const nonOwners = prNonOwnerIds(threads);
   for (const thread of threads) {
-    const state = chatAttention(thread);
+    const state = chatAttention(thread, { prOwner: !nonOwners.has(thread.id) });
     const attention = state.attention;
     if (attention !== 'needs_input' && attention !== 'failed') continue;
     const orchestrator = !isHomeBoardThread(thread) ? { orchestrator: true } : {};

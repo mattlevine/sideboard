@@ -1,4 +1,4 @@
-import { chatAttention, type Attention } from '../board/attention.js';
+import { chatAttention, prNonOwnerIds, type Attention } from '../board/attention.js';
 import { attentionNotes, type AttentionNote } from '../board/attention-notes.js';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { listThreads } from '../store/thread-store.js';
@@ -9,10 +9,15 @@ import type { PushKind } from './push.js';
 /**
  * Every live chat's attention state. Seen marks are left out: the watchers
  * act on needs input, failed, and finished, none of which depend on them.
+ * Failing CI notifies once per workspace: only its PR owner turns failed.
  */
 export function liveAttentionStates(): Map<string, Attention> {
   const out = new Map<string, Attention>();
-  for (const thread of listThreads()) out.set(thread.id, chatAttention(thread).attention);
+  const threads = listThreads();
+  const nonOwners = prNonOwnerIds(threads);
+  for (const thread of threads) {
+    out.set(thread.id, chatAttention(thread, { prOwner: !nonOwners.has(thread.id) }).attention);
+  }
   return out;
 }
 

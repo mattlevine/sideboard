@@ -21,6 +21,7 @@ function card(prUrl: string, extra: Partial<GithubEdgeCiCard> = {}): GithubEdgeC
     prTitle: extra.prTitle ?? 'Add watcher',
     draft: extra.draft,
     state: extra.state ?? 'OPEN',
+    ...(extra.owner !== undefined ? { owner: extra.owner } : {}),
   };
 }
 
@@ -151,6 +152,24 @@ describe('github edge watch', () => {
     expect(env.sends).toHaveLength(1);
     expect(env.sends[0]?.id).toBe('parent');
     expect(env.fetches).toEqual([PR, PR]);
+  });
+
+  it("wakes once for a workspace's worker, review chat and fork, naming the worker", async () => {
+    const env = harness();
+    env.cards.push(card(PR, { threadId: 'review', threadTitle: 'Review', owner: false }));
+    env.cards.push(card(PR, { threadId: 'worker', threadTitle: 'Odense' }));
+    env.cards.push(card(PR, { threadId: 'fork', threadTitle: 'Arsenal', owner: false }));
+    for (const id of ['review', 'worker', 'fork']) env.parents.set(id, 'parent');
+    await pollGithubEdges(env.deps);
+    env.failed.set(PR, true);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    expect(env.sends).toHaveLength(1);
+    expect(env.sends[0]?.prompt).toContain('Odense');
+    expect(env.sends[0]?.prompt).not.toContain('Arsenal');
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    env.failed.set(PR, false);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    expect(env.snapshot().ciFailed).toEqual([]);
   });
 
   it('retries a wake that failed to queue and does not retry a cooldown flap', async () => {

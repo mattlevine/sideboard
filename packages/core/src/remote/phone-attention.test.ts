@@ -78,6 +78,21 @@ describe('phone list attention', () => {
     expect(rowOf(thread.id)).toMatchObject({ attention: 'ready_for_review' });
   });
 
+  it("a workspace's failing CI is one Needs you row on the phone: the worker, not its review chat or fork", () => {
+    const shared = { worktreePath: join(dataDir, 'wt-shared'), prUrl: 'https://github.com/o/r/pull/7', prState: 'OPEN', prChecksFailed: true };
+    const review = worker('Review', shared);
+    writeThread({ ...review, createdAt: '2000-01-01T00:00:00.000Z' });
+    const owner = worker('owner', shared);
+    const fork = worker('Arsenal', shared);
+    writeThread({ ...fork, createdAt: '2999-01-01T00:00:00.000Z' });
+    expect(rowOf(owner.id)).toMatchObject({ attention: 'failed', needsYou: true, blockedReason: 'CI failing' });
+    expect(rowOf(review.id)?.needsYou).toBeUndefined();
+    expect(rowOf(fork.id)?.needsYou).toBeUndefined();
+    expect(rowOf(fork.id)?.attention).not.toBe('failed');
+    for (const id of [review.id, owner.id, fork.id]) updateThread(id, { prChecksFailed: false });
+    expect(rowOf(owner.id)?.needsYou).toBeUndefined();
+  });
+
   it('a crash shows as failed on the phone, with its note', () => {
     const thread = worker('crashy');
     updateThread(thread.id, { status: 'stopped', lastError: 'Process died (agent exited)', stop: { kind: 'crash', reason: 'Process died (agent exited)', at: thread.createdAt } });

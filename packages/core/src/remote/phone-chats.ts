@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, personNeedsYouBlock, type Attention } from '../board/home-board.js';
+import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, personNeedsYouBlock, prNonOwnerIds, type Attention } from '../board/home-board.js';
 import { chatAttentionSeen } from '../store/chat-seen.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
 import {
@@ -568,8 +568,8 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
 }
 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
-function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'attention' | 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
-  const { attention, reason } = chatAttentionSeen(thread, { reviewRequested: phoneReviewChatIds().has(thread.id) });
+function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChatSummary, 'attention' | 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
+  const { attention, reason } = chatAttentionSeen(thread, { reviewRequested: phoneReviewChatIds().has(thread.id), prOwner });
   if (attention === 'failed') return { attention, needsYou: true, blockedReason: reason };
   const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
   if (!block) return { attention };
@@ -598,7 +598,8 @@ function needsYouFields(thread: Thread): Pick<PhoneChatSummary, 'attention' | 'n
   return base;
 }
 
-function summarize(thread: Thread, viewer?: PhoneHeaderViewer): PhoneChatSummary {
+/** `nonOwners`: chats whose workspace's failing CI belongs to a sibling (`prNonOwnerIds`), the same rule as the desktop. */
+function summarize(thread: Thread, viewer?: PhoneHeaderViewer, nonOwners: ReadonlySet<string> = prNonOwnerIds(listThreads())): PhoneChatSummary {
   const pr = phonePrPill(thread, viewer ?? phoneHeaderViewer(thread));
   return {
     id: thread.id,
@@ -613,7 +614,7 @@ function summarize(thread: Thread, viewer?: PhoneHeaderViewer): PhoneChatSummary
     ...(pr?.url ? { prUrl: pr.url } : {}),
     ...(pr?.number ? { prNumber: pr.number } : {}),
     ...(pr?.status ? { prStatus: pr.status } : {}),
-    ...needsYouFields(thread),
+    ...needsYouFields(thread, !nonOwners.has(thread.id)),
     ...(isGlobalThread(thread) ? { orchestrator: true } : {}),
     ...lastErrorField(thread),
   };
@@ -630,7 +631,8 @@ function isProjectPath(path: string): boolean {
 
 /** Global orchestration chats in org-tree order (`phone-org-rows.ts`), the Lead first (`phone-lead.ts`). */
 export function listPhoneChats(threads: readonly Thread[] = listThreads({ includeArchived: true })): PhoneChatSummary[] {
-  return phoneLeadOrgRows(threads).map(({ thread, ...org }) => ({ ...summarize(thread), ...org }));
+  const nonOwners = prNonOwnerIds(threads);
+  return phoneLeadOrgRows(threads).map(({ thread, ...org }) => ({ ...summarize(thread, undefined, nonOwners), ...org }));
 }
 
 /** Same two sections as the desktop sidebar. */
@@ -638,6 +640,7 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
   const settings = loadAppSettings();
   const everything = listThreads({ includeArchived: true });
   const threads = everything.filter((t) => t.status !== 'archived');
+  const nonOwners = prNonOwnerIds(threads);
   const byRepo = new Map<string, Thread[]>();
   for (const thread of threads) {
     if (!isProjectPath(thread.repoPath) || isRemovedWorkspace(thread.repoPath)) continue;
@@ -663,7 +666,7 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
         const blockedBy = issueBlockedByIds(group);
         return {
           ...workspaceRowLabel(group),
-          chats: group.map((chat) => summarize(chat, viewer)),
+          chats: group.map((chat) => summarize(chat, viewer, nonOwners)),
           ...(tags.length > 0 ? { tags } : {}),
           ...(blockedBy.length > 0 ? { blockedBy } : {}),
           ...(badge ? { badge: { id: badge.id, label: badge.label, title: badge.title } } : {}),

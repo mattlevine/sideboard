@@ -16,6 +16,7 @@ import {
   groupAttentionView,
 } from './attention-view';
 import { loadChatSeen, setReviewRequestedChatIds } from './unread-worktrees';
+import { setPrOwnerChats } from './pr-owner-chats';
 import { orgCardStatus } from './org-chart-layout';
 import { fleetEntryState, OrgChart } from '../components/OrgChart';
 import { ThreadStatusIcon } from '../components/ThreadStatusIcon';
@@ -69,6 +70,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   setReviewRequestedChatIds(new Set());
+  setPrOwnerChats([]);
   vi.unstubAllGlobals();
 });
 
@@ -88,6 +90,22 @@ describe('desktop attention view', () => {
     expect(groupAttentionView([running, failed, asking]).attention).toBe('needs_input');
     expect(groupAttentionView([running, failed]).attention).toBe('failed');
     expect(groupAttentionView([running, failed, asking], { active: true, selectedId: 'run' }).attention).toBe('working');
+  });
+
+  it("a workspace's failing CI turns only its PR owner red: the worker, not its review chat or fork", () => {
+    const pr = { prUrl: 'https://github.com/o/r/pull/7', prState: 'OPEN', prChecksFailed: true };
+    const review = chat('review', { ...pr, title: 'Review', createdAt: T0 });
+    const worker = chat('worker', { ...pr, createdAt: T1 });
+    const fork = chat('fork', { ...pr, title: 'Arsenal', createdAt: T2 });
+    const group = [review, worker, fork];
+    setPrOwnerChats(group);
+    expect(group.map((t) => chatAttentionView(t).attention)).toEqual(['idle', 'failed', 'idle']);
+    expect(orgCardStatus(fork).status).toBe('idle');
+    expect(groupAttentionView(group)).toMatchObject({ attention: 'failed', cause: 'ci', chatId: 'worker' });
+    // CI fixed: nothing stays red.
+    const green = group.map((t) => ({ ...t, prChecksFailed: false }));
+    setPrOwnerChats(green);
+    expect(groupAttentionView(green).attention).toBe('idle');
   });
 
   it('draws one glyph per state; idle shows uncommitted work, done shows nothing', () => {

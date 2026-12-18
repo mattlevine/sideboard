@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { prNonOwnerIds } from '../board/attention.js';
 import { ciChecksFailed } from '../git/pr-gates.js';
 import { threadPrChecksFailedPatch } from '../git/pr-merge-archive.js';
 import { getPrCiChecks, listPrs } from '../git/worktree.js';
@@ -47,6 +48,8 @@ export interface GithubEdgeCiCard {
   prTitle: string;
   draft?: boolean;
   state?: string | null;
+  /** This chat speaks for its workspace's pull request (`prNonOwnerIds`). Omitted: true. */
+  owner?: boolean;
 }
 
 export interface GithubEdgeReviewRow {
@@ -322,9 +325,14 @@ function indexCiCards(
       byUrl.set(prUrl, card);
       continue;
     }
-    const existingParent = parentIdForThread(existing.threadId);
-    const nextParent = parentIdForThread(card.threadId);
-    if (!existingParent && nextParent) byUrl.set(prUrl, card);
+    // One wake per pull request: a chat with an orchestrator first, then the PR owner (not a review chat or fork).
+    const existingParent = Boolean(parentIdForThread(existing.threadId));
+    const nextParent = Boolean(parentIdForThread(card.threadId));
+    if (nextParent !== existingParent) {
+      if (nextParent) byUrl.set(prUrl, card);
+      continue;
+    }
+    if (card.owner !== false && existing.owner === false) byUrl.set(prUrl, card);
   }
   return byUrl;
 }
@@ -354,6 +362,7 @@ function liveWorktreeThreads(): Thread[] {
 
 function listCiCardsFromStore(): GithubEdgeCiCard[] {
   const cards: GithubEdgeCiCard[] = [];
+  const nonOwners = prNonOwnerIds(listThreads());
   for (const thread of liveWorktreeThreads()) {
     const prUrl = thread.prUrl?.trim() ?? '';
     if (!prUrl) continue;
@@ -366,6 +375,7 @@ function listCiCardsFromStore(): GithubEdgeCiCard[] {
       prTitle: thread.prTitle?.trim() || thread.title?.trim() || prUrl,
       draft: thread.prIsDraft,
       state: thread.prState,
+      owner: !nonOwners.has(thread.id),
     });
   }
   return cards;
