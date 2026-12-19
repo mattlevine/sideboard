@@ -27,6 +27,14 @@ export interface GithubEdge extends GithubEdgeSubject {
   kind: GithubEdgeKind;
 }
 
+/** One CI read of a watched PR. */
+export interface GithubEdgeCiRead {
+  failed: boolean;
+  /** Checks still running: keeps a latched failure and its SHA until a result. */
+  pending?: boolean;
+  headSha?: string | null;
+}
+
 export interface GithubEdgeReviewLatch {
   prUrl: string;
   repoPath: string;

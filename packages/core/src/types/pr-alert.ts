@@ -3,7 +3,11 @@
  * "One owner per pull request"). Stored on every chat that carries the PR.
  */
 export interface PrAlertFields {
-  /** The PR's head commit (`headRefOid`) at the last CI read. A CI alert is keyed by (PR, this SHA). */
+  /**
+   * The head commit (`headRefOid`) its failing checks were read on: `prChecksFailed`
+   * belongs to it, and a CI alert is keyed by (PR, this SHA). A newer head in the
+   * PR metadata leaves the PR not failed until its own checks are read.
+   */
   prHeadSha?: string | null;
   /**
    * The chat that opened or adopted the PR: Land, or `prOwnerForSync` when the

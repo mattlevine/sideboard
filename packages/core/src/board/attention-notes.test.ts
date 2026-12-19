@@ -109,6 +109,16 @@ describe('ciAlertNotes', () => {
     expect(out.notes).toEqual([{ chatId: 'w', kind: 'failed' }]);
   });
 
+  it('a SHA that arrives while the owner is working does not notify again when it goes idle', () => {
+    let out = ciAlertNotes({ notes: [], ci: snap({ w: 'acme/app#7@' }), notified: new Set() });
+    expect(out.notes).toHaveLength(1);
+    // Working: nothing shows; the sync learns the SHA meanwhile.
+    out = ciAlertNotes({ notes: [], ci: { active: new Set(['acme/app#7@aaa']), showing: new Map() }, notified: out.notified });
+    expect(out.notes).toEqual([]);
+    out = ciAlertNotes({ notes: [], ci: snap({ w: 'acme/app#7@aaa' }), notified: out.notified });
+    expect(out.notes).toEqual([]);
+  });
+
   it("replaces the chat-state note for a CI failure, and keeps other chats' notes", () => {
     const out = ciAlertNotes({
       notes: [{ chatId: 'w', kind: 'failed' }, { chatId: 'x', kind: 'failed' }],

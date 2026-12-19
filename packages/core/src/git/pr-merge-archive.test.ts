@@ -219,9 +219,75 @@ describe('prOwnerForSync', () => {
     expect(prOwnerForSync([worker, review], URL, review)).toBeNull();
   });
 
+  it('after an archived owner hands off to the worker, a Review chat that mentions the URL does not take over', () => {
+    const base = { prUrl: URL, prOwnerThreadId: 'lander' };
+    const lander = t('lander', '2026-12-01T00:05:00.000Z', { ...base, status: 'archived' });
+    const worker = t('worker', '2026-12-01T00:00:00.000Z', base);
+    const review = t('review', '2026-12-01T00:06:00.000Z', {
+      ...base,
+      title: 'Review',
+      messages: [{ role: 'agent', text: `Reviewed ${URL}.`, ts: '2026-12-01T00:07:00.000Z' }],
+    });
+    expect(prOwnerForSync([worker, lander, review], URL, review)).toBe('worker');
+  });
+
+  it('never moves a recorded live owner because another chat mentions the URL', () => {
+    const base = { prUrl: URL, prOwnerThreadId: 'tab' };
+    const worker = t('worker', '2026-12-01T00:00:00.000Z', {
+      ...base,
+      messages: [{ role: 'agent', text: `See ${URL}`, ts: '2026-12-01T00:09:00.000Z' }],
+    });
+    const tab = t('tab', '2026-12-01T00:05:00.000Z', base);
+    expect(prOwnerForSync([worker, tab], URL, worker)).toBe('tab');
+  });
+
+  it('never infers a review chat from its transcript while a non-review chat is on the checkout', () => {
+    const worker = t('worker', '2026-12-01T00:00:00.000Z');
+    const review = t('review', '2026-12-01T00:06:00.000Z', {
+      title: 'Review',
+      messages: [{ role: 'agent', text: `Reviewed ${URL}.`, ts: '2026-12-01T00:07:00.000Z' }],
+    });
+    expect(prOwnerForSync([worker, review], URL, worker)).toBe('worker');
+  });
+
   it('keeps an owner already recorded on a chat that carries the PR', () => {
     const lander = t('lander', '2026-12-01T00:05:00.000Z', { prUrl: URL, prOwnerThreadId: 'lander' });
     const worker = t('worker', '2026-12-01T00:00:00.000Z');
     expect(prOwnerForSync([worker, lander], URL, worker)).toBe('lander');
+  });
+});
+
+describe('threadPrMetaPatch: the failed flag belongs to the SHA it was read on', () => {
+  const meta = {
+    url: 'https://github.com/acme/app/pull/7',
+    title: 'x',
+    state: 'OPEN',
+    isDraft: false,
+    reviewDecision: null,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'UNSTABLE',
+    isInMergeQueue: false,
+    labels: [],
+  };
+  const thread = {
+    prUrl: meta.url,
+    prTitle: 'x',
+    prState: 'OPEN',
+    prMergeStateStatus: 'UNSTABLE',
+    prMergeable: 'MERGEABLE',
+    prChecksFailed: true,
+    prHeadSha: 'aaa',
+  } as never;
+
+  it('a new head commit is not failed until its own checks are read', () => {
+    const patch = threadPrMetaPatch(thread, { ...meta, headSha: 'bbb' });
+    expect(patch.prChecksFailed).toBe(false);
+    // Still B, checks not read yet, still UNSTABLE (pending): not failed.
+    const after = { ...(thread as object), ...patch } as never;
+    expect(threadPrMetaPatch(after, { ...meta, headSha: 'bbb' }).prChecksFailed).toBeUndefined();
+  });
+
+  it('the same head commit keeps its failure', () => {
+    expect(threadPrMetaPatch(thread, { ...meta, headSha: 'aaa' }).prChecksFailed).toBeUndefined();
   });
 });

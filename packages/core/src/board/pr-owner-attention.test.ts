@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAttentionTracker, liveAttentionStates } from '../remote/phone-push-watch.js';
-import { createEmptyThread, updateThread, writeThread } from '../store/thread-store.js';
+import { createEmptyThread, readThread, updateThread, writeThread } from '../store/thread-store.js';
+import { threadPrChecksFailedPatch, threadPrMetaPatch } from '../git/pr-merge-archive.js';
 import type { Thread } from '../types/thread.js';
 import { chatAttention, prIdentity, prNonOwnerIds, prOwnerOf } from './attention.js';
 import { attentionNotes } from './attention-notes.js';
@@ -240,4 +241,44 @@ describe('notifications: one failed note per pull request', () => {
     for (const id of all) updateThread(id, { prChecksFailed: true });
     expect(failedNotes()).toEqual([fork.id]);
   });
+
+  it("a new commit's metadata arriving before its checks raises no notice; its own failure notifies once", () => {
+    const fields = {
+      sourceType: 'branch' as const,
+      sourceRef: 'feature',
+      branchName: 'feature',
+      worktreePath: join(dataDir, 'wt'),
+      repoPath: '/tmp/sideboard',
+      agent: 'claude' as const,
+      prUrl: PR,
+      prState: 'OPEN',
+    };
+    const worker = createEmptyThread({ ...fields, title: 'worker' });
+    writeThread({ ...worker, prHeadSha: 'aaa', prMergeStateStatus: 'UNSTABLE' });
+    const tab = createEmptyThread({ ...fields, title: 'Arsenal' });
+    writeThread({ ...tab, createdAt: '2999-01-01T00:00:00.000Z', prHeadSha: 'aaa', prMergeStateStatus: 'UNSTABLE' });
+    const all = [worker.id, tab.id];
+    const tracker = createAttentionTracker();
+    const failedNotes = () => tracker.flush(null).filter((n) => n.kind === 'failed').map((n) => n.chatId);
+    const checks = (failed: boolean, sha: string | null) => {
+      for (const id of all) updateThread(id, threadPrChecksFailedPatch(readThread(id)!, failed, sha));
+    };
+    const meta = (headSha: string) => {
+      const m = { url: PR, title: 'x', state: 'OPEN', isDraft: false, reviewDecision: null, mergeable: 'MERGEABLE', mergeStateStatus: 'UNSTABLE', isInMergeQueue: false, labels: [], headSha };
+      for (const id of all) updateThread(id, threadPrMetaPatch(readThread(id)!, m));
+    };
+
+    checks(true, 'aaa');
+    expect(failedNotes()).toEqual([worker.id]);
+    // B is pushed: GitHub reports B's head (still UNSTABLE) before its checks are read.
+    meta('bbb');
+    expect(failedNotes()).toEqual([]);
+    checks(false, null); // B's checks are pending
+    expect(failedNotes()).toEqual([]);
+    checks(true, 'bbb');
+    expect(failedNotes()).toEqual([worker.id]);
+    meta('bbb');
+    expect(failedNotes()).toEqual([]);
+  });
 });
+

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prNonOwnerIds } from '../board/attention.js';
-import { ciChecksFailed } from '../git/pr-gates.js';
+import { ciChecksFailed, ciChecksPending } from '../git/pr-gates.js';
 import { persistPrChecksRead } from '../git/pr-checks-persist.js';
 import { getPrCiChecks, listPrs } from '../git/worktree.js';
 import { isThisProcessDesktopHost } from '../store/desktop-host.js';
@@ -34,11 +34,14 @@ import {
   routeGithubEdges,
   unlatchNewFailingCommits,
   type GithubEdge,
+  type GithubEdgeCiRead,
   type GithubEdgeReviewLatch,
   type GithubEdgeSnapshot,
   type GithubEdgeSubject,
 } from './github-edge.js';
 import { resolveLeadAgent } from '../store/lead-agent.js';
+
+export type { GithubEdgeCiRead } from './github-edge.js';
 
 export interface GithubEdgeCiCard {
   threadId: string;
@@ -51,11 +54,6 @@ export interface GithubEdgeCiCard {
   state?: string | null;
   /** This chat speaks for its workspace's pull request (`prNonOwnerIds`). Omitted: true. */
   owner?: boolean;
-}
-
-export interface GithubEdgeCiRead {
-  failed: boolean;
-  headSha?: string | null;
 }
 
 export interface GithubEdgeReviewRow {
@@ -172,6 +170,7 @@ export async function pollGithubEdges(
   const cards = indexCiCards(deps.listCiCards(), (threadId) => deps.parentIdForThread(threadId));
   const failing: string[] = [];
   const unknown: string[] = [];
+  const pending: string[] = [];
   const observed: string[] = [];
   const failingSubjects = new Map<string, GithubEdgeSubject>();
   /** Head commit of each failing PR, when the read knew it. */
@@ -189,6 +188,10 @@ export async function pollGithubEdges(
       continue;
     }
     observed.push(prUrl);
+    if (typeof read !== 'boolean' && read.pending && !read.failed) {
+      pending.push(prUrl);
+      continue;
+    }
     const failed = typeof read === 'boolean' ? read : read.failed;
     if (!failed) continue;
     failing.push(prUrl);
@@ -203,7 +206,7 @@ export async function pollGithubEdges(
   const ciUrls = mergeCiLatch(
     prev.ciFailed,
     prev.primed ? failing : [...failing, ...unknown],
-    unknown,
+    [...unknown, ...pending],
   );
   const ciFailed = ciUrls.map(
     (prUrl) => failingSubjects.get(prUrl) ?? { prUrl, title: prUrl },
@@ -409,6 +412,7 @@ async function fetchCiFailedFromGh(card: GithubEdgeCiCard): Promise<GithubEdgeCi
     const checks = await getPrCiChecks(card.worktreePath, card.prUrl);
     if (!checks) return null;
     const failed = ciChecksFailed(checks);
+    const pending = !failed && ciChecksPending(checks);
     // The edge still wakes from this poll's own read if a chat write fails.
     const headSha = await persistPrChecksRead({
       worktreePath: card.worktreePath,
@@ -417,7 +421,7 @@ async function fetchCiFailedFromGh(card: GithubEdgeCiCard): Promise<GithubEdgeCi
       selector: card.prUrl,
       failed,
     });
-    return { failed, headSha };
+    return { failed, pending, headSha };
   } catch {
     return null;
   }

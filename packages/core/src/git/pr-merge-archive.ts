@@ -1,4 +1,4 @@
-import { isReviewChat, prIdentity } from '../board/attention.js';
+import { isReviewChat, prIdentity, prOwnerOf } from '../board/attention.js';
 import type { PrMeta, Thread, ThreadStatus } from '../types/thread.js';
 
 /** Normalize GitHub / gh PR state strings for comparisons. */
@@ -135,13 +135,18 @@ export function threadPrMetaPatch(
   if (!sameLoginList(nextLabels, thread.prLabels)) {
     patch.prLabels = nextLabels;
   }
-  const nextSha = meta.headSha?.trim();
-  if (nextSha && nextSha !== (thread.prHeadSha ?? '')) patch.prHeadSha = nextSha;
   if (ownerId !== undefined && (ownerId ?? null) !== (thread.prOwnerThreadId ?? null)) {
     patch.prOwnerThreadId = ownerId;
   }
+  // The failed flag belongs to the commit its checks were read on (`prHeadSha`).
+  // A new head is not failed, and its merge state says nothing yet (pending
+  // checks read UNSTABLE too), until its own checks are read.
+  const nextSha = meta.headSha?.trim();
+  const newHead = Boolean(nextSha && thread.prHeadSha && nextSha !== thread.prHeadSha);
   const mergeState = (nextMergeState ?? '').toUpperCase();
-  if (mergeState === 'CLEAN' && thread.prChecksFailed) {
+  if (newHead) {
+    if (thread.prChecksFailed) patch.prChecksFailed = false;
+  } else if (mergeState === 'CLEAN' && thread.prChecksFailed) {
     patch.prChecksFailed = false;
   } else if (
     (mergeState === 'UNSTABLE' ||
@@ -184,11 +189,12 @@ function mentionedAt(thread: OwnerSyncThread, url: string): string {
 
 /**
  * Who owns a PR the sync is writing onto a checkout's chats (`prOwnerThreadId`):
- * 1. an owner already recorded on a live chat that carries this PR (Land wrote
- *    it, or an earlier sync);
- * 2. the chat whose transcript most recently shows the PR's URL (its turn ran
- *    `gh pr create`);
- * 3. the chat that triggered the sync, unless it is a review chat.
+ * 1. when chats on the checkout already carry this PR, its current owner
+ *    ({@link prOwnerOf}: a live recorded owner, else the oldest non-review
+ *    chat), never moved by a transcript;
+ * 2. else the chat whose transcript most recently shows the PR's URL (its turn
+ *    ran `gh pr create`), never a review chat while a non-review chat is here;
+ * 3. else the chat that triggered the sync, unless it is a review chat.
  * `null` leaves the choice to {@link prOwnerOf}'s fallback. Never a chat that
  * is archived.
  */
@@ -200,13 +206,15 @@ export function prOwnerForSync(
   const id = prIdentity(url);
   if (!id) return null;
   const live = siblings.filter((t) => t.status !== 'archived');
+  // Already on the checkout: its owner stays put (a live recorded owner, else
+  // the oldest non-review chat). Transcripts never move it.
   const carriers = live.filter((t) => prIdentity(t.prUrl) === id);
-  for (const t of carriers) {
-    const recorded = t.prOwnerThreadId?.trim();
-    if (recorded && carriers.some((c) => c.id === recorded)) return recorded;
-  }
+  if (carriers.length) return prOwnerOf(carriers)?.id ?? null;
+  // New here: the chat whose turn printed the URL. A review chat is never
+  // inferred while a non-review chat is on the checkout.
+  const workers = live.filter((t) => !isReviewChat(t));
   let best: { id: string; at: string } | null = null;
-  for (const t of live) {
+  for (const t of workers.length ? workers : live) {
     const at = mentionedAt(t, url);
     if (at && (!best || at > best.at)) best = { id: t.id, at };
   }

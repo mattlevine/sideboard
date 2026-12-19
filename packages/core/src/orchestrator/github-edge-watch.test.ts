@@ -40,6 +40,8 @@ function harness(init?: {
   const failed = init?.failed ?? new Map<string, boolean | null>();
   /** Head SHA per PR. When set, the fetch reports `{ failed, headSha }`. */
   const shas = new Map<string, string>();
+  /** PRs whose checks are still running on the current head. */
+  const pending = new Set<string>();
   const reviews = init?.reviews ?? new Map<string, GithubEdgeReviewRow[] | null>([['/repo', []]]);
   const parents = init?.parents ?? new Map<string, string | null>([['card', 'parent']]);
   let designated = init?.designated === undefined ? 'global' : init.designated;
@@ -52,8 +54,9 @@ function harness(init?: {
     listCiCards: () => cards,
     fetchCiFailed: async (row) => {
       fetches.push(row.prUrl);
-      const value = failed.has(row.prUrl) ? failed.get(row.prUrl)! : false;
       const headSha = shas.get(row.prUrl);
+      if (pending.has(row.prUrl)) return { failed: false, pending: true, headSha };
+      const value = failed.has(row.prUrl) ? failed.get(row.prUrl)! : false;
       return value != null && headSha ? { failed: value, headSha } : value;
     },
     listRepoPaths: () => [...reviews.keys()],
@@ -102,6 +105,7 @@ function harness(init?: {
     cards,
     failed,
     shas,
+    pending,
     reviews,
     parents,
   };
@@ -196,6 +200,28 @@ describe('github edge watch', () => {
     expect((await pollGithubEdges(env.deps)).fired).toBe(0);
     env.shas.set(PR, 'bbb');
     expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+  });
+
+  it('green → A fails → B pending → B fails wakes for A and again for B (a pending read keeps the failure SHA)', async () => {
+    const env = harness();
+    env.cards.push(card(PR));
+    env.shas.set(PR, 'aaa');
+    await pollGithubEdges(env.deps);
+    env.failed.set(PR, true);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    env.advance(60_000);
+    env.shas.set(PR, 'bbb');
+    env.pending.add(PR);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    expect(env.snapshot().ciFailedSha?.[PR]).toBe('aaa');
+    env.advance(60_000);
+    env.pending.delete(PR);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    expect(env.sends).toHaveLength(2);
+    // Green on that commit clears it.
+    env.failed.set(PR, false);
+    await pollGithubEdges(env.deps);
+    expect(env.snapshot().ciFailed).toEqual([]);
   });
 
   it('retries a wake that failed to queue and does not retry a cooldown flap', async () => {

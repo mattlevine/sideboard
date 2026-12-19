@@ -99,7 +99,15 @@ export function ciAlertNotes(input: {
     }
     keep.add(key);
   }
+  // Keep a key while its commit is still red. A key recorded before its SHA was
+  // known becomes the SHA that arrives (even while the owner is working and
+  // nothing shows), so the owner going idle on that commit is not news.
   const notified = new Set<string>();
-  for (const key of [...input.notified, ...keep]) if (input.ci.active.has(key)) notified.add(key);
+  for (const key of [...input.notified, ...keep]) {
+    if (input.ci.active.has(key)) notified.add(key);
+    else if (key === unknownShaKey(key)) {
+      for (const live of input.ci.active) if (unknownShaKey(live) === key) notified.add(live);
+    } else if (input.ci.active.has(unknownShaKey(key))) notified.add(key);
+  }
   return { notes, notified };
 }
