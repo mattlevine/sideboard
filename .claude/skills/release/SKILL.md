@@ -33,7 +33,7 @@ Do **all** of the following:
 6. **Commit + push** — Release commit, retarget `vX.Y.Z`, open or update the thread PR against **origin**.
 7. **Deploy if needed** — if this cut changed `site/` or `apps/relay/`, Fly-deploy the relay+site (below). Skip Fly when those trees are untouched.
 
-Merge the PR only when asked. Do not publish npm unless they explicitly said **publish npm** or **full release including npm**.
+Merge the PR only when asked. Do not publish npm unless they explicitly said **publish npm** or **full release including npm**. Do not post to X (see step 12).
 
 ## Worktree agents
 
@@ -85,6 +85,8 @@ The Action starts when the **`v*` tag is pushed** (or moved) to origin. Do not s
     From the monorepo root (Docker context is `.`). `present_artifact` `type=log` `artifact_id=fly-deploy` with `delta`. Details: [docs/system/deploy.md](../../../docs/system/deploy.md).
 
     The Fly app id is `sideboard-relay` (the relay for the phone, the marketing site and Slack collaboration). It replaced `sideboard-slack-relay` on 2026-12-15; Fly cannot rename apps, so that was a migration ([deploy.md](../../../docs/system/deploy.md)). Do not deploy to `sideboard-slack-relay`, and do not create another relay app.
+
+12. **Candidate post (optional, never sent).** When this cut has a change a developer would notice, draft one post that covers the notable user-visible changes in it, following [announce-on-x](../announce-on-x/SKILL.md) (voice, claims, window-only image). Run it with `--dry-run --pr <release PR>`, show the text in chat, and stop. Post only if the person approves it. Skip this step when nothing in the cut is visible to a user.
 
 Human at a real terminal: `pnpm release patch mac` is still fine for the Electron half; they still publish npm themselves unless they asked otherwise.
 

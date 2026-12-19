@@ -1,16 +1,5 @@
 import type { GitForge } from './remote-forge.js';
 
-const ANNOUNCE_SKILL = '`.claude/skills/announce-on-x/SKILL.md` (`/announce-on-x`)';
-
-/**
- * What a default-branch merge says about announcing: post the ship note or
- * record a skip. `merge` is "that merge" in a merge prompt, "a merge" in the
- * worktree directive.
- */
-export function announceAfterMerge(merge = 'that merge'): string {
-  return `After ${merge} to the default branch succeeds, follow ${ANNOUNCE_SKILL} before the turn ends: post the ship note, or record a skip, for each pull request it landed on the default branch. Do not schedule a catch-up.`;
-}
-
 /** Canonical git prompts the desktop buttons and orchestration `ask_git` send. */
 
 export const AGENT_GIT_ACTIONS = [
@@ -199,8 +188,6 @@ export function expandCanonicalGitRequest(
   opts?: {
     forge?: GitForge | null;
     worktreePath?: string | null;
-    /** Caller checks the worktree. This module stays free of node:fs so the renderer can import it. */
-    hasAnnounceSkill?: boolean;
   },
 ): string {
   const trimmed = prompt.trim();
@@ -246,13 +233,6 @@ export function expandCanonicalGitRequest(
           : 'Investigate that failing check (`gh pr checks`, `gh run view --log-failed`), fix it, commit, and push. Loop only if a goal to keep going until it passes was given.';
   }
   if (!expansion) return prompt;
-  if (
-    action === 'merge' &&
-    (!base || isMainishPrBase(base)) &&
-    opts?.hasAnnounceSkill
-  ) {
-    expansion = `${expansion} ${announceAfterMerge()}`;
-  }
   if (expansionPushes(action, trimmed)) expansion = withPushReview(expansion);
   return `${trimmed}\n\n(Sideboard git request — do not ask for clarification: ${expansion})`;
 }

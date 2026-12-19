@@ -26,7 +26,7 @@ A quiet day means no open slice is the best path and no roadmap, convention, mar
 
 ## Boundaries
 
-- **X is read-only.** Never post, reply, like, repost, bookmark, or follow from this loop; posting lives in announce-on-x after a merge. Never print the X keys, pass them on a command line, or write them to a file or the repo.
+- **X is read-only.** Never post, reply, like, repost, bookmark, or follow from this loop; posting lives in announce-on-x, and only when the person asks for a post. Never print the X keys, pass them on a command line, or write them to a file or the repo.
 - **History excerpts stay private.** Excerpts, chat titles, and repo names from local history stay in this chat and `~/.sideboard/self-improvement.md`. Never put one in a web search, an X query, a queue `url`, an issue, or a PR. A row or PR may name a signal's label and count.
 - **Screenshots** are of the app window only and stay on the Mac.
 - **Ask before any workspace.** No `create_workspace` before the person answers.
@@ -204,4 +204,4 @@ Judge visual design too: hierarchy, alignment, spacing, type, contrast, fit with
 
 A person merges, or this chat does when asked, one PR at a time in batch order: before each, the child rebases on the new `main` and waits for green CI, since two PRs merged together land on a `main` neither one's checks saw.
 
-When a merged PR changed `site/`, deploy the marketing site first (`fly deploy --config apps/relay/fly.toml --dockerfile apps/relay/Dockerfile .` from the repo root; see [release](../release/SKILL.md) and [docs/system/deploy.md](../../../docs/system/deploy.md)). Then follow [announce-on-x](../announce-on-x/SKILL.md) for each merged PR: one post or a recorded skip, no later job. A visible homepage or compare change can merit a positioning note; otherwise announce-on-x's skip criteria decide.
+When a merged PR changed `site/`, deploy the marketing site first (`fly deploy --config apps/relay/fly.toml --dockerfile apps/relay/Dockerfile .` from the repo root; see [release](../release/SKILL.md) and [docs/system/deploy.md](../../../docs/system/deploy.md)). Do not post to X after a merge. [announce-on-x](../announce-on-x/SKILL.md) runs only when the person asks for a post.

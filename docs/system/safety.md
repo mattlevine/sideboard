@@ -12,7 +12,7 @@ Do not weaken these without an explicit human request.
 
 ## No autonomy dial
 
-Removed 2026-12-14 (the person's decision, after Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)): it hobbled agents more than it protected. Agents merge, post (the `announce-on-x` ship note), comment, upload images to a pull request, and deploy when their prompt or the person's words say to. There is no merge gate, no draft file, no grant parsed from chat text, and no per-project Ask / Allow / Never setting. Orchestrators and the lead answer their workers' questions; no kind of action is reserved for a tap.
+Removed 2026-12-14 (the person's decision, after Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)): it hobbled agents more than it protected. Agents merge, comment, upload images to a pull request, and deploy when their prompt or the person's words say to. Posting to X (`announce-on-x`) is narrower (the person's decision, 2026-12-19): an agent posts only when the person asks for that post or approves a candidate it showed them. A merge, release, or deploy never posts on its own, and Sideboard's **Merge PR** expansion says nothing about announcing. There is no merge gate, no draft file, no grant parsed from chat text, and no per-project Ask / Allow / Never setting. Orchestrators and the lead answer their workers' questions; no kind of action is reserved for a tap.
 
 What stays:
 

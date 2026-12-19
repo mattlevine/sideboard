@@ -2,7 +2,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { announceSkillPresent } from './announce-skill.js';
 import {
   agentGitPrompt,
   expandCanonicalGitRequest,
@@ -115,33 +114,17 @@ describe('expandCanonicalGitRequest', () => {
     expect(expandCanonicalGitRequest('Fix CI: lint.', forge)).toMatch(/entire trail merge --dry-run/);
   });
 
-  it('tells a default-branch merge to announce when the skill is present', () => {
+  it('never tells a merge to announce, even when the announce skill is present', () => {
+    // Posting to X happens only when the person asks for that post (2026-12-19).
     const root = mkdtempSync(join(tmpdir(), 'announce-merge-'));
     try {
       mkdirSync(join(root, '.claude/skills/announce-on-x'), { recursive: true });
       writeFileSync(join(root, '.claude/skills/announce-on-x/SKILL.md'), '# a');
-      const out = expandCanonicalGitRequest('Merge PR.', {
-        worktreePath: root,
-        hasAnnounceSkill: announceSkillPresent(root),
-      });
-      expect(out).toMatch(/announce-on-x/);
-      expect(out).toMatch(/Do not schedule a catch-up/);
-      expect(out).not.toMatch(/Post once/);
-      // No setting: the ship note or a recorded skip, with no draft or tap.
-      expect(out).toMatch(/post the ship note, or record a skip/);
-      expect(out).not.toMatch(/post\.mjs draft|ask_user|Needs you/);
-      expect(expandCanonicalGitRequest('Merge PR into matt/parent.', {
-        worktreePath: root,
-        hasAnnounceSkill: announceSkillPresent(root),
-      })).not.toMatch(
-        /announce-on-x/,
-      );
-      expect(expandCanonicalGitRequest('Commit and push.', {
-        worktreePath: root,
-        hasAnnounceSkill: announceSkillPresent(root),
-      })).not.toMatch(
-        /announce-on-x/,
-      );
+      for (const prompt of ['Merge PR.', 'Merge PR into matt/parent.', 'Commit and push.']) {
+        expect(expandCanonicalGitRequest(prompt, { worktreePath: root })).not.toMatch(
+          /announce-on-x|ship note|record a skip/,
+        );
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
