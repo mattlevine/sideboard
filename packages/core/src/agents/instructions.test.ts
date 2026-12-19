@@ -488,6 +488,9 @@ describe('formatWorktreeDirective', () => {
     );
     expect(text).toContain('https://github.com/acme/app/pull/7');
     expect(text).toMatch(/instead of opening a duplicate/);
+    // Review chats inherit prUrl; with -R, gh needs the PR number or branch there too.
+    expect(text).toContain('gh pr view <number|branch> -R acme/app');
+    expect(text).not.toMatch(/gh pr (?:view|edit|checks) -R/);
     expect(text).not.toMatch(/gh pr create/);
   });
 

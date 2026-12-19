@@ -72,7 +72,7 @@ export const PROMPT_WORD_BUDGETS = {
   'coordinator.system-prompt': 39,
   'coordinator.turn-reminder': 38,
   'lead.turn-block': 489,
-  'worktree.directive': 609,
+  'worktree.directive': 607,
   'worktree.reminder': 29,
   'claude-subagent.reminder': 84,
   'ui.artifact-directive': 90,
@@ -93,7 +93,7 @@ export const PROMPT_WORD_BUDGETS = {
   'env.directive': 42,
   'env.reminder': 15,
   'plan-mode-off.reminder': 29,
-  'tool-descriptions': 4074,
+  'tool-descriptions': 4098,
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;

@@ -156,7 +156,9 @@ export function formatWorktreeDirective(
             shared: 'a PR',
             merge: '`gh pr merge` / `gh stack merge`',
             host: formatGitAuthModeDirective(opts?.gitAuthMode ?? 'auto'),
-            create: `- Default: a draft assigned to you, \`gh pr create --draft --assignee @me -R ${slug}\`, marked ready only when asked. Always pass \`-R\`: bare \`gh pr create\` may target upstream on dual-remote checkouts. With \`-R\`, other \`gh pr\` commands need the PR: \`gh pr view <number|branch> -R ${slug}\` (same for \`edit\` and \`checks\`).${resolve} If GitHub rejects the body as too long, retry with a short \`--body-file\`.`,
+            // Every GitHub chat, including one on an existing PR (review chats inherit prUrl).
+            prRef: `- With \`-R\`, gh needs the PR: \`gh pr view <number|branch> -R ${slug}\` (same for \`edit\` and \`checks\`).`,
+            create: `- Default: a draft assigned to you, \`gh pr create --draft --assignee @me -R ${slug}\`, marked ready only when asked. Always pass \`-R\`: bare \`gh pr create\` may target upstream on dual-remote checkouts.${resolve} If GitHub rejects the body as too long, retry with a short \`--body-file\`.`,
           };
 
   const lines = [
@@ -190,6 +192,7 @@ export function formatWorktreeDirective(
       ? `- A PR already exists (${thread.prUrl}). Update it (push + edit title/body if the purpose drifted) instead of opening a duplicate.`
       : forge.create,
   );
+  if ('prRef' in forge && forge.prRef) lines.push(forge.prRef);
   lines.push(
     '- Sideboard git buttons send short phrases ("Commit and push.", "Ready for review.", "Merge PR.") with their meaning attached; act on them without asking.',
   );

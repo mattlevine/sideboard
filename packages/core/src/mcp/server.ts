@@ -876,7 +876,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'create_workspace',
-    `Create a workspace (isolated git checkout and first chat) from a branch, PR, or ticket; an existing one for that item is returned (alreadyStarted=true). Capped per orchestration chat by Settings → Advanced “Max orchestration threads”.`,
+    `Create a workspace (isolated git checkout and first chat) from a branch, PR, or ticket. A ticket, PR, or named branch that already has a checkout returns it (alreadyStarted=true); the default branch always gets a new one. Capped per orchestration chat by Settings → Advanced “Max orchestration threads”.`,
     {
       sourceType: z.enum(['branch', 'pr', 'ticket']),
       sourceRef: z.string(),
@@ -1111,7 +1111,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'send_to_chat',
-    'Send a prompt to a workspace chat; it queues behind a running turn unless force_stop=true. Git goes through ask_git. Do not steer or wake another orchestrator, or its workspaces, unless the person asks or it is your own sub-orchestrator: it is running its own plan. A chat that is not yours returns ownedBy; leave its owner a note_orchestrator instead.',
+    'Send a prompt to a workspace chat; it queues behind a running turn. force_stop=true kills that turn and drops queued prompts, including the person\'s. Git goes through ask_git. Do not steer or wake another orchestrator, or its workspaces, unless the person asks or it is your own sub-orchestrator: it is running its own plan. A chat that is not yours returns ownedBy; leave its owner a note_orchestrator instead.',
     {
       ref: z.string(),
       prompt: z.string(),
