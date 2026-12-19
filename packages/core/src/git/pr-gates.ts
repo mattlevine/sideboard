@@ -88,6 +88,14 @@ export function ciChecksFailed(
   );
 }
 
+/** CI rows still running, none failed yet. */
+export function ciChecksPending(
+  checks: Array<Pick<PrCheckRun, 'kind' | 'bucket'>> | null | undefined,
+): boolean {
+  if (!checks?.length || ciChecksFailed(checks)) return false;
+  return checks.some((check) => (!check.kind || check.kind === 'ci') && check.bucket === 'pending');
+}
+
 export interface BuildMergeGateOptions {
   /**
    * When true (default), skip a generic "Merge blocked" row — that status usually

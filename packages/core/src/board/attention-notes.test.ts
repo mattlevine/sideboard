@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Attention } from './attention.js';
-import { attentionNotes } from './attention-notes.js';
+import { attentionNotes, ciAlertNotes } from './attention-notes.js';
 
 const map = (entries: Array<[string, Attention]>) => new Map<string, Attention>(entries);
 
@@ -88,5 +88,43 @@ describe('attentionNotes', () => {
       after: map([['a', 'needs_input'], ['b', 'needs_input'], ['c', 'failed']]),
     });
     expect(notes.map((n) => n.chatId)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('ciAlertNotes', () => {
+  const snap = (showing: Record<string, string>) => ({
+    active: new Set(Object.values(showing)),
+    showing: new Map(Object.entries(showing)),
+  });
+
+  it('a failure first read without its SHA does not alert again when the SHA arrives, but a later commit does', () => {
+    let notified = new Set<string>();
+    let out = ciAlertNotes({ notes: [], ci: snap({ w: 'acme/app#7@' }), notified });
+    expect(out.notes).toEqual([{ chatId: 'w', kind: 'failed' }]);
+    notified = out.notified;
+    out = ciAlertNotes({ notes: [], ci: snap({ w: 'acme/app#7@aaa' }), notified });
+    expect(out.notes).toEqual([]);
+    notified = out.notified;
+    out = ciAlertNotes({ notes: [], ci: snap({ w: 'acme/app#7@bbb' }), notified });
+    expect(out.notes).toEqual([{ chatId: 'w', kind: 'failed' }]);
+  });
+
+  it('a SHA that arrives while the owner is working does not notify again when it goes idle', () => {
+    let out = ciAlertNotes({ notes: [], ci: snap({ w: 'acme/app#7@' }), notified: new Set() });
+    expect(out.notes).toHaveLength(1);
+    // Working: nothing shows; the sync learns the SHA meanwhile.
+    out = ciAlertNotes({ notes: [], ci: { active: new Set(['acme/app#7@aaa']), showing: new Map() }, notified: out.notified });
+    expect(out.notes).toEqual([]);
+    out = ciAlertNotes({ notes: [], ci: snap({ w: 'acme/app#7@aaa' }), notified: out.notified });
+    expect(out.notes).toEqual([]);
+  });
+
+  it("replaces the chat-state note for a CI failure, and keeps other chats' notes", () => {
+    const out = ciAlertNotes({
+      notes: [{ chatId: 'w', kind: 'failed' }, { chatId: 'x', kind: 'failed' }],
+      ci: snap({ w: 'acme/app#7@aaa' }),
+      notified: new Set(['acme/app#7@aaa']),
+    });
+    expect(out.notes).toEqual([{ chatId: 'x', kind: 'failed' }]);
   });
 });

@@ -21,6 +21,7 @@ function card(prUrl: string, extra: Partial<GithubEdgeCiCard> = {}): GithubEdgeC
     prTitle: extra.prTitle ?? 'Add watcher',
     draft: extra.draft,
     state: extra.state ?? 'OPEN',
+    ...(extra.owner !== undefined ? { owner: extra.owner } : {}),
   };
 }
 
@@ -37,6 +38,10 @@ function harness(init?: {
   let failSend = false;
   const cards = init?.cards ?? [];
   const failed = init?.failed ?? new Map<string, boolean | null>();
+  /** Head SHA per PR. When set, the fetch reports `{ failed, headSha }`. */
+  const shas = new Map<string, string>();
+  /** PRs whose checks are still running on the current head. */
+  const pending = new Set<string>();
   const reviews = init?.reviews ?? new Map<string, GithubEdgeReviewRow[] | null>([['/repo', []]]);
   const parents = init?.parents ?? new Map<string, string | null>([['card', 'parent']]);
   let designated = init?.designated === undefined ? 'global' : init.designated;
@@ -49,7 +54,10 @@ function harness(init?: {
     listCiCards: () => cards,
     fetchCiFailed: async (row) => {
       fetches.push(row.prUrl);
-      return failed.has(row.prUrl) ? failed.get(row.prUrl)! : false;
+      const headSha = shas.get(row.prUrl);
+      if (pending.has(row.prUrl)) return { failed: false, pending: true, headSha };
+      const value = failed.has(row.prUrl) ? failed.get(row.prUrl)! : false;
+      return value != null && headSha ? { failed: value, headSha } : value;
     },
     listRepoPaths: () => [...reviews.keys()],
     listReviewRequested: async (repoPath) => {
@@ -96,6 +104,8 @@ function harness(init?: {
     },
     cards,
     failed,
+    shas,
+    pending,
     reviews,
     parents,
   };
@@ -151,6 +161,67 @@ describe('github edge watch', () => {
     expect(env.sends).toHaveLength(1);
     expect(env.sends[0]?.id).toBe('parent');
     expect(env.fetches).toEqual([PR, PR]);
+  });
+
+  it("wakes once for a workspace's worker, review chat and fork, naming the worker", async () => {
+    const env = harness();
+    env.cards.push(card(PR, { threadId: 'review', threadTitle: 'Review', owner: false }));
+    env.cards.push(card(PR, { threadId: 'worker', threadTitle: 'Odense' }));
+    env.cards.push(card(PR, { threadId: 'fork', threadTitle: 'Arsenal', owner: false }));
+    for (const id of ['review', 'worker', 'fork']) env.parents.set(id, 'parent');
+    await pollGithubEdges(env.deps);
+    env.failed.set(PR, true);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    expect(env.sends).toHaveLength(1);
+    expect(env.sends[0]?.prompt).toContain('Odense');
+    expect(env.sends[0]?.prompt).not.toContain('Arsenal');
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    env.failed.set(PR, false);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    expect(env.snapshot().ciFailed).toEqual([]);
+  });
+
+  it('a new failing commit while CI is already red wakes once more; the same commit does not', async () => {
+    const env = harness();
+    env.cards.push(card(PR));
+    env.shas.set(PR, 'aaa');
+    await pollGithubEdges(env.deps);
+    env.failed.set(PR, true);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    // A fix that still fails: CI never went green, and it is inside the flap cooldown.
+    env.advance(60_000);
+    env.shas.set(PR, 'bbb');
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    expect(env.sends).toHaveLength(2);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    // The same failing commit after a read that could not see the SHA stays quiet.
+    env.shas.delete(PR);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    env.shas.set(PR, 'bbb');
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+  });
+
+  it('green → A fails → B pending → B fails wakes for A and again for B (a pending read keeps the failure SHA)', async () => {
+    const env = harness();
+    env.cards.push(card(PR));
+    env.shas.set(PR, 'aaa');
+    await pollGithubEdges(env.deps);
+    env.failed.set(PR, true);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    env.advance(60_000);
+    env.shas.set(PR, 'bbb');
+    env.pending.add(PR);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    expect(env.snapshot().ciFailedSha?.[PR]).toBe('aaa');
+    env.advance(60_000);
+    env.pending.delete(PR);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    expect(env.sends).toHaveLength(2);
+    // Green on that commit clears it.
+    env.failed.set(PR, false);
+    await pollGithubEdges(env.deps);
+    expect(env.snapshot().ciFailed).toEqual([]);
   });
 
   it('retries a wake that failed to queue and does not retry a cooldown flap', async () => {

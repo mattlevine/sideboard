@@ -2,6 +2,7 @@ import { lastAssistantMessageText } from '../agents/message-parts.js';
 import { resolveOrchestratorAncestor, type AncestorNode } from '../orchestrator/orchestrator-ancestor.js';
 import type { AgentBlockSource } from '../types/agent-block.js';
 import type { MessagePart, Thread } from '../types/thread.js';
+import { REVIEW_TAB_TITLE } from '../review/review-write-gate.js';
 import { personNeedsYouBlock } from './agent-block-view.js';
 import { isClosedPrState, isMergedPrState, isOpenPrState } from './pr-state.js';
 
@@ -87,6 +88,12 @@ export type AttentionContext = {
   seenAt?: string | null;
   /** GitHub lists this chat's pull request under `review-requested:@me`. */
   reviewRequested?: boolean;
+  /**
+   * `false`: another chat in this workspace owns its pull request
+   * ({@link prNonOwnerIds}), so failing CI is that chat's state, not this one's.
+   * Omitted: this chat is the owner (a workspace with one chat).
+   */
+  prOwner?: boolean;
 };
 
 /** Collapse whitespace so a reason fits on one line. */
@@ -187,7 +194,9 @@ export function hasUnseenTurn(thread: AttentionThread, seenAt: string | null | u
  *    or its process died (`stopped` with a `crash` stop record). An
  *    intentional stop (`stop.kind` 'stop') is not a failure.
  * 4. `working`: running or queued.
- * 5. `failed`: the open pull request's CI is failing (`prChecksFailed`).
+ * 5. `failed`: the open pull request's CI is failing (`prChecksFailed`),
+ *    on the workspace's PR owner only (`ctx.prOwner`). Its other chats keep
+ *    the quiet PR label.
  * 6. `done`: the pull request merged or closed.
  * 7. `ready_for_review`: your review is requested on its pull request, or
  *    the latest finished turn is unseen (see {@link hasUnseenTurn}).
@@ -213,7 +222,7 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
     return { attention: 'working', cause: thread.status, reason: '', at: thread.updatedAt };
   }
 
-  if (thread.prChecksFailed === true && isOpenPrState(thread.prUrl, thread.prState)) {
+  if (thread.prChecksFailed === true && ctx.prOwner !== false && isOpenPrState(thread.prUrl, thread.prState)) {
     return { attention: 'failed', cause: 'ci', reason: 'CI failing', at: thread.updatedAt };
   }
 
@@ -238,6 +247,85 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
   }
 
   return { attention: 'idle', cause: 'none', reason: '', at: thread.updatedAt };
+}
+
+export type PrOwnerThread = Pick<Thread, 'id' | 'status' | 'createdAt' | 'title' | 'reviewRequestedBy' | 'prUrl'> &
+  Partial<Pick<Thread, 'prOwnerThreadId'>>;
+
+/** A review chat: the Review tab, or one an orchestrator's `request_review` opened. */
+export function isReviewChat(thread: Pick<PrOwnerThread, 'title' | 'reviewRequestedBy'>): boolean {
+  return (thread.title ?? '').trim() === REVIEW_TAB_TITLE || Boolean(thread.reviewRequestedBy?.trim());
+}
+
+/**
+ * One pull request, however its URL is written: `owner/repo#number` for a
+ * GitHub PR URL, else the URL without query, hash or trailing slash. Empty
+ * when there is no URL.
+ */
+export function prIdentity(prUrl: string | null | undefined): string {
+  const raw = (prUrl ?? '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    const m = /^\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:\/|$)/.exec(url.pathname);
+    if (m) return `${m[1]!.toLowerCase()}/${m[2]!.toLowerCase()}#${m[3]}`;
+    return `${url.host.toLowerCase()}${url.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return raw.replace(/[?#].*$/, '').replace(/\/+$/, '');
+  }
+}
+
+const byAge = (a: PrOwnerThread, b: PrOwnerThread) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+
+/**
+ * The chat that speaks for a pull request, among the chats that carry it
+ * (chats without its `prUrl` are never picked):
+ * 1. the recorded owner (`prOwnerThreadId`: Land, or the chat whose turn opened
+ *    it), while it is live and carries the PR;
+ * 2. else the oldest live chat that is not a review chat (forks and new tabs are
+ *    younger, so the worker wins);
+ * 3. else the oldest live chat. `null` when no live chat carries it.
+ */
+export function prOwnerOf<T extends PrOwnerThread>(group: readonly T[]): T | null {
+  const live = group.filter((t) => t.status !== 'archived' && prIdentity(t.prUrl)).sort(byAge);
+  for (const t of live) {
+    const recorded = t.prOwnerThreadId?.trim();
+    const owner = recorded ? live.find((c) => c.id === recorded) : undefined;
+    if (owner) return owner;
+  }
+  return live.find((t) => !isReviewChat(t)) ?? live[0] ?? null;
+}
+
+/**
+ * Chats that carry a pull request and are not its owner ({@link prOwnerOf}).
+ * A PR is one fact, so its failing CI is one Needs you row, one red chat and
+ * one notification: the owner's. Chats are grouped by PR identity
+ * ({@link prIdentity}), so a fork into another checkout that kept the URL is
+ * the same PR. A chat without a PR URL has no CI alert and is never grouped
+ * (a checkout path would only matter for it). Pass `prOwner: !set.has(id)` to
+ * {@link chatAttention}. Decided 2026-12-18 (docs/system/attention.md).
+ */
+export function prNonOwnerIds(threads: readonly PrOwnerThread[]): Set<string> {
+  const groups = new Map<string, PrOwnerThread[]>();
+  for (const t of threads) {
+    const key = prIdentity(t.prUrl);
+    if (!key || t.status === 'archived') continue;
+    const list = groups.get(key) ?? [];
+    list.push(t);
+    groups.set(key, list);
+  }
+  const out = new Set<string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const owner = prOwnerOf(group);
+    for (const t of group) if (t.id !== owner?.id) out.add(t.id);
+  }
+  return out;
+}
+
+/** A CI alert's identity: the PR and the head commit that failed. */
+export function ciAlertKey(thread: Pick<Thread, 'prUrl'> & Partial<Pick<Thread, 'prHeadSha'>>): string {
+  return `${prIdentity(thread.prUrl)}@${thread.prHeadSha?.trim() ?? ''}`;
 }
 
 /** The most urgent state in a group (a workspace's chats, an orchestrator's tree). */

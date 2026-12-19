@@ -80,6 +80,7 @@ import {
 import { loadChatPaneLedgers } from './lib/right-pane-ledger';
 import { useNeedsYouCount, useNeedsYouReviews } from './lib/needs-you-reviews';
 import { reviewRequestedChatIds } from './lib/home-board';
+import { setPrOwnerChats } from './lib/pr-owner-chats';
 import { readWorktreeSort, writeWorktreeSort } from './lib/worktree-sort';
 import { readWorktreeOwnership, writeWorktreeOwnership } from './lib/worktree-ownership';
 import type { AppView } from './lib/app-view';
@@ -410,6 +411,8 @@ export function App() {
     const selectedId = selectedIdRef.current;
     const cached = selectedId ? fullByIdRef.current.get(selectedId) ?? null : null;
     const merged = mergeFullThreadIntoLists(next, cached ?? null);
+    // Before the render that shows these chats: failing CI is one red chat per workspace.
+    setPrOwnerChats(merged.threads);
     if (
       threadListsUnchanged(
         { threads: threadsRef.current, archived: archivedRef.current },

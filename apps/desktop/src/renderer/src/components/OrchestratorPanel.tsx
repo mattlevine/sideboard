@@ -15,6 +15,7 @@ import {
 } from '@sideboard/order-view';
 import { ATTENTION_LABEL, chatAttention, countAttention, visibleAgentBlock } from '../lib/home-board';
 import { chatAttentionView } from '../lib/attention-view';
+import { isPrOwnerChat } from '../lib/pr-owner-chats';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { useLiveThread } from '../lib/live-paint-context';
 import { useChatPreview } from '../lib/chat-preview-context';
@@ -265,7 +266,7 @@ export function OrchestratorPanel({
 
   // One attention model (docs/system/attention.md): reported notify_orchestrator wakes are not "needs input".
   const counts = useMemo(
-    () => countAttention(rosterChildren.map((c) => chatAttention(c).attention)),
+    () => countAttention(rosterChildren.map((c) => chatAttention(c, { prOwner: isPrOwnerChat(c.id) }).attention)),
     [rosterChildren],
   );
   const needsYouCount = counts.needs_input;

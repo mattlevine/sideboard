@@ -27,6 +27,14 @@ export interface GithubEdge extends GithubEdgeSubject {
   kind: GithubEdgeKind;
 }
 
+/** One CI read of a watched PR. */
+export interface GithubEdgeCiRead {
+  failed: boolean;
+  /** Checks still running: keeps a latched failure and its SHA until a result. */
+  pending?: boolean;
+  headSha?: string | null;
+}
+
 export interface GithubEdgeReviewLatch {
   prUrl: string;
   repoPath: string;
@@ -42,6 +50,8 @@ export interface GithubEdgeSnapshot {
   reviewReposSeen?: string[];
   /** PR urls whose CI was read while that checkout was watched. */
   ciSeen?: string[];
+  /** Head commit of each latched CI failure, when known (`ciFailed` url → SHA). */
+  ciFailedSha?: Record<string, string>;
 }
 
 export interface GithubEdgeWake {
@@ -178,6 +188,13 @@ export function coerceGithubEdgeSnapshot(raw: unknown): GithubEdgeSnapshot {
       }
     }
   }
+  const ciFailedSha: Record<string, string> = {};
+  if (row.ciFailedSha && typeof row.ciFailedSha === 'object') {
+    for (const [url, sha] of Object.entries(row.ciFailedSha as Record<string, unknown>)) {
+      const prUrl = normalizePrUrl(url);
+      if (prUrl && seenCi.has(prUrl) && typeof sha === 'string' && sha.trim()) ciFailedSha[prUrl] = sha.trim();
+    }
+  }
   return {
     primed: row.primed === true,
     ciFailed,
@@ -185,6 +202,7 @@ export function coerceGithubEdgeSnapshot(raw: unknown): GithubEdgeSnapshot {
     lastFiredAt,
     ...(reviewReposSeen.length ? { reviewReposSeen } : {}),
     ...(ciSeen.length ? { ciSeen } : {}),
+    ...(Object.keys(ciFailedSha).length ? { ciFailedSha } : {}),
   };
 }
 
@@ -384,5 +402,57 @@ export function githubEdgeSnapshotKey(snapshot: GithubEdgeSnapshot): string {
     lastFiredAt,
     reviewReposSeen: [...(snapshot.reviewReposSeen ?? [])].sort(),
     ciSeen: [...(snapshot.ciSeen ?? [])].sort(),
+    ciFailedSha: Object.fromEntries(Object.entries(snapshot.ciFailedSha ?? {}).sort(([a], [b]) => a.localeCompare(b))),
   });
+}
+
+/**
+ * A latched CI failure whose PR is still red but on a new head commit is a new
+ * failure: drop it from the latch and its flap cooldown so it wakes once more.
+ */
+export function unlatchNewFailingCommits(
+  prev: GithubEdgeSnapshot,
+  failingSha: ReadonlyMap<string, string>,
+): { newCommit: Set<string>; prevForDiff: GithubEdgeSnapshot } {
+  const latched = prev.ciFailedSha ?? {};
+  const newCommit = new Set(
+    prev.ciFailed
+      .map((url) => normalizePrUrl(url))
+      .filter((url) => latched[url] && failingSha.get(url) && failingSha.get(url) !== latched[url]),
+  );
+  if (!newCommit.size) return { newCommit, prevForDiff: prev };
+  const cooled = new Set([...newCommit].map((url) => githubEdgeKey('ci-failed', url)));
+  return {
+    newCommit,
+    prevForDiff: {
+      ...prev,
+      ciFailed: prev.ciFailed.filter((url) => !newCommit.has(normalizePrUrl(url))),
+      lastFiredAt: Object.fromEntries(Object.entries(prev.lastFiredAt).filter(([key]) => !cooled.has(key))),
+    },
+  };
+}
+
+/**
+ * The head commit of each latched CI failure, for the next poll. A new-commit
+ * wake that was not delivered keeps the old SHA, so the next poll retries it.
+ * An unknown SHA keeps the last known one.
+ */
+export function latchedCiShas(input: {
+  prev: GithubEdgeSnapshot;
+  committed: GithubEdgeSnapshot;
+  failingSha: ReadonlyMap<string, string>;
+  newCommit: ReadonlySet<string>;
+  delivered: GithubEdge[];
+}): Record<string, string> {
+  const latched = input.prev.ciFailedSha ?? {};
+  const delivered = new Set(
+    input.delivered.filter((edge) => edge.kind === 'ci-failed').map((edge) => normalizePrUrl(edge.prUrl)),
+  );
+  const out: Record<string, string> = {};
+  for (const url of input.committed.ciFailed) {
+    const keepOld = input.newCommit.has(url) && !delivered.has(url);
+    const sha = keepOld ? latched[url] : input.failingSha.get(url) ?? latched[url];
+    if (sha) out[url] = sha;
+  }
+  return out;
 }

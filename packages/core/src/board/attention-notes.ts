@@ -54,3 +54,60 @@ export function attentionNotes(input: {
   notes.push({ chatId, kind: 'finished' });
   return { notes, next };
 }
+
+/**
+ * Failing CI right now, by alert key (`ciAlertKey`: PR + head SHA).
+ * `active`: every failing (PR, SHA), whatever its chats are doing.
+ * `showing`: owner chat → key, where that chat is failed because of CI.
+ */
+export type CiAlertSnapshot = {
+  active: ReadonlySet<string>;
+  showing: ReadonlyMap<string, string>;
+};
+
+/** `pr@sha` → `pr@`: a key recorded before the head commit was known. */
+function unknownShaKey(key: string): string {
+  return key.slice(0, key.lastIndexOf('@') + 1);
+}
+
+/**
+ * CI failure notes keyed by (PR, head SHA), not by a chat's state flipping
+ * (decided 2026-12-18, docs/system/attention.md):
+ * - a `failed` note whose cause is CI is dropped, and the owner gets one note
+ *   per new key it shows;
+ * - a key stays notified while that commit's CI is still red, so the owner going
+ *   working → idle, or another chat becoming owner, does not notify again;
+ * - a new failing commit is a new key; green, then red again, is too.
+ * Callers keep `notified` for the next call.
+ */
+export function ciAlertNotes(input: {
+  notes: AttentionNote[];
+  ci: CiAlertSnapshot;
+  notified: ReadonlySet<string>;
+}): { notes: AttentionNote[]; notified: Set<string> } {
+  const notes = input.notes.filter((note) => !(note.kind === 'failed' && input.ci.showing.has(note.chatId)));
+  const keep = new Set<string>();
+  for (const [chatId, key] of input.ci.showing) {
+    const loose = unknownShaKey(key);
+    // The same failure read once without its SHA (or now without it) is not a new one.
+    const known =
+      input.notified.has(key) ||
+      input.notified.has(loose) ||
+      (key === loose && [...input.notified].some((k) => unknownShaKey(k) === loose));
+    if (!known && !keep.has(key) && !notes.some((note) => note.chatId === chatId && note.kind === 'failed')) {
+      notes.push({ chatId, kind: 'failed' });
+    }
+    keep.add(key);
+  }
+  // Keep a key while its commit is still red. A key recorded before its SHA was
+  // known becomes the SHA that arrives (even while the owner is working and
+  // nothing shows), so the owner going idle on that commit is not news.
+  const notified = new Set<string>();
+  for (const key of [...input.notified, ...keep]) {
+    if (input.ci.active.has(key)) notified.add(key);
+    else if (key === unknownShaKey(key)) {
+      for (const live of input.ci.active) if (unknownShaKey(live) === key) notified.add(live);
+    } else if (input.ci.active.has(unknownShaKey(key))) notified.add(key);
+  }
+  return { notes, notified };
+}

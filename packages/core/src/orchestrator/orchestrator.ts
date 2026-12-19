@@ -44,9 +44,10 @@ import {
   shouldAutoArchiveOnPrMerge,
   shouldPersistFetchedPrMeta,
   shouldStopRunOnPrRetarget,
+  prOwnerForSync,
   threadPrMetaPatch,
-  threadPrChecksFailedPatch,
 } from '../git/pr-merge-archive.js';
+import { persistPrChecksRead } from '../git/pr-checks-persist.js';
 import { ciChecksFailed } from '../git/pr-gates.js';
 import {
   runWorkspaceSetup,
@@ -3163,7 +3164,7 @@ export class Orchestrator {
       if (shouldStopRunOnPrRetarget(thread.prUrl, result.prUrl)) {
         this.stopDev(thread.id);
       }
-      const patch: Partial<Thread> = { prUrl: result.prUrl };
+      const patch: Partial<Thread> = { prUrl: result.prUrl, prOwnerThreadId: thread.id };
       try {
         const meta = await fetchPrMeta(thread.worktreePath, result.prUrl);
         if (meta?.title) patch.prTitle = meta.title;
@@ -3258,13 +3259,7 @@ export class Orchestrator {
       if (!checks) continue;
       const live = this.requireThread(thread.id);
       const failed = ciChecksFailed(checks);
-      const siblings = threadsSharingWorktree(live.worktreePath);
-      const targets = siblings.length > 0 ? siblings : [live];
-      for (const t of targets) {
-        const patch = threadPrChecksFailedPatch(t, failed);
-        if (Object.keys(patch).length === 0) continue;
-        updateThread(t.id, patch);
-      }
+      await persistPrChecksRead({ worktreePath: live.worktreePath, fallback: live, cwd, selector, failed });
       return checks;
     }
     return null;
@@ -3309,8 +3304,9 @@ export class Orchestrator {
     // PR identity/lifecycle is worktree-scoped — every live chat tab follows.
     const siblings = threadsSharingWorktree(thread.worktreePath);
     const targets = siblings.length > 0 ? siblings : [thread];
+    const ownerId = meta.url ? prOwnerForSync(targets, meta.url, thread) : undefined;
     for (const t of targets) {
-      const patch = threadPrMetaPatch(t, meta);
+      const patch = threadPrMetaPatch(t, meta, ownerId);
       if (Object.keys(patch).length === 0) continue;
       updateThread(t.id, patch);
     }

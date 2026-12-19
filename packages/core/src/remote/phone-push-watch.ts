@@ -1,5 +1,6 @@
-import { chatAttention, type Attention } from '../board/attention.js';
-import { attentionNotes, type AttentionNote } from '../board/attention-notes.js';
+import { chatAttention, ciAlertKey, prNonOwnerIds, type Attention } from '../board/attention.js';
+import { attentionNotes, ciAlertNotes, type AttentionNote, type CiAlertSnapshot } from '../board/attention-notes.js';
+import { isOpenPrState } from '../board/pr-state.js';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { listThreads } from '../store/thread-store.js';
 import type { OrchestratorEvent } from '../types/thread.js';
@@ -9,11 +10,59 @@ import type { PushKind } from './push.js';
 /**
  * Every live chat's attention state. Seen marks are left out: the watchers
  * act on needs input, failed, and finished, none of which depend on them.
+ * Failing CI notifies once per workspace: only its PR owner turns failed.
  */
 export function liveAttentionStates(): Map<string, Attention> {
   const out = new Map<string, Attention>();
-  for (const thread of listThreads()) out.set(thread.id, chatAttention(thread).attention);
+  const threads = listThreads();
+  const nonOwners = prNonOwnerIds(threads);
+  for (const thread of threads) {
+    out.set(thread.id, chatAttention(thread, { prOwner: !nonOwners.has(thread.id) }).attention);
+  }
   return out;
+}
+
+/** Failing CI by (PR, head SHA), and which owner chats show it (`ciAlertNotes`). */
+export function liveCiAlerts(): CiAlertSnapshot {
+  const threads = listThreads();
+  const nonOwners = prNonOwnerIds(threads);
+  const active = new Set<string>();
+  const showing = new Map<string, string>();
+  for (const thread of threads) {
+    if (thread.prChecksFailed !== true || !isOpenPrState(thread.prUrl, thread.prState)) continue;
+    const key = ciAlertKey(thread);
+    active.add(key);
+    if (nonOwners.has(thread.id)) continue;
+    if (chatAttention(thread).cause === 'ci') showing.set(thread.id, key);
+  }
+  return { active, showing };
+}
+
+const NO_CI: CiAlertSnapshot = { active: new Set(), showing: new Map() };
+
+/**
+ * Attention changes since the last `flush`: chat states through
+ * `attentionNotes`, CI failures through `ciAlertNotes` (one note per PR and
+ * head commit). What is already showing when it starts is not news.
+ */
+export function createAttentionTracker(opts: {
+  states?: () => Map<string, Attention>;
+  ciAlerts?: () => CiAlertSnapshot;
+} = {}): { flush: (event: OrchestratorEvent | null) => AttentionNote[] } {
+  const read = opts.states ?? liveAttentionStates;
+  // Injected chat states (tests) carry no CI keys unless they inject those too.
+  const readCi = opts.ciAlerts ?? (opts.states ? () => NO_CI : liveCiAlerts);
+  let before: Map<string, Attention> = read();
+  let notified = new Set<string>(readCi().showing.values());
+  return {
+    flush(event) {
+      const changed = attentionNotes({ event, before, after: read() });
+      before = changed.next;
+      const ci = ciAlertNotes({ notes: changed.notes, ci: readCi(), notified });
+      notified = ci.notified;
+      return ci.notes;
+    },
+  };
 }
 
 /**
@@ -24,17 +73,16 @@ export function liveAttentionStates(): Map<string, Attention> {
 export function startAttentionWatch(opts: {
   onNotes: (notes: AttentionNote[], event: OrchestratorEvent | null) => void;
   states?: () => Map<string, Attention>;
+  ciAlerts?: () => CiAlertSnapshot;
   events?: (listener: (event: OrchestratorEvent) => void) => () => void;
   subscribe?: (notify: () => void) => () => void;
   debounceMs?: number;
 }): () => void {
-  const read = opts.states ?? liveAttentionStates;
-  let before: Map<string, Attention> = read();
+  const tracker = createAttentionTracker({ states: opts.states, ciAlerts: opts.ciAlerts });
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const flush = (event: OrchestratorEvent | null) => {
-    const { notes, next } = attentionNotes({ event, before, after: read() });
-    before = next;
+    const notes = tracker.flush(event);
     if (notes.length) opts.onNotes(notes, event);
   };
 

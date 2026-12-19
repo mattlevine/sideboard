@@ -1,7 +1,7 @@
 import type { ChatFollowUp } from '../threads/chat-follow-ups.js';
 import type { ThinkingEffort } from './thinking-effort.js';
 import type { AcpHarnessId } from './acp-harness-id.js';
-
+import type { PrAlertFields, PrHeadMeta } from './pr-alert.js';
 export { ACP_HARNESS_ID_VALUES, isAcpHarnessId, type AcpHarnessId } from './acp-harness-id.js';
 
 export type AgentKind = 'claude' | 'codex' | 'opencode' | 'brightsy' | 'cursor' | 'acp';
@@ -94,7 +94,7 @@ export interface ThreadAttachment {
 }
 
 /** Persisted chat record (product word: chat). One conversation tab. */
-export interface Thread {
+export interface Thread extends PrAlertFields {
   id: string;
   title: string;
   sourceType: SourceType;
@@ -412,7 +412,7 @@ export interface PrDetails {
 }
 
 /** PR lifecycle + mergeability for the sidebar pill (cheap GraphQL + local merge-tree). */
-export interface PrMeta {
+export interface PrMeta extends PrHeadMeta {
   number: number;
   title: string;
   url: string;
