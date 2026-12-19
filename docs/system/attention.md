@@ -17,11 +17,16 @@ First match wins.
 | `ready_for_review` | Ready for review | Your review is requested on its pull request, or the latest finished turn is unseen. Review requests come from the one shared review snapshot (`review-requested:@me`, `phone-review-prs.ts`): the desktop maps it to chats with `reviewRequestedChatIds`, the phone with each PR's `chatId`. |
 | `idle` | Idle | Nothing new. |
 
-**One owner per pull request** (decided 2026-12-18). A pull request belongs to the workspace (one checkout, one branch), not to a chat, so failing CI is one Needs you row, one red chat and one notification, however many chats share the checkout.
-- The PR fields (`prUrl`, `prState`, `prChecksFailed`, …) stay on every chat in the checkout: the PR syncs (`threadPrMetaPatch`, `threadPrChecksFailedPatch`) write all siblings, and every chat shows the quiet PR label.
-- Attention picks the owner when it reads them: `prOwnerOf` / `prNonOwnerIds` (`board/attention.ts`). The owner is the oldest live chat in the checkout that is not a review chat (the Review tab, or one opened by `request_review`). Forks and new chat tabs are younger, so the worker the PR came from wins. With only review chats, the oldest; when the owner is archived, the next chat takes over.
+**One owner per pull request** (decided 2026-12-18). A pull request is one fact, not one per chat, so failing CI is one Needs you row, one red chat and one notification, however many chats carry it.
+- The PR fields (`prUrl`, `prState`, `prChecksFailed`, `prHeadSha`, `prOwnerThreadId`, …) stay on every chat in the checkout: the PR syncs (`threadPrMetaPatch`, `threadPrChecksFailedPatch`) write all siblings, and every chat shows the quiet PR label.
+- **Grouping.** Chats are grouped by PR identity (`prIdentity`: `owner/repo#number`), not by checkout, so a fork into another worktree that kept the URL is the same PR. A chat without a PR URL has no CI alert and is never in a group, so it is never the owner.
+- **Owner** (`prOwnerOf`, `board/attention.ts`), among the live chats that carry the PR:
+  1. The recorded owner, `prOwnerThreadId`. Land sets it to the chat that landed. When the PR sync first sees a URL on a checkout, `prOwnerForSync` (`git/pr-merge-archive.ts`) keeps an owner already recorded on a chat carrying it; else the chat whose transcript most recently shows the URL (its turn ran `gh pr create`); else the chat that triggered the sync, unless it is a review chat. New chat tabs copy it.
+  2. Else the oldest live chat that is not a review chat (the Review tab, or one opened by `request_review`). Forks and tabs are younger, so the worker wins.
+  3. Else the oldest live chat. An archived owner, or one that no longer carries the PR, is skipped.
 - Every other chat passes `prOwner: false` to `chatAttention`, so its CI is the label, not a state. Its own error, crash or question still counts.
-- Callers: `listNeedsYouChats` (Needs you and the dock badge), `liveAttentionStates` (desktop notifications and phone pushes), the phone list (`phone-chats.ts`), the desktop's `chatAttentionView` and org chart via `isPrOwnerChat` (`renderer/lib/pr-owner-chats.ts`, set from the thread list before it renders), and the CI wake (`github-edge-watch.ts`), which already wakes once per PR URL and names the owner's chat.
+- Callers: `listNeedsYouChats` (Needs you and the dock badge), the attention watch (desktop notifications and phone pushes, below), the phone list (`phone-chats.ts`), the desktop's `chatAttentionView` and org chart via `isPrOwnerChat` (`renderer/lib/pr-owner-chats.ts`, set from the thread list before it renders), and the CI wake (`github-edge-watch.ts`), which wakes once per PR and names the owner's chat.
+- **One alert per (PR, head SHA)** (`ciAlertKey`). `prHeadSha` is the PR's `headRefOid`, read with the checks. The orchestrator wake latches each failing PR with its SHA (`ciFailedSha` in `github-edge-watch.json`). Notifications go through `ciAlertNotes`. In both, a new failing commit while CI is already red alerts once more. The owner going working → idle on the same failing commit does not, and neither does a change of owner. Green then red again on the same commit (a re-run) is a new failure.
 - Why not store PR state once per workspace: a thread is the only record the store, the phone and the renderer share, and a workspace record would be a second source the syncs could drift from. Keeping the fields and choosing the owner in one pure function leaves one place to change.
 
 **Unseen.** A turn is unseen when the chat's newest agent message is later than the chat's seen mark, and the chat is not running. Marks live in `chat-seen.json` in the app data directory (`store/chat-seen.ts`). They are kept in their own file, not on the thread record, so marking a chat never races a turn rewriting that record and never bumps `updatedAt`.
@@ -109,7 +114,9 @@ Stripes use the same colors: amber for needs input and red for failed, on sideba
 - `needs_input` and `failed` when a chat enters that state. A state already showing is not repeated.
 - `finished` for a clean turn end, unless the chat now needs input or failed. A turn the person stopped (`routineStop`) is not news.
 
-`startAttentionWatch()` runs that comparison on turn events and on thread file changes. Two consumers use it:
+Failing CI is not a chat-state change: `ciAlertNotes()` drops a CI-caused `failed` note and notes the owner once per (PR, head SHA) instead (see One owner per pull request).
+
+`startAttentionWatch()` runs both (`createAttentionTracker`) on turn events and on thread file changes. Two consumers use it:
 - **Phone pushes** (`startPhonePushWatch`): `needs_input` is sent as the push kind `needs_you`.
 - **Desktop notifications** (`apps/desktop/src/main/attention-notify.ts`):
   - Needs input and failed notify unless you are looking at that chat. Finished notifies only while Sideboard is in the background.

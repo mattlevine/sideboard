@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { liveAttentionStates } from '../remote/phone-push-watch.js';
+import { createAttentionTracker, liveAttentionStates } from '../remote/phone-push-watch.js';
 import { createEmptyThread, updateThread, writeThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
-import { chatAttention, prNonOwnerIds, prOwnerOf } from './attention.js';
+import { chatAttention, prIdentity, prNonOwnerIds, prOwnerOf } from './attention.js';
 import { attentionNotes } from './attention-notes.js';
 import { listNeedsYouChats } from './home-board.js';
 
@@ -70,7 +70,7 @@ describe('PR owner', () => {
     expect(prNonOwnerIds([chat('solo', '2026-12-01T00:00:00.000Z')]).size).toBe(0);
   });
 
-  it('groups by checkout, so a trailing slash is the same workspace', () => {
+  it('a trailing slash on the checkout path is still the same PR', () => {
     const a = chat('a', '2026-12-01T00:00:00.000Z', { worktreePath: '/wt/one/' });
     const b = chat('b', '2026-12-01T00:00:01.000Z', { worktreePath: '/wt/one' });
     expect([...prNonOwnerIds([a, b])]).toEqual(['b']);
@@ -81,6 +81,49 @@ describe('PR owner', () => {
     expect(chatAttention(t).attention).toBe('failed');
     expect(chatAttention(t, { prOwner: false }).attention).toBe('idle');
     expect(chatAttention({ ...t, status: 'error', lastError: 'boom' }, { prOwner: false })).toMatchObject({ attention: 'failed', cause: 'error' });
+  });
+});
+
+describe('PR owner: the chat that opened or adopted the PR', () => {
+  it('prefers the recorded owner over an older worker', () => {
+    const base = { prChecksFailed: true, prOwnerThreadId: 'newer' };
+    const ws = [chat('older', '2026-12-01T00:00:00.000Z', base), chat('newer', '2026-12-01T00:05:00.000Z', base)];
+    expect(prOwnerOf(ws)?.id).toBe('newer');
+    expect(listNeedsYouChats(ws).map((r) => r.thread.id)).toEqual(['newer']);
+  });
+
+  it('never picks a chat that does not carry the PR: the alert stays on the one that does', () => {
+    const older = chat('older', '2026-12-01T00:00:00.000Z', { prUrl: null, prState: null });
+    const newer = chat('newer', '2026-12-01T00:05:00.000Z', { prChecksFailed: true });
+    expect(listNeedsYouChats([older, newer]).map((r) => r.thread.id)).toEqual(['newer']);
+  });
+
+  it('ignores a recorded owner that is archived or no longer carries the PR', () => {
+    const base = { prChecksFailed: true, prOwnerThreadId: 'gone' };
+    const ws = [
+      chat('gone', '2026-12-01T00:00:00.000Z', { ...base, status: 'archived' }),
+      chat('worker', '2026-12-01T00:01:00.000Z', base),
+      chat('tab', '2026-12-01T00:02:00.000Z', base),
+    ];
+    expect(prOwnerOf(ws)?.id).toBe('worker');
+  });
+});
+
+describe('PR owner: one PR across checkouts', () => {
+  it('a fork into another worktree that kept the PR URL is the same PR: one row', () => {
+    const worker = chat('worker', '2026-12-01T00:00:00.000Z', { worktreePath: '/wt/one', prChecksFailed: true });
+    const fork = chat('fork', '2026-12-01T00:05:00.000Z', {
+      worktreePath: '/wt/fork',
+      prUrl: `${PR}/`,
+      prChecksFailed: true,
+    });
+    expect(listNeedsYouChats([worker, fork]).map((r) => r.thread.id)).toEqual(['worker']);
+    expect([...prNonOwnerIds([worker, fork])]).toEqual(['fork']);
+  });
+
+  it('reads PR identity as owner/repo#number', () => {
+    expect(prIdentity('https://github.com/Acme/App/pull/7/files#diff')).toBe('acme/app#7');
+    expect(prIdentity('  ')).toBe('');
   });
 });
 
@@ -150,5 +193,51 @@ describe('notifications: one failed note per pull request', () => {
     for (const id of [worker.id, review.id, fork.id]) updateThread(id, { prChecksFailed: false });
     const after = liveAttentionStates();
     expect([...after.values()].some((state) => state === 'failed')).toBe(false);
+  });
+
+  it('alerts once per (PR, head SHA): not when the owner goes working → idle, not when the owner changes, again for a new failing commit', () => {
+    const fields = {
+      sourceType: 'branch' as const,
+      sourceRef: 'feature',
+      branchName: 'feature',
+      worktreePath: join(dataDir, 'wt'),
+      repoPath: '/tmp/sideboard',
+      agent: 'claude' as const,
+      prUrl: PR,
+      prState: 'OPEN',
+    };
+    const worker = createEmptyThread({ ...fields, title: 'worker' });
+    writeThread({ ...worker, createdAt: '2026-01-01T00:00:00.000Z', prHeadSha: 'aaa' });
+    const review = createEmptyThread({ ...fields, title: 'Review' });
+    writeThread({ ...review, createdAt: '2025-01-01T00:00:00.000Z', prHeadSha: 'aaa' });
+    const fork = createEmptyThread({ ...fields, title: 'Arsenal' });
+    writeThread({ ...fork, createdAt: '2027-01-01T00:00:00.000Z', prHeadSha: 'aaa' });
+    const all = [worker.id, review.id, fork.id];
+    const tracker = createAttentionTracker();
+    const failedNotes = () => tracker.flush(null).filter((n) => n.kind === 'failed').map((n) => n.chatId);
+
+    for (const id of all) updateThread(id, { prChecksFailed: true });
+    expect(failedNotes()).toEqual([worker.id]);
+
+    // The worker picks up the fix and stops without pushing: the same failing commit.
+    updateThread(worker.id, { status: 'running' });
+    expect(failedNotes()).toEqual([]);
+    updateThread(worker.id, { status: 'idle' });
+    expect(failedNotes()).toEqual([]);
+
+    // The owner is archived; the fork now speaks for the PR. Same commit: no new alert.
+    updateThread(worker.id, { status: 'archived' });
+    expect(failedNotes()).toEqual([]);
+
+    // A new commit that fails too, while CI never went green: one more alert.
+    for (const id of all) updateThread(id, { prHeadSha: 'bbb' });
+    expect(failedNotes()).toEqual([fork.id]);
+    expect(failedNotes()).toEqual([]);
+
+    // Green, then red again on the same commit (a re-run): that is a new failure.
+    for (const id of all) updateThread(id, { prChecksFailed: false });
+    expect(failedNotes()).toEqual([]);
+    for (const id of all) updateThread(id, { prChecksFailed: true });
+    expect(failedNotes()).toEqual([fork.id]);
   });
 });

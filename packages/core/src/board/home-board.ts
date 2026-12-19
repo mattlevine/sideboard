@@ -331,7 +331,7 @@ type NeedsYouThread = Pick<
   Thread,
   'id' | 'title' | 'status' | 'sourceType' | 'repoPath' | 'parentThreadId' | 'createdAt' | 'quotaContinuationIds'
   | 'agentBlock' | 'dismissedQuestionSignature' | 'lastError' | 'updatedAt' | 'subOrchestrator'
-  | 'prUrl' | 'prState' | 'prChecksFailed' | 'worktreePath' | 'reviewRequestedBy'
+  | 'prUrl' | 'prState' | 'prChecksFailed' | 'worktreePath' | 'reviewRequestedBy' | 'prOwnerThreadId'
 > & {
   messages?: Thread['messages'];
 };

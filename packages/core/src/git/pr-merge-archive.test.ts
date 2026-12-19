@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   normalizePrState,
+  prOwnerForSync,
   shouldAutoArchiveOnPrMerge,
   shouldPersistFetchedPrMeta,
   shouldStopRunOnPrRetarget,
@@ -195,5 +196,32 @@ describe('shouldPersistFetchedPrMeta', () => {
         headPrUrl: null,
       }),
     ).toBe(true);
+  });
+});
+
+describe('prOwnerForSync', () => {
+  const URL = 'https://github.com/acme/app/pull/7';
+  const t = (id: string, createdAt: string, over: Record<string, unknown> = {}) =>
+    ({ id, title: id, status: 'idle', createdAt, prUrl: null, messages: [], ...over }) as never;
+
+  it('a new PR on the checkout belongs to the chat whose turn printed its URL', () => {
+    const worker = t('worker', '2026-12-01T00:00:00.000Z');
+    const tab = t('tab', '2026-12-01T00:05:00.000Z', {
+      messages: [{ role: 'agent', text: `Opened ${URL} as a draft.`, ts: '2026-12-01T00:06:00.000Z' }],
+    });
+    expect(prOwnerForSync([worker, tab], URL, worker)).toBe('tab');
+  });
+
+  it('with no mention, the chat that synced it, unless that is a review chat', () => {
+    const worker = t('worker', '2026-12-01T00:00:00.000Z');
+    const review = t('review', '2026-12-01T00:01:00.000Z', { title: 'Review' });
+    expect(prOwnerForSync([worker, review], URL, worker)).toBe('worker');
+    expect(prOwnerForSync([worker, review], URL, review)).toBeNull();
+  });
+
+  it('keeps an owner already recorded on a chat that carries the PR', () => {
+    const lander = t('lander', '2026-12-01T00:05:00.000Z', { prUrl: URL, prOwnerThreadId: 'lander' });
+    const worker = t('worker', '2026-12-01T00:00:00.000Z');
+    expect(prOwnerForSync([worker, lander], URL, worker)).toBe('lander');
   });
 });

@@ -928,7 +928,7 @@ export async function getPrMeta(
     'view',
     selector,
     '--json',
-    'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,isInMergeQueue,mergeStateStatus,mergeable,author,reviewRequests,labels',
+    'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,isInMergeQueue,mergeStateStatus,mergeable,author,reviewRequests,labels',
   ];
   if (slug) viewArgs.push('--repo', slug);
   let { stdout, exitCode, stderr } = await gh(viewArgs, cwd, { reject: false });
@@ -938,7 +938,7 @@ export async function getPrMeta(
       'view',
       selector,
       '--json',
-      'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,mergeStateStatus,mergeable,author,reviewRequests,labels',
+      'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,mergeStateStatus,mergeable,author,reviewRequests,labels',
     ];
     if (slug) retry.push('--repo', slug);
     ({ stdout, exitCode, stderr } = await gh(retry, cwd, { reject: false }));
@@ -984,7 +984,25 @@ export async function getPrMeta(
       authorLogin: author.login?.trim() || null,
       reviewerLogins: humanReviewerLogins(view.reviewRequests),
       labels: labelNames(view.labels),
+      headSha: typeof view.headRefOid === 'string' && view.headRefOid ? view.headRefOid : null,
     };
+  } catch {
+    return null;
+  }
+}
+
+/** The PR's head commit (`headRefOid`), or null when it cannot be read. */
+export async function getPrHeadSha(cwd: string, selector: string): Promise<string | null> {
+  const origin = await resolveOriginRemote(cwd);
+  if (origin?.forge === 'entire' || origin?.forge === 'cursor') return null;
+  const slug = await resolveGithubRepoSlug(cwd);
+  const args = ['pr', 'view', selector, '--json', 'headRefOid'];
+  if (slug) args.push('--repo', slug);
+  const { stdout, exitCode } = await gh(args, cwd, { reject: false });
+  if (exitCode !== 0 || !stdout.trim()) return null;
+  try {
+    const sha = (JSON.parse(stdout) as { headRefOid?: unknown }).headRefOid;
+    return typeof sha === 'string' && sha ? sha : null;
   } catch {
     return null;
   }

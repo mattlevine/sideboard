@@ -38,6 +38,8 @@ function harness(init?: {
   let failSend = false;
   const cards = init?.cards ?? [];
   const failed = init?.failed ?? new Map<string, boolean | null>();
+  /** Head SHA per PR. When set, the fetch reports `{ failed, headSha }`. */
+  const shas = new Map<string, string>();
   const reviews = init?.reviews ?? new Map<string, GithubEdgeReviewRow[] | null>([['/repo', []]]);
   const parents = init?.parents ?? new Map<string, string | null>([['card', 'parent']]);
   let designated = init?.designated === undefined ? 'global' : init.designated;
@@ -50,7 +52,9 @@ function harness(init?: {
     listCiCards: () => cards,
     fetchCiFailed: async (row) => {
       fetches.push(row.prUrl);
-      return failed.has(row.prUrl) ? failed.get(row.prUrl)! : false;
+      const value = failed.has(row.prUrl) ? failed.get(row.prUrl)! : false;
+      const headSha = shas.get(row.prUrl);
+      return value != null && headSha ? { failed: value, headSha } : value;
     },
     listRepoPaths: () => [...reviews.keys()],
     listReviewRequested: async (repoPath) => {
@@ -97,6 +101,7 @@ function harness(init?: {
     },
     cards,
     failed,
+    shas,
     reviews,
     parents,
   };
@@ -170,6 +175,27 @@ describe('github edge watch', () => {
     env.failed.set(PR, false);
     expect((await pollGithubEdges(env.deps)).fired).toBe(0);
     expect(env.snapshot().ciFailed).toEqual([]);
+  });
+
+  it('a new failing commit while CI is already red wakes once more; the same commit does not', async () => {
+    const env = harness();
+    env.cards.push(card(PR));
+    env.shas.set(PR, 'aaa');
+    await pollGithubEdges(env.deps);
+    env.failed.set(PR, true);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    // A fix that still fails: CI never went green, and it is inside the flap cooldown.
+    env.advance(60_000);
+    env.shas.set(PR, 'bbb');
+    expect((await pollGithubEdges(env.deps)).fired).toBe(1);
+    expect(env.sends).toHaveLength(2);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    // The same failing commit after a read that could not see the SHA stays quiet.
+    env.shas.delete(PR);
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
+    env.shas.set(PR, 'bbb');
+    expect((await pollGithubEdges(env.deps)).fired).toBe(0);
   });
 
   it('retries a wake that failed to queue and does not retry a cooldown flap', async () => {

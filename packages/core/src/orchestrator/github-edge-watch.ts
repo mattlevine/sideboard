@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prNonOwnerIds } from '../board/attention.js';
 import { ciChecksFailed } from '../git/pr-gates.js';
-import { threadPrChecksFailedPatch } from '../git/pr-merge-archive.js';
+import { persistPrChecksRead } from '../git/pr-checks-persist.js';
 import { getPrCiChecks, listPrs } from '../git/worktree.js';
 import { isThisProcessDesktopHost } from '../store/desktop-host.js';
 import {
@@ -14,8 +14,7 @@ import {
 import { isCloudCoordinatorThread, isGlobalThread, isOrchestratorThread, listGlobalThreads } from '../store/global-workspace.js';
 import { appDataDir } from '../store/paths.js';
 import { writePrivateFile } from '../store/private-file.js';
-import { listThreads, readThread, updateThread } from '../store/thread-store.js';
-import { threadsSharingWorktree } from '../threads/chat-tabs.js';
+import { listThreads, readThread } from '../store/thread-store.js';
 import { connectedOrchestrator } from './orchestrator-ancestor.js';
 import type { Thread } from '../types/thread.js';
 import {
@@ -25,6 +24,7 @@ import {
   commitGithubEdgeSnapshot,
   diffGithubEdges,
   emptyGithubEdgeSnapshot,
+  latchedCiShas,
   formatGithubEdgePrompt,
   githubEdgeSnapshotKey,
   mergeCiLatch,
@@ -32,6 +32,7 @@ import {
   normalizePrUrl,
   pickDesignatedOrchestratorId,
   routeGithubEdges,
+  unlatchNewFailingCommits,
   type GithubEdge,
   type GithubEdgeReviewLatch,
   type GithubEdgeSnapshot,
@@ -52,6 +53,11 @@ export interface GithubEdgeCiCard {
   owner?: boolean;
 }
 
+export interface GithubEdgeCiRead {
+  failed: boolean;
+  headSha?: string | null;
+}
+
 export interface GithubEdgeReviewRow {
   prUrl: string;
   title: string;
@@ -62,8 +68,12 @@ export interface GithubEdgeReviewRow {
 export interface GithubEdgeWatchDeps {
   enabled(): boolean;
   listCiCards(): GithubEdgeCiCard[];
-  /** `null` means the fetch failed — keep the previous latch for that PR. */
-  fetchCiFailed(card: GithubEdgeCiCard): Promise<boolean | null>;
+  /**
+   * `null` means the fetch failed — keep the previous latch for that PR. With
+   * `headSha`, a failure is keyed by (PR, head commit): a new failing commit
+   * while CI is already red wakes again.
+   */
+  fetchCiFailed(card: GithubEdgeCiCard): Promise<boolean | GithubEdgeCiRead | null>;
   listRepoPaths(): string[];
   /** `null` means this repo's list failed. */
   listReviewRequested(repoPath: string): Promise<GithubEdgeReviewRow[] | null>;
@@ -164,23 +174,30 @@ export async function pollGithubEdges(
   const unknown: string[] = [];
   const observed: string[] = [];
   const failingSubjects = new Map<string, GithubEdgeSubject>();
+  /** Head commit of each failing PR, when the read knew it. */
+  const failingSha = new Map<string, string>();
   for (const card of cards.values()) {
     const prUrl = normalizePrUrl(card.prUrl);
-    let failed: boolean | null;
+    let read: boolean | GithubEdgeCiRead | null;
     try {
-      failed = await deps.fetchCiFailed(card);
+      read = await deps.fetchCiFailed(card);
     } catch {
-      failed = null;
+      read = null;
     }
-    if (failed == null) {
+    if (read == null) {
       unknown.push(prUrl);
       continue;
     }
     observed.push(prUrl);
+    const failed = typeof read === 'boolean' ? read : read.failed;
     if (!failed) continue;
     failing.push(prUrl);
     failingSubjects.set(prUrl, subjectFromCard(card, prUrl));
+    const sha = typeof read === 'boolean' ? '' : read.headSha?.trim() ?? '';
+    if (sha) failingSha.set(prUrl, sha);
   }
+  // Still red on a new commit: a new failure (key: PR + head SHA).
+  const { newCommit, prevForDiff } = unlatchNewFailingCommits(prev, failingSha);
   // A baseline read that failed still counts as "already red" so the next
   // success does not wake. A later green read drops that latch.
   const ciUrls = mergeCiLatch(
@@ -241,7 +258,7 @@ export async function pollGithubEdges(
   const seenCi = new Set((prev.ciSeen ?? []).map((url) => normalizePrUrl(url)).filter(Boolean));
   const freshCi = new Set(prev.primed ? observed.filter((url) => !seenCi.has(url)) : []);
   const ciForDiff = ciFailed.filter((subject) => !freshCi.has(subject.prUrl));
-  const edges = diffGithubEdges({ prev, ciFailed: ciForDiff, reviewRequested, now });
+  const edges = diffGithubEdges({ prev: prevForDiff, ciFailed: ciForDiff, reviewRequested, now });
   const delivered = prev.primed && edges.length ? await deliverGithubEdges(edges, deps) : [];
   const freshFailing = [...freshCi].filter((url) => failing.includes(url));
   const prevForCommit =
@@ -284,10 +301,12 @@ export async function pollGithubEdges(
       ...observed,
     ]),
   ].sort();
+  const ciFailedSha = latchedCiShas({ prev, committed, failingSha, newCommit, delivered });
   const next = {
     ...committed,
     ...(reviewReposSeen.length ? { reviewReposSeen } : {}),
     ...(ciSeen.length ? { ciSeen } : {}),
+    ...(Object.keys(ciFailedSha).length ? { ciFailedSha } : {}),
   };
   if (githubEdgeSnapshotKey(prev) !== githubEdgeSnapshotKey(next)) deps.save(next);
   return { fired: delivered.length, primed: next.primed };
@@ -385,30 +404,22 @@ function listLiveRepoPaths(): string[] {
   return [...new Set(liveWorktreeThreads().map((thread) => thread.repoPath.trim()).filter(Boolean))];
 }
 
-async function fetchCiFailedFromGh(card: GithubEdgeCiCard): Promise<boolean | null> {
+async function fetchCiFailedFromGh(card: GithubEdgeCiCard): Promise<GithubEdgeCiRead | null> {
   try {
     const checks = await getPrCiChecks(card.worktreePath, card.prUrl);
     if (!checks) return null;
     const failed = ciChecksFailed(checks);
-    persistChecksFailed(card, failed);
-    return failed;
+    // The edge still wakes from this poll's own read if a chat write fails.
+    const headSha = await persistPrChecksRead({
+      worktreePath: card.worktreePath,
+      fallback: readThread(card.threadId),
+      cwd: card.worktreePath,
+      selector: card.prUrl,
+      failed,
+    });
+    return { failed, headSha };
   } catch {
     return null;
-  }
-}
-
-function persistChecksFailed(card: GithubEdgeCiCard, failed: boolean): void {
-  const siblings = threadsSharingWorktree(card.worktreePath);
-  const self = readThread(card.threadId);
-  const targets = siblings.length > 0 ? siblings : self ? [self] : [];
-  for (const thread of targets) {
-    const patch = threadPrChecksFailedPatch(thread, failed);
-    if (Object.keys(patch).length === 0) continue;
-    try {
-      updateThread(thread.id, patch);
-    } catch {
-      // The edge still wakes from this poll's own snapshot.
-    }
   }
 }
 
