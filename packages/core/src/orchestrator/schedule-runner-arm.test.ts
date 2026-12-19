@@ -232,6 +232,40 @@ describe('schedule runner arming', () => {
     expect(after.nextRunAt).toBe('2026-12-18T08:00:00.000Z');
   });
 
+  it('Run now just after an early due fire does not bring that occurrence back', async () => {
+    const { store, runner } = await load();
+    const schedule = dailyReview(store);
+    const fires: string[] = [];
+    runner.setScheduleFireHooks({
+      findThread: (id) => chat(id),
+      send: async () => chat('unused'),
+      startOrchestration: async () => {
+        fires.push(new Date().toISOString());
+        return chat(`run-${fires.length}`, { messages: [{ role: 'user' } as Thread['messages'][number]] });
+      },
+      discardChat: async () => {},
+    });
+    runner.armSchedules();
+    // 07:59:59.100: the due timer fires 900 ms early and finishes at once.
+    vi.setSystemTime(new Date(Date.now() - 900));
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(fires).toEqual(['2026-12-17T07:59:59.100Z']);
+    const fired = store.getSchedule(schedule.id)!;
+    expect(fired.pendingRun).toBeNull();
+    expect(fired.nextRunAt).toBe('2026-12-18T08:00:00.000Z');
+
+    // 07:59:59.500, before the re-arm: Run now.
+    await vi.advanceTimersByTimeAsync(400);
+    const manual = await runner.fireSchedule(schedule.id);
+    expect(fires).toEqual(['2026-12-17T07:59:59.100Z', '2026-12-17T07:59:59.500Z']);
+    expect(manual.nextRunAt).toBe('2026-12-18T08:00:00.000Z');
+
+    // Today's 08:00 already fired: no third chat.
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fires).toHaveLength(2);
+    expect(store.getSchedule(schedule.id)!.nextRunAt).toBe('2026-12-18T08:00:00.000Z');
+  });
+
   it('Run now in the second before a due occurrence does not skip it', async () => {
     const { store, runner } = await load();
     const schedule = dailyReview(store);

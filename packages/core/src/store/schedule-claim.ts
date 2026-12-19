@@ -3,8 +3,8 @@ import { computeNextRunAt } from './schedule-when.js';
 
 /**
  * Claim the due occurrence before any slow work: advance `nextRunAt` (a one-shot
- * turns off) and stamp `pendingRun`. `recordScheduleRun` with the same
- * `firedAt` keeps that next run and clears the claim.
+ * turns off) and stamp `pendingRun`. `recordScheduleRun` keeps that next run
+ * and clears the claim.
  *
  * `dueAt` is the occurrence a due timer is firing. The timer may fire up to a
  * second before it by the wall clock, so the next run is computed from the
@@ -19,17 +19,32 @@ export function claimScheduleRun(
   dueAt: Date | null = null,
 ): ScheduledTask {
   const stamp = at.toISOString();
-  const from = dueAt && dueAt.getTime() > at.getTime() ? dueAt : at;
   const next = editScheduleRow(id, (prev) => ({
     ...prev,
     enabled: prev.when.kind === 'once' ? false : prev.enabled,
-    nextRunAt:
-      prev.when.kind === 'once' ? prev.nextRunAt : computeNextRunAt(prev.when, from).toISOString(),
+    nextRunAt: claimedNextRunAt(prev, at, dueAt),
     pendingRun: { at: stamp, pid, threadId: null },
     updatedAt: stamp,
   }));
   if (!next) throw new Error(`Automation not found: ${id}`);
   return next;
+}
+
+/**
+ * The next run a claim writes. A clock job (cron, weekly) never moves back
+ * before its stored next run: when an early due fire already moved past today's
+ * occurrence, a Run now a moment later must not bring it back to fire again.
+ * When the stored run is not later, this is the run computed from the fire, so
+ * an early Run now still leaves the next due occurrence in place. An interval
+ * job restarts its interval from the fire.
+ */
+function claimedNextRunAt(prev: ScheduledTask, at: Date, dueAt: Date | null): string {
+  if (prev.when.kind === 'once') return prev.nextRunAt;
+  const from = dueAt && dueAt.getTime() > at.getTime() ? dueAt : at;
+  const next = computeNextRunAt(prev.when, from);
+  const clock = prev.when.kind === 'cron' || prev.when.kind === 'weekly';
+  const stored = new Date(prev.nextRunAt).getTime();
+  return clock && stored > next.getTime() ? prev.nextRunAt : next.toISOString();
 }
 
 /** Remember the fresh chat a claimed fire opened, so a crash can clean it up. */

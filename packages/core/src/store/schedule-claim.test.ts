@@ -52,6 +52,28 @@ describe('schedule claim', () => {
     expect(store.recordScheduleRun(id, { firedAt }).nextRunAt).toBe('2026-12-17T08:00:00.000Z');
   });
 
+  it('never moves a clock job back before an occurrence an earlier claim moved past', async () => {
+    const { store, claim, id } = await setup();
+    const due = new Date('2026-12-17T08:00:00.000Z');
+    claim.claimScheduleRun(id, new Date('2026-12-17T07:59:59.100Z'), process.pid, due);
+    store.recordScheduleRun(id, { firedAt: new Date('2026-12-17T07:59:59.100Z') });
+    // Run now a moment later, still before 08:00 by the clock.
+    const manual = claim.claimScheduleRun(id, new Date('2026-12-17T07:59:59.500Z'));
+    expect(manual.nextRunAt).toBe('2026-12-18T08:00:00.000Z');
+    expect(store.recordScheduleRun(id, { firedAt: new Date('2026-12-17T07:59:59.500Z') }).nextRunAt).toBe(
+      '2026-12-18T08:00:00.000Z',
+    );
+  });
+
+  it('restarts an interval job from a manual run', async () => {
+    const store = await import('./schedules.js');
+    const claim = await import('./schedule-claim.js');
+    const row = store.createSchedule({ prompt: 'Poll', when: { kind: 'every', every: '1h' }, createdBy: 'ui' });
+    expect(row.nextRunAt).toBe('2026-12-17T08:00:00.000Z');
+    const manual = claim.claimScheduleRun(row.id, new Date('2026-12-17T07:30:00.000Z'));
+    expect(manual.nextRunAt).toBe('2026-12-17T08:30:00.000Z');
+  });
+
   it('computes from the fire time when the due fire is late', async () => {
     const { claim, id } = await setup();
     const claimed = claim.claimScheduleRun(
