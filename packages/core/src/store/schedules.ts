@@ -451,6 +451,20 @@ export function postponeSchedule(id: string, at: Date = new Date()): ScheduledTa
   return next;
 }
 
+/**
+ * The next run after a recorded fire: computed from `firedAt`. A claimed run
+ * keeps the claim's next run when it is later: the claim moved past the
+ * occurrence a due timer fired, which may be after `firedAt`, and recording
+ * must not pull it back to fire that occurrence again.
+ */
+function nextRunAfterRecord(prev: ScheduledTask, firedAt: Date): string {
+  const computed = computeNextRunAt(prev.when, firedAt);
+  const stored = prev.pendingRun ? new Date(prev.nextRunAt).getTime() : Number.NaN;
+  return Number.isNaN(stored) || stored <= computed.getTime()
+    ? computed.toISOString()
+    : prev.nextRunAt;
+}
+
 export function recordScheduleRun(
   id: string,
   result: {
@@ -473,9 +487,7 @@ export function recordScheduleRun(
     ...prev,
     enabled: prev.when.kind === 'once' ? false : prev.enabled,
     nextRunAt:
-      prev.when.kind === 'once'
-        ? prev.nextRunAt
-        : computeNextRunAt(prev.when, firedAt).toISOString(),
+      prev.when.kind === 'once' ? prev.nextRunAt : nextRunAfterRecord(prev, firedAt),
     lastRunAt: at,
     lastThreadId:
       result.lastThreadId !== undefined ? result.lastThreadId : prev.lastThreadId,

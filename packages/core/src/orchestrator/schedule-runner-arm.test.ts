@@ -161,6 +161,99 @@ describe('schedule runner arming', () => {
     await realTick();
   });
 
+  /**
+   * The due timer runs on a monotonic clock, so Date.now() can read just before
+   * the occurrence when it fires (the runner accepts up to 1 s early). That fire
+   * must still move the job past the occurrence it is firing.
+   */
+  for (const earlyMs of [80, 900]) {
+    it(`fires a daily job once when its timer fires ${earlyMs} ms early, and arms tomorrow`, async () => {
+      const { store, runner } = await load();
+      const schedule = dailyReview(store);
+      const fires: string[] = [];
+      runner.setScheduleFireHooks({
+        findThread: (id) => chat(id),
+        send: async () => chat('unused'),
+        startOrchestration: async () => {
+          fires.push(new Date().toISOString());
+          return chat(`run-${fires.length}`, { messages: [{ role: 'user' } as Thread['messages'][number]] });
+        },
+        discardChat: async () => {},
+      });
+      runner.armSchedules(); // At 07:00 the 08:00 timer waits one hour.
+      // The wall clock lags the timer: when it fires, Date.now() reads just before 08:00.
+      vi.setSystemTime(new Date(Date.now() - earlyMs));
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(fires).toEqual([new Date(Date.parse('2026-12-17T08:00:00.000Z') - earlyMs).toISOString()]);
+
+      // Minutes later: still one run, and the next one is tomorrow's.
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      const after = store.getSchedule(schedule.id)!;
+      expect(fires).toHaveLength(1);
+      expect(after.runs).toHaveLength(1);
+      expect(after.pendingRun).toBeNull();
+      expect(after.nextRunAt).toBe('2026-12-18T08:00:00.000Z');
+
+      // Tomorrow's occurrence fires once.
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(fires).toHaveLength(2);
+      expect(store.getSchedule(schedule.id)!.nextRunAt).toBe('2026-12-19T08:00:00.000Z');
+    });
+  }
+
+  it('Run now before a due occurrence leaves that occurrence to fire once', async () => {
+    const { store, runner } = await load();
+    const schedule = dailyReview(store);
+    const fires: string[] = [];
+    runner.setScheduleFireHooks({
+      findThread: (id) => chat(id),
+      send: async () => chat('unused'),
+      startOrchestration: async () => {
+        fires.push(new Date().toISOString());
+        return chat(`run-${fires.length}`, { messages: [{ role: 'user' } as Thread['messages'][number]] });
+      },
+      discardChat: async () => {},
+    });
+    runner.armSchedules();
+
+    // Run now at 07:30: one run, and 08:00 is still the next run.
+    vi.setSystemTime(new Date('2026-12-17T07:30:00.000Z'));
+    const manual = await runner.fireSchedule(schedule.id);
+    expect(fires).toEqual(['2026-12-17T07:30:00.000Z']);
+    expect(manual.nextRunAt).toBe('2026-12-17T08:00:00.000Z');
+
+    // 08:00 fires once, even when its timer fires 80 ms early.
+    await vi.advanceTimersByTimeAsync(runner.SCHEDULE_MIN_ARM_DELAY_MS);
+    vi.setSystemTime(new Date(Date.now() - 80));
+    await vi.advanceTimersByTimeAsync(40 * 60_000);
+    expect(fires).toEqual(['2026-12-17T07:30:00.000Z', '2026-12-17T07:59:59.920Z']);
+    const after = store.getSchedule(schedule.id)!;
+    expect(after.runs).toHaveLength(2);
+    expect(after.nextRunAt).toBe('2026-12-18T08:00:00.000Z');
+  });
+
+  it('Run now in the second before a due occurrence does not skip it', async () => {
+    const { store, runner } = await load();
+    const schedule = dailyReview(store);
+    let starts = 0;
+    runner.setScheduleFireHooks({
+      findThread: (id) => chat(id),
+      send: async () => chat('unused'),
+      startOrchestration: async () => {
+        starts += 1;
+        return chat(`run-${starts}`, { messages: [{ role: 'user' } as Thread['messages'][number]] });
+      },
+      discardChat: async () => {},
+    });
+    vi.setSystemTime(new Date('2026-12-17T07:59:59.500Z'));
+    const manual = await runner.fireSchedule(schedule.id);
+    expect(manual.nextRunAt).toBe('2026-12-17T08:00:00.000Z');
+    runner.armSchedules();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(starts).toBe(2);
+    expect(store.getSchedule(schedule.id)!.nextRunAt).toBe('2026-12-18T08:00:00.000Z');
+  });
+
   it('does not fire again when Sideboard relaunches mid-fire, and removes the empty chat it left', async () => {
     const first = await load();
     const schedule = dailyReview(first.store);

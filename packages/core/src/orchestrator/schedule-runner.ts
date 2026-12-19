@@ -270,8 +270,15 @@ function scheduleRearm(): void {
  * Fire a schedule now (Run now / due timer). `send` still defers drain to the
  * desktop host when it is alive. The occurrence is claimed on disk before any
  * slow work, so it fires at most once even across a crash or relaunch.
+ *
+ * `dueAt` is set only by the due timer: the occurrence it is firing. The next
+ * run is computed past it even when the timer fires a little early. Run now
+ * omits it, so an early manual run leaves the next occurrence to fire.
  */
-export async function fireSchedule(id: string): Promise<ScheduledTask> {
+export async function fireSchedule(
+  id: string,
+  opts: { dueAt?: number } = {},
+): Promise<ScheduledTask> {
   const found = getSchedule(id);
   if (!found) throw new Error(`Automation not found: ${id}`);
   if (firingHere(found.id)) return found;
@@ -289,7 +296,8 @@ export async function fireSchedule(id: string): Promise<ScheduledTask> {
   const firedAt = new Date();
   try {
     if (fresh.pendingRun) settleInterruptedRun(fresh, fresh.pendingRun);
-    schedule = claimScheduleRun(fresh.id, firedAt);
+    const dueAt = opts.dueAt != null ? new Date(opts.dueAt) : null;
+    schedule = claimScheduleRun(fresh.id, firedAt, process.pid, dueAt);
   } catch (err) {
     clearTimeout(fire.watchdog);
     firing.delete(fresh.id);
@@ -416,8 +424,9 @@ function armOne(schedule: ScheduledTask): void {
       armOne(live);
       return;
     }
-    // Its finish re-arms on a timer.
-    void fireSchedule(live.id).catch(() => scheduleRearm());
+    // Its finish re-arms on a timer. Passing `due` moves the job past this
+    // occurrence even when the timer fired just before it.
+    void fireSchedule(live.id, { dueAt: due }).catch(() => scheduleRearm());
   });
 }
 
