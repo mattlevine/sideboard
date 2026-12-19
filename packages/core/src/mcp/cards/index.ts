@@ -115,7 +115,7 @@ export const OUTSIDE_SIDEBOARD_TEXT = {
 
 export const OUTSIDE_SIDEBOARD_DESCRIPTION = {
   artifact:
-    ' Called from an app outside Sideboard, it shows inline as a card where that app renders MCP Apps; the result says whether it did.',
+    ' Called from outside Sideboard, it shows as an MCP Apps card where the app supports one; the result says whether it did.',
   question:
-    ' Called from an app outside Sideboard, it is a card with a Send answer button where that app renders MCP Apps; the result says whether it did.',
+    ' Called from outside Sideboard, it is an MCP Apps card where the app supports one; the result says whether it did.',
 } as const;

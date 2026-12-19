@@ -184,7 +184,7 @@ export function registerLinearTools(server: McpServer): void {
     'Download a Linear attachment into `.context/attachments/`. Returns its worktree-relative path.',
     {
       id: z.string().describe('Attachment uuid or uploads.linear.app URL from linear_get_issue.'),
-      name: z.string().optional().describe('Filename override.'),
+      name: z.string().optional(),
       repoPath: z
         .string()
         .optional()

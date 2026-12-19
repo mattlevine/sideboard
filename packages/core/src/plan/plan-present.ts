@@ -57,7 +57,7 @@ export function shouldRegisterPresentPlan(
 }
 
 export const PRESENT_PLAN_TOOL_DESCRIPTION =
-  'Only when Sideboard Plan mode is on (composer Plan chip). Saves the implementation plan to .context/attachments/plan.md and shows Approve / Hand off / Copy in chat. Pass the full plan body in content. Then Claude should call ExitPlanMode. If Plan mode is off, do not call this — write the plan in chat.';
+  'Only when Sideboard Plan mode is on: saves the full plan to .context/attachments/plan.md for the person to approve; then Claude calls ExitPlanMode. If Plan mode is off, write the plan in chat instead.';
 
 export const PRESENT_PLAN_REQUIRES_PLAN_MODE =
   'Plan mode is off. Do not call present_plan or ExitPlanMode. Write the plan in chat. The user can turn Plan on in the composer.';

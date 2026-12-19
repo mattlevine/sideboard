@@ -164,7 +164,7 @@ export function registerPeerTools(server: McpServer): void {
 
   server.tool(
     'list_peers',
-    'Other chats on this checkout and worktree agents under the same orchestrator. Returns id, title, status, agent, scope (checkout|plan), and link. No transcripts.',
+    'Other chats on this checkout and worktree agents under the same orchestrator: id, title, status, agent, scope, link.',
     {},
     async () => {
       try {
@@ -179,7 +179,7 @@ export function registerPeerTools(server: McpServer): void {
 
   server.tool(
     'send_to_peer',
-    'Send an information-only note to one peer, not a command to merge, rebase, or take work. A busy peer\'s turn stops and the note runs next; its queue is kept, and notes sent before it replies join into one.',
+    'Send an information-only note to one peer. A busy peer\'s turn stops and the note runs next; its queue is kept.',
     {
       ref: z.string().describe('Peer id, unique prefix, or title'),
       message: z

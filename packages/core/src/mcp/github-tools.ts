@@ -83,7 +83,7 @@ export const GITHUB_ISSUE_MCP_TOOL_NAMES = [
 export function registerGithubIssueTools(server: McpServer): void {
   server.tool(
     'github_search_issues',
-    'Search or list open GitHub issues in this repo via Account gh; truncated=true when more exist. A Cursor or Entire origin returns unavailableReason (Entire tickets are Trails).',
+    'Search or list open GitHub issues in this repo; truncated=true when more exist. A Cursor or Entire origin returns unavailableReason.',
     {
       query: z
         .string()
@@ -150,7 +150,7 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_list_projects',
-    'List open GitHub Projects for the signed-in user and the repo owner (title, number, id). Missing read:project: run `gh auth refresh -s read:project`.',
+    'List open GitHub Projects for you and the repo owner (title, number, id). Needs read:project (`gh auth refresh -s read:project`).',
     { repoPath: repoPathSchema },
     async ({ repoPath }) => {
       try {
@@ -165,7 +165,7 @@ export function registerGithubIssueTools(server: McpServer): void {
 
   server.tool(
     'github_get_issue',
-    'Get a GitHub issue (#123 or URL): body, comments, state, projects, attachments. projectsError means Projects was refused, usually missing read:project.',
+    'Get a GitHub issue (#123 or URL): body, comments, state, projects, attachments. projectsError: usually missing read:project.',
     { id: z.string(), include: mcpIssueIncludeSchema, repoPath: repoPathSchema },
     async ({ id, include, repoPath }) => {
       try {
@@ -183,7 +183,7 @@ export function registerGithubIssueTools(server: McpServer): void {
     'Download a GitHub issue attachment into `.context/attachments/`. Returns its worktree-relative path.',
     {
       url: z.string().describe('github.com/user-attachments or githubusercontent.com URL.'),
-      name: z.string().optional().describe('Filename override.'),
+      name: z.string().optional(),
       repoPath: repoPathSchema,
     },
     async ({ url, name, repoPath }) => {

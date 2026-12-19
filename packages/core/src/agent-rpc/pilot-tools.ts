@@ -23,12 +23,12 @@ export type PilotToolName = (typeof PILOT_TOOL_NAMES)[number];
 /** Parameter text shared by the Agent RPC schemas and the MCP registrations. */
 export const PILOT_TOOL_FIELDS = {
   title: 'Pane title',
-  content: 'Full document. For log, only new lines; empty updates status only.',
+  content: 'Full document; for log, only new lines',
   artifactId: 'Stable pane id. Required for log.',
   phase: 'Log subtitle',
   mode: 'log only. Default append',
   needsDecision:
-    'True when the person must acknowledge it before you continue. It joins Needs you; stop and wait.',
+    'True when the person must acknowledge it before you continue; stop and wait.',
   jobId: 'Job id passed to detached-job.cjs start',
   stopReason: 'Why you stopped it',
 } as const;
@@ -36,16 +36,16 @@ export const PILOT_TOOL_FIELDS = {
 
 export const PILOT_TOOL_DESCRIPTIONS: Record<PilotToolName, string> = {
   present_artifact:
-    'Show a document or a live log in Sideboard’s side column. html, svg, markdown, and react replace the pane; do not also paste the body in chat. react is one default-export component that imports only react and react-dom. log appends to the pane with the same artifact_id. html, svg, and react follow Sideboard’s light/dark theme (root data-theme, matching prefers-color-scheme); a page with no colors gets a readable default.',
+    'Show a document or a live log in Sideboard’s side column instead of pasting it in chat. react is one default-export component importing only react and react-dom. log appends to the pane with the same artifact_id. html, svg, and react follow the app’s light/dark theme (root data-theme).',
   wait_for_job:
-    'Wait for a detached job started with detached-job.cjs, for up to about 45s on MCP or 2 minutes on Agent RPC. Returns new output as delta, which Sideboard appends to the job’s log pane. stillRunning true means it has not finished: call again, or stop_job if it is hung; ending the turn sends the person nothing later. When false, ok or failed is the result.',
+    'Wait up to about 45s (2 minutes on Agent RPC) for a detached-job.cjs job. Returns new output as delta. While stillRunning, call again, or stop_job if it is hung. When false, ok or failed is the result.',
   stop_job:
-    'Stop a detached job that is hung, silent, or doing the wrong thing. It ends as failed with its last output.',
+    'Stop a detached job that is hung or doing the wrong thing. It ends as failed.',
   computer_use: COMPUTER_USE_DESCRIPTION,
 };
 
 export const WAIT_FOR_TURN_DESCRIPTION =
-  'Wait for a chat’s current or queued turn to finish. Returns a progress snapshot instead after about 45s on MCP or 2 minutes on Agent RPC. taskState is submitted, working, input-required (ask_user), completed, failed, or canceled. stillRunning is true for submitted and working; text and usage are then empty. blockedReason says why the chat waits on a person. On failed, lastError and text give the failure; failureClass auth, quota, or refused will not pass on retry. When finished, text is this turn’s reply and usage is its tokens and costUsd (sessionCostUsd is the provider session total). lastActivityAt is the latest transcript stamp. May return early with events: news from your other chats, delivered here instead of a later turn.';
+  'Wait for a chat’s current or queued turn, up to about 45s (2 minutes on Agent RPC). taskState: submitted, working, input-required, completed, failed, canceled. While stillRunning, progress is the live step; call again. blockedReason: why it waits on a person. failed: lastError; failureClass auth, quota, or refused is not retryable. Finished: this turn’s text and usage (tokens, costUsd). May return early with events from your other chats.';
 
 export const WAIT_FOR_TURN_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -56,7 +56,7 @@ export const WAIT_FOR_TURN_SCHEMA: Record<string, unknown> = {
     },
     timeoutMs: {
       type: 'number',
-      description: 'Hold cap in ms. The runtime max wins.',
+      description: 'Hold cap in ms',
     },
   },
   required: ['ref'],

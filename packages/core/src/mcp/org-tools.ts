@@ -248,10 +248,10 @@ export function chatOwnedByOrchestrator(
 export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
   const listOrg = server.tool(
     'list_org',
-    `Every orchestrator with goal, status, urgency (blocked > running > idle; failed counts as blocked), blockedReason, pendingNotes, and the workspaces it owns. Sub-orchestrators have reportsTo (parent id) and depth. "you": true marks this chat. Quota continuations are one entry (continuedChain; id is the live tip).${deps.outside ? ' The whole-fleet result also has unowned: workspaces no orchestrator owns, including ones this chat started.' : ''}`,
+    `Every orchestrator with goal, status, urgency, blockedReason, pendingNotes, and its workspaces; sub-orchestrators add reportsTo and depth. "you": true marks this chat.${deps.outside ? ' The whole-fleet result also lists unowned workspaces.' : ''}`,
     {
       orchestratorId: z.string().optional().describe('Omit for the whole fleet.'),
-      rootId: z.string().optional().describe('Alias for orchestratorId.'),
+      rootId: z.string().optional(),
       includeWorkspaces: z.boolean().optional().describe('Default true'),
     },
     async ({ orchestratorId, rootId, includeWorkspaces }) => {
@@ -277,7 +277,7 @@ export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
 
   server.tool(
     'note_orchestrator',
-    `Leave an information-only note for another orchestrator. It does not start, steer, or queue a turn; it shows in that orchestrator's next turn. Refuses yourself, archived chats, and workspace chats. Identical pending notes merge. Max ${PEER_NOTE_MAX_CHARS} characters.`,
+    `Leave an information-only note for another orchestrator's next turn; it starts nothing. Max ${PEER_NOTE_MAX_CHARS} characters.`,
     {
       to: z.string().describe('Orchestrator chat id from list_org'),
       message: z.string(),
@@ -299,16 +299,16 @@ export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
 
   server.tool(
     'create_orchestrator',
-    `Create a sub-orchestrator that reports to you and owns one workstream. It wakes you when it errors or asks. Use only when the user explicitly asks for a sub-orchestrator or a separate workstream; otherwise use create_workspace. Caps: ${MAX_ORCHESTRATOR_DEPTH + 1} levels, ${MAX_ORCHESTRATORS_PER_ROOT} live orchestrators in all.`,
+    `Create a sub-orchestrator that owns one workstream and wakes you when it errors or asks. Use only when the user explicitly asks for one or for a separate workstream. Caps: ${MAX_ORCHESTRATOR_DEPTH + 1} levels, ${MAX_ORCHESTRATORS_PER_ROOT} live orchestrators.`,
     {
       goal: z.string().describe('Standing goal, repeated every turn.'),
-      title: z.string().optional().describe('Short name. Omit for a nickname.'),
+      title: z.string().optional().describe('Short name'),
       prompt: z.string().optional().describe('First message, sent now. Omit to create it idle.'),
       parentChatId: z
         .string()
         .optional()
-        .describe('Omit; Sideboard binds it to this chat.'),
-      parentThreadId: z.string().optional().describe('Alias for parentChatId.'),
+        .describe('Omit'),
+      parentThreadId: z.string().optional(),
     },
     async (args) => {
       try {

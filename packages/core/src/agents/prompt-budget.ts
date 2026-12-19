@@ -63,23 +63,25 @@ import {
  * notify_orchestrator's reason text. ui.artifact-directive and tool-descriptions
  * raised 2026-12-18 so documents follow the app's light/dark theme: the authoring
  * line (theme variables, body background, currentColor) and present_artifact's
- * theme contract.
+ * theme contract. Lowered 2026-12-19 (Now 5 slice 3) after rewriting the tool
+ * descriptions and the coordinator AGENTS.md as what each does, or goal, why,
+ * and done; the total is now under half the 2026-12-14 baseline of 14,163.
  */
 export const PROMPT_WORD_BUDGETS = {
-  'coordinator.agents-md': 960,
+  'coordinator.agents-md': 696,
   'coordinator.system-prompt': 39,
   'coordinator.turn-reminder': 38,
   'lead.turn-block': 489,
-  'worktree.directive': 615,
+  'worktree.directive': 607,
   'worktree.reminder': 29,
-  'claude-subagent.reminder': 97,
+  'claude-subagent.reminder': 84,
   'ui.artifact-directive': 90,
   'ui.reminder': 30,
   'issue-tools.directive': 132,
   'issue-tools.reminder': 29,
-  'pr-gate.directive': 93,
-  'process-guide.directive': 107,
-  'long-running.directive': 101,
+  'pr-gate.directive': 91,
+  'process-guide.directive': 99,
+  'long-running.directive': 79,
   'long-running.reminder': 27,
   'forge-git.github': 105,
   'forge-git.cursor': 126,
@@ -91,7 +93,7 @@ export const PROMPT_WORD_BUDGETS = {
   'env.directive': 42,
   'env.reminder': 15,
   'plan-mode-off.reminder': 29,
-  'tool-descriptions': 5236,
+  'tool-descriptions': 4098,
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;

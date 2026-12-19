@@ -259,12 +259,12 @@ export function registerOutsideOrchestratorTools(
 ): void {
   server.tool(
     'run_as_orchestrator',
-    'Make this chat a Sideboard orchestrator, only when the person asks it to run a goal across several workspaces; for one task, use create_workspace. It owns the workspaces it creates, within Settings → Advanced "Max orchestration threads". Sideboard never runs its turns: wakes and messages for it are held and attached to this chat\'s next Sideboard tool result. A resumed Claude chat gets it back by itself; otherwise pass id.',
+    'Make this chat a Sideboard orchestrator that owns the workspaces it creates, only when the person asks it to run a goal across several workspaces. Sideboard never runs its turns: wakes and messages for it arrive with this chat\'s next Sideboard tool result.',
     {
       goal: z.string().optional().describe('Required unless id is passed.'),
       title: z.string().optional(),
       id: z.string().optional().describe('Take back an orchestrator this chat ran before.'),
-      takeover: z.boolean().optional().describe('Take it from another chat that still runs it. Only when the person says so.'),
+      takeover: z.boolean().optional().describe('Take it from another chat that runs it, only when the person says so.'),
     },
     async (args) => {
       const result = outside.claim(args);
@@ -289,7 +289,7 @@ export function registerOutsideOrchestratorTools(
 
   server.tool(
     'hand_off_orchestrator',
-    'Archive an orchestrator run from another app. With to, its workspaces and sub-orchestrators move to that Sideboard-run orchestrator, which gets a note of what was still waiting. Without to, they become unowned. Only when the person asks.',
+    'Archive an orchestrator run from another app, only when the person asks. With to, its workspaces move to that Sideboard-run orchestrator; without, they become unowned.',
     {
       id: z.string(),
       to: z.string().optional().describe('Sideboard-run orchestrator id'),

@@ -75,17 +75,17 @@ export function registerPresentSchemaTool(
 ): void {
   server.tool(
     'present_schema',
-    'Open a schema-driven table or form in the side column, for records the user will filter, edit, publish, or persist. Not for read-only rows.',
+    'Open a schema-driven table or form in the side column, for records the user will edit or publish.',
     {
-      title: z.string().describe('Pane title'),
+      title: z.string(),
       mode: z
         .enum(['table', 'form'])
         .optional()
-        .describe('Default form when record_id or record is set, else table'),
+        .describe('Default form when a record is given'),
       datasource: z
         .enum(['brightsy', 'inline'])
         .optional()
-        .describe('inline uses resource and records. brightsy loads resource_id with the user’s Brightsy login. Default inline when resource is set'),
+        .describe('inline: resource and records. brightsy: resource_id, with the user’s Brightsy login'),
       resource_id: z
         .string()
         .optional()
@@ -96,13 +96,13 @@ export function registerPresentSchemaTool(
         .optional()
         .describe('Inline { id, title, schema (JSON Schema), schemaUi?, slug? }'),
       record: z.record(z.unknown()).optional().describe('Inline { id, data, published_at? }'),
-      records: z.array(z.record(z.unknown())).optional().describe('Inline records for table mode'),
+      records: z.array(z.record(z.unknown())).optional().describe('Inline records'),
       pane_id: z.string().optional().describe('Stable pane id'),
       needs_decision: z
         .boolean()
         .optional()
         .describe(
-          'True when the person must submit this form before you continue. It joins Needs you; stop and wait. Include schema properties and the record so the phone can show the fields.',
+          'True when the person must submit it before you continue; stop and wait. Include schema properties and the record.',
         ),
     },
     async (args) => {
@@ -165,7 +165,7 @@ export function registerAskUserTool(
   const outside = opts.outside ?? outsideSideboardChat();
   const tool = server.tool(
     'ask_user',
-    `Ask the user 1–4 multiple-choice questions, 2–6 options each, in Sideboard’s composer. Sideboard adds Other. Call only when work is blocked on choosing among a few concrete options. Then stop and wait for the answers. In a workspace chat it also wakes the orchestrator that owns it; no notify_orchestrator needed.${outside ? OUTSIDE_SIDEBOARD_DESCRIPTION.question : ''}`,
+    `Ask the user 1–4 multiple-choice questions, 2–6 options each (Sideboard adds Other). Call only when work is blocked on choosing among a few concrete options, then stop and wait. In a workspace chat it also wakes the orchestrator that owns it.${outside ? OUTSIDE_SIDEBOARD_DESCRIPTION.question : ''}`,
     {
       questions: z
         .array(
@@ -186,7 +186,7 @@ export function registerAskUserTool(
         )
         .min(1)
         .max(4),
-      forPerson: z.boolean().optional().describe('Only the person can answer (their preference); orchestrators leave it.'),
+      forPerson: z.boolean().optional().describe('Only the person can answer; orchestrators leave it.'),
     },
     async ({ questions: asked, forPerson }) => {
       // answer_ask reads the flag from each stamped question.

@@ -131,7 +131,8 @@ describe('formatPrGateDirective', () => {
     expect(text).toMatch(/Acknowledge it/);
     expect(text).not.toMatch(/@greptile review/);
     expect(text).not.toMatch(/Prompt to fix all with AI/);
-    expect(text).toMatch(/gh pr checks --watch/);
+    // With -R, gh needs the PR number or branch ("argument required when using the --repo flag").
+    expect(text).toContain('gh pr checks <number|branch> --watch -R <origin-owner/name>');
     expect(text).toMatch(/wait_for_job/);
     expect(text).toMatch(/Cap about 5 iterations/);
     // The merge boundary rides with the worktree directive; the wait loop with long-running.
@@ -487,6 +488,9 @@ describe('formatWorktreeDirective', () => {
     );
     expect(text).toContain('https://github.com/acme/app/pull/7');
     expect(text).toMatch(/instead of opening a duplicate/);
+    // Review chats inherit prUrl; with -R, gh needs the PR number or branch there too.
+    expect(text).toContain('gh pr view <number|branch> -R acme/app');
+    expect(text).not.toMatch(/gh pr (?:view|edit|checks) -R/);
     expect(text).not.toMatch(/gh pr create/);
   });
 
@@ -538,6 +542,9 @@ describe('formatWorktreeDirective', () => {
       { githubSlug: 'mattlevine/storycycle-ai' },
     );
     expect(text).toContain('gh pr create --draft --assignee @me -R mattlevine/storycycle-ai');
+    // With -R, gh pr view / edit / checks need the PR number or branch; a bare `-R` fails.
+    expect(text).toContain('gh pr view <number|branch> -R mattlevine/storycycle-ai');
+    expect(text).not.toMatch(/gh pr (?:view|edit|checks) -R/);
     expect(text).toMatch(/body-file/);
     expect(text).toMatch(/may target upstream/i);
     expect(text).toMatch(/git push -u origin HEAD/i);
@@ -591,6 +598,7 @@ describe('formatWorktreeDirective', () => {
       { originForge: 'cursor', originSlug: 'acme/notes' },
     );
     expect(text).toContain('origin pr create --draft --push -R acme/notes');
+    expect(text).toContain('origin pr edit <number|branch> -R acme/notes');
     expect(text).toMatch(/Settings → Git → Cursor/);
     expect(text).toMatch(/origin pr merge/);
     expect(text).toMatch(/origin auth setup-git/);

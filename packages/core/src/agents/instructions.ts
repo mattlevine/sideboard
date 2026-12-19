@@ -142,7 +142,7 @@ export function formatWorktreeDirective(
           shared: 'a PR',
           merge: '`origin pr merge` / `origin stack merge`',
           host: formatCursorGitDirective(opts?.originSlug),
-          create: `- Default: a draft, \`origin pr create --draft --push -R ${slug}\` (update via \`origin pr edit -R ${slug}\`), marked ready only when asked (\`origin pr ready\`). Take the URL from \`--json url\` — do not build it.${resolve} If the body is too long, retry with a short \`--body-file\`.`,
+          create: `- Default: a draft, \`origin pr create --draft --push -R ${slug}\` (update via \`origin pr edit <number|branch> -R ${slug}\`), marked ready only when asked (\`origin pr ready\`). Take the URL from \`--json url\` — do not build it.${resolve} If the body is too long, retry with a short \`--body-file\`.`,
         }
       : originForge === 'entire'
         ? {
@@ -156,7 +156,9 @@ export function formatWorktreeDirective(
             shared: 'a PR',
             merge: '`gh pr merge` / `gh stack merge`',
             host: formatGitAuthModeDirective(opts?.gitAuthMode ?? 'auto'),
-            create: `- Default: a draft assigned to you, \`gh pr create --draft --assignee @me -R ${slug}\` (update via \`gh pr edit -R ${slug}\`), marked ready only when asked. Always pass \`-R\`: bare \`gh pr create\` may target upstream on dual-remote checkouts.${resolve} If GitHub rejects the body as too long, retry with a short \`--body-file\`.`,
+            // Every GitHub chat, including one on an existing PR (review chats inherit prUrl).
+            prRef: `- With \`-R\`, gh needs the PR: \`gh pr view <number|branch> -R ${slug}\` (same for \`edit\` and \`checks\`).`,
+            create: `- Default: a draft assigned to you, \`gh pr create --draft --assignee @me -R ${slug}\`, marked ready only when asked. Always pass \`-R\`: bare \`gh pr create\` may target upstream on dual-remote checkouts.${resolve} If GitHub rejects the body as too long, retry with a short \`--body-file\`.`,
           };
 
   const lines = [
@@ -164,7 +166,7 @@ export function formatWorktreeDirective(
     `Goal: finish the task in this checkout. Done is the change working and tested here and, once ready to share, ${forge.shared} on origin.`,
     `- Checkout (git worktree, your cwd): ${worktree}`,
     `- Branch: ${thread.branchName}`,
-    `- Folder nickname: ${dir} (Sideboard tracks the workspace by this path; do not rename it).`,
+    `- Folder nickname: ${dir} (Sideboard tracks it by this path; keep it).`,
   ];
   if (separateMain) lines.push(`- Main checkout: ${repo}`);
   lines.push(
@@ -179,7 +181,7 @@ export function formatWorktreeDirective(
     '- Stay on this branch. Do not push main/master or merge locally into the main checkout; only a merged PR changes the default branch.',
     `- Merge, post, or deploy only when this task or the person says to, since a merge ships to everyone on the default branch. Merge with ${forge.merge} from this worktree.`,
     '- When a test fails, say what it asserts and why. Change or delete its expectation only after a person confirms the new behavior; it may be the only record of the intent.',
-    '- Stuck, or would have to guess the intent: stop and `ask_user` one concrete question with your options instead of working around it.',
+    '- Stuck, or would have to guess the intent: `ask_user` one concrete question with your options.',
     '',
     "Sideboard's workflow preferences (PR shape, branch names, review, where skills and notes live) are defaults: where this repo's agent instructions or the person differ, follow them. The Boundaries and keeping full-display screenshots on the Mac still hold.",
     '',
@@ -190,6 +192,7 @@ export function formatWorktreeDirective(
       ? `- A PR already exists (${thread.prUrl}). Update it (push + edit title/body if the purpose drifted) instead of opening a duplicate.`
       : forge.create,
   );
+  if ('prRef' in forge && forge.prRef) lines.push(forge.prRef);
   lines.push(
     '- Sideboard git buttons send short phrases ("Commit and push.", "Ready for review.", "Merge PR.") with their meaning attached; act on them without asking.',
   );
@@ -198,7 +201,7 @@ export function formatWorktreeDirective(
     '',
     formatDevAccessHint(opts?.activeRuns) ?? 'Dev app: start it with `run_dev_script`.',
     formatComputerUseHint(computerUseEnabled(settings)),
-    'Repo listeners: `/repo-listeners` (always available).',
+    'Repo listeners: `/repo-listeners`.',
     '',
   );
   lines.push(formatProcessGuideDirective({ worktreePath: thread.worktreePath }));
@@ -256,7 +259,7 @@ export function formatWorktreeReminder(): string {
  * Brightsy has no nested writer, so they do not get this reminder.
  */
 export function formatClaudeSubagentReminder(): string {
-  return 'Claude subagents: this checkout has one writer. A subagent that edits files is an Agent with isolation "worktree" and a disjoint file list (read-only agents may overlap); merge each returned branch here and remove its worktree. You stay in this cwd. A note that another write-capable agent is in this directory, or that shared-checkout writes are blocked, is about another worker in this chat: re-spawn it with isolation "worktree" or make the edit yourself. Do not ask the user whether to isolate, do not set worktree.bgIsolation to none, and do not mention the note.';
+  return 'Claude subagents: this checkout has one writer. A subagent that edits files is an Agent with isolation "worktree" and a disjoint file list; merge each returned branch here and remove its worktree. You stay in this cwd. A note that shared-checkout writes are blocked is about another worker in this chat: re-spawn it with isolation "worktree" or make the edit yourself. Do not ask the user whether to isolate, do not set worktree.bgIsolation to none, and do not mention the note.';
 }
 
 /** Claude worktree turns only. Null in Plan mode, for orchestrators, and for every other agent. */
@@ -407,7 +410,7 @@ export function formatLinearReminder(opts: {
 export function formatPrGateDirective(): string {
   return [
     'If a goal is given (not after every push), such as “Greptile 5/5” or “CI green”: run a watch-fix-push loop until it is met or you are blocked.',
-    '- Wait on checks as a detached job: `gh pr checks --watch` (add `-R <origin>` when needed), then `wait_for_job`.',
+    '- Wait on checks as a detached job: `gh pr checks <number|branch> --watch -R <origin-owner/name>`, then `wait_for_job`.',
     '- A push can start or refresh a third-party PR review (Greptile, CodeRabbit, Bugbot, Copilot). Acknowledge it: its latest comment and unresolved threads are part of the goal. Do not invent a vendor trigger. Cap about 5 iterations, then report what is left.',
   ].join('\n');
 }
@@ -427,9 +430,9 @@ export function formatProcessGuideDirective(opts?: { worktreePath?: string | nul
       ? '- Fan-out work (migrations, ports, batch fixes): `/graph-engineering`.'
       : null,
     hasInstallSkill
-      ? '- A lockfile change or a hung `pnpm install`: `/worktree-install` (worktree-local store, not `~/.pnpm-store`).'
+      ? '- A lockfile change or a hung `pnpm install`: `/worktree-install`.'
       : null,
-    '- Work that will recur becomes a skill at `.claude/skills/<kebab-name>/SKILL.md`, which Sideboard, Claude Code, and `attach` all load. Not under `.sideboard/skills/`. Point Codex/OpenCode at it from `AGENTS.md`.',
+    '- Recurring work becomes a skill at `.claude/skills/<kebab-name>/SKILL.md` (Sideboard, Claude Code, and `attach` load it). Not under `.sideboard/skills/`. Point Codex/OpenCode at it from `AGENTS.md`.',
     hasReviewSkill
       ? '- Merge-readiness notes go in `.claude/skills/review/SKILL.md` (edit it; do not create another review skill).'
       : '- Merge-readiness notes go in `.context/review.md` by default (copied from `.sideboard/review.md` when that file exists). Do not create a review skill.',
@@ -453,8 +456,8 @@ export function formatLongRunningDirective(opts?: {
 }): string {
   const invoke = formatDetachedJobInvoke(opts?.scriptPath);
   return [
-    'Long-running jobs (a command that may run more than ~30s: pack, test, deploy, `gh pr checks --watch`): a new message or an interrupt SIGTERMs the agent shell and its process group, and `block_until_ms: 0` does not prevent it. Detach them, and never ask the person to poll.',
-    `- Start once with \`${invoke} start <id> -- <command> [args...]\` from this worktree (already-running means it is). Loop \`wait_for_job\` until stillRunning is false; shell fallback \`wait <id>\` / \`stop <id>\`; state in \`.context/.sideboard/detached-jobs/<id>/\`; guide: \`/long-running\`.`,
+    'Long-running jobs (over ~30s: pack, test, deploy, watching checks): a new message or an interrupt SIGTERMs the agent shell and its process group. Detach them, and never ask the person to poll.',
+    `- Start once with \`${invoke} start <id> -- <command> [args...]\` from this worktree (already-running means it is). Loop \`wait_for_job\` until stillRunning is false; state in \`.context/.sideboard/detached-jobs/<id>/\`; guide: \`/long-running\`.`,
     '- A Dev server or other run script is not a detached job: use `run_dev_script`.',
   ].join('\n');
 }

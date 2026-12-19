@@ -14,10 +14,10 @@ export const GET_SETTINGS_DESCRIPTION =
   "Allowlisted settings, one line each: value · options · label: what it does · pane. Credentials as set / not set only. This chat's pending card and recent outcomes.";
 
 export const SET_SETTING_DESCRIPTION =
-  'Ask the person to change up to 6 allowlisted settings on a confirmation card (old → new, what it does, any risk). Only their answer on the card applies it. Stop and wait, then get_settings to confirm. Never for keys or tokens: link the pane.';
+  'Ask the person to change up to 6 allowlisted settings on a confirmation card; only their answer applies it. Stop and wait. Never for keys or tokens: link the pane.';
 
 export const GET_SETUP_GUIDE_DESCRIPTION =
-  'Setup guides. No id lists them; an id checks every step and returns status, what to do, and next. Recheck after each step.';
+  'Setup guides. No id lists them; an id checks every step and returns status and what to do next.';
 
 /**
  * What get_settings returns: compact, so the whole of it stays under the MCP
