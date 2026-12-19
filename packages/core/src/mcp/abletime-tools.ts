@@ -163,7 +163,7 @@ export function registerAbleTimeTools(server: McpServer): void {
     'Download an AbleTime attachment into `.context/attachments/`. Returns its worktree-relative path.',
     {
       id: z.string().describe('Attachment id or URL from abletime_get_task.'),
-      name: z.string().optional().describe('Filename override.'),
+      name: z.string().optional(),
       repoPath: z
         .string()
         .optional()
@@ -198,7 +198,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_update_task',
-    'Update an AbleTime task (id or CRM-232). Returns the updated task. ' + REVIEW_WRITE_RULE,
+    'Update an AbleTime task (id or CRM-232). ' + REVIEW_WRITE_RULE,
     {
       id: z.string(),
       title: z.string().optional(),
@@ -207,7 +207,7 @@ export function registerAbleTimeTools(server: McpServer): void {
       labels: z
         .array(z.string())
         .optional()
-        .describe('Replaces tags with existing project tags; [] clears if the host allows.'),
+        .describe('Replaces tags (existing project tags); [] clears.'),
       project: z
         .string()
         .nullable()
@@ -241,7 +241,7 @@ export function registerAbleTimeTools(server: McpServer): void {
 
   server.tool(
     'abletime_create_task',
-    'Create an AbleTime task in an existing project and category. New tasks start in todo or backlog.',
+    'Create an AbleTime task in an existing project and category, in todo or backlog.',
     {
       title: z.string(),
       description: z.string().optional(),

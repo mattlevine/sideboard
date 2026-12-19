@@ -90,7 +90,7 @@ export function registerOrderTools(server: McpServer): void {
   server.tool(
     'list_order',
     worktree
-      ? 'Read where this checkout sits in its orchestrator\'s plan: what it waits on, what is clear, and what it blocks.'
+      ? 'Where this checkout sits in its orchestrator\'s plan: what it waits on and what it blocks.'
       : 'Read this chat\'s plan as text.',
     {},
     async () => {
@@ -119,24 +119,24 @@ export function registerOrderTools(server: McpServer): void {
   server.tool(
     'set_dependency',
     worktree
-      ? 'Add a step this checkout waits on. Omit subject for this checkout: hold=merge holds its PR, hold=start on a ticket holds its issue. A step for another checkout is refused. An existing step is returned with created false.'
-      : 'Add a step to this chat\'s plan: subject is held until waitsOn reaches gate. An existing step is returned with created false.',
+      ? 'Add a step this checkout waits on (omit subject for this checkout). An existing step returns created false.'
+      : 'Add a step to this chat\'s plan: subject is held until waitsOn reaches gate. An existing step returns created false.',
     {
       waitsOnKind: kindSchema.describe('What must happen first'),
       waitsOnRef: z
         .string()
-        .describe('PR number (12), issue id (ENG-4), or workspace chat id / worktree path'),
+        .describe('PR number (12), issue id (ENG-4), or workspace chat id or path'),
       waitsOnRepoPath: z
         .string()
         .optional()
-        .describe('Project path, when the number is in more than one project'),
-      waitsOnLabel: z.string().optional().describe('Planner label'),
+        .describe('Project path, when the number is ambiguous'),
+      waitsOnLabel: z.string().optional(),
       gate: z
         .enum(['in-main', 'in-prod'])
-        .describe('in-main: merged to the default branch. in-prod: deployed, marked by satisfy_dependency'),
+        .describe('in-main: merged. in-prod: deployed (satisfy_dependency)'),
       hold: z
         .enum(['start', 'merge'])
-        .describe('start: subject cannot begin. merge: subject cannot merge'),
+        .describe('What the subject cannot do yet'),
       subjectKind: kindSchema
         .optional()
         .describe('What is held. Required from orchestration.'),
@@ -148,19 +148,19 @@ export function registerOrderTools(server: McpServer): void {
         .string()
         .optional()
         .describe(
-          'command: must exit 0 in the subject worktree. review-tab: optional outcome to match (Approve, Approve with nits, Request changes, Needs more information).',
+          'command: exits 0 in the subject worktree. review-tab: optional verdict to match.',
         ),
       checkKind: z
         .enum(['command', 'ci-green', 'review-tab'])
         .optional()
         .describe(
-          'Runs once the gate is met; execute_plan stops when it fails. command runs check. ci-green: subject PR CI is green. review-tab: the subject\'s review chat approves or matches check.',
+          'Checked once the gate is met; a failure stops execute_plan.',
         ),
       checkDifferentHarness: z
         .boolean()
         .optional()
         .describe(
-          'review-tab: the approver must use a different agent harness than the subject\'s writer.',
+          'review-tab: the approver uses a different agent than the writer',
         ),
     },
     async (args) => {
@@ -232,9 +232,9 @@ export function registerOrderTools(server: McpServer): void {
   if (!worktree) {
     server.tool(
       'set_plan',
-      'Create or retitle this chat\'s plan. It stays draft, with no step started, until execute_plan. A step may loop back to an earlier one.',
+      'Create or retitle this chat\'s plan. It stays a draft until execute_plan.',
       {
-        title: z.string().describe('Plan name'),
+        title: z.string(),
         summary: z.string().optional().describe('One or two sentences'),
         goal: z.string().optional().describe('Outcome the steps aim for'),
         spendLimitUsd: z
@@ -270,7 +270,7 @@ export function registerOrderTools(server: McpServer): void {
 
     server.tool(
       'execute_plan',
-      'Mark the plan active. Returns start (open or continue), waiting (hold=start unmet), and mergeHeld (may proceed, do not merge). Stops and reports without starting anything when a met gate\'s check fails or this chat\'s usage is at its spend or token cap. Does not create workspaces.',
+      'Mark the plan active. Returns start, waiting (hold=start unmet), and mergeHeld (proceed, do not merge). Starts nothing when a check fails or this chat is at its spend or token cap.',
       {
         agreed: z
           .literal(true)
@@ -306,8 +306,8 @@ export function registerOrderTools(server: McpServer): void {
   server.tool(
     'show_plan',
     worktree
-      ? 'Open this checkout\'s plans in the side column: the orchestration diagram with this checkout marked, and its plan.md when the file exists. Read-only.'
-      : 'Open this chat\'s plan diagram in the side column. Read-only.',
+      ? 'Show this checkout\'s plan diagram and plan.md in the side column.'
+      : 'Show this chat\'s plan diagram in the side column.',
     {},
     async () => {
       const caller = callerThread();
@@ -349,7 +349,7 @@ export function registerOrderTools(server: McpServer): void {
   server.tool(
     'clear_dependency',
     worktree
-      ? 'Remove a planner step this checkout is part of.'
+      ? 'Remove a plan step this checkout is part of.'
       : 'Remove one planner step.',
     { id: z.string().describe('Step id from list_order') },
     async ({ id }) => {
@@ -369,10 +369,10 @@ export function registerOrderTools(server: McpServer): void {
 
   server.tool(
     'satisfy_dependency',
-    'Mark a gate met, for a PR in production (Sideboard cannot see deploys). in-main clears on its own once the PR merges. One mark covers every step on that gate. satisfied=false undoes a manual mark.',
+    'Mark an in-prod gate met (Sideboard cannot see deploys); in-main clears on merge. satisfied=false undoes it.',
     {
       id: z.string().describe('Step id from list_order'),
-      satisfied: z.boolean().optional().describe('Default true'),
+      satisfied: z.boolean().optional(),
     },
     async ({ id, satisfied }) => {
       try {

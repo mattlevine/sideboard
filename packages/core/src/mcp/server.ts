@@ -274,7 +274,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'list_chats',
-    'One line per live chat: id, status, agent, project, title, parent, last message, blocked: when it waits on a person, progress, and a sideboard://chat/<id> link. Archived chats: list_archive.',
+    'One line per live chat: id, status, agent, project, title, parent, last message, blocked reason, progress, and link.',
     {},
     async () => {
       const threads = orch.getThreads();
@@ -300,7 +300,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   const listBoardTool = server.tool(
     'list_board',
-    'Home board: one card per workspace checkout (each can hold several agent chats). Columns: new (no PR), draft, review (open PR), approved, done (merged). Excludes orchestration chats and archived workspaces.',
+    'Home board: one card per workspace checkout, in columns new (no PR), draft, review, approved, done (merged).',
     {
       query: z
         .string()
@@ -313,17 +313,17 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
       ownership: z
         .enum(['all', 'mine', 'reviewing'])
         .optional()
-        .describe('mine = your PRs or local WIP; reviewing = others\' PRs. Default all.'),
+        .describe('mine: your PRs and local work. reviewing: others\' PRs.'),
       column: z
         .enum(['new', 'draft', 'review', 'approved', 'done', 'needs_you'])
         .optional()
-        .describe('One column; totals still count all. needs_you is an alias for new.'),
+        .describe('needs_you is an alias for new'),
       limit: z
         .number()
         .int()
         .positive()
         .optional()
-        .describe('Max cards per column (default 40); hidden counts the rest.'),
+        .describe('Per column (default 40); hidden counts the rest'),
     },
     async ({ query, repoPath, kind, ownership, column, limit }) => {
       let projectFilter: string | undefined;
@@ -360,7 +360,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'get_chat',
-    'Chat summary: status, last message, parentChatId, child chats, stillRunning, progress, usage and lastTurnUsage (tokens, costUsd when reported), and blockedReason (why it waits on a person).',
+    'Chat summary: status, last message, parent and child chats, stillRunning, progress, usage, lastTurnUsage, and blockedReason.',
     { ref: z.string() },
     async ({ ref }) => {
       const t = orch.getThread(ref);
@@ -469,13 +469,13 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
   registerPresentSchemaTool(server, outside);
   server.tool(
     'present_files',
-    'Open Sideboard’s Files pane, a file manager to browse, upload, and pick files.',
+    'Open Sideboard’s Files pane to browse, upload, and pick files.',
     {
       title: z.string().optional().describe('Default Files'),
       datasource: z
         .enum(['brightsy', 'memory'])
         .optional()
-        .describe('brightsy (default): account storage, needs login. memory: session demo store.'),
+        .describe('brightsy (default; account storage, needs login) or memory (session demo)'),
       path: z.string().optional().describe('Initial folder'),
       pane_id: z.string().optional().describe('Reuse to update the same pane'),
     },
@@ -539,12 +539,12 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'list_run_scripts',
-    'List this chat\'s .sideboard/.conductor run scripts and which are active, each with preview (url or window, as run_dev_script returns).',
+    'List this chat\'s run scripts, which are active, and each one\'s preview (url or window).',
     {
       ref: z
         .string()
         .optional()
-        .describe('Chat id; omit on a worktree turn'),
+        .describe('Omit on a worktree turn'),
     },
     async ({ ref }) => {
       try {
@@ -573,16 +573,16 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'run_dev_script',
-    'Start a .sideboard/.conductor run script (the Dev button) on its own port; others keep running. Do not also run it via detached-job or a shell. Returns {port, ports, url, preview, hint}. The port is SIDEBOARD_PORT, not 3000. preview=window: the Electron window is the app, not url.',
+    'Start a .sideboard/.conductor run script (the Dev button) on its own port. Returns {port, url, preview}; port is SIDEBOARD_PORT. preview=window: the Electron window is the app, not url.',
     {
       ref: z
         .string()
         .optional()
-        .describe('Chat id; omit on a worktree turn'),
+        .describe('Omit on a worktree turn'),
       name: z
         .string()
         .optional()
-        .describe('Script name (default script if omitted)'),
+        .describe('Default: script'),
     },
     async ({ ref, name }) => {
       try {
@@ -609,16 +609,16 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'stop_dev_script',
-    'Stop a run script started by run_dev_script or the Dev button.',
+    'Stop a run script.',
     {
       ref: z
         .string()
         .optional()
-        .describe('Chat id; omit on a worktree turn'),
+        .describe('Omit on a worktree turn'),
       name: z
         .string()
         .optional()
-        .describe('Script to stop; omit to stop all'),
+        .describe('Omit to stop all'),
     },
     async ({ ref, name }) => {
       try {
@@ -634,16 +634,16 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'get_run_log',
-    'Read a run script\'s terminal output (stdout and stderr), from the end.',
+    'Read the end of a run script\'s terminal output.',
     {
       ref: z
         .string()
         .optional()
-        .describe('Chat id; omit on a worktree turn'),
+        .describe('Omit on a worktree turn'),
       name: z
         .string()
         .optional()
-        .describe('Script name (default script if omitted)'),
+        .describe('Default: script'),
       tail: z
         .number()
         .int()
@@ -705,7 +705,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
     );
     server.tool(
       'notify_orchestrator',
-      'Send the parent orchestrator a short status so it need not poll. ask_user is for the person.',
+      'Send the parent orchestrator a short status.',
       {
         message: z
           .string()
@@ -716,7 +716,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
           .enum(['input-required', 'blocked'])
           .optional()
           .describe(
-            'blocked (default): you need the coordinator. Not on Needs you; it sees blockedReason until the next user message here. input-required: waiting on the user here.',
+            'blocked (default): you need the orchestrator, not the person. input-required: you wait on the user here.',
           ),
       },
       async ({ message, reason }) => {
@@ -756,14 +756,14 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'set_workspace_tags',
-    `Set tags on ${worktreeProfile ? 'this workspace only' : 'a project workspace (not an orchestration chat)'}. mode=replace (default), add, or remove.`,
+    `Set tags on ${worktreeProfile ? 'this workspace' : 'a project workspace'}. mode=replace (default), add, or remove.`,
     {
       ref: z
         .string()
         .optional()
         .describe(
           worktreeProfile
-            ? 'Omit for this chat; must be on this checkout'
+            ? 'Omit for this chat'
             : 'Chat id on the workspace',
         ),
       tags: z
@@ -796,14 +796,14 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'set_wake_on_github_edges',
-    `Opt ${worktreeProfile ? 'this checkout' : 'a project workspace (not an orchestration chat)'} in or out of orchestrator wakes on failing CI or a review request. Works only while Settings → Advanced → Wake orchestrator on CI / review-requested is on; leave that switch to the person.`,
+    `Opt ${worktreeProfile ? 'this checkout' : 'a project workspace'} in or out of orchestrator wakes on failing CI or a review request. The Settings → Advanced switch must be on, and is the person's to change.`,
     {
       ref: z
         .string()
         .optional()
         .describe(
           worktreeProfile
-            ? 'Omit for this chat; must be on this checkout'
+            ? 'Omit for this chat'
             : 'Chat id on the workspace',
         ),
       enabled: z.boolean(),
@@ -842,7 +842,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'set_caffeinate',
-    'Keep this Mac awake across turns (caffeinate, macOS only). A connected phone already does. Release when the person is done; closing or archiving this chat also releases it.',
+    'Keep this Mac awake across turns (macOS). Release it when done; archiving this chat also does.',
     {
       enabled: z
         .boolean()
@@ -876,7 +876,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'create_workspace',
-    `Create a workspace (isolated git checkout and first chat) from a branch, PR, or ticket. A ticket, PR, or named branch has one checkout: an existing one is returned with alreadyStarted=true and its chats. The default branch always gets a new checkout. Each orchestration chat can create up to Settings → Advanced “Max orchestration threads” workspaces (default 5); fork_chat uses no slot.`,
+    `Create a workspace (isolated git checkout and first chat) from a branch, PR, or ticket; an existing one for that item is returned (alreadyStarted=true). Capped per orchestration chat by Settings → Advanced “Max orchestration threads”.`,
     {
       sourceType: z.enum(['branch', 'pr', 'ticket']),
       sourceRef: z.string(),
@@ -884,7 +884,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
         .enum(['claude', 'codex', 'opencode', 'brightsy', 'cursor', 'acp'])
         .optional()
         .describe(
-          `Usually omit. Sideboard uses Account default agent (${accountDefaults.agent}); your own agent or cursor is ignored.`,
+          `Usually omit. Sideboard uses Account default agent (${accountDefaults.agent}).`,
         ),
       acpHarness: z
         .enum(ACP_HARNESS_ID_VALUES)
@@ -898,12 +898,12 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
           `Omit for the Account default (${accountDefaults.model?.trim() || 'Auto'}); null forces Auto.`,
         ),
       repoPath: z.string(),
-      title: z.string().optional().describe('What the work is, in a few words; names the workspace. A ticket or PR workspace is named for that item.'),
+      title: z.string().optional().describe('A few words naming the work'),
       cowboy: z
         .boolean()
         .optional()
         .describe(
-          'Project folder on the default branch, no worktree; land is commit+push. Requires Settings → Advanced → Cowboy mode.',
+          'Project folder on the default branch, no worktree (Cowboy mode)',
         ),
       parentChatId: z
         .string()
@@ -913,18 +913,17 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
         ),
       parentThreadId: z
         .string()
-        .optional()
-        .describe('Alias for parentChatId'),
+        .optional(),
       tags: z
         .union([z.string(), z.array(z.string())])
         .optional()
         .describe(
-          'Labels, array or comma-separated. Added to an existing checkout.',
+          'Labels, array or comma-separated',
         ),
       host: z
         .enum(['mac', 'cloud'])
         .optional()
-        .describe('Usually omit (this Mac). "cloud" creates it on your cloud host from the pushed branch; needs Settings → Advanced → Cloud workspaces (preview). Nothing local is sent.'),
+        .describe('"cloud": your cloud host, from the pushed branch. Nothing local is sent.'),
     },
     async (args) => {
       const checked = await checkRepoPath(args.repoPath, { registered: true });
@@ -984,19 +983,19 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'start_board_card',
-    'create_workspace for a board card, attaching the issue text when Sideboard finds it. Returns an existing match (alreadyStarted) and its chats.',
+    'create_workspace for a board card, with the issue text attached when found.',
     {
       kind: z.enum(['ticket', 'pr', 'branch']),
       ref: z
         .string()
         .describe('Ticket id (ENG-12), PR number, or branch'),
       repoPath: z.string(),
-      title: z.string().optional().describe('What the work is, in a few words; names the workspace. A ticket or PR workspace is named for that item.'),
+      title: z.string().optional().describe('A few words naming the work'),
       tags: z
         .union([z.string(), z.array(z.string())])
         .optional()
         .describe(
-          'Labels; added to an existing checkout.',
+          'Labels',
         ),
     },
     async ({ kind, ref, repoPath, title, tags }) => {
@@ -1112,7 +1111,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'send_to_chat',
-    'Send a prompt to a workspace chat. It joins a still-queued prompt or waits behind a started turn. force_stop=true kills the running turn and clears the queue first. Commit, push, PR, and merge go through ask_git. Not for resuming after a halt notice. Do not steer or wake another orchestrator, or its workspaces, unless the person asks or it is your own sub-orchestrator: that orchestrator is running its own plan. A chat that is not yours returns ownedBy; leave its owner a note_orchestrator instead.',
+    'Send a prompt to a workspace chat; it queues behind a running turn unless force_stop=true. Git goes through ask_git. Do not steer or wake another orchestrator, or its workspaces, unless the person asks or it is your own sub-orchestrator: it is running its own plan. A chat that is not yours returns ownedBy; leave its owner a note_orchestrator instead.',
     {
       ref: z.string(),
       prompt: z.string(),
@@ -1156,7 +1155,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
   if (shouldRegisterMcpWaitForTurn()) {
   server.tool(
     'wait_for_turn',
-    'Wait for a chat\'s current or queued turn. Returns within 45s. taskState: submitted, working, input-required, completed, failed, canceled. stillRunning (submitted or working): text and usage are empty, progress is the live step; call again. blockedReason: why it waits on a person. failed: lastError, and failureClass auth, quota, or refused is not retryable. hint is the next step. Finished: text and usage (tokens, costUsd) are this turn\'s. May return early with events: news from your other chats, delivered here instead of a later turn.',
+    'Wait up to 45s for a chat\'s current or queued turn. taskState: submitted, working, input-required, completed, failed, canceled. While stillRunning, progress is the live step; call again. blockedReason: why it waits on a person. failed: lastError; failureClass auth, quota, or refused is not retryable. Finished: this turn\'s text and usage (tokens, costUsd). May return early with events from your other chats.',
     {
       ref: z.string(),
       timeoutMs: z.number().optional(),
@@ -1167,7 +1166,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'get_turn_result',
-    'The last turn\'s assistant reply and usage, not the full transcript. Same fields as wait_for_turn (taskState, stillRunning, progress, failureClass, blockedReason, hint), without waiting.',
+    'The last turn\'s reply and usage, with wait_for_turn\'s fields, without waiting.',
     { ref: z.string() },
     async ({ ref }) => {
       const result = orch.getTurnResult(ref);
@@ -1188,7 +1187,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'stop_chat',
-    'Kill a chat\'s running turn and, unless force=false, clear its queue. Does not archive.',
+    'Kill a chat\'s running turn and, unless force=false, clear its queue.',
     {
       ref: z.string(),
       force: z.boolean().optional(),
@@ -1237,7 +1236,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'get_pr_checks',
-    'Snapshot of a worktree chat\'s PR checks and merge/review gates; null when there is no PR. Does not wait.',
+    'A worktree chat\'s PR checks and merge/review gates, without waiting; null without a PR.',
     { ref: z.string().describe('Worktree chat id') },
     async ({ ref }) => {
       try {
@@ -1252,8 +1251,8 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'request_review',
-    'Start a merge-readiness review of a worktree chat\'s changes in a review chat on that workspace. By default another signed-in agent reviews (Claude → Codex, others → Claude) if installed; Settings → Advanced turns this off. Verdict: Approve, Approve with nits, Request changes, or Needs more information.',
-    { ref: z.string().describe('Worktree chat id, not the orchestrator') },
+    'Start a merge-readiness review of a worktree chat\'s changes in a review chat on that workspace, by a different agent when one is signed in. Verdict: Approve, Approve with nits, Request changes, or Needs more information.',
+    { ref: z.string().describe('Worktree chat id') },
     async ({ ref }) => {
       try {
         const tab = await orch.requestReview(ref, callerOrchestratorId());
@@ -1274,9 +1273,9 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'ask_git',
-    'Commit & push, open a draft PR, mark ready for review, resolve conflicts, or merge — sends the git button prompt to the worktree agent. action=ready-for-review only when the person asked. action=merge only when the task or the person says to merge that PR: green CI or a finished turn alone is not a reason, since a merge ships to everyone on the default branch.',
+    'Commit & push, open a draft PR, mark ready for review, resolve conflicts, or merge — sends the git button prompt to the worktree agent. action=ready-for-review only when the person asked. action=merge only when the task or the person says to merge that PR: green CI is not a reason, since a merge ships to everyone.',
     {
-      ref: z.string().describe('Worktree chat id, not the orchestrator'),
+      ref: z.string().describe('Worktree chat id'),
       action: z.enum(AGENT_GIT_ACTIONS),
     },
     async ({ ref, action }) => {
@@ -1328,7 +1327,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'fork_workspace',
-    'Fork a worktree chat into a new git worktree and chat, seeded with its transcript. Not for orchestration chats.',
+    'Fork a worktree chat into a new worktree and chat, seeded with its transcript.',
     {
       ref: z.string().describe('Worktree chat id'),
       through_index: z
@@ -1379,7 +1378,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'fork_chat',
-    'Add an agent chat on the same workspace, seeded with the transcript, or fork an orchestration chat (claude, cursor, codex, or opencode only). fork_workspace gives a new checkout.',
+    'Add an agent chat on the same workspace, or fork an orchestration chat, seeded with the transcript (claude, cursor, codex, or opencode).',
     {
       ref: z.string().describe('Chat id'),
       through_index: z
@@ -1435,7 +1434,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'run_setup',
-    'Re-run workspace setup (Sideboard/Conductor settings, .cursor/worktrees.json, or script/setup). New worktrees already run this automatically.',
+    'Re-run workspace setup (new worktrees run it already).',
     { ref: z.string() },
     async ({ ref }) => {
       const result = await orch.runSetup(ref);
@@ -1526,12 +1525,12 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
         .enum(['review', 'mine', 'approved', 'changes'])
         .optional()
         .describe(
-          'review = open non-draft PRs with the project review label (Settings → Projects, default eng-review) and no individual reviewer. mine = review-requested:@me. approved, changes = eng-approved, eng-requested-changes.',
+          'review: open non-draft PRs with the project review label and no individual reviewer. mine: review-requested:@me. approved / changes: eng-approved / eng-requested-changes.',
         ),
       state: z
         .enum(['open', 'closed', 'merged', 'all', 'review'])
         .optional()
-        .describe('Default open. review is an alias for queue=review.'),
+        .describe('Default open'),
       label: z
         .string()
         .optional()
@@ -1542,7 +1541,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
         .string()
         .optional()
         .describe(
-          'me, unassigned (no individual reviewer; team requests do not count), all, or a login',
+          'me, unassigned (no individual reviewer), all, or a login',
         ),
       limit: z
         .number()
@@ -1585,7 +1584,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'get_pr_stack',
-    'The PR stack for a worktree chat (`gh stack view`); null when not stacked. Check before ask_git merge on a stacked PR.',
+    'The PR stack for a worktree chat (`gh stack view`); null when not stacked.',
     { ref: z.string() },
     async ({ ref }) => {
       const stack = await orch.getPrStack(ref);
@@ -1676,7 +1675,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
 
   server.tool(
     'list_issues',
-    'List or search issues from Linear, AbleTime, or GitHub (fallback). Cursor Origin and Entire repos return unavailableReason without Linear or AbleTime.',
+    'List or search issues from Linear, AbleTime, or GitHub. Cursor and Entire origins without Linear or AbleTime return unavailableReason.',
     {
       repoPath: z.string(),
       query: z.string().optional().describe('Matches title, identifier, or description'),

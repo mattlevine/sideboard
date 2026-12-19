@@ -11,12 +11,12 @@ import { mcpJson } from './issue-list.js';
 export function registerArchiveTools(server: McpServer, orch: Orchestrator): void {
   server.tool(
     'list_archive',
-    'Archived workspaces and agents, newest first. A workspace row is a checkout with no live agents; any nested agent id restores it. An agent row is an orchestration chat or an agent archived from a live workspace (workspace-live). kind=agent also lists agents on archived workspaces (workspace-archived).',
+    'Archived workspaces and agents, newest first. Any agent id in a workspace row restores it. kind=agent also lists agents on archived workspaces.',
     {
       query: z
         .string()
         .optional()
-        .describe('Matches title, branch, repo, agent, ticket, or PR. For message text, use search_chats.'),
+        .describe('Matches title, branch, repo, agent, ticket, or PR'),
       kind: z
         .enum(['all', 'workspace', 'agent'])
         .optional()
@@ -37,7 +37,7 @@ export function registerArchiveTools(server: McpServer, orch: Orchestrator): voi
 
   server.tool(
     'search_chats',
-    'Full-text search over stored messages, compacted history, and tool results in live and archived chats. Returns id, title, status, a snippet, and sideboard://chat/<id>.',
+    'Full-text search over messages and tool results in live and archived chats. Returns id, title, status, a snippet, and link.',
     {
       query: z.string().min(1),
       limit: z
@@ -53,7 +53,7 @@ export function registerArchiveTools(server: McpServer, orch: Orchestrator): voi
 
   server.tool(
     'archive_workspace',
-    'Archive every live agent on a workspace, then remove its worktree (cowboy keeps the project folder). For one agent or an orchestration chat, use archive_chat.',
+    'Archive every live agent on a workspace and remove its worktree (cowboy keeps the project folder).',
     { ref: z.string().describe('Any chat id on the workspace') },
     async ({ ref }) => {
       const thread = orch.getThread(ref);
@@ -87,7 +87,7 @@ export function registerArchiveTools(server: McpServer, orch: Orchestrator): voi
 
   server.tool(
     'archive_chat',
-    'Archive one agent and stop its turn. The worktree is removed only when this is the last agent on it. Uncommitted and untracked files are saved on a hidden git ref and put back uncommitted on restore; if that snapshot fails, the checkout stays. History Delete discards the snapshot. Orchestration chats archive without removing a checkout. Refuses the cloud coordinator.',
+    'Archive one agent and stop its turn. The last agent on a worktree removes it; uncommitted files are snapshotted for restore, and a failed snapshot keeps the checkout.',
     { ref: z.string() },
     async ({ ref }) => {
       const t = orch.getThread(ref);
@@ -114,7 +114,7 @@ export function registerArchiveTools(server: McpServer, orch: Orchestrator): voi
 
   server.tool(
     'restore_workspace',
-    'Recreate an archived workspace\'s worktree if it was removed and restore every archived agent on it. Live agents are left as they are.',
+    'Restore an archived workspace: its worktree and every archived agent on it.',
     { ref: z.string().describe('Any chat id on that workspace') },
     async ({ ref }) => {
       try {
@@ -139,7 +139,7 @@ export function registerArchiveTools(server: McpServer, orch: Orchestrator): voi
 
   server.tool(
     'restore_chat',
-    'Restore one archived agent, recreating its worktree if the folder is gone. Other archived agents on that checkout stay archived. Orchestration agents come back as Global chats.',
+    'Restore one archived agent, recreating its worktree if the folder is gone.',
     { ref: z.string() },
     async ({ ref }) => {
       try {

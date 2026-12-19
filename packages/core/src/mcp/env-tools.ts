@@ -30,13 +30,13 @@ export const ENV_MCP_TOOLS = ['list_env', 'set_env', 'delete_env'] as const;
 export function registerEnvTools(server: McpServer): void {
   server.tool(
     'list_env',
-    'List Settings → Environment variable names, never values, and this project\'s key prefix.',
+    'List Settings → Environment variable names (not values) and this project\'s key prefix.',
     {
       repoPath: z
         .string()
         .optional()
         .describe(
-          'From list_projects. Required from orchestration; default cwd.',
+          'Project path; required from orchestration',
         ),
     },
     async ({ repoPath }) => {
@@ -55,7 +55,7 @@ export function registerEnvTools(server: McpServer): void {
 
   server.tool(
     'set_env',
-    'Set a Settings → Environment variable for later agent turns. scope=project prefixes the key with the uppercased project name and _; scope=account is shared by every project. Returns the key, not the value.',
+    'Set a Settings → Environment variable for later agent turns. scope=project prefixes the key with the project name; scope=account is shared. Returns the key, not the value.',
     {
       key: z.string().describe('Bare or already-prefixed name.'),
       value: z.string().describe('Empty deletes the key.'),
@@ -65,7 +65,7 @@ export function registerEnvTools(server: McpServer): void {
         .string()
         .optional()
         .describe(
-          'Required for scope=project from orchestration (list_projects); default cwd.',
+          'Project path; required for scope=project from orchestration',
         ),
     },
     async ({ key, value, scope, repoPath }) => {
@@ -92,7 +92,7 @@ export function registerEnvTools(server: McpServer): void {
 
   server.tool(
     'delete_env',
-    'Delete a Settings → Environment variable. scope=project applies the project prefix. Does not return the value.',
+    'Delete a Settings → Environment variable.',
     {
       key: z.string().describe('Bare or already-prefixed name.'),
       scope: z.enum(['account', 'project']),
@@ -100,7 +100,7 @@ export function registerEnvTools(server: McpServer): void {
         .string()
         .optional()
         .describe(
-          'Required for scope=project from orchestration (list_projects); default cwd.',
+          'Project path; required for scope=project from orchestration',
         ),
     },
     async ({ key, scope, repoPath }) => {

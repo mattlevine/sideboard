@@ -131,7 +131,7 @@ function createdHint(schedule: ScheduledTask): string {
 export function registerScheduleTools(server: McpServer): void {
   server.tool(
     'list_schedules',
-    'List local automations. Each row has runs: recent fires ({at, threadId, error}), newest first. Jobs fire only while Sideboard.app is running; sleep delays a run, which is not a failure.',
+    'List local automations with recent runs ({at, threadId, error}). A run delayed by sleep is not a failure.',
     {},
     async () => {
       try {
@@ -144,7 +144,7 @@ export function registerScheduleTools(server: McpServer): void {
 
   server.tool(
     'create_schedule',
-    'Create a local automation. When due, it sends prompt to chatId, or starts a new Global orchestration chat that is archived when the run finishes unless archiveChat=false. Pass exactly one of at, every, time, or cron. Creating or enabling a future job turns on Settings → Advanced → Caffeinate while automations are enabled. Fires only while Sideboard.app is running.',
+    'Create a local automation: when due, it sends prompt to chatId, or to a new Global orchestration chat (archived after the run unless archiveChat=false). Pass one of at, every, time, or cron. Fires only while Sideboard.app runs; a future job keeps the Mac awake.',
     {
       prompt: z.string(),
       name: z.string().optional(),
@@ -162,22 +162,20 @@ export function registerScheduleTools(server: McpServer): void {
       tz: z
         .string()
         .optional()
-        .describe('IANA timezone. Default system.'),
+        .describe('IANA timezone'),
       archiveChat: z.boolean().optional(),
       chatId: z
         .string()
         .optional()
         .describe(
-          'Chat id or "self". The job is removed when that chat is archived.',
+          'Chat id or "self"; archiving that chat removes the job.',
         ),
       threadId: z
         .string()
-        .optional()
-        .describe('Alias for chatId.'),
+        .optional(),
       agent: z
         .enum(['claude', 'cursor', 'codex', 'opencode'])
-        .optional()
-        .describe('Default: Account default'),
+        .optional(),
       model: z.string().optional(),
     },
     async (args) => {
@@ -214,7 +212,7 @@ export function registerScheduleTools(server: McpServer): void {
 
   server.tool(
     'update_schedule',
-    'Update an automation; omitted fields stay. at, every, or cron (one) replaces the cadence. time or days alone edit a weekly job; both switch any job to weekly.',
+    'Update an automation; omitted fields stay. One of at, every, or cron replaces the cadence; time and days make it weekly.',
     {
       id: z.string(),
       prompt: z.string().optional(),
@@ -237,8 +235,7 @@ export function registerScheduleTools(server: McpServer): void {
         ),
       threadId: z
         .string()
-        .optional()
-        .describe('Alias for chatId.'),
+        .optional(),
       agent: z.enum(['claude', 'cursor', 'codex', 'opencode']).optional(),
       model: z.string().optional(),
       enabled: z.boolean().optional(),
@@ -291,7 +288,7 @@ export function registerScheduleTools(server: McpServer): void {
 
   server.tool(
     'run_schedule',
-    'Fire an automation now, ignoring nextRunAt. Queues the prompt on its chat or starts a new Global chat.',
+    'Fire an automation now.',
     { id: z.string() },
     async ({ id }) => {
       try {

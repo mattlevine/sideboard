@@ -46,7 +46,7 @@ export function registerFollowUpTools(server: McpServer): void {
 
   server.tool(
     'create_follow_up',
-    'Add a follow-up to this chat (max 10). kind=ci sends prompt when the next run of GitHub checks on this chat\'s PR finishes, pass or fail; a failed checks read does not count. Still pending at deadline (default 7 days), it ends silently. kind=at sends at `30m`, `2h`, `1d`, or an ISO time. Neither interrupts a running turn.',
+    'Add a follow-up to this chat (max 10). kind=ci sends prompt when the next GitHub checks run on this chat\'s PR finishes, unless deadline (default 7 days) passes first. kind=at sends at `30m`, `2h`, `1d`, or an ISO time. Neither interrupts a running turn.',
     {
       kind: z.enum(['ci', 'at']),
       prompt: z.string(),

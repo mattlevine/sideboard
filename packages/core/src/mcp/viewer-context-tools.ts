@@ -54,13 +54,13 @@ export const VIEWER_CONTEXT_MCP_TOOLS = [
 export function registerViewerContextTools(server: McpServer): void {
   server.tool(
     'get_viewer_context',
-    'Read account and project user context (Settings → Agents / Projects): freeform roles, tickets, and review queues.',
+    'Read the person\'s account and project context: roles, tickets, review queues.',
     {
       repoPath: z
         .string()
         .optional()
         .describe(
-          'From list_projects. Required from orchestration for project context; default cwd.',
+          'Project path; required from orchestration for project context',
         ),
     },
     async ({ repoPath }) => {
@@ -88,12 +88,12 @@ export function registerViewerContextTools(server: McpServer): void {
       confirmed: z
         .boolean()
         .optional()
-        .describe('Omitted or false is rejected.'),
+        .describe('Must be true'),
       repoPath: z
         .string()
         .optional()
         .describe(
-          'Required for scope=project from orchestration (list_projects); default cwd.',
+          'Project path; required for scope=project from orchestration',
         ),
     },
     async ({ scope, context, confirmed, repoPath }) => {
