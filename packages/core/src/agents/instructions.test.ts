@@ -201,7 +201,7 @@ describe('formatProcessGuideDirective', () => {
     expect(scratch).toMatch(/Merge-readiness notes go in `\.context\/review\.md`/);
   });
 
-  it('puts announce-on-x on the merge step only when the worktree has that skill', () => {
+  it('never puts announce-on-x in the worktree directive, even when the worktree has that skill', () => {
     const root = mkdtempSync(join(tmpdir(), 'sb-guide-announce-'));
     const thread = {
       worktreePath: root,
@@ -212,7 +212,7 @@ describe('formatProcessGuideDirective', () => {
     expect(formatProcessGuideDirective({ worktreePath: root })).not.toMatch(/announce-on-x/);
     mkdirSync(join(root, '.claude/skills/announce-on-x'), { recursive: true });
     writeFileSync(join(root, '.claude/skills/announce-on-x/SKILL.md'), '# a');
-    // No autonomy dial: posting follows the task or the repo's own rules, not an injected post setting.
+    // Posting to X happens only when the person asks for that post, never as a merge step.
     const text = formatWorktreeDirective(thread);
     expect(text).not.toMatch(/announce-on-x|Posting to X is set to|tap Post|record a skip/);
     expect(formatProcessGuideDirective({ worktreePath: root })).not.toMatch(/announce-on-x/);

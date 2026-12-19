@@ -1,21 +1,26 @@
 ---
 name: announce-on-x
 description: >-
-  Post a ship note to @sideboard_build on X when a Sideboard pull request
-  merges. Read the PR and the content brand guide, then write the text and
-  an optional image. Use in the same turn as the merge. Do not schedule a
-  catch-up.
+  Post a ship note to @sideboard_build on X, only when the person asks for
+  that post ("announce #123", "post about the new board") or approves a
+  candidate you showed them. Read the PR and the content brand guide, then
+  write the text and an optional image. A merge alone is never a reason to post.
 ---
 
-# Announce a merged PR on X
+# Announce on X
 
-Post to [@sideboard_build](https://x.com/sideboard_build) when a pull request merges to the default branch of `mattlevine/sideboard`. One post per pull request, or a recorded skip. Do not announce any other repo.
+Post to [@sideboard_build](https://x.com/sideboard_build) about merged work in `mattlevine/sideboard`. Do not announce any other repo.
 
 The account keys `X_API_KEY`, `X_API_KEY_SECRET`, `X_ACCESS_TOKEN`, and `X_ACCESS_TOKEN_SECRET` are already in the environment (Settings → Environment, account scope). Do not print them, pass them on a command line, or copy them into the repo.
 
 ## When
 
-You just merged onto the default branch. Before the turn ends, post or skip each pull request that merge landed. A stack merge can land more than this thread's pull request. Do not schedule a later job.
+Only in one of these two cases:
+
+- The person asked for this post: "announce #640", "post about the review pane", "tweet the release". That ask is the approval. Post it.
+- The person approved a candidate. A candidate is text you showed them with `--dry-run` (for example the one the [release](../release/SKILL.md) skill drafts). Post the approved text, with their edits.
+
+Otherwise, do not post. Merging a pull request, cutting a release, or deploying the site is not a reason to post, and it does not call for a skip or a ledger entry. Do not post a candidate the person has not approved, and do not schedule a post for later.
 
 ## Read
 
@@ -26,7 +31,7 @@ Leave out anything the diff does not show. Leave out numbers, testimonials, cert
 
 ## Write
 
-One or two short sentences about what this pull request changed. A standing description of Sideboard is not the note. Address the reader as "you" when you address anyone. Sideboard is third person and capitalised. Sentence case. No exclamation marks, emoji, or reassurance ("rest easy", "totally safe", "don't worry"). The launch-note shape is the model: "Each agent now gets its own git worktree." Do not reuse that sentence unless this PR is that change. Do not claim that Sideboard runs against a VPN-only API. Every rival already does that.
+One or two short sentences about what this pull request changed. A release candidate is the same length and names the one or two changes a developer would notice most. A standing description of Sideboard is not the note. Address the reader as "you" when you address anyone. Sideboard is third person and capitalised. Sentence case. No exclamation marks, emoji, or reassurance ("rest easy", "totally safe", "don't worry"). The launch-note shape is the model: "Each agent now gets its own git worktree." Do not reuse that sentence unless this PR is that change. Do not claim that Sideboard runs against a VPN-only API. Every rival already does that.
 
 No need to include a link. Leave out the pull request URL and sideboard.build. The account profile already points at the site, and the same link on every post would attach the same preview card. The poster sends the text as written. Keep it at or under 280 characters.
 
@@ -52,18 +57,12 @@ If you cannot capture it and a still would carry the same sentence, generate one
 
 ## Send
 
-From the repo root. The script checks the token is `@sideboard_build`, refuses a second post for the same PR, and writes `~/.sideboard/x-announced.json`. Exit code 3 means another announce holds the lock. Retry this PR in this turn after it clears. Do not schedule a later job.
+From the repo root. `--pr` is the pull request the post is about. For a post covering a release, use the release pull request. The script checks the token is `@sideboard_build`, refuses a second post for the same PR, and records each post that goes out in `~/.sideboard/x-announced.json`. Exit code 3 means another announce holds the lock. Retry in this turn after it clears. Do not schedule a later job.
 
 ```sh
 node .claude/skills/announce-on-x/post.mjs post --pr <n> --text "<text>" [--image .context/cli/<file>.png]
 ```
 
-`--dry-run` prints what would post without touching X. Use it when testing this skill.
+`--dry-run` prints what would post without touching X. Use it to show a candidate, and when testing this skill. Show the exact text, and the image if there is one, then stop and wait for the person.
 
-A skip is for a merge a reader would not notice: dependency-only bumps, CI, formatting, review nits, or a release PR whose user-visible notes were already posted with their own pull requests. Say why in a few words.
-
-```sh
-node .claude/skills/announce-on-x/post.mjs skip --pr <n> --reason "ci only"
-```
-
-Do not skip a change to what a developer can do, see, or trust, unless the person said not to post it.
+If the person asked you to post about something a reader would not notice (dependency bumps, CI, formatting, review nits), say so and offer a better subject. Post only what they confirm.

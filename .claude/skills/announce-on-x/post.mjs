@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * Post one ship note to @sideboard_build, or record a skip.
+ * Post one note to @sideboard_build that the person asked for or approved.
  * Reads X_API_KEY, X_API_KEY_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET
  * from the environment. Never prints those values.
  *
  *   node .claude/skills/announce-on-x/post.mjs status
- *   node .claude/skills/announce-on-x/post.mjs init
- *   node .claude/skills/announce-on-x/post.mjs skip --pr 123 --reason "ci only"
  *   node .claude/skills/announce-on-x/post.mjs post --pr 123 --text "..." [--image file.png] [--dry-run]
  *
  * --dry-run prints what would post. Nothing reaches X.
+ * The ledger (~/.sideboard/x-announced.json) records posts that went out, so
+ * the same pull request is not posted twice. A merge does not need an entry.
  */
 import { createHmac, randomBytes } from 'node:crypto';
 import {
@@ -391,30 +391,6 @@ async function postWithinLock() {
   console.log(JSON.stringify({ ok: true, pr: Number(pr), tweetId, url, text: full }));
 }
 
-function skipWithinLock() {
-  const pr = arg('--pr');
-  const reason = arg('--reason');
-  if (!pr || !/^\d+$/.test(pr)) throw new Error('skip requires --pr <number>');
-  if (!reason?.trim()) throw new Error('skip requires --reason');
-  const ledger = readLedger();
-  if (ledger.prs?.[pr]?.action === 'posted') {
-    console.log(JSON.stringify({ ok: true, pr: Number(pr), kept: 'posted' }));
-    return;
-  }
-  remember(pr, { action: 'skipped', reason: reason.trim() });
-  console.log(JSON.stringify({ ok: true, pr: Number(pr), action: 'skipped', reason: reason.trim() }));
-}
-
-function initWithinLock() {
-  const ledger = readLedger();
-  if (!ledger.since) ledger.since = new Date().toISOString();
-  ledger.repo = DEFAULT_REPO;
-  ledger.account = EXPECTED_USERNAME;
-  ledger.prs ??= {};
-  writeLedger(ledger);
-  console.log(JSON.stringify({ ok: true, since: ledger.since, recorded: Object.keys(ledger.prs).length }));
-}
-
 function status() {
   const ledger = readLedger();
   console.log(JSON.stringify({ ok: true, path: LEDGER_PATH, ...ledger }));
@@ -428,8 +404,6 @@ async function printWhoami() {
 const COMMANDS = {
   status,
   whoami: printWhoami,
-  init: () => withLock(initWithinLock),
-  skip: () => withLock(skipWithinLock),
   post: () => withLock(postWithinLock),
 };
 
