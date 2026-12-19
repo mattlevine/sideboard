@@ -28,24 +28,24 @@ Where it runs: Sideboard's agents run on this Mac (Sideboard.app or `sideboard s
 
 Conductor is joining Meta. The founder's announcement is [Conductor is joining Meta](https://www.conductor.build/announcement) (November 4, 2026). [TechCrunch](https://techcrunch.com/2026/11/04/meta-acquires-ai-coding-startup-conductor/) reported the acquisition the same day.
 
-The Mac app is a board around local worktrees. Conductor Cloud is the sandbox product. A Cloud shutdown was announced with the acquisition and withdrawn on November 13, 2026 ([changelog 0.94.2](https://www.conductor.build/changelog/0.94.2-conductor-is-back), "Conductor is back"). The announcement page still contains both the earlier Cloud wind-down and the later "plans have changed."
+The Mac app is a board around local worktrees. Since [0.107.0](https://www.conductor.build/changelog/0.107.0-introducing-conductors) (December 18, 2026) it also has Conductors. A Conductor is a long-running chat that runs your other agents: it starts workspaces and chats for the work, keeps track of them, and, when it needs a decision, asks in its chat and flags itself in the sidebar. Conductor Cloud is the sandbox product. A Cloud shutdown was announced with the acquisition and withdrawn on November 13, 2026 ([changelog 0.94.2](https://www.conductor.build/changelog/0.94.2-conductor-is-back), "Conductor is back"). The announcement page still contains both the earlier Cloud wind-down and the later "plans have changed."
 
-The iOS app is not only the cloud product. [Remote control](https://www.conductor.build/docs/reference/remote-control) (shipped in [0.92.0](https://www.conductor.build/changelog/0.92.0-remote-control), October 23, 2026) lets the iOS app browse and create **local** workspaces, read and send chats, pick models, stop agents, and archive workspaces. It is experimental (`Settings → Experimental → Remote control`). Both devices sign in to the same Conductor account, Conductor must be open on an awake Mac, and the traffic is end-to-end encrypted through Conductor's relay.
+The iOS app is not only the cloud product. [Remote control](https://www.conductor.build/docs/reference/remote-control) (shipped in [0.92.0](https://www.conductor.build/changelog/0.92.0-remote-control), October 23, 2026) lets the iOS app browse and create **local** workspaces, read and send chats, pick models, stop agents, and archive workspaces. It left Experimental in [0.106.0](https://www.conductor.build/changelog/0.106.0-remote-control) (December 17, 2026) and is now under `Settings → Remote control`. Both devices sign in to the same Conductor account, Conductor must be open on a Mac that is awake and online, and the traffic is end-to-end encrypted through Conductor's relay.
 
 | | Conductor | Sideboard |
 |-|-----------|-----------|
-| Who orchestrates | You, workspace by workspace | A lead agent plans, assigns, and opens sub-orchestrators |
+| Who orchestrates | You, or a Conductor: a long-running chat that starts and tracks workspaces and chats, and asks in its chat when it needs a decision (0.107.0, December 18, 2026) | A lead agent plans, assigns, and opens sub-orchestrators |
 | Who checks a worker's "done" | You, on the board | The lead reads the diff and checks it against CI and the code |
-| What reaches you | Every workspace on the board | Needs you: the decisions, with Proof attached |
-| Orchestration | Human board. Programmatic control of cloud workspaces is the Cloud API | A lead agent and an orchestrator MCP. The board and org chart are its map |
-| Phone | iOS remote control of local workspaces. Experimental. Same Conductor account. Conductor open on an awake Mac | Phone app paired to the Mac: Needs you, Proof (Approve / Send back), the diff. No vendor account between the phone and the fleet |
+| What reaches you | Every workspace on the board. A Conductor flags itself in the sidebar when it needs a decision | Needs you: the decisions, with Proof attached |
+| Orchestration | Conductors run your other agents in the app. The Cloud API drives cloud workspaces | A lead agent and an orchestrator MCP. The board and org chart are its map |
+| Phone | iOS remote control of local workspaces, out of Experimental since 0.106.0 (December 17, 2026). Same Conductor account. Conductor open on an awake, online Mac | Phone app paired to the Mac: Needs you, Proof (Approve / Send back), the diff. No vendor account between the phone and the fleet |
 | Away from the laptop | Cloud workspaces, where Cloud is available. Remote control keeps the Mac awake while the iPhone is connected and the Mac is plugged in (0.92.0) | A connected phone keeps this Mac awake while Sideboard.app or `sideboard serve` is the host (lid can close on power; battery may still sleep). Automations still opt in |
 | Work on `main` in the project folder | Always a sidecar worktree | Opt-in cowboy (Settings → Advanced; off by default) |
 | Lock-in | Sessions live in the app | `attach` / `adopt` — move in and out of native CLIs |
 
 Where it runs: Conductor runs local workspaces on the Mac and Conductor Cloud. Sideboard runs on the Mac.
 
-Use Conductor when you want to run and watch each workspace yourself. Use Sideboard when you want a lead agent to orchestrate the work and bring you the decisions.
+Use Conductor when you want its board and a Conductor chat running your agents inside one app and account. Use Sideboard when you want a lead agent that checks each worker's result against CI and the code, and brings you the decisions with Proof, on the desktop and the phone.
 
 ## vs Orca
 
@@ -122,6 +122,8 @@ Read 2026-11-22 unless noted.
 - Conductor joining Meta, November 4, 2026: [announcement](https://www.conductor.build/announcement), [TechCrunch](https://techcrunch.com/2026/11/04/meta-acquires-ai-coding-startup-conductor/).
 - Conductor Cloud shutdown withdrawn, November 13, 2026: [changelog 0.94.2](https://www.conductor.build/changelog/0.94.2-conductor-is-back).
 - Conductor iOS remote control of local workspaces, October 23, 2026: [changelog 0.92.0](https://www.conductor.build/changelog/0.92.0-remote-control), [Remote control](https://www.conductor.build/docs/reference/remote-control).
+- Conductors, a long-running chat that runs your other agents, December 18, 2026 (read 2026-12-19): [changelog 0.107.0](https://www.conductor.build/changelog/0.107.0-introducing-conductors).
+- Conductor remote control out of Experimental, December 17, 2026 (read 2026-12-19): [changelog 0.106.0](https://www.conductor.build/changelog/0.106.0-remote-control), [Remote control](https://www.conductor.build/docs/reference/remote-control).
 - Orca orchestration CLI: [Orchestration](https://orca.dev/docs/cli/orchestration).
 - Orca local, SSH, remote server, and the experimental Cloud VM (read 2026-12-13): [Ways to run](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/ways-to-run.mdx).
 - Paradev (formerly Superset) hosted MCP: [MCP server](https://docs.paradev.com/mcp-server).
