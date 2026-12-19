@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.394] - 2026-12-19
+
+### Changed
+
+- **HTML artifacts follow the app's light/dark theme.** The side column, the CMS column and the phone's artifact viewer tell the page the theme, and a page that does not color itself gets a readable default background and text that match. Switching themes updates an open artifact without a reload. A bare SVG drawn in `currentColor` sits on the themed page; any other SVG keeps a white page (#650).
+- **Failing CI is one Needs you row and one red chat per pull request.** The chat that opened or adopted the PR owns the alert; its Review tab and forks keep only the quiet "CI failing" label. Notifications and orchestrator wakes fire once per failing commit, not once per chat or per idle turn (#652).
+- **Sideboard injects half as many prompt words into its agents**: 7,070 words over 26 surfaces, down from 8,665 on the last release and 14,163 on 2026-12-14. Tool descriptions alone drop from 5,236 to 3,978 words (#656).
+- **No more automatic posts to X on merge.** **Merge PR** no longer asks the agent to post a ship note or record a skip. A post goes out only when you ask for it or approve a dry-run candidate (#657).
+- **Compare page:** Conductor's Conductors (0.107.0) and its remote control leaving Experimental (0.106.0), on the compare page and the homepage FAQ (#654). The roadmap records what shipped through #650 (#651).
+
+### Fixed
+
+- **A due automation fires once per occurrence.** Since 0.1.393 a timer that fired a moment early could run the same occurrence twice, about 2 seconds apart, each in its own chat (#655).
+
 ## [0.1.393] - 2026-12-17
 
 ### Changed
