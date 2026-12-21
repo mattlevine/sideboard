@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { EvidencePair } from '@sideboard-ai/core';
-import { ProofPanel, proofLabel } from './ProofPanel';
+import type { CompletionCheck, EvidencePair } from '@sideboard-ai/core';
+import { ProofPanel, completionCheckSummary, proofLabel } from './ProofPanel';
 
 const NOW = Date.parse('2026-12-11T18:00:00.000Z');
 
@@ -59,5 +59,66 @@ describe('ProofPanel', () => {
       createElement(ProofPanel, { threadId: 't1', now: NOW, pairs: [] }),
     );
     expect(empty).toContain('No before and after captures yet');
+  });
+});
+
+function check(over: Partial<CompletionCheck>): CompletionCheck {
+  return {
+    prUrl: 'https://github.com/o/r/pull/7',
+    workerThreadId: 'w',
+    status: 'met',
+    misses: [],
+    attempts: 1,
+    sendBacks: 0,
+    sendBackLimit: 2,
+    checker: 'Codex',
+    criteria: 'done-when',
+    at: new Date(NOW - 3 * 60_000).toISOString(),
+    ...over,
+  };
+}
+
+describe('ProofPanel completion check', () => {
+  it('shows the verdict above the captures, with no capture empty state', () => {
+    const html = renderToStaticMarkup(
+      createElement(ProofPanel, { threadId: 't1', now: NOW, pairs: [], check: check({}) }),
+    );
+    expect(html).toContain('proof-check is-ok');
+    expect(html).toContain('Done-when met');
+    expect(html).toContain('3m ago');
+    expect(html).toContain('Checked by Codex · 1 check');
+    expect(html).not.toContain('proof-empty');
+    expect(html).toContain('No before and after captures');
+  });
+
+  it('lists each miss and what happens next', () => {
+    const html = renderToStaticMarkup(
+      createElement(ProofPanel, {
+        threadId: 't1',
+        now: NOW,
+        pairs: [pair('tab', NOW - 1000, NOW)],
+        check: check({ status: 'sent_back', sendBacks: 1, misses: ['No test covers the limit.'] }),
+      }),
+    );
+    expect(html).toContain('Done-when not met');
+    expect(html).toContain('Sent back to the worker (1 of 2)');
+    expect(html).toContain('<li>No test covers the limit.</li>');
+    expect(html.indexOf('proof-check')).toBeLessThan(html.indexOf('proof-pair'));
+    expect(html).not.toContain('No before and after captures');
+  });
+
+  it('names each state', () => {
+    expect(completionCheckSummary(check({ status: 'limit', sendBacks: 2 }))).toMatchObject({
+      tone: 'err',
+      note: 'Sent back 2 of 2. Left for you.',
+    });
+    expect(completionCheckSummary(check({ status: 'error', error: 'codex: not signed in' }))).toEqual({
+      title: 'Completion check did not run',
+      tone: 'err',
+      note: 'codex: not signed in',
+    });
+    expect(completionCheckSummary(check({ status: 'checking', criteria: 'goal' })).title).toBe(
+      'Checking the PR against its Goal',
+    );
   });
 });

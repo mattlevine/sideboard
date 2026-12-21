@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { EvidencePair, EvidenceShot } from '@sideboard-ai/core';
+import type { CompletionCheck, EvidencePair, EvidenceShot } from '@sideboard-ai/core';
 import { relativeAge } from '../lib/chat-preview-model';
 import { ImageOverlay, MarkdownImage } from './MarkdownImage';
 
@@ -58,6 +58,70 @@ function ProofShot({
   );
 }
 
+type CheckTone = 'pending' | 'ok' | 'warn' | 'err';
+
+/** Title, tone, and one line on what happens next, per check status. */
+export function completionCheckSummary(check: CompletionCheck): {
+  title: string;
+  tone: CheckTone;
+  note: string | null;
+} {
+  const against = check.criteria === 'goal' ? 'Goal' : 'Done-when';
+  const of = `${check.sendBacks} of ${check.sendBackLimit}`;
+  switch (check.status) {
+    case 'checking':
+      return {
+        title: `Checking the PR against its ${against}`,
+        tone: 'pending',
+        note: check.sendBacks > 0 ? `After send-back ${of}.` : null,
+      };
+    case 'met':
+      return { title: `${against} met`, tone: 'ok', note: null };
+    case 'sent_back':
+      return {
+        title: `${against} not met`,
+        tone: 'warn',
+        note: `Sent back to the worker (${of}). Checked again when that turn ends.`,
+      };
+    case 'limit':
+      return {
+        title: `${against} not met`,
+        tone: 'err',
+        note: `Sent back ${of}. Left for you.`,
+      };
+    case 'error':
+      return { title: 'Completion check did not run', tone: 'err', note: check.error ?? null };
+  }
+}
+
+/** The PR's completion check against the workspace brief: verdict, misses, attempts. */
+export function CompletionVerdict({ check, now }: { check: CompletionCheck; now: number }) {
+  const { title, tone, note } = completionCheckSummary(check);
+  const meta = [
+    check.checker ? `Checked by ${check.checker}` : null,
+    check.attempts > 0 ? `${check.attempts} ${check.attempts === 1 ? 'check' : 'checks'}` : null,
+  ].filter(Boolean);
+  const misses = check.status === 'met' ? [] : check.misses;
+  return (
+    <section className={`proof-check is-${tone}`} aria-label="Completion check">
+      <header className="proof-check-head">
+        <span className="proof-check-dot" aria-hidden="true" />
+        <span className="proof-check-title">{title}</span>
+        <span className="proof-pair-age">{relativeAge(check.at, now)}</span>
+      </header>
+      {note ? <p className="proof-check-note">{note}</p> : null}
+      {misses.length > 0 ? (
+        <ul className="proof-check-misses">
+          {misses.map((miss, i) => (
+            <li key={i}>{miss}</li>
+          ))}
+        </ul>
+      ) : null}
+      {meta.length > 0 ? <p className="proof-check-meta">{meta.join(' · ')}</p> : null}
+    </section>
+  );
+}
+
 /**
  * Before/after captures of the window under test (`computer_use` capture), newest pair
  * first. Images load from the worktree through `readFile`, like chat images. A click
@@ -66,14 +130,17 @@ function ProofShot({
 export function ProofPanel({
   pairs,
   threadId,
+  check = null,
   now = Date.now(),
 }: {
   pairs: EvidencePair[];
   threadId: string;
+  /** The PR's completion check, when the workspace has a brief and a PR. */
+  check?: CompletionCheck | null;
   now?: number;
 }) {
   const [comparing, setComparing] = useState<EvidencePair | null>(null);
-  if (pairs.length === 0) {
+  if (pairs.length === 0 && !check) {
     return (
       <div className="empty changes-git-empty proof-empty">
         <p>No before and after captures yet</p>
@@ -87,6 +154,10 @@ export function ProofPanel({
   const compareLabel = comparing ? proofLabel(comparing.label) : '';
   return (
     <div className="proof-panel">
+      {check ? <CompletionVerdict check={check} now={now} /> : null}
+      {check && pairs.length === 0 ? (
+        <p className="proof-check-captures">No before and after captures</p>
+      ) : null}
       {pairs.map((pair) => {
         const label = proofLabel(pair.label);
         const compare = () => setComparing(pair);

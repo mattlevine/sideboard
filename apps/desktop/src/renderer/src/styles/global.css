@@ -10495,6 +10495,93 @@ button.linkish:hover {
   border-radius: var(--radius-xs);
 }
 
+/* Proof tab: the PR's completion check against the workspace brief. One card above the captures. */
+.proof-check {
+  --check-tone: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--check-tone) 35%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--check-tone) 7%, transparent);
+}
+
+.proof-check.is-ok {
+  --check-tone: var(--ok);
+}
+
+.proof-check.is-warn {
+  --check-tone: var(--blocked);
+}
+
+.proof-check.is-err {
+  --check-tone: var(--err);
+}
+
+.proof-check-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.proof-check-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--check-tone);
+}
+
+.proof-check.is-pending .proof-check-dot {
+  animation: proof-check-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes proof-check-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.proof-check-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.proof-check-note,
+.proof-check-meta {
+  margin: 0;
+  padding-left: 16px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.proof-check-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.proof-check-misses {
+  margin: 0;
+  padding-left: 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-sm);
+  line-height: var(--line-height);
+  color: var(--text);
+}
+
+.proof-check-captures {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
 /* The Changes empty state, a little tighter and centered. */
 .changes-git-empty.proof-empty {
   gap: 10px;

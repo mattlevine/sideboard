@@ -129,6 +129,7 @@ import {
   shouldNotifyParentAfterTurnError,
 } from './child-halt.js';
 import { settleChildReportAfterTurn } from './child-report.js';
+import { completionCheckAfterTurn, completionCheckOnPr, type CompletionCheckDeps } from '../review/completion-check.js';
 import { PROCESS_DIED_NOTE, adoptStopFromDisk, resolveStopReason, turnFinishedEvent, writeCrashStop, writeStoppedStatus } from './stop-reason.js';
 import { claimSteerRequest, isUnclaimedSteerRequest, nextSteerRequest } from './steer-request.js';
 import {
@@ -2062,6 +2063,7 @@ export class Orchestrator {
           this.crashContinued.delete(threadId);
           this.maybeEnqueueJobContinue(threadId, chatText, parts);
           settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt, { followUp: 'queue' })); // child → parent: never steer
+          void completionCheckAfterTurn(threadId, this.completionCheckDeps()).catch(() => undefined); // re-check after a send-back
         } else {
           const blob = [chatText, detail].filter(Boolean).join('\n');
           const failedOver = await isolateQuotaFailover(() =>
@@ -3171,6 +3173,7 @@ export class Orchestrator {
       }
       updateThread(thread.id, patch);
       await syncThreadBranchFromGit(thread.id);
+      this.startCompletionCheck(thread.id, result.prUrl);
     }
     return result;
   }
@@ -3308,6 +3311,7 @@ export class Orchestrator {
       if (Object.keys(patch).length === 0) continue;
       updateThread(t.id, patch);
     }
+    if (meta.url && normalizePrState(meta.state) === 'OPEN') this.startCompletionCheck(thread.id, meta.url);
     const { autoArchiveOnMergeEnabled } = await import('../store/app-settings.js');
     const latest = this.requireThread(thread.id);
     if (
@@ -3327,6 +3331,17 @@ export class Orchestrator {
       if (this.requireThread(t.id).status === 'archived') continue;
       await this.archive(t.id);
     }
+  }
+
+  private completionCheckDeps(): CompletionCheckDeps {
+    return { send: (id, prompt) => this.send(id, prompt, { followUp: 'queue' }) };
+  }
+
+  /** A PR connected: check it once against the workspace brief's Done-when (review/completion-check.ts). */
+  private startCompletionCheck(threadId: string, prUrl: string): void {
+    const thread = readThread(threadId);
+    if (!thread || isGlobalThread(thread)) return;
+    void completionCheckOnPr(thread, prUrl, this.completionCheckDeps()).catch(() => undefined);
   }
 
   async getPrStack(threadRef: string): Promise<PrStack | null> {
