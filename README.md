@@ -2,7 +2,7 @@
 
 **Oversee more coding agents with less of your attention.**
 
-A lead agent orchestrates the coding agents on your Mac (Claude Code, Codex, OpenCode and Grok Build, formerly Cursor) and checks every result, so you see only the decisions, with proof attached.
+A lead agent orchestrates the coding agents on your Mac (Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs) and checks every result, so you see only the decisions, with proof attached.
 
 An agent development environment designed for cognitive ergonomics.
 

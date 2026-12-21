@@ -35,7 +35,7 @@
 **Theme:** Oversight of orchestrated agents, with less of your attention. Set by the owner on 2026-12-12 (it replaces Control).
 
 **Master ABT, held word for word. Do not reword it.** (Rewritten 2026-12-12 for the oversight positioning. 2026-12-14: the autonomy dial clause came out with the dial.)
-> You run several coding agents at once (Claude Code, Codex, OpenCode, Grok Build) and want them to orchestrate more of the work themselves, and if you could keep a clear picture of that whole effort and see only the decisions, with the evidence, then you could hand over more without losing track.
+> You run several coding agents at once (Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs) and want them to orchestrate more of the work themselves, and if you could keep a clear picture of that whole effort and see only the decisions, with the evidence, then you could hand over more without losing track.
 >
 > But orchestration multiplies what there is to follow, because plans, sub-orchestrators, workspaces, diffs, CI runs, and review comments pile up across separate chats, and each "done" is one more thing you have to check yourself, so your attention runs out before the agents do.
 >
@@ -47,7 +47,7 @@
 
 **Line (the headline):** "Oversee more coding agents with less of your attention." It never mentions orchestration (owner, 2026-12-12: a longer orchestration headline read clunky).
 
-**Subhead:** "A lead agent orchestrates the coding agents on your Mac (Claude Code, Codex, OpenCode and Grok Build) and checks every result, so you see only the decisions, with proof attached." Orchestration lives here and in the body.
+**Subhead:** "A lead agent orchestrates the coding agents on your Mac (Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs) and checks every result, so you see only the decisions, with proof attached." Orchestration lives here and in the body.
 
 **Purpose:** Sideboard exists to let coding agents orchestrate the work while giving a developer the most oversight of that orchestration that one mind can hold, without overwhelming it.
 
@@ -114,7 +114,7 @@
 | ADE, agent development environment | only in the category line on the first screen; name it freely lower down |
 | orchestration tier | your agents orchestrate the work |
 | orchestration tier, orchestration wedge | an agent that manages your other agents |
-| harness | name the tools: Claude Code, Codex, OpenCode, Grok Build |
+| harness | name the tools: Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs |
 | the checkout is the unit | each task gets its own git worktree |
 | `attach` returns to the harness session | jump back into the same Claude Code session in your terminal |
 | fleet orchestrator | a lead agent that plans, assigns, and checks the rest (one board for every agent is a feature, not the pitch) |
@@ -140,7 +140,7 @@
 6. The CLI handles mechanical control at no token cost. The phone, MCP and Slack reach the same Mac.
 7. Sideboard is open source (Apache-2.0).
 8. Apple Silicon Macs only. State this wherever platform fit matters.
-9. What Sideboard leads with: agents orchestrate the work, and the person keeps oversight of it. A lead agent plans the work, assigns it across Claude Code, Codex, OpenCode, and Grok Build, and checks every result (a worker's diff and its claims against CI and the code), and the person sees only the decisions, with proof. Do not call it the only one.
+9. What Sideboard leads with: agents orchestrate the work, and the person keeps oversight of it. A lead agent plans the work, assigns it across Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs, and checks every result (a worker's diff and its claims against CI and the code), and the person sees only the decisions, with proof. Do not call it the only one.
 10. Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics: the orchestration (lead agent, sub-orchestrators, workspaces, plans, schedules) paired with the oversight (Needs you, Proof, verified review findings, the board and org chart, the phone), over a board of every agent, an orchestrator MCP, a phone app, and a CLI, with a file editor, a terminal, and a URL preview on the desktop. Agents run on this Mac (a descriptor).
 11. Origin: when Conductor started moving agent orchestration into a paid cloud, we built a local one. Use "started moving", not "moved": the Conductor Mac app still runs on local worktrees, and a Cloud shutdown was announced and withdrawn in November 2026. History, not the pitch: put it below the Home hero and in the README's "Why it exists", not in a headline or a lede.
 12. Sideboard uses the agent subscriptions you already pay for (bring your own subscription). Never the lead (see No-go below).
