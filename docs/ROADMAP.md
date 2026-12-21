@@ -6,7 +6,7 @@ Inputs: the code as it is today, 30 days of this Mac's chat history (`sideboard 
 
 Revised 2026-12-14 against Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (2026-12-08): give agents the goal, the reason, and what done looks like; remove structure the model no longer needs; keep what enforces a boundary or what measurement shows helps.
 
-Updated 2026-12-18 with what shipped on main through #650.
+Updated 2026-12-21 with what shipped on main through #664.
 
 ## What Sideboard should be
 
@@ -35,7 +35,7 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 | 5. Attention | Needs you on desktop Home and phone, push alerts, dictation | Impeccable Loop (cards, draw, Touch ID), Orca Activity inbox |
 | 6. Triggers | Schedules, ticket-assigned, GitHub wakes, Slack, repo listeners; six separate systems | Orca Bots (Gmail, Calendar, webhooks, cloud-held) |
 | 7. Workbench | Editor, terminal, URL preview, Review tab, `attach` | Orca (embedded browser, annotations), Conductor / Kepler (multi-repo) |
-| Improves itself | Self-improvement loop, repo skills, history signals; a replay suite of 4 tasks, and prompt and skill PRs must carry its compare table; nothing routes from it yet. Injected prompts are 8,665 words, 5,236 of them tool descriptions (2026-12-18, down from 14,163 and 10,307 on 2026-12-14); the review skill still prescribes procedures | Anthropic's prompt and harness audits, judged by before and after evals; Claude Code cut over 80% of its system prompt with no loss on coding evals ([Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)) |
+| Improves itself | Self-improvement loop, repo skills, history signals; a replay suite of 4 tasks, and prompt and skill PRs must carry its compare table; nothing routes from it yet. Injected prompts are 7,079 words, 3,987 of them tool descriptions (2026-12-21, half of 14,163 on 2026-12-14); the self-improvement and review skills are goal, boundaries, and done (3,086 and 2,473 words) | Anthropic's prompt and harness audits, judged by before and after evals; Claude Code cut over 80% of its system prompt with no loss on coding evals ([Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)) |
 
 Friction on this Mac (2026-11-11 → 2026-12-11, 206 chats): two of three pushbacks were about actions that left the Mac ("don't merge it", "don't post on X about this"); `wait_for_job` timed out at 180 s twice; Cursor turns ended early four times; the digest counts a person's interrupt as a tool error (22×); agents tripped on tool rules seven times.
 
@@ -59,7 +59,7 @@ Removed 2026-12-14, see Decided. The number stays so later item numbers do not m
 
 **Done when** none of these shows up for two weeks.
 
-**Shipped:** `wait_for_job` returns within its hold (#539, 2026-12-12); a Cursor turn that ends early resumes once (#545, 2026-12-12); `history signals` no longer counts a deliberate stop or the tool call it cut off as a failure (#640, 2026-12-17). Also reliability work: child → parent wakes fold into one queued wake per orchestrator (#612), and child notices go into the parent's wait, never a steer (#644). The two-week watch runs to 2026-12-31.
+**Shipped:** `wait_for_job` returns within its hold (#539, 2026-12-12); a Cursor turn that ends early resumes once (#545, 2026-12-12); `history signals` no longer counts a deliberate stop or the tool call it cut off as a failure (#640, 2026-12-17). Also reliability work: child → parent wakes fold into one queued wake per orchestrator (#612), and child notices go into the parent's wait, never a steer (#644); a due automation fires once per occurrence (#655, 2026-12-19); a ticket-assigned poll waits a full interval after it finishes (#663, 2026-12-20). The two-week watch runs to 2026-12-31.
 
 ### 4. Proof on every change
 
@@ -67,7 +67,9 @@ A UI change carries before and after images or a recording of the window under t
 
 **Done when** a person approves or sends back a UI change from the phone without running it.
 
-### 5. Unhobble the harness
+**Shipped:** `computer_use` types and presses keys only into the window under test when it has focus, and says why a window capture failed (#661, 2026-12-20); a PR whose CI is still running reads pending, not CI failing (#662, 2026-12-20).
+
+### 5. Unhobble the harness (done 2026-12-20)
 
 Sideboard's prompts and skills still tell agents how to work: fixed procedures in the orchestrator playbook (`coordinator-prompt.ts`) and the skills, mandatory delegation ("Workers write the code"), review passes stacked by default, and no budget or clock an agent can see. [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (2026-12-08) found that on current models this structure raises cost without raising accuracy.
 
@@ -75,7 +77,7 @@ Audit the injected prompts, the orchestrator playbook, and the self-improvement 
 
 **Done when** the words in the prompt word budget fall by at least half from 14,163 on 2026-12-14, the self-improvement and review skills (6,251 and 5,424 words) fall by half, the replay pass rate holds within its noise band, and cost per task falls.
 
-**Shipped:** injected words cut about 43% and workspaces named for the work (#591, 2026-12-14); the self-improvement skill rewritten as goal, boundaries, and done, 6,251 → 3,094 words (#639, 2026-12-17). On 2026-12-18 `pnpm --filter @sideboard-ai/core prompt-budget` counts 8,665 words over 26 surfaces (the same 26 were 14,471 before #591), 40% down. Left: the prompt budget to half, and the review skill, still 5,456 words.
+**Done (2026-12-20).** Every part of Done-when is met. Injected words: 14,163 → 8,665 (#591, 2026-12-14, which also named workspaces for the work) → 7,049 at #656's replay and 7,070 when it merged after 21 words came back in review (2026-12-19), under the 7,082 half; #661 added 9, and on 2026-12-21 `pnpm --filter @sideboard-ai/core prompt-budget` counts 7,079 words over 26 surfaces, still under. The self-improvement skill went 6,251 → 3,094 words (#639, 2026-12-17) and the review skill 5,492 → 2,473 (#660, 2026-12-20), both rewritten as goal, boundaries, and done. `sideboard replay compare --repeat 3` on #656: 12 of 12 runs passed on each side, and cost per task fell on three of four tasks, −13% (outside the noise band), −9%, and −4%; the fourth read +30% and cost $1.494 on both sides when rerun alone. That cost baseline was #656's base at 8,665 words, not 14,163; no replay ran against the 2026-12-14 prompts. No replay task reads the review skill, so #660 carries no compare.
 
 ## Next — first quarter of 2027
 
