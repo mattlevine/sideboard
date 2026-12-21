@@ -16,10 +16,19 @@ import {
   macosFindWindow,
   otherWorktreeNote,
   performCapture,
+  targetWindow,
   type FoundWindow,
 } from './capture.js';
-import { macosListWindows, topWindowAt, type ListedWindow } from './window-list.js';
+import { performKey, performType, posted } from './keys.js';
+import {
+  macosKeyFocus,
+  macosListWindows,
+  topWindowAt,
+  type KeyFocus,
+  type ListedWindow,
+} from './window-list.js';
 import type { EvidenceSide } from './evidence.js';
+import { windowCaptureError } from './window-capture.js';
 import { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
 
 export {
@@ -29,7 +38,20 @@ export {
   type FoundWindow,
 } from './capture.js';
 export { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
-export { parseWindowList, topWindowAt, type ListedWindow } from './window-list.js';
+export {
+  parseDisplayState,
+  windowCaptureError,
+  windowCaptureMessage,
+  type DisplayState,
+} from './window-capture.js';
+export {
+  parseKeyFocus,
+  parseWindowList,
+  topWindowAt,
+  type KeyFocus,
+  type ListedWindow,
+} from './window-list.js';
+export { appleScriptString, macKeyCode, modifierClause, typeScripts, typeSteps } from './keys.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -42,29 +64,7 @@ export const COMPUTER_USE_ACTIONS = ['screenshot', 'capture', 'click', 'type', '
 export const COMPUTER_USE_ACTIONS_TEXT = `${COMPUTER_USE_ACTIONS.slice(0, -1).join(', ')}, or ${COMPUTER_USE_ACTIONS.at(-1)}`;
 
 export const COMPUTER_USE_DESCRIPTION =
-  'Drive this Mac to test an app you started (Settings → Advanced → Computer use). screenshot writes a PNG of only the frontmost window of the app under test to .context/cli/ and returns its path, point size, and scale. full: true is the whole display and can show private windows, so that image never leaves the Mac. On a UI change, capture evidence before once the app shows the surface, before you edit it, and capture evidence after once the change is built and exercised; the person sees each pair in the Proof tab. click and scroll take window points (pixel ÷ scale); Sideboard refuses a point outside that window or covered by another. key is one key: return, tab, escape, arrows, delete, or one character.';
-
-const KEY_CODES: Record<string, number> = {
-  return: 36,
-  enter: 36,
-  tab: 48,
-  escape: 53,
-  esc: 53,
-  delete: 51,
-  backspace: 51,
-  forwarddelete: 117,
-  left: 123,
-  right: 124,
-  down: 125,
-  up: 126,
-};
-
-const MODIFIERS = new Set(['command', 'cmd', 'shift', 'option', 'alt', 'control', 'ctrl']);
-
-export function macKeyCode(key: string): number | null {
-  const code = KEY_CODES[key];
-  return code === undefined ? null : code;
-}
+  'Drive this Mac to test an app you started (Settings → Advanced → Computer use). screenshot writes a PNG of only the frontmost window of the app under test to .context/cli/ and returns its path, point size, and scale. full: true is the whole display and can show private windows, so that image never leaves the Mac. On a UI change, capture evidence before once the app shows the surface, before you edit it, and capture evidence after once the change is built and exercised; the person sees each pair in the Proof tab. click and scroll take window points (pixel ÷ scale); Sideboard refuses a point outside that window or covered by another, and type and key unless that window has focus. key: return, tab, escape, arrows, delete, or one character.';
 
 export type ComputerUseRunner = {
   screenshot: (file: string) => Promise<ScreenshotCapture>;
@@ -72,6 +72,8 @@ export type ComputerUseRunner = {
   findWindow: (owner: string, opts?: { appPath?: boolean }) => Promise<FoundWindow | null>;
   /** On-screen layer-0 windows, front to back, to check what is on top at a click point. */
   listWindows: () => Promise<ListedWindow[]>;
+  /** The frontmost app and its focused window (Accessibility), where type and key land. */
+  keyFocus: () => Promise<KeyFocus | null>;
   /** Write a PNG of only that window. */
   captureWindow: (win: ComputerUseWindow, file: string) => Promise<ScreenshotCapture>;
   runAppleScript: (script: string) => Promise<void>;
@@ -106,36 +108,6 @@ export type ComputerUseResult =
       message: string;
     }
   | { ok: false; error: string };
-
-export function appleScriptString(text: string): string {
-  return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
-
-/** One `osascript -e` statement per line. A raw newline is not a legal `-e` script. */
-export function typeScripts(text: string): string[] {
-  const parts = text.split(/\r\n|\n|\r/);
-  const scripts: string[] = [];
-  for (let i = 0; i < parts.length; i += 1) {
-    if (parts[i]) {
-      scripts.push(`tell application "System Events" to keystroke ${appleScriptString(parts[i])}`);
-    }
-    if (i < parts.length - 1) {
-      scripts.push('tell application "System Events" to key code 36');
-    }
-  }
-  return scripts;
-}
-
-export function modifierClause(modifiers: string[]): string {
-  const downs = modifiers.map((name) => {
-    if (name === 'cmd' || name === 'command') return 'command down';
-    if (name === 'alt' || name === 'option') return 'option down';
-    if (name === 'ctrl' || name === 'control') return 'control down';
-    return 'shift down';
-  });
-  if (!downs.length) return '';
-  return ` using {${downs.join(', ')}}`;
-}
 
 /**
  * Positive dx/dy are right/down. CGEvent wheel1 positive scrolls up, so both
@@ -185,11 +157,6 @@ function screenshotFile(cwd: string, now: number): string {
   const dir = join(root, '.context', 'cli');
   mkdirSync(dir, { recursive: true });
   return join(dir, `computer-use-${now}.png`);
-}
-
-async function posted(runner: ComputerUseRunner, event: ComputerUseInput): Promise<boolean> {
-  if (!runner.postInput) return false;
-  return runner.postInput(event);
 }
 
 const JUDGE_DESIGN =
@@ -258,26 +225,6 @@ async function screenPoint(
   return { x: px, y: py, where: `${inWindow} (screen ${px}, ${py})` };
 }
 
-/** The window a click or scroll targets, and the window list to hit-test it against. */
-async function targetWindow(
-  rec: Record<string, unknown>,
-  runner: ComputerUseRunner,
-): Promise<{ win: ListedWindow; owner: string; windows: ListedWindow[] } | { error: string }> {
-  if (rec.windowId !== undefined) {
-    const id = finite(rec.windowId);
-    const windows = await runner.listWindows();
-    const win = windows.find((w) => w.id === id);
-    if (!win) {
-      return { error: `Window ${String(rec.windowId)} is no longer on screen. Take a new screenshot and use its windowId.` };
-    }
-    return { win, owner: win.owner, windows };
-  }
-  const found = await findOwnerWindow(rec, runner);
-  if ('error' in found) return found;
-  const windows = await runner.listWindows();
-  return { win: { ...found.win, owner: found.owner }, owner: found.owner, windows };
-}
-
 export async function performComputerUse(opts: {
   enabled: boolean;
   cwd: string;
@@ -323,41 +270,8 @@ export async function performComputerUse(opts: {
       }
       return { ok: true, action, message: `Clicked ${at.where}.` };
     }
-    if (action === 'type') {
-      const text = typeof rec.text === 'string' ? rec.text : '';
-      if (!text) return { ok: false, error: 'type requires text' };
-      if (text.length > 2000) return { ok: false, error: 'type text is longer than 2000 characters' };
-      if (!(await posted(opts.runner, { type: 'type', text }))) {
-        for (const script of typeScripts(text)) {
-          await opts.runner.runAppleScript(script);
-        }
-      }
-      return { ok: true, action, message: `Typed ${text.length} characters.` };
-    }
-    if (action === 'key') {
-      const key = typeof rec.key === 'string' ? rec.key.trim().toLowerCase() : '';
-      const modifiers = Array.isArray(rec.modifiers)
-        ? rec.modifiers.filter((item): item is string => typeof item === 'string')
-        : [];
-      if (!key) return { ok: false, error: 'key requires key' };
-      if (modifiers.some((name) => !MODIFIERS.has(name.toLowerCase()))) {
-        return { ok: false, error: 'key modifiers are command, shift, option, and control' };
-      }
-      const mods = modifiers.map((name) => name.toLowerCase());
-      const using = modifierClause(mods);
-      const code = macKeyCode(key);
-      const script =
-        code !== null
-          ? `tell application "System Events" to key code ${code}${using}`
-          : key.length === 1
-            ? `tell application "System Events" to keystroke ${appleScriptString(key)}${using}`
-            : '';
-      if (!script) return { ok: false, error: `unsupported key ${key}` };
-      if (!(await posted(opts.runner, { type: 'key', key, modifiers: mods }))) {
-        await opts.runner.runAppleScript(script);
-      }
-      return { ok: true, action, message: `Pressed ${key}.` };
-    }
+    if (action === 'type') return await performType(rec, opts.runner);
+    if (action === 'key') return await performKey(rec, opts.runner);
     if (action === 'scroll') {
       const dx = finite(rec.dx) ?? 0;
       const dy = finite(rec.dy) ?? 0;
@@ -410,11 +324,16 @@ export const macosComputerUseRunner: ComputerUseRunner = {
   },
   findWindow: macosFindWindow,
   listWindows: macosListWindows,
+  keyFocus: macosKeyFocus,
   async captureWindow(win, file) {
     const { id, x, y, width, height } = win;
-    const via = await fetchComputerUseWindow({ id, x, y, width, height });
-    // -o drops the window shadow. -l is only that window, even when another covers it.
-    return savePng(file, via, ['-x', '-o', '-l', String(id)]);
+    try {
+      const via = await fetchComputerUseWindow({ id, x, y, width, height });
+      // -o drops the window shadow. -l is only that window, even when another covers it.
+      return await savePng(file, via, ['-x', '-o', '-l', String(id)]);
+    } catch (err) {
+      throw await windowCaptureError(id, err);
+    }
   },
   async runAppleScript(script) {
     await execFileAsync('osascript', ['-e', script]);

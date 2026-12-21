@@ -105,8 +105,17 @@ function runner(): ComputerUseRunner & {
     }),
     findWindow: vi.fn(async () => null),
     listWindows: vi.fn(async (): Promise<ListedWindow[]> => []),
+    keyFocus: vi.fn(async () => ({ pid: 7, name: 'Electron', window: { x: 0, y: 0, width: 800, height: 600, title: 'Sideboard' } })),
     captureWindow: vi.fn(async () => capture),
   };
+}
+
+/** An Electron window (pid 7, the frontmost app) in front, so type and key are sent. */
+function withFrontWindow<T extends ComputerUseRunner>(fake: T): T {
+  const front = { id: 91, x: 0, y: 0, width: 800, height: 600 };
+  fake.findWindow = vi.fn(async () => ({ ...front, title: 'Sideboard', pid: 7 }));
+  fake.listWindows = vi.fn(async () => [{ ...front, owner: 'Electron', pid: 7 }]);
+  return fake;
 }
 
 describe('pngPointSize', () => {
@@ -213,7 +222,7 @@ describe('performComputerUse', () => {
   });
 
   it('escapes typed quotes', async () => {
-    const fake = runner();
+    const fake = withFrontWindow(runner());
     await performComputerUse({
       enabled: true,
       cwd: '/tmp/wt',
@@ -227,7 +236,7 @@ describe('performComputerUse', () => {
   });
 
   it('types a newline as return between lines', async () => {
-    const fake = runner();
+    const fake = withFrontWindow(runner());
     await performComputerUse({
       enabled: true,
       cwd: '/tmp/wt',
@@ -268,7 +277,7 @@ describe('screenshot (app window by default)', () => {
     });
     fake.listWindows = vi.fn(async () => [
       ...above,
-      ...(found ? [{ id: found.id, x: found.x, y: found.y, width: found.width, height: found.height, owner: 'Electron' }] : []),
+      ...(found ? [{ id: found.id, x: found.x, y: found.y, width: found.width, height: found.height, owner: 'Electron', pid: found.pid }] : []),
     ]);
     fake.captureWindow = vi.fn(async (w, file) => {
       captured.push([w.id, file]);

@@ -7,6 +7,7 @@ import {
   fetchComputerUseWindow,
   postComputerUseBridge,
   readComputerUseBridge,
+  windowCaptureError,
   type ComputerUseWindow,
 } from '@sideboard-ai/core';
 import { closeComputerUseBridge, listenComputerUseBridge } from './computer-use-server';
@@ -104,6 +105,36 @@ describe('computer use bridge server', () => {
     expect(shot?.scale).toBe(2);
     expect(shot?.png.toString()).toBe('window-png-bytes-long-enough!!');
     await expect(fetchComputerUseWindow({ ...win, id: 0 }, file)).rejects.toThrow('invalid window');
+    closeComputerUseBridge(running, file);
+  });
+
+  it('relays a window macOS cannot draw, which core turns into a wake-the-Mac error', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cu-server-'));
+    dirs.push(dir);
+    const file = join(dir, 'computer-use-bridge.json');
+    const running = await listenComputerUseBridge(
+      {
+        postEvent() {},
+        async capturePng() {
+          throw new Error('full display is not used here');
+        },
+        async captureWindowPng(win) {
+          // What the app's screencapture child prints with the lid closed (2026-12-19).
+          throw new Error(`Command failed: screencapture -x -o -l ${win.id} /tmp/w.png\ncould not create image from window\n`);
+        },
+      },
+      file,
+    );
+    const win = { id: 2770, x: 224, y: 83, width: 1280, height: 840 };
+    const err = await fetchComputerUseWindow(win, file).catch((e: unknown) => e);
+    expect((err as Error).message).toMatch(/could not create image from window/);
+    const explained = await windowCaptureError(win.id, err, {
+      displayState: async () => ({ asleep: true, locked: false }),
+      listWindows: async () => [{ ...win, owner: 'Electron' }],
+    });
+    expect((explained as Error).message).toMatch(
+      /^Could not capture window 2770: this Mac's display is off \(lid closed or asleep\).*Retrying will not help/,
+    );
     closeComputerUseBridge(running, file);
   });
 
