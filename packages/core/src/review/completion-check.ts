@@ -15,7 +15,9 @@ import { isOrchestratorThread } from '../store/global-workspace.js';
 import { readThread, updateThread } from '../store/thread-store.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { isCowboyThread, isPrimaryCheckoutThread } from '../threads/cowboy.js';
-import type { CompletionCheck, Thread } from '../types/thread.js';
+import type { CompletionCheck } from '../types/completion-check.js';
+import type { Thread } from '../types/thread.js';
+import { isGlobalThread } from '../store/orchestrator-thread.js';
 import { readTaskBrief } from './request-review.js';
 import { chooseReviewAgent, reviewAuthor, type ReviewAgentRef } from './review-agent.js';
 
@@ -298,19 +300,9 @@ export const runOneShotCheck: CompletionCheckRunner = async ({ checker, prompt, 
   const env = stripNestedElectronEnv(process.env);
   try {
     if (checker.agent === 'claude') {
-      const args = [
-        '-p',
-        '--output-format',
-        'text',
-        '--permission-mode',
-        'default',
-        '--strict-mcp-config',
-        '--allowedTools',
-        'Read',
-        '--disallowedTools',
-        'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch',
-        ...readDirs.flatMap((dir) => ['--add-dir', dir]),
-      ];
+      const args = ['-p', '--output-format', 'text', '--permission-mode', 'default', '--strict-mcp-config'];
+      args.push('--allowedTools', 'Read', '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch');
+      args.push(...readDirs.flatMap((dir) => ['--add-dir', dir]));
       const out = await execa(resolveAgentExecutable('claude'), args, {
         cwd,
         env,
@@ -321,17 +313,8 @@ export const runOneShotCheck: CompletionCheckRunner = async ({ checker, prompt, 
     }
     if (checker.agent === 'codex') {
       const last = join(cwd, 'verdict.txt');
-      const args = [
-        'exec',
-        ...images.flatMap((path) => ['-i', path]),
-        '--skip-git-repo-check',
-        '--sandbox',
-        'read-only',
-        '-c',
-        'approval_policy="never"',
-        '-o',
-        last,
-      ];
+      const args = ['exec', ...images.flatMap((path) => ['-i', path]), '--skip-git-repo-check'];
+      args.push('--sandbox', 'read-only', '-c', 'approval_policy="never"', '-o', last);
       const out = await execa(resolveAgentExecutable('codex'), args, {
         cwd,
         env,
@@ -459,13 +442,13 @@ async function runCheck(
  * A PR was connected to `from`'s checkout. Starts the check when that
  * checkout has a brief and this PR has not been checked. Best-effort.
  */
-export async function completionCheckOnPr(
+export async function runCompletionCheckOnPr(
   from: Thread,
   prUrl: string,
   deps: CompletionCheckDeps,
 ): Promise<CompletionCheck | null> {
   // A brief belongs to one isolated worktree; the project folder is shared.
-  if (!from.worktreePath?.trim() || isCowboyThread(from) || isPrimaryCheckoutThread(from)) return null;
+  if (!from.worktreePath?.trim() || isGlobalThread(from) || isCowboyThread(from) || isPrimaryCheckoutThread(from)) return null;
   if (!readTaskBrief(from.worktreePath)) return null;
   const worker = completionWorker(threadsSharingWorktree(from.worktreePath), from);
   if (!worker) return null;
@@ -491,7 +474,7 @@ export async function completionCheckOnPr(
 }
 
 /** A turn finished on `threadId`: re-check when it answered a send-back. Best-effort. */
-export async function completionCheckAfterTurn(
+export async function runCompletionRecheck(
   threadId: string,
   deps: CompletionCheckDeps,
 ): Promise<CompletionCheck | null> {
@@ -499,4 +482,17 @@ export async function completionCheckAfterTurn(
   if (!thread || thread.status === 'archived' || !shouldRecheckAfterTurn(thread)) return null;
   const now = (deps.now?.() ?? new Date()).toISOString();
   return runCheck(thread, { ...thread.completionCheck!, status: 'checking', at: now }, deps);
+}
+
+type QueueSend = CompletionCheckDeps['send'];
+
+/** Orchestrator hook: a PR connected to this chat's checkout. Never throws or blocks. */
+export function completionCheckOnPr(threadId: string, prUrl: string, send: QueueSend): void {
+  const from = readThread(threadId);
+  if (from) void runCompletionCheckOnPr(from, prUrl, { send }).catch(() => undefined);
+}
+
+/** Orchestrator hook: a turn finished cleanly on this chat. Never throws or blocks. */
+export function completionCheckAfterTurn(threadId: string, send: QueueSend): void {
+  void runCompletionRecheck(threadId, { send }).catch(() => undefined);
 }

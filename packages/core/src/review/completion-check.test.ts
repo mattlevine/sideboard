@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CompletionCheck, Thread } from '../types/thread.js';
+import type { CompletionCheck } from '../types/completion-check.js';
+import type { Thread } from '../types/thread.js';
 
 const store = new Map<string, Thread>();
 
@@ -28,11 +29,11 @@ vi.mock('./review-agent.js', () => ({
 import {
   COMPLETION_SEND_BACK_LIMIT,
   SEND_BACK_LEAD,
-  completionCheckAfterTurn,
-  completionCheckOnPr,
   completionCriteria,
   nextCompletionCheck,
   parseCompletionVerdict,
+  runCompletionCheckOnPr,
+  runCompletionRecheck,
   shouldRecheckAfterTurn,
   shouldStartCompletionCheck,
   type CompletionCheckDeps,
@@ -231,7 +232,7 @@ describe('completion check flow', () => {
   };
 
   it('does nothing in a workspace with no brief', async () => {
-    expect(await completionCheckOnPr(store.get('worker')!, PR, deps)).toBeNull();
+    expect(await runCompletionCheckOnPr(store.get('worker')!, PR, deps)).toBeNull();
     expect(run).not.toHaveBeenCalled();
     expect(store.get('worker')!.completionCheck).toBeUndefined();
   });
@@ -239,20 +240,20 @@ describe('completion check flow', () => {
   it('met: records the verdict on every chat and sends nothing', async () => {
     writeBrief('Done when: the Proof tab shows the verdict.');
     replies.push('{"met": true, "misses": []}');
-    const record = await completionCheckOnPr(store.get('review')!, PR, deps);
+    const record = await runCompletionCheckOnPr(store.get('review')!, PR, deps);
     expect(record).toMatchObject({ status: 'met', attempts: 1, checker: 'Codex', criteria: 'done-when' });
     expect(sent).toEqual([]);
     expect(store.get('review')!.completionCheck?.status).toBe('met');
     expect(run.mock.calls[0]![0].prompt).toContain('DONE WHEN:\nthe Proof tab shows the verdict.');
     // Same PR again (a later meta sync): no second check.
-    expect(await completionCheckOnPr(store.get('worker')!, PR, deps)).toBeNull();
+    expect(await runCompletionCheckOnPr(store.get('worker')!, PR, deps)).toBeNull();
     expect(run).toHaveBeenCalledTimes(1);
   });
 
   it('not met → send-back; the fix re-checks met', async () => {
     writeBrief('Done when: a test covers the retry limit.');
     replies.push('{"met": false, "misses": ["No test covers the retry limit."]}');
-    const first = await completionCheckOnPr(store.get('worker')!, PR, deps);
+    const first = await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
     expect(first).toMatchObject({ status: 'sent_back', sendBacks: 1 });
     expect(sent).toHaveLength(1);
     expect(sent[0]!.id).toBe('worker');
@@ -260,29 +261,29 @@ describe('completion check flow', () => {
     expect(sent[0]!.prompt).toContain('send-back 1 of 2');
 
     replies.push('{"met": true, "misses": []}');
-    const second = await completionCheckAfterTurn('worker', deps);
+    const second = await runCompletionRecheck('worker', deps);
     expect(second).toMatchObject({ status: 'met', attempts: 2, sendBacks: 1, misses: [] });
     // A later turn does not check again.
     turn('unrelated');
-    expect(await completionCheckAfterTurn('worker', deps)).toBeNull();
+    expect(await runCompletionRecheck('worker', deps)).toBeNull();
   });
 
   it('a third miss stops at the limit and is left for the person', async () => {
     writeBrief('Done when: A works.');
     const miss = '{"met": false, "misses": ["A does not work."]}';
     replies.push(miss, miss, miss);
-    await completionCheckOnPr(store.get('worker')!, PR, deps);
-    await completionCheckAfterTurn('worker', deps);
-    const third = await completionCheckAfterTurn('worker', deps);
+    await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
+    await runCompletionRecheck('worker', deps);
+    const third = await runCompletionRecheck('worker', deps);
     expect(third).toMatchObject({ status: 'limit', attempts: 3, sendBacks: 2, misses: ['A does not work.'] });
     expect(sent).toHaveLength(2);
-    expect(await completionCheckAfterTurn('worker', deps)).toBeNull();
+    expect(await runCompletionRecheck('worker', deps)).toBeNull();
   });
 
   it('records an error when the check cannot run, and sends nothing', async () => {
     writeBrief('Done when: A works.');
     run.mockRejectedValueOnce(new Error('codex: not signed in'));
-    const record = await completionCheckOnPr(store.get('worker')!, PR, deps);
+    const record = await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
     expect(record).toMatchObject({ status: 'error', error: 'codex: not signed in', attempts: 0 });
     expect(sent).toEqual([]);
   });
@@ -290,7 +291,7 @@ describe('completion check flow', () => {
   it('records an error when the reply is not a verdict', async () => {
     writeBrief('Done when: A works.');
     replies.push('Not sure.');
-    const record = await completionCheckOnPr(store.get('worker')!, PR, deps);
+    const record = await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
     expect(record?.status).toBe('error');
     expect(sent).toEqual([]);
   });

@@ -1,4 +1,5 @@
 export * from './types/thread.js';
+export * from './types/completion-check.js';
 export type { PeerNote } from './types/peer-note.js';
 export type { ExternalOrchestratorHost } from './types/external-host.js';
 export type { AgentBlock, AgentBlockSource, AgentDecision, AgentDecisionField, AgentPermissionPrompt } from './types/agent-block.js';
