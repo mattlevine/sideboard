@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.395] - 2026-12-20
+
+### Changed
+
+- **`computer_use` types only into the app under test.** Before each `type` or `key` send, Sideboard checks that the target window has keyboard focus. If focus moves away, the call stops and says how much was sent, so keystrokes never land in another app. A window capture taken while the display is asleep now returns an error that says what to do (#661).
+- **The pitch names all seven coding agents**: Claude Code, Codex, OpenCode, Cursor, Gemini CLI, Copilot CLI and Antigravity CLI, in the README, on the homepage and in the brand guide (#659).
+- **The review skill is half as long** (5,492 → 2,473 words): the question it answers, its boundaries, and the repo rules (#660).
+
+### Fixed
+
+- **Running CI is pending, not "CI failing".** A pull request shows **CI failing** only once a check on the current head has concluded as failed, timed out or cancelled. Running checks show as pending everywhere: the git button, Needs you, the sidebar and the phone (#662).
+- **A ticket-assigned automation waits a full interval after a poll finishes.** Since 0.1.394 a poll that took over a minute could fire again right away (#663).
+
 ## [0.1.394] - 2026-12-19
 
 ### Changed
