@@ -26,6 +26,8 @@ export interface CompletionCheck {
   error?: string | null;
   /** When the current status was set (ISO). */
   at: string;
-  /** When the last send-back went to the worker (ISO). Its next finished turn re-checks. */
+  /** When the last send-back went to the worker (ISO). */
   sentAt?: string | null;
+  /** First line of that send-back turn: the worker's turn that starts with it re-checks. */
+  sentLead?: string | null;
 }

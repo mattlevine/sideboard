@@ -1,179 +1,92 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { execa, type ExecaError } from 'execa';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { agentKindLabel } from '../agents/agent-label.js';
-import { ensureAgentPath } from '../agents/path.js';
-import { isReviewChat } from '../board/attention.js';
+import { isReviewChat, prIdentity } from '../board/attention.js';
 import { EVIDENCE_DIR, listEvidencePairs, type EvidencePair } from '../computer-use/evidence.js';
-import { samePrIdentity } from '../git/pr-merge-archive.js';
-import { gh, git } from '../git/run.js';
-import { resolveDefaultBranch, resolveDiffBaseRef } from '../git/worktree.js';
-import { stripNestedElectronEnv } from '../hook/nested-electron-env.js';
-import { resolveAgentExecutable } from '../store/app-settings.js';
+import { normalizePrState, samePrIdentity } from '../git/pr-merge-archive.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
+import { isGlobalThread } from '../store/orchestrator-thread.js';
 import { readThread, updateThread } from '../store/thread-store.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { isCowboyThread, isPrimaryCheckoutThread } from '../threads/cowboy.js';
 import type { CompletionCheck } from '../types/completion-check.js';
 import type { Thread } from '../types/thread.js';
-import { isGlobalThread } from '../store/orchestrator-thread.js';
+import {
+  COMPLETION_SEND_BACK_LIMIT,
+  completionCheckPrompt,
+  completionCriteria,
+  parseCompletionVerdict,
+  sendBackPrompt,
+  type CompletionVerdict,
+} from './completion-check-prompt.js';
+import {
+  chooseChecker,
+  errorText,
+  livePr,
+  oneShot,
+  prDiff,
+  runOneShotCheck,
+  type CompletionCheckRunner,
+  type LivePr,
+} from './completion-check-runner.js';
 import { readTaskBrief } from './request-review.js';
-import { chooseReviewAgent, reviewAuthor, type ReviewAgentRef } from './review-agent.js';
+import type { ReviewAgentRef } from './review-agent.js';
+
+export * from './completion-check-prompt.js';
+export * from './completion-check-runner.js';
 
 /**
  * Completion check (ROADMAP Now 4). When a workspace with `.context/brief.md`
  * first gets a PR, one headless, read-only call judges the PR diff and the
  * newest captures against the brief's Done-when. Misses go back to the worker
- * as a queued turn, at most {@link COMPLETION_SEND_BACK_LIMIT} times; its next
- * finished turn re-checks. Not a chat and not a Review: style and scope stay
- * with request_review. docs/system/agent-orchestration.md has the why.
+ * as a queued turn, at most {@link COMPLETION_SEND_BACK_LIMIT} times; the turn
+ * that carries them re-checks when it ends. Not a chat and not a Review: style
+ * and scope stay with request_review. docs/system/agent-orchestration.md has the why.
+ *
+ * The record belongs to the checkout and the PR (`.context/completion-check.json`),
+ * not to a chat: a new tab or an archived worker does not reset the send-backs.
+ * Every live chat in the checkout carries a copy for the Proof tab.
  */
 
-/** Turns a PR's misses may go back to its worker. The next miss stops at `limit`. */
-export const COMPLETION_SEND_BACK_LIMIT = 2;
+export const COMPLETION_CHECK_STORE = '.context/completion-check.json';
 
-/** First words of a send-back turn. */
-export const SEND_BACK_LEAD = 'Completion check:';
-
-/** Agents with a one-shot, read-only mode the check runs on. */
-export const COMPLETION_CHECK_AGENTS = ['claude', 'codex'] as const;
-
-const CHECK_TIMEOUT_MS = 5 * 60_000;
-const DIFF_TIMEOUT_MS = 30_000;
-const DIFF_MAX_CHARS = 60_000;
-const BRIEF_MAX_CHARS = 8_000;
-const MAX_MISSES = 8;
-const MISS_MAX_CHARS = 400;
 /** A `checking` record older than this was cut off by a quit; a new PR sync starts it again. */
 const STALE_CHECKING_MS = 15 * 60_000;
 /** Newest capture pairs the checker looks at. */
 const EVIDENCE_PAIRS = 3;
 
-export type CompletionCriteria = { source: 'done-when' | 'goal'; text: string };
+type CheckStore = Record<string, CompletionCheck>;
 
-export type CompletionVerdict = { met: boolean; misses: string[] };
-
-const HEADING_RE = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
-const LABEL_RE = /^\s*(?:[-*+]\s+)?(?:\*\*|__)?([A-Za-z][A-Za-z -]{0,30}?)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(.*)$/;
-const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s/;
-const DONE_WHEN_RE = /^(?:done[- ]?when|definition of done|acceptance criteria)$/i;
-const GOAL_RE = /^goal$/i;
-
-function headingName(line: string): string | null {
-  const m = HEADING_RE.exec(line);
-  return m ? m[1]!.replace(/[*_:]/g, '').trim() : null;
-}
-
-/** A `## Name` section, or a `Name:` paragraph (with any list under it). */
-function briefSection(brief: string, name: RegExp): string | null {
-  const lines = brief.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const heading = headingName(lines[i]!);
-    if (heading !== null) {
-      if (!name.test(heading)) continue;
-      const out: string[] = [];
-      for (let j = i + 1; j < lines.length && headingName(lines[j]!) === null; j++) out.push(lines[j]!);
-      return out.join('\n').trim() || null;
-    }
-    const label = LABEL_RE.exec(lines[i]!);
-    if (!label || !name.test(label[1]!.trim())) continue;
-    const out = label[2]!.trim() ? [label[2]!] : [];
-    for (let j = i + 1; j < lines.length; j++) {
-      const line = lines[j]!;
-      if (headingName(line) !== null) break;
-      if (!line.trim()) {
-        const next = lines.slice(j + 1).find((l) => l.trim());
-        if (out.length > 0 && !(next && LIST_ITEM_RE.test(next))) break;
-        continue;
-      }
-      if (!LIST_ITEM_RE.test(line) && LABEL_RE.test(line)) break;
-      out.push(line);
-    }
-    return out.join('\n').trim() || null;
+function readStore(worktreePath: string): CheckStore {
+  try {
+    const raw = JSON.parse(readFileSync(join(worktreePath, COMPLETION_CHECK_STORE), 'utf8')) as unknown;
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as CheckStore) : {};
+  } catch {
+    return {};
   }
-  return null;
 }
 
-/** What the check judges against: the brief's Done-when, else its Goal, else the whole brief. */
-export function completionCriteria(brief: string): CompletionCriteria {
-  const doneWhen = briefSection(brief, DONE_WHEN_RE);
-  if (doneWhen) return { source: 'done-when', text: doneWhen };
-  return { source: 'goal', text: briefSection(brief, GOAL_RE) ?? brief.trim() };
+/** This checkout's record for this PR, whichever chat it was written from. */
+export function readCheckoutCheck(worktreePath: string, prUrl: string): CompletionCheck | null {
+  const key = prIdentity(prUrl);
+  return key ? (readStore(worktreePath)[key] ?? null) : null;
 }
 
-function clip(text: string, max: number): { text: string; clipped: boolean } {
-  return text.length > max
-    ? { text: `${text.slice(0, max)}\n…(truncated)`, clipped: true }
-    : { text, clipped: false };
-}
-
-/** The checker's instructions, then the inputs. */
-export function completionCheckPrompt(input: {
-  brief: string;
-  criteria: CompletionCriteria;
-  diff: string;
-  /** Absolute capture paths per pair, newest first. */
-  captures: { label: string; before: string | null; after: string | null }[];
-}): string {
-  const section = input.criteria.source === 'done-when' ? 'DONE WHEN' : 'GOAL';
-  const diff = clip(input.diff.trim() || '(empty)', DIFF_MAX_CHARS);
-  const parts = [
-    `Check one pull request against what its task says done means: ${section} below. Use only these inputs, and open the capture images listed.`,
-    `A miss is a requirement in ${section} that the change does not meet. Write each miss as one specific sentence the author can act on. Do not report style, or anything ${section} does not ask.`,
-    'Reply with only JSON: {"met": true or false, "misses": ["..."]}',
-    '',
-    `${section}:`,
-    input.criteria.text,
-  ];
-  if (input.criteria.source === 'done-when') {
-    parts.push('', 'BRIEF:', clip(input.brief, BRIEF_MAX_CHARS).text);
-  }
-  parts.push('', 'CAPTURES (before/after images of the app window):');
-  if (input.captures.length === 0) parts.push('none');
-  for (const c of input.captures) {
-    parts.push(`- ${c.label}: before ${c.before ?? 'not captured'}; after ${c.after ?? 'not captured'}`);
-  }
-  parts.push(
-    '',
-    diff.clipped
-      ? 'DIFF (truncated: a requirement whose change may be in the cut part is not a miss):'
-      : 'DIFF:',
-    diff.text,
-  );
-  return parts.join('\n');
-}
-
-function normalizeVerdict(raw: unknown): CompletionVerdict | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const { met, misses } = raw as { met?: unknown; misses?: unknown };
-  if (typeof met !== 'boolean') return null;
-  if (met) return { met: true, misses: [] };
-  const list = (Array.isArray(misses) ? misses : [])
-    .filter((m): m is string => typeof m === 'string')
-    .map((m) => m.trim().replace(/\s+/g, ' '))
-    .filter(Boolean)
-    .slice(0, MAX_MISSES)
-    .map((m) => (m.length > MISS_MAX_CHARS ? `${m.slice(0, MISS_MAX_CHARS - 1)}…` : m));
-  // A "not met" with nothing specific cannot go back to the worker.
-  return list.length > 0 ? { met: false, misses: list } : null;
-}
-
-/** The last `{"met": …}` object in the checker's reply, or null when there is none. */
-export function parseCompletionVerdict(text: string): CompletionVerdict | null {
-  const starts = [...text.matchAll(/\{\s*"(?:met|misses)"\s*:/g)].map((m) => m.index!);
-  for (const start of starts.reverse()) {
-    for (let end = text.indexOf('}', start); end !== -1; end = text.indexOf('}', end + 1)) {
-      try {
-        const verdict = normalizeVerdict(JSON.parse(text.slice(start, end + 1)));
-        if (verdict) return verdict;
-        break;
-      } catch {
-        // not a whole object yet: extend to the next `}`
-      }
+/** The checkout's records: on disk by PR, and a copy on every live chat for the Proof tab. */
+function writeCheck(worktreePath: string, workerId: string, record: CompletionCheck): void {
+  const store = readStore(worktreePath);
+  store[prIdentity(record.prUrl)] = record;
+  const path = join(worktreePath, COMPLETION_CHECK_STORE);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(store, null, 2)}\n`, 'utf8');
+  const ids = new Set([workerId, ...threadsSharingWorktree(worktreePath).map((t) => t.id)]);
+  for (const id of ids) {
+    try {
+      if (readThread(id)?.status !== 'archived') updateThread(id, { completionCheck: record });
+    } catch {
+      // a chat removed mid-check
     }
   }
-  return null;
 }
 
 /**
@@ -191,24 +104,9 @@ export function nextCompletionCheck(
     return { record: { ...base, status: 'limit', misses: verdict.misses }, sendBack: null };
   }
   return {
-    record: {
-      ...base,
-      status: 'sent_back',
-      misses: verdict.misses,
-      sendBacks: prev.sendBacks + 1,
-      sentAt: at,
-    },
+    record: { ...base, status: 'sent_back', misses: verdict.misses, sendBacks: prev.sendBacks + 1, sentAt: at },
     sendBack: verdict.misses,
   };
-}
-
-/** The turn that carries misses back to the worker. */
-export function sendBackPrompt(misses: string[], sendBack: number): string {
-  return [
-    `${SEND_BACK_LEAD} this PR does not yet meet the Done-when in .context/brief.md (send-back ${sendBack} of ${COMPLETION_SEND_BACK_LIMIT}).`,
-    ...misses.map((m) => `- ${m}`),
-    'Fix these and push. Sideboard checks again when this turn ends.',
-  ].join('\n');
 }
 
 /** A new PR (or a check a quit cut off) starts a check; the same PR does not. */
@@ -223,18 +121,24 @@ export function shouldStartCompletionCheck(
 }
 
 /**
- * After a send-back, the worker's first finished turn that started after it
- * re-checks. A turn already running when the misses were queued does not.
+ * Where the worker's correction turn is. `answered`: a user turn that starts
+ * with the send-back ran (re-check when it ends). `pending`: still queued, or a
+ * turn that was already running ended. `removed`: neither queued nor run, so the
+ * person took it out. Any other message does not count.
  */
-export function shouldRecheckAfterTurn(
-  thread: Pick<Thread, 'id' | 'messages' | 'queue' | 'completionCheck'>,
-): boolean {
-  const check = thread.completionCheck;
-  if (!check || check.status !== 'sent_back' || check.workerThreadId !== thread.id) return false;
+export function correctionState(
+  thread: Pick<Thread, 'id' | 'messages' | 'queue'>,
+  check: CompletionCheck | null | undefined,
+): 'none' | 'pending' | 'answered' | 'removed' {
+  if (!check || check.status !== 'sent_back' || check.workerThreadId !== thread.id) return 'none';
+  const lead = check.sentLead?.trim();
   const sentAt = check.sentAt;
-  if (!sentAt) return false;
-  if ((thread.queue ?? []).some((q) => q.startsWith(SEND_BACK_LEAD))) return false;
-  return (thread.messages ?? []).some((m) => m.role === 'user' && m.ts >= sentAt);
+  if (!lead || !sentAt) return 'none';
+  if ((thread.queue ?? []).some((q) => q.trim().startsWith(lead))) return 'pending';
+  const ran = (thread.messages ?? []).some(
+    (m) => m.role === 'user' && m.ts >= sentAt && m.text.trim().startsWith(lead),
+  );
+  return ran ? 'answered' : 'removed';
 }
 
 /** The chat that owns the PR in this checkout: never a Review tab or an orchestrator. */
@@ -253,129 +157,64 @@ export function completionWorker(chats: Thread[], from: Thread): Thread | null {
   );
 }
 
-export type CompletionCheckRunner = (req: {
-  checker: ReviewAgentRef;
-  prompt: string;
-  images: string[];
-  /** Folders the checker may read (the captures). */
-  readDirs: string[];
-}) => Promise<string>;
+/** A chat whose checkout can have a brief of its own (not the shared project folder). */
+function briefCheckout(thread: Thread): boolean {
+  if (!thread.worktreePath?.trim() || thread.status === 'archived') return false;
+  if (isGlobalThread(thread) || isOrchestratorThread(thread) || isReviewChat(thread)) return false;
+  if (isCowboyThread(thread) || isPrimaryCheckoutThread(thread)) return false;
+  return Boolean(readTaskBrief(thread.worktreePath));
+}
+
+/**
+ * A worker with a brief and no PR yet finished a turn: it may have run
+ * `gh pr create`. Looking up the PR then (not only when the person has the
+ * workspace open) is what lets a background PR get its check.
+ */
+export function needsPrDiscovery(thread: Thread): boolean {
+  return !prIdentity(thread.prUrl) && briefCheckout(thread);
+}
 
 export interface CompletionCheckDeps {
-  /** Queue a turn on the worker (`followUp: 'queue'`: never steer a running turn). */
+  /** Queue a turn on the worker: never steer, never take the composer's staged files. */
   send: (threadId: string, prompt: string) => Promise<unknown>;
   run?: CompletionCheckRunner;
   diff?: (worker: Thread, prUrl: string) => Promise<string>;
   checker?: (worker: Thread, chats: Thread[]) => Promise<ReviewAgentRef>;
+  /** The PR as GitHub has it now; null when it cannot be read. */
+  livePr?: (worktreePath: string, prUrl: string) => Promise<LivePr | null>;
   now?: () => Date;
-}
-
-function errorText(err: unknown): string {
-  const e = err as Partial<ExecaError> & { message?: string };
-  if (e?.timedOut) return `The check timed out after ${CHECK_TIMEOUT_MS / 60_000} minutes.`;
-  // Claude prints "Not logged in" on stdout; Codex logs progress on stderr and its error last.
-  const lastLine = (out: unknown) =>
-    typeof out === 'string' ? (out.trim().split('\n').pop() ?? '').trim() : '';
-  const text =
-    (e?.exitCode !== undefined ? lastLine(e.stderr) || lastLine(e.stdout) : '') ||
-    e?.message ||
-    String(err);
-  return text.length > 300 ? `${text.slice(0, 299)}…` : text;
-}
-
-/**
- * One headless, read-only call. The prompt goes on stdin (a diff can exceed
- * argv), the cwd is an empty temp folder so no project hooks or settings load,
- * and the only readable files are the captures.
- */
-export const runOneShotCheck: CompletionCheckRunner = async ({ checker, prompt, images, readDirs }) => {
-  ensureAgentPath();
-  const cwd = mkdtempSync(join(tmpdir(), 'sideboard-check-'));
-  const env = stripNestedElectronEnv(process.env);
-  try {
-    if (checker.agent === 'claude') {
-      const args = ['-p', '--output-format', 'text', '--permission-mode', 'default', '--strict-mcp-config'];
-      args.push('--allowedTools', 'Read', '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch');
-      args.push(...readDirs.flatMap((dir) => ['--add-dir', dir]));
-      const out = await execa(resolveAgentExecutable('claude'), args, {
-        cwd,
-        env,
-        input: prompt,
-        timeout: CHECK_TIMEOUT_MS,
-      });
-      return out.stdout ?? '';
-    }
-    if (checker.agent === 'codex') {
-      const last = join(cwd, 'verdict.txt');
-      const args = ['exec', ...images.flatMap((path) => ['-i', path]), '--skip-git-repo-check'];
-      args.push('--sandbox', 'read-only', '-c', 'approval_policy="never"', '-o', last);
-      const out = await execa(resolveAgentExecutable('codex'), args, {
-        cwd,
-        env,
-        input: prompt,
-        timeout: CHECK_TIMEOUT_MS,
-      });
-      return existsSync(last) ? readFileSync(last, 'utf8') : (out.stdout ?? '');
-    }
-    throw new Error(`The completion check runs on Claude Code or Codex, not ${agentKindLabel(checker.agent, checker.acpHarness)}.`);
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
-};
-
-/** The PR's diff from GitHub, else the branch against its base locally. */
-async function prDiff(worker: Thread, prUrl: string): Promise<string> {
-  const remote = await gh(['pr', 'diff', prUrl], worker.worktreePath, {
-    reject: false,
-    timeoutMs: DIFF_TIMEOUT_MS,
-  });
-  if (remote.exitCode === 0 && remote.stdout.trim()) return remote.stdout;
-  const base = await resolveDiffBaseRef(
-    worker.worktreePath,
-    await resolveDefaultBranch(worker.repoPath || worker.worktreePath),
-    worker.repoPath,
-  );
-  const local = await git(['diff', `${base}...HEAD`], worker.worktreePath, {
-    reject: false,
-    timeoutMs: DIFF_TIMEOUT_MS,
-  });
-  if (local.exitCode !== 0) throw new Error('Could not read the PR diff.');
-  return local.stdout;
-}
-
-const oneShot = (ref: ReviewAgentRef) => (COMPLETION_CHECK_AGENTS as readonly string[]).includes(ref.agent);
-
-/**
- * The agent Review would pick when it can run one-shot, else the one that wrote
- * the change (a check on the author's agent beats no check).
- */
-export async function chooseChecker(worker: Thread, chats: Thread[]): Promise<ReviewAgentRef> {
-  const reviewer = await chooseReviewAgent(worker, chats);
-  return reviewer && oneShot(reviewer) ? reviewer : reviewAuthor(worker, chats);
 }
 
 function captureFiles(worktreePath: string, pairs: EvidencePair[]) {
   const abs = (path: string | undefined) => (path ? join(worktreePath, path) : null);
-  const captures = pairs.map((p) => ({
-    label: p.label,
-    before: abs(p.before?.path),
-    after: abs(p.after?.path),
-  }));
+  const captures = pairs.map((p) => ({ label: p.label, before: abs(p.before?.path), after: abs(p.after?.path) }));
   const images = captures.flatMap((c) => [c.before, c.after]).filter((p): p is string => Boolean(p));
   return { captures, images };
 }
 
-/** Same record on every live chat in the checkout, so any tab's Proof shows it. */
-function writeCheck(worker: Thread, record: CompletionCheck): void {
-  const chats = threadsSharingWorktree(worker.worktreePath);
-  const ids = new Set([worker.id, ...chats.map((t) => t.id)]);
-  for (const id of ids) {
-    try {
-      updateThread(id, { completionCheck: record });
-    } catch {
-      // a chat removed mid-check
-    }
+/**
+ * Why a finished verdict must not be acted on: the PR closed, merged, or is a
+ * different PR now, or (for a send-back) the worker chat is gone. Null when it may.
+ */
+async function staleVerdict(
+  worker: Thread,
+  prUrl: string,
+  sendsBack: boolean,
+  deps: CompletionCheckDeps,
+): Promise<string | null> {
+  const pr = await (deps.livePr ?? livePr)(worker.worktreePath, prUrl);
+  if (!pr) return 'Could not confirm the PR is still open, so the verdict was not used.';
+  if (!samePrIdentity(pr.url, prUrl)) return 'The checkout points at a different PR now, so the verdict was not used.';
+  const state = normalizePrState(pr.state);
+  if (state !== 'OPEN') return `The PR is ${state.toLowerCase() || 'not open'} now, so the verdict was not used.`;
+  const live = readThread(worker.id);
+  if (live?.prUrl && !samePrIdentity(live.prUrl, prUrl)) {
+    return 'The worker is on a different PR now, so the verdict was not used.';
   }
+  if (sendsBack && (!live || live.status === 'archived')) {
+    return 'Not met, and the worker chat was archived, so the misses were not sent.';
+  }
+  return null;
 }
 
 /** Checkouts with a check in flight in this process. */
@@ -386,55 +225,56 @@ async function runCheck(
   start: CompletionCheck,
   deps: CompletionCheckDeps,
 ): Promise<CompletionCheck | null> {
-  const key = worker.worktreePath;
-  if (inFlight.has(key)) return null;
-  inFlight.add(key);
+  const wt = worker.worktreePath;
+  if (inFlight.has(wt)) return null;
+  inFlight.add(wt);
   const nowIso = () => (deps.now?.() ?? new Date()).toISOString();
+  const fail = (record: CompletionCheck, error: string) => {
+    const failed: CompletionCheck = { ...record, status: 'error', error, at: nowIso() };
+    writeCheck(wt, worker.id, failed);
+    return failed;
+  };
   try {
-    const brief = readTaskBrief(worker.worktreePath);
+    const brief = readTaskBrief(wt);
     if (!brief) return null;
     const criteria = completionCriteria(brief);
     let record: CompletionCheck = { ...start, criteria: criteria.source };
-    writeCheck(worker, record);
+    writeCheck(wt, worker.id, record);
     let verdict: CompletionVerdict | null;
     try {
-      const chats = threadsSharingWorktree(worker.worktreePath);
-      const checker = await (deps.checker ?? chooseChecker)(worker, chats);
+      const checker = await (deps.checker ?? chooseChecker)(worker, threadsSharingWorktree(wt));
       record = { ...record, checker: agentKindLabel(checker.agent, checker.acpHarness) };
       if (!oneShot(checker)) {
         throw new Error(`The completion check runs on Claude Code or Codex; ${record.checker} has no read-only one-shot mode.`);
       }
       const diff = await (deps.diff ?? prDiff)(worker, start.prUrl);
-      const pairs = await listEvidencePairs(worker.worktreePath, EVIDENCE_PAIRS);
-      const { captures, images } = captureFiles(worker.worktreePath, pairs);
+      const { captures, images } = captureFiles(wt, await listEvidencePairs(wt, EVIDENCE_PAIRS));
       const prompt = completionCheckPrompt({ brief, criteria, diff, captures });
-      const readDirs = images.length > 0 ? [join(worker.worktreePath, EVIDENCE_DIR)] : [];
-      const reply = await (deps.run ?? runOneShotCheck)({ checker, prompt, images, readDirs });
-      verdict = parseCompletionVerdict(reply);
+      const readDirs = images.length > 0 ? [join(wt, EVIDENCE_DIR)] : [];
+      verdict = parseCompletionVerdict(await (deps.run ?? runOneShotCheck)({ checker, prompt, images, readDirs }));
       if (!verdict) throw new Error('The checker did not answer met or not met with a specific miss.');
     } catch (err) {
-      record = { ...record, status: 'error', error: errorText(err), at: nowIso() };
-      writeCheck(worker, record);
-      return record;
+      return fail(record, errorText(err));
     }
     const next = nextCompletionCheck(record, verdict, nowIso());
-    writeCheck(worker, next.record);
-    if (!next.sendBack) return next.record;
-    try {
-      await deps.send(worker.id, sendBackPrompt(next.sendBack, next.record.sendBacks));
+    const stale = await staleVerdict(worker, start.prUrl, Boolean(next.sendBack), deps);
+    if (stale) return fail({ ...record, misses: verdict.misses }, stale);
+    if (!next.sendBack) {
+      writeCheck(wt, worker.id, next.record);
       return next.record;
-    } catch (err) {
-      const failed: CompletionCheck = {
-        ...next.record,
-        status: 'error',
-        error: `Could not send the misses back: ${errorText(err)}`,
-        at: nowIso(),
-      };
-      writeCheck(worker, failed);
-      return failed;
     }
+    const prompt = sendBackPrompt(next.sendBack, next.record.sendBacks);
+    const sent: CompletionCheck = { ...next.record, sentLead: prompt.split('\n')[0]!.trim() };
+    try {
+      await deps.send(worker.id, prompt);
+    } catch (err) {
+      return fail(sent, `Could not send the misses back: ${errorText(err)}`);
+    }
+    // Written after the send, so a turn that ends in between cannot read it as removed.
+    writeCheck(wt, worker.id, sent);
+    return sent;
   } finally {
-    inFlight.delete(key);
+    inFlight.delete(wt);
   }
 }
 
@@ -447,41 +287,58 @@ export async function runCompletionCheckOnPr(
   prUrl: string,
   deps: CompletionCheckDeps,
 ): Promise<CompletionCheck | null> {
-  // A brief belongs to one isolated worktree; the project folder is shared.
-  if (!from.worktreePath?.trim() || isGlobalThread(from) || isCowboyThread(from) || isPrimaryCheckoutThread(from)) return null;
+  // Any chat on the checkout may connect the PR (a Review tab too); the brief is the checkout's.
+  if (!from.worktreePath?.trim() || isGlobalThread(from) || isCowboyThread(from) || isPrimaryCheckoutThread(from)) {
+    return null;
+  }
   if (!readTaskBrief(from.worktreePath)) return null;
   const worker = completionWorker(threadsSharingWorktree(from.worktreePath), from);
   if (!worker) return null;
   const now = deps.now?.() ?? new Date();
-  const prev = worker.completionCheck;
+  const prev = readCheckoutCheck(from.worktreePath, prUrl);
   if (!shouldStartCompletionCheck(prev, prUrl, now.getTime())) return null;
   const at = now.toISOString();
-  // A check a quit cut off resumes with its send-backs; a new PR starts over.
-  const start: CompletionCheck =
-    prev && samePrIdentity(prev.prUrl, prUrl)
-      ? { ...prev, workerThreadId: worker.id, status: 'checking', at }
-      : {
-          prUrl,
-          workerThreadId: worker.id,
-          status: 'checking',
-          misses: [],
-          attempts: 0,
-          sendBacks: 0,
-          sendBackLimit: COMPLETION_SEND_BACK_LIMIT,
-          at,
-        };
+  // A check a quit cut off resumes with its send-backs.
+  const start: CompletionCheck = prev
+    ? { ...prev, workerThreadId: worker.id, status: 'checking', at }
+    : {
+        prUrl,
+        workerThreadId: worker.id,
+        status: 'checking',
+        misses: [],
+        attempts: 0,
+        sendBacks: 0,
+        sendBackLimit: COMPLETION_SEND_BACK_LIMIT,
+        at,
+      };
   return runCheck(worker, start, deps);
 }
 
-/** A turn finished on `threadId`: re-check when it answered a send-back. Best-effort. */
+/**
+ * A turn finished on `threadId`. When it was the correction a send-back queued,
+ * check again; when that correction was removed from the queue, stop there.
+ */
 export async function runCompletionRecheck(
   threadId: string,
   deps: CompletionCheckDeps,
 ): Promise<CompletionCheck | null> {
   const thread = readThread(threadId);
-  if (!thread || thread.status === 'archived' || !shouldRecheckAfterTurn(thread)) return null;
-  const now = (deps.now?.() ?? new Date()).toISOString();
-  return runCheck(thread, { ...thread.completionCheck!, status: 'checking', at: now }, deps);
+  if (!thread || thread.status === 'archived' || !thread.completionCheck?.prUrl) return null;
+  const check = readCheckoutCheck(thread.worktreePath, thread.completionCheck.prUrl);
+  const state = correctionState(thread, check);
+  const at = (deps.now?.() ?? new Date()).toISOString();
+  if (state === 'removed') {
+    const removed: CompletionCheck = {
+      ...check!,
+      status: 'error',
+      error: 'The correction turn was removed before it ran, so the PR was not checked again.',
+      at,
+    };
+    writeCheck(thread.worktreePath, thread.id, removed);
+    return removed;
+  }
+  if (state !== 'answered') return null;
+  return runCheck(thread, { ...check!, status: 'checking', at }, deps);
 }
 
 type QueueSend = CompletionCheckDeps['send'];
@@ -492,7 +349,19 @@ export function completionCheckOnPr(threadId: string, prUrl: string, send: Queue
   if (from) void runCompletionCheckOnPr(from, prUrl, { send }).catch(() => undefined);
 }
 
-/** Orchestrator hook: a turn finished cleanly on this chat. Never throws or blocks. */
-export function completionCheckAfterTurn(threadId: string, send: QueueSend): void {
-  void runCompletionRecheck(threadId, { send }).catch(() => undefined);
+/**
+ * Orchestrator hook: a turn finished cleanly on this chat. A worker with a brief
+ * and no PR looks its PR up (`discoverPr` persists it, which starts the check);
+ * otherwise a correction turn re-checks. Never throws or blocks.
+ */
+export function completionCheckAfterTurn(
+  threadId: string,
+  send: QueueSend,
+  discoverPr: () => Promise<unknown>,
+): void {
+  void (async () => {
+    const thread = readThread(threadId);
+    if (thread && needsPrDiscovery(thread)) await discoverPr();
+    else await runCompletionRecheck(threadId, { send });
+  })().catch(() => undefined);
 }

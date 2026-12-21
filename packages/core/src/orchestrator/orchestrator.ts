@@ -2063,7 +2063,7 @@ export class Orchestrator {
           this.crashContinued.delete(threadId);
           this.maybeEnqueueJobContinue(threadId, chatText, parts);
           settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt, { followUp: 'queue' })); // child → parent: never steer
-          completionCheckAfterTurn(threadId, (id, prompt) => this.send(id, prompt, { followUp: 'queue' })); // re-check after a send-back
+          completionCheckAfterTurn(threadId, this.queueCheckTurn, () => this.getPrMeta(threadId)); // find a background PR, or re-check a correction
         } else {
           const blob = [chatText, detail].filter(Boolean).join('\n');
           const failedOver = await isolateQuotaFailover(() =>
@@ -3173,10 +3173,13 @@ export class Orchestrator {
       }
       updateThread(thread.id, patch);
       await syncThreadBranchFromGit(thread.id);
-      completionCheckOnPr(thread.id, result.prUrl, (id, prompt) => this.send(id, prompt, { followUp: 'queue' }));
+      completionCheckOnPr(thread.id, result.prUrl, this.queueCheckTurn);
     }
     return result;
   }
+
+  /** Completion-check send-backs: queued, never steered, and never with the composer's staged files. */
+  private readonly queueCheckTurn = (id: string, prompt: string) => this.send(id, prompt, { followUp: 'queue', attachments: [] });
 
   async markPrReady(
     threadRef: string,
@@ -3311,7 +3314,7 @@ export class Orchestrator {
       if (Object.keys(patch).length === 0) continue;
       updateThread(t.id, patch);
     }
-    if (meta.url && nextState === 'OPEN') completionCheckOnPr(thread.id, meta.url, (id, prompt) => this.send(id, prompt, { followUp: 'queue' })); // once per PR, vs the brief
+    if (meta.url && nextState === 'OPEN') completionCheckOnPr(thread.id, meta.url, this.queueCheckTurn); // once per PR, vs the brief
     const { autoArchiveOnMergeEnabled } = await import('../store/app-settings.js');
     const latest = this.requireThread(thread.id);
     if (
