@@ -98,8 +98,11 @@ export function completionCheckSummary(check: CompletionCheck): {
 export function CompletionVerdict({ check, now }: { check: CompletionCheck; now: number }) {
   const { title, tone, note } = completionCheckSummary(check);
   const meta = [
-    check.checker ? `Checked by ${check.checker}` : null,
+    check.checker && check.status !== 'error' ? `Checked by ${check.checker}` : null,
     check.attempts > 0 ? `${check.attempts} ${check.attempts === 1 ? 'check' : 'checks'}` : null,
+    check.status === 'met' && check.sendBacks > 0
+      ? `${check.sendBacks} ${check.sendBacks === 1 ? 'send-back' : 'send-backs'}`
+      : null,
   ].filter(Boolean);
   const misses = check.status === 'met' ? [] : check.misses;
   return (

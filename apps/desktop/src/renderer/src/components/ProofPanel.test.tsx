@@ -89,6 +89,10 @@ describe('ProofPanel completion check', () => {
     expect(html).toContain('Checked by Codex · 1 check');
     expect(html).not.toContain('proof-empty');
     expect(html).toContain('No before and after captures');
+    const after = renderToStaticMarkup(
+      createElement(ProofPanel, { threadId: 't1', now: NOW, pairs: [], check: check({ attempts: 2, sendBacks: 1 }) }),
+    );
+    expect(after).toContain('Checked by Codex · 2 checks · 1 send-back');
   });
 
   it('lists each miss and what happens next', () => {
@@ -117,6 +121,10 @@ describe('ProofPanel completion check', () => {
       tone: 'err',
       note: 'codex: not signed in',
     });
+    const failed = renderToStaticMarkup(
+      createElement(ProofPanel, { threadId: 't1', now: NOW, pairs: [], check: check({ status: 'error', error: 'x' }) }),
+    );
+    expect(failed).not.toContain('Checked by');
     expect(completionCheckSummary(check({ status: 'checking', criteria: 'goal' })).title).toBe(
       'Checking the PR against its Goal',
     );

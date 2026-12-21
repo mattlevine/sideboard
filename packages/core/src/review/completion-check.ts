@@ -22,18 +22,12 @@ import { readTaskBrief } from './request-review.js';
 import { chooseReviewAgent, reviewAuthor, type ReviewAgentRef } from './review-agent.js';
 
 /**
- * Completion check (ROADMAP Now 4, "Proof on every change"). When a workspace
- * with a brief (`.context/brief.md`) first gets a PR, one checker reads the
- * brief's Done-when, the PR diff, and the before/after captures, and answers
- * met or not met with each miss. Misses go back to the worker as a turn, at
- * most {@link COMPLETION_SEND_BACK_LIMIT} times per PR; the worker's next
- * finished turn re-checks. After the last send-back a miss stops at `limit`
- * for the person.
- *
- * The check is one headless, read-only call on the agent Review would use
- * ({@link chooseReviewAgent}), not a chat: no tab, no session, no tools beyond
- * reading the captures. It is not a review: style and scope stay with
- * request_review.
+ * Completion check (ROADMAP Now 4). When a workspace with `.context/brief.md`
+ * first gets a PR, one headless, read-only call judges the PR diff and the
+ * newest captures against the brief's Done-when. Misses go back to the worker
+ * as a queued turn, at most {@link COMPLETION_SEND_BACK_LIMIT} times; its next
+ * finished turn re-checks. Not a chat and not a Review: style and scope stay
+ * with request_review. docs/system/agent-orchestration.md has the why.
  */
 
 /** Turns a PR's misses may go back to its worker. The next miss stops at `limit`. */
@@ -349,9 +343,15 @@ async function prDiff(worker: Thread, prUrl: string): Promise<string> {
   return local.stdout;
 }
 
-/** The agent Review would pick, else the one that wrote the change. */
-async function chooseChecker(worker: Thread, chats: Thread[]): Promise<ReviewAgentRef> {
-  return (await chooseReviewAgent(worker, chats)) ?? reviewAuthor(worker, chats);
+const oneShot = (ref: ReviewAgentRef) => (COMPLETION_CHECK_AGENTS as readonly string[]).includes(ref.agent);
+
+/**
+ * The agent Review would pick when it can run one-shot, else the one that wrote
+ * the change (a check on the author's agent beats no check).
+ */
+export async function chooseChecker(worker: Thread, chats: Thread[]): Promise<ReviewAgentRef> {
+  const reviewer = await chooseReviewAgent(worker, chats);
+  return reviewer && oneShot(reviewer) ? reviewer : reviewAuthor(worker, chats);
 }
 
 function captureFiles(worktreePath: string, pairs: EvidencePair[]) {
@@ -401,7 +401,7 @@ async function runCheck(
       const chats = threadsSharingWorktree(worker.worktreePath);
       const checker = await (deps.checker ?? chooseChecker)(worker, chats);
       record = { ...record, checker: agentKindLabel(checker.agent, checker.acpHarness) };
-      if (!(COMPLETION_CHECK_AGENTS as readonly string[]).includes(checker.agent)) {
+      if (!oneShot(checker)) {
         throw new Error(`The completion check runs on Claude Code or Codex; ${record.checker} has no read-only one-shot mode.`);
       }
       const diff = await (deps.diff ?? prDiff)(worker, start.prUrl);

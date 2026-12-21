@@ -26,8 +26,10 @@ vi.mock('./review-agent.js', () => ({
   reviewAuthor: vi.fn(() => ({ agent: 'claude' })),
 }));
 
+import { chooseReviewAgent } from './review-agent.js';
 import {
   COMPLETION_SEND_BACK_LIMIT,
+  chooseChecker,
   SEND_BACK_LEAD,
   completionCriteria,
   nextCompletionCheck,
@@ -294,5 +296,16 @@ describe('completion check flow', () => {
     const record = await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
     expect(record?.status).toBe('error');
     expect(sent).toEqual([]);
+  });
+});
+
+describe('chooseChecker', () => {
+  it("uses Review's pick when it can run one-shot, else the author's agent", async () => {
+    const worker = chat({});
+    expect(await chooseChecker(worker, [worker])).toMatchObject({ agent: 'codex' });
+    vi.mocked(chooseReviewAgent).mockResolvedValueOnce({ agent: 'cursor', note: '' });
+    expect(await chooseChecker(worker, [worker])).toEqual({ agent: 'claude' });
+    vi.mocked(chooseReviewAgent).mockResolvedValueOnce(null);
+    expect(await chooseChecker(worker, [worker])).toEqual({ agent: 'claude' });
   });
 });
