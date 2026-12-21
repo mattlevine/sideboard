@@ -32,10 +32,21 @@ export function rollupBucket(entry: Record<string, unknown>): PrCheckRun['bucket
   }
 }
 
+/**
+ * gh groups a check by workflow, job name and triggering event, and keeps the
+ * latest. The rollup from `gh pr view` has no event, so the key here is the
+ * workflow and the job name, and the Actions run id tells a re-run (same run,
+ * a new attempt) from another trigger (another run).
+ */
 function rollupKey(entry: Record<string, unknown>): string {
   if (typeof entry.context === 'string' && entry.context) return `status:${entry.context}`;
   const workflow = typeof entry.workflowName === 'string' ? entry.workflowName : '';
   return `run:${workflow}/${String(entry.name ?? '')}`;
+}
+
+function rollupRunId(entry: Record<string, unknown>): string {
+  const url = typeof entry.detailsUrl === 'string' ? entry.detailsUrl : '';
+  return /\/actions\/runs\/(\d+)/.exec(url)?.[1] ?? '';
 }
 
 function rollupTime(entry: Record<string, unknown>): number {
@@ -43,26 +54,40 @@ function rollupTime(entry: Record<string, unknown>): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function isFailure(entry: Record<string, unknown>): boolean {
+  const bucket = rollupBucket(entry);
+  return bucket === 'fail' || bucket === 'cancel';
+}
+
 /**
  * CI verdict on the PR's head from `gh pr view --json statusCheckRollup`:
- * true when a check concluded as failed, cancelled or timed out (even while
- * others still run), false when none has (queued and running checks are not
- * failures), null when the field is missing. A re-run replaces its earlier
- * attempt, as in `gh pr checks`.
+ * true when a check concluded as failed, cancelled, timed out or failed to
+ * start (even while others still run), false when none has (queued and
+ * running checks are not failures), null when the field is missing or the
+ * answer is ambiguous. A re-run replaces its earlier attempt, as in
+ * `gh pr checks`. When one job ran from two triggers (two runs) and they
+ * disagree, the rollup cannot tell which one gh keeps, so that verdict is left
+ * to the live `gh pr checks` read: a real failure is never cleared by a guess.
  */
 export function rollupChecksFailed(rollup: unknown): boolean | null {
   if (!Array.isArray(rollup)) return null;
-  const latest = new Map<string, Record<string, unknown>>();
+  // key → run id → latest attempt
+  const groups = new Map<string, Map<string, Record<string, unknown>>>();
   for (const item of rollup) {
     if (!item || typeof item !== 'object') continue;
     const entry = item as Record<string, unknown>;
     const key = rollupKey(entry);
-    const prev = latest.get(key);
-    if (!prev || rollupTime(entry) >= rollupTime(prev)) latest.set(key, entry);
+    const runs = groups.get(key) ?? new Map<string, Record<string, unknown>>();
+    groups.set(key, runs);
+    const run = rollupRunId(entry);
+    const prev = runs.get(run);
+    if (!prev || rollupTime(entry) >= rollupTime(prev)) runs.set(run, entry);
   }
-  for (const entry of latest.values()) {
-    const bucket = rollupBucket(entry);
-    if (bucket === 'fail' || bucket === 'cancel') return true;
+  let ambiguous = false;
+  for (const runs of groups.values()) {
+    const verdicts = new Set([...runs.values()].map(isFailure));
+    if (verdicts.size > 1) ambiguous = true;
+    else if (verdicts.has(true)) return true;
   }
-  return false;
+  return ambiguous ? null : false;
 }

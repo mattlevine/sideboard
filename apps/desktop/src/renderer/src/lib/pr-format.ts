@@ -196,8 +196,9 @@ export function summarizeChecks(checks: PrCheckRun[]): {
     // Behind-base is informational (update with main), not a failed check.
     // Merge conflicts stay `fail` — those block merge.
     if (c.bucket === 'info') continue;
-    // Cancelled counts as failed, as in core `ciChecksFailed` (the synced flag).
-    if (c.bucket === 'fail' || c.bucket === 'cancel') failed++;
+    // Cancelled and failed-to-start count as failed, as in core `ciChecksFailed`
+    // and the rollup read (the synced flag). gh buckets STARTUP_FAILURE pending.
+    if (c.bucket === 'fail' || c.bucket === 'cancel' || (c.state ?? '').toUpperCase() === 'STARTUP_FAILURE') failed++;
     else if (c.bucket === 'pending') pending++;
     else if (c.bucket === 'pass') passed++;
   }

@@ -127,6 +127,14 @@ describe('chatHeaderCi', () => {
       expect(chatHeaderCi(mixed, false)).toEqual({ checksFailed: true, checksPending: false });
     }
   });
+
+  it('a job that failed to start is CI failing, as the synced read says', () => {
+    for (const bucket of ['fail', 'pending']) {
+      const rows = [{ name: 'build', bucket, state: 'STARTUP_FAILURE', kind: 'ci' }] as PrCheckRun[];
+      expect(checksFromRuns(rows)).toMatchObject({ checksFailed: true, checksPending: false });
+      expect(chatHeaderCi(rows, false)).toEqual({ checksFailed: true, checksPending: false });
+    }
+  });
 });
 
 describe('hasMergeConflictChecks', () => {

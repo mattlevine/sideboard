@@ -634,10 +634,12 @@ function normalizeGhTime(value: unknown): string | null {
 }
 
 function normalizeCheck(raw: Record<string, unknown>): PrCheckRun {
+  const state = String(raw.state ?? '');
   return {
     name: String(raw.name ?? 'check'),
-    state: String(raw.state ?? ''),
-    bucket: String(raw.bucket ?? 'pending'),
+    state,
+    // gh buckets a job that failed to start as pending; it failed (as in the rollup read).
+    bucket: state.toUpperCase() === 'STARTUP_FAILURE' ? 'fail' : String(raw.bucket ?? 'pending'),
     startedAt: normalizeGhTime(raw.startedAt),
     completedAt: normalizeGhTime(raw.completedAt),
     link: typeof raw.link === 'string' && raw.link ? raw.link : null,
