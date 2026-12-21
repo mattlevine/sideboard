@@ -291,3 +291,51 @@ describe('threadPrMetaPatch: the failed flag belongs to the SHA it was read on',
     expect(threadPrMetaPatch(thread, { ...meta, headSha: 'aaa' }).prChecksFailed).toBeUndefined();
   });
 });
+
+describe('threadPrMetaPatch: running checks are not CI failing', () => {
+  const meta = {
+    url: 'https://github.com/acme/app/pull/8',
+    title: 'x',
+    state: 'OPEN',
+    isDraft: false,
+    reviewDecision: null,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'UNSTABLE',
+    isInMergeQueue: false,
+    labels: [],
+    headSha: 'ccc',
+  };
+  const fresh = { prUrl: meta.url, prTitle: 'x', prState: 'OPEN' } as never;
+
+  it('UNSTABLE with checks still running: not failed (first sync of a head)', () => {
+    expect(threadPrMetaPatch(fresh, { ...meta, checksFailed: false }).prChecksFailed).toBeUndefined();
+  });
+
+  it('UNSTABLE with no check verdict: the merge state alone never sets failed', () => {
+    expect(threadPrMetaPatch(fresh, meta).prChecksFailed).toBeUndefined();
+  });
+
+  it('BLOCKED + APPROVED with checks still running: not failed', () => {
+    const blocked = { ...meta, mergeStateStatus: 'BLOCKED', reviewDecision: 'APPROVED' };
+    expect(threadPrMetaPatch(fresh, { ...blocked, checksFailed: false }).prChecksFailed).toBeUndefined();
+    expect(threadPrMetaPatch(fresh, blocked).prChecksFailed).toBeUndefined();
+  });
+
+  it('UNSTABLE with a failed check: failed, keyed to that head', () => {
+    expect(threadPrMetaPatch(fresh, { ...meta, checksFailed: true })).toMatchObject({
+      prChecksFailed: true,
+      prHeadSha: 'ccc',
+    });
+  });
+
+  it('a re-run on the same head clears the old failure while it runs', () => {
+    const failed = { ...(fresh as object), prChecksFailed: true, prHeadSha: 'ccc' } as never;
+    expect(threadPrMetaPatch(failed, { ...meta, checksFailed: false }).prChecksFailed).toBe(false);
+  });
+
+  it('a new head clears the old head failure', () => {
+    const failed = { ...(fresh as object), prChecksFailed: true, prHeadSha: 'aaa' } as never;
+    expect(threadPrMetaPatch(failed, { ...meta, checksFailed: false }).prChecksFailed).toBe(false);
+    expect(threadPrMetaPatch(failed, meta).prChecksFailed).toBe(false);
+  });
+});

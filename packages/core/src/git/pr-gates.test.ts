@@ -4,7 +4,6 @@ import {
   buildMergeGateChecks,
   classifyPrMergeIssue,
   ciChecksFailed,
-  mergeStateSuggestsCheckFailure,
 } from './pr-gates.js';
 
 describe('applyCleanLocalMergeTree', () => {
@@ -216,35 +215,6 @@ describe('classifyPrMergeIssue', () => {
         url: null,
       }),
     ).toBeNull();
-  });
-});
-
-describe('mergeStateSuggestsCheckFailure', () => {
-  it('treats UNSTABLE and blocked+approved as CI failure', () => {
-    expect(
-      mergeStateSuggestsCheckFailure({
-        mergeStateStatus: 'UNSTABLE',
-        reviewDecision: null,
-      }),
-    ).toBe(true);
-    expect(
-      mergeStateSuggestsCheckFailure({
-        mergeStateStatus: 'BLOCKED',
-        reviewDecision: 'APPROVED',
-      }),
-    ).toBe(true);
-    expect(
-      mergeStateSuggestsCheckFailure({
-        mergeStateStatus: 'BLOCKED',
-        reviewDecision: 'REVIEW_REQUIRED',
-      }),
-    ).toBe(false);
-    expect(
-      mergeStateSuggestsCheckFailure({
-        mergeStateStatus: 'CLEAN',
-        reviewDecision: 'APPROVED',
-      }),
-    ).toBe(false);
   });
 });
 

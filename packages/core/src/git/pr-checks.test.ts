@@ -431,6 +431,36 @@ describe('getPrMeta', () => {
       mergeStateStatus: 'UNSTABLE',
     });
   });
+
+  it('reads the CI verdict from statusCheckRollup, not the UNSTABLE merge state', async () => {
+    mockGitWithMergeTree({ conflicting: false });
+    const view = (rollup: unknown[]) => ({
+      stdout: JSON.stringify({
+        number: 17,
+        url: 'https://github.com/acme/widgets/pull/17',
+        state: 'OPEN',
+        mergeStateStatus: 'UNSTABLE',
+        mergeable: 'MERGEABLE',
+        headRefOid: 'abc123',
+        statusCheckRollup: rollup,
+      }),
+      stderr: '',
+      exitCode: 0,
+    });
+    ghMock.mockResolvedValueOnce(
+      view([{ __typename: 'CheckRun', name: 'ci', status: 'IN_PROGRESS', conclusion: '' }]),
+    );
+    await expect(getPrMeta('/tmp/wt', '17')).resolves.toMatchObject({
+      mergeStateStatus: 'UNSTABLE',
+      headSha: 'abc123',
+      checksFailed: false,
+    });
+    expect(String(ghMock.mock.calls[0]?.[0]?.join(' '))).toContain('statusCheckRollup');
+    ghMock.mockResolvedValueOnce(
+      view([{ __typename: 'CheckRun', name: 'ci', status: 'COMPLETED', conclusion: 'FAILURE' }]),
+    );
+    await expect(getPrMeta('/tmp/wt', '17')).resolves.toMatchObject({ checksFailed: true });
+  });
 });
 
 describe('getPrForHeadBranch', () => {

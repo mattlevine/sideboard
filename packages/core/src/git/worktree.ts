@@ -54,6 +54,7 @@ import {
   type PrMergeGate,
 } from './pr-gates.js';
 import { getPrStack, mergePrStack, stackMergeReadiness } from './stack.js';
+import { rollupChecksFailed } from './pr-check-rollup.js';
 
 
 export type { TeamName } from './teams.js';
@@ -928,7 +929,7 @@ export async function getPrMeta(
     'view',
     selector,
     '--json',
-    'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,isInMergeQueue,mergeStateStatus,mergeable,author,reviewRequests,labels',
+    'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,isInMergeQueue,mergeStateStatus,mergeable,author,reviewRequests,labels,statusCheckRollup',
   ];
   if (slug) viewArgs.push('--repo', slug);
   let { stdout, exitCode, stderr } = await gh(viewArgs, cwd, { reject: false });
@@ -938,7 +939,7 @@ export async function getPrMeta(
       'view',
       selector,
       '--json',
-      'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,mergeStateStatus,mergeable,author,reviewRequests,labels',
+      'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,mergeStateStatus,mergeable,author,reviewRequests,labels,statusCheckRollup',
     ];
     if (slug) retry.push('--repo', slug);
     ({ stdout, exitCode, stderr } = await gh(retry, cwd, { reject: false }));
@@ -985,6 +986,7 @@ export async function getPrMeta(
       reviewerLogins: humanReviewerLogins(view.reviewRequests),
       labels: labelNames(view.labels),
       headSha: typeof view.headRefOid === 'string' && view.headRefOid ? view.headRefOid : null,
+      checksFailed: rollupChecksFailed(view.statusCheckRollup),
     };
   } catch {
     return null;

@@ -196,7 +196,8 @@ export function summarizeChecks(checks: PrCheckRun[]): {
     // Behind-base is informational (update with main), not a failed check.
     // Merge conflicts stay `fail` — those block merge.
     if (c.bucket === 'info') continue;
-    if (c.bucket === 'fail') failed++;
+    // Cancelled counts as failed, as in core `ciChecksFailed` (the synced flag).
+    if (c.bucket === 'fail' || c.bucket === 'cancel') failed++;
     else if (c.bucket === 'pending') pending++;
     else if (c.bucket === 'pass') passed++;
   }
@@ -237,7 +238,9 @@ export function checksFromRuns(checks: PrCheckRun[] | null | undefined): {
 /**
  * The chat header's one CI state, for both its label and its git button: the
  * live `gh pr checks` rows once they load, else the last synced
- * `prChecksFailed`. Pending is only known live.
+ * `prChecksFailed`. Pending is only known live. The synced flag is set only by
+ * a check that concluded failed, never by running checks or a merge state, so
+ * the fallback never calls a running build failing.
  */
 export function chatHeaderCi(
   liveChecks: PrCheckRun[] | null | undefined,
