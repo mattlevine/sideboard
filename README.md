@@ -18,7 +18,7 @@ Each part of the orchestration comes with the way you keep oversight of it.
 
 | Your agents orchestrate | You keep the picture |
 |-|-|
-| **A lead agent** plans the work, assigns it across Claude Code, Codex, OpenCode, and Grok Build, follows up, and checks every result: the diff, and a worker's "done" against CI and the code | **Needs you**: one list of the decisions waiting on you, across the whole fleet, each with its reason |
+| **A lead agent** plans the work, assigns it across Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs, follows up, and checks every result: the diff, and a worker's "done" against CI and the code | **Needs you**: one list of the decisions waiting on you, across the whole fleet, each with its reason |
 | **Sub-orchestrators** split a large goal, each with its own workspaces, reporting to the one that started it | **The board and the org chart** are the map of the orchestration: every orchestrator, its workspaces and agents, and where each one stands |
 | **Workspaces**, one per task in its own git worktree, with several agents on one checkout when that helps | **The board** runs New, Draft, Review, Approved, Merged, so the state of the whole effort is one glance |
 | **Plans** set the steps, the order, and the gates (a check command, CI green, an approving review), and run only after you agree | **The plan diagram** stays current as gates clear and steps start, so you approve the plan, not every step |
@@ -57,7 +57,7 @@ When Conductor started moving agent orchestration into a paid cloud, I built a l
 | Who checks a worker's "done" | You, by reading the diff and the CI run | The lead reads the diff and checks the claim against CI and the code before it reaches you |
 | Review findings | Paste a bot's comments back to the agent | A different agent reviews. The lead checks each blocking finding against the code, and only the ones that hold go back |
 | Evidence for a UI change | Check out the branch and run it | Before and after captures in Proof, on the desktop and the phone. Approve or Send back |
-| Oversight across harnesses | One vendor's agents per app | One lead and one board across Claude Code, Codex, OpenCode, and Grok Build |
+| Oversight across harnesses | One vendor's agents per app | One lead and one board across Claude Code, Codex, and five more |
 | Away from the desk | Check back at the laptop | The phone shows Needs you, Proof, and the diff, and you answer there |
 | Run work on a schedule | Cloud cron / always-on sandbox | Automations, opt in from Settings → Advanced |
 | Drop into the native CLI mid-session | Weak or one-way | `attach` keeps the same session |
