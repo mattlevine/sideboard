@@ -180,7 +180,10 @@ export function originChecksToRuns(stdout: string): PrCheckRun[] {
     const bucket =
       conclusion === 'success' || conclusion === 'neutral'
         ? 'pass'
-        : conclusion === 'failure' || conclusion === 'timed_out' || conclusion === 'action_required'
+        : conclusion === 'failure' ||
+          conclusion === 'timed_out' ||
+          conclusion === 'action_required' ||
+          conclusion === 'startup_failure'
           ? 'fail'
           : conclusion === 'cancelled'
             ? 'cancel'

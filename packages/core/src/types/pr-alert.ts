@@ -21,4 +21,9 @@ export interface PrAlertFields {
 export interface PrHeadMeta {
   /** Head commit (`headRefOid`) when fetched. */
   headSha?: string | null;
+  /**
+   * CI verdict on that head from `statusCheckRollup`: true once a check failed,
+   * false while checks pass or are still running, null when not read.
+   */
+  checksFailed?: boolean | null;
 }

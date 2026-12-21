@@ -101,6 +101,40 @@ describe('chatHeaderCi', () => {
     expect(chatHeaderCi(pending, false)).toEqual({ checksFailed: false, checksPending: true });
     expect(chatHeaderCi(null, false)).toEqual({ checksFailed: false, checksPending: false });
   });
+
+  it('running checks are pending, not CI failing, even over a stale synced failure', () => {
+    const running = [
+      { name: 'core-and-cli', bucket: 'pending', state: 'IN_PROGRESS', kind: 'ci' },
+      { name: 'cla', bucket: 'pass', state: 'SUCCESS', kind: 'ci' },
+      { name: 'Merge blocked', bucket: 'fail', state: 'BLOCKED', kind: 'mergeability' },
+    ] as PrCheckRun[];
+    const ci = chatHeaderCi(running, true);
+    expect(ci).toEqual({ checksFailed: false, checksPending: true });
+    expect(prPillLabel({ merged: false, closed: false, draft: false, reviewDecision: null, checksFailed: ci.checksFailed })?.word).not.toBe('CI failing');
+    expect(primaryGitAction({ ...pr, ...ci })).not.toBe('checks-failing');
+    expect(primaryGitAction({ ...pr, ...ci, reviewDecision: 'APPROVED' })).toBe('checks-pending');
+    // Before live checks load, a pending sync (not failed) shows no CI word.
+    const synced = chatHeaderCi(null, false);
+    expect(prPillLabel({ merged: false, closed: false, draft: false, reviewDecision: null, checksFailed: synced.checksFailed })?.word).not.toBe('CI failing');
+  });
+
+  it('a failed or cancelled check is CI failing while others still run', () => {
+    for (const bucket of ['fail', 'cancel']) {
+      const mixed = [
+        { name: 'lint', bucket, state: 'FAILURE', kind: 'ci' },
+        { name: 'test', bucket: 'pending', state: 'IN_PROGRESS', kind: 'ci' },
+      ] as PrCheckRun[];
+      expect(chatHeaderCi(mixed, false)).toEqual({ checksFailed: true, checksPending: false });
+    }
+  });
+
+  it('a job that failed to start is CI failing, as the synced read says', () => {
+    for (const bucket of ['fail', 'pending']) {
+      const rows = [{ name: 'build', bucket, state: 'STARTUP_FAILURE', kind: 'ci' }] as PrCheckRun[];
+      expect(checksFromRuns(rows)).toMatchObject({ checksFailed: true, checksPending: false });
+      expect(chatHeaderCi(rows, false)).toEqual({ checksFailed: true, checksPending: false });
+    }
+  });
 });
 
 describe('hasMergeConflictChecks', () => {

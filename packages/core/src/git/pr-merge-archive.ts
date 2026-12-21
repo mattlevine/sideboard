@@ -94,7 +94,7 @@ export function threadPrMetaPatch(
     | 'isInMergeQueue'
     | 'labels'
   > &
-    Partial<Pick<PrMeta, 'headSha'>>,
+    Partial<Pick<PrMeta, 'headSha' | 'checksFailed'>>,
   /** The PR's owner chat (`prOwnerForSync`); omitted leaves it alone. */
   ownerId?: string | null,
 ): Partial<Thread> {
@@ -139,22 +139,19 @@ export function threadPrMetaPatch(
     patch.prOwnerThreadId = ownerId;
   }
   // The failed flag belongs to the commit its checks were read on (`prHeadSha`).
-  // A new head is not failed, and its merge state says nothing yet (pending
-  // checks read UNSTABLE too), until its own checks are read.
+  // Only a check result is CI evidence: the read's own `statusCheckRollup`
+  // verdict when it has one. A merge state never sets it, since queued and
+  // running checks read UNSTABLE (and BLOCKED) too. A new head is not failed
+  // until its own checks are read.
   const nextSha = meta.headSha?.trim();
   const newHead = Boolean(nextSha && thread.prHeadSha && nextSha !== thread.prHeadSha);
   const mergeState = (nextMergeState ?? '').toUpperCase();
-  if (newHead) {
-    if (thread.prChecksFailed) patch.prChecksFailed = false;
-  } else if (mergeState === 'CLEAN' && thread.prChecksFailed) {
+  const verdict = meta.checksFailed;
+  if (typeof verdict === 'boolean') {
+    if (verdict !== Boolean(thread.prChecksFailed)) patch.prChecksFailed = verdict;
+    if (verdict && nextSha && nextSha !== (thread.prHeadSha ?? '')) patch.prHeadSha = nextSha;
+  } else if ((newHead || mergeState === 'CLEAN') && thread.prChecksFailed) {
     patch.prChecksFailed = false;
-  } else if (
-    (mergeState === 'UNSTABLE' ||
-      (mergeState === 'BLOCKED' &&
-        (nextDecision ?? '').toUpperCase() === 'APPROVED')) &&
-    !thread.prChecksFailed
-  ) {
-    patch.prChecksFailed = true;
   }
   if (
     thread.skipAutoArchiveOnMerge &&

@@ -8,6 +8,8 @@ vi.mock('./run.js', () => ({
 
 import { gh, git } from './run.js';
 import { getPrChecks, getPrCiChecks, getPrForHeadBranch, getPrMeta, listPrs } from './worktree.js';
+import { ciChecksFailed } from './pr-gates.js';
+import { rollupChecksFailed } from './pr-check-rollup.js';
 
 const ghMock = vi.mocked(gh);
 const gitMock = vi.mocked(git);
@@ -78,6 +80,24 @@ describe('getPrCiChecks', () => {
     expect(ghMock.mock.calls[0]?.[0]?.slice(0, 2)).toEqual(['pr', 'checks']);
     expect(gitMock.mock.calls.some((call) => call[0]?.[0] === 'fetch')).toBe(false);
     expect(gitMock.mock.calls.some((call) => call[0]?.[0] === 'merge-tree')).toBe(false);
+  });
+
+  it('a job that failed to start is failed, not pending (gh buckets it pending)', async () => {
+    ghMock.mockResolvedValue({
+      stdout: JSON.stringify([
+        { name: 'build', state: 'STARTUP_FAILURE', bucket: 'pending' },
+        { name: 'test', state: 'IN_PROGRESS', bucket: 'pending' },
+      ]),
+      stderr: '',
+      exitCode: 8,
+    });
+    const checks = await getPrCiChecks('/tmp/wt', '42');
+    expect(checks?.map((c) => c.bucket)).toEqual(['fail', 'pending']);
+    expect(ciChecksFailed(checks)).toBe(true);
+    // The metadata read gives the same answer for the same job.
+    expect(
+      rollupChecksFailed([{ name: 'build', status: 'COMPLETED', conclusion: 'STARTUP_FAILURE' }]),
+    ).toBe(true);
   });
 });
 
@@ -430,6 +450,36 @@ describe('getPrMeta', () => {
       mergeable: 'MERGEABLE',
       mergeStateStatus: 'UNSTABLE',
     });
+  });
+
+  it('reads the CI verdict from statusCheckRollup, not the UNSTABLE merge state', async () => {
+    mockGitWithMergeTree({ conflicting: false });
+    const view = (rollup: unknown[]) => ({
+      stdout: JSON.stringify({
+        number: 17,
+        url: 'https://github.com/acme/widgets/pull/17',
+        state: 'OPEN',
+        mergeStateStatus: 'UNSTABLE',
+        mergeable: 'MERGEABLE',
+        headRefOid: 'abc123',
+        statusCheckRollup: rollup,
+      }),
+      stderr: '',
+      exitCode: 0,
+    });
+    ghMock.mockResolvedValueOnce(
+      view([{ __typename: 'CheckRun', name: 'ci', status: 'IN_PROGRESS', conclusion: '' }]),
+    );
+    await expect(getPrMeta('/tmp/wt', '17')).resolves.toMatchObject({
+      mergeStateStatus: 'UNSTABLE',
+      headSha: 'abc123',
+      checksFailed: false,
+    });
+    expect(String(ghMock.mock.calls[0]?.[0]?.join(' '))).toContain('statusCheckRollup');
+    ghMock.mockResolvedValueOnce(
+      view([{ __typename: 'CheckRun', name: 'ci', status: 'COMPLETED', conclusion: 'FAILURE' }]),
+    );
+    await expect(getPrMeta('/tmp/wt', '17')).resolves.toMatchObject({ checksFailed: true });
   });
 });
 

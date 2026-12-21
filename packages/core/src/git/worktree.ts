@@ -54,6 +54,7 @@ import {
   type PrMergeGate,
 } from './pr-gates.js';
 import { getPrStack, mergePrStack, stackMergeReadiness } from './stack.js';
+import { rollupChecksFailed } from './pr-check-rollup.js';
 
 
 export type { TeamName } from './teams.js';
@@ -633,10 +634,12 @@ function normalizeGhTime(value: unknown): string | null {
 }
 
 function normalizeCheck(raw: Record<string, unknown>): PrCheckRun {
+  const state = String(raw.state ?? '');
   return {
     name: String(raw.name ?? 'check'),
-    state: String(raw.state ?? ''),
-    bucket: String(raw.bucket ?? 'pending'),
+    state,
+    // gh buckets a job that failed to start as pending; it failed (as in the rollup read).
+    bucket: state.toUpperCase() === 'STARTUP_FAILURE' ? 'fail' : String(raw.bucket ?? 'pending'),
     startedAt: normalizeGhTime(raw.startedAt),
     completedAt: normalizeGhTime(raw.completedAt),
     link: typeof raw.link === 'string' && raw.link ? raw.link : null,
@@ -928,7 +931,7 @@ export async function getPrMeta(
     'view',
     selector,
     '--json',
-    'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,isInMergeQueue,mergeStateStatus,mergeable,author,reviewRequests,labels',
+    'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,isInMergeQueue,mergeStateStatus,mergeable,author,reviewRequests,labels,statusCheckRollup',
   ];
   if (slug) viewArgs.push('--repo', slug);
   let { stdout, exitCode, stderr } = await gh(viewArgs, cwd, { reject: false });
@@ -938,7 +941,7 @@ export async function getPrMeta(
       'view',
       selector,
       '--json',
-      'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,mergeStateStatus,mergeable,author,reviewRequests,labels',
+      'number,title,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,mergeStateStatus,mergeable,author,reviewRequests,labels,statusCheckRollup',
     ];
     if (slug) retry.push('--repo', slug);
     ({ stdout, exitCode, stderr } = await gh(retry, cwd, { reject: false }));
@@ -985,6 +988,7 @@ export async function getPrMeta(
       reviewerLogins: humanReviewerLogins(view.reviewRequests),
       labels: labelNames(view.labels),
       headSha: typeof view.headRefOid === 'string' && view.headRefOid ? view.headRefOid : null,
+      checksFailed: rollupChecksFailed(view.statusCheckRollup),
     };
   } catch {
     return null;
