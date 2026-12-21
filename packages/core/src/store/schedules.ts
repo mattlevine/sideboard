@@ -474,8 +474,9 @@ export function recordScheduleRun(
     enabled: prev.when.kind === 'once' ? false : prev.enabled,
     // A claimed run keeps the claim's next run (see claimScheduleRun): recomputing
     // from `firedAt` could pull it back to the occurrence a due timer just fired.
+    // A ticket-assigned poll has no occurrence: it waits a full poll from now.
     nextRunAt:
-      prev.when.kind === 'once' || prev.pendingRun
+      prev.when.kind === 'once' || (prev.pendingRun && prev.when.kind !== 'ticket-assigned')
         ? prev.nextRunAt
         : computeNextRunAt(prev.when, firedAt).toISOString(),
     lastRunAt: at,
