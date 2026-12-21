@@ -178,6 +178,6 @@ describe('type and key go only to the focused window of the app under test', () 
     expect(parseKeyFocus('')).toBeNull();
     const list = parseWindowList('[{"id":5,"owner":"TextEdit","pid":50,"title":"Untitled","x":0,"y":0,"width":10,"height":10}]');
     expect(list[0]).toMatchObject({ pid: 50, title: 'Untitled' });
-    expect(COMPUTER_USE_DESCRIPTION).toMatch(/type and key unless that window has keyboard focus/);
+    expect(COMPUTER_USE_DESCRIPTION).toMatch(/type and key unless that window has focus/);
   });
 });
