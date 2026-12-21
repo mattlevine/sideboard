@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { parseComputerUseWindow, type ComputerUseWindow } from './bridge.js';
 import type { ComputerUseResult, ComputerUseRunner } from './computer-use.js';
+import type { ListedWindow } from './window-list.js';
 import {
   EVIDENCE_SIDES,
   evidenceFile,
@@ -67,6 +68,26 @@ export async function findOwnerWindow(
   return {
     error: `No on-screen ${owner} window. Start the app under test, bring its window forward, or pass window (its process name).`,
   };
+}
+
+/** The window a click, scroll, type, or key targets, and the window list to check it against. */
+export async function targetWindow(
+  rec: Record<string, unknown>,
+  runner: ComputerUseRunner,
+): Promise<{ win: ListedWindow; owner: string; windows: ListedWindow[] } | { error: string }> {
+  if (rec.windowId !== undefined) {
+    const id = typeof rec.windowId === 'number' && Number.isFinite(rec.windowId) ? rec.windowId : null;
+    const windows = await runner.listWindows();
+    const win = windows.find((w) => w.id === id);
+    if (!win) {
+      return { error: `Window ${String(rec.windowId)} is no longer on screen. Take a new screenshot and use its windowId.` };
+    }
+    return { win, owner: win.owner, windows };
+  }
+  const found = await findOwnerWindow(rec, runner);
+  if ('error' in found) return found;
+  const windows = await runner.listWindows();
+  return { win: { ...found.win, owner: found.owner }, owner: found.owner, windows };
 }
 
 /** A note when a default Electron window runs from outside this worktree, so it may be another worktree's Dev app. */

@@ -105,7 +105,7 @@ function runner(): ComputerUseRunner & {
     }),
     findWindow: vi.fn(async () => null),
     listWindows: vi.fn(async (): Promise<ListedWindow[]> => []),
-    frontmostApp: vi.fn(async () => ({ pid: 7, name: 'Electron' })),
+    keyFocus: vi.fn(async () => ({ pid: 7, name: 'Electron', window: { x: 0, y: 0, width: 800, height: 600, title: 'Sideboard' } })),
     captureWindow: vi.fn(async () => capture),
   };
 }
