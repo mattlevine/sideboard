@@ -24,7 +24,7 @@ export const COMPUTER_USE_FIELDS = {
   x: 'click, scroll: window points from the top-left',
   y: 'click, scroll: window points from the top-left',
   full: 'The whole display, which can show private windows; x and y become screen points',
-  windowId: 'click, scroll: windowId from the screenshot',
+  windowId: 'click, scroll, type, key: windowId from the screenshot',
   dx: 'Points; positive is right',
   dy: 'Points; positive is down',
   modifiers: 'command, shift, option, control',

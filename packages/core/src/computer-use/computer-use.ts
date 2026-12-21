@@ -18,8 +18,15 @@ import {
   performCapture,
   type FoundWindow,
 } from './capture.js';
-import { macosListWindows, topWindowAt, type ListedWindow } from './window-list.js';
+import {
+  macosFrontmostApp,
+  macosListWindows,
+  topWindowAt,
+  type FrontmostApp,
+  type ListedWindow,
+} from './window-list.js';
 import type { EvidenceSide } from './evidence.js';
+import { windowCaptureError } from './window-capture.js';
 import { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
 
 export {
@@ -29,7 +36,19 @@ export {
   type FoundWindow,
 } from './capture.js';
 export { pngPointSize, pointGeometry, type ScreenshotCapture } from './png.js';
-export { parseWindowList, topWindowAt, type ListedWindow } from './window-list.js';
+export {
+  parseDisplayState,
+  windowCaptureError,
+  windowCaptureMessage,
+  type DisplayState,
+} from './window-capture.js';
+export {
+  parseFrontmostApp,
+  parseWindowList,
+  topWindowAt,
+  type FrontmostApp,
+  type ListedWindow,
+} from './window-list.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -42,7 +61,7 @@ export const COMPUTER_USE_ACTIONS = ['screenshot', 'capture', 'click', 'type', '
 export const COMPUTER_USE_ACTIONS_TEXT = `${COMPUTER_USE_ACTIONS.slice(0, -1).join(', ')}, or ${COMPUTER_USE_ACTIONS.at(-1)}`;
 
 export const COMPUTER_USE_DESCRIPTION =
-  'Drive this Mac to test an app you started (Settings → Advanced → Computer use). screenshot writes a PNG of only the frontmost window of the app under test to .context/cli/ and returns its path, point size, and scale. full: true is the whole display and can show private windows, so that image never leaves the Mac. On a UI change, capture evidence before once the app shows the surface, before you edit it, and capture evidence after once the change is built and exercised; the person sees each pair in the Proof tab. click and scroll take window points (pixel ÷ scale); Sideboard refuses a point outside that window or covered by another. key is one key: return, tab, escape, arrows, delete, or one character.';
+  'Drive this Mac to test an app you started (Settings → Advanced → Computer use). screenshot writes a PNG of only the frontmost window of the app under test to .context/cli/ and returns its path, point size, and scale. full: true is the whole display and can show private windows, so that image never leaves the Mac. On a UI change, capture evidence before once the app shows the surface, before you edit it, and capture evidence after once the change is built and exercised; the person sees each pair in the Proof tab. click and scroll take window points (pixel ÷ scale); Sideboard refuses a point outside that window or covered by another, and type and key unless that window is frontmost. key is one key: return, tab, escape, arrows, delete, or one character.';
 
 const KEY_CODES: Record<string, number> = {
   return: 36,
@@ -72,6 +91,8 @@ export type ComputerUseRunner = {
   findWindow: (owner: string, opts?: { appPath?: boolean }) => Promise<FoundWindow | null>;
   /** On-screen layer-0 windows, front to back, to check what is on top at a click point. */
   listWindows: () => Promise<ListedWindow[]>;
+  /** The active app, which receives type and key. */
+  frontmostApp: () => Promise<FrontmostApp | null>;
   /** Write a PNG of only that window. */
   captureWindow: (win: ComputerUseWindow, file: string) => Promise<ScreenshotCapture>;
   runAppleScript: (script: string) => Promise<void>;
@@ -278,6 +299,32 @@ async function targetWindow(
   return { win: { ...found.win, owner: found.owner }, owner: found.owner, windows };
 }
 
+/**
+ * type and key go to the active app's key window, not to a point. They are
+ * sent only when the target (windowId, or the frontmost window of `window`)
+ * belongs to the frontmost app and is that app's front window; otherwise the
+ * keys would land in whatever app the person is using.
+ */
+async function keyTargetRefusal(
+  rec: Record<string, unknown>,
+  runner: ComputerUseRunner,
+  verb: 'type' | 'key',
+): Promise<string | null> {
+  const target = await targetWindow(rec, runner);
+  if ('error' in target) return target.error;
+  const { win, owner, windows } = target;
+  const app = await runner.frontmostApp();
+  const pid = win.pid || windows.find((w) => w.id === win.id)?.pid;
+  const front = app ? windows.find((w) => w.pid === app.pid) : undefined;
+  if (app && pid === app.pid && front?.id === win.id) return null;
+  const why = !app
+    ? 'no app is frontmost'
+    : pid !== app.pid
+      ? `${app.name || 'another app'} is frontmost`
+      : `another ${owner} window is in front of it`;
+  return `${verb} was not sent: the ${owner} window is not frontmost (${why}), so the keys would go there. Bring the app forward and take a new screenshot.`;
+}
+
 export async function performComputerUse(opts: {
   enabled: boolean;
   cwd: string;
@@ -327,6 +374,8 @@ export async function performComputerUse(opts: {
       const text = typeof rec.text === 'string' ? rec.text : '';
       if (!text) return { ok: false, error: 'type requires text' };
       if (text.length > 2000) return { ok: false, error: 'type text is longer than 2000 characters' };
+      const refused = await keyTargetRefusal(rec, opts.runner, 'type');
+      if (refused) return { ok: false, error: refused };
       if (!(await posted(opts.runner, { type: 'type', text }))) {
         for (const script of typeScripts(text)) {
           await opts.runner.runAppleScript(script);
@@ -353,6 +402,8 @@ export async function performComputerUse(opts: {
             ? `tell application "System Events" to keystroke ${appleScriptString(key)}${using}`
             : '';
       if (!script) return { ok: false, error: `unsupported key ${key}` };
+      const refused = await keyTargetRefusal(rec, opts.runner, 'key');
+      if (refused) return { ok: false, error: refused };
       if (!(await posted(opts.runner, { type: 'key', key, modifiers: mods }))) {
         await opts.runner.runAppleScript(script);
       }
@@ -410,11 +461,16 @@ export const macosComputerUseRunner: ComputerUseRunner = {
   },
   findWindow: macosFindWindow,
   listWindows: macosListWindows,
+  frontmostApp: macosFrontmostApp,
   async captureWindow(win, file) {
     const { id, x, y, width, height } = win;
-    const via = await fetchComputerUseWindow({ id, x, y, width, height });
-    // -o drops the window shadow. -l is only that window, even when another covers it.
-    return savePng(file, via, ['-x', '-o', '-l', String(id)]);
+    try {
+      const via = await fetchComputerUseWindow({ id, x, y, width, height });
+      // -o drops the window shadow. -l is only that window, even when another covers it.
+      return await savePng(file, via, ['-x', '-o', '-l', String(id)]);
+    } catch (err) {
+      throw await windowCaptureError(id, err);
+    }
   },
   async runAppleScript(script) {
     await execFileAsync('osascript', ['-e', script]);

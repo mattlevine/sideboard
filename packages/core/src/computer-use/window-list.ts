@@ -4,8 +4,11 @@ import { parseComputerUseWindow, type ComputerUseWindow } from './bridge.js';
 
 const execFileAsync = promisify(execFile);
 
-/** An on-screen layer-0 window and its owner's process name. */
-export type ListedWindow = ComputerUseWindow & { owner: string };
+/** An on-screen layer-0 window, its owner's process name, and its owner's pid when known. */
+export type ListedWindow = ComputerUseWindow & { owner: string; pid?: number };
+
+/** The app that receives typed keys. */
+export type FrontmostApp = { pid: number; name: string };
 
 /**
  * JXA: every visible on-screen layer-0 window, front to back, as JSON.
@@ -21,7 +24,7 @@ function run() {
     if (ObjC.unwrap(w.objectForKey('kCGWindowLayer')) !== 0) continue;
     if (ObjC.unwrap(w.objectForKey('kCGWindowAlpha')) === 0) continue;
     const b = w.objectForKey('kCGWindowBounds');
-    out.push({ id: ObjC.unwrap(w.objectForKey('kCGWindowNumber')), owner: ObjC.unwrap(w.objectForKey('kCGWindowOwnerName')) || '', x: Math.round(ObjC.unwrap(b.objectForKey('X'))), y: Math.round(ObjC.unwrap(b.objectForKey('Y'))), width: Math.round(ObjC.unwrap(b.objectForKey('Width'))), height: Math.round(ObjC.unwrap(b.objectForKey('Height'))) });
+    out.push({ id: ObjC.unwrap(w.objectForKey('kCGWindowNumber')), owner: ObjC.unwrap(w.objectForKey('kCGWindowOwnerName')) || '', pid: ObjC.unwrap(w.objectForKey('kCGWindowOwnerPID')), x: Math.round(ObjC.unwrap(b.objectForKey('X'))), y: Math.round(ObjC.unwrap(b.objectForKey('Y'))), width: Math.round(ObjC.unwrap(b.objectForKey('Width'))), height: Math.round(ObjC.unwrap(b.objectForKey('Height'))) });
   }
   return JSON.stringify(out);
 }`;
@@ -39,8 +42,12 @@ export function parseWindowList(stdout: string): ListedWindow[] {
   for (const item of raw) {
     const win = parseComputerUseWindow(item);
     if (!win) continue;
-    const owner = (item as Record<string, unknown>).owner;
-    out.push({ ...win, owner: typeof owner === 'string' ? owner.slice(0, 120) : '' });
+    const { owner, pid } = item as Record<string, unknown>;
+    out.push({
+      ...win,
+      owner: typeof owner === 'string' ? owner.slice(0, 120) : '',
+      ...(typeof pid === 'number' && Number.isInteger(pid) && pid > 0 ? { pid } : {}),
+    });
   }
   return out;
 }
@@ -57,4 +64,27 @@ export function topWindowAt(windows: ListedWindow[], x: number, y: number): List
 export async function macosListWindows(): Promise<ListedWindow[]> {
   const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', LIST_WINDOWS_JXA]);
   return parseWindowList(String(stdout));
+}
+
+const FRONTMOST_APP_JXA = `ObjC.import('AppKit');
+function run() {
+  const app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+  if (app.isNil()) return '';
+  return JSON.stringify({ pid: app.processIdentifier, name: ObjC.unwrap(app.localizedName) || '' });
+}`;
+
+export function parseFrontmostApp(stdout: string): FrontmostApp | null {
+  try {
+    const raw = JSON.parse(stdout.trim() || 'null') as Record<string, unknown> | null;
+    if (!raw || typeof raw.pid !== 'number' || !Number.isInteger(raw.pid) || raw.pid <= 0) return null;
+    return { pid: raw.pid, name: typeof raw.name === 'string' ? raw.name.slice(0, 120) : '' };
+  } catch {
+    return null;
+  }
+}
+
+/** The active app, which macOS sends typed keys to. */
+export async function macosFrontmostApp(): Promise<FrontmostApp | null> {
+  const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', FRONTMOST_APP_JXA]);
+  return parseFrontmostApp(String(stdout));
 }
