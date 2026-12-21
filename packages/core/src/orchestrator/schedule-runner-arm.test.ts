@@ -498,6 +498,47 @@ describe('schedule runner arming', () => {
     expect(after.pendingRun).toBeNull();
   });
 
+  it('waits a full poll interval after a slow ticket poll that opened a workspace', async () => {
+    const { store, runner } = await load();
+    const { TICKET_ASSIGN_POLL_MS } = await import('../store/schedule-when.js');
+    const { updateAdvancedSettings } = await import('../store/app-settings.js');
+    updateAdvancedSettings({ ticketAssignOpensWorkspace: true });
+    const ticket = (identifier: string) => ({
+      source: 'linear' as const,
+      identifier,
+      title: identifier,
+      url: '',
+      projects: ['app'],
+    });
+    let tickets = [ticket('ENG-1')];
+    runner.setTicketAssignHooks({
+      list: async () => ({ tickets, failedPrefixes: [] }),
+      workspaces: () => [{ name: 'app', path: '/repo' }],
+      findExisting: () => false,
+      // Opening the workspace takes 90 s, longer than the poll interval.
+      open: async () => {
+        vi.setSystemTime(new Date(Date.now() + 90_000));
+        return { id: 'ws-2' };
+      },
+    });
+    const schedule = store.createSchedule({
+      name: 'Ticket assigned',
+      prompt: '',
+      when: { kind: 'ticket-assigned' },
+      createdBy: 'ui',
+    });
+    await runner.fireSchedule(schedule.id); // Baseline.
+    tickets = [...tickets, ticket('ENG-2')];
+    const started = Date.now();
+    const fired = await runner.fireSchedule(schedule.id);
+    const finished = Date.now();
+    expect(finished - started).toBe(90_000);
+    expect(fired.lastThreadId).toBe('ws-2');
+    expect(fired.pendingRun).toBeNull();
+    // Spaced from the finish, not the start: the next poll is not already due.
+    expect(new Date(fired.nextRunAt).getTime()).toBe(finished + TICKET_ASSIGN_POLL_MS);
+  });
+
   it('clears the failure streak when a ticket poll succeeds quietly', async () => {
     const { store, runner } = await load();
     const health = await import('../store/schedule-health.js');
