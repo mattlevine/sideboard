@@ -43,6 +43,8 @@ function autoUpdateHint(snapshot: CliVersionsSnapshot | null): string {
     case 'claude-setting':
     case 'env':
       return 'Claude Code’s own auto-update is off, so you get an Update notice instead.';
+    case 'isolated-store':
+      return 'This build uses its own store, so it leaves updates to Sideboard.app. You get an Update notice instead.';
     case 'not-native':
       return 'Only the native install (claude.ai/install.sh) updates itself. Others get an Update notice.';
     case 'failed':

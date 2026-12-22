@@ -20,9 +20,13 @@ export function registerCliUpdateIpc(window: () => BrowserWindow | null): void {
     const win = window();
     if (win && !win.isDestroyed()) win.webContents.send('agentCli:versions', snapshot);
   };
-  ipcMain.handle('getAgentCliVersions', (_e, opts?: { refresh?: boolean; fresh?: boolean }) => {
+  // Every read is broadcast too, so Settings and the sidebar notice never hold
+  // different snapshots (a switch toggle or Refresh in Settings reaches the notice).
+  ipcMain.handle('getAgentCliVersions', async (_e, opts?: { refresh?: boolean; fresh?: boolean }) => {
     ensureAgentPath();
-    return getCliVersions({ refresh: Boolean(opts?.refresh), freshInstalled: Boolean(opts?.fresh) });
+    const snapshot = await getCliVersions({ refresh: Boolean(opts?.refresh), freshInstalled: Boolean(opts?.fresh) });
+    send(snapshot);
+    return snapshot;
   });
   ipcMain.handle('updateAgentClis', async (_e, ids: CliUpdateId[]) => {
     ensureAgentPath();
@@ -33,10 +37,12 @@ export function registerCliUpdateIpc(window: () => BrowserWindow | null): void {
       if (!result.ok && !result.openedTerminal) failed.push({ id, message: result.message });
     }
     invalidateInstalledCliVersions();
-    const snapshot = await getCliVersions({ freshInstalled: true });
+    const snapshot = await getCliVersions();
     send(snapshot);
     return { snapshot, failed };
   });
+  // An isolated Dev store does not arm (see cliAutoUpdateRunsHere): it cannot see
+  // the installed app's switch or Claude turns, but shares the real CLI.
   armCliAutoUpdate({ onChange: send });
 }
 

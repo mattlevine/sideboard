@@ -1184,7 +1184,8 @@ export function SettingsModal({
 
                 {activeAgent.id === 'claude' && (
                   <>
-                    <ClaudeAutoUpdateSetting
+                    {/* Before the first read the switch would draw its unset default (on). */}
+                    {loaded && <ClaudeAutoUpdateSetting
                       snapshot={cli.snapshot}
                       on={settings.claude?.autoUpdate !== false}
                       disabled={busy}
@@ -1193,7 +1194,7 @@ export function SettingsModal({
                           cli.reload(),
                         )
                       }
-                    />
+                    />}
                     <div className="settings-section">
                       <div className="settings-toggle-row">
                         <div>

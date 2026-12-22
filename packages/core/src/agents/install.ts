@@ -314,7 +314,7 @@ async function resolveCliAfterNpmInstall(cliBin: string): Promise<string | null>
   return whichOnPath(cliBin);
 }
 
-export async function resolveExistingCli(agent: AgentKind): Promise<string | null> {
+async function resolveExistingCli(agent: AgentKind): Promise<string | null> {
   if (agent === 'cursor' || agent === 'acp') return null;
   const exe = resolveAgentExecutable(agent as CliAgentKind);
   if ((exe.includes('/') || exe.includes('\\')) && existsSync(exe)) return exe;
@@ -322,7 +322,7 @@ export async function resolveExistingCli(agent: AgentKind): Promise<string | nul
   return whichOnPath(CLI_BIN[agent]);
 }
 
-async function runVendorUpdate(
+export async function runVendorUpdate(
   existing: string,
   updateArgs: string[],
 ): Promise<AgentSetupActionResult> {

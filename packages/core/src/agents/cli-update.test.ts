@@ -7,11 +7,14 @@ const runMock = vi.fn();
 const bins: Record<string, string | null> = {};
 const versions: Record<string, string> = {};
 const installMock = vi.fn();
+const whichMock = vi.fn();
 
 vi.mock('../git/run.js', () => ({ run: (...args: unknown[]) => runMock(...args) }));
 vi.mock('./install.js', () => ({
-  resolveExistingCli: async (id: string) => bins[id] ?? null,
+  resolveExistingCli: (id: string) => whichMock(id),
+  whichOnPath: (bin: string) => whichMock(bin),
   installAgent: (...args: unknown[]) => installMock(...args),
+  runVendorUpdate: (...args: unknown[]) => installMock(...args),
 }));
 vi.mock('./acp-harness.js', async (orig) => ({
   ...(await orig<typeof import('./acp-harness.js')>()),
@@ -33,8 +36,9 @@ const {
   parseCliVersion,
   resetCliVersionCacheForTests,
   FAILED_RETRY_MS,
+  cliAutoUpdateRunsHere,
 } = await import('./cli-update.js');
-const { cliAutoUpdateTick } = await import('../host/cli-auto-update.js');
+const { armCliAutoUpdate, cliAutoUpdateTick, stopCliAutoUpdate } = await import('../host/cli-auto-update.js');
 const { appDataDir } = await import('../store/paths.js');
 
 function nativeClaude(version: string): string {
@@ -58,6 +62,8 @@ beforeEach(() => {
   rmSync(join(appDataDir(), 'cli-versions.json'), { force: true });
   runMock.mockReset();
   installMock.mockReset();
+  whichMock.mockReset();
+  whichMock.mockImplementation(async (bin: string) => bins[bin] ?? null);
   for (const key of Object.keys(bins)) delete bins[key];
   for (const key of Object.keys(versions)) delete versions[key];
   delete process.env.DISABLE_AUTOUPDATER;
@@ -227,7 +233,7 @@ describe('idle Claude updater tick', () => {
       onChange,
     });
     expect(out).toBe('updated');
-    expect(installMock).toHaveBeenCalledWith('claude');
+    expect(installMock).toHaveBeenCalledWith(exe, ['update']);
     const snap = onChange.mock.calls.at(-1)![0];
     expect(snap.rows[0]).toMatchObject({ installed: '2.1.354', outdated: false });
     expect(snap.claude.last).toMatchObject({ ok: true, from: '2.1.322', to: '2.1.354' });
@@ -267,5 +273,104 @@ describe('idle Claude updater tick', () => {
     expect(onChange.mock.calls.at(-1)![0]).toMatchObject({ notice: ['claude'], claude: { block: 'failed' } });
     expect(await cliAutoUpdateTick(deps)).toBe('none');
     expect(installMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('idle updater regressions (review of #667)', () => {
+  function native(installed: string): string {
+    const exe = nativeClaude(installed);
+    bins.claude = exe;
+    versions[exe] = `${installed} (Claude Code)`;
+    return exe;
+  }
+  const idle = {
+    isHost: () => true,
+    switchOn: () => true,
+    claudeTurnsRunning: () => 0,
+    now: () => 50_000_000,
+  };
+
+  it('rechecks the switch after the awaited lookups, right before updating', async () => {
+    native('2.1.330');
+    let on = true;
+    const fetchDistTags = vi.fn(async (pkg: string): Promise<Record<string, string>> => {
+      on = false; // the person turns the switch off while the lookup is in flight
+      return pkg === '@anthropic-ai/claude-code' ? { latest: '2.1.354' } : { latest: '9.9.9' };
+    });
+    const update = vi.fn(async () => ({ ok: true, message: 'Updated' }));
+    expect(await cliAutoUpdateTick({ ...idle, switchOn: () => on, fetchDistTags, update })).not.toBe('updated');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('rechecks host ownership right before updating', async () => {
+    native('2.1.331');
+    let host = true;
+    const fetchDistTags = vi.fn(async (pkg: string): Promise<Record<string, string>> => {
+      host = false; // the app quit and `sideboard serve` took desktop-host.pid
+      return pkg === '@anthropic-ai/claude-code' ? { latest: '2.1.354' } : { latest: '9.9.9' };
+    });
+    const update = vi.fn(async () => ({ ok: true, message: 'Updated' }));
+    expect(await cliAutoUpdateTick({ ...idle, isHost: () => host, fetchDistTags, update })).not.toBe('updated');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('updates the exact executable that passed the native check', async () => {
+    const checked = native('2.1.332');
+    const other = join(mkdtempSync(join(tmpdir(), 'npm-claude-')), 'claude');
+    writeFileSync(other, '');
+    versions[other] = '2.1.332 (Claude Code)';
+    whichMock.mockImplementation(async (bin: string) => {
+      if (bin !== 'claude') return bins[bin] ?? null;
+      const first = !whichMock.mock.calls.slice(0, -1).some(([b]) => b === 'claude');
+      return first ? checked : other; // PATH changes after the check
+    });
+    const update = vi.fn(async (exe?: string) => {
+      if (exe) versions[exe] = '2.1.354 (Claude Code)';
+      return { ok: true, message: 'Updated' };
+    });
+    await cliAutoUpdateTick({ ...idle, fetchDistTags: tags({ latest: '2.1.354' }), update });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith(checked);
+  });
+
+  it('treats exit 0 with the version unchanged as a failure: one-day backoff, Claude stays in the notice', async () => {
+    native('2.1.333');
+    const onChange = vi.fn();
+    const update = vi.fn(async () => ({ ok: true, message: 'Already up to date' }));
+    const deps = { ...idle, fetchDistTags: tags({ latest: '2.1.354' }), update, onChange };
+    expect(await cliAutoUpdateTick(deps)).toBe('failed');
+    const snap = onChange.mock.calls.at(-1)![0];
+    expect(snap.claude.last).toMatchObject({ ok: false, from: '2.1.333', to: '2.1.354' });
+    expect(snap.claude.block).toBe('failed');
+    expect(snap.notice).toContain('claude');
+    expect(await cliAutoUpdateTick(deps)).toBe('none');
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isolated Dev stores', () => {
+  it('never arm the idle updater unless opted in, and keep Claude in the notice', async () => {
+    expect(cliAutoUpdateRunsHere({})).toBe(true);
+    expect(cliAutoUpdateRunsHere({ SIDEBOARD_APP_DATA: '/wt/.sideboard/dev-app-data' })).toBe(false);
+    expect(
+      cliAutoUpdateRunsHere({ SIDEBOARD_APP_DATA: '/wt/.sideboard/dev-app-data', SIDEBOARD_DEV_CLI_AUTO_UPDATE: '1' }),
+    ).toBe(true);
+    const block = (runsHere: boolean) =>
+      claudeAutoUpdateBlock({ runsHere, switchOn: true, optOut: null, native: true, installed: '1.0.0', latest: '1.0.1', last: null, now: 0 });
+    expect(block(false)).toBe('isolated-store');
+    expect(block(true)).toBeNull();
+
+    vi.stubEnv('SIDEBOARD_APP_DATA', appDataDir());
+    try {
+      expect(armCliAutoUpdate()).toBe(false);
+      bins.claude = nativeClaude('2.1.340');
+      versions[bins.claude] = '2.1.340 (Claude Code)';
+      const snap = await getCliVersions({ fetchDistTags: tags({ latest: '2.1.354' }), autoUpdateSwitch: true });
+      expect(snap.claude.block).toBe('isolated-store');
+      expect(snap.notice).toContain('claude');
+    } finally {
+      stopCliAutoUpdate();
+      vi.unstubAllEnvs();
+    }
   });
 });

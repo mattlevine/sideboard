@@ -6,15 +6,15 @@
  */
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { run } from '../git/run.js';
-import { claudeAutoUpdateEnabled } from '../store/app-settings.js';
+import { claudeAutoUpdateEnabled, resolveAgentExecutable } from '../store/app-settings.js';
 import { appDataDir } from '../store/paths.js';
 import type { AcpHarnessId } from '../types/acp-harness-id.js';
 import { ACP_HARNESSES, ACP_HARNESS_IDS, resolveAcpHarnessBin } from './acp-harness.js';
 import { ACP_HARNESS_LABELS } from './agent-label.js';
-import { resolveExistingCli } from './install.js';
-import { isConductorBundledCli } from './path.js';
+import { whichOnPath } from './install.js';
+import { ensureAgentPath, isConductorBundledCli } from './path.js';
 
 export type CliUpdateId = 'claude' | 'codex' | 'opencode' | 'brightsy' | AcpHarnessId;
 
@@ -34,6 +34,7 @@ export interface CliVersionRow {
 
 /** Why Sideboard will not run `claude update` by itself. Null = it will when idle. */
 export type ClaudeAutoUpdateBlock =
+  | 'isolated-store'
   | 'switch-off'
   | 'claude-setting'
   | 'env'
@@ -165,7 +166,21 @@ export function isNativeClaudeInstall(exe: string | null): boolean {
   return real.replace(/\\/g, '/').includes('/.local/share/claude/versions/');
 }
 
+/**
+ * Whether this process may run `claude update` by itself. An isolated store
+ * (`SIDEBOARD_APP_DATA`, which every `pnpm dev` app sets) cannot see the
+ * installed app's switch or its Claude turns, yet shares the real CLI, so it
+ * never arms the timer. `SIDEBOARD_DEV_CLI_AUTO_UPDATE=1` opts a Dev store in,
+ * for testing against a fake `claude` (Settings → Claude Code executable path).
+ */
+export function cliAutoUpdateRunsHere(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!env.SIDEBOARD_APP_DATA?.trim()) return true;
+  return env.SIDEBOARD_DEV_CLI_AUTO_UPDATE === '1';
+}
+
 export interface ClaudeUpdateInput {
+  /** cliAutoUpdateRunsHere(). Omitted = true. */
+  runsHere?: boolean;
   switchOn: boolean;
   optOut: 'claude-setting' | 'env' | null;
   native: boolean;
@@ -177,6 +192,7 @@ export interface ClaudeUpdateInput {
 
 /** Null when Sideboard will run `claude update` by itself once no Claude turn is running. */
 export function claudeAutoUpdateBlock(input: ClaudeUpdateInput): ClaudeAutoUpdateBlock | null {
+  if (input.runsHere === false) return 'isolated-store';
   if (!input.switchOn) return 'switch-off';
   if (input.optOut) return input.optOut;
   if (!input.native) return 'not-native';
@@ -245,6 +261,7 @@ export function invalidateInstalledCliVersions(): void {
 export function resetCliVersionCacheForTests(): void {
   memory = null;
   installedMemo.clear();
+  pathReady = null;
 }
 
 // ── Lookups ─────────────────────────────────────────────────────────────────
@@ -292,9 +309,35 @@ export async function refreshLatestVersions(
 const INSTALLED_TTL_MS = 60_000;
 const installedMemo = new Map<CliUpdateId, { at: number; exe: string | null; version: string | null }>();
 
+let pathReady: Promise<void> | null = null;
+
+/** Put `npm prefix -g`/bin on PATH once per process, without blocking the main thread. */
+function enrichPathOnce(): Promise<void> {
+  pathReady ??= (async () => {
+    ensureAgentPath();
+    const out = await run('npm', ['prefix', '-g'], { reject: false, timeoutMs: 8_000 });
+    const prefix = out.exitCode === 0 ? out.stdout.trim().split(/\r?\n/).find(Boolean) : undefined;
+    if (!prefix) return;
+    const bin = process.platform === 'win32' ? prefix : join(prefix, 'bin');
+    const parts = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+    if (!parts.includes(bin)) process.env.PATH = [bin, ...parts].join(delimiter);
+  })();
+  return pathReady;
+}
+
+/** The executable Sideboard would run: the Settings override, else the CLI on PATH. */
 export async function resolveCliBin(id: CliUpdateId): Promise<string | null> {
   if (id === 'gemini' || id === 'copilot' || id === 'antigravity') return resolveAcpHarnessBin(id);
-  return resolveExistingCli(id);
+  const override = resolveAgentExecutable(id);
+  if (isAbsolute(override) && existsSync(override)) return override;
+  await enrichPathOnce();
+  return whichOnPath(id);
+}
+
+/** Parsed `<exe> --version`, or null. */
+export async function readCliVersion(exe: string): Promise<string | null> {
+  const out = await run(exe, ['--version'], { reject: false, timeoutMs: 8_000 });
+  return out.exitCode === 0 ? parseCliVersion(`${out.stdout}\n${out.stderr}`) : null;
 }
 
 /** `<bin> --version`, memoized for a minute. `fresh` skips the memo (after an update). */
@@ -306,11 +349,7 @@ export async function installedCliVersion(
   const hit = installedMemo.get(id);
   if (!opts?.fresh && hit && now - hit.at < INSTALLED_TTL_MS) return hit;
   const exe = await resolveCliBin(id);
-  let version: string | null = null;
-  if (exe) {
-    const out = await run(exe, ['--version'], { reject: false, timeoutMs: 8_000 });
-    version = out.exitCode === 0 ? parseCliVersion(`${out.stdout}\n${out.stderr}`) : null;
-  }
+  const version = exe ? await readCliVersion(exe) : null;
   const row = { at: now, exe, version };
   installedMemo.set(id, row);
   return row;
@@ -354,6 +393,7 @@ export async function getCliVersions(
   const claudeRow = rows[0]!;
   const switchOn = opts.autoUpdateSwitch ?? claudeAutoUpdateEnabled();
   const block = claudeAutoUpdateBlock({
+    runsHere: cliAutoUpdateRunsHere(),
     switchOn,
     optOut: claudeUpdaterOptOut(),
     native: isNativeClaudeInstall(installed[0]!.exe),
