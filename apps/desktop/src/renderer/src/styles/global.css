@@ -15744,9 +15744,10 @@ body:has(.update-banner) .team-toast-stack {
   overflow: hidden;
 }
 
+/* A mask reads only alpha: the inherited text color is opaque in both themes. */
 .peer-note-text.clamped {
-  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
-  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, currentColor 60%, transparent);
+  mask-image: linear-gradient(to bottom, currentColor 60%, transparent);
 }
 
 /* Note bodies are markdown at the line's size: tight blocks so a one-line note stays one line. */
