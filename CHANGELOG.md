@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.396] - 2026-12-22
+
+### Changed
+
+- **Agent CLIs stay current.** Settings → Agents shows each CLI's installed and latest version (`2.1.322 · 2.1.355 available`), and Install reads **Update** when a CLI is behind. Claude Code (native install) updates itself while no Sideboard Claude turn is running. **Keep Claude Code up to date** in Settings → Agents → Claude Code turns this off. It never runs when Claude's own auto-update is off (`autoUpdates: false` or `DISABLE_AUTOUPDATER`). Any outdated CLI that Sideboard won't update shows one dismissible line next to the Settings gear (`Claude Code 2.1.355 is out`, or `3 agent updates`) with **Update** (#667).
+- **Peer notes render as markdown.** Notes from other orchestrators show bold, lists and chat, artifact and file links instead of raw markdown. A long note clamps to about three lines with **Show more / Show less** (#668).
+
+### Fixed
+
+- **Fenced code stays verbatim in user messages.** A copied multiline command with `\` continuations inside ``` or ~~~ fences no longer picks up trailing line-break spaces (#668).
+
 ## [0.1.395] - 2026-12-20
 
 ### Changed
