@@ -120,6 +120,7 @@ import {
   getAgentSetupInfo,
   getOrchestrator,
   installAgent,
+  invalidateInstalledCliVersions,
   listBranches,
   listBrightsyChatTargets,
   listCursorModels,
@@ -239,6 +240,7 @@ import {
 } from '@sideboard-ai/core';
 import { closeTsServer, setupTsServer } from './tsserver';
 import { startDesktopHost, stopDesktopHost } from './desktop-host';
+import { registerCliUpdateIpc } from './cli-update-ipc';
 import { installDeepLinks } from './deep-link';
 import { installAttention } from './attention-main';
 import { stopComputerUseBridge, syncComputerUseBridge, syncComputerUseFromPatch } from './computer-use-bridge';
@@ -924,7 +926,7 @@ function registerIpc(): void {
   ipcMain.handle('installAgent', async (_e, agent: Parameters<typeof installAgent>[0]) => {
     ensureAgentPath();
     applySharedAppEnvironment(process.env);
-    return installAgent(agent);
+    return installAgent(agent).finally(invalidateInstalledCliVersions);
   });
   ipcMain.handle('loginAgent', async (_e, agent: Parameters<typeof loginAgent>[0]) => {
     ensureAgentPath();
@@ -1928,6 +1930,7 @@ app.whenReady().then(async () => {
   bindArtifactPreviewProtocol();
   setupMicrophonePermissions();
   registerIpc();
+  registerCliUpdateIpc(() => mainWindow);
   setupNotifications();
   setupStoreWatcher();
   setupSchedulesWatcher();

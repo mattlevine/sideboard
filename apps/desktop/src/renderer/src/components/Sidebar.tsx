@@ -37,6 +37,7 @@ import { OrgRollupBadge } from './OrgChart';
 import { buildOrgTree, findOrgNode, nestOrgSidebarChats, orgChainTipOf } from '../lib/org-chart';
 import { useLeadAgentId } from '../lib/lead-agent';
 import type { CreateRequestMode } from '../lib/create-route';
+import { AgentCliUpdateNotice } from './AgentCliUpdates';
 
 interface Props {
   threads: Thread[];
@@ -783,6 +784,7 @@ export function Sidebar({
         </div>
       )}
 
+      <AgentCliUpdateNotice onOpenSettings={() => onOpenSettings?.()} />
       <div className="sidebar-footer">
         <button
           type="button"

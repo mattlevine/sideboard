@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { IpcApi } from '@sideboard-ai/core';
 import { attentionApi } from './attention-api';
-import { connectorApi, leadSettingsApi } from './settings-apis';
+import { agentCliApi, connectorApi, leadSettingsApi } from './settings-apis';
 import { cloudApi } from './cloud-api';
 
 /** Subscribe to one main-process channel; returns the unsubscribe. */
@@ -23,6 +23,7 @@ const api: IpcApi = {
   getAgentSetupInfo: (agent) => ipcRenderer.invoke('getAgentSetupInfo', agent),
   installAgent: (agent) => ipcRenderer.invoke('installAgent', agent),
   loginAgent: (agent) => ipcRenderer.invoke('loginAgent', agent),
+  ...agentCliApi,
   addManagedAccount: (kind, label) => ipcRenderer.invoke('addManagedAccount', kind, label),
   selectManagedAccount: (kind, accountId) =>
     ipcRenderer.invoke('selectManagedAccount', kind, accountId),

@@ -314,7 +314,7 @@ async function resolveCliAfterNpmInstall(cliBin: string): Promise<string | null>
   return whichOnPath(cliBin);
 }
 
-async function resolveExistingCli(agent: AgentKind): Promise<string | null> {
+export async function resolveExistingCli(agent: AgentKind): Promise<string | null> {
   if (agent === 'cursor' || agent === 'acp') return null;
   const exe = resolveAgentExecutable(agent as CliAgentKind);
   if ((exe.includes('/') || exe.includes('\\')) && existsSync(exe)) return exe;

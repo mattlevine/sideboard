@@ -33,6 +33,7 @@ import { emptyPublicIntegrations } from '../lib/optional-services';
 import { agentKindLabel, isAcpHarness } from '../lib/agent-kind-label';
 import { orchestratorDefaultsFromSettings } from '../lib/thread-defaults';
 import { SettingsSwitchRow } from './SettingsSwitchRow';
+import { ClaudeAutoUpdateSetting, cliRow, cliVersionLine, useAgentCliVersions } from './AgentCliUpdates';
 import { AppearanceSettings } from './AppearanceSettings';
 import { TicketAssignSetting } from './TicketAssignSetting';
 import { RepoListenersSetting } from './RepoListenersSetting';
@@ -339,6 +340,7 @@ export function SettingsModal({
   const [setupBusy, setSetupBusy] = useState<'install' | 'login' | null>(null);
   const [setupLog, setSetupLog] = useState<string | null>(null);
   const loginAbortRef = useRef<AbortController | null>(null);
+  const cli = useAgentCliVersions();
 
   async function reload() {
     const fresh = readGuard.begin();
@@ -441,6 +443,8 @@ export function SettingsModal({
     ? AGENT_PANELS.find((a) => a.id === agentPanel) ?? null
     : null;
   const activeStatus = agentPanel ? statusFor(statuses, agentPanel) : undefined;
+  const activeCli = agentPanel ? cliRow(cli.snapshot, agentPanel) : undefined;
+  const activeVersion = cliVersionLine(activeCli);
   const hasActiveEnv =
     activeAgent?.envKey != null &&
     Object.prototype.hasOwnProperty.call(settings.environment, activeAgent.envKey);
@@ -461,7 +465,7 @@ export function SettingsModal({
       const result = await window.sideboard.installAgent(activeAgent.id);
       setSetupLog(formatSetupResult(result));
       if (!result.ok) setError(result.message);
-      await reload();
+      await Promise.all([reload(), cli.reload({ fresh: true })]);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -551,7 +555,7 @@ export function SettingsModal({
     }
   }
 
-  async function saveClaudePatch(patch: { chromeEnabled?: boolean }) {
+  async function saveClaudePatch(patch: { chromeEnabled?: boolean; autoUpdate?: boolean }) {
     setBusy(true);
     setError(null);
     try {
@@ -1078,6 +1082,7 @@ export function SettingsModal({
                             (st?.installed
                               ? 'Needs auth'
                               : 'Not installed');
+                    const version = st?.installed ? cliVersionLine(cliRow(cli.snapshot, a.id)) : null;
                     return (
                       <button
                         key={a.id}
@@ -1090,7 +1095,7 @@ export function SettingsModal({
                       >
                         <div>
                           <div className="settings-agent-name">{a.label}</div>
-                          <div className="settings-agent-meta">{meta}</div>
+                          <div className="settings-agent-meta">{version ? `${meta} · ${version}` : meta}</div>
                         </div>
                         <span
                           className={`settings-dot${ready ? ' ok' : ''}`}
@@ -1114,11 +1119,12 @@ export function SettingsModal({
                         ? 'Authenticated'
                         : activeStatus?.reason || 'Not ready'}
                     </div>
+                    {activeVersion && <div className="settings-hint">{activeVersion}</div>}
                   </div>
                   <button
                     type="button"
                     disabled={busy || setupBusy != null}
-                    onClick={() => void reload()}
+                    onClick={() => void Promise.all([reload(), cli.reload({ refresh: true, fresh: true })])}
                   >
                     Refresh
                   </button>
@@ -1138,7 +1144,9 @@ export function SettingsModal({
                       disabled={busy || setupBusy != null}
                       onClick={() => void runInstall()}
                     >
-                      {setupBusy === 'install' ? 'Installing…' : 'Install'}
+                      {setupBusy === 'install'
+                        ? 'Installing…'
+                        : activeCli?.outdated ? 'Update' : 'Install'}
                     </button>
                     {!activeAgent.hideLogin && (
                       <button
@@ -1176,6 +1184,16 @@ export function SettingsModal({
 
                 {activeAgent.id === 'claude' && (
                   <>
+                    <ClaudeAutoUpdateSetting
+                      snapshot={cli.snapshot}
+                      on={settings.claude?.autoUpdate !== false}
+                      disabled={busy}
+                      onToggle={() =>
+                        void saveClaudePatch({ autoUpdate: settings.claude?.autoUpdate === false }).then(() =>
+                          cli.reload(),
+                        )
+                      }
+                    />
                     <div className="settings-section">
                       <div className="settings-toggle-row">
                         <div>

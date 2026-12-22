@@ -23,3 +23,10 @@ export const connectorApi: Pick<
 export const leadSettingsApi: Pick<IpcApi, 'onAppSettingsChanged'> = {
   onAppSettingsChanged: (listener) => listen('settings:changed', listener),
 };
+
+/** Agent CLI versions and the outdated notice (main: `cli-update-ipc.ts`). */
+export const agentCliApi: Pick<IpcApi, 'getAgentCliVersions' | 'updateAgentClis' | 'onAgentCliVersions'> = {
+  getAgentCliVersions: (opts) => ipcRenderer.invoke('getAgentCliVersions', opts),
+  updateAgentClis: (ids) => ipcRenderer.invoke('updateAgentClis', ids),
+  onAgentCliVersions: (listener) => listen('agentCli:versions', listener),
+};

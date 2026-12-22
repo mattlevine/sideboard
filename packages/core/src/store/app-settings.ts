@@ -153,6 +153,8 @@ export interface ClaudeHarnessSettings {
   executablePath?: string;
   /** When true, pass `--chrome` on Claude turns. */
   chromeEnabled?: boolean;
+  /** Run `claude update` on a native install while no Claude turn runs. Unset = on. */
+  autoUpdate?: boolean;
 }
 
 /** Optional absolute path override for a CLI agent binary. */
@@ -677,6 +679,7 @@ function normalizeClaude(raw: unknown): ClaudeHarnessSettings {
   if (typeof source.chromeEnabled === 'boolean') {
     out.chromeEnabled = source.chromeEnabled;
   }
+  if (typeof source.autoUpdate === 'boolean') out.autoUpdate = source.autoUpdate;
   return out;
 }
 
@@ -1293,6 +1296,7 @@ export function updateClaudeSettings(
   patch: {
     executablePath?: string | null;
     chromeEnabled?: boolean;
+    autoUpdate?: boolean;
   },
 ): AppSettings {
   const current = loadAppSettings();
@@ -1307,6 +1311,7 @@ export function updateClaudeSettings(
   if (typeof patch.chromeEnabled === 'boolean') {
     claude.chromeEnabled = patch.chromeEnabled;
   }
+  if (typeof patch.autoUpdate === 'boolean') claude.autoUpdate = patch.autoUpdate;
   return saveAppSettings({ ...current, claude });
 }
 
@@ -2497,6 +2502,11 @@ export function updateAgentExecutable(
 
 export function claudeChromeEnabled(settings: AppSettings = loadAppSettings()): boolean {
   return Boolean(settings.claude.chromeEnabled);
+}
+
+/** Settings → Agents → Claude Code: update a native install while idle. On unless turned off. */
+export function claudeAutoUpdateEnabled(settings: AppSettings = loadAppSettings()): boolean {
+  return settings.claude.autoUpdate !== false;
 }
 
 /**

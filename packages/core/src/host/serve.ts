@@ -4,6 +4,7 @@ import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { bootstrapSystemCa } from '../http/system-ca.js';
 import { caffeinateWhileRunningEnabled, caffeinateWhileSchedulesEnabled, caffeinateWhileSlackListenEnabled, loadAppSettings } from '../store/app-settings.js';
 import { hostKeepsMacAwake } from './awake.js';
+import { armCliAutoUpdate, stopCliAutoUpdate } from './cli-auto-update.js';
 import {
   claimDesktopHost,
   isDesktopHostAlive,
@@ -63,6 +64,7 @@ export async function startHeadlessHost(opts?: {
   armSchedules();
   armGithubEdgeWatch();
   armListenerWatch();
+  armCliAutoUpdate();
   const connector = new ConnectorHost();
   connector.syncWithSettings();
 
@@ -165,6 +167,7 @@ export async function startHeadlessHost(opts?: {
     stopped = true;
     clearInterval(timer);
     stopListenerWatch();
+    stopCliAutoUpdate();
     connector.stop();
     stopCaffeinate();
     ac.abort();

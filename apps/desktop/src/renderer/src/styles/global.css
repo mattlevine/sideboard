@@ -11526,6 +11526,42 @@ a.pr-commit-sha.pr-commit-link {
   color: var(--text);
 }
 
+/* Agent CLI outdated notice: one line above the sidebar footer, next to Settings. */
+.cli-update-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 6px 14px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.cli-update-notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.cli-update-notice-action {
+  margin: 0;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.cli-update-notice-action:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
 .team-toast-stack {
   position: fixed;
   bottom: 16px;
