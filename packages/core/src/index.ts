@@ -69,6 +69,7 @@ export { formatListenerWakePrompt } from './listeners/format-wake.js';
 export { applyWakeOnGithubEdges } from './threads/wake-on-github-edges.js';
 export { hostKeepsMacAwake } from './host/awake.js';
 export { headlessHostBlockedReason, lanRelayUrls, startHeadlessHost } from './host/serve.js';
+export { armCliAutoUpdate, stopCliAutoUpdate } from './host/cli-auto-update.js';
 export {
   claimDesktopHost,
   releaseDesktopHost,

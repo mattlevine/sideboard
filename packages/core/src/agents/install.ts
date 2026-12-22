@@ -322,7 +322,7 @@ async function resolveExistingCli(agent: AgentKind): Promise<string | null> {
   return whichOnPath(CLI_BIN[agent]);
 }
 
-async function runVendorUpdate(
+export async function runVendorUpdate(
   existing: string,
   updateArgs: string[],
 ): Promise<AgentSetupActionResult> {

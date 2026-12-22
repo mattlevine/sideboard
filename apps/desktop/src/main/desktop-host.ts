@@ -3,6 +3,7 @@ import {
   releaseDesktopHost,
   startAgentRpcServer,
   stopAgentRpcServer,
+  stopCliAutoUpdate,
   stopListenerWatch,
 } from '@sideboard-ai/core';
 
@@ -29,6 +30,7 @@ export function startDesktopHost(): void {
 export function stopDesktopHost(): void {
   try {
     stopListenerWatch();
+    stopCliAutoUpdate();
   } catch {
     // ignore
   }
