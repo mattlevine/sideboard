@@ -15733,9 +15733,72 @@ body:has(.update-banner) .team-toast-stack {
 
 .peer-note-text {
   flex-basis: 100%;
-  color: var(--text);
-  white-space: pre-wrap;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* About three lines, then Show more. The cap is on before measuring, so overflow is detectable;
+   the fade shows only when the text goes on. */
+.peer-note-text:not(.expanded) {
+  max-height: calc(3 * 1.45 * var(--text-xs));
+  overflow: hidden;
+}
+
+.peer-note-text.clamped {
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+
+/* Note bodies are markdown at the line's size: tight blocks so a one-line note stays one line. */
+.peer-note-md {
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  letter-spacing: normal;
+}
+
+.peer-note-md p,
+.peer-note-md ul,
+.peer-note-md ol,
+.peer-note-md pre,
+.peer-note-md .md-codeblock,
+.peer-note-md blockquote {
+  margin: 0 0 0.35em;
+}
+
+.peer-note-md ul,
+.peer-note-md ol {
+  padding-left: 1.2em;
+}
+
+.peer-note-md li + li {
+  margin-top: 0.1em;
+}
+
+.peer-note-md h1,
+.peer-note-md h2,
+.peer-note-md h3,
+.peer-note-md h4 {
+  margin: 0.4em 0 0.2em;
+  font-size: 1em;
+}
+
+.peer-note-md code {
+  padding: 0 0.3em;
+}
+
+.peer-note-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.peer-note-toggle:hover {
+  text-decoration: underline;
 }
 
 .peer-note-meta {

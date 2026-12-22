@@ -3,7 +3,7 @@ import { type FilePathLink } from '../lib/file-path-link';
 import { openWorktreePathLink } from '../lib/reveal-worktree-path';
 
 /** Keep typed single newlines as markdown hard breaks. */
-function userTextToMarkdown(text: string): string {
+export function userTextToMarkdown(text: string): string {
   return text.replace(/([^\n])\n(?!\n)/g, '$1  \n');
 }
 

@@ -155,6 +155,15 @@ export const ChatTranscript = memo(function ChatTranscript({
       onRevealDirectory: h.onRevealDirectory,
     });
   }
+  const peerNoteProps = {
+    preview,
+    onOpenThread: h.onOpenThreadLink,
+    onArtifactLinkClick: openArtifactLink,
+    onFileReferenceClick: openChatFile,
+    knownFilePaths: filePaths,
+    worktreePath,
+    threadId,
+  };
   useEffect(() => {
     setEarlierPinned(false);
   }, [threadId]);
@@ -220,7 +229,7 @@ export const ChatTranscript = memo(function ChatTranscript({
       )}
       {messages.map((m, i) => {
         const notesAbove = notesAt.before.get(i)?.map((n) => (
-          <PeerNoteLine key={`note-${n.id}`} note={n} preview={preview} onOpenThread={h.onOpenThreadLink} />
+          <PeerNoteLine key={`note-${n.id}`} note={n} {...peerNoteProps} />
         ));
         if (m.origin === 'continue') return notesAbove ? <Fragment key={`continue-${i}`}>{notesAbove}</Fragment> : null;
         const fallbackDuration = fallbackDurations[i];
@@ -329,7 +338,7 @@ export const ChatTranscript = memo(function ChatTranscript({
         );
       })}
       {notesAt.trailing.map((n) => (
-        <PeerNoteLine key={`note-${n.id}`} note={n} preview={preview} onOpenThread={h.onOpenThreadLink} />
+        <PeerNoteLine key={`note-${n.id}`} note={n} {...peerNoteProps} />
       ))}
       {pendingTranscripts.map((text, i) =>
         looksLikeAutoContinuePrompt(text) ? null : (
