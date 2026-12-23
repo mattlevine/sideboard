@@ -1,17 +1,14 @@
 import { slackApi, type SlackAuthTest } from './api.js';
-import { isSlackStopCommand, type SlackInboundMessage } from './socket-mode.js';
-import { SlackHeldQueue, type SlackHeldMessage } from './relay-held.js';
+import type { SlackInboundMessage } from './socket-mode.js';
+import { parseSlackDeviceDestination, SlackRelayDelivery } from './relay-delivery.js';
+import type { SlackHeldMessage } from './relay-held.js';
 import {
-  newSlackRelayEventId,
   slackRelaySessionKey,
   slackRelayUserKey,
   type SlackRelayClientMessage,
   type SlackRelayServerMessage,
 } from './relay-protocol.js';
-import { publishSlackAppHome, SLACK_HELD_FULL_REPLY, slackHeldReply } from './app-home.js';
-
-/** A desktop claims as soon as an event arrives; silence this long means it is asleep. */
-export const SLACK_CLAIM_TIMEOUT_MS = 10_000;
+import { publishSlackAppHome } from './app-home.js';
 
 export interface SlackRelaySocket {
   send(data: string): void;
@@ -38,47 +35,20 @@ export interface SlackRelayHubOptions {
   claimTimeoutMs?: number;
 }
 
-/** An offered event no Mac has claimed yet. Deleted on claim, so later claims are denied. */
-type PendingClaim = {
-  /** Session keys that were offered this event, with the socket it went to. */
-  offered: Map<string, SlackRelaySocket>;
-  received: SlackHeldMessage;
-  timer: ReturnType<typeof setTimeout>;
-};
-
-/** `Personal: …` / `@Work: …` / `to work: …` → route to that Mac. */
-export function parseSlackDeviceDestination(text: string): {
-  label: string | null;
-  rest: string;
-} {
-  const m = text.match(/^\s*(?:to\s+)?(?:@|#)?([A-Za-z][\w-]{0,63})\s*[:：]\s*/);
-  if (!m) return { label: null, rest: text };
-  return { label: m[1]!, rest: text.slice(m[0].length) };
-}
-
-/** No label goes anywhere; a label only to the Mac with that name. */
-function addressedTo(message: SlackInboundMessage, deviceLabel: string): boolean {
-  const { label } = parseSlackDeviceDestination(message.text);
-  return !label || label.toLowerCase() === deviceLabel.toLowerCase();
-}
-
 /**
  * In-memory registry of desktop sessions keyed by team + Slack user + device.
  * Personal and Work Macs can both stay online. Inbound events fan out to the
  * matching destination(s); the first device to claim handles the turn. With no
- * Mac to take it, a message is held in memory until one registers (see relay-held).
+ * Mac to take it, a message is held in memory until one registers (relay-delivery).
  */
 export class SlackRelayHub {
   private readonly sessions = new Map<string, SlackRelaySession>();
   /** One Mac registers every connected workspace over the same socket. */
   private readonly bySocket = new Map<SlackRelaySocket, Set<string>>();
-  private readonly pendingClaims = new Map<string, PendingClaim>();
   /** Workspace bot tokens for App Home + "holding this" replies (in-memory). */
   private readonly botByTeam = new Map<string, string>();
   private seq = 0;
-  private inboundSeq = 0;
-  private readonly held = new SlackHeldQueue((userKey) => this.log(`held message expired ${userKey}`));
-  private readonly claimTimeoutMs: number;
+  private readonly delivery: SlackRelayDelivery;
   private readonly fetchImpl?: typeof fetch;
   private readonly authTest: (
     token: string,
@@ -93,7 +63,17 @@ export class SlackRelayHub {
   constructor(opts: SlackRelayHubOptions = {}) {
     this.fetchImpl = opts.fetchImpl;
     this.log = opts.onLog ?? (() => undefined);
-    this.claimTimeoutMs = opts.claimTimeoutMs ?? SLACK_CLAIM_TIMEOUT_MS;
+    this.delivery = new SlackRelayDelivery(
+      {
+        socketFor: (key) => this.sessions.get(key)?.socket,
+        sessionsForUser: (teamId, userId) => this.sessionsForUser(teamId, userId),
+        send: (socket, msg) => this.send(socket, msg),
+        reply: (message, text) => void this.replyInSlack(message, text),
+        release: (socket) => this.releaseUnresponsive(socket),
+        log: (line) => this.log(line),
+      },
+      opts.claimTimeoutMs,
+    );
     this.authTest =
       opts.authTest ??
       (async (token) =>
@@ -134,7 +114,16 @@ export class SlackRelayHub {
   }
 
   detachSocket(socket: SlackRelaySocket): void {
-    this.holdAll(this.dropSocket(socket));
+    this.delivery.holdAll(this.dropSocket(socket));
+  }
+
+  private releaseUnresponsive(socket: SlackRelaySocket): SlackHeldMessage[] {
+    try {
+      socket.close(4002, 'unresponsive');
+    } catch {
+      // ignore
+    }
+    return this.dropSocket(socket);
   }
 
   /** Forget a socket's sessions; returns the events no other Mac can still claim. */
@@ -146,19 +135,7 @@ export class SlackRelayHub {
       this.sessions.delete(key);
       this.log(`desktop disconnected ${key}`);
     }
-    return this.takeOrphaned();
-  }
-
-  private takeOrphaned(): SlackHeldMessage[] {
-    const orphaned: SlackHeldMessage[] = [];
-    for (const [eventId, pending] of this.pendingClaims) {
-      const live = [...pending.offered].some(([key, socket]) => this.sessions.get(key)?.socket === socket);
-      if (live) continue;
-      clearTimeout(pending.timer);
-      this.pendingClaims.delete(eventId);
-      orphaned.push(pending.received);
-    }
-    return orphaned;
+    return this.delivery.takeOrphaned();
   }
 
   async handleClientMessage(
@@ -321,8 +298,8 @@ export class SlackRelayHub {
       deviceId: claimedDevice,
     });
     this.log(`desktop registered ${key} (${label})`);
-    this.holdAll(this.takeOrphaned());
-    this.deliverHeld(session);
+    this.delivery.holdAll(this.delivery.takeOrphaned());
+    this.delivery.deliverHeld(session);
     void this.handleAppHomeOpened(claimedTeam, claimedUser);
   }
 
@@ -338,121 +315,25 @@ export class SlackRelayHub {
       this.log(`skip event ${message.ts}: missing user id`);
       return false;
     }
-    const received = { message, seq: ++this.inboundSeq, receivedAt: Date.now(), told: false };
+    const received = this.delivery.receive(message);
     const online = this.sessionsForUser(message.teamId, userId);
     if (online.length === 0) {
       this.log(`no desktop for ${slackRelayUserKey(message.teamId, userId)} — hold`);
-      this.holdAll([received]);
+      this.delivery.holdAll([received]);
       return false;
     }
 
     const { label } = parseSlackDeviceDestination(message.text);
-    const targets = online.filter((s) => addressedTo(message, s.deviceLabel));
+    const needle = label?.toLowerCase();
+    const targets = needle ? online.filter((s) => s.deviceLabel.toLowerCase() === needle) : online;
     if (targets.length === 0) {
       this.log(
         `no device labeled "${label}" for ${slackRelayUserKey(message.teamId, userId)} — skip (online: ${online.map((s) => s.deviceLabel).join(', ')})`,
       );
       return false;
     }
-    this.offer(targets, received, false);
+    this.delivery.offer(targets, received, false);
     return true;
-  }
-
-  private offer(targets: SlackRelaySession[], received: SlackHeldMessage, wasHeld: boolean): void {
-    const eventId = newSlackRelayEventId();
-    const timer = setTimeout(() => this.handleUnclaimed(eventId), this.claimTimeoutMs);
-    timer.unref?.();
-    this.pendingClaims.set(eventId, {
-      offered: new Map(
-        targets.map((s) => [slackRelaySessionKey(s.teamId, s.userId, s.deviceId), s.socket]),
-      ),
-      received,
-      timer,
-    });
-
-    const { label, rest } = parseSlackDeviceDestination(received.message.text);
-    const message: SlackInboundMessage = {
-      ...received.message,
-      ...(label ? { text: rest } : {}),
-      ...(wasHeld ? { held: true } : {}),
-    };
-    this.log(
-      `fan-out ${eventId} → ${targets.map((s) => s.deviceLabel || s.deviceId).join(', ')}${label ? ` (dest ${label})` : ''}${wasHeld ? ' (held)' : ''}`,
-    );
-    for (const session of targets) {
-      this.send(session.socket, { type: 'event', eventId, message });
-    }
-  }
-
-  /** A sleeping Mac's socket stays open, so an unanswered offer is the sign it is gone. */
-  private handleUnclaimed(eventId: string): void {
-    const pending = this.pendingClaims.get(eventId);
-    if (!pending) return;
-    this.pendingClaims.delete(eventId);
-    this.log(`unclaimed ${eventId} — hold`);
-    const unanswered = [...pending.offered]
-      .filter(([key, socket]) => this.sessions.get(key)?.socket === socket)
-      .map(([, socket]) => socket);
-    const orphaned = [pending.received];
-    for (const socket of new Set(unanswered)) {
-      try {
-        socket.close(4002, 'unresponsive');
-      } catch {
-        // ignore
-      }
-      orphaned.push(...this.dropSocket(socket));
-    }
-    this.holdAll(orphaned);
-  }
-
-  /**
-   * Queue messages nobody can take now, hand any to a Mac that can, and tell
-   * Slack about the ones still waiting.
-   */
-  private holdAll(messages: SlackHeldMessage[]): void {
-    const replies: Array<{ received: SlackHeldMessage; userKey: string; text: string; kept: boolean }> = [];
-    const users = new Map<string, { teamId: string; userId: string }>();
-    for (const received of [...messages].sort((a, b) => a.seq - b.seq)) {
-      const { teamId } = received.message;
-      const userId = received.message.userId?.trim() ?? '';
-      const userKey = slackRelayUserKey(teamId, userId);
-      // Slack can send one post twice (a mention in a group DM is also a message).
-      if (this.held.has(userKey, received.message)) continue;
-      users.set(userKey, { teamId, userId });
-
-      const { label, rest } = parseSlackDeviceDestination(received.message.text);
-      // `stop` cancels what is waiting ahead of it instead of running after it.
-      const cancelled = isSlackStopCommand(rest)
-        ? this.held.take(
-            userKey,
-            (m) => !label || parseSlackDeviceDestination(m.text).label?.toLowerCase() === label.toLowerCase(),
-          ).length
-        : 0;
-      const kept = this.held.add(userKey, received);
-      if (received.told) continue;
-      const text = kept
-        ? slackHeldReply({ label: label ?? undefined, waiting: this.held.size(userKey), cancelled })
-        : SLACK_HELD_FULL_REPLY;
-      if (!kept) this.log(`held queue full for ${userKey} — not held`);
-      replies.push({ received, userKey, text, kept });
-    }
-
-    for (const { teamId, userId } of users.values()) {
-      for (const session of this.sessionsForUser(teamId, userId)) this.deliverHeld(session);
-    }
-    for (const { received, userKey, text, kept } of replies) {
-      // Already handed to a Mac: there is nothing to announce.
-      if (kept && !this.held.has(userKey, received.message)) continue;
-      received.told = true;
-      void this.replyInSlack(received.message, text);
-    }
-  }
-
-  private deliverHeld(session: SlackRelaySession): void {
-    const userKey = slackRelayUserKey(session.teamId, session.userId);
-    for (const received of this.held.take(userKey, (m) => addressedTo(m, session.deviceLabel))) {
-      this.offer([session], received, true);
-    }
   }
 
   private handleClaim(socket: SlackRelaySocket, eventId: string): void {
@@ -461,16 +342,7 @@ export class SlackRelayHub {
       this.send(socket, { type: 'error', message: 'claim before register' });
       return;
     }
-    const pending = this.pendingClaims.get(eventId);
-    const key = [...keys].find((k) => pending?.offered.get(k) === socket);
-    if (!pending || !key) {
-      this.send(socket, { type: 'claim_denied', eventId });
-      return;
-    }
-    clearTimeout(pending.timer);
-    this.pendingClaims.delete(eventId);
-    this.send(socket, { type: 'claim_ok', eventId });
-    this.log(`claim_ok ${eventId} → ${key}`);
+    this.delivery.claim(socket, keys, eventId);
   }
 
   rememberBot(teamId: string, botToken: string): void {
@@ -493,12 +365,7 @@ export class SlackRelayHub {
     const t = teamId.trim();
     if (!t) return;
     this.botByTeam.delete(t);
-    this.held.dropTeam(t);
-    for (const [eventId, pending] of this.pendingClaims) {
-      if (pending.received.message.teamId !== t) continue;
-      clearTimeout(pending.timer);
-      this.pendingClaims.delete(eventId);
-    }
+    this.delivery.dropTeam(t);
     for (const session of [...this.sessions.values()]) {
       if (session.teamId !== t) continue;
       this.send(session.socket, { type: 'uninstalled', teamId: t });

@@ -189,7 +189,7 @@ Not requested. OAuth omits `user_scope`. Reads and posts use the bot token Slack
 
 ## Messages held while no Mac is online
 
-The relay (`packages/core/src/slack/relay-hub.ts`, queue in `relay-held.ts`) holds a DM or @mention it cannot hand to a Mac, instead of dropping it (decided 2026-12-23, roadmap Next 7).
+The relay (`packages/core/src/slack/relay-delivery.ts`, queue in `relay-held.ts`, sockets in `relay-hub.ts`) holds a DM or @mention it cannot hand to a Mac, instead of dropping it (decided 2026-12-23, roadmap Next 7).
 
 - **Where.** Memory only, per `teamId:userId`. No disk store, so a relay restart or deploy loses what is held. The Slack copy says to send again if no reply comes, and must not promise more.
 - **Limits.** 20 messages per person. The next one is not held and Slack is told. Each is dropped 24 h after the relay got it, with no second notice; the first reply states the 24 h.
