@@ -76,8 +76,8 @@ export function composeNotice(items: NoticeItem[]): DesktopNotice | null {
   const unique = new Map<string, NoticeItem>();
   for (const item of items) {
     const prior = unique.get(item.chatId);
-    // A needs-input or failed note outranks a finish for the same chat.
-    if (!prior || prior.kind === 'finished') unique.set(item.chatId, item);
+    // For one chat: needs input, then failed (an unmet Done-when beside failing CI), then finished.
+    if (!prior || prior.kind === 'finished' || (prior.kind === 'failed' && item.kind === 'needs_input')) unique.set(item.chatId, item);
   }
   const list = [...unique.values()];
   if (list.length === 0) return null;

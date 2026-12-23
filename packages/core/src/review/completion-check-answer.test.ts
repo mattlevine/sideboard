@@ -3,8 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listNeedsYouChats } from '../board/home-board.js';
+import { Orchestrator } from '../orchestrator/orchestrator.js';
+import { handleRemoteInbound } from '../remote/listen.js';
+import { phoneBoardKey } from '../remote/phone-board-sync.js';
 import { createAttentionTracker } from '../remote/phone-push-watch.js';
-import { listPhoneSidebar } from '../remote/phone-chats.js';
+import { encodePhoneControl, listPhoneSidebar } from '../remote/phone-chats.js';
 import { phoneProofReply } from '../remote/phone-proof.js';
 import { recordPersonGitButton, recordPersonSend } from '../store/person-send.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
@@ -41,6 +44,7 @@ describe('an unmet Done-when left to the person', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -106,6 +110,49 @@ describe('an unmet Done-when left to the person', () => {
     expect(reply.check).toMatchObject({ status: 'limit', sendBack: false, note: 'Sent back 2 of 2. You replied.' });
   });
 
+  it('a retry of an earlier phone prompt does not answer a newer verdict', async () => {
+    const send = vi.spyOn(Orchestrator.prototype, 'send').mockImplementation(async (id) => readThread(String(id))!);
+    vi.spyOn(Orchestrator.prototype, 'waitForTurn').mockImplementation(async (id) => readThread(String(id))!);
+    vi.spyOn(Orchestrator.prototype, 'getTurnResult').mockReturnValue(null as never);
+    const acks: string[] = [];
+    const prompt = (sendId: string) =>
+      handleRemoteInbound(encodePhoneControl({ op: 'prompt', chatId: worker.id, text: 'Fix it', sendId }), {
+        deviceId: 'phone-retry',
+        onOutbound: (msg) => {
+          if (msg.type === 'assistant' && msg.text?.includes('"op":"received"')) acks.push(sendId);
+        },
+      });
+
+    prompt('retry-1');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    write(); // the check gives up after that turn; the phone lost the ack and sends it again
+    prompt('retry-1');
+    expect(acks).toEqual(['retry-1', 'retry-1']);
+    expect(rows()).toHaveLength(1);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    prompt('retry-2');
+    expect(rows()).toEqual([]);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ['merged', { prState: 'MERGED' }],
+    ['closed', { prState: 'CLOSED' }],
+    ['replaced by another pull request', { prUrl: 'https://github.com/acme/app/pull/8' }],
+  ])('offers no Send back once the PR is %s', async (_name, patch) => {
+    write();
+    updateThread(worker.id, patch);
+    expect((await phoneProofReply(readThread(worker.id), worker.id)).check).toMatchObject({ status: 'limit', sendBack: false });
+  });
+
+  it('pushes the phone list when only the Proof flag changes', () => {
+    write();
+    const row = phoneRow()!;
+    const key = (chat: typeof row) => phoneBoardKey({ orchestration: [chat], projects: [] });
+    expect(key({ ...row, proof: undefined })).not.toBe(key(row));
+  });
+
   it('clears when the person presses a git button on the worker', () => {
     write();
     recordPersonGitButton(readThread(worker.id), 'commit-push');
@@ -166,11 +213,17 @@ describe('an unmet Done-when left to the person', () => {
     ]);
   });
 
-  it('keeps a failing CI alert on the same chat', () => {
+  it('notifies beside a failing CI alert in the same batch, and once', () => {
     const tracker = createAttentionTracker();
     write();
     updateThread(worker.id, { prChecksFailed: true, prHeadSha: 'abc' });
     updateThread(review.id, { prChecksFailed: true, prHeadSha: 'abc' });
-    expect(tracker.flush(null).map((n) => n.kind).sort()).toEqual(['failed']);
+    expect(tracker.flush(null)).toEqual([
+      { chatId: worker.id, kind: 'failed' },
+      { chatId: worker.id, kind: 'needs_input' },
+    ]);
+    updateThread(worker.id, { prChecksFailed: false });
+    updateThread(review.id, { prChecksFailed: false });
+    expect(tracker.flush(null)).toEqual([]);
   });
 });

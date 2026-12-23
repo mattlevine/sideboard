@@ -1,3 +1,4 @@
+import { unmetDoneWhen } from '../board/attention.js';
 import { completionCheckView, type CompletionCheckView } from '../board/completion-view.js';
 import { evidenceTitle, threadEvidence } from '../computer-use/evidence.js';
 import type { Thread } from '../types/thread.js';
@@ -15,9 +16,9 @@ export type PhoneProofPair = {
 };
 
 /**
- * The chat's completion verdict, worded as the desktop card. `sendBack`: the
- * check left it to the person and this chat is the worker, so Send back here
- * carries the misses and answers it.
+ * The chat's completion verdict, worded as the desktop card. `sendBack`: it is
+ * still this chat's Needs you row (`unmetDoneWhen`), so Send back here carries
+ * the misses and answers it.
  */
 export type PhoneProofCheck = CompletionCheckView & { sendBack: boolean };
 
@@ -29,7 +30,7 @@ export type PhoneProofReply = { op: 'proof'; chatId: string; pairs: PhoneProofPa
 
 /** Answer to the phone's `proof` op. */
 export async function phoneProofReply(
-  thread: Pick<Thread, 'repoPath' | 'worktreePath' | 'completionCheck'> | null,
+  thread: (Pick<Thread, 'repoPath' | 'worktreePath'> & Partial<Pick<Thread, 'id' | 'status' | 'prUrl' | 'prState' | 'completionCheck'>>) | null,
   chatId: string,
 ): Promise<PhoneProofReply> {
   const pairs = (await threadEvidence(thread, chatId)).map((pair) => ({
@@ -41,6 +42,6 @@ export async function phoneProofReply(
   }));
   const check = thread?.completionCheck;
   if (!check) return { op: 'proof', chatId, pairs };
-  const sendBack = check.status === 'limit' && !check.answeredAt && check.workerThreadId === chatId;
+  const sendBack = unmetDoneWhen(thread as Thread) !== null; // no id or open PR: no row, no Send back
   return { op: 'proof', chatId, pairs, check: { ...completionCheckView(check), sendBack } };
 }

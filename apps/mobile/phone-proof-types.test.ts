@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   proofAge,
+  opensOnProof,
   proofAnswerSendId,
   proofApproveText,
   proofEvidenceKey,
@@ -131,5 +132,21 @@ describe('completion verdict', () => {
     const unmet = proofEvidenceKey({ chatId: 'c1', pairs: [], check });
     expect(unmet).not.toBe(before);
     expect(proofEvidenceKey({ chatId: 'c1', pairs: [], check: { ...check, sendBack: false } })).toBe(unmet);
+  });
+});
+
+describe('opensOnProof', () => {
+  const flagged = { id: 'c1', proof: true };
+  const pushed = { orchestration: [], projects: [{ worktrees: [{ chats: [flagged, { id: 'c2' }] }] }] };
+
+  it('reads the rows it is given, so a tap on a cold start lands on Proof', () => {
+    expect(opensOnProof('c1', { orchestration: [], projects: [] })).toBe(false); // nothing rendered yet
+    expect(opensOnProof('c1', pushed)).toBe(true);
+    expect(opensOnProof('c1', { orchestration: [flagged], projects: [] })).toBe(true);
+  });
+
+  it('leaves every other chat on the transcript', () => {
+    expect(opensOnProof('c2', pushed)).toBe(false);
+    expect(opensOnProof('gone', pushed)).toBe(false);
   });
 });

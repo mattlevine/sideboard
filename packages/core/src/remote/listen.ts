@@ -450,9 +450,9 @@ function handlePhoneControl(
 
   const chatId = cmd.chatId;
   const existing = readPhoneThread(chatId);
-  if (existing) answerCompletionLimit(chatId); // their turn reached this Mac, even if it waits in the queue
   if (existing && cmd.sendId) emitControl(opts, { op: 'received', chatId, sendId: cmd.sendId });
   if (existing && cmd.sendId && !takePhoneSendId(chatId, cmd.sendId)) return; // a retry after a lost ack: acked, not run twice
+  if (existing) answerCompletionLimit(chatId); // their turn is taken, even if it waits in the queue
   // Queue keeps the in-flight waiter. This prompt starts after that reply.
   if (phoneFollowUpQueues(existing?.status)) {
     deliverPhoneTurn(opts, chatId);

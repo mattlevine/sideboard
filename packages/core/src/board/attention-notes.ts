@@ -122,8 +122,9 @@ export type DoneWhenSnapshot = CiAlertSnapshot;
 /**
  * One `needs_input` note per verdict, however the chat's other states come and
  * go (a later question or failure is still its own change, because the watch
- * reads chat states without the verdict). The verdict outranks a finish in the
- * same batch. Callers keep `notified` for the next call.
+ * reads chat states without the verdict). The verdict replaces a finish in the
+ * same batch and goes out beside a failing CI note. Callers keep `notified`
+ * for the next call.
  */
 export function doneWhenAlertNotes(input: {
   notes: AttentionNote[];
@@ -136,7 +137,7 @@ export function doneWhenAlertNotes(input: {
     if (notified.has(key)) continue;
     notified.add(key);
     notes = notes.filter((note) => !(note.chatId === chatId && note.kind === 'finished'));
-    if (!notes.some((note) => note.chatId === chatId)) notes = [...notes, { chatId, kind: 'needs_input' }];
+    if (!notes.some((note) => note.chatId === chatId && note.kind === 'needs_input')) notes = [...notes, { chatId, kind: 'needs_input' }];
   }
   return { notes, notified };
 }

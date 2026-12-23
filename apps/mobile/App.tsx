@@ -40,7 +40,7 @@ import { usePhoneOpenDocs, artifactDocId, fileDocId } from './phone-open-docs';
 import { viewerFromPhoneReply } from './phone-viewer';
 import { keepPaneOnOpenedChat, PhoneWorkspace, usePhonePanes, type PhoneRightHeader } from './phone-tabs';
 import { collectNeedsYou, PhoneAgentsScreen, type PhoneProject } from './phone-agents';
-import { parsePhoneReviews, reviewPrCommand, usePhoneOutbound } from './phone-outbound';
+import { parsePhoneReviews, reviewPrCommand, usePhoneOutbound } from './phone-outbound'; import { opensOnProof } from './phone-proof-types';
 import { createSealedRelayLink, lookupSealMaterial } from './phone-seal';
 import { RELAY_UNREACHABLE, type RelayLink } from './relay-link';
 import { parsePairingBlob, type SealMaterial } from '../../packages/core/src/remote/phone-e2ee';
@@ -441,14 +441,14 @@ export default function App() {
       // A quota failover replaces the open orchestrator's row: follow it to the newest chat.
       const { ids, tip } = phoneSidebarChatIds(nextOrchestration, nextProjects, id);
       if (tip && screenRef.current === 'chat') {
-        openChat(tip);
+        openChat(tip, { orchestration: nextOrchestration, projects: nextProjects });
       } else if (id && screenRef.current === 'chat' && !ids.has(id)) {
         setActiveChatId(null);
         screenRef.current = 'agents';
         setScreen('agents');
       }
       const pending = push.consumePending(ids);
-      if (pending) openChat(pending);
+      if (pending) openChat(pending, { orchestration: nextOrchestration, projects: nextProjects });
       return;
     }
     if (control.op === 'history') {
@@ -972,7 +972,7 @@ export default function App() {
     openFind();
   }
 
-  function openChat(chatId: string) {
+  function openChat(chatId: string, rows = { orchestration, projects }) {
     openDocs.closeAll(); setCodeRefs([]);
     panes.setPane('chat');
     setError(null);
@@ -982,7 +982,7 @@ export default function App() {
     screenRef.current = 'chat';
     setScreen('chat');
     link.send(phoneCommand({ op: 'open', chatId }));
-    if (!needsYouChats.some((chat) => chat.id === chatId && chat.proof)) return;
+    if (!opensOnProof(chatId, rows)) return;
     activeChatIdRef.current = chatId;
     panes.selectPane('proof'); // the unmet Done-when and Send back are there
   }

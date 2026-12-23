@@ -180,3 +180,18 @@ export function proofAge(at: number, now = Date.now()): string {
   if (hours < 24) return `${hours}h ago`;
   return `${Math.round(hours / 24)}d ago`;
 }
+
+type ProofRow = { id: string; proof?: boolean };
+
+/**
+ * Whether opening this chat lands on Proof: its row is Needs you for an unmet
+ * Done-when. Pass the rows being opened from. A sidebar push that has not
+ * rendered yet (a notification tap on a cold start) passes its own.
+ */
+export function opensOnProof(
+  chatId: string,
+  rows: { orchestration: ProofRow[]; projects: Array<{ worktrees: Array<{ chats: ProofRow[] }> }> },
+): boolean {
+  const unmet = (row: ProofRow) => row.id === chatId && row.proof === true;
+  return rows.orchestration.some(unmet) || rows.projects.some((project) => project.worktrees.some((tree) => tree.chats.some(unmet)));
+}
