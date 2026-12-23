@@ -156,8 +156,8 @@ const ORCH_ID = '00000000-0000-4000-8000-000000000001';
  * - completion-check.prompt: the checker's instructions and section labels, a
  *   one-line Done-when and brief, no captures, empty diff (inputs are the PR's).
  *   completion-check.send-back: one miss.
- * - turn-meter.line: the longest form, a step chat under a plan with both a USD
- *   and a token limit. It rides on every turn.
+ * - turn-meter.line: the longest form, a step chat with no USD recorded (its own
+ *   or the plan's) under both a USD and a token limit. It rides on every turn.
  */
 export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
   const agentsMd = readFileSync(
@@ -227,11 +227,11 @@ export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
     'completion-check.send-back': sendBackPrompt(['No test covers the redirect.'], 1),
     'turn-meter.line': formatTurnMeter({
       elapsedMs: 8_040_000,
-      usage: { inputTokens: 1_000, outputTokens: 500, costUsd: 1.37 },
+      usage: { inputTokens: 1_000, outputTokens: 500 },
       cap: {
         spendLimitUsd: 5,
         tokenBudget: 2_000_000,
-        usage: { inputTokens: 1_000, outputTokens: 500, costUsd: 1.2 },
+        usage: { inputTokens: 1_000, outputTokens: 500 },
         own: false,
       },
     }),

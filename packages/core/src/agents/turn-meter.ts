@@ -6,15 +6,16 @@
  * It goes in the turn's user message, not the system prompt: a clock in the
  * system prompt would change it every turn and miss the provider's cache.
  */
+import { liveContinuationTip, MAX_ORCHESTRATOR_ANCESTOR_HOPS, resolveOrchestratorAncestor } from '../orchestrator/orchestrator-ancestor.js';
 import { listOrderEdges, listOrderPlans } from '../order/order.js';
 import { orderSnapshotFromThread, orderTargetMatches, type OrderPlan } from '../order/order-model.js';
 import {
   formatUsd,
-  orchestrationChatUsage,
   orderSpendRemaining,
   recordedChatUsage,
   type OrderSpendLimit,
 } from '../order/order-spend.js';
+import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { readThread } from '../store/thread-store.js';
 import type { Thread, TokenUsage } from '../types/thread.js';
 import { planModeTurnInstruction } from './types.js';
@@ -22,8 +23,12 @@ import { totalTokens } from './usage.js';
 
 /** A plan's limits plus the spend they are measured against. */
 export type TurnMeterCap = OrderSpendLimit & {
-  /** Recorded usage of the orchestration chat that owns the plan. */
-  usage: TokenUsage | null;
+  /**
+   * Recorded usage of the orchestration chat that owns the plan. `unknown`
+   * when that chat's record is gone (history cleanup): not the same as null,
+   * nothing spent.
+   */
+  usage: TokenUsage | null | 'unknown';
   /** The meter's chat is that orchestration chat. */
   own: boolean;
 };
@@ -55,27 +60,33 @@ export function formatElapsed(ms: number): string {
 
 const count = (n: number) => n.toLocaleString('en-US');
 
-/** Sub-cent spend is still spend: never print it as $0.00. */
+/** Sub-cent money is still money: never print it as $0.00. */
 const money = (n: number) => (n > 0 && n < 0.005 ? '<$0.01' : formatUsd(n));
 
+/** USD, else tokens. A recorded $0 beside used tokens (Cursor) says nothing, so it shows tokens. */
 function formatRecordedSpend(usage: TokenUsage | null): string {
-  if (usage?.costUsd != null) return money(usage.costUsd);
   const tokens = usage ? totalTokens(usage) : 0;
+  const cost = usage?.costUsd;
+  if (cost != null && (cost > 0 || tokens === 0)) return money(cost);
   return tokens > 0 ? `${count(tokens)} tokens` : 'none yet';
 }
 
+/** Each limit, with what is left when the spend behind it is known. */
 function formatCap(cap: TurnMeterCap): string[] {
-  const left = orderSpendRemaining(cap, cap.usage);
-  const on = cap.own ? '' : " on the orchestration chat's spend";
-  const out: string[] = [];
+  const left = cap.usage === 'unknown' ? null : orderSpendRemaining(cap, cap.usage);
+  const limits: Array<[name: string, rest: string]> = [];
   if (cap.spendLimitUsd != null) {
-    const rest = left.usd == null ? 'no USD recorded against it' : `${money(left.usd)} left`;
-    out.push(`plan cap ${formatUsd(cap.spendLimitUsd)}${on}, ${rest}`);
+    const rest = !left ? '' : left.usd == null ? ', no USD recorded against it' : `, ${money(left.usd)} left`;
+    limits.push([`plan cap ${money(cap.spendLimitUsd)}`, rest]);
   }
   if (cap.tokenBudget != null) {
-    out.push(`plan budget ${count(cap.tokenBudget)} tokens${on}, ${count(left.tokens ?? 0)} left`);
+    const rest = left ? `, ${count(left.tokens ?? 0)} left` : '';
+    limits.push([`plan budget ${count(cap.tokenBudget)} tokens`, rest]);
   }
-  return out;
+  // Say whose spend once: beside the only limit, or after both.
+  const whose = cap.own ? '' : "on the orchestration chat's spend";
+  if (limits.length < 2) return limits.map(([name, rest]) => `${name}${whose && ` ${whose}`}${rest}`);
+  return [...limits.map(([name, rest]) => `${name}${rest}`), ...(whose ? [`both ${whose}`] : [])];
 }
 
 export function formatTurnMeter(input: {
@@ -92,8 +103,28 @@ export function formatTurnMeter(input: {
 }
 
 /**
+ * Ids a plan of this chat's may be filed under: its own, and for an
+ * orchestration chat the quota chats it continues (the same orchestrator on a
+ * new agent). A purged earlier chat keeps its id here.
+ */
+function planOwnerIds(chat: Thread): string[] {
+  const ids = [chat.id];
+  if (!isOrchestratorThread(chat)) return ids;
+  let cur: Thread | null = liveContinuationTip(chat, readThread) ?? chat;
+  if (cur.id !== chat.id) ids.push(cur.id);
+  for (let hop = 0; hop < MAX_ORCHESTRATOR_ANCESTOR_HOPS && cur?.quotaContinuedFromId; hop++) {
+    const prev: string = cur.quotaContinuedFromId;
+    if (!ids.includes(prev)) ids.push(prev);
+    cur = readThread(prev);
+  }
+  return ids;
+}
+
+/**
  * The capped plan this chat belongs to: the one it owns, else the nearest
- * orchestration above it, else one that names it as a step.
+ * orchestration above it (`resolveOrchestratorAncestor`, so a forked
+ * orchestrator and its workers stay independent of the original), else one
+ * that names it as a step.
  */
 function cappedPlanFor(thread: Thread): OrderPlan | null {
   const plans = listOrderPlans().filter(
@@ -101,13 +132,15 @@ function cappedPlanFor(thread: Thread): OrderPlan | null {
   );
   if (plans.length === 0) return null;
   const seen = new Set<string>();
-  let cursor: Thread | null = thread;
-  while (cursor && !seen.has(cursor.id)) {
-    const id: string = cursor.id;
-    seen.add(id);
-    const owned = plans.find((p) => p.ownerThreadId === id);
-    if (owned) return owned;
-    cursor = cursor.parentThreadId ? readThread(cursor.parentThreadId) : null;
+  let chat: Thread | null = thread;
+  while (chat && !seen.has(chat.id)) {
+    seen.add(chat.id);
+    for (const id of planOwnerIds(chat)) {
+      const owned = plans.find((p) => p.ownerThreadId === id);
+      if (owned) return owned;
+    }
+    const up: ReturnType<typeof resolveOrchestratorAncestor<Thread>> = resolveOrchestratorAncestor(chat, readThread);
+    chat = up.ok || up.reason === 'archived' ? up.orchestrator : null;
   }
   const self = orderSnapshotFromThread(thread);
   const edges = listOrderEdges();
@@ -127,10 +160,11 @@ function capFor(thread: Thread): TurnMeterCap | null {
     const plan = cappedPlanFor(thread);
     if (!plan) return null;
     const own = plan.ownerThreadId === thread.id;
+    const owner = own ? thread : readThread(plan.ownerThreadId);
     return {
       spendLimitUsd: plan.spendLimitUsd,
       tokenBudget: plan.tokenBudget,
-      usage: own ? recordedChatUsage(thread) : orchestrationChatUsage(plan.ownerThreadId),
+      usage: owner ? recordedChatUsage(owner) : 'unknown',
       own,
     };
   } catch {
