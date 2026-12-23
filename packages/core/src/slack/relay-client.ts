@@ -140,7 +140,8 @@ function connectSession(
     const pending = new Map<string, SlackInboundMessage>();
     /**
      * Legacy relays never answer claims, so unanswered claims fall back to
-     * handling after a delay. Once this relay answers any claim, trust claim
+     * handling after a delay. Once this relay says it confirms claims (in
+     * `registered`, ahead of any event) or answers one, trust claim
      * responses only — a late claim_denied must not race the fallback into
      * handling the same event on two Macs.
      */
@@ -219,6 +220,7 @@ function connectSession(
           deviceId: opts.deviceId.trim(),
           deviceLabel: opts.deviceLabel?.trim() || undefined,
           botToken: wsInfo.botToken,
+          confirmClaims: true,
           ...(wsInfo.userToken?.trim() ? { userToken: wsInfo.userToken.trim() } : {}),
           ...(wsInfo.listenGrant?.trim() ? { listenGrant: wsInfo.listenGrant.trim() } : {}),
         });
@@ -253,6 +255,7 @@ function connectSession(
         return;
       }
       if (msg.type === 'registered') {
+        if (msg.confirmsClaims) markClaimsAnswered();
         log(
           msg.deviceId && msg.deviceId !== 'unknown'
             ? `Relay registered ${msg.teamId}/${msg.userId} · device ${msg.deviceId.slice(0, 8)}…`

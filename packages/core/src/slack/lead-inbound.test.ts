@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Orchestrator } from '../orchestrator/orchestrator.js';
 import type { Thread } from '../types/thread.js';
-import { isLeadSlackDm, leadTurnReplyFor } from './lead-inbound.js';
+import { handleLeadSlackDm, isLeadSlackDm, leadTurnReplyFor } from './lead-inbound.js';
 
 const PROMPT = 'Slack DM\n\nship the fix';
 const SENT = '2026-12-12T10:00:00.000Z';
@@ -52,5 +53,34 @@ describe('leadTurnReplyFor', () => {
   it('routes DMs to the lead and keeps channel mentions on their coordinator', () => {
     expect(isLeadSlackDm({ kind: 'dm' } as never)).toBe(true);
     expect(isLeadSlackDm({ kind: 'mention' } as never)).toBe(false);
+  });
+});
+
+describe('handleLeadSlackDm order', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('does not hand the lead a DM until the one before it is queued', async () => {
+    const sent: string[] = [];
+    let queueFirst = () => {};
+    const firstQueued = new Promise<void>((resolve) => (queueFirst = resolve));
+    vi.spyOn(Orchestrator.prototype, 'send').mockImplementation(async (_id, prompt) => {
+      sent.push(prompt);
+      if (prompt === 'first') await firstQueued;
+      return {} as Thread;
+    });
+    vi.spyOn(Orchestrator.prototype, 'waitForTurn').mockResolvedValue({} as Thread);
+    const dm = (prompt: string) =>
+      handleLeadSlackDm(
+        { teamId: 'T1', channelId: 'D1', ts: `${prompt}.0`, text: prompt, kind: 'dm' },
+        { prompt, post: async () => undefined, log: () => undefined, timeoutMs: 0 },
+      );
+    const both = [dm('first'), dm('second')];
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).toEqual(['first']);
+    queueFirst();
+    await Promise.all(both);
+    expect(sent).toEqual(['first', 'second']);
   });
 });

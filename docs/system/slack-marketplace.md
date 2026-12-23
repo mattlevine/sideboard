@@ -70,10 +70,10 @@ Deploy via [deploy.md](deploy.md). Pages live in `site/` (privacy, support, `/sl
 
 They install as a brand-new customer, including **uninstall**.
 
-- **App Home** (Home tab off): clicking the app opens the Messages tab so you can type. Setup (download, name this Mac, support email) is the reply when no Mac is online, plus `/slack/`. **Done** — `home_tab_enabled: false`, Messages tab writable. Apply that manifest in the Slack dashboard.
+- **App Home** (Home tab off): clicking the app opens the Messages tab so you can type. Setup (download, name this Mac, support email) is part of the reply when no Mac is online, plus `/slack/`. **Done** — `home_tab_enabled: false`, Messages tab writable. Apply that manifest in the Slack dashboard.
 - Subscribe to `app_uninstalled` and delete that workspace’s tokens on the Mac + any relay state. **Done in code** — apply `app_uninstalled` in the dashboard, then reinstall.
 - Post-OAuth success page: “Open Sideboard → Settings → Collaboration” (not a dead end). Confirm the relay on Settings → Remote. **Done.**
-- Meaningful errors when no Mac is online (not “something went wrong”). **Done** — relay posts a setup reply.
+- Meaningful errors when no Mac is online (not “something went wrong”). **Done** — the relay holds the message and says so, with setup steps ([below](#messages-held-while-no-mac-is-online)).
 - LLM disclaimer on landing + long description; Security & Compliance: models are the user’s local agents (Claude / Codex / OpenCode / Cursor); Slack text is not used to train LLMs.
 
 ### 5. Traction gate (blocks submit)
@@ -171,7 +171,7 @@ Not requested. OAuth omits `user_scope`. Reads and posts use the bot token Slack
 
 - Models: plugs on the user’s Mac (Claude Code, Codex, OpenCode, Cursor). Sideboard does not host a model.
 - Slack message text: relayed to that Mac; **not** used to train LLMs.
-- Retention: message text transits `relay.sideboard.build`; tokens live in the Mac vault (`slack-workspaces.json`). See `/privacy/`.
+- Retention: message text transits `relay.sideboard.build`, which holds it in memory for at most 24 hours when no Mac is online; tokens live in the Mac vault (`slack-workspaces.json`). See `/privacy/`.
 - Tenancy / residency: user’s Mac + Fly relay (sjc). Confirm in privacy page.
 
 ### Test account details (for Slack reviewers)
@@ -186,6 +186,18 @@ Not requested. OAuth omits `user_scope`. Reads and posts use the bot token Slack
 
 - Developer:
 - Support (same as `/support/`): support@sideboard.build; community Slack: https://sideboard-ai.slack.com
+
+## Messages held while no Mac is online
+
+The relay (`packages/core/src/slack/relay-delivery.ts`, queue in `relay-held.ts`, sockets in `relay-hub.ts`) holds a DM or @mention it cannot hand to a Mac, instead of dropping it (decided 2026-12-23, roadmap Next 7).
+
+- **Where.** Memory only, per `teamId:userId`. No disk store, so a relay restart or deploy loses what is held. The Slack copy says to send again if no reply comes, and must not promise more.
+- **Limits.** 20 messages per person, counting those offered to a Mac and not yet claimed. The next one is not held and Slack is told. Each is dropped 24 h after the relay got it, with no second notice; the first reply states the 24 h.
+- **Delivery.** The first Mac that registers for that team and user, through the normal register checks, gets them in arrival order. A message that starts `work:` waits for the Mac with that label. When other Macs are online and none has the label, it is skipped, as before. `stop` drops what is waiting ahead of it, held or offered and unclaimed, whether or not a Mac is online; offline, `stop` is then held itself.
+- **A sleeping Mac still looks connected**, because its socket stays open. An offered event nobody claims within 10 s closes that socket and holds the message. A claim that arrives afterwards is denied, so it runs once. A desktop asks on register (`confirmClaims`) and the relay answers `confirmsClaims`, which turns off the desktop’s run-without-an-answer fallback for older relays.
+- **Replays.** The relay keeps each message’s team, channel, and timestamp ids (not text) for 24 h and ignores a second copy.
+- **Desktop.** DMs reach the lead in arrival order. A `stop` also skips held @mentions still queued on the Mac; DMs already on the lead’s queue stay, as for live DMs. Delivered messages carry `held: true`. A channel @mention normally interrupts and replaces the running turn; held ones run one after another instead. A desktop build without this runs only the newest held @mention. DMs already queue on the lead.
+- **Uninstall** drops that workspace's held messages.
 
 ## Don’t
 

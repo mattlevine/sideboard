@@ -1,13 +1,14 @@
 import { slackApi, type SlackAuthTest } from './api.js';
 import type { SlackInboundMessage } from './socket-mode.js';
+import { parseSlackDeviceDestination, SlackRelayDelivery } from './relay-delivery.js';
+import type { SlackHeldMessage } from './relay-held.js';
 import {
-  newSlackRelayEventId,
   slackRelaySessionKey,
   slackRelayUserKey,
   type SlackRelayClientMessage,
   type SlackRelayServerMessage,
 } from './relay-protocol.js';
-import { publishSlackAppHome, SLACK_NO_MAC_ONLINE_REPLY } from './app-home.js';
+import { publishSlackAppHome } from './app-home.js';
 
 export interface SlackRelaySocket {
   send(data: string): void;
@@ -30,36 +31,24 @@ export interface SlackRelayHubOptions {
   /** Inject auth.test for tests. */
   authTest?: (token: string) => Promise<Pick<SlackAuthTest, 'team_id' | 'user_id' | 'ok'>>;
   onLog?: (line: string) => void;
-}
-
-type PendingClaim = {
-  winnerKey: string | null;
-  /** session keys that were offered this event */
-  offered: Set<string>;
-};
-
-/** `Personal: …` / `@Work: …` / `to work: …` → route to that Mac. */
-export function parseSlackDeviceDestination(text: string): {
-  label: string | null;
-  rest: string;
-} {
-  const m = text.match(/^\s*(?:to\s+)?(?:@|#)?([A-Za-z][\w-]{0,63})\s*[:：]\s*/);
-  if (!m) return { label: null, rest: text };
-  return { label: m[1]!, rest: text.slice(m[0].length) };
+  /** Tests: override how long an offered event may go unclaimed. */
+  claimTimeoutMs?: number;
 }
 
 /**
  * In-memory registry of desktop sessions keyed by team + Slack user + device.
  * Personal and Work Macs can both stay online. Inbound events fan out to the
- * matching destination(s); the first device to claim handles the turn.
+ * matching destination(s); the first device to claim handles the turn. With no
+ * Mac to take it, a message is held in memory until one registers (relay-delivery).
  */
 export class SlackRelayHub {
   private readonly sessions = new Map<string, SlackRelaySession>();
-  private readonly bySocket = new Map<SlackRelaySocket, string>();
-  private readonly pendingClaims = new Map<string, PendingClaim>();
-  /** Workspace bot tokens for App Home + "no Mac online" replies (in-memory). */
+  /** One Mac registers every connected workspace over the same socket. */
+  private readonly bySocket = new Map<SlackRelaySocket, Set<string>>();
+  /** Workspace bot tokens for App Home + "holding this" replies (in-memory). */
   private readonly botByTeam = new Map<string, string>();
   private seq = 0;
+  private readonly delivery: SlackRelayDelivery;
   private readonly fetchImpl?: typeof fetch;
   private readonly authTest: (
     token: string,
@@ -74,6 +63,17 @@ export class SlackRelayHub {
   constructor(opts: SlackRelayHubOptions = {}) {
     this.fetchImpl = opts.fetchImpl;
     this.log = opts.onLog ?? (() => undefined);
+    this.delivery = new SlackRelayDelivery(
+      {
+        socketFor: (key) => this.sessions.get(key)?.socket,
+        sessionsForUser: (teamId, userId) => this.sessionsForUser(teamId, userId),
+        send: (socket, msg) => this.send(socket, msg),
+        reply: (message, text) => void this.replyInSlack(message, text),
+        release: (socket) => this.releaseUnresponsive(socket),
+        log: (line) => this.log(line),
+      },
+      opts.claimTimeoutMs,
+    );
     this.authTest =
       opts.authTest ??
       (async (token) =>
@@ -114,14 +114,28 @@ export class SlackRelayHub {
   }
 
   detachSocket(socket: SlackRelaySocket): void {
-    const key = this.bySocket.get(socket);
+    this.delivery.holdAll(this.dropSocket(socket));
+  }
+
+  private releaseUnresponsive(socket: SlackRelaySocket): SlackHeldMessage[] {
+    try {
+      socket.close(4002, 'unresponsive');
+    } catch {
+      // ignore
+    }
+    return this.dropSocket(socket);
+  }
+
+  /** Forget a socket's sessions; returns the events no other Mac can still claim. */
+  private dropSocket(socket: SlackRelaySocket): SlackHeldMessage[] {
+    const keys = this.bySocket.get(socket);
     this.bySocket.delete(socket);
-    if (!key) return;
-    const current = this.sessions.get(key);
-    if (current?.socket === socket) {
+    for (const key of keys ?? []) {
+      if (this.sessions.get(key)?.socket !== socket) continue;
       this.sessions.delete(key);
       this.log(`desktop disconnected ${key}`);
     }
+    return this.delivery.takeOrphaned();
   }
 
   async handleClientMessage(
@@ -146,6 +160,7 @@ export class SlackRelayHub {
         msg.botToken,
         msg.userToken ?? '',
         msg.listenGrant,
+        msg.confirmClaims,
       );
     }
   }
@@ -159,6 +174,7 @@ export class SlackRelayHub {
     botToken: string,
     userToken: string,
     listenGrant?: string,
+    confirmClaims?: boolean,
   ): Promise<void> {
     const claimedTeam = teamId.trim();
     const claimedUser = userId.trim();
@@ -260,7 +276,7 @@ export class SlackRelayHub {
       } catch {
         // ignore
       }
-      this.bySocket.delete(prev.socket);
+      this.bySocket.get(prev.socket)?.delete(key);
     }
 
     const session: SlackRelaySession = {
@@ -274,7 +290,7 @@ export class SlackRelayHub {
       connectedAt: Date.now(),
     };
     this.sessions.set(key, session);
-    this.bySocket.set(socket, key);
+    this.bySocket.set(socket, (this.bySocket.get(socket) ?? new Set()).add(key));
     this.rememberBot(claimedTeam, bot);
     if (botUserId) this.onBotAccepted?.(claimedTeam, bot, botUserId);
     this.send(socket, {
@@ -282,13 +298,17 @@ export class SlackRelayHub {
       teamId: claimedTeam,
       userId: claimedUser,
       deviceId: claimedDevice,
+      ...(confirmClaims ? { confirmsClaims: true } : {}),
     });
     this.log(`desktop registered ${key} (${label})`);
+    this.delivery.holdAll(this.delivery.takeOrphaned());
+    this.delivery.deliverHeld(session);
     void this.handleAppHomeOpened(claimedTeam, claimedUser);
   }
 
   /**
-   * Fan-out an inbound event to matching device(s) for that Slack user.
+   * Fan-out an inbound event to matching device(s) for that Slack user, or hold
+   * it when they have none online.
    * Optional leading `Personal:` / `Work:` selects by device label.
    * Desktops must claim; first claim wins.
    */
@@ -298,65 +318,39 @@ export class SlackRelayHub {
       this.log(`skip event ${message.ts}: missing user id`);
       return false;
     }
+    const received = this.delivery.receive(message);
+    if (!received) {
+      this.log(`skip replayed event ${message.ts}`);
+      return false;
+    }
     const online = this.sessionsForUser(message.teamId, userId);
     if (online.length === 0) {
-      this.log(`no desktop for ${slackRelayUserKey(message.teamId, userId)} — skip`);
-      void this.replyNoMacOnline(message);
+      this.log(`no desktop for ${slackRelayUserKey(message.teamId, userId)} — hold`);
+      this.delivery.holdAll([received]);
       return false;
     }
 
-    const { label, rest } = parseSlackDeviceDestination(message.text);
-    let targets = online;
-    let outbound = message;
-    if (label) {
-      const needle = label.toLowerCase();
-      targets = online.filter((s) => s.deviceLabel.toLowerCase() === needle);
-      if (targets.length === 0) {
-        this.log(
-          `no device labeled "${label}" for ${slackRelayUserKey(message.teamId, userId)} — skip (online: ${online.map((s) => s.deviceLabel).join(', ')})`,
-        );
-        return false;
-      }
-      outbound = { ...message, text: rest };
+    this.delivery.announceDropped(received);
+    const { label } = parseSlackDeviceDestination(message.text);
+    const needle = label?.toLowerCase();
+    const targets = needle ? online.filter((s) => s.deviceLabel.toLowerCase() === needle) : online;
+    if (targets.length === 0) {
+      this.log(
+        `no device labeled "${label}" for ${slackRelayUserKey(message.teamId, userId)} — skip (online: ${online.map((s) => s.deviceLabel).join(', ')})`,
+      );
+      return false;
     }
-
-    const eventId = newSlackRelayEventId();
-    this.pendingClaims.set(eventId, {
-      winnerKey: null,
-      offered: new Set(
-        targets.map((s) => slackRelaySessionKey(s.teamId, s.userId, s.deviceId)),
-      ),
-    });
-    // Expire stale claims after 60s.
-    setTimeout(() => this.pendingClaims.delete(eventId), 60_000).unref?.();
-
-    for (const session of targets) {
-      this.send(session.socket, { type: 'event', eventId, message: outbound });
-    }
-    this.log(
-      `fan-out ${eventId} → ${targets.map((s) => s.deviceLabel || s.deviceId).join(', ')}${label ? ` (dest ${label})` : ''}`,
-    );
+    this.delivery.offer(targets, received, false);
     return true;
   }
 
   private handleClaim(socket: SlackRelaySocket, eventId: string): void {
-    const key = this.bySocket.get(socket);
-    if (!key) {
+    const keys = this.bySocket.get(socket);
+    if (!keys?.size) {
       this.send(socket, { type: 'error', message: 'claim before register' });
       return;
     }
-    const pending = this.pendingClaims.get(eventId);
-    if (!pending || !pending.offered.has(key)) {
-      this.send(socket, { type: 'claim_denied', eventId });
-      return;
-    }
-    if (!pending.winnerKey) {
-      pending.winnerKey = key;
-      this.send(socket, { type: 'claim_ok', eventId });
-      this.log(`claim_ok ${eventId} → ${key}`);
-      return;
-    }
-    this.send(socket, { type: 'claim_denied', eventId });
+    this.delivery.claim(socket, keys, eventId);
   }
 
   rememberBot(teamId: string, botToken: string): void {
@@ -379,6 +373,7 @@ export class SlackRelayHub {
     const t = teamId.trim();
     if (!t) return;
     this.botByTeam.delete(t);
+    this.delivery.dropTeam(t);
     for (const session of [...this.sessions.values()]) {
       if (session.teamId !== t) continue;
       this.send(session.socket, { type: 'uninstalled', teamId: t });
@@ -412,7 +407,7 @@ export class SlackRelayHub {
     }
   }
 
-  private async replyNoMacOnline(message: SlackInboundMessage): Promise<void> {
+  private async replyInSlack(message: SlackInboundMessage, text: string): Promise<void> {
     const token = this.botTokenFor(message.teamId);
     const fetchImpl = this.fetchImpl;
     if (!token || !fetchImpl) return;
@@ -422,7 +417,7 @@ export class SlackRelayHub {
         'chat.postMessage',
         {
           channel: message.channelId,
-          text: SLACK_NO_MAC_ONLINE_REPLY,
+          text,
           thread_ts:
             message.kind === 'mention' ? message.threadTs || message.ts : undefined,
         },
@@ -430,7 +425,7 @@ export class SlackRelayHub {
       );
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      this.log(`no-mac reply failed: ${errMsg}`);
+      this.log(`held reply failed: ${errMsg}`);
     }
   }
 

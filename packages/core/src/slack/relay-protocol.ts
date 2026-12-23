@@ -23,13 +23,22 @@ export type SlackRelayClientMessage =
       userToken?: string;
       /** Relay grant for OAuth authed_user. Not a Slack API token. */
       listenGrant?: string;
+      /** Ask the relay to say whether it answers every claim. */
+      confirmClaims?: boolean;
     }
   | { type: 'claim'; eventId: string }
   | { type: 'ping' };
 
 /** Relay → desktop */
 export type SlackRelayServerMessage =
-  | { type: 'registered'; teamId: string; userId: string; deviceId: string }
+  | {
+      type: 'registered';
+      teamId: string;
+      userId: string;
+      deviceId: string;
+      /** Every claim gets an answer, so a desktop must not run an event without one. */
+      confirmsClaims?: boolean;
+    }
   | { type: 'event'; eventId: string; message: SlackInboundMessage }
   | { type: 'claim_ok'; eventId: string }
   | { type: 'claim_denied'; eventId: string }
@@ -82,6 +91,7 @@ export function parseSlackRelayClientMessage(raw: string): SlackRelayClientMessa
         botToken,
         ...(userToken ? { userToken } : {}),
         ...(listenGrant ? { listenGrant } : {}),
+        ...(parsed.confirmClaims === true ? { confirmClaims: true } : {}),
       };
     }
     return null;
@@ -105,7 +115,13 @@ export function parseSlackRelayServerMessage(raw: string): SlackRelayServerMessa
       const userId = typeof parsed.userId === 'string' ? parsed.userId.trim() : '';
       const deviceId = typeof parsed.deviceId === 'string' ? parsed.deviceId.trim() : '';
       if (!teamId || !userId) return null;
-      return { type: 'registered', teamId, userId, deviceId: deviceId || 'unknown' };
+      return {
+        type: 'registered',
+        teamId,
+        userId,
+        deviceId: deviceId || 'unknown',
+        ...(parsed.confirmsClaims === true ? { confirmsClaims: true } : {}),
+      };
     }
     if (parsed.type === 'claim_ok' || parsed.type === 'claim_denied') {
       const eventId = typeof parsed.eventId === 'string' ? parsed.eventId.trim() : '';
