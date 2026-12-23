@@ -92,3 +92,44 @@ describe('proofAnswerSendId', () => {
     expect(proofAnswerSendId({ ...failed, status: 'sent' }, { kind: 'approve', chatId: 'c1', text: 'Approved.' }, fresh)).toBe('s2');
   });
 });
+
+describe('completion verdict', () => {
+  const full = { label: 'sidebar', title: 'Sidebar', at: 1, before: 'b1', after: 'a1' };
+  const check = {
+    status: 'limit',
+    title: 'Done-when not met',
+    tone: 'err' as const,
+    note: 'Sent back 2 of 2. Left for you.',
+    misses: ['No test covers the retry limit.', 'The doc is unchanged.'],
+    meta: '3 checks',
+    at: '2026-12-23T10:00:00.000Z',
+    sendBack: true,
+  };
+
+  it('reads the verdict from the Mac, and leaves it out when there is none', () => {
+    expect(proofFromPhoneReply({ op: 'proof', chatId: 'c1', pairs: [], check })?.check).toEqual(check);
+    expect(proofFromPhoneReply({ op: 'proof', chatId: 'c1', pairs: [] })).not.toHaveProperty('check');
+    for (const status of ['checking', 'met', 'sent_back', 'limit', 'error']) {
+      const reply = proofFromPhoneReply({ op: 'proof', chatId: 'c1', pairs: [], check: { ...check, status, sendBack: false } });
+      expect(reply?.check).toMatchObject({ status, sendBack: false });
+    }
+  });
+
+  it('Send back carries the misses, with or without a note or a capture', () => {
+    expect(proofSendBackText([], '', check)).toBe(
+      'Sent back from the phone: Done-when not met. Fix what is missing before it is ready:\n\n- No test covers the retry limit.\n- The doc is unchanged.',
+    );
+    const noted = proofSendBackText([full], ' Start with the test. ', check);
+    expect(noted).toContain('I reviewed the before and after captures (Sidebar).');
+    expect(noted.endsWith('- The doc is unchanged.\n\nStart with the test.')).toBe(true);
+    // A verdict that does not ask to be sent back keeps the capture wording: no note, nothing sent.
+    expect(proofSendBackText([full], '', { ...check, sendBack: false })).toBe('');
+  });
+
+  it('starts the decision over for a new verdict, not when it is answered', () => {
+    const before = proofEvidenceKey({ chatId: 'c1', pairs: [], check: { ...check, status: 'checking', sendBack: false } });
+    const unmet = proofEvidenceKey({ chatId: 'c1', pairs: [], check });
+    expect(unmet).not.toBe(before);
+    expect(proofEvidenceKey({ chatId: 'c1', pairs: [], check: { ...check, sendBack: false } })).toBe(unmet);
+  });
+});

@@ -1,12 +1,11 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { agentKindLabel } from '../agents/agent-label.js';
 import { isReviewChat, prIdentity } from '../board/attention.js';
 import { EVIDENCE_DIR, listEvidencePairs, type EvidencePair } from '../computer-use/evidence.js';
 import { normalizePrState, samePrIdentity } from '../git/pr-merge-archive.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
 import { isGlobalThread } from '../store/orchestrator-thread.js';
-import { readThread, updateThread } from '../store/thread-store.js';
+import { readThread } from '../store/thread-store.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { isCowboyThread, isPrimaryCheckoutThread } from '../threads/cowboy.js';
 import type { CompletionCheck } from '../types/completion-check.js';
@@ -29,11 +28,13 @@ import {
   type CompletionCheckRunner,
   type LivePr,
 } from './completion-check-runner.js';
+import { readCheckoutCheck, writeCheck } from './completion-check-store.js';
 import { readTaskBrief } from './request-review.js';
 import type { ReviewAgentRef } from './review-agent.js';
 
 export * from './completion-check-prompt.js';
 export * from './completion-check-runner.js';
+export { answerCompletionLimit, COMPLETION_CHECK_STORE, readCheckoutCheck } from './completion-check-store.js';
 
 /**
  * Completion check (ROADMAP Now 4). When a workspace with `.context/brief.md`
@@ -48,46 +49,10 @@ export * from './completion-check-runner.js';
  * Every live chat in the checkout carries a copy for the Proof tab.
  */
 
-export const COMPLETION_CHECK_STORE = '.context/completion-check.json';
-
 /** A `checking` record older than this was cut off by a quit; a new PR sync starts it again. */
 const STALE_CHECKING_MS = 15 * 60_000;
 /** Newest capture pairs the checker looks at. */
 const EVIDENCE_PAIRS = 3;
-
-type CheckStore = Record<string, CompletionCheck>;
-
-function readStore(worktreePath: string): CheckStore {
-  try {
-    const raw = JSON.parse(readFileSync(join(worktreePath, COMPLETION_CHECK_STORE), 'utf8')) as unknown;
-    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as CheckStore) : {};
-  } catch {
-    return {};
-  }
-}
-
-/** This checkout's record for this PR, whichever chat it was written from. */
-export function readCheckoutCheck(worktreePath: string, prUrl: string): CompletionCheck | null {
-  const key = prIdentity(prUrl);
-  return key ? (readStore(worktreePath)[key] ?? null) : null;
-}
-
-/** The checkout's records: on disk by PR, and a copy on every live chat for the Proof tab. */
-function writeCheck(worktreePath: string, workerId: string, record: CompletionCheck): void {
-  const store = readStore(worktreePath);
-  store[prIdentity(record.prUrl)] = record;
-  const path = join(worktreePath, COMPLETION_CHECK_STORE);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(store, null, 2)}\n`, 'utf8');
-  const ids = new Set([workerId, ...threadsSharingWorktree(worktreePath).map((t) => t.id)]);
-  for (const id of ids) {
-    try {
-      if (readThread(id)?.status !== 'archived') updateThread(id, { completionCheck: record });
-    } catch {
-      // a chat removed mid-check
-    }
-  }
-}
 
 /**
  * Apply a verdict. Met ends it. Not met goes back to the worker while send-backs

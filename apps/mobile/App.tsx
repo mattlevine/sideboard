@@ -982,6 +982,9 @@ export default function App() {
     screenRef.current = 'chat';
     setScreen('chat');
     link.send(phoneCommand({ op: 'open', chatId }));
+    if (!needsYouChats.some((chat) => chat.id === chatId && chat.proof)) return;
+    activeChatIdRef.current = chatId;
+    panes.selectPane('proof'); // the unmet Done-when and Send back are there
   }
 
   function openReview(pr: PhoneReviewPr) {

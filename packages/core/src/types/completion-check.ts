@@ -26,6 +26,8 @@ export interface CompletionCheck {
   error?: string | null;
   /** When the current status was set (ISO). */
   at: string;
+  /** When the person sent a turn to the worker after a `limit` (ISO). Ends its Needs you row. */
+  answeredAt?: string | null;
   /** When the last send-back went to the worker (ISO). */
   sentAt?: string | null;
   /** First line of that send-back turn: the worker's turn that starts with it re-checks. */

@@ -56,7 +56,8 @@ export function noticeText(thread: Thread, kind: AttentionNote['kind']): string 
     if (question) return attentionOneLine(question, 160);
   }
   if (kind === 'finished') return attentionOneLine(latestAgentReplyText(thread), 160) || 'Finished';
-  const state = chatAttention(thread);
+  // A failed note is about the error or CI, never the completion verdict.
+  const state = chatAttention(thread, { doneWhen: kind !== 'failed' });
   // An error event can arrive before the store records the error.
   if (kind === 'failed' && state.attention !== 'failed') return attentionOneLine(failureReason(thread), 160);
   return attentionOneLine(state.reason || (kind === 'failed' ? 'Failed' : 'Needs input'), 160);

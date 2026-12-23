@@ -11,6 +11,7 @@ First match wins.
 | `done` | Done | The chat is archived. |
 | `needs_input` | Needs input | The person must answer: `ask_user`, a plan waiting for approval, a permission prompt, or an artifact/form decision (`agentBlock` via `personNeedsYouBlock`). A `reported` wake is for the orchestrator, not the person, and does not count. An ask stamped mid-turn counts only once it is on screen; a skipped question does not count. |
 | `failed` | Failed | The agent stopped with an error (`status` `error` or `broken`), or its process died (`stopped` with a `crash` stop record, written by `writeCrashStop`). An intentional stop (`stop.kind: 'stop'`) is not a failure. The reason is `lastError`, or the crash note; when the orchestrator cleared `lastError` because the turn's stored message already explains the failure, the failure from that message (`failureReason`): the failure appended after a partial reply first, then a failed tool part that ends the turn, then the reply itself. The UI list copy carries it as `lastError`, since its preview drops the appended part. |
+| `needs_input` | Needs input | The completion check left the pull request to the person: an unanswered `limit` verdict on this chat (**Unmet Done-when**, below). |
 | `working` | Working | `running` or `queued`. |
 | `failed` | Failed | The open pull request's CI is failing (`prChecksFailed`), the agent is not working, and this chat is the workspace's **PR owner** (below). A working agent is probably fixing it. |
 | `done` | Done | The pull request merged or closed. |
@@ -29,6 +30,15 @@ First match wins.
 - **One alert per (PR, head SHA)** (`ciAlertKey`). `prHeadSha` is the head commit (`headRefOid`) the failing checks were read on, and `prChecksFailed` belongs to it: when the PR metadata reports a newer head, the PR is not failed until that commit's checks are read. Two reads write it, and only from check results: `gh pr checks` (`ciChecksFailed`), and the PR metadata sync's `statusCheckRollup` (`rollupChecksFailed`, the same gh buckets). A check that concluded failed, timed out, cancelled or failed to start (`STARTUP_FAILURE`, which gh buckets pending; both reads call it failed) is a failure, even while others run. The rollup has no triggering event, so when one job ran from two triggers (two Actions runs) and they disagree, the metadata read gives no verdict and leaves the flag to the `gh pr checks` read, which keys on the event; a re-run of the same run replaces its earlier attempt in both. Queued and running checks are not, and neither is a merge state: GitHub reports `UNSTABLE` (and `BLOCKED`) while checks are still running, so inferring failure from it labelled running builds CI failing. A pending read keeps the wake's latched failure and its SHA; only a green result or a failure on another commit changes them. The orchestrator wake latches each failing PR with its SHA (`ciFailedSha` in `github-edge-watch.json`). Notifications go through `ciAlertNotes`. In both, a new failing commit while CI is already red alerts once more. The owner going working → idle on the same failing commit does not, and neither does a change of owner. Green then red again on the same commit (a re-run) is a new failure.
 - Why not store PR state once per workspace: a thread is the only record the store, the phone and the renderer share, and a workspace record would be a second source the syncs could drift from. Keeping the fields and choosing the owner in one pure function leaves one place to change.
 
+**Unmet Done-when** (decided 2026-12-23). The completion check ([agent-orchestration.md](agent-orchestration.md)) sends misses back at most twice. A third miss is `limit`: nothing else will move the pull request, so the person is told (`unmetDoneWhen`, `board/attention.ts`).
+- **Who.** The verdict's worker chat (`workerThreadId`), only. Its sibling chats carry a copy of the record for their Proof tabs and are not listed. The pull request must be open and still the chat's. An archived worker ends the row.
+- **What.** One **Needs input** row on desktop and phone, with the first miss as its reason (source `done_when`). The desktop row's card is the Proof tab's verdict card, with every miss. On the phone, opening the chat from that state lands on Proof.
+- **Rank.** Below a question and a failure, above working: an agent's turn on that chat (a peer message, a wake) does not answer for the person.
+- **Clears** when the person sends a turn on that chat, or the pull request merges or closes. The person's send paths record it (`answerCompletionLimit` sets `answeredAt`): the composer, a Needs you answer and a git button (`person-send.ts`), and the phone's prompt and Send back (when it reaches the Mac, even if it waits in the queue). `Orchestrator.send` does not, because agents call it too. A turn typed in the CLI does not clear it. The verdict stays on Proof ("You replied.").
+- **Proof only.** `checking`, `met`, `sent_back` and `error` never make a state.
+- **Phone Send back.** Proof carries the misses back with an optional note, with or without captures; Approve still needs a seen before/after pair. The wording of every verdict comes from the Mac (`board/completion-view.ts`), the same value the desktop card renders.
+- **Notified once per verdict** (`doneWhenAlertNotes`, keyed by pull request and verdict time), like other needs-input rows. The watch reads chat states without the verdict (`doneWhen: false`), so a later question, failure or CI alert on that chat is still its own change.
+
 **Unseen.** A turn is unseen when the chat's newest agent message is later than the chat's seen mark, and the chat is not running. Marks live in `chat-seen.json` in the app data directory (`store/chat-seen.ts`). They are kept in their own file, not on the thread record, so marking a chat never races a turn rewriting that record and never bumps `updatedAt`.
 - Opening a chat on the desktop or the phone marks it seen. So does a turn the phone is sent (`emitChatTurn`: a watched turn, or the reply to a prompt sent from the phone) while that chat is still open on a connected phone; a disconnect or a step back to the chat list clears the open chat, and the reply then waits as ready for review. On the desktop, a turn that finishes while its chat is open is marked seen.
 - The phone list refreshes when only a chat's state changes: `phoneBoardKey` includes `attention`, and the board watcher includes `chat-seen.json`.
@@ -39,6 +49,7 @@ First match wins.
 ## Surfaces
 
 - **Needs you** has a group for each urgent state, in order: **Needs input**, **Failed**, then **Ready for review** (pull requests where your review is requested).
+  - An unmet Done-when is a Needs input row (above).
   - Failed lists every chat that failed, workers included. A worker's error also wakes its orchestrator, but the person sees it too.
   - Failing CI is one row per pull request, on its owner chat; clicking it opens that chat. Review chats and forks on the same checkout are not listed for it.
   - A row's label is the workspace name, or the orchestrator's name. It is never an internal id such as `__global__`.
@@ -114,9 +125,9 @@ Stripes use the same colors: amber for needs input and red for failed, on sideba
 - `needs_input` and `failed` when a chat enters that state. A state already showing is not repeated.
 - `finished` for a clean turn end, unless the chat now needs input or failed. A turn the person stopped (`routineStop`) is not news.
 
-Failing CI is not a chat-state change: `ciAlertNotes()` drops a CI-caused `failed` note and notes the owner once per (PR, head SHA) instead (see One owner per pull request).
+Failing CI is not a chat-state change: `ciAlertNotes()` drops a CI-caused `failed` note and notes the owner once per (PR, head SHA) instead (see One owner per pull request). An unmet Done-when is not one either: `doneWhenAlertNotes()` notes `needs_input` once per verdict (see Unmet Done-when).
 
-`startAttentionWatch()` runs both (`createAttentionTracker`) on turn events and on thread file changes. Two consumers use it:
+`startAttentionWatch()` runs all three (`createAttentionTracker`) on turn events and on thread file changes. Two consumers use it:
 - **Phone pushes** (`startPhonePushWatch`): `needs_input` is sent as the push kind `needs_you`.
 - **Desktop notifications** (`apps/desktop/src/main/attention-notify.ts`):
   - Needs input and failed notify unless you are looking at that chat. Finished notifies only while Sideboard is in the background.

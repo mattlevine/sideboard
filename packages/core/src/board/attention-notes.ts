@@ -111,3 +111,32 @@ export function ciAlertNotes(input: {
   }
   return { notes, notified };
 }
+
+/**
+ * Unanswered `limit` completion verdicts (`unmetDoneWhen`) by key (PR + when the
+ * verdict landed). `active`: every one, whatever its chat shows. `showing`:
+ * worker chat → key, where that chat needs input because of it.
+ */
+export type DoneWhenSnapshot = CiAlertSnapshot;
+
+/**
+ * One `needs_input` note per verdict, however the chat's other states come and
+ * go (a later question or failure is still its own change, because the watch
+ * reads chat states without the verdict). The verdict outranks a finish in the
+ * same batch. Callers keep `notified` for the next call.
+ */
+export function doneWhenAlertNotes(input: {
+  notes: AttentionNote[];
+  doneWhen: DoneWhenSnapshot;
+  notified: ReadonlySet<string>;
+}): { notes: AttentionNote[]; notified: Set<string> } {
+  let notes = input.notes;
+  const notified = new Set([...input.notified].filter((key) => input.doneWhen.active.has(key)));
+  for (const [chatId, key] of input.doneWhen.showing) {
+    if (notified.has(key)) continue;
+    notified.add(key);
+    notes = notes.filter((note) => !(note.chatId === chatId && note.kind === 'finished'));
+    if (!notes.some((note) => note.chatId === chatId)) notes = [...notes, { chatId, kind: 'needs_input' }];
+  }
+  return { notes, notified };
+}

@@ -10,9 +10,24 @@ export type PhoneProofPair = {
   after?: string;
 };
 
+/** Mirrors PhoneProofCheck: the completion verdict, worded by the Mac. */
+export type PhoneProofCheck = {
+  status: string;
+  title: string;
+  tone: 'pending' | 'ok' | 'warn' | 'err';
+  note: string | null;
+  misses: string[];
+  meta: string;
+  at: string;
+  /** Left to the person, and this chat is the worker: Send back carries the misses. */
+  sendBack: boolean;
+};
+
 export type PhoneProof = {
   chatId: string;
   pairs: PhoneProofPair[];
+  /** Absent: no completion check for this chat, or a Mac that does not send one. */
+  check?: PhoneProofCheck;
   loading: boolean;
   note?: string;
 };
@@ -81,13 +96,37 @@ export function proofFromPhoneReply(control: object): PhoneProof | undefined {
   if (record.op !== 'proof') return undefined;
   const chatId = text(record.chatId);
   if (!chatId) return undefined;
-  return { chatId, pairs: Array.isArray(record.pairs) ? record.pairs.flatMap(pair) : [], loading: false };
+  const check = proofCheck(record.check);
+  return { chatId, pairs: Array.isArray(record.pairs) ? record.pairs.flatMap(pair) : [], loading: false, ...(check ? { check } : {}) };
 }
 
-/** Identity of the capture set on screen. A new capture is a new key, so the decision starts over. */
-export function proofEvidenceKey(proof: Pick<PhoneProof, 'chatId' | 'pairs'> | null): string {
+function proofCheck(value: unknown): PhoneProofCheck | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const row = value as Record<string, unknown>;
+  const title = text(row.title);
+  if (!title) return undefined;
+  const tone = row.tone === 'ok' || row.tone === 'warn' || row.tone === 'err' ? row.tone : 'pending';
+  return {
+    status: text(row.status),
+    title,
+    tone,
+    note: text(row.note) || null,
+    misses: Array.isArray(row.misses) ? row.misses.map(text).filter(Boolean) : [],
+    meta: text(row.meta),
+    at: text(row.at),
+    sendBack: row.sendBack === true,
+  };
+}
+
+/**
+ * Identity of what is being decided: the capture set, and a verdict left to the
+ * person. A new one of either is a new key, so the decision starts over.
+ */
+export function proofEvidenceKey(proof: Pick<PhoneProof, 'chatId' | 'pairs' | 'check'> | null): string {
   if (!proof) return '';
-  return [proof.chatId, ...proof.pairs.flatMap((pair) => [pair.before ?? '-', pair.after ?? '-'])].join('\n');
+  // Not `sendBack`: answering it must not reset the "Sent back" on screen.
+  const verdict = proof.check?.status === 'limit' ? [`unmet ${proof.check.at}`] : [];
+  return [proof.chatId, ...proof.pairs.flatMap((pair) => [pair.before ?? '-', pair.after ?? '-']), ...verdict].join('\n');
 }
 
 /** Pairs whose before and after both drew on this phone. */
@@ -115,9 +154,17 @@ export function proofApproveText(seen: PhoneProofPair[]): string {
   return `Approved from the phone. I reviewed ${capturesNamed(seen)} and the UI change looks right. Nothing to change.`;
 }
 
-/** Send back: which pairs were seen, a blank line, the note. Empty note sends nothing. */
-export function proofSendBackText(seen: PhoneProofPair[], note: string): string {
+/**
+ * Send back. With an unmet verdict: its misses, then the note (optional).
+ * Otherwise which pairs were seen, a blank line, the note; an empty note sends nothing.
+ */
+export function proofSendBackText(seen: PhoneProofPair[], note: string, unmet?: PhoneProofCheck): string {
   const body = note.trim();
+  if (unmet?.sendBack) {
+    const misses = unmet.misses.map((miss) => `- ${miss}`).join('\n');
+    const reviewed = seen.length ? ` I reviewed ${capturesNamed(seen)}.` : '';
+    return `Sent back from the phone: ${unmet.title}.${reviewed} Fix what is missing before it is ready:\n\n${misses}${body ? `\n\n${body}` : ''}`;
+  }
   if (!body) return '';
   return `Sent back from the phone after reviewing ${capturesNamed(seen)}. Change this before it is ready:\n\n${body}`;
 }

@@ -85,6 +85,7 @@ export interface PhoneChatSummary extends PhoneOrgFields, PhoneLeadFields {
   prNumber?: string;
   prStatus?: string;
   attention?: Attention; // the row's word and dot (board/attention.ts)
+  proof?: boolean; // Needs you for an unmet Done-when: the phone opens the chat on Proof
   /** Needs input or failed: the row sits in Needs you. Not a reported wake. */
   needsYou?: boolean;
   /** An orchestration chat, so a Needs you row can say so. */
@@ -100,8 +101,7 @@ export interface PhoneChatSummary extends PhoneOrgFields, PhoneLeadFields {
   decision?: PhoneListDecision;
   /** Needs you only: worktree path of the latest turn's last tool image. Fetched over E2E `media`. */
   turnImage?: string;
-  /** Why the last turn stopped. Set only while the chat is in error. */
-  lastError?: string;
+  lastError?: string; // why the last turn stopped, only while the chat is in error
 }
 
 export interface PhoneChatMessage extends PhoneMcpAppsField {
@@ -568,9 +568,9 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
 }
 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
-function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChatSummary, 'attention' | 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
-  const { attention, reason } = chatAttentionSeen(thread, { reviewRequested: phoneReviewChatIds().has(thread.id), prOwner });
-  if (attention === 'failed') return { attention, needsYou: true, blockedReason: reason };
+function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChatSummary, 'attention' | 'proof' | 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
+  const { attention, cause, reason } = chatAttentionSeen(thread, { reviewRequested: phoneReviewChatIds().has(thread.id), prOwner });
+  if (attention === 'failed' || cause === 'done_when') return { attention, needsYou: true, blockedReason: reason, ...(cause === 'done_when' ? { proof: true } : {}) };
   const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
   if (!block) return { attention };
   const turnImage = latestTurnImagePath(thread.messages, thread.worktreePath);

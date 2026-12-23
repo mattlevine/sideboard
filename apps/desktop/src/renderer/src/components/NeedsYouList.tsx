@@ -19,6 +19,8 @@ import { NeedsYouAsk } from './NeedsYouAsk';
 import { InlineMarkdown } from './InlineMarkdown';
 import { MarkdownMessage } from './MarkdownMessage';
 import { NeedsYouIndexItem } from './NeedsYouIndexItem';
+import { CompletionVerdict } from './ProofPanel';
+import { needsYouKindLabel } from '../lib/attention-view';
 import { NeedsYouDecision } from './NeedsYouDecision';
 import { NeedsYouReviewRow } from './NeedsYouReviewRow';
 import { ChatTurnImage } from './ToolImageThumbs';
@@ -27,25 +29,6 @@ import { useChatPreview } from '../lib/chat-preview-context';
 
 function workspaceName(path: string, workspaces: Workspace[]): string {
   return workspaces.find((w) => w.path === path)?.name || path.split('/').filter(Boolean).pop() || path;
-}
-
-/** What kind of thing the row is, inside its group (the group says the state). */
-function needsYouKindLabel(source: NeedsYouChat<Thread>['source']): string {
-  switch (source) {
-    case 'permission':
-      return 'Permission';
-    case 'plan':
-      return 'Plan';
-    case 'ask_user':
-      return 'Question';
-    case 'decision':
-      return 'Decision';
-    case 'ci':
-      // The pull request label's words (docs/system/attention.md); the row does not repeat them below.
-      return 'CI failing';
-    default:
-      return 'Error';
-  }
 }
 
 /** Checkout and chat, as two different names. A placeholder branch is named after the chat, so fall back to the folder or project. */
@@ -248,7 +231,7 @@ export function NeedsYouList({
                   return (
                     <NeedsYouIndexItem
                       key={row.thread.id}
-                      kind={needsYouKindLabel(row.source)}
+                      kind={needsYouKindLabel(row.source, row.thread.completionCheck)}
                       tone={row.attention}
                       // The sidebar's name for the row: an orchestrator's title (never the internal
                       // workspace id), or the workspace's label.
@@ -355,10 +338,11 @@ function NeedsYouRow({
   const subject = needsYouSubject(row);
   // One plain ask: its header and question sit outside any button, so a link in the question opens.
   const singleAsk = isPlainAsk(row) && answer?.kind === 'ask' && answer.questions.length === 1 ? answer.questions[0]! : null;
-  const showSubject = Boolean(subject) && (singleAsk != null || (subject !== chatName && subject !== worktreeName));
+  const verdict = row.source === 'done_when' ? row.thread.completionCheck : null; // the card lists every miss
+  const showSubject = !verdict && Boolean(subject) && (singleAsk != null || (subject !== chatName && subject !== worktreeName));
   const open = () => onOpenThread(row.thread.id);
   const previewProps = useChatPreview().trigger(row.thread.id);
-  const showReason = row.source !== 'ci'
+  const showReason = row.source !== 'ci' && !verdict
     && reasonWorthShowing(showSubject ? subject : chatName, row.reason)
     && row.reason.trim() !== worktreeName
     && !(answer?.kind === 'decision' && decisionReasonEchoesTitle(row.reason, answer.decision));
@@ -418,7 +402,7 @@ function NeedsYouRow({
     <article className={`board-card needs-you-card${row.attention === 'failed' ? ' is-error' : ' is-blocked'}${row.orchestrator ? ' is-orchestrator' : ''}`}>
       <div className="needs-you-kicker">
         {row.orchestrator ? <span className="needs-you-orchestrator">Orchestrator</span> : null}
-        <span className={`needs-you-kind is-${row.attention}`}>{needsYouKindLabel(row.source)}</span>
+        <span className={`needs-you-kind is-${row.attention}`}>{needsYouKindLabel(row.source, row.thread.completionCheck)}</span>
         <span className="needs-you-sep" aria-hidden>·</span>
         <span>{relativeAge(row.at, Date.now())}</span>
         <button type="button" className="needs-you-open" {...previewProps} onClick={open}>
@@ -462,6 +446,7 @@ function NeedsYouRow({
           {answer?.kind === 'ask' ? <InlineMarkdown text={row.reason} /> : row.reason}
         </p>
       ) : null}
+      {verdict ? <CompletionVerdict check={verdict} now={Date.now()} /> : null}
       {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
       {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
       <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />

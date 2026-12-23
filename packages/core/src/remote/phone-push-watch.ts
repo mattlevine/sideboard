@@ -1,5 +1,12 @@
-import { chatAttention, ciAlertKey, prNonOwnerIds, type Attention } from '../board/attention.js';
-import { attentionNotes, ciAlertNotes, type AttentionNote, type CiAlertSnapshot } from '../board/attention-notes.js';
+import { chatAttention, ciAlertKey, prIdentity, prNonOwnerIds, unmetDoneWhen, type Attention } from '../board/attention.js';
+import {
+  attentionNotes,
+  ciAlertNotes,
+  doneWhenAlertNotes,
+  type AttentionNote,
+  type CiAlertSnapshot,
+  type DoneWhenSnapshot,
+} from '../board/attention-notes.js';
 import { isOpenPrState } from '../board/pr-state.js';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { listThreads } from '../store/thread-store.js';
@@ -11,13 +18,14 @@ import type { PushKind } from './push.js';
  * Every live chat's attention state. Seen marks are left out: the watchers
  * act on needs input, failed, and finished, none of which depend on them.
  * Failing CI notifies once per workspace: only its PR owner turns failed.
+ * The completion verdict is left out: `liveDoneWhenAlerts` notifies it.
  */
 export function liveAttentionStates(): Map<string, Attention> {
   const out = new Map<string, Attention>();
   const threads = listThreads();
   const nonOwners = prNonOwnerIds(threads);
   for (const thread of threads) {
-    out.set(thread.id, chatAttention(thread, { prOwner: !nonOwners.has(thread.id) }).attention);
+    out.set(thread.id, chatAttention(thread, { prOwner: !nonOwners.has(thread.id), doneWhen: false }).attention);
   }
   return out;
 }
@@ -33,7 +41,21 @@ export function liveCiAlerts(): CiAlertSnapshot {
     const key = ciAlertKey(thread);
     active.add(key);
     if (nonOwners.has(thread.id)) continue;
-    if (chatAttention(thread).cause === 'ci') showing.set(thread.id, key);
+    if (chatAttention(thread, { doneWhen: false }).cause === 'ci') showing.set(thread.id, key);
+  }
+  return { active, showing };
+}
+
+/** Unmet Done-when verdicts left to the person, and which worker chats show them (`doneWhenAlertNotes`). */
+export function liveDoneWhenAlerts(): DoneWhenSnapshot {
+  const active = new Set<string>();
+  const showing = new Map<string, string>();
+  for (const thread of listThreads()) {
+    const check = unmetDoneWhen(thread);
+    if (!check) continue;
+    const key = `${prIdentity(check.prUrl)}@${check.at}`;
+    active.add(key);
+    if (chatAttention(thread).cause === 'done_when') showing.set(thread.id, key);
   }
   return { active, showing };
 }
@@ -43,24 +65,30 @@ const NO_CI: CiAlertSnapshot = { active: new Set(), showing: new Map() };
 /**
  * Attention changes since the last `flush`: chat states through
  * `attentionNotes`, CI failures through `ciAlertNotes` (one note per PR and
- * head commit). What is already showing when it starts is not news.
+ * head commit), unmet Done-when verdicts through `doneWhenAlertNotes` (one per
+ * verdict). What is already showing when it starts is not news.
  */
 export function createAttentionTracker(opts: {
   states?: () => Map<string, Attention>;
   ciAlerts?: () => CiAlertSnapshot;
+  doneWhen?: () => DoneWhenSnapshot;
 } = {}): { flush: (event: OrchestratorEvent | null) => AttentionNote[] } {
   const read = opts.states ?? liveAttentionStates;
   // Injected chat states (tests) carry no CI keys unless they inject those too.
   const readCi = opts.ciAlerts ?? (opts.states ? () => NO_CI : liveCiAlerts);
+  const readDoneWhen = opts.doneWhen ?? (opts.states ? () => NO_CI : liveDoneWhenAlerts);
   let before: Map<string, Attention> = read();
   let notified = new Set<string>(readCi().showing.values());
+  let verdicts = new Set<string>(readDoneWhen().showing.values());
   return {
     flush(event) {
       const changed = attentionNotes({ event, before, after: read() });
       before = changed.next;
       const ci = ciAlertNotes({ notes: changed.notes, ci: readCi(), notified });
       notified = ci.notified;
-      return ci.notes;
+      const unmet = doneWhenAlertNotes({ notes: ci.notes, doneWhen: readDoneWhen(), notified: verdicts });
+      verdicts = unmet.notified;
+      return unmet.notes;
     },
   };
 }
@@ -74,11 +102,12 @@ export function startAttentionWatch(opts: {
   onNotes: (notes: AttentionNote[], event: OrchestratorEvent | null) => void;
   states?: () => Map<string, Attention>;
   ciAlerts?: () => CiAlertSnapshot;
+  doneWhen?: () => DoneWhenSnapshot;
   events?: (listener: (event: OrchestratorEvent) => void) => () => void;
   subscribe?: (notify: () => void) => () => void;
   debounceMs?: number;
 }): () => void {
-  const tracker = createAttentionTracker({ states: opts.states, ciAlerts: opts.ciAlerts });
+  const tracker = createAttentionTracker({ states: opts.states, ciAlerts: opts.ciAlerts, doneWhen: opts.doneWhen });
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const flush = (event: OrchestratorEvent | null) => {
