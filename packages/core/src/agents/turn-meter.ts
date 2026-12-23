@@ -17,6 +17,7 @@ import {
 } from '../order/order-spend.js';
 import { readThread } from '../store/thread-store.js';
 import type { Thread, TokenUsage } from '../types/thread.js';
+import { planModeTurnInstruction } from './types.js';
 import { totalTokens } from './usage.js';
 
 /** A plan's limits plus the spend they are measured against. */
@@ -145,4 +146,9 @@ export function turnMeterLine(thread: Thread, now: number = Date.now()): string 
     usage: recordedChatUsage(thread),
     cap: capFor(thread),
   });
+}
+
+/** What every turn's user message opens with: the meter, then plan mode on or off. */
+export function turnOpening(thread: Thread): string {
+  return `${turnMeterLine(thread)}\n\n${planModeTurnInstruction(thread.planMode)}`;
 }
