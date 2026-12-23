@@ -16,7 +16,7 @@ The comparison that matters is **oversight of the orchestration**: your agents o
 | UI changes | Proof: before and after captures, on the desktop and the phone |
 | Schedules and triggers that start work while you are away | The phone: Needs you, Proof, and the diff |
 
-It does this across Claude Code, Codex, OpenCode, and Grok Build. The README section Who it's for is the ICP cut.
+It does this across Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs. The README section Who it's for is the ICP cut.
 
 Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics. Its desktop has a file editor, a terminal, and a URL preview beside a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). The checkout is the unit, and `attach` returns to the harness session.
 
@@ -51,7 +51,7 @@ Use Conductor when you want its board and a Conductor chat running your agents i
 
 [Orca](https://www.onorca.dev/) is an **agent development environment**: parallel worktrees, terminals, an embedded browser, design mode, a mobile companion, and Windows and Linux, with many CLI harnesses. It also has an [orchestration CLI](https://orca.dev/docs/cli/orchestration): a Run, tasks, supervised workers, and decision gates. The CLI talks to a running Orca app. The docs mark orchestration experimental (`Settings → Experimental`). A worker can be Claude, Codex, Cursor, OpenCode, or another harness Orca launches, often in its own worktree.
 
-Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is not the split. Both are ADEs. Orca's ADE centers a terminal, an embedded browser, and design mode, and its decision gates are where a Run stops for you. Sideboard centers oversight of the orchestration: a clear picture of the whole effort, and what reaches you with what evidence.
+Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is not the split. Both are ADEs. Orca's ADE centers a terminal, an embedded browser, and design mode, its phone Home lists what needs you, and its decision gates are where a Run stops. Sideboard centers oversight of the orchestration: a clear picture of the whole effort, and what reaches you with what evidence.
 
 - Sideboard's lead plans, assigns, and opens sub-orchestrators, and the board and org chart map all of it. The lead checks a worker's claim against CI and the code, and sends back only the review findings that hold up, before a decision reaches you.
 - Several Sideboard chats share one checkout (`fork_chat`). Orca's supervised workers are started on a worktree, including a new child worktree.
@@ -61,10 +61,10 @@ Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is 
 | | Orca | Sideboard |
 |-|------|-----------|
 | Category | ADE with a terminal, embedded browser, and design mode | ADE built for orchestration, designed for cognitive ergonomics |
-| What reaches you | Decision gates in a Run | Needs you, with Proof and verified review findings |
+| What reaches you | A Needs you list on its phone Home, and decision gates in a Run | Needs you, with Proof and verified review findings |
 | Map of the orchestration | A Run's tasks and workers in the Orca app | The board and org chart: every orchestrator, sub-orchestrator, workspace, and agent |
 | Checkout | A worker can take the current worktree or a new child | Several chats share one checkout |
-| Board | Inside the Orca app | One board across Claude Code, Codex, OpenCode, and Grok Build |
+| Board | Inside the Orca app | One board across Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs |
 | Other systems | `orca` CLI against a running Orca app; mobile companion | `sideboard` CLI, stdio MCP, phone paired to this Mac |
 | Desktop OS | macOS, Windows, Linux | macOS (Apple Silicon) |
 
@@ -126,6 +126,7 @@ Read 2026-11-22 unless noted.
 - Conductor remote control out of Experimental, December 17, 2026 (read 2026-12-19): [changelog 0.106.0](https://www.conductor.build/changelog/0.106.0-remote-control), [Remote control](https://www.conductor.build/docs/reference/remote-control).
 - Orca orchestration CLI: [Orchestration](https://orca.dev/docs/cli/orchestration).
 - Orca local, SSH, remote server, and the experimental Cloud VM (read 2026-12-13): [Ways to run](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/ways-to-run.mdx).
+- Orca Needs you list on its phone Home, December 23, 2026 (read 2026-12-23): [release v1.4.320](https://github.com/stablyai/orca/releases/tag/v1.4.320).
 - Paradev (formerly Superset) hosted MCP: [MCP server](https://docs.paradev.com/mcp-server).
 - Codex on a connected computer: [Remote connections](https://learn.chatgpt.com/docs/remote-connections).
 - Claude Code Remote Control: [Remote Control](https://code.claude.com/docs/en/remote-control).

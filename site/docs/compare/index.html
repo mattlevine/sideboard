@@ -85,7 +85,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td>The phone: Needs you, Proof, and the diff</td>
 </tr>
 </tbody></table>
-<p>It does this across Claude Code, Codex, OpenCode, and Grok Build. The README section Who it&#x27;s for is the ICP cut.</p>
+<p>It does this across Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs. The README section Who it&#x27;s for is the ICP cut.</p>
 <p>Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics. Its desktop has a file editor, a terminal, and a URL preview beside a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). The checkout is the unit, and <code>attach</code> returns to the harness session.</p>
 <p>Sideboard began as a local port when Conductor started moving agent orchestration into a paid cloud. That is history, not the pitch.</p>
 <p>Where it runs: Sideboard&#x27;s agents run on this Mac (Sideboard.app or <code>sideboard serve</code> is the host). The phone reaches it through a relay that carries a routing token and ciphertext.</p>
@@ -143,7 +143,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <p>Use Conductor when you want its board and a Conductor chat running your agents inside one app and account. Use Sideboard when you want a lead agent that checks each worker&#x27;s result against CI and the code, and brings you the decisions with Proof, on the desktop and the phone.</p>
 <h2 id="vs-orca">vs Orca</h2>
 <p><a href="https://www.onorca.dev/">Orca</a> is an <strong>agent development environment</strong>: parallel worktrees, terminals, an embedded browser, design mode, a mobile companion, and Windows and Linux, with many CLI harnesses. It also has an <a href="https://orca.dev/docs/cli/orchestration">orchestration CLI</a>: a Run, tasks, supervised workers, and decision gates. The CLI talks to a running Orca app. The docs mark orchestration experimental (<code>Settings → Experimental</code>). A worker can be Claude, Codex, Cursor, OpenCode, or another harness Orca launches, often in its own worktree.</p>
-<p>Orca having that CLI means &quot;Sideboard has an orchestrator and Orca does not&quot; is not the split. Both are ADEs. Orca&#x27;s ADE centers a terminal, an embedded browser, and design mode, and its decision gates are where a Run stops for you. Sideboard centers oversight of the orchestration: a clear picture of the whole effort, and what reaches you with what evidence.</p>
+<p>Orca having that CLI means &quot;Sideboard has an orchestrator and Orca does not&quot; is not the split. Both are ADEs. Orca&#x27;s ADE centers a terminal, an embedded browser, and design mode, its phone Home lists what needs you, and its decision gates are where a Run stops. Sideboard centers oversight of the orchestration: a clear picture of the whole effort, and what reaches you with what evidence.</p>
 <ul>
 <li>Sideboard&#x27;s lead plans, assigns, and opens sub-orchestrators, and the board and org chart map all of it. The lead checks a worker&#x27;s claim against CI and the code, and sends back only the review findings that hold up, before a decision reaches you.</li>
 <li>Several Sideboard chats share one checkout (<code>fork_chat</code>). Orca&#x27;s supervised workers are started on a worktree, including a new child worktree.</li>
@@ -162,7 +162,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 </tr>
 <tr>
 <td>What reaches you</td>
-<td>Decision gates in a Run</td>
+<td>A Needs you list on its phone Home, and decision gates in a Run</td>
 <td>Needs you, with Proof and verified review findings</td>
 </tr>
 <tr>
@@ -178,7 +178,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <tr>
 <td>Board</td>
 <td>Inside the Orca app</td>
-<td>One board across Claude Code, Codex, OpenCode, and Grok Build</td>
+<td>One board across Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs</td>
 </tr>
 <tr>
 <td>Other systems</td>
@@ -247,6 +247,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <li>Conductor remote control out of Experimental, December 17, 2026 (read 2026-12-19): <a href="https://www.conductor.build/changelog/0.106.0-remote-control">changelog 0.106.0</a>, <a href="https://www.conductor.build/docs/reference/remote-control">Remote control</a>.</li>
 <li>Orca orchestration CLI: <a href="https://orca.dev/docs/cli/orchestration">Orchestration</a>.</li>
 <li>Orca local, SSH, remote server, and the experimental Cloud VM (read 2026-12-13): <a href="https://github.com/stablyai/orca/blob/main/docs/site/content/docs/ways-to-run.mdx">Ways to run</a>.</li>
+<li>Orca Needs you list on its phone Home, December 23, 2026 (read 2026-12-23): <a href="https://github.com/stablyai/orca/releases/tag/v1.4.320">release v1.4.320</a>.</li>
 <li>Paradev (formerly Superset) hosted MCP: <a href="https://docs.paradev.com/mcp-server">MCP server</a>.</li>
 <li>Codex on a connected computer: <a href="https://learn.chatgpt.com/docs/remote-connections">Remote connections</a>.</li>
 <li>Claude Code Remote Control: <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>.</li>
