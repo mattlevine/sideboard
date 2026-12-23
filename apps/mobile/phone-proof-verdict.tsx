@@ -12,12 +12,14 @@ const TONE_COLOR: Record<PhoneProofCheck['tone'], string> = {
 /** The chat's completion verdict: the desktop card from the Proof tab, in the same words. */
 export function PhoneProofVerdict({ check }: { check: PhoneProofCheck }) {
   const age = proofAge(Date.parse(check.at) || 0);
+  // A non-breaking hyphen: a long title wraps before "Done-when", not inside it.
+  const title = check.title.replace('Done-when', 'Done\u2011when');
   return (
     <View style={styles.card} accessibilityLabel="Completion check">
       <View style={styles.head}>
         <View style={[styles.dot, { backgroundColor: TONE_COLOR[check.tone] }]} />
         <Text style={styles.title} accessibilityRole="header">
-          {check.title}
+          {title}
         </Text>
         {age ? <Text style={styles.age}>{age}</Text> : null}
       </View>
@@ -47,10 +49,11 @@ const styles = StyleSheet.create({
     borderColor: palette.border,
     backgroundColor: palette.elevated,
   },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  title: { flex: 1, color: palette.text, fontSize: 15, fontWeight: '600' },
-  age: { color: palette.muted, fontSize: 12 },
+  // Dot and age stay with the first line when the title wraps.
+  head: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  dot: { width: 8, height: 8, borderRadius: 4, marginTop: 6 },
+  title: { flex: 1, color: palette.text, fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  age: { color: palette.muted, fontSize: 12, lineHeight: 20 },
   body: { color: palette.secondary, fontSize: 13, lineHeight: 19 },
   miss: { flexDirection: 'row', gap: 8, paddingLeft: 2 },
   bullet: { color: palette.muted, fontSize: 13, lineHeight: 19 },
