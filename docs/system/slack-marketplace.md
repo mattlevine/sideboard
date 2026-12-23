@@ -192,10 +192,11 @@ Not requested. OAuth omits `user_scope`. Reads and posts use the bot token Slack
 The relay (`packages/core/src/slack/relay-delivery.ts`, queue in `relay-held.ts`, sockets in `relay-hub.ts`) holds a DM or @mention it cannot hand to a Mac, instead of dropping it (decided 2026-12-23, roadmap Next 7).
 
 - **Where.** Memory only, per `teamId:userId`. No disk store, so a relay restart or deploy loses what is held. The Slack copy says to send again if no reply comes, and must not promise more.
-- **Limits.** 20 messages per person. The next one is not held and Slack is told. Each is dropped 24 h after the relay got it, with no second notice; the first reply states the 24 h.
-- **Delivery.** The first Mac that registers for that team and user, through the normal register checks, gets them in arrival order. A message that starts `work:` waits for the Mac with that label. When other Macs are online and none has the label, it is skipped, as before. `stop` drops what is waiting ahead of it, then is held itself.
-- **A sleeping Mac still looks connected**, because its socket stays open. An offered event nobody claims within 10 s closes that socket and holds the message. A claim that arrives afterwards is denied, so it runs once.
-- **Desktop.** Delivered messages carry `held: true`. A channel @mention normally interrupts and replaces the running turn; held ones run one after another instead. A desktop build without this runs only the newest held @mention. DMs already queue on the lead.
+- **Limits.** 20 messages per person, counting those offered to a Mac and not yet claimed. The next one is not held and Slack is told. Each is dropped 24 h after the relay got it, with no second notice; the first reply states the 24 h.
+- **Delivery.** The first Mac that registers for that team and user, through the normal register checks, gets them in arrival order. A message that starts `work:` waits for the Mac with that label. When other Macs are online and none has the label, it is skipped, as before. `stop` drops what is waiting ahead of it, held or offered and unclaimed, whether or not a Mac is online; offline, `stop` is then held itself.
+- **A sleeping Mac still looks connected**, because its socket stays open. An offered event nobody claims within 10 s closes that socket and holds the message. A claim that arrives afterwards is denied, so it runs once. A desktop asks on register (`confirmClaims`) and the relay answers `confirmsClaims`, which turns off the desktop’s run-without-an-answer fallback for older relays.
+- **Replays.** The relay keeps each message’s team, channel, and timestamp ids (not text) for 24 h and ignores a second copy.
+- **Desktop.** DMs reach the lead in arrival order. A `stop` also skips held @mentions still queued on the Mac; DMs already on the lead’s queue stay, as for live DMs. Delivered messages carry `held: true`. A channel @mention normally interrupts and replaces the running turn; held ones run one after another instead. A desktop build without this runs only the newest held @mention. DMs already queue on the lead.
 - **Uninstall** drops that workspace's held messages.
 
 ## Don’t

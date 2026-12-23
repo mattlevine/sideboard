@@ -142,6 +142,38 @@ describe('runSlackRelayClient claims', () => {
     return { ac, done };
   }
 
+  it('never runs on the fallback once the relay says it confirms claims', async () => {
+    const { FakeWs, sent, listeners } = fakeRelayWs();
+    const handled: string[] = [];
+    const { ac, done } = startClient({
+      FakeWs,
+      onEvent: (msg) => {
+        handled.push(msg.text);
+      },
+    });
+    await vi.waitFor(() => {
+      expect(sent.some((row) => row.includes('"confirmClaims":true'))).toBe(true);
+    });
+    const emit = (data: string) => listeners.get('message')?.[0]?.({ data });
+    emit(
+      JSON.stringify({
+        type: 'registered',
+        teamId: 'T1',
+        userId: 'U1',
+        deviceId: 'dev1',
+        confirmsClaims: true,
+      }),
+    );
+    // The first event on the connection, and its claim is never answered.
+    emit(eventFrame('e1', 'lost claim'));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(handled).toEqual([]);
+    emit(JSON.stringify({ type: 'claim_ok', eventId: 'e1' }));
+    await vi.waitFor(() => expect(handled).toEqual(['lost claim']));
+    ac.abort();
+    await done;
+  });
+
   it('handles unanswered claims after the fallback delay (legacy relay)', async () => {
     const { FakeWs, sent, listeners } = fakeRelayWs();
     const handled: string[] = [];

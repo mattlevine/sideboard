@@ -10,6 +10,15 @@ export function isLeadSlackDm(msg: SlackInboundMessage): boolean {
   return msg.kind !== 'mention';
 }
 
+/** DMs reach the lead in arrival order: the thread lock inside `send` does not keep it. */
+let submitChain: Promise<unknown> = Promise.resolve();
+
+function inOrder<T>(submit: () => Promise<T>): Promise<T> {
+  const run = submitChain.then(submit, submit);
+  submitChain = run.catch(() => undefined);
+  return run;
+}
+
 const LEAD_DM_TIMEOUT_MS = 14 * 60 * 1000;
 const POLL_MS = 500;
 
@@ -59,15 +68,20 @@ export async function handleLeadSlackDm(
   const orch = getOrchestrator();
   const lead = ensureLead();
   if (isSlackStopCommand(msg.text)) {
-    const live = readThread(lead.id);
-    if (live && (live.status === 'running' || live.status === 'queued')) {
-      orch.stop(lead.id, { clearQueue: false, notifyParent: false });
-    }
+    await inOrder(async () => {
+      const live = readThread(lead.id);
+      if (live && (live.status === 'running' || live.status === 'queued')) {
+        orch.stop(lead.id, { clearQueue: false, notifyParent: false });
+      }
+    });
     await deps.post(SLACK_LISTEN_STOPPED_REPLY);
     return;
   }
-  const sentAt = (deps.now?.() ?? new Date()).toISOString();
-  await orch.send(lead.id, deps.prompt, { followUp: 'queue' });
+  const sentAt = await inOrder(async () => {
+    const at = (deps.now?.() ?? new Date()).toISOString();
+    await orch.send(lead.id, deps.prompt, { followUp: 'queue' });
+    return at;
+  });
   deps.log(`lead ${msg.kind} ${msg.ts} → ${lead.id.slice(0, 8)} (queued)`);
   const deadline = Date.now() + (deps.timeoutMs ?? LEAD_DM_TIMEOUT_MS);
   for (;;) {

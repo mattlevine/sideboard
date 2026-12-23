@@ -160,6 +160,7 @@ export class SlackRelayHub {
         msg.botToken,
         msg.userToken ?? '',
         msg.listenGrant,
+        msg.confirmClaims,
       );
     }
   }
@@ -173,6 +174,7 @@ export class SlackRelayHub {
     botToken: string,
     userToken: string,
     listenGrant?: string,
+    confirmClaims?: boolean,
   ): Promise<void> {
     const claimedTeam = teamId.trim();
     const claimedUser = userId.trim();
@@ -296,6 +298,7 @@ export class SlackRelayHub {
       teamId: claimedTeam,
       userId: claimedUser,
       deviceId: claimedDevice,
+      ...(confirmClaims ? { confirmsClaims: true } : {}),
     });
     this.log(`desktop registered ${key} (${label})`);
     this.delivery.holdAll(this.delivery.takeOrphaned());
@@ -316,6 +319,10 @@ export class SlackRelayHub {
       return false;
     }
     const received = this.delivery.receive(message);
+    if (!received) {
+      this.log(`skip replayed event ${message.ts}`);
+      return false;
+    }
     const online = this.sessionsForUser(message.teamId, userId);
     if (online.length === 0) {
       this.log(`no desktop for ${slackRelayUserKey(message.teamId, userId)} — hold`);
@@ -323,6 +330,7 @@ export class SlackRelayHub {
       return false;
     }
 
+    this.delivery.announceDropped(received);
     const { label } = parseSlackDeviceDestination(message.text);
     const needle = label?.toLowerCase();
     const targets = needle ? online.filter((s) => s.deviceLabel.toLowerCase() === needle) : online;

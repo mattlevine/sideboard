@@ -33,6 +33,7 @@ import {
 } from './workspaces.js';
 import { getSlackReplyTarget, setSlackReplyTarget } from './reply-target.js';
 import { handleLeadSlackDm, isLeadSlackDm } from './lead-inbound.js';
+import { SlackInboundOrder } from './inbound-order.js';
 import { slackRelayUrl } from './baked-app.js';
 import { runSlackRelayClient } from './relay-client.js';
 
@@ -53,18 +54,6 @@ export {
   SLACK_LISTEN_TIMEOUT_REPLY,
 } from './deferred-reply.js';
 
-
-/** Serialize send+wait so two replacement turns do not overlap. Interrupt happens before this queue. */
-let handleChain: Promise<void> = Promise.resolve();
-
-function enqueueHandle(fn: () => Promise<void>): Promise<void> {
-  const run = handleChain.then(fn, fn);
-  handleChain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
 
 export interface SlackListenOptions {
   agent?: AgentKind;
@@ -730,7 +719,7 @@ export async function runSlackListen(opts: SlackListenOptions = {}): Promise<voi
   const connected = listSlackWorkspacesRaw();
   const orch = getOrchestrator();
   const agent = coerceOrchestratorAgent(opts.agent ?? resolveOrchestratorDefaults().agent);
-  let inboundGeneration = 0;
+  const order = new SlackInboundOrder();
   const off = orch.on((event) => {
     if (event.type !== 'turn_finished') return;
     void relayCoordinatorReplyToSlack(event.threadId, opts);
@@ -743,25 +732,15 @@ export async function runSlackListen(opts: SlackListenOptions = {}): Promise<voi
       );
       return;
     }
-    if (isLeadSlackDm(msg)) return void handleSlackInbound(msg, opts).catch((err) => log(`lead dm: ${err}`));
-    // Messages the relay held arrive together: each runs in turn, none replaces another.
-    const generation = msg.held ? undefined : ++inboundGeneration;
+    order.noteStop(msg);
     void ackSlackInboundSeen(msg, opts);
+    const inbound = { ...opts, skipAck: true };
+    // DMs are not awaited on their reaction, so they reach the lead in arrival order.
+    if (isLeadSlackDm(msg)) return void handleSlackInbound(msg, inbound).catch((err) => log(`lead dm: ${err}`));
     // Interrupt immediately so the previous waitForTurn unblocks — do not wait
     // for the serialized handle queue (same pattern as Brightsy force-stop).
     if (!msg.held) interruptSlackCoordinatorForInbound(msg, agent, log);
-    return enqueueHandle(async () => {
-      if (generation !== undefined && generation !== inboundGeneration) {
-        log(`skip superseded ${msg.kind} ${msg.ts}`);
-        return;
-      }
-      await handleSlackInbound(msg, {
-        ...opts,
-        skipAck: true,
-        inboundGeneration: generation,
-        currentInboundGeneration: () => inboundGeneration,
-      });
-    });
+    return order.mention(msg, (turn) => handleSlackInbound(msg, { ...inbound, ...turn }), log);
   };
 
   try {

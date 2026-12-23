@@ -542,4 +542,58 @@ describe('SlackRelayHub holding messages while no Mac is online', () => {
     hub.uninstallTeam('T1');
     expect(texts(await mac(hub, 'Personal'))).toEqual([]);
   });
+
+  it('lets stop drop waiting work while another Mac is online', async () => {
+    const { hub, posts } = holdingHub();
+    hub.routeEvent(dm('Work: run X'));
+    const personal = await mac(hub, 'Personal');
+    hub.routeEvent(dm('stop'));
+    expect(texts(personal)).toEqual(['stop']);
+    expect(posts.at(-1)!.text).toContain('Dropped the 1 message I was holding');
+    expect(texts(await mac(hub, 'Work'))).toEqual([]);
+  });
+
+  it('lets a labeled stop drop that Mac’s work even when that Mac is away', async () => {
+    const { hub } = holdingHub();
+    hub.routeEvent(dm('Work: run X'));
+    await mac(hub, 'Personal');
+    hub.routeEvent(dm('Work: stop'));
+    expect(texts(await mac(hub, 'Work'))).toEqual([]);
+  });
+
+  it('lets stop drop work offered to a Mac that never claimed it', async () => {
+    vi.useFakeTimers();
+    const { hub } = holdingHub();
+    const asleep = await mac(hub, 'Personal');
+    hub.routeEvent(dm('run X'));
+    hub.routeEvent(dm('stop'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asleep.socket.close).toHaveBeenCalled();
+    expect(texts(await mac(hub, 'Personal'))).toEqual(['stop']);
+  });
+
+  it('counts messages still out to a Mac toward the 20', async () => {
+    const { hub, posts } = holdingHub();
+    for (let i = 1; i <= 20; i++) hub.routeEvent(dm(`m${i}`));
+    const flaky = await mac(hub, 'Personal');
+    hub.routeEvent(dm('one more'));
+    hub.detachSocket(flaky.socket);
+    expect(posts.at(-1)!.text).toMatch(/^Not held/);
+    expect(texts(await mac(hub, 'Personal'))).toHaveLength(20);
+  });
+
+  it('offers a replayed Slack post once, whether it is out or already claimed', async () => {
+    const { hub } = holdingHub();
+    const held = dm('held once');
+    hub.routeEvent(held);
+    const personal = await mac(hub, 'Personal');
+    hub.routeEvent(held);
+    expect(texts(personal)).toEqual(['held once']);
+    await claimAll(hub, personal);
+    hub.routeEvent(held);
+    const live = dm('live once');
+    hub.routeEvent(live);
+    hub.routeEvent(live);
+    expect(texts(personal)).toEqual(['held once', 'live once']);
+  });
 });

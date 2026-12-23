@@ -11,6 +11,8 @@ export interface SlackHeldMessage {
   receivedAt: number;
   /** Slack has been told this one is held. */
   told: boolean;
+  /** A `stop` dropped this many, and Slack has not heard yet. */
+  cancelled?: number;
 }
 
 type Entry = { held: SlackHeldMessage; timer: ReturnType<typeof setTimeout> };
@@ -35,10 +37,10 @@ export class SlackHeldQueue {
     return this.byUser.get(userKey)?.length ?? 0;
   }
 
-  /** False when that person's queue is full. A message Slack was told about is always kept. */
-  add(userKey: string, held: SlackHeldMessage): boolean {
+  /** False at the cap. `reserved` counts that person's messages still out to a Mac. */
+  add(userKey: string, held: SlackHeldMessage, reserved = 0): boolean {
     const entries = this.byUser.get(userKey) ?? [];
-    if (entries.length >= SLACK_HELD_MAX_PER_USER && !held.told) return false;
+    if (entries.length + reserved >= SLACK_HELD_MAX_PER_USER) return false;
     const left = held.receivedAt + SLACK_HELD_TTL_MS - Date.now();
     if (left <= 0) {
       this.onExpired(userKey);

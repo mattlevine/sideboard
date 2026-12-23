@@ -7,6 +7,13 @@ export const SLACK_APP_HOME_PRIVACY = 'https://www.sideboard.build/privacy/';
 export const SLACK_APP_HOME_SUPPORT = 'https://www.sideboard.build/support/';
 export const SLACK_APP_HOME_SUPPORT_EMAIL = 'support@sideboard.build';
 
+const heldCount = (n: number) => (n === 1 ? '1 message' : `${n} messages`);
+
+/** A `stop` cleared what the relay was still keeping, with a Mac online to hear it. */
+export function slackDroppedReply(count: number): string {
+  return `Dropped the ${heldCount(count)} I was holding.`;
+}
+
 /**
  * Posted when a DM/@mention arrives with no Mac to take it. The relay holds it in
  * memory, so this promises a day at most and asks for a resend if nothing comes.
@@ -17,8 +24,7 @@ export function slackHeldReply(
   const forMac = opts.label ? ` for your Mac named “${opts.label}”` : '';
   const whenBack = opts.label ? 'that Mac comes back' : 'a Mac comes back';
   if (opts.cancelled) {
-    const dropped = opts.cancelled === 1 ? '1 message' : `${opts.cancelled} messages`;
-    return `Dropped the ${dropped} I was holding. I’ll pass \`stop\` on when ${whenBack}.`;
+    return `${slackDroppedReply(opts.cancelled)} I’ll pass \`stop\` on when ${whenBack}.`;
   }
   if ((opts.waiting ?? 1) > 1) {
     return `Holding this too${forMac} (${opts.waiting} waiting). It runs when ${whenBack}, within 24 hours.`;
