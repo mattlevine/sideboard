@@ -194,6 +194,14 @@ Each orchestration chat has one plan. `set_plan` drafts it. `show_plan` opens th
 
 Code: `packages/core/src/order/`, `packages/core/src/plan/`.
 
+## Turn meter (shipped)
+
+Every agent turn starts with one line of facts, for workers and orchestrators on every harness: `Turn meter: 2h 14m since this chat's first prompt; this chat's recorded spend: $1.37; plan cap $5.00, $3.63 left.` Spend is the chat's recorded `costUsd`, or billed tokens when no turn reported USD or the recorded cost is $0 beside used tokens (Cursor). It adds no cap and asks for nothing; `execute_plan`'s stop stays the only backstop.
+
+- **Where.** `runTurn` puts it at the start of the turn's user message (`agents/turn-meter.ts`), the one place every harness passes through. Not the system prompt or the fresh-session prefix: a clock there would miss the provider cache every turn, or be dropped on resume. The stored user message is the person's own text, so the line never shows in the chat. A message steered into a running turn gets no new line.
+- **Which cap.** The plan the chat owns, else the nearest orchestration above it that owns a capped plan (`resolveOrchestratorAncestor`: a forked orchestrator and its workers do not inherit the original's cap, and a quota continuation is the same orchestrator), else a capped plan with a step that names the chat. What is left is counted the way `execute_plan` counts it, against the **orchestration chat's** recorded spend; the line says so for any other chat. A USD cap with no USD recorded says that instead of a remainder. When the owner's record is gone (history cleanup), the line gives the limit with no remainder: unknown is not "nothing spent".
+- **Coordinators.** `wait_for_turn` and `get_turn_result` return `sinceFirstPromptMs` beside `usage`.
+
 ## Deferred report (shipped)
 
 A short farewell that promises a later update is not the finished Slack answer. Listen holds that post until the continue finishes. Every reply of a Slack or Brightsy cloud coordinator goes outbound, so successful child turns do not otherwise wake those (other orchestrators get the turn-end wake in Staying in sync). When a child finishes and the parent is idle after that promise, Sideboard queues one information-only wake so the coordinator can post the outcome. The wake is capped so a looping farewell cannot spin.

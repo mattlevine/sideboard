@@ -16,6 +16,7 @@ import { spawnAgentTurn, type SpawnTurnHandle } from '../agents/spawn.js';
 import { isPidAlive, isSameAgentProcess, pidStartedAt, waitForPidExit } from './agent-pid.js';
 export { isPidAlive, waitForPidExit };
 import { traceTurn, withTimeout } from '../agents/turn-trace.js';
+import { sinceFirstPromptMs, turnOpening } from '../agents/turn-meter.js';
 import { getAdapter } from '../agents/index.js';
 import {
   connectedPrSelectors,
@@ -276,7 +277,6 @@ import {
   type FollowUpBehavior,
 } from '../store/app-settings.js';
 import { formatEnvDirective, formatEnvReminder, projectNameForRepoPath } from '../store/env-vars.js';
-import { planModeTurnInstruction } from '../agents/types.js';
 import {
   extractPresentedPlan,
   readPlanFile,
@@ -1558,7 +1558,7 @@ export class Orchestrator {
         ? formatPrGateDirective()
         : null;
     const agentPrompt = [
-      planModeTurnInstruction(thread.planMode),
+      turnOpening(thread), // meter + plan mode, for every harness
       orchestrationReminder,
       prGateDirective,
       injectedNoticeContext, takeMcpAppModelContext(threadId),
@@ -3012,6 +3012,7 @@ export class Orchestrator {
         thread.messages.at(-1)?.ts, lastAgent?.ts, thread.updatedAt,
       ]),
       usage: stillRunning ? null : lastAgent?.usage ?? null,
+      sinceFirstPromptMs: sinceFirstPromptMs(thread),
       blockedReason: block?.reason ?? null,
       blockedSource: block?.source ?? null,
     };

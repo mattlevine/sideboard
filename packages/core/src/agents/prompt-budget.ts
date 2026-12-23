@@ -51,6 +51,7 @@ import {
   formatWorktreeDirective,
   formatWorktreeReminder,
 } from './instructions.js';
+import { formatTurnMeter } from './turn-meter.js';
 
 /**
  * Surface → max words: the last count plus ~3% headroom. Started 2026-12-11;
@@ -69,6 +70,8 @@ import {
  * and done; the total is now under half the 2026-12-14 baseline of 14,163.
  * completion-check.* added 2026-12-21 (Now 4): the one-shot checker's
  * instructions and the turn that sends its misses back to the worker.
+ * turn-meter.line added 2026-12-23 (Next 8, budget slice): every turn's time
+ * and spend, and what is left under a plan's caps.
  */
 export const PROMPT_WORD_BUDGETS = {
   'coordinator.agents-md': 696,
@@ -99,6 +102,7 @@ export const PROMPT_WORD_BUDGETS = {
   'tool-descriptions': 4098,
   'completion-check.prompt': 99,
   'completion-check.send-back': 34,
+  'turn-meter.line': 36,
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;
@@ -152,6 +156,8 @@ const ORCH_ID = '00000000-0000-4000-8000-000000000001';
  * - completion-check.prompt: the checker's instructions and section labels, a
  *   one-line Done-when and brief, no captures, empty diff (inputs are the PR's).
  *   completion-check.send-back: one miss.
+ * - turn-meter.line: the longest form, a step chat with no USD recorded (its own
+ *   or the plan's) under both a USD and a token limit. It rides on every turn.
  */
 export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
   const agentsMd = readFileSync(
@@ -219,6 +225,16 @@ export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
       captures: [],
     }),
     'completion-check.send-back': sendBackPrompt(['No test covers the redirect.'], 1),
+    'turn-meter.line': formatTurnMeter({
+      elapsedMs: 8_040_000,
+      usage: { inputTokens: 1_000, outputTokens: 500 },
+      cap: {
+        spendLimitUsd: 5,
+        tokenBudget: 2_000_000,
+        usage: { inputTokens: 1_000, outputTokens: 500 },
+        own: false,
+      },
+    }),
   };
 }
 

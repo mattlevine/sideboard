@@ -174,3 +174,21 @@ describe('waitForTurnToolResult', () => {
     expect(runner.hint).toMatch(/One retry is reasonable/);
   });
 });
+
+describe('waitForTurnToolResult elapsed time', () => {
+  const base = {
+    id: 't',
+    status: 'idle',
+    taskState: 'completed' as const,
+    text: 'done',
+    lastError: null,
+    stillRunning: false,
+    progress: null,
+    lastActivityAt: null,
+  };
+
+  it('reports time since the first prompt next to usage', () => {
+    expect(waitForTurnToolResult({ ...base, sinceFirstPromptMs: 90_000 }).sinceFirstPromptMs).toBe(90_000);
+    expect(waitForTurnToolResult(base).sinceFirstPromptMs).toBeNull();
+  });
+});

@@ -148,6 +148,8 @@ export type TurnResult = {
   progress: string | null;
   lastActivityAt: string | null;
   usage: TokenUsage | null;
+  /** Ms since the chat's first prompt, as of this read. Null before there is one. */
+  sinceFirstPromptMs?: number | null;
   blockedReason?: string | null;
   blockedSource?: AgentBlockSource | null;
 };

@@ -5,7 +5,7 @@
  */
 import { sumUsageList, totalTokens } from '../agents/usage.js';
 import { readThread } from '../store/thread-store.js';
-import type { TokenUsage } from '../types/thread.js';
+import type { Thread, TokenUsage } from '../types/thread.js';
 
 export interface OrderSpendLimit {
   /** USD cap on this orchestration chat's recorded spend. */
@@ -59,23 +59,49 @@ export function orderSpendFields(limit: OrderSpendLimit): OrderSpendLimit {
   return out;
 }
 
+/** A chat's recorded billed usage, compacted turns included. */
+export function recordedChatUsage(
+  thread: Pick<Thread, 'messages' | 'compactedMessages'>,
+): TokenUsage | null {
+  return sumUsageList([
+    ...(thread.compactedMessages ?? []).map((m) => m.usage),
+    ...thread.messages.map((m) => m.usage),
+  ]);
+}
+
 /** Recorded billed usage for the orchestration chat that owns the plan. */
 export function orchestrationChatUsage(ownerThreadId: string | undefined): TokenUsage | null {
   const id = ownerThreadId?.trim();
   if (!id) return null;
   try {
     const thread = readThread(id);
-    if (!thread) return null;
-    return sumUsageList([
-      ...(thread.compactedMessages ?? []).map((m) => m.usage),
-      ...thread.messages.map((m) => m.usage),
-    ]);
+    return thread ? recordedChatUsage(thread) : null;
   } catch {
     return null;
   }
 }
 
-function formatUsd(n: number): string {
+/**
+ * What is left under each limit the plan sets, counted the way
+ * {@link assertOrderSpendWithinLimit} counts it. `usd` is null when the chat
+ * has usage but no recorded USD (the harness does not report cost).
+ */
+export function orderSpendRemaining(
+  plan: OrderSpendLimit,
+  usage: TokenUsage | null,
+): { usd?: number | null; tokens?: number } {
+  const out: { usd?: number | null; tokens?: number } = {};
+  if (plan.spendLimitUsd != null) {
+    const spent = usage ? usage.costUsd : 0;
+    out.usd = spent == null ? null : Math.max(0, plan.spendLimitUsd - spent);
+  }
+  if (plan.tokenBudget != null) {
+    out.tokens = Math.max(0, plan.tokenBudget - (usage ? totalTokens(usage) : 0));
+  }
+  return out;
+}
+
+export function formatUsd(n: number): string {
   return `$${n.toFixed(2)}`;
 }
 
