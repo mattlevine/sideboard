@@ -67,7 +67,7 @@ A UI change carries before and after images or a recording of the window under t
 
 **Done when** a person approves or sends back a UI change from the phone without running it.
 
-**Shipped:** `computer_use` types and presses keys only into the window under test when it has focus, and says why a window capture failed (#661, 2026-12-20); a PR whose CI is still running reads pending, not CI failing (#662, 2026-12-20); each workspace PR gets one completion check against its brief's Done-when, a miss goes back to the worker at most twice, then waits for the pushed head, and the verdict shows on the Proof tab (#666, 2026-12-22).
+**Shipped:** `computer_use` types and presses keys only into the window under test when it has focus, and says why a window capture failed (#661, 2026-12-20); a PR whose CI is still running reads pending, not CI failing (#662, 2026-12-20); each workspace PR gets one completion check against its brief's Done-when, a miss goes back to the worker at most twice, each recheck waits for the pushed head, and the verdict shows on the Proof tab (#666, 2026-12-22).
 
 ### 5. Unhobble the harness (done 2026-12-20)
 
