@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.397] - 2026-12-23
+
+### Added
+
+- **Each PR is checked against its brief's Done when.** When a workspace with `.context/brief.md` gets a pull request, a read-only check reads the diff and any before/after captures and records **met** or **not met** with each miss. Misses go back to the worker as a turn, at most twice per PR. The **Proof** tab shows the verdict (#666).
+- **The verdict reaches you.** The phone's Proof tab shows it, and you can **Send back** from the phone without captures. A PR that is still unmet after both send-backs is one **Needs you** row on desktop and phone, with one notification, until you reply or the PR merges or closes (#672).
+- **Every agent turn starts with a turn meter**: time since the chat's first prompt, the chat's recorded spend (tokens when no USD is reported), and what is left when a plan sets a cap. The line does not show in the chat (#673).
+
+### Fixed
+
+- **A Slack message sent while your Mac is asleep is no longer lost.** The relay holds up to 20 DMs and @mentions per person, in memory, for up to 24 hours, and runs them in order when a Mac connects. `stop` drops what is waiting. A relay restart drops held messages. The privacy page now says what the relay holds and for how long (#671).
+
+### Changed
+
+- **Compare page:** Orca's phone **Needs you** list, and all seven coding agents named (#670).
+
 ## [0.1.396] - 2026-12-22
 
 ### Changed
