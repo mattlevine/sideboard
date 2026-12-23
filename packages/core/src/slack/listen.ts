@@ -744,13 +744,14 @@ export async function runSlackListen(opts: SlackListenOptions = {}): Promise<voi
       return;
     }
     if (isLeadSlackDm(msg)) return void handleSlackInbound(msg, opts).catch((err) => log(`lead dm: ${err}`));
-    const generation = ++inboundGeneration;
+    // Messages the relay held arrive together: each runs in turn, none replaces another.
+    const generation = msg.held ? undefined : ++inboundGeneration;
     void ackSlackInboundSeen(msg, opts);
     // Interrupt immediately so the previous waitForTurn unblocks — do not wait
     // for the serialized handle queue (same pattern as Brightsy force-stop).
-    interruptSlackCoordinatorForInbound(msg, agent, log);
+    if (!msg.held) interruptSlackCoordinatorForInbound(msg, agent, log);
     return enqueueHandle(async () => {
-      if (generation !== inboundGeneration) {
+      if (generation !== undefined && generation !== inboundGeneration) {
         log(`skip superseded ${msg.kind} ${msg.ts}`);
         return;
       }

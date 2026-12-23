@@ -7,16 +7,38 @@ export const SLACK_APP_HOME_PRIVACY = 'https://www.sideboard.build/privacy/';
 export const SLACK_APP_HOME_SUPPORT = 'https://www.sideboard.build/support/';
 export const SLACK_APP_HOME_SUPPORT_EMAIL = 'support@sideboard.build';
 
-/** Posted in Slack when a DM/@mention arrives and no Mac is registered. */
-export const SLACK_NO_MAC_ONLINE_REPLY = [
-  'No Sideboard Mac is online for your Slack user.',
-  'Open Sideboard → Settings → Remote and wait for Relay connected.',
-  'Keep the Mac awake (Settings → Advanced → Caffeinate while Slack Listen is on).',
-  'Then send this again.',
-  '',
-  `Download: ${SLACK_APP_HOME_LANDING}`,
-  `Support: ${SLACK_APP_HOME_SUPPORT_EMAIL}`,
-].join('\n');
+/**
+ * Posted when a DM/@mention arrives with no Mac to take it. The relay holds it in
+ * memory, so this promises a day at most and asks for a resend if nothing comes.
+ */
+export function slackHeldReply(
+  opts: { label?: string; waiting?: number; cancelled?: number } = {},
+): string {
+  const forMac = opts.label ? ` for your Mac named “${opts.label}”` : '';
+  const whenBack = opts.label ? 'that Mac comes back' : 'a Mac comes back';
+  if (opts.cancelled) {
+    const dropped = opts.cancelled === 1 ? '1 message' : `${opts.cancelled} messages`;
+    return `Dropped the ${dropped} I was holding. I’ll pass \`stop\` on when ${whenBack}.`;
+  }
+  if ((opts.waiting ?? 1) > 1) {
+    return `Holding this too${forMac} (${opts.waiting} waiting). It runs when ${whenBack}, within 24 hours.`;
+  }
+  return [
+    `No Sideboard Mac is online for your Slack user. I’m holding this message${forMac} and will run it when ${whenBack}.`,
+    'I keep it for up to 24 hours, then drop it. If you get no reply, send it again.',
+    'Open Sideboard → Settings → Remote and wait for Relay connected.',
+    'Keep the Mac awake (Settings → Advanced → Caffeinate while Slack Listen is on).',
+    '',
+    `Download: ${SLACK_APP_HOME_LANDING}`,
+    `Support: ${SLACK_APP_HOME_SUPPORT_EMAIL}`,
+  ].join('\n');
+}
+
+export const SLACK_NO_MAC_ONLINE_REPLY = slackHeldReply();
+
+/** The per-person cap (`SLACK_HELD_MAX_PER_USER`) was already reached. */
+export const SLACK_HELD_FULL_REPLY =
+  'Not held: I’m already holding 20 messages for you, the most I keep. Send this one again after a Mac reconnects.';
 
 export interface SlackAppHomeViewOpts {
   online?: boolean;

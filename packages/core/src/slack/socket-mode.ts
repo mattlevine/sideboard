@@ -49,6 +49,8 @@ export interface SlackInboundMessage {
   userId?: string;
   text: string;
   kind: 'dm' | 'mention';
+  /** The relay held this while no Mac was online. */
+  held?: boolean;
 }
 
 export interface SlackSocketModeOptions {

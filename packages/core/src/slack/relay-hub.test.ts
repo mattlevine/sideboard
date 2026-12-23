@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SlackRelayHub } from './relay-hub.js';
 import type { SlackInboundMessage } from './socket-mode.js';
 
@@ -329,5 +329,217 @@ describe('SlackRelayHub', () => {
     expect(JSON.parse(matt.sent.at(-1)!)).toEqual({ type: 'uninstalled', teamId: 'T1' });
     expect(hub.sessionFor('T1', 'Umatt', 'matt-mac')).toBeNull();
     expect(hub.botTokenFor('T1')).toBeNull();
+  });
+});
+
+describe('SlackRelayHub holding messages while no Mac is online', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** auth.test reads the user from an `xoxp-<user>` token. */
+  function holdingHub() {
+    const posts: Array<{ channel: string; text: string; threadTs: string | null }> = [];
+    const hub = new SlackRelayHub({
+      claimTimeoutMs: 1_000,
+      authTest: async (token) => ({
+        ok: true,
+        team_id: 'T1',
+        user_id: token.startsWith('xoxp-') ? token.slice('xoxp-'.length) : 'Bbot',
+      }),
+      fetchImpl: (async (url, init) => {
+        if (String(url).includes('chat.postMessage')) {
+          const body = new URLSearchParams(String(init?.body ?? ''));
+          posts.push({
+            channel: body.get('channel') ?? '',
+            text: body.get('text') ?? '',
+            threadTs: body.get('thread_ts'),
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }));
+      }) as typeof fetch,
+    });
+    hub.rememberBot('T1', 'xoxb-bot');
+    return { hub, posts };
+  }
+
+  let ts = 0;
+  const dm = (text: string, userId = 'Umatt'): SlackInboundMessage => ({
+    teamId: 'T1',
+    channelId: 'D1',
+    ts: `${++ts}.0`,
+    userId,
+    text,
+    kind: 'dm',
+  });
+
+  async function mac(hub: SlackRelayHub, label: string, user = 'Umatt', socket = fakeSocket()) {
+    await hub.register(socket.socket, 'T1', user, `${label}-id`, label, 'xoxb-bot', `xoxp-${user}`);
+    return socket;
+  }
+
+  const events = (m: { sent: string[] }) =>
+    m.sent.map((raw) => JSON.parse(raw)).filter((msg) => msg.type === 'event');
+  const texts = (m: { sent: string[] }) => events(m).map((e) => e.message.text as string);
+
+  async function claimAll(hub: SlackRelayHub, m: ReturnType<typeof fakeSocket>) {
+    for (const e of events(m)) {
+      await hub.handleClientMessage(m.socket, { type: 'claim', eventId: e.eventId });
+    }
+  }
+
+  it('says it is holding, then delivers once and in order to the first Mac', async () => {
+    const { hub, posts } = holdingHub();
+    expect(hub.routeEvent(dm('one'))).toBe(false);
+    hub.routeEvent({ ...dm('two'), kind: 'mention', channelId: 'C1', ts: '50.0' });
+    expect(posts).toHaveLength(2);
+    expect(posts[0]!.text).toContain('holding this message');
+    expect(posts[0]!.text).toContain('up to 24 hours');
+    expect(posts[0]!.threadTs).toBeNull();
+    expect(posts[1]).toMatchObject({ channel: 'C1', threadTs: '50.0' });
+    expect(posts[1]!.text).toContain('2 waiting');
+
+    const first = await mac(hub, 'Personal');
+    expect(JSON.parse(first.sent[0]!).type).toBe('registered');
+    expect(texts(first)).toEqual(['one', 'two']);
+    expect(events(first).every((e) => e.message.held === true)).toBe(true);
+    await claimAll(hub, first);
+
+    const second = await mac(hub, 'Work');
+    expect(texts(second)).toEqual([]);
+    hub.detachSocket(first.socket);
+    expect(texts(await mac(hub, 'Personal'))).toEqual([]);
+  });
+
+  it('never gives a held message to another user', async () => {
+    const { hub } = holdingHub();
+    hub.routeEvent(dm('private'));
+    const alice = await mac(hub, 'Personal', 'Ualice');
+    expect(texts(alice)).toEqual([]);
+    expect(texts(await mac(hub, 'Personal'))).toEqual(['private']);
+    expect(texts(alice)).toEqual([]);
+  });
+
+  it('keeps a labeled message for that Mac', async () => {
+    const { hub, posts } = holdingHub();
+    hub.routeEvent(dm('Work: open the PR'));
+    hub.routeEvent(dm('anywhere'));
+    expect(posts[0]!.text).toContain('your Mac named “Work”');
+
+    const personal = await mac(hub, 'Personal');
+    expect(texts(personal)).toEqual(['anywhere']);
+    await claimAll(hub, personal);
+    expect(texts(await mac(hub, 'work'))).toEqual(['open the PR']);
+  });
+
+  it('keeps skipping a label that matches none of the online Macs', async () => {
+    const { hub, posts } = holdingHub();
+    const personal = await mac(hub, 'Personal');
+    expect(hub.routeEvent(dm('Work: open the PR'))).toBe(false);
+    expect(posts).toEqual([]);
+    expect(texts(personal)).toEqual([]);
+    expect(texts(await mac(hub, 'Work'))).toEqual([]);
+  });
+
+  it('holds 20 per person and says the next one was not held', async () => {
+    const { hub, posts } = holdingHub();
+    for (let i = 1; i <= 21; i++) hub.routeEvent(dm(`m${i}`));
+    hub.routeEvent(dm('alice still has room', 'Ualice'));
+    expect(posts[20]!.text).toMatch(/^Not held: I’m already holding 20 messages/);
+    expect(posts[21]!.text).toContain('holding this message');
+
+    const got = texts(await mac(hub, 'Personal'));
+    expect(got).toHaveLength(20);
+    expect(got[0]).toBe('m1');
+    expect(got.at(-1)).toBe('m20');
+  });
+
+  it('drops a message 24 hours after it arrived', async () => {
+    vi.useFakeTimers();
+    const { hub } = holdingHub();
+    hub.routeEvent(dm('old'));
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    hub.routeEvent(dm('newer'));
+    await vi.advanceTimersByTimeAsync(23 * 60 * 60 * 1000);
+    expect(texts(await mac(hub, 'Personal'))).toEqual(['newer']);
+  });
+
+  it('holds one Slack post once, even when it arrives twice', async () => {
+    const { hub, posts } = holdingHub();
+    const message = dm('once');
+    hub.routeEvent(message);
+    hub.routeEvent({ ...message, kind: 'mention' });
+    expect(posts).toHaveLength(1);
+    expect(texts(await mac(hub, 'Personal'))).toEqual(['once']);
+  });
+
+  it('lets stop cancel what is waiting', async () => {
+    const { hub, posts } = holdingHub();
+    hub.routeEvent(dm('delete the branch'));
+    hub.routeEvent(dm('stop'));
+    expect(posts[1]!.text).toContain('Dropped the 1 message I was holding');
+    expect(texts(await mac(hub, 'Personal'))).toEqual(['stop']);
+  });
+
+  it('holds what a sleeping Mac never claims, and closes its socket', async () => {
+    vi.useFakeTimers();
+    const { hub, posts } = holdingHub();
+    const asleep = await mac(hub, 'Personal');
+    expect(hub.routeEvent(dm('while asleep'))).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asleep.socket.close).toHaveBeenCalledWith(4002, 'unresponsive');
+    expect(hub.sessionFor('T1', 'Umatt', 'Personal-id')).toBeNull();
+    expect(posts.map((p) => p.text).join()).toContain('holding this message');
+
+    const awake = await mac(hub, 'Personal');
+    expect(texts(awake)).toEqual(['while asleep']);
+    // The sleeping socket's claim arrives late: it must not run there too.
+    const [event] = events(asleep);
+    await hub.handleClientMessage(asleep.socket, { type: 'claim', eventId: event.eventId });
+    expect(asleep.sent.map((raw) => JSON.parse(raw).type)).not.toContain('claim_ok');
+  });
+
+  it('keeps a held message when the Mac drops again before claiming it, without repeating itself', async () => {
+    const { hub, posts } = holdingHub();
+    hub.routeEvent(dm('again'));
+    const flaky = await mac(hub, 'Personal');
+    hub.detachSocket(flaky.socket);
+    expect(posts).toHaveLength(1);
+    expect(texts(await mac(hub, 'Personal'))).toEqual(['again']);
+  });
+
+  it('hands an unclaimed message to the same Mac when it reconnects, without saying it is held', async () => {
+    const { hub, posts } = holdingHub();
+    await mac(hub, 'Personal');
+    hub.routeEvent(dm('reconnect'));
+    expect(texts(await mac(hub, 'Personal'))).toEqual(['reconnect']);
+    expect(posts).toEqual([]);
+  });
+
+  it('drops every workspace a Mac registered when its socket closes', async () => {
+    const hub = new SlackRelayHub({
+      authTest: async (token) => ({
+        ok: true,
+        team_id: token.split('-')[1],
+        user_id: token.startsWith('xoxp-') ? 'Umatt' : 'Bbot',
+      }),
+    });
+    const both = fakeSocket();
+    for (const team of ['T1', 'T2']) {
+      await hub.register(both.socket, team, 'Umatt', 'dev', 'Personal', `xoxb-${team}`, `xoxp-${team}`);
+    }
+    hub.routeEvent(dm('to the first workspace'));
+    const [event] = events(both);
+    await hub.handleClientMessage(both.socket, { type: 'claim', eventId: event.eventId });
+    expect(JSON.parse(both.sent.at(-1)!).type).toBe('claim_ok');
+    hub.detachSocket(both.socket);
+    expect(hub.listSessions()).toEqual([]);
+  });
+
+  it('forgets held messages when the workspace removes the app', async () => {
+    const { hub } = holdingHub();
+    hub.routeEvent(dm('gone'));
+    hub.uninstallTeam('T1');
+    expect(texts(await mac(hub, 'Personal'))).toEqual([]);
   });
 });

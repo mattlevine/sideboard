@@ -50,7 +50,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <article style="max-width:720px;margin:0 auto;padding:56px 40px 110px">
 <span style="display:inline-flex;align-items:center;padding:5px 15px;border-radius:999px;background:rgba(15,126,212,.16);color:#7cbcf0;font-size:12.5px;letter-spacing:.04em">Privacy</span>
 <h1 style="font-weight:700;font-size:44px;line-height:1.1;letter-spacing:-.02em;margin:18px 0 8px;color:#edf0f3">Privacy policy</h1>
-<p style="margin:0;color:#8b949c;font-size:14px">Last updated 8 November 2026. Sideboard is a local Mac app plus a phone relay at <code>relay.sideboard.build</code>.</p>
+<p style="margin:0;color:#8b949c;font-size:14px">Last updated 23 December 2026. Sideboard is a local Mac app plus a relay at <code>relay.sideboard.build</code> for your phone and Slack.</p>
 
 <h2>What this covers</h2>
 <p>This policy describes data handled by the Sideboard desktop and CLI on your computer, the Sideboard phone app, and the hosted relay. The marketing site at www.sideboard.build does not require an account.</p>
@@ -59,19 +59,20 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <ul>
 <li><strong>On your Mac.</strong> This Mac’s name, a host secret used to register with the relay, thread/worktree metadata, and chat you have with agents. Optional tokens for GitHub, Linear, AbleTime, Vercel, and Supabase, and the values of MCP servers you register, also live in the encrypted vault on disk — not in the renderer or in git. Slack workspace tokens from Settings → Collaboration stay in that same vault.</li>
 <li><strong>On your phone.</strong> The pairing session for each Mac you connect (device name and a session token), stored on the phone so you can pick a desktop later.</li>
-<li><strong>Through the relay.</strong> A routing token so the relay can attach the socket, plus the handshake and ciphertext. Prompt text and the phone token stay inside those frames. Signing the Mac in uses your git host (GitHub today): Sideboard stores that GitHub user id, the email GitHub returns, and a hash of each Mac’s host secret. The relay does not receive git repos, vault tokens, or VPN-only traffic.</li>
+<li><strong>Phone traffic through the relay.</strong> A routing token so the relay can attach the socket, plus the handshake and ciphertext. Prompt text and the phone token stay inside those frames. Signing the Mac in uses your git host (GitHub today): Sideboard stores that GitHub user id, the email GitHub returns, and a hash of each Mac’s host secret. The relay does not receive git repos, vault tokens, or VPN-only traffic.</li>
+<li><strong>Slack messages through the relay.</strong> When you DM or @mention <strong>@Sideboard</strong>, Slack sends the message to the relay, which passes it to your Mac. Unlike phone traffic, this text is not end-to-end encrypted, so the relay can read it. If none of your Macs is online, the relay holds the message, with its Slack user, channel, and timestamp ids, until one of them takes it or for 24 hours, whichever comes first. It holds at most 20 messages per person.</li>
 <li><strong>On the marketing site.</strong> www.sideboard.build loads Google Tag Manager (<code>GTM-WHGVCBFR</code>), which sends page views to Google Analytics. Google may receive the page URL, a rough location, and device information, and may set cookies. That data is handled under <a href="https://policies.google.com/privacy">Google’s privacy policy</a>.</li>
 <li><strong>We do not</strong> sell message text. We do not use it to train Sideboard models — Sideboard does not host a model.</li>
 </ul>
 
 <h2>How it is used</h2>
-<p>Phone message text is delivered to the Sideboard orchestrator on the Mac you picked so you can drive agents from the phone. Agents you installed (Claude Code, Codex, OpenCode, Cursor, and others) may send that prompt text to the model provider <em>you</em> configured. Those providers have their own policies. Sideboard does not retain a product-side copy of those messages after they are handed to your Mac.</p>
+<p>Phone message text is delivered to the Sideboard orchestrator on the Mac you picked so you can drive agents from the phone. Agents you installed (Claude Code, Codex, OpenCode, Cursor, and others) may send that prompt text to the model provider <em>you</em> configured. Those providers have their own policies. Sideboard does not retain a product-side copy of phone or Slack messages after they are handed to your Mac.</p>
 
 <h2>Where it lives and how long</h2>
 <ul>
 <li><strong>Your Mac</strong> — until you uninstall Sideboard or delete the local data directory.</li>
 <li><strong>Your phone</strong> — until you forget that desktop in the app or delete the app.</li>
-<li><strong>Relay</strong> — the GitHub sign-in and each registered Mac stay on a volume so a restart keeps them. Live phone sockets stay in memory; a restart drops that connection and the phone pairs again. The relay does not store prompt text.</li>
+<li><strong>Relay</strong> — the GitHub sign-in and each registered Mac stay on a volume so a restart keeps them. Live phone sockets stay in memory; a restart drops that connection and the phone pairs again. The relay writes no prompt or message text to disk. The one thing it holds is a Slack message sent while none of your Macs is online: in memory, until a Mac takes it or for 24 hours. A relay restart discards it, and removing the Slack app from the workspace does too.</li>
 </ul>
 
 <h2>Access, transfer, and deletion</h2>
@@ -79,7 +80,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <p>To request access, export, or deletion of data Sideboard still holds (for example a leftover vault file, or a question about relay logs), email <a href="mailto:support@sideboard.build">support@sideboard.build</a>. That address is enough; you do not need another account. We will respond within two business days. For GDPR/CCPA-style deletion requests, say so in the email.</p>
 
 <h2>Contact</h2>
-<p>Slack posts and replies are message text between this Mac and the workspace you connected. They are not used to train models. See <a href="/slack/">Slack</a>.</p>
+<p>Slack replies and posts go from your Mac to the workspace you connected. Messages you send <strong>@Sideboard</strong> reach your Mac through the relay, as described above. Neither is used to train models. See <a href="/slack/">Slack</a>.</p>
 <p>Privacy and data requests: <a href="mailto:support@sideboard.build">support@sideboard.build</a>. Also see <a href="/support/">Support</a> and <a href="/docs/remote/">how the phone app pairs</a>.</p>
 </article>
 <footer class="foot">

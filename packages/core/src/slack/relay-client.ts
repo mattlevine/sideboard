@@ -270,7 +270,8 @@ function connectSession(
         send(ws, { type: 'claim', eventId: msg.eventId });
         // Older relays never answer claim_ok. Handle the event if no reply
         // arrives — but only until this relay proves it answers claims.
-        if (!relayAnswersClaims) {
+        // A held message came from a relay that answers claims: wait for it, so it runs once.
+        if (!relayAnswersClaims && !msg.message.held) {
           const eventId = msg.eventId;
           const timer = setTimeout(() => {
             fallbackTimers.delete(eventId);
