@@ -128,6 +128,11 @@ export type WaitForTurnToolResult = {
   /** Last finished agent turn tokens + costUsd when reported. Null while stillRunning. costUsd is this turn; sessionCostUsd is the provider session total when present. */
   usage: TokenUsage | null;
   /**
+   * Ms since the child chat's first prompt, as of this result. Omitted on older
+   * fixtures; live results always set it (null before a first prompt).
+   */
+  sinceFirstPromptMs?: number | null;
+  /**
    * Why the child is waiting on a person. Omitted on older fixtures;
    * live results always set it (null when not blocked).
    */
@@ -159,6 +164,7 @@ export function waitForTurnToolResult(input: {
   progress: string | null;
   lastActivityAt: string | null;
   usage?: TokenUsage | null;
+  sinceFirstPromptMs?: number | null;
   blockedReason?: string | null;
   blockedSource?: AgentBlockSource | null;
 }): WaitForTurnToolResult {
@@ -175,6 +181,7 @@ export function waitForTurnToolResult(input: {
   return {
     ...input,
     usage: input.usage ?? null,
+    sinceFirstPromptMs: input.sinceFirstPromptMs ?? null,
     blockedReason,
     blockedSource: blockedReason ? input.blockedSource ?? null : null,
     failureClass,
@@ -208,6 +215,7 @@ export async function waitForTurnUntilNews(
     progress: r.progress,
     lastActivityAt: r.lastActivityAt,
     usage: r.usage,
+    sinceFirstPromptMs: r.sinceFirstPromptMs,
     blockedReason: r.blockedReason,
     blockedSource: r.blockedSource,
   });
