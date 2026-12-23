@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CompletionCheck, EvidencePair, EvidenceShot } from '@sideboard-ai/core';
 import { relativeAge } from '../lib/chat-preview-model';
+import { completionCheckView } from '../lib/home-board';
 import { ImageOverlay, MarkdownImage } from './MarkdownImage';
 
 /** `review-tab` → `Review tab`. */
@@ -58,53 +59,11 @@ function ProofShot({
   );
 }
 
-type CheckTone = 'pending' | 'ok' | 'warn' | 'err';
-
-/** Title, tone, and one line on what happens next, per check status. */
-export function completionCheckSummary(check: CompletionCheck): {
-  title: string;
-  tone: CheckTone;
-  note: string | null;
-} {
-  const against = check.criteria === 'goal' ? 'Goal' : 'Done-when';
-  const of = `${check.sendBacks} of ${check.sendBackLimit}`;
-  switch (check.status) {
-    case 'checking':
-      return {
-        title: `Checking the PR against its ${against}`,
-        tone: 'pending',
-        note: check.sendBacks > 0 ? `After send-back ${of}.` : null,
-      };
-    case 'met':
-      return { title: `${against} met`, tone: 'ok', note: null };
-    case 'sent_back':
-      return {
-        title: `${against} not met`,
-        tone: 'warn',
-        note: `Sent back to the worker (${of}). Checked again when that turn ends.`,
-      };
-    case 'limit':
-      return {
-        title: `${against} not met`,
-        tone: 'err',
-        note: `Sent back ${of}. Left for you.`,
-      };
-    case 'error':
-      return { title: 'Completion check did not run', tone: 'err', note: check.error ?? null };
-  }
-}
+export { completionCheckSummary } from '../lib/home-board';
 
 /** The PR's completion check against the workspace brief: verdict, misses, attempts. */
 export function CompletionVerdict({ check, now }: { check: CompletionCheck; now: number }) {
-  const { title, tone, note } = completionCheckSummary(check);
-  const meta = [
-    check.checker && check.status !== 'error' ? `Checked by ${check.checker}` : null,
-    check.attempts > 0 ? `${check.attempts} ${check.attempts === 1 ? 'check' : 'checks'}` : null,
-    check.status === 'met' && check.sendBacks > 0
-      ? `${check.sendBacks} ${check.sendBacks === 1 ? 'send-back' : 'send-backs'}`
-      : null,
-  ].filter(Boolean);
-  const misses = check.status === 'met' ? [] : check.misses;
+  const { title, tone, note, misses, meta } = completionCheckView(check);
   return (
     <section className={`proof-check is-${tone}`} aria-label="Completion check">
       <header className="proof-check-head">
@@ -120,7 +79,7 @@ export function CompletionVerdict({ check, now }: { check: CompletionCheck; now:
           ))}
         </ul>
       ) : null}
-      {meta.length > 0 ? <p className="proof-check-meta">{meta.join(' · ')}</p> : null}
+      {meta ? <p className="proof-check-meta">{meta}</p> : null}
     </section>
   );
 }

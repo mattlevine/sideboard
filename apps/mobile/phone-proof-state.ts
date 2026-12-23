@@ -90,6 +90,7 @@ export function usePhoneProof(send: (payload: object) => void, chatId: () => str
       // Also a late ack after a timeout: the note did arrive.
       setAnswer({ ...current, status: 'sent', error: undefined });
       if (current.kind === 'send-back') draftRef.current = '';
+      if (proofRef.current?.check?.sendBack) request(); // the Mac has it now: the verdict says so
       return true;
     }
     if (record.op !== 'error') return false;

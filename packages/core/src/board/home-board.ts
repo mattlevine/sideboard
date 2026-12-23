@@ -249,6 +249,7 @@ export { needsYouReviewRows } from './needs-you-review-rows.js';
 
 export { issueBlockedByIds, issueBlockedLabel } from './issue-blocked-view.js';
 export * from './attention.js';
+export * from './completion-view.js';
 
 export {
   isPersonNeedsYouSource,
@@ -292,7 +293,7 @@ export type NeedsYouChat<T extends { id: string }> = {
   thread: T;
   /** Its attention state: Needs you lists chats that need input or failed. */
   attention: NeedsYouAttention;
-  /** Why (ask_user, plan, permission, decision, error, ci, turn, review_requested). */
+  /** Why (ask_user, plan, permission, decision, error, ci, done_when, turn, review_requested). */
   source: AttentionCause;
   reason: string;
   at: string;
@@ -331,7 +332,7 @@ type NeedsYouThread = Pick<
   Thread,
   'id' | 'title' | 'status' | 'sourceType' | 'repoPath' | 'parentThreadId' | 'createdAt' | 'quotaContinuationIds'
   | 'agentBlock' | 'dismissedQuestionSignature' | 'lastError' | 'updatedAt' | 'subOrchestrator'
-  | 'prUrl' | 'prState' | 'prChecksFailed' | 'worktreePath' | 'reviewRequestedBy' | 'prOwnerThreadId'
+  | 'prUrl' | 'prState' | 'prChecksFailed' | 'worktreePath' | 'reviewRequestedBy' | 'prOwnerThreadId' | 'completionCheck'
 > & {
   messages?: Thread['messages'];
 };

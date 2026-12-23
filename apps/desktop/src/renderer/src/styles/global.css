@@ -12961,6 +12961,11 @@ body:has(.update-banner) .team-toast-stack {
   max-width: 720px;
 }
 
+/* The row's kicker already says how old the verdict is. */
+.needs-you-card .proof-check .proof-pair-age {
+  display: none;
+}
+
 /* Narrow window: the index stacks over the detail. */
 @container (max-width: 640px) {
   .needs-you-inbox {

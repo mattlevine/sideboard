@@ -70,6 +70,7 @@ function chatKey(row: PhoneChatSummary): string {
     // Attention state: a seen mark or a review request changes only this (ready for review ↔ idle).
     row.attention ?? '',
     row.needsYou ? '1' : '0',
+    row.proof ? '1' : '0', // unmet Done-when: a tap opens Proof
     row.blockedReason ?? '',
     // Why it failed or stopped: a stop_chat reason can land on a chat already `stopped`.
     row.lastError ?? '',

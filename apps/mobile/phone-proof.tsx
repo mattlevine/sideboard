@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useMacImage } from './media-cache';
+import { PhoneProofVerdict } from './phone-proof-verdict';
 import type { PhoneProofTab } from './phone-proof-state';
 import {
   PROOF_SIDES,
@@ -16,6 +17,8 @@ import { palette, styles as shared } from './styles';
 
 /** Pairs whose images load as soon as the tab opens. Older pairs wait for a tap (each image crosses the relay). */
 const AUTOLOAD_PAIRS = 3;
+/** How often an open tab re-asks while the Mac's completion check can still change. */
+const CHECK_POLL_MS = 15_000;
 
 /** What a frame shows while there is no image to draw. */
 function shotStatus(path: string | undefined, url: string | null | undefined, missing: boolean, load: boolean, stalled: boolean): string {
@@ -155,8 +158,10 @@ function ProofCompare({
 }
 
 /**
- * Proof tab: the workspace's before/after captures, newest first, with Approve and Send back.
- * Both are prompts to this chat, sent only after a full pair drew here, naming the pairs seen.
+ * Proof tab: the completion verdict, then the workspace's before/after captures, newest first,
+ * with Approve and Send back. Both are prompts to this chat, sent only after a full pair drew
+ * here, naming the pairs seen. A verdict left to the person is the exception: Send back carries
+ * its misses, so it needs no capture.
  * Render it with `key={proofEvidenceKey(...)}`: another chat or a new capture set starts fresh.
  */
 export function PhoneProofPane({
@@ -180,12 +185,21 @@ export function PhoneProofPane({
   };
   const [writing, setWriting] = useState(() => Boolean(draftRef.current));
   const onSeen = (path: string) => setSeen((prev) => (prev.has(path) ? prev : new Set(prev).add(path)));
+  const check = proof?.check;
+  const pending = check?.status === 'checking' || check?.status === 'sent_back';
+  const request = useRef(tab.request);
+  request.current = tab.request;
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setInterval(() => request.current(), CHECK_POLL_MS);
+    return () => clearInterval(timer);
+  }, [pending]);
 
-  if (!proof || (proof.loading && proof.pairs.length === 0)) {
+  if (!proof || (proof.loading && proof.pairs.length === 0 && !proof.check)) {
     return <Text style={styles.note}>Loading…</Text>;
   }
   if (proof.note) return <Text style={styles.note}>{proof.note}</Text>;
-  if (proof.pairs.length === 0) {
+  if (proof.pairs.length === 0 && !check) {
     return (
       <View style={styles.empty}>
         <Text style={styles.emptyTitle}>No before and after captures yet</Text>
@@ -199,17 +213,20 @@ export function PhoneProofPane({
 
   const chatId = proof.chatId;
   const seenPairs = seenProofPairs(proof.pairs, seen);
-  const gate = proofGateReason(proof.pairs, seen);
+  const unmet = check?.sendBack ? check : undefined;
+  const hasPairs = proof.pairs.length > 0;
+  const gate = hasPairs ? proofGateReason(proof.pairs, seen) : null;
   const gated = Boolean(gate);
   const sending = answer?.status === 'sending';
-  const sendBack = proofSendBackText(seenPairs, draft);
-  const sendBackOff = !sendBack || sending || gated;
+  const sendBack = proofSendBackText(seenPairs, draft, unmet);
+  const sendBackGated = gated && !unmet;
+  const sendBackOff = !sendBack || sending || sendBackGated;
   const answerWith = (kind: 'approve' | 'send-back', text: string) => {
-    if (!text || gate || sending) return;
+    if (!text || (kind === 'approve' ? gated : sendBackGated) || sending) return;
     onAnswer(chatId, text, { sendId: tab.beginAnswer(kind, chatId, text) });
   };
 
-  let bar;
+  let bar = null;
   if (answer?.status === 'sent') {
     bar = <Text style={styles.sent}>{answer.kind === 'approve' ? 'Approved. Sent to the chat.' : 'Sent back to the chat.'}</Text>;
   } else if (sending && answer.kind === 'approve') {
@@ -222,7 +239,7 @@ export function PhoneProofPane({
           value={draft}
           onChangeText={setDraft}
           editable={!sending}
-          placeholder="What should change?"
+          placeholder={unmet ? 'Add a note (optional)' : 'What should change?'}
           placeholderTextColor={palette.muted}
           multiline
           autoFocus={!sending}
@@ -250,29 +267,31 @@ export function PhoneProofPane({
         </View>
       </>
     );
-  } else {
+  } else if (hasPairs || unmet) {
     bar = (
       <View style={shared.decisionRow}>
         <Pressable
-          style={[shared.decision, gated && styles.off]}
-          disabled={gated}
+          style={[shared.decision, sendBackGated && styles.off]}
+          disabled={sendBackGated}
           onPress={() => setWriting(true)}
           accessibilityRole="button"
           accessibilityLabel="Send back with a note"
-          accessibilityState={{ disabled: gated }}
+          accessibilityState={{ disabled: sendBackGated }}
         >
           <Text style={[shared.optionLabel, shared.decisionDenyText]}>Send back</Text>
         </Pressable>
-        <Pressable
-          style={[shared.decision, shared.decisionAllow, gated && styles.off]}
-          disabled={gated}
-          onPress={() => answerWith('approve', proofApproveText(seenPairs))}
-          accessibilityRole="button"
-          accessibilityLabel="Approve the UI change"
-          accessibilityState={{ disabled: gated }}
-        >
-          <Text style={[shared.optionLabel, shared.decisionAllowLabel]}>Approve</Text>
-        </Pressable>
+        {hasPairs ? (
+          <Pressable
+            style={[shared.decision, shared.decisionAllow, gated && styles.off]}
+            disabled={gated}
+            onPress={() => answerWith('approve', proofApproveText(seenPairs))}
+            accessibilityRole="button"
+            accessibilityLabel="Approve the UI change"
+            accessibilityState={{ disabled: gated }}
+          >
+            <Text style={[shared.optionLabel, shared.decisionAllowLabel]}>Approve</Text>
+          </Pressable>
+        ) : null}
       </View>
     );
   }
@@ -280,6 +299,8 @@ export function PhoneProofPane({
   return (
     <View style={styles.fill}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.list}>
+        {check ? <PhoneProofVerdict check={check} /> : null}
+        {hasPairs ? null : <Text style={styles.note}>No before and after captures for this chat.</Text>}
         {proof.pairs.map((pair, index) => {
           const id = `${pair.label}:${pair.at}`;
           const load = index < AUTOLOAD_PAIRS || loaded.has(id);
@@ -312,15 +333,19 @@ export function PhoneProofPane({
           );
         })}
       </ScrollView>
-      <View style={styles.bar}>
-        {answer?.status === 'failed' ? (
-          <Text style={styles.error} accessibilityRole="alert">
-            {answer.error}
-          </Text>
-        ) : null}
-        {gate && answer?.status !== 'sent' ? <Text style={styles.reason}>{gate}</Text> : null}
-        {bar}
-      </View>
+      {bar ? (
+        <View style={styles.bar}>
+          {answer?.status === 'failed' ? (
+            <Text style={styles.error} accessibilityRole="alert">
+              {answer.error}
+            </Text>
+          ) : null}
+          {gate && answer?.status !== 'sent' ? (
+            <Text style={styles.reason}>{unmet ? 'Load a pair’s before and after to approve.' : gate}</Text>
+          ) : null}
+          {bar}
+        </View>
+      ) : null}
       {comparing ? (
         <ProofCompare
           chatId={chatId}

@@ -110,6 +110,13 @@ describe('what a notification says', () => {
       ]),
     ).toEqual({ title: 'A', body: 'Which?', chatId: 'a' });
     expect(composeNotice([])).toBeNull();
+    // Failing CI and an unmet Done-when arrive together: the one Needs you shows is the one said.
+    expect(
+      composeNotice([
+        { chatId: 'a', kind: 'failed', place: 'A', text: 'CI failed' },
+        { chatId: 'a', kind: 'needs_input', place: 'A', text: 'No test covers it.' },
+      ]),
+    ).toEqual({ title: 'A', body: 'No test covers it.', chatId: 'a' });
   });
 });
 

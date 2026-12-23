@@ -68,7 +68,7 @@ import {
   phoneFollowUpQueues,
   waitForPhoneTurn,
 } from './phone-turn.js';
-import { recordPersonSend } from '../store/person-send.js';
+import { answerCompletionLimit, recordPersonSend } from '../store/person-send.js';
 import { createCloudFromPhone } from './phone-cloud-create.js';
 
 export { REMOTE_STOPPED_REPLY };
@@ -450,9 +450,9 @@ function handlePhoneControl(
 
   const chatId = cmd.chatId;
   const existing = readPhoneThread(chatId);
-  // The prompt reached this Mac. A missing chat answers with an error for it instead.
   if (existing && cmd.sendId) emitControl(opts, { op: 'received', chatId, sendId: cmd.sendId });
   if (existing && cmd.sendId && !takePhoneSendId(chatId, cmd.sendId)) return; // a retry after a lost ack: acked, not run twice
+  if (existing) answerCompletionLimit(chatId); // their turn is taken, even if it waits in the queue
   // Queue keeps the in-flight waiter. This prompt starts after that reply.
   if (phoneFollowUpQueues(existing?.status)) {
     deliverPhoneTurn(opts, chatId);

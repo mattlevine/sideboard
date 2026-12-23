@@ -1,6 +1,7 @@
 import { lastAssistantMessageText } from '../agents/message-parts.js';
 import { resolveOrchestratorAncestor, type AncestorNode } from '../orchestrator/orchestrator-ancestor.js';
 import type { AgentBlockSource } from '../types/agent-block.js';
+import type { CompletionCheck } from '../types/completion-check.js';
 import type { MessagePart, Thread } from '../types/thread.js';
 import { REVIEW_TAB_TITLE } from '../review/review-write-gate.js';
 import { personNeedsYouBlock } from './agent-block-view.js';
@@ -45,6 +46,7 @@ export type AttentionCause =
   | Exclude<AgentBlockSource, 'reported'>
   | 'error'
   | 'ci'
+  | 'done_when'
   | 'turn'
   | 'review_requested'
   | 'running'
@@ -76,6 +78,7 @@ export type AttentionThread = Pick<
   | 'prState'
   | 'prChecksFailed'
   | 'stop'
+  | 'completionCheck'
 > & {
   messages?: Array<{ role: string; ts?: string; text?: string; origin?: string; parts?: MessagePart[] }>;
 };
@@ -94,6 +97,12 @@ export type AttentionContext = {
    * Omitted: this chat is the owner (a workspace with one chat).
    */
   prOwner?: boolean;
+  /**
+   * `false`: ignore the completion check's verdict. The notification watch reads
+   * states this way and alerts on the verdict by its own key (`doneWhenAlertNotes`),
+   * so a later question or failure on that chat is still a change.
+   */
+  doneWhen?: boolean;
 };
 
 /** Collapse whitespace so a reason fits on one line. */
@@ -184,6 +193,21 @@ export function hasUnseenTurn(thread: AttentionThread, seenAt: string | null | u
 }
 
 /**
+ * The completion check gave up on this chat's open pull request and left it to
+ * the person: a `limit` verdict on the worker chat that they have not sent a
+ * turn to since. Merged or closed ends it. `error` never counts (Proof only).
+ */
+export function unmetDoneWhen(
+  thread: Pick<AttentionThread, 'id' | 'status' | 'prUrl' | 'prState' | 'completionCheck'>,
+): CompletionCheck | null {
+  const check = thread.completionCheck;
+  if (!check || check.status !== 'limit' || check.answeredAt) return null;
+  if (check.workerThreadId !== thread.id || thread.status === 'archived') return null;
+  if (!isOpenPrState(thread.prUrl, thread.prState)) return null;
+  return prIdentity(thread.prUrl) === prIdentity(check.prUrl) ? check : null;
+}
+
+/**
  * The attention state of one chat. First match wins:
  *
  * 1. `done`: archived.
@@ -193,14 +217,17 @@ export function hasUnseenTurn(thread: AttentionThread, seenAt: string | null | u
  * 3. `failed`: the agent stopped with an error (`status` error / broken),
  *    or its process died (`stopped` with a `crash` stop record). An
  *    intentional stop (`stop.kind` 'stop') is not a failure.
- * 4. `working`: running or queued.
- * 5. `failed`: the open pull request's CI is failing (`prChecksFailed`),
+ * 4. `needs_input`: an unanswered `limit` completion verdict on the open pull
+ *    request ({@link unmetDoneWhen}). Above working: only the person's own
+ *    turn answers it.
+ * 5. `working`: running or queued.
+ * 6. `failed`: the open pull request's CI is failing (`prChecksFailed`),
  *    on the workspace's PR owner only (`ctx.prOwner`). Its other chats keep
  *    the quiet PR label.
- * 6. `done`: the pull request merged or closed.
- * 7. `ready_for_review`: your review is requested on its pull request, or
+ * 7. `done`: the pull request merged or closed.
+ * 8. `ready_for_review`: your review is requested on its pull request, or
  *    the latest finished turn is unseen (see {@link hasUnseenTurn}).
- * 8. `idle`.
+ * 9. `idle`.
  */
 export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {}): ChatAttention {
   if (thread.status === 'archived') return { attention: 'done', cause: 'archived', reason: '', at: thread.updatedAt };
@@ -216,6 +243,12 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
   if (thread.status === 'stopped' && thread.stop?.kind === 'crash') {
     const reason = thread.stop.reason?.trim() || thread.lastError?.trim() || '';
     return { attention: 'failed', cause: 'error', reason: attentionOneLine(reason || 'The agent process died'), at: thread.stop.at || thread.updatedAt };
+  }
+
+  const unmet = ctx.doneWhen === false ? null : unmetDoneWhen(thread);
+  if (unmet) {
+    const reason = attentionOneLine(unmet.misses[0] || 'Done-when not met');
+    return { attention: 'needs_input', cause: 'done_when', reason, at: unmet.at };
   }
 
   if (thread.status === 'running' || thread.status === 'queued') {

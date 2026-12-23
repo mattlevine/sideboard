@@ -1,9 +1,10 @@
-import type { Thread } from '@sideboard-ai/core';
+import type { CompletionCheck, Thread } from '@sideboard-ai/core';
 import {
   ATTENTION_LABEL,
   ATTENTION_ORDER,
   chatAttention,
   type Attention,
+  type AttentionCause,
   type ChatAttention,
 } from './home-board';
 import { isPrOwnerChat } from './pr-owner-chats';
@@ -149,4 +150,25 @@ export function orgCardAttention(
   reason?: string | null,
 ): Pick<ChatAttention, 'attention' | 'cause' | 'reason'> {
   return { attention: ORG_CARD_ATTENTION[status], cause: status === 'running' ? 'running' : 'none', reason: reason?.trim() ?? '' };
+}
+
+/** What kind of thing a Needs you row is, inside its group (the group says the state). */
+export function needsYouKindLabel(source: AttentionCause, check?: Pick<CompletionCheck, 'criteria'> | null): string {
+  switch (source) {
+    case 'permission':
+      return 'Permission';
+    case 'plan':
+      return 'Plan';
+    case 'ask_user':
+      return 'Question';
+    case 'decision':
+      return 'Decision';
+    case 'ci':
+      // The pull request label's words (docs/system/attention.md); the row does not repeat them below.
+      return 'CI failing';
+    case 'done_when':
+      return check?.criteria === 'goal' ? 'Goal' : 'Done-when';
+    default:
+      return 'Error';
+  }
 }

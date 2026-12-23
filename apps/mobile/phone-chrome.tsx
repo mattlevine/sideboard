@@ -45,6 +45,8 @@ export type PhoneChat = {
   needsYou?: boolean;
   orchestrator?: boolean;
   blockedReason?: string;
+  /** Needs you for an unmet Done-when: opening lands on the Proof tab. */
+  proof?: boolean;
   ask?: PhoneListAsk;
   permission?: PhonePermission | null;
   plan?: PhoneListPlan;

@@ -1,5 +1,5 @@
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
-import { personGitButtonText, recordPersonSyncEvent } from '../store/orchestrator-sync.js';
+import { recordPersonGitButton } from '../store/person-send.js';
 import type { PhoneControlReply, PhoneControlRequest } from './phone-chats.js';
 import { readPhoneThread } from './phone-chats.js';
 import { readPhoneHeader } from './phone-header.js';
@@ -17,7 +17,7 @@ export function dispatchPhoneWorkspace(
 ): void {
   const fail = (err: unknown) => emit({ op: 'error', chatId: cmd.chatId, message: phoneError(err) });
   if (cmd.op === 'git') {
-    recordPersonSyncEvent(readPhoneThread(cmd.chatId), personGitButtonText(cmd.action));
+    recordPersonGitButton(readPhoneThread(cmd.chatId), cmd.action);
     void getOrchestrator().askGit(cmd.chatId, cmd.action).then((tab) => publishOpened(tab.id)).catch(fail);
     return;
   }

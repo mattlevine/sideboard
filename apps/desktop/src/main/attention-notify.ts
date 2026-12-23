@@ -56,7 +56,8 @@ export function noticeText(thread: Thread, kind: AttentionNote['kind']): string 
     if (question) return attentionOneLine(question, 160);
   }
   if (kind === 'finished') return attentionOneLine(latestAgentReplyText(thread), 160) || 'Finished';
-  const state = chatAttention(thread);
+  // A failed note is about the error or CI, never the completion verdict.
+  const state = chatAttention(thread, { doneWhen: kind !== 'failed' });
   // An error event can arrive before the store records the error.
   if (kind === 'failed' && state.attention !== 'failed') return attentionOneLine(failureReason(thread), 160);
   return attentionOneLine(state.reason || (kind === 'failed' ? 'Failed' : 'Needs input'), 160);
@@ -75,8 +76,8 @@ export function composeNotice(items: NoticeItem[]): DesktopNotice | null {
   const unique = new Map<string, NoticeItem>();
   for (const item of items) {
     const prior = unique.get(item.chatId);
-    // A needs-input or failed note outranks a finish for the same chat.
-    if (!prior || prior.kind === 'finished') unique.set(item.chatId, item);
+    // For one chat: needs input, then failed (an unmet Done-when beside failing CI), then finished.
+    if (!prior || prior.kind === 'finished' || (prior.kind === 'failed' && item.kind === 'needs_input')) unique.set(item.chatId, item);
   }
   const list = [...unique.values()];
   if (list.length === 0) return null;
