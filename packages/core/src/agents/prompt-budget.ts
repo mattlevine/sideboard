@@ -37,6 +37,7 @@ import { formatViewerContextDirective, formatViewerContextReminder } from '../st
 import { formatEnvDirective, formatEnvReminder } from '../store/env-vars.js';
 import { formatCursorGitDirective, formatEntireGitDirective } from './forge-git-directives.js';
 import { PLAN_MODE_OFF_INSTRUCTION } from './types.js';
+import { completionCheckPrompt, sendBackPrompt } from '../review/completion-check.js';
 import {
   formatArtifactDirective,
   formatClaudeSubagentReminder,
@@ -66,6 +67,8 @@ import {
  * theme contract. Lowered 2026-12-19 (Now 5 slice 3) after rewriting the tool
  * descriptions and the coordinator AGENTS.md as what each does, or goal, why,
  * and done; the total is now under half the 2026-12-14 baseline of 14,163.
+ * completion-check.* added 2026-12-21 (Now 4): the one-shot checker's
+ * instructions and the turn that sends its misses back to the worker.
  */
 export const PROMPT_WORD_BUDGETS = {
   'coordinator.agents-md': 696,
@@ -94,6 +97,8 @@ export const PROMPT_WORD_BUDGETS = {
   'env.reminder': 15,
   'plan-mode-off.reminder': 29,
   'tool-descriptions': 4098,
+  'completion-check.prompt': 99,
+  'completion-check.send-back': 34,
 } as const satisfies Record<string, number>;
 
 export type PromptSurfaceId = keyof typeof PROMPT_WORD_BUDGETS;
@@ -144,6 +149,9 @@ const ORCH_ID = '00000000-0000-4000-8000-000000000001';
  * - viewer-context.*: a one-line account context, no project context.
  * - env.*: project `app`. plan-mode-off.reminder: every turn with Plan off.
  * - tool-descriptions: see {@link renderToolDescriptions}.
+ * - completion-check.prompt: the checker's instructions and section labels, a
+ *   one-line Done-when and brief, no captures, empty diff (inputs are the PR's).
+ *   completion-check.send-back: one miss.
  */
 export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
   const agentsMd = readFileSync(
@@ -204,6 +212,13 @@ export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
     'env.reminder': formatEnvReminder('app'),
     'plan-mode-off.reminder': PLAN_MODE_OFF_INSTRUCTION,
     'tool-descriptions': renderToolDescriptions().text,
+    'completion-check.prompt': completionCheckPrompt({
+      brief: 'Fix the login redirect.',
+      criteria: { source: 'done-when', text: 'Login returns to the page it came from.' },
+      diff: '',
+      captures: [],
+    }),
+    'completion-check.send-back': sendBackPrompt(['No test covers the redirect.'], 1),
   };
 }
 

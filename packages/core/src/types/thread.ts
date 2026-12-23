@@ -236,7 +236,7 @@ export interface Thread extends PrAlertFields {
   externalHost?: import('./external-host.js').ExternalOrchestratorHost | null;
   /** Orchestrators: notes from note_orchestrator ride its next turn reminder, never start one (orchestrator/peer-notes.ts). */
   peerNotes?: import('./peer-note.js').PeerNote[];
-  mcpAppModelContext?: string | null;
+  mcpAppModelContext?: string | null; completionCheck?: import('./completion-check.js').CompletionCheck | null; // PR vs brief Done-when, every chat in the checkout (review/completion-check.ts)
 }
 
 export interface CreateChatTabInput {

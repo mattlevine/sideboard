@@ -1507,7 +1507,7 @@ export function RightSidebar({
             </button>
             <button
               type="button"
-              className={upper === 'changes' ? 'active' : ''}
+              className={upper === 'changes' ? 'right-tab-elastic active' : 'right-tab-elastic'}
               onClick={() => setUpper('changes')}
               title={changeCount ? `Changes (${changeCount})` : 'Changes'}
             >
@@ -1516,19 +1516,19 @@ export function RightSidebar({
             </button>
             <button
               type="button"
-              className={upper === 'checks' ? 'active' : ''}
+              className={upper === 'checks' ? 'right-tab-elastic active' : 'right-tab-elastic'}
               onClick={() => setUpper('checks')}
               title={checksTabLabel}
             >
               <span className="tab-full">{checksTabLabel}</span>
               <span className="tab-short">{checksTabShort}</span>
             </button>
-            {evidence.length > 0 || upper === 'proof' ? (
+            {evidence.length > 0 || thread.completionCheck || upper === 'proof' ? (
               <button
                 type="button"
                 className={upper === 'proof' ? 'active' : ''}
                 onClick={() => setUpper('proof')}
-                title="Before and after captures of the window under test"
+                title="The completion check, and before and after captures of the window under test"
               >
                 <span className="tab-full">Proof{evidence.length ? ` ${evidence.length}` : ''}</span>
                 <span className="tab-short">Proof</span>
@@ -1783,7 +1783,9 @@ export function RightSidebar({
             </>
           )}
 
-          {upper === 'proof' && <ProofPanel pairs={evidence} threadId={thread.id} />}
+          {upper === 'proof' && (
+            <ProofPanel pairs={evidence} threadId={thread.id} check={thread.completionCheck} />
+          )}
 
           {pathRefMenu && onAddReference && (
             <AddReferenceMenu

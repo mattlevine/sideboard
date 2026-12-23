@@ -299,9 +299,15 @@ export function canReuseIdleWorktreeAgentForReview(
   return (from.messages?.length ?? 0) === 0 && (only.messages?.length ?? 0) === 0;
 }
 
+/** The worktree's `.context/brief.md`, trimmed, or null when there is none. */
+export function readTaskBrief(worktreePath: string): string | null {
+  if (!worktreePath?.trim()) return null;
+  return readTextIfPresent(join(worktreePath, CONTEXT_BRIEF_PATH))?.trim() || null;
+}
+
 /** The worktree's `.context/brief.md` as a Review attachment, or null when there is none. */
 export function reviewBriefAttachment(worktreePath: string): ThreadAttachment | null {
-  const raw = readTextIfPresent(join(worktreePath, CONTEXT_BRIEF_PATH))?.trim();
+  const raw = readTaskBrief(worktreePath);
   if (!raw) return null;
   const body = raw.length > BRIEF_MAX_CHARS ? `${raw.slice(0, BRIEF_MAX_CHARS)}\n…(truncated)` : raw;
   return {
