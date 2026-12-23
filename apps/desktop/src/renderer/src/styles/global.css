@@ -9497,6 +9497,24 @@ button.linkish:hover {
   margin-bottom: 0;
 }
 
+/* At the default width the row cannot fit every full label. The two labels that
+   carry counts (Changes, Checks) give way with an ellipsis, full text in their
+   title, so Proof never scrolls out under the pinned Review control. */
+.right-tabs-scroll > button.right-tab-elastic {
+  flex-shrink: 1;
+  min-width: 5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The default 340px panel: a little less padding fits the usual four labels whole. */
+@container right-sidebar (max-width: 420px) {
+  .right-tabs-scroll > button {
+    padding-left: 7px;
+    padding-right: 7px;
+  }
+}
+
 /* Conductor-style action pinned on the right of the Files/Changes/Checks row */
 .right-tabs-review {
   margin-left: 0;

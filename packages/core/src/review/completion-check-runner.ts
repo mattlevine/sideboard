@@ -120,16 +120,42 @@ export async function livePr(worktreePath: string, prUrl: string): Promise<LiveP
 }
 
 /**
+ * A correction turn just pushed: GitHub can take a few seconds to move the PR's
+ * head. Wait (briefly) until the PR's head is this checkout's HEAD, so the
+ * re-check judges the fix, not the commit before it. Gives up quietly: a worker
+ * that did not push is judged on what the PR has.
+ */
+export async function settlePrHead(
+  cwd: string,
+  prUrl: string,
+  lookup: typeof livePr = livePr,
+  opts: { tries?: number; delayMs?: number } = {},
+): Promise<void> {
+  const local = await git(['rev-parse', 'HEAD'], cwd, { reject: false });
+  const head = local.exitCode === 0 ? local.stdout.trim() : '';
+  if (!head) return;
+  const tries = opts.tries ?? 4;
+  for (let i = 0; i < tries; i++) {
+    const pr = await lookup(cwd, prUrl);
+    if (!pr?.headSha || pr.headSha === head) return;
+    if (i < tries - 1) await new Promise((resolve) => setTimeout(resolve, opts.delayMs ?? 3_000));
+  }
+}
+
+/**
  * The PR's diff: `gh pr diff`, else its own base and head (`base...headSha`) when
  * this checkout has the head commit. Never the default branch against HEAD, which
- * is the wrong diff for a stacked PR or unpushed work.
+ * is the wrong diff for a stacked PR or unpushed work. After a correction, first
+ * waits for GitHub to see the push ({@link settlePrHead}).
  */
 export async function prDiff(
   worker: Pick<Thread, 'worktreePath' | 'repoPath'>,
   prUrl: string,
-  lookup: typeof livePr = livePr,
+  opts: { afterCorrection?: boolean; lookup?: typeof livePr; delayMs?: number } = {},
 ): Promise<string> {
   const cwd = worker.worktreePath;
+  const lookup = opts.lookup ?? livePr;
+  if (opts.afterCorrection) await settlePrHead(cwd, prUrl, lookup, { delayMs: opts.delayMs });
   const remote = await gh(['pr', 'diff', prUrl], cwd, { reject: false, timeoutMs: DIFF_TIMEOUT_MS });
   if (remote.exitCode === 0 && remote.stdout.trim()) return remote.stdout;
   const pr = await lookup(cwd, prUrl);

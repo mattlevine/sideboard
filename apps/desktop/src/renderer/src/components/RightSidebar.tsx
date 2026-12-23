@@ -1507,7 +1507,7 @@ export function RightSidebar({
             </button>
             <button
               type="button"
-              className={upper === 'changes' ? 'active' : ''}
+              className={upper === 'changes' ? 'right-tab-elastic active' : 'right-tab-elastic'}
               onClick={() => setUpper('changes')}
               title={changeCount ? `Changes (${changeCount})` : 'Changes'}
             >
@@ -1516,7 +1516,7 @@ export function RightSidebar({
             </button>
             <button
               type="button"
-              className={upper === 'checks' ? 'active' : ''}
+              className={upper === 'checks' ? 'right-tab-elastic active' : 'right-tab-elastic'}
               onClick={() => setUpper('checks')}
               title={checksTabLabel}
             >

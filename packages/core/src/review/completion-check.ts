@@ -178,7 +178,7 @@ export interface CompletionCheckDeps {
   /** Queue a turn on the worker: never steer, never take the composer's staged files. */
   send: (threadId: string, prompt: string) => Promise<unknown>;
   run?: CompletionCheckRunner;
-  diff?: (worker: Thread, prUrl: string) => Promise<string>;
+  diff?: (worker: Thread, prUrl: string, opts: { afterCorrection: boolean }) => Promise<string>;
   checker?: (worker: Thread, chats: Thread[]) => Promise<ReviewAgentRef>;
   /** The PR as GitHub has it now; null when it cannot be read. */
   livePr?: (worktreePath: string, prUrl: string) => Promise<LivePr | null>;
@@ -247,7 +247,7 @@ async function runCheck(
       if (!oneShot(checker)) {
         throw new Error(`The completion check runs on Claude Code or Codex; ${record.checker} has no read-only one-shot mode.`);
       }
-      const diff = await (deps.diff ?? prDiff)(worker, start.prUrl);
+      const diff = await (deps.diff ?? prDiff)(worker, start.prUrl, { afterCorrection: start.sendBacks > 0 });
       const { captures, images } = captureFiles(wt, await listEvidencePairs(wt, EVIDENCE_PAIRS));
       const prompt = completionCheckPrompt({ brief, criteria, diff, captures });
       const readDirs = images.length > 0 ? [join(wt, EVIDENCE_DIR)] : [];
