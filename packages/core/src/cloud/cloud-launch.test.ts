@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { permissionMode } from '../agents/types.js';
 import { workspaceOp } from './client/client-flows.js';
-import { CONNECTOR_PLACEHOLDER } from './sprites/connectors.js';
+import { CONNECTOR_PLACEHOLDER, connectorLaunchEnv, isConnectorRoute } from './sprites/connectors.js';
 import { installSpritesConnectors } from './sprites/serve-sprites.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
@@ -100,9 +100,36 @@ describe('cloud harness launches', { timeout: 30_000 }, () => {
     expect(JSON.stringify(run)).not.toContain(raw);
   });
 
+  it('no project value reaches the Codex command line: not a base URL, not a git config name', async () => {
+    const secret = canary();
+    const run = await launch({
+      agent: 'codex',
+      items: [env('/a', 'OPENAI_BASE_URL', `https://user:${secret}@proxy.example.com/v1`), env('/a', 'OPENAI_API_KEY', 'sk-made-up'), env('/a', 'GIT_CONFIG_KEY_0', `url.https://${secret}@github.com/.insteadOf`)],
+    });
+    expect(run.argv.join(' ')).not.toContain(secret);
+    expect(after(run.argv, '-c').some((c) => c.startsWith('openai_base_url'))).toBe(false);
+    // A key meant for that other address is not handed to Codex, which would send it to OpenAI.
+    expect(run.env.CODEX_API_KEY).toBeUndefined();
+  });
+
   it('a Codex launch with a pushed OPENAI_API_KEY gives Codex the name it reads', async () => {
     const run = await launch({ agent: 'codex', items: [env('/a', 'OPENAI_API_KEY', 'sk-made-up')] });
     expect(run.env.CODEX_API_KEY).toBe('sk-made-up');
     expect(after(run.argv, '-c').some((c) => c.startsWith('openai_base_url'))).toBe(false);
+  });
+});
+
+describe('a Connector route, the one base URL that goes on a command line', () => {
+  it('is what a Connector puts in the launch env', () => {
+    expect(isConnectorRoute('openai', connectorLaunchEnv([{ kind: 'openai', id: 'connO1' }]).env.OPENAI_BASE_URL!)).toBe(true);
+  });
+
+  it.each([
+    'https://api.openai.com/v1',
+    'http://127.10.0.2/v1/gateway/custom_api/connO1/v1?x=1',
+    'http://127.10.0.2/v1/gateway/custom_api/a/../../secrets/v1',
+    'http://127.10.0.2.example.com/v1/gateway/custom_api/connO1/v1',
+  ])('is not %s', (url) => {
+    expect(isConnectorRoute('openai', url)).toBe(false);
   });
 });

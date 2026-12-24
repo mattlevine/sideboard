@@ -4,6 +4,7 @@ import { BASE_ALLOWED_TOOLS, mcpAllowToolsFromNames } from '../../agents/claude-
 import { permissionMode } from '../../agents/types.js';
 import { codexUnattendedGitConfigArgs } from '../../git/git-auth-mode.js';
 import type { Autonomy } from '../../types/thread.js';
+import { isConnectorRoute } from '../sprites/connectors.js';
 import type { WorkspaceBoot } from './wire.js';
 
 /**
@@ -46,8 +47,9 @@ export function harnessEnv(harness: string, env: Record<string, string>): Record
       for (const name of Object.keys(out)) if (COMPETES_WITH_SUBSCRIPTION.test(name)) delete out[name];
     }
   }
-  // Codex does not read OPENAI_API_KEY: without this it answers "Not logged in".
-  if (harness === 'codex' && out.OPENAI_API_KEY && !out.CODEX_API_KEY) out.CODEX_API_KEY = out.OPENAI_API_KEY;
+  // Codex does not read OPENAI_API_KEY: without this it answers "Not logged in". A key that goes with a
+  // base URL Codex is not given (below) stays unnamed, so it is never sent to OpenAI instead.
+  if (harness === 'codex' && out.OPENAI_API_KEY && !out.CODEX_API_KEY && (!out.OPENAI_BASE_URL || isConnectorRoute('openai', out.OPENAI_BASE_URL))) out.CODEX_API_KEY = out.OPENAI_API_KEY;
   return out;
 }
 
@@ -67,6 +69,7 @@ export const HARNESS_COMMANDS: Record<'claude' | 'codex', HarnessCommand> = {
       ...mcpArgs,
     ];
   },
+  // No launch value goes on the command line (§16 S2): only a Connector's route, which is no secret.
   codex: (prompt, { boot, env, checkoutDir, mcpArgs }) => {
     const sandbox = cloudPermissionMode(boot).codexSandbox;
     const gitDir = join(checkoutDir, '.git');
@@ -79,9 +82,9 @@ export const HARNESS_COMMANDS: Record<'claude' | 'codex', HarnessCommand> = {
       '-c',
       'approval_policy="never"',
       // As on the Mac: network in workspace-write, and the git directory writable so the agent can commit.
-      ...codexUnattendedGitConfigArgs(sandbox, { writableRoots: existsSync(gitDir) ? [gitDir] : [], preserveEnv: env }),
+      ...codexUnattendedGitConfigArgs(sandbox, { writableRoots: existsSync(gitDir) ? [gitDir] : [] }),
       // Codex does not read OPENAI_BASE_URL (a Connector's gateway address).
-      ...(env.OPENAI_BASE_URL ? ['-c', `openai_base_url=${JSON.stringify(env.OPENAI_BASE_URL)}`] : []),
+      ...(env.OPENAI_BASE_URL && isConnectorRoute('openai', env.OPENAI_BASE_URL) ? ['-c', `openai_base_url=${JSON.stringify(env.OPENAI_BASE_URL)}`] : []),
       ...mcpArgs,
       prompt,
     ];

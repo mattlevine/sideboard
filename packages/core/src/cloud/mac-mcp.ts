@@ -88,6 +88,20 @@ export async function checkCloudMcpAddresses(resolves: (url: string) => Promise<
   return found.sort();
 }
 
+/**
+ * As a queued push is about to be sent: does this server stay here now? Its
+ * name is resolved again, since it may answer differently than when queued.
+ */
+export async function cloudMcpStaysHere(itemId: string, resolves: (url: string) => Promise<boolean> = resolvesPrivately): Promise<boolean> {
+  const url = listMcpServers().find((s) => mcpItemId(s.id) === itemId)?.url;
+  if (!url) return false; // gone: the reference no longer resolves
+  if (localMcpUrlReason(url)) return true;
+  const here = await resolves(url);
+  if (here) privateHere.add(url);
+  else privateHere.delete(url);
+  return here;
+}
+
 /** What approval says about servers the address check kept here. */
 export const staysHereNote = (names: string[]): string => (names.length ? ` Stays on this Mac (private address): ${names.join(', ')}.` : '');
 

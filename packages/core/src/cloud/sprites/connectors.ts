@@ -30,6 +30,18 @@ export const CONNECTOR_PLACEHOLDER = 'sbx_connector_placeholder';
 
 export type ProjectConnector = { kind: ConnectorKind; id: string; key?: string };
 
+/** Where a connector's gateway address begins, and ends for this kind. */
+const routeBase = `http://${GATEWAY_ROUTE.host}/v1/gateway/custom_api/`;
+
+/**
+ * Is this exactly an address {@link connectorLaunchEnv} writes? A base URL can
+ * also be a project's own value, which may carry a credential.
+ */
+export function isConnectorRoute(kind: ConnectorKind, url: string): boolean {
+  const { basePath } = CONNECTOR_KINDS[kind];
+  return url.startsWith(routeBase) && url.endsWith(basePath) && /^[A-Za-z0-9_-]{1,64}$/.test(url.slice(routeBase.length, url.length - basePath.length));
+}
+
 /** A connector key as a revocable item: one connection, one id (a re-approved key is a new connection, never hidden by an old revoke). */
 export const connectorItemId = (connectionId: string): string => `sprites:${connectionId}`;
 
@@ -58,7 +70,7 @@ export function connectorLaunchEnv(connectors: ProjectConnector[]): { env: Recor
   for (const c of connectors) {
     const k = CONNECTOR_KINDS[c.kind];
     if (!k || !/^[A-Za-z0-9_-]{1,64}$/.test(c.id)) continue;
-    env[k.env.base] = `http://${GATEWAY_ROUTE.host}/v1/gateway/custom_api/${c.id}${k.basePath}`;
+    env[k.env.base] = `${routeBase}${c.id}${k.basePath}`;
     // `alias`: the name another harness reads the same key from (Codex). The raw value is withheld under both.
     for (const name of [k.env.key, ...(k.env.alias ? [k.env.alias] : [])]) {
       env[name] = CONNECTOR_PLACEHOLDER;

@@ -33,6 +33,8 @@ export type ResolvedItem = { id: string; project: string; name: string; kind: st
 /** The device's protected store: the Mac's vault, the phone's secure storage. */
 export interface SecretSource {
   resolve(ref: SecretRef): ResolvedItem | null;
+  /** Asked before every send, first or replayed: must this item stay on this device now (M1)? */
+  withheld?(ref: SecretRef): Promise<boolean>;
 }
 
 /** In-memory source (tests, and a caller that passes values directly): nothing is written anywhere. */
@@ -125,12 +127,28 @@ function approvalSendable(client: OutboxClient, item: OutboxOp): boolean {
   return Boolean(p && p.boot === client.boot && typeof p.expiresAt === 'number' && client.now() < p.expiresAt);
 }
 
-/** The exact payload, built at send time; null when a referenced secret changed or is gone. */
-function build(client: OutboxClient, item: OutboxOp): Record<string, unknown> | null {
+/** The items of a push that must not leave this device as things stand now. */
+async function heldBack(client: OutboxClient, item: OutboxOp): Promise<Set<string>> {
+  const held = new Set<string>();
+  if (item.op.kind !== 'push') return held;
+  for (const ref of (item.op.payload.refs ?? []) as SecretRef[]) if (await client.secrets.withheld?.(ref)) held.add(ref.itemId);
+  return held;
+}
+
+/**
+ * The exact payload, built at send time, without the `held` items; null when a
+ * referenced secret changed or is gone, or an item of a push already sent is
+ * now held (the host's receipt decides before anything else goes under its opId).
+ */
+function build(client: OutboxClient, item: OutboxOp, held: Set<string>): Record<string, unknown> | null {
   if (item.op.kind !== 'push') return item.op.payload;
   const refs = (item.op.payload.refs ?? []) as SecretRef[];
   const items: ResolvedItem[] = [];
   for (const ref of refs) {
+    if (held.has(ref.itemId)) {
+      if (item.transmitted) return null;
+      continue;
+    }
     const resolved = client.secrets.resolve(ref);
     if (!resolved) return null;
     items.push(resolved);
@@ -145,10 +163,12 @@ export async function sendOp(client: OutboxClient, item: OutboxOp, timeoutMs = 1
   if (client.now() - item.op.createdAt >= OP_RETRY_MS) return finish(client, item, 'unknown', 'not answered within 7 days');
   if (item.op.kind === 'approval' && !approvalSendable(client, item)) throw new QueuedError(item.op.opId, 'approval needs reconciling');
   if (!client.role) throw new QueuedError(item.op.opId, 'no open session');
-  const payload = build(client, item);
+  const held = await heldBack(client, item);
+  const payload = build(client, item, held);
   // A push the host may already have applied is unknown, not stale, until the host says (third review of #600).
   if (!payload && item.op.kind === 'push' && item.transmitted) throw new QueuedError(item.op.opId, PUSH_UNSETTLED);
   if (!payload) return finish(client, item, 'stale', 'changed since you approved');
+  if (held.size > 0 && (payload.items as unknown[]).length === 0) return finish(client, item, 'stale', 'it stays on this Mac (private address)');
   const fp = opFingerprint({ kind: item.op.kind, target: item.op.target, principal: item.op.principal, payload });
   item.transmitted = true;
   item.firstSentAt ??= client.now();

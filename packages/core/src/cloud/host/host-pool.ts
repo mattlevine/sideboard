@@ -4,7 +4,7 @@ import type { FlyMachineState } from '../fly/fly-api.js';
 import { FlyHttpError } from '../fly/fly-http.js';
 import { FLY_EVENTS_LIMIT, isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
-import { createOnce, type CreateResult } from './pool-create.js';
+import { createOnce, type CreateResult, type KeptMode } from './pool-create.js';
 import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
@@ -471,7 +471,7 @@ export class WorkspacePoolManager {
     return machines.find((m) => m.metadata[LABELS.op] === opId && m.metadata[LABELS.stack] === this.config.stack) ?? null;
   }
 
-  async create(opId: string, spec: CreateSpec): Promise<CreateResult> {
+  async create(opId: string, spec: CreateSpec, kept?: KeptMode): Promise<CreateResult> {
     if (!spec || typeof spec.project !== 'string' || !spec.project || typeof spec.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$|^$/.test(spec.repo)) {
       return { state: 'refused', outcome: { reason: 'malformed create' } };
     }
@@ -480,7 +480,7 @@ export class WorkspacePoolManager {
     // Two requests with one opId share one attempt (pool-create.ts keeps the durable half).
     const inflight = this.inflightCreates.get(opId);
     if (inflight) return inflight;
-    const attempt = createOnce(this, opId, spec).finally(() => this.inflightCreates.delete(opId));
+    const attempt = createOnce(this, opId, spec, kept).finally(() => this.inflightCreates.delete(opId));
     this.inflightCreates.set(opId, attempt);
     return attempt;
   }

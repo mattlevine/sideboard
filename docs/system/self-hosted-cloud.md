@@ -595,6 +595,7 @@ The relay change is that a `cloud` device may hold an `mcp_hosts` row. Dev previ
 
 **Local servers stay on the Mac (as built, slice M1, approved 2026-12-24).** A server at `localhost` or on a private network is reachable only from the Mac; on the cloud host the same address would name the host's own loopback or network (`cloud/mcp-address.ts`).
 - The Mac does not offer, sign in for or push one. That covers a private IP literal, a single-label name, `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan`, a name that resolves to a private address on the Mac, and a sign-in endpoint at any of these.
+- The Mac resolves the name again when a push is sent, including one replayed from the outbox after a reconnect or restart.
 - The host refuses one at push and again when it reads its vault (audit `mcp-server-refused`), so an item stored before M1 reaches no launch.
 - The host's requests to a server and its authorization server connect only to public addresses, checked on the address the socket connects to, and follow no redirect.
 - A server already pushed and then moved to a local address keeps its old public copy on the host until it is revoked.
@@ -714,10 +715,10 @@ This doc does not settle which reading applies. **Decided 2026-12-14 (§15): the
 
 ### 8.1 Harness launches (as built, slices SL0 and SL1, approved 2026-12-24)
 
-- **Pinned CLIs.** `cloud/harness-pins.ts` names one `claude` and one `codex` version. The two Dockerfiles, the Sprites template and the host Sprite install those, and the Sprites setups stop unless each CLI reports its pin.
-- **Permissions match the Mac.** The Mac resolves the chat's autonomy as it does for a local chat and sends it with the create. The host writes it into the workspace's boot, and `workspace/harness-launch.ts` turns it into the Mac's permission mode, sandbox and pre-approved tools. A create that names none (an assistant connector on the host) takes the newest one a device asked for, else the app's default, full autonomy. Recovery keeps the workspace's own. Plan mode is refused.
+- **Pinned CLIs.** `cloud/harness-pins.ts` names one `claude` and one `codex` version. The two Dockerfiles, the Sprites template and the host Sprite install those, and the Sprites setups stop unless each CLI reports its pin. While a template is prepared its network allows the OS package mirrors and `registry.npmjs.org`, and it goes back to deny-all whether the setup works or not.
+- **Permissions match the Mac.** The Mac resolves the chat's autonomy as it does for a local chat and sends it with the create. The host writes it into the workspace's boot, and `workspace/harness-launch.ts` turns it into the Mac's permission mode, sandbox and pre-approved tools. A create that names none (an assistant connector on the host) takes the newest one a device asked for in the same project, else the app's default, full autonomy. The host stores the result with the workspace and on the machine's labels; recovery reuses it. Plan mode is refused.
 - **Claude.** Every cloud launch sets `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so a repo's settings file cannot move the model endpoint. A launch with `CLAUDE_CODE_OAUTH_TOKEN` carries no `ANTHROPIC_*`, `OPENAI_*`, `CODEX_API_KEY` or `CLAUDE_CODE_USE_*`.
-- **Codex** reads `CODEX_API_KEY` and `-c openai_base_url`, not `OPENAI_API_KEY` or `OPENAI_BASE_URL`, so the launch passes both its way.
+- **Codex** reads `CODEX_API_KEY` and `-c openai_base_url`, not `OPENAI_API_KEY` or `OPENAI_BASE_URL`, so the launch passes both its way. Only a Connector's route goes on the command line. A project's own `OPENAI_BASE_URL` is not passed to Codex, and then `OPENAI_API_KEY` is not renamed for it either, so that key never goes to OpenAI.
 
 ## 9. CLI, config, versioning, Settings
 

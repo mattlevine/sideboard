@@ -33,7 +33,21 @@ function tokensOf(pool: WorkspacePoolManager): Map<string, string> {
   return m;
 }
 
-export async function createOnce(pool: WorkspacePoolManager, opId: string, spec: CreateSpec): Promise<CreateResult> {
+/** A recovered workspace's mode, from its old row: never taken from a create's payload. */
+export type KeptMode = Pick<WorkspaceRow, 'autonomy' | 'autonomyAskedAt'>;
+
+/**
+ * The mode of a new workspace: the one its create names, else the newest a
+ * device asked for in the same project (never another's), else the app's
+ * default, full autonomy.
+ */
+function newMode(pool: WorkspacePoolManager, spec: CreateSpec): KeptMode {
+  if (spec.autonomy === 'full' || spec.autonomy === 'default') return { autonomy: spec.autonomy, autonomyAskedAt: pool.now() };
+  const asked = pool.host.machines.all().filter((r) => r.project === spec.project && r.autonomyAskedAt !== undefined);
+  return { autonomy: asked.sort((a, b) => b.autonomyAskedAt! - a.autonomyAskedAt!)[0]?.autonomy ?? 'full' };
+}
+
+export async function createOnce(pool: WorkspacePoolManager, opId: string, spec: CreateSpec, kept?: KeptMode): Promise<CreateResult> {
   const host = pool.host;
   const existing = host.machines.all().find((r) => r.createOpId === opId && r.state !== 'archived');
   if (existing?.machineId) return { state: 'applied', outcome: { workspaceId: existing.workspaceId, machineId: existing.machineId } };
@@ -92,7 +106,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       volumeId: null,
       createdAt: pool.now(),
       createOpId: opId,
-      ...(spec.autonomy === 'full' || spec.autonomy === 'default' ? { autonomy: spec.autonomy } : {}),
+      ...(kept ?? newMode(pool, spec)),
       state: 'creating',
       taintMarker: null,
       lastActivity: null,
@@ -112,10 +126,8 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       volumeId = volume.id;
       row = host.machines.update(row.workspaceId, { volumeId })!;
     }
-    // A create with no mode (an assistant's) takes the newest one a device of the person's asked for, so it matches the Mac.
-    const autonomy = row.autonomy ?? host.machines.all().filter((r) => r.autonomy).sort((a, b) => b.createdAt - a.createdAt)[0]?.autonomy;
     const boot: WorkspaceBoot = {
-      ...(autonomy ? { autonomy } : {}),
+      ...(row.autonomy ? { autonomy: row.autonomy } : {}),
       workspaceId: row.workspaceId,
       project: row.project,
       repo: row.repo,
@@ -142,7 +154,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
         { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify(boot) },
       ],
       // Non-secret labels `deploy --recover` re-adopts from (§18.5).
-      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch },
+      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch, ...(row.autonomy ? { [LABELS.autonomy]: row.autonomy } : {}) },
       env: { SIDEBOARD_PREVIEW: pool.config.preview ? '1' : '0' },
     });
     pool.noteState(machine.id, machine.state);

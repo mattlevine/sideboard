@@ -20,8 +20,10 @@ export type WorkspaceRow = MachineRecord & {
   createdAt: number;
   /** The `opId` of the create, also a Fly label, so a retried create finds the machine (§18.3). */
   createOpId: string | null;
-  /** The mode the creating device asked for; unset for a create with none (an assistant's). */
+  /** The mode resolved when the workspace was made; its recovery reuses it. */
   autonomy?: Autonomy;
+  /** When a device of the person's asked for that mode; unset when it was not asked for. */
+  autonomyAskedAt?: number;
   state: 'creating' | 'stopped' | 'starting' | 'started' | 'stopping' | 'archived' | 'quarantined' | 'failed';
   /** Root's marker at the last boot of this volume (§7). */
   taintMarker: 'present' | 'absent' | 'unreadable' | null;

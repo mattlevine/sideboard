@@ -5,7 +5,7 @@ import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
 import type { CloudClient } from './client/cloud-client.js';
 import type { CloudCandidate } from './mac-agent.js';
-import { cloudMcpRef, checkCloudMcpAddresses, cloudMcpServers, forgetCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { cloudMcpRef, checkCloudMcpAddresses, cloudMcpServers, cloudMcpStaysHere, forgetCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
 import { readMacCloudState, updateMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
 import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
@@ -176,6 +176,9 @@ export class MacPushes {
  */
 export class MacSecretSource implements SecretSource {
   constructor(private readonly pushes: MacPushes, private readonly ctx: { dir: () => string; candidates: () => CloudCandidate[] }) {}
+  withheld(ref: SecretRef): Promise<boolean> {
+    return ref.itemId.startsWith('mcp:') ? cloudMcpStaysHere(ref.itemId) : Promise.resolve(false);
+  }
   resolve(ref: SecretRef): PushItem | null {
     if (ref.itemId.startsWith('mcp:')) return resolveCloudMcpRef(ref, (this.pushes.pushed()[ref.itemId]?.version ?? 0) + 1, this.ctx.dir());
     const c = this.ctx.candidates().find((x) => x.id === ref.itemId);
