@@ -24,6 +24,7 @@ import type { WorkspaceHooks } from './host-workspaces.js';
 import { stubMcpBroker, type CloudMcpBroker } from './mcp-broker.js';
 import { SharedMcpBroker } from './shared-broker.js';
 import { CloudConnector } from './connector.js';
+import { GithubProxy } from '../github/proxy.js';
 import type { CloudHostOptions, CrashPoint } from './host-options.js';
 
 /**
@@ -103,6 +104,8 @@ export class CloudHost implements HostOpContext {
   mcp: CloudMcpBroker = stubMcpBroker(this);
   /** S3: the shared broker behind `mcp` (shared-broker.ts): card answers, Lock, revocation and hold reach it here. */
   readonly mcpBroker: SharedMcpBroker;
+  /** S4 (§2.5): the person's GitHub App, and what workspaces may ask GitHub for. */
+  readonly github: GithubProxy;
   readonly connector: CloudConnector; // S3b: the assistant connector's trusted half (connector.ts)
 
   constructor(readonly opts: CloudHostOptions) {
@@ -119,6 +122,8 @@ export class CloudHost implements HostOpContext {
     // S3's broker is the host's `mcp` (S2's interface, mcp-broker.ts); tests may swap `mcp` for S2's test broker.
     this.mcpBroker = new SharedMcpBroker(this, opts.mcpAskMs !== undefined ? { askMs: opts.mcpAskMs } : {});
     this.mcp = this.mcpBroker;
+    this.github = new GithubProxy(this, opts.github);
+    this.router.mount('github', (req, res, ctx) => void this.github.handle(req, res, ctx));
     const audit = store.audit();
     this.lastAudit = audit[audit.length - 1] ?? null;
     this.logEntries = store.log();
@@ -206,6 +211,7 @@ export class CloudHost implements HostOpContext {
     if (mode === 'draining') return void (this.ending ??= 'draining');
     this.ending = 'stopped';
     this.mcpBroker.endAll('stopped');
+    this.github.endAll();
     this.connector.close();
     this.link?.stop();
     this.link = null;

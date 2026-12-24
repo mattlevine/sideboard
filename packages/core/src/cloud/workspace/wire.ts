@@ -51,8 +51,18 @@ import type { Autonomy } from '../../types/thread.js';
  * Sprites workspace dials `hostAddress` (the host's `link` grant address)
  * directly, with the same pinned TLS and per-boot client key; `hostUrl` is no
  * longer in the boot. Routes unchanged.
+ *
+ * 4 (S4): a launch's `GH_TOKEN` is a placeholder, and the egress proxy carries
+ * github.com and api.github.com to `/inject/<host>/…`, where the host swaps it
+ * and decides what reaches GitHub. An older half of either side would leave a
+ * workspace with no way to GitHub, so they are refused to each other.
  */
-export const STACK_PROTOCOL = 3;
+export const STACK_PROTOCOL = 4;
+/** The names the egress proxy ends TLS for and carries to the host (§2.5). */
+export const GITHUB_HOSTS = ['github.com', 'api.github.com'] as const;
+/** What a workspace holds instead of a GitHub token: good for one launch, at the host's proxy only. */
+export const PLACEHOLDER_PREFIX = 'sbx_secret_';
+
 export const ROUTER_PORT = 8791;
 
 /** The name the agent uses for the MCP proxy; the egress proxy routes it to the pinned 8791, never to DNS. */
@@ -91,6 +101,8 @@ export const WORKSPACE_PATHS = {
   creds: '/run/sideboard/creds',
   /** The signed lease the root watchdog enforces (§2.4). Written by uid `sideboard`; verified by root. */
   lease: '/run/sideboard/lease/lease.json',
+  /** Written by uid `egress` at each start: the proxy's CA bundle and a git config. Nothing secret. */
+  github: '/run/sideboard/github',
   /** The volume. The taint marker is in a root-owned directory the agent cannot change (§7). */
   work: '/work',
   taint: '/work/.sideboard/taint',

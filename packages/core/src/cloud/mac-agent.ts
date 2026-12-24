@@ -1,4 +1,7 @@
 import { listEnvKeys } from '../store/env-vars.js';
+import { changeGithubApp, readGithubApp } from './client/github-app.js';
+import { isGithubCredential } from './github/credentials.js';
+import { createGithubAppInBrowser } from './mac-github.js';
 import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { cloudWorkspacesEnabled } from './cloud-create.js';
@@ -40,7 +43,7 @@ import { answerMcpAsk, McpAskWatcher, openCloudCards, type CloudMcpAsk, type Clo
  * unless marked, and a shared key is never released to a launch in preview.
  * An MCP server is never marked: its credentials stay on the cloud host.
  */
-export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean; connector?: boolean }; // connector: a Sprites Connector key (§21.23)
+export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean; connector?: boolean; githubToken?: boolean }; // connector: a Sprites Connector key (§21.23); githubToken: never released to a workspace (§2.5, S4)
 
 export type MacCloudStatus = {
   configured: boolean;
@@ -117,6 +120,12 @@ export class MacCloudAgent {
   /** Settings → Cloud (S3, preview only): the MCP policy, and one change to it. */
   mcpPolicy = () => readCloudMcpPolicy(this.client);
   setMcpPolicy = (change: CloudMcpPolicyChange, confirmed?: PolicyConfirmation | null) => changeCloudMcpPolicy(this.client, change, confirmed);
+
+  /** S4: Settings → Cloud → GitHub. The browser does GitHub's half; the key is made for and kept on the host. */
+  githubApp = () => readGithubApp(this.client);
+  createGithubApp = (organization?: string): Promise<{ ok: boolean; message: string }> =>
+    this.opts.openUrl ? createGithubAppInBrowser({ client: this.client, openUrl: this.opts.openUrl, ...(organization ? { organization } : {}) }) : Promise.resolve({ ok: false, message: 'Create the GitHub App from the desktop app.' });
+  removeGithubApp = () => changeGithubApp(this.client, { remove: true });
 
   /** S3b: Settings → Cloud → Assistants, Needs you's info-only rows, and the Lead's adopt_chat (mac-assistants.ts). */
   readonly assistants = macAssistantsApi(() => this.client, () => this.changed());
@@ -311,7 +320,7 @@ export class MacCloudAgent {
       .filter((k) => !k.ambiguous && !k.orphaned)
       .map((k): CloudCandidate => {
         const id = `env:${k.repoPath ?? ''}:${k.key}`;
-        return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(this.dir, k.key)) };
+        return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(this.dir, k.key)), ...(isGithubCredential(k.key, '') ? { githubToken: true } : {}) };
       });
     const mcp = cloudMcpServers().map((s): CloudCandidate => {
       const id = mcpItemId(s.id);

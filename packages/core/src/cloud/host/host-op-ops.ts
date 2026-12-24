@@ -5,6 +5,7 @@ import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import type { Receipt, VaultItem } from './host-store.js';
 import { openCards, resolveCard } from './host-journal-ops.js';
 import { localMcpItemReason } from '../mcp-address.js';
+import { githubMcpReason } from '../github/credentials.js';
 import { applyCloudMcpPolicyChange, parseCloudMcpPolicyChange, parseCloudMcpServerValue } from '../mcp-item.js';
 import { adoptPushedMcpGrants } from './mcp-vault.js';
 
@@ -101,9 +102,10 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
         continue;
       }
       const value = item.kind === 'mcp' ? parseCloudMcpServerValue(item.value) : null;
-      const local = value ? localMcpItemReason(value) : null;
+      const local = value ? (localMcpItemReason(value) ?? githubMcpReason(value)) : null;
       if (revoked.has(`${item.id}@${item.version}`)) refused.push({ id: item.id, reason: 'that version is revoked' });
       // M1 (§23.4): from this host, a local or private address is this host's own network, whichever Mac sent it.
+      // S4 (§2.5): and a GitHub server would act with the person's own sign-in.
       else if (local) refused.push({ id: item.id, reason: local });
       else {
         const i = vault.items.findIndex((v) => v.id === item.id);
@@ -137,6 +139,26 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: {}, at };
     host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
     host.reply(channel, result(receipt));
+    return;
+  }
+  if (kind === 'github-app') {
+    // S4: the owner Mac registers or removes the person's GitHub App. The code is converted here, so the key only ever exists here.
+    if (row.client !== host.state.owner) return refuse('only the owner Mac sets up the GitHub App');
+    const { code, remove } = (payload ?? {}) as { code?: unknown; remove?: unknown };
+    const change = remove === true ? host.github.remove().then(() => ({})) : typeof code === 'string' ? host.github.register(code).then((app) => ({ app })) : null;
+    if (!change) return refuse('invalid github-app');
+    const finish = (state: 'applied' | 'refused', outcome: Record<string, unknown>) => {
+      const receipt: Receipt = { opId, fp, owner: 'host', state, outcome, at };
+      host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
+      host.reply(channel, result(receipt));
+    };
+    void change.then(
+      (outcome) => finish('applied', outcome),
+      (err: Error) => {
+        host.audit('github-app-refused', { client: row.client, opId, reason: err.message.slice(0, 200) });
+        finish('refused', { reason: err.message });
+      },
+    );
     return;
   }
   if (kind === 'mcp-policy') {
@@ -245,6 +267,8 @@ function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId:
   save({ opId, fp, owner: 'host', state: 'applied', outcome: { decision: checked.decision, askId: card.askId }, at });
   // After the commit: an mcp-write answer releases (or refuses) the call it holds.
   host.mcpBroker.cardAnswered(card, checked.payload, checked.signer);
+  // S4: and a merge answer the workspace's held merge (an assistant's merge card is not the proxy's).
+  if (card.kind === 'merge') host.github.answered(card.askId, checked.payload);
   // S3b: a consent, or an assistant's merge or archive ask, takes effect only here, after the commit.
   if (card.kind === 'connector-consent' || card.kind === 'merge' || card.kind === 'archive') host.connector?.cardAnswered(card, checked.payload, checked.signer);
 }

@@ -63,6 +63,10 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
     return agent ? agent.assistants.set(clean) : none;
   });
   ipcMain.handle('revokeCloudAssistant', (_e, grantId: unknown) => (agent ? agent.assistants.revoke(String(grantId)) : 'not-recorded'));
+  // S4: Settings → Cloud → GitHub. GitHub's pages open in the browser; the app's key is made for the cloud host and stays there.
+  ipcMain.handle('getCloudGithubApp', () => (agent ? agent.githubApp().catch(() => null) : null));
+  ipcMain.handle('createCloudGithubApp', (_e, organization: unknown) => (agent ? agent.createGithubApp(typeof organization === 'string' ? organization : undefined) : none));
+  ipcMain.handle('removeCloudGithubApp', () => (agent ? agent.removeGithubApp() : none));
   ipcMain.handle('getCloudMcpPolicy', () => (agent ? agent.mcpPolicy().catch(() => null) : null));
   // The agent checks `confirmed` against the host's current policy; a call without it is refused, never applied.
   ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown, confirmed: unknown) =>

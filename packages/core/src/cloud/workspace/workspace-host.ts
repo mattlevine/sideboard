@@ -7,6 +7,7 @@ import { opFingerprint } from '../op-envelope.js';
 import { HARNESS_COMMANDS, harnessEnv, type HarnessCommand } from './harness-launch.js';
 import { harnessMcp } from './harness-mcp.js';
 import { cloneArgv, needsClone } from './checkout.js';
+import { githubTrustEnv } from './github-ca.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
 import { archiveRead } from './archive-freeze.js';
 import { newId, WorkspaceStore, type Chat, type WsReceipt } from './workspace-store.js';
@@ -98,6 +99,8 @@ export type WorkspaceHostOptions = {
   /** Base env for agent processes (PATH, HOME); never a credential. */
   baseEnv?: Record<string, string>;
   idleReportMs?: number;
+  /** S4: where the egress proxy writes its CA bundle and git config; unset where nothing intercepts GitHub. */
+  githubTrustDir?: string;
   /** Where repos are cloned from (tests point it at local bare repos). */
   gitBase?: string;
   now?: () => number;
@@ -376,7 +379,7 @@ export class WorkspaceHost {
       }
       const mcp = harnessMcp(this.opts.boot.harness, launch.mcpServers ?? []);
       // The router's launch bearer stays with this host (S4's tunnel); the agent gets only its MCP servers.
-      const env = harnessEnv(this.opts.boot.harness, { ...(this.opts.baseEnv ?? {}), ...launch.env, ...mcp.env });
+      const env = harnessEnv(this.opts.boot.harness, { ...(this.opts.baseEnv ?? {}), ...launch.env, ...mcp.env, ...(await this.githubTrust()) });
       const argv = (this.opts.harness ?? HARNESS_COMMANDS[this.opts.boot.harness as 'claude'] ?? (() => []))(text, { boot: this.opts.boot, env, checkoutDir: this.opts.checkoutDir, mcpArgs: mcp.args, mcpNames: mcp.names ?? [] });
       if (argv.length === 0) throw new Error(`no command for harness ${this.opts.boot.harness}`);
       const proc = this.opts.spawner.spawn({ argv, env, cwd: existsSync(this.opts.checkoutDir) ? this.opts.checkoutDir : this.opts.storeDir });
@@ -434,6 +437,19 @@ export class WorkspaceHost {
   /** Resolves once the checkout exists (cloned at the volume's first boot); turns wait on it. */
   checkoutReady: Promise<void> | null = null;
 
+  /** The proxy's files, waited for briefly: at boot it may still be writing them. */
+  private async githubTrust(): Promise<Record<string, string>> {
+    const dir = this.opts.githubTrustDir;
+    if (!dir) return {};
+    for (let i = 0; i < 100; i++) {
+      const env = githubTrustEnv(dir);
+      if (env.GIT_CONFIG_SYSTEM) return env;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    this.say('the egress proxy wrote no CA bundle; GitHub will not be reachable');
+    return {};
+  }
+
   private async ensureCheckout(): Promise<void> {
     const { boot, checkoutDir } = this.opts;
     if (!boot.repo || !needsClone(checkoutDir)) return;
@@ -444,7 +460,7 @@ export class WorkspaceHost {
       launchId = launch.launchId;
       const proc = this.opts.spawner.spawn({
         argv: cloneArgv({ repo: boot.repo, branch: boot.branch, checkoutDir, ...(this.opts.gitBase ? { gitBase: this.opts.gitBase } : {}) }),
-        env: { ...(this.opts.baseEnv ?? {}), ...launch.env, GIT_TERMINAL_PROMPT: '0' },
+        env: { ...(this.opts.baseEnv ?? {}), ...launch.env, ...(await this.githubTrust()), GIT_TERMINAL_PROMPT: '0' },
         // Not the store (0700 sideboard): the agent clones from the volume's root.
         cwd: dirname(checkoutDir),
       });

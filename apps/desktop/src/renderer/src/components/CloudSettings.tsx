@@ -4,12 +4,13 @@ import { useCloudStatus } from '../lib/cloud-status';
 import { CloudMcpPolicy } from './CloudMcpPolicy';
 import { CLOUD_PREVIEW_DOCS } from './CloudPreviewSetting';
 import { CloudAssistants } from './CloudAssistants';
+import { CloudGithubApp } from './CloudGithubApp';
 
 /**
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
  * Shown only while Settings → Advanced → Cloud workspaces (preview) is on. Changes go
  * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
- * Below it, the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
+ * Below it, the person's GitHub App (CloudGithubApp, S4), the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
  * Assistants (CloudAssistants, S3b).
  */
 /**
@@ -79,6 +80,7 @@ export function CloudSettings() {
           ))}
         </div>
       </div>
+      {stack.approved ? <CloudGithubApp /> : null}
       {stack.approved ? <CloudMcpPolicy /> : null}
       {stack.approved ? <CloudAssistants /> : null}
     </div>

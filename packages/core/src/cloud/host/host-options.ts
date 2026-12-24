@@ -24,4 +24,6 @@ export type CloudHostOptions = {
   features?: HostFeatures | null;
   /** S3: how long an `mcp-write` call waits for a person (default 10 minutes; tests shorten it). */
   mcpAskMs?: number;
+  /** S4: where GitHub is and how long a merge waits (tests point at a fake). */
+  github?: import('../github/proxy.js').GithubProxyOptions;
 };
