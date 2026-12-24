@@ -9,12 +9,14 @@ import {
   runCompletionRecheck,
   type CompletionCheckDeps,
 } from '../review/completion-check.js';
-import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
+import { CLOUD_ORCHESTRATOR_GOAL } from '../brightsy/cloud-connect-constants.js';
+import { GLOBAL_WORKSPACE_ID, isCloudCoordinatorThread, isSlackCoordinatorThread } from '../store/global-workspace.js';
 import { recordTurnSyncEvent } from '../store/orchestrator-sync.js';
 import { createEmptyThread, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { ChildTurnWakes } from './child-turn-wake.js';
 import { Orchestrator } from './orchestrator.js';
+import { WAKE_ITEMS_MAX } from './queued-wake.js';
 import { peekOrchestratorTurnInbox } from './sync-digest.js';
 import { takeWaitEvents } from './wait-inbox.js';
 import { takeQueuedPrompt } from './wake-drain.js';
@@ -42,12 +44,12 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  function lead(): Thread {
+  function lead(sourceRef = 'Coordinate'): Thread {
     mkdirSync(join(dataDir, 'global'), { recursive: true });
     const t = createEmptyThread({
       title: 'Lead',
       sourceType: 'orchestration',
-      sourceRef: 'Coordinate',
+      sourceRef,
       branchName: 'global',
       worktreePath: join(dataDir, 'global'),
       repoPath: GLOBAL_WORKSPACE_ID,
@@ -228,6 +230,49 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     const prompt = await nextPrompt(parent.id);
     expect(prompt).toContain(MISS);
     expect(prompt).not.toContain('The misses went back to it');
+  });
+
+  it.each([
+    ['Slack', 'slack:U123'],
+    ['cloud', CLOUD_ORCHESTRATOR_GOAL],
+  ])('tells a %s coordinator that is not waiting about a send-back, and then the pass', async (_kind, sourceRef) => {
+    const parent = lead(sourceRef);
+    expect(isSlackCoordinatorThread(parent) || isCloudCoordinatorThread(parent)).toBe(true);
+    const child = worker(parent.id);
+    const h = host(child.id);
+    await h.check();
+    await h.closeWindow();
+    expect(await nextPrompt(parent.id)).toContain('does not yet meet its Done-when');
+
+    h.passes();
+    await h.correct();
+    await h.closeWindow();
+    expect(await nextPrompt(parent.id)).toContain('meets its Done-when now');
+  });
+
+  it('keeps an undelivered limit verdict and its misses when the folded wake is full', async () => {
+    const parent = lead();
+    const child = worker(parent.id);
+    const h = host(child.id);
+    await h.check();
+    await h.correct();
+    await h.closeWindow();
+    await nextPrompt(parent.id);
+    await h.correct();
+    await h.closeWindow();
+
+    // More messages from the same worker than one entry holds, with no turn end to drop first.
+    for (let i = 0; i <= WAKE_ITEMS_MAX; i++) {
+      await h.orch.send(parent.id, 'news', {
+        followUp: 'queue',
+        wake: [{ childId: child.id, label: 'child', kind: 'blocked', text: `stuck ${i}`, at: new Date(Date.now() + 1_000 + i).toISOString() }],
+      });
+    }
+
+    const wake = readThread(parent.id)!.queuedWake!;
+    expect(wake.children[0]!.items).toHaveLength(WAKE_ITEMS_MAX);
+    expect(wake.text).toContain(`stuck ${WAKE_ITEMS_MAX}`);
+    expect(await nextPrompt(parent.id)).toContain(MISS);
   });
 
   it('delivers the limit verdict to a parent that read the worker’s turn, without steering', async () => {

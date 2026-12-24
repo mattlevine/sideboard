@@ -23,7 +23,7 @@ export type { QueuedWake, QueuedWakeChild, WakeItem, WakeKind, WakeNotice } from
  * (`wait-inbox.ts`), and otherwise it runs after the turn. Pure: no store reads.
  */
 
-/** Items kept per child; past it the oldest turn end goes first, then the oldest message. */
+/** Items kept per child; past it the oldest turn end goes first, then the oldest message, never a verdict's misses. */
 export const WAKE_ITEMS_MAX = 24;
 /** Earlier messages shown per child line. */
 export const WAKE_EARLIER_SHOWN = 4;
@@ -105,7 +105,9 @@ function foldOne(prev: QueuedWakeChild | undefined, n: WakeNotice): QueuedWakeCh
   dropOldDoneWhen(child);
   while (child.items.length > WAKE_ITEMS_MAX) {
     const turn = child.items.findIndex((i) => isTurnEndKind(i.kind));
-    const drop = turn >= 0 && turn < child.items.length - 1 ? turn : 0;
+    // A verdict's misses are sent once: evicting the item would lose them for good.
+    const message = child.items.findIndex((i) => !(i.kind === 'unmet' && i.detail));
+    const drop = turn >= 0 && turn < child.items.length - 1 ? turn : Math.max(0, message);
     const [gone] = child.items.splice(drop, 1);
     if (gone && isTurnEndKind(gone.kind)) child.dropped.turns += 1;
     else child.dropped.messages += 1;

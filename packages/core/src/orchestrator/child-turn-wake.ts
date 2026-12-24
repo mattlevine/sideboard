@@ -319,9 +319,6 @@ export class ChildTurnWakes {
     if (!target) return;
     const news = doneWhenNews(childWorktreeLabel(worker, target.via), check);
     if (!news) return;
-    // An outbound coordinator posts every reply outbound: only the final miss wakes it unasked.
-    const outbound = isSlackCoordinatorThread(target.orchestrator) || isCloudCoordinatorThread(target.orchestrator);
-    if (outbound && check.status !== 'limit' && !this.ownerWaiting(target.orchestrator.id)) return;
     this.add(target.orchestrator.id, {
       childId: worker.id,
       outcome: news.kind,
