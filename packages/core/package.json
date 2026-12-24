@@ -51,7 +51,7 @@
     "@noble/curves": "1.9.7",
     "@noble/hashes": "1.8.0",
     "acme-client": "^5.4.0",
-    "better-sqlite3": "^11.9.1",
+    "better-sqlite3": "^13.2.0",
     "chokidar": "^4.0.3",
     "croner": "^10.0.1",
     "execa": "^9.5.2",

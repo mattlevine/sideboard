@@ -8,10 +8,10 @@
  * UNABLE_TO_GET_ISSUER_CERT_LOCALLY.
  *
  * Node 22.15+ can load the system store (`NODE_USE_SYSTEM_CA=1` /
- * `tls.getCACertificates('system')`). Electron 34 ships Node 20, where
- * `NODE_EXTRA_CA_CERTS` is only read at process start and
- * `setDefaultCACertificates` does not exist — so we dump Keychain PEMs
- * and either pass them as `ca` or wrap `tls.createSecureContext`.
+ * `tls.getCACertificates('system')`), and `NODE_EXTRA_CA_CERTS` is only read
+ * at process start. So we dump Keychain PEMs and add them with
+ * `setDefaultCACertificates` (the desktop's Node 24), or, on a Node without
+ * it, pass them as `ca` / wrap `tls.createSecureContext`.
  */
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
