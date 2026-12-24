@@ -17,6 +17,8 @@ export type PhoneProofCheck = {
   tone: 'pending' | 'ok' | 'warn' | 'err';
   note: string | null;
   misses: string[];
+  /** Items the checker could not verify. */
+  unchecked?: string[];
   meta: string;
   at: string;
   /** Left to the person, and this chat is the worker: Send back carries the misses. */
@@ -112,6 +114,7 @@ function proofCheck(value: unknown): PhoneProofCheck | undefined {
     tone,
     note: text(row.note) || null,
     misses: Array.isArray(row.misses) ? row.misses.map(text).filter(Boolean) : [],
+    ...(Array.isArray(row.unchecked) ? { unchecked: row.unchecked.map(text).filter(Boolean) } : {}),
     meta: text(row.meta),
     at: text(row.at),
     sendBack: row.sendBack === true,

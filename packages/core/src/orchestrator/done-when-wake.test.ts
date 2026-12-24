@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { clipToolResultForStore } from '../agents/error-detail.js';
 import { unmetDoneWhen } from '../board/attention.js';
+import { answerDoneWhen } from '../review/done-when-answer.js';
 import { expandComposerPrompt } from '../composer/expand.js';
 import { OutsideOrchestrator, type OutsideOrchestratorDeps } from '../mcp/outside-orchestrator.js';
 import {
@@ -117,7 +118,10 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
       report: (id, record) => wakes.doneWhenChecked(id, record),
       checker: async () => ({ agent: 'codex', note: '' }) as never,
       diff: async () => 'diff',
-      run: async () => JSON.stringify(met ? { met: true, misses: [] } : { met: false, misses: [miss].flat() }),
+      run: async () =>
+        JSON.stringify(
+          met ? { met: true, misses: [] } : { met: false, misses: [miss].flat().map((m) => ({ item: 1, miss: m })) },
+        ),
       livePr: async () => ({ url: pr, state: 'OPEN' }) as never,
     };
     /** The worker's correction turn ran; the check looks again. */
@@ -511,6 +515,65 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     await h.closeWindow();
     expect(readThread(parent.id)!.queue).toEqual([]);
   });
+
+  it('stops saying a verdict the person accepted as is is unmet, and drops its queued notice', async () => {
+    const parent = lead();
+    const child = worker(parent.id);
+    const h = host(child.id);
+    await h.check();
+    await h.correct();
+    await h.closeWindow();
+    await nextPrompt(parent.id);
+    await h.correct(); // the limit: its notice is queued, not yet delivered
+    await h.closeWindow();
+    expect(readThread(parent.id)!.queue).toHaveLength(1);
+    expect(h.orch.getTurnResult(child.id).doneWhen).toContain('did not meet its Done-when');
+
+    await answerDoneWhen({ chatId: child.id, choice: 'accept' }, async () => undefined);
+    const unmet = /(does not yet meet|did not meet|does not meet) its Done-when/;
+    expect(h.orch.getTurnResult(child.id).doneWhen).toBeNull();
+    expect(peekOrchestratorTurnInbox(readThread(parent.id)!)!.block).toContain('Pressed Accept as is');
+    expect(peekOrchestratorTurnInbox(readThread(parent.id)!)!.block).not.toMatch(unmet);
+    expect(await nextPrompt(parent.id)).toBeNull();
+
+    h.turnEnds('Anything else?');
+    await h.closeWindow();
+    const later = await nextPrompt(parent.id);
+    expect(later).toContain('finished its turn (completed)');
+    expect(later).not.toMatch(unmet);
+  });
+
+  it.each([
+    ['send-back', false],
+    ['send-back', true],
+    ['accept', true],
+  ] as const)(
+    'takes the pending limit notice out of the owner’s queue on %s (folded with a turn end: %s)',
+    async (choice, folded) => {
+      const parent = lead();
+      const child = worker(parent.id);
+      const h = host(child.id);
+      await h.check();
+      await h.correct();
+      await h.closeWindow();
+      await nextPrompt(parent.id);
+      await h.correct(); // the limit: its notice waits in the owner's queue
+      if (folded) h.turnEnds('Fixed.');
+      await h.closeWindow();
+      const asks = /will not send it back again|brief the worker/;
+      expect(readThread(parent.id)!.queue[0]).toMatch(asks);
+      expect(readThread(parent.id)!.queue[0]).toContain(MISS);
+
+      await answerDoneWhen({ chatId: child.id, choice }, async () => undefined);
+
+      // Gone from disk, so no way of taking the queue can hand it over.
+      const queue = readThread(parent.id)!.queue;
+      expect(queue).toHaveLength(folded ? 1 : 0);
+      expect(queue.join('\n')).not.toMatch(asks);
+      expect(queue.join('\n')).not.toContain(MISS);
+      if (folded) expect(queue[0]).toContain('finished its turn');
+    },
+  );
 
   it('leaves the person’s Needs you row alone, whatever the orchestrator sends', async () => {
     const parent = lead();

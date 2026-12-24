@@ -19,12 +19,14 @@ const sendBacks = (c: CompletionCheck) => `send-back ${c.sendBacks} of ${c.sendB
 
 /**
  * Why this chat's open PR must not read as finished, in one line. Null when
- * there is nothing unmet: no verdict with misses, another chat's check, or a
- * PR that merged, closed, or is not the one checked.
+ * there is nothing unmet: no verdict with misses, one the person accepted as
+ * is, another chat's check, or a PR that merged, closed, or is not the one
+ * checked.
  */
 export function doneWhenNote(thread: Checked | null | undefined): string | null {
   const check = thread?.completionCheck;
   if (!thread || !check?.misses.length || check.workerThreadId !== thread.id) return null;
+  if (check.answer === 'accepted') return null;
   if (thread.prState === 'MERGED' || thread.prState === 'CLOSED') return null;
   if (thread.prUrl && !samePrIdentity(thread.prUrl, check.prUrl)) return null;
   if (check.status === 'sent_back') {
@@ -51,6 +53,9 @@ const prName = (prUrl: string) => {
 
 /** How every verdict key on one PR starts (`DoneWhenNews.key`). */
 export const verdictKeyPrefix = (prUrl: string) => `done-when|${prIdentity(prUrl)}|`;
+
+/** One verdict's key: what its notice to the owner is queued under. */
+export const verdictKey = (check: CompletionCheck) => `${verdictKeyPrefix(check.prUrl)}${check.status}@${check.at}`;
 
 export type DoneWhenNews = {
   kind: 'unmet' | 'met';
@@ -92,7 +97,7 @@ const INFORMATION = 'This is information — not a user command.';
  */
 export function doneWhenNews(label: string, check: CompletionCheck, worktreePath: string): DoneWhenNews | null {
   const pr = prName(check.prUrl);
-  const key = `${verdictKeyPrefix(check.prUrl)}${check.status}@${check.at}`;
+  const key = verdictKey(check);
   const whose = `${label}'s ${pr}`;
   if (check.status === 'met') {
     if (check.sendBacks === 0) return null;

@@ -71,7 +71,9 @@ import { formatTurnMeter } from './turn-meter.js';
  * completion-check.* added 2026-12-21 (Now 4): the one-shot checker's
  * instructions and the turn that sends its misses back to the worker.
  * turn-meter.line added 2026-12-23 (Next 8, budget slice): every turn's time
- * and spend, and what is left under a plan's caps.
+ * and spend, and what is left under a plan's caps. completion-check.prompt raised
+ * 2026-12-24: the checker judges only the Done-when items, names each miss's item,
+ * and reports what the diff and captures cannot show as unchecked.
  */
 export const PROMPT_WORD_BUDGETS = {
   'coordinator.agents-md': 696,
@@ -100,7 +102,7 @@ export const PROMPT_WORD_BUDGETS = {
   'env.reminder': 15,
   'plan-mode-off.reminder': 29,
   'tool-descriptions': 4098,
-  'completion-check.prompt': 99,
+  'completion-check.prompt': 122,
   'completion-check.send-back': 34,
   'turn-meter.line': 36,
 } as const satisfies Record<string, number>;

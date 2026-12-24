@@ -429,7 +429,7 @@ function handlePhoneControl(
     });
     return;
   }
-  if (cmd.op === 'pane' || cmd.op === 'header' || cmd.op === 'git' || cmd.op === 'review' || cmd.op === 'proof') {
+  if (cmd.op === 'pane' || cmd.op === 'header' || cmd.op === 'git' || cmd.op === 'review' || cmd.op === 'proof' || cmd.op === 'done-when') {
     dispatchPhoneWorkspace(
       cmd,
       (reply) => emitControl(opts, reply),
