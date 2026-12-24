@@ -1,14 +1,18 @@
-import { loadAppSettings, resolveNewThreadOptions } from '../store/app-settings.js';
+import { resolveNewThreadOptions } from '../store/app-settings.js';
 import type { Autonomy } from '../types/thread.js';
 import type { CloudWorkspaceSpec } from './client/client-flows.js';
+import { cloudHostApproved } from './mac-state.js';
 
 /**
  * "Where: Cloud" (docs/system/self-hosted-cloud.md §9.4). The desktop owns the
  * cloud client (MacCloudAgent), so every path that creates a cloud workspace
  * from this Mac goes through it: the New workspace dialog over IPC, and the
  * Lead's `create_workspace host: "cloud"` over agent RPC (`cloud.createWorkspace`).
- * Behind Settings → Advanced → Cloud workspaces (preview) until S5.
+ * Offered only once this Mac approved a cloud host.
  */
+
+/** What every cloud path says on a Mac with no approved host. */
+export const NO_CLOUD_HOST = 'No approved cloud host on this Mac. Settings → Cloud says how to set one up.';
 
 const CLOUD_NO_PLAN = 'Plan mode does not run in the cloud yet. Turn Plan off to create there, or create on this Mac.';
 
@@ -20,10 +24,6 @@ let creator: Creator | null = null;
 /** The desktop registers its MacCloudAgent's create here. */
 export function setCloudWorkspaceCreator(fn: Creator | null): void {
   creator = fn;
-}
-
-export function cloudWorkspacesEnabled(): boolean {
-  return loadAppSettings().advanced?.cloudWorkspacesPreview === true;
 }
 
 const SPEC_KEYS = new Set(['project', 'repo', 'branch', 'title', 'harness', 'size', 'pr']);
@@ -46,10 +46,10 @@ export function parseCloudSpec(raw: unknown): CloudWorkspaceSpec | string {
 }
 
 export async function createWorkspaceInCloud(raw: unknown, opts: { prompt?: string; autonomy?: Autonomy } = {}): Promise<CloudCreateResult> {
-  if (!cloudWorkspacesEnabled()) return { ok: false, reason: 'Cloud workspaces are off. Turn on Settings → Advanced → Cloud workspaces (preview).' };
+  if (!cloudHostApproved()) return { ok: false, reason: NO_CLOUD_HOST };
   const spec = parseCloudSpec(raw);
   if (typeof spec === 'string') return { ok: false, reason: spec };
-  if (!creator) return { ok: false, reason: 'No cloud host on this Mac. Run sideboard cloud deploy --workspaces.' };
+  if (!creator) return { ok: false, reason: 'Sideboard desktop holds the connection to your cloud host. Open it and try again.' };
   const prompt = opts.prompt?.trim();
   // The mode this Mac would give the same new chat: the draft's, else the person's default. Never from `raw` (an agent's).
   const { autonomy } = resolveNewThreadOptions({ agent: spec.harness, autonomy: opts.autonomy });

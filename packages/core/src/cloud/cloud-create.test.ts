@@ -1,32 +1,39 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAgentRpcDispatcher } from '../agent-rpc/handlers.js';
-import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 
-/** Settings → Advanced sets the preview switch (cloud-preview-setting.test.ts); these tests write it directly. */
-function preview(on: boolean): void {
-  const s = loadAppSettings();
-  saveAppSettings({ ...s, advanced: { ...s.advanced, cloudWorkspacesPreview: on } });
-}
 import { createCloudFromDraft, parseCloudSpec, setCloudWorkspaceCreator } from './cloud-create.js';
 import { createCloudFromPhone } from '../remote/phone-cloud-create.js';
+import { approvedHost, deployedHost } from './testing/host-state.js';
 
 /**
  * Where: Cloud and `create_workspace host: "cloud"` (docs/system/self-hosted-cloud.md
  * §9.4): one agent-RPC method the desktop answers with its cloud client,
- * behind the preview switch, carrying only the spec's fields (T12d).
+ * only once this Mac approved a host, carrying only the spec's fields (T12d).
  */
 describe('cloud.createWorkspace', () => {
   const call = (params: unknown) => createAgentRpcDispatcher()['cloud.createWorkspace']!(params, { cwd: '/', notify: () => {} });
-  afterEach(() => setCloudWorkspaceCreator(null));
+  let cloudDir = '';
+  beforeEach(() => {
+    cloudDir = mkdtempSync(join(tmpdir(), 'cloud-create-'));
+    vi.stubEnv('SIDEBOARD_CLOUD_DIR', cloudDir);
+  });
+  afterEach(() => {
+    setCloudWorkspaceCreator(null);
+    vi.unstubAllEnvs();
+    rmSync(cloudDir, { recursive: true, force: true });
+  });
 
-  it('is off until Settings → Advanced → Cloud workspaces (preview) is on', async () => {
-    preview(false);
+  it('is refused until this Mac has approved a cloud host', async () => {
+    deployedHost(); // deployed, not approved
     setCloudWorkspaceCreator(async () => ({ ok: true, workspaceId: 'ws_x' }));
-    expect(await call({ project: '/p', repo: 'o/r', branch: 'b', harness: 'claude' })).toMatchObject({ ok: false, reason: expect.stringMatching(/Cloud workspaces are off/) });
+    expect(await call({ project: '/p', repo: 'o/r', branch: 'b', harness: 'claude' })).toMatchObject({ ok: false, reason: expect.stringMatching(/No approved cloud host/) });
   });
 
   it('sends only the spec’s fields, and refuses anything else (S2 check 38)', async () => {
-    preview(true);
+    approvedHost();
     const seen: unknown[] = [];
     setCloudWorkspaceCreator(async (spec) => {
       seen.push(spec);
@@ -39,13 +46,14 @@ describe('cloud.createWorkspace', () => {
     expect(parseCloudSpec({ project: '/p', repo: 'not a repo' })).toMatch(/owner\/name/);
   });
 
-  it('says so when this Mac has no cloud host', async () => {
-    preview(true);
-    expect(await call({ project: '/p', repo: 'o/r', harness: 'claude' })).toMatchObject({ ok: false, reason: expect.stringMatching(/No cloud host/) });
+  it('says so when this Mac has no cloud host, or the desktop is not there to hold the connection', async () => {
+    expect(await call({ project: '/p', repo: 'o/r', harness: 'claude' })).toMatchObject({ ok: false, reason: expect.stringMatching(/No approved cloud host/) });
+    approvedHost();
+    expect(await call({ project: '/p', repo: 'o/r', harness: 'claude' })).toMatchObject({ ok: false, reason: expect.stringMatching(/desktop holds the connection/) });
   });
 
   it('11. New workspace in the cloud carries the prompt and agent, and refuses attachments or another agent instead of dropping them', async () => {
-    preview(true);
+    approvedHost();
     const seen: { spec: unknown; prompt?: string }[] = [];
     setCloudWorkspaceCreator(async (spec, opts) => {
       seen.push({ spec, ...(opts.prompt ? { prompt: opts.prompt } : {}) });

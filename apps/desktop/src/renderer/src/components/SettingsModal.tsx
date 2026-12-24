@@ -57,7 +57,6 @@ import {
 } from './project-settings-scope';
 import { ProjectsSettings, ProjectsSettingsNav } from './ProjectsSettings';
 import { CloudSettings } from './CloudSettings';
-import { CloudPreviewSetting, cloudPreviewOn } from './CloudPreviewSetting';
 import { createSettingsReadGuard } from './settings-read-guard';
 
 export type SettingsNavId =
@@ -825,7 +824,7 @@ export function SettingsModal({
                 ['remote', 'Remote'],
                 ['notifications', 'Notifications'],
                 ['appearance', 'Appearance'],
-                ...(cloudPreviewOn(settings.advanced) ? ([['cloud', 'Cloud']] as const) : []),
+                ['cloud', 'Cloud'],
                 ['collaboration', 'Collaboration'],
                 ['connectors', 'Connectors'],
                 ['environment', 'Environment'],
@@ -916,7 +915,7 @@ export function SettingsModal({
               />
             )}
 
-            {nav === 'cloud' && cloudPreviewOn(settings.advanced) ? <CloudSettings /> : null}
+            {nav === 'cloud' ? <CloudSettings /> : null}
 
             {nav === 'collaboration' && (
               <CollaborationSettings busy={busy} setBusy={setBusy} setError={setError} />
@@ -1907,11 +1906,6 @@ export function SettingsModal({
                   on={Boolean(advanced.computerUse)}
                   disabled={busy}
                   onToggle={() => void saveAdvancedPatch({ computerUse: !advanced.computerUse })}
-                />
-                <CloudPreviewSetting
-                  on={cloudPreviewOn(advanced)}
-                  disabled={busy}
-                  onToggle={() => void saveAdvancedPatch({ cloudWorkspacesPreview: !cloudPreviewOn(advanced) })}
                 />
                 <SettingsSwitchRow
                   title="Review on a different agent"

@@ -48,6 +48,20 @@ export function macCloudDir(): string {
   return process.env.SIDEBOARD_CLOUD_DIR?.trim() || join(homedir(), '.sideboard', 'cloud');
 }
 
+/** `deploy` left a cloud host here (and `destroy` has not cleared it): the approval sheet can offer things to it. */
+export function cloudHostDeployed(dir = macCloudDir()): boolean {
+  return Boolean(readMacCloudState(dir).relay?.deviceId);
+}
+
+/**
+ * This Mac approved its cloud host. Creating, polling, archive copies and
+ * answering cloud questions all hang off this, so a Mac with no host does none
+ * of them.
+ */
+export function cloudHostApproved(dir = macCloudDir()): boolean {
+  return Boolean(readMacCloudState(dir).ownerBound);
+}
+
 export function macCloudStatePath(dir = macCloudDir()): string {
   return join(dir, 'state.json');
 }

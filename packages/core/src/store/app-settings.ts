@@ -417,12 +417,6 @@ export interface AdvancedAppSettings {
    */
   cowboyMode?: boolean;
   /**
-   * Cloud workspaces (preview): Settings → Advanced. Shows Settings → Cloud and
-   * Where: This Mac / Cloud (docs/system/self-hosted-cloud.md §9.4). Off by default;
-   * shown since S2's fixture checks passed and the person approved (2026-12-16).
-   */
-  cloudWorkspacesPreview?: boolean;
-  /**
    * Queue an information-only note on the parent orchestrator when CI on a
    * live workspace PR starts failing, or GitHub requests the viewer's review.
    * Default off. The desktop host must be running (same as automations).
@@ -973,9 +967,6 @@ function normalizeAdvanced(raw: unknown): AdvancedAppSettings {
   }
   if (typeof source.cowboyMode === 'boolean') {
     out.cowboyMode = source.cowboyMode;
-  }
-  if (typeof source.cloudWorkspacesPreview === 'boolean') {
-    out.cloudWorkspacesPreview = source.cloudWorkspacesPreview;
   }
   if (typeof source.wakeOrchestratorOnGithubEdges === 'boolean') {
     out.wakeOrchestratorOnGithubEdges = source.wakeOrchestratorOnGithubEdges;
@@ -2133,7 +2124,6 @@ export function updateAdvancedSettings(
   if (typeof patch.cowboyMode === 'boolean') {
     advanced.cowboyMode = patch.cowboyMode;
   }
-  if (typeof patch.cloudWorkspacesPreview === 'boolean') advanced.cloudWorkspacesPreview = patch.cloudWorkspacesPreview;
   if (typeof patch.wakeOrchestratorOnGithubEdges === 'boolean') {
     advanced.wakeOrchestratorOnGithubEdges = patch.wakeOrchestratorOnGithubEdges;
   }

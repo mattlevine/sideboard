@@ -272,8 +272,9 @@ describe('the outbox holds no secrets (§18.3, T12k)', () => {
     blocked = true;
     expect(await mac.syncSecrets()).toEqual([]);
     mac.stop();
-    const outbox = JSON.parse(readFileSync(join(dir, 'outbox.json'), 'utf8')) as { ops: unknown[] };
-    expect(outbox.ops).toHaveLength(1);
+    // An approved host is also told this Mac's default permission mode, which carries no secret.
+    const queuedOps = () => (JSON.parse(readFileSync(join(dir, 'outbox.json'), 'utf8')) as { ops: { op: { opId: string; kind: string } }[] }).ops.map((o) => o.op);
+    expect(queuedOps().map((op) => op.kind).filter((kind) => kind !== 'mac-defaults')).toEqual(['push']);
     expect(hits(dir, [...forms(first), ...forms(second)])).toEqual([]);
     // After restart the push is rebuilt from the vault and applied once.
     blocked = false;
@@ -288,7 +289,7 @@ describe('the outbox holds no secrets (§18.3, T12k)', () => {
     blocked = true;
     await mac.syncSecrets();
     mac.stop();
-    const queued = (JSON.parse(readFileSync(join(dir, 'outbox.json'), 'utf8')) as { ops: { op: { opId: string } }[] }).ops[0]!.op.opId;
+    const queued = queuedOps().find((op) => op.kind === 'push')!.opId;
     saveEnvironmentPatch({ CHECK33_KEY: canary() });
     const latest = canary();
     saveEnvironmentPatch({ CHECK33_KEY: latest });

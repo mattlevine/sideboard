@@ -8,7 +8,7 @@ type Row = CloudRow & { answered: Record<string, string> };
  * Cloud workspaces on the board, from the cloud host's journal
  * (docs/system/self-hosted-cloud.md §18.1–18.3). Each row shows its state;
  * an open question can be answered here, and one another device answered
- * says so ("Answered on your phone at 10:42"). Only with the cloud preview on.
+ * says so ("Answered on your phone at 10:42"). Only with an approved cloud host.
  */
 /** The rows, polled every 5 s; the list owns them so its empty check counts open cloud questions. */
 export function useCloudRows(status: MacCloudStatus | null): { rows: Row[]; refresh: () => void } {
