@@ -1,12 +1,13 @@
-import http, { type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
-import https from 'node:https';
+import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import type { CloudHost } from '../host/cloud-host.js';
 import type { MachineRecord } from '../host/router.js';
 import { raiseCard, resolveCard } from '../host/host-journal-ops.js';
 import type { ApprovalPayload } from '../approvals.js';
 import type { LaunchBinding } from '../workspace/wire.js';
-import { appView, convertManifest, GITHUB_UPSTREAM, githubHeaders, InstallationTokens, NotInstalledError, type GithubApp, type GithubAppView, type GithubUpstream } from './app.js';
+import { appView, convertManifest, GITHUB_UPSTREAM, InstallationTokens, NotInstalledError, type GithubApp, type GithubAppView, type GithubUpstream } from './app.js';
+import { hasMergeQueue, readPull, unmetNeed, type PullRequest, type RepoAccess } from './checks.js';
 import { graphqlVerdict } from './graphql-policy.js';
+import { json, MAX_API_BODY, MAX_COMMANDS, MAX_GRAPHQL_BODY, onlyRepo, openUpstream, outgoingHeaders, presented, readBody, Refused, responseHeaders } from './http.js';
 import { MergeGate } from './merge-gate.js';
 import { gitRequest, parsePushCommands, pathSegments, pushRejection, pushVerdict, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
 
@@ -29,65 +30,6 @@ export type GithubProxyOptions = {
 };
 
 type Ctx = { req: IncomingMessage; res: ServerResponse; machine: MachineRecord; repo: string; branch: string; host: 'github.com' | 'api.github.com'; rawPath: string; query: string; git: boolean; binding: LaunchBinding | null; abort: AbortController };
-
-type PullRequest = { number: number; title: string; state: string; merged: boolean; base: string; head: string; headRepo: string; headSha: string; autoMerge: boolean };
-
-const MAX_API_BODY = 40 * 1024 * 1024;
-const MAX_GRAPHQL_BODY = 1024 * 1024;
-const MAX_COMMANDS = 1024 * 1024;
-const REQUEST_HEADERS = ['accept', 'accept-encoding', 'content-encoding', 'content-type', 'git-protocol', 'graphql-features', 'if-modified-since', 'if-none-match', 'range', 'user-agent', 'x-github-api-version'];
-const DROPPED_RESPONSE = /^(connection|keep-alive|transfer-encoding|upgrade|proxy-.*|set-cookie|strict-transport-security|alt-svc|trailer)$/i;
-
-class Refused extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-/** The credential the request carries: a placeholder, or somebody else's. */
-function presented(req: IncomingMessage): string | null {
-  const header = req.headers.authorization?.trim();
-  if (!header) return null;
-  const basic = /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(header);
-  if (basic) {
-    const text = Buffer.from(basic[1]!, 'base64').toString('utf8');
-    const at = text.indexOf(':');
-    const user = at < 0 ? text : text.slice(0, at);
-    const pass = at < 0 ? '' : text.slice(at + 1);
-    return pass || (user === 'x-access-token' || !user ? null : user);
-  }
-  return /^(?:Bearer|token)\s+(\S+)$/i.exec(header)?.[1] ?? header;
-}
-
-function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on('data', (c: Buffer) => {
-      size += c.length;
-      if (size > max) {
-        reject(new Refused(413, 'the request is too large'));
-        req.pause();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
-  });
-}
-
-function json(buf: Buffer): unknown {
-  if (buf.length === 0) return undefined;
-  try {
-    return JSON.parse(buf.toString('utf8'));
-  } catch {
-    throw new Refused(400, 'the request body must be JSON');
-  }
-}
 
 export class GithubProxy {
   readonly gate: MergeGate;
@@ -118,6 +60,7 @@ export class GithubProxy {
       },
       opts.askMs,
     );
+    cloud.router.mount('github', (req, res, ctx) => void this.handle(req, res, ctx));
     // A launch that ended (exit, revoke, Lock) cannot finish a request it had open.
     cloud.router.bearers.onEnd((ended) => {
       for (const b of ended) for (const a of this.live.get(b.launchId) ?? []) a.abort();
@@ -229,10 +172,6 @@ export class GithubProxy {
     this.reply(ctx, status, reason);
   }
 
-  private onlyRepo(ctx: Ctx): Refused {
-    return new Refused(403, `this workspace can write only to ${ctx.repo}`);
-  }
-
   // ── github.com: git ──────────────────────────────────────────────────────
 
   private async gitHost(ctx: Ctx, segments: string[], query: URLSearchParams): Promise<void> {
@@ -246,7 +185,7 @@ export class GithubProxy {
     }
     const own = sameRepo(git.repo, ctx.repo);
     if (!own) {
-      if (git.service === 'receive-pack' || (git.service === 'lfs' && !read)) throw this.onlyRepo(ctx);
+      if (git.service === 'receive-pack' || (git.service === 'lfs' && !read)) throw onlyRepo(ctx.repo);
       return this.forward(ctx, { origin: this.upstream.git });
     }
     // git sends no credential until it is asked: ask, and its helper answers with the placeholder.
@@ -330,7 +269,7 @@ export class GithubProxy {
       const token = ctx.binding && (!named || sameRepo(named, ctx.repo)) ? await this.token(ctx, false) : null;
       return this.forward(ctx, { origin: this.upstream.api, ...(token ? { authorization: `Bearer ${token}` } : {}), anonymousOwn: Boolean(ctx.binding && !token && named && sameRepo(named, ctx.repo)) });
     }
-    if (!named || !sameRepo(named, ctx.repo)) throw named ? this.onlyRepo(ctx) : new Refused(403, `${method} /${segments[0] ?? ''} is not something a cloud agent may do`);
+    if (!named || !sameRepo(named, ctx.repo)) throw named ? onlyRepo(ctx.repo) : new Refused(403, `${method} /${segments[0] ?? ''} is not something a cloud agent may do`);
     if (!ctx.binding) throw new Refused(401, 'a write needs this launch’s $GH_TOKEN');
     if (ctx.req.headers['content-encoding']) throw new Refused(415, 'a compressed request cannot be checked');
     const body = json(await readBody(ctx.req, MAX_API_BODY));
@@ -361,80 +300,20 @@ export class GithubProxy {
     return this.forward(ctx, out);
   }
 
-  // ── What only GitHub knows ───────────────────────────────────────────────
+  private access(ctx: Ctx, token: string): RepoAccess {
+    return { api: this.upstream.api, repo: ctx.repo, branch: ctx.branch, token };
+  }
 
   /** Why a verdict may not go on: its own refusal, or a {@link Need} that does not hold. */
   private async judge(ctx: Ctx, verdict: { ok: true; needs: Need[] } | { ok: false; reason: string }): Promise<string | null> {
     if (!verdict.ok) return verdict.reason;
     if (verdict.needs.length === 0) return null;
-    const token = (await this.token(ctx, true))!;
+    const at = this.access(ctx, (await this.token(ctx, true))!);
     for (const need of verdict.needs) {
-      const why = await this.unmet(ctx, token, need);
+      const why = await unmetNeed(at, need);
       if (why) return why;
     }
     return null;
-  }
-
-  private async unmet(ctx: Ctx, token: string, need: Need): Promise<string | null> {
-    if (need.kind === 'branch-write') return this.landing(ctx, token, need.branch);
-    if (need.kind === 'pr-head-write') {
-      const pr = await this.pull(ctx, token, need);
-      if (!sameRepo(pr.headRepo, ctx.repo)) return `that pull request’s branch is in ${pr.headRepo || 'another repository'}; ${this.onlyRepo(ctx).message}`;
-      return this.landing(ctx, token, pr.head);
-    }
-    for (let page = 1; page <= 3; page++) {
-      const open = await this.api<{ number?: number; auto_merge?: unknown }[]>(token, `/repos/${ctx.repo}/pulls?state=open&per_page=100&page=${page}`);
-      const armed = open.find((p) => p.auto_merge);
-      if (armed) return `auto-merge is on for #${armed.number}, and this could be what it waits for. Turn it off first: gh pr merge ${armed.number} --disable-auto`;
-      if (open.length < 100) return null;
-    }
-    return 'too many open pull requests to check for auto-merge';
-  }
-
-  /** Why writing this branch could land code nobody approved, or null. */
-  private async landing(ctx: Ctx, token: string, branch: string): Promise<string | null> {
-    const repo = await this.api<{ default_branch?: string }>(token, `/repos/${ctx.repo}`);
-    if (!repo.default_branch) return 'GitHub did not name the default branch';
-    if (branch === repo.default_branch) return `${branch} is the default branch: a cloud agent does not push, force-push or delete it. Push another branch and open a pull request`;
-    const owner = ctx.repo.split('/')[0]!;
-    const from = await this.api<{ number?: number; auto_merge?: unknown }[]>(token, `/repos/${ctx.repo}/pulls?state=open&per_page=100&head=${encodeURIComponent(`${owner}:${branch}`)}`);
-    const armed = from.find((p) => p.auto_merge);
-    if (armed) return `auto-merge is on for #${armed.number}, so a push here would merge without approval. Turn it off first: gh pr merge ${armed.number} --disable-auto`;
-    if (from.length > 0 || branch === ctx.branch) return null;
-    const into = await this.api<unknown[]>(token, `/repos/${ctx.repo}/pulls?state=open&per_page=1&base=${encodeURIComponent(branch)}`);
-    return into.length > 0 ? `open pull requests merge into ${branch}: writing it directly would merge without approval` : null;
-  }
-
-  private async api<T>(token: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-    const res = await fetch(`${this.upstream.api}${path}`, {
-      method: init.method ?? 'GET',
-      headers: { ...githubHeaders(`Bearer ${token}`), ...(init.body ? { 'content-type': 'application/json' } : {}) },
-      ...(init.body ? { body: JSON.stringify(init.body) } : {}),
-      redirect: 'error',
-      signal: AbortSignal.timeout(20_000),
-    });
-    // Fail closed: what cannot be checked is not forwarded.
-    if (!res.ok) throw new Refused(403, `GitHub did not answer a check this needs (${res.status} for ${path.split('?')[0]})`);
-    return (await res.json()) as T;
-  }
-
-  private async query<T>(token: string, query: string, variables: Record<string, unknown>): Promise<T> {
-    const out = await this.api<{ data?: T; errors?: unknown[] }>(token, '/graphql', { method: 'POST', body: { query, variables } });
-    if (!out.data || out.errors?.length) throw new Refused(403, 'GitHub did not answer a check this needs');
-    return out.data;
-  }
-
-  private async pull(ctx: Ctx, token: string, which: { pr: number | null; prNodeId: string | null }): Promise<PullRequest> {
-    let number = which.pr;
-    if (number === null) {
-      const data = await this.query<{ node: { number?: number; repository?: { nameWithOwner?: string } } | null }>(token, 'query($id: ID!) { node(id: $id) { ... on PullRequest { number repository { nameWithOwner } } } }', { id: which.prNodeId });
-      if (!data.node?.number || !data.node.repository?.nameWithOwner) throw new Refused(403, 'that is not a pull request this workspace can see');
-      if (!sameRepo(data.node.repository.nameWithOwner, ctx.repo)) throw this.onlyRepo(ctx);
-      number = data.node.number;
-    }
-    const p = await this.api<{ number?: number; title?: string; state?: string; merged?: boolean; auto_merge?: unknown; base?: { ref?: string }; head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null } }>(token, `/repos/${ctx.repo}/pulls/${number}`);
-    if (p.number !== number || !p.base?.ref || !p.head?.ref || !p.head.sha) throw new Refused(403, 'GitHub did not describe the pull request');
-    return { number, title: String(p.title ?? ''), state: String(p.state ?? ''), merged: p.merged === true, base: p.base.ref, head: p.head.ref, headRepo: p.head.repo?.full_name ?? '', headSha: p.head.sha, autoMerge: Boolean(p.auto_merge) };
   }
 
   // ── Merges ───────────────────────────────────────────────────────────────
@@ -446,12 +325,10 @@ export class GithubProxy {
 
   private async merge(ctx: Ctx, call: MergeCall, out: { origin: string; authorization: string; body: Buffer; query: string }): Promise<void> {
     const binding = ctx.binding!;
-    const token = out.authorization.slice('Bearer '.length);
-    const pr = await this.pull(ctx, token, call);
+    const at = this.access(ctx, out.authorization.slice('Bearer '.length));
+    const pr = await readPull(at, call);
     this.checkHead(pr, call);
-    const [owner, name] = ctx.repo.split('/') as [string, string];
-    const queue = await this.query<{ repository: { mergeQueue: unknown } | null }>(token, 'query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) { mergeQueue(branch: $branch) { id } } }', { owner, name, branch: pr.base });
-    if (!queue.repository || queue.repository.mergeQueue) throw new Refused(403, `${pr.base} requires a merge queue, which merges later without a check of what was approved: the person merges this one on GitHub`);
+    if (await hasMergeQueue(at, pr.base)) throw new Refused(403, `${pr.base} requires a merge queue, which merges later without a check of what was approved: the person merges this one on GitHub`);
 
     const ask = { repo: ctx.repo, pr: pr.number, base: pr.base, headSha: call.headSha, method: call.method, workspace: ctx.machine.workspaceId };
     const answer = await this.gate.request(
@@ -472,7 +349,7 @@ export class GithubProxy {
     // Right before it leaves: the launch is live, the host serves, and the PR is still the one approved.
     const admitted = this.cloud.admission('workspace-launch');
     if (this.cloud.locked || !admitted.allow || ctx.abort.signal.aborted || !this.cloud.router.bearers.active().some((b) => b.launchId === binding.launchId)) throw new Refused(403, 'this launch ended before the merge was sent');
-    const now = await this.pull(ctx, token, { pr: pr.number, prNodeId: null });
+    const now = await readPull(at, { pr: pr.number, prNodeId: null });
     if (now.base !== pr.base) {
       this.cloud.audit('merge-approval-refused', { askId: answer.askId, repo: ctx.repo, pr: pr.number, reason: 'ask-mismatch', nonce: answer.nonce });
       throw new Refused(409, `#${pr.number} now merges into ${now.base}, not ${pr.base}, which was approved`);
@@ -496,31 +373,14 @@ export class GithubProxy {
 
   // ── Sending on ───────────────────────────────────────────────────────────
 
-  private outgoingHeaders(ctx: Ctx, authorization: string | undefined): OutgoingHttpHeaders {
-    const headers: OutgoingHttpHeaders = {};
-    for (const name of REQUEST_HEADERS) if (ctx.req.headers[name] !== undefined) headers[name] = ctx.req.headers[name];
-    headers['user-agent'] ??= 'sideboard-cloud-host';
-    if (authorization) headers.authorization = authorization;
-    return headers;
-  }
-
-  private open(url: string, method: string, headers: OutgoingHttpHeaders, signal: AbortSignal) {
-    const target = new URL(url);
-    return (target.protocol === 'http:' ? http : https).request(target, { method, headers, signal });
-  }
-
-  private responseHeaders(res: IncomingMessage): OutgoingHttpHeaders {
-    return Object.fromEntries(Object.entries(res.headers).filter(([k]) => !DROPPED_RESPONSE.test(k)));
-  }
-
   /** The whole answer, uncompressed, for a merge whose outcome the audit log records. */
   private fetchUpstream(ctx: Ctx, out: { origin: string; authorization: string; body: Buffer; query: string }): Promise<{ status: number; headers: OutgoingHttpHeaders; body: Buffer }> {
     return new Promise((resolve, reject) => {
-      const headers = { ...this.outgoingHeaders(ctx, out.authorization), 'accept-encoding': 'identity', 'content-type': 'application/json', 'content-length': out.body.length };
+      const headers = { ...outgoingHeaders(ctx.req, out.authorization), 'accept-encoding': 'identity', 'content-type': 'application/json', 'content-length': out.body.length };
       // Not tied to the agent's connection: once sent, the outcome is read and recorded.
-      const req = this.open(`${out.origin}${ctx.rawPath}`, ctx.req.method ?? 'POST', headers, AbortSignal.timeout(60_000));
+      const req = openUpstream(`${out.origin}${ctx.rawPath}`, ctx.req.method ?? 'POST', headers, AbortSignal.timeout(60_000));
       req.on('response', (res) => {
-        readBody(res, MAX_API_BODY).then((body) => resolve({ status: res.statusCode ?? 502, headers: this.responseHeaders(res), body }), reject);
+        readBody(res, MAX_API_BODY).then((body) => resolve({ status: res.statusCode ?? 502, headers: responseHeaders(res), body }), reject);
       });
       req.on('error', reject);
       req.end(out.body);
@@ -534,10 +394,10 @@ export class GithubProxy {
    */
   private forward(ctx: Ctx, to: { origin: string; authorization?: string; body?: Buffer; stream?: AsyncIterable<Buffer>; query?: string; anonymousOwn?: boolean }): Promise<void> {
     return new Promise((resolve, reject) => {
-      const headers = this.outgoingHeaders(ctx, to.authorization);
+      const headers = outgoingHeaders(ctx.req, to.authorization);
       if (to.body) headers['content-length'] = to.body.length;
       else if (!to.stream && ctx.req.headers['content-length'] !== undefined) headers['content-length'] = ctx.req.headers['content-length'];
-      const upstream = this.open(`${to.origin}${ctx.rawPath}${to.query ?? ctx.query}`, ctx.req.method ?? 'GET', headers, ctx.abort.signal);
+      const upstream = openUpstream(`${to.origin}${ctx.rawPath}${to.query ?? ctx.query}`, ctx.req.method ?? 'GET', headers, ctx.abort.signal);
       upstream.on('response', (res) => {
         const status = res.statusCode ?? 502;
         // Its own private repo, with no app to read it with: say what to do, not GitHub's "not found".
@@ -549,7 +409,7 @@ export class GithubProxy {
           );
           return resolve();
         }
-        ctx.res.writeHead(status, this.responseHeaders(res));
+        ctx.res.writeHead(status, responseHeaders(res));
         res.pipe(ctx.res);
         res.on('end', resolve);
         res.on('error', reject);

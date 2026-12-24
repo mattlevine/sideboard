@@ -30,3 +30,18 @@ export function githubMcpReason(value: { url: string; headers?: Record<string, s
   const github = /(^|\.)(github\.com|githubcopilot\.com)$/.test(host) || Object.values(value.headers ?? {}).some((v) => TOKEN_VALUE.test(v));
   return github ? 'it acts on GitHub with your own sign-in, which the cloud does not use: agents reach GitHub through your GitHub App' : null;
 }
+
+/** Every launch gets its placeholder under the names `gh`, git's helper and most tools read. */
+const LAUNCH_NAMES = ['GH_TOKEN', 'GITHUB_TOKEN'];
+
+/**
+ * Put the GitHub placeholder in a launch's env (§2.5, S4). It is no credential
+ * anywhere but at this host's proxy, so it needs no taint of its own. Returns
+ * the names of the person's keys this launch got something for: a withheld
+ * GitHub token's own name is one of them, filled by the placeholder.
+ */
+export function addGithubPlaceholder(env: Record<string, string>, withheld: string[], placeholder: string | null): string[] {
+  const names = [...Object.keys(env), ...withheld.filter((n) => LAUNCH_NAMES.includes(n))];
+  if (placeholder) for (const name of LAUNCH_NAMES) env[name] = placeholder;
+  return names;
+}

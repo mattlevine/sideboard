@@ -3,7 +3,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { APP_PERMISSIONS } from './github/app.js';
 import type { CloudClient } from './client/cloud-client.js';
-import { changeGithubApp } from './client/github-app.js';
+import { changeGithubApp, readGithubApp } from './client/github-app.js';
 
 /**
  * Settings → Cloud → Create GitHub App (docs/system/self-hosted-cloud.md §2.5,
@@ -110,4 +110,14 @@ export async function createGithubAppInBrowser(opts: ManifestOptions): Promise<{
       void Promise.resolve(opts.openUrl(`http://127.0.0.1:${(server.address() as AddressInfo).port}/${secret}/start`)).catch((err: Error) => done({ ok: false, message: err.message }));
     });
   });
+}
+
+/** Settings → Cloud → GitHub, for the Mac's cloud agent. The browser does GitHub's half; the key is made for and kept on the host. */
+export function macGithubApp(client: () => CloudClient | null, openUrl: ManifestOptions['openUrl'] | undefined) {
+  return {
+    read: () => readGithubApp(client()),
+    create: (organization?: string): Promise<{ ok: boolean; message: string }> =>
+      openUrl ? createGithubAppInBrowser({ client: client(), openUrl, ...(organization ? { organization } : {}) }) : Promise.resolve({ ok: false, message: 'Create the GitHub App from the desktop app.' }),
+    remove: () => changeGithubApp(client(), { remove: true }),
+  };
 }

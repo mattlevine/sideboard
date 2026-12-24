@@ -1,7 +1,4 @@
-import { listEnvKeys } from '../store/env-vars.js';
-import { changeGithubApp, readGithubApp } from './client/github-app.js';
-import { isGithubCredential } from './github/credentials.js';
-import { createGithubAppInBrowser } from './mac-github.js';
+import { macGithubApp } from './mac-github.js';
 import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { cloudWorkspacesEnabled } from './cloud-create.js';
@@ -14,10 +11,11 @@ import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
 import { defaultSpritesMacDeps, followForgottenDevice, limitNewWorkspaces, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
-import { connectionOfItem, connectorKindFor, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
+import { connectionOfItem, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
-import { changeCloudMcpPolicy, readCloudMcpPolicy, checkCloudMcpAddresses, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
-import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
+import { changeCloudMcpPolicy, readCloudMcpPolicy, checkCloudMcpAddresses, prepareCloudMcpGrant } from './mac-mcp.js';
+import type { CloudMcpPolicyChange } from './mcp-item.js';
+import { cloudCandidates, type CloudCandidate } from './mac-candidates.js';
 import type { PolicyConfirmation } from './mcp-policy-widen.js';
 import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-pushed.js';
 import { answerMcpAsk, McpAskWatcher, openCloudCards, type CloudMcpAsk, type CloudNotice } from './client/mcp-asks.js';
@@ -34,16 +32,7 @@ import { answerMcpAsk, McpAskWatcher, openCloudCards, type CloudMcpAsk, type Clo
  * Values go only to the cloud host inside the E2E session; the renderer sees names.
  */
 
-/**
- * Something the approval sheet (and later "Also in my cloud") can take to the
- * cloud: a Settings → Environment key, or a registered remote MCP server (S3).
- * `signIn`: an MCP server whose first push runs a second, cloud-only sign-in.
- * `cloudOnly`: the person marked it a separate key used only in the cloud
- * (§2.5 condition 1). Settings → Environment keys are shared with this Mac
- * unless marked, and a shared key is never released to a launch in preview.
- * An MCP server is never marked: its credentials stay on the cloud host.
- */
-export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean; connector?: boolean; githubToken?: boolean }; // connector: a Sprites Connector key (§21.23); githubToken: never released to a workspace (§2.5, S4)
+export type { CloudCandidate };
 
 export type MacCloudStatus = {
   configured: boolean;
@@ -74,6 +63,8 @@ export class MacCloudAgent {
   private readonly asks = new McpAskWatcher(() => this.client, () => this.changed());
   private unwatchMcp: (() => void) | null = null;
   private readonly pushes = new MacPushes({ client: () => this.client, dir: () => this.dir, candidates: () => this.candidates(), timeoutMs: () => this.opts.opTimeoutMs });
+  /** S4: Settings → Cloud → GitHub. */
+  readonly github = () => macGithubApp(() => this.client, this.opts.openUrl);
 
   constructor(
     private readonly opts: {
@@ -120,12 +111,6 @@ export class MacCloudAgent {
   /** Settings → Cloud (S3, preview only): the MCP policy, and one change to it. */
   mcpPolicy = () => readCloudMcpPolicy(this.client);
   setMcpPolicy = (change: CloudMcpPolicyChange, confirmed?: PolicyConfirmation | null) => changeCloudMcpPolicy(this.client, change, confirmed);
-
-  /** S4: Settings → Cloud → GitHub. The browser does GitHub's half; the key is made for and kept on the host. */
-  githubApp = () => readGithubApp(this.client);
-  createGithubApp = (organization?: string): Promise<{ ok: boolean; message: string }> =>
-    this.opts.openUrl ? createGithubAppInBrowser({ client: this.client, openUrl: this.opts.openUrl, ...(organization ? { organization } : {}) }) : Promise.resolve({ ok: false, message: 'Create the GitHub App from the desktop app.' });
-  removeGithubApp = () => changeGithubApp(this.client, { remove: true });
 
   /** S3b: Settings → Cloud → Assistants, Needs you's info-only rows, and the Lead's adopt_chat (mac-assistants.ts). */
   readonly assistants = macAssistantsApi(() => this.client, () => this.changed());
@@ -313,28 +298,8 @@ export class MacCloudAgent {
     this.client = null;
   }
 
-  /** Settings → Environment keys and remote MCP servers a project can take to the cloud. Names only. */
   candidates(): CloudCandidate[] {
-    const pushed = (readMacCloudState(this.dir).stack?.pushed ?? {}) as Pushed;
-    const env = listEnvKeys()
-      .filter((k) => !k.ambiguous && !k.orphaned)
-      .map((k): CloudCandidate => {
-        const id = `env:${k.repoPath ?? ''}:${k.key}`;
-        return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(this.dir, k.key)), ...(isGithubCredential(k.key, '') ? { githubToken: true } : {}) };
-      });
-    const mcp = cloudMcpServers().map((s): CloudCandidate => {
-      const id = mcpItemId(s.id);
-      return {
-        id,
-        key: s.name,
-        project: s.scope.kind === 'project' ? s.scope.repo : '',
-        pushed: id in pushed,
-        cloudOnly: false,
-        kind: 'mcp',
-        signIn: needsCloudGrant(s, this.dir, id in pushed),
-      };
-    });
-    return [...env, ...mcp];
+    return cloudCandidates(this.dir);
   }
 
   /**

@@ -10,7 +10,7 @@ import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
-import { isGithubCredential } from '../github/credentials.js';
+import { addGithubPlaceholder, isGithubCredential } from '../github/credentials.js';
 import { isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -44,8 +44,6 @@ export type WorkspaceDeps = {
 };
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;
-/** Every launch gets its placeholder under the names `gh`, git's helper and most tools read. */
-const GITHUB_NAMES = ['GH_TOKEN', 'GITHUB_TOKEN'];
 const EVENT_KINDS = new Set<WorkspaceEvent['kind']>(['row', 'turn', 'ask', 'ask-resolved', 'pr', 'plan', 'owner', 'send', 'archived']);
 const MAX_EVENT_BODY = 4096;
 
@@ -120,16 +118,13 @@ export class HostWorkspaces {
   }
 
   /**
-   * The values one launch may have, as of now: the project's (and shared)
-   * env, CLI and harness keys, not revoked, and in preview only those the
-   * person confirmed as cloud-only under S2b's approval sheet. A key S1 pushed
-   * as cloud-only without that confirmation is withheld (§2.5 condition 1).
+   * The values one launch may have now: the project's (and shared) env, CLI and harness keys, not revoked, never a
+   * GitHub credential (S4), and in preview only those confirmed as cloud-only on S2b's approval sheet (§2.5 condition 1).
    */
   private releasable(row: WorkspaceRow): { env: Record<string, string>; withheld: string[] } {
     const items = (this.host.store.vault().items as VaultItem[]).filter((i) => i.project === row.project || i.project === '');
     const revoked = new Set(this.host.state.revoked);
     const envItems = items.filter((i) => (i.kind === 'env' || i.kind === 'cli' || i.kind === 'harness') && !revoked.has(`${i.id}@${i.version}`));
-    // S4 (§2.5): none of the person's GitHub tokens reaches a machine; the launch gets a placeholder instead.
     const ok = (i: VaultItem) => !isGithubCredential(i.name, i.value) && (!this.deps.preview || (i.cloudOnly && i.cloudOnlyConfirmed === true));
     const env: Record<string, string> = {};
     for (const item of envItems) if (ok(item) && ENV_NAME.test(item.name)) env[item.name] = item.value;
@@ -182,11 +177,7 @@ export class HostWorkspaces {
     const now = this.releasable(row);
     const env: Record<string, string> = {};
     for (const name of Object.keys(planned.env)) if (name in now.env) env[name] = now.env[name]!;
-    // `names` is the person's keys this launch got something for: a GitHub token's own name is filled by the placeholder below.
-    const names = [...Object.keys(env), ...now.withheld.filter((n) => GITHUB_NAMES.includes(n))];
-    // A placeholder is no credential anywhere but at this host's GitHub proxy, so it needs no taint of its own.
-    const placeholder = host.router.bearers.issuePlaceholder(launchId);
-    if (placeholder) for (const name of GITHUB_NAMES) env[name] = placeholder;
+    const names = addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
     host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names, withheld: now.withheld, launch: launchId });
     return { env, released: names, mcpServers };
   }
