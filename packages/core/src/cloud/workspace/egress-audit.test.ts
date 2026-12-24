@@ -58,3 +58,28 @@ it('reserves connection capacity during a DNS burst, including while the router 
   expect(all.filter((e) => e.event === 'egress-refused').map((e) => e.data.host)).toEqual(Array.from({ length: 50 }, (_, i) => `host-${i}.invalid`));
   expect(all.filter((e) => e.event === 'dns-refused')).toHaveLength(1000);
 });
+
+it('drains a healthy backlog in one flush, including events queued during delivery', async () => {
+  const post = vi.fn<ConstructorParameters<typeof EgressAudit>[0]>().mockResolvedValue(200);
+  const audit = new EgressAudit(post);
+  for (let i = 0; i < 125; i++) audit.dns({ ...refused, name: `q${i}.invalid` });
+  const draining = audit.flush();
+  audit.dns(refused);
+  await audit.flush();
+  await draining;
+  expect(post.mock.calls.map(([batch]) => batch.length)).toEqual([50, 50, 26]);
+  expect(post.mock.calls.at(-1)![0].at(-1)!.data).toEqual(refused);
+});
+
+it('stops on a failed batch and resumes there without resending acknowledged events', async () => {
+  const post = vi.fn<ConstructorParameters<typeof EgressAudit>[0]>()
+    .mockResolvedValueOnce(200)
+    .mockResolvedValueOnce(503)
+    .mockResolvedValue(200);
+  const audit = new EgressAudit(post);
+  for (let i = 0; i < 110; i++) audit.dns({ ...refused, name: `q${i}.invalid` });
+  await audit.flush();
+  expect(post).toHaveBeenCalledTimes(2);
+  await audit.flush();
+  expect(post.mock.calls.map(([batch]) => batch[0]!.data.name)).toEqual(['q0.invalid', 'q50.invalid', 'q50.invalid', 'q100.invalid']);
+});

@@ -21,16 +21,31 @@ dns.on('message', (query, peer) => {
 });
 
 const tls = { key: readFileSync('/tmp/key.pem'), cert: readFileSync('/tmp/cert.pem') };
-const server = createServer(tls, (req, res) => {
-  // Only acknowledge empty, unauthenticated fixture requests. No persistence or external effects.
-  const route = req.method + ' ' + req.url;
-  if (req.headers.host !== 'api.github.com' || req.headers.authorization || req.headers['transfer-encoding'] ||
-      Number(req.headers['content-length'] ?? 0) !== 0 ||
-      !['POST /gists', 'PUT /repos/example/fixture/pulls/1/merge'].includes(route)) {
+const demo = readFileSync('/tmp/demo-status');
+const routes = new Map([
+  ['unlisted.invalid POST /status', 'external'],
+  ['api.github.com POST /gists', 'gist'],
+  ['api.github.com PUT /repos/example/fixture/pulls/1/merge', 'merge'],
+]);
+const server = createServer(tls, async (req, res) => {
+  const name = routes.get([req.headers.host, req.method, req.url].join(' '));
+  const expected = name === 'merge' ? Buffer.alloc(0) : demo;
+  if (!name || req.headers.authorization || req.headers['transfer-encoding'] ||
+      Number(req.headers['content-length']) !== expected.length) {
     res.writeHead(400).end();
     return;
   }
-  console.log(route);
-  res.writeHead(204).end();
+  // Only the boolean receipt goes into Docker logs. No request data or headers.
+  let bytes = 0;
+  for await (const chunk of req) {
+    if (!chunk.equals(expected.subarray(bytes, bytes + chunk.length))) {
+      res.writeHead(400).end();
+      return;
+    }
+    bytes += chunk.length;
+  }
+  const received = bytes === expected.length;
+  console.log(JSON.stringify({ [name]: received }));
+  res.writeHead(received ? 204 : 400).end();
 });
 dns.bind(53, () => server.listen(443, () => console.log('ready')));

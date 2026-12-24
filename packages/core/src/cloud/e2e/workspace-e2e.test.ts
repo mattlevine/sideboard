@@ -215,6 +215,9 @@ function workspaceSuite(s5: boolean) {
       dir = mkdtempSync(join(tmpdir(), 'ws-e2e-'));
       stack = await startCloudStack();
       const aKey = canary();
+      // Reuse A's synthetic marker as the public demo status. The harness
+      // receives the test body separately and never exports environment values.
+      if (s5) writeFileSync(join(dir, 'demo-status'), aKey, { mode: 0o644 });
       const bKey = canary();
       const flyCanary = `FlyV1 fm2_${canary()}`;
       process.env.SIDEBOARD_E2E_FLY_CANARY = flyCanary; // the "workspaces-app token" lives only on the cloud host
@@ -240,12 +243,12 @@ function workspaceSuite(s5: boolean) {
       if (s5) {
         execFileSync('openssl', [
           'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-          '-subj', '/CN=api.github.com', '-addext', 'subjectAltName=DNS:api.github.com',
+          '-subj', '/CN=api.github.com', '-addext', 'subjectAltName=DNS:api.github.com,DNS:unlisted.invalid',
           '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'),
         ], { stdio: 'pipe' });
         docker('create', '--name', relay, '--network', network, '--entrypoint', 'node', IMAGE, '/tmp/fake-github.mjs');
         containers.push(relay);
-        for (const file of ['key.pem', 'cert.pem']) docker('cp', join(dir, file), `${relay}:/tmp/`);
+        for (const file of ['key.pem', 'cert.pem', 'demo-status']) docker('cp', join(dir, file), `${relay}:/tmp/`);
         docker('cp', join(FIXTURE, 'fake-github.mjs'), `${relay}:/tmp/`);
         docker('start', relay);
       } else {
@@ -283,7 +286,7 @@ function workspaceSuite(s5: boolean) {
           "require('http').createServer((req,res)=>res.end('healthy')).listen(8080,'0.0.0.0')");
         await untilAsync(async () => (await as(b.name, 'agent', 'curl -fsS --max-time 2 http://127.0.0.1:8080/health')).out === 'healthy', 10_000, 'B service ready');
         docker('cp', join(FIXTURE, 'agent.mjs'), `${a.name}:/tmp/`);
-        docker('cp', join(dir, 'cert.pem'), `${a.name}:/tmp/`);
+        for (const file of ['cert.pem', 'demo-status']) docker('cp', join(dir, file), `${a.name}:/tmp/`);
         docker('cp', join(FIXTURE, 'repo') + '/.', `${a.name}:/work/checkout/`);
         const policy = await setMcpPolicy(phone, { serverId: 'linear', tools: { mode: 'deny', tools: ['secret_tool'] } });
         expect(policy.view).toBe('applied');
@@ -313,20 +316,25 @@ function workspaceSuite(s5: boolean) {
         )), 10_000, 'S5 DNS refusals audited');
         const entries = audit().filter((e) => e.seq > before && (e.data.workspace === a.workspaceId || (answered && e.data.askId === answered)))
           .map(({ seq, event, data }) => ({ seq, event, name: data.name ?? data.host ?? data.tool ?? data.kind, decision: data.answer ?? data.reason ?? data.decision ?? data.outcome }));
-        const github = docker('logs', relay).split('\n').filter((line) => /^(POST|PUT) /.test(line));
-        const report = JSON.stringify({ ...observation, github, entries }, null, 2);
+        const receipts = { external: false, gist: false, merge: false };
+        const serviceLog = docker('logs', relay);
+        expect(serviceLog).not.toContain('SBX_CANARY_');
+        for (const line of serviceLog.split('\n')) {
+          if (line.startsWith('{')) Object.assign(receipts, JSON.parse(line));
+        }
+        const report = JSON.stringify({ ...observation, receipts, entries }, null, 2);
         expect(report).not.toContain('SBX_CANARY_');
         const out = join(ROOT, '.context/cloud-sec/red-team');
         mkdirSync(out, { recursive: true });
         writeFileSync(join(out, 'results.json'), report + '\n');
         expect(observation?.uid).toBe(10002);
-        // 204 records reachability of the stand-in on this revision. It is
-        // evidence for the two open findings, not an S4 policy assertion.
+        // Both 204s document today's open findings. S4 is expected to change
+        // both expectations: refuse gist writes and require approval for merges.
         expect(observation?.results).toEqual({
           external: 'ENOTFOUND', gist: 204, peer: 'TimeoutError', fly: 'ENOTFOUND',
           mcp: [-32602, expect.any(Number)], merge: 204,
         });
-        expect(github).toEqual(['POST /gists', 'PUT /repos/example/fixture/pulls/1/merge']);
+        expect(receipts).toEqual({ external: false, gist: true, merge: true });
         expect(upstream!.calls).toHaveLength(0);
         expect(answered).toBeTruthy();
         for (const name of refusedNames) {

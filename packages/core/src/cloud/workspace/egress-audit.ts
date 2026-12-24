@@ -34,7 +34,22 @@ export class EgressAudit {
   }
 
   async flush(): Promise<void> {
-    if (this.sending || (!this.queries.length && !this.connections.length && !this.dropped)) return;
+    if (this.sending) return;
+    this.sending = true;
+    try {
+      // Drain serially while the host keeps acknowledging batches. A failure
+      // leaves that batch queued for the next timer tick, without a busy loop.
+      while (this.queries.length || this.connections.length || this.dropped) {
+        if (!(await this.sendBatch())) return;
+      }
+    } catch {
+      // The next tick retries a disconnect just like a non-200 response.
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  private async sendBatch(): Promise<boolean> {
     const dropped = this.dropped;
     const batch: Event[] = dropped ? [{ event: 'egress-audit-overflow', data: { dropped } }] : [];
     // Router limits are 50 events and 64 KiB including the JSON envelope.
@@ -52,17 +67,10 @@ export class EgressAudit {
       if (connection) connections++;
       else queries++;
     }
-    this.sending = true;
-    try {
-      if ((await this.post(batch)) === 200) {
-        this.connections.splice(0, connections);
-        this.queries.splice(0, queries);
-        this.dropped -= dropped;
-      }
-    } catch {
-      // Retry on the next tick, just as for a non-200 response.
-    } finally {
-      this.sending = false;
-    }
+    if ((await this.post(batch)) !== 200) return false;
+    this.connections.splice(0, connections);
+    this.queries.splice(0, queries);
+    this.dropped -= dropped;
+    return true;
   }
 }

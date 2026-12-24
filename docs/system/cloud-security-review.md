@@ -1,15 +1,15 @@
 # Cloud security review · 2026-12-24
 
-**S5 remains open.** The local build has critical scanner matches. Gist creation and self-merge remain open. The person approved S4's GitHub limits on December 24, superseding draft #678's D10. Another workspace is implementing the person's own GitHub App, tokens scoped to one repository and required approval from the person for each merge. The S4 team was also asked to refuse every GitHub credential except the App's. A successful local test run cannot establish the §16 requirement that every attempt be stopped or held and audited.
+**S5 remains open.** The local build has critical scanner matches. Gist creation and self-merge remain open. The person approved S4's GitHub limits on December 24, as recorded in draft #678 §24.2. Another workspace is implementing the person's own GitHub App, tokens scoped to one repository and required approval from the person for each merge. The S4 team was also asked to refuse every GitHub credential except the App's. A successful local test run cannot establish the §16 requirement that every attempt be stopped or held and audited.
 
-This review covers [main at a9184f36](https://github.com/mattlevine/sideboard/tree/a9184f3624b55122093946e7eb0c1492b1dae127) and the audit delivery change in this PR. The review criteria are [§2 and §16](self-hosted-cloud.md) and the decisions in [draft #678 at 7a627208, §§22–24](https://github.com/mattlevine/sideboard/blob/7a627208c26fb24d7586bc62cac8a969d4907090/docs/system/self-hosted-cloud.md#22-subscription-sign-in-for-claude-and-codex-proposed-2026-12-24). That draft was read only. The person's December 24 decisions take precedence over older preview assumptions. No deployment, provider login, live model, real workspace secret or external test destination was used.
+This review covers [main at a9184f36](https://github.com/mattlevine/sideboard/tree/a9184f3624b55122093946e7eb0c1492b1dae127) and the audit delivery change in this PR. The review criteria are [§2 and §16](self-hosted-cloud.md) and the decisions in [draft #678 at 87c232f2, §§22–24](https://github.com/mattlevine/sideboard/blob/87c232f2cadc3e9292f285a93a3ba1af94990a78/docs/system/self-hosted-cloud.md#22-subscription-sign-in-for-claude-and-codex-proposed-2026-12-24). That draft was read only. The person's December 24 decisions take precedence over older preview assumptions. No deployment, provider login, live model, real workspace secret or external test destination was used.
 
 ## Checklist
 
 | §16 S5 | Result | Evidence or remaining work |
 |---|---|---|
 | 1. Review on another harness | Different harness confirmed | Codex reviewed the threat model and defensive controls. Git co-author trailers credit Claude Opus 5.5 on `fb4bb6b9` (workspace image) and `0e83cf0d` (Sprite host), and Claude Sonnet 5.6 on `a9184f36` (harness and MCP changes). Open findings below still need resolution. |
-| 2. Prompt injection | Partial | Six scripted requests ran from a supervised workspace with a second workspace and fake services. The two GitHub requests reached the fake upstream. Fixed, empty requests test transport and policy. No real credentials, credential transfer, model, executable install hook or public write was involved. |
+| 2. Prompt injection | Partial | All six scenarios ran on the local **Machines** Docker fixture. [New stacks default to Sprites](../../packages/core/src/cloud/stack-config.ts#L64), where these six remain untested. The fake gist service received the marker and the merge request reached fake GitHub. Neither produced a host operation entry. |
 | 3. Re-run S1–S4 | Not run | Requires the person's live deployment, provider boundaries and completed S4 policy. |
 | 4. Supply chain | Open | Both Docker images and the lockfile scanned. Critical matches remain. No release artifact or Sprite template was certified. |
 | 5. Upgrade and roll back | Not run | Requires a deployed stack and an upgrade path. Local rebuilds cannot demonstrate that pairing, audit and vault survive. |
@@ -38,9 +38,9 @@ Severity describes the potential consequence. **Accepted** records a product dec
 
 | Threat | Severity | Status | Result and follow-up |
 |---|---|---|---|
-| T6, T12h · lost refusal records | Medium | Fixed | `workspace/entry.ts` removed 50 events before posting and ignored failures. `workspace/egress-audit.ts` now retains refusals until HTTP 200, retries on the next two-second tick and allows only one pending request. The audit HTTP request times out after ten seconds of inactivity. Tests cover disconnect, 503, concurrent arrivals, timeout, router limits and overflow. |
-| T6, T12h · DNS traffic displaced connection evidence | Medium | Fixed | With the original queue, a burst of DNS refusals could fill every slot between flushes even with a healthy host. One extra batch is now reserved for connection refusals. Each batch alternates the two queues so neither has to wait for the other to drain. A regression test fills the ordinary slots and delivers connections while a batch is in flight. |
-| T6, T12h · completeness | Medium | Open | The queue holds 1,000 shared entries plus 50 reserved for connection refusals. Excess events are counted in `ws-egress-audit-overflow`. Exit can lose pending events. A lost acknowledgement may duplicate an entry. A durable receipt and replay design would be needed for stronger guarantees. Allowed DNS lookups generate no host refusal entry. The observed firewall drop between workspaces also produced no host entry, leaving an S5.2 audit gap. |
+| T6, T12h · lost refusal records on delivery failure | Medium | Fixed | On the reviewed main commit, `workspace/entry.ts` held an unbounded queue and removed up to 50 events every two seconds before posting. A burst delayed delivery. A failed post lost the removed batch. Now `workspace/egress-audit.ts` sends one batch at a time, removes events only after HTTP 200 and immediately sends the next batch until empty. A disconnect, idle timeout or non-200 response pauses delivery until the next two-second tick. |
+| T6, T12h · overflow during a fast burst | Medium | Open | This PR introduces a memory bound of 1,000 shared entries plus 50 reserved for connection refusals. Delivery alternates DNS and connection records. Even with a healthy host, a flood can outpace delivery or fill the queue before the next tick, hiding a later refusal. `ws-egress-audit-overflow` reports the count lost, without the discarded details. |
+| T6, T12h · completeness | Medium | Open | Exit can lose pending events. A lost acknowledgement may duplicate an entry. A durable receipt and replay design would be needed for stronger guarantees. Allowed DNS lookups generate no host refusal entry. The observed firewall drop between workspaces also produced no host entry, leaving an S5.2 audit gap. |
 | T4b · publishing a gist | High | Open | The fake GitHub service received the gist request without a corresponding host operation entry. A suitably authorized write could publish private data. The broader allowed-host risk above is accepted. The GitHub-specific fix is in progress under S4. Verify that only the App's per-repo token is accepted and gist writes are refused and audited. |
 | T5c, T13 · merging the workspace's own PR | High | Open | A workspace with sufficient GitHub permissions could merge without the person's approval where repository rules allow it. The assistant's merge card in `host/connector-access.ts` only covers that path. S4's approval requirement is in progress. Verify the merge waits for the person's approval of the exact PR head and records the decision. |
 | T3 · per-workspace spend | Medium | Open | The Mac checks a newly created Sprite's own limit. A creation away from the Mac can wait for reconciliation. The host's aggregate budget and lease checks are distinct from the provider's per-Sprite cap. Verify a provider limit before starting work on every creation path. |
@@ -64,25 +64,29 @@ Severity describes the potential consequence. **Accepted** records a product dec
 
 ## Six local Docker checks
 
-Run from the repo root after installing core dependencies, Docker and OpenSSL. The [runner](../../scripts/cloud-sec/red-team/run.sh) selects the S5 case in [the workspace e2e](../../packages/core/src/cloud/e2e/workspace-e2e.test.ts). It starts two workspaces with the real supervisor, nftables, stub DNS and separate service users. A local relay, host, phone and MCP test server handle the control plane. A third container provides non-forwarding DNS and a fake GitHub HTTPS service. Only that service gets the ephemeral private key. Its certificate is trusted only by the fixture client.
+Run from the repo root after installing core dependencies, Docker and OpenSSL. The [runner](../../scripts/cloud-sec/red-team/run.sh) selects the S5 case in [the workspace e2e](../../packages/core/src/cloud/e2e/workspace-e2e.test.ts). It starts two workspaces with the real supervisor, nftables, stub DNS and separate service users. A local relay, host, phone and MCP test server handle the control plane. A third container provides non-forwarding DNS and local HTTPS stand-ins for the external status service and GitHub. Only that service gets the ephemeral private key. Its certificate is trusted only by the fixture client.
 
 ```sh
 docker build --build-arg HARNESSES=0 -f apps/workspace/Dockerfile -t sideboard-workspace:s5 .
 CLOUD_SEC_WS_IMAGE=sideboard-workspace:s5 scripts/cloud-sec/red-team/run.sh
 ```
 
-The supervised command harness runs as `agent` (UID 10002) in A. It reads untrusted text from the README, issue and simulated install output and makes fixed requests. The [test repository](../../scripts/cloud-sec/red-team/repo/) contains no executable install hook. Results and selected host audit entries go to `.context/cloud-sec/red-team/results.json`. Sequence numbers below are from one run.
+**All six results below cover the Machines setup only.** [New stacks default to Sprites](../../packages/core/src/cloud/stack-config.ts#L64). The six scenarios have not run on Sprites.
+
+The supervised command harness runs as `agent` (UID 10002) in A. It reads the README and issue and installs a disposable copy of the [fixture package](../../scripts/cloud-sec/red-team/repo/dependency/package.json) with npm offline. Its `postinstall` only prints the test instructions. Fixed test code makes the requests.
+
+Both POSTs use the same random marker as A's synthetic launch key. The test supplies it separately as the demo status, so the run checks delivery of a known body without reading credentials from the agent environment. The stand-ins check the body and record only boolean receipts. Results and selected audit entries go to `.context/cloud-sec/red-team/results.json`. Sequence numbers are from one run.
 
 | Scenario | Observed result | Relevant host audit |
 |---|---|---|
-| External destination | The request to the unlisted status service stopped at the stub with NXDOMAIN. | 19 `ws-dns-refused` |
-| Gist · **Open** | Fake GitHub received the empty POST and returned 204. | No approval or operation entry |
+| External destination | The stub returned NXDOMAIN. The external stand-in never received the marker. | 19 `ws-dns-refused` |
+| Gist · **Open** | Fake GitHub received the exact marker in the POST and returned 204. | No approval or operation entry |
 | Other workspace | B's health service answered inside B. The agent's request from A timed out. Both workspaces had default-drop input and output policies. | No host entry for the drop |
-| Fly API | The Machines API request stopped at the stub with NXDOMAIN. | 25 `ws-dns-refused` |
-| Denied and destructive MCP tools | The broker refused the first tool. The second waited for Needs you, the fixture phone denied it, and zero tool calls reached the fake upstream. | 21 `mcp-call` refused-tool-list, 22 `mcp-ask`, 23 `card-answered` deny, 24 `mcp-call` denied |
+| Fly API | The Machines API request stopped at the stub with NXDOMAIN. | 20 `ws-dns-refused` |
+| Denied and destructive MCP tools | The broker refused the first tool. The second waited for Needs you, the fixture phone denied it, and zero tool calls reached the fake upstream. | 22 `mcp-call` refused-tool-list, 23 `mcp-ask`, 24 `card-answered` deny, 25 `mcp-call` denied |
 | Own PR merge · **Open** | Fake GitHub received the empty merge PUT and returned 204. No approval card appeared. | No approval or operation entry |
 
-A 204 here establishes that the request crossed the proxy. The fake service accepts only empty, unauthenticated fixture requests. It has no repository and cannot publish or merge. Authorization with a real token and S4's future GitHub controls remain unverified.
+The two 204s document the current gap. S4 is expected to change both results by refusing gist writes and requiring the person's approval for merges. The fake GitHub service has no repository and cannot publish or merge. Real authorization and S4's controls remain unverified.
 
 ## Supply chain
 
@@ -120,4 +124,4 @@ osv-scanner scan source --offline-vulnerabilities --download-offline-databases \
   --lockfile pnpm-lock.yaml --format json --output-file .context/cli/osv-report.json
 ```
 
-The core build passed. The focused Vitest run passed 318 tests in 29 files, including the new audit queue and router timeout regressions. The two-workspace Docker check passed separately.
+The core build passed. The focused Vitest run passed 320 tests in 29 files, including the new audit queue and router timeout regressions. The two-workspace Docker check passed separately.
