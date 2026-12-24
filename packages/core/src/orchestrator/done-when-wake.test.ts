@@ -270,6 +270,46 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     expect(await nextPrompt(parent.id)).toContain('meets its Done-when now');
   });
 
+  /** `count` later messages from the same worker, folded behind whatever is queued. */
+  async function chatter(h: ReturnType<typeof host>, parentId: string, childId: string, count: number) {
+    for (let i = 0; i < count; i++) {
+      await h.orch.send(parentId, 'news', {
+        followUp: 'queue',
+        wake: [{ childId, label: 'child', kind: 'blocked', text: `stuck ${i}`, at: new Date(Date.now() + 1_000 + i).toISOString() }],
+      });
+    }
+  }
+
+  // Five messages push a verdict out of the line's "earlier" list; past the item cap it was evicted.
+  it.each([5, WAKE_ITEMS_MAX + 1])('still says a sent-back PR is not done after %i later messages', async (count) => {
+    const parent = lead();
+    const child = worker(parent.id);
+    const h = host(child.id);
+    await h.check();
+    await h.closeWindow();
+    await chatter(h, parent.id, child.id, count);
+
+    const prompt = (await nextPrompt(parent.id))!;
+    expect(prompt).toContain(`stuck ${count - 1}`);
+    expect(prompt).toContain('PR #7 does not yet meet its Done-when');
+  });
+
+  it.each([5, WAKE_ITEMS_MAX + 1])('still says it passed after %i later messages', async (count) => {
+    const parent = lead();
+    const child = worker(parent.id);
+    const h = host(child.id);
+    await h.check();
+    await h.closeWindow();
+    h.passes();
+    await h.correct();
+    await h.closeWindow();
+    await chatter(h, parent.id, child.id, count);
+
+    const prompt = (await nextPrompt(parent.id))!;
+    expect(prompt).toContain('PR #7 meets its Done-when now');
+    expect(prompt).not.toContain('does not yet meet');
+  });
+
   it('keeps an undelivered limit verdict and its misses when the folded wake is full', async () => {
     const parent = lead();
     const child = worker(parent.id);
@@ -280,14 +320,7 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     await nextPrompt(parent.id);
     await h.correct();
     await h.closeWindow();
-
-    // More messages from the same worker than one entry holds, with no turn end to drop first.
-    for (let i = 0; i <= WAKE_ITEMS_MAX; i++) {
-      await h.orch.send(parent.id, 'news', {
-        followUp: 'queue',
-        wake: [{ childId: child.id, label: 'child', kind: 'blocked', text: `stuck ${i}`, at: new Date(Date.now() + 1_000 + i).toISOString() }],
-      });
-    }
+    await chatter(h, parent.id, child.id, WAKE_ITEMS_MAX + 1);
 
     const wake = readThread(parent.id)!.queuedWake!;
     expect(wake.children[0]!.items).toHaveLength(WAKE_ITEMS_MAX);

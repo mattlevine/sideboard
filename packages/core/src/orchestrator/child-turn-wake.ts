@@ -323,7 +323,7 @@ export class ChildTurnWakes {
         label,
         kind: news.kind,
         text: news.text,
-        ...(news.detail ? { detail: news.detail } : {}),
+        detail: news.detail,
         prompt: news.prompt,
         askKey: news.key,
         at: new Date(this.now()).toISOString(),

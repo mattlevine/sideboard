@@ -112,8 +112,8 @@ export function pruneSeenWake(thread: Thread, wake: QueuedWake, live: readonly M
     if (item.kind === 'unmet') {
       const child = readThread(c.childId);
       const current = child?.completionCheck?.prUrl;
-      // Misses on a PR the chat has since left are still unheard.
-      if (item.detail && current && !item.askKey?.startsWith(verdictKeyPrefix(current))) return false;
+      // A verdict on a PR the chat has since left is still unheard.
+      if (current && !item.askKey?.startsWith(verdictKeyPrefix(current))) return false;
       return !doneWhenNote(child);
     }
     if (item.kind === 'input-required' && item.askKey && !askStillPending(readThread(c.childId), item.askKey)) return true;

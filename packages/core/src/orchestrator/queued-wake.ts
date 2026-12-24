@@ -23,13 +23,14 @@ export type { QueuedWake, QueuedWakeChild, WakeItem, WakeKind, WakeNotice } from
  * (`wait-inbox.ts`), and otherwise it runs after the turn. Pure: no store reads.
  */
 
-/** Items kept per child; past it the oldest turn end goes first, then the oldest message, never a verdict's misses. */
+/** Items kept per child; past it the oldest turn end goes first, then the oldest message, never a Done-when verdict. */
 export const WAKE_ITEMS_MAX = 24;
 /** Earlier messages shown per child line. */
 export const WAKE_EARLIER_SHOWN = 4;
 const TEXT_MAX = 200;
 
 const TURN_KINDS = new Set<WakeKind>(['completed', 'failed', 'canceled']);
+const isVerdictKind = (kind: WakeKind) => kind === 'unmet' || kind === 'met';
 
 export function isTurnEndKind(kind: WakeKind): boolean {
   return TURN_KINDS.has(kind);
@@ -67,18 +68,18 @@ function toItem(n: WakeNotice): WakeItem {
 
 /**
  * A turn's Done-when line is that moment's state: only the newest holds, and
- * not past a later verdict. A met verdict ends that PR's older misses too.
+ * not past a later verdict. A verdict's holds until a later one on the same PR.
  */
 function dropOldDoneWhen(child: QueuedWakeChild): void {
   const kinds = child.items.map((i) => i.kind);
-  const verdict = Math.max(kinds.lastIndexOf('met'), kinds.lastIndexOf('unmet'));
+  const verdict = kinds.map(isVerdictKind).lastIndexOf(true);
   // A verdict's key is its PR, then its time.
   const samePr = (a: WakeItem, b: WakeItem) => a.askKey?.replace(/[^|]*$/, '') === b.askKey?.replace(/[^|]*$/, '');
   const newest = child.items.map((i) => isTurnEndKind(i.kind) && Boolean(i.detail)).lastIndexOf(true);
   child.items = child.items.map((item, i) => {
     const holds = isTurnEndKind(item.kind)
       ? i === newest && i > verdict
-      : !child.items.slice(i + 1).some((later) => later.kind === 'met' && samePr(later, item));
+      : !child.items.slice(i + 1).some((later) => isVerdictKind(later.kind) && samePr(later, item));
     if (!item.detail || holds) return item;
     const { detail: _old, ...rest } = item;
     return rest;
@@ -108,8 +109,8 @@ function foldOne(prev: QueuedWakeChild | undefined, n: WakeNotice): QueuedWakeCh
   dropOldDoneWhen(child);
   while (child.items.length > WAKE_ITEMS_MAX) {
     const turn = child.items.findIndex((i) => isTurnEndKind(i.kind));
-    // A verdict's misses are sent once: evicting the item would lose them for good.
-    const message = child.items.findIndex((i) => !(i.kind === 'unmet' && i.detail));
+    // A verdict is sent once: evicting it would lose it for good.
+    const message = child.items.findIndex((i) => !isVerdictKind(i.kind));
     const drop = turn >= 0 && turn < child.items.length - 1 ? turn : Math.max(0, message);
     const [gone] = child.items.splice(drop, 1);
     if (gone && isTurnEndKind(gone.kind)) child.dropped.turns += 1;

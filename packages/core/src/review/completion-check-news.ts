@@ -56,8 +56,8 @@ export type DoneWhenNews = {
   key: string;
   /** The short form, for a folded wake's line. */
   text: string;
-  /** The misses, kept whole when the wake folds. */
-  detail?: string;
+  /** Shown whole however the wake folds: what the verdict was, or the misses. */
+  detail: string;
   /** The notice when it is the only news. */
   prompt: string;
 };
@@ -85,6 +85,7 @@ export function doneWhenNews(label: string, check: CompletionCheck): DoneWhenNew
       kind: 'met',
       key,
       text: `${pr} meets its Done-when, after ${sendBacks(check)}`,
+      detail: `${pr} meets its Done-when now.`,
       prompt: `Sideboard: ${whose} meets its Done-when now, after ${sendBacks(check)}.\n${INFORMATION}`,
     };
   }
@@ -94,6 +95,7 @@ export function doneWhenNews(label: string, check: CompletionCheck): DoneWhenNew
       kind: 'unmet',
       key,
       text: `${pr} not finished; misses went back to it (${sendBacks(check)})`,
+      detail: `Not finished: ${pr} does not yet meet its Done-when; the misses went back to it (${sendBacks(check)}).`,
       prompt: [
         `Sideboard: ${whose} does not yet meet its Done-when. The misses went back to it (${sendBacks(check)}), and Sideboard checks again when that turn ends.`,
         `${INFORMATION} Do not report it as done, and do not send_to_chat a check-in.`,
