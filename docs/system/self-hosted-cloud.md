@@ -632,7 +632,7 @@ Vault values never go into the Machines API config (`env` and `files` persist th
 
 ## 7. Workspace machines
 
-- **Image.** `sideboard-workspace:<release>`: Debian, git, gh, Node 22, Python, common build tools, pinned `claude` and `codex` CLIs, and Sideboard core. It runs as three uids (`sideboard`, `agent`, `egress`), and the entrypoint installs nftables as root first (roadmap 6.2: core on Linux, headless).
+- **Image.** `sideboard-workspace:<release>`: Debian, git, gh, Node 22, Python, common build tools, pinned `claude` and `codex` CLIs, and Sideboard core. It runs as three uids (`sideboard`, `agent`, `egress`), and the entrypoint installs nftables as root first (ROADMAP item 7.2: core on Linux, headless).
 - **Storage.** A volume per workspace (default 10 GB) at `/work` holds the checkout, `.context/` and the workspace host's store (chats and transcripts). **No credential is ever written there** by Sideboard: launch env is in memory, and harness logins are in tmpfs (§6.3). Fly's rootfs resets on stop and start.
 - **What Fly snapshots allow, and the policy.** Fly volume snapshots **cannot be deleted on demand**: "snapshots are only removed at the end of their retention periods". Retention is set per volume, "from 1 to 60 days", "5 days by default", and a change "won't affect existing snapshots" ([snapshots](https://docs.fly.io/volumes/snapshots)). "You can restore data from a deleted volume using a volume snapshot" within retention, given the volume's ID ([manage volumes](https://docs.fly.io/volumes/volume-manage)). So:
   - Every workspace volume is created with `auto_backup_enabled: false` (no scheduled daily snapshots) and `snapshot_retention: 1`, both at creation, because retention changes do not apply to existing snapshots.
@@ -906,7 +906,7 @@ interface WorkspacePool {                   // called by the cloud host, under [
 
 ## 14. Other risks
 
-1. **The Linux host is the critical path** (roadmap 6.2).
+1. **The Linux host is the critical path** (ROADMAP item 7.2).
 2. **Volumes are pinned to hardware.** Through S3 there are no snapshots, so a host failure loses unpushed work and unsynced chats on that volume. From S4 the latest idle-stop snapshot is the recovery (§7).
 3. **The cloud host is a single machine.** If it is down, cloud workspaces are unreachable and their MCP calls fail, though running turns continue.
 4. **256 MB may be too small** for the cloud host. Measured in S1b: 86 MiB after pairing and a push (S1, as built). Measure again when S3's broker lands.
@@ -1270,7 +1270,7 @@ The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wi
   - It owns `send`, `stop`, `archive` and `adopt`, each decided under its chat lock, with its receipt in the same commit. A delayed Stop never stops a newer turn. Archive drops queued sends.
   - Events are `<ws>:<wgen>:<seq>` with a new `wgen` each start.
   - Each turn fetches its launch env, runs the harness as `agent` with that env plus `SIDEBOARD_MCP_URL`/`SIDEBOARD_MCP_BEARER`, and reports `launch-ended`.
-  - **Not yet the full core thread runner on Linux (roadmap 6.2):** a turn runs the harness CLI non-interactively (`claude -p`, `codex exec`) and keeps its output as the transcript. No S2 check depends on the richer runner.
+  - **Not yet the full core thread runner on Linux (ROADMAP item 7.2):** a turn runs the harness CLI non-interactively (`claude -p`, `codex exec`) and keeps its output as the transcript. No S2 check depends on the richer runner.
 - **The cloud host's side** (`cloud/host/host-workspaces.ts`):
   - Launch env is per project, cloud-only keys only in preview. A raw value goes out only after root's marker, the ledger's `taint` entry (by volume id) and the machine's `sideboard_tainted=1` metadata are all written.
   - Each event is journaled once by source id, and a gap asks for a replay.
@@ -3767,7 +3767,7 @@ The vendors' umbrella terms were searched for credential and automation clauses,
 | Mac, a worktree chat while the desktop's Agent RPC is up | The **Agent SDK** `query()`, pointed at the person's installed `claude` (`agents/claude-runner.ts`, `pathToClaudeCodeExecutable`) |
 | Mac, orchestrator chats and hosts without Agent RPC | The CLI, `claude -p` (`agents/claude.ts`) |
 
-- **The cloud stays on the CLI.** Roadmap 6.2's fuller thread runner must not bring the SDK to a subscription launch: the SDK page says "Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products" without approval.
+- **The cloud stays on the CLI.** ROADMAP item 7.2's fuller thread runner must not bring the SDK to a subscription launch: the SDK page says "Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products" without approval.
 - **`claude -p` is changing.** "`--bare` is the recommended mode for scripted and SDK calls that don't need hooks, and will become the default for `-p` in a future release", and bare mode "doesn't use your claude.ai login" ([headless](https://code.claude.com/docs/en/headless)). Each pin bump needs a test that `-p` still uses the subscription.
 
 ### 22.3 The design
@@ -4307,7 +4307,7 @@ The agent never works around the run with flyctl, the CLI, a vendor dashboard or
 - One new client request for a transcript page, passed through the host and not stored there (§18.1), with older pages (today only the newest is returned).
 - While a turn runs, the open chat asks again every few seconds, within §18.7's pacing.
 - Opening a chat never wakes a stopped workspace: the Mac shows its cached pages and says it is stopped. Sending wakes it.
-- **It will look plainer than a local chat.** A cloud turn stores the CLI's output as text lines (§16 S2 note, `workspace-host.ts`), so there are no tool cards or diffs until cloud runs the core thread runner (roadmap 6.2).
+- **It is the local chat view.** It is built after the workspace runs the core runner (§26.1, F1), so tool cards, diffs, questions and sessions come with it and the view is built once.
 
 ### 25.3 Cloud workspaces in the sidebar
 
@@ -4363,7 +4363,7 @@ The workspace reads the **committed settings file in its own checkout** (`.sideb
 
 ### 25.6 Build slices
 
-In this order.
+Order, with the runner slices ahead of C2, is in §26.5.
 
 | Slice | What | Check |
 |---|---|---|
@@ -4398,8 +4398,8 @@ It **lists no cloud workspaces or chats**, cannot read, send or stop, and does n
 **Design.** The same client requests as the desktop: journal catch-up and `workspace-row` for rows, C2's transcript page, `workspaceOp` for `send`, `stop` and `answer`, and `createCloudWorkspace`.
 
 - **One list.** Cloud workspaces sit under their project with the Mac's, with the cloud icon and no sub-level. Rows carry `repo` and `project` (C3), and `project` is the Mac's path, so the two merge. The list opens with no Mac: it then shows the cloud rows and says the Mac is off. The phone has no Group by, so no **Where** is added.
-- **A chat:** read, send, Stop, answer, and the setup log. Plain text, as on the desktop (§25.2). What needs the Mac (attachments, files, diffs, switching model) is not shown.
-- **Create:** **This Mac | Cloud** as on the desktop, Cowboy hidden for Cloud, and Cloud only when the Mac is off. The phone sends `create` to the cloud host itself, Mac on or off, then the first message. Claude or Codex, the sheet's autonomy, no Plan mode.
+- **A chat:** read, send, Stop, answer, and the setup log. The same content as the desktop (§25.2, §26). Attachments, model and Plan mode come with F3, diffs and files with F5.
+- **Create:** **This Mac | Cloud** as on the desktop, Cowboy hidden for Cloud, and Cloud only when the Mac is off. The phone sends `create` to the cloud host itself, Mac on or off, then the first message. Claude or Codex, the sheet's autonomy, and Plan mode once F3 is built.
   - So that it knows the projects, the owner Mac sends the host each cloud-able project's name, path and GitHub slug (a new owner-only operation, like `mac-defaults`).
   - It starts from the default branch, or a branch name typed in. Picking a PR, branch or issue still needs the Mac.
   - Env files come from the host's last copy (§25.5).
@@ -4424,5 +4424,104 @@ It **lists no cloud workspaces or chats**, cannot read, send or stop, and does n
 | C8 | Ready to work alone: the enrolment offer, the changed-key message, saved rows | Against the fake stack: enrolled once, the phone reconnects and lists with the Mac off; an unsealed reply pins nothing; a changed host key is refused; Lock and removal clear the cache |
 | C9 | The list, with and without a Mac | No Mac: cloud rows under their projects with the icon. Mac on: one merged list, no duplicates or sub-level. Offline: cached and marked |
 | C10 | The cloud chat | Read, send, Stop and answer with the Mac off; opening a stopped workspace does not wake it; a message sent offline arrives once |
-| C11 | Create from the phone | With the Mac off, Claude and Codex start on the default and a typed branch and get the first message once; a missing branch and Plan mode are refused in words; on return the Mac sets the spend limit |
+| C11 | Create from the phone | With the Mac off, Claude and Codex start on the default and a typed branch and get the first message once; a missing branch is refused in words, and Plan mode too until F3; on return the Mac sets the spend limit |
 | C12 | Workspace questions in Needs you | Appears and counts with the Mac off; an answer reaches the turn; a second device sees who answered |
+
+## 26. Cloud agents are first class (2026-12-24)
+
+**Status: a direction from the person on 2026-12-24; design only, nothing here is built.** Their words: "the cloud agents shoud be a first class citizen in the app".
+
+**The principle.** Anything a person or their Lead can do with a local agent works the same with a cloud one, unless this document names why it can't (§26.4). A cloud slice that leaves a difference says so here, with its reason or the slice that closes it.
+
+### 26.1 One runner, before the cloud chat view
+
+**Checked in the code: the lead's read holds.** A cloud turn does not run Sideboard's thread runner. `workspace-host.ts` keeps its own chat record, starts `claude -p --output-format text` or `codex exec` (`harness-launch.ts`), and stores each output line as transcript text. So:
+
+- **A cloud chat has no memory between messages.** Nothing passes `--resume` or a session id, so each message starts a new session. (From the code, not run.)
+- **A cloud agent has no Sideboard tools.** It gets only registered MCP servers: no `ask_user`, plans, artifacts or files.
+- **There is nothing structured to draw:** no tool cards, diffs, usage, model or attention state.
+
+A view built on that (C2) would be built again once the runner arrives. So **the runner comes first (F1), then C2.**
+
+**What F1 is.** The workspace runs core's thread record, adapters (`packages/core/src/agents/`), message parts and queue, and a transcript page returns the same message shape as the Mac's. `packages/core` imports no Electron and the image already ships it (`apps/workspace/Dockerfile`). It is the runner from ROADMAP item 7.2, not all of `sideboard serve`. The workspace host keeps what it does today: exactly-once operations, ownership, asks, the lease and the launch environment. Three seams:
+
+1. **Launch.** The host starts the harness: uid `agent`, the egress rules, the per-launch sign-in (§22).
+2. **The CLI only.** Claude's adapter takes the Agent SDK whenever Agent RPC is up (`claude.ts`). A cloud host takes the CLI path explicitly, and a test asserts it (§22.2). That path already takes the Sideboard MCP server on the Mac.
+3. **Tools.** The agent's Sideboard tools are served by the workspace host from an allowlist. The `agent` uid never writes the thread record, ownership or asks, so an agent cannot forge an answer.
+
+Session files (`~/.claude`, `$CODEX_HOME/sessions`) stay on the volume; only the credential goes on tmpfs.
+
+**Not verified:** that `runTurn` (in a 3,900-line `orchestrator.ts`) runs headless in the image without a larger split. F1 starts with that spike.
+
+**What does not wait for it:** the toggle (C1), env files and repo scripts (C4, C7), phone enrolment (C8), reading diffs from the checkout (F5), fork to cloud (S2c), and a push from the cloud host (F9).
+
+### 26.2 Parity
+
+"Today" is from reading the code on this branch, not from running it.
+
+| Area | Today in the cloud | Design | Slice |
+|---|---|---|---|
+| Open a chat | The desktop and phone cannot read, send or stop | The same chat pane | C2, C10 |
+| Tool cards, diffs in chat, usage | Plain text lines; no usage | The same message parts | F1, then C2 |
+| Memory across messages | None: every message is a new session | The harness session resumes, also after a sleep | F1 |
+| Queue and steer | Messages queue; no steer | The Mac's queue and steer | F1, F3 |
+| Composer: model, effort, fast, `@` files, slash commands | The send operation carries text and a title | The same composer, fed by the workspace | F3 |
+| Attachments | None | Sent through the cloud host, which does not keep them | F3 |
+| Plan mode | No plan approval | Plan, approve, then run | F2, F3 |
+| Questions, artifacts, presented files | No Sideboard tools. Only broker asks (MCP writes, consents) reach the person | `ask_user`, `present_*`, `show_plan`, from an allowlist | F2 |
+| Permission prompts | None: a tool outside the allowlist is denied | The CLI's `--permission-prompt-tool`, answered in Needs you (to verify on the pinned version) | F2 |
+| Sidebar | Not listed | In its project's list, with the cloud icon | C3, C9 |
+| Board | Not shown | The same cards and columns | C3 |
+| Attention glyphs, dock badge | A separate Needs you section; no states, not counted | One `chatAttention()` value per chat, carried on the row ([attention.md](attention.md)) | F2, C3 |
+| Needs you and notifications | Asks listed; no notification for them; the cloud host sends no push | Same groups and notifications with the Mac on; push from the cloud host with it off | F2, C3, F9 |
+| Lead: create | `create_workspace` with `host: "cloud"` | Unchanged | Built |
+| Lead: send, stop, wait | Only `list_cloud_chats` and `adopt_chat`; the digest gets "completed", "failed", "waits on the person" | `send_to_chat`, `stop_chat` and `wait_for_turn` take a cloud chat | F4 |
+| Lead: read a reply, review | Not possible | A reviewer chat runs in the cloud. Whether the Lead reads replies is §26.3 | F4 |
+| Diff view | No way to read a diff or a file | The same diff and file views, read from the checkout | F5, C10 |
+| PR view and git buttons | No PR state; `wire.ts` names a `pr` event that nothing sends | The same PR label, checks and buttons, with the person's GitHub App (§24) | F5 |
+| Proof and Done-when | None | The completion check reads the cloud diff and captures; the same tab and row | F6 |
+| Terminals, run scripts, previews | None | Run scripts and port forwarding (C6); a terminal over the host | C6, F8 |
+| Archive and restore | An archive operation the desktop has no button for; no restore | The same Archive. Restore makes a workspace from the pushed branch with the kept transcript | F7 |
+| Fork, Mac to cloud | Not built: the host refuses a PR | Fork to cloud (§20) | S2c |
+| Fork, cloud to Mac | None | A local worktree on the pushed branch, seeded from the transcript. Unpushed work stays in the cloud, and the button says so | F10 |
+| Harness choice | Claude and Codex | The others are not in the image and have no cloud sign-in designed. Not a "can't": a gap | none yet |
+| The person's own instructions and skills (`~/.claude`, `~/.codex`) | Not sent; repo files are there | Not designed | none yet |
+| Desktop and phone | The phone lists no cloud workspaces (§25.7) | Every row above on both, where the local feature is on the phone | C8–C12 |
+
+### 26.3 One decision for the person: may the Lead read a cloud reply?
+
+Today's rule (T11i, §17.3, §18.4) is that cloud text never reaches the Mac's Lead, and cloud events never wake it, so that a poisoned page or repo read in the cloud cannot borrow the Lead's local authority. That is a named "why", but it means the Lead cannot review its own cloud worker.
+
+- **A. Keep the rule.** The Lead creates, sends, stops and sees status. It never reads replies.
+- **B. Its own workers (recommended).** The Lead reads the replies of cloud chats it started, or that the person handed to it, and their finish wakes it like a local worker's. The text arrives as a tool result, never in the digest. Never for chats an AI assistant started or forks of public PRs.
+
+B accepts for those chats the risk that already applies to a local worker that read the same page. What differs in the cloud is that it runs unattended. **A stands until the person picks B.**
+
+### 26.4 What the cloud can't do, and why
+
+| Difference | Why |
+|---|---|
+| Computer use, the person's Chrome, the iOS simulator, macOS builds, files and apps on the Mac | They are the Mac. A Sprite is Linux with no screen |
+| claude.ai account connectors | Anthropic: a `setup-token` "can't establish Remote Control sessions or fetch claude.ai connectors" (§22). Registered MCP servers do work (§23) |
+| The Claude Agent SDK | The vendor's terms (§22.2). The aim is no visible difference; F2's check on permission prompts is where one would show |
+| A stopped workspace takes time to wake, and running processes end with it | Stopping is what keeps the cost down (§7) |
+| The Lead reading replies | §26.3, until decided |
+
+### 26.5 Slices and order
+
+This replaces the order in §25.6 and §25.7. The C slices are unchanged; the F slices are new.
+
+**C1 → F1 → F2 → C2 → C3 → F3 → F4 → F5 → F6 → F7 → F10 → F8 → F9.** Alongside, needing nothing from F1: C4 and S2c. C5 and C6 follow C2 and C4, then C7. The phone (C8–C12) follows C2 and C3.
+
+| Slice | What | Check |
+|---|---|---|
+| F1 | The core runner on the workspace | With a fake harness in the image: the second message resumes the first's session, also after a sleep; a tool call and an edit come back as the same parts as on the Mac; the launch is `claude -p` or `codex exec`, never the SDK; uid `agent` cannot write the thread record, ownership or asks; no sign-in is on disk; a replayed operation runs once |
+| F2 | Sideboard tools, asks, permission prompts, attention on the row | A question, a plan and a permission prompt each raise Needs you and the answer continues the turn; the agent and `send_to_chat` cannot answer them; a tool off the allowlist is absent |
+| F3 | The full composer | Model, effort and Plan reach the launch; an attachment reaches the agent and is not on the host afterwards; steer and queue behave as on the Mac |
+| F4 | Lead orchestration | Send, stop, wait and review work on a cloud chat; another Lead's chat is refused; under A, a canary in a reply is in no Lead prompt or tool result |
+| F5 | Diffs, files and the PR | The diff equals `git diff` in the checkout; label, checks and buttons match a local PR's; merge still needs the person |
+| F6 | Proof and Done-when | A missed item sends back, and a third miss raises the same Needs you row |
+| F7 | Archive and restore | Archive from the desktop and phone; restore brings the transcript and branch, with the Mac having been off at archive time |
+| F8 | Terminals | Input, output and resize through the host; a sleep ends it and says so |
+| F9 | Push with the Mac off | One push per question, failure and finished turn, with no reply text in it |
+| F10 | Cloud to Mac | The worktree is on the pushed branch with the transcript; unpushed commits are named before the person confirms |
