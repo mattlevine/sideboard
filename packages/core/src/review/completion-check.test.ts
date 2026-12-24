@@ -33,6 +33,7 @@ import {
   chooseChecker,
   SEND_BACK_LEAD,
   completionCriteria,
+  UNREADABLE_DONE_WHEN,
   criteriaItems,
   nextCompletionCheck,
   parseCompletionVerdict,
@@ -84,6 +85,40 @@ function chat(over: Partial<Thread>): Thread {
 }
 
 describe('completionCriteria', () => {
+  it.each([
+    'Done when (all visible in the diff):',
+    'Done-when [v2]:',
+    '**Done when** (all visible in the diff):',
+    '**Done when (all visible in the diff):**',
+    'Done when all of these hold:',
+    'Done when — visible in the diff:',
+    '## Done when (all visible in the diff)',
+    '## Acceptance criteria - tests',
+  ])('reads %s as the Done-when', (label) => {
+    const brief = `Goal: ship X and Y.\n\n${label}\n- A works\n- B works\nOut of scope (for now):\n- Y`;
+    const criteria = completionCriteria(brief)!;
+    expect(criteria.source).toBe('done-when');
+    expect(criteria.text.startsWith('- A works\n- B works')).toBe(true);
+  });
+
+  it('keeps the text on the line of a label with a note', () => {
+    expect(completionCriteria('Done when (diff only): A works.')).toEqual({ source: 'done-when', text: 'A works.' });
+  });
+
+  it.each([
+    'Goal: ship X.\n\nDone when the tab shows Y.',
+    'Goal: ship X.\n\n**Done when** - the tab shows Y: and Z.',
+    'Goal: ship X. Done when: the tab shows Y.',
+    'Goal: ship X.\n\nDone when:\n\nRows:\n- A works',
+    'Goal: ship X.\n\n## Done when\n',
+  ])('has no criteria, not the Goal, for a Done-when it cannot read: %j', (brief) => {
+    expect(completionCriteria(brief)).toBeNull();
+  });
+
+  it('does not take a mention inside a sentence for a Done-when', () => {
+    expect(completionCriteria('Goal: a "Done-when" row says what it asks.')?.source).toBe('goal');
+  });
+
   it('reads a "Done when:" paragraph and stops at the next label', () => {
     const brief = 'Goal: ship X.\n\nDone when: the tab shows Y,\nand Z is tested.\n\nTest: run it.';
     expect(completionCriteria(brief)).toEqual({
@@ -94,12 +129,12 @@ describe('completionCriteria', () => {
 
   it('reads a "## Done when" section with its list', () => {
     const brief = '# Task\nDo it.\n\n## Done when\n- A works\n- B works\n\n## Notes\nnone';
-    expect(completionCriteria(brief).text).toBe('- A works\n- B works');
+    expect(completionCriteria(brief)!.text).toBe('- A works\n- B works');
   });
 
   it('keeps a list under a "Done when:" label', () => {
     const brief = 'Done when:\n\n- A works\n- B: still works\n\nOut of scope: C';
-    expect(completionCriteria(brief).text).toBe('- A works\n- B: still works');
+    expect(completionCriteria(brief)!.text).toBe('- A works\n- B: still works');
   });
 
   it('falls back to the goal, then the whole brief', () => {
@@ -287,6 +322,14 @@ describe('completion check flow', () => {
     expect(await runCompletionCheckOnPr(store.get('worker')!, PR, deps)).toBeNull();
     expect(run).not.toHaveBeenCalled();
     expect(store.get('worker')!.completionCheck).toBeUndefined();
+  });
+
+  it('does not grade the Goal when the Done-when cannot be read: no call, no send-back, no limit', async () => {
+    writeBrief('Goal: add an export button.\n\nDone when the tab shows Y. No export.');
+    const record = await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
+    expect(record).toMatchObject({ status: 'error', error: UNREADABLE_DONE_WHEN, misses: [], sendBacks: 0 });
+    expect(run).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
   });
 
   it('met: records the verdict on the checkout and every chat, and sends nothing', async () => {

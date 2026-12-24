@@ -14,6 +14,7 @@ import {
   COMPLETION_SEND_BACK_LIMIT,
   completionCheckPrompt,
   completionCriteria,
+  UNREADABLE_DONE_WHEN,
   criteriaItems,
   parseCompletionVerdict,
   sendBackPrompt,
@@ -207,6 +208,8 @@ async function runCheck(
     const brief = readTaskBrief(wt);
     if (!brief) return null;
     const criteria = completionCriteria(brief);
+    // Recorded as an error, which raises no Needs you row and sends nothing back.
+    if (!criteria) return fail({ ...start, criteria: null }, UNREADABLE_DONE_WHEN);
     let record: CompletionCheck = { ...start, criteria: criteria.source };
     writeCheck(wt, worker.id, record);
     let verdict: CompletionVerdict | null;

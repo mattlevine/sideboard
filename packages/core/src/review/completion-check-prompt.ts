@@ -20,10 +20,55 @@ export type CompletionCriteria = { source: 'done-when' | 'goal'; text: string };
 export type CompletionVerdict = { met: boolean; misses: string[]; unchecked?: string[] };
 
 const HEADING_RE = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
-const LABEL_RE = /^\s*(?:[-*+]\s+)?(?:\*\*|__)?([A-Za-z][A-Za-z -]{0,30}?)(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(.*)$/;
+/** `Name:` or `Name (a note):`. Group 1 is the name, 2 what follows the colon. */
+const LABEL_RE = /^\s*(?:[-*+]\s+)?(?:\*\*|__)?([A-Za-z][A-Za-z -]{0,30}?)(?:\*\*|__)?(?:\s*(?:\([^)]*\)|\[[^\]]*\]))?(?:\*\*|__)?\s*:(?:\*\*|__)?\s*(.*)$/;
 const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s/;
-const DONE_WHEN_RE = /^(?:done[- ]?when|definition of done|acceptance criteria)$/i;
-const GOAL_RE = /^goal$/i;
+
+const DONE_WHEN = String.raw`(?:done[- ]?when|definition of done|acceptance criteria)\b`;
+/** A heading that is the words, alone or with a note set off: "(all visible in the diff)". */
+const DONE_WHEN_HEADING_RE = new RegExp(String.raw`^${DONE_WHEN}(?:\s*[([,;—–-].*)?$`, 'i');
+const DONE_WHEN_ANY_HEADING_RE = new RegExp(`^${DONE_WHEN}`, 'i');
+/** Group 1 is any words between the name (and its bracketed note) and the colon, 2 what follows it. */
+const DONE_WHEN_LABEL_RE = new RegExp(
+  String.raw`^\s*(?:[-*+]\s+)?${DONE_WHEN}(?:\s*(?:\([^)]*\)|\[[^\]]*\]))?([^:]*):(.*)$`,
+  'i',
+);
+/** A line that starts to say what done means, or a sentence on one that does. */
+const DONE_WHEN_MENTION_RE = new RegExp(
+  String.raw`(?:^[\s>#*_+-]*(?:\d+[.)]\s+)?[*_]*${DONE_WHEN}|[.;!?]\s+[*_]*${DONE_WHEN}(?:\s*\([^)]*\))?[*_]*\s*:)`,
+  'im',
+);
+
+/** Why a check does not run: see {@link completionCriteria}. */
+export const UNREADABLE_DONE_WHEN =
+  'The brief has a Done-when that could not be read, so the PR was not checked. Write it as "Done when:" and a list.';
+
+/** How one brief section is found: by its heading, or by its label (returning the text after it). */
+type SectionName = { heading: RegExp; label: (line: string) => string | null };
+
+const GOAL: SectionName = {
+  heading: /^goal(?:\s*[([].*)?$/i,
+  label: (line) => {
+    const m = LABEL_RE.exec(line);
+    return m && /^goal$/i.test(m[1]!.trim()) ? m[2]! : null;
+  },
+};
+
+/**
+ * A Done-when. `loose` also takes other words before the colon ("Done when all of
+ * these hold:") when nothing follows it, so a list or paragraph is what counts.
+ */
+function doneWhenName(loose: boolean): SectionName {
+  return {
+    heading: loose ? DONE_WHEN_ANY_HEADING_RE : DONE_WHEN_HEADING_RE,
+    label: (line) => {
+      // "**Done when** (x):" and "**Done when:**" read as if not bold.
+      const m = DONE_WHEN_LABEL_RE.exec(line.replace(/(\*\*|__)(.*?)\1/, '$2'));
+      if (!m) return null;
+      return !m[1]!.trim() || (loose && !m[2]!.trim()) ? m[2]! : null;
+    },
+  };
+}
 
 function headingName(line: string): string | null {
   const m = HEADING_RE.exec(line);
@@ -31,19 +76,19 @@ function headingName(line: string): string | null {
 }
 
 /** A `## Name` section, or a `Name:` paragraph (with any list under it). */
-function briefSection(brief: string, name: RegExp): string | null {
+function briefSection(brief: string, name: SectionName): string | null {
   const lines = brief.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const heading = headingName(lines[i]!);
     if (heading !== null) {
-      if (!name.test(heading)) continue;
+      if (!name.heading.test(heading)) continue;
       const out: string[] = [];
       for (let j = i + 1; j < lines.length && headingName(lines[j]!) === null; j++) out.push(lines[j]!);
       return out.join('\n').trim() || null;
     }
-    const label = LABEL_RE.exec(lines[i]!);
-    if (!label || !name.test(label[1]!.trim())) continue;
-    const out = label[2]!.trim() ? [label[2]!] : [];
+    const rest = name.label(lines[i]!);
+    if (rest === null) continue;
+    const out = rest.trim() ? [rest.trim()] : [];
     for (let j = i + 1; j < lines.length; j++) {
       const line = lines[j]!;
       if (headingName(line) !== null) break;
@@ -60,11 +105,16 @@ function briefSection(brief: string, name: RegExp): string | null {
   return null;
 }
 
-/** What the check judges against: the brief's Done-when, else its Goal, else the whole brief. */
-export function completionCriteria(brief: string): CompletionCriteria {
-  const doneWhen = briefSection(brief, DONE_WHEN_RE);
+/**
+ * What the check judges against: the brief's Done-when, else its Goal, else the
+ * whole brief. Null when the brief has a Done-when this cannot read: grading the
+ * Goal instead would ask for things the Done-when may rule out.
+ */
+export function completionCriteria(brief: string): CompletionCriteria | null {
+  const doneWhen = briefSection(brief, doneWhenName(false)) ?? briefSection(brief, doneWhenName(true));
   if (doneWhen) return { source: 'done-when', text: doneWhen };
-  return { source: 'goal', text: briefSection(brief, GOAL_RE) ?? brief.trim() };
+  if (DONE_WHEN_MENTION_RE.test(brief)) return null;
+  return { source: 'goal', text: briefSection(brief, GOAL) ?? brief.trim() };
 }
 
 function clip(text: string, max: number): { text: string; clipped: boolean } {
