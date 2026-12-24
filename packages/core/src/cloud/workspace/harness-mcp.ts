@@ -15,14 +15,14 @@ import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
  * - Codex: `-c mcp_servers.…` overrides and `env_http_headers`;
  * - anything else (the test recorder): `SIDEBOARD_MCP_JSON`, the mcp.json shape.
  */
-export function harnessMcp(harness: string, servers: ResolvedMcpServer[]): { args: string[]; env: Record<string, string> } {
+export function harnessMcp(harness: string, servers: ResolvedMcpServer[]): { args: string[]; env: Record<string, string>; names?: string[] } {
   if (servers.length === 0) return { args: [], env: {} };
   if (harness === 'claude') {
     const dir = mkdtempSync(join(tmpdir(), 'sb-mcp-'));
     try {
       const launch = claudeRegisteredMcpLaunch(servers, dir);
       const config = launch.configPath ? readFileSync(launch.configPath, 'utf8') : '';
-      return { args: config ? ['--mcp-config', config] : [], env: launch.env };
+      return { args: config ? ['--mcp-config', config] : [], env: launch.env, names: launch.names };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1,4 +1,5 @@
 import { ledgerFind } from '../host-ledger.js';
+import type { Autonomy } from '../../types/thread.js';
 import type { FlyMachineState } from '../fly/fly-api.js';
 import { FlyHttpError } from '../fly/fly-http.js';
 import { FLY_EVENTS_LIMIT, isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
@@ -55,7 +56,7 @@ export type PoolConfig = {
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
-export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex' | 'command'; size?: string; pr?: number };
+export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex' | 'command'; size?: string; pr?: number; autonomy?: Autonomy };
 
 /** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
 type Reservation = PersistedReservation;

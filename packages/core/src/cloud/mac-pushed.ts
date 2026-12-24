@@ -5,7 +5,7 @@ import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
 import type { CloudClient } from './client/cloud-client.js';
 import type { CloudCandidate } from './mac-agent.js';
-import { cloudMcpRef, cloudMcpServers, forgetCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { cloudMcpRef, checkCloudMcpAddresses, cloudMcpServers, forgetCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
 import { readMacCloudState, updateMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
 import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
@@ -157,6 +157,7 @@ export class MacPushes {
     const client = this.ctx.client()!;
     const timeoutMs = this.ctx.timeoutMs();
     const settled = await settlePushes(client, timeoutMs);
+    await checkCloudMcpAddresses(); // M1: a server that is private here is never referred to
     const pending = client.state.ops.find((o) => o.op.kind === 'push')?.op.opId;
     const refs = settled ? read() : [];
     const record = { ...(opts.force ? { forced: true } : {}), cloudOnly: refs.map((r) => r.itemId).filter((id) => !id.startsWith('mcp:') && this.isCloudOnly(id)) };

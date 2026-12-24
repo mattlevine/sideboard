@@ -383,7 +383,7 @@ async function refresh(
       clientInformation: secrets.client as OAuthClientInformationMixed,
       refreshToken: secrets.refreshToken,
       ...(secrets.resource ? { resource: new URL(secrets.resource) } : {}),
-      fetchFn: secureFetch,
+      fetchFn: (url, init) => secureFetch(url, init, backend.fetch),
     });
     const next = secretsFromTokens(tokens, secrets);
     // Disconnected, re-signed-in, edited, or removed meanwhile: drop the result.
@@ -436,7 +436,7 @@ export async function disconnectMcpServer(id: string): Promise<McpServerRecord[]
 }
 
 /** Revoke a grant at its authorization server when it offers RFC 7009. Best effort; never throws. */
-export async function revokeMcpGrantUpstream(secrets: McpServerOAuthSecrets): Promise<void> {
+export async function revokeMcpGrantUpstream(secrets: McpServerOAuthSecrets, send?: typeof fetch): Promise<void> {
   const endpoint = secrets.metadata?.revocation_endpoint;
   if (typeof endpoint !== 'string' || !isSecureCredentialUrl(endpoint)) return;
   for (const [token, hint] of [
@@ -445,7 +445,7 @@ export async function revokeMcpGrantUpstream(secrets: McpServerOAuthSecrets): Pr
   ] as const) {
     if (!token) continue;
     const body = new URLSearchParams({ token, token_type_hint: hint, client_id: secrets.client.client_id });
-    await secureFetch(endpoint, { method: 'POST', body, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+    await secureFetch(endpoint, { method: 'POST', body, signal: AbortSignal.timeout(5000) }, send).catch(() => undefined);
   }
 }
 

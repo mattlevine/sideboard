@@ -81,13 +81,14 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
     agent ? agent.answerCloudAsk(String(ws), String(chat), String(ask), String(answer)) : { ok: false, reason: 'No cloud host on this Mac.' },
   );
   ipcMain.handle('confirmCloudOnly', (_e, ids: unknown) => (agent ? agent.confirmCloudOnly(strings(ids)) : []));
-  ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown; prompt?: unknown; agent?: unknown; attachments?: unknown }) => {
+  ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown; prompt?: unknown; agent?: unknown; attachments?: unknown; autonomy?: unknown }) => {
     const sourceType = input?.sourceType === 'pr' || input?.sourceType === 'ticket' ? input.sourceType : 'branch';
     return createCloudFromDraft(
       {
         ...(typeof input?.prompt === 'string' ? { prompt: input.prompt } : {}),
         ...(typeof input?.agent === 'string' ? { agent: input.agent } : {}),
         attachments: typeof input?.attachments === 'number' ? input.attachments : 0,
+        ...(input?.autonomy === 'default' || input?.autonomy === 'full' ? { autonomy: input.autonomy } : {}),
       },
       () =>
         cloudSpecFor({

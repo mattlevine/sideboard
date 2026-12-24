@@ -1,4 +1,5 @@
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
+import type { Autonomy } from '../../types/thread.js';
 
 /**
  * The 8791 contract between workspace machines and the cloud host
@@ -112,6 +113,8 @@ export type WorkspaceBoot = {
   /** The default allowlist plus the project's `egress_allow` (§2.5). */
   egressAllow: string[];
   harness: 'claude' | 'codex' | 'command';
+  /** The mode the Mac would give this chat (harness-launch.ts); unset: the app's default, full autonomy. */
+  autonomy?: Autonomy;
 };
 
 // ── Control channel (WebSocket on /v1/control) ──────────────────────────────

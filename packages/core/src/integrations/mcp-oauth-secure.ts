@@ -58,12 +58,12 @@ const MAX_REDIRECTS = 3;
  * A redirect on anything but GET / HEAD is refused (the body holds a code,
  * a refresh token, or a client secret); a GET redirect must stay allowed.
  */
-export async function secureFetch(input: string | URL, init: RequestInit = {}): Promise<Response> {
+export async function secureFetch(input: string | URL, init: RequestInit = {}, send: typeof fetch = fetch): Promise<Response> {
   const method = (init.method ?? 'GET').toUpperCase();
   let url = typeof input === 'string' ? input : input.href;
   for (let hop = 0; ; hop++) {
     assertSecureUrl(url, 'a sign-in endpoint');
-    const res = await fetch(url, { ...init, redirect: 'manual' });
+    const res = await send(url, { ...init, redirect: 'manual' });
     const location = res.headers.get('location');
     if (res.status < 300 || res.status >= 400 || !location) return res;
     await res.body?.cancel().catch(() => undefined);

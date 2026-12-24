@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { opFingerprint } from '../op-envelope.js';
+import { HARNESS_COMMANDS, harnessEnv, type HarnessCommand } from './harness-launch.js';
 import { harnessMcp } from './harness-mcp.js';
 import { cloneArgv, needsClone } from './checkout.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
@@ -24,6 +25,8 @@ import { STACK_PROTOCOL, type HostToWorkspace, type SignedLease, type WorkspaceB
  * this host is their only owner, so each is decided here, under the chat
  * lock, with its receipt in the same commit (§18.3, §18.4).
  */
+
+export type { HarnessCommand };
 
 export type AgentProcess = { stdout: Readable; stderr: Readable; exit: Promise<number | null>; kill(signal?: NodeJS.Signals): void };
 
@@ -76,16 +79,8 @@ export class DirectSpawner implements AgentSpawner {
   }
 }
 
-/** `mcpArgs`: the harness's MCP flags for this launch (harness-mcp.ts). */
 /** A turn from admission to exit. `cancelled` is set by Stop, archive and revoke, even before the process exists. */
 type TurnSlot = { turnId: string; proc: AgentProcess | null; launchId: string | null; cancelled: boolean };
-
-export type HarnessCommand = (prompt: string, ctx: { chat: Chat; boot: WorkspaceBoot; mcpArgs: string[] }) => string[];
-
-export const HARNESS_COMMANDS: Record<'claude' | 'codex', HarnessCommand> = {
-  claude: (prompt, { mcpArgs }) => ['claude', '-p', prompt, '--output-format', 'text', ...mcpArgs],
-  codex: (prompt, { mcpArgs }) => ['codex', 'exec', ...mcpArgs, prompt],
-};
 
 export type WorkspaceHostOptions = {
   boot: WorkspaceBoot;
@@ -379,12 +374,11 @@ export class WorkspaceHost {
         state = 'stopped';
         return;
       }
-      const chat = this.store.chat(chatId)!;
       const mcp = harnessMcp(this.opts.boot.harness, launch.mcpServers ?? []);
-      const argv = (this.opts.harness ?? HARNESS_COMMANDS[this.opts.boot.harness as 'claude'] ?? (() => []))(text, { chat, boot: this.opts.boot, mcpArgs: mcp.args });
-      if (argv.length === 0) throw new Error(`no command for harness ${this.opts.boot.harness}`);
       // The router's launch bearer stays with this host (S4's tunnel); the agent gets only its MCP servers.
-      const env = { ...(this.opts.baseEnv ?? {}), ...launch.env, ...mcp.env };
+      const env = harnessEnv(this.opts.boot.harness, { ...(this.opts.baseEnv ?? {}), ...launch.env, ...mcp.env });
+      const argv = (this.opts.harness ?? HARNESS_COMMANDS[this.opts.boot.harness as 'claude'] ?? (() => []))(text, { boot: this.opts.boot, env, checkoutDir: this.opts.checkoutDir, mcpArgs: mcp.args, mcpNames: mcp.names ?? [] });
+      if (argv.length === 0) throw new Error(`no command for harness ${this.opts.boot.harness}`);
       const proc = this.opts.spawner.spawn({ argv, env, cwd: existsSync(this.opts.checkoutDir) ? this.opts.checkoutDir : this.opts.storeDir });
       slot.proc = proc;
       if (slot.cancelled) proc.kill('SIGTERM');

@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { HostWorkspaces, type WorkspaceDeps } from '../host/host-workspaces.js';
 import { newMachineToken } from '../host/launch-bearers.js';
 import type { WorkspaceRow } from '../host/machine-registry.js';
-import { DirectSpawner, WorkspaceHost, type HarnessCommand } from '../workspace/workspace-host.js';
+import { DirectSpawner, WorkspaceHost, type HarnessCommand, type AgentSpawner } from '../workspace/workspace-host.js';
 import type { HostTarget } from '../workspace/host-link.js';
 import type { WorkspaceBoot } from '../workspace/wire.js';
 import { STACK_PROTOCOL } from '../workspace/wire.js';
@@ -49,7 +49,8 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {
     prompt,
   ];
 
-  async function machine(opts: { project: string; harness?: HarnessCommand; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string }): Promise<TestMachine> {
+  /** `agent` runs the real command for that harness instead of the recorder; `spawner` sees what it would start. */
+  async function machine(opts: { project: string; harness?: HarnessCommand; agent?: 'claude' | 'codex'; autonomy?: 'default' | 'full'; spawner?: AgentSpawner; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string }): Promise<TestMachine> {
     const workspaceId = opts.workspaceId ?? `ws_${randomBytes(6).toString('hex')}`;
     const machineId = opts.machineId ?? `m${randomBytes(6).toString('hex')}`;
     const minted = opts.token ? { token: opts.token, tokenHash: (await import('../host/launch-bearers.js')).machineTokenHash(opts.token) } : newMachineToken();
@@ -73,7 +74,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {
     const dir = join(root, workspaceId);
     mkdirSync(join(dir, 'checkout'), { recursive: true });
     // No repo: these hosts start with an empty checkout and never clone (the clone has its own test).
-    const boot: WorkspaceBoot = { workspaceId, project: opts.project, repo: '', branch: 'main', hostAddress: '127.0.0.1', hostPort: port, stackProtocol: STACK_PROTOCOL, egressAllow: [], harness: 'command' };
+    const boot: WorkspaceBoot = { workspaceId, project: opts.project, repo: '', branch: 'main', hostAddress: '127.0.0.1', hostPort: port, stackProtocol: STACK_PROTOCOL, egressAllow: [], harness: opts.agent ?? 'command', ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) };
     const leases: string[] = [];
     const m: TestMachine = {
       workspaceId,
@@ -89,10 +90,10 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {
           machineToken: minted.token,
           storeDir: join(dir, 'store'),
           checkoutDir: join(dir, 'checkout'),
-          spawner: new DirectSpawner(),
+          spawner: opts.spawner ?? new DirectSpawner(),
           taintMarker: opts.marker ?? 'present',
           release: 'test',
-          harness: opts.harness ?? recorder(),
+          ...(opts.agent ? {} : { harness: opts.harness ?? recorder() }),
           baseEnv: { PATH: process.env.PATH ?? '' },
           idleReportMs: 200,
           writeLease: (lease) => {

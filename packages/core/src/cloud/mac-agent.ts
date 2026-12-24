@@ -13,7 +13,7 @@ import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, upda
 import { defaultSpritesMacDeps, followForgottenDevice, limitNewWorkspaces, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
 import { connectionOfItem, connectorKindFor, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
-import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
+import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, checkCloudMcpAddresses, staysHereNote, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
 import type { PolicyConfirmation } from './mcp-policy-widen.js';
 import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-pushed.js';
@@ -343,7 +343,8 @@ export class MacCloudAgent {
   /** "Also in my cloud" after approval: sign in for the cloud where needed, then push. */
   async addToCloud(ids: string[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
     if (!this.client?.role) throw new Error('Your cloud host is not connected.');
-    const { pushIds } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), ids); // connector keys go to Sprites, as at approval
+    await checkCloudMcpAddresses();
+    const { pushIds } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), ids); // connector keys go to Sprites
     await this.prepareMcp(pushIds);
     const result = await this.pushes.add(pushIds);
     this.changed();
@@ -357,8 +358,9 @@ export class MacCloudAgent {
     const view = this.status().view;
     if (view.kind !== 'approve' || !this.client) return { ok: false, message: 'Approve is off: the cloud host key did not match, or the session is not open.' };
     const state = readMacCloudState(this.dir);
-    let [pushIds, connectorNote] = [ids, '']; // on Sprites an Anthropic or OpenAI key goes to a Connector, never the vault (§21.23)
+    let [pushIds, connectorNote, local] = [ids, '', [] as string[]]; // on Sprites an Anthropic or OpenAI key goes to a Connector, never the vault (§21.23)
     try {
+      local = await checkCloudMcpAddresses(); // M1: a server private to this Mac is no candidate
       ({ pushIds, note: connectorNote } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), ids));
       this.pushes.mark(cloudOnly.filter((id) => pushIds.includes(id)));
       await this.prepareMcp(pushIds);
@@ -379,14 +381,14 @@ export class MacCloudAgent {
     this.pushes.record(refs, result.stored);
     updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir), connectorNote && void this.rows(); // a connector key: follow revokes now
     this.changed();
-    return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.${connectorNote}` };
+    return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.${connectorNote}${staysHereNote(local)}` };
   }
 
   /** Where: Cloud (§9.4). The cloud host owns the create; a lost answer is retried by the outbox under the same opId. */
-  async createWorkspace(spec: CloudWorkspaceSpec, opts: { prompt?: string } = {}): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }> {
+  async createWorkspace(spec: CloudWorkspaceSpec, opts: { prompt?: string; autonomy?: CloudWorkspaceSpec['autonomy'] } = {}): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }> {
     if (!this.client?.role) return { ok: false, reason: 'Your cloud host is not connected.' };
     if (this.client.hold) return { ok: false, reason: 'Your cloud host is waiting for one of your devices.' };
-    const done = await createCloudWorkspace(this.client, spec);
+    const done = await createCloudWorkspace(this.client, { ...spec, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
     if (done.view === 'applied' && done.workspaceId) {
       const note = await limitNewWorkspaces(this.dir, this.mac, done.machineId); // its spend limit before its first turn: the host cannot set one (§21.9)
       if (opts.prompt) await workspaceOp(this.client, done.workspaceId, 'send', { chatId: 'main', text: opts.prompt, title: spec.title }); // the first send, through the outbox
@@ -410,7 +412,6 @@ export class MacCloudAgent {
     return this.pushes.confirm(chosen);
   }
 
-  /** Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled. */
   /** Versioned sync of pushed items, then (on Sprites) a connector rotation for each key whose value changed here. */
   syncSecrets = async (): Promise<string[]> => {
     const stored = await this.pushes.sync();

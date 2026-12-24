@@ -67,7 +67,7 @@ export async function fetchWithSignIn(
     if (!now || mcpDestination(now) !== mcpDestination(record)) throw new McpAccessWithdrawnError("This MCP server's address or credentials changed.");
     // A token never rides plain http off this host.
     if (token && isSecureCredentialUrl(url)) headers.set('authorization', `Bearer ${token}`);
-    return fetch(url, { ...init, headers });
+    return (backend.fetch ?? fetch)(url, { ...init, headers });
   };
   const token = await mcpServerAccessToken(current(), {}, backend);
   const res = await send(current(), token);

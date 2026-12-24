@@ -92,6 +92,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       volumeId: null,
       createdAt: pool.now(),
       createOpId: opId,
+      ...(spec.autonomy === 'full' || spec.autonomy === 'default' ? { autonomy: spec.autonomy } : {}),
       state: 'creating',
       taintMarker: null,
       lastActivity: null,
@@ -111,7 +112,10 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       volumeId = volume.id;
       row = host.machines.update(row.workspaceId, { volumeId })!;
     }
+    // A create with no mode (an assistant's) takes the newest one a device of the person's asked for, so it matches the Mac.
+    const autonomy = row.autonomy ?? host.machines.all().filter((r) => r.autonomy).sort((a, b) => b.createdAt - a.createdAt)[0]?.autonomy;
     const boot: WorkspaceBoot = {
+      ...(autonomy ? { autonomy } : {}),
       workspaceId: row.workspaceId,
       project: row.project,
       repo: row.repo,

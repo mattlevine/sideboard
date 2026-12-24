@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { localMcpItemReason, localMcpUrlReason, resolvesPrivately } from './mcp-address.js';
 import { signInMcpServerForCloud, type ConnectMcpServerOptions } from '../integrations/mcp-server-oauth.js';
 import { loadAppSettings } from '../store/app-settings.js';
 import { listMcpServers, onMcpServersChanged, resolveMcpServer, type McpServerRecord } from '../store/mcp-servers.js';
@@ -57,16 +58,49 @@ export function cloudMcpPreviewOn(): boolean {
   return loadAppSettings().advanced?.cloudWorkspacesPreview === true;
 }
 
-/** Remote servers this Mac can take to the cloud: none while the preview switch is off. */
+/** Remote URLs whose names resolved to a private address at the last check ({@link checkCloudMcpAddresses}). */
+const privateHere = new Set<string>();
+
+/**
+ * Remote servers this Mac can take to the cloud: none while the preview switch
+ * is off, and none at a local or private address (M1, §23.4). Those are
+ * reachable only from this Mac, so they are never signed in for or pushed.
+ */
 export function cloudMcpServers(): McpServerRecord[] {
   if (!cloudMcpPreviewOn()) return [];
-  return listMcpServers().filter((s) => s.transport === 'http' && s.url);
+  return listMcpServers().filter((s) => s.transport === 'http' && s.url && !localMcpUrlReason(s.url) && !privateHere.has(s.url));
 }
+
+/** Resolve each remote server's name, so one that is private only by DNS stays here too. Returns the names that did. */
+export async function checkCloudMcpAddresses(resolves: (url: string) => Promise<boolean> = resolvesPrivately): Promise<string[]> {
+  if (!cloudMcpPreviewOn()) return [];
+  const found: string[] = [];
+  await Promise.all(
+    listMcpServers()
+      .filter((s) => s.transport === 'http' && s.url && !localMcpUrlReason(s.url))
+      .map(async (s) => {
+        if (await resolves(s.url!)) {
+          privateHere.add(s.url!);
+          found.push(s.name);
+        } else privateHere.delete(s.url!);
+      }),
+  );
+  return found.sort();
+}
+
+/** What approval says about servers the address check kept here. */
+export const staysHereNote = (names: string[]): string => (names.length ? ` Stays on this Mac (private address): ${names.join(', ')}.` : '');
 
 /** Run the second sign-in for the cloud host and keep its grant sealed until pushed. */
 export async function prepareCloudMcpGrant(serverId: string, opts: ConnectMcpServerOptions, dir: string): Promise<void> {
   if (!cloudMcpPreviewOn()) throw new Error('Cloud workspaces are a preview that is not turned on.');
+  const local = 'it is at a local or private address, which only this Mac can reach';
+  // Before the browser opens: nothing is signed in for a server that cannot move.
+  const record = listMcpServers().find((s) => s.id === serverId);
+  if (record && !cloudMcpServers().some((s) => s.id === serverId)) throw new Error(`${record.name} stays on this Mac: ${local}.`);
   const { url, secrets } = await signInMcpServerForCloud(serverId, opts);
+  const why = localMcpItemReason({ v: 1, serverId, name: record?.name ?? serverId, url, grant: secrets as McpGrantSecrets });
+  if (why) throw new Error(`${record?.name ?? serverId} stays on this Mac: ${why}.`);
   writeGrants(dir, { ...readGrants(dir), [serverId]: { revision: randomBytes(8).toString('hex'), url, secrets: secrets as McpGrantSecrets } });
 }
 

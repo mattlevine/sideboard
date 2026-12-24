@@ -4,7 +4,8 @@ import { checkApproval, parseSignedApproval, type ApprovalAsk } from '../approva
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import type { Receipt, VaultItem } from './host-store.js';
 import { openCards, resolveCard } from './host-journal-ops.js';
-import { applyCloudMcpPolicyChange, parseCloudMcpPolicyChange } from '../mcp-item.js';
+import { localMcpItemReason } from '../mcp-address.js';
+import { applyCloudMcpPolicyChange, parseCloudMcpPolicyChange, parseCloudMcpServerValue } from '../mcp-item.js';
 import { adoptPushedMcpGrants } from './mcp-vault.js';
 
 export const NO_WORKSPACES_REASON = 'Your cloud host has no workspaces yet. Run sideboard cloud deploy --workspaces on the Mac that deployed it.';
@@ -99,7 +100,11 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
         refused.push({ id: String((raw as { id?: unknown })?.id ?? ''), reason: 'invalid item' });
         continue;
       }
+      const value = item.kind === 'mcp' ? parseCloudMcpServerValue(item.value) : null;
+      const local = value ? localMcpItemReason(value) : null;
       if (revoked.has(`${item.id}@${item.version}`)) refused.push({ id: item.id, reason: 'that version is revoked' });
+      // M1 (§23.4): from this host, a local or private address is this host's own network, whichever Mac sent it.
+      else if (local) refused.push({ id: item.id, reason: local });
       else {
         const i = vault.items.findIndex((v) => v.id === item.id);
         if (i >= 0 && vault.items[i]!.version >= item.version) refused.push({ id: item.id, reason: 'not newer than the stored version' });

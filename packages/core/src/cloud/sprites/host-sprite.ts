@@ -2,6 +2,7 @@ import { SPRITE_CA_ENV } from '../workspace/sprites-supervisor.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
 import { hostSpriteName, HOST_LINK_SERVICE, linkGrantId, stackLabel } from './naming.js';
 import type { ServiceGrant, Sprite, SpritesApi } from './sprites-api.js';
+import { HARNESS_INSTALL_STEP } from '../harness-pins.js';
 import { TEMPLATE_INSTALL_STEP } from './template-setup.js';
 
 /**
@@ -264,7 +265,7 @@ EOF_SPEC
   id -u "$name" >/dev/null 2>&1 || useradd --system --uid "$uid" --gid "$name" --no-create-home --home-dir "$home" --shell /usr/sbin/nologin "$name"
   [ "$(id -u "$name"):$(id -g "$name"):$(id -G "$name")" = "$uid:$uid:$uid" ] || { echo "$name is not $uid:$uid with no other groups" >&2; exit 1; }
 done
-${envToolLines()}rm -rf ${HOST_APP_DIR}.next && mkdir -p ${HOST_APP_DIR}.next && tar -xzf "${bundle.path}" -C ${HOST_APP_DIR}.next
+${envToolLines()}${HARNESS_INSTALL_STEP}rm -rf ${HOST_APP_DIR}.next && mkdir -p ${HOST_APP_DIR}.next && tar -xzf "${bundle.path}" -C ${HOST_APP_DIR}.next
 test -f ${HOST_APP_DIR}.next/dist/index.js
 chown -R root:root ${HOST_APP_DIR}.next && chmod -R go-w ${HOST_APP_DIR}.next
 rm -rf ${HOST_APP_DIR}.prev && { [ ! -d ${HOST_APP_DIR} ] || mv ${HOST_APP_DIR} ${HOST_APP_DIR}.prev; } && mv ${HOST_APP_DIR}.next ${HOST_APP_DIR}
