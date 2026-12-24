@@ -5,8 +5,11 @@
  * removal, or start of that item lets go of the record.
  */
 
-/** What a child reported. Turn ends come from `ChildTurnWakes`; the rest from `notify_orchestrator` / `ask_user`. */
-export type WakeKind = 'completed' | 'failed' | 'canceled' | 'blocked' | 'input-required';
+/**
+ * What a child reported. Turn ends and completion-check verdicts (`unmet`,
+ * `met`) come from `ChildTurnWakes`; the rest from `notify_orchestrator` / `ask_user`.
+ */
+export type WakeKind = 'completed' | 'failed' | 'canceled' | 'blocked' | 'input-required' | 'unmet' | 'met';
 
 /** One notice from one child, as a sender hands it to `send`. */
 export type WakeNotice = {
@@ -16,6 +19,8 @@ export type WakeNotice = {
   kind: WakeKind;
   /** One line: the child's message, its last reply line, or its error. */
   text: string;
+  /** Kept whole under the child's line when folded: its Done-when state, or the check's misses. */
+  detail?: string;
   /** The full prompt this notice used before coalescing; sent verbatim when it is the only news. */
   prompt?: string;
   /** Digest event this notice reports (turn ends), so a digest that delivered it drops it. */
@@ -33,6 +38,7 @@ export type WakeItem = {
   at: string;
   eventId?: string;
   askKey?: string;
+  detail?: string;
   prompt?: string;
 };
 

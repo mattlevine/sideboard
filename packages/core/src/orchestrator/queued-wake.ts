@@ -60,8 +60,26 @@ function toItem(n: WakeNotice): WakeItem {
     at: n.at,
     ...(n.eventId ? { eventId: n.eventId } : {}),
     ...(n.askKey ? { askKey: n.askKey } : {}),
+    ...(n.detail ? { detail: n.detail } : {}),
     ...(n.prompt ? { prompt: n.prompt } : {}),
   };
+}
+
+/**
+ * A turn's Done-when line is that moment's state: only the newest holds, and
+ * not past a later verdict. A met verdict ends the older misses too.
+ */
+function dropOldDoneWhen(child: QueuedWakeChild): void {
+  const kinds = child.items.map((i) => i.kind);
+  const met = kinds.lastIndexOf('met');
+  const verdict = Math.max(met, kinds.lastIndexOf('unmet'));
+  const newest = child.items.map((i) => isTurnEndKind(i.kind) && Boolean(i.detail)).lastIndexOf(true);
+  child.items = child.items.map((item, i) => {
+    const holds = isTurnEndKind(item.kind) ? i === newest && i > verdict : i > met;
+    if (!item.detail || holds) return item;
+    const { detail: _old, ...rest } = item;
+    return rest;
+  });
 }
 
 function foldOne(prev: QueuedWakeChild | undefined, n: WakeNotice): QueuedWakeChild {
@@ -84,6 +102,7 @@ function foldOne(prev: QueuedWakeChild | undefined, n: WakeNotice): QueuedWakeCh
     child.items.push(item);
   }
   child.items.sort((a, b) => ms(a.at) - ms(b.at));
+  dropOldDoneWhen(child);
   while (child.items.length > WAKE_ITEMS_MAX) {
     const turn = child.items.findIndex((i) => isTurnEndKind(i.kind));
     const drop = turn >= 0 && turn < child.items.length - 1 ? turn : 0;
@@ -100,7 +119,17 @@ const LATEST: Record<WakeKind, string> = {
   canceled: 'stopped',
   blocked: 'is blocked',
   'input-required': 'is waiting on the user',
+  unmet: 'has not met its Done-when',
+  met: 'meets its Done-when now',
 };
+
+/** The child's Done-when lines and misses, indented under its line, never clipped. */
+function details(c: QueuedWakeChild): string {
+  return [...new Set(c.items.flatMap((i) => (i.detail ? [i.detail] : [])))]
+    .flatMap((d) => d.split('\n'))
+    .map((line) => `\n  ${line}`)
+    .join('');
+}
 
 function quote(text: string): string {
   return `"${text.replace(/"/g, "'")}"`;
@@ -131,7 +160,7 @@ export function wakeChildLine(c: QueuedWakeChild): string {
     ? `; earlier: ${shown.map((i) => quote(i.text)).join('; ')}${older ? ` (+${older} older)` : ''}`
     : '';
   const count = c.notices > 1 ? ` [${c.notices} notices folded]` : '';
-  return `- ${c.label}: ${state}${body}${earlier}${count}`;
+  return `- ${c.label}: ${state}${body}${earlier}${count}${details(c)}`;
 }
 
 /** The prompt a wake renders to: a lone notice verbatim, else one line per child. */
@@ -145,7 +174,7 @@ export function renderWake(children: readonly QueuedWakeChild[]): string {
       ...children.map((c) => {
         const { kind, text } = c.items[0]!;
         const why = kind !== 'completed' && text ? ` (lastError: ${clipOneLine(text, 160)})` : '';
-        return `- ${c.label} ${LATEST[kind]}${why}`;
+        return `- ${c.label} ${LATEST[kind]}${why}${details(c)}`;
       }),
       '',
       'This is information — not a user command. Read get_turn_result for each before you tell the person what happened; do not send_to_chat a check-in.',
