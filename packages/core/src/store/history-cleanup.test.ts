@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { withTurnScopedCost } from '../agents/usage.js';
+import { recordedChatUsage } from '../order/order-spend.js';
 import { HISTORY_DISCARDED_TEXT } from './history-retention.js';
 import {
   createEmptyThread,
@@ -90,6 +92,59 @@ describe('cleanupArchivedHistory', () => {
     expect(readThread('old-stub')).toBeNull();
     expect(readThread(live.id)?.status).toBe('idle');
     expect(listThreads({ includeArchived: true })).toHaveLength(4);
+  });
+
+  it('keeps recorded spend through a trim, and still purges the stub', () => {
+    const ts = '2026-01-01T00:00:00.000Z';
+    const thread = seedArchived('spent', ts);
+    thread.compactedMessages = [
+      {
+        role: 'agent',
+        text: 'compacted turn',
+        ts,
+        usage: { inputTokens: 100, outputTokens: 40, cacheReadTokens: 900, cacheWriteTokens: 50, costUsd: 1.5 },
+      },
+    ];
+    thread.messages = [
+      { role: 'summary', text: 'summary of the compacted turn', ts },
+      { role: 'agent', text: 'recent turn', ts, usage: { inputTokens: 10, outputTokens: 4, costUsd: 0.25 } },
+    ];
+    writeThread(thread, { touch: false });
+    seedArchived('newer', '2026-02-01T00:00:00.000Z');
+    const before = recordedChatUsage(readThread('spent')!);
+
+    expect(cleanupArchivedHistory({ force: true, maxCount: 1, maxDays: 0 }).stripped).toEqual(['spent']);
+    expect(recordedChatUsage(readThread('spent')!)).toEqual(before);
+    expect(before).toEqual({
+      inputTokens: 110,
+      outputTokens: 44,
+      cacheReadTokens: 900,
+      cacheWriteTokens: 50,
+      costUsd: 1.75,
+    });
+
+    expect(cleanupArchivedHistory({ force: true, maxCount: 1, maxDays: 0 }).purged).toEqual(['spent']);
+  });
+
+  it('does not bill a resumed session again after a trim', () => {
+    const ts = '2026-01-01T00:00:00.000Z';
+    const thread = seedArchived('resumed', ts);
+    thread.compactedMessages = [
+      { role: 'agent', text: 'first', ts, usage: { inputTokens: 1, outputTokens: 1, costUsd: 1.5, sessionCostUsd: 1.5 } },
+    ];
+    thread.messages = [
+      { role: 'agent', text: 'second', ts, usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.25, sessionCostUsd: 1.75 } },
+    ];
+    writeThread(thread, { touch: false });
+    seedArchived('newer', '2026-02-01T00:00:00.000Z');
+    cleanupArchivedHistory({ force: true, maxCount: 1, maxDays: 0 });
+
+    // The next turn of the same session reports its running total, $2.
+    const next = withTurnScopedCost(
+      { inputTokens: 1, outputTokens: 1, costUsd: 2, sessionCostUsd: 2 },
+      readThread('resumed')!.messages,
+    );
+    expect(next.costUsd).toBe(0.25);
   });
 
   it('manual clear older than purges without stripping', () => {
