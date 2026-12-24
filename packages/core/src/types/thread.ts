@@ -215,8 +215,8 @@ export interface Thread extends PrAlertFields {
    * turn does not inherit images from a discarded follow-up.
    */
   queueAttachments?: ThreadAttachment[][]; queuedWake?: import('./queued-wake.js').QueuedWake | null; // child → parent news folded into one `queue` item (orchestrator/queued-wake.ts)
-  /** Prompts the person sent: while one is in `queue` this chat takes no turn slot (store/person-turn.ts). */
-  personPrompts?: string[];
+  /** Aligned with `queue`: true for a message the person sent. While one is queued, this chat does not wait for a turn slot (store/person-turn.ts). */
+  queuePerson?: boolean[];
   lastError?: string | null;
   stop?: { kind: 'stop' | 'crash'; reason: string; at: string } | null; // why it stopped: Stop / stop_chat / archive, or crash cleanup. Cleared on the next status.
   /** Live agent pid, and its `ps` lstart so Stop skips a recycled pid. */

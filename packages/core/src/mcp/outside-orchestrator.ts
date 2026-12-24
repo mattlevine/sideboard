@@ -223,7 +223,7 @@ export class OutsideOrchestrator {
       const queueAttachments = (t.queueAttachments ?? []).slice(items.length);
       // Handed over here, the folded wake is delivered: later notices start a new one.
       const wakeTaken = Boolean(t.queuedWake && items.includes(t.queuedWake.text));
-      this.deps.update(id, { queue, queueAttachments, status: t.status === 'queued' ? 'idle' : t.status, ...(wakeTaken ? { queuedWake: null } : {}) });
+      this.deps.update(id, { queue, queueAttachments, queuePerson: t.queuePerson?.slice(items.length), status: t.status === 'queued' ? 'idle' : t.status, ...(wakeTaken ? { queuedWake: null } : {}) });
       return { held: items, left: queue.length };
     });
     const t = this.deps.getThread(id);
@@ -309,7 +309,7 @@ export function registerOutsideOrchestratorTools(
       const held = await deps.withLock(from.id, async () => {
         const fresh = deps.getThread(from.id);
         const items = fresh ? [...fresh.queue] : [];
-        deps.update(from.id, { queue: [], queueAttachments: [] });
+        deps.update(from.id, { queue: [], queueAttachments: [], queuePerson: undefined });
         return items;
       });
       const fromName = orchestratorDisplayName({ title: from.title });

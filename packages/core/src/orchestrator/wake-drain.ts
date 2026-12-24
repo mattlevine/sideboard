@@ -4,7 +4,6 @@ import { isDismissedAskUserBlock } from '../board/agent-block-view.js';
 import { isInternalAgentStatusText } from '../agents/message-parts.js';
 import { isInjectedNoticeText } from '../threads/injected-notices.js';
 import type { MessagePart, OrchestratorEvent, Thread, ThreadAttachment } from '../types/thread.js';
-import { spentPersonPrompts } from '../store/person-turn.js';
 import { observeChild, readChildSince } from './child-turn-wake.js';
 import { askWakeKey, deliveredByDigest, isTurnEndKind, pruneQueuedWake, type QueuedWake } from './queued-wake.js';
 import { isUnclaimedSteerRequest } from './steer-request.js';
@@ -134,7 +133,7 @@ export async function pruneWakeForDigest(threadId: string, delivered: ReadonlySe
       updateThread(threadId, { queue, queuedWake: left });
       return emit({ type: 'queue_changed', threadId, queue });
     }
-    const removed = removeQueuedItem(thread.queue, thread.queueAttachments, index);
+    const removed = removeQueuedItem(thread.queue, thread.queueAttachments, index, thread.queuePerson);
     updateThread(threadId, { ...removed, ...wakeQueueEditPatch(thread, index) });
     emit({ type: 'queue_changed', threadId, queue: removed.queue });
   });
@@ -152,18 +151,18 @@ export async function takeQueuedPrompt(
 ): Promise<{ prompt: string | null; attachments: ThreadAttachment[] } | null> {
   return withThreadLock(threadId, async () => {
     const latest = readThread(threadId);
-    const shifted = latest ? shiftQueuedItem(latest.queue, latest.queueAttachments) : null;
+    const shifted = latest ? shiftQueuedItem(latest.queue, latest.queueAttachments, latest.queuePerson) : null;
     if (!latest || !shifted) return null;
     const wake = frontWake(latest);
     const pruned = wake ? pruneWakeAtStart(latest, wake) : null;
     updateThread(threadId, {
       queue: shifted.queue,
       queueAttachments: shifted.queueAttachments,
+      queuePerson: shifted.queuePerson,
       // Always write the snapshot, including [] for text-only, so
       // takePending cannot fall back to leftover pending or composer files.
       pendingTurnAttachments: shifted.attachments,
       ...(wake ? wakeQueueEditPatch(latest, 0) : {}),
-      ...spentPersonPrompts(latest, shifted.prompt, shifted.queue),
     });
     opts.emit({ type: 'queue_changed', threadId, queue: shifted.queue });
     return { prompt: wake ? (pruned?.text ?? null) : shifted.prompt, attachments: shifted.attachments };

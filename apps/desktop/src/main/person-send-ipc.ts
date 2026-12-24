@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron';
 import {
   followUpBehavior,
-  fromPerson,
+  asPerson,
   recordPersonGitButton,
   recordPersonSend,
   resolveCreateFirstPrompt,
@@ -19,7 +19,7 @@ import {
 export function registerPersonSendIpc(orch: Orchestrator): void {
   ipcMain.handle('sendToThread', (_e, ref: string, prompt: string) => {
     recordPersonSend(orch.getThread(ref), prompt);
-    return orch.send(ref, prompt, { followUp: followUpBehavior() });
+    return asPerson(() => orch.send(ref, prompt, { followUp: followUpBehavior() }));
   });
   // An embedded MCP App's chat message is not the person: it records nothing.
   ipcMain.handle('sendMcpAppMessage', (_e, ref: string, prompt: string) =>
@@ -27,25 +27,22 @@ export function registerPersonSendIpc(orch: Orchestrator): void {
   );
   ipcMain.handle('askGit', (_e, ref: string, action: AgentGitAction) => {
     recordPersonGitButton(orch.getThread(ref), action);
-    return orch.askGit(ref, action, { person: true });
+    return asPerson(() => orch.askGit(ref, action));
   });
-  // The rest only mark the prompt as the person's, so it waits for no turn slot.
+  // The rest run as the person's action, so what it queues does not wait for a turn slot.
   ipcMain.handle('createThread', async (_e, input: CreateThreadInput) => {
     // Light: repo-scoped worktree sanity only. The full routine (global heal
     // loop, History cleanup, queue adoption) on every create blocked the main
     // thread while several review worktrees were being added at once.
     await orch.reconcile(input.repoPath, { light: true });
-    const thread = await orch.createThread(input);
-    const first = resolveCreateFirstPrompt(input);
-    if (first) fromPerson(thread.id, first);
-    return thread;
+    // Only with a first prompt: otherwise a later send in this chain would take the mark.
+    const create = () => orch.createThread(input);
+    return resolveCreateFirstPrompt(input) ? asPerson(create) : create();
   });
-  ipcMain.handle('editQueuedMessage', (_e, ref: string, index: number, text: string) => {
-    fromPerson(ref, text);
-    return orch.editQueuedMessage(ref, index, text);
-  });
-  ipcMain.handle('sendQueuedMessageNow', (_e, ref: string, index: number) => {
-    fromPerson(ref, orch.getThread(ref)?.queue[index] ?? '');
-    return orch.sendQueuedMessageNow(ref, index);
-  });
+  ipcMain.handle('editQueuedMessage', (_e, ref: string, index: number, text: string) =>
+    asPerson(() => orch.editQueuedMessage(ref, index, text)),
+  );
+  ipcMain.handle('sendQueuedMessageNow', (_e, ref: string, index: number) =>
+    asPerson(() => orch.sendQueuedMessageNow(ref, index)),
+  );
 }

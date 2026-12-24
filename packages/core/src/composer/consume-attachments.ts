@@ -64,15 +64,32 @@ export function alignQueueAttachments(
   return next;
 }
 
+/**
+ * `queuePerson` flags the entries the person sent, and moves with them like the
+ * attachments do. Undefined when none is, which also clears it in a patch: a
+ * caller that forgets to pass it drops the priority rather than moving it to
+ * another entry.
+ */
+export function alignQueuePerson(queueLength: number, existing?: boolean[]): boolean[] {
+  return Array.from({ length: queueLength }, (_, i) => Boolean(existing?.[i]));
+}
+
+export function packQueuePerson(flags: boolean[]): boolean[] | undefined {
+  return flags.some(Boolean) ? flags : undefined;
+}
+
 export function appendQueuedItem(
   queue: string[],
   queueAttachments: ThreadAttachment[][] | undefined,
   prompt: string,
   attachments: ThreadAttachment[] = [],
-): { queue: string[]; queueAttachments: ThreadAttachment[][] } {
+  queuePerson?: boolean[],
+  fromPerson = false,
+): { queue: string[]; queueAttachments: ThreadAttachment[][]; queuePerson?: boolean[] } {
   return {
     queue: [...queue, prompt],
     queueAttachments: [...alignQueueAttachments(queue.length, queueAttachments), [...attachments]],
+    queuePerson: packQueuePerson([...alignQueuePerson(queue.length, queuePerson), fromPerson]),
   };
 }
 
@@ -81,10 +98,12 @@ export function prependQueuedItem(
   queueAttachments: ThreadAttachment[][] | undefined,
   prompt: string,
   attachments: ThreadAttachment[] = [],
-): { queue: string[]; queueAttachments: ThreadAttachment[][] } {
+  queuePerson?: boolean[],
+): { queue: string[]; queueAttachments: ThreadAttachment[][]; queuePerson?: boolean[] } {
   return {
     queue: [prompt, ...queue],
     queueAttachments: [[...attachments], ...alignQueueAttachments(queue.length, queueAttachments)],
+    queuePerson: packQueuePerson([false, ...alignQueuePerson(queue.length, queuePerson)]),
   };
 }
 
@@ -92,11 +111,14 @@ export function removeQueuedItem(
   queue: string[],
   queueAttachments: ThreadAttachment[][] | undefined,
   index: number,
-): { queue: string[]; queueAttachments: ThreadAttachment[][] } {
+  queuePerson?: boolean[],
+): { queue: string[]; queueAttachments: ThreadAttachment[][]; queuePerson?: boolean[] } {
   const aligned = alignQueueAttachments(queue.length, queueAttachments);
+  const person = alignQueuePerson(queue.length, queuePerson);
   return {
     queue: queue.filter((_, i) => i !== index),
     queueAttachments: aligned.filter((_, i) => i !== index),
+    queuePerson: packQueuePerson(person.filter((_, i) => i !== index)),
   };
 }
 
@@ -104,22 +126,27 @@ export function moveQueuedItemToFront(
   queue: string[],
   queueAttachments: ThreadAttachment[][] | undefined,
   index: number,
-): { queue: string[]; queueAttachments: ThreadAttachment[][] } {
+  queuePerson?: boolean[],
+): { queue: string[]; queueAttachments: ThreadAttachment[][]; queuePerson?: boolean[] } {
   const aligned = alignQueueAttachments(queue.length, queueAttachments);
+  const person = alignQueuePerson(queue.length, queuePerson);
   return {
     queue: [queue[index]!, ...queue.filter((_, i) => i !== index)],
     queueAttachments: [aligned[index] ?? [], ...aligned.filter((_, i) => i !== index)],
+    queuePerson: packQueuePerson([person[index] ?? false, ...person.filter((_, i) => i !== index)]),
   };
 }
 
 export function shiftQueuedItem(
   queue: string[],
   queueAttachments: ThreadAttachment[][] | undefined,
+  queuePerson?: boolean[],
 ): {
   prompt: string;
   attachments: ThreadAttachment[];
   queue: string[];
   queueAttachments: ThreadAttachment[][];
+  queuePerson?: boolean[];
 } | null {
   if (queue.length === 0) return null;
   const aligned = alignQueueAttachments(queue.length, queueAttachments);
@@ -128,5 +155,6 @@ export function shiftQueuedItem(
     attachments: aligned[0] ?? [],
     queue: queue.slice(1),
     queueAttachments: aligned.slice(1),
+    queuePerson: packQueuePerson(alignQueuePerson(queue.length, queuePerson).slice(1)),
   };
 }

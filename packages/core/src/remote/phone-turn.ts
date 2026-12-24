@@ -5,7 +5,7 @@ import { outboundReplyFromTurn } from '../orchestrator/outbound-turn-reply.js';
 import { latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { followUpBehavior, resolveOrchestratorDefaults } from '../store/app-settings.js';
 import { ensureRemoteCoordinator, findRemoteCoordinator } from '../store/global-workspace.js';
-import { fromPerson } from '../store/person-turn.js';
+import { asPerson } from '../store/person-turn.js';
 import { readThread } from '../store/thread-store.js';
 import { readPhoneThread } from './phone-chats.js';
 import { REMOTE_STOPPED_REPLY, type RemoteOutbound } from './phone-live.js';
@@ -116,7 +116,7 @@ function runCoordinatorPrompt(
     const followUp = followUpBehavior();
     const orch = getOrchestrator();
     try {
-      await orch.send(thread.id, fromPerson(thread.id, formatRemotePrompt(body)), { followUp });
+      await asPerson(() => orch.send(thread.id, formatRemotePrompt(body), { followUp }));
       if (!current()) return;
       await waitForPhoneTurn(thread.id, current);
     } catch (err) {
