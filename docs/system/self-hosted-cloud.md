@@ -514,7 +514,7 @@ flowchart LR
 - Each workspace host runs the same merge gate, outbound drafts and autonomy dial as a Mac (see [safety.md](safety.md)).
 - **One change: a person's answer is signed by the device it came from.** This covers Merge, Post, Upload and `mcp-write` answers, signed with the Mac's or phone's pairing key. The agent shares a machine with the workspace host's store, so the store alone is not trusted to say "the person approved".
 - From S4 the proxy checks those signatures before letting a GitHub merge through, so in the cloud the dial is enforced at the network, not only by a cooperating agent.
-- `deploy`, `upgrade`, `rotate` and `destroy` are human-only, like land and purge: no MCP tool, only a TTY or the Settings button. They resolve the dial's existing `deploy` kind.
+- `deploy`, `upgrade`, `rotate` and `destroy` are human-only, like land and purge: no MCP tool, only a TTY or the Settings button. They resolve the dial's existing `deploy` kind. **This changes for the guided setup (§24.11, not built):** an agent may drive deploy, update and removal, with the person confirming on a card. `rotate` stays human-only.
 
 ## 5. Interfaces outside the stack
 
@@ -745,7 +745,7 @@ This doc does not settle which reading applies. **Decided 2026-12-14 (§15): the
 | `logs <host\|ws:<id>>` | Provider logs (to `.context/cli/` when an agent runs it) |
 | `destroy` | Typed confirmation; exports chats to this Mac; revokes the Fly token; removes every resource labelled `sideboard-stack=<name>`; forgets the cloud device |
 
-`deploy`, `upgrade`, `rotate` and `destroy` are human-only (§4). Agents may run `plan`, `status` and `logs`.
+`deploy`, `upgrade`, `rotate` and `destroy` are human-only (§4; §24.11 changes this for the guided setup). Agents may run `plan`, `status` and `logs`.
 
 ### 9.2 Config
 
@@ -3972,13 +3972,13 @@ A dead grant on the host shows **Needs sign-in** on the Mac. Only the Mac can re
 
 ## 24. Deploy from the app into the person's own Fly account (proposed 2026-12-24)
 
-**Status: the person decided D7 and D9 to D12 on 2026-12-24 (§24.9). Design only; nothing here is built. P0 ran the same day (§24.10).** The person's direction: no hosted or SaaS tier for now. Cloud stays in each person's own account, and setup becomes "a button in the app that deploys into their own Fly account". The bar: "I just want it to feel a smooth as possible". So §9.4's pane offers Off and My cloud, with no hosted choice.
+**Status: the person decided D7 and D9 to D12 on 2026-12-24 (§24.9). Design only; nothing here is built. P0 ran the same day (§24.10).** The person's direction: no hosted or SaaS tier for now. Cloud stays in each person's own account, and setup becomes "a button in the app that deploys into their own Fly account". The bar: "I just want it to feel a smooth as possible". So §9.4's pane offers Off and My cloud, with no hosted choice. **Later the same day: assume an agent does the setup for the person (§24.11).** The button stays and starts the same run.
 
 **What makes this smaller than it sounds.** A new stack uses no Fly apps, Machines or volumes: the host is a Sprite (§21.24). The deploy uses the Fly login for one thing, minting Sprites org tokens (`cli/deploy-sprites.ts`, `cli/sprites-mac.ts`, `sprites/host-fly.ts`), plus an optional WireGuard peer check in `status`. So the app needs permission for **one organization's Sprites**, not for the Fly account. This section covers Sprites stacks. Machines stacks stay on the CLI.
 
 ### 24.1 One guided setup
 
-One button, **Set up cloud**, in Settings → Cloud. The first screen says what will be made, the monthly estimate (host about $12–16, plus workspace use) and the spend limits ($20 per workspace, $30 stack budget). Pressing it is the consent to all of that. Then:
+The person asks their agent to set up cloud (§24.11), or presses **Set up cloud** in Settings → Cloud. Either starts one run. Before anything bills, a card says what will be made, the monthly estimate (host about $12–16, plus workspace use) and the spend limits ($20 per workspace, $30 stack budget), and the person confirms it. The steps:
 
 | # | The person does | Why it cannot be removed |
 |---|---|---|
@@ -4086,7 +4086,7 @@ A `ttl` child is not narrower in what it can do: it set spend limits, link grant
 - On the host, the vault (§6.1) and, for the stack's tokens, its root-only file (§21.3).
 - Read from a sign-in process's output or file, or typed into a password field, in the main process. The window learns "connected" or not.
 - Never in a chat, transcript, agent environment, tool result, log, the relay or the phone. Error text is redacted as Fly errors already are (§16).
-- No agent method or MCP tool connects, deploys, updates or removes (§4).
+- An agent drives setup, update and removal through methods that never return a secret; the person confirms what spends, deletes, revokes or widens access (§24.11). What that does not stop is set out there.
 
 **What this does not protect against.** An agent on the Mac runs as the person. The key for these files is stored in the login Keychain with the `security` tool, so the same tool can read it back (from the code, not run), and an agent with computer use turned on could press a button. Today's `~/.fly` session has the same exposure and reaches the whole account.
 
@@ -4154,11 +4154,12 @@ For the release to be trusted, the bundle job runs before the desktop build and 
 | P0 (run, §24.10) | Spike with the person's OK, on a throwaway organization and their own sign-ins | Recorded answers: `fly auth login` and `orgs create` work with no terminal and a fresh `FLY_CONFIG_DIR`; what a new organization needs before its first Sprite; the minted token survives logout and makes roots, children, link grants, spend limits and Connectors; the host sleeps when allowed to; real Claude and ChatGPT sign-ins work from a Sprite; the Mac's own logins still work. Everything destroyed and revoked |
 | P1 | The release publishes both bundles; download and verify | With no Docker or checkout, `deploy` against the fake Sprites API uses the release's bundles; a changed byte is refused |
 | P2 | The Sprites-access seam, and the two resume fixes | Fake API, no flyctl: deploy, Lock, status and destroy pass; a kill at each call, then a rerun, finishes with no stray token or Sprite |
-| P3 | The sign-in steps: runners for `setup-token` and `codex login`, MCP grants, sealed holding | Against fake servers, each finishes from one callback; deny, timeout and cancel leave no process or file; a search of logs, transcripts, state and agent environments finds no token |
-| P4 | Sign in with Fly, and the organization | On a test account: one approval ends with a stored token, `~/.fly` unchanged and the session revoked. With no card, the session is logged out at 15 minutes, also after a quit and reopen, and the app asks to sign in again |
-| P5 | The guided sheet, end to end | Fake API: quit after each step, reopen, it resumes; an abandoned run leaves nothing awake. One real run by the person: no paste, no terminal, a workspace that answers |
-| P6 | Status and Remove | Remove leaves no stack Sprite, grant or token; a failure keeps state and a retry finishes |
-| P7 | Update | N to N+1 in the fake: identity key and vault unchanged, old root revoked, an existing workspace runs N+1; killed at each step, it resumes |
+| P3 | The setup run and its agent methods (§24.11): states and error names, confirmation cards, caller identity on agent RPC; safety.md updated | Against the fake API, a run driven only by the methods finishes. Each error returns its `next`. A second chat attaches and makes nothing twice. `answer_ask`, `send_to_chat` and a copied card cannot confirm; a changed plan asks again. A worktree chat and a scheduled or cloud-woken turn are refused |
+| P4 | The sign-in steps: runners for `setup-token` and `codex login`, MCP grants, sealed holding, the GitHub App | Against fake servers, each finishes from one callback; deny, timeout and cancel leave no process or file. Canary secrets appear in no method result, card, transcript, log, command line or environment |
+| P5 | Sign in with Fly, and the organization | On a test account: one approval ends with a stored token, `~/.fly` unchanged and the session revoked. With no card, the session is logged out at 15 minutes, also after a quit and reopen, and the app asks to sign in again |
+| P6 | Person steps on Mac and phone, the pane, end to end | Fake API: quit after each step, reopen, it resumes; an abandoned run leaves nothing awake; a code typed on the phone's card reaches the Mac and no transcript. One real run by the person, driven by their agent: no paste into chat, no terminal, a workspace that answers |
+| P7 | Status and Remove | Remove happens only from the card with the typed name, and leaves no stack Sprite, grant or token; a failure keeps state and a retry finishes |
+| P8 | Update | N to N+1 in the fake: identity key and vault unchanged, old root revoked, an existing workspace runs N+1; with a turn running it asks first; killed at each step, it resumes |
 
 In that order. Steps 4 and 5 of the flow also need §22's slices SL2 and SL3; until then they are the API key fields. Step 7 needs the GitHub half of S4 (§16).
 
@@ -4169,7 +4170,7 @@ The person decided all five on 2026-12-24.
 - **D7. How the app connects: Sign in with Fly** (§24.3, B). It is what lets the app create the organization. It costs a downloaded flyctl and a session that reaches the whole account: about a minute, or up to 15 while the card is added (§24.1).
 - **D9. Existing workspaces on update: upgraded in place** at their next start (§24.5).
 - **D10. GitHub: replaced 2026-12-24.** It was the Mac's `gh` sign-in. The person said yes to the GitHub half of S4 instead: their own GitHub App, per-repository tokens, and a merge only with their approval (§24.2).
-- **D11. Approving the host: automatic** for a deploy started by this button. §2.3's gate is already an automatic key comparison on the deploying Mac, and the button is the consent. A deploy from the CLI still asks.
+- **D11. Approving the host: automatic** for the host made by a run the person confirmed. §2.3's gate is already an automatic key comparison on the deploying Mac, and the confirmation is the consent (it was the button press before §24.11). A deploy from the CLI still asks.
 - **D12. ChatGPT sign-in: a browser sign-in on the Mac, handed to the host** (§24.2). It replaces the device code of §22.3, and the earlier rule of `codex login --device-auth` per machine. The login file crosses to the host once. P0 showed the handover works (§24.10).
 
 D8 (require the Developer plan) mostly goes away: flyctl says new organizations start on it on current accounts. Elsewhere the sheet opens the plan page.
@@ -4201,6 +4202,89 @@ Run with the person's sign-ins, on a new organization in their existing Fly acco
 | flyctl fetched by the app on a Mac that never had it; a brand-new Fly account | **Not run** |
 
 **Not measured.** No Fly account was used and nothing was deployed. P0 lists what still needs real accounts.
+
+### 24.11 An agent sets it up (direction, 2026-12-24)
+
+The person: "with the cloud setup, it should be assumed that that an agent will set it up for users". So the normal path is that they ask their agent, the agent drives, and the person is asked only for what must be them. **Set up cloud** in Settings stays and starts the same run without an agent. Design only.
+
+**Today, from the code and [safety.md](safety.md).** An orchestrator can already walk someone through the preview (`get_setup_guide`) and propose a setting that only the person's answer applies (`set_setting`). Deploying is the person's: safety.md says keys, sign-ins and cloud deploys never pass through an agent, and the CLI asks for a terminal. This direction changes the deploy half of that rule. The secrets half stays. The slice that builds this updates safety.md.
+
+#### The run and what the agent calls
+
+One **setup run** per stack, held by the app and saved after every step. The pane, the cards and the agent all read it.
+
+| Method | What it does |
+|---|---|
+| `cloud.status` | Read only: health, releases, workspaces, what exists and what it bills (§24.6) |
+| `cloud.setup` | `start`, `resume`, `retry` or `cancel` the run; returns its state |
+| `cloud.update`, `cloud.remove` | Prepare the work; what needs the person raises a card |
+
+Every answer has the same shape: `state` (`running`, `needs-person`, `needs-confirmation`, `failed`, `done`), the step and the finished steps, `next` (`wait`, `retry`, `ask-person`, `stop`), an error name with one plain sentence, and what is billing now. **It never has a token, key, sign-in code or link, or a path to one.**
+
+- **Safe to repeat.** A second call or chat attaches to the same run. Each step is idempotent, which makes §24.4's two fixes requirements. A finished sign-in is not asked again. The agent does not poll: the chat is woken when the person finishes a step.
+- **Who may call.** `cloud.status`: any orchestrator. The rest: an orchestrator, in a turn the person started, never a scheduled run, a cloud-woken turn or an assistant connector. A worktree chat asks the person to ask the Lead.
+- **Where.** Agent RPC, which first needs a verified caller identity ([agent-rpc.md](agent-rpc.md)'s follow-up: it is why the settings tools are orchestration MCP today).
+
+#### What the person is asked, and how
+
+**Sideboard writes the card, not the agent.** It is a `forPerson` question bound to the run and step, shown in the composer, Needs you and on the phone, as the settings cards are. Picking its button makes the app open the page, so the agent never holds the link. The card closes itself when the vendor answers. The agent adds a line on what is next and why.
+
+The Mac runs setup, so it must be on. From the phone:
+
+| Step | From the phone |
+|---|---|
+| Relay sign-in | Already done if the Mac is signed in |
+| Fly sign-in | Approve on the phone; Fly then shows a code, typed into a field on the card that goes to the Mac and not into chat. **Not measured** |
+| Card, on Fly's page | Works |
+| Claude | `setup-token`'s second link and its paste field, the same way. **Not measured** |
+| ChatGPT | The device code of §22.3, which needs device-code login turned on in ChatGPT |
+| MCP servers | Wait for the Mac, or skip |
+| Create the GitHub App | **Needs the Mac:** GitHub returns to an address on it |
+| Install it and pick repositories | Works |
+| Confirmations | Work |
+
+So a setup started from a phone pauses at the GitHub App until the person is at the Mac. Nothing billable has started by then (§24.1's order).
+
+#### What stays the person's decision
+
+| Always a card the person answers | |
+|---|---|
+| **Spending** | Creating the cloud (what is made, the monthly estimate, the limits), raising a limit or budget |
+| **Deleting** | Cancel setup once something is made; Remove cloud, with the stack name typed on the card; an archive that loses unpushed work |
+| **Revoking** | Lock; revoking a key, assistant or device; disconnecting Fly |
+| **Wider access** | A phone added; a second GitHub owner; an MCP server shared to the cloud; a new egress host; approving a host that this confirmed run did not make |
+
+Everything else the agent does alone: status, retry, resume, and an update that stops no running turn and adds no cost or access. A card is bound to the exact plan, so a changed plan asks again. No Sideboard method answers it: only the person's own composer, Needs you or phone does, and `answer_ask`, `send_to_chat` and a look-alike `ask_user` cannot (the rule the settings cards already follow).
+
+#### Secrets: what is enforceable
+
+**Enforceable, and tested.** Sideboard's methods, cards, transcripts, logs, command lines and process environments carry no token, key, code or sign-in link. The sign-in programs are children of the app's main process, which reads them itself and passes the secret to sealed storage and then the host. A code typed on a card goes the same way.
+
+**Not enforceable on the Mac**, because an agent there runs as the person (D5):
+
+- **It can read them if it goes looking.** The vault key is in the login Keychain, written with the `security` tool, which can read it back (from the code, not run), so sealed files are not sealed from it. `codex login` writes `auth.json` to its temporary home, and flyctl keeps its session in its temporary directory for up to 15 minutes. The Mac's own logins are already readable.
+- **It can click.** With computer use on (off by default), or a browser tool driving the person's signed-in browser, an agent can approve a vendor's page or a card.
+- **It can go around.** With a shell it can edit Sideboard's files or give the CLI a pseudo-terminal. The CLI's terminal check is not a boundary.
+
+So these rails stop a mistaken or prompt-injected agent that uses the tools it is given. They do not stop one that sets out to take the person's credentials. Raising that bar (a vault key only the signed app can read, or Touch ID for it) is **not designed or measured**.
+
+#### When a step fails
+
+| What failed | `next` | The agent |
+|---|---|---|
+| Network, or a vendor error | `retry` | Retries up to three times, further apart, then stops and says |
+| A sign-in refused or timed out | `ask-person` | Raises the card once more, then leaves it |
+| No card, a plan limit, a missing permission, a revoked token | `ask-person` | Names the page to open |
+| A bundle that fails its digest, a host key mismatch, a Sprite or token the run did not make | `stop` | Does not retry or work around it |
+| Anything else | `stop` | Reports the error name |
+
+The agent never works around the run with flyctl, the CLI, a vendor dashboard or a browser, and never asks for a key or code in chat. On stopping it says what failed, what exists and is billing, what it needs from the person, and how to cancel. The pane shows the same facts from the run itself, so the person does not depend on the agent's summary.
+
+#### Status, update, remove
+
+- **Status** is read only and never wakes the host.
+- **Update** (§24.5) the agent runs itself, unless turns are running (the host restarts) or the release needs new access, which raise a card.
+- **Remove** (§24.6) the agent prepares: it lists what will be lost, unpushed work first, and raises the card. It cannot type the name or answer.
 
 ## 25. Cloud workspaces in the app, and their project settings (2026-12-24)
 
