@@ -9,11 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.398] - 2026-12-24
 
+### Added
+
+- **Answer a Done-when row where it is.** The **Needs you** row asks what to do and lists what is still missing. **Send back to fix** queues the misses on the worker and checks the PR again. **Accept as is** clears the row without starting a turn. The buttons are on the desktop now and reach the phone with the next iOS build (#680).
+- **The orchestrator hears the Done-when verdict.** An orchestrator that owns a workspace is told when its PR does not meet its Done-when and what was missed, so it can brief the worker or ask you instead of reporting the work done (#677).
+
 ### Fixed
 
 - **Your messages no longer wait behind agents.** A message you send starts right away, even when every **Max concurrent agents** slot is taken. Agent prompts still wait their turn, including one that repeats your words (#679, #681).
 - **Orchestrators no longer use up turn slots.** An orchestrator waiting on a child can't block that child from starting (#679).
+- **The Done-when check judges only the listed items.** What the diff and captures cannot show, such as CI or running the app, is listed on **Proof** as **not checked** and no longer sends the work back (#680).
+- **A wake no longer attaches skills or files by accident.** A `/skill` or `@file` mention inside a child's reply or a missed item stays plain text in the orchestrator's turn (#677).
 - **A chat's recorded spend survives History trimming**, so a plan's cap no longer shows more left than there is. A turn that starts a fresh session after a lost one is now recorded at its full cost (#676).
+
+### Changed
+
+- **Compare page:** Claude Code desktop added, and the Codex notes updated (#684).
 
 ## [0.1.397] - 2026-12-23
 
