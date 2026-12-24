@@ -164,6 +164,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 - **Bootstrap-secret cleanup belongs to the deploying CLI, and consumption is durable.**
   - The cloud host cannot unset its own Fly secrets (it holds no token for its own app), so cleanup is the CLI's job.
   - The owner binding is final only at an off-host commit point: the relay's acknowledgement of the owner Mac's signed `owner-bound` entry. Until then the host serves nothing but the binding. The CLI unsets the Fly secret only after the commit (§2.7). If the CLI stops before the unset, the next `sideboard cloud status` or `deploy` sees the consumed marker and finishes it. That step is idempotent.
+- **From the app's setup button (§24, D11, decided 2026-12-24),** a matching comparison approves by itself, with no tap. A mismatch is still refused and audited, and a deploy from the CLI still asks.
 - **The one-time secret push** (§6.2) is encrypted to the pinned key. The relay carries ciphertext.
 - **What a relay can still do:**
   - drop, delay or refuse traffic;
@@ -270,7 +271,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - **Separate, spend-capped keys for cloud use.** The approval sheet recommends them and labels each key "cloud-only" or "shared with Mac":
     - an Anthropic Console workspace key with a monthly spend limit (per-workspace limits are documented; the API for them is in early-access preview, [spend limits](https://platform.claude.com/docs/en/api/beta/organization/spend_limits/set));
     - an OpenAI project key with "Enforce a hard limit" (OpenAI notes "Enforcement is not instantaneous", [spend limits](https://developers.openai.com/api/docs/guides/spend-limits));
-    - a fine-grained GitHub token limited to the cloud repos.
+    - a fine-grained GitHub token limited to the cloud repos. The setup button uses the Mac's `gh` login instead (§24, D10, decided 2026-12-24).
   - **Per-project release.** The vault releases only what that project allows.
   - **Preview persistence is accepted, with containment (T4c).**
     - Real values in the environment can be copied by the agent into `/work`, into a transcript (which is mirrored to the person's devices on archive), or into a file the harness keeps.
@@ -432,10 +433,10 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | | Mac today | Cloud, S2–S3 (preview) | Cloud, S4 and later | Claude Code on the web | Codex Cloud (Legacy) |
 |---|---|---|---|---|---|
 | Who runs the machine | The person | The person (their Fly account) | The person | Anthropic | OpenAI |
-| What a prompt-injected agent can read | The person's whole user account: home, other repos, `~/.ssh`, cloud CLI logins | One repo; its project's keys in env | One repo; placeholders only | One repo; environment variables are readable ("Anyone who uses the environment can read the values"); network secrets are not | One repo; environment variables are readable; secrets "are removed before the agent phase starts" |
+| What a prompt-injected agent can read | The person's whole user account: home, other repos, `~/.ssh`, cloud CLI logins | One repo; its project's keys in env. With the setup button's GitHub default (§24, D10), every repo the person's `gh` login reaches | One repo; placeholders only | One repo; environment variables are readable ("Anyone who uses the environment can read the values"); network secrets are not | One repo; environment variables are readable; secrets "are removed before the agent phase starts" |
 | API keys | Project env | Env; cloud-only, spend-capped keys recommended | Swapped at the proxy, off the machine | "Network secrets", added by Anthropic's proxy outside the VM | Available to setup scripts only |
 | Agent network | Full, including VPN and LAN | Allowlist by default | Allowlist; secret hosts via the proxy; `none` available | Limited by default; the Anthropic API stays reachable even at None | Off by default during the agent phase; allowlist presets; GET/HEAD/OPTIONS-only option |
-| GitHub | The person's full `gh` login | A vault token (fine-grained recommended) | Per-repo App token; branch and merge rules at the proxy | Proxy: attached repos only; no branch deletion or tags; GraphQL rejected | (not compared) |
+| GitHub | The person's full `gh` login | A vault token (fine-grained recommended). From the setup button, the Mac's full `gh` login (§24, D10) | Per-repo App token; branch and merge rules at the proxy | Proxy: attached repos only; no branch deletion or tags; GraphQL rejected | (not compared) |
 | Lateral movement | None needed | Blocked: network, firewall, credentials | Same | Per-session VM | Per-task container |
 | Who else sees code and keys | Nobody | Fly, and anyone with the Fly account | Same | Anthropic | OpenAI |
 | Who patches it | The person | The person (`upgrade`) | The person | Anthropic | OpenAI |
@@ -3802,7 +3803,7 @@ So the host can stay the only refresher, using the vendor's binary. It should re
 
 **A lockdown that hides the credential was measured and not chosen.** For Claude: `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` (with `bubblewrap`, `socat` and two root unmounts), managed settings and `--strict-mcp-config` kept the shell, `Read` and `Grep` from the token, but forced the default permission mode and turned off repo hooks and `.mcp.json` servers. For Codex: a permission profile denying `CODEX_HOME` gave the shell `Permission denied`, and replaces `--sandbox`.
 
-§24.2 (proposed) has the setup sheet run both sign-ins, and would replace the ChatGPT device code with a browser sign-in handed to the host (D12).
+**Changed by §24.2 (D12, decided 2026-12-24):** the setup sheet runs both sign-ins, and the ChatGPT device code is replaced by a browser sign-in on the Mac handed to the host. The device code is the fallback.
 
 ### 22.4 ChatGPT: what each route relies on
 
@@ -3853,7 +3854,7 @@ Each ships behind the preview. The check is the slice's security acceptance.
 | SL0 | Codex Connector wiring; pinned CLIs in the Sprites template and the host; the launch passes the chat's permission mode | On a real Sprite, `codex exec` answers through a Connector; `--version`s equal the pins; a full-autonomy turn edits a file and runs a command without asking | Nothing |
 | SL1 | `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, and no competing variables (blocker 2) | A repo settings file that points elsewhere receives nothing; a subscription launch carries no API key or base URL | Nothing |
 | SL2 | Claude: the token field, vault, per-launch release, Needs you on rejection, Revoke | The token is on no disk; revoking at claude.ai makes the next turn fail; a turn with no sign-in does not start, even with an API key present | SL1 |
-| SL3 | ChatGPT: sign-in on the host, vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both; a turn with no sign-in does not start, even with an API key present | SL1 |
+| SL3 | ChatGPT: the sign-in handed over from the Mac (§24.2), vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both; a turn with no sign-in does not start, even with an API key present | SL1 |
 
 SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
@@ -3951,7 +3952,7 @@ A dead grant on the host shows **Needs sign-in** on the Mac. Only the Mac can re
 
 ## 24. Deploy from the app into the person's own Fly account (proposed 2026-12-24)
 
-**Status: design only; nothing here is built.** The person's direction: no hosted or SaaS tier for now. Cloud stays in each person's own account, and setup becomes "a button in the app that deploys into their own Fly account". The bar: "I just want it to feel a smooth as possible". So §9.4's pane offers Off and My cloud, with no hosted choice.
+**Status: the person decided D7 and D9 to D12 on 2026-12-24 (§24.9). Design only; nothing here is built.** The person's direction: no hosted or SaaS tier for now. Cloud stays in each person's own account, and setup becomes "a button in the app that deploys into their own Fly account". The bar: "I just want it to feel a smooth as possible". So §9.4's pane offers Off and My cloud, with no hosted choice.
 
 **What makes this smaller than it sounds.** A new stack uses no Fly apps, Machines or volumes: the host is a Sprite (§21.24). The deploy uses the Fly login for one thing, minting Sprites org tokens (`cli/deploy-sprites.ts`, `cli/sprites-mac.ts`, `sprites/host-fly.ts`), plus an optional WireGuard peer check in `status`. So the app needs permission for **one organization's Sprites**, not for the Fly account. This section covers Sprites stacks. Machines stacks stay on the CLI.
 
@@ -4016,7 +4017,7 @@ Measured 2026-12-24 on the Mac: Claude Code 2.1.358 and codex-cli 0.180.0 in a s
 - The token lasts a year. The pane shows the date and **Renew** runs the same click.
 - Not measured: a real Authorize page, and whether a macOS Keychain entry is written (the sandbox blocked the Keychain; Anthropic's page says the token is not saved).
 
-**ChatGPT: a browser sign-in made for the host (D12).**
+**ChatGPT: a browser sign-in made for the host** (D12, decided).
 
 - `codex login`, with a temporary `CODEX_HOME` and `cli_auth_credentials_store="file"`, completed from one callback on `127.0.0.1:1455` and wrote `auth.json` there.
 - Copied to a different home, `codex login status` reported it logged in, and a refresh sent the copied refresh token. OpenAI documents copying this file to a headless machine as a fallback ([authentication](https://learn.chatgpt.com/docs/auth)).
@@ -4027,7 +4028,7 @@ Measured 2026-12-24 on the Mac: Claude Code 2.1.358 and codex-cli 0.180.0 in a s
 
 **MCP.** D6 stands: a second sign-in per OAuth server. `prepareCloudMcpGrant` already keeps a grant sealed on the Mac until it is pushed, so these run before there is a host, one after another. A skipped server shows **Not shared yet**. Servers with a static header or no sign-in are sent with no step. Local ones stay on the Mac (§23.4).
 
-**GitHub (D10).** The clone reads `GH_TOKEN` in the workspace. The app can take it from `gh auth token`, with no step at all.
+**GitHub** (D10, decided). The clone reads `GH_TOKEN` in the workspace. The app takes it from `gh auth token`, with no step, keeps it in the host's vault, and sends it again when the Mac's token changes. **Lock** and **Remove** delete the cloud's copy; they cannot revoke it without signing the Mac out. A Mac with no `gh` sign-in gets the pre-filled fine-grained token page instead, the one case with a paste.
 
 ### 24.3 Permission to act in the Fly account
 
@@ -4126,13 +4127,15 @@ For the release to be trusted, the bundle job runs before the desktop build and 
 
 In that order. Steps 4 and 5 of the flow also need §22's slices SL2 and SL3; until then they are the API key fields.
 
-### 24.9 Decisions for the person
+### 24.9 Decisions
 
-- **D7. How the app connects.** Recommended: **Sign in with Fly** (B). It is what lets the app create the organization. It costs a downloaded flyctl and, for about a minute, a session that reaches the whole account.
-- **D9. Existing workspaces on update.** Recommended: upgrade in place at next start. Keeping each on its release is less to build and leaves old code running.
-- **D10. GitHub.** Recommended for smoothness: **use the Mac's `gh` sign-in**. Every cloud agent can then push to and merge in every repository the person can, short of branch protection, including from a workspace on a public repo, with no gate yet (S4), and revoking it on GitHub signs the Mac out too. The other choice is a fine-grained token limited to chosen repositories: the app opens a pre-filled GitHub form, and the person picks repositories, generates, copies and pastes.
-- **D11. Approving the host.** Recommended: automatic for a deploy started by this button. §2.3's gate is already an automatic key comparison on the deploying Mac, and the button is the consent. A deploy from the CLI still asks.
-- **D12. ChatGPT sign-in.** Recommended: the browser sign-in above, then handed to the host. It replaces the device code of §22.3, and the earlier rule of `codex login --device-auth` per machine. The login file crosses to the host once.
+The person decided all five on 2026-12-24.
+
+- **D7. How the app connects: Sign in with Fly** (§24.3, B). It is what lets the app create the organization. It costs a downloaded flyctl and, for about a minute, a session that reaches the whole account.
+- **D9. Existing workspaces on update: upgraded in place** at their next start (§24.5).
+- **D10. GitHub: the Mac's `gh` sign-in.** Every cloud agent can push to and merge in every repository the person can, short of branch protection, including from a workspace on a public repo, with no gate yet (S4). Revoking it on GitHub signs the Mac out too. Not chosen as the default: a fine-grained token limited to chosen repositories.
+- **D11. Approving the host: automatic** for a deploy started by this button. §2.3's gate is already an automatic key comparison on the deploying Mac, and the button is the consent. A deploy from the CLI still asks.
+- **D12. ChatGPT sign-in: a browser sign-in on the Mac, handed to the host** (§24.2). It replaces the device code of §22.3, and the earlier rule of `codex login --device-auth` per machine. The login file crosses to the host once. The device code stays as the fallback if P0 shows the handover does not work.
 
 D8 (require the Developer plan) mostly goes away: flyctl says new organizations start on it on current accounts. Elsewhere the sheet opens the plan page.
 
