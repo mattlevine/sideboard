@@ -1,6 +1,7 @@
 import type { CloudClient } from './client/cloud-client.js';
 import { workspaceOp } from './client/client-flows.js';
-import { cloudWorkspacesEnabled } from './cloud-create.js';
+import { NO_CLOUD_HOST } from './cloud-create.js';
+import { cloudHostApproved } from './mac-state.js';
 
 /**
  * `adopt_chat` (docs/system/self-hosted-cloud.md §17.3): the Lead takes over a
@@ -38,7 +39,7 @@ export function parseAdoptInput(raw: unknown): CloudAdoptInput | string {
 
 /** Agent RPC `cloud.adoptChat`. */
 export async function adoptCloudChat(raw: unknown): Promise<CloudAdoptResult> {
-  if (!cloudWorkspacesEnabled()) return { ok: false, reason: 'Cloud workspaces are off. Turn on Settings → Advanced → Cloud workspaces (preview).' };
+  if (!cloudHostApproved()) return { ok: false, reason: NO_CLOUD_HOST };
   const input = parseAdoptInput(raw);
   if (typeof input === 'string') return { ok: false, reason: input };
   if (!adopter) return { ok: false, reason: 'No cloud host on this Mac.' };
@@ -90,7 +91,7 @@ export function setCloudChatLister(fn: Lister | null): void {
 
 /** Agent RPC `cloud.chats`. */
 export function listCloudChats(): { ok: true; chats: CloudChatOwner[] } | { ok: false; reason: string } {
-  if (!cloudWorkspacesEnabled()) return { ok: false, reason: 'Cloud workspaces are off. Turn on Settings → Advanced → Cloud workspaces (preview).' };
+  if (!cloudHostApproved()) return { ok: false, reason: NO_CLOUD_HOST };
   if (!lister) return { ok: false, reason: 'No cloud host on this Mac.' };
   return { ok: true, chats: lister() };
 }

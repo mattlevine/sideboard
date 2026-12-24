@@ -29,7 +29,7 @@ export function settingsPaneLink(pane: SettingsPane): string {
 }
 
 /** Sections group settings for `get_settings({ section })`. */
-export const SETTING_SECTIONS = ['appearance', 'notifications', 'agents', 'git', 'advanced', 'cloud', 'assistants'] as const;
+export const SETTING_SECTIONS = ['appearance', 'notifications', 'agents', 'git', 'advanced', 'assistants'] as const;
 export type SettingSection = (typeof SETTING_SECTIONS)[number];
 
 export type SettingValue = string | number | boolean;

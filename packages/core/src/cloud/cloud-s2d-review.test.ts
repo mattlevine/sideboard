@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,13 +7,13 @@ import { answerWorkspaceAsk, archiveCloudWorkspace, createCloudWorkspace, keepAr
 import type { CloudClient } from './client/cloud-client.js';
 import { HostWorkspaces } from './host/host-workspaces.js';
 import { MacCloudAgent } from './mac-agent.js';
+import { approvedHost } from './testing/host-state.js';
 import { processCloudRows } from './mac-rows.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 import { startPool } from './testing/pool-stack.js';
 import { startWorkspaces } from './testing/workspace-stack.js';
 import type { CloudDigestFact } from './workspace-rows.js';
-import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 import { readOrchestratorSync, writeOrchestratorSync } from '../store/orchestrator-sync-file.js';
 import { writeFileSync } from 'node:fs';
 import { withAppDataDir } from '../store/paths.js';
@@ -182,23 +182,20 @@ describe('S2d review', { timeout: 60_000 }, () => {
     mac.close();
   });
 
-  it('15. with the preview switch off, the Mac does not poll rows, keep archive copies or answer cloud questions', async () => {
-    const preview = (on: boolean) => {
-      const s = loadAppSettings();
-      saveAppSettings({ ...s, advanced: { ...s.advanced, cloudWorkspacesPreview: on } });
-    };
-    const agent = new MacCloudAgent({ relayUrl: 'ws://127.0.0.1:9', accountToken: '', dir: mkdtempSync(join(dataDir, 'mac-')) });
+  it('15. with no approved cloud host, the Mac does not poll rows, keep archive copies or answer cloud questions', async () => {
+    const dir = mkdtempSync(join(dataDir, 'mac-'));
+    const agent = new MacCloudAgent({ relayUrl: 'ws://127.0.0.1:9', accountToken: '', dir });
     const catchUp = vi.fn(async () => ({ path: 'pages', applied: 0 }));
     const fake = { role: 'owner', hold: false, catchUp, state: { rows: { ws_abcdefgh12: { workspaceId: 'ws_abcdefgh12', title: 't', machine: null, lifecycle: 'archiving', setup: null, chats: {}, asks: {}, sources: {}, outOfDate: false, updatedAt: 1 } }, digestQueue: [] }, save: () => {}, close: () => {}, request: vi.fn(async () => ({ type: 'held' })), device: { publicKey: 'me' } };
     (agent as unknown as { client: unknown }).client = fake;
     const rows = () => (agent as unknown as { rows(): Promise<void> }).rows();
-    preview(false);
     await rows();
     expect(catchUp).not.toHaveBeenCalled();
     expect(fake.request).not.toHaveBeenCalled(); // no archive-fetch: no automatic archive copy
     expect(agent.cloudRows()).toEqual([]);
-    expect(await agent.answerCloudAsk('ws_abcdefgh12', 'c', 'q', 'yes')).toMatchObject({ ok: false, reason: expect.stringMatching(/off/) });
-    preview(true);
+    expect(await agent.answerCloudAsk('ws_abcdefgh12', 'c', 'q', 'yes')).toMatchObject({ ok: false, reason: expect.stringMatching(/No approved cloud host/) });
+    expect(existsSync(join(dir, 'archive'))).toBe(false);
+    approvedHost(dir);
     await rows();
     expect(catchUp).toHaveBeenCalledTimes(1);
     expect(fake.request).toHaveBeenCalledWith(expect.objectContaining({ type: 'archive-fetch' }), expect.anything(), expect.anything());

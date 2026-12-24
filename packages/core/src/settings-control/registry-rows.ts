@@ -445,20 +445,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     (s, v) => adv(s, { deleteBranchOnPurge: v }),
     whenTurnedOn('Purging a chat deletes its branch; unpushed commits on it are lost.'),
   ),
-  // Cloud
-  bool(
-    'cloud.workspacesPreview',
-    'cloud',
-    'cloud',
-    'Cloud workspaces (preview)',
-    'workspaces on your Fly account',
-    'Shows Settings → Cloud and lets you run workspaces on a cloud host in your own Fly account (docs/cloud-preview.md).',
-    (s) => s.advanced.cloudWorkspacesPreview === true,
-    (s, v) => adv(s, { cloudWorkspacesPreview: v }),
-    whenTurnedOn(
-      'Preview: agents can run on machines in your Fly account that hold copies of the keys you send there, and those machines cost money.',
-    ),
-  ),
   // AI assistants (Settings → Remote → Assistants). Public address is on only with Assistants on (mcp-http-settings.ts).
   bool(
     'assistants.localConnector',

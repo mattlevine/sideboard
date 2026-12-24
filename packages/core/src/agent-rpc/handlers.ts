@@ -307,7 +307,7 @@ export function createAgentRpcDispatcher(): Record<string, AgentRpcHandler> {
     'job.stop': handleJobStop,
     'turn.wait': handleTurnWait,
     'permission.ask': handlePermissionAsk,
-    // §9.4: the Lead's create_workspace host:"cloud"; the desktop's cloud client does it, behind the preview switch.
+    // §9.4: the Lead's create_workspace host:"cloud"; the desktop's cloud client does it, once a host is approved.
     'cloud.createWorkspace': (params) => createWorkspaceInCloud(params),
     // S3b (§17.3): the Lead's adopt_chat, a compare-and-set on the cloud workspace host.
     'cloud.adoptChat': (params) => adoptCloudChat(params),

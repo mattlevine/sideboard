@@ -18,7 +18,7 @@ describe('this Mac’s default permission mode', { timeout: 60_000 }, () => {
 
   function setDefault(autonomy: Autonomy | undefined): void {
     const s = loadAppSettings();
-    saveAppSettings({ ...s, defaults: { ...s.defaults, autonomy }, advanced: { ...s.advanced, cloudWorkspacesPreview: true } });
+    saveAppSettings({ ...s, defaults: { ...s.defaults, autonomy } });
   }
 
   beforeEach(() => {
