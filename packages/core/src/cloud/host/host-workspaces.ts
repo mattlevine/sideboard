@@ -422,9 +422,10 @@ export class HostWorkspaces {
    */
   async confirmIdle(workspaceId: string): Promise<boolean> {
     const body = await this.read(workspaceId, 'row');
-    const chats = Array.isArray(body?.chats) ? (body!.chats as { turn: { state: string } | null; queued: number }[]) : null;
+    const chats = Array.isArray(body?.chats) ? (body!.chats as { turn: { state: string } | null; queued: number; parked?: boolean }[]) : null;
     if (!chats) return false;
-    return chats.every((c) => c.turn?.state !== 'running' && !(c.queued > 0));
+    // A queue parked by a Stop waits for the next send, on the volume: it does not keep the machine up.
+    return chats.every((c) => c.turn?.state !== 'running' && !(c.queued > 0 && !c.parked));
   }
 
   /** Read a row, a transcript page or the archived chat record from the workspace that owns it. */

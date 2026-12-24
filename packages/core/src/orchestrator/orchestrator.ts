@@ -1,9 +1,5 @@
 import { EventEmitter } from 'node:events';
-import {
-  formatInjectedNoticesForTurn,
-  lastAgentReply,
-  pendingInjectedNotices,
-} from '../threads/injected-notices.js';
+import { lastAgentReply } from '../threads/injected-notices.js';
 import { threadTaskState, type TurnResult } from './task-state.js';
 import { lastActivityAtForWait } from '../mcp/wait-for-turn.js';
 import { randomUUID } from 'node:crypto';
@@ -13,10 +9,14 @@ import { pushTurnStderr, summarizeTurnStderr, formatTurnExitError, fallbackTurnF
 import { resolveGitDirsForLockRecovery } from '../git/run.js';
 import { clearStaleIndexLocks } from '../git/stale-lock.js';
 import { spawnAgentTurn, type SpawnTurnHandle } from '../agents/spawn.js';
+import type { AgentTurnInput } from '../agents/turn-input.js';
+import { summarizeWithoutAgent } from '../composer/summarize.js';
+import { composeIsolatedTurn, composeLocalTurn, type ComposeDeps } from './turn-compose.js';
+import type { IsolatedTurnHost } from './turn-host.js';
 import { isPidAlive, isSameAgentProcess, pidStartedAt, waitForPidExit } from './agent-pid.js';
 export { isPidAlive, waitForPidExit };
-import { traceTurn, withTimeout } from '../agents/turn-trace.js';
-import { sinceFirstPromptMs, turnOpening } from '../agents/turn-meter.js';
+import { traceTurn } from '../agents/turn-trace.js';
+import { sinceFirstPromptMs } from '../agents/turn-meter.js';
 import { getAdapter } from '../agents/index.js';
 import {
   connectedPrSelectors,
@@ -26,19 +26,12 @@ import {
   getPrMeta as fetchPrMeta,
   markPrReady as markGithubPrReady,
   mergePr as mergeGithubPr,
-  resolveGithubRepoSlug,
-  resolveOriginRemote,
   resolvePrSelector,
   switchWorktreeBranch,
 } from '../git/worktree.js';
 import { applyWorktreeLeftovers, archiveClearingFollowUps, removeWorktreeDroppingLeftovers, removeWorktreeSavingLeftovers } from '../git/worktree-leftovers.js';
 import { getPrStack as fetchPrStack } from '../git/stack.js';
-import {
-  AGENT_GIT_ACTIONS,
-  expandCanonicalGitRequest,
-  resolveSidebarGitPrompt,
-  type AgentGitAction,
-} from '../git/agent-git-actions.js';
+import { AGENT_GIT_ACTIONS, resolveSidebarGitPrompt, type AgentGitAction } from '../git/agent-git-actions.js';
 import {
   normalizePrState,
   shouldAutoArchiveOnPrMerge,
@@ -59,7 +52,7 @@ import {
   killListenersOnPorts,
   killDetachedRunTree,
 } from '../hook/conductor.js';
-import { annotateDevAccessRuns } from '../hook/dev-preview.js';
+
 import {
   appendSetupLog,
   beginSetupLog,
@@ -90,6 +83,7 @@ import { applyThreadIntoMain } from '../git/apply-into-main.js';
 import { cloneRepoIntoSideboard } from '../git/clone-repo.js';
 import type { RunScript } from '../hook/settings.js';
 import type {
+  AgentEvent,
   AgentKind,
   Autonomy,
   ActiveRun,
@@ -124,7 +118,7 @@ import {
 } from '../store/thread-store.js';
 import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
 import { personQueued, takePersonSend } from '../store/person-turn.js';
-import { takeMcpAppModelContext } from '../mcp-ui/model-context.js';
+
 import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock } from './agent-block.js';
 import {
   notifyParentOfChildHalt,
@@ -213,15 +207,13 @@ import {
 } from '../diff/diff.js';
 import { readWorktreeFileTail } from '../diff/read-worktree-tail.js';
 import { discoverSkills, type SkillInfo } from '../skills/discover.js';
-import { expandComposerPrompt } from '../composer/expand.js';
+
 import {
   beginOpenSteerDraft,
   enqueueThreadSend,
   enqueueWake,
   type EnqueueSendHost,
   type SendFollowUp,
-  openSteerTurnAttachments,
-  promptAfterJoinedSteer,
   reuseJoinedUserBubble,
   seedOpenSteerAttachments,
 } from './enqueue-thread-send.js';
@@ -237,47 +229,8 @@ import {
   stageBuffersAsAttachments,
   type ComposerFileBuffer,
 } from '../composer/stage-files.js';
-import {
-  buildBrightsySessionSeed,
-  buildSessionSeed,
-  maybeCompactContext,
-} from '../composer/context-compact.js';
-import {
-  formatArtifactDirective,
-  formatIssueToolsDirective,
-  formatIssueToolsReminder,
-  formatLongRunningDirective,
-  formatLongRunningReminder,
-  formatPrGateDirective,
-  formatRenameBranchDirective,
-  formatUiReminder,
-  connectedOrchestratorTurnReminder, claudeSubagentTurnReminder,
-  formatWorktreeDirective,
-  formatWorktreeReminder,
-  issueTicketFromThread,
-  mentionsPrGoal,
-} from '../agents/instructions.js';
-import {
-  formatReviewWriteGateDirective,
-  formatReviewWriteGateReminder,
-  isReviewWriteGatedThread,
-} from '../review/review-write-gate.js';
-import {
-  formatOptionalServicesDirectiveForTurn,
-  formatOptionalServicesReminderForTurn,
-} from '../integrations/optional-services.js';
-import {
-  formatViewerContextDirective,
-  formatViewerContextReminder,
-  isAbleTimeConnected,
-  isLinearConnected,
-  followUpBehavior,
-  loadAppSettings,
-  resolveEffectiveIssueSource,
-  resolveViewerProfileForRepo,
-  type FollowUpBehavior,
-} from '../store/app-settings.js';
-import { formatEnvDirective, formatEnvReminder, projectNameForRepoPath } from '../store/env-vars.js';
+import { maybeCompactContext } from '../composer/context-compact.js';
+import { followUpBehavior, type FollowUpBehavior } from '../store/app-settings.js';
 import {
   extractPresentedPlan,
   readPlanFile,
@@ -302,19 +255,19 @@ import {
 import { releaseCaffeinateHoldForThread } from '../store/caffeinate-hold.js';
 import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
-import { peekOrchestratorTurnInbox } from './sync-digest.js';
+
 import { createChildTurnWakes, ownedDoneWhenNote } from './child-turn-wake.js';
 import { takeWaitEvents, type WaitEvent, type WaitReports } from './wait-inbox.js';
 import type { WakeNotice } from './queued-wake.js';
-import { crashStrandedWake, dropWakeSteer, pruneWakeForDigest, takeQueuedPrompt, wakeQueueEditPatch, wakeSteerGate } from './wake-drain.js';
-import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
 import {
-  coordinatorSystemPrompt,
-  coordinatorTurnReminderFor,
-  enrichWorkspacesWithGithub,
-  ensureGlobalCoordinatorCwd,
-  SLACK_REPLY_FORMATTING,
-} from './coordinator-prompt.js';
+  crashStrandedWake,
+  dropWakeSteer,
+  takeQueuedPrompt,
+  wakeQueueEditPatch,
+  wakeSteerGate,
+} from './wake-drain.js';
+import { armSchedules } from './schedule-runner.js'; import { armChatFollowUps } from './chat-follow-up-runner.js';
+import { ensureGlobalCoordinatorCwd } from './coordinator-prompt.js';
 
 /** Status may be `running` for this long before `agentPid` is written. */
 export const LIVE_TURN_SPAWN_GRACE_MS = 15_000;
@@ -426,8 +379,12 @@ export class Orchestrator {
   private runningCount = 0;
   private orchestratorTurns = new Set<string>(); // running turns that hold no slot (agent-orchestration.md "Turn slots")
 
-  constructor(opts?: { maxConcurrent?: number }) {
+  /** Set for a cloud workspace: the checkout and the harness belong to another user (`turn-host.ts`). */
+  private readonly isolated: IsolatedTurnHost | undefined;
+
+  constructor(opts?: { maxConcurrent?: number; isolated?: IsolatedTurnHost }) {
     this.maxConcurrent = opts?.maxConcurrent ?? 5;
+    this.isolated = opts?.isolated;
   }
 
   on(listener: (event: OrchestratorEvent) => void): () => void {
@@ -1332,7 +1289,7 @@ export class Orchestrator {
     } finally {
       this.draining.delete(threadId);
     }
-    await archiveEphemeralAutomationIfReady(threadId, (id) => this.archive(id));
+    if (!this.isolated) await archiveEphemeralAutomationIfReady(threadId, (id) => this.archive(id));
   }
 
   private async runTurn(threadId: string, prompt: string): Promise<void> {
@@ -1364,7 +1321,7 @@ export class Orchestrator {
     // Pre-spawn work stays inside this try/finally: a throw there once left
     // startingTurns set forever, so later sends never spawned an agent.
     try {
-      const baseline = await captureTurnBaseline(thread.worktreePath);
+      const baseline = this.isolated ? null : await captureTurnBaseline(thread.worktreePath);
       if (baseline) this.turnBaselines.set(threadId, baseline);
     } catch {
       // Best-effort — Changes "Last Agent Turn" filter stays unavailable.
@@ -1372,7 +1329,7 @@ export class Orchestrator {
 
     // Compact oversized history before this turn so the agent session can reset.
     try {
-      const compact = await maybeCompactContext(thread);
+      const compact = await maybeCompactContext(thread, {}, this.isolated ? summarizeWithoutAgent : undefined);
       if (compact.didCompact) {
         thread = updateThread(threadId, {
           messages: compact.thread.messages,
@@ -1420,7 +1377,7 @@ export class Orchestrator {
         autoContinue: false,
       });
       if (stamp) updateThread(threadId, stamp);
-      saveTaskBrief(this.requireThread(threadId), promptText);
+      if (!this.isolated) saveTaskBrief(this.requireThread(threadId), promptText);
     }
     traceTurn('runTurn.afterUserMessage', {
       threadId,
@@ -1440,293 +1397,20 @@ export class Orchestrator {
       return;
     }
 
-    thread = this.requireThread(threadId);
-    // Git-button phrases and PR-goal detection must see the raw user text.
-    // Composer expansion appends attachments / @files / skills and would
-    // both miss exact phrases and false-trigger on skill/file mentions of CI.
-    const turnOrigin = thread.worktreePath?.trim() ? await resolveOriginRemote(thread.worktreePath).catch(() => null) : null;
-    const gitPrompt = expandCanonicalGitRequest(promptText, {
-      forge: turnOrigin?.forge,
-      worktreePath: thread.worktreePath,
-    });
-    const expandedAttachments = openSteerTurnAttachments(this.openSteerPrompt.get(threadId), turnAttachments, autoContinue);
-    const { agentPrompt: expandedPrompt } = expandComposerPrompt(
-      thread.worktreePath,
-      gitPrompt,
-      {
-        attachments: expandedAttachments,
-      },
-    );
-    // Re-assert on every turn (incl. Claude --resume, which drops cachedPrefix).
-    // Sideboard plan mode stays on until the user toggles it off / Implement.
-    // Orchestrators get a short identity reminder the same way — resume strips
-    // the full playbook from cachedPrefix.
-    const slackInbound = /^(Slack DM|Slack @mention)(?:\n|$)/.test(
-      expandedPrompt.trim(),
-    );
-    // Peer notes ride on this reminder; they never start a turn themselves. They are
-    // marked delivered once the agent process exists, so a failed spawn keeps them.
-    const peerNotes = peekOrchestratorTurnInbox(thread, (delivered) => {
-      this.childWakes.turnStarted(threadId, delivered);
-      void pruneWakeForDigest(threadId, delivered, (e) => this.emit(e)).catch(() => undefined);
-    });
-    const orchestrationReminder = isOrchestratorThread(thread)
-      ? [
-          coordinatorTurnReminderFor(thread, (id) => this.getThread(id), peerNotes?.block),
-          slackInbound
-            ? [
-                'This turn is a Slack DM or @mention. Your reply is posted back in Slack — keep it concise. Sideboard signs it with this Mac\'s destination name; do not prefix the name yourself. Do not end the turn by saying you will get back to them. If a child is still running, loop wait_for_turn until stillRunning is false, then reply with the outcome. If the agents are already idle, read get_turn_result and reply now. Ending the turn does not send a later Slack message.',
-                SLACK_REPLY_FORMATTING,
-              ].join('\n')
-            : null,
-        ]
-          .filter(Boolean)
-          .join('\n')
-      : null;
-    const worktreeActiveRuns =
-      thread.agent !== 'brightsy' &&
-      !isOrchestratorThread(thread) &&
-      thread.worktreePath
-        ? annotateDevAccessRuns(
-            mergeWorktreeActiveRuns(threadsSharingWorktree(thread.worktreePath))
-              .activeRuns,
-            listRunScripts(thread.worktreePath, thread.repoPath),
-            thread.worktreePath,
-          )
-        : [];
-    // Re-assert on every turn (incl. CLI --resume, which drops cachedPrefix).
-    const artifactReminder =
-      thread.agent !== 'brightsy' ? formatUiReminder() : null;
-    const longRunningReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
-        ? formatLongRunningReminder({ activeRuns: worktreeActiveRuns })
-        : null;
-    const worktreeReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
-        ? formatWorktreeReminder()
-        : null;
-    const optionalServicesReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
-        ? await formatOptionalServicesReminderForTurn(loadAppSettings().integrations)
-        : null;
-    const issueTicket = issueTicketFromThread(thread, resolveEffectiveIssueSource());
-    const issueToolsReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
-        ? formatIssueToolsReminder({
-            linear: isLinearConnected(),
-            abletime: isAbleTimeConnected(),
-            github: true,
-            ticketId: issueTicket?.id,
-            ticketProvider: issueTicket?.provider,
-          })
-        : null;
-    const viewerContextReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
-        ? `${formatViewerContextReminder()}\n\n${formatEnvReminder(projectNameForRepoPath(thread.repoPath || thread.worktreePath))}`
-        : null;
-    const reviewWriteGateReminder =
-      thread.agent !== 'brightsy' &&
-      !isOrchestratorThread(thread) &&
-      isReviewWriteGatedThread(
-        thread,
-        thread.worktreePath ? threadsSharingWorktree(thread.worktreePath) : [],
-      )
-        ? formatReviewWriteGateReminder()
-        : null;
-    const injectedNoticeContext = formatInjectedNoticesForTurn(
-      pendingInjectedNotices(thread.messages),
-    );
-    // Standing reminders restate fresh-session directives via systemPrompt (Claude appends; others prepend on resume).
-    const turnReminders =
-      [
-        worktreeReminder, claudeSubagentTurnReminder(thread),
-        connectedOrchestratorTurnReminder(thread, (id) => readThread(id)),
-        optionalServicesReminder,
-        issueToolsReminder,
-        reviewWriteGateReminder,
-        viewerContextReminder,
-        artifactReminder,
-        longRunningReminder,
-      ]
-        .filter(Boolean)
-        .join('\n\n') || undefined;
-    // Goal-scoped playbook only when this request names one (CI, a review score, until checks pass).
-    const prGateDirective =
-      thread.agent !== 'brightsy' &&
-      !isOrchestratorThread(thread) &&
-      mentionsPrGoal(promptText)
-        ? formatPrGateDirective()
-        : null;
-    const agentPrompt = [
-      turnOpening(thread), // meter + plan mode, for every harness
-      orchestrationReminder,
-      prGateDirective,
-      injectedNoticeContext, takeMcpAppModelContext(threadId),
-      expandedPrompt,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
     // Drop only the snapshot this turn sent. Composer files dropped after
     // send() stay for the next message.
     if (!autoContinue && sentAttachments) {
       updateThread(threadId, { pendingTurnAttachments: [] });
     }
-
-    // Re-resolve session before turn
-    const adapter = getAdapter(thread.agent);
-    const resolved = await adapter.resolveSessionId(thread.worktreePath, thread.sessionId);
-    if (resolved !== thread.sessionId) {
-      updateThread(threadId, { sessionId: resolved });
-    }
-
-    const fresh = this.requireThread(threadId);
-    if (!fresh.worktreePath?.trim()) {
-      throw new Error(
-        `Thread ${threadId} has no worktreePath — refusing to start an agent outside an isolated worktree`,
-      );
-    }
-    // Local agents need the worktree isolation rule on every turn (incl. resume).
-    // Brightsy agents run hosted — they cannot edit the worktree or open PRs, and
-    // stuffing those directives has contributed to empty model responses.
-    const isBrightsy = fresh.agent === 'brightsy';
-    const isOrchestration = isOrchestratorThread(fresh);
-    const { autoRenameBranchEnabled, getGithubGitAuthMode, gitBranchPrefixSetting } =
-      await import('../store/app-settings.js');
-    const gitAuthMode = getGithubGitAuthMode();
-    // Orchestrators use Sideboard MCP across registered repos — not a single worktree PR playbook.
-    const worktreeDirective =
-      isBrightsy || isOrchestration
-        ? null
-        : formatWorktreeDirective(fresh, {
-            githubSlug: turnOrigin?.forge === 'github' ? turnOrigin.slug : await withTimeout(resolveGithubRepoSlug(fresh.worktreePath), 8_000, 'resolveGithubRepoSlug').catch(() => null),
-            originForge: turnOrigin?.forge ?? null,
-            originSlug: turnOrigin?.slug ?? null,
-            gitAuthMode,
-            activeRuns: annotateDevAccessRuns(
-              mergeWorktreeActiveRuns(
-                threadsSharingWorktree(fresh.worktreePath),
-              ).activeRuns,
-              listRunScripts(fresh.worktreePath, fresh.repoPath),
-              fresh.worktreePath,
-            ),
-          });
-    const artifactDirective = isBrightsy ? null : formatArtifactDirective();
-    const longRunningDirective =
-      isBrightsy || isOrchestration ? null : formatLongRunningDirective();
-    const optionalServicesDirective =
-      isBrightsy || isOrchestration
-        ? null
-        : await formatOptionalServicesDirectiveForTurn(loadAppSettings().integrations);
-    const freshIssueTicket = issueTicketFromThread(fresh, resolveEffectiveIssueSource());
-    const issueToolsDirective =
-      isBrightsy || isOrchestration
-        ? null
-        : formatIssueToolsDirective({
-            linear: isLinearConnected(),
-            abletime: isAbleTimeConnected(),
-            github: true,
-            ticketId: freshIssueTicket?.id,
-            ticketProvider: freshIssueTicket?.provider,
-          });
-    const reviewWriteGateDirective =
-      isBrightsy ||
-      isOrchestration ||
-      !isReviewWriteGatedThread(
-        fresh,
-        fresh.worktreePath ? threadsSharingWorktree(fresh.worktreePath) : [],
-      )
-        ? null
-        : formatReviewWriteGateDirective();
-    let viewerContextDirective: string | null = null;
-    let envDirective: string | null = null;
-    if (!isBrightsy && !isOrchestration) {
-      const repo = fresh.repoPath || fresh.worktreePath;
-      try {
-        viewerContextDirective = formatViewerContextDirective(resolveViewerProfileForRepo(repo));
-      } catch {
-        viewerContextDirective = formatViewerContextDirective(resolveViewerProfileForRepo());
-      }
-      envDirective = formatEnvDirective(projectNameForRepoPath(repo));
-    }
-    const settings = loadWorkspaceSettings(fresh.worktreePath, fresh.repoPath);
-    let renameBranchDirective: string | null = null;
-    if (!isBrightsy && !isOrchestration && autoRenameBranchEnabled()) {
-      const { resolveGitBranchPrefix } = await import('../git/branch-prefix.js');
-      renameBranchDirective = formatRenameBranchDirective(fresh, {
-        customPrompt: settings?.prompts?.renameBranch,
-        branchPrefix: resolveGitBranchPrefix({
-          setting: gitBranchPrefixSetting(),
-        }),
-      });
-    }
-    // CLIs auto-load CLAUDE.md / AGENTS.md from the worktree — do not duplicate
-    // them in the user message. Brightsy carries its own server-side instructions.
-    // Fresh / compacted sessions have no CLI resume — seed from Sideboard history.
-    let seed: string | null = null;
-    if (!fresh.sessionId) {
-      const prior = fresh.messages.slice(0, -1);
-      // Brightsy has no session resume. Window from the last successful
-      // `summarize_context` tool (not Sideboard `role: 'summary'`), then every
-      // later turn — text-only so other tool dumps empty-complete. No last-N cap.
-      seed = isBrightsy ? buildBrightsySessionSeed(prior) : buildSessionSeed(prior);
-    }
-
-    // Fresh orchestration sessions get audience + workspace inventory.
-    // Fleet playbook is AGENTS.md in the global cwd. CLAUDE.md imports it.
-    // Every turn also gets coordinatorTurnReminder in agentPrompt.
-    let coordinatorDirective: string | null = null;
-    if (isOrchestration) {
-      if (isGlobalThread(fresh)) {
-        ensureGlobalCoordinatorCwd({ orchestratorThreadId: fresh.id });
-      }
-      if (!fresh.sessionId) {
-        const inventory = await enrichWorkspacesWithGithub(this.listWorkspaces());
-        coordinatorDirective = coordinatorSystemPrompt({
-          goal: fresh.sourceRef || fresh.title || 'Orchestration',
-          parentId: fresh.id,
-          workspaces: inventory,
-          audience: /^(Slack DM|Slack @mention)(?:\n|$)/.test(
-            expandedPrompt.trim(),
-          )
-            ? 'slack'
-            : 'desktop',
-        });
-      }
-    }
-
-    // Worktree / artifact playbooks only on a fresh session. Resumed CLI sessions
-    // already have them; adapters also drop cachedPrefix on resume.
-    const cachedPrefix = fresh.sessionId
-      ? ''
-      : [
-          coordinatorDirective,
-          worktreeDirective,
-          optionalServicesDirective,
-          issueToolsDirective,
-          reviewWriteGateDirective,
-          viewerContextDirective,
-          envDirective,
-          artifactDirective,
-          longRunningDirective,
-          renameBranchDirective,
-          seed,
-        ]
-          .filter(Boolean)
-          .join('\n\n---\n\n');
+      const turn = { threadId, promptText, turnAttachments, autoContinue };
+      const composed = this.isolated ? composeIsolatedTurn(this.composeDeps(), turn) : await composeLocalTurn(this.composeDeps(), turn);
+      const { cachedPrefix, systemPrompt: turnReminders, peerNotes } = composed;
+      const fresh = composed.thread;
 
       const stderrTail: string[] = [];
       traceTurn('runTurn.beforeSpawn', { threadId, agent: fresh.agent });
-      const promptForAgent = promptAfterJoinedSteer({
-        draft: this.openSteerPrompt.get(threadId),
-        autoContinue, expandedAttachments,
-        threadId,
-        promptText,
-        agentPrompt,
-        expandedPrompt,
-        worktreePath: fresh.worktreePath, repoPath: fresh.repoPath,
-        gitForge: turnOrigin?.forge,
-      });
-      const handle = await spawnAgentTurn(
+      const promptForAgent = composed.promptForAgent();
+      const handle = await this.spawnTurn(
         fresh,
         {
           cachedPrefix,
@@ -1882,7 +1566,7 @@ export class Orchestrator {
         // Sideboard's own actions and the user's own terminal git alike. We just
         // confirmed this turn's process is gone, so clear it now instead of
         // waiting on the generic staleness timeout in git/run.ts.
-        try {
+        if (!this.isolated) try {
           const gitDirs = await resolveGitDirsForLockRecovery(thread.worktreePath);
           const clearedLocks = clearStaleIndexLocks(gitDirs, 2_000);
           if (clearedLocks.length > 0) {
@@ -1907,23 +1591,8 @@ export class Orchestrator {
         const retryThread = this.requireThread(threadId);
         const respawnCount = crashContinueCountAfterRespawn(retryThread.agent, this.crashContinued.get(threadId) ?? 0);
         if (respawnCount != null) this.crashContinued.set(threadId, respawnCount);
-        const retrySeed = (isBrightsy ? buildBrightsySessionSeed : buildSessionSeed)(retryThread.messages.slice(0, -1));
-        const retryPrefix = [
-          coordinatorDirective,
-          worktreeDirective,
-          optionalServicesDirective,
-          issueToolsDirective,
-          reviewWriteGateDirective,
-          viewerContextDirective,
-          envDirective,
-          artifactDirective,
-          longRunningDirective,
-          renameBranchDirective,
-          retrySeed,
-        ]
-          .filter(Boolean)
-          .join('\n\n---\n\n');
-        const retryHandle = await spawnAgentTurn(
+        const retryPrefix = composed.retryPrefix(retryThread);
+        const retryHandle = await this.spawnTurn(
           retryThread,
           {
             cachedPrefix: retryPrefix,
@@ -1995,7 +1664,7 @@ export class Orchestrator {
       // turn re-enters plan mode with --permission-mode plan instead of resuming
       // an exited-plan Claude session.
       const afterTurn = readThread(threadId);
-      if (afterTurn && afterTurn.status !== 'archived' && afterTurn.planMode && afterTurn.worktreePath?.trim()) {
+      if (!this.isolated && afterTurn && afterTurn.status !== 'archived' && afterTurn.planMode && afterTurn.worktreePath?.trim()) {
         const presented = extractPresentedPlan(parts);
         const exited = parts.some(
           (p) => p.type === 'tool' && /exitplanmode/i.test(p.name),
@@ -2023,9 +1692,9 @@ export class Orchestrator {
       // Pick up agent `git branch -m` renames for sidebar labels.
       // Send now / Stop must not wait on git before drain starts the next prompt.
       if (this.stoppedTurns.has(threadId)) {
-        void syncThreadBranchFromGit(threadId).catch(() => undefined);
+        void this.syncBranch(threadId).catch(() => undefined);
       } else {
-        await syncThreadBranchFromGit(threadId);
+        await this.syncBranch(threadId);
       }
       settleAgentBlock(threadId, parts, !adoptStopFromDisk(this.stoppedTurns, threadId) && exitCode !== 0); // a stop_chat during the refresh
       if (this.stoppedTurns.has(threadId)) {
@@ -2061,9 +1730,9 @@ export class Orchestrator {
         this.emit(turnFinishedEvent(threadId, exitCode, this.stoppedTurns.has(threadId), readThread(threadId)?.lastError));
         if (exitCode === 0) {
           this.crashContinued.delete(threadId);
-          this.maybeEnqueueJobContinue(threadId, chatText, parts);
+          if (!this.isolated) this.maybeEnqueueJobContinue(threadId, chatText, parts);
           settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt, { followUp: 'queue' })); // child → parent: never steer
-          completionCheckAfterTurn(threadId, this.queueCheckTurn, () => this.getPrMeta(threadId), this.childWakes.doneWhenChecked); // find a background PR, or re-check a correction
+          if (!this.isolated) completionCheckAfterTurn(threadId, this.queueCheckTurn, () => this.getPrMeta(threadId), this.childWakes.doneWhenChecked); // find a background PR, or re-check a correction
         } else {
           const blob = [chatText, detail].filter(Boolean).join('\n');
           const failedOver = await isolateQuotaFailover(() =>
@@ -2089,7 +1758,7 @@ export class Orchestrator {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      await syncThreadBranchFromGit(threadId).catch(() => undefined);
+      await this.syncBranch(threadId).catch(() => undefined);
       settleAgentBlock(threadId, undefined, !adoptStopFromDisk(this.stoppedTurns, threadId));
       if (this.stoppedTurns.has(threadId)) {
         const stopped = writeStoppedStatus(threadId);
@@ -2140,6 +1809,27 @@ export class Orchestrator {
         // Thread may have been purged mid-turn.
       }
     }
+  }
+
+  private composeDeps(): ComposeDeps {
+    return {
+      requireThread: (ref) => this.requireThread(ref),
+      getThread: (ref) => this.getThread(ref),
+      listWorkspaces: () => this.listWorkspaces(),
+      emit: (event) => this.emit(event),
+      openSteerPrompt: this.openSteerPrompt,
+      childWakes: this.childWakes,
+    };
+  }
+
+  private spawnTurn(thread: Thread, input: AgentTurnInput, onEvent: (event: AgentEvent) => void): Promise<SpawnTurnHandle> {
+    if (!this.isolated) return spawnAgentTurn(thread, input, onEvent);
+    return this.isolated.spawnTurn(thread, input, onEvent, () => adoptStopFromDisk(this.stoppedTurns, thread.id));
+  }
+
+  /** Pick up the agent's `git branch -m` for the sidebar. Not in a checkout this process must not read. */
+  private async syncBranch(threadId: string): Promise<void> {
+    if (!this.isolated) await syncThreadBranchFromGit(threadId);
   }
 
   /**

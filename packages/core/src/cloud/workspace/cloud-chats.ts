@@ -1,0 +1,144 @@
+import { join } from 'node:path';
+import { applyAgentEvent, partsToAssistantText } from '../../agents/message-parts.js';
+import { Orchestrator } from '../../orchestrator/orchestrator.js';
+import { PROCESS_DIED_NOTE, writeCrashStop } from '../../orchestrator/stop-reason.js';
+import { withAppDataDir } from '../../store/paths.js';
+import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
+import type { MessagePart, OrchestratorEvent, Thread, ThreadMessage } from '../../types/thread.js';
+import { spawnCloudTurn, type CloudSpawnDeps } from './cloud-spawn.js';
+import { transcriptPage, type TranscriptPage } from './transcript-page.js';
+
+/**
+ * A cloud workspace's chats on core's thread runner
+ * (docs/system/self-hosted-cloud.md §26.1): the same thread record, queue,
+ * stop, retries, session resume and message parts as a chat on the Mac. The
+ * records live under the host's own folder (0700 `sideboard`), which the
+ * agent cannot read or write. The workspace host keeps ownership, receipts,
+ * turn ids and the journal.
+ */
+
+export type CloudChatsOptions = {
+  /** The host's store folder; the thread records go in `app/` under it. */
+  dir: string;
+  spawn: CloudSpawnDeps;
+  onTurnStarted(chatId: string, prompt: string): void;
+  onTurnFinished(chatId: string, exitCode: number | null, stopped: boolean): void;
+};
+
+export class CloudChats {
+  private readonly appData: string;
+  private readonly orchestrator: Orchestrator;
+  /** The running turns' parts so far, by chat. */
+  private readonly live = new Map<string, MessagePart[]>();
+
+  constructor(private readonly opts: CloudChatsOptions) {
+    this.appData = join(opts.dir, 'app');
+    this.orchestrator = new Orchestrator({
+      // A workspace holds one person's chats: a message waits for no other chat's turn, as theirs does on the Mac.
+      maxConcurrent: Number.MAX_SAFE_INTEGER,
+      isolated: { spawnTurn: (thread, input, onEvent, stopped) => spawnCloudTurn(opts.spawn, thread, input, onEvent, stopped) },
+    });
+    this.orchestrator.on((event) => this.onEvent(event));
+  }
+
+  private scope<T>(fn: () => T): T {
+    return withAppDataDir(this.appData, fn);
+  }
+
+  private onEvent(event: OrchestratorEvent): void {
+    if (this.opts.spawn.dead()) return;
+    if (event.type === 'turn_output') {
+      const { type } = event.event;
+      if (type !== 'session_id' && type !== 'usage' && type !== 'stderr') this.live.set(event.threadId, applyAgentEvent(this.live.get(event.threadId) ?? [], event.event));
+    }
+    if (event.type === 'turn_started' || event.type === 'turn_finished') this.live.delete(event.threadId);
+    if (event.type === 'turn_started') this.opts.onTurnStarted(event.threadId, event.prompt);
+    if (event.type === 'turn_finished') this.opts.onTurnFinished(event.threadId, event.exitCode, readThread(event.threadId)?.status === 'stopped');
+  }
+
+  /** This chat's record, made on its first message. */
+  private ensure(chatId: string, title: string): Thread {
+    const prior = readThread(chatId);
+    if (prior) return prior;
+    const { boot, checkoutDir } = this.opts.spawn;
+    const branch = boot.branch || 'main';
+    const thread: Thread = {
+      ...createEmptyThread({
+        title,
+        sourceType: 'branch',
+        sourceRef: branch,
+        branchName: branch,
+        worktreePath: checkoutDir,
+        repoPath: checkoutDir,
+        agent: boot.harness === 'codex' ? 'codex' : 'claude',
+        // As the Mac resolved it at create (SL0); a boot that names none gets Default permissions, never more.
+        autonomy: boot.autonomy ?? 'default',
+      }),
+      id: chatId,
+    };
+    writeThread(thread);
+    return thread;
+  }
+
+  /** At boot: a turn that was running when the machine stopped did not finish. */
+  recover(): void {
+    this.scope(() => {
+      for (const thread of listThreads()) if (thread.status === 'running') writeCrashStop(thread.id, `${PROCESS_DIED_NOTE} (the workspace stopped)`);
+    });
+  }
+
+  /** Once the cloud host answers: queues not parked by a stop start again, as after a restart of the Mac app. */
+  resume(): void {
+    this.scope(() => this.orchestrator.adoptPersistedQueues());
+  }
+
+  /** Queue a message behind the running turn, or start one. */
+  async send(chatId: string, title: string, text: string): Promise<void> {
+    await this.scope(async () => {
+      this.ensure(chatId, title);
+      await this.orchestrator.send(chatId, text, { followUp: 'queue' });
+    });
+  }
+
+  /** The messages waiting in this chat's queue. */
+  queued(chatId: string): string[] {
+    return this.scope(() => readThread(chatId)?.queue ?? []);
+  }
+
+  /** Stopped with messages still queued: they wait for the next send, as on the Mac. */
+  parked(chatId: string): boolean {
+    return this.scope(() => readThread(chatId)?.status === 'stopped');
+  }
+
+  /** The person's Stop. The queue stays unless `clearQueue`. */
+  stop(chatId: string, opts: { clearQueue: boolean; reason?: string }): void {
+    this.scope(() => {
+      if (readThread(chatId)) this.orchestrator.stop(chatId, { ...opts, notifyParent: false });
+    });
+  }
+
+  archive(chatId: string): void {
+    this.stop(chatId, { clearQueue: true });
+    this.scope(() => {
+      if (readThread(chatId)) updateThread(chatId, { status: 'archived' });
+    });
+  }
+
+  /** The chat's messages, with the running turn's so far, as the Mac's chat view shows it. */
+  messages(chatId: string): ThreadMessage[] {
+    return this.scope(() => {
+      const thread = readThread(chatId);
+      if (!thread) return [];
+      const parts = this.live.get(chatId) ?? [];
+      if (parts.length === 0) return thread.messages;
+      return [...thread.messages, { role: 'agent', text: partsToAssistantText(parts), parts, ts: thread.updatedAt }];
+    });
+  }
+
+  page(chatId: string): TranscriptPage {
+    return this.scope(() => {
+      const thread = readThread(chatId);
+      return transcriptPage(this.messages(chatId), { status: thread?.status ?? 'idle', lastError: thread?.lastError ?? null });
+    });
+  }
+}

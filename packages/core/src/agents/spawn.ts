@@ -1,5 +1,4 @@
 import { rmSync } from 'node:fs';
-import { createInterface } from 'node:readline';
 import { execa } from 'execa';
 import { resolveGithubRepoSlug } from '../git/worktree.js';
 import { mergeAgentGitAuthEnv, resolveAgentGitAuthEnv } from '../git/git-auth-mode.js';
@@ -14,28 +13,16 @@ import { updateThread } from '../store/thread-store.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
 import { isPidAlive, isSameAgentProcess, pidStartedAt } from '../orchestrator/agent-pid.js';
 import { traceTurn, withTimeout } from './turn-trace.js';
-import type { AgentEvent, AgentKind, MessagePart, Thread, TokenUsage } from '../types/thread.js';
-import { adjustBrightsyTurnExit, parseBrightsyCliLine } from './brightsy.js';
+import type { AgentEvent, AgentKind, Thread } from '../types/thread.js';
+import { collectAgentTurn, type SpawnTurnHandle } from './stream-turn.js';
 import { getAdapter } from './index.js';
 import { assertOrchestratorCapableAgent } from './orchestrator-capable.js';
-import { expandToolInputFileRefs } from '../util/file-ref-node.js';
-import {
-  applyAgentEvent,
-  finalizeParts,
-  isBrightsyNdjsonLine,
-  normalizeParseResult,
-  partsToAssistantText,
-  stripBrightsyNdjsonNoise,
-} from './message-parts.js';
-import { foldDuplicateStdout, textBlocks, textSoFar } from './stdout-replay.js';
 import { sanitizeAgentHostEnv } from '../hook/agent-host-env.js';
 import { SIDEBOARD_THREAD_ID_ENV } from '../mcp/profile.js';
 import { applyWorktreePkgCacheEnv } from '../hook/worktree-pkg-cache.js';
 import { applyAgentRunnerHeapEnv } from './node-launch.js';
 import { ensureAgentPath } from './path.js';
-import { applyTurnUsage, subtractUsage, withTurnScopedCost } from './usage.js';
 import type { AgentTurnInput } from './turn-input.js';
-import { createAgentStreamCoalescer } from './cursor-stream-coalesce.js';
 
 export {
   AGENT_RUNNER_MAX_OLD_SPACE_MB,
@@ -43,17 +30,7 @@ export {
   withMaxOldSpaceSize,
 } from './node-launch.js';
 
-export interface SpawnTurnHandle {
-  pid: number | undefined;
-  kill: () => void;
-  done: Promise<{
-    exitCode: number | null;
-    sessionId: string | null;
-    assistantText: string;
-    parts: MessagePart[];
-    usage: TokenUsage | null;
-  }>;
-}
+export type { SpawnTurnHandle } from './stream-turn.js';
 
 /**
  * Opt into 1h prompt-cache TTL for desktop gaps (read a diff, Slack, schedules).
@@ -216,115 +193,9 @@ export async function spawnAgentTurn(
     child.stdin.end();
   }
 
-  let sessionId: string | null = thread.sessionId;
-  let assistantText = '';
-  let parts: MessagePart[] = [];
-  let usage: TokenUsage | null = null;
-  const usageByMessageId = new Map<string, TokenUsage>();
-  // Claude content_block_delta / Cursor SDK / similar token streams would
-  // otherwise IPC + React-render on every word.
-  const outbound = createAgentStreamCoalescer(onEvent);
+  const finish = collectAgentTurn(thread, child, (line) => adapter.parseEvent(line), onEvent);
 
-  const consume = (stream: NodeJS.ReadableStream | null, kind: 'stdout' | 'stderr') => {
-    if (!stream) return;
-    const rl = createInterface({ input: stream, crlfDelay: Infinity });
-    rl.on('line', (line) => {
-      try {
-        if (kind === 'stderr') {
-          outbound.push({ type: 'stderr', data: line });
-          return;
-        }
-        let events = normalizeParseResult(adapter.parseEvent(line));
-        // Brightsy CLI `--json` lines must become tool/thinking events, never answer text.
-        if (thread.agent === 'brightsy' && kind === 'stdout' && isBrightsyNdjsonLine(line)) {
-          const dumped = events.some(
-            (e) => e.type === 'stdout' && isBrightsyNdjsonLine(e.data),
-          );
-          if (events.length === 0 || dumped) {
-            events = normalizeParseResult(parseBrightsyCliLine(line));
-          }
-        }
-        for (const event of events) {
-          let parsed = event;
-          if (parsed.type === 'session_id') {
-            sessionId = parsed.data;
-            outbound.push(parsed);
-            continue;
-          }
-          if (parsed.type === 'usage') {
-            // A session total only holds earlier turns' cost when this turn
-            // resumed one. Without a `sessionId` (first turn, or the retry
-            // after a lost session) the CLI starts at zero.
-            const data =
-              parsed.scope === 'turn'
-                ? withTurnScopedCost(parsed.data, thread.sessionId ? thread.messages : [])
-                : parsed.data;
-            let base = usage;
-            const messageId = parsed.messageId;
-            if (messageId && parsed.scope !== 'turn') {
-              const prev = usageByMessageId.get(messageId);
-              if (prev) base = subtractUsage(base, prev);
-              usageByMessageId.set(messageId, data);
-            }
-            usage = applyTurnUsage(base, data, parsed.scope ?? 'request');
-            outbound.push({ ...parsed, data });
-            continue;
-          }
-          if (parsed.type === 'stdout') {
-            if (thread.agent === 'brightsy' && isBrightsyNdjsonLine(parsed.data)) {
-              continue;
-            }
-            // Claude streams tokens, then replays the same paragraphs as an
-            // assistant snapshot and again as the result string. Keep a longer
-            // snapshot's new tail; drop a chunk that is already on screen.
-            const folded = foldDuplicateStdout(
-              textSoFar(parts, parsed.parentId),
-              parsed.data,
-              textBlocks(parts, parsed.parentId),
-            );
-            if (folded == null) continue;
-            if (folded !== parsed.data) parsed = { ...parsed, data: folded };
-          }
-          // Resolve whole-string `$file:/abs` tool args before store + paint so
-          // present_artifact panes get the document (CallDynamicTool may not).
-          if (parsed.type === 'tool_use' && parsed.input != null) {
-            parsed = {
-              ...parsed,
-              input: expandToolInputFileRefs(parsed.input) as typeof parsed.input,
-            };
-          }
-          parts = applyAgentEvent(parts, parsed);
-          if (parsed.type === 'stdout') {
-            assistantText = partsToAssistantText(parts);
-          }
-          outbound.push(parsed);
-        }
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
-        outbound.push({
-          type: 'stderr',
-          data: `sideboard: failed to parse agent output: ${detail}`,
-        });
-      }
-    });
-  };
-
-  consume(child.stdout, 'stdout');
-  consume(child.stderr, 'stderr');
-
-  const done = child.then((result) => {
-    outbound.flush();
-    const finalized = finalizeParts(parts);
-    const rawText = assistantText.trim() || partsToAssistantText(finalized);
-    const text =
-      thread.agent === 'brightsy' ? stripBrightsyNdjsonNoise(rawText) : rawText;
-    const exitCode =
-      thread.agent === 'brightsy'
-        ? adjustBrightsyTurnExit(result.exitCode ?? null, text)
-        : (result.exitCode ?? null);
-    onEvent({ type: 'exit', data: exitCode });
-    return { exitCode, sessionId, assistantText: text, parts: finalized, usage };
-  }).finally(() => {
+  const done = child.then((result) => finish(result.exitCode ?? null)).finally(() => {
     for (const dir of cmd.cleanupDirs ?? []) {
       try {
         rmSync(dir, { recursive: true, force: true });

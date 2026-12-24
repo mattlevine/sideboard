@@ -11,6 +11,11 @@ export interface SummarizeResult {
   method: 'claude' | 'extractive';
 }
 
+/** The summary made with no agent CLI: for a runner that holds no sign-in of its own (a cloud workspace). */
+export async function summarizeWithoutAgent(transcript: string): Promise<SummarizeResult> {
+  return { summary: clipSummary(extractiveSummary(transcript)), method: 'extractive' };
+}
+
 /**
  * Summarize a conversation transcript for agent continuity.
  * Prefers a fast Claude Haiku one-shot (even on Cursor/Codex/OpenCode

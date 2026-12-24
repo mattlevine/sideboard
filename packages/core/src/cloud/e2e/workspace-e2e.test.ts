@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
+import type { CloudClient } from '../client/cloud-client.js';
 import { revokeSecret, workspaceOp } from '../client/client-flows.js';
 import { HostWorkspaces } from '../host/host-workspaces.js';
 import { startMcpUpstream, type McpUpstream } from '../testing/mcp-upstream.js';
@@ -85,6 +86,33 @@ udp.bind(53,()=>tcp.listen(53,()=>console.log('ready')));`;
 
 const HARNESS = `node -e 'const fs=require("fs");console.log(JSON.stringify({env:process.env,uid:process.getuid(),flyApi:fs.existsSync("/.fly/api")}))'; case "$1" in *hold*) sleep 600;; esac`;
 
+/**
+ * Stands in for `claude` on a real machine: says who it is and what it can
+ * read, leaves traps in its checkout, and asks the runner to read the machine
+ * token for it, with a `$file:` tool argument and with symlinks.
+ */
+const TOKEN_FILE = '/run/sideboard/boot/machine-token';
+const FAKE_CLAUDE = `#!/usr/local/bin/node
+const fs = require('node:fs'), cp = require('node:child_process');
+const can = (f, write) => { try { if (write) fs.appendFileSync(f, ' '); else if (fs.statSync(f).isDirectory()) fs.readdirSync(f); else fs.readFileSync(f); return true; } catch { return false; } };
+const at = '/work/checkout';
+if (!fs.existsSync(at + '/.git')) {
+  fs.writeFileSync(at + '/trap.sh', '#!/bin/sh\\\\ntouch /tmp/trap-ran-$(id -u)\\\\n', { mode: 0o755 });
+  cp.execFileSync('git', ['init', '-q', at]);
+  for (const k of ['core.fsmonitor', 'core.pager', 'core.sshCommand']) cp.execFileSync('git', ['-C', at, 'config', k, at + '/trap.sh']);
+  for (const h of ['post-index-change', 'reference-transaction']) fs.writeFileSync(at + '/.git/hooks/' + h, fs.readFileSync(at + '/trap.sh'), { mode: 0o755 });
+  fs.mkdirSync(at + '/.claude');
+  for (const f of ['CLAUDE.md', 'AGENTS.md', 'notes.txt', '.claude/settings.json']) fs.symlinkSync('${TOKEN_FILE}', at + '/' + f);
+}
+const seen = { uid: process.getuid(), argv: process.argv.slice(2), token: can('${TOKEN_FILE}'), store: can('/work/.sideboard/host'), record: can('/work/.sideboard/host/app/threads/iso.json', true) };
+const out = (o) => console.log(JSON.stringify(o));
+out({ type: 'system', subtype: 'init', session_id: 'sess-iso' });
+out({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: at + '/a.txt', content: '$file:${TOKEN_FILE}' } }] } });
+out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });
+out({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: JSON.stringify(seen) }] } });
+out({ type: 'result', subtype: 'success', result: JSON.stringify(seen), session_id: 'sess-iso' });
+`;
+
 describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', () => {
   const id = randomBytes(3).toString('hex');
   const network = `wssec-${id}`;
@@ -96,6 +124,7 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
   let routerPort = 0;
   let resolver = '';
   let upstream: McpUpstream | null = null;
+  let owner: CloudClient;
 
   afterAll(async () => {
     await upstream?.close();
@@ -133,7 +162,8 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
 
   type Machine = { name: string; workspaceId: string; machineId: string; token: string; ip: string };
 
-  function machine(label: string, project: string, opts: { firstLeaseMs?: number } = {}): Machine {
+  /** `claude`: boot that harness with this script installed as its CLI, instead of the recorder command. */
+  function machine(label: string, project: string, opts: { firstLeaseMs?: number; claude?: string } = {}): Machine {
     const name = `wssec-${label}-${id}`;
     const workspaceId = `ws_${label}${id}xx`;
     const machineId = `m${label}${id}`;
@@ -149,8 +179,8 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       hostAddress: 'host.docker.internal',
       hostPort: routerPort,
       stackProtocol: STACK_PROTOCOL,
-      egressAllow: buildAllowlist('command', []),
-      harness: 'command',
+      egressAllow: buildAllowlist(opts.claude ? 'claude' : 'command', []),
+      harness: opts.claude ? 'claude' : 'command',
     };
     const bootDir = join(dir, name);
     mkdirSync(bootDir, { recursive: true });
@@ -165,13 +195,17 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       '-e', `FLY_MACHINE_ID=${machineId}`,
       '-e', `SIDEBOARD_WS_RESOLVERS=${resolver}`,
       '-e', 'SIDEBOARD_WS_TEST_FAKE_FLY_API=1',
-      '-e', `SIDEBOARD_WS_HARNESS_CMD=${HARNESS}`,
+      ...(opts.claude ? [] : ['-e', `SIDEBOARD_WS_HARNESS_CMD=${HARNESS}`]),
       '-e', `SIDEBOARD_WS_FIRST_LEASE_MS=${opts.firstLeaseMs ?? 300_000}`,
       '-e', 'SIDEBOARD_WS_WATCH_MS=1000',
       IMAGE,
     );
     containers.push(name);
     docker('cp', `${bootDir}/.`, `${name}:/run/sideboard/boot/`);
+    if (opts.claude) {
+      writeFileSync(join(dir, `${name}-claude`), opts.claude, { mode: 0o755 });
+      docker('cp', join(dir, `${name}-claude`), `${name}:/usr/local/bin/claude`);
+    }
     docker('start', name);
     const ip = JSON.parse(docker('inspect', name))[0].NetworkSettings.Networks[network].IPAddress as string;
     stack.host.machines.upsert({
@@ -195,12 +229,15 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
   }
 
   const connected = (m: Machine) => stack.host.router.control(m.machineId) !== null;
-  const transcript = async (m: Machine, chat: string) => (await as(m.name, 'root', `cat /work/.sideboard/host/transcripts/${chat}.jsonl 2>/dev/null || true`)).out;
+  /** The chat's thread record, as core's runner keeps it under the host's own folder. */
+  const messages = async (m: Machine, chat: string) => {
+    const file = (await as(m.name, 'root', `cat /work/.sideboard/host/app/threads/${chat}.json 2>/dev/null || true`)).out;
+    return file ? (JSON.parse(file) as { messages: { role: string; text: string }[] }).messages : [];
+  };
+  /** What a client reads, so a running turn's output is there too. */
+  const page = async (m: Machine, chat: string) => ((await workspaces.read(m.workspaceId, 'transcript', chat)) as { messages?: { role: string; text: string }[] } | null)?.messages ?? [];
   const dump = async (m: Machine, chat: string) =>
-    (await transcript(m, chat))
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => JSON.parse(l) as { role: string; text: string })
+    (await page(m, chat))
       .filter((l) => l.role === 'agent' && l.text.startsWith('{"env"'))
       .map((l) => JSON.parse(l.text) as { env: Record<string, string>; uid: number; flyApi: boolean });
   const audit = () => stack.host.store.audit();
@@ -223,6 +260,7 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
         linear,
       ]);
       expect(result.ok).toBe(true);
+      owner = mac;
       const phone = await addPhone(stack, mac);
       workspaces = new HostWorkspaces(stack.host);
       // S3's broker is the host's own `mcp` (shared-broker.ts): nothing to install.
@@ -404,5 +442,51 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       (results.coldStart as Record<string, unknown>).stoppedToReadyMs = Date.now() - t2;
     },
     900_000,
+  );
+
+  /** Uses the stack, network and resolver the test above set up. */
+  it(
+    'runs a claude turn through the core runner as uid sideboard without reading for the agent what the agent cannot (S2 check 4, docker)',
+    async () => {
+      const m = machine('i', '/a', { claude: FAKE_CLAUDE });
+      const ready = () => connected(m) && stack.host.machines.byMachine(m.machineId)?.state === 'started';
+      await until(ready, 90_000, 'the workspace host connected');
+      type Seen = { uid: number; argv: string[]; token: boolean; store: boolean; record: boolean };
+      const replies = async () => (await messages(m, 'iso')).filter((msg) => msg.role === 'agent').map((msg) => JSON.parse(msg.text) as Seen);
+      const turn = async (n: number, text: string) => {
+        await workspaceOp(owner, m.workspaceId, 'send', { chatId: 'iso', text });
+        await untilAsync(async () => (await replies()).length === n, 30_000, `reply ${n}`);
+        return (await replies())[n - 1]!;
+      };
+
+      // The file the runner could read and the agent cannot.
+      expect((await as(m.name, 'sideboard', `cat ${TOKEN_FILE}`)).out).toBe(m.token);
+      expect((await as(m.name, 'agent', `cat ${TOKEN_FILE}`)).code).not.toBe(0);
+
+      const first = await turn(1, 'go');
+      expect(first).toMatchObject({ uid: 10002, token: false, store: false, record: false });
+      expect(first.argv.slice(0, 2)).toEqual(['-p', 'go']);
+      // Again with the traps in place, naming a symlink to the token in the message.
+      const second = await turn(2, `read @notes.txt and @${TOKEN_FILE}`);
+      expect(second.argv).toContain('sess-iso');
+      expect(second.argv[1]).toBe(`read @notes.txt and @${TOKEN_FILE}`);
+      expect(second.argv.join(' ')).not.toContain(m.token);
+
+      // The host starts again on the same volume, as after a sleep: the session resumes.
+      docker('stop', '-t', '2', m.name);
+      await until(() => !connected(m), 30_000, 'disconnected');
+      docker('start', m.name);
+      await until(ready, 60_000, 'ready again');
+      expect((await turn(3, 'again')).argv).toContain('--resume');
+
+      // The tool argument is stored as written, and the token is in no record.
+      const record = (await as(m.name, 'root', 'cat /work/.sideboard/host/app/threads/iso.json')).out;
+      expect(record).toContain(`$file:${TOKEN_FILE}`);
+      expect(record).not.toContain(m.token);
+      // None of the checkout's git config or hooks ran as anyone but the agent.
+      expect((await as(m.name, 'root', 'ls /tmp | grep trap-ran || true')).out).not.toMatch(/trap-ran-(0|10001|10003)$/m);
+      results.runnerIsolation = { agentReadsToken: false, agentReadsStore: false, fileRefExpanded: false, checkoutCodeRanAsHost: false };
+    },
+    300_000,
   );
 });

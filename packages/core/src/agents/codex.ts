@@ -30,6 +30,8 @@ import {
 import type { AgentModelInfo } from './model-info.js';
 import { flattenTurnInput, dropCachedPrefixOnResume, normalizeTurnInput } from './turn-input.js';
 import { permissionMode } from './types.js';
+import { codexExecArgs } from './codex-args.js';
+import { isolatedCodexTurn } from './isolated-turn.js';
 import type { AgentAdapter, AttachCommand, TurnCommand } from './types.js';
 
 /** macOS ARG_MAX ~256KiB — use `codex exec -` + stdin for larger prompts. */
@@ -214,6 +216,7 @@ export const codexAdapter: AgentAdapter = {
   },
 
   async buildTurn(thread, input): Promise<TurnCommand> {
+    if (typeof input !== 'string' && input.isolated) return isolatedCodexTurn(thread, input, input.isolated);
     // Codex CLI cannot emit OpenAI `prompt_cache_breakpoint` / cache_control
     // (see openai/codex#35300). Keep a stable prefix-first string so implicit
     // prompt caching can still match across turns / resume. Plain text only —
@@ -270,35 +273,24 @@ export const codexAdapter: AgentAdapter = {
           )
         : []),
     ];
-    // Options must come before the prompt / `resume` subcommand. `codex exec resume`
-    // does not accept `--cd` / `--sandbox` after SESSION_ID PROMPT (Codex ≥0.147).
-    const execOpts = [
-      // Global orchestration cwd is not a git repo; Codex ≥0.147 refuses to start without this.
-      ...(secretProfile ? (['-p', secretProfile.profile] as const) : []),
-      '--skip-git-repo-check',
-      '--cd',
-      thread.worktreePath,
-      '--json',
-      '--sandbox',
-      mode.codexSandbox,
-      // `codex exec` rejects `--ask-for-approval` (global-only on newer CLIs).
-      '-c',
-      'approval_policy="never"',
+    const args = codexExecArgs({
+      profile: secretProfile?.profile,
+      cwd: thread.worktreePath,
+      sandbox: mode.codexSandbox,
       // Seatbelt cannot use the login Keychain. inherit=all keeps GH_CONFIG_DIR
       // and GIT_CONFIG_*. Default excludes still strip *TOKEN*/*SECRET*/*KEY*;
       // GIT_CONFIG_KEY_n is re-set because it matches *KEY*. Linked worktrees
       // need the main repo `.git` as writable_roots so git commit can lock.
-      ...codexUnattendedGitConfigArgs(mode.codexSandbox, {
+      gitArgs: codexUnattendedGitConfigArgs(mode.codexSandbox, {
         writableRoots,
         preserveEnv: gitEnv,
       }),
-      ...(model ? (['--model', model] as const) : []),
-      ...(effort ? (['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] as const) : []),
-      ...mcpOverrides,
-    ];
-    const args = sessionId
-      ? ['exec', ...execOpts, 'resume', sessionId, promptArg]
-      : ['exec', ...execOpts, promptArg];
+      model,
+      effort,
+      overrides: mcpOverrides,
+      sessionId,
+      promptArg,
+    });
 
     return {
       file: resolveAgentExecutable('codex'),
