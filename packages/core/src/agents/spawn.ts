@@ -252,9 +252,12 @@ export async function spawnAgentTurn(
             continue;
           }
           if (parsed.type === 'usage') {
+            // A session total only holds earlier turns' cost when this turn
+            // resumed one. Without a `sessionId` (first turn, or the retry
+            // after a lost session) the CLI starts at zero.
             const data =
               parsed.scope === 'turn'
-                ? withTurnScopedCost(parsed.data, thread.messages)
+                ? withTurnScopedCost(parsed.data, thread.sessionId ? thread.messages : [])
                 : parsed.data;
             let base = usage;
             const messageId = parsed.messageId;

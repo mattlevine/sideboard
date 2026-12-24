@@ -63,13 +63,27 @@ export function isHistoryRetentionStub(
   return text === '' || text === HISTORY_DISCARDED_TEXT;
 }
 
-export function historyRetentionStubMessage(thread: Pick<Thread, 'messages' | 'updatedAt'>): ThreadMessage {
-  const usage = sumUsageList((thread.messages ?? []).map((m) => m.usage));
+/**
+ * The one row a trimmed chat keeps. It carries the chat's recorded spend,
+ * compacted turns included: a plan's cap is measured against it.
+ */
+export function historyRetentionStubMessage(
+  thread: Pick<Thread, 'messages' | 'compactedMessages' | 'updatedAt'>,
+): ThreadMessage {
+  // Compaction moves a turn from one list to the other, so none is in both.
+  const rows = [...(thread.compactedMessages ?? []), ...(thread.messages ?? [])];
+  const usage = sumUsageList(rows.map((m) => m.usage));
+  // A restored chat can resume its session, which reports cost as a session
+  // total. Without the last snapshot the next turn would bill it all again.
+  const sessionCostUsd = rows.reduce<number | undefined>(
+    (last, m) => m.usage?.sessionCostUsd ?? last,
+    undefined,
+  );
   return {
     role: 'summary',
     text: HISTORY_DISCARDED_TEXT,
     ts: thread.updatedAt,
-    ...(usage ? { usage } : {}),
+    ...(usage ? { usage: { ...usage, ...(sessionCostUsd != null ? { sessionCostUsd } : {}) } } : {}),
   };
 }
 
