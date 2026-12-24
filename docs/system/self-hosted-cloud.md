@@ -782,7 +782,7 @@ There is one pane with three choices: **Off**, **Sideboard Cloud** (hosted, late
 
 - **My cloud** shows health, release, sync state, workspaces by state, caps and the estimate.
 - **Tabs:** Secrets (by project, with Revoke and Rotate), Activity (the audit log), and Danger (Lock my cloud, Destroy).
-- **Set up** runs `init` and `deploy` in a sheet.
+- **Set up** runs `init` and `deploy` in a sheet (designed in §24, proposed 2026-12-24).
 - **Elsewhere:**
   - "Also in my cloud" switches in Environment, Connectors and CLI keys.
   - Where: This Mac / Cloud in New workspace.
@@ -3944,3 +3944,130 @@ A dead grant on the host shows **Needs sign-in** on the Mac. Only the Mac can re
 **D6. OAuth servers: decided (2026-12-24), a second sign-in run automatically at connect** (§23.2, B). Not chosen: the host holding the one login, with the Mac depending on it.
 
 **Not measured.** Nothing in this section was run. Whether a real server shows consent again, or ends the first grant, needs real accounts.
+
+## 24. Deploy from the app into the person's own Fly account (proposed 2026-12-24)
+
+**Status: design only; nothing here is built or run.** The person's direction: no hosted or SaaS tier for now. Cloud stays in each person's own account, and setup becomes "a button in the app that deploys into their own Fly account". So §9.4's pane offers Off and My cloud, with no hosted choice.
+
+**What makes this smaller than it sounds.** A new stack uses no Fly apps, Machines or volumes: the host is a Sprite (§21.24). The deploy uses the Fly login for one thing, minting Sprites org tokens (`cli/deploy-sprites.ts`, `cli/sprites-mac.ts`, `sprites/host-fly.ts`), plus an optional WireGuard peer check in `status`. So the app needs permission for **one organization's Sprites**, not for the Fly account. This section covers Sprites stacks. Machines stacks stay on the CLI.
+
+### 24.1 From no cloud to a first cloud workspace
+
+Settings → Cloud → **Set up**, one sheet. No terminal, Docker or checkout.
+
+1. **Relay.** Signed in under Settings → Remote, or the sheet asks for that first.
+2. **Fly.** **Sign in with Fly** opens the browser, where a person with no account makes one. The account needs a card and the **Developer** plan ($0 a month plus usage). The Free plan allows 3 Sprites in all, running or not, which is the host, the release template and one workspace: a second workspace or an update would not fit.
+3. **Organization.** Pick one. The sheet recommends a separate one, as the CLI warns for `personal`; creating it happens in Fly's dashboard. An organization already on Sprites 1 needs an admin to turn on Sprites 2 in its settings (the design needs fork), and the sheet links there.
+4. **Review.** What will be created, the monthly estimate (host about $12–16, plus workspace use), the spend limits ($20 per workspace, $30 stack budget) and a pre-filled stack name. One button: **Deploy**.
+5. **Progress**, step by step. How long a whole deploy takes was not measured.
+6. **Approve** on the same sheet, against the pairing code (§2.3).
+7. **Sign in for cloud:** a fine-grained GitHub token, then Claude and ChatGPT (§22). Until §22 is built, this step is spend-capped API keys under Settings → Environment, as today.
+8. **New workspace → Where: Cloud.**
+
+### 24.2 Permission to act in the Fly account
+
+Read from Fly's docs on 2026-12-24.
+
+| Way | What the app ends up with | What the person does | Verdict |
+|---|---|---|---|
+| **A. Paste a Sprites token** made in the dashboard (`fly.io/dashboard/<org>/sprites/tokens`) | Full access to one organization's Sprites, nothing else in the account. Never expires | Opens the page, creates a token **with no expiry**, pastes it into a password field | Build first; stays as **Paste a token instead** |
+| **B. Sign in with Fly:** the app runs flyctl's own `fly auth login`, makes the same token with `fly tokens create sprites`, then `fly auth logout` | The same token. For the seconds in between, also a CLI session, which "reaches everything the user can" ([auth.md](https://fly.io/auth.md)) | One browser approval, then picks the organization | **Recommended button** |
+| C. Fly's MCP OAuth (`mcp.fly.io`) | A consent screen with organization, name prefix and Sprite cap; refresh tokens | One browser approval | **Cannot drive the deploy.** Its tokens are for `https://mcp.fly.io`, and its [tool list](https://mcp.fly.io/guide.md) has no token mint, service grant, URL, label or spend-limit tool |
+| D. Agentic registration (auth.md, `service_auth`) | A 24-hour Fly token and Sprites token | Approves by email | Rejected: personal organization only, and a time-limited token cannot create the stack root |
+
+The [scoped tokens](https://docs.fly.io/sprites/sprites-2/scoped-tokens.md) page is what A and B rest on. A dashboard token made without an expiry, or `fly tokens create sprites` with no narrowing flag, is a full-access root that can mint. `POST /v1/tokens` without `ttl` makes another root; with `ttl`, a child. "a time-limited token cannot create a new root token".
+
+**How the stored token is used**, in place of minting from the Fly login:
+
+- **Per command:** a child with a short `ttl`, which replaces today's per-command org session and expires by itself.
+- **Stack root:** `POST /v1/tokens` without `ttl`. The fork, host and usage tokens stay its children (§21.3).
+- **Lock, the forgotten-device cleanup, spend limits on new workspaces, `status`, `destroy`:** the same token. Today each needs `fly auth token` on the Mac.
+
+**flyctl, for B.** Not bundled in the app: fetched on first use, with version and SHA-256 pinned in the app (the macOS arm64 archive of v0.5.42 is 53 MB; Apache-2.0). It runs with `FLY_CONFIG_DIR` set to a new owner-only directory, so it never reads or changes `~/.fly`. The directory is deleted after sign-out, and at startup if a crash left one. By its source, sign-in uses a loopback callback and needs no terminal (not run).
+
+**Where tokens are kept, and out of chat.**
+
+- The Sprites token is in an encrypted file under `~/.sideboard/cloud` (`writeSecureJson`). Not in `state.json`, which is plain text with owner-only permissions, nor in `stack.toml` or settings.
+- The stack's own tokens stay as §21.3 says: the Mac keeps the root's id, the host's root-only file holds the three children.
+- A pasted token is typed only into a password field and handled in the main process; the window learns "connected" or not. With B, the app reads flyctl's output itself and prints none of it.
+- Never in a chat, transcript, agent environment, tool result, log, the relay, the phone or the cloud host. Error text is redacted as Fly errors already are (§16), extended to Sprites errors.
+- No agent method or MCP tool connects, deploys, updates or removes (§4). The pane is the only caller.
+
+**What this does not protect against.** An agent on the Mac runs as the person. The key for these files is stored in the login Keychain with the `security` tool, so the same tool can read it back (from the code, not run), and an agent with computer use turned on could press a button. Today's `~/.fly` session has the same exposure and reaches the whole account; this token reaches one organization's Sprites.
+
+**Revoking.** **Remove cloud**, or the dashboard's Sprites tokens page. Deleting the connect token there does not end the stack's tokens, because the stack root is a separate root: Lock or Remove does.
+
+### 24.3 Update
+
+The app updates itself and the stack does not, so the app must keep talking to the previous release's host. The pane shows both releases and an **Update** button:
+
+1. Checkpoint the host.
+2. Upload the new host bundle, check its digest, restart `link`. Same disk, so identity key, vault and store stay.
+3. Build the release's template, mint a new stack root and children, restart the host on them, revoke the old root (the existing converge).
+4. Upgrade existing workspaces at their next start: the Mac uploads the new workspace bundle, checks its digest and restarts their services. **Not designed before and not measured:** §9.3's "at its next start" was written for Machines.
+5. Delete the old template once nothing needs it.
+
+A failed host update restores the checkpoint. Migrations stay forward-only (§9.3), and a restore must not bring back revoked state (§4).
+
+### 24.4 Status
+
+The pane shows what `cloud status` checks today, as a list with a fix beside each problem: the host's state and approval, its identity key, the relay listing, spend limits, unexpected tokens and a workspace URL that is not private. It adds both releases, workspaces by state and the month to date, which §9.1 lists and `status` was not seen to report. Reading never wakes the host. The WireGuard peer check needs a Fly login, so the app drops it and the CLI keeps it.
+
+### 24.5 Remove
+
+**Remove cloud…** lists what is deleted: every Sprite of the stack (checkouts, **including unpushed work**, and cloud chats), the vault and its sign-ins, the stack's tokens and Connectors, and the relay device. The person types the stack name. §9.1 says `destroy` exports chats to the Mac first, but `destroy()` has no export step (read, not run): either Remove gains one or the confirmation says they are lost.
+
+Afterwards the app deletes its stored token. One it created (B) it also revokes; for a pasted one (A) it links to the dashboard page. The Fly account, organization and card stay. A failure keeps the Mac's records, and **Remove** again continues.
+
+### 24.6 A half-finished deploy
+
+Every step checks before it acts, so **Resume** is the same button as Deploy. The sheet reopens from the Mac's saved state after a quit or crash.
+
+| Stopped at | The person sees | Possibly billing | Choices |
+|---|---|---|---|
+| Sign-in closed or failed | Not connected | Nothing | Sign in again |
+| Connected, nothing created | The review step | Nothing | Deploy |
+| Host created, setup incomplete | Host setup did not finish | The host, which never sleeps | Resume, Remove |
+| Host created, app died before recording it | A Sprite of that name this Mac did not create. Both deploy and remove refuse it | That Sprite | Link to delete it in the Sprites dashboard |
+| Waiting for approval | The pairing code | The host | Approve, Remove |
+| Approved, no template or tokens | Cloud is up; workspaces are not ready | Host and any template | Resume. Before the cutover, a failed run revokes its own root |
+| New tokens sent, host not restarted | Restart pending; two roots live | Host | Resume |
+| Update stopped | Host and template releases differ | As before | Resume |
+| Remove stopped | What is left | What is left | Remove |
+| Token revoked, or Fly plan limit hit | Reconnect, or the plan's limit | Whatever exists | Reconnect, or open the plan page |
+| Another Mac, or this Mac's records lost | Before approval: re-pair. After: this Mac cannot adopt or remove it | The whole stack | §18.5 recovery, or delete in the dashboard |
+
+### 24.7 What stands in the way today
+
+| Today, from the code | Where | Needed |
+|---|---|---|
+| Both Sprites bundles are built by hand with Docker from a checkout, and named in two environment variables | `bundleAt` in `cloud-command.ts`; `release.yml` pushes two images and no bundles | The release publishes both; app and CLI download and verify them |
+| Commands need a terminal (`deploy` and `destroy` require a TTY) and the npm CLI; Settings → Cloud is read-only | `humanOnly`, `cloudCliDeps` in `cloud-command.ts`; `CloudSettings.tsx` | Move the wiring into core; the main process calls it |
+| flyctl must be installed and logged in, and the code calls `fly auth token`, which auth.md calls deprecated | `defaultFlyToken`; `cli/sprites-mac.ts` (also Lock and spend limits) | One Sprites-access seam with a stored token as a source; CLI moves off the command |
+| The person types a Fly org slug and a Sprites org slug, and `init` calls the Fly API | `cloudInit` in `cli/manage.ts` | The app fills both |
+| There is no `upgrade` command. A deploy on a newer release says "Upgrading comes with sideboard cloud upgrade; nothing changed." | `cli/deploy.ts`; `cloud-command.ts` | Update (§24.3) |
+| Cloud turns have no subscription sign-in | §22, proposed | §22.7's slices |
+
+For the release to be trusted, the bundle job runs before the desktop build and the app carries the two SHA-256 values. A failed bundle job must still not block the desktop release: that app then says this release has no cloud bundle.
+
+### 24.8 Build slices
+
+| Slice | What | Check |
+|---|---|---|
+| P0 | Spike on a throwaway organization and token, with the person's OK | Recorded answers: a dashboard-style root makes roots, `ttl` children, link grants, spend limits and Connectors; the minted token survives `fly auth logout`; the app can learn the Sprites org slug; `fly auth login` works with no terminal and a fresh `FLY_CONFIG_DIR`; a downloaded flyctl runs on a clean Mac. Every Sprite destroyed and token revoked |
+| P1 | The release publishes both bundles; download and verify | On a Mac with no Docker or checkout, `deploy` against the fake Sprites API uses the release's bundles; a changed byte is refused |
+| P2 | The Sprites-access seam and the paste field | Fake API, no flyctl on `PATH`: deploy, Lock, status and destroy pass. A search of `state.json`, settings, logs, transcripts and agent environments finds the token nowhere |
+| P3 | The Set up sheet through approval | Fake API: quit the app after each step, reopen, Resume finishes. One real-account run by the person |
+| P4 | Status and Remove | Remove leaves no stack Sprite, grant or token in the fake; a failure keeps state and a retry finishes |
+| P5 | Update | N to N+1 in the fake: identity key and vault unchanged, old root revoked, an existing workspace runs N+1; killed at each step, it resumes |
+| P6 | Sign in with Fly | On a test account, one browser approval ends with a stored token, `~/.fly` unchanged and the session revoked |
+
+In that order. P0 to P4 give the button with a pasted token; P6 makes it one browser approval. A subscription-backed first workspace also needs §22's slices.
+
+### 24.9 Decisions for the person
+
+- **D7. How the app connects.** Recommended: **Sign in with Fly** (B), with paste as the fallback. It costs a downloaded flyctl and a few seconds of an account-wide session. A alone is less to build and never holds more than Sprites access, but the person creates and copies a never-expiring token by hand.
+- **D8. Free plan.** Recommended: require Developer before deploying ($0 a month plus usage). Allowing Free gives one workspace and no update.
+- **D9. Existing workspaces on update.** Recommended: upgrade in place at next start. The other choice keeps each on its release until it is archived, which is less to build and leaves old code running.
+
+**Not measured.** Nothing in this section was run, and no Fly account was used. P0 lists what A and B still assume.
