@@ -276,7 +276,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - **Preview persistence is accepted, with containment (T4c).**
     - Real values in the environment can be copied by the agent into `/work`, into a transcript (which is mirrored to the person's devices on archive), or into a file the harness keeps.
     - The alternative, withholding real credentials until S4, would leave preview unable to run a real harness. So preview accepts this, under four conditions:
-      1. **Only keys the person marks cloud-only and revocable** can be released in preview. A key shared with the Mac cannot.
+      1. **Only keys the person marks cloud-only and revocable** can be released in preview. A key shared with the Mac cannot. Project env files are the exception the person decided on 2026-12-24 (§25.5).
       2. **No workspace snapshots in preview.** Copied values stay on the live volume only, until archive destroys it.
       3. **No suspend while a machine holds any real credential.** Fly's suspend "save[s] its complete state, including memory, to persistent storage" and "**does not** reset the machine's `rootfs`" ([suspend and resume](https://docs.fly.io/reference/suspend-resume)). Workspaces stop instead, which resets the rootfs, and the agent cannot suspend itself (`/.fly/api` is hidden, §2.4).
       4. **Containment is vendor revocation.** Revoke and Lock always put revoking the key at the vendor first, and the keys are spend-capped.
@@ -786,7 +786,7 @@ There is one pane with three choices: **Off**, **Sideboard Cloud** (hosted, late
 - **Set up** runs `init` and `deploy` in a sheet (designed in §24, proposed 2026-12-24).
 - **Elsewhere:**
   - "Also in my cloud" switches in Environment, Connectors and CLI keys.
-  - Where: This Mac / Cloud in New workspace.
+  - Where: This Mac / Cloud in New workspace (a toggle beside the project name, §25.1).
   - `create_workspace host: "cloud"` for the Lead.
   - Cloud as an option in the phone's New workspace.
   - **Fork to cloud** on a local workspace's row, on the phone and on the desktop, for a workspace with a PR or a pushed branch (§20, S2c).
@@ -2173,7 +2173,7 @@ Every conflict is decided by the host that owns the effect, with a compare-and-s
 
 ### 18.6 Mac-local workspaces stay separate
 
-Local workspaces live only on the Mac. Their content is never in any frame to the cloud host, in its journal, or on its volume (T12d). That content is the transcript, files, `.context/`, the brief, env and unpushed commits. The one exception is a person-initiated fork request (§20.2). It carries the repo, the PR number or branch, and the instruction the person types. The Mac's Lead may send local content to a cloud workspace only in a person-initiated turn (§17.3).
+Local workspaces live only on the Mac. Their content is never in any frame to the cloud host, in its journal, or on its volume (T12d). That content is the transcript, files, `.context/`, the brief, env and unpushed commits. The one exception is a person-initiated fork request (§20.2). It carries the repo, the PR number or branch, and the instruction the person types. The Mac's Lead may send local content to a cloud workspace only in a person-initiated turn (§17.3). A cloud workspace also gets its project's env files from the main checkout (§25.5, decided 2026-12-24).
 
 ### 18.7 Size and bandwidth over the relay
 
@@ -4173,3 +4173,92 @@ Run with the person's sign-ins, on a new organization in their existing Fly acco
 | flyctl fetched by the app on a Mac that never had it; a brand-new Fly account | **Not run** |
 
 **Not measured.** No Fly account was used and nothing was deployed. P0 lists what still needs real accounts.
+
+## 25. Cloud workspaces in the app, and their project settings (2026-12-24)
+
+**Status: decided by the person on 2026-12-24; design only, nothing here is built.** Three things: where the New workspace dialog asks, where cloud workspaces show, and running the project's own settings in them. "Today" below is from reading `main` after #683, not from running it.
+
+### 25.1 New workspace: This Mac | Cloud
+
+**Today:** **Where** is a section of the **···** menu, beside Cowboy (`CreateModal.tsx`). It shows whenever the preview switch is on, even with no cloud set up. Picking Cloud already turns Cowboy off and hides it.
+
+**Design:** a two-part toggle, **This Mac | Cloud**, beside the project name, and no Where in the menu.
+- It shows only once cloud is set up: the preview is on and this stack's host is approved (`getCloudStatus` view `none`). A host that is approved but unreachable keeps the toggle, and Create says why it failed.
+- **Cloud hides Cowboy** (kept from today). Orchestration hides the toggle. The dialog opens on This Mac each time.
+- A project with no GitHub remote has Cloud disabled, with the reason.
+
+### 25.2 Opening a cloud chat on the desktop
+
+**Today, confirmed:** the desktop can create a cloud workspace (`createCloudWorkspace`), list its rows under **Cloud workspaces** in Needs you, and answer its questions (`answerCloudAsk`). It has no call to read a transcript, send or stop, and clicking a row opens nothing. The workspace host already handles `send`, `stop`, `archive` and `answer`, and can return the newest page of a transcript (`onRead`), but no client message asks for that page.
+
+**Design:** a cloud chat opens in the same pane as a local one, with the composer, Stop, questions and the setup log. Creating a cloud workspace opens it.
+- One new client request for a transcript page, passed through the host and not stored there (§18.1), with older pages (today only the newest is returned).
+- While a turn runs, the open chat asks again every few seconds, within §18.7's pacing.
+- Opening a chat never wakes a stopped workspace: the Mac shows its cached pages and says it is stopped. Sending wakes it.
+- **It will look plainer than a local chat.** A cloud turn stores the CLI's output as text lines (§16 S2 note, `workspace-host.ts`), so there are no tool cards or diffs until cloud runs the core thread runner (roadmap 6.2).
+
+### 25.3 Cloud workspaces in the sidebar
+
+**Today:** they are not in the sidebar. A cloud row also drops the `repo` and `branch` the workspace sends (`workspace-rows.ts`).
+
+**Design:**
+- A cloud workspace sits **in its project's list with the local ones**, marked with a cloud icon. There is no Local or Cloud sub-level. The row keeps `repo`, and the project is the one whose GitHub remote matches. A repo with no project on this Mac gets its own heading.
+- Sorting, search, attention glyphs ([attention.md](attention.md)) and chat tabs work as for local rows. With the host unreachable, cached rows stay and say so. Archived ones leave.
+- **Display → Group by** gains **Where** beside Project and Tag: **This Mac** and **Cloud** headings, laid out as tag grouping is. An empty heading is hidden. The option shows only once cloud is set up; a saved `where` without cloud falls back to Project.
+- Cloud asks stay in Needs you.
+
+### 25.4 Repo settings in a cloud workspace
+
+**Today:** nothing on a workspace reads `.sideboard/settings.toml`. After the clone, the next thing is the first turn.
+
+The workspace reads the **committed settings file in its own checkout** (`.sideboard/`, else `.conductor/`, as on the Mac). The Mac also inherits from the main checkout and overlays `settings.local.toml`; a workspace has neither. `settings.local.toml` stays on the Mac, and `worktree.shared_directories` is ignored.
+
+| Script | When | Rules |
+|---|---|---|
+| `scripts.setup` | After the clone, before the first turn | The first turn waits. A failure or a 15-minute timeout shows in the log, and the turn runs anyway, as a failed setup on the Mac does not block chat. A marker on the volume records the run, so a stop and start does not repeat it and a rebuilt machine (a new fork and clone) does. **Run setup again** repeats it by hand |
+| `scripts.run.*` | **Run** in the cloud chat view | Those with no `available_in`, or one that includes `cloud`. The workspace stays awake while one runs (`scripts` in the idle report, which the host already counts, plus the keep-awake hold), and bills for it, within the spend budget |
+| `scripts.archive` | On archive, after turns and scripts stop, before the chat copy and the destroy | A stopped workspace is started for it. A failure or 5 minutes does not block the archive, as on the Mac. **Lock** and **Remove cloud** do not run it |
+
+- **`available_in`.** The parser takes a list (`["cloud"]`). A plain string (`"cloud"`) is dropped today, which leaves the script available everywhere, the Mac included. It will accept both.
+- **What a script sees:** `SIDEBOARD_WORKSPACE_PATH` (the checkout), `SIDEBOARD_PORT` and `SIDEBOARD_PORT_<n>`, the project's released keys (§2.5), and the files of §25.5. `SIDEBOARD_ROOT_PATH` and `CONDUCTOR_ROOT_PATH` point at a directory holding those files, since a workspace has no main checkout and `cp "$SIDEBOARD_ROOT_PATH/.env" .env` should still work. No Claude or ChatGPT sign-in.
+- **Limits that differ from the Mac:** scripts run as `agent` with no `sudo`, behind the egress allowlist (package registries, GitHub and the project's `egress_allow`). A download from anywhere else fails, and the log names the host.
+- **Port forwarding (§5):** while the Mac app runs, it listens on `127.0.0.1` on the script's port, or a free one, and carries HTTP and WebSocket traffic over the sealed session through the cloud host. Only the Mac opens a connection, and only to ports given to a running script. `preview=window` is not supported. Not designed here: an agent tool to start run scripts in the cloud.
+
+### 25.5 Env files: all of them
+
+**Decided by the person (2026-12-24): cloud workspaces "should get all". They were told the cloud agent can read any secret in these files.** Recorded, not reopened.
+
+**What "all" is: what the Mac copies into a new workspace** (`resolveFilesToCopy`), from the project's main checkout, in this order: the lines of `.worktreeinclude`; else `files.copy`; else `file_include_globs` matched against files at the repo root; else **every `.env*` at the repo root**. The first two are literal paths. So `apps/web/.env` goes only if it is listed.
+
+**Path.** Mac → sealed push (§6.2) → the cloud host's vault → the workspace, over its control connection, before setup. A new message, so a `stackProtocol` bump.
+- Written into the checkout at the same relative path, owned by `agent`, mode 0600. The taint marker is written first (§7).
+- The Mac sends a project's files once it has a cloud workspace for that project, and again when one changes. Workspaces take the new copy at their next start. A file is rewritten only when the Mac's copy changed, a file removed on the Mac is removed there, and nothing comes back from the cloud.
+- A create with the Mac off (phone, assistant) uses the host's last copy. With none yet, the workspace starts without and says so.
+- The create notice names the files sent.
+
+**Confinement, needed because `.worktreeinclude` is committed content.** The Mac's copy does not check today that a listed path stays inside the repo. For the cloud that would upload any file on the Mac that a repo names. So: regular files whose real path is inside the main checkout; never `settings.local.toml`; at most 256 KB each and 1 MB together. A skipped file is named.
+
+**How this fits the cloud-only key rule (§2.5).**
+
+| | Keys in Settings → Environment | Project files |
+|---|---|---|
+| What reaches a workspace | Only keys marked and confirmed cloud-only. **Unchanged** | The files as they are, whatever keys they hold, shared with the Mac or not. **An exception to condition 1, decided above** |
+| Containment | Revoke a spend-capped key at the vendor | Rotating a key in a file also changes what the Mac uses |
+
+- The workspace is tainted: no snapshot, no suspend (§7). **Lock** stops workspaces and empties the vault, but the files stay on stopped disks until archive or **Remove cloud**.
+- A key in a file does not sign in the agent: files are not read into the harness's environment, so D4 (§22.8) holds. A script or an agent can still use it.
+- **§18.6** gains this exception. Local workspaces still send nothing: the files come from the main checkout, never from a local worktree, so a **fork to cloud** (§20) gets the project's files and none of the local workspace's (T12d's canaries stay at 0).
+
+### 25.6 Build slices
+
+In this order. Each ships behind the preview.
+
+| Slice | What | Check |
+|---|---|---|
+| C1 | The This Mac \| Cloud toggle | No toggle with the preview off or the host unapproved; with it approved, Cloud hides Cowboy and creates in the cloud; the menu has no Where |
+| C2 | **The cloud chat view** | Against the fake stack: open from Needs you, read, send, stop, answer, page back; offline shows cached pages; opening a stopped workspace does not wake it |
+| C3 | Sidebar rows and **Group by → Where** (needs C2) | A cloud workspace is under its project with the icon and no sub-level; Where splits the two; a click opens C2; an unmatched repo has its own heading |
+| C4 | Project files | For each of the four cases the set equals `resolveFilesToCopy`'s; `../`, a symlink out, and `settings.local.toml` are refused; taint is written before delivery; a phone create with the Mac off gets the last copy; an unmarked Environment key still does not arrive; Lock empties the host's copy |
+| C5 | `scripts.setup` and its log (needs C2, C4) | Runs once, after the clone and before the first turn; the log is readable; failure and timeout still let the turn run; a rebuild runs it again and a restart does not; its environment holds no sign-in |
+| C6 | `scripts.run.*`, port forwarding, keep-awake (needs C2) | `["cloud"]` and `"cloud"` both show, `local`-only does not; HTTP and WebSocket answer on the Mac's `127.0.0.1`; the workspace stays awake while running and sleeps after Stop; another port is refused |
+| C7 | `scripts.archive` | Runs after turns stop and before destroy, starting a stopped workspace; failure and timeout still archive; Lock and Remove do not run it |
