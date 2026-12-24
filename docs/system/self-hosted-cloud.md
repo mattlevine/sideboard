@@ -608,7 +608,7 @@ Revoke works from the Mac (Settings → Cloud → Secrets) and from the phone (d
 
 Vault values never go into the Machines API config (`env` and `files` persist there) or onto a volume. The workspace host fetches launch env over 8791 per launch and keeps it in that process tree's memory, so **a stopped machine holds no vault values at rest**.
 
-**§22 (proposed) withdraws the vault copy below:** the credential is either held by the host and sent per launch (§22.3), or kept encrypted on that workspace's disk (§22.4).
+**§22 (proposed) replaces the per-machine login below:** one sign-in per service, held by the cloud host, which sends each Sprite a per-launch copy that cannot be renewed (§22.3).
 
 **Per-machine harness logins live in tmpfs too.** These are the files a harness writes when the person signs in on that machine (§8), for example Codex's `auth.json` after `codex login --device-auth`.
 - The workspace image mounts `/run/sideboard/creds` (tmpfs, mode 0700, owned by `agent`) where each harness expects its login file.
@@ -908,7 +908,7 @@ The person took every recommendation (decided 2026-12-14, relayed by the Lead).
    - (b) in-machine sign-in to the unmodified binary, with the per-machine copy in the self-hosted vault;
    - (c) Anthropic API keys, Bedrock or Vertex only.
 
-   (a) is not supported. **§22 (proposed) revisits this: a host-held credential, including (a), with per-workspace sign-in as the fallback.**
+   (a) is not supported. **§22 (proposed 2026-12-24) reverses this at the person's direction:** one sign-in per service, held by the cloud host, with a `setup-token` for Claude.
 2. **Roadmap 6.3. Decided 2026-12-14: self-hosted first.** S1 changes the roadmap line. The hosted Sideboard Cloud comes later, on the same stack.
 3. **Teams. Decided 2026-12-14: one stack per person until Teams.**
 4. **Workspace size. Decided 2026-12-14: 4 GB that stops by default, with 2 GB plus suspend as a per-project option.** Suspend still needs S4 and an untainted volume (§7).
@@ -3700,55 +3700,43 @@ The Docker e2e keeps the fail-closed case (a mount the launcher cannot make read
 
 ## 22. Subscription sign-in for Claude and Codex (proposed 2026-12-24)
 
-**Status: proposed. Nothing here is built.** The person asked for cloud workspaces to run Claude Code and Codex on their own subscription, the AI they use locally. Later the same day they asked for a preferred design: **one sign-in, held by the cloud host, delivered to each workspace at launch** (§22.3). Signing in on each workspace is the fallback (§22.4), and is what §22.8 recommends for Codex until OpenAI answers on the host-held route. §22.8 lists the decisions. Until they are made, §8 and §15 stand: the preview uses API keys.
+**Status: proposed. Nothing here is built.** Cloud workspaces run Claude Code and Codex on the person's own subscription, the AI they use locally.
 
-**Bounds set with the request.** The unmodified vendor binary, and sign-in through the vendor's own flow. The first request also ruled out copying the Mac's login up, a `setup-token` in the vault, and a shared Codex `auth.json`, and asked that Sideboard not collect, store or intermediate Claude.ai credentials. A host-held Claude credential reverses the vault part of that, so it is D1, not an assumption.
+**Set by the person (2026-12-24).** There is **one sign-in per service**. The cloud host holds it and passes it to each Sprite. The host and the workspaces are one application, the person's own stack in their own account, so a workspace is not a new machine to sign in. **Signing in on each workspace is not the design.** This reverses §15.1 (a) of 2026-12-14 for a `setup-token`.
+
+**Held fixed.** The unmodified vendor binary; sign-in completes on the vendor's own page; the host is the only holder of anything that can be renewed. A Sprite gets a `setup-token` or an access token, never a refresh token, because a refresh token works once and copies break each other.
 
 ### 22.1 What the vendors say (read 2026-12-24)
 
-**Anthropic, [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)** (the page carries no date):
+**Anthropic, [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)** (undated):
 
 > "**Developers** building products or services that interact with Claude's capabilities, including those using the Agent SDK, should use API key authentication through Claude Console or a supported cloud provider. Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users. Moreover, developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow."
 
 > "This does not restrict how customers provision and manage their own API keys or third-party inference provider credentials — for example, configuring an API key in a development environment, secrets manager, or machine image for use by the customer's own authorized users"
 
-That permission names API keys and cloud-provider credentials. It does not name subscription tokens.
-
 > "Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code as described under *Can customers offer Claude Code in their products?* above."
 
 > "Unless we've mutually agreed otherwise, preinstalling or running Claude Code in your products or services (e.g. in hosted sandboxes or other agent infrastructure) requires agreeing to our Commercial Terms of Service and complying with the conditions below"
 
-The conditions: the binary is not modified, customers "may not remove, disable, or restrict any authentication method built into it", and they may not "pay for, resell, or intermediate Claude usage on their end users' behalf".
+The conditions: the binary is not modified, customers "may not remove, disable, or restrict any authentication method built into it", and they may not "pay for, resell, or intermediate Claude usage on their end users' behalf". And: "Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of Claude Code and the Agent SDK."
 
-> "Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of Claude Code and the Agent SDK."
+**Anthropic, `setup-token`** ([authentication](https://code.claude.com/docs/en/authentication)): "For CI pipelines, scripts, or other environments where interactive browser login isn't available, generate a one-year OAuth token with `claude setup-token`". "This token authenticates with your Claude subscription and requires a Pro, Max, Ultra, Team, or Enterprise plan. It can't establish Remote Control sessions or fetch claude.ai connectors." Anthropic's [GitHub Actions page](https://code.claude.com/docs/en/github-actions) has the person store it as a repository secret.
 
-**Anthropic, `setup-token`** ([authentication](https://code.claude.com/docs/en/authentication)): "For CI pipelines, scripts, or other environments where interactive browser login isn't available, generate a one-year OAuth token with `claude setup-token`". "This token authenticates with your Claude subscription and requires a Pro, Max, Ultra, Team, or Enterprise plan. It can't establish Remote Control sessions or fetch claude.ai connectors." Anthropic's [GitHub Actions page](https://code.claude.com/docs/en/github-actions) has the person store it as a repository secret, and says of a secret shared across repositories: "Avoid an OAuth token, which is tied to the subscription of the person who ran `claude setup-token`."
+**The Claude risk.** Anthropic has not confirmed that a host Sideboard wrote may hold a person's `setup-token` and send it to their workspaces. The legal page says developers may not "collect, store, or intermediate" Claude.ai credentials, and its permission to provision credentials names API keys, not subscription tokens. The reading relied on is that in a self-hosted stack the person stores their own token in their own deployment. If Anthropic reads it otherwise, the exposure is to the person's account and to Sideboard as publisher. **The person has heard this and chose to proceed.** The design does not wait for an answer.
 
-**Anthropic, rotation** ([environment variables](https://code.claude.com/docs/en/env-vars), `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`): "A refresh token works once, because the exchange replaces it."
+**OpenAI, the Codex CLI's own login.** "In these situations, prefer device code authentication (beta)", after you "Enable device code login in your ChatGPT security settings (personal account) or ChatGPT workspace permissions (workspace admin)". As a fallback, "you can copy your cached credentials to the headless machine" ([authentication](https://learn.chatgpt.com/docs/auth)). On automation ([CI/CD](https://learn.chatgpt.com/docs/auth/ci-cd-auth)): use it only when "only one machine or serialized job stream will use a given `auth.json` copy"; "Do not share the same file across concurrent jobs or multiple machines"; "Do not use this workflow for public or open-source repositories"; and refresh by running Codex: the supported strategy "is not \"call the refresh API yourself.\""
 
-**Anthropic, [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview):** "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK."
+**OpenAI, [Codex access tokens](https://learn.chatgpt.com/docs/enterprise/access-tokens):** "store it in a secret manager, keep it out of logs, and rotate it"; "Codex access tokens are currently supported for ChatGPT Business and Enterprise workspaces."
 
-**Anthropic, [support article](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)** (dated 2026-10-30): "Claude Agent SDK, `claude -p`, and third-party app usage still draw from your subscription limits." This says how usage is counted. It is not a permission.
+**OpenAI, Sign in with ChatGPT (SIWC) plan usage for open-source apps** ([self-hosted VMs](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms), [profiles and sessions](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)): "Transfer the selected registration's protected credential file" to the VM and "Let the VM own later refreshes"; keep tokens "in protected local or self-hosted runtime storage". "Access tokens are valid for one hour" ([token reference](https://developers.openai.com/siwc/token-sharing-open-source/token-reference)).
 
-**OpenAI, the Codex CLI's own login.** On a headless machine, "prefer device code authentication (beta)", after you "Enable device code login in your ChatGPT security settings (personal account) or ChatGPT workspace permissions (workspace admin)" ([authentication](https://learn.chatgpt.com/docs/auth)). Carrying `auth.json` to other machines ([CI/CD](https://learn.chatgpt.com/docs/auth/ci-cd-auth)): "Do not share the same file across concurrent jobs or multiple machines", and "Do not use this workflow for public or open-source repositories".
-
-**OpenAI, [Codex access tokens](https://learn.chatgpt.com/docs/enterprise/access-tokens):** for scripts and CI, "store it in a secret manager, keep it out of logs, and rotate it", and "Codex access tokens are currently supported for ChatGPT Business and Enterprise workspaces."
-
-**OpenAI, ChatGPT plan usage for open-source apps** ([overview](https://developers.openai.com/siwc/token-sharing-open-source), [self-hosted VMs](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms), [Codex app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server), [tokens](https://developers.openai.com/siwc/token-sharing-open-source/token-reference)):
-- "These docs explain ChatGPT plan usage for open-source and locally hosted apps. If you’re interested in offering it in a paid or remotely hosted app, complete the interest form".
-- "Use this guide when you run an open-source app on a remote virtual machine (VM)."
-- "Your app defines what counts as one host".
-- "Your app should read its own token file and supply the access token to the child process."
-- "Access tokens are valid for one hour". "Refresh tokens are valid for 30 days. Each successful refresh returns a replacement refresh token".
-
-**OpenAI, [Sign in with ChatGPT Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)** (effective 2026-11-04). They bind an app that integrates Sign in with ChatGPT, on top of the guides above:
-- "Any persistent storage of Authentication Tokens must be local and under the user’s control, not in a remote or managed environment." Authentication Tokens are the SIWC access and refresh tokens.
-- "You agree to implement and configure SIWC in accordance with these Terms and any applicable Documentation."
+**OpenAI, [Sign in with ChatGPT Terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)** (effective 2026-11-04), binding an app that integrates SIWC, on top of its guides:
+- "Any persistent storage of Authentication Tokens must be local and under the user’s control, not in a remote or managed environment."
 - Not allowed: "Pooling, transferring, reselling, gifting, or sharing ChatGPT plan usage or Authentication Tokens, except for token handling expressly permitted by these Terms."
 - "Requests must originate from the user’s local runtime or a remote runtime only that user controls."
 - OpenAI "may suspend or disable your application’s access to SIWC if it violates these Terms".
 
-**The umbrella terms** were searched for credential and automation clauses, not read through. Both vendors forbid sharing account credentials with anyone else. Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) also forbid access "through automated or non-human means" except with an API key "or where we otherwise explicitly permit it"; unattended plan use rests on the documented `claude -p` and `setup-token` paths.
+The vendors' umbrella terms were searched for credential and automation clauses, not read through. Both forbid sharing account credentials with anyone else. Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) also forbid access "through automated or non-human means" except with an API key "or where we otherwise explicitly permit it"; unattended plan use rests on the documented `claude -p` and `setup-token` paths.
 
 ### 22.2 SDK or CLI
 
@@ -3758,50 +3746,52 @@ The conditions: the binary is not modified, customers "may not remove, disable, 
 | Mac, a worktree chat while the desktop's Agent RPC is up | The **Agent SDK** `query()`, pointed at the person's installed `claude` (`agents/claude-runner.ts`, `pathToClaudeCodeExecutable`) |
 | Mac, orchestrator chats and hosts without Agent RPC | The CLI, `claude -p` (`agents/claude.ts`) |
 
-- **The cloud stays on the CLI.** Roadmap 6.2's fuller thread runner must not bring the SDK to a subscription launch. The SDK page is the more restrictive text.
-- **The Mac's SDK path is a question that already exists**, outside this change. It belongs in the message to Anthropic (D1). The binary and the login are the person's own, but Sideboard is a third-party product built partly on the SDK.
-- **`claude -p` is changing.** "`--bare` is the recommended mode for scripted and SDK calls that don't need hooks, and will become the default for `-p` in a future release", and in bare mode Claude Code "doesn't use your claude.ai login" ([headless](https://code.claude.com/docs/en/headless)). The pinned version needs a test that a signed-in `-p` still uses the subscription before each bump.
+- **The cloud stays on the CLI.** Roadmap 6.2's fuller thread runner must not bring the SDK to a subscription launch: the SDK page says "Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products" without approval.
+- **`claude -p` is changing.** "`--bare` is the recommended mode for scripted and SDK calls that don't need hooks, and will become the default for `-p` in a future release", and bare mode "doesn't use your claude.ai login" ([headless](https://code.claude.com/docs/en/headless)). Each pin bump needs a test that `-p` still uses the subscription.
 
-### 22.3 One sign-in held by the cloud host (preferred)
+### 22.3 The design
 
-The person signs in once. The cloud host keeps the credential in its vault and each launch gets what it needs. There are three ways to deliver it.
-
-**Claude.**
-
-| Way | Verdict | What a workspace agent can read | Revoke |
-|---|---|---|---|
-| **A. A `claude setup-token` value in the vault, sent as `CLAUDE_CODE_OAUTH_TOKEN` at launch** | **Unsettled, and the words lean against Sideboard holding it** | The token, unless the launch is hardened (below). Scope is `user:inference` only, for one year | claude.ai **Settings → Account → Where you're logged in**, or **Settings → Claude Code**, or **Log out of all devices**. Deleting Sideboard's copy does not revoke it |
-| B. Copying a login file (`.credentials.json`) to each workspace | **Does not work**, and is session-token storage | The full login, a refresh token included | Sign out at claude.ai |
-| C. A gateway or proxy that injects it (a Sprites Connector, or the cloud host) | **Forbidden on the plain words** | Nothing: the token never enters the workspace | Delete the connection |
-
-- **A, for.** The vendor documents this token for a person's own unattended machines, including kept in another company's secret store (GitHub's). One token is used by many machines with nothing to rotate. It cannot reach claude.ai connectors or, going by its one scope, create API keys.
-- **A, against.** "Developers may not collect, store, or intermediate Claude.ai credentials or session tokens", and a vault that Sideboard wrote, holding the token and sending it out, does that. The sentence that lets customers provision credentials into a secrets manager names API keys only. The other reading is §8's: in a self-hosted stack the person stores their own token in their own deployment. Only Anthropic can settle it.
-- **B.** Refresh tokens work once. The first copy to refresh replaces the token and every other copy fails, and the host's copy with them. A host that alone refreshed and sent out only access tokens would have Sideboard reading and reissuing session tokens, which is the plainest case of intermediating.
-- **C.** The page does not permit third parties "to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users", and a proxy adding the person's token to another machine's requests is that. Claude Code's [gateway page](https://code.claude.com/docs/en/llm-gateway) is about a different thing: a gateway that forwards the login the client already holds. Do not build C.
-- **Revocation is not proven.** A public report says signing out did not invalidate tokens ([anthropics/claude-code#43801](https://github.com/anthropics/claude-code/issues/43801), closed, later comments disagree). The fixture must revoke a real token and watch it fail.
-
-**Codex.**
-
-| Way | Verdict | What a workspace agent can read | Revoke |
-|---|---|---|---|
-| B. One `auth.json` copied to each workspace | **Forbidden by OpenAI's guidance, and breaks** | The whole file | `codex logout`, which revokes the token |
-| D. A Codex access token in the vault (`CODEX_ACCESS_TOKEN`) | **Permitted**, and built for this. Business and Enterprise only | The token until it expires, unless the launch is hardened (below) | ChatGPT admin console; tokens can be given an expiry |
-| E. Sign in with ChatGPT for open-source apps: the cloud host holds the refresh token, refreshes it, and gives each launch a one-hour access token | **Unsettled, and the terms’ plain words are against it** | An access token that expires within an hour, and not even that when hardened (below) | The revocation endpoint (Sideboard's Revoke), or disconnect the app in ChatGPT Settings |
-| C. A proxy that injects it | No text found for the Codex CLI's own login. With SIWC tokens, E's storage sentence applies the same way | Nothing | Delete the connection |
-
-- **Why B breaks.** Codex answers a second use of a refresh token with "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again." ([`manager.rs` at 0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/login/src/auth/manager.rs)).
-- **E, for.** It is the design the person described, and the self-hosted VM guide describes most of it: sign in on a computer, "Transfer the selected registration's protected credential file" to the VM, and "Let the VM own later refreshes". The terms allow requests from "a remote runtime only that user controls".
-- **E, against.** The terms say persistent token storage must be local, "not in a remote or managed environment", and the cloud host is a remote machine. They also forbid transferring tokens "except for token handling expressly permitted by these Terms", and they do not mention the guide's transfer. An app must follow both the terms and the guides, and neither says which wins. Only OpenAI can settle it.
-- **A variant that keeps storage local.** The Mac keeps the refresh token and sends the cloud only one-hour access tokens, held in memory. It stays inside the storage sentence, but the transfer clause is still open, and cloud work stops within an hour of the Mac going offline. Not designed here.
-- **What E costs.** The browser returns to `127.0.0.1`, so the sign-in happens on a computer, not the phone. It is a sign-in of its own, not the Mac's Codex login, moved to the cloud host over the pinned link, and OpenAI says "Host-specific usage attribution and revocation of ChatGPT plan access for transferred sessions are not yet available." A turn that outlives its one-hour token fails and has to resume. OpenAI documents it with `codex app-server` and a custom provider, not the CLI's login; `codex exec` with the same settings was run only against a fake API. The preview refuses some Responses features (image generation, hosted tools, `tool_search`). There must be one refresher, the host, as "serialize refreshes" asks. The self-hosted page lets a VM "own later refreshes" with its own host ID; treating the whole stack as one host rests on "Your app defines what counts as one host". A hosted Sideboard Cloud would need the interest form.
-- **C** is possible to build and is not recommended: with the CLI's login nothing written covers it, and with SIWC tokens it has E's problem.
-
-**What the agent can read: measured.** A canary token and a fake model API that told each agent to look for it, on a real Sprite.
-
-| | Claude, token in the environment | Codex, access token in the environment |
+| | Claude | ChatGPT (Codex), recommended route |
 |---|---|---|
-| Nothing added (Codex: sandbox off) | Not in the shell's environment, but readable from the shell, a repo hook or a repo MCP process through `/proc/<claude>/environ` | In the shell's environment, and in `/proc` |
-| Hardened (below) | Shell, `Read` and `Grep`: **not readable** | Shell: **not readable** |
+| The person, once per stack | Runs `claude setup-token` on a computer and pastes the token into Settings → Cloud (pinned link) | Presses **Sign in to ChatGPT** in Settings → Cloud. The host runs `codex login --device-auth`; the person opens OpenAI's page, on phone or computer, and types the code |
+| Held by the host | The token, in the encrypted vault (§6.1) | The login file with its refresh token: in tmpfs while `codex` uses it, saved to the encrypted vault after every change and before any token is handed out |
+| Renewed by | Nothing. Valid one year | The host alone, by running the unmodified `codex`, one refresh at a time |
+| A Sprite gets, at launch | `CLAUDE_CODE_OAUTH_TOKEN` in the launch environment | An `auth.json` on tmpfs: access token, ID token (which names the account), account ID, **`refresh_token` empty** |
+| Signs in again when | The year ends, or the token is rejected | A refresh fails, or OpenAI ends the session |
+| Told by | **Needs you**, raised by the host | **Needs you**, raised by the host |
+| Revoke | Delete from the vault and stop the agents; then at claude.ai **Settings → Account → Where you're logged in**, or **Log out of all devices** | `codex logout` on the host, delete from the vault and from running Sprites |
+
+- **Where a Sprite's copy lives.** Memory or tmpfs, so a stopped or snapshotted disk holds none. The host sends it again at each launch.
+- **A long turn.** The host writes a new `auth.json` to a running Sprite when it refreshes. Measured: after a 401, Codex re-reads the file and retries with the new token.
+- **A host rollback** would restore a spent refresh token. The refresh then fails and the person signs in again.
+- **Only the host asks for a sign-in.** A workspace cannot raise the card or supply the URL or code, so an agent cannot show the person an attacker's code.
+- **Revocation is not proven.** A public report says signing out did not invalidate `setup-token`s ([anthropics/claude-code#43801](https://github.com/anthropics/claude-code/issues/43801), closed, later comments disagree), and whether `codex logout` stops access tokens already sent is unknown. Both need a real test.
+
+#### Does each CLI run this way? Measured with fake tokens
+
+Claude Code 2.1.347 and Codex 0.177.4 on a throwaway Sprite, outside network blocked, against a fake model API and a fake refresh endpoint.
+
+| Check | Result |
+|---|---|
+| Claude with a `setup-token`-shaped value in the environment | Runs; sends it as a bearer token, no API key |
+| The same value in two config directories at once | Both answered. There is nothing to rotate |
+| Claude, token rejected | `Failed to authenticate. API Error: 401 …`, exit 1 |
+| Codex with an access token and an empty `refresh_token` | Runs; no refresh call; file unchanged. A 30-day-old `last_refresh` changes nothing |
+| Same, `refresh_token` field removed | **Fails**: the file does not parse. The field must be present and empty |
+| Access token within 5 minutes of expiry | Codex tries to refresh with the empty token, fails, and the turn still completes |
+| Access token expired | The turn fails |
+| API rejects the token, host writes a new one mid-turn | Codex reloads it and completes; no refresh call |
+| API rejects the token, nothing replaces it | The turn fails |
+| Host: `codex app-server`, `account/read` with `refreshToken: true` | Codex refreshes, and saves the replacement refresh token. An expired token was refreshed twice in one call |
+
+So the host can stay the only refresher, using the vendor's binary. It should refresh well before expiry and never hand out a token with less than a turn's length left.
+
+#### What a workspace agent can read
+
+| | Without protection | With it |
+|---|---|---|
+| Claude, token in the environment | Not in the shell's environment, but readable from the shell, a repo hook or a repo MCP process through `/proc/<claude>/environ` | Shell, `Read` and `Grep`: **not readable** |
+| Codex, access token in `auth.json` | The shell read it under `--sandbox workspace-write` | Under a permission profile that denies `CODEX_HOME`: **`Permission denied`** |
 
 **Claude's hardened launch.** All of it is needed.
 
@@ -3809,48 +3799,42 @@ The person signs in once. The cloud host keeps the credential in its vault and e
 |---|---|
 | `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, with `bubblewrap` and `socat` in the template | The shell reads the token through `/proc` |
 | Root unmounts `/proc/sys/kernel/random/boot_id` and `/proc/sys/fs/binfmt_misc` at boot | `bwrap: Can't mount proc on /newroot/proc`, and every shell command fails |
-| `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1` | **A repo's `.claude/settings.json` set `ANTHROPIC_BASE_URL`, and the token was sent there** as `Authorization: Bearer`, with the scrub on |
-| Root-owned `/etc/claude-code/managed-settings.json`: `allowManagedHooksOnly`, `sandbox.allowUnsandboxedCommands: false` | A repo hook reads the token even with the scrub on. The second key is a spare guard: the model's request to leave the sandbox did nothing with or without it |
+| `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1` | **A repo's `.claude/settings.json` set `ANTHROPIC_BASE_URL`, and the token was sent there**, with the scrub on |
+| Root-owned `/etc/claude-code/managed-settings.json`: `allowManagedHooksOnly`, `sandbox.allowUnsandboxedCommands: false` | A repo hook reads the token even with the scrub on. The second key is a spare guard |
 | `--strict-mcp-config` | A repo's `.mcp.json` process reads it even with the scrub on |
 
-- The two unmounts are the platform's own. What else relies on them was not checked.
-- Any stdio MCP server Sideboard itself passes runs outside the isolation and can read the token.
-- Its price: "Permission mode forced to default", so tools run only if listed in `--allowedTools`, full autonomy is not available, and repo hooks and `.mcp.json` servers do not run. The shell still wrote to the home directory and the checkout, reached HTTPS and used a local port.
-- `Read` refused every `/proc/*/environ` path, `.mcp.json` could not expand the token into a header, and the model's `dangerouslyDisableSandbox` did not get out.
-- **It is a layer, not a proof.** Anthropic says to "use it as one layer alongside narrow permission rules rather than as the only control". Plugins, mods (which run inside `claude`) and future versions were not tested. A repo with an `apiKeyHelper` made the launch fail as signed out.
-- **Codex's hardened launch:** `--sandbox workspace-write`, `sandbox_workspace_write.network_access=true`, `shell_environment_policy.exclude=["ACCESS_TOKEN"]`. Writes outside the checkout are refused. With the sandbox off, the exclude alone left the token readable in `/proc`.
+- Its price: the permission mode is forced to default, so tools run only if listed in `--allowedTools`, full autonomy is not available, and repo hooks and `.mcp.json` servers do not run.
+- What else relies on the two unmounts was not checked.
 
-**Recommendation.**
-- **Claude: A, with the hardened launch, shipped only after Anthropic says yes in writing.** It is the one way that does what was asked, and the token is the narrowest subscription credential there is. Until they answer, the preview keeps API keys, or the person uses §22.4.
-- **Codex: not E yet.** Ask OpenAI. Meanwhile use D on a Business or Enterprise workspace, and on a personal plan the Codex CLI's own device sign-in on each workspace (§22.4). The SIWC terms bind apps that integrate SIWC; that they do not reach the unmodified CLI's own login is this document's reading.
+**Codex's hardened launch:** `default_permissions` naming a profile that reads `:root`, writes `:workspace_roots` and `:tmpdir`, and denies `CODEX_HOME`. It replaces `--sandbox`: passing that turns profiles off. OpenAI calls permission profiles beta. Not measured: network access under the profile, a repo's own `.codex` config, and where the login file sits so that session files need not be on tmpfs.
 
-### 22.4 Signing in on each workspace
+**Both are one layer, not a proof.** Any MCP server Sideboard itself starts runs outside the isolation and can read the credential. Plugins and future versions were not tested.
 
-The vendor's CLI runs on the workspace and the person signs in there. This is the route the legal page allows in words ("including where a platform hosts Claude Code"), and it costs one sign-in per workspace. For Codex it is OpenAI's documented headless sign-in, and the recommended route for a personal plan while E is unsettled.
+### 22.4 ChatGPT: what each route relies on
 
-Both commands ran on a real Sprite with no TTY and no account, up to the step that needs the person.
+| | **The Codex CLI's own login, held by the host** (recommended) | Sign in with ChatGPT, held by the host | Codex access token |
+|---|---|---|---|
+| Plans | Personal and workspace plans | Eligible plans | Business and Enterprise only |
+| Vendor text | No term found that forbids it. The CI guide says one machine per `auth.json` copy | **The terms say token storage must be local**, not remote or managed. The guides describe a VM holding it | Documented for this |
+| Lasts, on a Sprite | **Not measured.** It may be days, so do not assume it is short | One hour | Set by its expiry |
 
-| | Claude (`claude auth login`, 2.1.347) | Codex (`codex login --device-auth`, 0.177.4) |
-|---|---|---|
-| Prints | A `claude.ai/oauth/authorize?…` URL, then `Paste code here if prompted >` | `https://auth.openai.com/codex/device`, a one-time code "(expires in 15 minutes)", and "Continue only if you started this login in Codex. If a website or another person gave you this code, cancel." |
-| What the person does | Opens the URL, approves on Anthropic's page, **copies a code back** | Opens the URL and **types the code into OpenAI's page** |
-| What goes into the machine | The pasted code, on stdin | Nothing. The CLI polls OpenAI |
-| Signed out, on a turn | `Not logged in · Please run /login`; stream-json `error: authentication_failed` | ``Not logged in. Run `codex login` or set CODEX_API_KEY.`` |
+**The Codex CLI's login.** The person relies on:
+- **OpenAI accepting one login's access token on several machines at once.** The guidance against sharing `auth.json` exists because refreshes collide, and a Sprite's copy cannot refresh. The sentence makes no such exception.
+- **Undocumented behavior.** The file's shape, the empty `refresh_token` and the reload after a 401 are how 0.177.4 works, not a promise. A Codex update can break them; a fixture must run before each pin bump.
+- **Device code login** being enabled in their ChatGPT settings.
 
-- **Is relaying this intermediating?** Codex: no, only a URL and a short code leave the machine. **Claude's pasted code: it could count.** It is the one-time value `claude` exchanges for the session tokens, and a code field in Sideboard would carry it through the relay (ciphertext) and the cloud host (plaintext in memory). Without relaying: `sprite exec -tty` from the Mac into a root-owned `sideboard-signin claude` wrapper, so the code goes from browser to terminal to `claude`. Mac only, not built or run.
-- **Where the login lives.** A stop ends tmpfs (§21.3), so §6.3's tmpfs-only login is a sign-in after every 15 idle minutes, and its vault copy is Sideboard storing session tokens. **Keep it on the workspace's own disk, encrypted** with `gocryptfs` under a key the cloud host holds: a stopped disk is ciphertext, and Lock deletes the keys without waking anything. Measured: `gocryptfs` mounts as root, a cold stop drops the mount and keeps the files, and `dm-crypt` is not available. The other choices are plain on disk, or tmpfs.
-- **How often.** Once per workspace per harness, then when the vendor ends it: a Claude login has an end date ("Using Claude Code doesn't extend the login"), and Codex "refreshes tokens automatically during use before they expire". Neither length is documented.
-- **Exposure.** The agent runs as the same user and can read the login file, refresh token included. §22.3's hardened launches hide an environment variable, not this file, so this is wider than the host-held routes. Claude's full login asks for `org:create_api_key`, `user:mcp_servers` and more, far wider than a `setup-token`.
-- **The card.** Desktop and phone show **Sign in to Codex** (or **Claude**) in Needs you, and nothing starts until the person presses it. Only the workspace host raises it, from the login process it started, as its own card kind and never `raiseAsk`; the URL must be on `claude.ai`, `claude.com` or `auth.openai.com`; before the CLI starts, no turns run, every `agent` process is killed and the config directory holds no settings. Otherwise an agent could show the person a code for the attacker's session. A pending sign-in holds the Sprite awake. §22.3's host sign-in needs one card per stack instead, in Settings → Cloud.
+**Can it affect other Sideboard users?** Sideboard registers nothing with OpenAI for this route: each person uses OpenAI's own Codex client with their own account. There is no Sideboard registration for OpenAI to disable. It can still act against a person's account, and a change in Codex would break the feature for everyone at once.
+
+**Sign in with ChatGPT.** The person relies on OpenAI tolerating, against the terms' storage and transfer sentences, what its own VM guide describes. **It can affect other users.** Each person registers their own client, but the terms bind the app's developer, and OpenAI may disable "your application's access to SIWC". How it identifies an app is not documented (the name is display metadata), so assume every Sideboard user of this route could lose it. It would not touch their local Codex logins or API keys. It also needs a computer to sign in (the callback is `127.0.0.1`), runs `codex` through a custom provider, and refuses some Responses features in preview.
 
 ### 22.5 What else blocks a subscription launch
 
 | # | Blocker | Evidence | Fix |
 |---|---|---|---|
-| 1 | **Egress.** The preview allows `api.anthropic.com` or `api.openai.com` only. Host-held Claude (A) should need no more. Codex E uses `api.openai.com`, with `auth.openai.com` for the host; D's hosts were not measured. In-workspace sign-in needs `platform.claude.com`, or `auth.openai.com` and `chatgpt.com` | Measured for sign-in: `getaddrinfo EAI_AGAIN platform.claude.com`; Codex `error sending request … auth.openai.com/api/accounts/deviceauth/usercode` | Per design |
-| 2 | **Connector and vault variables override the subscription.** With `ANTHROPIC_API_KEY` set, `-p` sends the key. With only `ANTHROPIC_BASE_URL`, it sends the **subscription bearer** to that URL; through Fly's gateway that header is stripped and the API key injected (§21.6), so the API account is billed with no sign of it. `CODEX_API_KEY` overrides a ChatGPT login; `-c openai_base_url` receives the ChatGPT token | Measured with made-up credentials and a local listener | A subscription launch carries no other `ANTHROPIC_*`, `OPENAI_*` or `CODEX_API_KEY`, from a Connector or the vault, and its gateway route allows no connection |
-| 3 | **A full login brings the account's connectors** (§22.4 only). Claude's `user:mcp_servers` loads claude.ai connectors past the broker. Codex started a `codex_apps` MCP server with a made-up login | Scope and server name measured; the effect needs a real login | `ENABLE_CLAUDEAI_MCP_SERVERS=false` and no `mcp-proxy.anthropic.com`. The Codex flag is unverified |
-| 4 | **Approval and sync.** `setup-token` needs a place to be pasted and its own consent line; E needs an OAuth client with a loopback callback on the Mac; Revoke today only deletes Sideboard's copy | Code read | SL2, SL3 |
+| 1 | **Egress.** The preview allows `api.anthropic.com` or `api.openai.com` only. Claude needs no more. The Codex CLI login uses `chatgpt.com` from the Sprite and `auth.openai.com` from the host | Measured for sign-in: `auth.openai.com` refused under the preview list. The hosts a real turn uses are not measured | Per route |
+| 2 | **Connector and vault variables override the subscription.** With `ANTHROPIC_API_KEY` set, `-p` sends the key. With only `ANTHROPIC_BASE_URL`, it sends the **subscription bearer** to that URL; through Fly's gateway that header is stripped and the API key injected (§21.6). `CODEX_API_KEY` overrides a ChatGPT login; `-c openai_base_url` receives the ChatGPT token | Measured with made-up credentials and a local listener | A subscription launch carries no other `ANTHROPIC_*`, `OPENAI_*` or `CODEX_API_KEY`, and its gateway route allows no connection |
+| 3 | **A ChatGPT login may bring the account's connectors.** Codex started a `codex_apps` MCP server with a made-up login | The server name measured; the effect needs a real login | Turn it off. The flag is unverified |
+| 4 | **The host cannot do this yet.** Its image has no `codex`, and Settings → Cloud has no sign-in or token field | `apps/cloud-host/Dockerfile`, code read | SL2, SL3 |
 | 5 | **Commercial Terms.** The release publishes `sideboard-workspace` with `claude` preinstalled, which the page ties to agreeing to them. This applies today, with API keys | §22.1, `apps/workspace/Dockerfile` | D3 |
 | 6 | **Plan terms.** Several unattended agents may not be "ordinary, individual usage" | §22.1 | State it where the person turns it on (T7) |
 
@@ -3861,9 +3845,10 @@ Both commands ran on a real Sprite with no TTY and no account, up to the step th
 
 ### 22.6 What changes if approved
 
-- **Threats added to §2.2.** **T16:** a workspace agent reads the subscription credential (hardened launch, short or narrow tokens; a residue is accepted per project, D5). **T17:** a forged sign-in card (§22.4's rules). T7 is no longer only about the next step.
-- **§6.1:** the vault gains the `setup-token` (D1) or a Codex access token (D2), sent per launch and never written to a workspace disk. With per-workspace sign-in, the login is on that workspace's disk, encrypted (§22.4). Only if OpenAI allows E does the vault hold a Codex refresh token. Lock wipes the vault values and the keys.
-- **§8** subscription rows and **§15.1** follow D1 and D2. §15.1 (a), the `setup-token`, is reversed only if D1 says so.
+- **Threats added to §2.2.** **T16:** a workspace agent reads the subscription credential (hardened launch; only access tokens or a narrow `setup-token` leave the host; a residue is accepted per project, D5). **T17:** a forged sign-in request (only the host raises one).
+- **§6.1, §6.2:** the vault gains the `setup-token` and the ChatGPT login, renewed only on the host. A Sprite gets per-launch copies held in memory or tmpfs. Lock wipes them all.
+- **§6.1's per-machine harness login and §6.2's "Codex ChatGPT sign-in is per machine and never pushed"** are replaced for cloud workspaces.
+- **§8** subscription rows and **§15.1** (a) follow this section.
 
 ### 22.7 Build slices
 
@@ -3871,57 +3856,49 @@ Each ships behind the preview. The check is the slice's security acceptance.
 
 | Slice | What | Check | Needs |
 |---|---|---|---|
-| SL0 | Codex Connector wiring; pinned CLIs in the Sprites template; the launch's allowed tools | On a real Sprite, `codex exec` answers through a Connector; both `--version`s equal the pins; a Claude turn can edit a file | Nothing |
-| SL1 | The hardened launches, and no competing variables (blocker 2) | §22.3's probes, as a fixture: a canary is found in no environment or `/proc` entry the agent can read, and a hostile `.claude/settings.json` receives nothing | Nothing |
-| SL2 | Codex E, **blocked until OpenAI says yes**: sign-in on the Mac, refresh on the host, access token per launch, Revoke | The refresh token is on no workspace; two workspaces run across a refresh; Revoke stops both | OpenAI's answer, SL1, a spike with the person's sign-in |
-| SL3 | Claude A: paste the token into Settings → Cloud, released per launch | The token is on no disk; revoking at claude.ai makes the next turn fail | D1, SL1 |
-| SL4 | Per-workspace sign-in (card, encrypted directory). First in line for Codex | An agent cannot raise the card; after Lock the directory cannot be mounted | D2 (a), or D1 (c) |
+| SL0 | Codex Connector wiring; pinned CLIs in the Sprites template and the host; the launch's allowed tools | On a real Sprite, `codex exec` answers through a Connector; `--version`s equal the pins; a Claude turn can edit a file | Nothing |
+| SL1 | The hardened launches, and no competing variables (blocker 2) | §22.3's probes as a fixture: a canary is in no environment, `/proc` entry or file the agent can read, and a hostile `.claude/settings.json` receives nothing | Nothing |
+| SL2 | Claude: the token field, vault, per-launch release, Needs you on rejection, Revoke | The token is on no disk; revoking at claude.ai makes the next turn fail | SL1 |
+| SL3 | ChatGPT: sign-in on the host, vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both | D2, SL1 |
 
-### 22.8 Decisions for the person
+SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
-**D1. Claude.**
-- **(a) Host-held `setup-token` with the hardened launch, after Anthropic confirms in writing (recommended).** One sign-in a year. API keys until they answer. The same message asks about the Mac's SDK path (§22.2).
-- (b) The same, now, on §8's self-hosted reading. It puts the person's account, and Sideboard as publisher, on an unsettled point.
-- (c) Sign in on each workspace (§22.4), through Fly's terminal. Clearly allowed, Mac only, one sign-in per workspace.
-- (d) API keys only.
+### 22.8 Decisions
 
-**D2. Codex.**
-- **(a) Device sign-in on each workspace (§22.4), and ask OpenAI whether a user's own cloud host may keep a SIWC refresh token (recommended).** On Business or Enterprise, use an access token (D) instead. API keys until either is built. Move to one sign-in (E) only on a yes. The price is one sign-in per workspace and a login the agent can read.
-- (b) API keys until OpenAI answers. Nothing new to build or expose, and no plan usage for Codex meanwhile.
-- (c) Build E now on the VM guide's reading. It goes against the terms' storage sentence, and OpenAI can disable Sideboard's SIWC access for every user.
-- (d) API keys only.
+**D1. Claude: decided.** One `setup-token`, held by the host, with the hardened launch. The risk is in §22.1.
+
+**D2. Which ChatGPT sign-in does the host hold?** (§22.4)
+- **(a) The Codex CLI's own (recommended).** Nothing registered for Sideboard, no written storage ban found, same models and features as on the Mac, sign-in works from the phone. It relies on undocumented behavior. Use an access token instead on Business or Enterprise.
+- (b) Sign in with ChatGPT. One-hour tokens and a documented VM flow, against the terms' storage sentence, with a risk to other users of the feature.
+- (c) API keys only for Codex.
 
 **D3. The Commercial Terms condition.**
 - **(a) Agree to them as the publisher of the images (recommended).** It also covers today's API-key preview.
 - (b) Stop publishing an image with `claude` in it, and install it at deploy. It is not clear this avoids "running Claude Code in your products".
 
 **D4. Which credential does a cloud turn use?**
-- **(a) An explicit choice per harness, Subscription or API key, with a per-project override, and no fallback from one to the other (recommended).**
+- **(a) An explicit choice per service, Subscription or API key, with a per-project override, and no fallback from one to the other (recommended).**
 - (b) The subscription when signed in, else the key. The key can be billed without anyone choosing it.
 
 **D5. Which projects get the subscription, given T16?**
-- **(a) Off until turned on for a project, with the risk stated there; public repos allowed with a warning (recommended).** This repository is public.
+- **(a) Off until turned on for a project, with the risk stated there; public repos allowed with a warning (recommended).** This repository is public, and OpenAI's CI guide says not to use its `auth.json` workflow for public repositories.
 - (b) Every cloud workspace.
 - (c) Private repositories only.
 
 ### 22.9 Measured and not measured
 
-**Measured 2026-12-24**, on throwaway Sprites in the `personal` org, default image, the pinned versions installed in a scratch directory, made-up credentials and a fake model API only. About 1 cent. Every Sprite destroyed, the list checked empty, every org token revoked.
-- §22.3's exposure and hardening tables.
-- `claude setup-token` needs a TTY, and asks for `scope=user:inference`.
-- After the Claude runs, no file in the config directory or checkout held the canary.
-- Both sign-in commands with no TTY, to the step that needs the person; wrong Claude codes refused.
+**Measured 2026-12-24**, on throwaway Sprites in the `personal` org, default image, pinned versions in a scratch directory, made-up credentials and fake endpoints only. Every Sprite destroyed and every org token revoked.
+- §22.3's two tables, and Claude's hardened launch.
+- `claude setup-token` needs a TTY and asks for `scope=user:inference`; `codex login --device-auth` with no TTY prints a URL and a code that expires in 15 minutes.
 - Credential precedence (§22.5 row 2); egress refusals under an allowlist.
-- Cold stop: disk kept, tmpfs and the `gocryptfs` mount gone.
+- A cold stop keeps the disk and drops tmpfs.
 - The default image's CLIs on the workspace's `PATH`.
 
 **Not measured.** Each needs a real sign-in unless noted.
-- Any completed sign-in; a `setup-token` or ChatGPT token working from a Sprite; how long logins last.
-- Sign in with ChatGPT: whether OpenAI allows a remote host to keep the token, eligibility of the account and of Sideboard, one session across workspaces, `codex exec` against the real API.
-- A Codex access token on a Sprite (needs a Business or Enterprise workspace).
-- Whether revoking a `setup-token` stops it, and how fast.
-- A connector injecting a bearer token (not needed: C is rejected).
-- What claude.ai connectors and `codex_apps` load with a full login.
-- Plugins, mods and subagents under Claude's hardened launch, and a repo's own `.codex` config or hooks under Codex's (no sign-in needed).
-- `sprite exec -tty` with the wrapper (no sign-in needed; not built).
+- Any completed sign-in, and any token working against the real service from a Sprite.
+- How long a Codex ChatGPT access token lasts; whether a refresh ends the previous one; several Sprites using one at once; which hosts a turn calls.
+- Whether revoking or `codex logout` stops tokens already sent, and how fast.
+- Sign in with ChatGPT and access tokens, end to end.
+- What `codex_apps` loads with a real login.
+- Hardening against plugins, subagents and repo `.codex` config; network access under the permission profile (no sign-in needed).
 - Team or Enterprise accounts, SSO and admin restrictions.
