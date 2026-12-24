@@ -4311,6 +4311,7 @@ The agent never works around the run with flyctl, the CLI, a vendor dashboard or
 
 **Design:** a two-part toggle, **This Mac | Cloud**, beside the project name, and no Where in the menu.
 - It shows only once cloud is set up: this stack's host is approved (`getCloudStatus` view `none`). A host that is approved but unreachable keeps the toggle, and Create says why it failed.
+- From F13 the dialog opens on the project's default, which is Cloud (§26.9).
 - **Cloud hides Cowboy** (kept from today). Orchestration hides the toggle. The dialog opens on This Mac each time.
 - A project with no GitHub remote has Cloud disabled, with the reason.
 
@@ -4553,7 +4554,7 @@ It grants reading, and ownership where §18.4 lets a Lead own the chat. `adopt_c
 
 This replaces the order in §25.6 and §25.7. The C slices are as listed there, with the Lead's read in C2; the F slices are new.
 
-**C1 → F1 → F2 → C2 → C3 → F3 → F4 → F5 → F6 → F7 → F10 → F8 → F9 → F11.** Alongside, needing nothing from F1: C4, S2c, and **C8 then F12**, so the phone shows offline local work early. C5 and C6 follow C2 and C4, then C7. The phone (C8–C12) follows C2 and C3.
+**C1 → F1 → F2 → C2 → C3 → F3 → F4 → F5 → F6 → F7 → F10 → F8 → F9 → F13 → F11.** Alongside, needing nothing from F1: C4, S2c, and **C8 then F12**, so the phone shows offline local work early. C5 and C6 follow C2 and C4, then C7. The phone (C8–C12) follows C2 and C3.
 
 | Slice | What | Check |
 |---|---|---|
@@ -4567,8 +4568,9 @@ This replaces the order in §25.6 and §25.7. The C slices are as listed there, 
 | F8 | Terminals | Input, output and resize through the host; a sleep ends it and says so |
 | F9 | Push with the Mac off | One push per question, failure and finished turn, with no reply text in it |
 | F10 | Cloud to Mac | The worktree is on the pushed branch with the transcript; unpushed commits are named before the person confirms |
-| F11 | One Lead on the Mac or in the cloud (§26.6); needs F1, F2, C2, F4, F9, C10, C12, F12 and M2 | With a fake host. Quit, sleep and silence each hand over; a released cut turn continues and a silent one waits. An interrupted merge, send or post is not repeated, and a woken Mac turn runs no further tool. With the Mac cut off from the host, the cloud side refuses every risky action without the person's OK, and the two histories join once with nothing lost. An assistant with `cloud:write` can send to the Lead and cannot list, read or stop it; its message is marked and never queues for the Mac as the person's. A signed message queued for the Mac runs once; a cloud note, a forged item and a replayed one run nothing. The cloud side has no call into the Mac, no shell and no file tools, and both sides list the same All-projects servers. The cloud side fetches a public page with no repo, and a private or control address is refused. With the Mac silent, a non-read-only call by the cloud side or by a worker turn it starts is held under every mode, and that turn cannot push. Phone and Slack reach whichever side holds the role. Lock and Remove delete the cloud copy. With no cloud host, nothing changes |
+| F11 | **Decide first whether it is still needed (§26.9).** One Lead on the Mac or in the cloud (§26.6); needs F1, F2, C2, F4, F9, C10, C12, F12 and M2 | With a fake host. Quit, sleep and silence each hand over; a released cut turn continues and a silent one waits. An interrupted merge, send or post is not repeated, and a woken Mac turn runs no further tool. With the Mac cut off from the host, the cloud side refuses every risky action without the person's OK, and the two histories join once with nothing lost. An assistant with `cloud:write` can send to the Lead and cannot list, read or stop it; its message is marked and never queues for the Mac as the person's. A signed message queued for the Mac runs once; a cloud note, a forged item and a replayed one run nothing. The cloud side has no call into the Mac, no shell and no file tools, and both sides list the same All-projects servers. The cloud side fetches a public page with no repo, and a private or control address is refused. With the Mac silent, a non-read-only call by the cloud side or by a worker turn it starts is held under every mode, and that turn cannot push. Phone and Slack reach whichever side holds the role. Lock and Remove delete the cloud copy. With no cloud host, nothing changes |
 | F12 | Offline local workspaces on the phone (§26.7); needs C8 only | With a fake host and the Mac stopped: the phone lists local projects, workspaces and chats, marked offline with last seen, with their open questions. Canaries in a transcript, preview, error, file, diff and command are in no frame and nowhere on the host. A queued message and answer run once on return; a forged, replayed or changed one, or one from a removed phone, runs nothing; one over 24 hours old asks; an answer to a closed question is not applied and the phone is told. Archive and delete remove the entry and its queue. Lock clears host and phone. An assistant, on a connector of either host, and a cloud agent cannot read it. With no cloud host, nothing is sent |
+| F13 | Cloud by default (§26.9); needs the slices and the real deploy in its gate | The gate's six conditions are recorded as met. With no host, nothing changes. With one, the dialog, the phone and `create_workspace` without `host` choose Cloud, except for the named reasons, which are shown. A project set to This Mac stays there; a repo setting cannot set it. An unreachable or locked host never falls back to the Mac. Existing local workspaces do not move |
 
 ### 26.6 One Lead, on the Mac or in the cloud (F11)
 
@@ -4584,6 +4586,8 @@ This replaces the order in §25.6 and §25.7. The C slices are as listed there, 
 - The cloud is optional. With no cloud host, the Lead is just the Mac's Lead, and nothing is synced.
 
 It needs the runner (F1) and Sideboard's tools (F2) in the cloud first.
+
+**To decide before F11 is built (§26.9):** with cloud as the default for workspaces, the Lead could simply live in the cloud instead. That loses its direct use of the Mac without approvals.
 
 **Who holds the role.** The cloud host keeps one Lead lease with a number that rises at each handover. The Mac renews it every 30 seconds, and it expires after 90. The host refuses anything carrying an old number. The cloud takes over in one of two ways, and they differ:
 
@@ -4763,3 +4767,45 @@ That needs open egress on the Lead's machine. A cloud workspace reaches allowlis
 | Assistants get no transcripts before S4 (§17.2), but the Lead's history quotes cloud replies and the Mac connector serves that history | **Not fixed** |
 | Planted text in the cloud can send what the history quotes out with the Lead's web fetch | **Decided and accepted:** web fetch is on |
 | Under cover the Lead lacks Chrome, Linear, AbleTime, Slack posting and, until designed, GitHub tools, and Brightsy if its hosted server does not connect | **Not fixed**, so "the person does not know where it runs" is only partly true |
+
+### 26.9 Cloud by default (F13)
+
+**Status: decided by the person on 2026-12-24; design only.** They asked what would happen if every workspace were in the cloud and the desktop only did Mac-specific things. The advice was: make cloud the default once it works well, not the only option. They said "that makes sense, do that".
+
+- **No cloud host:** everything stays on the Mac, as today.
+- **With a host:** new workspaces default to **Cloud**, from the dialog, the phone and agents. **This Mac** is a choice for each workspace, and a project can make it its default.
+- **Existing local workspaces stay where they are.** Nothing is moved. A new chat or a review in a workspace runs where that workspace is.
+
+**Choosing.** The New workspace toggle (C1) opens on the project's default, not always on This Mac (§25.1). `create_workspace` without `host` takes that default, and its result says where it went and why.
+
+**A project's default** is a person's setting in the app: **New workspaces: Cloud | This Mac**. It is not read from the repo's own settings, so a repo cannot move agents onto the Mac.
+
+**When the default is This Mac even with a host.** These follow from what was set up or asked for, and the dialog or result names the reason:
+
+- the project is set to This Mac, or has no GitHub remote the cloud can clone;
+- the source exists only on the Mac (an unpushed branch, uncommitted files);
+- the chosen harness has no cloud sign-in (anything but Claude or Codex, or one not signed in);
+- **Cowboy**, which works in the main checkout.
+
+A passing failure is different. If the host is unreachable or locked, or the budget has stopped it, **nothing falls back to the Mac by itself**: the Mac holds the person's files, and moving there is their choice. The dialog says why and offers This Mac. An agent gets the error and asks.
+
+**Work a cloud workspace cannot do:** Xcode and simulator builds, desktop app testing, the person's signed-in Chrome, computer use, local or uncommitted files, `localhost` and local-program MCP servers.
+
+- Known beforehand: pick This Mac, or set the project to it (an iOS app, for one).
+- Found midway: the agent says so and asks. The person uses **Bring to this Mac** (F10), which takes the pushed branch and the transcript. An agent never moves itself.
+- With the Mac asleep, that work waits. The cloud side of the Lead cannot create a Mac workspace; it leaves a note (§26.6).
+
+**What the default sends up.** With no choice made, a new workspace's project now goes to the cloud: the pushed branch and **all its env files** (§25.5).
+
+**The gate.** The default does not flip until each of these is true. The results are recorded here, and the person says go.
+
+1. F1 to F10, C1 to C7, C10 to C12, S2c, M2, SL2, SL3 and the GitHub half of S4 are built and pass their checks.
+2. A cloud workspace starts from everything a local one does: a new branch, an existing branch, a PR, and an issue or ticket. Today it refuses tickets and PRs.
+3. Every row of §26.2 is closed, or named in §26.4 with its reason.
+4. A real deploy, on a person's own Fly account with real subscriptions: for Claude and for Codex, from the desktop and the phone, create from an issue, edit, run tests, answer a question, open a PR, review, approve the merge and archive. One run has the Mac asleep from create to PR.
+5. Fourteen days and at least 20 workspaces of real work there, with no lost transcript, no turn run twice and no workspace needing a hand repair. The median new workspace gives its first reply within 90 seconds. (These numbers are proposed; the person can change them.)
+6. At the running cap (`max_running`, 3 by default) a new workspace waits and then starts by itself, instead of being refused. Month-to-date cost is shown, and a budget stop says why.
+
+On each person's machine, the flip applies once their own host is approved, signed in and connected to the project's repo.
+
+**F11, to decide before it is built.** With cloud as the default, the handoff of §26.6 may be unnecessary: the Lead could simply live in the cloud. That would drop the lease, the joining of histories and the split brain (T14a). **What would be lost:** the Lead's direct use of the Mac's shell, files and tools without approvals (the Mac would again do nothing for it without the person's OK), and a Lead that works when the Mac has no internet. §26.6 stays in the design until the person decides.
