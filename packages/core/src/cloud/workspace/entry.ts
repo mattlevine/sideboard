@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Resolver } from 'node:dns/promises';
+import { EgressAudit } from './egress-audit.js';
 import { postAudit, type HostTarget } from './host-link.js';
 import { flyResolver, startSniProxy, type EgressDecision } from './sni-proxy.js';
 import { startStubDns, type DnsDecision } from './stub-dns.js';
@@ -123,20 +124,14 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
   const { boot, pin, token, bootKey } = readBoot();
   const allow = boot.egressAllow;
   const router = target(boot, pin, bootKey);
-  const pending: { event: string; data: Record<string, unknown> }[] = [];
-  const flush = () => {
-    if (pending.length === 0) return;
-    const batch = pending.splice(0, 50);
-    void postAudit(router, token, batch).catch(() => {});
-  };
-  setInterval(flush, 2000).unref();
+  const audit = new EgressAudit((batch) => postAudit(router, token, batch));
   const onDns = (d: DnsDecision) => {
     console.log(`dns ${d.answer} ${d.type} ${d.name}`);
-    if (d.answer !== 'sentinel' && d.answer !== 'empty') pending.push({ event: 'dns-refused', data: { name: d.name.slice(0, 200), type: d.type, answer: d.answer } });
+    audit.dns(d);
   };
   const onEgress = (d: EgressDecision) => {
     console.log(`egress ${d.allowed ? 'allow' : 'refuse'} ${d.port} ${d.host} ${d.reason}`);
-    if (!d.allowed) pending.push({ event: 'egress-refused', data: { host: d.host.slice(0, 200), port: d.port, reason: d.reason } });
+    audit.egress(d);
   };
   const resolvers = (process.env.SIDEBOARD_WS_RESOLVERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   const dns = await startStubDns({ host: STUB_V4, port: 53, allow: () => allow, onQuery: onDns });
@@ -150,12 +145,14 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
     machineToken: token,
     onDecision: onEgress,
   });
+  const timer = setInterval(() => void audit.flush(), 2000).unref();
   console.log('egress ready');
   return {
     close: async () => {
-      flush();
+      clearInterval(timer);
       await proxy.close();
       await dns.close();
+      await audit.flush();
     },
   };
 }
