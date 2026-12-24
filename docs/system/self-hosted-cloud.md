@@ -595,6 +595,15 @@ The relay change is that a `cloud` device may hold an `mcp_hosts` row. Dev previ
 - **Codex ChatGPT sign-in is per machine and never pushed** (§8).
 - **§23 (proposed 2026-12-24) replaces "defaults to off" for registered MCP servers:** they are shared with the cloud unless turned off.
 
+**Local servers stay on the Mac (as built, slice M1, approved 2026-12-24).** A server at `localhost` or on a private network is reachable only from the Mac; on the cloud host the same address would name the host's own loopback or network (`cloud/mcp-address.ts`).
+- The Mac does not offer, sign in for or push one. That covers a private IP literal, a single-label name, `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan`, a name that resolves to a private address on the Mac, and a sign-in endpoint at any of these.
+- The Mac resolves the name again when a push is sent, including one replayed from the outbox after a reconnect or restart. Only a public answer sends it. A failed lookup is not one, so a chosen server waits, across restarts, and is looked up again with backoff (2 s doubling to 60 s). That also holds a later edit of a pushed server, a narrower scope included; Revoke still works.
+- The second (cloud) sign-in applies the same policy before it starts and at discovery: the server, the authorization server, every endpoint its metadata names, and the page the browser opens must resolve publicly, and each request, redirects included, connects only to a checked address. Where the browser is redirected after that is outside Sideboard's control. A local sign-in on this Mac is unchanged.
+- The host refuses one at push and again when it reads its vault (audit `mcp-server-refused`), so an item stored before M1 reaches no launch.
+- The host's requests to a server and its authorization server connect only to public addresses, checked on the address the socket connects to, and follow no redirect.
+- A server already pushed and then moved to a local address keeps its old public copy on the host until it is revoked.
+- Known gap: when the host reads its vault it judges an address by its text. A stored server whose name now resolves privately is still listed in launches, and its connection is refused.
+
 ### 6.3 Revoke and rotation
 
 Revoke works from the Mac (Settings → Cloud → Secrets) and from the phone (directly to the cloud host, without the Mac). A Mac-side revoke made while the cloud host is unreachable waits and shows as pending.
@@ -711,6 +720,13 @@ This doc does not settle which reading applies. **Decided 2026-12-14 (§15): the
 - the risk is stated on the approval sheet;
 - API keys recommended for fleets;
 - the hosted rule (per-machine sign-in) as the fallback, which needs no design change.
+
+### 8.1 Harness launches (as built, slices SL0 and SL1, approved 2026-12-24)
+
+- **Pinned CLIs.** `cloud/harness-pins.ts` names one `claude` and one `codex` version. The two Dockerfiles, the Sprites template and the host Sprite install those, and the Sprites setups stop unless each CLI reports its pin. While a template is prepared its network allows the OS package mirrors and `registry.npmjs.org`, and it goes back to deny-all whether the setup works or not.
+- **Permissions match the Mac.** The Mac resolves the chat's autonomy as it does for a local chat and sends it with the create. The host writes it into the workspace's boot, and `workspace/harness-launch.ts` turns it into the Mac's permission mode, sandbox and pre-approved tools. A create that names none (an assistant connector on the host) takes this Mac's default autonomy. The owner Mac sends that default as a `mac-defaults` operation when it connects and when the setting changes; only the owner Mac can, and one chat's or one create's own choice never changes it. Until the host has heard it, such a create gets Default permissions, as does a workspace whose boot names no mode. The host stores the result with the workspace and on the machine's labels; recovery reuses it. Plan mode is refused.
+- **Claude.** Every cloud launch sets `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so a repo's settings file cannot move the model endpoint. A launch with `CLAUDE_CODE_OAUTH_TOKEN` carries no `ANTHROPIC_*`, `OPENAI_*`, `CODEX_API_KEY` or `CLAUDE_CODE_USE_*`.
+- **Codex** reads `CODEX_API_KEY` and `-c openai_base_url`, not `OPENAI_API_KEY` or `OPENAI_BASE_URL`, so the launch passes both its way. Only a Connector's route goes on the command line. A project's own `OPENAI_BASE_URL` is not passed to Codex, and then `OPENAI_API_KEY` is not renamed for it either, so that key never goes to OpenAI.
 
 ## 9. CLI, config, versioning, Settings
 

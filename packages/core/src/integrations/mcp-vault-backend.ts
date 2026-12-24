@@ -27,6 +27,8 @@ import {
 export interface VaultBackend {
   /** `mac` or `cloud`: keys in-flight refreshes, so two hosts' grants never share one. */
   readonly id: string;
+  /** How this host reaches a server and its authorization server; unset: `fetch`. The cloud host's refuses local and private addresses. */
+  readonly fetch?: typeof fetch;
   /** Every registered server (records carry key names and versions, never values). */
   list(): McpServerRecord[];
   /** Called after every change to the list or to a server's credentials. */

@@ -1,3 +1,4 @@
+import type { Autonomy } from '../../types/thread.js';
 import { LABELS } from '../fly/fly-workspaces.js';
 import { isWorkspaceId } from '../workspace/wire.js';
 import type { WorkspacePoolManager } from './host-pool.js';
@@ -23,6 +24,8 @@ export type AdoptEntry = {
   project: string;
   repo: string;
   branch: string;
+  /** From the machine's label: the mode its workspace was made with, for a later recovery. */
+  autonomy?: Autonomy;
   volumeId: string | null;
   opId: string | null;
   tokenHash: string;
@@ -49,7 +52,7 @@ export function parseAdoptEnv(raw: string | undefined): AdoptList | null {
     if (!machineId || !workspaceId || !isWorkspaceId(workspaceId) || !tokenHash || !by) throw new Error(`${ADOPT_ENV}: a machine entry is malformed`);
     // An automatic adoption needs a verified chain (§18.5): anything else is by hand.
     if (by === 'inventory' && result !== 'verified') throw new Error(`${ADOPT_ENV}: only a verified recovery adopts from the inventory`);
-    machines.push({ machineId, workspaceId, project: str(m.project) ?? '', repo: str(m.repo) ?? '', branch: str(m.branch) ?? '', volumeId: str(m.volumeId, 64), opId: str(m.opId, 128), tokenHash, by });
+    machines.push({ machineId, workspaceId, project: str(m.project) ?? '', repo: str(m.repo) ?? '', branch: str(m.branch) ?? '', ...(m.autonomy === 'full' || m.autonomy === 'default' ? { autonomy: m.autonomy } : {}), volumeId: str(m.volumeId, 64), opId: str(m.opId, 128), tokenHash, by });
   }
   return { result, bundleHash: v.bundleHash!, machines, ...(v.pending === true ? { pending: true } : {}) };
 }
@@ -87,6 +90,7 @@ export async function adoptMachines(pool: WorkspacePoolManager, list: AdoptList 
       tokenHash: a.tokenHash,
       repo: a.repo,
       branch: a.branch,
+      ...(a.autonomy ? { autonomy: a.autonomy } : {}),
       title: (a.repo || 'Cloud workspace').slice(0, 200),
       volumeId: a.volumeId,
       createdAt: pool.now(),

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { VaultBackend } from '../../integrations/mcp-vault-backend.js';
 import type { McpServerRecord } from '../../store/mcp-servers.js';
 import type { McpOAuthErrorKind, McpOAuthWriteExpect, McpServerOAuthSecrets } from '../../store/mcp-servers-oauth.js';
+import { localMcpItemReason, publicOnlyFetch } from '../mcp-address.js';
 import { parseCloudMcpServerValue, type CloudMcpPolicy, type CloudMcpServerValue, type McpGrantSecrets } from '../mcp-item.js';
 import type { CloudHostStore, HostMcpGrant, Vault, VaultItem } from './host-store.js';
 
@@ -17,6 +18,9 @@ import type { CloudHostStore, HostMcpGrant, Vault, VaultItem } from './host-stor
  *   in `vault.mcp.grants`, so the Mac's grant and this one never share a
  *   rotating refresh token. A later push with a new sign-in replaces it; a
  *   push without one (a header change) keeps it.
+ * - **Local and private addresses** (M1, §23.4) are refused: a stored item
+ *   that names one is never listed, launched or refreshed, and every request
+ *   this host makes for a server goes to a public address or not at all.
  * - **Policy** (`vault.mcp.policy`) is set by the person's devices: a server's
  *   on/off switch, tool list and marks, and each project's `mcp-write` mode.
  *
@@ -28,7 +32,8 @@ const EMPTY_POLICY: CloudMcpPolicy = { servers: {}, projects: {} };
 
 type Server = { item: VaultItem; value: CloudMcpServerValue; record: McpServerRecord; grant: CurrentGrant | null };
 type CurrentGrant = { secrets: McpGrantSecrets; version: string; state: 'connected' | 'needs-auth'; basedOn: number };
-type Loaded = { servers: Map<string, Server>; policy: CloudMcpPolicy };
+type Refused = { id: string; version: number; reason: string };
+type Loaded = { servers: Map<string, Server>; policy: CloudMcpPolicy; refused: Refused[] };
 
 /** The version name of a grant as pushed (before this host refreshed it). */
 function pushedVersion(item: VaultItem): string {
@@ -112,6 +117,7 @@ export function adoptPushedMcpGrants(vault: Vault, stored: string[], now: number
 
 export class CloudVaultBackend implements VaultBackend {
   readonly id = 'cloud';
+  readonly fetch: typeof fetch = (input, init) => publicOnlyFetch(input as string | URL, init);
   private cache: Loaded | null = null;
   private readonly listeners = new Set<(servers: McpServerRecord[]) => void>();
 
@@ -136,11 +142,18 @@ export class CloudVaultBackend implements VaultBackend {
     }
     const policy = vault.mcp?.policy ?? EMPTY_POLICY;
     const servers = new Map<string, Server>();
+    const refused: Refused[] = [];
     for (const item of vault.items) {
       if (item.kind !== 'mcp') continue;
       const value = parseCloudMcpServerValue(item.value);
       if (!value || item.id !== `mcp:${value.serverId}`) continue;
       const grant = currentGrant(item, value, vault.mcp?.grants?.[value.serverId]);
+      // An item stored before this rule, or by an older Mac: kept in the vault (revoke and Lock still reach its grant), never used.
+      const why = localMcpItemReason({ ...value, ...(grant ? { grant: grant.secrets } : {}) });
+      if (why) {
+        refused.push({ id: item.id, version: item.version, reason: why });
+        continue;
+      }
       const record: McpServerRecord = {
         id: value.serverId,
         name: value.name,
@@ -163,12 +176,17 @@ export class CloudVaultBackend implements VaultBackend {
       };
       servers.set(value.serverId, { item, value, record, grant });
     }
-    this.cache = { servers, policy };
+    this.cache = { servers, policy, refused };
     return this.cache;
   }
 
   list(): McpServerRecord[] {
     return [...this.load().servers.values()].map((s) => s.record);
+  }
+
+  /** Stored servers this host will not use, and why. */
+  refused(): Refused[] {
+    return this.load().refused;
   }
 
   /** The policy the person's devices set. */

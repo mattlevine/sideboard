@@ -1,6 +1,10 @@
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { MCP_HOSTNAME } from '../workspace/wire.js';
 import type { AddressInfo } from 'node:net';
+import { exemptMcpHostsForTests } from '../mcp-address.js';
+
+// These upstreams stand in for servers on the internet, but listen on loopback, which a cloud host otherwise refuses (M1).
+exemptMcpHostsForTests(['127.0.0.1']);
 
 /**
  * A remote MCP server for the S3 checks (docs/system/self-hosted-cloud.md

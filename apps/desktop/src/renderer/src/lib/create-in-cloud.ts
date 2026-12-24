@@ -21,6 +21,8 @@ export async function createInCloud(input: {
   attachments: number;
   /** Plan mode: the cloud harness runs without it, so a cloud create refuses rather than drop it. */
   planMode?: boolean;
+  /** The dialog's autonomy, as a create on this Mac would use it. */
+  autonomy?: 'default' | 'full';
 }): Promise<CloudCreateOutcome> {
   const { selection } = input;
   if (input.planMode) return { ok: false, error: CLOUD_NO_PLAN };
@@ -37,6 +39,7 @@ export async function createInCloud(input: {
       ...(selection && 'title' in selection && selection.title ? { title: selection.title } : {}),
       ...(input.prompt.trim() ? { prompt: input.prompt.trim() } : {}),
       agent: input.agent,
+      ...(input.autonomy ? { autonomy: input.autonomy } : {}),
       attachments: input.attachments,
     });
     return made.ok ? { ok: true, notice: made.note ? `${CLOUD_CREATED_NOTICE} ${made.note}` : CLOUD_CREATED_NOTICE } : { ok: false, error: made.reason };

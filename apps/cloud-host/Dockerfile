@@ -19,6 +19,11 @@ RUN pnpm --filter @sideboard-ai/core build && pnpm --filter @sideboard-ai/cloud-
  && pnpm --filter @sideboard-ai/cloud-host deploy --prod /out
 
 FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
+# The pinned harness CLIs (packages/core/src/cloud/harness-pins.ts), as the workspace image has them.
+# HARNESSES=0 leaves them out of the test image.
+ARG HARNESSES=1
+ARG CLAUDE_CODE_VERSION=2.1.347
+ARG CODEX_VERSION=0.177.4
 ENV NODE_ENV=production
 ENV SIDEBOARD_CLOUD_DATA_DIR=/data
 RUN groupadd --system --gid 10001 sideboard \
@@ -34,6 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends sudo \
  && useradd --system --uid 10004 --gid connector --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin connector \
  && printf '%s\n' 'Defaults!/usr/local/bin/sideboard-connector-launch closefrom_override' 'Defaults!/usr/local/bin/sideboard-connector-launch !requiretty' 'sideboard ALL=(root) NOPASSWD: /usr/local/bin/sideboard-connector-launch ""' > /etc/sudoers.d/sideboard-connector \
  && chmod 0440 /etc/sudoers.d/sideboard-connector && visudo -cf /etc/sudoers.d/sideboard-connector
+RUN if [ "$HARNESSES" = "1" ]; then npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" && npm cache clean --force; fi
 COPY --chown=root:root --chmod=0755 apps/cloud-host/connector-launch.sh /usr/local/bin/sideboard-connector-launch
 COPY --from=build /out /app
 WORKDIR /app
