@@ -315,7 +315,7 @@ export class ChildTurnWakes {
     const target = reportTargetOf(worker, this.find);
     if (!target) return;
     const label = childWorktreeLabel(worker, target.via);
-    const news = doneWhenNews(label, check);
+    const news = doneWhenNews(label, check, worker.worktreePath);
     if (!news) return;
     const wake: WakeNotice[] = [
       {
