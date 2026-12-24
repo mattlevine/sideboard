@@ -138,6 +138,8 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T14a | The Mac and the cloud both act as the Lead | **F11** | One lease with a rising number; the host refuses an old one; actions recorded before Sideboard's tools act; with the Mac silent the cloud holds risky actions. **Accepted:** a shell command cut off by sleep, and what an offline Mac does with its own internet access |
 | T14b | Text planted in something the cloud side read reaches the Mac's Lead through the shared history or memory, and it acts with its shell and files | **F11** | The cloud side has no call into the Mac; cloud text is labeled; memory changes made there show with Undo. **Accepted** |
 | T14c | A compromised cloud host writes into the history or the queue the Mac fetches | **F11** | The queue starts a turn only from a device-signed message of the person, once. History from the cloud is labeled. **Not prevented:** a model may still follow it |
+| T14d | With the Mac silent, the cloud side gets a worker to do what it may not do itself | **F11** | The host holds the launch of every turn that side starts: asks before non-read-only MCP calls, a read-only GitHub token, no steer. **Accepted:** raw keys in the workspace, web fetch, turns already running |
+| T14e | An outside assistant's text reaches the one Lead, or its cloud workspace passes for the Lead's | **C2**; residue **open** | The desktop records who asked; only the verified Lead is Lead-started. **Not prevented:** writes to the Lead's chat through the Mac connector, or into a chat the Lead may read (§26.8) |
 | T15 | Local work's names, branches, states and open questions, also of projects not enabled for the cloud, are read from the cloud host or the Fly account | **F12** | No transcripts, files or diffs; one current copy, outside journal and audit; deleted with archive, delete and Lock; the person is told in setup. **Accepted:** whoever controls the Fly account or the host can read it, and titles and questions can quote code |
 | T15a | A queued message or answer for an offline Mac is forged, replayed, sent by a removed phone, or lands on a changed question | **F12** | Signed by the phone and checked by the Mac; once by id; removed devices dropped; an answer is bound to its question; over 24 hours asks. **Accepted:** a compromised host can show a false directory, or delay or drop an item |
 
@@ -1930,7 +1932,7 @@ When the Mac sleeps, that connector is gone. This section puts a connector on th
 
   It cannot mint tokens, widen a scope, answer a consent or reach the vault.
 - **Off by default.** Turned on in Settings → Cloud → Assistants, or with `sideboard cloud assistants on`, which is human-only.
-- **One connector per host.** "Sideboard (cloud)" is always on, and "Sideboard (Mac)" is on while the Mac is awake. Each serves only its own host's workspaces. See §17.7 for a later combined design.
+- **One connector per host.** "Sideboard (cloud)" is always on, and "Sideboard (Mac)" is on while the Mac is awake. Each serves only its own host's workspaces, except that the Mac's can also start a cloud one. See §17.7 for a later combined design, and §26.8 for the Lead and offline local workspaces.
 
 ### 17.2 Tools and response shapes
 
@@ -3925,7 +3927,7 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
 ### 23.1 The rule
 
-- **Shared by default.** A server connected in the desktop app is available to the person's cloud workspaces, with the same project scope. There is no "Also in my cloud" switch to turn on. This replaces §6.2's off-by-default rule **for MCP servers only**; environment, connector and CLI keys are unchanged.
+- **Shared by default.** A server connected in the desktop app is available to the person's cloud workspaces (not to the Lead, §26.8), with the same project scope. There is no "Also in my cloud" switch to turn on. This replaces §6.2's off-by-default rule **for MCP servers only**; environment, connector and CLI keys are unchanged.
 - **Off when wanted.** Each server has **Use in cloud workspaces**, on by default. The Mac stores that choice, so a server turned off is never sent, even if it was turned off before a host existed. Turning it off removes it from the host and revokes the host's sign-in.
 - **Kept in step.** Removing or disabling a server on the Mac removes it from the host. An edit is synced, as today (`watchCloudMcpServers`).
 - **The ask before destructive calls stays.** `mcp-write` defaults to **ask**, and a tool the broker has not listed counts as destructive (§13, S3).
@@ -4379,7 +4381,7 @@ Order, with the runner slices ahead of C2, is in §26.5.
 | Slice | What | Check |
 |---|---|---|
 | C1 | The This Mac \| Cloud toggle | No toggle with no cloud set up or the host unapproved; with it approved, Cloud hides Cowboy and creates in the cloud; the menu has no Where |
-| C2 | **The cloud chat view, and the Lead's read** (§26.3) | Against the fake stack: open from Needs you, read, send, stop, answer, page back; offline shows cached pages; opening a stopped workspace does not wake it. The Lead reads a chat it started and one handed to it. An assistant-started chat and a public-fork chat are refused, also after `adopt_chat`, offer no **Give to Lead**, and leave no pages on the Mac's disk. Any other chat's read is refused, and a canary in a chat not handed over is in no Lead prompt or tool result |
+| C2 | **The cloud chat view, and the Lead's read** (§26.3) | Against the fake stack: open from Needs you, read, send, stop, answer, page back; offline shows cached pages; opening a stopped workspace does not wake it. The Lead reads a chat it started and one handed to it. An assistant-started chat (from either connector), one with an unknown starter and a public-fork chat are refused, also after `adopt_chat`, offer no **Give to Lead**, and leave no pages on the Mac's disk. Any other chat's read is refused, and a canary in a chat not handed over is in no Lead prompt or tool result |
 | C3 | Sidebar rows and **Group by → Where** (needs C2) | A cloud workspace is under its project with the icon and no sub-level; Where splits the two; a click opens C2; an unmatched repo has its own heading |
 | C4 | Project files | For each of the four cases the set equals `resolveFilesToCopy`'s; `../`, a symlink out, and `settings.local.toml` are refused; taint is written before delivery; a phone create with the Mac off gets the last copy; an unmarked Environment key still does not arrive; Lock empties the host's copy |
 | C5 | `scripts.setup` and its log (needs C2, C4) | Runs once, after the clone and before the first turn; the log is readable; failure and timeout still let the turn run; a rebuild runs it again and a restart does not; its environment holds no sign-in |
@@ -4512,7 +4514,7 @@ The person: "the lead agent should be able to read cloud agents". They answered 
 - a chat an outside assistant started (`connector:<grant>`);
 - a chat from a public fork: a workspace checked out from a PR or branch whose head is in another repository, or a Fork to cloud (§20) of a PR in a public repository. If the host cannot tell, it counts as one.
 
-The cloud host records who started the chat and where its checkout came from, at creation, from the operation's principal and from GitHub, never from the agent. Neither record changes, so adopting or handing over lifts no exclusion.
+The cloud host records who started the chat and where its checkout came from, at creation, never from the agent. Who started it comes from the desktop or the phone in the signed operation (§26.8), and the checkout's source from GitHub. Neither record changes, so adopting or handing over lifts no exclusion.
 
 **Hand-off is the person's act**, one of two:
 
@@ -4562,8 +4564,8 @@ This replaces the order in §25.6 and §25.7. The C slices are as listed there, 
 | F8 | Terminals | Input, output and resize through the host; a sleep ends it and says so |
 | F9 | Push with the Mac off | One push per question, failure and finished turn, with no reply text in it |
 | F10 | Cloud to Mac | The worktree is on the pushed branch with the transcript; unpushed commits are named before the person confirms |
-| F11 | One Lead on the Mac or in the cloud (§26.6); needs F1, F2, C2, F4, F9, C10, C12 and F12 | With a fake host. Quit, sleep and silence each hand over; a released cut turn continues and a silent one waits. An interrupted merge, send or post is not repeated, and a woken Mac turn runs no further tool. With the Mac cut off from the host, the cloud side refuses every risky action without the person's OK, and the two histories join once with nothing lost. A signed message queued for the Mac runs once; a cloud note, a forged item and a replayed one run nothing. The cloud side has no call into the Mac and no shell. Phone and Slack reach whichever side holds the role. Lock and Remove delete the cloud copy. With no cloud host, nothing changes |
-| F12 | Offline local workspaces on the phone (§26.7); needs C8 only | With a fake host and the Mac stopped: the phone lists local projects, workspaces and chats, marked offline with last seen, with their open questions. Canaries in a transcript, preview, error, file, diff and command are in no frame and nowhere on the host. A queued message and answer run once on return; a forged, replayed or changed one, or one from a removed phone, runs nothing; one over 24 hours old asks; an answer to a closed question is not applied and the phone is told. Archive and delete remove the entry and its queue. Lock clears host and phone. An assistant and a cloud agent cannot read it. With no cloud host, nothing is sent |
+| F11 | One Lead on the Mac or in the cloud (§26.6); needs F1, F2, C2, F4, F9, C10, C12 and F12 | With a fake host. Quit, sleep and silence each hand over; a released cut turn continues and a silent one waits. An interrupted merge, send or post is not repeated, and a woken Mac turn runs no further tool. With the Mac cut off from the host, the cloud side refuses every risky action without the person's OK, and the two histories join once with nothing lost. A signed message queued for the Mac runs once; a cloud note, a forged item and a replayed one run nothing. The cloud side has no call into the Mac, no shell, no file tools and no MCP servers. With the Mac silent, a worker turn it starts is refused a non-read-only MCP call under every project mode, and a push. Phone and Slack reach whichever side holds the role. Lock and Remove delete the cloud copy. With no cloud host, nothing changes |
+| F12 | Offline local workspaces on the phone (§26.7); needs C8 only | With a fake host and the Mac stopped: the phone lists local projects, workspaces and chats, marked offline with last seen, with their open questions. Canaries in a transcript, preview, error, file, diff and command are in no frame and nowhere on the host. A queued message and answer run once on return; a forged, replayed or changed one, or one from a removed phone, runs nothing; one over 24 hours old asks; an answer to a closed question is not applied and the phone is told. Archive and delete remove the entry and its queue. Lock clears host and phone. An assistant, on a connector of either host, and a cloud agent cannot read it. With no cloud host, nothing is sent |
 
 ### 26.6 One Lead, on the Mac or in the cloud (F11)
 
@@ -4587,7 +4589,7 @@ It needs the runner (F1) and Sideboard's tools (F2) in the cloud first.
 
 When the Mac checks in again, the cloud side finishes its current tool call and stops, and the Mac takes the role. Phone and Slack messages go to whichever side holds it. It is one chat everywhere, with a small note of where it is running.
 
-**The cloud side.** F1's runner on its own Sprite, never on the cloud host, which holds the vault. It has F2's tools and the orchestrator profile in an empty directory: **no shell, no file editing and no credentials of its own.** Every action goes through Sideboard's tools and the host's broker, so the host can refuse it. It reads cloud chats under §26.3, with the same two exclusions, enforced by the host. It runs Claude or Codex on the person's subscription (§22); if the Mac's Lead uses another harness, the person picks one of the two for cover. The host wakes it for a message or an event and it stops when idle. It takes no `max_running` slot but counts against the monthly budget, so the 100% stop stops it too, and the phone says so.
+**The cloud side.** F1's runner on its own Sprite, never on the cloud host, which holds the vault. It has F2's tools and the orchestrator profile in an empty directory: **no shell and no file tools, and no credential it can read** beyond what the harness needs to run (§22). It gets none of the person's MCP servers (§26.8). Every action goes through Sideboard's tools, so the host can refuse it. It reads cloud chats under §26.3, with the same two exclusions, enforced by the host. It runs Claude or Codex on the person's subscription (§22); if the Mac's Lead uses another harness, the person picks one of the two for cover. The host wakes it for a message or an event and it stops when idle. It takes no `max_running` slot but counts against the monthly budget, so the 100% stop stops it too, and the phone says so.
 
 **What carries over, and what cannot.**
 
@@ -4627,7 +4629,7 @@ Returning starts no other turn by itself, apart from a wake from a cloud chat (�
 
 - **The Mac** keeps answering the person and local agents, with its own tools, and records actions locally. Cloud events do not reach it.
 - **The cloud side**, seeing only silence, holds risky actions for the person, who gets them on the phone. It still reads, answers, and sends to and stops cloud chats.
-- **Risky** means: merge or Land; push; opening, closing, reviewing or commenting on a PR or issue; posting to Slack or anywhere outside Sideboard; any MCP tool not declared read-only; deploy, publish or release; archiving, deleting or discarding work; creating a workspace or anything else that costs money; continuing the Mac's cut-off turn. A tool not yet classified counts as risky. The host enforces this.
+- **Risky** means: merge or Land; push; opening, closing, reviewing or commenting on a PR or issue; posting to Slack or anywhere outside Sideboard; deploy, publish or release; archiving, deleting or discarding work; creating a workspace or anything else that costs money; continuing the Mac's cut-off turn. A tool not yet classified counts as risky. The host enforces this, and holds the launch of every turn this side starts in a cloud worker (§26.8).
 - **A Mac that released the role and wakes offline** was reported gone, so the cloud side is not holding back. The Mac answers, but its risky Sideboard tools ask the person first and say the cloud may be acting. A shell command cannot be classified this way.
 
 **Joining the two histories.** Nothing is rewritten or dropped. When the Mac reconnects it uploads its part. The two parts are kept whole, in the order they started, each headed with where and when; they are not interleaved. A retried upload joins once. Actions both sides took on the same thing are listed for the person, and nothing is undone automatically. A question takes its first answer (§18.4). Memory changed on one side is taken; changed on both, the Mac's is kept and the cloud's is shown to the person. Each side's next turn gets the other's part.
@@ -4672,3 +4674,66 @@ Not from an offline workspace: permission prompts, plan approval, merge and git 
 **Who can read it.** The person's own enrolled devices, and from F11 the Lead's cloud side (names and states). Never assistants (§17) or cloud workspace agents. Lock deletes the directory and the queue on the host and clears the phone's copy.
 
 With the Mac reachable the phone uses the Mac's own list, as today. This needs a new host operation and a `stackProtocol` bump.
+
+### 26.8 The cloud MCP: outside assistants and shared connectors
+
+**Reviewed 2026-12-24, at the person's request, against the code and the design.** "The cloud MCP" is two different things: the MCP server that outside assistants connect to (§17), and the person's own MCP connectors, shared through the host (§23).
+
+#### Outside assistants
+
+There are **two connector addresses**, one per host, and that does not change (§17.1): **Sideboard (cloud)**, always on, and **Sideboard (Mac)**, on while the Mac is. The one Lead of §26.6 is one chat in Sideboard's own apps. An assistant still sees two places.
+
+| | Sideboard (cloud) | Sideboard (Mac), as built (`mcp/external-profile.ts`) |
+|---|---|---|
+| Offline local workspaces (§26.7) | **Nothing:** no list, names, questions or queue | Gone with the Mac |
+| Local workspaces while the Mac is on | Nothing | Its projects, chats, transcripts and diffs, and send, create, stop and archive with `sideboard:write` |
+| The Lead | **Cannot reach it.** The host never lists, reads, sends to, stops or archives the Lead's machine, or lists its held actions | **Can read it and write to it** (`get_chat`, `send_to_chat`), like any local chat |
+| Cloud workspaces | Its granted projects (§17.2) | Can start one (`create_workspace` with `host: "cloud"`) |
+
+**Why nothing from the directory.** The assistant is a vendor, not the person. A queued message runs on the Mac, unasked, because the person signed it, and an assistant has no such signature. The directory also holds every local project, while a grant covers chosen cloud projects (§17.2). Showing names to an assistant would be a new scope and a decision of its own.
+
+**§26.3's exclusion with one Lead.** It decides which **cloud chats** the Lead reads and is woken by. It does not keep assistant text out of the Lead:
+
+- Through the Mac connector an assistant writes straight into the Lead's chat, which F11 then syncs to the cloud.
+- A cloud assistant can send into a cloud chat the Lead started, whose reply the Lead reads.
+
+**A hole in the code, closed in the design.** A cloud workspace made through the Mac connector goes to the host as the Mac's own (`mcp/create-cloud-workspace.ts` sends no caller), so it would not count as assistant-started. **So the desktop records who asked, in the signed operation:** an outside assistant (the external profile, or a chat running as an outside orchestrator), the verified Lead, the person, or unknown. Only the verified Lead counts as Lead-started. An assistant's chat, and an unknown one, is never read. This is part of C2.
+
+#### Shared connectors, and the cloud side of the Lead
+
+**It gets none of them, the same as the Mac's Lead.** Orchestration chats are given no registered MCP servers today (`registeredMcpServersForThread` returns none for them), and on Claude none from the harness's own files or claude.ai. The host's broker gives the Lead's launches none. §23's sharing is for cloud workspaces.
+
+| The Mac's Lead has | The cloud side |
+|---|---|
+| Sideboard's orchestration tools | For cloud workspaces (F2, F4) |
+| Its local tools: shell, files, local workspaces, automations | Not there. They wait for the Mac |
+| GitHub issue and PR tools, on the Mac's `gh` sign-in | Only once the host serves them with the person's GitHub App (§24). Not designed |
+| Linear and AbleTime tools, on the Mac's sign-ins | **Missing.** §23 shares registered servers only |
+| Brightsy, when connected | **Missing** |
+| Chrome, computer use | **Missing** |
+| Posting to Slack | **Missing** until the Slack connection is designed on the host |
+
+Web search and fetch stay.
+
+**How risky calls are held.** The cloud side has no registered servers, so the hold is about its own Sideboard tools (§26.6) and about **what it can get a worker to do**. With the Mac silent, a send to a cloud worker would otherwise reach a shell, a GitHub token and the shared connectors. So **the host marks every turn started by a silent-cover Lead, and holds that turn's launch:**
+
+- the broker asks before any call whose tool is not declared read-only, or that the person marked destructive, whatever the project's mode says;
+- the launch gets a read-only GitHub token (to verify with the GitHub half of S4);
+- such a send queues and never steers a running turn.
+
+This is new to build (F11). Today the broker asks only for destructive calls (`toolDestructive`, `cloud/mcp-item.ts`): a write tool that does not say it is destructive runs unasked, and a project set to `allow` asks for nothing. A held call waits 10 minutes for the person, then fails. "Read-only" is the server's own claim.
+
+**What the hold does not stop:** raw keys in the workspace's environment (§2.5), which a shell can use; web fetch; and a turn that was already running.
+
+#### Gaps and contradictions
+
+| Found | State |
+|---|---|
+| §26.6 said the host holds any tool not declared read-only. The built broker holds destructive ones only | Fixed: held launches, built in F11 |
+| "The cloud holds off on anything risky" could be passed by asking a worker | Fixed for connectors and GitHub. Raw keys, web fetch and running turns **remain** |
+| §26.6 said the cloud side had no credentials of its own. It holds the model sign-in (§22) | Fixed: it has no shell and no file tools, so it cannot read it |
+| §26.3 keyed the exclusion on a cloud grant, and the Mac connector can start cloud workspaces | Fixed: the desktop records who asked (C2) |
+| Assistant text reaches the one Lead through the Mac connector, or through a chat the Lead started | **Not fixed.** The first is what `sideboard:write` on the Mac already grants. To close either: refuse assistant writes to the Lead and to chats it may read |
+| Assistants get no transcripts before S4 (§17.2), but the Lead's history quotes cloud replies and the Mac connector serves that history | **Not fixed** |
+| Planted text in the cloud can send what the history quotes out with a web fetch | **Not fixed.** To close it: no web fetch on the cloud side |
+| Under cover the Lead loses Linear, AbleTime, Brightsy, Slack posting and, until designed, GitHub tools | **Not fixed**, so "the person does not know where it runs" is only partly true |
