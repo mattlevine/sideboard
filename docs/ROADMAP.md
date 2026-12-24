@@ -6,7 +6,7 @@ Inputs: the code as it is today, 30 days of this Mac's chat history (`sideboard 
 
 Revised 2026-12-14 against Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (2026-12-08): give agents the goal, the reason, and what done looks like; remove structure the model no longer needs; keep what enforces a boundary or what measurement shows helps.
 
-Updated 2026-12-22 with what shipped on main through #669.
+Updated 2026-12-24 with what shipped on main through #674.
 
 ## What Sideboard should be
 
@@ -28,10 +28,10 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 
 | Part | Today | Best in class elsewhere |
 |-|-|-|
-| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs, Brief me on demand, guided setup; it answers its workers' plain questions; no email, and it does not act on reviews or Proof yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
-| 2. Any agent | Eight harnesses; quota failover by account or agent; cost per turn recorded; agent CLI versions in Settings, and Claude Code updates itself when idle (#667); no routing | Orca (27 harnesses, mid-chat switch), Emdash (34) |
-| 3. Anywhere | This Mac, kept awake by a connected phone. A self-hosted cloud preview (Settings → Advanced, off by default): `sideboard cloud` deploys a cloud host and workspaces on Fly Sprites in the person's own Fly account | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
-| 4. Proof | Before/after window capture on UI slices, a different harness reviews by default, pairs in the desktop Proof tab, on the phone with Approve and Send back, and on the draft PR (#543, #548, #559, #570) | Warp (agent video per change), Impeccable Loop |
+| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs (held while no Mac is online, #671), Brief me on demand, guided setup; it answers its workers' plain questions; no email, and it does not act on reviews or Proof yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
+| 2. Any agent | Eight harnesses; quota failover by account or agent; cost per turn recorded; every turn starts with time elapsed and spend, and what is left under a plan cap when one is set (#673); agent CLI versions in Settings, and Claude Code updates itself when idle (#667); no routing | Orca (27 harnesses, mid-chat switch), Emdash (34) |
+| 3. Anywhere | This Mac, kept awake by a connected phone. The relay holds Slack messages while no Mac is online (#671; not yet tried on the production relay with a sleeping Mac). A self-hosted cloud preview (Settings → Advanced, off by default): `sideboard cloud` deploys a cloud host and workspaces on Fly Sprites in the person's own Fly account | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
+| 4. Proof | Before/after window capture on UI slices, a different harness reviews by default, pairs in the desktop Proof tab, on the phone with Approve and Send back, and on the draft PR (#543, #548, #559, #570). A briefed PR gets one completion check against its Done-when, with the verdict on the Proof tab and phone; one left to the person is on Needs you (#666, #672) | Warp (agent video per change), Impeccable Loop |
 | 5. Attention | Needs you on desktop Home and phone, push alerts, dictation | Impeccable Loop (cards, draw, Touch ID), Orca Activity inbox |
 | 6. Triggers | Schedules, ticket-assigned, GitHub wakes, Slack, repo listeners; six separate systems | Orca Bots (Gmail, Calendar, webhooks, cloud-held) |
 | 7. Workbench | Editor, terminal, URL preview, Review tab, `attach` | Orca (embedded browser, annotations), Conductor / Kepler (multi-repo) |
@@ -67,7 +67,7 @@ A UI change carries before and after images or a recording of the window under t
 
 **Done when** a person approves or sends back a UI change from the phone without running it.
 
-**Shipped:** `computer_use` types and presses keys only into the window under test when it has focus, and says why a window capture failed (#661, 2026-12-20); a PR whose CI is still running reads pending, not CI failing (#662, 2026-12-20); each workspace PR gets one completion check against its brief's Done-when, a miss goes back to the worker at most twice, each recheck waits for the pushed head, and the verdict shows on the Proof tab (#666, 2026-12-22).
+**Shipped:** `computer_use` types and presses keys only into the window under test when it has focus, and says why a window capture failed (#661, 2026-12-20); a PR whose CI is still running reads pending, not CI failing (#662, 2026-12-20); each workspace PR gets one completion check against its brief's Done-when, a miss goes back to the worker at most twice, each recheck waits for the pushed head, and the verdict shows on the Proof tab (#666, 2026-12-22); the phone's Proof tab shows it too, and a PR still unmet after both send-backs is a Needs you row on desktop and phone, which the phone can send back (#672, 2026-12-23).
 
 ### 5. Unhobble the harness (done 2026-12-20)
 
@@ -112,6 +112,8 @@ Step 3 progress, behind Settings → Advanced → Cloud workspaces (preview), of
 - S3b-a to S3b-d: assistants on the cloud host (#623, #624, #627, #628).
 - The relay moved to its own app, and sideboard.cloud retired (#610).
 
+Step 4 shipped for Slack only (#671, 2026-12-23): the relay holds a DM or @mention while no Mac is online, in memory, up to 20 per person for 24 hours. It has not been tried on the production relay with a sleeping Mac.
+
 **Done when** the laptop closes, work continues on another host or in Sideboard Cloud, and the phone and the reopened laptop show it. A new user can start a cloud workspace and pay for it without setting up a machine.
 
 ### 8. Route to the best agent
@@ -119,6 +121,8 @@ Step 3 progress, behind Settings → Advanced → Cloud workspaces (preview), of
 Add outcomes to the cost already recorded: merged, reverted, sent back, pushback, replay pass rate. Suggest, then choose, the harness and model per task type, and switch mid-task on a limit or failure.
 
 Each agent sees its real budget and a clock: what it has left for the task, the time elapsed, and whether to finish fast or use what it has. Hard caps stay as backstops.
+
+**Shipped (2026-12-23):** every agent turn starts with the time since the chat's first prompt and its recorded spend, and what is left under a plan cap when one is set (#673). Harness and model suggestion and routing are still open.
 
 **Done when** the lead agent picks a harness from this person's own data and says why, and every agent turn shows its budget and the time elapsed.
 

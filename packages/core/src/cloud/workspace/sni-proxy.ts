@@ -51,8 +51,15 @@ export function flyResolver(servers: string[] = [FLY_RESOLVER]): (host: string) 
   resolver.setServers(servers.map((s) => (s.includes(':') && !s.startsWith('[') ? `[${s}]` : s)));
   return async (host) => {
     const [v4, v6] = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
-    return [...(v4.status === 'fulfilled' ? v4.value : []), ...(v6.status === 'fulfilled' ? v6.value : [])];
+    const addrs = [...(v4.status === 'fulfilled' ? v4.value : []), ...(v6.status === 'fulfilled' ? v6.value : [])];
+    // Nothing to connect to: say what the resolver answered, or the refusal cannot be diagnosed.
+    if (addrs.length === 0 && (v4.status === 'rejected' || v6.status === 'rejected')) throw new Error(`A ${dnsCode(v4)}, AAAA ${dnsCode(v6)}`);
+    return addrs;
   };
+}
+
+function dnsCode(r: PromiseSettledResult<string[]>): string {
+  return r.status === 'fulfilled' ? 'empty' : ((r.reason as NodeJS.ErrnoException).code ?? 'error');
 }
 
 /** Check every resolved address; return the one to connect to, or why not. */
@@ -60,8 +67,8 @@ export async function checkedAddress(host: string, resolve: (host: string) => Pr
   let addrs: string[];
   try {
     addrs = await resolve(host);
-  } catch {
-    return { reason: 'lookup failed' };
+  } catch (err) {
+    return { reason: `lookup failed (${(err as Error).message})` };
   }
   if (addrs.length === 0) return { reason: 'no address' };
   const bad = addrs.find((a) => isForbiddenAddress(a));
