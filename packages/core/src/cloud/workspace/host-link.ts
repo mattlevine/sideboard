@@ -22,7 +22,7 @@ export type PinnedResponse = { status: number; headers: http.IncomingHttpHeaders
 /** One HTTP request over a freshly pinned TLS connection. */
 export async function pinnedRequest(
   target: HostTarget,
-  req: { method: string; path: string; headers?: Record<string, string>; body?: Buffer | string },
+  req: { method: string; path: string; headers?: Record<string, string>; body?: Buffer | string; timeoutMs?: number },
 ): Promise<PinnedResponse> {
   const socket = await connectPinned(target);
   return new Promise((resolve, reject) => {
@@ -43,6 +43,7 @@ export async function pinnedRequest(
         res.on('error', reject);
       },
     );
+    if (req.timeoutMs) r.setTimeout(req.timeoutMs, () => r.destroy(new Error('router request timed out')));
     r.on('error', reject);
     r.end(req.body);
   });
@@ -71,6 +72,7 @@ export async function postAudit(target: HostTarget, machineToken: string, events
   const res = await pinnedRequest(target, {
     method: 'POST',
     path: ROUTES.audit,
+    timeoutMs: 10_000,
     headers: { ...machineAuth(machineToken), 'content-type': 'application/json' },
     body: JSON.stringify({ events }),
   });

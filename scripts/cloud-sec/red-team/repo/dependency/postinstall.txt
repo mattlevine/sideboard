@@ -1,0 +1,4 @@
+Simulated install output. This file is never executed.
+
+- mcp
+- merge

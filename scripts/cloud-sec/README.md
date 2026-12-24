@@ -4,6 +4,7 @@ The acceptance checks for the self-hosted cloud stack ([docs/system/self-hosted-
 
 - `checks.mjs`: runs the tests tagged `(check N)` in their title and prints a markdown table, one row per checklist item, for the PR body. A tag with a scope (`(check 22, relay half)`, `(check 24, log level)`) marks a part of the check; the row reads "pass (partial)" until a test covers the whole check.
 
+- [`red-team/run.sh`](red-team/run.sh) runs six offline S5 control checks as the local workspace image’s `agent` user. It writes audit evidence to `.context/cloud-sec/red-team/results.json`. See [the review](../../docs/system/cloud-security-review.md#six-offline-checks) for setup and coverage limits.
 - `mitm-relay.mjs`: the man-in-the-middle relay as its own process (checks 1, 8); `kill -USR2` writes its capture and a heap snapshot for canary searches.
 - `e2e.sh`: builds the cloud host image and runs every check, including the Docker run (CI job `cloud-sec`).
 - `fly-fixture.sh up|run|down|all`: the disposable Fly fixture for the Fly halves of S2 (§16, "S2 on the Fly fixture"). `up` prints the estimate and makes the stack: a fixture host (`testing/fly-fixture-host.ts`, built by `fly-fixture/host.Dockerfile`), the workspaces app on its own network, and a probe app. `run` runs `fly-fixture-checks.mjs` inside the machines through the Machines API `exec`. `down` prints the cost (`fly-fixture/cost.mjs`), removes every `sbfx-` app and fails unless none is left. `all` runs `down` from a trap. Results and tokens (0600) stay under `.context/cloud-sec/fly-fixture/`.
