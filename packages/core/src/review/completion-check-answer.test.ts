@@ -11,6 +11,7 @@ import { encodePhoneControl, listPhoneSidebar } from '../remote/phone-chats.js';
 import { phoneProofReply } from '../remote/phone-proof.js';
 import { recordPersonGitButton, recordPersonSend } from '../store/person-send.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
+import { takePersonSend } from '../store/person-turn.js';
 import type { CompletionCheck } from '../types/completion-check.js';
 import type { Thread } from '../types/thread.js';
 import { correctionState } from './completion-check.js';
@@ -195,7 +196,15 @@ describe('an unmet Done-when left to the person', () => {
     });
     return replies;
   };
-  const queued = () => vi.spyOn(Orchestrator.prototype, 'send').mockImplementation(async (id) => readThread(String(id))!);
+  /** Whether each mocked send ran as the person's (`asPerson`), which is what skips the turn cap. */
+  let asThePerson: boolean[] = [];
+  const queued = () => {
+    asThePerson = [];
+    return vi.spyOn(Orchestrator.prototype, 'send').mockImplementation(async (id) => {
+      asThePerson.push(takePersonSend());
+      return readThread(String(id))!;
+    });
+  };
 
   it.each(['desktop', 'phone'])('Accept as is (%s) clears the row and starts no turn', async (from) => {
     const send = queued();
@@ -226,7 +235,7 @@ describe('an unmet Done-when left to the person', () => {
     expect(opts).toEqual({ followUp: 'queue', attachments: [] });
     expect(rows()).toEqual([]);
     // The person pressed it, so the turn waits for no slot.
-    expect(readThread(worker.id)!.personPrompts).toEqual([prompt]);
+    expect(asThePerson).toEqual([true]);
     const check = readCheckoutCheck(join(dir, 'wt'), PR)!;
     expect(check).toMatchObject({ answer: 'sent_back', sendBacks: 2 });
     // The same tracking as an automatic send-back: its turn is what re-checks.

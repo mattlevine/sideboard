@@ -1,6 +1,6 @@
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { answerDoneWhen } from '../review/done-when-answer.js';
-import { recordPersonGitButton } from '../store/person-send.js';
+import { asPerson, recordPersonGitButton } from '../store/person-send.js';
 import type { PhoneControlReply, PhoneControlRequest } from './phone-chats.js';
 import { listPhoneSidebar, readPhoneThread } from './phone-chats.js';
 import { readPhoneHeader } from './phone-header.js';
@@ -19,7 +19,7 @@ export function dispatchPhoneWorkspace(
   const fail = (err: unknown) => emit({ op: 'error', chatId: cmd.chatId, message: phoneError(err) });
   if (cmd.op === 'git') {
     recordPersonGitButton(readPhoneThread(cmd.chatId), cmd.action);
-    void getOrchestrator().askGit(cmd.chatId, cmd.action, { person: true }).then((tab) => publishOpened(tab.id)).catch(fail);
+    void asPerson(() => getOrchestrator().askGit(cmd.chatId, cmd.action)).then((tab) => publishOpened(tab.id)).catch(fail);
     return;
   }
   if (cmd.op === 'done-when') {

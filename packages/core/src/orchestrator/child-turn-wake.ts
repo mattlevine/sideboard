@@ -1,10 +1,12 @@
 import { isCloudCoordinatorThread, isSlackCoordinatorThread } from '../store/global-workspace.js';
+import { doneWhenNews, doneWhenNote } from '../review/completion-check-news.js';
 import { recordTurnSyncEvent, type SyncTurnOutcome } from '../store/orchestrator-sync.js';
 import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { findThreadByRef, readThread } from '../store/thread-store.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import { clipOneLine } from '../threads/clip-text.js';
 import { lastAgentReply } from '../threads/injected-notices.js';
+import type { CompletionCheck } from '../types/completion-check.js';
 import type { MessagePart, Thread } from '../types/thread.js';
 import { chatLink, childWorktreeLabel, forgetChildHalt } from './child-halt.js';
 import { reportTargetOf } from './report-target.js';
@@ -27,7 +29,9 @@ import { buildQueuedWake, type WakeNotice } from './queued-wake.js';
  * (`queued-wake.ts`, on disk with its queue). An orchestrator blocked in
  * `wait_for_turn` / `wait_for_job` gets the window skipped, and its wait takes
  * the wake as `events` (`wait-inbox.ts`); otherwise the wake runs after the
- * turn unless the turn read it first (checked when the wake starts). Desktop
+ * turn unless the turn read it first (checked when the wake starts). A
+ * worker's completion-check verdict takes the same path (`doneWhenChecked`),
+ * and its turn ends say when its PR does not meet its Done-when. Desktop
  * host only (the process that runs turns); only the coalescing window is in
  * memory.
  */
@@ -136,19 +140,19 @@ export function waitInFlight(parts: readonly MessagePart[] | null | undefined): 
 const WORD: Record<Outcome, string> = { completed: 'completed', failed: 'failed', canceled: 'stopped' };
 
 export function formatChildTurnWake(
-  entries: ReadonlyArray<{ child: Thread; via: Thread | null; outcome: Outcome; notice?: string }>,
+  entries: ReadonlyArray<{ child: Thread; via: Thread | null; outcome: Outcome; notice?: string; doneWhen?: string | null }>,
 ): string {
   const label = (e: (typeof entries)[number]) =>
     e.child.reviewRequestedBy ? `review ${chatLink(e.child)} you requested` : childWorktreeLabel(e.child, e.via);
   const only = entries.length === 1 ? entries[0]! : null;
-  if (only?.notice) return only.notice;
+  if (only?.notice) return only.doneWhen ? `${only.notice}\n${only.doneWhen}` : only.notice;
   const head = only
-    ? `Sideboard: ${label(only)} finished its turn (${WORD[only.outcome]}).`
+    ? [`Sideboard: ${label(only)} finished its turn (${WORD[only.outcome]}).`, only.doneWhen].filter(Boolean).join('\n')
     : [
         `Sideboard: ${entries.length} chats you own finished their turns:`,
         ...entries.map((e) => {
           const why = e.outcome !== 'completed' && e.child.lastError ? ` (lastError: ${clipOneLine(e.child.lastError, 160)})` : '';
-          return `- ${label(e)} ${WORD[e.outcome]}${why}`;
+          return `- ${label(e)} ${WORD[e.outcome]}${why}${e.doneWhen ? `\n  ${e.doneWhen}` : ''}`;
         }),
       ].join('\n');
   return [
@@ -298,6 +302,38 @@ export class ChildTurnWakes {
     return (this.pending.get(orchestratorId) ?? []).map((e) => e.childId);
   }
 
+  /**
+   * The completion check wrote a verdict on `workerId`: tell the chat it
+   * reports to, once, whether or not that turn's own wake already fired. A
+   * turn that starts or ends never sends this; only a new verdict does. It
+   * skips the coalescing window: the check will not say it again, so it goes
+   * to the owner's queue on disk now.
+   */
+  readonly doneWhenChecked = (workerId: string, check: CompletionCheck): void => {
+    const worker = this.host.find(workerId);
+    if (!worker || worker.status === 'archived') return;
+    const target = reportTargetOf(worker, this.find);
+    if (!target) return;
+    const label = childWorktreeLabel(worker, target.via);
+    const news = doneWhenNews(label, check, worker.worktreePath);
+    if (!news) return;
+    const wake: WakeNotice[] = [
+      {
+        childId: worker.id,
+        label,
+        kind: news.kind,
+        text: news.text,
+        detail: news.detail,
+        prompt: news.prompt,
+        askKey: news.key,
+        at: new Date(this.now()).toISOString(),
+      },
+    ];
+    void this.host.send(target.orchestrator.id, buildQueuedWake(null, wake).text, { followUp: 'queue', wake }).catch((err) => {
+      console.warn('[sideboard] could not tell the orchestrator a completion check verdict', err);
+    });
+  };
+
   private add(owner: string, entry: Entry): void {
     if (owner === entry.childId) return;
     // Every notice in the window stays: the wake folds them by event time and keeps each count and event id.
@@ -347,17 +383,27 @@ export class ChildTurnWakes {
       return child ? [{ ...e, child, via: e.viaId ? this.host.find(e.viaId) ?? null : null }] : [];
     });
     if (news.length === 0) return;
-    const wake: WakeNotice[] = news.map((e) => ({
-      childId: e.childId,
-      label: e.child.reviewRequestedBy ? `review ${chatLink(e.child)} you requested` : childWorktreeLabel(e.child, e.via),
-      kind: e.outcome,
-      text: e.text ?? '',
-      prompt: formatChildTurnWake([e]),
-      eventId: e.eventId ?? null,
-      at: new Date(e.at).toISOString(),
-    }));
+    const wake: WakeNotice[] = news.map((e) => {
+      // Read now, not when the turn ended: the check may have answered since.
+      const doneWhen = doneWhenNote(e.child);
+      return {
+        childId: e.childId,
+        label: e.child.reviewRequestedBy ? `review ${chatLink(e.child)} you requested` : childWorktreeLabel(e.child, e.via),
+        kind: e.outcome,
+        text: e.text ?? '',
+        ...(doneWhen ? { detail: doneWhen } : {}),
+        prompt: formatChildTurnWake([{ ...e, doneWhen }]),
+        eventId: e.eventId ?? null,
+        at: new Date(e.at).toISOString(),
+      };
+    });
     void this.host.send(owner, buildQueuedWake(null, wake).text, { followUp: 'queue', wake }).catch(() => undefined);
   }
+}
+
+/** A turn result's `doneWhen`: only for a chat some orchestrator hears about. */
+export function ownedDoneWhenNote(thread: Thread): string | null {
+  return reportTargetOf(thread, readThread) ? doneWhenNote(thread) : null;
 }
 
 /** The desktop host's coalescer, bound to its orchestrator. */

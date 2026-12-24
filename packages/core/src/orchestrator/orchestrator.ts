@@ -123,7 +123,7 @@ import {
   withThreadLock,
 } from '../store/thread-store.js';
 import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
-import { fromPerson, personPromptQueued } from '../store/person-turn.js';
+import { personQueued, takePersonSend } from '../store/person-turn.js';
 import { takeMcpAppModelContext } from '../mcp-ui/model-context.js';
 import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock } from './agent-block.js';
 import {
@@ -303,7 +303,7 @@ import { releaseCaffeinateHoldForThread } from '../store/caffeinate-hold.js';
 import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
 import { peekOrchestratorTurnInbox } from './sync-digest.js';
-import { createChildTurnWakes } from './child-turn-wake.js';
+import { createChildTurnWakes, ownedDoneWhenNote } from './child-turn-wake.js';
 import { takeWaitEvents, type WaitEvent, type WaitReports } from './wait-inbox.js';
 import type { WakeNotice } from './queued-wake.js';
 import { crashStrandedWake, dropWakeSteer, pruneWakeForDigest, takeQueuedPrompt, wakeQueueEditPatch, wakeSteerGate } from './wake-drain.js';
@@ -980,7 +980,7 @@ export class Orchestrator {
     if (!thread || thread.status === 'archived') return false;
     this.crashContinued.set(threadId, resumeCount);
     const prompt = formatAgentErrorContinuePrompt(opts.detail);
-    const next = prependQueuedItem(thread.queue, thread.queueAttachments, prompt);
+    const next = prependQueuedItem(thread.queue, thread.queueAttachments, prompt, [], thread.queuePerson);
     updateThread(threadId, next);
     this.emit({ type: 'queue_changed', threadId, queue: next.queue });
     this.haltDrain.delete(threadId);
@@ -1013,7 +1013,7 @@ export class Orchestrator {
     }
     if (decision.action === 'nudge') this.jobContinueNudged.add(threadId);
     else this.jobContinueCount.set(threadId, (this.jobContinueCount.get(threadId) ?? 0) + 1);
-    const next = prependQueuedItem(thread.queue, thread.queueAttachments, decision.prompt);
+    const next = prependQueuedItem(thread.queue, thread.queueAttachments, decision.prompt, [], thread.queuePerson);
     updateThread(threadId, next);
     this.emit({ type: 'queue_changed', threadId, queue: next.queue });
     this.haltDrain.delete(threadId);
@@ -1189,7 +1189,8 @@ export class Orchestrator {
         return current;
       }
       const queue = current.queue.map((p, i) => (i === index ? trimmed : p));
-      updateThread(thread.id, { queue, ...wakeQueueEditPatch(current, index) });
+      const queuePerson = takePersonSend() ? queue.map((_, i) => i === index || Boolean(current.queuePerson?.[i])) : current.queuePerson;
+      updateThread(thread.id, { queue, queuePerson, ...wakeQueueEditPatch(current, index) });
       this.emit({ type: 'queue_changed', threadId: thread.id, queue });
       return this.requireThread(thread.id);
     });
@@ -1201,16 +1202,14 @@ export class Orchestrator {
     return withThreadLock(thread.id, async () => {
       const current = this.requireThread(thread.id);
       if (index < 0 || index >= current.queue.length) return current;
-      const removed = removeQueuedItem(current.queue, current.queueAttachments, index);
+      const removed = removeQueuedItem(current.queue, current.queueAttachments, index, current.queuePerson);
       const stillQueued = removed.queue.length > 0;
       const inFlight = this.activeTurns.has(thread.id) || this.startingTurns.has(thread.id);
       updateThread(thread.id, {
         ...removed,
         ...wakeQueueEditPatch(current, index),
-        // Follow-up files live on queueAttachments. pendingTurnAttachments is
-        // the in-flight / just-dequeued snapshot — do not wipe it when a
-        // later follow-up is removed. Only drop a leftover bag when nothing
-        // is running and the queue is empty (legacy sends that never drained).
+        // pendingTurnAttachments is the in-flight snapshot: removing a later follow-up
+        // keeps it. Drop a leftover bag only when nothing runs and the queue is empty.
         ...(stillQueued || inFlight ? {} : { pendingTurnAttachments: [] }),
         status: !stillQueued && !inFlight && current.status === 'queued' ? 'idle' : current.status,
       });
@@ -1225,10 +1224,12 @@ export class Orchestrator {
   async sendQueuedMessageNow(threadRef: string, index: number): Promise<Thread> {
     const thread = this.requireThread(threadRef);
     const handoff = !thisProcessShouldDrainAgentQueues();
+    const byPerson = takePersonSend();
     const promoted = await withThreadLock(thread.id, async () => {
       const current = this.requireThread(thread.id);
       if (index < 0 || index >= current.queue.length) return false;
-      const next = moveQueuedItemToFront(current.queue, current.queueAttachments, index);
+      const flags = byPerson ? current.queue.map((_, i) => i === index || Boolean(current.queuePerson?.[i])) : current.queuePerson;
+      const next = moveQueuedItemToFront(current.queue, current.queueAttachments, index, flags);
       this.haltDrain.delete(thread.id);
       updateThread(thread.id, {
         ...next,
@@ -1284,7 +1285,7 @@ export class Orchestrator {
           break;
         }
         // Slots are for agent work: orchestrators hold none, and a message the person sent waits for none.
-        if (this.runningCount - this.orchestratorTurns.size >= this.maxConcurrent && !personPromptQueued(thread)) {
+        if (this.runningCount - this.orchestratorTurns.size >= this.maxConcurrent && !personQueued(thread)) {
           await new Promise((r) => setTimeout(r, 250));
           continue;
         }
@@ -1337,7 +1338,7 @@ export class Orchestrator {
   private async runTurn(threadId: string, prompt: string): Promise<void> {
     const existing = readThread(threadId);
     if (!existing || existing.status === 'archived') return;
-    if (existing.externalHost) return void updateThread(threadId, { queue: [prompt, ...existing.queue] });
+    if (existing.externalHost) return void updateThread(threadId, prependQueuedItem(existing.queue, existing.queueAttachments, prompt, [], existing.queuePerson));
     let thread = existing;
     // Drop Claude --resume when a Global chat previously acted like a worktree coder
     // (Bash on synthetic home, no Sideboard MCP) so identity prompts can re-seed.
@@ -2062,7 +2063,7 @@ export class Orchestrator {
           this.crashContinued.delete(threadId);
           this.maybeEnqueueJobContinue(threadId, chatText, parts);
           settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt, { followUp: 'queue' })); // child → parent: never steer
-          completionCheckAfterTurn(threadId, this.queueCheckTurn, () => this.getPrMeta(threadId)); // find a background PR, or re-check a correction
+          completionCheckAfterTurn(threadId, this.queueCheckTurn, () => this.getPrMeta(threadId), this.childWakes.doneWhenChecked); // find a background PR, or re-check a correction
         } else {
           const blob = [chatText, detail].filter(Boolean).join('\n');
           const failedOver = await isolateQuotaFailover(() =>
@@ -2166,7 +2167,7 @@ export class Orchestrator {
     if (!continueQueue) dropWakeSteer(thread.id); // Stop cancels an older build's interrupt bound to the queued wake
     if (clearQueue && thread.queue.length > 0) {
       this.haltDrain.delete(thread.id);
-      updateThread(thread.id, { queue: [], queueAttachments: [], queuedWake: null });
+      updateThread(thread.id, { queue: [], queueAttachments: [], queuePerson: undefined, queuedWake: null });
       this.emit({ type: 'queue_changed', threadId: thread.id, queue: [] });
     } else if (!clearQueue && !continueQueue) {
       // Preserve queue but do not auto-start the next prompt after this stop.
@@ -3014,7 +3015,7 @@ export class Orchestrator {
       usage: stillRunning ? null : lastAgent?.usage ?? null,
       sinceFirstPromptMs: sinceFirstPromptMs(thread),
       blockedReason: block?.reason ?? null,
-      blockedSource: block?.source ?? null,
+      blockedSource: block?.source ?? null, doneWhen: ownedDoneWhenNote(thread),
     };
   }
 
@@ -3174,7 +3175,7 @@ export class Orchestrator {
       }
       updateThread(thread.id, patch);
       await syncThreadBranchFromGit(thread.id);
-      completionCheckOnPr(thread.id, result.prUrl, this.queueCheckTurn);
+      completionCheckOnPr(thread.id, result.prUrl, this.queueCheckTurn, this.childWakes.doneWhenChecked);
     }
     return result;
   }
@@ -3315,7 +3316,7 @@ export class Orchestrator {
       if (Object.keys(patch).length === 0) continue;
       updateThread(t.id, patch);
     }
-    if (meta.url && nextState === 'OPEN') completionCheckOnPr(thread.id, meta.url, this.queueCheckTurn); // once per PR, vs the brief
+    if (meta.url && nextState === 'OPEN') completionCheckOnPr(thread.id, meta.url, this.queueCheckTurn, this.childWakes.doneWhenChecked); // once per PR, vs the brief
     const { autoArchiveOnMergeEnabled } = await import('../store/app-settings.js');
     const latest = this.requireThread(thread.id);
     if (
@@ -3474,11 +3475,10 @@ export class Orchestrator {
   }
 
   /**
-   * Desktop git buttons + MCP `ask_git`. Always steers the worktree agent
-   * with the action prompt (same path as Resolve). Repository `[prompts]`
-   * overrides apply when set.
+   * Desktop git buttons + MCP `ask_git`. Always steers the worktree agent with the
+   * action prompt (same path as Resolve). Repository `[prompts]` overrides apply.
    */
-  async askGit(threadRef: string, action: AgentGitAction, opts?: { person?: boolean }): Promise<Thread> {
+  async askGit(threadRef: string, action: AgentGitAction): Promise<Thread> {
     if (!AGENT_GIT_ACTIONS.includes(action)) {
       throw new Error(`Unknown git action: ${action}`);
     }
@@ -3508,11 +3508,11 @@ export class Orchestrator {
     const settings = loadWorkspaceSettings(thread.worktreePath, thread.repoPath);
     return this.send(
       threadRef,
-      fromPerson(opts?.person ? thread.id : null, resolveSidebarGitPrompt(action, {
+      resolveSidebarGitPrompt(action, {
         prBase,
         createPr: settings?.prompts?.createPr,
         resolveMergeConflicts: settings?.prompts?.resolveMergeConflicts,
-      })),
+      }),
       {
         followUp: resolveOrchChildFollowUp(),
       },

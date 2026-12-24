@@ -1,3 +1,4 @@
+import { doneWhenNote } from '../review/completion-check-news.js';
 import { orchestratorPromisedLaterReport } from '../mcp/wait-for-job.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
 import { readThread } from '../store/thread-store.js';
@@ -42,6 +43,7 @@ export function childFinishedReportPrompt(child: Thread): string {
   const link = `[${title}](sideboard://chat/${child.id})`;
   return [
     `Sideboard: child worktree ${link} finished (status=idle).`,
+    ...(doneWhenNote(child) ? [doneWhenNote(child)!] : []),
     'You told the user you would report later. This chat does not resume on its own, and Slack only gets another message when you finish a turn with the outcome.',
     'Read get_turn_result for this child and any siblings. If any are still running (stillRunning true), loop wait_for_turn until they finish.',
     'Then reply with the outcome. Do not promise a later update.',
