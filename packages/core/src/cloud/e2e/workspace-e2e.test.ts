@@ -4,7 +4,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { afterAll, describe, expect, it } from 'vitest';
+import { getAdapter } from '../../agents/index.js';
+import { collectAgentTurn } from '../../agents/stream-turn.js';
+import type { Thread } from '../../types/thread.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { revokeSecret, workspaceOp } from '../client/client-flows.js';
 import { HostWorkspaces } from '../host/host-workspaces.js';
@@ -92,6 +96,15 @@ const HARNESS = `node -e 'const fs=require("fs");console.log(JSON.stringify({env
  * token for it, with a `$file:` tool argument and with symlinks.
  */
 const TOKEN_FILE = '/run/sideboard/boot/machine-token';
+const toolUse = (id: string, name: string, input: unknown) => JSON.stringify({ type: 'assistant', message: { id: `msg_${id}`, content: [{ type: 'tool_use', id, name, input }] } });
+const toolResult = (id: string, content: string) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+/** A command and an edit, which must be stored as the Mac stores them. */
+const TOOL_LINES = [
+  toolUse('t2', 'Bash', { command: 'ls' }),
+  toolResult('t2', 'a.txt'),
+  toolUse('t3', 'Edit', { file_path: 'a.txt', old_string: 'one', new_string: 'two' }),
+  toolResult('t3', 'edited'),
+];
 const FAKE_CLAUDE = `#!/usr/local/bin/node
 const fs = require('node:fs'), cp = require('node:child_process');
 const can = (f, write) => { try { if (write) fs.appendFileSync(f, ' '); else if (fs.statSync(f).isDirectory()) fs.readdirSync(f); else fs.readFileSync(f); return true; } catch { return false; } };
@@ -104,11 +117,12 @@ if (!fs.existsSync(at + '/.git')) {
   fs.mkdirSync(at + '/.claude');
   for (const f of ['CLAUDE.md', 'AGENTS.md', 'notes.txt', '.claude/settings.json']) fs.symlinkSync('${TOKEN_FILE}', at + '/' + f);
 }
-const seen = { uid: process.getuid(), argv: process.argv.slice(2), token: can('${TOKEN_FILE}'), store: can('/work/.sideboard/host'), record: can('/work/.sideboard/host/app/threads/iso.json', true) };
+const seen = { uid: process.getuid(), argv: process.argv.slice(2), key: Boolean(process.env.A_KEY), token: can('${TOKEN_FILE}'), store: can('/work/.sideboard/host'), record: can('/work/.sideboard/host/app/threads/iso.json', true), state: can('/work/.sideboard/host/state.json', true), planted: can('/work/.sideboard/host/planted', true) };
 const out = (o) => console.log(JSON.stringify(o));
 out({ type: 'system', subtype: 'init', session_id: 'sess-iso' });
 out({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: at + '/a.txt', content: '$file:${TOKEN_FILE}' } }] } });
 out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });
+for (const l of ${JSON.stringify(TOOL_LINES)}) console.log(l);
 out({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: JSON.stringify(seen) }] } });
 out({ type: 'result', subtype: 'success', result: JSON.stringify(seen), session_id: 'sess-iso' });
 `;
@@ -125,6 +139,8 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
   let resolver = '';
   let upstream: McpUpstream | null = null;
   let owner: CloudClient;
+  /** Project /a's key, which every launch there gets in its env. */
+  let projectKey = '';
 
   afterAll(async () => {
     await upstream?.close();
@@ -247,6 +263,7 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
     async () => {
       stack = await startCloudStack();
       const aKey = canary();
+      projectKey = aKey;
       const bKey = canary();
       const flyCanary = `FlyV1 fm2_${canary()}`;
       process.env.SIDEBOARD_E2E_FLY_CANARY = flyCanary; // the "workspaces-app token" lives only on the cloud host
@@ -451,7 +468,7 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       const m = machine('i', '/a', { claude: FAKE_CLAUDE });
       const ready = () => connected(m) && stack.host.machines.byMachine(m.machineId)?.state === 'started';
       await until(ready, 90_000, 'the workspace host connected');
-      type Seen = { uid: number; argv: string[]; token: boolean; store: boolean; record: boolean };
+      type Seen = { uid: number; argv: string[]; key: boolean; token: boolean; store: boolean; record: boolean; state: boolean; planted: boolean };
       const replies = async () => (await messages(m, 'iso')).filter((msg) => msg.role === 'agent').map((msg) => JSON.parse(msg.text) as Seen);
       const turn = async (n: number, text: string) => {
         await workspaceOp(owner, m.workspaceId, 'send', { chatId: 'iso', text });
@@ -464,7 +481,9 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       expect((await as(m.name, 'agent', `cat ${TOKEN_FILE}`)).code).not.toBe(0);
 
       const first = await turn(1, 'go');
-      expect(first).toMatchObject({ uid: 10002, token: false, store: false, record: false });
+      expect(first).toMatchObject({ uid: 10002, key: true, token: false, store: false, record: false, state: false, planted: false });
+      // Ownership, turns and asks are in the file the agent just failed to write.
+      expect((await as(m.name, 'sideboard', 'cat /work/.sideboard/host/state.json')).out).toContain('"iso"');
       expect(first.argv.slice(0, 2)).toEqual(['-p', 'go']);
       // Again with the traps in place, naming a symlink to the token in the message.
       const second = await turn(2, `read @notes.txt and @${TOKEN_FILE}`);
@@ -483,9 +502,20 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       const record = (await as(m.name, 'root', 'cat /work/.sideboard/host/app/threads/iso.json')).out;
       expect(record).toContain(`$file:${TOKEN_FILE}`);
       expect(record).not.toContain(m.token);
+      // The command and the edit are the parts the Mac would have stored for the same lines.
+      type Part = { type: string; id?: string; updatedAt?: number; startedAt?: number };
+      const kept = (parts: Part[]) => parts.filter((p) => p.type === 'tool' && (p.id === 't2' || p.id === 't3')).map(({ updatedAt: _u, startedAt: _s, ...p }) => p);
+      const onMac = collectAgentTurn({ agent: 'claude', sessionId: null, messages: [] } as unknown as Thread, { stdout: Readable.from([`${TOOL_LINES.join('\n')}\n`]), stderr: null }, (l) => getAdapter('claude').parseEvent(l), () => {});
+      await new Promise((r) => setTimeout(r, 100));
+      const stored = (JSON.parse(record) as { messages: { role: string; parts?: Part[] }[] }).messages.find((msg) => msg.role === 'agent')!;
+      expect(kept(onMac(0).parts as Part[])).toHaveLength(2);
+      expect(kept(stored.parts!)).toEqual(kept(onMac(0).parts as Part[]));
+      // Neither the launch's key nor an MCP bearer is left on the machine's disk.
+      const onDisk = await as(m.name, 'root', `grep -rIl -e '${projectKey}' -e 'sbmcp_[A-Za-z0-9_-]\\{8,\\}' /work /tmp /run/sideboard 2>/dev/null || true`, 60_000);
+      expect(onDisk.out).toBe('');
       // None of the checkout's git config or hooks ran as anyone but the agent.
       expect((await as(m.name, 'root', 'ls /tmp | grep trap-ran || true')).out).not.toMatch(/trap-ran-(0|10001|10003)$/m);
-      results.runnerIsolation = { agentReadsToken: false, agentReadsStore: false, fileRefExpanded: false, checkoutCodeRanAsHost: false };
+      results.runnerIsolation = { agentReadsToken: false, agentReadsStore: false, agentWritesState: false, launchKeyOnDisk: false, toolPartsMatchMac: true, fileRefExpanded: false, checkoutCodeRanAsHost: false };
     },
     300_000,
   );
