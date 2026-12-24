@@ -68,7 +68,7 @@ import {
   phoneFollowUpQueues,
   waitForPhoneTurn,
 } from './phone-turn.js';
-import { answerCompletionLimit, recordPersonSend } from '../store/person-send.js';
+import { answerCompletionLimit, fromPerson, recordPersonSend } from '../store/person-send.js';
 import { createCloudFromPhone } from './phone-cloud-create.js';
 
 export { REMOTE_STOPPED_REPLY };
@@ -221,7 +221,7 @@ function handlePhoneControl(
             (cmd.files?.length || cmd.links?.length ? 'See the attached files.' : '');
           if (prompt) {
             try {
-              await getOrchestrator().send(opened.chat.id, formatRemotePrompt(prompt));
+              await getOrchestrator().send(opened.chat.id, fromPerson(opened.chat.id, formatRemotePrompt(prompt)));
             } catch (err) {
               emitControl(opts, { op: 'error', chatId: opened.chat.id, message: phoneError(err) });
             }
@@ -246,7 +246,7 @@ function handlePhoneControl(
             }) || (cmd.files?.length || cmd.links?.length ? 'See the attached files.' : '');
           if (prompt) {
             try {
-              await getOrchestrator().send(opened.chat.id, formatRemotePrompt(prompt));
+              await getOrchestrator().send(opened.chat.id, fromPerson(opened.chat.id, formatRemotePrompt(prompt)));
             } catch (err) {
               emitControl(opts, { op: 'error', chatId: opened.chat.id, message: phoneError(err) });
             }

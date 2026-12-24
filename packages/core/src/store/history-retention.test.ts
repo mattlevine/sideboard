@@ -15,6 +15,7 @@ function archived(partial: {
   updatedAt: string;
   archivedAt?: string;
   messages?: Thread['messages'];
+  compactedMessages?: Thread['compactedMessages'];
   attachments?: Thread['attachments'];
 }): Thread {
   const thread = createEmptyThread({
@@ -32,6 +33,7 @@ function archived(partial: {
     id: partial.id ?? thread.id,
     updatedAt: partial.updatedAt,
     archivedAt: partial.archivedAt,
+    compactedMessages: partial.compactedMessages,
     messages: partial.messages ?? [
       { role: 'user', text: 'ship it', ts: partial.updatedAt },
     ],
@@ -164,6 +166,24 @@ describe('planHistoryAgePurge', () => {
 });
 
 describe('history retention stub', () => {
+  it('folds compacted turns into the stub usage', () => {
+    const ts = '2026-01-01T00:00:00.000Z';
+    const stub = historyRetentionStubMessage(
+      archived({
+        id: 'compacted',
+        updatedAt: ts,
+        compactedMessages: [
+          { role: 'agent', text: 'old', ts, usage: { inputTokens: 100, outputTokens: 40, costUsd: 0.5 } },
+        ],
+        messages: [
+          { role: 'agent', text: 'new', ts, usage: { inputTokens: 10, outputTokens: 4, costUsd: 0.02 } },
+        ],
+      }),
+    );
+    expect(stub.usage).toMatchObject({ inputTokens: 110, outputTokens: 44 });
+    expect(stub.usage?.costUsd).toBeCloseTo(0.52);
+  });
+
   it('folds billed usage onto the discarded summary', () => {
     const thread = archived({
       id: 'fat',

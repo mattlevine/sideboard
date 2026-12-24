@@ -390,7 +390,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     pane: 'advanced',
     label: 'Agents running at once',
     short: 'turns at the same time',
-    description: 'How many agent turns may run at the same time across all chats.',
+    description: 'How many agent turns may run at the same time. Orchestrator turns do not count, and a message you send starts without waiting.',
     kind: 'number',
     min: 1,
     max: 32,

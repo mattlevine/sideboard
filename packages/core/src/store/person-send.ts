@@ -2,15 +2,18 @@ import { answerCompletionLimit } from '../review/completion-check-store.js';
 import { resolveSettingsAnswer, type PersonAnswerVia } from '../settings-control/requests.js';
 import type { Thread } from '../types/thread.js';
 import { personGitButtonText, recordPersonSyncEvent } from './orchestrator-sync.js';
+import { fromPerson } from './person-turn.js';
 
 export { answerCompletionLimit } from '../review/completion-check-store.js';
+export { fromPerson } from './person-turn.js';
 
 /**
  * What a person's own message records before it reaches the agent: the owning
  * orchestrator's next turn hears what they wrote (`recordPersonSyncEvent`), and
  * a settings card that chat raised (`set_setting`) is decided by it, so the
  * change is in place before the agent's turn starts. A completion check left to
- * the person on that chat is answered (`answerCompletionLimit`).
+ * the person on that chat is answered (`answerCompletionLimit`). The message
+ * takes no turn slot (`person-turn.ts`).
  * Call only from the person's send paths (desktop `person-send-ipc.ts`, phone
  * `runPhonePrompt`), never from `Orchestrator.send`, which agents also call:
  * that is what keeps another agent's "allow" from approving a setting.
@@ -23,6 +26,7 @@ export function recordPersonSend(
 ): void {
   recordPersonSyncEvent(chat, message);
   if (!chat?.id) return;
+  fromPerson(chat.id, message);
   answerCompletionLimit(chat.id);
   resolveSettingsAnswer({ chatId: chat.id, message, via });
 }

@@ -19,7 +19,7 @@ export function dispatchPhoneWorkspace(
   const fail = (err: unknown) => emit({ op: 'error', chatId: cmd.chatId, message: phoneError(err) });
   if (cmd.op === 'git') {
     recordPersonGitButton(readPhoneThread(cmd.chatId), cmd.action);
-    void getOrchestrator().askGit(cmd.chatId, cmd.action).then((tab) => publishOpened(tab.id)).catch(fail);
+    void getOrchestrator().askGit(cmd.chatId, cmd.action, { person: true }).then((tab) => publishOpened(tab.id)).catch(fail);
     return;
   }
   if (cmd.op === 'done-when') {

@@ -1,5 +1,6 @@
 import { unmetDoneWhen } from '../board/attention.js';
 import { recordPersonSyncEvent } from '../store/orchestrator-sync.js';
+import { fromPerson } from '../store/person-turn.js';
 import { readThread } from '../store/thread-store.js';
 import type { CompletionCheck } from '../types/completion-check.js';
 import { sendBackPrompt } from './completion-check-prompt.js';
@@ -46,7 +47,8 @@ export async function answerDoneWhen(
   writeCheck(thread.worktreePath, chatId, claimed);
   const prompt = sendBackPrompt(check.misses, 'person');
   try {
-    await send(chatId, prompt);
+    // The person's press, so the turn waits for no slot (`store/person-turn.ts`).
+    await send(chatId, fromPerson(chatId, prompt));
   } catch (err) {
     writeCheck(thread.worktreePath, chatId, check); // the row comes back
     throw err;

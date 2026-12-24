@@ -18,6 +18,7 @@ import {
   SLACK_LISTEN_TIMEOUT_REPLY,
 } from './deferred-reply.js';
 import { readTurnLive } from '../store/turn-live.js';
+import { fromPerson } from '../store/person-turn.js';
 import { readThread } from '../store/thread-store.js';
 import { SlackApiError, slackApi } from './api.js';
 import {
@@ -589,7 +590,7 @@ export async function handleSlackInbound(msg: SlackInboundMessage, opts: SlackLi
 
   const progress = startSlackTurnProgress(msg, () => fresh.id, opts);
   const runTurn = async (threadId: string) => {
-    await orch.send(threadId, prompt);
+    await orch.send(threadId, fromPerson(threadId, prompt));
     await orch.waitForTurn(threadId, 14 * 60 * 1000);
   };
 

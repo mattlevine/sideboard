@@ -225,6 +225,8 @@ describe('an unmet Done-when left to the person', () => {
     expect(prompt).toContain('- No test covers the retry limit.\n- The doc is unchanged.');
     expect(opts).toEqual({ followUp: 'queue', attachments: [] });
     expect(rows()).toEqual([]);
+    // The person pressed it, so the turn waits for no slot.
+    expect(readThread(worker.id)!.personPrompts).toEqual([prompt]);
     const check = readCheckoutCheck(join(dir, 'wt'), PR)!;
     expect(check).toMatchObject({ answer: 'sent_back', sendBacks: 2 });
     // The same tracking as an automatic send-back: its turn is what re-checks.
