@@ -4290,3 +4290,55 @@ In this order.
 | C5 | `scripts.setup` and its log (needs C2, C4) | Runs once, after the clone and before the first turn; the log is readable; failure and timeout still let the turn run; a rebuild runs it again and a restart does not; its environment holds no sign-in |
 | C6 | `scripts.run.*`, port forwarding, keep-awake (needs C2) | `["cloud"]` and `"cloud"` both show, `local`-only does not; HTTP and WebSocket answer on the Mac's `127.0.0.1`; the workspace stays awake while running and sleeps after Stop; another port is refused |
 | C7 | `scripts.archive` | Runs after turns stop and before destroy, starting a stopped workspace; failure and timeout still archive; Lock and Remove do not run it |
+
+### 25.7 The phone (decided 2026-12-24; design only)
+
+The person said yes: the phone matches the desktop, and works while the Mac is off.
+
+**Today, read from `apps/mobile` and the client code, not run:**
+
+| The phone can | Needs the Mac on? |
+|---|---|
+| Add itself: **Add this phone**, then the next open of the owner Mac signs it | Once |
+| Lock, revoke vault keys and assistants | No |
+| Answer `mcp-write` asks and assistant consents and requests (Needs you, and the desktop chooser) | No |
+| Start a cloud workspace (the **Cloud** chip) | **Yes.** It asks the paired Mac to create it (`createCloudFromPhone`) |
+
+It **lists no cloud workspaces or chats**, cannot read, send or stop, and does not show a workspace's own questions. Its cloud session already catches up the journal that carries those rows; nothing draws them. The workspace list itself comes from the chosen Mac, so with the Mac off there is no list.
+
+**What the phone needs first.**
+- **A paired Mac, once.** The phone reaches the relay with a Mac pairing's session token, which the relay accepts whether or not that Mac is on. Forgetting every Mac on the phone cuts the cloud off too.
+- **Enrolment, ahead of time.** As today, only the owner Mac can add it. Setup (§24.1) ends by offering it, and a phone that opens the owner Mac after that is offered **Add this phone to your cloud** without hunting for it.
+- **The pinned host key.** It is taken only from the Mac's sealed reply. If the host is rebuilt with a new key, the phone refuses it and says to open the owner Mac, which adds it again. A phone that was never added shows that instead of an empty list.
+
+**Design.** The same client requests as the desktop: journal catch-up and `workspace-row` for rows, C2's transcript page, `workspaceOp` for `send`, `stop` and `answer`, and `createCloudWorkspace`.
+
+- **One list.** Cloud workspaces sit under their project with the Mac's, with the cloud icon and no sub-level. Rows carry `repo` and `project` (C3), and `project` is the Mac's path, so the two merge. The list opens with no Mac: it then shows the cloud rows and says the Mac is off. The phone has no Group by, so no **Where** is added.
+- **A chat:** read, send, Stop, answer, and the setup log. Plain text, as on the desktop (§25.2). What needs the Mac (attachments, files, diffs, switching model) is not shown.
+- **Create:** **This Mac | Cloud** as on the desktop, Cowboy hidden for Cloud, and Cloud only when the Mac is off. The phone sends `create` to the cloud host itself, Mac on or off, then the first message. Claude or Codex, the sheet's autonomy, no Plan mode.
+  - So that it knows the projects, the owner Mac sends the host each cloud-able project's name, path and GitHub slug (a new owner-only operation, like `mac-defaults`).
+  - It starts from the default branch, or a branch name typed in. Picking a PR, branch or issue still needs the Mac.
+  - Env files come from the host's last copy (§25.5).
+- **Needs you:** workspace questions join the asks already there, with the count. One answered elsewhere says so. The merge approval of §24.2 appears here when it is built, signed by the phone.
+
+**A workspace made from the phone has no per-workspace spend limit until the Mac sets one**, because the host cannot set it (§21.9). The host's monthly budget and Sprite count still apply. The Mac sets the limit on any workspace without one as soon as it sees it, so with the Mac off the gap lasts until it is back.
+
+| State | What the phone shows and does |
+|---|---|
+| Mac off | Cloud rows, chats, create and Needs you work |
+| Phone offline, or the cloud host unreachable | Cached rows and pages, marked. A message waits in the outbox as **Not sent**, and goes once |
+| Workspace stopped | Shown as stopped. Opening it reads the cache and does not wake it; sending or answering does |
+| Host restarted | The phone attests it on its own, as today |
+| Cloud locked, or this phone removed | Rows and cached pages are deleted, and it says why |
+
+**Not designed here:** a notification. The cloud host sends no push, so with the Mac off a question is seen when the app is open.
+
+**Build slices, after C2 and C3.**
+
+| Slice | What | Check |
+|---|---|---|
+| C8 | Ready to work alone: the enrolment offer, the changed-key message, saved rows | Against the fake stack: enrolled once, the phone reconnects and lists with the Mac off; an unsealed reply pins nothing; a changed host key is refused; Lock and removal clear the cache |
+| C9 | The list, with and without a Mac | No Mac: cloud rows under their projects with the icon. Mac on: one merged list, no duplicates or sub-level. Offline: cached and marked |
+| C10 | The cloud chat | Read, send, Stop and answer with the Mac off; opening a stopped workspace does not wake it; a message sent offline arrives once |
+| C11 | Create from the phone | With the Mac off, Claude and Codex start on the default and a typed branch and get the first message once; a missing branch and Plan mode are refused in words; on return the Mac sets the spend limit |
+| C12 | Workspace questions in Needs you | Appears and counts with the Mac off; an answer reaches the turn; a second device sees who answered |
