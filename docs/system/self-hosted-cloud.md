@@ -592,6 +592,7 @@ The relay change is that a `cloud` device may hold an `mcp_hosts` row. Dev previ
 - **Sync.** Items carry versions (like the registered-MCP store's `secretsVersion`). When the Mac is online it sends changes for marked items, and Settings → Cloud shows "in sync" or "N changes waiting".
 - **OAuth grants are separate per host.** #579 relies on a rotating refresh token being used once, so a shared grant would sign one host out. "Also in my cloud" runs the sign-in a second time on the Mac and sends that grant to the cloud host only.
 - **Codex ChatGPT sign-in is per machine and never pushed** (§8).
+- **§23 (proposed 2026-12-24) replaces "defaults to off" for registered MCP servers:** they are shared with the cloud unless turned off.
 
 ### 6.3 Revoke and rotation
 
@@ -3902,3 +3903,65 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 - What `codex_apps` loads with a real login.
 - Hardening against plugins, subagents and repo `.codex` config; network access under the permission profile (no sign-in needed).
 - Team or Enterprise accounts, SSO and admin restrictions.
+
+## 23. MCP servers are shared with the cloud (proposed 2026-12-24)
+
+**Status: proposed. Nothing here is built.** The person's direction: "if you have a cloud host they should just be shared". It covers the servers registered in Sideboard (Settings → Connectors → MCP servers), not servers configured inside a harness's own files, which Sideboard does not read.
+
+### 23.1 The rule
+
+- **Shared by default.** A server connected in the desktop app is available to the person's cloud workspaces, with the same project scope. There is no "Also in my cloud" switch to turn on. This replaces §6.2's off-by-default rule **for MCP servers only**; environment, connector and CLI keys are unchanged.
+- **Off when wanted.** Each server has **Use in cloud workspaces**, on by default. The Mac stores that choice, so a server turned off is never sent, even if it was turned off before a host existed. Turning it off removes it from the host and revokes the host's sign-in.
+- **Kept in step.** Removing or disabling a server on the Mac removes it from the host. An edit is synced, as today (`watchCloudMcpServers`).
+- **The ask before destructive calls stays.** `mcp-write` defaults to **ask**, and a tool the broker has not listed counts as destructive (§13, S3).
+- **Credentials still never reach a workspace.** The broker on the host adds them (§2.6), unlike the model sign-ins in §22.
+- **Consent is one sheet, not a step per server.** Approving the cloud host lists what will be shared, with the off switches. Later connections are shared without asking, and the server's row says **Shared with your cloud**.
+- **What this widens (T18).** A cloud agent can call every shared server's non-destructive tools with no prompt, so it can read whatever those servers read, including from a public repo's workspace for servers scoped to all projects. Project scope, per-launch bearers, tool lists and the audit log still apply. Off by default limited this; it no longer does.
+
+### 23.2 OAuth servers: one login or two
+
+A rotating refresh token works once (§6.2), so the Mac and the host cannot both hold one login.
+
+| | **A. The host holds the one login** | **B. A second sign-in, run at connect** (recommended) |
+|---|---|---|
+| The person does | Connects once. Existing sign-ins move to the host with no browser step | Sees a second browser round trip per server, often a consent click |
+| Mac, with the host or relay down | Shared servers stop working (below) | Nothing changes |
+| Lock my cloud, or removing the host | **Signs the Mac out too**: Lock revokes the grant upstream | The Mac stays signed in |
+| To build | A channel for the Mac to get tokens, a change to the Mac's own path (#579), and a move of existing sign-ins | Built in S3 (`signInMcpServerForCloud`). Only what starts it changes |
+| Risk | None from a second grant | A server may end the first grant when the second is made |
+
+**A, if chosen.** The host is the only refresher and the Mac asks it for access tokens over the pinned link, then calls the server itself. The Mac deletes its refresh token. While the Mac is online and the host or relay is not, each shared OAuth server works until its cached access token expires (each server sets that, often about an hour), then every call to it fails, and Connect and Disconnect fail too. Sending every call through the host instead would make them fail at once. A Mac with no network cannot reach a remote server either way. A host rollback restores a spent refresh token, so that server needs signing in again.
+
+**B, how "automatic" works.** When a Connect on the Mac succeeds and a host exists, the desktop starts the second sign-in at once, with no button. A browser that still has the session returns quickly, but most consent screens cannot be skipped, so it is **not guaranteed silent**. If the person closes it, the row says **Not shared yet** with a **Share** action, and nothing nags. The Mac then tests its own sign-in: if the server ended it, Sideboard says so and the person picks one side for that server. This can happen: where a server supports it, both sign-ins use the same client ID (`https://www.sideboard.build/oauth/mcp-client.json`).
+
+**Recommendation: B.** The Mac never comes to depend on a small always-on machine, locking the cloud in an emergency does not sign the person out of their tools, it matches the ChatGPT sign-in in §22.3 (the host has its own), and it is built. The price is the extra consent. **A is the only way with no extra click**, if that matters more than the Mac working while the host is down.
+
+A dead grant on the host shows **Needs sign-in** on the Mac. Only the Mac can redo it, because the redirect returns to `127.0.0.1`.
+
+### 23.3 Servers connected before there is a host
+
+- **At approval**, the sheet lists them all. Servers with static headers, or no sign-in, are sent at once. For OAuth servers, B runs the sign-ins one after another from that one approval, and any can be skipped; A moves them with no browser step.
+- **A host that was already approved** shares them after the update, with a one-time notice that lists them and their off switches. A server the person switched off on the host stays off.
+- **A rebuilt or relocked host** needs the sign-ins again.
+
+### 23.4 Servers that cannot move
+
+- **Local (stdio) servers** run a program on the Mac, with the Mac's files and logins. They stay on the Mac.
+- **HTTP servers on `localhost` or a private network** are reachable only from the Mac, and stay there too.
+- Both show **This Mac only**, with the reason, and no cloud switch. A cloud launch leaves them out.
+- **A fault to fix first, from reading the code, not run.** The push accepts any `http` or `https` URL, and no check was found on the host for local addresses, so a `localhost` server marked for the cloud would be fetched from **the host's own** loopback. With sharing on by default, the Mac and the host must both refuse local and private addresses.
+
+### 23.5 Build slices
+
+| Slice | What | Check |
+|---|---|---|
+| M1 | Refuse local and private addresses, on the Mac and the host | A `localhost` server is never pushed, and the host refuses one already in its vault |
+| M2 | Shared by default, the opt-out stored on the Mac, the second sign-in at connect and at approval, the notice, the **This Mac only** label | A newly connected server is callable from a cloud workspace with no setting changed; an opted-out one is in neither the vault nor the outbox; the Mac's sign-in still works; a destructive tool still asks |
+
+### 23.6 Decision
+
+**D6. OAuth servers.**
+- **(a) A second sign-in, run automatically at connect (recommended).**
+- (b) The host holds the one login, and the Mac depends on it.
+
+**Not measured.** Nothing in this section was run. Whether a real server shows consent again, or ends the first grant, needs real accounts.
