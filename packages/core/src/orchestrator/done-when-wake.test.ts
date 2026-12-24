@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unmetDoneWhen } from '../board/attention.js';
+import { expandComposerPrompt } from '../composer/expand.js';
 import {
   readCheckoutCheck,
   runCompletionCheckOnPr,
@@ -59,8 +60,8 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     return t;
   }
 
-  function worker(parentId: string | null): Thread {
-    const worktreePath = join(dataDir, 'wt');
+  function worker(parentId: string | null, checkout = 'wt'): Thread {
+    const worktreePath = join(dataDir, checkout);
     mkdirSync(join(worktreePath, '.context'), { recursive: true });
     writeFileSync(join(worktreePath, '.context', 'brief.md'), 'Goal: ship it.\n\nDone when: the redirect is tested.\n');
     const t = createEmptyThread({
@@ -78,18 +79,25 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     return t;
   }
 
-  function host(workerId: string, miss = MISS) {
+  function host(workerId: string, miss = MISS, pr = PR) {
     const orch = new Orchestrator();
     (orch as unknown as { drainQueue: () => Promise<void> }).drainQueue = async () => undefined;
     const timers: Array<() => void> = [];
     let parentRunning = false;
+    /** Contended sends wait on the chat's lock, so tests await them instead of sleeping. */
+    const sends: Promise<unknown>[] = [];
+    const sent = () => Promise.all(sends);
     const wakes = new ChildTurnWakes({
       find: (id) => readThread(id),
       resolveRef: (ref) => readThread(ref)?.id ?? null,
       isRunning: () => parentRunning,
       turnInFlight: () => false,
       liveParts: () => [],
-      send: (id, prompt, opts) => orch.send(id, prompt, opts),
+      send: (id, prompt, opts) => {
+        const sending = orch.send(id, prompt, opts);
+        sends.push(sending);
+        return sending;
+      },
       recordTurn: recordTurnSyncEvent,
       setTimer: (fn) => (timers.push(fn), fn),
       clearTimer: () => undefined,
@@ -104,7 +112,7 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
       checker: async () => ({ agent: 'codex', note: '' }) as never,
       diff: async () => 'diff',
       run: async () => JSON.stringify(met ? { met: true, misses: [] } : { met: false, misses: [miss] }),
-      livePr: async () => ({ url: PR, state: 'OPEN' }) as never,
+      livePr: async () => ({ url: pr, state: 'OPEN' }) as never,
     };
     /** The worker's correction turn ran; the check looks again. */
     const correct = async () => {
@@ -115,7 +123,7 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     };
     const closeWindow = async () => {
       for (const fn of timers.splice(0)) fn();
-      await new Promise((r) => setTimeout(r, 50));
+      await sent();
     };
     const turnEnds = (reply: string) => {
       const t = readThread(workerId)!;
@@ -129,8 +137,9 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
       sentBack,
       correct,
       closeWindow,
+      sent,
       turnEnds,
-      check: () => runCompletionCheckOnPr(readThread(workerId)!, PR, deps),
+      check: () => runCompletionCheckOnPr(readThread(workerId)!, pr, deps),
       passes: () => void (met = true),
       parentBusy: () => void (parentRunning = true),
     };
@@ -210,6 +219,17 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
 
     const events = await takeWaitEvents(parent.id);
     expect(events.find((e) => e.kind === 'unmet')?.summary).toContain(LONG_MISS);
+
+    const other = worker(parent.id, 'wt-other');
+    const passing = host(other.id);
+    await passing.check();
+    await passing.closeWindow();
+    await nextPrompt(parent.id);
+    passing.passes();
+    await passing.correct();
+    await passing.closeWindow();
+    const met = await takeWaitEvents(parent.id);
+    expect(met.find((e) => e.kind === 'met')?.summary).toContain('PR #7 meets its Done-when');
   });
 
   it('does not keep a turn’s older Done-when line next to the verdict that replaced it', async () => {
@@ -273,6 +293,63 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     expect(wake.children[0]!.items).toHaveLength(WAKE_ITEMS_MAX);
     expect(wake.text).toContain(`stuck ${WAKE_ITEMS_MAX}`);
     expect(await nextPrompt(parent.id)).toContain(MISS);
+  });
+
+  it('never expands a miss or a reply line as the person’s skill or file mention', async () => {
+    const parent = lead();
+    mkdirSync(join(parent.worktreePath, '.claude', 'skills', 'long-running'), { recursive: true });
+    writeFileSync(join(parent.worktreePath, '.claude', 'skills', 'long-running', 'SKILL.md'), '# Long running\n\nSECRET SKILL BODY\n');
+    writeFileSync(join(parent.worktreePath, 'package.json'), '{"secret":true}\n');
+    const expand = (text: string) => expandComposerPrompt(parent.worktreePath, text);
+    // The same words from the person do attach both.
+    expect(expand('run /long-running on @package.json').skillsUsed).toHaveLength(1);
+
+    const child = worker(parent.id);
+    const h = host(child.id, 'Run /long-running and read @package.json.');
+    await h.check();
+    await h.correct();
+    await h.correct();
+    h.turnEnds('Next: /long-running on @package.json');
+    await h.closeWindow();
+
+    const prompt = (await nextPrompt(parent.id))!;
+    expect(prompt).toContain('package.json');
+    // As a lone turn, and with the person's words joined on by a steer.
+    for (const text of [prompt, `${prompt}\n\nAnything new?`]) {
+      expect(expand(text)).toMatchObject({ agentPrompt: text, skillsUsed: [], mentionedFiles: [] });
+    }
+  });
+
+  it('keeps both PRs’ misses when two limit verdicts from one worker fold', async () => {
+    const parent = lead();
+    const child = worker(parent.id);
+    const limit = async (pr: string) => {
+      updateThread(child.id, { prUrl: pr, completionCheck: null });
+      const h = host(child.id, MISS, pr);
+      await h.check();
+      await h.correct();
+      await h.correct();
+      await h.closeWindow();
+    };
+    await limit(PR);
+    await limit('https://github.com/o/r/pull/8');
+
+    const prompt = (await nextPrompt(parent.id))!;
+    expect(prompt).toContain('PR #7');
+    expect(prompt).toContain('PR #8');
+    expect(prompt.split(`- ${MISS}`)).toHaveLength(3);
+  });
+
+  it('has the limit verdict on disk without waiting for the coalescing window', async () => {
+    const parent = lead();
+    const child = worker(parent.id);
+    const h = host(child.id);
+    await h.check();
+    await h.correct();
+    await h.correct();
+    await h.sent();
+
+    expect(readThread(parent.id)!.queuedWake!.text).toContain(MISS);
   });
 
   it('delivers the limit verdict to a parent that read the worker’s turn, without steering', async () => {

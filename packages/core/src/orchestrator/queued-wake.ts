@@ -67,15 +67,18 @@ function toItem(n: WakeNotice): WakeItem {
 
 /**
  * A turn's Done-when line is that moment's state: only the newest holds, and
- * not past a later verdict. A met verdict ends the older misses too.
+ * not past a later verdict. A met verdict ends that PR's older misses too.
  */
 function dropOldDoneWhen(child: QueuedWakeChild): void {
   const kinds = child.items.map((i) => i.kind);
-  const met = kinds.lastIndexOf('met');
-  const verdict = Math.max(met, kinds.lastIndexOf('unmet'));
+  const verdict = Math.max(kinds.lastIndexOf('met'), kinds.lastIndexOf('unmet'));
+  // A verdict's key is its PR, then its time.
+  const samePr = (a: WakeItem, b: WakeItem) => a.askKey?.replace(/[^|]*$/, '') === b.askKey?.replace(/[^|]*$/, '');
   const newest = child.items.map((i) => isTurnEndKind(i.kind) && Boolean(i.detail)).lastIndexOf(true);
   child.items = child.items.map((item, i) => {
-    const holds = isTurnEndKind(item.kind) ? i === newest && i > verdict : i > met;
+    const holds = isTurnEndKind(item.kind)
+      ? i === newest && i > verdict
+      : !child.items.slice(i + 1).some((later) => later.kind === 'met' && samePr(later, item));
     if (!item.detail || holds) return item;
     const { detail: _old, ...rest } = item;
     return rest;
@@ -165,8 +168,22 @@ export function wakeChildLine(c: QueuedWakeChild): string {
   return `- ${c.label}: ${state}${body}${earlier}${count}${details(c)}`;
 }
 
+/**
+ * A wake is queued as a prompt, and a prompt's `/word` attaches a skill and
+ * `@path` a file (`composer/expand.ts`, and the agent CLIs' own mentions). A
+ * wake's words come from children and from a model reading a diff, never from
+ * the person, so break every mention with an invisible word joiner.
+ */
+function inert(text: string): string {
+  return text.replace(/(^|\s)([@/])(?=[\w./-])/g, '$1$2\u2060');
+}
+
 /** The prompt a wake renders to: a lone notice verbatim, else one line per child. */
 export function renderWake(children: readonly QueuedWakeChild[]): string {
+  return inert(wakeText(children));
+}
+
+function wakeText(children: readonly QueuedWakeChild[]): string {
   const only = children.length === 1 ? children[0]! : null;
   if (only && only.notices === 1 && only.items.length === 1 && only.items[0]!.prompt) return only.items[0]!.prompt;
   // Several chats that each ended one turn: the turn-end wake's usual list.

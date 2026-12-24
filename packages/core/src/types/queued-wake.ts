@@ -25,7 +25,10 @@ export type WakeNotice = {
   prompt?: string;
   /** Digest event this notice reports (turn ends), so a digest that delivered it drops it. */
   eventId?: string | null;
-  /** The question an `input-required` notice is about (`askWakeKey`): a digest that showed it, or an answer, drops it. */
+  /**
+   * What the notice is about, so a repeat folds and a different one does not. For `input-required`, the question
+   * (`askWakeKey`): a digest that showed it, or an answer, drops it. For `unmet` / `met`, the PR and verdict time.
+   */
   askKey?: string | null;
   /** ISO time the child's event happened. Folding orders by this, not by arrival. */
   at: string;

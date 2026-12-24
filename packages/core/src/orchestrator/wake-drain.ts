@@ -2,7 +2,7 @@ import { readThread, updateThread, withThreadLock, findThreadByRef } from '../st
 import { removeQueuedItem, shiftQueuedItem } from '../composer/consume-attachments.js';
 import { isDismissedAskUserBlock } from '../board/agent-block-view.js';
 import { isInternalAgentStatusText } from '../agents/message-parts.js';
-import { doneWhenNote } from '../review/completion-check-news.js';
+import { doneWhenNote, verdictKeyPrefix } from '../review/completion-check-news.js';
 import { isInjectedNoticeText } from '../threads/injected-notices.js';
 import type { MessagePart, OrchestratorEvent, Thread, ThreadAttachment } from '../types/thread.js';
 import { observeChild, readChildSince } from './child-turn-wake.js';
@@ -109,7 +109,13 @@ export function pruneSeenWake(thread: Thread, wake: QueuedWake, live: readonly M
     }
     // A verdict is news whatever the parent read; drop "unmet" once nothing is.
     if (item.kind === 'met') return false;
-    if (item.kind === 'unmet') return !doneWhenNote(readThread(c.childId));
+    if (item.kind === 'unmet') {
+      const child = readThread(c.childId);
+      const current = child?.completionCheck?.prUrl;
+      // Misses on a PR the chat has since left are still unheard.
+      if (item.detail && current && !item.askKey?.startsWith(verdictKeyPrefix(current))) return false;
+      return !doneWhenNote(child);
+    }
     if (item.kind === 'input-required' && item.askKey && !askStillPending(readThread(c.childId), item.askKey)) return true;
     return readChildSince(parts, c.childId, since, resolveRef);
   });

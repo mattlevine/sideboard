@@ -44,8 +44,7 @@ const AFTER_TURN_FLUSH_MS = 1_500;
 type Outcome = 'completed' | 'failed' | 'canceled';
 type Entry = {
   childId: string;
-  /** How the turn settled, or a completion-check verdict (`unmet` / `met`). */
-  outcome: Outcome | 'unmet' | 'met';
+  outcome: Outcome;
   /** Epoch ms the child's turn settled. */
   at: number;
   /** The digest event this wake reports; set once the turn is recorded. */
@@ -56,11 +55,7 @@ type Entry = {
   notice?: string;
   /** One line for a folded wake: the turn's last reply line, or its error. */
   text?: string;
-  /** A verdict's misses (`doneWhenNews`). */
-  detail?: string;
 };
-
-const isVerdict = (outcome: Entry['outcome']): outcome is 'unmet' | 'met' => outcome === 'unmet' || outcome === 'met';
 
 export type Observation = 'in-flight' | 'seen' | 'looping' | null;
 
@@ -310,23 +305,32 @@ export class ChildTurnWakes {
   /**
    * The completion check wrote a verdict on `workerId`: tell the chat it
    * reports to, once, whether or not that turn's own wake already fired. A
-   * turn that starts or ends never sends this; only a new verdict does.
+   * turn that starts or ends never sends this; only a new verdict does. It
+   * skips the coalescing window: the check will not say it again, so it goes
+   * to the owner's queue on disk now.
    */
   readonly doneWhenChecked = (workerId: string, check: CompletionCheck): void => {
     const worker = this.host.find(workerId);
     if (!worker || worker.status === 'archived') return;
     const target = reportTargetOf(worker, this.find);
     if (!target) return;
-    const news = doneWhenNews(childWorktreeLabel(worker, target.via), check);
+    const label = childWorktreeLabel(worker, target.via);
+    const news = doneWhenNews(label, check);
     if (!news) return;
-    this.add(target.orchestrator.id, {
-      childId: worker.id,
-      outcome: news.kind,
-      at: this.now(),
-      notice: news.prompt,
-      text: news.text,
-      detail: news.detail,
-      viaId: target.via?.id,
+    const wake: WakeNotice[] = [
+      {
+        childId: worker.id,
+        label,
+        kind: news.kind,
+        text: news.text,
+        ...(news.detail ? { detail: news.detail } : {}),
+        prompt: news.prompt,
+        askKey: news.key,
+        at: new Date(this.now()).toISOString(),
+      },
+    ];
+    void this.host.send(target.orchestrator.id, buildQueuedWake(null, wake).text, { followUp: 'queue', wake }).catch((err) => {
+      console.warn('[sideboard] could not tell the orchestrator a completion check verdict', err);
     });
   };
 
@@ -373,25 +377,22 @@ export class ChildTurnWakes {
     };
     const news = entries.flatMap((e) => {
       // A wait still in flight on that child has delivered nothing yet: queue it, and the wait that takes it decides (`wait-inbox.ts`).
-      // Reading the worker's turn is not hearing its verdict.
-      const seen = isVerdict(e.outcome) ? null : observeChild(parts, e.childId, e.at, resolve, { canceled: e.outcome === 'canceled' });
+      const seen = observeChild(parts, e.childId, e.at, resolve, { canceled: e.outcome === 'canceled' });
       if (seen === 'seen') return [];
       const child = this.host.find(e.childId);
       return child ? [{ ...e, child, via: e.viaId ? this.host.find(e.viaId) ?? null : null }] : [];
     });
     if (news.length === 0) return;
     const wake: WakeNotice[] = news.map((e) => {
-      const { outcome } = e;
       // Read now, not when the turn ended: the check may have answered since.
-      const doneWhen = isVerdict(outcome) ? null : doneWhenNote(e.child);
-      const detail = isVerdict(outcome) ? e.detail : (doneWhen ?? undefined);
+      const doneWhen = doneWhenNote(e.child);
       return {
         childId: e.childId,
         label: e.child.reviewRequestedBy ? `review ${chatLink(e.child)} you requested` : childWorktreeLabel(e.child, e.via),
-        kind: outcome,
+        kind: e.outcome,
         text: e.text ?? '',
-        ...(detail ? { detail } : {}),
-        prompt: isVerdict(outcome) ? e.notice! : formatChildTurnWake([{ ...e, outcome, doneWhen }]),
+        ...(doneWhen ? { detail: doneWhen } : {}),
+        prompt: formatChildTurnWake([{ ...e, doneWhen }]),
         eventId: e.eventId ?? null,
         at: new Date(e.at).toISOString(),
       };
