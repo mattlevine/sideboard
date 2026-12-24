@@ -1,8 +1,12 @@
 import { unmetDoneWhen } from '../board/attention.js';
+import { reportTargetOf } from '../orchestrator/report-target.js';
+import { pruneWakeForDigest } from '../orchestrator/wake-drain.js';
 import { recordPersonSyncEvent } from '../store/orchestrator-sync.js';
 import { asPerson } from '../store/person-turn.js';
 import { readThread } from '../store/thread-store.js';
 import type { CompletionCheck } from '../types/completion-check.js';
+import type { Thread } from '../types/thread.js';
+import { verdictKey } from './completion-check-news.js';
 import { sendBackPrompt } from './completion-check-prompt.js';
 import { readCheckoutCheck, writeCheck } from './completion-check-store.js';
 
@@ -14,6 +18,17 @@ export interface DoneWhenAnswer {
   choice: DoneWhenChoice;
   /** The verdict the person was looking at (`CompletionCheck.at`). */
   at?: string;
+}
+
+/**
+ * The owner's queued `limit` notice asks it to brief the worker or ask the
+ * person, about a verdict they have now answered. Taken out of the queue here,
+ * since an outside orchestrator is handed that queue as it stands.
+ */
+async function dropOwnerNotice(worker: Thread, check: CompletionCheck): Promise<void> {
+  const owner = reportTargetOf(worker, readThread)?.orchestrator.id;
+  // No emit: the desktop rereads the owner from disk. Never fails the person's answer.
+  if (owner) await pruneWakeForDigest(owner, new Set([verdictKey(check)]), () => undefined).catch(() => undefined);
 }
 
 /**
@@ -41,6 +56,7 @@ export async function answerDoneWhen(
   if (choice === 'accept') {
     writeCheck(thread.worktreePath, chatId, { ...claimed, answer: 'accepted' });
     recordPersonSyncEvent(thread, 'Pressed Accept as is on the unmet Done-when.');
+    await dropOwnerNotice(thread, check);
     return;
   }
   // Claimed before the send, so a second tap cannot send the misses twice.
@@ -62,4 +78,5 @@ export async function answerDoneWhen(
     sentLead: prompt.split('\n')[0]!.trim(),
   });
   recordPersonSyncEvent(thread, 'Pressed Send back to fix on the unmet Done-when.');
+  await dropOwnerNotice(thread, check);
 }

@@ -41,12 +41,20 @@ const DONE_WHEN_MENTION_RE = new RegExp(
 
 /** Why a check does not run: see {@link completionCriteria}. */
 export const UNREADABLE_DONE_WHEN =
-  'The brief has a Done-when that could not be read, so the PR was not checked. Write it as "Done when:" and a list.';
+  'The brief’s criteria could not be read in full, so the PR was not checked. Write them as "Done when:" and one list.';
+
+/**
+ * Labels and headings that start something other than criteria. Any other one
+ * with a list behind it may be a further group (`Phone:`), so it is not assumed.
+ */
+const NOT_CRITERIA_RE =
+  /^(?:out of scope|not in scope|non[- ]?goals?|not doing|do(?: not|n't)|notes?|context|background|why|read|(?:how|where) to test|test(?:ing)?|constraints|(?:already )?decided)\b/i;
 
 /** How one brief section is found: by its heading, or by its label (returning the text after it). */
-type SectionName = { heading: RegExp; label: (line: string) => string | null };
+type SectionName = { heading: RegExp; label: (line: string) => string | null; listedOnly?: boolean };
 
 const GOAL: SectionName = {
+  listedOnly: true, // a prose Goal is often followed by other lists; a listed one must be whole
   heading: /^goal(?:\s*[([].*)?$/i,
   label: (line) => {
     const m = LABEL_RE.exec(line);
@@ -70,6 +78,8 @@ function doneWhenName(loose: boolean): SectionName {
   };
 }
 
+const headingLevel = (line: string) => line.trimStart().indexOf(' ');
+
 function headingName(line: string): string | null {
   const m = HEADING_RE.exec(line);
   return m ? m[1]!.replace(/[*_:]/g, '').trim() : null;
@@ -89,41 +99,66 @@ function dedent(lines: string[]): string | null {
 }
 
 /**
+ * Whether ending a section at `from` leaves part of it behind: list items, or,
+ * where labels group it, another labelled line. Stops at what clearly starts
+ * something else (`NOT_CRITERIA_RE`, or a heading no deeper than `level`: the
+ * section's own, or `##` for a label).
+ */
+function leavesCriteria(lines: string[], from: number, level: number, grouped: boolean): boolean {
+  for (const line of lines.slice(from)) {
+    const heading = headingName(line);
+    if (heading !== null) {
+      if (headingLevel(line) <= level || NOT_CRITERIA_RE.test(heading)) return false;
+      continue;
+    }
+    const label = LABEL_RE.exec(line);
+    if (label && NOT_CRITERIA_RE.test(label[1]!.trim())) return false;
+    if (LIST_ITEM_RE.test(line) || (label && grouped)) return true;
+  }
+  return false;
+}
+
+/**
  * A section's lines from `from`. It ends at a heading, at another `Name:` label,
  * or at a blank line followed by text that is neither listed nor nested under a
- * bullet. Under a heading, a label on the first line and further paragraphs of
- * prose are still the section's own.
+ * bullet. Under a heading (`level` is its depth), a label on the first line and
+ * further paragraphs of prose are still the section's own. Empty when that end
+ * would leave part of the criteria out: a partial list is never graded.
  */
-function sectionBody(lines: string[], from: number, first: string, underHeading: boolean): string | null {
+function sectionBody(lines: string[], from: number, first: string, level: number, listedOnly: boolean): string | null {
   const out = first ? [first] : [];
   let bullet = Infinity; // the shallowest bullet's indent; deeper text is nested under one
-  for (let j = from; j < lines.length; j++) {
+  let j = from;
+  for (; j < lines.length; j++) {
     const line = lines[j]!;
     if (headingName(line) !== null) break;
     if (!line.trim()) {
       const next = lines.slice(j + 1).find((l) => l.trim());
       const more = next !== undefined && (LIST_ITEM_RE.test(next) || indentOf(next) > bullet);
-      if (!more && out.length > 0 && (!underHeading || bullet !== Infinity)) break;
+      if (!more && out.length > 0 && (!level || bullet !== Infinity)) break;
       continue;
     }
     if (LIST_ITEM_RE.test(line)) bullet = Math.min(bullet, indentOf(line));
-    else if (LABEL_RE.test(line) && indentOf(line) <= bullet && (!underHeading || out.length > 0)) break;
+    else if (LABEL_RE.test(line) && indentOf(line) <= bullet && (!level || out.length > 0)) break;
     out.push(line);
   }
+  const grouped = out.length > 0 && !LIST_ITEM_RE.test(out[0]!) && LABEL_RE.test(out[0]!);
+  if ((!listedOnly || grouped || bullet !== Infinity) && leavesCriteria(lines, j, level || 2, grouped)) return '';
   return dedent(out);
 }
 
 /** A `## Name` section, or a `Name:` paragraph (with any list under it). */
 function briefSection(brief: string, name: SectionName): string | null {
   const lines = brief.split('\n');
+  const listedOnly = Boolean(name.listedOnly);
   for (let i = 0; i < lines.length; i++) {
     const heading = headingName(lines[i]!);
     if (heading !== null) {
-      if (name.heading.test(heading)) return sectionBody(lines, i + 1, '', true);
+      if (name.heading.test(heading)) return sectionBody(lines, i + 1, '', headingLevel(lines[i]!), listedOnly);
       continue;
     }
     const rest = name.label(lines[i]!);
-    if (rest !== null) return sectionBody(lines, i + 1, rest.trim(), false);
+    if (rest !== null) return sectionBody(lines, i + 1, rest.trim(), 0, listedOnly);
   }
   return null;
 }
@@ -137,7 +172,8 @@ export function completionCriteria(brief: string): CompletionCriteria | null {
   const doneWhen = briefSection(brief, doneWhenName(false)) ?? briefSection(brief, doneWhenName(true));
   if (doneWhen) return { source: 'done-when', text: doneWhen };
   if (DONE_WHEN_MENTION_RE.test(brief)) return null;
-  return { source: 'goal', text: briefSection(brief, GOAL) ?? dedent(brief.split('\n')) ?? '' };
+  const goal = briefSection(brief, GOAL);
+  return goal === '' ? null : { source: 'goal', text: goal ?? dedent(brief.split('\n')) ?? '' };
 }
 
 function clip(text: string, max: number): { text: string; clipped: boolean } {
@@ -228,8 +264,7 @@ function entry(raw: unknown, field: 'miss' | 'why', items?: string[]): { text: s
 function entries(raw: unknown, field: 'miss' | 'why', items?: string[]) {
   return (Array.isArray(raw) ? raw : [])
     .map((value) => entry(value, field, items))
-    .filter((value): value is NonNullable<typeof value> => value !== null)
-    .slice(0, MAX_MISSES);
+    .filter((value): value is NonNullable<typeof value> => value !== null);
 }
 
 function normalizeVerdict(raw: unknown, items?: string[]): CompletionVerdict | null {
@@ -237,7 +272,9 @@ function normalizeVerdict(raw: unknown, items?: string[]): CompletionVerdict | n
   const row = raw as { met?: unknown; misses?: unknown; unchecked?: unknown };
   if (typeof row.met !== 'boolean') return null;
   // "The item (why it was not checked)", so the person can read what was skipped.
-  const unchecked = entries(row.unchecked, 'why', items)
+  const skippedEntries = entries(row.unchecked, 'why', items);
+  const unchecked = skippedEntries
+    .slice(0, MAX_MISSES)
     .map(({ text, item }) => {
       if (!item) return oneSentence(text);
       const why = oneSentence(text, 160);
@@ -246,7 +283,12 @@ function normalizeVerdict(raw: unknown, items?: string[]): CompletionVerdict | n
     .filter(Boolean);
   const skipped = unchecked.length > 0 ? { unchecked } : {};
   if (row.met) return { met: true, misses: [], ...skipped };
-  const misses = entries(row.misses, 'miss', items).map(({ text }) => oneSentence(text));
+  // An item named in both is one the inputs cannot settle: unverifiable wins over a miss.
+  const cannotShow = new Set(skippedEntries.map((e) => e.item).filter(Boolean));
+  const misses = entries(row.misses, 'miss', items)
+    .filter(({ item }) => !item || !cannotShow.has(item))
+    .slice(0, MAX_MISSES)
+    .map(({ text }) => oneSentence(text));
   if (misses.length > 0) return { met: false, misses, ...skipped };
   // Nothing shown to be missing: what could not be checked is not a miss.
   // A "not met" with neither has nothing specific to send back.

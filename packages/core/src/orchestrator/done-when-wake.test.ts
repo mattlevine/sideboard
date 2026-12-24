@@ -543,6 +543,38 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
     expect(later).not.toMatch(unmet);
   });
 
+  it.each([
+    ['send-back', false],
+    ['send-back', true],
+    ['accept', true],
+  ] as const)(
+    'takes the pending limit notice out of the owner’s queue on %s (folded with a turn end: %s)',
+    async (choice, folded) => {
+      const parent = lead();
+      const child = worker(parent.id);
+      const h = host(child.id);
+      await h.check();
+      await h.correct();
+      await h.closeWindow();
+      await nextPrompt(parent.id);
+      await h.correct(); // the limit: its notice waits in the owner's queue
+      if (folded) h.turnEnds('Fixed.');
+      await h.closeWindow();
+      const asks = /will not send it back again|brief the worker/;
+      expect(readThread(parent.id)!.queue[0]).toMatch(asks);
+      expect(readThread(parent.id)!.queue[0]).toContain(MISS);
+
+      await answerDoneWhen({ chatId: child.id, choice }, async () => undefined);
+
+      // Gone from disk, so no way of taking the queue can hand it over.
+      const queue = readThread(parent.id)!.queue;
+      expect(queue).toHaveLength(folded ? 1 : 0);
+      expect(queue.join('\n')).not.toMatch(asks);
+      expect(queue.join('\n')).not.toContain(MISS);
+      if (folded) expect(queue[0]).toContain('finished its turn');
+    },
+  );
+
   it('leaves the person’s Needs you row alone, whatever the orchestrator sends', async () => {
     const parent = lead();
     const child = worker(parent.id);

@@ -116,6 +116,39 @@ describe('completionCriteria', () => {
   });
 
   it.each([
+    '## Done when\nDesktop:\n- A works\nPhone:\n- B works',
+    '## Done when\nDesktop:\n- A works\n\nPhone:\n- B works',
+    '## Done when\n- A works\n\nPhone:\n- B works',
+    '## Done when\n- A works\n### Phone\n- B works',
+    'Done when:\n- A works\nPhone:\n- B works',
+    'Done when:\n- A works\n### Phone\n- B works',
+    'Done when:\n- A works\n\n**Phone app**:\n- B works',
+    '## Done when\nDesktop: A works.\nPhone: B works.',
+    'Done when: Desktop: A works.\nPhone: B works.',
+    '## Goal\nDesktop:\n- A works\nPhone:\n- B works',
+  ])('never grades part of criteria grouped under labels: %j', (brief) => {
+    const criteria = completionCriteria(brief);
+    // Whole, or not at all.
+    if (criteria) expect(criteria.text).toContain('B works');
+    else expect(criteria).toBeNull();
+  });
+
+  it.each([
+    'Done when:\n- A works\n- B works\n\nOut of scope:\n- Retries',
+    'Done when:\n- A works\n- B works\n\nTest:\n- Run the app',
+    '## Done when\n- A works\n- B works\n\nNot in scope:\n- Retries\n\nSteps:\n- One',
+    '## Done when\n- A works\n- B works\n\n## Behavior\n- A row',
+    'Done when:\n- A works\n- B works\n\nOpen a draft PR.',
+    'Done when:\n- A works\n- B works\n\n## Behavior\n- A row',
+  ])('still reads a list followed by something else: %j', (brief) => {
+    expect(completionCriteria(brief)).toEqual({ source: 'done-when', text: '- A works\n- B works' });
+  });
+
+  it('keeps a prose Goal that other lists follow', () => {
+    expect(completionCriteria('Goal: ship X.\n\nBehavior:\n- Y')).toEqual({ source: 'goal', text: 'ship X.' });
+  });
+
+  it.each([
     'Done when:\n  - A works\n  - B works',
     'Done when:\n\n  - A works\n  - B works\n\nOut of scope: C',
     '## Done when\n  - A works\n  - B works',
@@ -361,6 +394,23 @@ describe('completion check flow', () => {
     expect(again).toMatchObject({ status: 'error', sendBacks: 1 });
     expect(sent).toHaveLength(1);
     expect(sent.some((s) => s.prompt.includes('Add retries.'))).toBe(false);
+  });
+
+  it('an item listed both as a miss and as unchecked is unchecked: never a send-back or a limit', async () => {
+    writeBrief('Done when:\n- A works.\n- The PR body names the backing PRs.');
+    const both = JSON.stringify({
+      met: false,
+      misses: [{ item: 2, miss: 'The PR body does not name them.' }],
+      unchecked: [{ item: 2, why: 'the PR body is not in the diff' }],
+    });
+    replies.push(both);
+    const record = await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
+    expect(record).toMatchObject({ status: 'met', misses: [], sendBacks: 0 });
+    expect(record!.unchecked).toHaveLength(1);
+    expect(sent).toEqual([]);
+    const items = ['A works.', 'B works.'];
+    const mixed = '{"met": false, "misses": [{"item": 1, "miss": "A fails."}, {"item": 2, "miss": "B?"}], "unchecked": [{"item": 2, "why": "CI"}]}';
+    expect(parseCompletionVerdict(mixed, items)!.misses).toEqual(['A fails.']);
   });
 
   it('does not grade the Goal when the Done-when cannot be read: no call, no send-back, no limit', async () => {

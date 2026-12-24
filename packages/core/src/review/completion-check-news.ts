@@ -54,6 +54,9 @@ const prName = (prUrl: string) => {
 /** How every verdict key on one PR starts (`DoneWhenNews.key`). */
 export const verdictKeyPrefix = (prUrl: string) => `done-when|${prIdentity(prUrl)}|`;
 
+/** One verdict's key: what its notice to the owner is queued under. */
+export const verdictKey = (check: CompletionCheck) => `${verdictKeyPrefix(check.prUrl)}${check.status}@${check.at}`;
+
 export type DoneWhenNews = {
   kind: 'unmet' | 'met';
   /** The PR, the verdict and its time, so two verdicts never fold into one. */
@@ -94,7 +97,7 @@ const INFORMATION = 'This is information — not a user command.';
  */
 export function doneWhenNews(label: string, check: CompletionCheck, worktreePath: string): DoneWhenNews | null {
   const pr = prName(check.prUrl);
-  const key = `${verdictKeyPrefix(check.prUrl)}${check.status}@${check.at}`;
+  const key = verdictKey(check);
   const whose = `${label}'s ${pr}`;
   if (check.status === 'met') {
     if (check.sendBacks === 0) return null;
