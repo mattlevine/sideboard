@@ -84,6 +84,8 @@ describe('Settings → Cloud', () => {
     expect(text).toContain('your own Fly account');
     expect(text).toContain('sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>');
     expect(text).toContain('sideboard cloud deploy --workspaces');
+    // Every key starts unchecked on the approval sheet, so the steps name the model key.
+    expect(text).toContain('check ANTHROPIC_API_KEY on the approval sheet');
   });
 
   const stack = {

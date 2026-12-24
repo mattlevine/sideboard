@@ -53,7 +53,10 @@ function CloudSetup() {
           <li>
             <code>sideboard cloud deploy --workspaces</code>
           </li>
-          <li>Approve it in Needs you. New workspace then offers Cloud under ···.</li>
+          <li>
+            Approve it in Needs you, and check <code>ANTHROPIC_API_KEY</code> on the approval sheet: every key starts unchecked. New workspace then offers Cloud
+            under ···.
+          </li>
         </ol>
         <p className="settings-hint">
           <DocsLink>Full steps</DocsLink>
