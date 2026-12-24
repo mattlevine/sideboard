@@ -3701,7 +3701,7 @@ The Docker e2e keeps the fail-closed case (a mount the launcher cannot make read
 
 ## 22. Subscription sign-in for Claude and Codex (proposed 2026-12-24)
 
-**Status: proposed. Nothing here is built.** Cloud workspaces run Claude Code and Codex on the person's own subscription, the AI they use locally.
+**Status: the person decided D1, D2, D3 and D5 on 2026-12-24 (§22.8). Nothing here is built.** Cloud workspaces run Claude Code and Codex on the person's own subscription, the AI they use locally.
 
 **Set by the person (2026-12-24).** There is **one sign-in per service**. The cloud host holds it and passes it to each Sprite. The host and the workspaces are one application, the person's own stack in their own account, so a workspace is not a new machine to sign in. **Signing in on each workspace is not the design.** This reverses §15.1 (a) of 2026-12-14 for a `setup-token`.
 
@@ -3752,7 +3752,7 @@ The vendors' umbrella terms were searched for credential and automation clauses,
 
 ### 22.3 The design
 
-| | Claude | ChatGPT (Codex), recommended route |
+| | Claude | ChatGPT (Codex), chosen route |
 |---|---|---|
 | The person, once per stack | Runs `claude setup-token` on a computer and pastes the token into Settings → Cloud (pinned link) | Presses **Sign in to ChatGPT** in Settings → Cloud. The host runs `codex login --device-auth`; the person opens OpenAI's page, on phone or computer, and types the code |
 | Held by the host | The token, in the encrypted vault (§6.1) | The login file with its refresh token: in tmpfs while `codex` uses it, saved to the encrypted vault after every change and before any token is handed out |
@@ -3813,7 +3813,7 @@ So the host can stay the only refresher, using the vendor's binary. It should re
 
 ### 22.4 ChatGPT: what each route relies on
 
-| | **The Codex CLI's own login, held by the host** (recommended) | Sign in with ChatGPT, held by the host | Codex access token |
+| | **The Codex CLI's own login, held by the host** (chosen) | Sign in with ChatGPT, held by the host | Codex access token |
 |---|---|---|---|
 | Plans | Personal and workspace plans | Eligible plans | Business and Enterprise only |
 | Vendor text | No term found that forbids it. The CI guide says one machine per `auth.json` copy | **The terms say token storage must be local**, not remote or managed. The guides describe a VM holding it | Documented for this |
@@ -3846,7 +3846,7 @@ So the host can stay the only refresher, using the vendor's binary. It should re
 
 ### 22.6 What changes if approved
 
-- **Threats added to §2.2.** **T16:** a workspace agent reads the subscription credential (hardened launch; only access tokens or a narrow `setup-token` leave the host; a residue is accepted per project, D5). **T17:** a forged sign-in request (only the host raises one).
+- **Threats added to §2.2.** **T16:** a workspace agent reads the subscription credential (hardened launch; only access tokens or a narrow `setup-token` leave the host; the residue is accepted for every cloud workspace, D5). **T17:** a forged sign-in request (only the host raises one).
 - **§6.1, §6.2:** the vault gains the `setup-token` and the ChatGPT login, renewed only on the host. A Sprite gets per-launch copies held in memory or tmpfs. Lock wipes them all.
 - **§6.1's per-machine harness login and §6.2's "Codex ChatGPT sign-in is per machine and never pushed"** are replaced for cloud workspaces.
 - **§8** subscription rows and **§15.1** (a) follow this section.
@@ -3860,7 +3860,7 @@ Each ships behind the preview. The check is the slice's security acceptance.
 | SL0 | Codex Connector wiring; pinned CLIs in the Sprites template and the host; the launch's allowed tools | On a real Sprite, `codex exec` answers through a Connector; `--version`s equal the pins; a Claude turn can edit a file | Nothing |
 | SL1 | The hardened launches, and no competing variables (blocker 2) | §22.3's probes as a fixture: a canary is in no environment, `/proc` entry or file the agent can read, and a hostile `.claude/settings.json` receives nothing | Nothing |
 | SL2 | Claude: the token field, vault, per-launch release, Needs you on rejection, Revoke | The token is on no disk; revoking at claude.ai makes the next turn fail | SL1 |
-| SL3 | ChatGPT: sign-in on the host, vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both | D2, SL1 |
+| SL3 | ChatGPT: sign-in on the host, vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both | SL1 |
 
 SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
@@ -3868,23 +3868,15 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
 **D1. Claude: decided.** One `setup-token`, held by the host, with the hardened launch. The risk is in §22.1.
 
-**D2. Which ChatGPT sign-in does the host hold?** (§22.4)
-- **(a) The Codex CLI's own (recommended).** Nothing registered for Sideboard, no written storage ban found, same models and features as on the Mac, sign-in works from the phone. It relies on undocumented behavior. Use an access token instead on Business or Enterprise.
-- (b) Sign in with ChatGPT. One-hour tokens and a documented VM flow, against the terms' storage sentence, with a risk to other users of the feature.
-- (c) API keys only for Codex.
+**D2. Which ChatGPT sign-in: decided, the Codex CLI's own** (§22.4). Use an access token instead on Business or Enterprise. Not chosen: Sign in with ChatGPT (against the terms' storage sentence, with a risk to other users), and API keys only.
 
-**D3. The Commercial Terms condition.**
-- **(a) Agree to them as the publisher of the images (recommended).** It also covers today's API-key preview.
-- (b) Stop publishing an image with `claude` in it, and install it at deploy. It is not clear this avoids "running Claude Code in your products".
+**D3. The Commercial Terms condition: decided, agree as the publisher of the images.** It also covers today's API-key preview. Accepting [the terms](https://www.anthropic.com/legal/commercial-terms) is the person's own act and has not been recorded as done.
 
 **D4. Which credential does a cloud turn use?**
 - **(a) An explicit choice per service, Subscription or API key, with a per-project override, and no fallback from one to the other (recommended).**
 - (b) The subscription when signed in, else the key. The key can be billed without anyone choosing it.
 
-**D5. Which projects get the subscription, given T16?**
-- **(a) Off until turned on for a project, with the risk stated there; public repos allowed with a warning (recommended).** This repository is public, and OpenAI's CI guide says not to use its `auth.json` workflow for public repositories.
-- (b) Every cloud workspace.
-- (c) Private repositories only.
+**D5. Which workspaces get the subscription, given T16: decided, every cloud workspace.** The person's ground: an agent can already read these logins on their Mac. Checked on that Mac on 2026-12-24, secrets discarded: an agent's shell could read `~/.codex/auth.json` and the Claude Code Keychain item. A Sprite gets less than the Mac holds: an inference-only `setup-token`, or an access token with no refresh token. Two differences remain. Cloud turns run unattended, and public repos are included, where OpenAI's CI guide says not to use its `auth.json` workflow.
 
 ### 22.9 Measured and not measured
 
@@ -3906,7 +3898,7 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
 ## 23. MCP servers are shared with the cloud (proposed 2026-12-24)
 
-**Status: proposed. Nothing here is built.** The person's direction: "if you have a cloud host they should just be shared". It covers the servers registered in Sideboard (Settings → Connectors → MCP servers), not servers configured inside a harness's own files, which Sideboard does not read.
+**Status: the direction and D6 are the person's (2026-12-24). Nothing here is built.** The person's direction: "if you have a cloud host they should just be shared". It covers the servers registered in Sideboard (Settings → Connectors → MCP servers), not servers configured inside a harness's own files, which Sideboard does not read.
 
 ### 23.1 The rule
 
@@ -3922,7 +3914,7 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
 A rotating refresh token works once (§6.2), so the Mac and the host cannot both hold one login.
 
-| | **A. The host holds the one login** | **B. A second sign-in, run at connect** (recommended) |
+| | **A. The host holds the one login** | **B. A second sign-in, run at connect** (chosen) |
 |---|---|---|
 | The person does | Connects once. Existing sign-ins move to the host with no browser step | Sees a second browser round trip per server, often a consent click |
 | Mac, with the host or relay down | Shared servers stop working (below) | Nothing changes |
@@ -3960,8 +3952,6 @@ A dead grant on the host shows **Needs sign-in** on the Mac. Only the Mac can re
 
 ### 23.6 Decision
 
-**D6. OAuth servers.**
-- **(a) A second sign-in, run automatically at connect (recommended).**
-- (b) The host holds the one login, and the Mac depends on it.
+**D6. OAuth servers: decided (2026-12-24), a second sign-in run automatically at connect** (§23.2, B). Not chosen: the host holding the one login, with the Mac depending on it.
 
 **Not measured.** Nothing in this section was run. Whether a real server shows consent again, or ends the first grant, needs real accounts.
