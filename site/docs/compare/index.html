@@ -9,10 +9,10 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compare — Sideboard</title>
-<meta name="description" content="Orchestration and oversight, compared: Sideboard vs Conductor, Orca, Paradev, the Codex app, Claude Code Remote Control, and Claude Duet.">
+<meta name="description" content="Orchestration and oversight, compared: Sideboard vs Conductor, Orca, Paradev, Claude Code desktop, Codex, Claude Code Remote Control, and Claude Duet.">
 <link rel="canonical" href="https://www.sideboard.build/docs/compare/">
 <meta property="og:title" content="Compare — Sideboard">
-<meta property="og:description" content="Orchestration and oversight, compared: Sideboard vs Conductor, Orca, Paradev, the Codex app, Claude Code Remote Control, and Claude Duet.">
+<meta property="og:description" content="Orchestration and oversight, compared: Sideboard vs Conductor, Orca, Paradev, Claude Code desktop, Codex, Claude Code Remote Control, and Claude Duet.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Sideboard">
 <meta property="og:locale" content="en_US">
@@ -23,7 +23,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <meta property="og:image:height" content="1676">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Compare — Sideboard">
-<meta name="twitter:description" content="Orchestration and oversight, compared: Sideboard vs Conductor, Orca, Paradev, the Codex app, Claude Code Remote Control, and Claude Duet.">
+<meta name="twitter:description" content="Orchestration and oversight, compared: Sideboard vs Conductor, Orca, Paradev, Claude Code desktop, Codex, Claude Code Remote Control, and Claude Duet.">
 <meta name="twitter:image" content="https://www.sideboard.build/board.png">
 <meta name="theme-color" content="#09090b">
 <link rel="icon" href="/favicon.png">
@@ -50,7 +50,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <h1>Compare</h1>
 <article>
 <p>Short positioning for contributors and evaluators. Not a feature-complete matrix. Sources were read on 2026-11-22 unless a page itself carries an earlier date this quarter. Undated product docs are cited as read that day.</p>
-<p>Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor&#x27;s Agents window, Claude Code, Emdash). One view of every agent is common too: GitHub calls Agent HQ&#x27;s view &quot;mission control&quot;, and Antigravity 2.0 calls its desktop app a &quot;command center&quot; for agents. Running agents locally is common as well: Conductor, Orca, Cursor, Claude Code, and the Codex app all do. None of those is the split.</p>
+<p>Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor&#x27;s Agents window, Claude Code, Emdash). One view of every agent is common too: GitHub calls Agent HQ&#x27;s view &quot;mission control&quot;, and Antigravity 2.0 calls its desktop app a &quot;command center&quot; for agents. Running agents locally is common as well: Conductor, Orca, Cursor, Claude Code, and Codex all do. None of those is the split.</p>
 <p>The comparison that matters is <strong>oversight of the orchestration</strong>: your agents orchestrate the work, and you keep a clear picture of the whole effort. In Sideboard each orchestration capability comes paired with how you keep that picture:</p>
 <table><thead><tr>
 <th>Your agents orchestrate</th>
@@ -218,10 +218,63 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 </tr>
 </tbody></table>
 <p>Where it runs: Paradev runs on a registered host or a Paradev-managed cloud workspace. Sideboard runs on the Mac.</p>
-<h2 id="vs-the-codex-app-claude-code-remote-control-and-claude-duet">vs the Codex app, Claude Code Remote Control, and Claude Duet</h2>
+<h2 id="vs-claude-code-desktop">vs Claude Code desktop</h2>
+<p>Claude Code desktop is the <strong>Code</strong> tab in Anthropic&#x27;s <a href="https://code.claude.com/docs/en/desktop">Claude desktop app</a>, on macOS, Windows, and Linux (beta). It is a strong single app for Claude&#x27;s own work:</p>
+<ul>
+<li><strong>Parallel sessions</strong> from a sidebar, each in its own git worktree when you turn <strong>Worktree</strong> on (it is off by default). Claude can read and message your other desktop sessions.</li>
+<li><strong>Review and preview</strong> beside the chat. Comment on lines in the diff view and Claude makes the changes. In a local session the built-in browser runs your dev server and Claude clicks through the app to check its work. There is an iOS Simulator pane, and on supported plans computer use drives other apps on macOS and Windows.</li>
+<li><strong>Pull requests</strong> show their CI status. <strong>Auto-fix</strong> has Claude fix failing checks, and <strong>Merge when ready</strong> turns on GitHub&#x27;s auto-merge.</li>
+<li><strong>Past the laptop</strong>, a session can run in Anthropic&#x27;s cloud (it keeps going with the app closed) or on another machine over <a href="https://code.claude.com/docs/en/desktop-ssh">SSH</a>. The <a href="https://code.claude.com/docs/en/mobile">Claude mobile app</a> opens cloud sessions, and local ones through Remote Control.</li>
+<li><strong>Scheduled tasks</strong> (<a href="https://code.claude.com/docs/en/desktop-scheduled-tasks">docs</a>) run locally while the app is open and the computer is awake, or in the cloud with the computer off.</li>
+<li><strong>Projects</strong> (<a href="https://code.claude.com/docs/en/claude-projects">docs</a>, public beta, rolling out gradually on Pro, Max, and Ultra): in one conversation Claude starts and tracks parallel threads, and an Overview pane shows which are ready for review or waiting on you.</li>
+</ul>
+<p>With Projects, &quot;Sideboard orchestrates and Claude does not&quot; is not the split. The split is which agents you can put to work, and what a lead checks before something reaches you.</p>
+<table><thead><tr>
+<th>&nbsp;</th>
+<th>Claude Code desktop</th>
+<th>Sideboard</th>
+</tr></thead><tbody>
+<tr>
+<td>Agents</td>
+<td>Claude Code</td>
+<td>Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs</td>
+</tr>
+<tr>
+<td>Checkout</td>
+<td>Your project folder, or a worktree per session</td>
+<td>A worktree per workspace, which several chats can share</td>
+</tr>
+<tr>
+<td>Who orchestrates</td>
+<td>You, with Claude messaging your other sessions, or a Project where Claude starts and tracks threads</td>
+<td>A lead agent plans, assigns, opens sub-orchestrators, and checks each result against the diff, CI, and the code</td>
+</tr>
+<tr>
+<td>What reaches you</td>
+<td>Session notifications, and in a Project an Overview of its threads</td>
+<td>Needs you: the decisions, each with its reason, and Proof for UI changes</td>
+</tr>
+<tr>
+<td>Where agents run</td>
+<td>Your computer, Anthropic&#x27;s cloud, or an SSH host</td>
+<td>This Mac</td>
+</tr>
+<tr>
+<td>Phone</td>
+<td>Claude app or claude.ai/code with your Claude account</td>
+<td>Phone app paired to this Mac, one client for every harness</td>
+</tr>
+<tr>
+<td>Desktop OS</td>
+<td>macOS, Windows, Linux (beta)</td>
+<td>macOS (Apple Silicon)</td>
+</tr>
+</tbody></table>
+<p>Use Claude Code desktop when Claude is the agent you use and you want its diff, preview, and pull request loop in one app, work that keeps going in the cloud or over SSH, or Windows or Linux. Use Sideboard when you run more than one vendor&#x27;s agent, or when you want a lead agent that checks every worker&#x27;s result and brings you the decisions with Proof, on one board and one phone app.</p>
+<h2 id="vs-codex-claude-code-remote-control-and-claude-duet">vs Codex, Claude Code Remote Control, and Claude Duet</h2>
 <p>Each of these reaches one vendor&#x27;s harness.</p>
-<p>The <a href="https://learn.chatgpt.com/docs/remote-connections">Codex remote connection</a> is the ChatGPT mobile app driving Codex on a Mac or Windows PC that is running the ChatGPT desktop app, or on an SSH host. Setup starts in the desktop app (<code>Settings → Connections → Control this Mac or PC</code>), not in the Codex CLI. Files, credentials, and tools stay on that host.</p>
-<p><a href="https://code.claude.com/docs/en/remote-control">Claude Code Remote Control</a> connects the Claude app (iOS and Android) or claude.ai/code to one Claude Code session. The session keeps running on the machine, so the filesystem and MCP servers stay there. The computer has to stay on, and the <code>claude</code> process has to keep running. It is Claude Code only.</p>
+<p>Codex now lives in the ChatGPT desktop app, which the Codex app <a href="https://learn.chatgpt.com/docs/whats-new">merged into</a> on July 9, 2026. Its <a href="https://learn.chatgpt.com/docs/remote-connections">remote connections</a> let the ChatGPT mobile app (iOS and Android), or another Mac or Windows device where the feature is available, drive work on a Mac or Windows PC that is running the desktop app. That host can also open projects on an SSH host. Phone setup starts in the desktop app (<code>Settings → Connections → Control this Mac or PC</code>), not in the Codex CLI. Files, credentials, and tools come from the connected host or its SSH environment.</p>
+<p><a href="https://code.claude.com/docs/en/remote-control">Claude Code Remote Control</a> connects the Claude app (iOS and Android) or claude.ai/code to a Claude Code session on your computer, started from the CLI, the desktop app, or VS Code. The session keeps running on the machine, so the filesystem and MCP servers stay there. The computer has to stay on, and the <code>claude</code> process has to keep running. It is Claude Code only.</p>
 <p><a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet">Claude Duet</a> left research preview on December 10, 2026. It runs on iOS, Android, Mac, and the web for Pro, Max, Ultra, and Team plans (Team from December 17, 2026), and is not yet available in the EEA, the UK, or Switzerland. It can start a Claude Code session and message one running on your computer, and it asks before it messages a session. It is Claude Code only, through a Claude account.</p>
 <p>Sideboard&#x27;s lead orchestrates every harness on the Mac, and its phone app is one client for all of it: Needs you, Proof, and the diff, whichever agent did the work.</p>
 <h2 id="vs-open-conductor-clones">vs “open Conductor” clones</h2>
@@ -249,8 +302,11 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <li>Orca local, SSH, remote server, and the experimental Cloud VM (read 2026-12-13): <a href="https://github.com/stablyai/orca/blob/main/docs/site/content/docs/ways-to-run.mdx">Ways to run</a>.</li>
 <li>Orca Needs you list on its phone Home, December 23, 2026 (read 2026-12-23): <a href="https://github.com/stablyai/orca/releases/tag/v1.4.320">release v1.4.320</a>.</li>
 <li>Paradev (formerly Superset) hosted MCP: <a href="https://docs.paradev.com/mcp-server">MCP server</a>.</li>
-<li>Codex on a connected computer: <a href="https://learn.chatgpt.com/docs/remote-connections">Remote connections</a>.</li>
-<li>Claude Code Remote Control: <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>.</li>
+<li>Codex on a connected computer (read 2026-12-24): <a href="https://learn.chatgpt.com/docs/remote-connections">Remote connections</a>.</li>
+<li>Claude Code Remote Control (read 2026-12-24): <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>.</li>
+<li>Claude Code desktop, the Code tab (read 2026-12-24): <a href="https://code.claude.com/docs/en/desktop">Desktop application</a>, <a href="https://code.claude.com/docs/en/desktop-linux">Claude Desktop on Linux</a>, <a href="https://code.claude.com/docs/en/desktop-ssh">SSH sessions</a>, <a href="https://code.claude.com/docs/en/desktop-scheduled-tasks">scheduled tasks</a>.</li>
+<li>Claude Code on mobile and Projects (read 2026-12-24): <a href="https://code.claude.com/docs/en/mobile">Claude Code on mobile</a>, <a href="https://code.claude.com/docs/en/claude-projects">Projects</a>.</li>
+<li>Codex app merged into the ChatGPT desktop app, July 9, 2026 (read 2026-12-24): <a href="https://learn.chatgpt.com/docs/whats-new">What&#x27;s new</a>.</li>
 <li>Claude Duet out of research preview, December 10, 2026 (read 2026-12-10): <a href="https://claude.com/changelog/claude-duet-out-of-research-preview">changelog</a>, <a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet">Get started with Claude Duet</a>.</li>
 </ul>
 </article>
