@@ -2,7 +2,7 @@
 
 Product words: [glossary.md](glossary.md) (project, workspace, chat, agent).
 
-pnpm 9 workspace (`packages/*`, `apps/*`). Node ≥ 20. Public packages share one version (today `0.1.x`).
+pnpm 9 workspace (`packages/*`, `apps/*`). Node ≥ 22. Public packages share one version (today `0.1.x`).
 
 | Path | Package | Role |
 |------|---------|------|

@@ -9,7 +9,7 @@ Before is `main` at `a9184f36`; after is this change. The lockfile was scanned w
 | Target | Critical | High | Medium | Low | Unknown | Total |
 |---|---|---|---|---|---|---|
 | Lockfile, before | 6 | 124 | 117 | 34 | 2 | 283 |
-| Lockfile, after | 0 | 28 | 17 | 3 | 0 | 48 |
+| Lockfile, after | 0 | 29 | 20 | 7 | 2 | 58 |
 | `cloud-host`, before | 4 | 88 | 183 | 115 | 11 | 401 |
 | `cloud-host`, after | 1 | 13 | 105 | 92 | 11 | 222 |
 | `workspace`, before | 6 | 294 | 1080 | 1013 | 305 | 2698 |
@@ -29,8 +29,7 @@ Before is `main` at `a9184f36`; after is this change. The lockfile was scanned w
 **Lockfile**
 
 - Direct floors raised: `@modelcontextprotocol/sdk` 1.32, `ws` 8.23, `zod` 4.6, `smol-toml` 1.9, `mermaid` 11.17, `@tiptap/*` 3.30.5, `vite` 6.4.6, `vitest` 4.1 (drops `tinypool`), `@cursor/sdk` 1.7 (dev only; drops `undici` 5).
-- Transitive packages moved inside their existing ranges, among them `cross-spawn`, `proxy-addr`, `tar`, `undici`, `node-forge`, `body-parser`, `fast-uri`, `@xmldom/xmldom`, `dompurify` and `hono`.
-- One override stays: `monaco-editor>dompurify`, because Monaco pins an exact vulnerable version.
+- Transitive packages moved inside their existing ranges, among them `cross-spawn`, `proxy-addr`, `tar`, `undici`, `node-forge`, `body-parser`, `fast-uri`, `@xmldom/xmldom`, `hono` and Mermaid's `dompurify` (not Monaco's copy, below).
 - `punycode` is now declared by the phone app. `markdown-it` imports it without declaring it, and the old builder's tree had been supplying it.
 
 **Cloud images**
@@ -44,12 +43,15 @@ Before is `main` at `a9184f36`; after is this change. The lockfile was scanned w
 
 | Package | Where | Why it stays | Exposure |
 |---|---|---|---|
+| DOMPurify 3.4.8 (10 advisories, 1 high) | **Desktop app**, a copy inside Monaco (`esm/vs/base/browser/dompurify/`) | Monaco imports its own copy. No Monaco release carries a fixed one: the newest, 0.58.0, has 3.4.17. | **Still shipped.** It sanitizes the Markdown the editor renders, such as hovers, which can quote the file being viewed. Going by the advisories, each needs an option Monaco does not set (`SAFE_FOR_TEMPLATES`, `IN_PLACE`, custom elements, XHTML parsing) or a call it does not make (`setConfig`, `clearConfig`), so none is known to be reachable. |
 | `tar` 7.5.24 (21 high) | Build tools (`node-gyp`, `app-builder-lib`), and the npm inside `workspace` | Fixed only in 8.x, a major these callers do not take. npm 12 still bundles 7.x. | A hostile archive can escape the extract directory or stall the process. It is not in the desktop app. On a workspace, npm extracts what the agent installs, as `agent`, which can already run that package's install scripts. |
 | `markdown-it` 10, `linkify-it` 2 (3 high) | Phone app | `react-native-markdown-display` 7.0.2 pins `markdown-it` 10 and is unmaintained. Forcing 14 under it is a major version it was never tested with. | **Reachable:** the phone chat turns on `linkify` and `typographer`. A very large crafted message can freeze the app. No data is exposed. The fix is a different Markdown renderer. |
 | `domutils` 3 (2 high) | Phone app, under `react-native-svg` | `css-select` 5 pins `domutils` 3. | Slow or stalled rendering of a deeply nested SVG. |
 | `uuid` 7 (1 high) | Expo's Xcode project writer | Major bump inside a build tool. | None found: the advisory needs a caller-supplied buffer with v3, v5 or v6, and it calls v4. |
 | `zod` 3.25.76 (1 high) | `@expo/cli` only | Its own dependency. Everything that ships is on 4.6. | Developer machine, while running Expo. |
 | `promzard` (1 high) | The npm inside `workspace` | No fixed release. | It runs only for `npm init`, on npm's own input. |
+
+**What the lockfile scan cannot see.** It reads package versions, not code a package copies into itself, so it never looks at Monaco's DOMPurify. The `dompurify` 3.4.8 it reports is the dependency Monaco declares and never imports. An override there clears the report and changes nothing the app runs, so there is none.
 
 **Debian packages.** Every critical and high OS finding left in the images has no fixed Debian package yet (`zlib1g`, `libc6`, `perl-base` and others; `workspace` has the most, from git, curl, Python and the build tools). Rebuild after Debian ships fixes, and bump the pinned digest.
 
@@ -71,6 +73,9 @@ docker run --rm -v "$PWD:/src:ro" ghcr.io/google/osv-scanner:v2.8.1 scan source 
 docker build -f apps/relay/Dockerfile -t sideboard-relay:scan .
 docker save sideboard-relay:scan -o /tmp/relay.tar
 docker run --rm -v /tmp:/in:ro aquasec/trivy:0.77.0 image --scanners vuln --input /in/relay.tar
+# Copies bundled inside another package, which the lockfile does not list:
+pnpm --filter @sideboard-ai/desktop build
+grep -rhoE "@license DOMPurify [0-9.]+" apps/desktop/out/renderer | sort -u
 ```
 
 A packed app has no lockfile of its own: the MCP server and agent runners are copied from the pnpm store by `stage-sideboard-mcp.js` and `stage-cursor-runtime.js`, so the lockfile scan covers them. electron-builder 26 leaves such a folder's `node_modules` out unless it has its own `extraResources` entry; `after-pack.js` fails the pack when one is missing.
