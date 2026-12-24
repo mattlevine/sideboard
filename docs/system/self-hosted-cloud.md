@@ -50,7 +50,7 @@ Rejected alternatives:
 **Security in one paragraph** (details in §2):
 - A compromised relay can deny service and see metadata. It cannot receive secrets or act on workspaces.
 - A prompt-injected agent reaches one repo and its own project's allowed keys, not the person's whole user account as on a Mac.
-- Until slice S4, those keys sit in the agent's environment behind an allowlist, and may persist on the live volume. That is weaker than Claude Code on the web or Codex Cloud, so cloud workspaces stay behind a preview switch until S5. Preview releases only cloud-only, revocable keys, takes no workspace snapshots, and never suspends.
+- Until slice S4, those keys sit in the agent's environment behind an allowlist, and may persist on the live volume. That is weaker than Claude Code on the web or Codex Cloud, and S4 and S5 are not built. Cloud workspaces are not hidden behind a preview switch all the same (decided 2026-12-24, §15.5). Until S4, a launch releases only cloud-only, revocable keys, takes no workspace snapshots, and never suspends.
 - From S4, API keys are swapped in at a proxy, bound to one credential field of one authenticated host, and never reach the machine. A Claude `setup-token` and per-machine harness logins remain real values, under preview's rules.
 - No credential is ever written to a snapshotted volume, because Fly snapshots cannot be deleted on demand. A rollback of the cloud host cannot reopen access on its own: after any boot it holds until one of the person's devices attests the current revocation log, and the relay's copy can only add revocations. The one gap, stated in §2.7: a malicious relay plus the revoking device offline can delay a revocation.
 
@@ -94,7 +94,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T3c | The token can also exec into workspace machines | **Accepted until Fly offers a narrower caveat** | The cloud host can already reach those machines |
 | T3d | Deploy tokens can manage the org's WireGuard tunnels, so a stolen host token might reach the org's private network, and a peer it creates might outlive the token | **S2** (verify, including peer survival and removal); **accepted** unless the stack has its own org | Fly: org-wide features "like managing WireGuard tunnels" are accessible to deploy tokens. The default is a dedicated Fly org for the stack; S2 records what the token can reach |
 | T3e | A workspace process uses Fly's local Machines API socket (`/.fly/api`), which needs no token, to suspend itself or change its metadata | **S2** | The socket is hidden from every uid except root (§2.4) |
-| T4 | The harness credential and CLI keys in the agent's env are exfiltrated by prompt injection | **S4** (fix); **S2** (preview mitigations) | S2: default allowlist, cloud-only spend-capped keys, per-project release, preview switch only. S4: placeholders swapped at the proxy, bound to one credential field of one authenticated upstream (§2.5) |
+| T4 | The harness credential and CLI keys in the agent's env are exfiltrated by prompt injection | **S4** (fix); **S2** (preview mitigations) | S2: default allowlist, cloud-only spend-capped keys, per-project release (the preview switch is dropped, §15.5). S4: placeholders swapped at the proxy, bound to one credential field of one authenticated upstream (§2.5) |
 | T4c | Real values from the environment persist: the agent copies them into `/work` or a transcript, or a suspend saves them in memory and on the rootfs | **Accepted for preview (S2–S3)**, with containment; **S2** disables suspend | Workspace snapshots are off in preview, so nothing is snapshotted. Values copied to the live volume or a transcript last until archive, and vendor revocation is the containment. Only keys marked cloud-only and revocable can be released in preview. Suspend is refused while a machine holds any real credential (§2.5) |
 | T4b | Exfiltration through an allowed host (gist, issue comment, package publish, model API call) | **Accepted**, narrowed in S4 | An allowlist stops unknown hosts, not misuse of allowed services. S4 limits GitHub to one repo and adds `egress = "none"` |
 | T5 | MCP tokens used outside their project, or destructive tools called without a person | **S3** | Per-launch, project-bound bearers; per-server tool lists; `mcp-write` Ask (§2.6) |
@@ -245,7 +245,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 
 - **The risk.** Through S3, a launch's env holds real values: the harness API key, the project's CLI keys and env, and the GitHub credential. A prompt-injected agent can read them and send them to any host it can reach, or use them in place.
 
-  That is the Mac's exposure today, but unattended. This is why cloud workspaces stay behind Settings → Advanced → **Cloud workspaces (preview)** until S5.
+  That is the Mac's exposure today, but unattended. A preview switch hid cloud workspaces for this reason until the person dropped it on 2026-12-24 (§15.5); the exposure stands until S4.
 - **S2 mitigations:**
   - **A default egress allowlist per workspace, enforced on the machine, in transparent mode.** The allowlist covers package registries, GitHub, the API of the project's harness, `mcp.sideboard.internal`, and the project's `egress_allow`.
     - **Stub resolver.** `/etc/resolv.conf` points at `127.0.0.53`, a stub resolver run by uid `egress`. It answers A queries **only for allowlisted names**, always with one sentinel address (`127.10.0.1`). AAAA gets an empty answer. Every other name gets NXDOMAIN, and every other record type is refused. All are logged.
@@ -806,7 +806,7 @@ There is one pane with three choices: **Off**, **Sideboard Cloud** (hosted, late
   - `create_workspace host: "cloud"` for the Lead.
   - Cloud as an option in the phone's New workspace.
   - **Fork to cloud** on a local workspace's row, on the phone and on the desktop, for a workspace with a PR or a pushed branch (§20, S2c).
-  - While in preview (until S5), the whole page sits behind Settings → Advanced → Cloud workspaces (preview), off by default (shown since 2026-12-16, §16).
+  - The page is not behind a preview switch (decided 2026-12-24, §15.5), though S4 and S5 are not built.
 
 ## 10. Cost on Fly (monthly, USD, one stack per person)
 
@@ -931,6 +931,7 @@ The person took every recommendation (decided 2026-12-14, relayed by the Lead).
 3. **Teams. Decided 2026-12-14: one stack per person until Teams.**
 4. **Workspace size. Decided 2026-12-14: 4 GB that stops by default, with 2 GB plus suspend as a per-project option.** Suspend still needs S4 and an untainted volume (§7).
 5. **Go-live. Decided 2026-12-14:** S2–S3 ship only behind Settings → Advanced → Cloud workspaces (preview). S4 and S5 are required before cloud workspaces are on by default.
+   - **Replaced 2026-12-24. The person: "I don't want it hidden behind a preview switch."** Cloud is shown without the switch. **S4 and S5 are not built.** Until they are, real keys sit in the agent's environment (§2.5), and the containment called "preview rules" in this document still applies: cloud-only keys (with §25.5's exception), no snapshots, no suspend, and no `egress = "full"`. Removing the switch is a separate code change; §16's "as built" notes that mention it describe the code before that change.
 6. **Fly org (T3d). Decided 2026-12-14: a dedicated Fly org for the stack by default.** An existing org is allowed only after `init` states the WireGuard risk.
 
 ## 16. Slices and security acceptance checklists
@@ -1824,7 +1825,7 @@ Checklist:
 
 ### S5 Adversarial review and go-live
 
-PRs: `upgrade` with snapshot and rollback, and the full Settings → Cloud; the red-team suite; findings fixed or recorded here as accepted; [safety.md](safety.md) gains the cloud rules; the preview switch is removed only when the person approves.
+PRs: `upgrade` with snapshot and rollback, and the full Settings → Cloud; the red-team suite; findings fixed or recorded here as accepted; [safety.md](safety.md) gains the cloud rules; the preview switch is removed only when the person approves (they did, ahead of S4 and S5, on 2026-12-24, §15.5).
 
 Checklist:
 1. **Review on another harness.** An adversarial review by a reviewer on a different harness from the author's, briefed with §2 and the code. Every finding is fixed or listed in §2.2 as accepted with a reason.
@@ -1860,7 +1861,7 @@ Checklist:
    - **Edge expiry is measured separately from the tunnel.** With a frozen host, the tunnel drops when keepalive fails (about 13 s), but the edge credential stays valid until its expiry. The test replays a copy of that credential to open a new tunnel, which succeeds until the expiry and is refused after it. The phone's "reachable until HH:MM" equals that **credential expiry**, the conservative bound, not the earlier tunnel drop.
    - Lock with a frozen host shows three distinct results: the relay disconnect confirmed, the edge bound as above, and no host-confirmed lock.
    - With a cooperating host, the host-confirmed lock includes "tunnel closed", and the address stops resolving to a tunnel within 10 s.
-8. **Go-live decision.** The person approves turning cloud workspaces on by default. Until then the preview switch stays.
+8. **Go-live decision.** Taken early, 2026-12-24: no preview switch (§15.5). S4 and S5 are still to be built.
 
 **Later, after go-live:** per-machine harness sign-in (Codex device auth, the hosted Claude rule); a second workspace provider (Modal); the hosted tier (provisioner, caps outside the tenant, billing, `ws.sideboard.build` previews after the Public Suffix List entry).
 
@@ -3863,7 +3864,7 @@ So the host can stay the only refresher, using the vendor's binary. It should re
 
 ### 22.7 Build slices
 
-Each ships behind the preview. The check is the slice's security acceptance.
+The check is the slice's security acceptance.
 
 | Slice | What | Check | Needs |
 |---|---|---|---|
@@ -4196,10 +4197,10 @@ Run with the person's sign-ins, on a new organization in their existing Fly acco
 
 ### 25.1 New workspace: This Mac | Cloud
 
-**Today:** **Where** is a section of the **···** menu, beside Cowboy (`CreateModal.tsx`). It shows whenever the preview switch is on, even with no cloud set up. Picking Cloud already turns Cowboy off and hides it.
+**Today:** **Where** is a section of the **···** menu, beside Cowboy (`CreateModal.tsx`). It shows whenever the preview switch is on, even with no cloud set up; the switch is being removed (§15.5). Picking Cloud already turns Cowboy off and hides it.
 
 **Design:** a two-part toggle, **This Mac | Cloud**, beside the project name, and no Where in the menu.
-- It shows only once cloud is set up: the preview is on and this stack's host is approved (`getCloudStatus` view `none`). A host that is approved but unreachable keeps the toggle, and Create says why it failed.
+- It shows only once cloud is set up: this stack's host is approved (`getCloudStatus` view `none`). A host that is approved but unreachable keeps the toggle, and Create says why it failed.
 - **Cloud hides Cowboy** (kept from today). Orchestration hides the toggle. The dialog opens on This Mac each time.
 - A project with no GitHub remote has Cloud disabled, with the reason.
 
@@ -4267,11 +4268,11 @@ The workspace reads the **committed settings file in its own checkout** (`.sideb
 
 ### 25.6 Build slices
 
-In this order. Each ships behind the preview.
+In this order.
 
 | Slice | What | Check |
 |---|---|---|
-| C1 | The This Mac \| Cloud toggle | No toggle with the preview off or the host unapproved; with it approved, Cloud hides Cowboy and creates in the cloud; the menu has no Where |
+| C1 | The This Mac \| Cloud toggle | No toggle with no cloud set up or the host unapproved; with it approved, Cloud hides Cowboy and creates in the cloud; the menu has no Where |
 | C2 | **The cloud chat view** | Against the fake stack: open from Needs you, read, send, stop, answer, page back; offline shows cached pages; opening a stopped workspace does not wake it |
 | C3 | Sidebar rows and **Group by → Where** (needs C2) | A cloud workspace is under its project with the icon and no sub-level; Where splits the two; a click opens C2; an unmatched repo has its own heading |
 | C4 | Project files | For each of the four cases the set equals `resolveFilesToCopy`'s; `../`, a symlink out, and `settings.local.toml` are refused; taint is written before delivery; a phone create with the Mac off gets the last copy; an unmarked Environment key still does not arrive; Lock empties the host's copy |
