@@ -152,4 +152,6 @@ export type TurnResult = {
   sinceFirstPromptMs?: number | null;
   blockedReason?: string | null;
   blockedSource?: AgentBlockSource | null;
+  /** Why an owned worker's PR does not yet meet its Done-when (`doneWhenNote`). */
+  doneWhen?: string | null;
 };
