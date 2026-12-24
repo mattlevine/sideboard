@@ -3806,7 +3806,7 @@ So the host can stay the only refresher, using the vendor's binary. It should re
 
 #### Autonomy, and what a workspace agent can read
 
-**The person decided (2026-12-24): cloud agents have the autonomy they have on the Mac.** A launch takes the chat's autonomy and Plan mode and maps them with the same `permissionMode` as the Mac (`agents/types.ts`): for full autonomy, Claude gets `bypassPermissions` with `--dangerously-skip-permissions`, and Codex gets `workspace-write` with `approval_policy="never"` (orchestrators `danger-full-access`). Nothing is added that narrows what the agent may do. **So an agent in a workspace can read the credential**, as it can on the Mac (D5). What still bounds it is the Sprite, the `agent` user and the egress allowlist. The ask before a destructive MCP call stays.
+**The person decided (2026-12-24): cloud agents have the autonomy they have on the Mac.** A launch takes the chat's autonomy and Plan mode and maps them with the same `permissionMode` as the Mac (`agents/types.ts`): for full autonomy, Claude gets `bypassPermissions` with `--dangerously-skip-permissions`, and Codex gets `workspace-write` with `approval_policy="never"` (orchestrators `danger-full-access`). Nothing is added that narrows what the agent may do. **Built (§8.1, #685)**, along with the protection below; a create that states no autonomy takes the Mac's default, or Default permissions until the host has heard it. **So an agent in a workspace can read the credential**, as it can on the Mac (D5). What still bounds it is the Sprite, the `agent` user and the egress allowlist. The ask before a destructive MCP call stays.
 
 **One protection is kept: `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`.** It stops a repo's settings file from sending the token to another server, which needs no agent to decide anything. Measured with autonomy on, against a second listener:
 
@@ -3843,16 +3843,16 @@ So the host can stay the only refresher, using the vendor's binary. It should re
 | # | Blocker | Evidence | Fix |
 |---|---|---|---|
 | 1 | **Egress.** The preview allows `api.anthropic.com` or `api.openai.com` only. Claude needs no more. The Codex CLI login uses `chatgpt.com` from the Sprite and `auth.openai.com` from the host | Measured for sign-in: `auth.openai.com` refused under the preview list. The hosts a real turn uses are not measured | Per route |
-| 2 | **Connector and vault variables override the subscription.** With `ANTHROPIC_API_KEY` set, `-p` sends the key. With only `ANTHROPIC_BASE_URL`, it sends the **subscription bearer** to that URL; through Fly's gateway that header is stripped and the API key injected (§21.6). `CODEX_API_KEY` overrides a ChatGPT login; `-c openai_base_url` receives the ChatGPT token | Measured with made-up credentials and a local listener | A subscription launch carries no other `ANTHROPIC_*`, `OPENAI_*` or `CODEX_API_KEY`, and its gateway route allows no connection |
+| 2 | **Connector and vault variables override the subscription.** With `ANTHROPIC_API_KEY` set, `-p` sends the key. With only `ANTHROPIC_BASE_URL`, it sends the **subscription bearer** to that URL; through Fly's gateway that header is stripped and the API key injected (§21.6). `CODEX_API_KEY` overrides a ChatGPT login; `-c openai_base_url` receives the ChatGPT token | Measured with made-up credentials and a local listener | **Claude side built (§8.1).** A subscription launch carries no other `ANTHROPIC_*`, `OPENAI_*` or `CODEX_API_KEY`, and its gateway route allows no connection |
 | 3 | **A ChatGPT login may bring the account's connectors.** Codex started a `codex_apps` MCP server with a made-up login | The server name measured; the effect needs a real login | Turn it off. The flag is unverified |
-| 4 | **The host cannot do this yet.** Its image has no `codex`, and Settings → Cloud has no sign-in or token field | `apps/cloud-host/Dockerfile`, code read | SL2, SL3 |
+| 4 | **The host cannot do this yet.** It has the pinned `codex` since #685, but Settings → Cloud has no sign-in or token field | code read | SL2, SL3 |
 | 5 | **Commercial Terms.** The release publishes `sideboard-workspace` with `claude` preinstalled, which the page ties to agreeing to them. This applies today, with API keys | §22.1, `apps/workspace/Dockerfile` | D3 |
 | 6 | **Plan terms.** Several unattended agents may not be "ordinary, individual usage" | §22.1 | State it where the person turns it on (T7) |
 
-**Faults in today's API-key path, found on the way. They exist without this proposal.**
-- **Codex Connectors do not authenticate.** The preview sets `OPENAI_API_KEY` and `OPENAI_BASE_URL` and runs `codex exec`. Codex 0.177.4 answers ``Not logged in. Run `codex login` or set CODEX_API_KEY.`` With `CODEX_API_KEY` and `-c openai_base_url=…` it sent the key to the URL. Measured with a listener, not through a deployed stack.
-- **Sprites workspaces do not run the pinned CLIs.** `template-setup.ts` installs neither, and `/usr/local/bin/claude` and `codex` on a Sprite link into Fly's default image (2.1.286 and 0.159.2 on 2026-12-24). §21.3 and §7 say they are pinned.
-- **Not run, from reading the code:** the cloud's `claude -p` passes no permission mode and no allowed tools, so tools that need approval would be refused.
+**Faults in the API-key path, found on the way and fixed by #685 (§8.1).**
+- **Codex ignored a Connector's variables** and reported `Not logged in`. The launch now passes `CODEX_API_KEY` and `-c openai_base_url`. Not yet run through a real Connector (§24.10).
+- **Sprites workspaces ran the CLIs in Fly's default image.** The template and the host now install the pins and stop if they differ.
+- **The cloud's `claude -p` passed no permission mode.** It now takes the chat's autonomy.
 
 ### 22.6 What changes if approved
 
@@ -3867,8 +3867,8 @@ Each ships behind the preview. The check is the slice's security acceptance.
 
 | Slice | What | Check | Needs |
 |---|---|---|---|
-| SL0 | Codex Connector wiring; pinned CLIs in the Sprites template and the host; the launch passes the chat's permission mode | On a real Sprite, `codex exec` answers through a Connector; `--version`s equal the pins; a full-autonomy turn edits a file and runs a command without asking | Nothing |
-| SL1 | `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, and no competing variables (blocker 2) | A repo settings file that points elsewhere receives nothing; a subscription launch carries no API key or base URL | Nothing |
+| SL0 (built, #685; the Connector check is not run) | Codex Connector wiring; pinned CLIs in the Sprites template and the host; the launch passes the chat's permission mode | On a real Sprite, `codex exec` answers through a Connector; `--version`s equal the pins; a full-autonomy turn edits a file and runs a command without asking | Nothing |
+| SL1 (built, #685) | `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, and no competing variables (blocker 2) | A repo settings file that points elsewhere receives nothing; a subscription launch carries no API key or base URL | Nothing |
 | SL2 | Claude: the token field, vault, per-launch release, Needs you on rejection, Revoke | The token is on no disk; revoking at claude.ai makes the next turn fail; a turn with no sign-in does not start, even with an API key present | SL1 |
 | SL3 | ChatGPT: the sign-in handed over from the Mac (§24.2), vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both; a turn with no sign-in does not start, even with an API key present | SL1 |
 
@@ -3952,13 +3952,13 @@ A dead grant on the host shows **Needs sign-in** on the Mac. Only the Mac can re
 - **Local (stdio) servers** run a program on the Mac, with the Mac's files and logins. They stay on the Mac.
 - **HTTP servers on `localhost` or a private network** are reachable only from the Mac, and stay there too.
 - Both show **This Mac only**, with the reason, and no cloud switch. A cloud launch leaves them out.
-- **A fault to fix first, from reading the code, not run.** The push accepts any `http` or `https` URL, and no check was found on the host for local addresses, so a `localhost` server marked for the cloud would be fetched from **the host's own** loopback. With sharing on by default, the Mac and the host must both refuse local and private addresses.
+- **Built (slice M1, #685):** the Mac and the host both refuse local and private addresses. The full rules and the one known gap are in §8.
 
 ### 23.5 Build slices
 
 | Slice | What | Check |
 |---|---|---|
-| M1 | Refuse local and private addresses, on the Mac and the host | A `localhost` server is never pushed, and the host refuses one already in its vault |
+| M1 (built, #685) | Refuse local and private addresses, on the Mac and the host | A `localhost` server is never pushed, and the host refuses one already in its vault |
 | M2 | Shared by default, the opt-out stored on the Mac, the second sign-in at connect and at approval, the notice, the **This Mac only** label | A newly connected server is callable from a cloud workspace with no setting changed; an opted-out one is in neither the vault nor the outbox; the Mac's sign-in still works; a destructive tool still asks |
 
 ### 23.6 Decision
@@ -4164,7 +4164,7 @@ D8 (require the Developer plan) mostly goes away: flyctl says new organizations 
 
 ### 24.10 P0 results (2026-12-24)
 
-Run with the person's sign-ins, on a new organization in their existing Fly account, with flyctl 0.5.42, Claude Code 2.1.347 and Codex 0.177.4 on the Sprites. The template and launch code were PR #685 at `d4a10ed8`. Sprites, tokens and the organization were removed afterwards.
+Run with the person's sign-ins, on a new organization in their existing Fly account, with flyctl 0.5.42, Claude Code 2.1.347 and Codex 0.177.4 on the Sprites. The template and launch code were PR #685 at `d4a10ed8`. It merged as `a9184f36`: the template and pins are unchanged since the test; the launch changed only so that an unstated autonomy gets Default permissions. Sprites, tokens and the organization were removed afterwards.
 
 | Check | Result |
 |---|---|
@@ -4192,7 +4192,7 @@ Run with the person's sign-ins, on a new organization in their existing Fly acco
 
 ## 25. Cloud workspaces in the app, and their project settings (2026-12-24)
 
-**Status: decided by the person on 2026-12-24; design only, nothing here is built.** Three things: where the New workspace dialog asks, where cloud workspaces show, and running the project's own settings in them. "Today" below is from reading `main` after #683, not from running it.
+**Status: decided by the person on 2026-12-24; design only, nothing here is built.** Three things: where the New workspace dialog asks, where cloud workspaces show, and running the project's own settings in them. "Today" below is from reading `main` after #685 (`a9184f36`), not from running it.
 
 ### 25.1 New workspace: This Mac | Cloud
 
