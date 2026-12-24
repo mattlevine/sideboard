@@ -1,4 +1,5 @@
 import { ensureLead } from '../store/global-workspace.js';
+import { fromPerson } from '../store/person-turn.js';
 import { updateThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { getOrchestrator } from './orchestrator.js';
@@ -27,7 +28,7 @@ export async function sendToLead(opts: {
   if (opts.autonomy && opts.autonomy !== lead.autonomy) patch.autonomy = opts.autonomy;
   if (Object.keys(patch).length > 0) updateThread(lead.id, patch);
   const goal = opts.goal.trim() || 'See the attached files.';
-  return getOrchestrator().send(lead.id, goal, {
+  return getOrchestrator().send(lead.id, fromPerson(lead.id, goal), {
     followUp: 'queue',
     ...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
   });
