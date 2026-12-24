@@ -3701,7 +3701,7 @@ The Docker e2e keeps the fail-closed case (a mount the launcher cannot make read
 
 ## 22. Subscription sign-in for Claude and Codex (proposed 2026-12-24)
 
-**Status: the person decided D1, D2, D3 and D5 on 2026-12-24 (§22.8). Nothing here is built.** Cloud workspaces run Claude Code and Codex on the person's own subscription, the AI they use locally.
+**Status: the person decided D1 to D5 on 2026-12-24 (§22.8). Nothing here is built.** Cloud workspaces run Claude Code and Codex on the person's own subscription, the AI they use locally.
 
 **Set by the person (2026-12-24).** There is **one sign-in per service**. The cloud host holds it and passes it to each Sprite. The host and the workspaces are one application, the person's own stack in their own account, so a workspace is not a new machine to sign in. **Signing in on each workspace is not the design.** This reverses §15.1 (a) of 2026-12-14 for a `setup-token`.
 
@@ -3850,8 +3850,8 @@ Each ships behind the preview. The check is the slice's security acceptance.
 |---|---|---|---|
 | SL0 | Codex Connector wiring; pinned CLIs in the Sprites template and the host; the launch passes the chat's permission mode | On a real Sprite, `codex exec` answers through a Connector; `--version`s equal the pins; a full-autonomy turn edits a file and runs a command without asking | Nothing |
 | SL1 | `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, and no competing variables (blocker 2) | A repo settings file that points elsewhere receives nothing; a subscription launch carries no API key or base URL | Nothing |
-| SL2 | Claude: the token field, vault, per-launch release, Needs you on rejection, Revoke | The token is on no disk; revoking at claude.ai makes the next turn fail | SL1 |
-| SL3 | ChatGPT: sign-in on the host, vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both | SL1 |
+| SL2 | Claude: the token field, vault, per-launch release, Needs you on rejection, Revoke | The token is on no disk; revoking at claude.ai makes the next turn fail; a turn with no sign-in does not start, even with an API key present | SL1 |
+| SL3 | ChatGPT: sign-in on the host, vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both; a turn with no sign-in does not start, even with an API key present | SL1 |
 
 SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
@@ -3863,9 +3863,7 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
 **D3. The Commercial Terms condition: decided, agree as the publisher of the images.** It also covers today's API-key preview. Accepting [the terms](https://www.anthropic.com/legal/commercial-terms) is the person's own act and has not been recorded as done.
 
-**D4. Which credential does a cloud turn use?**
-- **(a) An explicit choice per service, Subscription or API key, with a per-project override, and no fallback from one to the other (recommended).**
-- (b) The subscription when signed in, else the key. The key can be billed without anyone choosing it.
+**D4. Which credential a cloud turn uses: decided, the subscription, which must be signed in.** A Claude or Codex turn that is not signed in does not start, and **Needs you** asks for the sign-in. No API key stands in for it, and there is no setting to choose one. This replaces the API-key path of §15.1 for Claude and Codex once SL2 and SL3 ship; the preview uses keys until then.
 
 **D5. Which workspaces get the subscription, given T16: decided, every cloud workspace.** The person's ground: an agent can already read these logins on their Mac. Checked on that Mac on 2026-12-24, secrets discarded: an agent's shell could read `~/.codex/auth.json` and the Claude Code Keychain item. A Sprite gets less than the Mac holds: an inference-only `setup-token`, or an access token with no refresh token. Two differences remain. Cloud turns run unattended, and public repos are included, where OpenAI's CI guide says not to use its `auth.json` workflow.
 
