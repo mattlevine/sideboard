@@ -38,7 +38,7 @@ function say(line: string): void {
 export type SupervisorOptions = {
   machineId: string;
   preview: boolean;
-  /** Extra resolvers `sideboard`/`egress` may use (Docker's embedded DNS in the e2e; Fly has only fdaa::3). */
+  /** Extra resolvers `sideboard`/`egress` may use (the e2e's stand-in resolver; Fly has only fdaa::3). */
   extraResolvers: string[];
   /** Test hook (the Docker e2e only): stand up a root-only socket at /.fly/api the way Fly does. */
   fakeFlyApi: boolean;

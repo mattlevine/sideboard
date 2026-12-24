@@ -40,7 +40,7 @@ export type FirewallSpec = {
   /** 8791 on Fly; the e2e's router listens wherever the test put it. */
   hostPort?: number;
   resolver?: string;
-  /** Tests can name another resolver (Docker's embedded DNS) for uids `sideboard` and `egress`. */
+  /** Tests can name another resolver (the e2e's stand-in) for uids `sideboard` and `egress`. */
   extraResolvers?: string[];
   uids: { sideboard: number; agent: number; egress: number };
 };
