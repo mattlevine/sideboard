@@ -38,17 +38,25 @@ describe('this Mac’s default permission mode', { timeout: 60_000 }, () => {
     store.cleanup();
   });
 
-  it('reaches the host at approval, and again when it changes', async () => {
+  async function approved(rowsPollMs: number): Promise<() => string | undefined> {
     const macDir = join(store.dataDir, 'cloud');
     mkdirSync(macDir, { recursive: true });
     stack = await startCloudStack();
     const s = stack;
     updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
-    agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir: macDir, rowsPollMs: 100 });
+    agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir: macDir, rowsPollMs });
     await agent.start();
     expect((await agent.approve([])).ok).toBe(true);
-    const told = () => s.host.store.macDefaults?.().autonomy;
-    await until(() => told() === 'default', 10_000, 'told at approval');
+    return () => s.host.store.macDefaults().autonomy;
+  }
+
+  it('reaches the host as part of approval, not at a later tick', async () => {
+    const told = await approved(1_000_000);
+    expect(told()).toBe('default');
+  });
+
+  it('reaches the host again when it changes', async () => {
+    const told = await approved(100);
     setDefault(undefined);
     await until(() => told() === 'full', 10_000, 'told of the change');
   });

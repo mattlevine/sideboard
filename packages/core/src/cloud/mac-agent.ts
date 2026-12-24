@@ -378,7 +378,7 @@ export class MacCloudAgent {
       this.changed();
       return { ok: false, message: result.message };
     }
-    this.pushes.record(refs, result.stored);
+    await this.pushes.approved(refs, result.stored);
     updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir), connectorNote && void this.rows(); // a connector key: follow revokes now
     this.changed();
     return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.${connectorNote}${this.pushes.note(local)}` };

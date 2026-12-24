@@ -149,17 +149,24 @@ export class MacPushes {
     this.record((payload.refs ?? []) as SecretRef[], stored, { force: rec.forced === true, cloudOnly });
   }
 
-  /** Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled. */
-  sync = (): Promise<string[]> => {
-    this.told = null; // a connect or reconnect: this host may not have heard the default
-    return this.run();
-  };
-  readonly resync = () => void this.run().catch(() => undefined);
-  private run = () =>
+  /**
+   * Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled.
+   * Runs at each connect and reconnect, so it tells the host the default mode again.
+   */
+  sync = (): Promise<string[]> =>
     this.serial.run(async () => {
+      this.told = null;
       await this.tellDefaults();
-      return syncUntilSettled(() => this.once());
+      return this.untilSettled();
     });
+  readonly resync = () => void this.serial.run(this.untilSettled).catch(() => undefined);
+  private untilSettled = () => syncUntilSettled(() => this.once());
+
+  /** Record what approval's push stored, and tell the newly approved host the default at once. */
+  approved = async (refs: SecretRef[], stored: string[]): Promise<void> => {
+    this.record(refs, stored);
+    await this.tellDefaults();
+  };
 
   /** Keep the host current while connected: a changed server is pushed, a changed default mode is told. */
   watch(pollMs = 5000): () => void {
