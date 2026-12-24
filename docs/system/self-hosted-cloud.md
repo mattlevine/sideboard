@@ -3787,29 +3787,20 @@ Claude Code 2.1.347 and Codex 0.177.4 on a throwaway Sprite, outside network blo
 
 So the host can stay the only refresher, using the vendor's binary. It should refresh well before expiry and never hand out a token with less than a turn's length left.
 
-#### What a workspace agent can read
+#### Autonomy, and what a workspace agent can read
 
-| | Without protection | With it |
-|---|---|---|
-| Claude, token in the environment | Not in the shell's environment, but readable from the shell, a repo hook or a repo MCP process through `/proc/<claude>/environ` | Shell, `Read` and `Grep`: **not readable** |
-| Codex, access token in `auth.json` | The shell read it under `--sandbox workspace-write` | Under a permission profile that denies `CODEX_HOME`: **`Permission denied`** |
+**The person decided (2026-12-24): cloud agents have the autonomy they have on the Mac.** A launch takes the chat's autonomy and Plan mode and maps them with the same `permissionMode` as the Mac (`agents/types.ts`): for full autonomy, Claude gets `bypassPermissions` with `--dangerously-skip-permissions`, and Codex gets `workspace-write` with `approval_policy="never"` (orchestrators `danger-full-access`). Nothing is added that narrows what the agent may do. **So an agent in a workspace can read the credential**, as it can on the Mac (D5). What still bounds it is the Sprite, the `agent` user and the egress allowlist. The ask before a destructive MCP call stays.
 
-**Claude's hardened launch.** All of it is needed.
+**One protection is kept: `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`.** It stops a repo's settings file from sending the token to another server, which needs no agent to decide anything. Measured with autonomy on, against a second listener:
 
-| Setting | What happened without it |
+| Case | Result |
 |---|---|
-| `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, with `bubblewrap` and `socat` in the template | The shell reads the token through `/proc` |
-| Root unmounts `/proc/sys/kernel/random/boot_id` and `/proc/sys/fs/binfmt_misc` at boot | `bwrap: Can't mount proc on /newroot/proc`, and every shell command fails |
-| `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1` | **A repo's `.claude/settings.json` set `ANTHROPIC_BASE_URL`, and the token was sent there**, with the scrub on |
-| Root-owned `/etc/claude-code/managed-settings.json`: `allowManagedHooksOnly`, `sandbox.allowUnsandboxedCommands: false` | A repo hook reads the token even with the scrub on. The second key is a spare guard |
-| `--strict-mcp-config` | A repo's `.mcp.json` process reads it even with the scrub on |
+| Claude, a repo's `.claude/settings.json` sets `ANTHROPIC_BASE_URL`, no protection | **The token was sent there** |
+| Same, with the variable set | Not sent. The command wrote outside the checkout, and the repo's hook and `.mcp.json` server ran |
+| Claude, a repo's settings define `apiKeyHelper`, with the variable set | **The launch fails: `Not logged in`.** Its one cost |
+| Codex full access, a repo's `.codex/config.toml` sets `openai_base_url`, project untrusted or trusted | Ignored. Project config cannot redirect it, so nothing is needed |
 
-- Its price: the permission mode is forced to default, so tools run only if listed in `--allowedTools`, full autonomy is not available, and repo hooks and `.mcp.json` servers do not run.
-- What else relies on the two unmounts was not checked.
-
-**Codex's hardened launch:** `default_permissions` naming a profile that reads `:root`, writes `:workspace_roots` and `:tmpdir`, and denies `CODEX_HOME`. It replaces `--sandbox`: passing that turns profiles off. OpenAI calls permission profiles beta. Not measured: network access under the profile, a repo's own `.codex` config, and where the login file sits so that session files need not be on tmpfs.
-
-**Both are one layer, not a proof.** Any MCP server Sideboard itself starts runs outside the isolation and can read the credential. Plugins and future versions were not tested.
+**A lockdown that hides the credential was measured and not chosen.** For Claude: `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` (with `bubblewrap`, `socat` and two root unmounts), managed settings and `--strict-mcp-config` kept the shell, `Read` and `Grep` from the token, but forced the default permission mode and turned off repo hooks and `.mcp.json` servers. For Codex: a permission profile denying `CODEX_HOME` gave the shell `Permission denied`, and replaces `--sandbox`.
 
 ### 22.4 ChatGPT: what each route relies on
 
@@ -3846,7 +3837,7 @@ So the host can stay the only refresher, using the vendor's binary. It should re
 
 ### 22.6 What changes if approved
 
-- **Threats added to §2.2.** **T16:** a workspace agent reads the subscription credential (hardened launch; only access tokens or a narrow `setup-token` leave the host; the residue is accepted for every cloud workspace, D5). **T17:** a forged sign-in request (only the host raises one).
+- **Threats added to §2.2.** **T16:** a workspace agent reads the subscription credential. **Accepted** (D5): only an access token or an inference-only `setup-token` leaves the host. **T17:** a forged sign-in request (only the host raises one).
 - **§6.1, §6.2:** the vault gains the `setup-token` and the ChatGPT login, renewed only on the host. A Sprite gets per-launch copies held in memory or tmpfs. Lock wipes them all.
 - **§6.1's per-machine harness login and §6.2's "Codex ChatGPT sign-in is per machine and never pushed"** are replaced for cloud workspaces.
 - **§8** subscription rows and **§15.1** (a) follow this section.
@@ -3857,8 +3848,8 @@ Each ships behind the preview. The check is the slice's security acceptance.
 
 | Slice | What | Check | Needs |
 |---|---|---|---|
-| SL0 | Codex Connector wiring; pinned CLIs in the Sprites template and the host; the launch's allowed tools | On a real Sprite, `codex exec` answers through a Connector; `--version`s equal the pins; a Claude turn can edit a file | Nothing |
-| SL1 | The hardened launches, and no competing variables (blocker 2) | §22.3's probes as a fixture: a canary is in no environment, `/proc` entry or file the agent can read, and a hostile `.claude/settings.json` receives nothing | Nothing |
+| SL0 | Codex Connector wiring; pinned CLIs in the Sprites template and the host; the launch passes the chat's permission mode | On a real Sprite, `codex exec` answers through a Connector; `--version`s equal the pins; a full-autonomy turn edits a file and runs a command without asking | Nothing |
+| SL1 | `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, and no competing variables (blocker 2) | A repo settings file that points elsewhere receives nothing; a subscription launch carries no API key or base URL | Nothing |
 | SL2 | Claude: the token field, vault, per-launch release, Needs you on rejection, Revoke | The token is on no disk; revoking at claude.ai makes the next turn fail | SL1 |
 | SL3 | ChatGPT: sign-in on the host, vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both | SL1 |
 
@@ -3866,7 +3857,7 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
 ### 22.8 Decisions
 
-**D1. Claude: decided.** One `setup-token`, held by the host, with the hardened launch. The risk is in §22.1.
+**D1. Claude: decided.** One `setup-token`, held by the host. No lockdown: full autonomy (§22.3). The risk is in §22.1.
 
 **D2. Which ChatGPT sign-in: decided, the Codex CLI's own** (§22.4). Use an access token instead on Business or Enterprise. Not chosen: Sign in with ChatGPT (against the terms' storage sentence, with a risk to other users), and API keys only.
 
@@ -3881,7 +3872,7 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 ### 22.9 Measured and not measured
 
 **Measured 2026-12-24**, on throwaway Sprites in the `personal` org, default image, pinned versions in a scratch directory, made-up credentials and fake endpoints only. Every Sprite destroyed and every org token revoked.
-- §22.3's two tables, and Claude's hardened launch.
+- §22.3's tables, including autonomy with a redirecting repo file, and the lockdown that was not chosen.
 - `claude setup-token` needs a TTY and asks for `scope=user:inference`; `codex login --device-auth` with no TTY prints a URL and a code that expires in 15 minutes.
 - Credential precedence (§22.5 row 2); egress refusals under an allowlist.
 - A cold stop keeps the disk and drops tmpfs.
@@ -3893,7 +3884,7 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 - Whether revoking or `codex logout` stops tokens already sent, and how fast.
 - Sign in with ChatGPT and access tokens, end to end.
 - What `codex_apps` loads with a real login.
-- Hardening against plugins, subagents and repo `.codex` config; network access under the permission profile (no sign-in needed).
+- Whether subagents and plugins honor `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`; whether a repo's `.codex` config loads in a cloud checkout as it does on the Mac (no sign-in needed).
 - Team or Enterprise accounts, SSO and admin restrictions.
 
 ## 23. MCP servers are shared with the cloud (proposed 2026-12-24)
