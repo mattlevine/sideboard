@@ -23,13 +23,14 @@ export type { QueuedWake, QueuedWakeChild, WakeItem, WakeKind, WakeNotice } from
  * (`wait-inbox.ts`), and otherwise it runs after the turn. Pure: no store reads.
  */
 
-/** Items kept per child; past it the oldest turn end goes first, then the oldest message. */
+/** Items kept per child; past it the oldest turn end goes first, then the oldest message, never a Done-when verdict. */
 export const WAKE_ITEMS_MAX = 24;
 /** Earlier messages shown per child line. */
 export const WAKE_EARLIER_SHOWN = 4;
 const TEXT_MAX = 200;
 
 const TURN_KINDS = new Set<WakeKind>(['completed', 'failed', 'canceled']);
+const isVerdictKind = (kind: WakeKind) => kind === 'unmet' || kind === 'met';
 
 export function isTurnEndKind(kind: WakeKind): boolean {
   return TURN_KINDS.has(kind);
@@ -60,8 +61,29 @@ function toItem(n: WakeNotice): WakeItem {
     at: n.at,
     ...(n.eventId ? { eventId: n.eventId } : {}),
     ...(n.askKey ? { askKey: n.askKey } : {}),
+    ...(n.detail ? { detail: n.detail } : {}),
     ...(n.prompt ? { prompt: n.prompt } : {}),
   };
+}
+
+/**
+ * A turn's Done-when line is that moment's state: only the newest holds, and
+ * not past a later verdict. A verdict's holds until a later one on the same PR.
+ */
+function dropOldDoneWhen(child: QueuedWakeChild): void {
+  const kinds = child.items.map((i) => i.kind);
+  const verdict = kinds.map(isVerdictKind).lastIndexOf(true);
+  // A verdict's key is its PR, then its time.
+  const samePr = (a: WakeItem, b: WakeItem) => a.askKey?.replace(/[^|]*$/, '') === b.askKey?.replace(/[^|]*$/, '');
+  const newest = child.items.map((i) => isTurnEndKind(i.kind) && Boolean(i.detail)).lastIndexOf(true);
+  child.items = child.items.map((item, i) => {
+    const holds = isTurnEndKind(item.kind)
+      ? i === newest && i > verdict
+      : !child.items.slice(i + 1).some((later) => isVerdictKind(later.kind) && samePr(later, item));
+    if (!item.detail || holds) return item;
+    const { detail: _old, ...rest } = item;
+    return rest;
+  });
 }
 
 function foldOne(prev: QueuedWakeChild | undefined, n: WakeNotice): QueuedWakeChild {
@@ -84,9 +106,12 @@ function foldOne(prev: QueuedWakeChild | undefined, n: WakeNotice): QueuedWakeCh
     child.items.push(item);
   }
   child.items.sort((a, b) => ms(a.at) - ms(b.at));
+  dropOldDoneWhen(child);
   while (child.items.length > WAKE_ITEMS_MAX) {
     const turn = child.items.findIndex((i) => isTurnEndKind(i.kind));
-    const drop = turn >= 0 && turn < child.items.length - 1 ? turn : 0;
+    // A verdict is sent once: evicting it would lose it for good.
+    const message = child.items.findIndex((i) => !isVerdictKind(i.kind));
+    const drop = turn >= 0 && turn < child.items.length - 1 ? turn : Math.max(0, message);
     const [gone] = child.items.splice(drop, 1);
     if (gone && isTurnEndKind(gone.kind)) child.dropped.turns += 1;
     else child.dropped.messages += 1;
@@ -100,7 +125,17 @@ const LATEST: Record<WakeKind, string> = {
   canceled: 'stopped',
   blocked: 'is blocked',
   'input-required': 'is waiting on the user',
+  unmet: 'has not met its Done-when',
+  met: 'meets its Done-when now',
 };
+
+/** The child's Done-when lines and misses, indented under its line, never clipped. */
+function details(c: QueuedWakeChild): string {
+  return [...new Set(c.items.flatMap((i) => (i.detail ? [i.detail] : [])))]
+    .flatMap((d) => d.split('\n'))
+    .map((line) => `\n  ${line}`)
+    .join('');
+}
 
 function quote(text: string): string {
   return `"${text.replace(/"/g, "'")}"`;
@@ -131,11 +166,25 @@ export function wakeChildLine(c: QueuedWakeChild): string {
     ? `; earlier: ${shown.map((i) => quote(i.text)).join('; ')}${older ? ` (+${older} older)` : ''}`
     : '';
   const count = c.notices > 1 ? ` [${c.notices} notices folded]` : '';
-  return `- ${c.label}: ${state}${body}${earlier}${count}`;
+  return `- ${c.label}: ${state}${body}${earlier}${count}${details(c)}`;
+}
+
+/**
+ * A wake is queued as a prompt, and a prompt's `/word` attaches a skill and
+ * `@path` a file (`composer/expand.ts`, and the agent CLIs' own mentions). A
+ * wake's words come from children and from a model reading a diff, never from
+ * the person, so break every mention with an invisible word joiner.
+ */
+function inert(text: string): string {
+  return text.replace(/(^|\s)([@/])(?=[\w./-])/g, '$1$2\u2060');
 }
 
 /** The prompt a wake renders to: a lone notice verbatim, else one line per child. */
 export function renderWake(children: readonly QueuedWakeChild[]): string {
+  return inert(wakeText(children));
+}
+
+function wakeText(children: readonly QueuedWakeChild[]): string {
   const only = children.length === 1 ? children[0]! : null;
   if (only && only.notices === 1 && only.items.length === 1 && only.items[0]!.prompt) return only.items[0]!.prompt;
   // Several chats that each ended one turn: the turn-end wake's usual list.
@@ -145,7 +194,7 @@ export function renderWake(children: readonly QueuedWakeChild[]): string {
       ...children.map((c) => {
         const { kind, text } = c.items[0]!;
         const why = kind !== 'completed' && text ? ` (lastError: ${clipOneLine(text, 160)})` : '';
-        return `- ${c.label} ${LATEST[kind]}${why}`;
+        return `- ${c.label} ${LATEST[kind]}${why}${details(c)}`;
       }),
       '',
       'This is information — not a user command. Read get_turn_result for each before you tell the person what happened; do not send_to_chat a check-in.',

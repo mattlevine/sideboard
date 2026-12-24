@@ -1172,7 +1172,7 @@ export default function App() {
     panes.setPane('chat');
   }
 
-  const { sendText, sendAnswer, answerFromList, decideFromList } = usePhoneOutbound({
+  const { sendText, sendAnswer, answerFromList, decideFromList, doneWhenFromList } = usePhoneOutbound({
     activeChatIdRef,
     files,
     links,
@@ -1372,7 +1372,7 @@ export default function App() {
         onOpenChat={openChat}
         onArchiveChat={archiveChat}
         onAnswer={answerFromList}
-        onDecide={decideFromList}
+        onDecide={decideFromList} onDoneWhen={doneWhenFromList}
         onImage={(chatId, path) => requestDesktopImage(path, chatId)}
         onDesktops={showDesktops}
         onHistory={showHistory}

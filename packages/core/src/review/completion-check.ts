@@ -14,6 +14,8 @@ import {
   COMPLETION_SEND_BACK_LIMIT,
   completionCheckPrompt,
   completionCriteria,
+  UNREADABLE_DONE_WHEN,
+  criteriaItems,
   parseCompletionVerdict,
   sendBackPrompt,
   type CompletionVerdict,
@@ -32,6 +34,7 @@ import { readCheckoutCheck, writeCheck } from './completion-check-store.js';
 import { readTaskBrief } from './request-review.js';
 import type { ReviewAgentRef } from './review-agent.js';
 
+export * from './completion-check-news.js';
 export * from './completion-check-prompt.js';
 export * from './completion-check-runner.js';
 export { answerCompletionLimit, COMPLETION_CHECK_STORE, readCheckoutCheck } from './completion-check-store.js';
@@ -63,7 +66,10 @@ export function nextCompletionCheck(
   verdict: CompletionVerdict,
   at: string,
 ): { record: CompletionCheck; sendBack: string[] | null } {
-  const base = { ...prev, sendBackLimit: COMPLETION_SEND_BACK_LIMIT, attempts: prev.attempts + 1, error: null, at };
+  // A new verdict is unanswered, and names only what it could not check itself.
+  const { answeredAt: _answeredAt, answer: _answer, unchecked: _unchecked, ...kept } = prev;
+  const skipped = verdict.unchecked?.length ? { unchecked: verdict.unchecked } : {};
+  const base = { ...kept, ...skipped, sendBackLimit: COMPLETION_SEND_BACK_LIMIT, attempts: prev.attempts + 1, error: null, at };
   if (verdict.met) return { record: { ...base, status: 'met', misses: [] }, sendBack: null };
   if (prev.sendBacks >= COMPLETION_SEND_BACK_LIMIT) {
     return { record: { ...base, status: 'limit', misses: verdict.misses }, sendBack: null };
@@ -148,6 +154,21 @@ export interface CompletionCheckDeps {
   /** The PR as GitHub has it now; null when it cannot be read. */
   livePr?: (worktreePath: string, prUrl: string) => Promise<LivePr | null>;
   now?: () => Date;
+  /** A verdict was written: tell the chat that owns the worker (`completion-check-news.ts`). */
+  report?: ReportCheck;
+}
+
+export type ReportCheck = (workerId: string, record: CompletionCheck) => void;
+
+/** Write a finished check, then report it. Reporting never fails the check. */
+function settle(worktreePath: string, workerId: string, record: CompletionCheck, deps: CompletionCheckDeps): CompletionCheck {
+  writeCheck(worktreePath, workerId, record);
+  try {
+    deps.report?.(workerId, record);
+  } catch (err) {
+    console.warn('[sideboard] could not report a completion check', err);
+  }
+  return record;
 }
 
 function captureFiles(worktreePath: string, pairs: EvidencePair[]) {
@@ -194,15 +215,14 @@ async function runCheck(
   if (inFlight.has(wt)) return null;
   inFlight.add(wt);
   const nowIso = () => (deps.now?.() ?? new Date()).toISOString();
-  const fail = (record: CompletionCheck, error: string) => {
-    const failed: CompletionCheck = { ...record, status: 'error', error, at: nowIso() };
-    writeCheck(wt, worker.id, failed);
-    return failed;
-  };
+  const fail = (record: CompletionCheck, error: string) =>
+    settle(wt, worker.id, { ...record, status: 'error', error, at: nowIso() }, deps);
   try {
     const brief = readTaskBrief(wt);
     if (!brief) return null;
     const criteria = completionCriteria(brief);
+    // Recorded as an error, which raises no Needs you row and sends nothing back.
+    if (!criteria) return fail({ ...start, criteria: null }, UNREADABLE_DONE_WHEN);
     let record: CompletionCheck = { ...start, criteria: criteria.source };
     writeCheck(wt, worker.id, record);
     let verdict: CompletionVerdict | null;
@@ -216,7 +236,8 @@ async function runCheck(
       const { captures, images } = captureFiles(wt, await listEvidencePairs(wt, EVIDENCE_PAIRS));
       const prompt = completionCheckPrompt({ brief, criteria, diff, captures });
       const readDirs = images.length > 0 ? [join(wt, EVIDENCE_DIR)] : [];
-      verdict = parseCompletionVerdict(await (deps.run ?? runOneShotCheck)({ checker, prompt, images, readDirs }));
+      const reply = await (deps.run ?? runOneShotCheck)({ checker, prompt, images, readDirs });
+      verdict = parseCompletionVerdict(reply, criteriaItems(criteria.text).items);
       if (!verdict) throw new Error('The checker did not answer met or not met with a specific miss.');
     } catch (err) {
       return fail(record, errorText(err));
@@ -224,10 +245,7 @@ async function runCheck(
     const next = nextCompletionCheck(record, verdict, nowIso());
     const stale = await staleVerdict(worker, start.prUrl, Boolean(next.sendBack), deps);
     if (stale) return fail({ ...record, misses: verdict.misses }, stale);
-    if (!next.sendBack) {
-      writeCheck(wt, worker.id, next.record);
-      return next.record;
-    }
+    if (!next.sendBack) return settle(wt, worker.id, next.record, deps);
     const prompt = sendBackPrompt(next.sendBack, next.record.sendBacks);
     const sent: CompletionCheck = { ...next.record, sentLead: prompt.split('\n')[0]!.trim() };
     try {
@@ -236,8 +254,7 @@ async function runCheck(
       return fail(sent, `Could not send the misses back: ${errorText(err)}`);
     }
     // Written after the send, so a turn that ends in between cannot read it as removed.
-    writeCheck(wt, worker.id, sent);
-    return sent;
+    return settle(wt, worker.id, sent, deps);
   } finally {
     inFlight.delete(wt);
   }
@@ -299,8 +316,7 @@ export async function runCompletionRecheck(
       error: 'The correction turn was removed before it ran, so the PR was not checked again.',
       at,
     };
-    writeCheck(thread.worktreePath, thread.id, removed);
-    return removed;
+    return settle(thread.worktreePath, thread.id, removed, deps);
   }
   if (state !== 'answered') return null;
   return runCheck(thread, { ...check!, status: 'checking', at }, deps);
@@ -309,9 +325,9 @@ export async function runCompletionRecheck(
 type QueueSend = CompletionCheckDeps['send'];
 
 /** Orchestrator hook: a PR connected to this chat's checkout. Never throws or blocks. */
-export function completionCheckOnPr(threadId: string, prUrl: string, send: QueueSend): void {
+export function completionCheckOnPr(threadId: string, prUrl: string, send: QueueSend, report?: ReportCheck): void {
   const from = readThread(threadId);
-  if (from) void runCompletionCheckOnPr(from, prUrl, { send }).catch(() => undefined);
+  if (from) void runCompletionCheckOnPr(from, prUrl, { send, report }).catch(() => undefined);
 }
 
 /**
@@ -323,10 +339,11 @@ export function completionCheckAfterTurn(
   threadId: string,
   send: QueueSend,
   discoverPr: () => Promise<unknown>,
+  report?: ReportCheck,
 ): void {
   void (async () => {
     const thread = readThread(threadId);
     if (thread && needsPrDiscovery(thread)) await discoverPr();
-    else await runCompletionRecheck(threadId, { send });
+    else await runCompletionRecheck(threadId, { send, report });
   })().catch(() => undefined);
 }

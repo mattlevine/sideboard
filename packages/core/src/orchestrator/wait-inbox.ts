@@ -100,7 +100,7 @@ function eventsOf(
         title: child?.title?.trim() || 'Untitled',
         kind: item.kind,
         status: child?.status ?? null,
-        summary: item.text,
+        summary: [item.text, item.detail].filter(Boolean).join('\n'),
         at: item.at,
       });
     }

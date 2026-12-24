@@ -13115,6 +13115,13 @@ body:has(.update-banner) .team-toast-stack {
   margin-top: 4px;
 }
 
+/* Done-when: two answers to one question, side by side. */
+.needs-you-actions.needs-you-done-when {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .needs-you-question-header {
   font-size: var(--text-xs);
   font-weight: 600;

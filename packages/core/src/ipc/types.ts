@@ -27,6 +27,7 @@ import type {
   WorktreeDirtyStat,
   AcpHarnessId,
 } from '../types/thread.js';
+import type { DoneWhenAnswer } from '../review/done-when-answer.js';
 import type { WorktreeFilesIpc } from './worktree-files-api.js';
 import type { McpServersIpc } from './mcp-servers-api.js';
 import type { McpUiIpc } from './mcp-ui-api.js';
@@ -338,6 +339,8 @@ export interface IpcApi
   sendToThread(threadRef: string, prompt: string): Promise<Thread>;
   /** A message an embedded MCP App sends into the chat. Never counts as the person (records nothing). */
   sendMcpAppMessage(threadRef: string, prompt: string): Promise<Thread>;
+  /** The person's answer on a Done-when Needs you row: accept (no turn) or send the misses back. */
+  answerDoneWhen(answer: DoneWhenAnswer): Promise<void>;
   answerToolPermission(id: string, decision: 'allow' | 'deny' | 'allow_session'): Promise<boolean>;
   /** Edit the text of a not-yet-started queued message. */
   editQueuedMessage(threadRef: string, index: number, text: string): Promise<Thread>;

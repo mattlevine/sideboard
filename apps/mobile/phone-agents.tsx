@@ -18,6 +18,7 @@ import {
 } from './phone-chrome';
 import { TagChip } from './phone-tag-chip';
 import { PhoneReviewPrRow, type PhoneReviewPr } from './phone-prompts';
+import type { PhoneDoneWhenChoice } from './phone-done-when';
 import { usePhoneCloudAskCount } from './phone-cloud-asks-view';
 import { chatUnderWorktreeLabel } from './phone-display';
 import { palette, styles } from './styles';
@@ -87,6 +88,7 @@ export function PhoneAgentsScreen({
   onArchiveChat,
   onAnswer,
   onDecide,
+  onDoneWhen,
   onImage,
   onDesktops,
   onHistory,
@@ -127,6 +129,7 @@ export function PhoneAgentsScreen({
   ) => void;
   /** Fetches a Needs you row's latest screenshot over the E2E `media` op. */
   onImage: (chatId: string, path: string) => void;
+  onDoneWhen: (chatId: string, choice: PhoneDoneWhenChoice, at: string) => void;
   onDesktops: () => void;
   onHistory: () => void;
   create: ComponentProps<typeof CreateChatSheet> | null;
@@ -152,7 +155,7 @@ export function PhoneAgentsScreen({
       : null;
   // A chat already answered up in Needs you is listed again below as a plain row.
   const inNeedsYou = new Set(needsYou.map((chat) => chat.id));
-  const answerHere = (chat: PhoneChat) => (inNeedsYou.has(chat.id) ? {} : { onAnswer, onDecide });
+  const answerHere = (chat: PhoneChat) => (inNeedsYou.has(chat.id) ? {} : { onAnswer, onDecide, onDoneWhen });
   return (
     <SafeAreaView style={styles.screen}>
       <StatusBar style="light" />
@@ -178,6 +181,7 @@ export function PhoneAgentsScreen({
             onArchive={() => onArchiveChat(chat.id)}
             onAnswer={onAnswer}
             onDecide={onDecide}
+            onDoneWhen={onDoneWhen}
             onImage={onImage}
           />
         ))}

@@ -1,5 +1,6 @@
 import { personNeedsYouBlock } from '../board/agent-block-view.js';
 import { orderPrNumber } from '../order/order-model.js';
+import { doneWhenNote } from '../review/completion-check-news.js';
 import {
   readOrchestratorSync,
   writeOrchestratorSync,
@@ -140,6 +141,9 @@ export function buildSyncDigest(input: SyncDigestInput): SyncDigest {
     snapshot[c.id] = { status: c.status, prState: c.prState ?? null };
     const facts: string[] = [];
     const ev = turns.get(c.id) ?? [];
+    // Before the reply line, so a cut-short block cannot drop it.
+    const doneWhen = ev.length ? doneWhenNote(c) : null;
+    if (doneWhen) facts.push(doneWhen);
     if (ev.length) facts.push(turnFact(ev));
     if ((c.prState === 'MERGED' || c.prState === 'CLOSED') && (prev ? prev.prState !== c.prState : after(c.updatedAt))) {
       const n = orderPrNumber(c);

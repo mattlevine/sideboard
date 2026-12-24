@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron';
 import {
+  answerDoneWhen,
   followUpBehavior,
   asPerson,
   recordPersonGitButton,
@@ -7,6 +8,7 @@ import {
   resolveCreateFirstPrompt,
   type AgentGitAction,
   type CreateThreadInput,
+  type DoneWhenAnswer,
   type Orchestrator,
 } from '@sideboard-ai/core';
 
@@ -24,6 +26,10 @@ export function registerPersonSendIpc(orch: Orchestrator): void {
   // An embedded MCP App's chat message is not the person: it records nothing.
   ipcMain.handle('sendMcpAppMessage', (_e, ref: string, prompt: string) =>
     orch.send(ref, prompt, { followUp: followUpBehavior() }),
+  );
+  // A Done-when row's two buttons. A send-back is queued with none of the composer's staged files.
+  ipcMain.handle('answerDoneWhen', (_e, answer: DoneWhenAnswer) =>
+    answerDoneWhen(answer, (id, prompt) => orch.send(id, prompt, { followUp: 'queue', attachments: [] })),
   );
   ipcMain.handle('askGit', (_e, ref: string, action: AgentGitAction) => {
     recordPersonGitButton(orch.getThread(ref), action);

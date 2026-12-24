@@ -185,6 +185,15 @@ describe('the transparent proxy', () => {
     ]);
   });
 
+  it('refuses a name whose lookup failed, and says which DNS error it was', async () => {
+    const { p, decisions } = await proxy(async () => {
+      throw new Error('A ESERVFAIL, AAAA ESERVFAIL');
+    });
+    expect(await tlsTo(p.tlsPort, 'registry.npmjs.org')).not.toBe('connected');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(decisions.map((d) => [d.allowed, d.reason])).toEqual([[false, 'lookup failed (A ESERVFAIL, AAAA ESERVFAIL)']]);
+  });
+
   async function mcpPath() {
     const identity = generateSigningKeyPair();
     const a = newMachineToken();

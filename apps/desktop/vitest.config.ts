@@ -5,6 +5,8 @@ import { testWorkers } from '../../packages/core/vitest.config';
 const core = (rel: string) => resolve(__dirname, '../../packages/core/src', rel);
 
 export default defineConfig({
+  // The phone components a test renders (apps/mobile) have no React import, as under Expo.
+  esbuild: { jsx: 'automatic' },
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'scripts/**/*.test.ts'],

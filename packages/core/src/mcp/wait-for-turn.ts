@@ -138,6 +138,8 @@ export type WaitForTurnToolResult = {
    */
   blockedReason?: string | null;
   blockedSource?: AgentBlockSource | null;
+  /** Why an owned worker's PR does not yet meet its Done-when. Null or omitted when nothing is unmet. */
+  doneWhen?: string | null;
   /**
    * Set when taskState is failed and the error text classifies.
    * Omitted on older fixtures; live results set it (null when not a failure).
@@ -167,6 +169,7 @@ export function waitForTurnToolResult(input: {
   sinceFirstPromptMs?: number | null;
   blockedReason?: string | null;
   blockedSource?: AgentBlockSource | null;
+  doneWhen?: string | null;
 }): WaitForTurnToolResult {
   const blockedReason = input.blockedReason?.trim() ? input.blockedReason.trim() : null;
   const waiting =
@@ -218,6 +221,7 @@ export async function waitForTurnUntilNews(
     sinceFirstPromptMs: r.sinceFirstPromptMs,
     blockedReason: r.blockedReason,
     blockedSource: r.blockedSource,
+    doneWhen: r.doneWhen,
   });
 }
 

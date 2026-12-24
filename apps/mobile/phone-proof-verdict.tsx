@@ -32,6 +32,19 @@ export function PhoneProofVerdict({ check }: { check: PhoneProofCheck }) {
           </Text>
         </View>
       ))}
+      {check.unchecked?.length ? (
+        <>
+          <Text style={styles.body}>Not checked: the diff and captures cannot show these.</Text>
+          {check.unchecked.map((item, i) => (
+            <View key={i} style={styles.miss}>
+              <Text style={styles.bullet}>•</Text>
+              <Text style={styles.missText} selectable>
+                {item}
+              </Text>
+            </View>
+          ))}
+        </>
+      ) : null}
       {check.meta ? <Text style={styles.meta}>{check.meta}</Text> : null}
     </View>
   );

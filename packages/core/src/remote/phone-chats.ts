@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, personNeedsYouBlock, prNonOwnerIds, type Attention } from '../board/home-board.js';
-import { chatAttentionSeen } from '../store/chat-seen.js';
+import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, prNonOwnerIds, type Attention } from '../board/home-board.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
 import {
   isAcpHarnessId,
@@ -12,12 +11,9 @@ import {
   type AcpHarnessId,
 } from '../types/thread.js';
 import { isThinkingEffort, type ThinkingEffort } from '../types/thinking-effort.js';
-import { latestTurnImagePath } from '../agents/tool-images.js';
-import { latestPendingPlanQuestions } from '../plan/ask-user.js';
-import { PLAN_FILE_REL } from '../plan/plan-present.js';
 import type { RemoteAskQuestion } from './protocol.js';
 import type { PhoneCloudReply } from './phone-cloud.js';
-import { phoneListAsk, type PhoneListAsk } from './phone-list-ask.js';
+import type { PhoneListAsk } from './phone-list-ask.js';
 import { loadAppSettings, resolveProjectReviewLabel } from '../store/app-settings.js';
 import { isGlobalThread } from '../store/global-workspace.js';
 import { phoneChainTip, type PhoneOrgFields } from './phone-org-rows.js';
@@ -27,7 +23,6 @@ import { isRemovedWorkspace, listWorkspaces } from '../store/workspaces.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import {
   parseOpenArtifact,
-  phoneListDecision,
   type PhoneListDecision,
   type PhoneOpenArtifact,
   type PhoneShownReply,
@@ -51,18 +46,17 @@ import type { PrLabelId } from '../board/pr-label.js';
 import { phoneHeaderViewer, phonePrPill, type PhoneHeaderViewer } from './phone-header.js';
 import { phoneReviewChatIds, phoneReviewPrFields, type PhoneReviewPr } from './phone-review-prs.js';
 import type { PhoneProofReply } from './phone-proof.js';
+import type { DoneWhenChoice } from '../review/done-when-answer.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
-import { permissionViewFromBlock, type PhonePermissionView } from './phone-permission.js';
+import type { PhonePermissionView } from './phone-permission.js';
+import { needsYouFields, phonePlanApproveText } from './phone-needs-you.js';
 import { lastErrorField, phonePreviewText, previewOf } from './phone-preview.js';
 import { clip, listPhoneMessages, parsePhoneMcpUi, phoneVisibleText, type PhoneMcpAppsField, type PhoneMcpUiReply, type PhoneMcpUiRequest } from './phone-transcript.js';
 
 /** Phone control rides in prompt text. The leading NUL keeps a person from typing it. */
 export const PHONE_CONTROL_PREFIX = '\u0000sb.phone\n';
 
-/** Same Approve message as the desktop composer with an empty notes field. */
-export function phonePlanApproveText(): string {
-  return `Implement the plan in ${PLAN_FILE_REL}.`;
-}
+export { phonePlanApproveText };
 
 export { phoneAskQuestions, type PhoneListAsk, type PhoneListAskQuestion } from './phone-list-ask.js';
 
@@ -86,6 +80,8 @@ export interface PhoneChatSummary extends PhoneOrgFields, PhoneLeadFields {
   prStatus?: string;
   attention?: Attention; // the row's word and dot (board/attention.ts)
   proof?: boolean; // Needs you for an unmet Done-when: the phone opens the chat on Proof
+  /** That row's verdict: the misses it lists, and `at` for its two actions (the `done-when` op). */
+  doneWhen?: { at: string; misses: string[] };
   /** Needs input or failed: the row sits in Needs you. Not a reported wake. */
   needsYou?: boolean;
   /** An orchestration chat, so a Needs you row can say so. */
@@ -241,6 +237,8 @@ export type PhoneControlRequest =
   | { op: 'stop'; chatId: string }
   | { op: 'review'; chatId: string }
   | { op: 'proof'; chatId: string }
+  /** Needs you's answer to an unmet Done-when (`answerDoneWhen`). */
+  | { op: 'done-when'; chatId: string; choice: DoneWhenChoice; at?: string }
   | { op: 'header'; chatId: string }
   | { op: 'git'; chatId: string; action: PhoneHeaderGitAction }
   | PhonePaneRequest
@@ -366,6 +364,12 @@ function parsePhoneControl(value: unknown): PhoneControlRequest | 'invalid' {
   if (!chatId) return 'invalid';
   if (op === 'open' || op === 'archive' || op === 'restore' || op === 'stop' || op === 'review' || op === 'header' || op === 'proof') {
     return { op, chatId };
+  }
+  if (op === 'done-when') {
+    const choice = textField(value, 'choice');
+    if (choice !== 'send-back' && choice !== 'accept') return 'invalid';
+    const at = textField(value, 'at');
+    return { op, chatId, choice, ...(at ? { at } : {}) };
   }
   if (op === 'git') {
     const action = textField(value, 'action');
@@ -565,37 +569,6 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
     };
   }
   return 'invalid';
-}
-
-/** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
-function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChatSummary, 'attention' | 'proof' | 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
-  const { attention, cause, reason } = chatAttentionSeen(thread, { reviewRequested: phoneReviewChatIds().has(thread.id), prOwner });
-  if (attention === 'failed' || cause === 'done_when') return { attention, needsYou: true, blockedReason: reason, ...(cause === 'done_when' ? { proof: true } : {}) };
-  const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
-  if (!block) return { attention };
-  const turnImage = latestTurnImagePath(thread.messages, thread.worktreePath);
-  const base = { attention, needsYou: true as const, blockedReason: block.reason, ...(turnImage ? { turnImage } : {}) };
-  if (block.source === 'decision' && block.decision) {
-    return { ...base, decision: phoneListDecision(block.decision) };
-  }
-  if (block.source === 'permission') {
-    const permission = permissionViewFromBlock(block);
-    return permission ? { ...base, permission } : base;
-  }
-  if (block.source === 'plan') {
-    return { ...base, plan: { text: phonePlanApproveText() } };
-  }
-  if (block.source === 'ask_user') {
-    const pending = latestPendingPlanQuestions({
-      messages: thread.messages,
-      agentBlock: thread.agentBlock,
-      dismissedQuestionSignature: thread.dismissedQuestionSignature,
-      status: thread.status,
-    });
-    if (!pending?.questions.length) return base;
-    return { ...base, ask: phoneListAsk(pending.questions) };
-  }
-  return base;
 }
 
 function summarize(thread: Thread, viewer?: PhoneHeaderViewer, /** failing CI belongs to a sibling (`prNonOwnerIds`) */ nonOwners: ReadonlySet<string> = prNonOwnerIds(listThreads())): PhoneChatSummary {

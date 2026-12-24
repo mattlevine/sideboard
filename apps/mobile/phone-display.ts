@@ -23,9 +23,11 @@ export function canAnswerInline(chat: {
   plan?: { text?: string };
   decision?: { text?: string; fields?: unknown[] };
   ask?: { questions: Array<{ options: unknown[] }> };
+  doneWhen?: { at: string };
 }): boolean {
   if (chat.permission?.id) return true;
   if (chat.plan?.text) return true;
+  if (chat.doneWhen) return true;
   if (chat.decision && (chat.decision.text || chat.decision.fields?.length)) return true;
   return Boolean(chat.ask?.questions.some((question) => question.options.length > 0));
 }
