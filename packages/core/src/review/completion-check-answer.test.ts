@@ -13,9 +13,12 @@ import { recordPersonGitButton, recordPersonSend } from '../store/person-send.js
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import type { CompletionCheck } from '../types/completion-check.js';
 import type { Thread } from '../types/thread.js';
+import { correctionState } from './completion-check.js';
 import { answerCompletionLimit, readCheckoutCheck, writeCheck } from './completion-check-store.js';
+import { answerDoneWhen } from './done-when-answer.js';
 
 const PR = 'https://github.com/acme/app/pull/7';
+const ASK = 'Done-when: 2 things are still missing. Send back to fix, or accept as is?';
 
 /** ROADMAP Now 4: a verdict left to the person reaches them, once, until they reply or the PR ends. */
 describe('an unmet Done-when left to the person', () => {
@@ -68,16 +71,17 @@ describe('an unmet Done-when left to the person', () => {
       .projects.flatMap((p) => p.worktrees.flatMap((w) => w.chats))
       .find((chat) => chat.id === worker.id);
 
-  it('is one Needs you row on the worker, on desktop and phone, with the first miss', () => {
+  it('is one Needs you row on the worker, on desktop and phone, asking what to do', () => {
     write();
     expect(rows().map((r) => [r.thread.id, r.attention, r.source, r.reason])).toEqual([
-      [worker.id, 'needs_input', 'done_when', 'No test covers the retry limit.'],
+      [worker.id, 'needs_input', 'done_when', ASK],
     ]);
     expect(phoneRow()).toMatchObject({
       attention: 'needs_input',
       needsYou: true,
       proof: true,
-      blockedReason: 'No test covers the retry limit.',
+      blockedReason: ASK,
+      doneWhen: { at: '2026-12-23T10:00:00.000Z', misses: ['No test covers the retry limit.', 'The doc is unchanged.'] },
     });
   });
 
@@ -179,6 +183,73 @@ describe('an unmet Done-when left to the person', () => {
       sendBack: true,
     });
     expect((await phoneProofReply(readThread(review.id), review.id)).check?.sendBack).toBe(false);
+  });
+
+  const phoneAnswer = (choice: 'send-back' | 'accept', at = '2026-12-23T10:00:00.000Z') => {
+    const replies: string[] = [];
+    handleRemoteInbound(encodePhoneControl({ op: 'done-when', chatId: worker.id, choice, at }), {
+      deviceId: 'phone-done-when',
+      onOutbound: (msg) => {
+        if (msg.type === 'assistant' && msg.text) replies.push(msg.text);
+      },
+    });
+    return replies;
+  };
+  const queued = () => vi.spyOn(Orchestrator.prototype, 'send').mockImplementation(async (id) => readThread(String(id))!);
+
+  it.each(['desktop', 'phone'])('Accept as is (%s) clears the row and starts no turn', async (from) => {
+    const send = queued();
+    write();
+    if (from === 'desktop') await answerDoneWhen({ chatId: worker.id, choice: 'accept' }, send as never);
+    else {
+      const replies = phoneAnswer('accept');
+      await vi.waitFor(() => expect(replies.some((r) => r.includes('"op":"sidebar"'))).toBe(true));
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(rows()).toEqual([]);
+    expect(phoneRow()?.needsYou).toBeUndefined();
+    expect(readCheckoutCheck(join(dir, 'wt'), PR)).toMatchObject({ status: 'limit', answer: 'accepted' });
+    const reply = await phoneProofReply(readThread(worker.id), worker.id);
+    expect(reply.check).toMatchObject({ sendBack: false, note: 'Sent back 2 of 2. You accepted it as is.' });
+  });
+
+  it('Send back to fix queues the misses once and checks the PR again when that turn ends', async () => {
+    const send = queued();
+    write();
+    phoneAnswer('send-back');
+    phoneAnswer('send-back'); // a second tap
+    await vi.waitFor(() => expect(readCheckoutCheck(join(dir, 'wt'), PR)?.status).toBe('sent_back'));
+    expect(send).toHaveBeenCalledTimes(1);
+    const [id, prompt, opts] = send.mock.calls[0]!;
+    expect(id).toBe(worker.id);
+    expect(prompt).toContain('- No test covers the retry limit.\n- The doc is unchanged.');
+    expect(opts).toEqual({ followUp: 'queue', attachments: [] });
+    expect(rows()).toEqual([]);
+    const check = readCheckoutCheck(join(dir, 'wt'), PR)!;
+    expect(check).toMatchObject({ answer: 'sent_back', sendBacks: 2 });
+    // The same tracking as an automatic send-back: its turn is what re-checks.
+    const ran = { id: worker.id, queue: [], messages: [{ role: 'user' as const, text: String(prompt), ts: check.sentAt! }] };
+    expect(correctionState(ran, check)).toBe('answered');
+    expect((await phoneProofReply(readThread(worker.id), worker.id)).check?.note).toBe(
+      'You sent it back. Checked again when that turn ends.',
+    );
+  });
+
+  it('keeps the row when the send-back cannot be queued', async () => {
+    write();
+    await expect(
+      answerDoneWhen({ chatId: worker.id, choice: 'send-back' }, async () => Promise.reject(new Error('no agent'))),
+    ).rejects.toThrow('no agent');
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('refuses an answer to a verdict older than the one on screen', async () => {
+    const send = queued();
+    write();
+    await expect(answerDoneWhen({ chatId: worker.id, choice: 'accept', at: '2026-12-22T00:00:00.000Z' }, send as never)).rejects.toThrow(
+      'newer result',
+    );
+    expect(rows()).toHaveLength(1);
   });
 
   it('notifies once, even after a later question and a failure come and go', () => {

@@ -13,6 +13,8 @@ export interface CompletionCheck {
   status: CompletionCheckStatus;
   /** What the last verdict found missing. Empty when met. */
   misses: string[];
+  /** Items the checker could not verify from the diff or captures. Never a miss. */
+  unchecked?: string[];
   /** Checks that returned a verdict. */
   attempts: number;
   /** Turns sent back to the worker for this PR. */
@@ -26,8 +28,10 @@ export interface CompletionCheck {
   error?: string | null;
   /** When the current status was set (ISO). */
   at: string;
-  /** When the person sent a turn to the worker after a `limit` (ISO). Ends its Needs you row. */
+  /** When the person answered a `limit` (ISO): a turn to the worker, or a Needs you action. Ends its row. */
   answeredAt?: string | null;
+  /** The Needs you action they took. Absent when they replied with a turn of their own. */
+  answer?: 'accepted' | 'sent_back' | null;
   /** When the last send-back went to the worker (ISO). */
   sentAt?: string | null;
   /** First line of that send-back turn: the worker's turn that starts with it re-checks. */

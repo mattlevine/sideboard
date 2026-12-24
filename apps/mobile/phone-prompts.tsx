@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { showsStopNotice } from './labels';
 import { PhoneAskForm } from './phone-ask-form';
 import { DecisionFields } from './phone-decision';
+import { PhoneDoneWhen, type PhoneDoneWhenChoice, type PhoneListDoneWhen } from './phone-done-when';
 import { palette, styles } from './styles';
 
 type AskOption = { label: string; description?: string };
@@ -69,6 +70,7 @@ export type PhoneListAnswer = {
   permission?: PhonePermission | null;
   plan?: PhoneListPlan;
   decision?: PhoneListDecision;
+  doneWhen?: PhoneListDoneWhen;
 };
 
 /** The open chat's ask: per-question answers sent together, as on the desktop card (`PhoneAskForm`). */
@@ -205,12 +207,14 @@ function shownText(reason: string | undefined, value: string | undefined): strin
  * Approve sends the plan text and the caller turns plan mode off.
  * Allow / Deny uses the same decision PhonePermissionBar sends.
  * An artifact acknowledge or a schema submit sends that prompt too.
+ * An unmet Done-when sends its misses back, or accepts the pull request as is.
  */
 export function PhoneListNeedsYou({
   chat,
   busy = false,
   onAnswer,
   onDecide,
+  onDoneWhen,
   onOpen,
 }: {
   chat: PhoneListAnswer;
@@ -219,6 +223,7 @@ export function PhoneListNeedsYou({
   onOpen?: () => void;
   onAnswer: (chatId: string, text: string, opts?: { planMode: false }) => void;
   onDecide: (chatId: string, id: string, decision: PhonePermissionDecision) => void;
+  onDoneWhen?: (chatId: string, choice: PhoneDoneWhenChoice, at: string) => void;
 }) {
   const reason = chat.blockedReason;
   let body: ReactNode = null;
@@ -304,6 +309,9 @@ export function PhoneListNeedsYou({
         </Pressable>
       </View>
     );
+  } else if (chat.doneWhen && onDoneWhen) {
+    const { at } = chat.doneWhen;
+    body = <PhoneDoneWhen doneWhen={chat.doneWhen} busy={busy} onAnswer={(choice) => onDoneWhen(chat.id, choice, at)} />;
   } else if (chat.ask?.questions.some((question) => question.options.length > 0)) {
     // The row hides its reason line for this ask, so the questions always render here, as chat does.
     body = (

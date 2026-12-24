@@ -1,13 +1,14 @@
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
+import { answerDoneWhen } from '../review/done-when-answer.js';
 import { recordPersonGitButton } from '../store/person-send.js';
 import type { PhoneControlReply, PhoneControlRequest } from './phone-chats.js';
-import { readPhoneThread } from './phone-chats.js';
+import { listPhoneSidebar, readPhoneThread } from './phone-chats.js';
 import { readPhoneHeader } from './phone-header.js';
 import { phoneError } from './phone-live.js';
 import { readPhonePane } from './phone-panes.js';
 import { phoneProofReply } from './phone-proof.js';
 
-type WorkspaceCmd = Extract<PhoneControlRequest, { op: 'pane' | 'header' | 'git' | 'review' | 'proof' }>;
+type WorkspaceCmd = Extract<PhoneControlRequest, { op: 'pane' | 'header' | 'git' | 'review' | 'proof' | 'done-when' }>;
 
 /** Files, Changes, Checks, Proof, the git header, and the header's git actions. */
 export function dispatchPhoneWorkspace(
@@ -19,6 +20,14 @@ export function dispatchPhoneWorkspace(
   if (cmd.op === 'git') {
     recordPersonGitButton(readPhoneThread(cmd.chatId), cmd.action);
     void getOrchestrator().askGit(cmd.chatId, cmd.action).then((tab) => publishOpened(tab.id)).catch(fail);
+    return;
+  }
+  if (cmd.op === 'done-when') {
+    const queue = (id: string, prompt: string) => getOrchestrator().send(id, prompt, { followUp: 'queue', attachments: [] });
+    // The phone cleared the row on the tap; the list that follows is the truth either way.
+    void answerDoneWhen(cmd, queue)
+      .catch(fail)
+      .finally(() => emit({ op: 'sidebar', ...listPhoneSidebar() }));
     return;
   }
   if (cmd.op === 'review') {

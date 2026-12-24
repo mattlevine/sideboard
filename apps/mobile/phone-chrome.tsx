@@ -28,6 +28,7 @@ import {
   type PhonePermission,
   type PhonePermissionDecision,
 } from './phone-prompts';
+import type { PhoneDoneWhenChoice, PhoneListDoneWhen } from './phone-done-when';
 import { palette, styles } from './styles';
 
 export type PhoneChat = {
@@ -47,6 +48,8 @@ export type PhoneChat = {
   blockedReason?: string;
   /** Needs you for an unmet Done-when: opening lands on the Proof tab. */
   proof?: boolean;
+  /** That verdict's misses, answered on the row. */
+  doneWhen?: PhoneListDoneWhen;
   ask?: PhoneListAsk;
   permission?: PhonePermission | null;
   plan?: PhoneListPlan;
@@ -237,6 +240,7 @@ export function ChatRow({
   onArchive,
   onAnswer,
   onDecide,
+  onDoneWhen,
   onImage,
   indent = 0,
   showOrg = false,
@@ -250,6 +254,7 @@ export function ChatRow({
   showOrg?: boolean;
   onAnswer?: (chatId: string, text: string, opts?: { planMode: false }) => void;
   onDecide?: (chatId: string, id: string, decision: PhonePermissionDecision) => void;
+  onDoneWhen?: (chatId: string, choice: PhoneDoneWhenChoice, at: string) => void;
   /** Asks the Mac for a worktree image (E2E `media`). Set on Needs you rows only. */
   onImage?: (chatId: string, path: string) => void;
 }) {
@@ -260,10 +265,11 @@ export function ChatRow({
   const inline = canAnswerInline(view) && Boolean(onAnswer && onDecide) && (needsYou || held != null);
   const askKey = chat.ask?.questions.map((question) => question.question).join('\n') ?? '';
   const decisionKey = chat.decision ? `${chat.decision.kind}:${chat.decision.id}` : '';
+  const verdictKey = chat.doneWhen?.at ?? '';
   useEffect(() => {
     if (!held) return;
     if (chat.needsYou && canAnswerInline(chat)) setHeld(null);
-  }, [held, chat.needsYou, chat.blockedReason, chat.permission?.id, chat.plan?.text, askKey, decisionKey]);
+  }, [held, chat.needsYou, chat.blockedReason, chat.permission?.id, chat.plan?.text, askKey, decisionKey, verdictKey]);
   useEffect(() => {
     if (!held) {
       answering.current = false;
@@ -337,6 +343,16 @@ export function ChatRow({
         chat={view}
         busy={held != null}
         onOpen={onOpen}
+        onDoneWhen={
+          onDoneWhen
+            ? (chatId, choice, at) => {
+                if (answering.current) return;
+                answering.current = true;
+                setHeld(chat);
+                onDoneWhen(chatId, choice, at);
+              }
+            : undefined
+        }
         onAnswer={(chatId, text, opts) => {
           if (answering.current) return;
           answering.current = true;

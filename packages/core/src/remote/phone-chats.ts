@@ -51,6 +51,7 @@ import type { PrLabelId } from '../board/pr-label.js';
 import { phoneHeaderViewer, phonePrPill, type PhoneHeaderViewer } from './phone-header.js';
 import { phoneReviewChatIds, phoneReviewPrFields, type PhoneReviewPr } from './phone-review-prs.js';
 import type { PhoneProofReply } from './phone-proof.js';
+import type { DoneWhenChoice } from '../review/done-when-answer.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
 import { permissionViewFromBlock, type PhonePermissionView } from './phone-permission.js';
 import { lastErrorField, phonePreviewText, previewOf } from './phone-preview.js';
@@ -86,6 +87,8 @@ export interface PhoneChatSummary extends PhoneOrgFields, PhoneLeadFields {
   prStatus?: string;
   attention?: Attention; // the row's word and dot (board/attention.ts)
   proof?: boolean; // Needs you for an unmet Done-when: the phone opens the chat on Proof
+  /** That row's verdict: the misses it lists, and `at` for its two actions (the `done-when` op). */
+  doneWhen?: { at: string; misses: string[] };
   /** Needs input or failed: the row sits in Needs you. Not a reported wake. */
   needsYou?: boolean;
   /** An orchestration chat, so a Needs you row can say so. */
@@ -241,6 +244,8 @@ export type PhoneControlRequest =
   | { op: 'stop'; chatId: string }
   | { op: 'review'; chatId: string }
   | { op: 'proof'; chatId: string }
+  /** Needs you's answer to an unmet Done-when (`answerDoneWhen`). */
+  | { op: 'done-when'; chatId: string; choice: DoneWhenChoice; at?: string }
   | { op: 'header'; chatId: string }
   | { op: 'git'; chatId: string; action: PhoneHeaderGitAction }
   | PhonePaneRequest
@@ -366,6 +371,12 @@ function parsePhoneControl(value: unknown): PhoneControlRequest | 'invalid' {
   if (!chatId) return 'invalid';
   if (op === 'open' || op === 'archive' || op === 'restore' || op === 'stop' || op === 'review' || op === 'header' || op === 'proof') {
     return { op, chatId };
+  }
+  if (op === 'done-when') {
+    const choice = textField(value, 'choice');
+    if (choice !== 'send-back' && choice !== 'accept') return 'invalid';
+    const at = textField(value, 'at');
+    return { op, chatId, choice, ...(at ? { at } : {}) };
   }
   if (op === 'git') {
     const action = textField(value, 'action');
@@ -568,9 +579,13 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
 }
 
 /** Reason plus the payload a Needs you row can answer without `op: 'open'`. */
-function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChatSummary, 'attention' | 'proof' | 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
+function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChatSummary, 'attention' | 'proof' | 'doneWhen' | 'needsYou' | 'blockedReason' | 'ask' | 'permission' | 'plan' | 'decision' | 'turnImage'> {
   const { attention, cause, reason } = chatAttentionSeen(thread, { reviewRequested: phoneReviewChatIds().has(thread.id), prOwner });
-  if (attention === 'failed' || cause === 'done_when') return { attention, needsYou: true, blockedReason: reason, ...(cause === 'done_when' ? { proof: true } : {}) };
+  if (cause === 'done_when') {
+    const { at, misses } = thread.completionCheck!;
+    return { attention, needsYou: true, blockedReason: reason, proof: true, doneWhen: { at, misses } };
+  }
+  if (attention === 'failed') return { attention, needsYou: true, blockedReason: reason };
   const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
   if (!block) return { attention };
   const turnImage = latestTurnImagePath(thread.messages, thread.worktreePath);

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CompletionCheck } from '../types/completion-check.js';
 import type { Thread } from '../types/thread.js';
+import { unmetDoneWhen } from '../board/attention.js';
 
 const store = new Map<string, Thread>();
 
@@ -32,6 +33,7 @@ import {
   chooseChecker,
   SEND_BACK_LEAD,
   completionCriteria,
+  criteriaItems,
   nextCompletionCheck,
   parseCompletionVerdict,
   runCompletionCheckOnPr,
@@ -123,6 +125,47 @@ describe('parseCompletionVerdict', () => {
   it('rejects a reply with no verdict, or "not met" with no specific miss', () => {
     expect(parseCompletionVerdict('I could not decide.')).toBeNull();
     expect(parseCompletionVerdict('{"met": false, "misses": []}')).toBeNull();
+  });
+});
+
+describe('judging only the Done-when items', () => {
+  const items = ['A works.', 'The PR body names the backing PRs.'];
+
+  it('splits the criteria into top-level list items', () => {
+    expect(criteriaItems('All of:\n- A works,\n  on the phone too.\n- B is tested.')).toEqual({
+      intro: 'All of:',
+      items: ['A works,\n  on the phone too.', 'B is tested.'],
+    });
+    expect(criteriaItems('the tab shows Y,\nand Z is tested.')).toEqual({ intro: '', items: ['the tab shows Y,\nand Z is tested.'] });
+  });
+
+  it('drops a miss that names no item: a requirement the Done-when does not have', () => {
+    const reply = JSON.stringify({ met: false, misses: [{ item: 1, miss: 'A fails.' }, { item: 3, miss: 'Retry it.' }, { miss: 'Add a cap.' }] });
+    expect(parseCompletionVerdict(reply, items)).toEqual({ met: false, misses: ['A fails.'] });
+    // With nothing left there is no verdict to act on (an error on Proof, never a send-back).
+    expect(parseCompletionVerdict('{"met": false, "misses": [{"item": 9, "miss": "Retry it."}]}', items)).toBeNull();
+  });
+
+  it('reads an item it could not check as not checked, never as a miss', () => {
+    const unchecked = [{ item: 2, why: 'the PR body is not an input' }];
+    const named = ['The PR body names the backing PRs. (the PR body is not an input)'];
+    expect(parseCompletionVerdict(JSON.stringify({ met: false, misses: [], unchecked }), items)).toEqual({
+      met: true,
+      misses: [],
+      unchecked: named,
+    });
+    expect(parseCompletionVerdict(JSON.stringify({ met: false, misses: [{ item: 1, miss: 'A fails.' }], unchecked }), items)).toEqual({
+      met: false,
+      misses: ['A fails.'],
+      unchecked: named,
+    });
+  });
+
+  it('a new verdict is unanswered and keeps no earlier not-checked list', () => {
+    const answered = { ...({} as CompletionCheck), attempts: 3, sendBacks: 2, answeredAt: 't0', answer: 'sent_back' as const, unchecked: ['old'] };
+    const next = nextCompletionCheck(answered, { met: false, misses: ['A is missing.'] }, 't1').record;
+    expect(next).toMatchObject({ status: 'limit' });
+    expect([next.answeredAt, next.answer, next.unchecked]).toEqual([undefined, undefined, undefined]);
   });
 });
 
@@ -286,6 +329,23 @@ describe('completion check flow', () => {
     expect(third).toMatchObject({ status: 'limit', attempts: 3, sendBacks: 2, misses: ['A does not work.'] });
     expect(sent).toHaveLength(2);
     expect(await runCompletionRecheck('worker', deps)).toBeNull();
+  });
+
+  it('an item the checker cannot verify does not reach limit', async () => {
+    writeBrief('Done when:\n- A works.\n- The PR body names the backing PRs.');
+    const unchecked = '"unchecked": [{"item": 2, "why": "the PR body is not an input"}]';
+    const notMet = `{"met": false, "misses": [{"item": 1, "miss": "A does not work."}], ${unchecked}}`;
+    replies.push(notMet, notMet, `{"met": false, "misses": [], ${unchecked}}`);
+    await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
+    expect(run.mock.calls[0]![0].prompt).toContain('1. A works.\n2. The PR body names the backing PRs.');
+    expect(sent[0]!.prompt).not.toContain('PR body'); // only the miss goes back
+    await runCompletionRecheck('worker', deps);
+    // Both send-backs are used: one more miss would be `limit`. What is left cannot be checked.
+    const third = await runCompletionRecheck('worker', deps);
+    expect(third).toMatchObject({ status: 'met', attempts: 3, sendBacks: 2, misses: [] });
+    expect(third!.unchecked).toEqual(['The PR body names the backing PRs. (the PR body is not an input)']);
+    expect(sent).toHaveLength(2);
+    expect(unmetDoneWhen(store.get('worker')!)).toBeNull();
   });
 
   it('the limit holds when the worker is archived and a new tab opens', async () => {

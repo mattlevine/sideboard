@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { ComposerOptions, FileChip, LinkChip } from './chat-ui';
 import { phoneSendExtras, type PhoneCodeSelection } from './phone-code-ref';
+import type { PhoneDoneWhenChoice } from './phone-done-when';
 import type { PhoneChat } from './phone-chrome';
 import type { PhonePermission, PhonePermissionDecision, PhoneReviewPr } from './phone-prompts';
 import { pushBubble, settleBubbles, type OpenedBubble } from './transcript';
@@ -91,6 +92,8 @@ function clearListBlock(chatId: string, patchChat: (chatId: string, patch: Parti
     permission: undefined,
     plan: undefined,
     decision: undefined,
+    proof: undefined,
+    doneWhen: undefined,
     status: 'running',
     updatedAt: new Date().toISOString(),
   });
@@ -234,7 +237,15 @@ export function usePhoneOutbound<T extends SendTranscript>(input: {
     deliver(input.command({ op: 'permission', chatId, id, decision }));
   };
 
-  return { sendText, sendAnswer, answerFromList, decideFromList };
+  /** A Done-when row's answer. Accepting starts no turn, so the chat does not read as running. */
+  const doneWhenFromList = (chatId: string, choice: PhoneDoneWhenChoice, at: string) => {
+    if (!chatId) return;
+    if (choice === 'send-back') clearListBlock(chatId, input.patchChat);
+    else input.patchChat(chatId, { needsYou: undefined, blockedReason: undefined, proof: undefined, doneWhen: undefined });
+    deliver(input.command({ op: 'done-when', chatId, choice, at }));
+  };
+
+  return { sendText, sendAnswer, answerFromList, decideFromList, doneWhenFromList };
 }
 
 /**
