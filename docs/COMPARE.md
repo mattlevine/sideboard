@@ -2,7 +2,7 @@
 
 Short positioning for contributors and evaluators. Not a feature-complete matrix. Sources were read on 2026-11-22 unless a page itself carries an earlier date this quarter. Undated product docs are cited as read that day.
 
-Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). One view of every agent is common too: GitHub calls Agent HQ's view "mission control", and Antigravity 2.0 calls its desktop app a "command center" for agents. Running agents locally is common as well: Conductor, Orca, Cursor, Claude Code, and the Codex app all do. None of those is the split.
+Spawning one agent per git worktree is a crowded 2026 pattern (Conductor, Orca, Paradev (formerly Superset), Cursor's Agents window, Claude Code, Emdash). One view of every agent is common too: GitHub calls Agent HQ's view "mission control", and Antigravity 2.0 calls its desktop app a "command center" for agents. Running agents locally is common as well: Conductor, Orca, Cursor, Claude Code, and Codex all do. None of those is the split.
 
 The comparison that matters is **oversight of the orchestration**: your agents orchestrate the work, and you keep a clear picture of the whole effort. In Sideboard each orchestration capability comes paired with how you keep that picture:
 
@@ -86,13 +86,38 @@ That MCP is not a local stdio server. OAuth 2.1 scopes the token to the active o
 
 Where it runs: Paradev runs on a registered host or a Paradev-managed cloud workspace. Sideboard runs on the Mac.
 
-## vs the Codex app, Claude Code Remote Control, and Claude Duet
+## vs Claude Code desktop
+
+Claude Code desktop is the **Code** tab in Anthropic's [Claude desktop app](https://code.claude.com/docs/en/desktop), on macOS, Windows, and Linux (beta). It is a strong single app for Claude's own work:
+
+- **Parallel sessions** from a sidebar, each in its own git worktree when you turn **Worktree** on (it is off by default). Claude can read and message your other desktop sessions.
+- **Review and preview** beside the chat. Comment on lines in the diff view and Claude makes the changes. In a local session the built-in browser runs your dev server and Claude clicks through the app to check its work. There is an iOS Simulator pane, and on supported plans computer use drives other apps on macOS and Windows.
+- **Pull requests** show their CI status. **Auto-fix** has Claude fix failing checks, and **Merge when ready** turns on GitHub's auto-merge.
+- **Past the laptop**, a session can run in Anthropic's cloud (it keeps going with the app closed) or on another machine over [SSH](https://code.claude.com/docs/en/desktop-ssh). The [Claude mobile app](https://code.claude.com/docs/en/mobile) opens cloud sessions, and local ones through Remote Control.
+- **Scheduled tasks** ([docs](https://code.claude.com/docs/en/desktop-scheduled-tasks)) run locally while the app is open and the computer is awake, or in the cloud with the computer off.
+- **Projects** ([docs](https://code.claude.com/docs/en/claude-projects), public beta on Pro, Max, Ultra, Team, and Enterprise, rolling out gradually on Pro, Max, and Ultra): in one conversation Claude starts and tracks parallel threads, and an Overview pane shows which are ready for review or waiting on you.
+
+With Projects, "Sideboard orchestrates and Claude does not" is not the split. The split is which agents you can put to work, and what a lead checks before something reaches you.
+
+| | Claude Code desktop | Sideboard |
+|-|---------------------|-----------|
+| Agents | Claude Code | Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs |
+| Checkout | Your project folder, or a worktree per session | A worktree per workspace, which several chats can share |
+| Who orchestrates | You, with Claude messaging your other sessions, or a Project where Claude starts and tracks threads | A lead agent plans, assigns, opens sub-orchestrators, and checks each result against the diff, CI, and the code |
+| What reaches you | Session notifications, and in a Project an Overview of its threads | Needs you: the decisions, each with its reason, and Proof for UI changes |
+| Where agents run | Your computer, Anthropic's cloud, or an SSH host | This Mac |
+| Phone | Claude app or claude.ai/code with your Claude account | Phone app paired to this Mac, one client for every harness |
+| Desktop OS | macOS, Windows, Linux (beta) | macOS (Apple Silicon) |
+
+Use Claude Code desktop when Claude is the agent you use and you want its diff, preview, and pull request loop in one app, work that keeps going in the cloud or over SSH, or Windows or Linux. Use Sideboard when you run more than one vendor's agent, or when you want a lead agent that checks every worker's result and brings you the decisions with Proof, on one board and one phone app.
+
+## vs Codex, Claude Code Remote Control, and Claude Duet
 
 Each of these reaches one vendor's harness.
 
-The [Codex remote connection](https://learn.chatgpt.com/docs/remote-connections) is the ChatGPT mobile app driving Codex on a Mac or Windows PC that is running the ChatGPT desktop app, or on an SSH host. Setup starts in the desktop app (`Settings → Connections → Control this Mac or PC`), not in the Codex CLI. Files, credentials, and tools stay on that host.
+Codex now lives in the ChatGPT desktop app, which the Codex app [merged into](https://learn.chatgpt.com/docs/whats-new) on July 9, 2026. Its [remote connections](https://learn.chatgpt.com/docs/remote-connections) let the ChatGPT mobile app (iOS and Android), or another Mac or Windows device where the feature is available, drive work on a Mac or Windows PC that is running the desktop app. That host can also open projects on an SSH host. Phone setup starts in the desktop app (`Settings → Connections → Control this Mac or PC`), not in the Codex CLI. Files, credentials, and tools come from the connected host or its SSH environment.
 
-[Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) connects the Claude app (iOS and Android) or claude.ai/code to one Claude Code session. The session keeps running on the machine, so the filesystem and MCP servers stay there. The computer has to stay on, and the `claude` process has to keep running. It is Claude Code only.
+[Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) connects the Claude app (iOS and Android) or claude.ai/code to a Claude Code session on your computer, started from the CLI, the desktop app, or VS Code. The session keeps running on the machine, so the filesystem and MCP servers stay there. The computer has to stay on, and the `claude` process has to keep running. It is Claude Code only.
 
 [Claude Duet](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet) left research preview on December 10, 2026. It runs on iOS, Android, Mac, and the web for Pro, Max, Ultra, and Team plans (Team from December 17, 2026), and is not yet available in the EEA, the UK, or Switzerland. It can start a Claude Code session and message one running on your computer, and it asks before it messages a session. It is Claude Code only, through a Claude account.
 
@@ -128,6 +153,9 @@ Read 2026-11-22 unless noted.
 - Orca local, SSH, remote server, and the experimental Cloud VM (read 2026-12-13): [Ways to run](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/ways-to-run.mdx).
 - Orca Needs you list on its phone Home, December 23, 2026 (read 2026-12-23): [release v1.4.320](https://github.com/stablyai/orca/releases/tag/v1.4.320).
 - Paradev (formerly Superset) hosted MCP: [MCP server](https://docs.paradev.com/mcp-server).
-- Codex on a connected computer: [Remote connections](https://learn.chatgpt.com/docs/remote-connections).
-- Claude Code Remote Control: [Remote Control](https://code.claude.com/docs/en/remote-control).
+- Codex on a connected computer (read 2026-12-24): [Remote connections](https://learn.chatgpt.com/docs/remote-connections).
+- Claude Code Remote Control (read 2026-12-24): [Remote Control](https://code.claude.com/docs/en/remote-control).
+- Claude Code desktop, the Code tab (read 2026-12-24): [Desktop application](https://code.claude.com/docs/en/desktop), [Claude Desktop on Linux](https://code.claude.com/docs/en/desktop-linux), [SSH sessions](https://code.claude.com/docs/en/desktop-ssh), [scheduled tasks](https://code.claude.com/docs/en/desktop-scheduled-tasks).
+- Claude Code on mobile and Projects (read 2026-12-24): [Claude Code on mobile](https://code.claude.com/docs/en/mobile), [Projects](https://code.claude.com/docs/en/claude-projects).
+- Codex app merged into the ChatGPT desktop app, July 9, 2026 (read 2026-12-24): [What's new](https://learn.chatgpt.com/docs/whats-new).
 - Claude Duet out of research preview, December 10, 2026 (read 2026-12-10): [changelog](https://claude.com/changelog/claude-duet-out-of-research-preview), [Get started with Claude Duet](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet).
