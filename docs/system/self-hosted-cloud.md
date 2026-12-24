@@ -3992,7 +3992,7 @@ A project with no GitHub remote cannot have a cloud workspace; setup then ends o
 
 **Order: everything the person does comes before anything that bills.** Steps 1 to 6 run on the Mac and create at most an empty organization. The rest runs unattended.
 
-**The card comes before the token.** A new organization cannot mint a Sprites token without one, so the Fly session cannot be logged out until step 3 is done. Proposed: keep it open across the card step for at most 15 minutes, then log out and ask for the Fly sign-in again. This changes what D7 was decided on (about a minute), so it needs the person's yes.
+**The card comes before the token.** A new organization cannot mint a Sprites token without one, so the Fly session cannot be logged out until step 3 is done. **Decided by the person (2026-12-24):** it stays open across the card step for at most 15 minutes, then the app logs out and asks for the Fly sign-in again.
 
 1. Create the host, upload its bundle, approve it.
 2. Build the workspace template and mint the stack's tokens.
@@ -4127,7 +4127,7 @@ For the release to be trusted, the bundle job runs before the desktop build and 
 | P1 | The release publishes both bundles; download and verify | With no Docker or checkout, `deploy` against the fake Sprites API uses the release's bundles; a changed byte is refused |
 | P2 | The Sprites-access seam, and the two resume fixes | Fake API, no flyctl: deploy, Lock, status and destroy pass; a kill at each call, then a rerun, finishes with no stray token or Sprite |
 | P3 | The sign-in steps: runners for `setup-token` and `codex login`, MCP grants, sealed holding | Against fake servers, each finishes from one callback; deny, timeout and cancel leave no process or file; a search of logs, transcripts, state and agent environments finds no token |
-| P4 | Sign in with Fly, and the organization | On a test account: one approval ends with a stored token, `~/.fly` unchanged and the session revoked |
+| P4 | Sign in with Fly, and the organization | On a test account: one approval ends with a stored token, `~/.fly` unchanged and the session revoked. With no card, the session is logged out at 15 minutes, also after a quit and reopen, and the app asks to sign in again |
 | P5 | The guided sheet, end to end | Fake API: quit after each step, reopen, it resumes; an abandoned run leaves nothing awake. One real run by the person: no paste, no terminal, a workspace that answers |
 | P6 | Status and Remove | Remove leaves no stack Sprite, grant or token; a failure keeps state and a retry finishes |
 | P7 | Update | N to N+1 in the fake: identity key and vault unchanged, old root revoked, an existing workspace runs N+1; killed at each step, it resumes |
@@ -4138,7 +4138,7 @@ In that order. Steps 4 and 5 of the flow also need §22's slices SL2 and SL3; un
 
 The person decided all five on 2026-12-24.
 
-- **D7. How the app connects: Sign in with Fly** (§24.3, B). It is what lets the app create the organization. It costs a downloaded flyctl and, for about a minute, a session that reaches the whole account (longer if the card step is inside it, §24.1).
+- **D7. How the app connects: Sign in with Fly** (§24.3, B). It is what lets the app create the organization. It costs a downloaded flyctl and a session that reaches the whole account: about a minute, or up to 15 while the card is added (§24.1).
 - **D9. Existing workspaces on update: upgraded in place** at their next start (§24.5).
 - **D10. GitHub: the Mac's `gh` sign-in.** Every cloud agent can push to and merge in every repository the person can, short of branch protection, including from a workspace on a public repo, with no gate yet (S4). Revoking it on GitHub signs the Mac out too. Not chosen as the default: a fine-grained token limited to chosen repositories.
 - **D11. Approving the host: automatic** for a deploy started by this button. §2.3's gate is already an automatic key comparison on the deploying Mac, and the button is the consent. A deploy from the CLI still asks.
