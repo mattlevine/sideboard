@@ -5,11 +5,11 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isolatedStore } from '../agents/registered-mcp-fixtures.js';
-import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 import { listMcpServers, saveMcpServer } from '../store/mcp-servers.js';
 import { pushSecrets, type PushItem } from './client/client-flows.js';
 import { MacCloudAgent } from './mac-agent.js';
 import { checkCloudMcpAddresses, cloudMcpRef, cloudMcpServers, prepareCloudMcpGrant, resolveCloudMcpRef } from './mac-mcp.js';
+import { deployedHost } from './testing/host-state.js';
 import { updateMacCloudState } from './mac-state.js';
 import { exemptMcpHostsForTests, localMcpItemReason, localMcpUrlReason, publicLookup, publicOnlyFetch } from './mcp-address.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -131,10 +131,9 @@ describe('M1: the Mac never pushes a local server', { timeout: 30_000 }, () => {
     store = isolatedStore();
     macDir = join(store.dataDir, 'cloud');
     mkdirSync(macDir, { recursive: true });
+    deployedHost(macDir);
     process.env.SIDEBOARD_APP_DATA = store.dataDir;
     process.env.SIDEBOARD_SECRET_VAULT = 'plain';
-    const settings = loadAppSettings();
-    saveAppSettings({ ...settings, advanced: { ...settings.advanced, cloudWorkspacesPreview: true } });
   });
 
   afterEach(async () => {
@@ -187,10 +186,10 @@ describe('M1: the Mac never pushes a local server', { timeout: 30_000 }, () => {
   it('keeps a server whose name resolves to a private address here (a tailnet or split-horizon name)', async () => {
     add('tailnet', 'https://tool.corp.example.com/mcp');
     add('public', 'https://mcp.example.com/mcp');
-    expect(await checkCloudMcpAddresses(async (url) => (url.includes('corp.') ? 'private' : 'public'))).toEqual(['tailnet']);
-    expect(cloudMcpServers().map((s) => s.name)).toEqual(['public']);
-    expect(await checkCloudMcpAddresses(async () => 'public')).toEqual([]);
-    expect(cloudMcpServers().map((s) => s.name).sort()).toEqual(['public', 'tailnet']);
+    expect(await checkCloudMcpAddresses(async (url) => (url.includes('corp.') ? 'private' : 'public'), macDir)).toEqual(['tailnet']);
+    expect(cloudMcpServers(macDir).map((s) => s.name)).toEqual(['public']);
+    expect(await checkCloudMcpAddresses(async () => 'public', macDir)).toEqual([]);
+    expect(cloudMcpServers(macDir).map((s) => s.name).sort()).toEqual(['public', 'tailnet']);
   });
 });
 

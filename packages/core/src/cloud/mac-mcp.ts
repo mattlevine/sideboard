@@ -2,7 +2,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { cloudSignInAddresses, localMcpItemReason, localMcpUrlReason, mcpAddressVerdict, type AddressVerdict } from './mcp-address.js';
 import { signInMcpServerForCloud, type ConnectMcpServerOptions } from '../integrations/mcp-server-oauth.js';
-import { loadAppSettings } from '../store/app-settings.js';
 import { listMcpServers, onMcpServersChanged, resolveMcpServer, type McpServerRecord } from '../store/mcp-servers.js';
 import { readSecureJson, writeSecureJson } from '../store/secure-file.js';
 import type { PushItem } from './client/client-flows.js';
@@ -11,6 +10,7 @@ import { mcpItemId, parseCloudMcpPolicyChange, type CloudMcpPolicyChange, type C
 import { setMcpPolicy } from './client/client-flows.js';
 import { policyConfirmationMatches, type PolicyConfirmation } from './mcp-policy-widen.js';
 import type { CloudClient } from './client/cloud-client.js';
+import { cloudHostDeployed, macCloudDir } from './mac-state.js';
 
 /**
  * "Also in my cloud" for a registered remote MCP server, on the owner Mac
@@ -48,16 +48,6 @@ function writeGrants(dir: string, grants: PendingGrants): void {
   writeSecureJson(grantsPath(dir), grants);
 }
 
-/**
- * Cloud workspaces are behind the preview switch until S5
- * (`advanced.cloudWorkspacesPreview`, §1). With it off, no MCP server is
- * offered, signed in for, or pushed to the cloud host, and a queued reference
- * to one does not resolve.
- */
-export function cloudMcpPreviewOn(): boolean {
-  return loadAppSettings().advanced?.cloudWorkspacesPreview === true;
-}
-
 /** URLs a lookup answered privately; only a public answer clears one. */
 const privateHere = new Set<string>();
 /** URLs whose latest lookup answered with public addresses: the only ones a push carries. */
@@ -73,18 +63,19 @@ function noteVerdict(url: string, verdict: AddressVerdict): void {
 export const cloudMcpConfirmed = (url: string): boolean => publicHere.has(url);
 
 /**
- * Remote servers this Mac can take to the cloud: none while the preview switch
- * is off, and none at a local or private address (M1, §23.4). Those are
- * reachable only from this Mac, so they are never signed in for or pushed.
+ * Remote servers this Mac can take to the cloud: none without a cloud host, so
+ * none is offered, signed in for, pushed or resolved from the outbox; and none
+ * at a local or private address (M1, §23.4). Those are reachable only from this
+ * Mac, so they are never signed in for or pushed.
  */
-export function cloudMcpServers(): McpServerRecord[] {
-  if (!cloudMcpPreviewOn()) return [];
+export function cloudMcpServers(dir = macCloudDir()): McpServerRecord[] {
+  if (!cloudHostDeployed(dir)) return [];
   return listMcpServers().filter((s) => s.transport === 'http' && s.url && !localMcpUrlReason(s.url) && !privateHere.has(s.url));
 }
 
 /** Resolve each remote server's name, so one that is private only by DNS stays here too. Returns the names that did. */
-export async function checkCloudMcpAddresses(resolve: (url: string) => Promise<AddressVerdict> = mcpAddressVerdict): Promise<string[]> {
-  if (!cloudMcpPreviewOn()) return [];
+export async function checkCloudMcpAddresses(resolve: (url: string) => Promise<AddressVerdict> = mcpAddressVerdict, dir = macCloudDir()): Promise<string[]> {
+  if (!cloudHostDeployed(dir)) return [];
   const found: string[] = [];
   await Promise.all(
     listMcpServers()
@@ -118,11 +109,11 @@ export function staysHereNote(privateNames: string[], waitingIds: string[] = [])
 
 /** Run the second sign-in for the cloud host and keep its grant sealed until pushed. */
 export async function prepareCloudMcpGrant(serverId: string, opts: ConnectMcpServerOptions, dir: string): Promise<void> {
-  if (!cloudMcpPreviewOn()) throw new Error('Cloud workspaces are a preview that is not turned on.');
+  if (!cloudHostDeployed(dir)) throw new Error('No cloud host on this Mac.');
   const local = 'it is at a local or private address, which only this Mac can reach';
   // Before the browser opens: nothing is signed in for a server that cannot move.
   const record = listMcpServers().find((s) => s.id === serverId);
-  if (record && !cloudMcpServers().some((s) => s.id === serverId)) throw new Error(`${record.name} stays on this Mac: ${local}.`);
+  if (record && !cloudMcpServers(dir).some((s) => s.id === serverId)) throw new Error(`${record.name} stays on this Mac: ${local}.`);
   if (record?.url) {
     const verdict = await mcpAddressVerdict(record.url);
     noteVerdict(record.url, verdict);
@@ -171,7 +162,7 @@ export function steadyMcpRevision(localRevision: string): string {
 /** Rebuild the item at send time; null when the server or its grant changed since the reference (stale). */
 export function resolveCloudMcpRef(ref: SecretRef, version: number, dir: string): PushItem | null {
   const serverId = ref.itemId.replace(/^mcp:/, '');
-  const record = cloudMcpServers().find((s) => s.id === serverId);
+  const record = cloudMcpServers(dir).find((s) => s.id === serverId);
   if (!record) return null;
   const [config, grantRevision] = ref.localRevision.split('|');
   // The scope, URL, name or header values changed since this reference: it is stale, never sent as the new config.
@@ -218,7 +209,6 @@ export function forgetCloudMcpGrant(ref: SecretRef, dir: string): void {
 export function watchCloudMcpServers(sync: () => void, debounceMs = 300): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const off = onMcpServersChanged(() => {
-    if (!cloudMcpPreviewOn()) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
@@ -234,7 +224,7 @@ export function watchCloudMcpServers(sync: () => void, debounceMs = 300): () => 
 
 /** Settings → Cloud: the broker's policy and the tools each server last listed, from the host's status. Null with the preview off or no session. */
 export async function readCloudMcpPolicy(client: CloudClient | null): Promise<CloudMcpPolicyView | null> {
-  if (!cloudMcpPreviewOn() || !client?.role) return null;
+  if (!client?.role) return null;
   const status = await client.request({ type: 'status' }, ['status']);
   return (status.mcp as CloudMcpPolicyView | undefined) ?? null;
 }
@@ -256,7 +246,6 @@ export async function changeCloudMcpPolicy(
   change: CloudMcpPolicyChange,
   confirmed?: PolicyConfirmation | null,
 ): Promise<{ ok: boolean; message: string; review?: true }> {
-  if (!cloudMcpPreviewOn()) return { ok: false, message: 'Cloud workspaces are a preview that is not turned on.' };
   if (!client?.role) return { ok: false, message: 'Your cloud host is not connected.' };
   const parsed = parseCloudMcpPolicyChange(change);
   if (!parsed || parsed.base !== undefined) return { ok: false, message: 'That change is not valid.' };

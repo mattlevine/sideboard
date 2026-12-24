@@ -35,7 +35,7 @@ export { runSpritesSupervisor } from './cloud/workspace/sprites-supervisor.js';
 export { realSpritesSys } from './cloud/workspace/sprites-sys.js';
 export { rekey } from './cloud/workspace/rekey.js';
 export { runSupervisor, supervisorOptionsFromEnv } from './cloud/workspace/supervisor.js';
-export { cloudWorkspacesEnabled, createCloudFromDraft, createWorkspaceInCloud, setCloudWorkspaceCreator } from './cloud/cloud-create.js';
+export { createCloudFromDraft, createWorkspaceInCloud, setCloudWorkspaceCreator } from './cloud/cloud-create.js';
 export type { CloudWorkspaceSpec } from './cloud/client/client-flows.js';
 export { cloudSpecFor } from './mcp/create-cloud-workspace.js';
 export type { CloudRow } from './cloud/workspace-rows.js';

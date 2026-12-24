@@ -1,13 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { permissionMode } from '../agents/types.js';
 import { loadAppSettings, resolveNewThreadOptions, saveAppSettings } from '../store/app-settings.js';
 import type { Autonomy } from '../types/thread.js';
 import { createCloudWorkspace, setMacDefaults } from './client/client-flows.js';
 import { entryFor } from './cli/recover-adopt.js';
 import { createCloudFromDraft, createWorkspaceInCloud, setCloudWorkspaceCreator } from './cloud-create.js';
+import { approvedHost } from './testing/host-state.js';
 import { adoptMachines, parseAdoptEnv } from './host/pool-adopt.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
@@ -31,6 +32,8 @@ describe('the mode a create carries', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'cloud-mode-'));
     process.env.SIDEBOARD_APP_DATA = dir;
+    vi.stubEnv('SIDEBOARD_CLOUD_DIR', join(dir, 'cloud'));
+    approvedHost();
     sent.length = 0;
     setCloudWorkspaceCreator(async (_spec, opts) => {
       sent.push(opts.autonomy);
@@ -42,13 +45,14 @@ describe('the mode a create carries', () => {
     setCloudWorkspaceCreator(null);
     if (prevData === undefined) delete process.env.SIDEBOARD_APP_DATA;
     else process.env.SIDEBOARD_APP_DATA = prevData;
+    vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   });
 
-  /** Cloud preview on, with this default permission mode for new chats. */
+  /** This default permission mode for new chats. */
   function settings(autonomy?: Autonomy): void {
     const s = loadAppSettings();
-    saveAppSettings({ ...s, defaults: { ...s.defaults, autonomy }, advanced: { ...s.advanced, cloudWorkspacesPreview: true } });
+    saveAppSettings({ ...s, defaults: { ...s.defaults, autonomy } });
   }
   const build = async () => ({ ok: true as const, spec });
 

@@ -2,7 +2,6 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isolatedStore } from '../agents/registered-mcp-fixtures.js';
-import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 import { saveEnvironmentPatch } from '../store/env-vars.js';
 import { listMcpServers, saveMcpServer } from '../store/mcp-servers.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -42,8 +41,6 @@ describe('M1: a queued push', { timeout: 60_000 }, () => {
     mkdirSync(macDir, { recursive: true });
     process.env.SIDEBOARD_APP_DATA = store.dataDir;
     process.env.SIDEBOARD_SECRET_VAULT = 'plain';
-    const settings = loadAppSettings();
-    saveAppSettings({ ...settings, advanced: { ...settings.advanced, cloudWorkspacesPreview: true } });
   });
 
   afterEach(async () => {
