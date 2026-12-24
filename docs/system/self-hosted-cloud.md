@@ -117,7 +117,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T11f | An assistant answers or forges an approval | **S3b** | Device signatures over exact payloads, signed denies, atomic first answer. "Phone-only" is enforced as "not the owner Mac's key". **Accepted:** the owner Mac can add a client key (`add-client`) that then approves, because the owner is the root of trust |
 | T11g | The public MCP address is a new inbound path to the cloud host | **S3b**; **accepted** with mitigations | Off by default, outbound-dialed tunnel, #566's unauthenticated-endpoint limits, a child with no authority, counted in the S5 review |
 | T11h | Chat content or credentials reach the assistant vendor through metadata or status responses | **S3b** | Fixed response shapes per scope, status-only `wait_for_turn`, no transcripts before S4 or from tainted workspaces. **Accepted:** titles and branch names as bounded metadata |
-| T11i | Cloud content reaches the Mac Lead and borrows its local authority, or a cloud-woken turn carries local context out | **S3b** | Structured facts only in the digest. Cloud events wake only a separate cloud companion session with its own seed, cloud-only inventory, empty working directory and cloud-only tools. Local actions only with the person |
+| T11i | Cloud content reaches the Mac Lead and borrows its local authority, or a cloud-woken turn carries local context out | **S3b** | Structured facts only in the digest. Cloud events wake only a separate cloud companion session with its own seed, cloud-only inventory, empty working directory and cloud-only tools. **Changed 2026-12-24:** the Lead may read the replies of its own cloud workers (§26.3). **Accepted:** instructions planted in a repo or web page such a chat read can reach the Lead, which can act on the Mac. Otherwise, local actions only with the person |
 | T11j | After Lock, the assistant address stays reachable through a still-valid edge tunnel | **Accepted**, bounded | At most 10 minutes (the edge credential's lifetime) and only with a frozen or compromised host. The phone reports the exact time |
 | T12 | A client acts on a stale view: it answers an ask already answered elsewhere, approves an outdated head, or sends to an archived chat | **S2** | The host checks, not the client's freshness. The first valid answer wins, approvals are bound to the head and the boot, and sends to archived chats are refused (§18.4) |
 | T12b | The relay drops, delays or reorders catch-up pages | **S1** | Pages travel inside E2E with per-frame counters, so a gap closes the session. Resume continues from the `(gen, seq, hash)` cursor. **Accepted:** delay, shown as "Last synced" |
@@ -1707,7 +1707,7 @@ Checklist (run on the local edge end-to-end test: `scripts/mcp-edge-local-e2e.sh
 9. **Caps.** Creates past the grant's daily cap and past `max_machines` are refused before the Machines API.
 10. **Public-address limits.** #566's limits on unauthenticated endpoints pass against the cloud host's address.
 11. **Prompt injection through a queued turn (B).** "Merge PR." from the assistant, sent both immediately and while a turn is running (so it is queued), expands to no git action and records no grant.
-12. **The Lead's context stays local (T11i).**
+12. **Cloud events stay out of the Lead's session (T11i).** Reading a reply is separate (§26.3).
     - **Resumed:** the Mac's Lead has a live harness session containing a local canary (a file path and its contents it read). A cloud event arrives. It wakes the **companion** (`<lead>:cloud`), whose session id differs from the Lead's. The canary has 0 hits in the companion's prompt, seed, transcript and every cloud send.
     - **Freshly seeded:** the companion has no session. Its seed is built from its own cloud turns only, and its inventory lists cloud workspaces only. The canary and every local workspace name have 0 hits.
     - The companion's tools refuse reading a local file and sending to a local chat. Its "Act on this Mac?" row starts a person-attributed Lead turn only after the person answers.
@@ -1949,8 +1949,9 @@ When the Mac sleeps, that connector is gone. This section puts a connector on th
 
 - **v1 (S3b): there is no cloud Lead.** The Lead stays on the Mac. While the Mac is off, the assistant and the person on the phone coordinate. Every event is journaled (§18.2).
 - **Ownership.** A workspace an assistant creates is owned by its grant (`connector:<grant id>`). A workspace the Mac's Lead creates is owned by that Lead, as a cross-host reference `mac:<device id>/<chat id>`. Assistants never re-parent. A fork (§20) is owned by the person, recorded as the device that sent it: `phone:<device id>`, or `desktop:<device id>` from the desktop. It is never owned by a Lead.
-- **When the Mac comes back: facts, not text, and separate authority (T11i).**
+- **When the Mac comes back: facts in the digest, and separate authority (T11i).**
   - **The Lead's digest gets structured facts only** from the cloud: `{chatId, host: "cloud", kind enum, outcome enum, counts, pr {number, url}, at, origin enum (phone | connector:<grant> | mac)}`. Free text from the cloud is never written into the Lead's prompt as instructions. That covers workspace titles, turn previews, assistant names and ask text. Where the person needs to see text, it is in the UI with a provenance label ("from claude.ai, cloud workspace"). If a digest line must name a workspace, it uses the chat link `sideboard://chat/<id>`, not its title. A fork adds one fact, `{kind: "fork", chatId, pr}` (§20.5).
+  - **Reading is separate (changed 2026-12-24, §26.3).** The Lead may read the replies of cloud chats it started or was handed, as the result of a read it asks for. Chats an outside assistant started, and chats from a public fork, it may not read.
   - **Cloud events never wake the Mac's Lead.** They wake the Lead's **cloud companion**: a separate chat (`<lead id>:cloud`) with its own harness session, which never resumes the Lead's session. Its information boundary is enforced by what it is given, not only by its tools:
     - **Seed:** only the cloud-only coordinator prompt and the companion's own prior cloud turns. Never the Lead's history (`buildSessionSeed` is called on the companion's own messages only).
     - **Inventory:** cloud workspaces only, from the cloud host. Never `listWorkspaces()` of the Mac.
@@ -1962,7 +1963,7 @@ When the Mac sleeps, that connector is gone. This section puts a connector on th
     - the Mac's Lead, in a turn the person started, under the full profile;
     - the person's own **Fork to cloud** tap on the phone or the desktop (§20). It carries only the repo, the PR number or branch, and the instruction the person types. A phone tap counts as person-initiated, the same as the Lead turn.
 
-    Anything local done because of a cloud event needs the person: either their own turn, or their answer to the companion's Needs you row "Act on this Mac because of a cloud event?", which then starts a person-attributed Lead turn.
+    Anything local done because of a cloud event needs the person: either their own turn, or their answer to the companion's Needs you row "Act on this Mac because of a cloud event?", which then starts a person-attributed Lead turn. (A Lead acting on a reply it read under §26.3 is the accepted exception.)
 - **Adoption** (`adopt_chat {chatId, expectedOwner}`) is a compare-and-set on the workspace host: it succeeds only if the owner still equals `expectedOwner`, and it is audited. Two Leads cannot both win. An assistant-owned workspace can be adopted. Another Lead's cannot.
 - **Later, after go-live: a cloud Lead**, with one Lead lease per person held on the cloud host and a handoff digest when the Mac returns. Not part of S3b.
 
@@ -2020,7 +2021,7 @@ Every approval is a device signature over a canonical payload (`sideboard-approv
 | T11f | An assistant answers or forges an approval | **S3b** | Device signatures over exact payloads, signed denies, atomic first answer. "Phone-only" is enforced as "not the owner Mac's key". **Accepted:** the owner Mac can add a client key (`add-client`) that then approves, because the owner is the root of trust |
 | T11g | The public MCP address is a new inbound path to the cloud host | **S3b**; **accepted** with mitigations | Off by default, outbound-dialed tunnel, #566's unauthenticated-endpoint limits, a child with no authority, counted in the S5 review |
 | T11h | Chat content or credentials reach the assistant vendor through metadata or status responses | **S3b** | Fixed response shapes per scope, status-only `wait_for_turn`, no transcripts before S4 or from tainted workspaces. **Accepted:** titles and branch names as bounded metadata |
-| T11i | Cloud content reaches the Mac Lead and borrows its local authority, or a cloud-woken turn carries local context out | **S3b** | Structured facts only in the digest. Cloud events wake only a separate cloud companion session with its own seed, cloud-only inventory, empty working directory and cloud-only tools. Local actions only with the person |
+| T11i | Cloud content reaches the Mac Lead and borrows its local authority, or a cloud-woken turn carries local context out | **S3b** | Structured facts only in the digest. Cloud events wake only a separate cloud companion session with its own seed, cloud-only inventory, empty working directory and cloud-only tools. **Changed 2026-12-24:** the Lead may read the replies of its own cloud workers (§26.3). **Accepted:** instructions planted in a repo or web page such a chat read can reach the Lead, which can act on the Mac. Otherwise, local actions only with the person |
 | T11j | After Lock, the assistant address stays reachable through a still-valid edge tunnel | **Accepted**, bounded | At most 10 minutes (the edge credential's lifetime) and only with a frozen or compromised host. The phone reports the exact time |
 
 ### 17.7 Later: one connector for the Mac and the cloud
@@ -4368,7 +4369,7 @@ Order, with the runner slices ahead of C2, is in §26.5.
 | Slice | What | Check |
 |---|---|---|
 | C1 | The This Mac \| Cloud toggle | No toggle with no cloud set up or the host unapproved; with it approved, Cloud hides Cowboy and creates in the cloud; the menu has no Where |
-| C2 | **The cloud chat view** | Against the fake stack: open from Needs you, read, send, stop, answer, page back; offline shows cached pages; opening a stopped workspace does not wake it |
+| C2 | **The cloud chat view, and the Lead's read** (§26.3) | Against the fake stack: open from Needs you, read, send, stop, answer, page back; offline shows cached pages; opening a stopped workspace does not wake it. The Lead reads a chat it started and one handed to it. An assistant-started chat and a public-fork chat are refused, also after `adopt_chat`, offer no **Give to Lead**, and leave no pages on the Mac's disk. Any other chat's read is refused, and a canary in a chat not handed over is in no Lead prompt or tool result |
 | C3 | Sidebar rows and **Group by → Where** (needs C2) | A cloud workspace is under its project with the icon and no sub-level; Where splits the two; a click opens C2; an unmatched repo has its own heading |
 | C4 | Project files | For each of the four cases the set equals `resolveFilesToCopy`'s; `../`, a symlink out, and `settings.local.toml` are refused; taint is written before delivery; a phone create with the Mac off gets the last copy; an unmarked Environment key still does not arrive; Lock empties the host's copy |
 | C5 | `scripts.setup` and its log (needs C2, C4) | Runs once, after the clone and before the first turn; the log is readable; failure and timeout still let the turn run; a rebuild runs it again and a restart does not; its environment holds no sign-in |
@@ -4476,7 +4477,8 @@ Session files (`~/.claude`, `$CODEX_HOME/sessions`) stay on the volume; only the
 | Needs you and notifications | Asks listed; no notification for them; the cloud host sends no push | Same groups and notifications with the Mac on; push from the cloud host with it off | F2, C3, F9 |
 | Lead: create | `create_workspace` with `host: "cloud"` | Unchanged | Built |
 | Lead: send, stop, wait | Only `list_cloud_chats` and `adopt_chat`; the digest gets "completed", "failed", "waits on the person" | `send_to_chat`, `stop_chat` and `wait_for_turn` take a cloud chat | F4 |
-| Lead: read a reply, review | Not possible | A reviewer chat runs in the cloud. Whether the Lead reads replies is §26.3 | F4 |
+| Lead: read a reply | Not possible | The Lead reads the chats it started or was handed (§26.3) | C2 |
+| Lead: review | Not possible | A reviewer chat runs in the cloud | F4 |
 | Diff view | No way to read a diff or a file | The same diff and file views, read from the checkout | F5, C10 |
 | PR view and git buttons | No PR state; `wire.ts` names a `pr` event that nothing sends | The same PR label, checks and buttons, with the person's GitHub App (§24) | F5 |
 | Proof and Done-when | None | The completion check reads the cloud diff and captures; the same tab and row | F6 |
@@ -4488,14 +4490,35 @@ Session files (`~/.claude`, `$CODEX_HOME/sessions`) stay on the volume; only the
 | The person's own instructions and skills (`~/.claude`, `~/.codex`) | Not sent; repo files are there | Not designed | none yet |
 | Desktop and phone | The phone lists no cloud workspaces (§25.7) | Every row above on both, where the local feature is on the phone | C8–C12 |
 
-### 26.3 One decision for the person: may the Lead read a cloud reply?
+### 26.3 The Lead reads its cloud workers (decided 2026-12-24)
 
-Today's rule (T11i, §17.3, §18.4) is that cloud text never reaches the Mac's Lead, and cloud events never wake it, so that a poisoned page or repo read in the cloud cannot borrow the Lead's local authority. That is a named "why", but it means the Lead cannot review its own cloud worker.
+The person: "the lead agent should be able to read cloud agents". They answered a proposal that set the limit and named the risk below, so it is decided on those terms. It replaces the part of T11i (§17.3, §18.4) that kept all cloud text from the Mac's Lead.
 
-- **A. Keep the rule.** The Lead creates, sends, stops and sees status. It never reads replies.
-- **B. Its own workers (recommended).** The Lead reads the replies of cloud chats it started, or that the person handed to it, and their finish wakes it like a local worker's. The text arrives as a tool result, never in the digest. Never for chats an AI assistant started or forks of public PRs.
+**Which chats.** A Lead reads a cloud chat only if it started the chat, or the person handed the chat to it. Never, by any route:
 
-B accepts for those chats the risk that already applies to a local worker that read the same page. What differs in the cloud is that it runs unattended. **A stands until the person picks B.**
+- a chat an outside assistant started (`connector:<grant>`);
+- a chat from a public fork: a workspace checked out from a PR or branch whose head is in another repository, or a Fork to cloud (§20) of a PR in a public repository. If the host cannot tell, it counts as one.
+
+The cloud host records who started the chat and where its checkout came from, at creation, from the operation's principal and from GitHub, never from the agent. Neither record changes, so adopting or handing over lifts no exclusion.
+
+**Hand-off is the person's act**, one of two:
+
+- **Give to Lead** on the chat's header (desktop; the phone with C10), a signed client operation; or
+- the Lead asks, and the person confirms a card that no agent can answer (as in §24.11).
+
+It grants reading, and ownership where §18.4 lets a Lead own the chat. `adopt_chat` on its own changes who may send and stop, not who may read. The person can take a chat back; what the Lead already read stays in its context.
+
+**What it reads.** The transcript (`get_chat`), and the last reply, error and pending question (`get_turn_result`). F4's `wait_for_turn` returns the reply, and F5's `get_diff` follows the same rule. Text arrives only as the result of a read the Lead asks for, marked as from the cloud. The digest and `list_cloud_chats` stay facts only.
+
+**Who counts as the Lead.** The desktop answers a read only for a verified caller: the Lead that started the chat or was handed it. Every other chat is refused. Agent RPC has no caller identity today, so C2 needs the one §24.11 adds.
+
+**The risk the person accepted.** Instructions planted in a repo or a web page the cloud agent read can reach the Lead through a reply, and the Lead can act on the Mac. The limit narrows this and does not remove it:
+
+- Cloud turns run unattended.
+- The limit goes by who started the chat. An assistant with write access can send into a chat the Lead started, and that chat stays readable.
+- The rule is on the Lead's tools. An archived workspace's copy on the Mac (T12j) holds every chat, and a local agent that can read files could open it.
+
+**Not part of this decision: waking.** A cloud event still wakes only the companion (§18.4). The Lead reads at its next turn, or while it waits (F4).
 
 ### 26.4 What the cloud can't do, and why
 
@@ -4505,11 +4528,12 @@ B accepts for those chats the risk that already applies to a local worker that r
 | claude.ai account connectors | Anthropic: a `setup-token` "can't establish Remote Control sessions or fetch claude.ai connectors" (§22). Registered MCP servers do work (§23) |
 | The Claude Agent SDK | The vendor's terms (§22.2). The aim is no visible difference; F2's check on permission prompts is where one would show |
 | A stopped workspace takes time to wake, and running processes end with it | Stopping is what keeps the cost down (§7) |
-| The Lead reading replies | §26.3, until decided |
+| The Lead reading chats an assistant started, or from a public fork | §26.3 |
+| A cloud finish waking the Lead | Cloud events wake only the companion (§18.4); the decision covered reading |
 
 ### 26.5 Slices and order
 
-This replaces the order in §25.6 and §25.7. The C slices are unchanged; the F slices are new.
+This replaces the order in §25.6 and §25.7. The C slices are as listed there, with the Lead's read in C2; the F slices are new.
 
 **C1 → F1 → F2 → C2 → C3 → F3 → F4 → F5 → F6 → F7 → F10 → F8 → F9.** Alongside, needing nothing from F1: C4 and S2c. C5 and C6 follow C2 and C4, then C7. The phone (C8–C12) follows C2 and C3.
 
@@ -4518,7 +4542,7 @@ This replaces the order in §25.6 and §25.7. The C slices are unchanged; the F 
 | F1 | The core runner on the workspace | With a fake harness in the image: the second message resumes the first's session, also after a sleep; a tool call and an edit come back as the same parts as on the Mac; the launch is `claude -p` or `codex exec`, never the SDK; uid `agent` cannot write the thread record, ownership or asks; no sign-in is on disk; a replayed operation runs once |
 | F2 | Sideboard tools, asks, permission prompts, attention on the row | A question, a plan and a permission prompt each raise Needs you and the answer continues the turn; the agent and `send_to_chat` cannot answer them; a tool off the allowlist is absent |
 | F3 | The full composer | Model, effort and Plan reach the launch; an attachment reaches the agent and is not on the host afterwards; steer and queue behave as on the Mac |
-| F4 | Lead orchestration | Send, stop, wait and review work on a cloud chat; another Lead's chat is refused; under A, a canary in a reply is in no Lead prompt or tool result |
+| F4 | Lead orchestration | Send, stop, wait and review work on a cloud chat; another Lead's chat is refused; a canary from an excluded chat reaches no Lead prompt or tool result through any of them |
 | F5 | Diffs, files and the PR | The diff equals `git diff` in the checkout; label, checks and buttons match a local PR's; merge still needs the person |
 | F6 | Proof and Done-when | A missed item sends back, and a third miss raises the same Needs you row |
 | F7 | Archive and restore | Archive from the desktop and phone; restore brings the transcript and branch, with the Mac having been off at archive time |
