@@ -95,7 +95,7 @@ Claude Code desktop is the **Code** tab in Anthropic's [Claude desktop app](http
 - **Pull requests** show their CI status. **Auto-fix** has Claude fix failing checks, and **Merge when ready** turns on GitHub's auto-merge.
 - **Past the laptop**, a session can run in Anthropic's cloud (it keeps going with the app closed) or on another machine over [SSH](https://code.claude.com/docs/en/desktop-ssh). The [Claude mobile app](https://code.claude.com/docs/en/mobile) opens cloud sessions, and local ones through Remote Control.
 - **Scheduled tasks** ([docs](https://code.claude.com/docs/en/desktop-scheduled-tasks)) run locally while the app is open and the computer is awake, or in the cloud with the computer off.
-- **Projects** ([docs](https://code.claude.com/docs/en/claude-projects), public beta, rolling out gradually on Pro, Max, and Ultra): in one conversation Claude starts and tracks parallel threads, and an Overview pane shows which are ready for review or waiting on you.
+- **Projects** ([docs](https://code.claude.com/docs/en/claude-projects), public beta on Pro, Max, Ultra, Team, and Enterprise, rolling out gradually on Pro, Max, and Ultra): in one conversation Claude starts and tracks parallel threads, and an Overview pane shows which are ready for review or waiting on you.
 
 With Projects, "Sideboard orchestrates and Claude does not" is not the split. The split is which agents you can put to work, and what a lead checks before something reaches you.
 
