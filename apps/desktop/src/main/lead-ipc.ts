@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import {
   ensureLead,
+  fromPerson,
   isGlobalRepoPath,
   leadAgentInfo,
   replaceLeadMemory,
@@ -26,7 +27,10 @@ export function startOrchestrationFromDesktop({ newOrchestrator, ...opts }: Star
     const { goal, attachments, planMode, autonomy } = opts;
     return sendToLead({ goal, attachments, planMode, autonomy });
   }
-  return startOrchestration(opts);
+  return startOrchestration(opts).then((thread) => {
+    fromPerson(thread.id, opts.goal); // their goal waits for no turn slot
+    return thread;
+  });
 }
 
 /** The lead is always there: create it at launch, then serve its home view. */
