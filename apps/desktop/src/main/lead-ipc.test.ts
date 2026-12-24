@@ -10,6 +10,7 @@ vi.mock('@sideboard-ai/core', () => ({
   ...core,
   isGlobalRepoPath: (p: string) => p === '__global__',
   ensureLead: vi.fn(),
+  asPerson: (action: () => unknown) => action(),
   leadAgentInfo: vi.fn(),
   replaceLeadMemory: vi.fn(),
   saveLeadRole: vi.fn(),

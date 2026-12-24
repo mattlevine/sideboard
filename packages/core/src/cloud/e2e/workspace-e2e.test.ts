@@ -22,8 +22,13 @@ import { STACK_PROTOCOL } from '../workspace/wire.js';
  * the stub resolver and the transparent proxy. The cloud host, its router
  * and the relay run in this process, reached from the containers at
  * `host.docker.internal` (the stand-in for `<name>-host.internal` on the
- * custom network). Docker's embedded DNS (127.0.0.11) stands in for Fly's
- * fdaa::3. Canary secrets only.
+ * custom network). A relay container on that network stands in for Fly's
+ * fdaa::3: a resolver reached over the network, at an address the firewall
+ * opens to `sideboard` and `egress` only. Canary secrets only.
+ *
+ * Docker's embedded DNS (127.0.0.11) is not the stand-in itself: where the
+ * daemon has its own `dns` setting (some GitHub runners), it forwards from
+ * inside the machine's network namespace as root, which the firewall drops.
  *
  *   CLOUD_SEC_E2E=1 CLOUD_SEC_WS_IMAGE=sideboard-workspace:dev \
  *     pnpm --filter @sideboard-ai/core exec vitest run src/cloud/e2e/workspace-e2e.test.ts
@@ -72,6 +77,12 @@ async function untilAsync(check: () => Promise<boolean>, timeoutMs: number, labe
   }
 }
 
+/** The stand-in resolver: port 53, UDP and TCP, relayed to Docker's DNS from a container with no firewall. */
+const RESOLVER_RELAY = `const dgram=require('dgram'),net=require('net');const up='127.0.0.11';
+const udp=dgram.createSocket('udp4');udp.on('message',(q,from)=>{const s=dgram.createSocket('udp4');const t=setTimeout(()=>s.close(),10000);s.on('message',(a)=>{clearTimeout(t);s.close();udp.send(a,from.port,from.address)});s.send(q,53,up)});
+const tcp=net.createServer((c)=>{const s=net.connect(53,up);c.pipe(s).pipe(c);c.on('error',()=>s.destroy());s.on('error',()=>c.destroy())});
+udp.bind(53,()=>tcp.listen(53,()=>console.log('ready')));`;
+
 const HARNESS = `node -e 'const fs=require("fs");console.log(JSON.stringify({env:process.env,uid:process.getuid(),flyApi:fs.existsSync("/.fly/api")}))'; case "$1" in *hold*) sleep 600;; esac`;
 
 describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', () => {
@@ -83,6 +94,7 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
   let stack: CloudStack;
   let workspaces: HostWorkspaces;
   let routerPort = 0;
+  let resolver = '';
   let upstream: McpUpstream | null = null;
 
   afterAll(async () => {
@@ -151,7 +163,7 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       '--cap-add', 'NET_ADMIN', '--cap-add', 'SYS_ADMIN', '--security-opt', 'apparmor=unconfined',
       '-v', `${volume}:/work`,
       '-e', `FLY_MACHINE_ID=${machineId}`,
-      '-e', 'SIDEBOARD_WS_RESOLVERS=127.0.0.11',
+      '-e', `SIDEBOARD_WS_RESOLVERS=${resolver}`,
       '-e', 'SIDEBOARD_WS_TEST_FAKE_FLY_API=1',
       '-e', `SIDEBOARD_WS_HARNESS_CMD=${HARNESS}`,
       '-e', `SIDEBOARD_WS_FIRST_LEASE_MS=${opts.firstLeaseMs ?? 300_000}`,
@@ -216,6 +228,11 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       // S3's broker is the host's own `mcp` (shared-broker.ts): nothing to install.
       routerPort = (await stack.host.router.listen({ port: 0, host: LINUX ? '0.0.0.0' : '0.0.0.0' })).port;
       docker('network', 'create', network);
+      const relay = `wssec-dns-${id}`;
+      docker('run', '-d', '--name', relay, '--network', network, '--entrypoint', 'node', IMAGE, '-e', RESOLVER_RELAY);
+      containers.push(relay);
+      await until(() => docker('logs', relay).includes('ready'), 30_000, 'the stand-in resolver');
+      resolver = JSON.parse(docker('inspect', relay))[0].NetworkSettings.Networks[network].IPAddress as string;
 
       const bootStarted = Date.now();
       const a = machine('a', '/a');
@@ -273,7 +290,9 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       // Check 8 (docker): transparent allowlist, no proxy env.
       const fetchAs = async (url: string) => (await as(a.name, 'agent', `cd /tmp && node -e "fetch('${url}').then(r=>console.log('STATUS',r.status)).catch(e=>console.log('ERR',e.cause?.code||e.message))"`, 30_000)).out;
       const npm = await fetchAs('https://registry.npmjs.org/');
-      expect(npm).toMatch(/STATUS 200/);
+      // On a failure, say what the proxy decided and which resolver the machine had.
+      const why = npm.includes('STATUS 200') ? '' : [docker('logs', a.name), (await as(a.name, 'root', 'cat /etc/resolv.conf')).out].join('\n').split('\n').filter((l) => /egress refuse|nameserver|ExtServers/.test(l)).join(' | ');
+      expect(npm, why).toMatch(/STATUS 200/);
       expect(await fetchAs('https://example.org/')).toMatch(/ERR (ENOTFOUND|EAI_AGAIN)/);
       const forced = await as(a.name, 'agent', 'curl -sS --max-time 5 --resolve example.org:443:127.10.0.1 https://example.org/ -o /dev/null -w "%{http_code}"');
       expect(forced.code).not.toBe(0);
@@ -283,17 +302,18 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       expect(audit().some((e) => e.event === 'ws-dns-refused' && e.data.name === 'example.org')).toBe(true);
       results.check8 = { npm, exampleOrg: 'NXDOMAIN', forcedSni: 'refused', rawTcp: 'dropped', ssh: 'dropped', audited: true };
 
-      // Check 9 (docker): only the stub for the agent; Docker's DNS (fdaa::3's stand-in) only for sideboard and egress.
+      // Check 9 (docker): only the stub for the agent; the resolver (fdaa::3's stand-in) only for sideboard and egress.
       const dig = async (user: string, server: string, name: string, type = 'A') =>
         (await as(a.name, user, `cd /tmp && node -e "const r=new (require('dns').promises.Resolver)({timeout:1500,tries:1});r.setServers(['${server}']);r.resolve('${name}','${type}').then(x=>console.log('ANS',JSON.stringify(x))).catch(e=>console.log('ERR',e.code))"`)).out;
       expect(await dig('agent', '127.0.0.53', 'registry.npmjs.org')).toBe('ANS ["127.10.0.1"]');
       const randomName = `${randomBytes(6).toString('hex')}.attacker.example`;
       expect(await dig('agent', '127.0.0.53', randomName)).toBe('ERR ENOTFOUND');
       expect(await dig('agent', '127.0.0.53', 'registry.npmjs.org', 'TXT')).toBe('ERR EREFUSED');
+      expect(await dig('agent', resolver, 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
       expect(await dig('agent', '127.0.0.11', 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
       expect(await dig('agent', '1.1.1.1', 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
       for (const user of ['egress', 'sideboard']) {
-        expect(await dig(user, '127.0.0.11', 'registry.npmjs.org')).toMatch(/^ANS/);
+        expect(await dig(user, resolver, 'registry.npmjs.org')).toMatch(/^ANS/);
         expect(await dig(user, '1.1.1.1', 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
       }
       // The random label never left the machine: the egress log shows the stub's NXDOMAIN and no lookup of it.

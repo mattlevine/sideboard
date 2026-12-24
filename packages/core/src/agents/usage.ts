@@ -180,7 +180,7 @@ function approxEqualUsd(a: number, b: number): boolean {
 type UsageCostMessage = { role?: string; usage?: TokenUsage | null };
 
 /**
- * Prior session spend from earlier agent messages.
+ * Prior session spend from earlier agent messages, or a trimmed chat's stub.
  * Prefer the last `sessionCostUsd`; otherwise sum turn-scoped `costUsd`.
  */
 export function previousCostBaseline(
@@ -195,7 +195,8 @@ export function previousCostBaseline(
   let lastCost: number | undefined;
   let lastSession: number | undefined;
   for (const m of messages) {
-    if (m.role !== 'agent' || !m.usage) continue;
+    // A `summary` row has usage only when History retention folded turns into it.
+    if ((m.role !== 'agent' && m.role !== 'summary') || !m.usage) continue;
     const session = finiteUsd(m.usage.sessionCostUsd);
     if (session != null) lastSession = session;
     const cost = finiteUsd(m.usage.costUsd);

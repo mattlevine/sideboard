@@ -2,6 +2,7 @@ import { readThread, updateThread, withThreadLock, findThreadByRef } from '../st
 import { removeQueuedItem, shiftQueuedItem } from '../composer/consume-attachments.js';
 import { isDismissedAskUserBlock } from '../board/agent-block-view.js';
 import { isInternalAgentStatusText } from '../agents/message-parts.js';
+import { doneWhenNote, verdictKeyPrefix } from '../review/completion-check-news.js';
 import { isInjectedNoticeText } from '../threads/injected-notices.js';
 import type { MessagePart, OrchestratorEvent, Thread, ThreadAttachment } from '../types/thread.js';
 import { observeChild, readChildSince } from './child-turn-wake.js';
@@ -106,6 +107,15 @@ export function pruneSeenWake(thread: Thread, wake: QueuedWake, live: readonly M
       if (now === 'seen') return true;
       return now === null && observeChild(done, c.childId, since, resolveRef, opts) === 'seen';
     }
+    // A verdict is news whatever the parent read; drop "unmet" once nothing is.
+    if (item.kind === 'met') return false;
+    if (item.kind === 'unmet') {
+      const child = readThread(c.childId);
+      const current = child?.completionCheck?.prUrl;
+      // A verdict on a PR the chat has since left is still unheard.
+      if (current && !item.askKey?.startsWith(verdictKeyPrefix(current))) return false;
+      return !doneWhenNote(child);
+    }
     if (item.kind === 'input-required' && item.askKey && !askStillPending(readThread(c.childId), item.askKey)) return true;
     return readChildSince(parts, c.childId, since, resolveRef);
   });
@@ -133,7 +143,7 @@ export async function pruneWakeForDigest(threadId: string, delivered: ReadonlySe
       updateThread(threadId, { queue, queuedWake: left });
       return emit({ type: 'queue_changed', threadId, queue });
     }
-    const removed = removeQueuedItem(thread.queue, thread.queueAttachments, index);
+    const removed = removeQueuedItem(thread.queue, thread.queueAttachments, index, thread.queuePerson);
     updateThread(threadId, { ...removed, ...wakeQueueEditPatch(thread, index) });
     emit({ type: 'queue_changed', threadId, queue: removed.queue });
   });
@@ -151,13 +161,14 @@ export async function takeQueuedPrompt(
 ): Promise<{ prompt: string | null; attachments: ThreadAttachment[] } | null> {
   return withThreadLock(threadId, async () => {
     const latest = readThread(threadId);
-    const shifted = latest ? shiftQueuedItem(latest.queue, latest.queueAttachments) : null;
+    const shifted = latest ? shiftQueuedItem(latest.queue, latest.queueAttachments, latest.queuePerson) : null;
     if (!latest || !shifted) return null;
     const wake = frontWake(latest);
     const pruned = wake ? pruneWakeAtStart(latest, wake) : null;
     updateThread(threadId, {
       queue: shifted.queue,
       queueAttachments: shifted.queueAttachments,
+      queuePerson: shifted.queuePerson,
       // Always write the snapshot, including [] for text-only, so
       // takePending cannot fall back to leftover pending or composer files.
       pendingTurnAttachments: shifted.attachments,

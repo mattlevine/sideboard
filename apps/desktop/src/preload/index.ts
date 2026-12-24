@@ -272,6 +272,7 @@ const api: IpcApi = {
   markPrReady: (threadRef) => ipcRenderer.invoke('markPrReady', threadRef),
   mergePr: (threadRef) => ipcRenderer.invoke('mergePr', threadRef),
   askGit: (threadRef, action) => ipcRenderer.invoke('askGit', threadRef, action),
+  answerDoneWhen: (answer) => ipcRenderer.invoke('answerDoneWhen', answer),
   archiveThread: (threadRef) => ipcRenderer.invoke('archiveThread', threadRef),
   purgeThread: (threadRef, opts) => ipcRenderer.invoke('purgeThread', threadRef, opts),
   restoreThread: (threadRef) => ipcRenderer.invoke('restoreThread', threadRef),

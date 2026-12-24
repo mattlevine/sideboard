@@ -74,7 +74,7 @@ export async function takeWaitEvents(
     const index = wake ? thread.queue.indexOf(wake.text) : -1;
     if (!thread || !wake || index < 0) return null;
     const left = withoutReported(pruneSeenWake(thread, wake, readTurnLiveParts(callerId)), opts.reports);
-    const removed = removeQueuedItem(thread.queue, thread.queueAttachments, index);
+    const removed = removeQueuedItem(thread.queue, thread.queueAttachments, index, thread.queuePerson);
     // An outside orchestrator's inbox can sit `queued`; a Sideboard-run parent is mid-turn here.
     const idle = removed.queue.length === 0 && thread.status === 'queued';
     updateThread(callerId, { ...removed, ...wakeQueueEditPatch(thread, index), ...(idle ? { status: 'idle' as const } : {}) });
@@ -100,7 +100,7 @@ function eventsOf(
         title: child?.title?.trim() || 'Untitled',
         kind: item.kind,
         status: child?.status ?? null,
-        summary: item.text,
+        summary: [item.text, item.detail].filter(Boolean).join('\n'),
         at: item.at,
       });
     }

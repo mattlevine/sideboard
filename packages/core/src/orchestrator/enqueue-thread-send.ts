@@ -9,12 +9,15 @@ import {
 import { expandComposerPrompt } from '../composer/expand.js';
 import {
   alignQueueAttachments,
+  alignQueuePerson,
   appendQueuedItem,
   consumeComposerAttachments,
   mergeTurnAttachments,
+  packQueuePerson,
   sameTurnAttachments,
 } from '../composer/consume-attachments.js';
 import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
+import { takePersonSend } from '../store/person-turn.js';
 import { readThread, updateThread, withThreadLock } from '../store/thread-store.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import { followUpBehavior, type FollowUpBehavior } from '../store/app-settings.js';
@@ -226,6 +229,7 @@ export async function enqueueThreadSend(
   prompt: string,
   opts?: { followUp?: SendFollowUp; attachments?: Thread['attachments'] },
 ): Promise<{ thread: Thread; shouldSteer: boolean }> {
+  const fromPerson = takePersonSend(); // before any await: this call, not a send it sets off
   const thread = host.requireThread(threadRef);
   if (thread.status === 'archived') {
     throw new Error(`Thread is archived: ${thread.id}`);
@@ -290,7 +294,9 @@ export async function enqueueThreadSend(
         if (consumed.consumed.length > 0) {
           queueAttachments[0] = [...(queueAttachments[0] ?? []), ...consumed.consumed];
         }
-        const patch: Partial<Thread> = { queue, queueAttachments };
+        const queuePerson = alignQueuePerson(queue.length, current.queuePerson);
+        queuePerson[0] ||= fromPerson; // a person's text joined onto the head makes it theirs
+        const patch: Partial<Thread> = { queue, queueAttachments, queuePerson: packQueuePerson(queuePerson) };
         if (explicit === undefined && consumed.consumed.length > 0) {
           patch.attachments = consumed.attachments;
         }
@@ -318,6 +324,8 @@ export async function enqueueThreadSend(
       current.queueAttachments,
       promptToQueue,
       consumed.consumed,
+      current.queuePerson,
+      fromPerson,
     );
     clearSendBookkeeping(host, thread.id);
     const inFlight =
@@ -406,7 +414,8 @@ export async function enqueueWake(
     // or its queue waits for a slot: the wake waits in its queue for their next message.
     // A crash stop is not theirs; that wake still runs (`crashStrandedWake`).
     const parked = (current.status === 'stopped' && current.stop?.kind === 'stop') || host.haltDrain.has(thread.id);
-    const patch: Partial<Thread> = { queue, queueAttachments, queuedWake: wake };
+    const queuePerson = packQueuePerson(alignQueuePerson(queue.length, current.queuePerson?.slice(0, current.queue.length)));
+    const patch: Partial<Thread> = { queue, queueAttachments, queuePerson, queuedWake: wake };
     if (!inFlight && !parked) patch.status = 'queued';
     const pid = current.agentPid;
     if (typeof pid === 'number' && pid > 0 && !host.pidAlive(pid)) {

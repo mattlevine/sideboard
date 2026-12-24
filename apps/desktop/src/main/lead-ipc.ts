@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import {
   ensureLead,
+  asPerson,
   isGlobalRepoPath,
   leadAgentInfo,
   replaceLeadMemory,
@@ -26,7 +27,7 @@ export function startOrchestrationFromDesktop({ newOrchestrator, ...opts }: Star
     const { goal, attachments, planMode, autonomy } = opts;
     return sendToLead({ goal, attachments, planMode, autonomy });
   }
-  return startOrchestration(opts);
+  return asPerson(() => startOrchestration(opts));
 }
 
 /** The lead is always there: create it at launch, then serve its home view. */

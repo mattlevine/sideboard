@@ -71,6 +71,7 @@ function chatKey(row: PhoneChatSummary): string {
     row.attention ?? '',
     row.needsYou ? '1' : '0',
     row.proof ? '1' : '0', // unmet Done-when: a tap opens Proof
+    JSON.stringify(row.doneWhen ?? ''), // the verdict: its misses, and the `at` its actions send
     row.blockedReason ?? '',
     // Why it failed or stopped: a stop_chat reason can land on a chat already `stopped`.
     row.lastError ?? '',

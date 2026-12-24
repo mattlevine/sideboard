@@ -20,6 +20,7 @@ import { InlineMarkdown } from './InlineMarkdown';
 import { MarkdownMessage } from './MarkdownMessage';
 import { NeedsYouIndexItem } from './NeedsYouIndexItem';
 import { CompletionVerdict } from './ProofPanel';
+import { NeedsYouDoneWhen } from './NeedsYouDoneWhen';
 import { needsYouKindLabel } from '../lib/attention-view';
 import { NeedsYouDecision } from './NeedsYouDecision';
 import { NeedsYouReviewRow } from './NeedsYouReviewRow';
@@ -339,7 +340,8 @@ function NeedsYouRow({
   // One plain ask: its header and question sit outside any button, so a link in the question opens.
   const singleAsk = isPlainAsk(row) && answer?.kind === 'ask' && answer.questions.length === 1 ? answer.questions[0]! : null;
   const verdict = row.source === 'done_when' ? row.thread.completionCheck : null; // the card lists every miss
-  const showSubject = !verdict && Boolean(subject) && (singleAsk != null || (subject !== chatName && subject !== worktreeName));
+  // A verdict's subject is the decision the row asks for; its misses are in the card under it.
+  const showSubject = Boolean(subject) && (verdict != null || singleAsk != null || (subject !== chatName && subject !== worktreeName));
   const open = () => onOpenThread(row.thread.id);
   const previewProps = useChatPreview().trigger(row.thread.id);
   const showReason = row.source !== 'ci' && !verdict
@@ -447,6 +449,7 @@ function NeedsYouRow({
         </p>
       ) : null}
       {verdict ? <CompletionVerdict check={verdict} now={Date.now()} /> : null}
+      {verdict ? <NeedsYouDoneWhen key={verdict.at} chatId={row.thread.id} at={verdict.at} onAnswered={onRefresh} /> : null}
       {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
       {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
       <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />

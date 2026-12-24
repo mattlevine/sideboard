@@ -68,7 +68,7 @@ import {
   phoneFollowUpQueues,
   waitForPhoneTurn,
 } from './phone-turn.js';
-import { answerCompletionLimit, recordPersonSend } from '../store/person-send.js';
+import { answerCompletionLimit, asPerson, recordPersonSend } from '../store/person-send.js';
 import { createCloudFromPhone } from './phone-cloud-create.js';
 
 export { REMOTE_STOPPED_REPLY };
@@ -221,7 +221,7 @@ function handlePhoneControl(
             (cmd.files?.length || cmd.links?.length ? 'See the attached files.' : '');
           if (prompt) {
             try {
-              await getOrchestrator().send(opened.chat.id, formatRemotePrompt(prompt));
+              await asPerson(() => getOrchestrator().send(opened.chat.id, formatRemotePrompt(prompt)));
             } catch (err) {
               emitControl(opts, { op: 'error', chatId: opened.chat.id, message: phoneError(err) });
             }
@@ -246,7 +246,7 @@ function handlePhoneControl(
             }) || (cmd.files?.length || cmd.links?.length ? 'See the attached files.' : '');
           if (prompt) {
             try {
-              await getOrchestrator().send(opened.chat.id, formatRemotePrompt(prompt));
+              await asPerson(() => getOrchestrator().send(opened.chat.id, formatRemotePrompt(prompt)));
             } catch (err) {
               emitControl(opts, { op: 'error', chatId: opened.chat.id, message: phoneError(err) });
             }
@@ -429,7 +429,7 @@ function handlePhoneControl(
     });
     return;
   }
-  if (cmd.op === 'pane' || cmd.op === 'header' || cmd.op === 'git' || cmd.op === 'review' || cmd.op === 'proof') {
+  if (cmd.op === 'pane' || cmd.op === 'header' || cmd.op === 'git' || cmd.op === 'review' || cmd.op === 'proof' || cmd.op === 'done-when') {
     dispatchPhoneWorkspace(
       cmd,
       (reply) => emitControl(opts, reply),
@@ -496,10 +496,10 @@ function runPhonePrompt(
       const staged = stagePhoneTurnFiles(live.worktreePath, cmd);
       const text = cmd.text.trim() || (staged.length ? 'See the attached files.' : '');
       recordPersonSend(live, text, 'phone');
-      await getOrchestrator().send(thread.id, formatRemotePrompt(text), {
+      await asPerson(() => getOrchestrator().send(thread.id, formatRemotePrompt(text), {
         attachments: staged,
         followUp,
-      });
+      }));
       if (!current()) return;
       await waitForPhoneTurn(thread.id, current);
     } catch (err) {

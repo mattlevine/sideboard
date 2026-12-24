@@ -2084,7 +2084,7 @@ export function SettingsModal({
                 <SettingsNumberField
                   id="max-concurrent-agents"
                   title="Max concurrent agents"
-                  hint="Cap how many agent turns can run at once across the global orchestrator."
+                  hint="Cap how many agent turns run at once. Orchestrator turns do not count, and a message you send starts without waiting."
                   value={maxConcurrentDraft}
                   saved={advanced.maxConcurrent ?? 5}
                   busy={busy}

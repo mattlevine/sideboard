@@ -1,5 +1,6 @@
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { ensureLead } from '../store/global-workspace.js';
+import { asPerson } from '../store/person-turn.js';
 import { readThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { SLACK_LISTEN_STOPPED_REPLY, SLACK_LISTEN_TIMEOUT_REPLY } from './deferred-reply.js';
@@ -79,7 +80,7 @@ export async function handleLeadSlackDm(
   }
   const sentAt = await inOrder(async () => {
     const at = (deps.now?.() ?? new Date()).toISOString();
-    await orch.send(lead.id, deps.prompt, { followUp: 'queue' });
+    await asPerson(() => orch.send(lead.id, deps.prompt, { followUp: 'queue' }));
     return at;
   });
   deps.log(`lead ${msg.kind} ${msg.ts} → ${lead.id.slice(0, 8)} (queued)`);

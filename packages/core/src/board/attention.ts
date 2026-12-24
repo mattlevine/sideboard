@@ -5,6 +5,7 @@ import type { CompletionCheck } from '../types/completion-check.js';
 import type { MessagePart, Thread } from '../types/thread.js';
 import { REVIEW_TAB_TITLE } from '../review/review-write-gate.js';
 import { personNeedsYouBlock } from './agent-block-view.js';
+import { doneWhenAsk } from './completion-view.js';
 import { isClosedPrState, isMergedPrState, isOpenPrState } from './pr-state.js';
 
 /**
@@ -247,7 +248,7 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
 
   const unmet = ctx.doneWhen === false ? null : unmetDoneWhen(thread);
   if (unmet) {
-    const reason = attentionOneLine(unmet.misses[0] || 'Done-when not met');
+    const reason = attentionOneLine(doneWhenAsk(unmet)); // the decision, not a miss written for the agent
     return { attention: 'needs_input', cause: 'done_when', reason, at: unmet.at };
   }
 

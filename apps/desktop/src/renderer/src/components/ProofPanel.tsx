@@ -63,7 +63,7 @@ export { completionCheckSummary } from '../lib/home-board';
 
 /** The PR's completion check against the workspace brief: verdict, misses, attempts. */
 export function CompletionVerdict({ check, now }: { check: CompletionCheck; now: number }) {
-  const { title, tone, note, misses, meta } = completionCheckView(check);
+  const { title, tone, note, misses, unchecked, meta } = completionCheckView(check);
   return (
     <section className={`proof-check is-${tone}`} aria-label="Completion check">
       <header className="proof-check-head">
@@ -78,6 +78,16 @@ export function CompletionVerdict({ check, now }: { check: CompletionCheck; now:
             <li key={i}>{miss}</li>
           ))}
         </ul>
+      ) : null}
+      {unchecked ? (
+        <>
+          <p className="proof-check-note">Not checked: the diff and captures cannot show these.</p>
+          <ul className="proof-check-misses">
+            {unchecked.map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ul>
+        </>
       ) : null}
       {meta ? <p className="proof-check-meta">{meta}</p> : null}
     </section>
