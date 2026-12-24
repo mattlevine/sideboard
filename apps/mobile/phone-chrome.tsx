@@ -265,11 +265,10 @@ export function ChatRow({
   const inline = canAnswerInline(view) && Boolean(onAnswer && onDecide) && (needsYou || held != null);
   const askKey = chat.ask?.questions.map((question) => question.question).join('\n') ?? '';
   const decisionKey = chat.decision ? `${chat.decision.kind}:${chat.decision.id}` : '';
-  const verdictKey = chat.doneWhen?.at ?? '';
   useEffect(() => {
     if (!held) return;
     if (chat.needsYou && canAnswerInline(chat)) setHeld(null);
-  }, [held, chat.needsYou, chat.blockedReason, chat.permission?.id, chat.plan?.text, askKey, decisionKey, verdictKey]);
+  }, [held, chat.needsYou, chat.blockedReason, chat.permission?.id, chat.plan?.text, askKey, decisionKey, chat.doneWhen?.at]);
   useEffect(() => {
     if (!held) {
       answering.current = false;
