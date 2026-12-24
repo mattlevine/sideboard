@@ -96,9 +96,35 @@ describe('completionCriteria', () => {
     '## Acceptance criteria - tests',
   ])('reads %s as the Done-when', (label) => {
     const brief = `Goal: ship X and Y.\n\n${label}\n- A works\n- B works\nOut of scope (for now):\n- Y`;
-    const criteria = completionCriteria(brief)!;
-    expect(criteria.source).toBe('done-when');
-    expect(criteria.text.startsWith('- A works\n- B works')).toBe(true);
+    expect(completionCriteria(brief)).toEqual({ source: 'done-when', text: '- A works\n- B works' });
+  });
+
+  it.each([
+    '## Done when\n- A works\n- B works\n\nOut of scope:\nRetries.',
+    '## Done when\n- A works\n- B works\nOut of scope:\nRetries.',
+    '## Done when\n\n- A works\n- B works\n\nRetries are not part of this.',
+    'Done when:\n- A works\n- B works\n\nRetries are not part of this.',
+  ])('ends a Done-when before what follows it: %j', (brief) => {
+    expect(completionCriteria(brief)!.text).toBe('- A works\n- B works');
+  });
+
+  it('keeps what is nested under a bullet, and prose under a heading', () => {
+    expect(completionCriteria('Done when:\n- A works\n\n  Note: on the phone too.\n- B works')!.text).toBe(
+      '- A works\n  Note: on the phone too.\n- B works',
+    );
+    expect(completionCriteria('## Done when\nA works.\n\nB works.\n\n## Notes\nnone')!.text).toBe('A works.\nB works.');
+  });
+
+  it.each([
+    'Done when:\n  - A works\n  - B works',
+    'Done when:\n\n  - A works\n  - B works\n\nOut of scope: C',
+    '## Done when\n  - A works\n  - B works',
+    '  - A works\n  - B works',
+  ])('keeps equally indented criteria as two items: %j', (brief) => {
+    const { items } = criteriaItems(completionCriteria(brief)!.text);
+    expect(items).toEqual(['A works', 'B works']);
+    const reply = '{"met": false, "misses": [{"item": 2, "miss": "B fails."}]}';
+    expect(parseCompletionVerdict(reply, items)).toEqual({ met: false, misses: ['B fails.'] });
   });
 
   it('keeps the text on the line of a label with a note', () => {
@@ -160,6 +186,9 @@ describe('parseCompletionVerdict', () => {
   it('rejects a reply with no verdict, or "not met" with no specific miss', () => {
     expect(parseCompletionVerdict('I could not decide.')).toBeNull();
     expect(parseCompletionVerdict('{"met": false, "misses": []}')).toBeNull();
+    expect(parseCompletionVerdict('{"met": false, "misses": ["Add retries."]}', ['A works.'])).toBeNull();
+    const first = '{"unchecked": [{"item": 1, "why": "needs a run"}], "met": true, "misses": []}';
+    expect(parseCompletionVerdict(first, ['A works.'])).toEqual({ met: true, misses: [], unchecked: ['A works. (needs a run)'] });
   });
 });
 
@@ -316,12 +345,22 @@ describe('completion check flow', () => {
     mkdirSync(join(wt, '.context'), { recursive: true });
     writeFileSync(join(wt, '.context', 'brief.md'), text);
   };
-  const miss = '{"met": false, "misses": ["A does not work."]}';
+  const miss = '{"met": false, "misses": [{"item": 1, "miss": "A does not work."}]}';
 
   it('does nothing in a workspace with no brief', async () => {
     expect(await runCompletionCheckOnPr(store.get('worker')!, PR, deps)).toBeNull();
     expect(run).not.toHaveBeenCalled();
     expect(store.get('worker')!.completionCheck).toBeUndefined();
+  });
+
+  it('a miss naming no item raises nothing, on the first check or a re-check', async () => {
+    writeBrief('Done when: A works.');
+    replies.push(miss, '{"met": false, "misses": ["Add retries."]}');
+    await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
+    const again = await runCompletionRecheck('worker', deps);
+    expect(again).toMatchObject({ status: 'error', sendBacks: 1 });
+    expect(sent).toHaveLength(1);
+    expect(sent.some((s) => s.prompt.includes('Add retries.'))).toBe(false);
   });
 
   it('does not grade the Goal when the Done-when cannot be read: no call, no send-back, no limit', async () => {
@@ -347,7 +386,7 @@ describe('completion check flow', () => {
 
   it('not met → send-back; the correction turn re-checks met', async () => {
     writeBrief('Done when: a test covers the retry limit.');
-    replies.push('{"met": false, "misses": ["No test covers the retry limit."]}');
+    replies.push('{"met": false, "misses": [{"item": 1, "miss": "No test covers the retry limit."}]}');
     const first = await runCompletionCheckOnPr(store.get('worker')!, PR, deps);
     expect(first).toMatchObject({ status: 'sent_back', sendBacks: 1 });
     expect(first!.sentLead).toBe(sent[0]!.prompt.split('\n')[0]);

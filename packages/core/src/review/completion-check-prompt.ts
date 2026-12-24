@@ -75,32 +75,55 @@ function headingName(line: string): string | null {
   return m ? m[1]!.replace(/[*_:]/g, '').trim() : null;
 }
 
+const indentOf = (line: string) => line.length - line.trimStart().length;
+
+/**
+ * Lines without blank ends or the indent they all share. Never trim the joined
+ * text: that unindents the first bullet alone and nests its siblings under it.
+ */
+function dedent(lines: string[]): string | null {
+  const used = lines.filter((l) => l.trim());
+  if (used.length === 0) return null;
+  const shared = Math.min(...used.map(indentOf));
+  return lines.map((l) => l.slice(shared)).join('\n').replace(/^(?:\s*\n)+/, '').trimEnd();
+}
+
+/**
+ * A section's lines from `from`. It ends at a heading, at another `Name:` label,
+ * or at a blank line followed by text that is neither listed nor nested under a
+ * bullet. Under a heading, a label on the first line and further paragraphs of
+ * prose are still the section's own.
+ */
+function sectionBody(lines: string[], from: number, first: string, underHeading: boolean): string | null {
+  const out = first ? [first] : [];
+  let bullet = Infinity; // the shallowest bullet's indent; deeper text is nested under one
+  for (let j = from; j < lines.length; j++) {
+    const line = lines[j]!;
+    if (headingName(line) !== null) break;
+    if (!line.trim()) {
+      const next = lines.slice(j + 1).find((l) => l.trim());
+      const more = next !== undefined && (LIST_ITEM_RE.test(next) || indentOf(next) > bullet);
+      if (!more && out.length > 0 && (!underHeading || bullet !== Infinity)) break;
+      continue;
+    }
+    if (LIST_ITEM_RE.test(line)) bullet = Math.min(bullet, indentOf(line));
+    else if (LABEL_RE.test(line) && indentOf(line) <= bullet && (!underHeading || out.length > 0)) break;
+    out.push(line);
+  }
+  return dedent(out);
+}
+
 /** A `## Name` section, or a `Name:` paragraph (with any list under it). */
 function briefSection(brief: string, name: SectionName): string | null {
   const lines = brief.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const heading = headingName(lines[i]!);
     if (heading !== null) {
-      if (!name.heading.test(heading)) continue;
-      const out: string[] = [];
-      for (let j = i + 1; j < lines.length && headingName(lines[j]!) === null; j++) out.push(lines[j]!);
-      return out.join('\n').trim() || null;
+      if (name.heading.test(heading)) return sectionBody(lines, i + 1, '', true);
+      continue;
     }
     const rest = name.label(lines[i]!);
-    if (rest === null) continue;
-    const out = rest.trim() ? [rest.trim()] : [];
-    for (let j = i + 1; j < lines.length; j++) {
-      const line = lines[j]!;
-      if (headingName(line) !== null) break;
-      if (!line.trim()) {
-        const next = lines.slice(j + 1).find((l) => l.trim());
-        if (out.length > 0 && !(next && LIST_ITEM_RE.test(next))) break;
-        continue;
-      }
-      if (!LIST_ITEM_RE.test(line) && LABEL_RE.test(line)) break;
-      out.push(line);
-    }
-    return out.join('\n').trim() || null;
+    if (rest !== null) return sectionBody(lines, i + 1, rest.trim(), false);
   }
   return null;
 }
@@ -114,7 +137,7 @@ export function completionCriteria(brief: string): CompletionCriteria | null {
   const doneWhen = briefSection(brief, doneWhenName(false)) ?? briefSection(brief, doneWhenName(true));
   if (doneWhen) return { source: 'done-when', text: doneWhen };
   if (DONE_WHEN_MENTION_RE.test(brief)) return null;
-  return { source: 'goal', text: briefSection(brief, GOAL) ?? brief.trim() };
+  return { source: 'goal', text: briefSection(brief, GOAL) ?? dedent(brief.split('\n')) ?? '' };
 }
 
 function clip(text: string, max: number): { text: string; clipped: boolean } {
@@ -188,12 +211,12 @@ const oneSentence = (text: string, max = MISS_MAX_CHARS) => {
 };
 
 /**
- * One entry of `misses` or `unchecked`, with the item it names. A plain string is
- * taken as it is. An object must name one of the items (when they are given), so
- * a requirement of the checker's own is dropped.
+ * One entry of `misses` or `unchecked`, with the item it names. When the items
+ * are given, the entry must name one of them, so a requirement of the checker's
+ * own (a plain string too) is dropped.
  */
 function entry(raw: unknown, field: 'miss' | 'why', items?: string[]): { text: string; item: string | null } | null {
-  if (typeof raw === 'string') return raw.trim() ? { text: raw, item: null } : null;
+  if (typeof raw === 'string') return !items && raw.trim() ? { text: raw, item: null } : null;
   if (!raw || typeof raw !== 'object') return null;
   const row = raw as Record<string, unknown>;
   const text = typeof row[field] === 'string' ? (row[field] as string) : '';
@@ -232,7 +255,7 @@ function normalizeVerdict(raw: unknown, items?: string[]): CompletionVerdict | n
 
 /** The last `{"met": …}` object in the checker's reply, or null when there is none. */
 export function parseCompletionVerdict(text: string, items?: string[]): CompletionVerdict | null {
-  const starts = [...text.matchAll(/\{\s*"(?:met|misses)"\s*:/g)].map((m) => m.index!);
+  const starts = [...text.matchAll(/\{\s*"(?:met|misses|unchecked)"\s*:/g)].map((m) => m.index!);
   for (const start of starts.reverse()) {
     for (let end = text.indexOf('}', start); end !== -1; end = text.indexOf('}', end + 1)) {
       try {
