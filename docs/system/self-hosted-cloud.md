@@ -50,7 +50,7 @@ Rejected alternatives:
 **Security in one paragraph** (details in §2):
 - A compromised relay can deny service and see metadata. It cannot receive secrets or act on workspaces.
 - A prompt-injected agent reaches one repo and its own project's allowed keys, not the person's whole user account as on a Mac.
-- Until slice S4, those keys sit in the agent's environment behind an allowlist, and may persist on the live volume. That is weaker than Claude Code on the web or Codex Cloud, and S4 and S5 are not built. Cloud workspaces are not hidden behind a preview switch all the same (decided 2026-12-24, §15.5). Until S4, a launch releases only cloud-only, revocable keys, takes no workspace snapshots, and never suspends.
+- Until slice S4, those keys sit in the agent's environment behind an allowlist, and may persist on the live volume. That is weaker than Claude Code on the web or Codex Cloud, and S4 and S5 are not built (S4's GitHub half is being built, §16). Cloud workspaces are not hidden behind a preview switch all the same (decided 2026-12-24, §15.5). Until S4, a launch releases only cloud-only, revocable keys, takes no workspace snapshots, and never suspends.
 - From S4, API keys are swapped in at a proxy, bound to one credential field of one authenticated host, and never reach the machine. A Claude `setup-token` and per-machine harness logins remain real values, under preview's rules.
 - No credential is ever written to a snapshotted volume, because Fly snapshots cannot be deleted on demand. A rollback of the cloud host cannot reopen access on its own: after any boot it holds until one of the person's devices attests the current revocation log, and the relay's copy can only add revocations. The one gap, stated in §2.7: a malicious relay plus the revoking device offline can delay a revocation.
 
@@ -271,7 +271,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - **Separate, spend-capped keys for cloud use.** The approval sheet recommends them and labels each key "cloud-only" or "shared with Mac":
     - an Anthropic Console workspace key with a monthly spend limit (per-workspace limits are documented; the API for them is in early-access preview, [spend limits](https://platform.claude.com/docs/en/api/beta/organization/spend_limits/set));
     - an OpenAI project key with "Enforce a hard limit" (OpenAI notes "Enforcement is not instantaneous", [spend limits](https://developers.openai.com/api/docs/guides/spend-limits));
-    - a fine-grained GitHub token limited to the cloud repos. The setup button uses the Mac's `gh` login instead (§24, D10, decided 2026-12-24).
+    - a fine-grained GitHub token limited to the cloud repos. With the GitHub half of S4 (decided 2026-12-24, §24.2) the person's own GitHub App replaces a pasted token and the Mac's `gh` login.
   - **Per-project release.** The vault releases only what that project allows.
   - **Preview persistence is accepted, with containment (T4c).**
     - Real values in the environment can be copied by the agent into `/work`, into a transcript (which is mirrored to the person's devices on archive), or into a file the harness keeps.
@@ -433,10 +433,10 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | | Mac today | Cloud, S2–S3 (preview) | Cloud, S4 and later | Claude Code on the web | Codex Cloud (Legacy) |
 |---|---|---|---|---|---|
 | Who runs the machine | The person | The person (their Fly account) | The person | Anthropic | OpenAI |
-| What a prompt-injected agent can read | The person's whole user account: home, other repos, `~/.ssh`, cloud CLI logins | One repo; its project's keys in env. With the setup button's GitHub default (§24, D10), every repo the person's `gh` login reaches | One repo; placeholders only | One repo; environment variables are readable ("Anyone who uses the environment can read the values"); network secrets are not | One repo; environment variables are readable; secrets "are removed before the agent phase starts" |
+| What a prompt-injected agent can read | The person's whole user account: home, other repos, `~/.ssh`, cloud CLI logins | One repo; its project's keys in env. With the GitHub App (§24.2), GitHub only through the proxy, on the repos the app is installed on | One repo; placeholders only | One repo; environment variables are readable ("Anyone who uses the environment can read the values"); network secrets are not | One repo; environment variables are readable; secrets "are removed before the agent phase starts" |
 | API keys | Project env | Env; cloud-only, spend-capped keys recommended | Swapped at the proxy, off the machine | "Network secrets", added by Anthropic's proxy outside the VM | Available to setup scripts only |
 | Agent network | Full, including VPN and LAN | Allowlist by default | Allowlist; secret hosts via the proxy; `none` available | Limited by default; the Anthropic API stays reachable even at None | Off by default during the agent phase; allowlist presets; GET/HEAD/OPTIONS-only option |
-| GitHub | The person's full `gh` login | A vault token (fine-grained recommended). From the setup button, the Mac's full `gh` login (§24, D10) | Per-repo App token; branch and merge rules at the proxy | Proxy: attached repos only; no branch deletion or tags; GraphQL rejected | (not compared) |
+| GitHub | The person's full `gh` login | A vault token (fine-grained recommended). With the GitHub half of S4 (being built), the next column applies | Per-repo App token; branch and merge rules at the proxy | Proxy: attached repos only; no branch deletion or tags; GraphQL rejected | (not compared) |
 | Lateral movement | None needed | Blocked: network, firewall, credentials | Same | Per-session VM | Per-task container |
 | Who else sees code and keys | Nobody | Fly, and anyone with the Fly account | Same | Anthropic | OpenAI |
 | Who patches it | The person | The person (`upgrade`) | The person | Anthropic | OpenAI |
@@ -931,7 +931,7 @@ The person took every recommendation (decided 2026-12-14, relayed by the Lead).
 3. **Teams. Decided 2026-12-14: one stack per person until Teams.**
 4. **Workspace size. Decided 2026-12-14: 4 GB that stops by default, with 2 GB plus suspend as a per-project option.** Suspend still needs S4 and an untainted volume (§7).
 5. **Go-live. Decided 2026-12-14:** S2–S3 ship only behind Settings → Advanced → Cloud workspaces (preview). S4 and S5 are required before cloud workspaces are on by default.
-   - **Replaced 2026-12-24. The person: "I don't want it hidden behind a preview switch."** Cloud is shown without the switch. **S4 and S5 are not built.** Until they are, real keys sit in the agent's environment (§2.5), and the containment called "preview rules" in this document still applies: cloud-only keys (with §25.5's exception), no snapshots, no suspend, and no `egress = "full"`. Removing the switch is a separate code change; §16's "as built" notes that mention it describe the code before that change.
+   - **Replaced 2026-12-24. The person: "I don't want it hidden behind a preview switch."** Cloud is shown without the switch. **S4 and S5 are not built.** S4's GitHub half is being built (§16); the rest of S4, and S5, are not. Until S4 swaps them, real keys sit in the agent's environment (§2.5), and the containment called "preview rules" in this document still applies: cloud-only keys (with §25.5's exception), no snapshots, no suspend, and no `egress = "full"`. Removing the switch is a separate code change; §16's "as built" notes that mention it describe the code before that change.
 6. **Fly org (T3d). Decided 2026-12-14: a dedicated Fly org for the stack by default.** An existing org is allowed only after `init` states the WireGuard risk.
 
 ## 16. Slices and security acceptance checklists
@@ -1789,6 +1789,8 @@ Checklist (run on the local edge end-to-end test: `scripts/mcp-edge-local-e2e.sh
 ### S4 Egress placeholder injection and the GitHub App
 
 PRs: secret rules on 8791; `sbx_secret_…` placeholders in launch env; the GitHub App with per-repo installation tokens; branch and merge rules checked against device-signed grants; `egress = "none"`.
+
+**Split, decided by the person 2026-12-24: only the GitHub half is being built now** (§24.2): their own GitHub App, per-repo tokens, the branch rules and merge approval, with the placeholder swap **for the GitHub token only**. Swapping the other keys, and `egress = "none"`, are not being built, so those keys stay in the agent's environment. The GitHub half's checks are 1 (for the GitHub token), 3, 4, 7 to 11, 13 and 14, on GitHub's hosts, plus two: a personal GitHub token from a `.env` file or a project key, sent to a GitHub host, is refused; and after registration the app's private key is on the host and nowhere else.
 
 Checklist:
 1. **Only placeholders on the machine.** In the spawn-interception dump plus a core dump of the agent process (`gcore`), real key canaries have **0 hits**.
@@ -3986,8 +3988,9 @@ One button, **Set up cloud**, in Settings → Cloud. The first screen says what 
 | 4 | Clicks **Authorize** for Claude | A grant to their subscription, on Anthropic's own page |
 | 5 | Clicks **Continue** for ChatGPT | The same, on OpenAI's page |
 | 6 | Approves each OAuth MCP server, one after another, any skippable | Each server's own consent; a second grant (D6) |
+| 7 | Creates their **GitHub App** on GitHub's page, then installs it and picks the repositories | The app is theirs, and only they can grant it repositories (§24.2) |
 
-Then they wait, and a cloud workspace opens on the project they started from, with the cursor in the composer. **Nothing is typed, copied or pasted.** A person with no OAuth MCP server, already signed in to the relay, makes four browser visits.
+Then they wait, and a cloud workspace opens on the project they started from, with the cursor in the composer. **Nothing is typed, copied or pasted.** A person with no OAuth MCP server, already signed in to the relay, makes six browser visits.
 
 **Removed or automated:**
 
@@ -4000,20 +4003,20 @@ Then they wait, and a cloud workspace opens on the project they started from, wi
 | Choose a stack name and region | Generated |
 | Run `claude setup-token` and paste the result | The app runs it and reads the token (§24.2) |
 | Read a device code and type it at OpenAI; turn device-code login on in ChatGPT settings | An ordinary browser sign-in (§24.2) |
-| Make a fine-grained GitHub token and paste it | The Mac's `gh` sign-in (D10) |
+| Make a fine-grained GitHub token and paste it | Two clicks on GitHub: create their app, install it (§24.2) |
 | Compare a pairing code and press Approve | Automatic (D11) |
 | Run `deploy` again after approving | The same run continues |
 | New workspace → Where: Cloud, pick a branch | The first one is made: the current project's default branch |
 
 A project with no GitHub remote cannot have a cloud workspace; setup then ends on the pane and says so. The app can tell that the card is in: until then `fly tokens create sprites` fails with 402 and names the billing page (`fly.io/organizations/<slug>/checkout`), so the sheet retries it.
 
-**Order: everything the person does comes before anything that bills.** Steps 1 to 6 run on the Mac and create at most an empty organization. The rest runs unattended.
+**Order: everything the person does comes before anything that bills.** Steps 1 to 7 run on the Mac and create at most an empty organization. The rest runs unattended.
 
 **The card comes before the token.** A new organization cannot mint a Sprites token without one, so the Fly session cannot be logged out until step 3 is done. **Decided by the person (2026-12-24):** it stays open across the card step for at most 15 minutes, then the app logs out and asks for the Fly sign-in again.
 
 1. Create the host, upload its bundle, approve it.
 2. Build the workspace template and mint the stack's tokens.
-3. Send the sign-ins and MCP grants to the host through the sealed push (§6.2), then delete the Mac's copies.
+3. Send the sign-ins, MCP grants and the GitHub App's key to the host through the sealed push (§6.2), then delete the Mac's copies.
 4. Make the first workspace.
 
 ### 24.2 The sign-ins inside the flow
@@ -4048,7 +4051,15 @@ Measured 2026-12-24 on the Mac: Claude Code 2.1.358 and codex-cli 0.180.0 in a s
 
 **MCP.** D6 stands: a second sign-in per OAuth server. `prepareCloudMcpGrant` already keeps a grant sealed on the Mac until it is pushed, so these run before there is a host, one after another. A skipped server shows **Not shared yet**. Servers with a static header or no sign-in are sent with no step. Local ones stay on the Mac (§23.4).
 
-**GitHub** (D10, decided). The clone reads `GH_TOKEN` in the workspace. The app takes it from `gh auth token`, with no step, keeps it in the host's vault, and sends it again when the Mac's token changes. **Lock** and **Remove** delete the cloud's copy; they cannot revoke it without signing the Mac out. A Mac with no `gh` sign-in gets the pre-filled fine-grained token page instead, the one case with a paste.
+**GitHub: the person's own GitHub App** (decided 2026-12-24; replaces D10; not built). The person said yes to building the GitHub half of S4 now. Nothing from the Mac's `gh` sign-in goes to the cloud.
+
+- **Register.** The app opens GitHub with a [manifest](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) that presets the name and permissions; the person presses **Create GitHub App**. GitHub returns a code to a loopback address, and the app exchanges it, within GitHub's one hour, for the app's ID and private key. Then the person installs it and picks repositories. Neither page has been run.
+- **Keys.** The private key is held sealed on the Mac until the host takes it, then only in the host's vault. The host makes one-hour installation tokens for the workspace's one repository.
+- **Private, so one app per owner.** A private app [can be installed only on the account that owns it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private). Proposed: register it under the owner of the first project's repository. A repository of another owner needs another registration there, which for an organization takes someone allowed to create apps in it. **D10 reached every repository the person could; this does not.** A project the app does not cover says so, with the link to fix it.
+- **The token is never on the machine.** The workspace holds a placeholder, and the cloud host swaps in the token at the proxy (§2.5). Clone, fetch, push and `gh` all go through it. This is the one swap being built: a real token on the machine could merge by itself.
+- **Merge needs the person's approval,** signed by their Mac or phone and bound to that pull request, head and base (§2.5). Default-branch deletion, force pushes, tag pushes and deferred merges are refused.
+- **No other GitHub credential may get through, or the approval means nothing** (proposed). Env files reach the workspace whole (§25.5) and may hold a personal token. So on GitHub's hosts the proxy refuses a request carrying any credential but the workspace's placeholder, and a launch releases no `GH_TOKEN` or `GITHUB_TOKEN` key.
+- **Lock** and **Remove cloud** delete the key from the host. Only GitHub can uninstall or delete the app, so **Remove** links to its page.
 
 ### 24.3 Permission to act in the Fly account
 
@@ -4149,7 +4160,7 @@ For the release to be trusted, the bundle job runs before the desktop build and 
 | P6 | Status and Remove | Remove leaves no stack Sprite, grant or token; a failure keeps state and a retry finishes |
 | P7 | Update | N to N+1 in the fake: identity key and vault unchanged, old root revoked, an existing workspace runs N+1; killed at each step, it resumes |
 
-In that order. Steps 4 and 5 of the flow also need §22's slices SL2 and SL3; until then they are the API key fields.
+In that order. Steps 4 and 5 of the flow also need §22's slices SL2 and SL3; until then they are the API key fields. Step 7 needs the GitHub half of S4 (§16).
 
 ### 24.9 Decisions
 
@@ -4157,7 +4168,7 @@ The person decided all five on 2026-12-24.
 
 - **D7. How the app connects: Sign in with Fly** (§24.3, B). It is what lets the app create the organization. It costs a downloaded flyctl and a session that reaches the whole account: about a minute, or up to 15 while the card is added (§24.1).
 - **D9. Existing workspaces on update: upgraded in place** at their next start (§24.5).
-- **D10. GitHub: the Mac's `gh` sign-in.** Every cloud agent can push to and merge in every repository the person can, short of branch protection, including from a workspace on a public repo, with no gate yet (S4). Revoking it on GitHub signs the Mac out too. Not chosen as the default: a fine-grained token limited to chosen repositories.
+- **D10. GitHub: replaced 2026-12-24.** It was the Mac's `gh` sign-in. The person said yes to the GitHub half of S4 instead: their own GitHub App, per-repository tokens, and a merge only with their approval (§24.2).
 - **D11. Approving the host: automatic** for a deploy started by this button. §2.3's gate is already an automatic key comparison on the deploying Mac, and the button is the consent. A deploy from the CLI still asks.
 - **D12. ChatGPT sign-in: a browser sign-in on the Mac, handed to the host** (§24.2). It replaces the device code of §22.3, and the earlier rule of `codex login --device-auth` per machine. The login file crosses to the host once. P0 showed the handover works (§24.10).
 
