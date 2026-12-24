@@ -4,9 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isolatedStore } from '../agents/registered-mcp-fixtures.js';
-import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 import { listMcpServers, saveMcpServer } from '../store/mcp-servers.js';
 import { prepareCloudMcpGrant } from './mac-mcp.js';
+import { deployedHost } from './testing/host-state.js';
 import { exemptMcpHostsForTests } from './mcp-address.js';
 
 /**
@@ -39,10 +39,9 @@ describe('M1: signing in to a server for the cloud', { timeout: 30_000 }, () => 
     store = isolatedStore();
     macDir = join(store.dataDir, 'cloud');
     mkdirSync(macDir, { recursive: true });
+    deployedHost(macDir);
     process.env.SIDEBOARD_APP_DATA = store.dataDir;
     process.env.SIDEBOARD_SECRET_VAULT = 'plain';
-    const settings = loadAppSettings();
-    saveAppSettings({ ...settings, advanced: { ...settings.advanced, cloudWorkspacesPreview: true } });
     seen = [];
   });
 

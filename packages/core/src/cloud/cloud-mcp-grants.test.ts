@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { McpHttpHandle } from '../mcp/http/http-server.js';
@@ -10,10 +10,10 @@ import { readMcpServerOAuth } from '../store/mcp-servers-oauth.js';
 import { pushSecrets, workspaceOp, type PushItem } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { cloudMcpRef, forgetCloudMcpGrant, POLICY_CHANGED, prepareCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { deployedHost } from './testing/host-state.js';
 import { cloudMcpPolicyWidens } from './mcp-policy-widen.js';
 import { MacCloudAgent } from './mac-agent.js';
 import { updateMacCloudState } from './mac-state.js';
-import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 import { saveEnvironmentPatch } from '../store/env-vars.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { audits, launchOn, wireWorkspaces, type EnvLaunch, type EnvMachine } from './testing/mcp-env.js';
@@ -43,14 +43,8 @@ beforeEach(() => {
   process.env.SIDEBOARD_APP_DATA = store.dataDir;
   process.env.SIDEBOARD_SECRET_VAULT = 'plain';
   process.env.CODEX_HOME = store.dataDir;
-  setPreview(true);
+  deployedHost(macDir);
 });
-
-/** Settings → Advanced: the cloud workspaces preview switch (§1; S3 gates MCP behind it). */
-function setPreview(on: boolean): void {
-  const settings = loadAppSettings();
-  saveAppSettings({ ...settings, advanced: { ...settings.advanced, cloudWorkspacesPreview: on } });
-}
 
 afterEach(async () => {
   await closeRegisteredMcpProxy();
@@ -247,7 +241,7 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     expect((await launch(b)).servers.map((s) => s.name)).toEqual(['keyed']);
   });
 
-  it('offers, signs in for and resolves no MCP server while the cloud preview switch is off (#7)', async () => {
+  it('offers, signs in for and resolves no MCP server on a Mac with no cloud host (#7)', async () => {
     const h = (oauthUp = await startOAuthUpstream());
     saveMcpServer({ name: 'docs', scope: { kind: 'all' }, transport: 'http', url: h.mcpUrl });
     await connectMcpServer(server('docs').id, { clientMetadataUrl: null, openUrl: (url) => browserApproves(h, url) });
@@ -256,12 +250,12 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     const agent = new MacCloudAgent({ relayUrl: 'ws://127.0.0.1:9/remote', accountToken: '', dir: macDir, openUrl: (url) => void opened.push(url) });
     expect(agent.candidates().some((c) => c.kind === 'mcp')).toBe(true);
 
-    setPreview(false);
+    rmSync(join(macDir, 'state.json')); // no host: never deployed, or destroyed
     expect(agent.candidates().filter((c) => c.kind === 'mcp')).toEqual([]);
-    await expect(prepareCloudMcpGrant(server('docs').id, { openUrl: (url) => void opened.push(url) }, macDir)).rejects.toThrow(/preview/);
+    await expect(prepareCloudMcpGrant(server('docs').id, { openUrl: (url) => void opened.push(url) }, macDir)).rejects.toThrow(/No cloud host/);
     expect(await agent.approve([`mcp:${server('docs').id}`])).toMatchObject({ ok: false });
     expect(opened).toEqual([]);
-    // A reference queued while it was on no longer resolves.
+    // A reference queued while there was a host no longer resolves.
     expect(resolveCloudMcpRef(ref, 1, macDir)).toBeNull();
   });
   it('syncs a re-scoped server while connected, through the Mac’s own sync, with no reconnect (second review, #3)', async () => {
@@ -369,7 +363,7 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     expect(audits(s, 'push-refused')).toEqual([]);
     expect(await agent.syncSecrets()).toEqual([]);
   });
-  it('reads and changes the cloud MCP policy from the Mac, behind the preview switch (second review, #5)', async () => {
+  it('reads and changes the cloud MCP policy from the Mac, only while connected to a host (second review, #5)', async () => {
     const key = canary();
     const up = await startMcpUpstream({ key });
     uppers.push(up);
@@ -401,8 +395,8 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     expect(after.servers[0]).toMatchObject({ enabled: false, tools: { mode: 'deny', tools: ['secret_tool'] }, marks: { close_issue: 'destructive' } });
     expect(after.projects).toEqual({ [store.repoA]: 'never' });
 
-    // With the preview switch off: nothing to read, nothing changed.
-    setPreview(false);
+    // With no connection to the host: nothing to read, nothing changed.
+    agent.stop();
     expect(await agent.mcpPolicy()).toBeNull();
     expect(await agent.setMcpPolicy({ serverId, enabled: true }, { base: after.version, widens: [] })).toMatchObject({ ok: false });
     expect(s.host.mcpBroker.policyView().servers[0]!.enabled).toBe(false);

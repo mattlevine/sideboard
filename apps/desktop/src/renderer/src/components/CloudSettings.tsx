@@ -2,13 +2,74 @@ import { useEffect, useState } from 'react';
 import type { CloudStackView, MacCloudStatus } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
 import { CloudMcpPolicy } from './CloudMcpPolicy';
-import { CLOUD_PREVIEW_DOCS } from './CloudPreviewSetting';
 import { CloudAssistants } from './CloudAssistants';
 import { CloudGithubApp } from './CloudGithubApp';
 
+/** The "Try the cloud preview" guide: prerequisites, commands, Lock and destroy, limits. */
+export const CLOUD_PREVIEW_DOCS = 'https://github.com/mattlevine/sideboard/blob/main/docs/cloud-preview.md';
+
+function DocsLink({ children }: { children: string }) {
+  return (
+    <button type="button" className="settings-link" onClick={() => void window.sideboard.openExternal(CLOUD_PREVIEW_DOCS)}>
+      {children}
+    </button>
+  );
+}
+
+/** The line every Settings → Cloud view carries: where it runs, and the way to the security limits. */
+function PreviewLimits() {
+  return (
+    <p className="settings-hint">
+      Preview. Runs in your own Fly account; see <DocsLink>the docs</DocsLink> for the security limits.
+    </p>
+  );
+}
+
+/** A Mac with no cloud host: what it is, and how to set one up with what ships today. */
+function CloudSetup() {
+  return (
+    <div className="settings-body">
+      <div className="settings-section settings-section-card">
+        <div className="settings-section-title">My cloud</div>
+        <p className="settings-hint">
+          Run agents on your own cloud host, so they keep working while your Mac is closed. It is early, and Fly bills you: the host alone is about $12–16 a
+          month.
+        </p>
+        <PreviewLimits />
+        <p className="settings-hint cloud-setup-lead">No cloud host yet. Today you set one up from a terminal. You need:</p>
+        <ul className="settings-hint cloud-setup-list">
+          <li>A Fly account with Sprites, logged in with <code>fly auth login</code></li>
+          <li>Sideboard signed in under Settings → Remote</li>
+          <li>
+            A separate, spend-capped <code>ANTHROPIC_API_KEY</code> for all projects in Settings → Environment
+          </li>
+          <li>Docker, and a Sideboard checkout at this app’s version to build the cloud bundles and run the CLI</li>
+        </ul>
+        <p className="settings-hint cloud-setup-lead">Then:</p>
+        <ol className="settings-hint cloud-setup-list">
+          <li>Build the two bundles (the full steps have the commands)</li>
+          <li>
+            <code>sideboard cloud init --name &lt;name&gt; --org &lt;fly-org&gt; --sprites-org &lt;sprites-org&gt;</code>
+          </li>
+          <li>
+            <code>sideboard cloud deploy --workspaces</code>
+          </li>
+          <li>
+            Approve it in Needs you, and check <code>ANTHROPIC_API_KEY</code> on the approval sheet: every key starts unchecked. New workspace then offers Cloud
+            under ···.
+          </li>
+        </ol>
+        <p className="settings-hint">
+          <DocsLink>Full steps</DocsLink>
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
- * Shown only while Settings → Advanced → Cloud workspaces (preview) is on. Changes go
+ * With no cloud host it says how to set one up. Changes go
  * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
  * Below it, the person's GitHub App (CloudGithubApp, S4), the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
  * Assistants (CloudAssistants, S3b).
@@ -32,23 +93,7 @@ export function CloudSettings() {
     void window.sideboard.getCloudStack?.().then(setStack);
   }, [status]);
   if (stack === undefined) return null;
-  if (stack === null) {
-    return (
-      <div className="settings-body">
-        <div className="settings-section settings-section-card">
-          <div className="settings-section-title">My cloud</div>
-          <p className="settings-hint">
-            No cloud host yet. In a terminal, run <code>sideboard cloud init</code>, then <code>sideboard cloud deploy --workspaces</code>, and approve it in
-            Needs you.{' '}
-            <button type="button" className="settings-link" onClick={() => void window.sideboard.openExternal(CLOUD_PREVIEW_DOCS)}>
-              Try the cloud preview
-            </button>{' '}
-            has the steps.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  if (stack === null) return <CloudSetup />;
   const health = cloudHealth(stack, status);
   const rows: [string, string][] = [
     ['Health', health],
@@ -71,6 +116,7 @@ export function CloudSettings() {
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">My cloud</div>
         <p className="settings-hint">Your own cloud host on Fly. Change it with sideboard cloud in a terminal.</p>
+        <PreviewLimits />
         <div className="settings-mac-list">
           {rows.map(([label, value]) => (
             <div key={label} className="settings-mac-row">

@@ -10,7 +10,7 @@ const run = promisify(execFile);
  * `create_workspace host: "cloud"` (docs/system/self-hosted-cloud.md §9.4).
  * The tool stays where it is (stdio MCP is legacy); the capability is the
  * desktop's agent-RPC method `cloud.createWorkspace`, which holds the cloud
- * client and checks the preview switch. What goes to the cloud host is the
+ * client and checks that this Mac approved a cloud host. What goes to the cloud host is the
  * project, the GitHub repo and the branch or PR, and the title: no local
  * file, transcript or env (T12d).
  */

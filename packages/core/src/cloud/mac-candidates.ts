@@ -26,7 +26,7 @@ export function cloudCandidates(dir: string): CloudCandidate[] {
       const id = `env:${k.repoPath ?? ''}:${k.key}`;
       return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(dir, k.key)), ...(isGithubCredential(k.key, '') ? { githubToken: true } : {}) };
     });
-  const mcp = cloudMcpServers().map((s): CloudCandidate => {
+  const mcp = cloudMcpServers(dir).map((s): CloudCandidate => {
     const id = mcpItemId(s.id);
     return {
       id,

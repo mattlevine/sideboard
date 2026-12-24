@@ -5,8 +5,7 @@ import { useCloudStatus } from '../lib/cloud-status';
 
 /**
  * Settings → Cloud → MCP servers (docs/system/self-hosted-cloud.md §2.6, S3),
- * behind the Cloud workspaces (preview) switch like the rest of Settings →
- * Cloud. Per server in the cloud: on or off, its tool list (all tools, only
+ * shown once this Mac has approved a cloud host. Per server in the cloud: on or off, its tool list (all tools, only
  * the checked ones, or all but the checked ones, from what the server last
  * listed), and the person's own marks (the server's hint, always ask, never
  * ask). Per project: `mcp-write` (ask, allow, never). Each change is one

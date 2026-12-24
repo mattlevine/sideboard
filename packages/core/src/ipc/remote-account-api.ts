@@ -41,7 +41,7 @@ export interface RemoteAccountIpc {
   /** Confirm pushed keys are cloud-only (§2.5): until then preview withholds them from workspace launches. */
   confirmCloudOnly(ids: string[]): Promise<string[]>;
   revokeCloudSecret(id: string, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
-  /** Settings → Cloud (read-only, behind the hidden preview switch). Null when there is no stack.toml. */
+  /** Settings → Cloud (read-only). Null when there is no stack.toml. */
   getCloudStack(): Promise<CloudStackView | null>;
   /** Where: Cloud (§9.4): a workspace on the cloud host from a pushed branch. Only the project, repo, branch and title leave this Mac. */
   createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string; prompt?: string; agent?: string; attachments?: number; autonomy?: 'default' | 'full' }): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }>;

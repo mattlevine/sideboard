@@ -1,7 +1,7 @@
 import { githubGapNote, macGithubApp } from './mac-github.js';
 import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
-import { cloudWorkspacesEnabled } from './cloud-create.js';
+import { NO_CLOUD_HOST } from './cloud-create.js';
 import { boardRows, processCloudRows } from './mac-rows.js';
 import { type CloudRow } from './workspace-rows.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
@@ -9,7 +9,7 @@ import { computeLogState } from './revocation-log.js';
 import { lockResultText, revokeState, SPRITES_MAC_HALF_TEXT, type LockResult, type RevokeState } from './client/client-state.js';
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
-import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
+import { cloudHostApproved, MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
 import { defaultSpritesMacDeps, followForgottenDevice, limitNewWorkspaces, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
 import { connectionOfItem, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
@@ -108,7 +108,7 @@ export class MacCloudAgent {
     };
   }
 
-  /** Settings → Cloud (S3, preview only): the MCP policy, and one change to it. */
+  /** Settings → Cloud (S3): the MCP policy, and one change to it. */
   mcpPolicy = () => readCloudMcpPolicy(this.client);
   setMcpPolicy = (change: CloudMcpPolicyChange, confirmed?: PolicyConfirmation | null) => changeCloudMcpPolicy(this.client, change, confirmed);
 
@@ -228,15 +228,15 @@ export class MacCloudAgent {
 
   /**
    * Cloud workspace rows (S2d): catch up, then refetch, digest and keep archive copies (mac-rows.ts).
-   * Every 5 s while connected, one pass at a time, and only with Settings → Advanced → Cloud workspaces on.
+   * Every 5 s while connected, one pass at a time, and only for an approved cloud host.
    */
   private async rows(): Promise<void> {
-    // The poll runs from the first call whatever the switch says; each pass checks it, so turning it on starts polling (S2d review 15).
+    // The timer runs from the first call; each pass checks for the approval, so approving starts polling (S2d review 15).
     this.rowsTimer ??= setInterval(() => void this.rows(), this.opts.rowsPollMs ?? 5000);
     this.rowsTimer.unref?.();
     const c = this.client;
     void followConnectorRevokes(this.dir, this.mac, c).catch(() => {}); // a connector key revoked on the phone (§21.23)
-    if (!c?.role || c.hold || this.rowsBusy || !cloudWorkspacesEnabled()) return;
+    if (!c?.role || c.hold || this.rowsBusy || !cloudHostApproved(this.dir)) return;
     this.rowsBusy = true;
     try {
       await c.catchUp().catch(() => undefined);
@@ -249,13 +249,13 @@ export class MacCloudAgent {
 
   /** Cloud workspaces for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered. */
   cloudRows(): (CloudRow & { answered: Record<string, string> })[] {
-    if (!cloudWorkspacesEnabled()) return [];
+    if (!cloudHostApproved(this.dir)) return [];
     return boardRows(this.client?.state.rows ?? {}, Object.fromEntries(this.clients().map((c) => [c.publicKey, c.label])), this.client?.device.publicKey ?? '');
   }
 
   /** Answer a cloud workspace's question from this Mac; "Already answered" comes back when another device was first. */
   async answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string): Promise<{ ok: boolean; reason?: string }> {
-    if (!cloudWorkspacesEnabled()) return { ok: false, reason: 'Cloud workspaces are off (Settings → Advanced).' };
+    if (!cloudHostApproved(this.dir)) return { ok: false, reason: NO_CLOUD_HOST };
     if (!this.client?.role) return { ok: false, reason: 'Your cloud host is not connected.' };
     const done = await answerWorkspaceAsk(this.client, workspaceId, chatId, askId, answer);
     return done.view === 'applied' ? { ok: true } : { ok: false, reason: done.reason ?? done.view };
@@ -317,7 +317,7 @@ export class MacCloudAgent {
   /** "Also in my cloud" after approval: sign in for the cloud where needed, then push. */
   async addToCloud(ids: string[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
     if (!this.client?.role) throw new Error('Your cloud host is not connected.');
-    await checkCloudMcpAddresses();
+    await checkCloudMcpAddresses(undefined, this.dir);
     const { pushIds } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), ids); // connector keys go to Sprites
     await this.prepareMcp(pushIds);
     const result = await this.pushes.add(pushIds);
@@ -334,7 +334,7 @@ export class MacCloudAgent {
     const state = readMacCloudState(this.dir);
     let [pushIds, connectorNote, local] = [ids, '', [] as string[]]; // on Sprites an Anthropic or OpenAI key goes to a Connector, never the vault (§21.23)
     try {
-      local = await checkCloudMcpAddresses(); // M1: a server private to this Mac is no candidate
+      local = await checkCloudMcpAddresses(undefined, this.dir); // M1: a server private to this Mac is no candidate
       ({ pushIds, note: connectorNote } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), ids));
       this.pushes.mark(cloudOnly.filter((id) => pushIds.includes(id)));
       await this.prepareMcp(pushIds);

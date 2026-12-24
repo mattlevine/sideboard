@@ -14840,6 +14840,26 @@ body:has(.update-banner) .team-toast-stack {
   line-height: 1.4;
 }
 
+/* Settings → Cloud with no host: what you need, then the commands. */
+.cloud-setup-lead {
+  margin-top: 10px;
+  color: var(--text);
+}
+
+.cloud-setup-list {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
+.cloud-setup-list li {
+  margin: 3px 0;
+}
+
+.cloud-setup-list code {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .automation-day-row {
   display: flex;
   flex-wrap: wrap;

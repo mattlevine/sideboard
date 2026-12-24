@@ -9,14 +9,14 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 - **A Fly account, logged in on this Mac.** Install `flyctl`, then run `fly auth login`. A dedicated Fly org for the stack is recommended: `init` warns if you use `personal`, because a stolen host token could reach that org's private network.
 - **Sprites on that Fly account**, and your **Sprites org slug**. It is not always the Fly org name. It is shown in the Sprites dashboard.
 - **Sideboard signed in under Settings → Remote.** The cloud host enrolls on that account and talks to your devices through its relay, end to end encrypted.
-- **The `sideboard` CLI:** `npm i -g @sideboard-ai/cli`, at the same version as Sideboard.app.
+- **The `sideboard` CLI, at the same version as Sideboard.app.** `npm i -g @sideboard-ai/cli` installs it, but npm can be behind the app (check `sideboard --version`). If it is, run the CLI from the same checkout you build the bundles from: `pnpm install`, `pnpm --filter "@sideboard-ai/cli..." build`, then `node packages/cli/dist/index.js cloud …` wherever this page says `sideboard cloud …`.
 - **A spend-capped Anthropic API key used only for the cloud.** Make a separate key in an Anthropic Console workspace with a monthly limit. Do not reuse the key this Mac uses. Signing in with a Claude plan inside a cloud workspace is not supported. An OpenAI project key with a hard limit works the same way for Codex.
 - **A GitHub account that can own an App** and install it on the repos you want in the cloud (for an organization's repos, the right to create an App in it). No GitHub token is needed. See [Connect GitHub](#connect-github).
 - **Docker**, while the preview builds its own workspace and host bundles (below).
 
-## Turn it on
+## Where it is in the app
 
-Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. Turning it on adds **Settings → Cloud**, and **Where: This Mac / Cloud** in New workspace (under ⋯). Turning it off hides them again. Nothing is deployed until you run the commands below.
+There is nothing to turn on. **Settings → Cloud** is there for everyone, and says how to set a host up until you have one. **Where: This Mac / Cloud** appears in New workspace (under ⋯) once this Mac has approved a cloud host. A Mac with no cloud host does nothing for the cloud: no connection, no polling, no copies. Nothing is deployed until you run the commands below.
 
 ## Deploy
 
@@ -144,5 +144,5 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 
 ## Before a real deploy
 
-- **Releases up to 0.1.390 have no cloud host image.** The release workflow publishes `ghcr.io/mattlevine/sideboard-cloud-host` and `sideboard-workspace` from the next release on, and each package must be made public once in GitHub. Until then `deploy` stops with "No cloud host image for release …".
+- **Releases before 0.1.392 have no public cloud host image.** The release workflow publishes `ghcr.io/mattlevine/sideboard-cloud-host` and `sideboard-workspace`. For a release with none, `deploy` stops with "No cloud host image for release …".
 - `deploy` pins the image by digest. `gh attestation verify oci://<image>@<digest> --repo mattlevine/sideboard` checks that this repository's release workflow built it.

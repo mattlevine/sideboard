@@ -122,7 +122,7 @@ describe('settings the Lead changes', () => {
           { key: 'assistants.publicAddress', value: true },
           { key: 'advanced.computerUse', value: true },
           { key: 'advanced.cowboyMode', value: true },
-          { key: 'cloud.workspacesPreview', value: true },
+          { key: 'advanced.deleteBranchOnPurge', value: true },
           { key: 'agents.defaultAgent', value: 'cursor' },
           { key: 'notifications.failed', value: false },
         ], 'x'.repeat(200));
@@ -328,9 +328,8 @@ describe('settings the Lead changes', () => {
       expect(asked.changes[0]!.risk).toMatch(/public internet address/);
     });
 
-    it('other risks: failure notifications off, cloud preview on; none for a theme', () => {
+    it('other risks: failure notifications off; none for a theme', () => {
       expect(ask([{ key: 'notifications.failed', value: false }]).card.header).toMatch(/^Risky setting/);
-      expect(ask([{ key: 'cloud.workspacesPreview', value: true }]).changes[0]!.risk).toMatch(/cost money/);
       expect(ask([{ key: 'appearance.theme', value: 'light' }]).changes[0]!.risk).toBeNull();
     });
 

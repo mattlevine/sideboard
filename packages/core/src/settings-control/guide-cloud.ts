@@ -47,16 +47,6 @@ export const CLOUD_GUIDE: SetupGuide = {
   source: CLOUD_PREVIEW_DOC,
   steps: [
     {
-      id: 'switch',
-      title: 'Turn on Cloud workspaces (preview)',
-      how: 'Propose the switch with set_setting. The card names the risk; the person answers it.',
-      action: { kind: 'setting', changes: [{ key: 'cloud.workspacesPreview', value: true }] },
-      check: (ctx) =>
-        ctx.settings().advanced.cloudWorkspacesPreview === true
-          ? done('The preview switch is on.')
-          : todo('The preview switch is off.'),
-    },
-    {
       id: 'keys',
       title: 'Put the cloud keys in Sideboard',
       how: 'Before deploy, the person adds in Settings → Environment, for all projects (not a project key: its prefix hides it from the cloud), ANTHROPIC_API_KEY: a separate, spend-capped key. No GitHub token: cloud agents use the person’s GitHub App (the approve step). Never ask for a key in chat.',

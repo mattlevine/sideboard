@@ -37,7 +37,7 @@ export type WorkspaceDeps = {
   revoked?: (projects: string[]) => void; // S2b: a revoke reached these projects ('' is all); a wake begun before it does not start
   /** S2d: the chat records a device keeps before an archive deletes anything (pool-archive.ts). */
   serveArchive?: (workspaceId: string, offset: number) => Promise<Record<string, unknown>>;
-  preview?: boolean; // tests: the preview switch, default true (§1: preview releases only cloud-only keys)
+  preview?: boolean; // tests: the preview’s limits, default on (§1: preview releases only cloud-only keys)
   forwardTimeoutMs?: number;
   admitting?: () => boolean; // S2d: false while the pool is held (reconciling, adoption pending); then only Stop is forwarded
   leaseIssued?: (machineId: string, untilMs: number) => void; // Sprites (§21.9): renew the platform's hold with each lease, never a withheld one
