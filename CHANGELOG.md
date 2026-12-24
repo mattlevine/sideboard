@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.398] - 2026-12-24
+
+### Fixed
+
+- **Your messages no longer wait behind agents.** A message you send starts right away, even when every **Max concurrent agents** slot is taken. Agent prompts still wait their turn, including one that repeats your words (#679, #681).
+- **Orchestrators no longer use up turn slots.** An orchestrator waiting on a child can't block that child from starting (#679).
+- **A chat's recorded spend survives History trimming**, so a plan's cap no longer shows more left than there is. A turn that starts a fresh session after a lost one is now recorded at its full cost (#676).
+
 ## [0.1.397] - 2026-12-23
 
 ### Added
