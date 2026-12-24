@@ -123,6 +123,7 @@ import {
   withThreadLock,
 } from '../store/thread-store.js';
 import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
+import { fromPerson, personPromptQueued } from '../store/person-turn.js';
 import { takeMcpAppModelContext } from '../mcp-ui/model-context.js';
 import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock } from './agent-block.js';
 import {
@@ -423,6 +424,7 @@ export class Orchestrator {
   runScriptAdoptTimeoutMs = RUN_SCRIPT_DESKTOP_ADOPT_MS;
   private maxConcurrent: number;
   private runningCount = 0;
+  private orchestratorTurns = new Set<string>(); // running turns that hold no slot (agent-orchestration.md "Turn slots")
 
   constructor(opts?: { maxConcurrent?: number }) {
     this.maxConcurrent = opts?.maxConcurrent ?? 5;
@@ -1281,8 +1283,8 @@ export class Orchestrator {
           }
           break;
         }
-        if (this.runningCount >= this.maxConcurrent) {
-          // Wait briefly and retry
+        // Slots are for agent work: orchestrators hold none, and a message the person sent waits for none.
+        if (this.runningCount - this.orchestratorTurns.size >= this.maxConcurrent && !personPromptQueued(thread)) {
           await new Promise((r) => setTimeout(r, 250));
           continue;
         }
@@ -1290,10 +1292,8 @@ export class Orchestrator {
           await new Promise((r) => setTimeout(r, 100));
           continue;
         }
-        // Cross-process / Cursor cloud: agent child may still be alive even if
-        // this process briefly lost the handle — don't start a overlapping turn.
-        // Cap the wait: a wedged Cursor runner after SIGTERM used to pin Send now
-        // until the user clicked again (second click was a no-op while draining).
+        // Cross-process / Cursor cloud: don't overlap an agent child this process lost
+        // the handle of. Cap the wait: a wedged Cursor runner used to pin Send now.
         const livePid = thread.agentPid;
         if (typeof livePid === 'number' && livePid > 0 && isPidAlive(livePid)) {
           if (!isSameAgentProcess(livePid, thread.agentPidStartedAt, true)) {
@@ -1351,6 +1351,7 @@ export class Orchestrator {
     const running = writeLiveStatus(threadId, 'running');
     if (!running || running.status !== 'running') return;
     this.runningCount += 1;
+    if (isOrchestratorThread(thread)) this.orchestratorTurns.add(threadId);
     const turnStartedAt = Date.now();
     // Mark before setStatus so concurrent reconcile (or MCP) won't reclaim us.
     this.startingTurns.add(threadId);
@@ -1359,9 +1360,8 @@ export class Orchestrator {
 
     try {
     this.openSteerPrompt.set(threadId, beginOpenSteerDraft(typeof prompt === 'string' ? prompt : ''));
-    // Pre-spawn work (queue shape, git slug, directives) used to sit outside
-    // this try/finally. A throw there left startingTurns set forever, so
-    // later worktree sends spun in drainQueue and never spawned Claude.
+    // Pre-spawn work stays inside this try/finally: a throw there once left
+    // startingTurns set forever, so later sends never spawned an agent.
     try {
       const baseline = await captureTurnBaseline(thread.worktreePath);
       if (baseline) this.turnBaselines.set(threadId, baseline);
@@ -1427,10 +1427,9 @@ export class Orchestrator {
       orch: isOrchestratorThread(thread),
     });
 
-    // Compact's Haiku child is not agentPid. Stop during compact must not
-    // spawn Cursor/Claude after the summarizer finally returns — but it must
-    // still append the user prompt and emit turn_finished so the live stream
-    // unpaints (turn_started already fired).
+    // Compact's Haiku child is not agentPid. Stop during compact must not spawn
+    // after the summarizer returns, but must still append the user prompt and
+    // emit turn_finished so the live stream unpaints (turn_started already fired).
     if (this.stoppedTurns.has(threadId)) {
       const stopped = writeStoppedStatus(threadId);
       if (stopped?.status === 'stopped') {
@@ -2131,6 +2130,7 @@ export class Orchestrator {
       this.processes.delete(`${threadId}:agent`);
       const wasStopped = this.stoppedTurns.delete(threadId);
       this.runningCount = Math.max(0, this.runningCount - 1);
+      this.orchestratorTurns.delete(threadId);
       clearTurnLive(threadId);
       this.childWakes.turnEnded(threadId, { stopped: wasStopped, startedAt: turnStartedAt });
       try {
@@ -3478,7 +3478,7 @@ export class Orchestrator {
    * with the action prompt (same path as Resolve). Repository `[prompts]`
    * overrides apply when set.
    */
-  async askGit(threadRef: string, action: AgentGitAction): Promise<Thread> {
+  async askGit(threadRef: string, action: AgentGitAction, opts?: { person?: boolean }): Promise<Thread> {
     if (!AGENT_GIT_ACTIONS.includes(action)) {
       throw new Error(`Unknown git action: ${action}`);
     }
@@ -3508,11 +3508,11 @@ export class Orchestrator {
     const settings = loadWorkspaceSettings(thread.worktreePath, thread.repoPath);
     return this.send(
       threadRef,
-      resolveSidebarGitPrompt(action, {
+      fromPerson(opts?.person ? thread.id : null, resolveSidebarGitPrompt(action, {
         prBase,
         createPr: settings?.prompts?.createPr,
         resolveMergeConflicts: settings?.prompts?.resolveMergeConflicts,
-      }),
+      })),
       {
         followUp: resolveOrchChildFollowUp(),
       },

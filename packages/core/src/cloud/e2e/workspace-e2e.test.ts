@@ -273,7 +273,9 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       // Check 8 (docker): transparent allowlist, no proxy env.
       const fetchAs = async (url: string) => (await as(a.name, 'agent', `cd /tmp && node -e "fetch('${url}').then(r=>console.log('STATUS',r.status)).catch(e=>console.log('ERR',e.cause?.code||e.message))"`, 30_000)).out;
       const npm = await fetchAs('https://registry.npmjs.org/');
-      expect(npm).toMatch(/STATUS 200/);
+      // On a failure, say what the proxy decided and which resolver the machine had.
+      const why = npm.includes('STATUS 200') ? '' : [docker('logs', a.name), (await as(a.name, 'root', 'cat /etc/resolv.conf')).out].join('\n').split('\n').filter((l) => /egress refuse|nameserver|ExtServers/.test(l)).join(' | ');
+      expect(npm, why).toMatch(/STATUS 200/);
       expect(await fetchAs('https://example.org/')).toMatch(/ERR (ENOTFOUND|EAI_AGAIN)/);
       const forced = await as(a.name, 'agent', 'curl -sS --max-time 5 --resolve example.org:443:127.10.0.1 https://example.org/ -o /dev/null -w "%{http_code}"');
       expect(forced.code).not.toBe(0);

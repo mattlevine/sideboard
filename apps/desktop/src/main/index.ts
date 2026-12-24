@@ -229,7 +229,6 @@ import {
   type IntegrationsSettings,
   type IssueSource,
   type ThinkingEffort,
-  type CreateThreadInput,
   type DiffScope,
   type OrchestratorEvent,
   type ThreadAttachment,
@@ -1392,13 +1391,6 @@ function registerIpc(): void {
     orch.setMaxConcurrent(n);
     updateAdvancedSettings({ maxConcurrent: n });
   });
-  ipcMain.handle('createThread', async (_e, input: CreateThreadInput) => {
-    // Light: repo-scoped worktree sanity only. The full routine (global heal
-    // loop, History cleanup, queue adoption) on every create blocked the main
-    // thread while several review worktrees were being added at once.
-    await orch.reconcile(input.repoPath, { light: true });
-    return orch.createThread(input);
-  });
   ipcMain.handle('createChatTab', (_e, input) => orch.createChatTab(input));
   ipcMain.handle('requestReview', (_e, ref: string) => orch.requestReview(ref));
   ipcMain.handle('forkChatTab', (_e, input) => orch.forkChatTab(input));
@@ -1441,14 +1433,8 @@ function registerIpc(): void {
   registerPersonSendIpc(orch);
   registerLeadSettings({ setMaxConcurrent: (n) => orch.setMaxConcurrent(n), syncCaffeinate });
   ipcMain.handle('answerToolPermission', (_e, id: string, decision: 'allow' | 'deny' | 'allow_session') => answerToolPermission(id, decision));
-  ipcMain.handle('editQueuedMessage', (_e, ref: string, index: number, text: string) =>
-    orch.editQueuedMessage(ref, index, text),
-  );
   ipcMain.handle('removeQueuedMessage', (_e, ref: string, index: number) =>
     orch.removeQueuedMessage(ref, index),
-  );
-  ipcMain.handle('sendQueuedMessageNow', (_e, ref: string, index: number) =>
-    orch.sendQueuedMessageNow(ref, index),
   );
   ipcMain.handle('setAutonomy', (_e, ref: string, autonomy: Autonomy) =>
     orch.setAutonomy(ref, autonomy),
