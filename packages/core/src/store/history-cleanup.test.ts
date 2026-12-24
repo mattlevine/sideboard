@@ -129,22 +129,23 @@ describe('cleanupArchivedHistory', () => {
   it('does not bill a resumed session again after a trim', () => {
     const ts = '2026-01-01T00:00:00.000Z';
     const thread = seedArchived('resumed', ts);
+    // Two sessions: the chat has spent $1.75, the one it can resume $0.25.
     thread.compactedMessages = [
       { role: 'agent', text: 'first', ts, usage: { inputTokens: 1, outputTokens: 1, costUsd: 1.5, sessionCostUsd: 1.5 } },
     ];
     thread.messages = [
-      { role: 'agent', text: 'second', ts, usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.25, sessionCostUsd: 1.75 } },
+      { role: 'agent', text: 'second', ts, usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.25, sessionCostUsd: 0.25 } },
     ];
     writeThread(thread, { touch: false });
     seedArchived('newer', '2026-02-01T00:00:00.000Z');
     cleanupArchivedHistory({ force: true, maxCount: 1, maxDays: 0 });
 
-    // The next turn of the same session reports its running total, $2.
+    // The next turn of that session reports its running total, $0.65.
     const next = withTurnScopedCost(
-      { inputTokens: 1, outputTokens: 1, costUsd: 2, sessionCostUsd: 2 },
+      { inputTokens: 1, outputTokens: 1, costUsd: 0.65, sessionCostUsd: 0.65 },
       readThread('resumed')!.messages,
     );
-    expect(next.costUsd).toBe(0.25);
+    expect(next.costUsd).toBeCloseTo(0.4);
   });
 
   it('manual clear older than purges without stripping', () => {
