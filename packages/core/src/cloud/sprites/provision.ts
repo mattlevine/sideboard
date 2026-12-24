@@ -1,3 +1,4 @@
+import { HARNESS_REGISTRY } from '../harness-pins.js';
 import { forkTokenSpec, hostTokenSpec, projectLabel, projectTemplateName, stackLabel, templateName, usageTokenSpec } from './naming.js';
 import type { MintedToken, NetworkRule, SpritesApi } from './sprites-api.js';
 
@@ -22,11 +23,11 @@ export const TEMPLATE_IDLE = 'warm';
 export type Template = { name: string; checkpoint: string };
 
 /**
- * While `prepare` runs: the OS package mirrors and nothing else, so the setup's
- * `apt-get` works (review blocker 2: under the deny-all base it could not).
- * Measured: the template setup's installs succeeded under this preset.
+ * While `prepare` runs, and nothing else: the OS package mirrors, so the setup's
+ * `apt-get` works (review blocker 2: under the deny-all base it could not), and
+ * the npm registry the pinned harness CLIs come from (harness-pins.ts).
  */
-export const TEMPLATE_SETUP_POLICY: NetworkRule[] = [{ include: 'os-packages' }, { action: 'deny', domain: '*' }];
+export const TEMPLATE_SETUP_POLICY: NetworkRule[] = [{ include: 'os-packages' }, { action: 'allow', domain: new URL(HARNESS_REGISTRY).hostname }, { action: 'deny', domain: '*' }];
 
 export async function ensureTemplate(admin: SpritesApi, o: { stack: string; release: string; policy: NetworkRule[]; setupPolicy?: NetworkRule[]; prepare?: (name: string) => Promise<void> }): Promise<Template> {
   const name = templateName(o.stack, o.release);
@@ -40,12 +41,16 @@ export async function ensureTemplate(admin: SpritesApi, o: { stack: string; rele
   }
   // The stack's label (SP-d): a stack-wide key's connector requires it, and every fork inherits it.
   await admin.updateSprite(name, { config: { autoIdle: TEMPLATE_IDLE }, labels: [stackLabel(o.stack)] });
-  if (o.prepare) {
-    await admin.setPolicy(name, o.setupPolicy ?? TEMPLATE_SETUP_POLICY);
-    await o.prepare(name);
+  try {
+    if (o.prepare) {
+      await admin.setPolicy(name, o.setupPolicy ?? TEMPLATE_SETUP_POLICY);
+      await o.prepare(name);
+    }
+  } finally {
+    // The base policy, before the checkpoint every workspace forks: the setup's package access is not
+    // inherited. A failed setup does not leave the template with it either.
+    await admin.setPolicy(name, o.policy);
   }
-  // The base policy, before the checkpoint every workspace forks: the setup's package access is not inherited.
-  await admin.setPolicy(name, o.policy);
   const cp = await admin.createCheckpoint(name, comment);
   await admin.stopSprite(name, { cold: true });
   return { name, checkpoint: cp.id };

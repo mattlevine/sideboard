@@ -1,5 +1,6 @@
 import { createCloudFromDraft } from '../cloud/cloud-create.js';
 import { cloudSpecFor } from '../mcp/create-cloud-workspace.js';
+import type { Autonomy } from '../types/thread.js';
 import type { PhoneControlReply } from './phone-chats.js';
 
 /**
@@ -14,12 +15,20 @@ export async function createCloudFromPhone(cmd: {
   title?: string;
   prompt?: string;
   agent?: string;
+  autonomy?: Autonomy;
+  planMode?: boolean;
   files?: unknown[];
   links?: unknown[];
 }): Promise<PhoneControlReply> {
-  // The sheet's prompt and agent go with it; attachments are refused, never dropped (createCloudFromDraft).
+  // The sheet's prompt, agent and mode go with it; attachments are refused, never dropped (createCloudFromDraft).
   const made = await createCloudFromDraft(
-    { ...(cmd.prompt ? { prompt: cmd.prompt } : {}), ...(cmd.agent ? { agent: cmd.agent } : {}), attachments: (cmd.files?.length ?? 0) + (cmd.links?.length ?? 0) },
+    {
+      ...(cmd.prompt ? { prompt: cmd.prompt } : {}),
+      ...(cmd.agent ? { agent: cmd.agent } : {}),
+      ...(cmd.autonomy ? { autonomy: cmd.autonomy } : {}),
+      ...(cmd.planMode ? { planMode: true } : {}),
+      attachments: (cmd.files?.length ?? 0) + (cmd.links?.length ?? 0),
+    },
     () => cloudSpecFor({ repoPath: cmd.repoPath, sourceType: cmd.sourceType ?? 'branch', sourceRef: cmd.sourceRef ?? 'default', ...(cmd.title ? { title: cmd.title } : {}) }),
   );
   return made.ok ? { op: 'cloud-created', workspaceId: made.workspaceId } : { op: 'error', message: made.reason };

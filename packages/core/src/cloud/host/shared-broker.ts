@@ -62,6 +62,8 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
    */
   private readonly annotations = new Map<string, { destination: string; tools: Map<string, McpToolEntry['annotations'] | null> }>();
   private attached = false;
+  /** `id@version` of stored servers already audited as refused (M1). */
+  private readonly auditedRefusals = new Set<string>();
 
   constructor(
     private readonly host: CloudHost,
@@ -70,6 +72,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     this.backend = new CloudVaultBackend(host.store, () => host.now());
     // A revoked or removed server's annotations go with it (a re-push starts unknown either way).
     this.backend.onChanged((list) => {
+      this.auditRefused();
       const live = new Set(list.map((s) => s.id));
       for (const id of this.annotations.keys()) if (!live.has(id)) this.annotations.delete(id);
       // Cards and approvals are bound to a destination: a replaced or revoked server's are withdrawn.
@@ -97,6 +100,15 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     if (this.attached || this.host.locked) return;
     this.attached = true;
     this.proxy.attach();
+    this.auditRefused();
+  }
+
+  private auditRefused(): void {
+    for (const r of this.backend.refused()) {
+      if (this.auditedRefusals.has(`${r.id}@${r.version}`)) continue;
+      this.auditedRefusals.add(`${r.id}@${r.version}`);
+      this.host.audit('mcp-server-refused', { id: r.id, version: r.version, reason: r.reason });
+    }
   }
 
   /** Lock or stop: every launch ends, every stream closes, every held call fails. */
@@ -326,6 +338,6 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
   grantsDropped(grants: McpGrantSecrets[]): void {
     if (grants.length === 0) return;
     this.host.audit('mcp-grants-revoked-upstream', { count: grants.length });
-    for (const g of grants) void revokeMcpGrantUpstream(g as McpServerOAuthSecrets);
+    for (const g of grants) void revokeMcpGrantUpstream(g as McpServerOAuthSecrets, this.backend.fetch);
   }
 }

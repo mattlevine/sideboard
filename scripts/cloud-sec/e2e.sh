@@ -18,7 +18,7 @@ for f in apps/cloud-host/Dockerfile apps/workspace/Dockerfile scripts/cloud-sec/
     exit 1
   fi
 done
-docker build -f apps/cloud-host/Dockerfile -t "$IMAGE" .
+docker build --build-arg HARNESSES=0 -f apps/cloud-host/Dockerfile -t "$IMAGE" .
 # The harness CLIs are left out of the test image: the checks run a recorder in their place.
 docker build --build-arg HARNESSES=0 -f apps/workspace/Dockerfile -t "$WS_IMAGE" .
 CLOUD_SEC_E2E=1 CLOUD_SEC_IMAGE="$IMAGE" CLOUD_SEC_WS_IMAGE="$WS_IMAGE" node scripts/cloud-sec/checks.mjs \

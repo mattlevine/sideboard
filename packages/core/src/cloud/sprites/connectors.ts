@@ -20,15 +20,27 @@ import type { Connection, CustomApiConnection, SpritesApi } from './sprites-api.
 
 export type ConnectorKind = 'anthropic' | 'openai';
 
-export const CONNECTOR_KINDS: Record<ConnectorKind, { baseApiUrl: string; auth: CustomApiConnection['auth']; env: { base: string; key: string }; basePath: string }> = {
+export const CONNECTOR_KINDS: Record<ConnectorKind, { baseApiUrl: string; auth: CustomApiConnection['auth']; env: { base: string; key: string; alias?: string }; basePath: string }> = {
   anthropic: { baseApiUrl: 'https://api.anthropic.com', auth: { method: 'custom_header', header: 'x-api-key' }, env: { base: 'ANTHROPIC_BASE_URL', key: 'ANTHROPIC_API_KEY' }, basePath: '' },
-  openai: { baseApiUrl: 'https://api.openai.com', auth: { method: 'header', prefix: 'Bearer' }, env: { base: 'OPENAI_BASE_URL', key: 'OPENAI_API_KEY' }, basePath: '/v1' },
+  openai: { baseApiUrl: 'https://api.openai.com', auth: { method: 'header', prefix: 'Bearer' }, env: { base: 'OPENAI_BASE_URL', key: 'OPENAI_API_KEY', alias: 'CODEX_API_KEY' }, basePath: '/v1' },
 };
 
 /** What the harness holds where the key used to be. Never a credential: the gateway overwrites whatever is sent. */
 export const CONNECTOR_PLACEHOLDER = 'sbx_connector_placeholder';
 
 export type ProjectConnector = { kind: ConnectorKind; id: string; key?: string };
+
+/** Where a connector's gateway address begins, and ends for this kind. */
+const routeBase = `http://${GATEWAY_ROUTE.host}/v1/gateway/custom_api/`;
+
+/**
+ * Is this exactly an address {@link connectorLaunchEnv} writes? A base URL can
+ * also be a project's own value, which may carry a credential.
+ */
+export function isConnectorRoute(kind: ConnectorKind, url: string): boolean {
+  const { basePath } = CONNECTOR_KINDS[kind];
+  return url.startsWith(routeBase) && url.endsWith(basePath) && /^[A-Za-z0-9_-]{1,64}$/.test(url.slice(routeBase.length, url.length - basePath.length));
+}
 
 /** A connector key as a revocable item: one connection, one id (a re-approved key is a new connection, never hidden by an old revoke). */
 export const connectorItemId = (connectionId: string): string => `sprites:${connectionId}`;
@@ -58,9 +70,12 @@ export function connectorLaunchEnv(connectors: ProjectConnector[]): { env: Recor
   for (const c of connectors) {
     const k = CONNECTOR_KINDS[c.kind];
     if (!k || !/^[A-Za-z0-9_-]{1,64}$/.test(c.id)) continue;
-    env[k.env.base] = `http://${GATEWAY_ROUTE.host}/v1/gateway/custom_api/${c.id}${k.basePath}`;
-    env[k.env.key] = CONNECTOR_PLACEHOLDER;
-    withhold.push(k.env.key);
+    env[k.env.base] = `${routeBase}${c.id}${k.basePath}`;
+    // `alias`: the name another harness reads the same key from (Codex). The raw value is withheld under both.
+    for (const name of [k.env.key, ...(k.env.alias ? [k.env.alias] : [])]) {
+      env[name] = CONNECTOR_PLACEHOLDER;
+      withhold.push(name);
+    }
     gateway.push(`custom_api/${c.id}`);
   }
   return { env, withhold, gateway };

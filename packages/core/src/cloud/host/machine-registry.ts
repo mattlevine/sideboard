@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import type { Autonomy } from '../../types/thread.js';
 import { join } from 'node:path';
 import type { MachineRecord } from './router.js';
 import { isWorkspaceId } from '../workspace/wire.js';
@@ -19,6 +20,8 @@ export type WorkspaceRow = MachineRecord & {
   createdAt: number;
   /** The `opId` of the create, also a Fly label, so a retried create finds the machine (§18.3). */
   createOpId: string | null;
+  /** The mode resolved when the workspace was made; its recovery reuses it. */
+  autonomy?: Autonomy;
   state: 'creating' | 'stopped' | 'starting' | 'started' | 'stopping' | 'archived' | 'quarantined' | 'failed';
   /** Root's marker at the last boot of this volume (§7). */
   taintMarker: 'present' | 'absent' | 'unreadable' | null;

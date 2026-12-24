@@ -1,4 +1,5 @@
 import { signOwnerBound, type LogEntry } from '../revocation-log.js';
+import type { Autonomy } from '../../types/thread.js';
 import { sha256B64url, utf8 } from '../encoding.js';
 import { verifyHostStatement } from '../statements.js';
 import { revokeState, type LockResult, type RevokeState } from './client-state.js';
@@ -286,7 +287,7 @@ export async function workspaceOp(
 }
 
 /** What a cloud workspace starts from (§7). S2c's fork adds `pr`; the shape takes it already. */
-export type CloudWorkspaceSpec = { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex'; size?: 'medium' | 'large'; pr?: number };
+export type CloudWorkspaceSpec = { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex'; size?: 'medium' | 'large'; pr?: number; autonomy?: Autonomy };
 
 /**
  * Create a cloud workspace (§18.3: the cloud host owns `create`). Made
@@ -308,6 +309,22 @@ export async function createCloudWorkspace(
     return { view: done.view, opId: item.op.opId, ...(id ? { workspaceId: id } : {}), ...(machineId ? { machineId } : {}), ...(done.note ? { reason: done.note } : {}) };
   } catch (err) {
     if (err instanceof QueuedError) return { view: 'queued', reason: err.reason, opId: item.op.opId };
+    throw err;
+  }
+}
+
+/**
+ * The owner Mac's default permission mode (§8.1): what a workspace made
+ * without the Mac (an assistant's create) runs with. `at` lets the host ignore
+ * an older one replayed after a newer one.
+ */
+export async function setMacDefaults(client: CloudClient, defaults: { autonomy: 'default' | 'full' }, opts: { timeoutMs?: number } = {}): Promise<{ opId: string; view: OpView | 'queued' }> {
+  if (client.restricted) throw new RestrictedError();
+  const item = enqueue(client, 'mac-defaults', { autonomy: defaults.autonomy, at: client.now() });
+  try {
+    return { opId: item.op.opId, view: (await sendOp(client, item, opts.timeoutMs)).view };
+  } catch (err) {
+    if (err instanceof QueuedError) return { opId: item.op.opId, view: 'queued' };
     throw err;
   }
 }

@@ -2,6 +2,7 @@ import { hostAppName, stackNetworkName, STACK_LABEL } from '../fly/fly-api.js';
 import type { StackConfig } from '../stack-config.js';
 import { LABELS, workspacesAppName, type WorkspaceFlyApi } from '../fly/fly-workspaces.js';
 import { newMachineToken } from '../host/launch-bearers.js';
+import type { Autonomy } from '../../types/thread.js';
 import { ADOPT_ENV, parseAdoptEnv, type AdoptEntry, type AdoptList, type RecoveryResult } from '../host/pool-adopt.js';
 import { readMacCloudState } from '../mac-state.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
@@ -59,7 +60,7 @@ async function installAdoption(deps: CloudCliDeps, stack: string, add: AdoptEntr
   await deps.fly.waitMachine(app, host.id, 'started', 120, v);
 }
 
-async function entryFor(fly: WorkspaceFlyApi, app: string, m: { id: string; metadata: Record<string, string> }, by: AdoptEntry['by']): Promise<{ entry: AdoptEntry; token: string }> {
+export async function entryFor(fly: WorkspaceFlyApi, app: string, m: { id: string; metadata: Record<string, string> }, by: AdoptEntry['by']): Promise<{ entry: AdoptEntry; token: string }> {
   const { token, tokenHash } = newMachineToken();
   // The volume by the name pool-create gave it.
   const volumes = await fly.listVolumes(app);
@@ -72,6 +73,7 @@ async function entryFor(fly: WorkspaceFlyApi, app: string, m: { id: string; meta
       project: m.metadata[LABELS.project] ?? '',
       repo: m.metadata[LABELS.repo] ?? '',
       branch: m.metadata[LABELS.branch] ?? '',
+      ...(m.metadata[LABELS.autonomy] === 'full' || m.metadata[LABELS.autonomy] === 'default' ? { autonomy: m.metadata[LABELS.autonomy] as Autonomy } : {}),
       volumeId,
       opId: m.metadata[LABELS.op] ?? null,
       tokenHash,

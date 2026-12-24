@@ -27,7 +27,7 @@ export class CloudClientError extends Error {}
 export const BUSY_PAUSE_MS = 1000; // after a "busy" refusal, before resuming
 
 /** §19.1 R6: what this client library speaks. */
-export const CLIENT_CAPS: ClientCaps = { proto: 1, ops: ['push', 'approval', 'mcp-policy'], approvalKinds: [...APPROVAL_KINDS], logKinds: [...KNOWN_LOG_KINDS], journal: 1 };
+export const CLIENT_CAPS: ClientCaps = { proto: 1, ops: ['push', 'approval', 'mcp-policy', 'mac-defaults'], approvalKinds: [...APPROVAL_KINDS], logKinds: [...KNOWN_LOG_KINDS], journal: 1 };
 
 export class CloudClient {
   private ws: WebSocketLike | null = null;

@@ -51,6 +51,26 @@ export function assertSecureMetadata(authorizationServerUrl: string | URL, metad
   }
 }
 
+/**
+ * Where a sign-in may connect, beyond https. The cloud's second sign-in
+ * refuses local and private addresses (self-hosted-cloud.md §23.4, M1).
+ */
+export interface SignInAddresses {
+  /** Throws unless this URL may be used. */
+  check(url: string | URL): Promise<void>;
+  /** One request, to an allowed address only; a redirect is returned, not followed. */
+  send: typeof fetch;
+}
+
+/** The authorization server and every endpoint its metadata names, before any of them is used. */
+export async function checkSignInAddresses(addresses: SignInAddresses, authorizationServerUrl: string | URL, metadata?: Record<string, unknown>): Promise<void> {
+  await addresses.check(authorizationServerUrl);
+  for (const key of CREDENTIAL_ENDPOINTS) {
+    const value = metadata?.[key];
+    if (typeof value === 'string') await addresses.check(value);
+  }
+}
+
 const MAX_REDIRECTS = 3;
 
 /**
@@ -58,12 +78,12 @@ const MAX_REDIRECTS = 3;
  * A redirect on anything but GET / HEAD is refused (the body holds a code,
  * a refresh token, or a client secret); a GET redirect must stay allowed.
  */
-export async function secureFetch(input: string | URL, init: RequestInit = {}): Promise<Response> {
+export async function secureFetch(input: string | URL, init: RequestInit = {}, send: typeof fetch = fetch): Promise<Response> {
   const method = (init.method ?? 'GET').toUpperCase();
   let url = typeof input === 'string' ? input : input.href;
   for (let hop = 0; ; hop++) {
     assertSecureUrl(url, 'a sign-in endpoint');
-    const res = await fetch(url, { ...init, redirect: 'manual' });
+    const res = await send(url, { ...init, redirect: 'manual' });
     const location = res.headers.get('location');
     if (res.status < 300 || res.status >= 400 || !location) return res;
     await res.body?.cancel().catch(() => undefined);
