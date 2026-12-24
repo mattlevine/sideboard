@@ -15,6 +15,15 @@ function DocsLink({ children }: { children: string }) {
   );
 }
 
+/** The line every Settings → Cloud view carries: where it runs, and the way to the security limits. */
+function PreviewLimits() {
+  return (
+    <p className="settings-hint">
+      Preview. Runs in your own Fly account; see <DocsLink>the docs</DocsLink> for the security limits.
+    </p>
+  );
+}
+
 /** A Mac with no cloud host: what it is, and how to set one up with what ships today. */
 function CloudSetup() {
   return (
@@ -22,9 +31,10 @@ function CloudSetup() {
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">My cloud</div>
         <p className="settings-hint">
-          Run agents on your own cloud host, so they keep working while your Mac is closed. This is early (a preview). It runs in your own Fly account, and Fly
-          bills you: the host alone is about $12–16 a month.
+          Run agents on your own cloud host, so they keep working while your Mac is closed. It is early, and Fly bills you: the host alone is about $12–16 a
+          month.
         </p>
+        <PreviewLimits />
         <p className="settings-hint cloud-setup-lead">No cloud host yet. Today you set one up from a terminal. You need:</p>
         <ul className="settings-hint cloud-setup-list">
           <li>A Fly account with Sprites, logged in with <code>fly auth login</code></li>
@@ -46,7 +56,7 @@ function CloudSetup() {
           <li>Approve it in Needs you. New workspace then offers Cloud under ···.</li>
         </ol>
         <p className="settings-hint">
-          <DocsLink>Full steps and security limits</DocsLink>
+          <DocsLink>Full steps</DocsLink>
         </p>
       </div>
     </div>
@@ -101,9 +111,8 @@ export function CloudSettings() {
     <div className="settings-body">
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">My cloud</div>
-        <p className="settings-hint">
-          Early (a preview): your own cloud host, in your own Fly account. Change it with sideboard cloud in a terminal. <DocsLink>Steps and security limits</DocsLink>
-        </p>
+        <p className="settings-hint">Your own cloud host on Fly. Change it with sideboard cloud in a terminal.</p>
+        <PreviewLimits />
         <div className="settings-mac-list">
           {rows.map(([label, value]) => (
             <div key={label} className="settings-mac-row">

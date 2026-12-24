@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CreateModal } from './CreateModal';
@@ -84,6 +84,25 @@ describe('Settings → Cloud', () => {
     expect(text).toContain('your own Fly account');
     expect(text).toContain('sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>');
     expect(text).toContain('sideboard cloud deploy --workspaces');
+  });
+
+  const stack = {
+    name: 'trial', release: '0.1.398', org: 'o', region: 'sjc', hostSize: 'shared-cpu-1x', image: null, code: null, approved: false,
+    ownerSecret: 'none', secretsInCloud: 0, limits: { maxRunning: 3, maxMachines: 10, maxMachineHours: 100 }, provider: 'sprites',
+    sprites: { maxMonthlyCents: 3000, spendLimitCents: 2000 },
+  };
+
+  it.each([
+    ['with no cloud host', null],
+    ['with a cloud host', stack],
+  ])('keeps the preview’s security-limits line and link %s', async (_name, view) => {
+    const openExternal = vi.fn(async () => {});
+    bridge({ getCloudStack: async () => view, openExternal });
+    await show(createElement(SettingsModal, { onClose: () => {}, initialNav: 'cloud' }));
+    expect(container.textContent).toContain('Preview. Runs in your own Fly account; see the docs for the security limits.');
+    const link = [...container.querySelectorAll('button')].find((b) => b.textContent === 'the docs')!;
+    await act(async () => link.click());
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/mattlevine/sideboard/blob/main/docs/cloud-preview.md');
   });
 
   it('has no switch left in Settings → Advanced', async () => {
