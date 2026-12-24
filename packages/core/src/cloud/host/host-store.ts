@@ -329,6 +329,16 @@ export class CloudHostStore {
   }
 
   /** Receipts of operations with no vault effect (answers to the stack's own cards). */
+  /** The owner Mac's default permission mode (§8.1), as it last told this host. */
+  macDefaults(): { autonomy?: 'default' | 'full'; at?: number } {
+    const file = this.path('mac-defaults.json');
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { autonomy?: 'default' | 'full'; at?: number }) : {};
+  }
+
+  saveMacDefaults(defaults: { autonomy: 'default' | 'full'; at: number }): void {
+    this.put(this.path('mac-defaults.json'), `${JSON.stringify(defaults)}\n`);
+  }
+
   receipts(): Record<string, Receipt> {
     const file = this.path('receipts.json');
     return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, Receipt>) : {};

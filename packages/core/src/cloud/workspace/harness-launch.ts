@@ -28,11 +28,11 @@ export type HarnessCommand = (prompt: string, ctx: HarnessContext) => string[];
 
 /**
  * A cloud chat's mode, mapped as the Mac maps it. A workspace created before
- * the boot carried autonomy gets the app's default. Plan mode is refused at
+ * the boot carried autonomy gets Default permissions, never more. Plan mode is refused at
  * create (cloud-create.ts), and a cloud chat is never an orchestrator.
  */
 export function cloudPermissionMode(boot: { autonomy?: Autonomy }): ReturnType<typeof permissionMode> {
-  return permissionMode({ autonomy: boot.autonomy ?? 'full', planMode: false, sourceType: 'branch' });
+  return permissionMode({ autonomy: boot.autonomy ?? 'default', planMode: false, sourceType: 'branch' });
 }
 
 /** A subscription sign-in loses to any of these (§22.5 row 2): the harness would send or route with them instead. */

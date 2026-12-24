@@ -34,17 +34,13 @@ function tokensOf(pool: WorkspacePoolManager): Map<string, string> {
 }
 
 /** A recovered workspace's mode, from its old row: never taken from a create's payload. */
-export type KeptMode = Pick<WorkspaceRow, 'autonomy' | 'autonomyAskedAt'>;
+export type KeptMode = Pick<WorkspaceRow, 'autonomy'>;
 
-/**
- * The mode of a new workspace: the one its create names, else the newest a
- * device asked for in the same project (never another's), else the app's
- * default, full autonomy.
- */
+/** The mode of a new workspace: the one its create names, else this Mac's default (§8.1). */
 function newMode(pool: WorkspacePoolManager, spec: CreateSpec): KeptMode {
-  if (spec.autonomy === 'full' || spec.autonomy === 'default') return { autonomy: spec.autonomy, autonomyAskedAt: pool.now() };
-  const asked = pool.host.machines.all().filter((r) => r.project === spec.project && r.autonomyAskedAt !== undefined);
-  return { autonomy: asked.sort((a, b) => b.autonomyAskedAt! - a.autonomyAskedAt!)[0]?.autonomy ?? 'full' };
+  if (spec.autonomy === 'full' || spec.autonomy === 'default') return { autonomy: spec.autonomy };
+  // Never another create's choice: the Mac's own default, and the narrow one until it has said.
+  return { autonomy: pool.host.store.macDefaults().autonomy ?? 'default' };
 }
 
 export async function createOnce(pool: WorkspacePoolManager, opId: string, spec: CreateSpec, kept?: KeptMode): Promise<CreateResult> {

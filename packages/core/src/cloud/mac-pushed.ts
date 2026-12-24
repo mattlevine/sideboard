@@ -1,11 +1,15 @@
 import { loadAppSettings } from '../store/app-settings.js';
+import { listMcpServers } from '../store/mcp-servers.js';
+import { getDefaultAutonomy } from '../store/thread-option-defaults.js';
+import type { Autonomy } from '../types/thread.js';
+import { cloudWorkspacesEnabled } from './cloud-create.js';
 import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
-import { pushSecrets, type PushItem } from './client/client-flows.js';
+import { pushSecrets, setMacDefaults, type PushItem } from './client/client-flows.js';
 import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
 import type { CloudClient } from './client/cloud-client.js';
 import type { CloudCandidate } from './mac-agent.js';
-import { cloudMcpRef, checkCloudMcpAddresses, cloudMcpServers, cloudMcpStaysHere, forgetCloudMcpGrant, resolveCloudMcpRef, steadyMcpRevision } from './mac-mcp.js';
+import { cloudMcpRef, checkCloudMcpAddresses, cloudMcpConfirmed, cloudMcpServers, cloudMcpStaysHere, forgetCloudMcpGrant, resolveCloudMcpRef, staysHereNote, steadyMcpRevision, watchCloudMcpServers } from './mac-mcp.js';
 import { readMacCloudState, updateMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
 import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
@@ -20,6 +24,15 @@ export type Pushed = Record<string, { version: number; revision: string; localRe
 
 export function readPushed(dir?: string): Pushed {
   return (readMacCloudState(dir).stack?.pushed ?? {}) as Pushed;
+}
+
+/** MCP servers the person chose whose push is waiting for a public lookup. Ids only, kept across restarts. */
+export function readWaiting(dir?: string): string[] {
+  return (readMacCloudState(dir).stack?.waitingMcp ?? []) as string[];
+}
+
+function setWaiting(dir: string, next: (ids: string[]) => string[]): void {
+  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), waitingMcp: [...new Set(next((s.stack?.waitingMcp ?? []) as string[]))] } }), dir);
 }
 
 /**
@@ -40,6 +53,7 @@ export function recordPushed(refs: SecretRef[], stored: string[], dir: string, o
     return { ...s, stack: { ...(s.stack ?? {}), pushed } };
   }, dir);
   for (const ref of refs) if (ref.itemId.startsWith('mcp:') && stored.includes(ref.itemId)) forgetCloudMcpGrant(ref, dir);
+  if (readWaiting(dir).some((id) => stored.includes(id))) setWaiting(dir, (ids) => ids.filter((id) => !stored.includes(id)));
 }
 
 /** A pushed item's name and project from its id (`env:<project>:<KEY>`, `mcp:<id>`), for a row whose local copy is gone. */
@@ -74,6 +88,9 @@ export class MacPushes {
   private readonly serial = new SerialSync();
   /** Marked cloud-only on the approval sheet (kept with the push record, never with a value). */
   private marking = new Set<string>();
+  /** The default permission mode the host has been told on this connection. */
+  private told: Autonomy | null = null;
+  private telling = false;
 
   constructor(
     private readonly ctx: {
@@ -104,7 +121,9 @@ export class MacPushes {
       if (c.kind === 'mcp') {
         const record = cloudMcpServers().find((s) => mcpItemId(s.id) === c.id);
         const ref = record ? cloudMcpRef(record, this.ctx.dir(), pushed[c.id]?.revision) : null;
-        if (ref) out.push(ref);
+        // Only a public answer sends it: with a private one or none, it waits.
+        if (ref && !cloudMcpConfirmed(record!.url!)) this.hold(c.id);
+        else if (ref) out.push(ref);
         continue;
       }
       if (!env[c.key]) continue;
@@ -131,8 +150,56 @@ export class MacPushes {
   }
 
   /** Versioned sync: marked items whose value changed go up with the next version, one push at a time, until settled. */
-  sync = (): Promise<string[]> => this.serial.run(() => syncUntilSettled(() => this.once()));
-  readonly resync = () => void this.sync().catch(() => undefined);
+  sync = (): Promise<string[]> => {
+    this.told = null; // a connect or reconnect: this host may not have heard the default
+    return this.run();
+  };
+  readonly resync = () => void this.run().catch(() => undefined);
+  private run = () =>
+    this.serial.run(async () => {
+      await this.tellDefaults();
+      return syncUntilSettled(() => this.once());
+    });
+
+  /** Keep the host current while connected: a changed server is pushed, a changed default mode is told. */
+  watch(pollMs = 5000): () => void {
+    const unwatch = watchCloudMcpServers(this.resync);
+    const timer = setInterval(() => void this.tellDefaults(), pollMs);
+    timer.unref?.();
+    return () => {
+      unwatch();
+      clearInterval(timer);
+    };
+  }
+
+  /**
+   * This Mac's default permission mode, for workspaces the host makes without
+   * it (§8.1). The app's default only: one create's own choice is never sent.
+   */
+  private async tellDefaults(): Promise<void> {
+    const client = this.ctx.client();
+    if (!client?.role || client.hold || client.restricted || this.telling || !cloudWorkspacesEnabled()) return;
+    const autonomy = getDefaultAutonomy();
+    if (autonomy === this.told) return;
+    this.telling = true;
+    try {
+      await setMacDefaults(client, { autonomy }, { timeoutMs: this.ctx.timeoutMs() });
+      this.told = autonomy;
+    } catch {
+      // Not sent: the next tick tries again.
+    } finally {
+      this.telling = false;
+    }
+  }
+
+  /** This server is chosen but cannot go yet: remember it, and look again later. */
+  hold(id: string): void {
+    setWaiting(this.ctx.dir(), (ids) => [...ids, id]);
+    this.serial.retryLater(this.resync);
+  }
+
+  /** What approval says about servers that did not go. */
+  note = (privateNames: string[]): string => staysHereNote(privateNames, readWaiting(this.ctx.dir()));
 
   /** "Also in my cloud": these items, in turn with every other push. */
   add = (ids: string[]) => this.serial.run(() => this.pushRefs(() => this.refs(ids, this.pushed())));
@@ -149,7 +216,9 @@ export class MacPushes {
     if (!client?.role || client.hold) return [];
     const pushed = this.pushed();
     const revoked = revokedPushes(client, pushed);
-    return (await this.pushRefs(() => this.refs(Object.keys(pushed).filter((id) => !revoked.has(id)), this.pushed()))).stored;
+    if (readWaiting(this.ctx.dir()).some((id) => revoked.has(id))) setWaiting(this.ctx.dir(), (ids) => ids.filter((id) => !revoked.has(id)));
+    const ids = [...new Set([...Object.keys(pushed), ...readWaiting(this.ctx.dir())])].filter((id) => !revoked.has(id));
+    return (await this.pushRefs(() => this.refs(ids, this.pushed()))).stored;
   }
 
   /** Third review of #600: refs are read, and a version assigned, only once every earlier push is settled with the host. */
@@ -163,7 +232,9 @@ export class MacPushes {
     const record = { ...(opts.force ? { forced: true } : {}), cloudOnly: refs.map((r) => r.itemId).filter((id) => !id.startsWith('mcp:') && this.isCloudOnly(id)) };
     // Recorded from the operation's finish event (`recordOp`), whichever path finishes it.
     const done = refs.length ? await pushSecrets(client, { refs }, { ...(timeoutMs ? { timeoutMs } : {}), record }) : null;
-    if (!settled || done?.queued) this.serial.retryLater(this.resync);
+    // A waiting server that is still registered is looked up again, with the same backoff as an unknown push.
+    const waiting = readWaiting(this.ctx.dir());
+    if (!settled || done?.queued || listMcpServers().some((m) => waiting.includes(mcpItemId(m.id)))) this.serial.retryLater(this.resync);
     else this.serial.settled();
     return done ?? { stored: [], refused: [], ...(settled ? {} : { queued: pending ?? 'unsettled' }) };
   }
@@ -176,8 +247,10 @@ export class MacPushes {
  */
 export class MacSecretSource implements SecretSource {
   constructor(private readonly pushes: MacPushes, private readonly ctx: { dir: () => string; candidates: () => CloudCandidate[] }) {}
-  withheld(ref: SecretRef): Promise<boolean> {
-    return ref.itemId.startsWith('mcp:') ? cloudMcpStaysHere(ref.itemId) : Promise.resolve(false);
+  async withheld(ref: SecretRef): Promise<boolean> {
+    const held = ref.itemId.startsWith('mcp:') && (await cloudMcpStaysHere(ref.itemId));
+    if (held) this.pushes.hold(ref.itemId);
+    return held;
   }
   resolve(ref: SecretRef): PushItem | null {
     if (ref.itemId.startsWith('mcp:')) return resolveCloudMcpRef(ref, (this.pushes.pushed()[ref.itemId]?.version ?? 0) + 1, this.ctx.dir());

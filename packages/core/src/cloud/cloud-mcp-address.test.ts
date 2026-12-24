@@ -1,8 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isolatedStore } from '../agents/registered-mcp-fixtures.js';
 import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 import { listMcpServers, saveMcpServer } from '../store/mcp-servers.js';
@@ -22,6 +23,14 @@ import { agentRpc, startMcpUpstream, type McpUpstream } from './testing/mcp-upst
  * never pushes one, and the cloud host refuses one, at push, from its vault,
  * and at the address a connection resolves to.
  */
+
+// `*.example.com` MCP names answer publicly, so the Mac's lookup does not depend on the network.
+vi.mock('node:dns', async (original) => {
+  const real = await original<typeof import('node:dns')>();
+  const lookup = (host: string, options: never, callback: (e: null, a: unknown) => void) =>
+    host.endsWith('.example.com') ? callback(null, [{ address: '93.184.216.34', family: 4 }]) : real.lookup(host, options, callback as never);
+  return { ...real, default: { ...real, lookup }, lookup };
+});
 
 /** Every spelling here names this machine or a private network. */
 const LOCAL = [
@@ -71,6 +80,17 @@ describe('M1: which addresses a cloud host can use', () => {
   it('refuses a name that resolves to a private address when the connection is made', async () => {
     const err = await new Promise<Error | null>((resolve) => publicLookup('localhost', { all: true }, (e) => resolve(e)));
     expect(err?.message).toMatch(/localhost is a name for a private address/);
+  });
+
+  it.each(['600 Weird', '101 Switching Protocols\r\nupgrade: x\r\nconnection: upgrade'])('rejects an answer no Response can hold (%s) instead of throwing outside the request', async (status) => {
+    exemptMcpHostsForTests(['127.0.0.1']);
+    const server = createTcpServer((socket) => void socket.once('data', () => socket.end(`HTTP/1.1 ${status}\r\ncontent-length: 0\r\n\r\n`)));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      await expect(publicOnlyFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, { signal: AbortSignal.timeout(3000) })).rejects.toThrow(/answered with/);
+    } finally {
+      server.close();
+    }
   });
 
   it('connects to no refused address, and returns a redirect without following it', async () => {
@@ -167,9 +187,9 @@ describe('M1: the Mac never pushes a local server', { timeout: 30_000 }, () => {
   it('keeps a server whose name resolves to a private address here (a tailnet or split-horizon name)', async () => {
     add('tailnet', 'https://tool.corp.example.com/mcp');
     add('public', 'https://mcp.example.com/mcp');
-    expect(await checkCloudMcpAddresses(async (url) => url.includes('corp.'))).toEqual(['tailnet']);
+    expect(await checkCloudMcpAddresses(async (url) => (url.includes('corp.') ? 'private' : 'public'))).toEqual(['tailnet']);
     expect(cloudMcpServers().map((s) => s.name)).toEqual(['public']);
-    expect(await checkCloudMcpAddresses(async () => false)).toEqual([]);
+    expect(await checkCloudMcpAddresses(async () => 'public')).toEqual([]);
     expect(cloudMcpServers().map((s) => s.name).sort()).toEqual(['public', 'tailnet']);
   });
 });

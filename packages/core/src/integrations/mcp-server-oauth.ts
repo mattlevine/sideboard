@@ -43,7 +43,7 @@ import {
 } from '../store/mcp-servers-oauth.js';
 import { macVaultBackend, type VaultBackend } from './mcp-vault-backend.js';
 import {
-  assertSecureMetadata,
+  assertSecureMetadata, checkSignInAddresses, type SignInAddresses,
   assertSecureUrl,
   InsecureEndpointError,
   isSecureCredentialUrl,
@@ -152,6 +152,7 @@ class ConnectProvider implements OAuthClientProvider {
     readonly redirectUrl: string,
     readonly clientMetadataUrl: string | undefined,
     private readonly open: (url: URL) => Promise<void>,
+    private readonly addresses?: SignInAddresses,
   ) {}
   get clientMetadata(): OAuthClientMetadata {
     return {
@@ -187,12 +188,11 @@ class ConnectProvider implements OAuthClientProvider {
   codeVerifier() {
     return this.verifier;
   }
-  saveDiscoveryState(state: OAuthDiscoveryState) {
-    // Before any registration, code, or token leaves: every endpoint discovery named must be https.
-    assertSecureMetadata(
-      state.authorizationServerUrl,
-      state.authorizationServerMetadata as unknown as Record<string, unknown> | undefined,
-    );
+  async saveDiscoveryState(state: OAuthDiscoveryState) {
+    // Before any registration, code, or token leaves (the SDK awaits this): every endpoint discovery named is allowed.
+    const metadata = state.authorizationServerMetadata as unknown as Record<string, unknown> | undefined;
+    assertSecureMetadata(state.authorizationServerUrl, metadata);
+    if (this.addresses) await checkSignInAddresses(this.addresses, state.authorizationServerUrl, metadata);
     this.discovery = state;
   }
   /** Values a thrown error must never carry to IPC or logs. */
@@ -213,9 +213,9 @@ class ConnectProvider implements OAuthClientProvider {
 }
 
 /** An unauthenticated `initialize`, for the 401's `resource_metadata` and `scope`. */
-async function probeChallenge(url: string): Promise<{ resourceMetadataUrl?: URL; scope?: string }> {
+async function probeChallenge(url: string, send: typeof fetch): Promise<{ resourceMetadataUrl?: URL; scope?: string }> {
   try {
-    const res = await fetch(url, {
+    const res = await send(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({
@@ -272,9 +272,10 @@ function withAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined, time
 }
 
 /** The tokens and client a sign-in produced, before anything stores them. */
-async function signIn(serverUrl: string, opts: ConnectMcpServerOptions): Promise<McpServerOAuthSecrets> {
+async function signIn(serverUrl: string, opts: ConnectMcpServerOptions, addresses?: SignInAddresses): Promise<McpServerOAuthSecrets> {
   // The access token will be sent here on every call.
   assertSecureUrl(serverUrl, 'the MCP server URL');
+  await addresses?.check(serverUrl);
   const callback = await listenForCallback(opts.callbackPort ?? MCP_OAUTH_CALLBACK_PORT);
   let provider: ConnectProvider | null = null;
   let code: string | undefined;
@@ -283,11 +284,13 @@ async function signIn(serverUrl: string, opts: ConnectMcpServerOptions): Promise
     const p = (provider = new ConnectProvider(callback.redirectUrl, cimd ?? undefined, async (url) => {
       // Only a web page: never a custom scheme or file URL from server metadata.
       assertSecureUrl(url, 'the sign-in page');
+      await addresses?.check(url);
       await opts.openUrl(url.toString());
-    }));
-    const challenge = await probeChallenge(serverUrl);
+    }, addresses));
+    const challenge = await probeChallenge(serverUrl, addresses?.send ?? fetch);
+    const fetchFn = (url: string | URL, init?: RequestInit) => secureFetch(url, init, addresses?.send);
     const run = (authorizationCode?: string) =>
-      auth(p, { serverUrl, fetchFn: secureFetch, ...challenge, ...(authorizationCode ? { authorizationCode } : {}) });
+      auth(p, { serverUrl, fetchFn, ...challenge, ...(authorizationCode ? { authorizationCode } : {}) });
     const first = await withAbort(run(), opts.signal, SIGN_IN_TIMEOUT_MS);
     if (first === 'REDIRECT') {
       const back = await withAbort(callback.result, opts.signal, SIGN_IN_TIMEOUT_MS);
@@ -340,13 +343,14 @@ export async function connectMcpServer(id: string, opts: ConnectMcpServerOptions
  * separate sign-in to this server for the cloud host. The grant is returned,
  * never stored on this Mac, and goes to the cloud host only. A rotating
  * refresh token can be used once, so one grant shared by two hosts would sign
- * one of them out; two grants refresh independently.
+ * one of them out; two grants refresh independently. `addresses` is applied
+ * to the server, to discovery, and to every request, redirects included.
  */
-export async function signInMcpServerForCloud(id: string, opts: ConnectMcpServerOptions): Promise<{ url: string; secrets: McpServerOAuthSecrets }> {
+export async function signInMcpServerForCloud(id: string, opts: ConnectMcpServerOptions, addresses: SignInAddresses): Promise<{ url: string; secrets: McpServerOAuthSecrets }> {
   const record = listMcpServers().find((s) => s.id === id);
   if (!record) throw new Error('That server no longer exists.');
   if (record.transport !== 'http' || !record.url) throw new Error('Only remote servers sign in.');
-  return { url: record.url, secrets: await signIn(record.url, opts) };
+  return { url: record.url, secrets: await signIn(record.url, opts, addresses) };
 }
 
 const inflight = new Map<string, Promise<string | null>>();

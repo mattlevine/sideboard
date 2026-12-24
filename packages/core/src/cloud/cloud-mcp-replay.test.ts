@@ -16,11 +16,15 @@ import { canary, startCloudStack, until, type CloudStack } from './testing/cloud
  * sent, not only when it was queued.
  */
 
+/** What `moving.example.com` resolves to; an `EAI_…` value is a failed lookup. */
 const dns = vi.hoisted(() => ({ moving: '93.184.216.34' }));
 vi.mock('node:dns', async (original) => {
   const real = await original<typeof import('node:dns')>();
-  const lookup = (host: string, options: never, callback: (e: null, a: unknown) => void) =>
-    host === 'moving.example.com' ? callback(null, [{ address: dns.moving, family: 4 }]) : real.lookup(host, options, callback as never);
+  const lookup = (host: string, options: never, callback: (e: Error | null, a: unknown) => void) => {
+    if (host !== 'moving.example.com') return real.lookup(host, options, callback as never);
+    if (dns.moving.startsWith('E')) return callback(Object.assign(new Error(`getaddrinfo ${dns.moving} ${host}`), { code: dns.moving }), []);
+    callback(null, [{ address: dns.moving, family: 4 }]);
+  };
   return { ...real, default: { ...real, lookup }, lookup };
 });
 
@@ -88,6 +92,34 @@ describe('M1: a queued push', { timeout: 60_000 }, () => {
     await until(() => queued(mac) === 0, 10_000, 'settled');
     expect(vaulted()).toEqual(['GH_TOKEN']);
     expect(mac.candidates().some((c) => c.kind === 'mcp')).toBe(false);
+  });
+
+  it('does not send a server whose lookup fails, private before or not, and sends it once it resolves publicly', async () => {
+    const mac = await queuePush(true);
+    await mac.syncSecrets();
+    expect(vaulted()).toEqual(['GH_TOKEN']);
+    // The private answer is followed by a resolver that does not answer.
+    dns.moving = 'EAI_AGAIN';
+    await mac.syncSecrets();
+    expect(vaulted()).toEqual(['GH_TOKEN']);
+    dns.moving = '93.184.216.34';
+    await mac.syncSecrets();
+    expect(vaulted()).toEqual(['GH_TOKEN', 'moving']);
+  });
+
+  it('chosen while its name does not resolve, waits and goes when it does', async () => {
+    saveMcpServer({ name: 'moving', scope: { kind: 'all' }, transport: 'http', url: 'https://moving.example.com/mcp', headers: [{ key: 'x-api-key', value: canary() }] });
+    stack = await startCloudStack();
+    const s = stack;
+    updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
+    const mac = await agent();
+    dns.moving = 'EAI_AGAIN';
+    const approved = await mac.approve([`mcp:${listMcpServers()[0]!.id}`]);
+    expect(approved).toMatchObject({ ok: true, message: expect.stringMatching(/did not resolve/) });
+    expect(vaulted()).toEqual([]);
+    dns.moving = '93.184.216.34';
+    // No new choice and no call: the Mac tries again by itself.
+    await until(() => vaulted().includes('moving'), 20_000, 'sent once it resolves');
   });
 
   it('replayed at reconnect, after a restart, does not send it either', async () => {

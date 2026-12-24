@@ -314,6 +314,22 @@ export async function createCloudWorkspace(
 }
 
 /**
+ * The owner Mac's default permission mode (§8.1): what a workspace made
+ * without the Mac (an assistant's create) runs with. `at` lets the host ignore
+ * an older one replayed after a newer one.
+ */
+export async function setMacDefaults(client: CloudClient, defaults: { autonomy: 'default' | 'full' }, opts: { timeoutMs?: number } = {}): Promise<{ opId: string; view: OpView | 'queued' }> {
+  if (client.restricted) throw new RestrictedError();
+  const item = enqueue(client, 'mac-defaults', { autonomy: defaults.autonomy, at: client.now() });
+  try {
+    return { opId: item.op.opId, view: (await sendOp(client, item, opts.timeoutMs)).view };
+  } catch (err) {
+    if (err instanceof QueuedError) return { opId: item.op.opId, view: 'queued' };
+    throw err;
+  }
+}
+
+/**
  * Change the cloud MCP broker's policy (S3, §2.6) from any of the person's
  * devices: turn a server off or on, set its tool list or marks, or a project's
  * `mcp-write` mode. One operation with a receipt; a turned-off server's live

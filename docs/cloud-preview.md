@@ -70,7 +70,7 @@ New workspace → ⋯ → **Where: Cloud**. Pick a **branch** that is pushed to 
 
 - **A pull request starts from its head branch.** The host does not start from a PR itself yet (that is Fork to cloud, later). A PR from a fork is refused, because its branch is on the fork. The same name on your repo, often `main`, is other code.
 - **Plan mode does not run in the cloud yet.** With Plan on, Create says so instead of starting a workspace that would edit files.
-- **The agent has the permissions the same chat would have on this Mac.** Full autonomy runs without asking; Default permissions accepts edits and the tools this Mac pre-approves. The workspace keeps that mode.
+- **The agent has the permissions the same chat would have on this Mac.** Full autonomy runs without asking; Default permissions accepts edits and the tools this Mac pre-approves. The workspace keeps that mode. A workspace an assistant connector creates uses this Mac's default.
 - **This Mac does not need the agent signed in.** The harness runs on the cloud host with the cloud keys.
 - **Creating from this Mac sets the workspace's spend limit at once**, before its first turn. That needs your Fly login on this Mac. It sets the limit on the new workspace's own Sprite and checks that it took. If it could not, the notice says so: run `sideboard cloud status`. A workspace created from the phone gets its limit at the next `sideboard cloud status` or `deploy --workspaces`.
 
@@ -78,7 +78,7 @@ It shows under **Cloud workspaces** in Needs you. Its questions and approvals wa
 
 The Lead can create one too, with `create_workspace`, `host: "cloud"` and a branch.
 
-**MCP servers at `localhost` or on a private network stay on this Mac.** Only a server the internet can reach is offered for the cloud.
+**MCP servers at `localhost` or on a private network stay on this Mac.** Only a server the internet can reach is offered for the cloud. If a server's name does not resolve, this Mac waits and sends it once it does.
 
 ## What to expect
 

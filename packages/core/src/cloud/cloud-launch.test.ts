@@ -87,9 +87,10 @@ describe('cloud harness launches', { timeout: 30_000 }, () => {
     expect(run.argv.at(-1)).toBe('do it');
   });
 
-  it('a workspace whose boot names no mode gets the app’s default, full autonomy', async () => {
+  it('a workspace whose boot names no mode gets Default permissions, never more than was asked', async () => {
     const run = await launch({ agent: 'claude' });
-    expect(after(run.argv, '--permission-mode')).toEqual(['bypassPermissions']);
+    expect(after(run.argv, '--permission-mode')).toEqual(['acceptEdits']);
+    expect(run.argv).not.toContain('--dangerously-skip-permissions');
   });
 
   it('a Codex Connector launch passes the key as CODEX_API_KEY and the gateway as openai_base_url', async () => {

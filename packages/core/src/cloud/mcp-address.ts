@@ -3,6 +3,7 @@ import { Agent as HttpAgent, request as httpRequest, type IncomingMessage, type 
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
 import { Readable } from 'node:stream';
+import type { SignInAddresses } from '../integrations/mcp-oauth-secure.js';
 import type { CloudMcpServerValue } from './mcp-item.js';
 import { isForbiddenAddress } from './workspace/egress-policy.js';
 
@@ -58,21 +59,27 @@ export function localMcpUrlReason(raw: string): string | null {
 /** Proxies that answer DNS with stand-in addresses (Surge, Clash) use this range; it says nothing about the server. */
 const FAKE_IP = /^198\.1[89]\./;
 
+/** What this Mac's resolver says about a server's name. A failed lookup says nothing: it is not `public`. */
+export type AddressVerdict = 'public' | 'private' | 'unresolved';
+
+const privateOnMac = (address: string) => !FAKE_IP.test(address) && isForbiddenAddress(address);
+
 /**
- * On the Mac: does this server's name resolve to a private address here (a
- * tailnet or split-horizon name)? A name that does not resolve is not called
- * private: the host checks the address it connects to.
+ * On the Mac: what does this server's name resolve to here? `private` is a
+ * tailnet or split-horizon name. An IP literal is judged by its text
+ * ({@link localMcpUrlReason}), so there is nothing to look up.
  */
-export async function resolvesPrivately(raw: string): Promise<boolean> {
+export async function mcpAddressVerdict(raw: string): Promise<AddressVerdict> {
   let host: string;
   try {
     host = hostOf(new URL(raw));
   } catch {
-    return false;
+    return 'unresolved';
   }
-  if (isIP(host) || testExempt.has(host)) return false;
+  if (isIP(host) || testExempt.has(host)) return 'public';
   const found = await new Promise<LookupAddress[]>((resolve) => dnsLookup(host, { all: true }, (err, addresses) => resolve(err ? [] : addresses)));
-  return found.some((a) => !FAKE_IP.test(a.address) && isForbiddenAddress(a.address));
+  if (found.length === 0) return 'unresolved';
+  return found.some((a) => privateOnMac(a.address)) ? 'private' : 'public';
 }
 
 export class PrivateAddressError extends Error {
@@ -82,17 +89,19 @@ export class PrivateAddressError extends Error {
   }
 }
 
-/** `net`'s lookup, refusing the whole name when any address it has is private. The socket connects to these addresses. */
-export const publicLookup: LookupFunction = (hostname, options, callback) => {
+/** `net`'s lookup, refusing the whole name when any address it has is refused. The socket connects to these addresses. */
+const lookupRefusing = (refused: (address: string) => boolean): LookupFunction => (hostname, options, callback) => {
   dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
     const done = callback as (err: NodeJS.ErrnoException | null, address?: string | LookupAddress[], family?: number) => void;
     if (err) return done(err);
     const found = addresses as LookupAddress[];
-    if (!testExempt.has(hostname) && found.some((a) => isForbiddenAddress(a.address))) return done(new PrivateAddressError(hostname, 'a name for a private address'));
+    if (!testExempt.has(hostname) && found.some((a) => refused(a.address))) return done(new PrivateAddressError(hostname, 'a name for a private address'));
     if ((options as { all?: boolean }).all) return done(null, found);
     done(null, found[0]!.address, found[0]!.family);
   });
 };
+
+export const publicLookup: LookupFunction = lookupRefusing(isForbiddenAddress);
 
 // Their own pools: a socket opened by unchecked code must never be reused here.
 const httpAgent = new HttpAgent({ keepAlive: true });
@@ -126,19 +135,49 @@ export function publicOnlyFetch(input: string | URL, init: RequestInit = {}, loo
       lookup,
       ...(init.signal ? { signal: init.signal } : {}),
     };
+    const unusable = (what: string) => new Error(`${url.hostname} answered with ${what}.`);
     const onResponse = (res: IncomingMessage) => {
-      const status = res.statusCode ?? 502;
-      const out = new Headers();
-      for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) out.append(res.rawHeaders[i]!, res.rawHeaders[i + 1]!);
-      const empty = method === 'HEAD' || status === 204 || status === 205 || status === 304;
-      if (empty) res.resume();
-      resolve(new Response(empty ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), { status, headers: out }));
+      // This runs outside the promise: anything thrown here (a status no `Response` holds) would take down the process.
+      try {
+        const status = res.statusCode ?? 502;
+        const out = new Headers();
+        for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) out.append(res.rawHeaders[i]!, res.rawHeaders[i + 1]!);
+        const empty = method === 'HEAD' || status === 204 || status === 205 || status === 304;
+        if (empty) res.resume();
+        resolve(new Response(empty ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), { status, headers: out }));
+      } catch {
+        res.destroy();
+        reject(unusable(`an unusable response (status ${res.statusCode})`));
+      }
     };
     const req = secure ? httpsRequest(url, options, onResponse) : httpRequest(url, options, onResponse);
     req.on('error', reject);
+    req.on('upgrade', (_res, socket) => {
+      socket.destroy();
+      reject(unusable('a protocol upgrade'));
+    });
     req.end(body ?? undefined);
   });
 }
+
+const macLookup = lookupRefusing(privateOnMac);
+
+/**
+ * The address policy for the cloud's second sign-in, on the Mac: every URL the
+ * server or its authorization server names is checked before it is used, and
+ * each request connects only to the addresses just checked. A redirect comes
+ * back to the caller, which checks its target the same way.
+ */
+export const cloudSignInAddresses: SignInAddresses = {
+  async check(url) {
+    const host = new URL(String(url)).hostname;
+    const why = localMcpUrlReason(String(url));
+    if (why) throw new PrivateAddressError(host, why);
+    const verdict = await mcpAddressVerdict(String(url));
+    if (verdict !== 'public') throw new PrivateAddressError(host, verdict === 'private' ? 'a name for a private address' : 'a name that did not resolve');
+  },
+  send: (input, init) => publicOnlyFetch(input as string | URL, init, macLookup),
+};
 
 /**
  * Why a pushed server cannot run in the cloud, or null: its own address, and

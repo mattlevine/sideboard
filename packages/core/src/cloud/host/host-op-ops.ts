@@ -128,6 +128,17 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     return;
   }
   if (kind === 'approval') return answerCard(host, channel, row, opId, fp, payload, at);
+  if (kind === 'mac-defaults') {
+    if (row.client !== host.state.owner) return refuse('only the owner Mac sets the default permissions');
+    const { autonomy, at: set } = (payload ?? {}) as { autonomy?: unknown; at?: unknown };
+    if ((autonomy !== 'default' && autonomy !== 'full') || typeof set !== 'number' || !Number.isFinite(set)) return refuse('invalid mac-defaults');
+    // An older one replayed after a newer one changes nothing.
+    if (!((host.store.macDefaults().at ?? 0) > set)) host.store.saveMacDefaults({ autonomy, at: set });
+    const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: {}, at };
+    host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
+    host.reply(channel, result(receipt));
+    return;
+  }
   if (kind === 'mcp-policy') {
     // S3: a server's switch, tool list and marks, or a project's mcp-write mode, from any of the person's devices.
     const change = parseCloudMcpPolicyChange(payload);

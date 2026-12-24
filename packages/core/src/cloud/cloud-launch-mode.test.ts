@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { permissionMode } from '../agents/types.js';
 import { loadAppSettings, resolveNewThreadOptions, saveAppSettings } from '../store/app-settings.js';
 import type { Autonomy } from '../types/thread.js';
-import { createCloudWorkspace } from './client/client-flows.js';
+import { createCloudWorkspace, setMacDefaults } from './client/client-flows.js';
 import { entryFor } from './cli/recover-adopt.js';
 import { createCloudFromDraft, createWorkspaceInCloud, setCloudWorkspaceCreator } from './cloud-create.js';
 import { adoptMachines, parseAdoptEnv } from './host/pool-adopt.js';
@@ -99,33 +99,35 @@ describe('the mode the cloud host boots a workspace with', { timeout: 60_000 }, 
       await new Promise((r) => setTimeout(r, 5));
       return made.workspaceId!;
     };
-    return { row, bootOf, create };
+    const macDefault = async (autonomy: Autonomy) => expect((await setMacDefaults(mac, { autonomy })).view).toBe('applied');
+    return { row, bootOf, create, macDefault };
   }
 
-  it('is the create’s; one with none takes the newest a device asked for in the same project, else full autonomy', async () => {
-    const { row, bootOf, create } = await host();
-    const asked = await create('/a', 'default');
-    expect(bootOf(asked).autonomy).toBe('default');
-    expect(cloudPermissionMode(bootOf(asked))).toEqual(permissionMode({ autonomy: 'default', planMode: false, sourceType: 'branch' }));
-    await create('/b', 'full');
-    // Another project’s choice does not widen this one.
+  it('is the create’s; one with none takes this Mac’s default, which no other create’s choice changes', async () => {
+    const { row, bootOf, create, macDefault } = await host();
+    // Before the Mac has said: Default permissions, never more.
+    const early = await create('/a');
+    expect([bootOf(early).autonomy, row(early).autonomy]).toEqual(['default', 'default']);
+    await macDefault('default');
+    const asked = await create('/a', 'full');
+    expect(bootOf(asked).autonomy).toBe('full');
     const assistant = await create('/a');
     expect([bootOf(assistant).autonomy, row(assistant).autonomy]).toEqual(['default', 'default']);
-    const fresh = await create('/c');
-    expect([bootOf(fresh).autonomy, row(fresh).autonomy]).toEqual(['full', 'full']);
+    expect(cloudPermissionMode(bootOf(assistant))).toEqual(permissionMode({ autonomy: 'default', planMode: false, sourceType: 'branch' }));
+    await macDefault('full');
+    await create('/a', 'default');
+    expect(bootOf(await create('/a')).autonomy).toBe('full');
   });
 
-  it('is stored when the workspace is made and kept through its recovery, whatever was asked for since', async () => {
-    const { bootOf, create } = await host();
-    await create('/a', 'default');
+  it('is stored when the workspace is made and kept through its recovery, whatever the default is by then', async () => {
+    const { bootOf, create, macDefault } = await host();
+    await macDefault('default');
     const narrow = await create('/a');
+    await macDefault('full');
     const wide = await create('/c');
-    await create('/a', 'full');
-    await create('/c', 'default');
     expect(bootOf((await p.pool.recreate(narrow))!.workspaceId).autonomy).toBe('default');
+    await macDefault('default');
     expect(bootOf((await p.pool.recreate(wide))!.workspaceId).autonomy).toBe('full');
-    // A recovered workspace is not a new request: the next assistant create still takes the newest one a device made.
-    expect(bootOf(await create('/a')).autonomy).toBe('full');
   });
 
   it('survives a rebuilt host: the machine’s labels carry it to the adopted row', async () => {

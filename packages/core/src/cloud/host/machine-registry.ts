@@ -22,8 +22,6 @@ export type WorkspaceRow = MachineRecord & {
   createOpId: string | null;
   /** The mode resolved when the workspace was made; its recovery reuses it. */
   autonomy?: Autonomy;
-  /** When a device of the person's asked for that mode; unset when it was not asked for. */
-  autonomyAskedAt?: number;
   state: 'creating' | 'stopped' | 'starting' | 'started' | 'stopping' | 'archived' | 'quarantined' | 'failed';
   /** Root's marker at the last boot of this volume (§7). */
   taintMarker: 'present' | 'absent' | 'unreadable' | null;

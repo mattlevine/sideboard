@@ -13,7 +13,7 @@ import { MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, upda
 import { defaultSpritesMacDeps, followForgottenDevice, limitNewWorkspaces, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
 import { connectionOfItem, connectorKindFor, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
-import { changeCloudMcpPolicy, readCloudMcpPolicy, watchCloudMcpServers, checkCloudMcpAddresses, staysHereNote, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
+import { changeCloudMcpPolicy, readCloudMcpPolicy, checkCloudMcpAddresses, cloudMcpServers, needsCloudGrant, prepareCloudMcpGrant } from './mac-mcp.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
 import type { PolicyConfirmation } from './mcp-policy-widen.js';
 import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-pushed.js';
@@ -205,7 +205,7 @@ export class MacCloudAgent {
       },
     });
     this.asks.start();
-    this.unwatchMcp ??= watchCloudMcpServers(this.pushes.resync);
+    this.unwatchMcp ??= this.pushes.watch(this.opts.rowsPollMs);
     try {
       await this.client.connect();
       if (owner) {
@@ -381,7 +381,7 @@ export class MacCloudAgent {
     this.pushes.record(refs, result.stored);
     updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir), connectorNote && void this.rows(); // a connector key: follow revokes now
     this.changed();
-    return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.${connectorNote}${staysHereNote(local)}` };
+    return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.${connectorNote}${this.pushes.note(local)}` };
   }
 
   /** Where: Cloud (§9.4). The cloud host owns the create; a lost answer is retried by the outbox under the same opId. */

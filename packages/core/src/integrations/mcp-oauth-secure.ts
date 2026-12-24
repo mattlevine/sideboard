@@ -51,6 +51,26 @@ export function assertSecureMetadata(authorizationServerUrl: string | URL, metad
   }
 }
 
+/**
+ * Where a sign-in may connect, beyond https. The cloud's second sign-in
+ * refuses local and private addresses (self-hosted-cloud.md §23.4, M1).
+ */
+export interface SignInAddresses {
+  /** Throws unless this URL may be used. */
+  check(url: string | URL): Promise<void>;
+  /** One request, to an allowed address only; a redirect is returned, not followed. */
+  send: typeof fetch;
+}
+
+/** The authorization server and every endpoint its metadata names, before any of them is used. */
+export async function checkSignInAddresses(addresses: SignInAddresses, authorizationServerUrl: string | URL, metadata?: Record<string, unknown>): Promise<void> {
+  await addresses.check(authorizationServerUrl);
+  for (const key of CREDENTIAL_ENDPOINTS) {
+    const value = metadata?.[key];
+    if (typeof value === 'string') await addresses.check(value);
+  }
+}
+
 const MAX_REDIRECTS = 3;
 
 /**
