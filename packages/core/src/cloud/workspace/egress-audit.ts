@@ -9,15 +9,18 @@ type Event = { event: string; data: Record<string, unknown> };
  * when delivery resumes. Never block a DNS answer on the audit link.
  */
 export class EgressAudit {
-  private readonly pending: Event[] = [];
+  private readonly queries: Event[] = [];
+  private readonly connections: Event[] = [];
   private dropped = 0;
   private sending = false;
 
   constructor(private readonly post: (events: Event[]) => Promise<number>) {}
 
   private record(event: Event): void {
-    if (this.pending.length >= 1000) this.dropped++;
-    else this.pending.push(event);
+    // Reserve one additional router batch for connections, even during a DNS flood.
+    const connection = event.event === 'egress-refused';
+    if (this.queries.length + this.connections.length >= (connection ? 1050 : 1000)) this.dropped++;
+    else (connection ? this.connections : this.queries).push(event);
   }
 
   dns(d: DnsDecision): void {
@@ -31,20 +34,29 @@ export class EgressAudit {
   }
 
   async flush(): Promise<void> {
-    if (this.sending || (!this.pending.length && !this.dropped)) return;
+    if (this.sending || (!this.queries.length && !this.connections.length && !this.dropped)) return;
     const dropped = this.dropped;
     const batch: Event[] = dropped ? [{ event: 'egress-audit-overflow', data: { dropped } }] : [];
     // Router limits are 50 events and 64 KiB including the JSON envelope.
     let bytes = Buffer.byteLength(JSON.stringify({ events: batch }));
-    for (const event of this.pending) {
+    // Interleave to deliver connection refusals promptly without starving DNS.
+    let connections = 0;
+    let queries = 0;
+    while (batch.length < 50) {
+      const connection = connections < this.connections.length && (connections <= queries || queries === this.queries.length);
+      const event = connection ? this.connections[connections] : this.queries[queries];
+      if (!event) break;
       bytes += Buffer.byteLength(JSON.stringify(event)) + 1;
-      if (batch.length === 50 || bytes > 64 * 1024) break;
+      if (bytes > 64 * 1024) break;
       batch.push(event);
+      if (connection) connections++;
+      else queries++;
     }
     this.sending = true;
     try {
       if ((await this.post(batch)) === 200) {
-        this.pending.splice(0, batch.length - (dropped ? 1 : 0));
+        this.connections.splice(0, connections);
+        this.queries.splice(0, queries);
         this.dropped -= dropped;
       }
     } catch {

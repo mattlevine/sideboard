@@ -41,3 +41,20 @@ it('bounds the backlog, reports lost events once and respects both router limits
   expect(accepted.slice(1).filter((e) => e.event === 'dns-refused')).toHaveLength(1000);
   expect(accepted).toHaveLength(1001);
 });
+
+it('reserves connection capacity during a DNS burst, including while the router acknowledges a batch', async () => {
+  const post = vi.fn<ConstructorParameters<typeof EgressAudit>[0]>().mockResolvedValue(200);
+  const audit = new EgressAudit(post);
+  for (let i = 0; i < 1000; i++) audit.dns({ ...refused, name: `name-${i}.invalid` });
+  const inFlight = audit.flush();
+  for (let i = 0; i < 51; i++) audit.egress({ host: `host-${i}.invalid`, allowed: false, port: 443, reason: 'unlisted' });
+  await inFlight;
+  for (let i = 0; i < 25; i++) await audit.flush();
+  const batches = post.mock.calls.map(([events]) => events);
+  expect(batches[1]!.map((e) => e.event)).toContain('egress-refused');
+  expect(batches[1]!.map((e) => e.event)).toContain('dns-refused');
+  const all = batches.flat();
+  expect(all.filter((e) => e.event === 'egress-audit-overflow')).toEqual([{ event: 'egress-audit-overflow', data: { dropped: 1 } }]);
+  expect(all.filter((e) => e.event === 'egress-refused').map((e) => e.data.host)).toEqual(Array.from({ length: 50 }, (_, i) => `host-${i}.invalid`));
+  expect(all.filter((e) => e.event === 'dns-refused')).toHaveLength(1000);
+});

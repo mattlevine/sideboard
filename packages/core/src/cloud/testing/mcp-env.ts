@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+import { expect } from 'vitest';
 import { makeApproval, signApproval, type ApprovalAsk, type SignedApproval } from '../approvals.js';
 import { pushSecrets, type PushItem } from '../client/client-flows.js';
 import type { HostCard } from '../client/client-state.js';
@@ -117,7 +117,7 @@ export async function setup(): Promise<Env> {
   await stack.startHost({ mcpAskMs: 20_000, now: () => Date.now() + clock.skew });
   await until(() => stack.host.relayMerged, 5000, 'merged');
   const { mac, result } = await approveAsOwner(stack);
-  assert.equal(result.ok, true);
+  expect(result.ok).toBe(true);
   await until(() => !stack.host.hold, 5000, 'attested');
   const phone = await addPhone(stack, mac);
   const keyA = canary();
@@ -125,7 +125,7 @@ export async function setup(): Promise<Env> {
   const upA = await startMcpUpstream({ key: keyA, name: 'a' });
   const upB = await startMcpUpstream({ key: keyB, name: 'b' });
   const pushed = await pushSecrets(mac, [serverItem('srv-a', '/repo/a', upA.url, keyA), serverItem('srv-b', '/repo/b', upB.url, keyB)]);
-  assert.deepEqual(pushed.stored, ['mcp:srv-a', 'mcp:srv-b']);
+  expect(pushed.stored).toEqual(['mcp:srv-a', 'mcp:srv-b']);
   let wired = await wireWorkspaces(stack);
   const a = await wired.add({ workspaceId: 'ws_alpha001', project: '/repo/a' });
   const b = await wired.add({ workspaceId: 'ws_beta00001', project: '/repo/b' });
