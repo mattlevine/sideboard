@@ -1,14 +1,17 @@
 import { createPrivateKey, sign as rsaSign } from 'node:crypto';
 
 /**
- * The person's GitHub App, as the cloud host uses it (docs/system/self-hosted-cloud.md
- * §2.5): the app's private key signs a short JWT, the JWT buys an installation
+ * The person's GitHub Apps, as the cloud host uses them (docs/system/self-hosted-cloud.md
+ * §2.5): one private app per account that owns repos, because GitHub installs a
+ * private app only there. An app's private key signs a short JWT, the JWT buys an installation
  * token for one repo, and that token, which GitHub ends after an hour, is the
  * only GitHub credential the host ever sends. The key never leaves the host.
  */
 
 export type GithubApp = {
   appId: number;
+  /** The user or organization that owns it: the only account it can be installed on. */
+  owner: string;
   clientId: string;
   slug: string;
   name: string;
@@ -18,8 +21,14 @@ export type GithubApp = {
   createdAt: number;
 };
 
-/** What a device may see of the app. */
-export type GithubAppView = { appId: number; slug: string; name: string; htmlUrl: string; installUrl: string };
+/** What a device may see of an app. */
+export type GithubAppView = { appId: number; owner: string; slug: string; name: string; htmlUrl: string; installUrl: string };
+
+/** A repo of a cloud workspace that no app reaches, and why. */
+export type GithubGap = { repo: string; owner: string; reason: 'no-app' | 'not-installed'; installUrl?: string };
+export type GithubView = { apps: GithubAppView[]; missing: GithubGap[] };
+
+export const ownerOf = (repo: string): string => repo.split('/')[0]!;
 
 /** Where GitHub is. Tests point both at a fake. */
 export type GithubUpstream = {
@@ -27,9 +36,11 @@ export type GithubUpstream = {
   api: string;
   /** The git smart-HTTP origin. */
   git: string;
+  /** The origin of GitHub's other hosts (codeload, raw files, release downloads). */
+  other(host: string): string;
 };
 
-export const GITHUB_UPSTREAM: GithubUpstream = { api: 'https://api.github.com', git: 'https://github.com' };
+export const GITHUB_UPSTREAM: GithubUpstream = { api: 'https://api.github.com', git: 'https://github.com', other: (host) => `https://${host}` };
 
 /**
  * What the app asks for, at registration and in every installation token.
@@ -51,7 +62,7 @@ export const USER_AGENT = 'sideboard-cloud-host';
 const TOKEN_MARGIN_MS = 5 * 60_000;
 
 export function appView(app: GithubApp): GithubAppView {
-  return { appId: app.appId, slug: app.slug, name: app.name, htmlUrl: app.htmlUrl, installUrl: `https://github.com/apps/${encodeURIComponent(app.slug)}/installations/new` };
+  return { appId: app.appId, owner: app.owner, slug: app.slug, name: app.name, htmlUrl: app.htmlUrl, installUrl: `https://github.com/apps/${encodeURIComponent(app.slug)}/installations/new` };
 }
 
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
@@ -79,18 +90,27 @@ export async function convertManifest(upstream: GithubUpstream, code: string, no
   if (!res.ok) throw new Error(`GitHub refused the app code (${res.status}). The code lasts one hour and works once.`);
   const body = (await res.json()) as Record<string, unknown>;
   const { id, slug, client_id: clientId, pem, html_url: htmlUrl, name } = body;
+  const owner = (body.owner as { login?: unknown } | null | undefined)?.login;
   if (typeof id !== 'number' || typeof slug !== 'string' || typeof pem !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(slug)) throw new Error('GitHub’s answer did not describe an app');
+  if (typeof owner !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(owner)) throw new Error('GitHub’s answer did not say who owns the app');
   createPrivateKey(pem); // a key we cannot sign with is refused now, not at the first push
   // client_secret and webhook_secret are not kept: nothing here signs anyone in or receives webhooks.
-  return { appId: id, slug, pem, clientId: typeof clientId === 'string' ? clientId : '', name: typeof name === 'string' ? name.slice(0, 100) : slug, htmlUrl: typeof htmlUrl === 'string' ? htmlUrl.slice(0, 300) : '', createdAt: now };
+  return { appId: id, owner, slug, pem, clientId: typeof clientId === 'string' ? clientId : '', name: typeof name === 'string' ? name.slice(0, 100) : slug, htmlUrl: typeof htmlUrl === 'string' ? htmlUrl.slice(0, 300) : '', createdAt: now };
 }
 
-export class NotInstalledError extends Error {
-  constructor(
-    readonly repo: string,
-    installUrl: string,
-  ) {
-    super(`the GitHub App is not installed on ${repo}. Install it at ${installUrl}`);
+/** No app reaches the repo: a public one still reads anonymously, and nothing is written. */
+export class Unavailable extends Error {}
+
+export class NoAppError extends Unavailable {
+  constructor(repo: string) {
+    const owner = ownerOf(repo);
+    super(`${repo} has no GitHub App: none of yours belongs to ${owner}. On your Mac: Settings → Cloud → GitHub, press Create GitHub App for ${owner}`);
+  }
+}
+
+export class NotInstalledError extends Unavailable {
+  constructor(repo: string, installUrl: string) {
+    super(`the GitHub App for ${ownerOf(repo)} is not installed on ${repo}. Install it at ${installUrl}`);
   }
 }
 
@@ -100,9 +120,11 @@ type Cached = { token: string; expiresAt: number };
 export class InstallationTokens {
   private readonly cache = new Map<string, Cached>();
   private epoch = 0;
+  /** Repos (lower case) whose app GitHub last said is not installed on them. */
+  readonly uninstalled = new Set<string>();
 
   constructor(
-    private readonly app: () => GithubApp | null,
+    private readonly app: (owner: string) => GithubApp | null,
     private readonly upstream: () => GithubUpstream,
     private readonly now: () => number,
     private readonly audit: (event: string, data: Record<string, string | number>) => void,
@@ -110,8 +132,8 @@ export class InstallationTokens {
 
   /** A token for exactly this repo, or an error that says what the person has to do. */
   async forRepo(repo: string): Promise<string> {
-    const app = this.app();
-    if (!app) throw new Error('this cloud has no GitHub App yet. On your Mac: Settings → Cloud → Create GitHub App');
+    const app = this.app(ownerOf(repo));
+    if (!app) throw new NoAppError(repo);
     const key = `${app.appId}:${repo.toLowerCase()}`;
     const hit = this.cache.get(key);
     if (hit && hit.expiresAt - TOKEN_MARGIN_MS > this.now()) return hit.token;
@@ -120,7 +142,10 @@ export class InstallationTokens {
     const [owner, name] = repo.split('/') as [string, string];
     const headers = githubHeaders(`Bearer ${appJwt(app, this.now())}`);
     const found = await fetch(`${api}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`, { headers, redirect: 'error', signal: AbortSignal.timeout(20_000) });
-    if (found.status === 404) throw new NotInstalledError(repo, appView(app).installUrl);
+    if (found.status === 404) {
+      this.uninstalled.add(repo.toLowerCase());
+      throw new NotInstalledError(repo, appView(app).installUrl);
+    }
     if (!found.ok) throw new Error(`GitHub did not name an installation for ${repo} (${found.status})`);
     const installation = (await found.json()) as { id?: unknown };
     if (typeof installation.id !== 'number') throw new Error(`GitHub did not name an installation for ${repo}`);
@@ -139,15 +164,17 @@ export class InstallationTokens {
     // A Lock or a removed app during the calls above: the token is not kept or used.
     if (epoch !== this.epoch) throw new Error('GitHub access was withdrawn while the token was being made');
     this.cache.set(key, { token: body.token, expiresAt });
+    this.uninstalled.delete(repo.toLowerCase());
     this.audit('github-token', { repo, app: app.appId, until: expiresAt });
     return body.token;
   }
 
-  /** Lock, or the app removed: forget every token, and end each at GitHub (best effort). */
+  /** Lock, or an app changed: forget every token, and end each at GitHub (best effort). */
   async dropAll(): Promise<void> {
     this.epoch++;
     const tokens = [...this.cache.values()].map((c) => c.token);
     this.cache.clear();
+    this.uninstalled.clear();
     const { api } = this.upstream();
     await Promise.allSettled(
       tokens.map((token) => fetch(`${api}/installation/token`, { method: 'DELETE', headers: githubHeaders(`Bearer ${token}`), redirect: 'error', signal: AbortSignal.timeout(5000) })),

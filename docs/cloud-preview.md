@@ -11,7 +11,7 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 - **Sideboard signed in under Settings → Remote.** The cloud host enrolls on that account and talks to your devices through its relay, end to end encrypted.
 - **The `sideboard` CLI:** `npm i -g @sideboard-ai/cli`, at the same version as Sideboard.app.
 - **A spend-capped Anthropic API key used only for the cloud.** Make a separate key in an Anthropic Console workspace with a monthly limit. Do not reuse the key this Mac uses. Signing in with a Claude plan inside a cloud workspace is not supported. An OpenAI project key with a hard limit works the same way for Codex.
-- **A GitHub account that can own an App** and install it on the repos you want in the cloud. No GitHub token is needed. See [Connect GitHub](#connect-github).
+- **A GitHub account that can own an App** and install it on the repos you want in the cloud (for an organization's repos, the right to create an App in it). No GitHub token is needed. See [Connect GitHub](#connect-github).
 - **Docker**, while the preview builds its own workspace and host bundles (below).
 
 ## Turn it on
@@ -67,14 +67,16 @@ Settings → Advanced → **Cloud workspaces (preview)**. It is off by default. 
 
 ## Connect GitHub
 
-Cloud agents reach GitHub through a GitHub App that you own. Your own GitHub sign-in and tokens stay on this Mac.
+Cloud agents reach GitHub through GitHub Apps that you own. Your own GitHub sign-in stays on this Mac.
 
-1. **Settings → Cloud → GitHub → Create GitHub App.** Leave **Organization** blank if the repos are yours. For an organization's repos, type its name: a private App can be installed only on the account that owns it.
+A private App can be [installed only on the account that owns it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private), so you need **one App per owner**: one for your account, and one for each organization whose repos the cloud works on. Settings → Cloud → GitHub names every cloud repo that has no App, with a button that creates the right one.
+
+1. **Settings → Cloud → GitHub → Create GitHub App.** Leave **Organization** blank if the repos are yours. For an organization's repos, type its name. GitHub lets you create it only if you may create Apps in that organization; otherwise ask an owner of it.
 2. **On GitHub, press Create GitHub App.** GitHub already has the name and permissions filled in. Your browser may ask you to sign in first.
 3. **GitHub then asks where to install it.** Choose **Only select repositories**, pick the repos the cloud works on, and press **Install**. To add one later, use **Choose repositories** on the same card.
 4. **Protect your default branch** on GitHub, requiring a pull request and a review. This covers what Sideboard cannot see, such as a CI job or a bot that merges by itself.
 
-The App's private key is made for your cloud host and stays there. A workspace gets a placeholder; the host swaps it for a one-hour token for that workspace's repo only.
+Each App's private key is made for your cloud host and stays there. A workspace gets a placeholder; the host swaps it for a one-hour token for that workspace's repo only.
 
 **What a cloud agent can do with it:** clone, push branches, open and comment on pull requests and issues, and read checks. It can read other public repos, and write to none of them.
 
@@ -87,9 +89,11 @@ The App's private key is made for your cloud host and stays there. A workspace g
 
 A public repo reads without the App. Cloning a private repo, and any push, needs it.
 
+**No other GitHub credential works in the cloud.** A token of yours in a `.env` file or a key can sit in a workspace, but the cloud refuses any request to GitHub that carries it, so it cannot merge around your approval. The one thing this takes away: private GitHub Packages that your own token would install on the Mac do not install in the cloud.
+
 **If you used an earlier preview with a `GH_TOKEN`:** revoke it under Settings → Remote → Cloud, and delete the token on GitHub.
 
-**To disconnect,** use **Remove** on the card, then delete the App on GitHub (Settings → Developer settings → GitHub Apps).
+**To disconnect,** use **Remove** beside the App, then delete it on GitHub (Settings → Developer settings → GitHub Apps, on the account or organization that owns it).
 
 ## Create a cloud workspace
 

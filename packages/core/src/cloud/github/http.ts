@@ -1,5 +1,6 @@
 import http, { type IncomingMessage, type OutgoingHttpHeaders } from 'node:http';
 import https from 'node:https';
+import { carriesGithubToken } from './credentials.js';
 
 /** The GitHub proxy's HTTP plumbing (proxy.ts): what is read from a workspace's request and what is carried on. */
 
@@ -34,6 +35,22 @@ export function presented(req: IncomingMessage): string | null {
     return pass || (user === 'x-access-token' || !user ? null : user);
   }
   return /^(?:Bearer|token)\s+(\S+)$/i.exec(header)?.[1] ?? header;
+}
+
+/**
+ * A GitHub credential a request carries other than as the launch's placeholder:
+ * a cookie, or a token in its address, a header, or either half of Basic. The
+ * checkout may hold the person's own token (an env file): wherever an agent
+ * puts it, it goes no further (§2.5).
+ */
+export function otherCredential(req: IncomingMessage): string | null {
+  if (req.headers.cookie) return 'a cookie (a web sign-in)';
+  const spots = [(req.url ?? '').replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))];
+  for (const [name, value] of Object.entries(req.headers)) {
+    const basic = name === 'authorization' ? /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(String(value).trim())?.[1] : undefined;
+    spots.push(basic ? Buffer.from(basic, 'base64').toString('utf8') : String(value));
+  }
+  return spots.some(carriesGithubToken) ? 'a GitHub token of your own' : null;
 }
 
 export function readBody(req: IncomingMessage, max: number): Promise<Buffer> {

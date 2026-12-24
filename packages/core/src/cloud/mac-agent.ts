@@ -1,4 +1,4 @@
-import { macGithubApp } from './mac-github.js';
+import { githubGapNote, macGithubApp } from './mac-github.js';
 import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { cloudWorkspacesEnabled } from './cloud-create.js';
@@ -364,7 +364,8 @@ export class MacCloudAgent {
     if (this.client.hold) return { ok: false, reason: 'Your cloud host is waiting for one of your devices.' };
     const done = await createCloudWorkspace(this.client, { ...spec, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
     if (done.view === 'applied' && done.workspaceId) {
-      const note = await limitNewWorkspaces(this.dir, this.mac, done.machineId); // its spend limit before its first turn: the host cannot set one (§21.9)
+      const limit = await limitNewWorkspaces(this.dir, this.mac, done.machineId); // its spend limit before its first turn: the host cannot set one (§21.9)
+      const note = [limit, await githubGapNote(this.client, spec.repo)].filter(Boolean).join(' '); // said before the agent finds out
       if (opts.prompt) await workspaceOp(this.client, done.workspaceId, 'send', { chatId: 'main', text: opts.prompt, title: spec.title }); // the first send, through the outbox
       return { ok: true, workspaceId: done.workspaceId, ...(note ? { note } : {}) };
     }

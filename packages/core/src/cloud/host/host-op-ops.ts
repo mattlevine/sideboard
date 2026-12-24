@@ -142,10 +142,10 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     return;
   }
   if (kind === 'github-app') {
-    // S4: the owner Mac registers or removes the person's GitHub App. The code is converted here, so the key only ever exists here.
+    // S4: the owner Mac registers or removes one of the person's GitHub Apps, by owner. The code is converted here, so the key only ever exists here.
     if (row.client !== host.state.owner) return refuse('only the owner Mac sets up the GitHub App');
     const { code, remove } = (payload ?? {}) as { code?: unknown; remove?: unknown };
-    const change = remove === true ? host.github.remove().then(() => ({})) : typeof code === 'string' ? host.github.register(code).then((app) => ({ app })) : null;
+    const change = typeof remove === 'string' ? host.github.remove(remove).then(() => ({})) : typeof code === 'string' ? host.github.register(code).then((app) => ({ app })) : null;
     if (!change) return refuse('invalid github-app');
     const finish = (state: 'applied' | 'refused', outcome: Record<string, unknown>) => {
       const receipt: Receipt = { opId, fp, owner: 'host', state, outcome, at };

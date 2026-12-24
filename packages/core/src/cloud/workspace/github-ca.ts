@@ -1,17 +1,17 @@
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { GITHUB_HOSTS } from './wire.js';
+import { GITHUB_DOMAINS } from './wire.js';
 
 /**
- * The certificate the egress proxy shows for github.com and api.github.com
- * (docs/system/self-hosted-cloud.md §2.5, S4). Made at each start in uid
- * `egress`, which alone holds its keys; only the CA's certificate is written
- * out, for the agent's tools to trust. The CA is name-constrained to
- * github.com, and is trusted only inside this machine.
+ * The certificates the egress proxy shows for GitHub's hosts
+ * (docs/system/self-hosted-cloud.md §2.5, S4). The CA is made at each start in
+ * uid `egress`, which alone holds its keys; only its certificate is written
+ * out, for the agent's tools to trust. It is name-constrained to GitHub's
+ * domains, and is trusted only inside this machine.
  */
 
-export type GithubTls = { ca: string; cert: string; key: string };
+export type GithubTls = { ca: string; key: string; issue(host: string): string };
 
 function derLength(n: number): Buffer {
   if (n < 0x80) return Buffer.from([n]);
@@ -72,27 +72,43 @@ export function githubTls(now: number = Date.now()): GithubTls {
     extensions: [
       extension('551d13', seq(TRUE, tlv(0x02, Buffer.from([0]))), true), // CA, no intermediates
       extension('551d0f', bits(Buffer.from([0x06]), 1), true), // keyCertSign, cRLSign
-      extension('551d1e', seq(tlv(0xa0, seq(dnsName('github.com')))), true), // name constraints: github.com and below
+      extension('551d1e', seq(tlv(0xa0, ...GITHUB_DOMAINS.map((d) => seq(dnsName(d))))), true), // name constraints: GitHub's domains and below
       skid(ca.id),
       akid,
     ],
   });
-  const cert = certificate({
-    subject: name(GITHUB_HOSTS[0]),
-    issuer: caName,
-    spki: leaf.spki,
-    signer: ca.privateKey,
-    now,
-    extensions: [
-      extension('551d13', seq(), true),
-      extension('551d0f', bits(Buffer.from([0x80]), 7), true), // digitalSignature
-      extension('551d25', seq(oid('2b06010505070301'))), // serverAuth
-      extension('551d11', seq(...GITHUB_HOSTS.map(dnsName))),
-      skid(leaf.id),
-      akid,
-    ],
-  });
-  return { ca: caCert, cert, key: leaf.privateKey.export({ format: 'pem', type: 'pkcs8' }) as string };
+  const key = leaf.privateKey.export({ format: 'pem', type: 'pkcs8' }) as string;
+  const issued = new Map<string, string>();
+  return {
+    ca: caCert,
+    key,
+    /** A certificate for one name, made the first time a client asks for it. */
+    issue(host: string): string {
+      let cert = issued.get(host);
+      if (!cert) {
+        // A wildcard allowlist entry lets an agent make up names without end.
+        if (issued.size >= 200) issued.clear();
+        cert = certificate({
+          // A common name holds 64 characters; the name clients check is the alternative name below.
+          subject: name(host.slice(0, 64)),
+          issuer: caName,
+          spki: leaf.spki,
+          signer: ca.privateKey,
+          now,
+          extensions: [
+            extension('551d13', seq(), true),
+            extension('551d0f', bits(Buffer.from([0x80]), 7), true), // digitalSignature
+            extension('551d25', seq(oid('2b06010505070301'))), // serverAuth
+            extension('551d11', seq(dnsName(host))),
+            skid(leaf.id),
+            akid,
+          ],
+        });
+        issued.set(host, cert);
+      }
+      return cert;
+    },
+  };
 }
 
 export const SYSTEM_CA_BUNDLE = '/etc/ssl/certs/ca-certificates.crt';
@@ -150,5 +166,6 @@ export function githubTrustEnv(dir: string): Record<string, string> {
     CURL_CA_BUNDLE: files.bundle,
     REQUESTS_CA_BUNDLE: files.bundle,
     NODE_EXTRA_CA_CERTS: files.extra,
+    DENO_CERT: files.extra,
   };
 }

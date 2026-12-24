@@ -51,7 +51,7 @@ export type HostOpContext = {
   /** S3b: Settings → Cloud → Assistants (connector.ts). */
   readonly connector?: { view(): import('./connector.js').AssistantsView };
   /** S4: the person's GitHub App, without its key. */
-  readonly github?: { view(): import('../github/app.js').GithubAppView | null };
+  readonly github?: { view(): import('../github/app.js').GithubView };
 };
 
 function statusOf(ctx: HostOpContext): Record<string, unknown> {

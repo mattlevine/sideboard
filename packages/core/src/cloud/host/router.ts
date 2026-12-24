@@ -9,6 +9,7 @@ import { identityCertificate, peerIdentityKey } from '../identity-tls.js';
 import type { Admission } from './host-admission.js';
 import { LaunchBearers, machineTokenHash } from './launch-bearers.js';
 import {
+  isGithubHost,
   MACHINE_AUTH_SCHEME,
   MACHINE_HEADER,
   ROUTER_PORT,
@@ -60,8 +61,6 @@ export type MachineRecord = {
 export type ProxiedHandler = (req: IncomingMessage, res: ServerResponse, ctx: { binding: LaunchBinding; machine: MachineRecord; path: string }) => void;
 
 export type GithubHandler = (req: IncomingMessage, res: ServerResponse, ctx: { machine: MachineRecord; path: string }) => void;
-
-const GITHUB_HOSTS = new Set(['github.com', 'api.github.com']);
 
 export interface RouterHost {
   readonly identity: { secretKey: string; publicKey: string };
@@ -328,7 +327,7 @@ export class WorkspaceRouter {
     }
     if (route === 'launch-env') return this.onLaunchEnv(req, res, machine);
     const target = path.slice(ROUTES.inject.length);
-    if (this.mounts.github && GITHUB_HOSTS.has(target.split('/')[0]!)) {
+    if (this.mounts.github && isGithubHost(target.split('/')[0]!)) {
       delete req.headers[MACHINE_HEADER];
       this.mounts.github(req, res, { machine, path: target });
       return;

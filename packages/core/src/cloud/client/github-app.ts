@@ -1,19 +1,21 @@
-import type { GithubAppView } from '../github/app.js';
+import type { GithubAppView, GithubView } from '../github/app.js';
 import type { CloudClient } from './cloud-client.js';
 import { enqueue, sendOp, QueuedError } from './client-outbox.js';
 
-/** The person's GitHub App as the cloud host holds it (docs/system/self-hosted-cloud.md §2.5, S4): no key, ever. */
+/** One of the person's GitHub Apps as the cloud host holds it (docs/system/self-hosted-cloud.md §2.5, S4): no key, ever. */
 export type CloudGithubApp = GithubAppView;
+/** `supported: false` from a host deployed before S4. */
+export type CloudGithub = GithubView & { supported: boolean };
 
-/** Null without a session; `supported: false` from a host deployed before S4. */
-export async function readGithubApp(client: CloudClient | null): Promise<{ supported: boolean; app: CloudGithubApp | null } | null> {
+/** Null without a session. */
+export async function readGithubApp(client: CloudClient | null): Promise<CloudGithub | null> {
   if (!client?.role) return null;
-  const status = await client.request({ type: 'status' }, ['status']);
-  return { supported: status.github !== undefined, app: (status.github as CloudGithubApp | null | undefined) ?? null };
+  const view = (await client.request({ type: 'status' }, ['status'])).github as GithubView | undefined;
+  return { supported: view !== undefined, apps: view?.apps ?? [], missing: view?.missing ?? [] };
 }
 
-/** The owner Mac hands the host a manifest `code` (the host converts it), or has it forget the app. */
-export async function changeGithubApp(client: CloudClient | null, change: { code: string } | { remove: true }): Promise<{ ok: boolean; message: string; app?: CloudGithubApp }> {
+/** The owner Mac hands the host a manifest `code` (the host converts it), or has it forget an owner's app. */
+export async function changeGithubApp(client: CloudClient | null, change: { code: string } | { remove: string }): Promise<{ ok: boolean; message: string; app?: CloudGithubApp }> {
   if (!client?.role) return { ok: false, message: 'Your cloud host is not connected.' };
   const item = enqueue(client, 'github-app', change);
   try {

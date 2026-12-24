@@ -68,10 +68,10 @@ export type VaultMcp = { grants?: Record<string, HostMcpGrant>; policy?: CloudMc
 
 /**
  * `receipts` holds the receipts of vault operations, so effect and receipt are
- * one sealed write. `mcp` is the broker's state (S3), and `github` the person's
+ * one sealed write. `mcp` is the broker's state (S3), and `githubApps` the person's
  * GitHub App with its private key (S4), sealed with the rest.
  */
-export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt>; mcp?: VaultMcp; github?: GithubApp };
+export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt>; mcp?: VaultMcp; githubApps?: GithubApp[] };
 
 export const IDENTITY_PUB = 'identity.pub';
 

@@ -30,13 +30,15 @@ import { startWorkspaces } from './workspace-stack.js';
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function startGithubEnv(opts: { askMs?: number; items?: PushItem[]; app?: boolean; publicRepos?: string[]; beforeForward?: () => Promise<void> } = {}) {
-  const fake = await startFakeGithub(undefined, opts.publicRepos ? { publicRepos: opts.publicRepos } : {});
+export async function startGithubEnv(opts: { askMs?: number; items?: PushItem[]; app?: boolean; publicRepos?: string[]; repos?: string[]; organizations?: string[]; beforeForward?: () => Promise<void> } = {}) {
+  const fake = await startFakeGithub(opts.repos, { publicRepos: opts.publicRepos ?? [], organizations: opts.organizations ?? [] });
   const clock = { skew: 0 };
   const stack = await startCloudStack();
   const hooks = { beforeForward: opts.beforeForward };
   /** What the machines' egress proxies refused themselves. */
   const egressRefused: string[] = [];
+  /** Names the egress proxies looked up, which they do only to carry a connection past the cloud host. */
+  const carriedDirect: string[] = [];
   await stack.startHost({
     now: () => Date.now() + clock.skew,
     github: { upstream: fake.upstream, ...(opts.askMs ? { askMs: opts.askMs } : {}), beforeForward: async () => hooks.beforeForward?.() },
@@ -56,9 +58,9 @@ export async function startGithubEnv(opts: { askMs?: number; items?: PushItem[];
   const cleanup: (() => Promise<unknown> | unknown)[] = [];
 
   /** A machine with its egress proxy, and the CONNECT proxy its "agent" reaches GitHub through. */
-  async function machine(input: { project?: string; repo?: string; workspaceId?: string; harness?: Parameters<typeof workspaces.machine>[0]['harness']; clone?: boolean } = {}) {
+  async function machine(input: { project?: string; repo?: string; workspaceId?: string; harness?: Parameters<typeof workspaces.machine>[0]['harness']; clone?: boolean; allow?: string[] } = {}) {
     const minted = newMachineToken();
-    const egress = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, allow: () => buildAllowlist('claude', []), resolve: async () => [], router: workspaces.target, machineToken: minted.token, github: tls, onDecision: (d) => void (d.allowed || egressRefused.push(d.reason)) });
+    const egress = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, allow: () => buildAllowlist('claude', input.allow ?? []), resolve: async (host) => (carriedDirect.push(host), []), router: workspaces.target, machineToken: minted.token, github: tls, onDecision: (d) => void (d.allowed || egressRefused.push(d.reason)) });
     const connect = http.createServer();
     connect.on('connect', (req, client, head) => {
       // Only the two names the stub would send to the proxy.
@@ -154,7 +156,7 @@ export async function startGithubEnv(opts: { askMs?: number; items?: PushItem[];
         req.end(text);
       });
 
-    return { workspaceId: m.workspaceId, token: m.token, machine: m, launch, agentEnv, run, request, proxyUrl };
+    return { workspaceId: m.workspaceId, token: m.token, machine: m, launch, agentEnv, run, request, proxyUrl, tlsPort: egress.tlsPort, httpPort: egress.httpPort };
   }
 
   /** The phone's open merge card (it catches up from the journal). */
@@ -183,6 +185,7 @@ export async function startGithubEnv(opts: { askMs?: number; items?: PushItem[];
     audits,
     refusals,
     egressRefused,
+    carriedDirect,
     clock,
     hooks,
     dir,

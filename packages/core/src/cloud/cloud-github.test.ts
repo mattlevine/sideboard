@@ -1,10 +1,13 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { changeGithubApp, readGithubApp } from './client/github-app.js';
 import { workspaceOp, type PushItem } from './client/client-flows.js';
 import { generateSigningKeyPair } from './keys.js';
-import { createGithubAppInBrowser } from './mac-github.js';
+import { createGithubAppInBrowser, githubGapNote } from './mac-github.js';
+import { isGithubHost } from './workspace/wire.js';
 import { canary, until } from './testing/cloud-stack.js';
 import { startGithubEnv, sleep, type GithubEnv } from './testing/github-env.js';
 import { askOf, present, signAnswer } from './testing/mcp-env.js';
@@ -53,12 +56,12 @@ async function setup(opts: Parameters<typeof startGithubEnv>[0] = {}) {
 describe('the person’s GitHub App (S4)', () => {
   it('is converted on the cloud host: the private key is never in a status, the audit log, the relay or a device', async () => {
     env = await startGithubEnv({ app: false });
-    expect(await readGithubApp(env.mac)).toEqual({ supported: true, app: null });
+    expect(await readGithubApp(env.mac)).toEqual({ supported: true, apps: [], missing: [] });
     const code = env.fake.code();
     // A phone is not the owner Mac.
     expect(await changeGithubApp(env.phone, { code })).toMatchObject({ ok: false, message: expect.stringContaining('only the owner Mac') });
     const made = await changeGithubApp(env.mac, { code });
-    expect(made).toMatchObject({ ok: true, app: { slug: 'sideboard-cloud-test', installUrl: 'https://github.com/apps/sideboard-cloud-test/installations/new' } });
+    expect(made).toMatchObject({ ok: true, app: { owner: 'owner', slug: 'sideboard-cloud-test', installUrl: 'https://github.com/apps/sideboard-cloud-test/installations/new' } });
     const secrets = [env.fake.app.pem.split('\n')[1]!, 'fake-client-secret', 'fake-webhook-secret'];
     const seen = JSON.stringify([await readGithubApp(env.phone), made, env.stack.host.store.audit(), env.stack.relayLog, env.mac.state, env.phone.state]);
     for (const s of secrets) expect(seen).not.toContain(s);
@@ -67,36 +70,90 @@ describe('the person’s GitHub App (S4)', () => {
     for (const s of secrets) expect(onDisk).not.toContain(s);
     // A code works once.
     expect(await changeGithubApp(env.mac, { code })).toMatchObject({ ok: false });
-    expect(await changeGithubApp(env.mac, { remove: true })).toMatchObject({ ok: true });
-    expect(await readGithubApp(env.mac)).toEqual({ supported: true, app: null });
+    expect(await changeGithubApp(env.mac, { remove: 'Owner' })).toMatchObject({ ok: true });
+    expect(await readGithubApp(env.mac)).toEqual({ supported: true, apps: [], missing: [] });
   }, 30_000);
 
   it('is made from Settings on the Mac: a loopback form for GitHub, and only GitHub’s own redirect back is taken', async () => {
-    env = await startGithubEnv({ app: false });
-    let opened = '';
-    const flow = createGithubAppInBrowser({ client: env.mac, openUrl: (url) => void (opened = url), organization: 'acme' });
-    await until(() => opened !== '', 5000, 'the browser');
-    expect(opened).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/start$/);
-    const form = await (await fetch(opened)).text();
-    const action = /action="([^"]+)"/.exec(form)![1]!;
+    env = await startGithubEnv({ app: false, organizations: ['acme'] });
+    const client = env.mac;
+    const githubApi = env.fake.url;
+    /** Start the flow for an account, and read the form the browser would post. */
+    const start = async (owner: string) => {
+      let opened = '';
+      const flow = createGithubAppInBrowser({ client, githubApi, owner, openUrl: (url) => void (opened = url) });
+      await until(() => opened !== '', 5000, 'the browser');
+      expect(opened).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/start$/);
+      const form = await (await fetch(opened)).text();
+      const action = /action="([^"]+)"/.exec(form)![1]!;
+      const manifest = JSON.parse(/name="manifest" value="([^"]+)"/.exec(form)![1]!.replace(/&quot;/g, '"')) as Record<string, unknown>;
+      return { flow, action, manifest, back: manifest.redirect_url as string, state: new URL(action).searchParams.get('state')! };
+    };
+    // A personal account’s app is registered on one page, an organization’s on its own.
+    const personal = await start('owner');
+    expect(personal.action).toMatch(/^https:\/\/github\.com\/settings\/apps\/new\?state=[0-9a-f]{32}$/);
+    const { flow, action, manifest, back, state } = await start('acme');
+    expect(await personal.flow).toMatchObject({ ok: false }); // a second start ends the first
     expect(action).toMatch(/^https:\/\/github\.com\/organizations\/acme\/settings\/apps\/new\?state=[0-9a-f]{32}$/);
-    const manifest = JSON.parse(/name="manifest" value="([^"]+)"/.exec(form)![1]!.replace(/&quot;/g, '"')) as Record<string, unknown>;
     expect(manifest).toMatchObject({ public: false, default_events: [], default_permissions: { contents: 'write', pull_requests: 'write' } });
     expect(manifest.default_permissions).not.toHaveProperty('workflows');
     expect(manifest).not.toHaveProperty('hook_attributes');
 
-    const back = manifest.redirect_url as string;
-    const state = new URL(action).searchParams.get('state')!;
-    const code = env.fake.code();
+    const code = env.fake.code('acme');
     expect((await fetch(`${back}?code=${code}&state=wrong`, { redirect: 'manual' })).status).toBe(400);
     expect((await fetch(new URL('/done', back), { redirect: 'manual' })).status).toBe(404);
     const done = await fetch(`${back}?code=${code}&state=${state}`, { redirect: 'manual' });
     expect(done.status).toBe(302);
-    expect(done.headers.get('location')).toBe('https://github.com/apps/sideboard-cloud-test/installations/new');
-    expect(await flow).toMatchObject({ ok: true });
-    expect(await readGithubApp(env.mac)).toMatchObject({ app: { slug: 'sideboard-cloud-test' } });
-    expect(await createGithubAppInBrowser({ client: env.mac, openUrl: () => {}, organization: 'no/such' })).toMatchObject({ ok: false });
+    expect(done.headers.get('location')).toBe('https://github.com/apps/sideboard-cloud-acme/installations/new');
+    expect(await flow).toMatchObject({ ok: true, message: expect.stringContaining('created for acme') });
+    expect(await readGithubApp(env.mac)).toMatchObject({ apps: [{ owner: 'acme', slug: 'sideboard-cloud-acme' }] });
+
+    // The browser was signed in as someone else: the app is theirs, and the person is told.
+    const other = await start('acme');
+    await fetch(`${other.back}?code=${env.fake.code('owner')}&state=${other.state}`, { redirect: 'manual' });
+    expect(await other.flow).toMatchObject({ ok: true, message: expect.stringContaining('under owner, not acme') });
+
+    for (const [name, said] of [['no/such', 'not a GitHub account name'], ['nobody-here', 'no account named nobody-here']] as const) {
+      expect(await createGithubAppInBrowser({ client, githubApi, owner: name, openUrl: () => {} })).toMatchObject({ ok: false, message: expect.stringContaining(said) });
+    }
   }, 30_000);
+
+  it('is one per owner: each repo is reached with its own owner’s app, and a repo with none is named', async () => {
+    env = await startGithubEnv({ app: false, repos: ['owner/repo', 'acme/site'], organizations: ['acme'] });
+    const mine = await env.machine();
+    const theirs = await env.machine({ project: '/repo/b', repo: 'acme/site' });
+    const gaps = async () => (await readGithubApp(env!.mac))!.missing;
+    expect(await gaps()).toEqual(expect.arrayContaining([{ repo: 'owner/repo', owner: 'owner', reason: 'no-app' }, { repo: 'acme/site', owner: 'acme', reason: 'no-app' }]));
+
+    expect((await changeGithubApp(env.mac, { code: env.fake.code('owner') })).ok).toBe(true);
+    expect(await gaps()).toEqual([{ repo: 'acme/site', owner: 'acme', reason: 'no-app' }]);
+    expect(await githubGapNote(env.mac, 'Acme/Site')).toContain('acme/site has no GitHub App');
+    expect(await githubGapNote(env.mac, 'owner/repo')).toBeUndefined();
+    const launch = await theirs.launch();
+    const open = () => theirs.request('POST', '/repos/acme/site/pulls', { token: launch.token, body: { head: 'x', base: 'main', title: 't' } });
+    expect(await open()).toMatchObject({ status: 403, body: { message: expect.stringContaining('acme/site has no GitHub App') } });
+    expect(env.fake.tokens.size).toBe(0); // the other owner’s app is never tried
+
+    expect((await changeGithubApp(env.mac, { code: env.fake.code('acme') })).ok).toBe(true);
+    expect(await gaps()).toEqual([]);
+    env.fake.installed.delete('acme/site');
+    expect(await open()).toMatchObject({ status: 403 });
+    expect(await gaps()).toEqual([{ repo: 'acme/site', owner: 'acme', reason: 'not-installed', installUrl: 'https://github.com/apps/sideboard-cloud-acme/installations/new' }]);
+    env.fake.installed.add('acme/site');
+    const push = 'git checkout -qb feature && echo hi > f && git add f && git commit -qm f && git push -q origin feature';
+    for (const [m, l, repo, dir] of [[theirs, launch, 'acme/site', 'site'], [mine, await mine.launch(), 'owner/repo', 'repo']] as const) {
+      expect(await m.run(l.env, env.dir, 'git', 'clone', '-q', `https://github.com/${repo}.git`, dir)).toMatchObject({ code: 0 });
+      expect(await m.run(l.env, join(env.dir, dir), 'sh', '-c', push)).toMatchObject({ code: 0 });
+      expect(env.fake.sha(repo, 'feature')).toBeTruthy();
+    }
+    expect(await gaps()).toEqual([]);
+    expect([...env.fake.tokens.values()].map((t) => t.repo).sort()).toEqual(['acme/site', 'owner/repo']);
+    expect(env.audits('github-token').map((a) => [a.data.repo, a.data.app]).sort()).toEqual([['acme/site', env.fake.appFor('acme').id], ['owner/repo', env.fake.appFor('owner').id]]);
+
+    // Removing one owner’s app leaves the other’s.
+    expect(await changeGithubApp(env.mac, { remove: 'acme' })).toMatchObject({ ok: true });
+    expect(await readGithubApp(env.mac)).toMatchObject({ apps: [{ owner: 'owner' }], missing: [{ repo: 'acme/site', reason: 'no-app' }] });
+  }, 60_000);
 
   it('without one, or without it installed, a public repo still reads and a write says what to do', async () => {
     const { env, m, launch } = await setup({ app: false, publicRepos: ['owner/repo'] });
@@ -469,5 +526,107 @@ describe('S4: no GitHub credential of the person’s reaches a workspace', () =>
       const text = readFileSync(file, 'latin1');
       for (const t of [...tokens, 'ghs_fake_']) expect(text.includes(t), file).toBe(false);
     }
+  }, 60_000);
+});
+
+/**
+ * An env file reaches a workspace whole (§25.5) and may hold the person's own
+ * token, which could merge with no approval. Here the fake GitHub takes such a
+ * token for full access, so any route that carried it would show.
+ */
+describe('S4: no GitHub credential but the App’s gets through, on any route (SP check S4-4, fake github)', () => {
+  it('refuses the person’s own token on every host, spelling, port and protocol of GitHub', async () => {
+    const { env, m, launch } = await setup();
+    const personal = `ghp_${'Personal0'.repeat(4)}`;
+    env.fake.tokens.set(personal, { repo: 'owner/repo', expiresAt: Number.MAX_SAFE_INTEGER });
+    const pr = env.fake.openPr({ head: 'feature' });
+    const sha = env.fake.sha('owner/repo', 'feature')!;
+    const main = env.fake.sha('owner/repo', 'main');
+    // Names beyond the default allowlist, as a project's egress_allow could add them.
+    const wide = await env.machine({ project: '/repo/b', workspaceId: 'ws_wide00000001', allow: ['ghcr.io', '*.github.com', 'api.githubcopilot.com', 'models.github.ai', 'pkg.githubusercontent.com'] });
+    const basic = (user: string, pass: string) => `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
+    const merge = (input: Parameters<typeof m.request>[2], path = MERGE_PATH(pr.number), on = m) => on.request('PUT', path, { body: { sha }, ...input }).then((r) => r.status);
+
+    // api.github.com, with the token wherever it can be put.
+    for (const authorization of [`token ${personal}`, `Bearer ${personal}`, basic('x-access-token', personal), basic(personal, ''), basic(personal, launch.token)]) {
+      expect(await merge({ headers: { authorization } }), authorization.slice(0, 6)).toBe(401);
+    }
+    expect(await merge({ token: launch.token, headers: { cookie: 'user_session=madeup' } })).toBe(401);
+    expect(await merge({ token: launch.token, headers: { 'x-token': personal } })).toBe(401);
+    expect(await merge({}, `${MERGE_PATH(pr.number)}?access_token=${personal}`)).toBe(401);
+    expect(await merge({ token: launch.token }, `${MERGE_PATH(pr.number)}?t=%67${personal.slice(1)}`)).toBe(401);
+    expect((await m.request('POST', '/graphql', { token: personal, body: { query: `mutation { mergePullRequest(input: { pullRequestId: "PR_${pr.number}", expectedHeadOid: "${sha}" }) { clientMutationId } }` } })).status).toBe(401);
+
+    // Other spellings of the name, and every other GitHub host.
+    const defaults = ['api.github.com.', 'api.github.com..', 'API.GitHub.com', 'github.com.', 'codeload.github.com', 'raw.githubusercontent.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'];
+    const added = ['uploads.github.com', 'ghcr.io', 'api.githubcopilot.com', 'models.github.ai', 'pkg.githubusercontent.com'];
+    for (const [on, hosts] of [[m, defaults], [wide, added]] as const) {
+      for (const host of hosts) {
+        // Status 0: the connection was not even made.
+        const status = (input: { headers?: Record<string, string> }) => on.request('PUT', MERGE_PATH(pr.number), { host, body: { sha }, ...input }).then((r) => r.status, () => 0);
+        expect([0, 401, 403], host).toContain(await status({ headers: { authorization: `token ${personal}` } }));
+        const read = await on.request('GET', '/x', { host, token: personal }).then((r) => r.status, () => 0);
+        expect([0, 401, 403], `GET ${host}`).toContain(read);
+      }
+    }
+    // One connection, one name: a GitHub download host does not front the API.
+    expect((await m.request('GET', '/user', { host: 'codeload.github.com', token: personal, headers: { host: 'api.github.com' } })).status).toBe(421);
+    // Plain HTTP to any of them, and SSH on 443.
+    for (const host of ['api.github.com', 'github.com.', 'raw.githubusercontent.com']) {
+      const status = await new Promise<number>((resolve, reject) => {
+        httpRequest({ host: '127.0.0.1', port: m.httpPort, method: 'PUT', path: MERGE_PATH(pr.number), agent: false, headers: { host, authorization: `token ${personal}` } }, (r) => resolve(r.statusCode ?? 0)).on('error', reject).end();
+      });
+      expect(status, `http ${host}`).toBe(403);
+    }
+    await new Promise<void>((resolve) => {
+      const ssh = connect(m.tlsPort, '127.0.0.1', () => ssh.write('SSH-2.0-OpenSSH\r\n'));
+      ssh.on('error', () => {});
+      ssh.on('close', () => resolve());
+      ssh.resume();
+    });
+
+    // git, as an env file or a remote URL would give it the token.
+    expect((await m.run(launch.env, env.dir, 'git', 'clone', '-q', 'https://github.com/owner/repo.git', 'co')).code).toBe(0);
+    const co = join(env.dir, 'co');
+    await m.run(launch.env, co, 'sh', '-c', 'git checkout -qb mine && git commit -q --allow-empty -m x');
+    const pushes: [Record<string, string>, string[]][] = [
+      [launch.env, ['push', `https://x-access-token:${personal}@github.com/owner/repo.git`, 'mine']],
+      [launch.env, ['push', `https://${personal}@github.com./owner/repo.git`, 'mine']],
+      [{ ...launch.env, GH_TOKEN: personal, GITHUB_TOKEN: personal }, ['push', 'origin', 'mine']],
+      [launch.env, ['-c', `http.extraHeader=Authorization: Basic ${Buffer.from(`x:${personal}`).toString('base64')}`, 'push', 'origin', 'mine']],
+      [launch.env, ['-c', `http.cookieFile=/dev/null`, '-c', `http.extraHeader=Cookie: t=${personal}`, 'push', 'origin', 'mine']],
+    ];
+    for (const [variables, args] of pushes) expect((await m.run(variables, co, 'git', ...args)).code, args.join(' ').replace(personal, '…')).not.toBe(0);
+
+    // Nothing carried it, nothing went around the cloud host, and nothing changed.
+    const seen = env.fake.requests.map((r) => {
+      const auth = /^Basic (.+)$/i.exec(r.authorization ?? '')?.[1];
+      return `${r.path} ${JSON.stringify(r.headers)} ${r.body} ${auth ? Buffer.from(auth, 'base64').toString() : ''}`;
+    });
+    expect(seen.filter((line) => line.includes(personal) || line.includes('user_session'))).toEqual([]);
+    expect(env.carriedDirect.filter(isGithubHost)).toEqual([]);
+    expect(env.fake.merges).toEqual([]);
+    expect(env.fake.sha('owner/repo', 'mine')).toBeNull();
+    expect(env.fake.sha('owner/repo', 'main')).toBe(main);
+    expect(env.refusals().filter((r) => r.includes('your own') || r.includes('cookie')).length).toBeGreaterThan(5);
+    // The same push with the launch's own credential goes through: the refusals above were about the token.
+    expect((await m.run(launch.env, co, 'git', 'push', '-q', 'origin', 'mine')).code).toBe(0);
+  }, 120_000);
+
+  it('still reads GitHub’s download hosts, with the App’s token for the workspace’s own files', async () => {
+    const { env, m, launch } = await setup();
+    const sent = () => env!.fake.requests.filter((r) => r.path.startsWith('/_host/')).map((r) => [r.path, (r.authorization ?? '').slice(0, 15)]);
+    await m.request('GET', '/other/lib/tar.gz/v1', { host: 'codeload.github.com' });
+    await m.request('GET', '/owner/repo/main/README.md', { host: 'raw.githubusercontent.com', token: launch.token });
+    await m.request('GET', '/other/lib/main/README.md', { host: 'raw.githubusercontent.com', token: launch.token });
+    await m.request('GET', '/asset/1?sig=abc%3D&jwt=x.y.z', { host: 'release-assets.githubusercontent.com' });
+    expect(sent()).toEqual([
+      ['/_host/codeload.github.com/other/lib/tar.gz/v1', ''],
+      ['/_host/raw.githubusercontent.com/owner/repo/main/README.md', 'token ghs_fake_'],
+      ['/_host/raw.githubusercontent.com/other/lib/main/README.md', ''],
+      ['/_host/release-assets.githubusercontent.com/asset/1?sig=abc%3D&jwt=x.y.z', ''],
+    ]);
+    expect((await m.request('POST', '/x', { host: 'uploads.github.com', token: launch.token }).then((r) => r.status, () => 0))).toBeOneOf([0, 403]);
+    expect(env.carriedDirect.filter(isGithubHost)).toEqual([]);
   }, 60_000);
 });

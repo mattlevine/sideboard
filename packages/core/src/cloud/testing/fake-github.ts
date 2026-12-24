@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { generateKeyPairSync, randomBytes, verify } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, verify, type KeyObject } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import http, { type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,18 +12,22 @@ import { Kind, parse, valueFromASTUntyped, type FieldNode, type OperationDefinit
  * §16 S4): the app manifest conversion, installation tokens (the JWT is
  * checked against the app's key), the few REST and GraphQL calls the proxy and
  * a merge make, and git smart HTTP through `git http-backend` on real bare
- * repositories. The app's key is made up here; nothing talks to github.com.
+ * repositories. There is one private app per owner, as on GitHub: it installs
+ * only on that owner's repositories. The apps' keys are made up here; nothing
+ * talks to github.com.
  */
 
 export type FakePr = { number: number; repo: string; title: string; head: string; base: string; state: 'open' | 'closed'; merged: boolean; autoMerge: boolean };
 
-export type FakeRequest = { method: string; path: string; authorization: string | null; body: string };
+export type FakeRequest = { method: string; path: string; authorization: string | null; headers: IncomingHttpHeaders; body: string };
+
+type FakeApp = { id: number; slug: string; name: string; client_id: string; pem: string; html_url: string; client_secret: string; webhook_secret: string; owner: { login: string }; publicKey: KeyObject };
 
 export type FakeGithub = Awaited<ReturnType<typeof startFakeGithub>>;
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 
-export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owner/other'], opts: { publicRepos?: string[] } = {}) {
+export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owner/other'], opts: { publicRepos?: string[]; organizations?: string[] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'fake-github-'));
   const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: gitEnv, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
   const bare = (repo: string) => join(root, `${repo}.git`);
@@ -39,9 +43,22 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
     git(seed, 'push', '-q', bare(repo), 'main');
   }
 
-  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const app = { id: 424242, slug: 'sideboard-cloud-test', name: 'Sideboard cloud test', client_id: 'Iv23testclient', pem: keys.privateKey.export({ type: 'pkcs1', format: 'pem' }) as string, html_url: 'https://github.com/apps/sideboard-cloud-test', client_secret: 'fake-client-secret', webhook_secret: 'fake-webhook-secret' };
-  const codes = new Set<string>();
+  const ownerOf = (repo: string) => repo.split('/')[0]!;
+  const accounts = new Set([...repoNames.map(ownerOf), ...(opts.organizations ?? [])]);
+  const apps = new Map<string, FakeApp>();
+  const makeApp = (owner: string): FakeApp => {
+    const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const n = apps.size;
+    const slug = n ? `sideboard-cloud-${owner}` : 'sideboard-cloud-test';
+    return { id: 424242 + n, slug, name: n ? `Sideboard cloud ${owner}` : 'Sideboard cloud test', client_id: n ? `Iv23testclient${n}` : 'Iv23testclient', pem: keys.privateKey.export({ type: 'pkcs1', format: 'pem' }) as string, html_url: `https://github.com/apps/${slug}`, client_secret: 'fake-client-secret', webhook_secret: 'fake-webhook-secret', owner: { login: owner }, publicKey: keys.publicKey };
+  };
+  const appFor = (owner: string): FakeApp => {
+    const app = apps.get(owner) ?? makeApp(owner);
+    apps.set(owner, app);
+    return app;
+  };
+  const app = appFor(ownerOf(repoNames[0]!));
+  const codes = new Map<string, FakeApp>();
   const installed = new Set(repoNames);
   const tokens = new Map<string, { repo: string; expiresAt: number }>();
   const requests: FakeRequest[] = [];
@@ -95,12 +112,15 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
     return t && t.expiresAt > state.now() ? t.repo : null;
   };
 
-  const validJwt = (authorization: string | null): boolean => {
+  /** The app a JWT is signed by, or null. */
+  const jwtApp = (authorization: string | null): FakeApp | null => {
     const jwt = /^Bearer (.+)$/.exec(authorization ?? '')?.[1]?.split('.');
-    if (!jwt || jwt.length !== 3) return false;
+    if (!jwt || jwt.length !== 3) return null;
     const claims = JSON.parse(Buffer.from(jwt[1]!, 'base64url').toString()) as { iss: string; exp: number; iat: number };
-    return claims.iss === app.client_id && claims.exp - claims.iat <= 600 && claims.exp * 1000 > state.now() && verify('sha256', Buffer.from(`${jwt[0]}.${jwt[1]}`), keys.publicKey, Buffer.from(jwt[2]!, 'base64url'));
+    const by = [...apps.values()].find((a) => a.client_id === claims.iss);
+    return by && claims.exp - claims.iat <= 600 && claims.exp * 1000 > state.now() && verify('sha256', Buffer.from(`${jwt[0]}.${jwt[1]}`), by.publicKey, Buffer.from(jwt[2]!, 'base64url')) ? by : null;
   };
+  const installedFor = (by: { owner: { login: string } }, repo: string | undefined): repo is string => !!repo && installed.has(repo) && ownerOf(repo) === by.owner.login;
 
   const view = (pr: FakePr) => ({ number: pr.number, title: pr.title, state: pr.state, merged: pr.merged, auto_merge: pr.autoMerge ? { merge_method: 'merge' } : null, base: { ref: pr.base }, head: { ref: pr.head, sha: sha(pr.repo, pr.head), repo: { full_name: pr.repo } } });
 
@@ -186,25 +206,33 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
     const authorization = req.headers.authorization ?? null;
     const gitPath = /^\/([^/]+\/[^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(url.pathname);
     if (gitPath) {
-      requests.push({ method: req.method!, path: req.url!, authorization, body: '' });
+      requests.push({ method: req.method!, path: req.url!, authorization, headers: req.headers, body: '' });
       return gitHttp(req, res, url, gitPath[1]!, gitPath[2]!);
     }
     const raw = (await body(req)).toString('utf8');
-    requests.push({ method: req.method!, path: req.url!, authorization, body: raw });
+    requests.push({ method: req.method!, path: req.url!, authorization, headers: req.headers, body: raw });
     const json = () => (raw ? (JSON.parse(raw) as any) : {});
     let m: RegExpExecArray | null;
 
     if ((m = /^\/app-manifests\/([^/]+)\/conversions$/.exec(url.pathname)) && req.method === 'POST') {
-      return codes.delete(m[1]!) ? send(res, 201, app) : send(res, 404, { message: 'Not Found' });
+      const made = codes.get(m[1]!);
+      if (!codes.delete(m[1]!) || !made) return send(res, 404, { message: 'Not Found' });
+      const { publicKey: _kept, ...conversion } = made;
+      return send(res, 201, conversion);
+    }
+    if ((m = /^\/users\/([^/]+)$/.exec(url.pathname))) {
+      return accounts.has(m[1]!) ? send(res, 200, { login: m[1], type: opts.organizations?.includes(m[1]!) ? 'Organization' : 'User' }) : send(res, 404, { message: 'Not Found' });
     }
     if ((m = /^\/repos\/([^/]+\/[^/]+)\/installation$/.exec(url.pathname))) {
-      if (!validJwt(authorization)) return send(res, 401, { message: 'A JSON web token could not be decoded' });
-      return installed.has(m[1]!) ? send(res, 200, { id: 1000 + repoNames.indexOf(m[1]!) }) : send(res, 404, { message: 'Not Found' });
+      const by = jwtApp(authorization);
+      if (!by) return send(res, 401, { message: 'A JSON web token could not be decoded' });
+      return installedFor(by, m[1]) ? send(res, 200, { id: 1000 + repoNames.indexOf(m[1]!) }) : send(res, 404, { message: 'Not Found' });
     }
     if ((m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(url.pathname)) && req.method === 'POST') {
-      if (!validJwt(authorization)) return send(res, 401, { message: 'A JSON web token could not be decoded' });
+      const by = jwtApp(authorization);
+      if (!by) return send(res, 401, { message: 'A JSON web token could not be decoded' });
       const [name] = json().repositories as string[];
-      const repo = repoNames.find((r) => r.split('/')[1] === name && installed.has(r));
+      const repo = repoNames.find((r) => r.split('/')[1] === name && installedFor(by, r));
       if (!repo) return send(res, 422, { message: 'no such repository' });
       const token = `ghs_fake_${randomBytes(18).toString('hex')}`;
       tokens.set(token, { repo, expiresAt: state.now() + 3600_000 });
@@ -254,12 +282,14 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
 
   return {
     url,
-    upstream: { api: url, git: url },
+    upstream: { api: url, git: url, other: (host: string) => `${url}/_host/${host}` },
+    /** The first repo's owner's app. */
     app,
-    /** A manifest code, as GitHub's redirect would carry it. */
-    code() {
+    appFor,
+    /** A manifest code, as GitHub's redirect would carry it, for an app made under `owner`. */
+    code(owner = ownerOf(repoNames[0]!)) {
       const code = `code-${randomBytes(8).toString('hex')}`;
-      codes.add(code);
+      codes.set(code, appFor(owner));
       return code;
     },
     installed,

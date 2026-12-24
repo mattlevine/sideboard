@@ -2,24 +2,24 @@ import http, { type IncomingHttpHeaders, type IncomingMessage, type ServerRespon
 import https from 'node:https';
 import type net from 'node:net';
 import { Duplex } from 'node:stream';
-import type { TLSSocket } from 'node:tls';
+import { createSecureContext, type SecureContext, type TLSSocket } from 'node:tls';
 import type { GithubTls } from './github-ca.js';
 import { pinnedSocket, type HostTarget } from './host-link.js';
-import { GITHUB_HOSTS, MACHINE_HEADER, ROUTES } from './wire.js';
+import { hostName, isGithubHost, MACHINE_HEADER, ROUTES } from './wire.js';
 
 /**
- * github.com and api.github.com, ended in the egress proxy and carried to the
- * cloud host (docs/system/self-hosted-cloud.md §2.5, S4): the request goes
- * over the pinned 8791 connection as `/inject/<host><path>` with this
- * machine's token, and the host decides what reaches GitHub. Nothing for
- * these two names is ever spliced through.
+ * GitHub's hosts, ended in the egress proxy and carried to the cloud host
+ * (docs/system/self-hosted-cloud.md §2.5, S4): the request goes over the
+ * pinned 8791 connection as `/inject/<host><path>` with this machine's token,
+ * and the host decides what reaches GitHub. Nothing for these names is ever
+ * spliced through.
  */
 
 const HOP = /^(connection|keep-alive|proxy-.*|transfer-encoding|upgrade|te|trailer|expect|host|x-sideboard-machine)$/i;
 const carried = (headers: IncomingHttpHeaders) => Object.fromEntries(Object.entries(headers).filter(([k]) => !HOP.test(k)));
 
 export type Intercept = {
-  /** Take over a client whose ClientHello (in `first`) named one of the two hosts. */
+  /** Take over a client whose ClientHello (in `first`) named one of GitHub's hosts. */
   take(client: net.Socket, first: Buffer): void;
 };
 
@@ -32,10 +32,10 @@ export function githubIntercept(opts: { tls: GithubTls; router: HostTarget; mach
   };
 
   const forward = async (req: IncomingMessage, res: ServerResponse) => {
-    const sni = (req.socket as TLSSocket & { servername?: string }).servername?.toLowerCase() ?? '';
-    const host = (req.headers.host ?? '').toLowerCase().replace(/:443$/, '');
+    const sni = hostName((req.socket as TLSSocket & { servername?: string }).servername ?? '');
+    const host = hostName((req.headers.host ?? '').replace(/:443$/, ''));
     // One connection, one name: a request for another host on it is not carried (§2.5).
-    if (host !== sni || !(GITHUB_HOSTS as readonly string[]).includes(host)) return fail(res, 421, 'the request is for another host than the connection');
+    if (host !== sni || !isGithubHost(host)) return fail(res, 421, 'the request is for another host than the connection');
     if (!req.url?.startsWith('/')) return fail(res, 400, 'not a path');
     let socket: TLSSocket;
     try {
@@ -61,8 +61,33 @@ export function githubIntercept(opts: { tls: GithubTls; router: HostTarget; mach
     req.pipe(upstream);
   };
 
+  const contexts = new Map<string, SecureContext>();
+  const contextFor = (servername: string): SecureContext => {
+    const host = hostName(servername);
+    let context = contexts.get(host);
+    if (!context) {
+      if (contexts.size >= 200) contexts.clear();
+      context = createSecureContext({ cert: opts.tls.issue(host), key: opts.tls.key });
+      contexts.set(host, context);
+    }
+    return context;
+  };
+
   // Not listening anywhere: connections are handed to it.
-  const server = https.createServer({ cert: opts.tls.cert, key: opts.tls.key, ALPNProtocols: ['http/1.1'], requestTimeout: 15 * 60_000 }, (req, res) => void forward(req, res));
+  const server = https.createServer(
+    {
+      // For a client that names no host; one that does gets its own name's certificate.
+      cert: opts.tls.issue('github.com'),
+      key: opts.tls.key,
+      SNICallback: (servername, done) => {
+        if (!isGithubHost(servername)) return done(new Error('not a GitHub host'));
+        done(null, contextFor(servername));
+      },
+      ALPNProtocols: ['http/1.1'],
+      requestTimeout: 15 * 60_000,
+    },
+    (req, res) => void forward(req, res),
+  );
   server.on('tlsClientError', (err) => opts.onError?.(`a client would not use the proxy’s certificate (${err.message})`));
 
   return {

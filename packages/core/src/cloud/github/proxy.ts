@@ -4,16 +4,17 @@ import type { MachineRecord } from '../host/router.js';
 import { raiseCard, resolveCard } from '../host/host-journal-ops.js';
 import type { ApprovalPayload } from '../approvals.js';
 import type { LaunchBinding } from '../workspace/wire.js';
-import { appView, convertManifest, GITHUB_UPSTREAM, InstallationTokens, NotInstalledError, type GithubApp, type GithubAppView, type GithubUpstream } from './app.js';
+import { appView, convertManifest, GITHUB_UPSTREAM, InstallationTokens, ownerOf, Unavailable, type GithubApp, type GithubAppView, type GithubGap, type GithubUpstream, type GithubView } from './app.js';
 import { hasMergeQueue, readPull, unmetNeed, type PullRequest, type RepoAccess } from './checks.js';
 import { graphqlVerdict } from './graphql-policy.js';
-import { json, MAX_API_BODY, MAX_COMMANDS, MAX_GRAPHQL_BODY, onlyRepo, openUpstream, outgoingHeaders, presented, readBody, Refused, responseHeaders } from './http.js';
+import { json, MAX_API_BODY, MAX_COMMANDS, MAX_GRAPHQL_BODY, onlyRepo, openUpstream, otherCredential, outgoingHeaders, presented, readBody, Refused, responseHeaders } from './http.js';
+import { isGithubHost } from '../workspace/wire.js';
 import { MergeGate } from './merge-gate.js';
 import { gitRequest, parsePushCommands, pathSegments, pushRejection, pushVerdict, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
 
 /**
  * The cloud host's GitHub proxy (docs/system/self-hosted-cloud.md §2.5, §16
- * S4). A workspace's git and API calls for github.com and api.github.com
+ * S4). A workspace's git, API and download calls for GitHub's hosts
  * arrive on 8791 (`/inject/<host>/…`) from its egress proxy. The agent holds
  * only a placeholder, good for this launch; the host judges the request
  * (policy.ts, graphql-policy.ts), and only then sends it on with a one-hour
@@ -29,7 +30,7 @@ export type GithubProxyOptions = {
   beforeForward?: () => Promise<void>;
 };
 
-type Ctx = { req: IncomingMessage; res: ServerResponse; machine: MachineRecord; repo: string; branch: string; host: 'github.com' | 'api.github.com'; rawPath: string; query: string; git: boolean; binding: LaunchBinding | null; abort: AbortController };
+type Ctx = { req: IncomingMessage; res: ServerResponse; machine: MachineRecord; repo: string; branch: string; host: string; rawPath: string; query: string; git: boolean; binding: LaunchBinding | null; abort: AbortController };
 
 export class GithubProxy {
   readonly gate: MergeGate;
@@ -45,7 +46,7 @@ export class GithubProxy {
     this.upstream = opts.upstream ?? GITHUB_UPSTREAM;
     this.beforeForward = opts.beforeForward ?? null;
     this.tokens = new InstallationTokens(
-      () => this.app(),
+      (owner) => this.appFor(owner),
       () => this.upstream,
       () => cloud.now(),
       (event, data) => cloud.audit(event, data),
@@ -67,36 +68,45 @@ export class GithubProxy {
     });
   }
 
-  // ── The app (Settings → Cloud) ───────────────────────────────────────────
+  // ── The apps (Settings → Cloud) ──────────────────────────────────────────
 
-  private app(): GithubApp | null {
-    return this.cloud.locked ? null : (this.cloud.store.vault().github ?? null);
+  private apps(): GithubApp[] {
+    return this.cloud.locked ? [] : (this.cloud.store.vault().githubApps ?? []);
   }
 
-  view(): GithubAppView | null {
-    const app = this.app();
-    return app ? appView(app) : null;
+  private appFor(owner: string): GithubApp | null {
+    return this.apps().find((a) => a.owner.toLowerCase() === owner.toLowerCase()) ?? null;
   }
 
-  /** Turn a manifest `code` into the app, and keep its key here, sealed with the vault. */
+  /** Each app, and the workspaces' repos that none of them reaches. */
+  view(): GithubView {
+    const repos = new Set(this.cloud.machines.all().flatMap((m) => (m.repo && m.state !== 'archived' ? [m.repo] : [])));
+    const missing = [...repos].flatMap((repo): GithubGap[] => {
+      const owner = ownerOf(repo);
+      const app = this.appFor(owner);
+      if (!app) return [{ repo, owner, reason: 'no-app' }];
+      return this.tokens.uninstalled.has(repo.toLowerCase()) ? [{ repo, owner, reason: 'not-installed', installUrl: appView(app).installUrl }] : [];
+    });
+    return { apps: this.apps().map(appView), missing };
+  }
+
+  /** Turn a manifest `code` into an app, and keep its key here, sealed with the vault. One per owner: a new one replaces it. */
   async register(code: string): Promise<GithubAppView> {
     const app = await convertManifest(this.upstream, code, this.cloud.now());
     if (this.cloud.locked) throw new Error('locked');
     void this.tokens.dropAll();
-    this.cloud.store.saveVault({ ...this.cloud.store.vault(), github: app });
-    this.cloud.audit('github-app-registered', { app: app.appId, slug: app.slug });
+    const others = this.apps().filter((a) => a.owner.toLowerCase() !== app.owner.toLowerCase());
+    this.cloud.store.saveVault({ ...this.cloud.store.vault(), githubApps: [...others, app] });
+    this.cloud.audit('github-app-registered', { app: app.appId, slug: app.slug, owner: app.owner });
     return appView(app);
   }
 
-  /** Forget the key and every token. Deleting the app itself is done on GitHub. */
-  async remove(): Promise<void> {
-    const vault = this.cloud.store.vault();
-    if (!vault.github) return;
-    const app = vault.github;
-    const next = { ...vault };
-    delete next.github;
-    this.cloud.store.saveVault(next);
-    this.cloud.audit('github-app-removed', { app: app.appId, slug: app.slug });
+  /** Forget an owner's key and every token. Deleting the app itself is done on GitHub. */
+  async remove(owner: string): Promise<void> {
+    const app = this.appFor(owner);
+    if (!app) return;
+    this.cloud.store.saveVault({ ...this.cloud.store.vault(), githubApps: this.apps().filter((a) => a !== app && a.appId !== app.appId) });
+    this.cloud.audit('github-app-removed', { app: app.appId, slug: app.slug, owner: app.owner });
     await this.tokens.dropAll();
   }
 
@@ -116,26 +126,30 @@ export class GithubProxy {
   async handle(req: IncomingMessage, res: ServerResponse, input: { machine: MachineRecord; path: string }): Promise<void> {
     const url = new URL(req.url ?? '/', 'https://router.invalid');
     const slash = input.path.indexOf('/');
-    const host = (slash < 0 ? input.path : input.path.slice(0, slash)) as Ctx['host'];
+    const host = slash < 0 ? input.path : input.path.slice(0, slash);
     const rawPath = slash < 0 ? '/' : input.path.slice(slash);
     const row = this.cloud.machines.byMachine(input.machine.machineId);
     const abort = new AbortController();
     res.on('close', () => {
       if (!res.writableFinished) abort.abort();
     });
-    const ctx: Ctx = { req, res, machine: input.machine, repo: row?.repo ?? '', branch: row?.branch ?? '', host, rawPath, query: url.search, git: host === 'github.com', binding: null, abort };
+    const ctx: Ctx = { req, res, machine: input.machine, repo: row?.repo ?? '', branch: row?.branch ?? '', host, rawPath, query: url.search, git: host !== 'api.github.com', binding: null, abort };
     try {
       if (!row || row.workspaceId !== input.machine.workspaceId || !row.repo) throw new Refused(403, 'this workspace has no repository');
       const segments = pathSegments(rawPath);
       if (!segments) throw new Refused(400, 'the path is not in its plain form');
+      if (!/^[a-z0-9.-]+$/.test(host) || !isGithubHost(host)) throw new Refused(403, 'that is not a GitHub host');
+      const other = otherCredential(req);
+      if (other) throw new Refused(401, `${other} is not carried: a cloud agent reaches GitHub only with this launch’s $GH_TOKEN`);
       const credential = presented(req);
       if (credential !== null) {
         ctx.binding = this.cloud.router.bearers.resolvePlaceholder(credential, input.machine.machineId);
-        if (!ctx.binding) throw new Refused(401, 'that is not a credential of this launch. Cloud agents reach GitHub with $GH_TOKEN, which the host swaps');
+        if (!ctx.binding) throw new Refused(401, 'that is not a credential of this launch. Cloud agents reach GitHub with $GH_TOKEN, which the host swaps (an env file that sets GH_TOKEN or GITHUB_TOKEN overrides it)');
         this.track(ctx.binding.launchId, abort, res);
       }
       if (host === 'github.com') await this.gitHost(ctx, segments, url.searchParams);
-      else await this.apiHost(ctx, segments);
+      else if (host === 'api.github.com') await this.apiHost(ctx, segments);
+      else await this.otherHost(ctx, segments);
     } catch (err) {
       req.resume();
       if (abort.signal.aborted) return void res.destroy();
@@ -210,7 +224,7 @@ export class GithubProxy {
       return await this.tokens.forRepo(ctx.repo);
     } catch (err) {
       if (required) throw new Refused(403, (err as Error).message);
-      if (err instanceof NotInstalledError || /no GitHub App yet/.test((err as Error).message)) return null;
+      if (err instanceof Unavailable) return null;
       throw err;
     }
   }
@@ -256,6 +270,18 @@ export class GithubProxy {
     }
     if (parsed.updates.length > 0) this.cloud.audit('github-push', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: git.repo, refs: parsed.updates.map((u) => u.ref).slice(0, 20) });
     return this.forward(ctx, { origin: this.upstream.git, authorization, stream: rest() });
+  }
+
+  // ── GitHub's other hosts ─────────────────────────────────────────────────
+
+  /** codeload, raw files, release downloads and GitHub's other names: read, never written. */
+  private async otherHost(ctx: Ctx, segments: string[]): Promise<void> {
+    const method = ctx.req.method ?? 'GET';
+    if (method !== 'GET' && method !== 'HEAD') throw new Refused(403, `${ctx.host} is read-only here`);
+    // The workspace repo's own raw files and archives, when the launch asks for them as itself.
+    const own = Boolean(ctx.binding) && ['raw.githubusercontent.com', 'codeload.github.com'].includes(ctx.host) && sameRepo(`${segments[0]}/${segments[1]}`, ctx.repo);
+    const token = own ? await this.token(ctx, false) : null;
+    return this.forward(ctx, { origin: this.upstream.other(ctx.host), ...(token ? { authorization: `token ${token}` } : {}), anonymousOwn: own && !token });
   }
 
   // ── api.github.com ───────────────────────────────────────────────────────

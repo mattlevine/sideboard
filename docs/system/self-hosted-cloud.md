@@ -1822,17 +1822,21 @@ The person decided on 2026-12-24 to take this design for GitHub in place of rele
 
 **The App.**
 
-- Settings → Cloud → GitHub → **Create GitHub App** registers it with GitHub's [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest). The person presses one button on GitHub's page, then chooses repositories on GitHub's install page. A manifest cannot choose repositories, so that second step is not avoidable.
+- Settings → Cloud → GitHub → **Create GitHub App** registers one with GitHub's [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest). The person presses one button on GitHub's page, then chooses repositories on GitHub's install page. A manifest cannot choose repositories, so that second step is not avoidable.
 - The Mac serves the form and the redirect on `127.0.0.1` (a secret path and a `state`), and sends only the one-time code to the host. **The host converts it**, so the private key is made for the host and never touches the Mac, a device, the relay or the audit log. The client secret and webhook secret in the reply are dropped. There is no webhook.
 - The App is private (`public: false`), with `contents`, `pull_requests` and `issues` write, and `actions`, `checks` and `statuses` read. It has **no `workflows` permission**, so an agent cannot push a change to `.github/workflows/`, and no `actions: write`.
-- A private App can be installed only on the account that owns it. Repositories of an organization need the App under that organization (the card's Organization field). One stack holds one App.
+- **One App per owner.** GitHub installs a private App [only on the account that owns it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private), so a personal account and each organization need their own. The vault holds them all, keyed by the `owner.login` GitHub returns with the conversion; a new one for an owner replaces that owner's. A request uses only the App of the repository's owner, and a token is still narrowed to the one repository.
+- To pick GitHub's registration page (personal or organization), the Mac asks `api.github.com/users/<name>` with no sign-in. If the browser was signed in as someone else and GitHub made the App there, the Mac says so.
+- Settings names every workspace repo that no App reaches (`no-app`), or that GitHub last said its App is not installed on (`not-installed`, learned when an agent needs a token), and a new cloud workspace for such a repo says so.
 
 **How a request travels.**
 
 - The launch env's `GH_TOKEN` and `GITHUB_TOKEN` are an `sbx_secret_…` placeholder, good for one launch on one machine. Any GitHub-named or GitHub-shaped value in the project's vault keys is withheld, and a GitHub MCP server is not accepted for the cloud.
-- The egress proxy ends TLS for `github.com` and `api.github.com` with a CA made at each start in uid `egress` and name-constrained to `github.com`. Each request goes over the pinned 8791 as `/inject/<host>/<path>`. On Sprites it goes the same way. The Fly GitHub connector is not used (§21).
-- The host replaces the placeholder with an installation token for **that one repository** (one hour, cached, never sent to a workspace). Any other credential gets 401. A token is revoked when the App is removed or the cloud is locked.
+- The egress proxy ends TLS for **every GitHub host**: `github.com`, `githubusercontent.com`, `githubcopilot.com`, `github.ai`, `ghcr.io`, `ghe.com` and all their subdomains, however the name is spelled (case, trailing dots). None is ever passed through. It uses a CA made at each start in uid `egress`, name-constrained to those domains, and signs one certificate per name. Each request goes over the pinned 8791 as `/inject/<host>/<path>`. On Sprites it goes the same way. The Fly GitHub connector is not used (§21). Plain HTTP to a GitHub host gets 403.
+- **Only the App's credential gets through.** On `github.com` and `api.github.com` the host replaces the placeholder with an installation token for **that one repository** (one hour, cached, never sent to a workspace). A request with any other credential gets 401: another authorization value, any cookie, or a token-shaped string in the URL, a header or a Basic pair. This matters because workspaces are to receive the person's `.env` files whole (§25.5 in draft PR #678), so a personal token can be there; if it got through, an agent could merge without the approval. A token is revoked when an App is removed or the cloud is locked.
+- The other GitHub hosts are **downloads only** (GET and HEAD, anonymous), except that the workspace repository's files on `raw.githubusercontent.com` and `codeload.github.com` use the App's token.
 - Other repositories are read anonymously, so public dependencies still clone. Every write to them is refused.
+- A GitHub MCP server, by host name or by a token in its URL or headers, is not accepted for the cloud.
 
 **What is refused, and audited as `github-refused`** (the router's and the egress proxy's own refusals are `router-refused` and `egress-refused`):
 
@@ -1851,6 +1855,8 @@ The person decided on 2026-12-24 to take this design for GitHub in place of rele
 
 - What GitHub runs on its own is outside the proxy: a CI job with a write `GITHUB_TOKEN` that runs on a pushed branch, or a bot that merges on a comment or a label. **Turn on branch protection that requires a review.**
 - An issue or comment on the workspace's repository is a place to write data out (T4b).
+- **The proxy sees only requests to GitHub's own names.** It cannot stop a personal token from being sent in a request body to a model API that runs tools on its side (a remote MCP server pointed at GitHub), to another allowlisted service that calls GitHub, to a name outside GitHub's domains that reaches GitHub's servers if the allowlist has one, or by an agent that gained root and went round the egress proxy. Keeping such tokens out of the workspace's files is the person's part; branch protection is the backstop.
+- Private GitHub Packages that need a personal token do not install, GitHub downloads are carried through the cloud host, and a tool with its own certificate store (Java) fails on these hosts.
 - A repository's Git LFS objects are on hosts that are not on the egress list yet.
 - Neither workspace image installs `gh`. An agent uses `git` and the API.
 

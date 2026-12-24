@@ -3,7 +3,7 @@ import type { PolicyConfirmation } from '../cloud/mcp-policy-widen.js';
 import type { RemoteAccountMac } from '../relay/account-login.js';
 import type { CloudHostRow } from '../relay/cloud-protocol.js';
 import type { CloudCandidate, CloudStackView, MacCloudStatus } from '../cloud/mac-agent.js';
-import type { CloudGithubApp } from '../cloud/client/github-app.js';
+import type { CloudGithub } from '../cloud/client/github-app.js';
 import type { PublicAppSettings } from '../store/app-settings.js';
 
 /** Macs registered on the signed-in relay account. */
@@ -24,11 +24,11 @@ export interface RemoteAccountIpc {
   approveCloudHost(ids: string[], cloudOnly?: string[]): Promise<{ ok: boolean; message: string }>;
   /** S3: the person's Allow or Deny for an `mcp-write` ask, signed with this Mac's cloud key. */
   answerCloudMcpAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }>;
-  /** S4: the GitHub App the cloud host holds, or `supported: false` from an older host. Null with no session. */
-  getCloudGithubApp(): Promise<{ supported: boolean; app: CloudGithubApp | null } | null>;
-  /** Open GitHub's app manifest flow in the browser; resolves when the app is on the cloud host. */
-  createCloudGithubApp(organization?: string): Promise<{ ok: boolean; message: string }>;
-  removeCloudGithubApp(): Promise<{ ok: boolean; message: string }>;
+  /** S4: the GitHub Apps the cloud host holds and the repos none of them reaches, or `supported: false` from an older host. Null with no session. */
+  getCloudGithubApp(): Promise<CloudGithub | null>;
+  /** Open GitHub's app manifest flow in the browser for that account or organization; resolves when the app is on the cloud host. */
+  createCloudGithubApp(owner?: string): Promise<{ ok: boolean; message: string }>;
+  removeCloudGithubApp(owner: string): Promise<{ ok: boolean; message: string }>;
   /** S3, preview only: Settings → Cloud's MCP policy (servers, tool lists, marks, project modes), and one change to it. */
   getCloudMcpPolicy(): Promise<CloudMcpPolicyView | null>;
   /** Applied only when `confirmed` names exactly what the change widens against the host's current policy version (checked in main). */
