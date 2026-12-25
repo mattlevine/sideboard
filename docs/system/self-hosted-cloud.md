@@ -4795,6 +4795,7 @@ mac_only = ["npm.corp.example", "api.corp.example", "db.staging.internal"]
 - It makes the person think about where files live, and workspaces are neither local nor cloud.
 - It adds a second file model, and mode switching that could lose work.
 - It triples the test matrix.
+- It costs more to run: a cloud-only project bills compute for every turn, where a mirrored one bills only while the Mac is away (§25.6).
 - What it was for, agents running in the cloud, is Cloud leads above, on the record F11 already keeps.
 
 ## 26. The cloud side (2026-12-24)
