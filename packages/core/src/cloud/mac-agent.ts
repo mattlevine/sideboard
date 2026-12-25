@@ -1,4 +1,5 @@
-import { githubGapNote, macGithubApp } from './mac-github.js';
+import { githubGapNote } from './mac-github.js';
+import { macGithubApp } from './mac-github-setup.js';
 import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { NO_CLOUD_HOST } from './cloud-create.js';
@@ -63,8 +64,8 @@ export class MacCloudAgent {
   private readonly asks = new McpAskWatcher(() => this.client, () => this.changed());
   private unwatchMcp: (() => void) | null = null;
   private readonly pushes = new MacPushes({ client: () => this.client, dir: () => this.dir, candidates: () => this.candidates(), timeoutMs: () => this.opts.opTimeoutMs });
-  /** S4: Settings → Cloud → GitHub. */
-  readonly github = () => macGithubApp(() => this.client, this.opts.openUrl);
+  /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
+  readonly github = macGithubApp(() => this.client, () => this.opts.openUrl);
 
   constructor(
     private readonly opts: {

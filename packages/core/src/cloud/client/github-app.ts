@@ -7,11 +7,11 @@ export type CloudGithubApp = GithubAppView;
 /** `supported: false` from a host deployed before S4. */
 export type CloudGithub = GithubView & { supported: boolean };
 
-/** Null without a session. */
-export async function readGithubApp(client: CloudClient | null): Promise<CloudGithub | null> {
+/** Null without a session. `check`: have the host ask GitHub now about these repos and the workspaces' (then `checked` is set). */
+export async function readGithubApp(client: CloudClient | null, check?: string[]): Promise<CloudGithub | null> {
   if (!client?.role) return null;
-  const view = (await client.request({ type: 'status' }, ['status'])).github as GithubView | undefined;
-  return { supported: view !== undefined, apps: view?.apps ?? [], missing: view?.missing ?? [] };
+  const view = (await client.request({ type: 'status', ...(check ? { githubCheck: check } : {}) }, ['status'], 30_000)).github as GithubView | undefined;
+  return { supported: view !== undefined, apps: view?.apps ?? [], missing: view?.missing ?? [], ...(view?.checked ? { checked: view.checked } : {}) };
 }
 
 /** The owner Mac hands the host a manifest `code` (the host converts it), or has it forget an owner's app. */

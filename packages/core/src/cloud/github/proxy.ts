@@ -10,7 +10,7 @@ import { graphqlVerdict } from './graphql-policy.js';
 import { json, MAX_API_BODY, MAX_COMMANDS, MAX_GRAPHQL_BODY, onlyRepo, openUpstream, otherCredential, outgoingHeaders, presented, readBody, Refused, responseHeaders } from './http.js';
 import { isGithubHost } from '../workspace/wire.js';
 import { MergeGate } from './merge-gate.js';
-import { gitRequest, parsePushCommands, pathSegments, pushRejection, pushVerdict, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
+import { gitRequest, parsePushCommands, pathSegments, pushRejection, pushVerdict, REPO_RE, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
 
 /**
  * The cloud host's GitHub proxy (docs/system/self-hosted-cloud.md §2.5, §16
@@ -78,10 +78,35 @@ export class GithubProxy {
     return this.apps().find((a) => a.owner.toLowerCase() === owner.toLowerCase()) ?? null;
   }
 
-  /** Each app, and the workspaces' repos that none of them reaches. */
-  view(): GithubView {
-    const repos = new Set(this.cloud.machines.all().flatMap((m) => (m.repo && m.state !== 'archived' ? [m.repo] : [])));
-    const missing = [...repos].flatMap((repo): GithubGap[] => {
+  private workspaceRepos(): string[] {
+    return this.cloud.machines.all().flatMap((m) => (m.repo && m.state !== 'archived' ? [m.repo] : []));
+  }
+
+  /**
+   * Ask GitHub, now, whether each repo's app is installed on it: the repos named
+   * in `asked`, the workspaces' and those it last said no to. An owner or agent
+   * finishing the install page is seen here, with no agent having to fail first.
+   */
+  async check(asked: unknown[]): Promise<GithubView> {
+    const named = asked.filter((r): r is string => typeof r === 'string' && REPO_RE.test(r)).slice(0, 20);
+    // In hold or locked nothing of the vault is used, so nothing is confirmed.
+    if (this.cloud.locked || this.cloud.hold) return { ...this.view(named), checked: [] };
+    const repos = new Map([...named, ...this.workspaceRepos(), ...this.tokens.uninstalled].map((r) => [r.toLowerCase(), r]));
+    const found = await Promise.all(
+      [...repos.values()].slice(0, 40).map(async (repo) => {
+        const app = this.appFor(ownerOf(repo));
+        // Unreachable GitHub confirms nothing; it does not mean "not installed".
+        const id = app ? await this.tokens.installation(app, repo, 8000).catch(() => null) : null;
+        return id === null ? null : repo;
+      }),
+    );
+    return { ...this.view(named), checked: found.filter((r): r is string => r !== null) };
+  }
+
+  /** Each app, and the repos (the workspaces', and any `named`) that none of them reaches. */
+  view(named: string[] = []): GithubView {
+    const repos = [...new Map([...named, ...this.workspaceRepos()].map((r) => [r.toLowerCase(), r])).values()];
+    const missing = repos.flatMap((repo): GithubGap[] => {
       const owner = ownerOf(repo);
       const app = this.appFor(owner);
       if (!app) return [{ repo, owner, reason: 'no-app' }];

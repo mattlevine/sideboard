@@ -67,7 +67,7 @@ async function registrationPage(owner: string, api: string): Promise<{ path: str
 let cancelPrevious: (() => void) | null = null;
 
 /** Resolves when the app is made (or not). A second call ends the first. */
-export async function createGithubAppInBrowser(opts: ManifestOptions): Promise<{ ok: boolean; message: string }> {
+export async function createGithubAppInBrowser(opts: ManifestOptions): Promise<{ ok: boolean; message: string; owner?: string }> {
   if (!opts.client?.role) return { ok: false, message: 'Your cloud host is not connected.' };
   const owner = opts.owner?.trim() ?? '';
   if (owner && !GITHUB_OWNER_RE.test(owner)) return { ok: false, message: 'That is not a GitHub account name.' };
@@ -100,7 +100,7 @@ export async function createGithubAppInBrowser(opts: ManifestOptions): Promise<{
           res.writeHead(302, { location: r.app.installUrl, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
           res.end();
           const elsewhere = owner && r.app.owner.toLowerCase() !== owner.toLowerCase();
-          done({ ok: true, message: elsewhere ? `GitHub made the app under ${r.app.owner}, not ${owner}, because that is who the browser is signed in as. Sign in as ${owner} and create it again.` : `GitHub App created for ${r.app.owner}. Finish in the browser: install it on the repositories your cloud works on.` });
+          done({ ok: true, owner: r.app.owner, message: elsewhere ? `GitHub made the app under ${r.app.owner}, not ${owner}, because that is who the browser is signed in as. Sign in as ${owner} and create it again.` : `GitHub App created for ${r.app.owner}. Finish in the browser: install it on the repositories your cloud works on.` });
         } else {
           page(res, 502, `<p>${escape(r.message)}</p><p>Start again from Sideboard.</p>`);
           done({ ok: false, message: r.message });
@@ -110,7 +110,7 @@ export async function createGithubAppInBrowser(opts: ManifestOptions): Promise<{
     const timer = setTimeout(() => done({ ok: false, message: 'GitHub did not send you back in time. Try again.' }), opts.timeoutMs ?? 15 * 60_000);
     timer.unref?.();
     let finished = false;
-    function done(result: { ok: boolean; message: string }) {
+    function done(result: { ok: boolean; message: string; owner?: string }) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
@@ -127,19 +127,9 @@ export async function createGithubAppInBrowser(opts: ManifestOptions): Promise<{
   });
 }
 
-/** Settings → Cloud → GitHub, for the Mac's cloud agent. The browser does GitHub's half; each key is made for and kept on the host. */
-export function macGithubApp(client: () => CloudClient | null, openUrl: ManifestOptions['openUrl'] | undefined) {
-  return {
-    read: () => readGithubApp(client()),
-    create: (owner?: string): Promise<{ ok: boolean; message: string }> =>
-      openUrl ? createGithubAppInBrowser({ client: client(), openUrl, ...(owner ? { owner } : {}) }) : Promise.resolve({ ok: false, message: 'Create the GitHub App from the desktop app.' }),
-    remove: (owner: string) => changeGithubApp(client(), { remove: owner }),
-  };
-}
-
 /** Said with a new cloud workspace whose repo no GitHub App reaches. */
 export async function githubGapNote(client: CloudClient | null, repo: string): Promise<string | undefined> {
-  const gap = (await readGithubApp(client).catch(() => null))?.missing.find((g) => sameRepo(g.repo, repo));
+  const gap = (await readGithubApp(client, [repo]).catch(() => null))?.missing.find((g) => sameRepo(g.repo, repo));
   if (!gap) return undefined;
   return gap.reason === 'no-app'
     ? `${gap.repo} has no GitHub App, so its agent cannot push to it, or read it if it is private. Create one for ${gap.owner} in Settings → Cloud → GitHub.`

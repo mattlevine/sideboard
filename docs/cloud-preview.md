@@ -71,6 +71,8 @@ Cloud agents reach GitHub through GitHub Apps that you own. Your own GitHub sign
 
 A private App can be [installed only on the account that owns it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private), so you need **one App per owner**: one for your account, and one for each organization whose repos the cloud works on. Settings → Cloud → GitHub names every cloud repo that has no App, with a button that creates the right one.
 
+You can also ask Sideboard to set this up: the orchestrator opens GitHub for you and checks each step, and you press **Create GitHub App** and **Install** in your browser. It never sees a key or a token. By hand:
+
 1. **Settings → Cloud → GitHub → Create GitHub App.** Leave **Organization** blank if the repos are yours. For an organization's repos, type its name. GitHub lets you create it only if you may create Apps in that organization; otherwise ask an owner of it.
 2. **On GitHub, press Create GitHub App.** GitHub already has the name and permissions filled in. Your browser may ask you to sign in first.
 3. **GitHub then asks where to install it.** Choose **Only select repositories**, pick the repos the cloud works on, and press **Install**. To add one later, use **Choose repositories** on the same card.

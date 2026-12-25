@@ -76,7 +76,7 @@ export const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'approve',
       title: 'Approve the cloud host on this Mac',
-      how: 'Needs you → Approve your cloud host, when the code matches. On the sheet the person checks ANTHROPIC_API_KEY (on Sprites it becomes a Connector). Then Settings → Cloud → Create GitHub App, and on GitHub installs it on the repositories the cloud works on (needed for any push, and to read a private repo). One App per owner: for an organization’s repos, another App created in that organization.',
+      how: 'Needs you → Approve your cloud host, when the code matches. On the sheet the person checks ANTHROPIC_API_KEY (on Sprites it becomes a Connector). Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.',
       action: { kind: 'person', link: settingsPaneLink('cloud') },
       check: (ctx) =>
         ctx.cloud()?.approved ? done('This Mac approved the cloud host.') : todo('Waiting for the person to approve the host on this Mac.'),

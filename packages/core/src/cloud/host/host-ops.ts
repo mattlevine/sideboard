@@ -51,7 +51,7 @@ export type HostOpContext = {
   /** S3b: Settings → Cloud → Assistants (connector.ts). */
   readonly connector?: { view(): import('./connector.js').AssistantsView };
   /** S4: the person's GitHub App, without its key. */
-  readonly github?: { view(): import('../github/app.js').GithubView };
+  readonly github?: { view(): import('../github/app.js').GithubView; check(asked: unknown[]): Promise<import('../github/app.js').GithubView> };
 };
 
 function statusOf(ctx: HostOpContext): Record<string, unknown> {
@@ -128,9 +128,12 @@ export async function handleClientOp(ctx: HostOpContext, channel: string, row: H
   }
 
   switch (message.type) {
-    case 'status':
-      ctx.reply(channel, statusOf(ctx));
+    case 'status': {
+      // S4: `githubCheck` asks GitHub now whether the app is installed (the listed repos and the workspaces').
+      const github = Array.isArray(message.githubCheck) && ctx.github ? await ctx.github.check(message.githubCheck) : null;
+      ctx.reply(channel, { ...statusOf(ctx), ...(github ? { github } : {}) });
       return;
+    }
     case 'sync': {
       const raws = Array.isArray(message.entries) ? message.entries : [];
       ctx.mergeEntries(raws, 'client');

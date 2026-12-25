@@ -1829,6 +1829,13 @@ The person decided on 2026-12-24 to take this design for GitHub in place of rele
 - To pick GitHub's registration page (personal or organization), the Mac asks `api.github.com/users/<name>` with no sign-in. If the browser was signed in as someone else and GitHub made the App there, the Mac says so.
 - Settings names every workspace repo that no App reaches (`no-app`), or that GitHub last said its App is not installed on (`not-installed`, learned when an agent needs a token), and a new cloud workspace for such a repo says so.
 
+**An agent can run the steps** (decided 2026-12-24: assume an agent sets cloud up for people). The orchestrator has `get_cloud_github` and `set_up_cloud_github`, backed by agent RPC `cloud.githubStatus` and `cloud.githubSetUp` (`cloud/cloud-github-setup.ts`, `cloud/mac-github-setup.ts`; tests `cloud-github-setup.test.ts`). The rest of an agent-run cloud setup is designed in draft PR #678 and not built here.
+
+- Status is per repository: `ready`, `needs-app`, `needs-install`, `waiting-for-app`, `unknown`, with a sentence saying what to do. `ready` is said only when GitHub has just confirmed the installation: the status message's `githubCheck` has the host ask with the App's key.
+- A step call opens one page in the person's browser and returns at once. The person approves on GitHub; nothing else is asked of them.
+- **Safe to repeat and resume.** One registration runs at a time, shared with Settings; a page already opened is not opened again unless `reopen` is passed; a code still on its way to the host blocks a second registration. After a desktop restart the host and GitHub alone say which step is next. If the desktop restarts while GitHub's form is open, pressing Create there makes an App no one holds the key to; delete it on GitHub.
+- **No secret reaches the agent.** A result holds repository, owner and App names, GitHub's public install link and sentences. The code, the key, installation tokens and the loopback address of the form (which would let a caller substitute an App of its own) never appear. An agent cannot remove or replace an App: it registers only for an owner that has none.
+
 **How a request travels.**
 
 - The launch env's `GH_TOKEN` and `GITHUB_TOKEN` are an `sbx_secret_…` placeholder, good for one launch on one machine. Any GitHub-named or GitHub-shaped value in the project's vault keys is withheld, and a GitHub MCP server is not accepted for the cloud.

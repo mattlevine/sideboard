@@ -26,7 +26,8 @@ export type GithubAppView = { appId: number; owner: string; slug: string; name: 
 
 /** A repo of a cloud workspace that no app reaches, and why. */
 export type GithubGap = { repo: string; owner: string; reason: 'no-app' | 'not-installed'; installUrl?: string };
-export type GithubView = { apps: GithubAppView[]; missing: GithubGap[] };
+/** `checked`: the repos GitHub just confirmed an app is installed on (only when a status asked for a check). */
+export type GithubView = { apps: GithubAppView[]; missing: GithubGap[]; checked?: string[] };
 
 export const ownerOf = (repo: string): string => repo.split('/')[0]!;
 
@@ -139,17 +140,11 @@ export class InstallationTokens {
     if (hit && hit.expiresAt - TOKEN_MARGIN_MS > this.now()) return hit.token;
     const epoch = this.epoch;
     const { api } = this.upstream();
-    const [owner, name] = repo.split('/') as [string, string];
+    const name = repo.split('/')[1]!;
     const headers = githubHeaders(`Bearer ${appJwt(app, this.now())}`);
-    const found = await fetch(`${api}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`, { headers, redirect: 'error', signal: AbortSignal.timeout(20_000) });
-    if (found.status === 404) {
-      this.uninstalled.add(repo.toLowerCase());
-      throw new NotInstalledError(repo, appView(app).installUrl);
-    }
-    if (!found.ok) throw new Error(`GitHub did not name an installation for ${repo} (${found.status})`);
-    const installation = (await found.json()) as { id?: unknown };
-    if (typeof installation.id !== 'number') throw new Error(`GitHub did not name an installation for ${repo}`);
-    const minted = await fetch(`${api}/app/installations/${installation.id}/access_tokens`, {
+    const id = await this.installation(app, repo);
+    if (id === null) throw new NotInstalledError(repo, appView(app).installUrl);
+    const minted = await fetch(`${api}/app/installations/${id}/access_tokens`, {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
       // Narrowed to this repo: the installation may cover more.
@@ -167,6 +162,23 @@ export class InstallationTokens {
     this.uninstalled.delete(repo.toLowerCase());
     this.audit('github-token', { repo, app: app.appId, until: expiresAt });
     return body.token;
+  }
+
+  /** The app's installation on this repo, or null when GitHub says it has none; remembered either way. */
+  async installation(app: GithubApp, repo: string, timeoutMs = 20_000): Promise<number | null> {
+    const { api } = this.upstream();
+    const [owner, name] = repo.split('/') as [string, string];
+    const headers = githubHeaders(`Bearer ${appJwt(app, this.now())}`);
+    const found = await fetch(`${api}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`, { headers, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+    if (found.status === 404) {
+      this.uninstalled.add(repo.toLowerCase());
+      return null;
+    }
+    if (!found.ok) throw new Error(`GitHub did not name an installation for ${repo} (${found.status})`);
+    const { id } = (await found.json()) as { id?: unknown };
+    if (typeof id !== 'number') throw new Error(`GitHub did not name an installation for ${repo}`);
+    this.uninstalled.delete(repo.toLowerCase());
+    return id;
   }
 
   /** Lock, or an app changed: forget every token, and end each at GitHub (best effort). */
