@@ -57,6 +57,16 @@ export const UNSUPPORTED_STATE: readonly { name: string; label: string }[] = [
   { name: 'sequencer', label: 'a multi-commit cherry-pick or revert in progress' },
 ];
 
+/** A branch name git would accept, by the rules that matter here; the manifest check also asks git. */
+export function plausibleBranchRef(name: string): boolean {
+  if (!name.startsWith('refs/heads/') || name.length > 255) return false;
+  const rest = name.slice('refs/heads/'.length);
+  if (!rest || rest.endsWith('/') || rest.endsWith('.') || rest.startsWith('-')) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x20~^:?*[\\\x7f]|\.\.|@\{|\/\//.test(rest)) return false;
+  return rest.split('/').every((seg) => seg !== '' && !seg.startsWith('.') && !seg.endsWith('.lock'));
+}
+
 export function isCarriedStateFile(name: string): boolean {
   return CARRIED_STATE_FILES.includes(name);
 }
@@ -109,7 +119,7 @@ export function checkStateFile(name: string, content: Buffer): string | null {
       return lines.length > 0 && lines.every((l) => isSha(l.trim())) ? null : `${name} is not a list of commit ids`;
     }
     case 'head-name':
-      return /^(refs\/heads\/[^\s~^:?*[\\]+|detached HEAD)\s*$/.test(text) ? null : `${name} names something other than a branch`;
+      return text.trim() === 'detached HEAD' || plausibleBranchRef(text.trim()) ? null : `${name} names something other than a branch`;
     case 'msgnum':
     case 'end':
       return /^\d+\s*$/.test(text) ? null : `${name} is not a number`;
@@ -126,7 +136,8 @@ export function checkStateFile(name: string, content: Buffer): string | null {
       return held.length ? `${name} has steps that do more than replay commits: ${held.slice(0, 3).join('; ')}` : null;
     }
     case 'strategy':
-      return /^[a-z-]*\s*$/.test(text) ? null : `${name} is not a merge strategy name`;
+      // git runs `git-merge-<name>` from PATH for any other name.
+      return /^(ort|recursive|resolve|octopus|ours|subtree)?\s*$/.test(text) ? null : `${name} is not a built-in merge strategy`;
     case 'strategy_opts':
       return /^[-A-Za-z0-9= ]*\s*$/.test(text) ? null : `${name} holds more than merge options`;
     default:

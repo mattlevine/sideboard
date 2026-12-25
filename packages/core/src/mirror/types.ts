@@ -7,6 +7,8 @@ export interface MirrorManifest {
   branch: string | null;
   /** Newest commit of HEAD's history that a remote-tracking ref holds (what GitHub has), if any. */
   baseSource: string | null;
+  /** The tree of HEAD's commit: what restoring saved work on a branch that moved is measured against. */
+  headTree: string | null;
   /** The staged tree (what the index holds). */
   staged: string;
   /** A merge, rebase, cherry-pick or revert that was stopped. */

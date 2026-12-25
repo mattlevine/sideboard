@@ -37,10 +37,8 @@ export async function saveWorktreeLeftovers(
     const text = (status.stderr || status.stdout).trim();
     return { ok: false, error: text || 'git status failed' };
   }
-  if (!status.stdout.trim()) {
-    await deleteLeftoversStore(repoPath, branch);
-    return { ok: true, saved: false };
-  }
+  // Nothing to keep. A copy an earlier archive made stays: a restore that could not use it must not lose it here.
+  if (!status.stdout.trim()) return { ok: true, saved: false };
   return saveLeftoversToStore(repoPath, worktreePath, branch);
 }
 

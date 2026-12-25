@@ -1,6 +1,6 @@
 import { isSha, mgit, mgitBytes, mgitLine, type GitCtx } from './git.js';
 import { unsafeTreePath } from './safe-write.js';
-import { isCarriedStateFile } from './state-files.js';
+import { isCarriedStateFile, plausibleBranchRef } from './state-files.js';
 import type { MirrorManifest, SnapshotInfo } from './types.js';
 
 /** Read a snapshot back out of a store. */
@@ -35,9 +35,10 @@ export async function validateManifest(store: GitCtx, m: MirrorManifest): Promis
   if (m?.v !== 1) bad(`version ${String(m?.v)}`);
   if (m.head !== null && !(typeof m.head === 'string' && isSha(m.head))) bad('head');
   if (typeof m.staged !== 'string' || !isSha(m.staged)) bad('staged tree');
+  if (m.headTree !== null && !(typeof m.headTree === 'string' && isSha(m.headTree))) bad('head tree');
   if (m.baseSource !== null && !(typeof m.baseSource === 'string' && isSha(m.baseSource))) bad('base');
   if (m.branch !== null) {
-    if (typeof m.branch !== 'string' || !m.branch.startsWith('refs/heads/') || m.branch.length > 255) bad('branch');
+    if (typeof m.branch !== 'string' || !plausibleBranchRef(m.branch)) bad('branch');
     const ok = await mgit(store, ['check-ref-format', m.branch], { reject: false });
     if (ok.exitCode !== 0) bad('branch');
   }

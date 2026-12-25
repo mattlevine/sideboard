@@ -42,16 +42,12 @@ async function saveInner(repoPath: string, worktreePath: string, branch: string)
     byName: false,
     limits: { maxFileBytes: NO_LIMIT, maxSnapshotBytes: NO_LIMIT },
   });
-  if (!r.ok) {
-    await deleteStore(key, 'leftovers');
-    return { ok: false, error: r.detail };
-  }
+  // A failed save leaves what an earlier one kept.
+  if (!r.ok) return { ok: false, error: r.detail };
   const headTree = co.head ? (await mgit({ gitDir: co.commonDir }, ['rev-parse', `${co.head}^{tree}`])).stdout.trim() : null;
   const clean = r.snapshot.work === headTree && r.snapshot.staged === headTree && !r.snapshot.manifest.op;
-  if (clean) {
-    await deleteStore(key, 'leftovers');
-    return { ok: true, saved: false };
-  }
+  // Nothing to keep. A copy an earlier archive made and a restore could not use stays, for a later try.
+  if (clean) return { ok: true, saved: false };
   await setRef({ gitDir: storeDir(key, 'leftovers') }, REFS.leftovers, r.snapshot.id);
   return { ok: true, saved: true };
 }
@@ -63,7 +59,7 @@ export async function restoreLeftoversFromStore(repoPath: string, worktreePath: 
   const id = await readRef({ gitDir: path }, REFS.leftovers);
   if (!id) return false;
   await setRef({ gitDir: path }, REFS.incoming, id);
-  const r = await applyIncoming(worktreePath, { storePath: path, hold: false, leaveHead: true });
+  const r = await applyIncoming(worktreePath, { storePath: path, restore: true });
   if (r.status !== 'applied' && r.status !== 'up-to-date') return false;
   await deleteStore(key, 'leftovers');
   return true;

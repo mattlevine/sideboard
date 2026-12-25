@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, accessSync, constants } from 'node:fs';
+import { type Stats, accessSync, constants, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NamedItem } from './types.js';
 
@@ -21,6 +21,14 @@ export interface ByName {
   env: string[];
   context: string[];
   named: NamedItem[];
+}
+
+function safeLstat(path: string): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch {
+    return undefined;
+  }
 }
 
 function readable(path: string): boolean {
@@ -47,7 +55,7 @@ export function collectByName(root: string, maxFileBytes: number): ByName {
   for (const name of names) {
     if (!isEnvName(name)) continue;
     const full = join(root, name);
-    const st = lstatSync(full, { throwIfNoEntry: false });
+    const st = safeLstat(full);
     // A link could point anywhere on the Mac: never followed, never read.
     if (!st || !st.isFile()) continue;
     if (st.size > MAX_ENV_FILE_BYTES) out.named.push({ kind: 'oversized', path: name, bytes: st.size, tracked: false });
@@ -55,7 +63,7 @@ export function collectByName(root: string, maxFileBytes: number): ByName {
     else out.env.push(name);
   }
   const ctx = join(root, '.context');
-  const ctxStat = lstatSync(ctx, { throwIfNoEntry: false });
+  const ctxStat = safeLstat(ctx);
   if (ctxStat?.isDirectory()) walkContext(root, '.context', maxFileBytes, out);
   out.env.sort();
   out.context.sort();
@@ -81,7 +89,7 @@ function walkContext(root: string, rel: string, maxFileBytes: number, out: ByNam
       if (e.name === 'node_modules') continue;
       walkContext(root, child, maxFileBytes, out);
     } else if (e.isFile() || e.isSymbolicLink()) {
-      const st = lstatSync(join(root, child), { throwIfNoEntry: false });
+      const st = safeLstat(join(root, child));
       if (!st) continue;
       if (st.isFile() && st.size > maxFileBytes) out.named.push({ kind: 'oversized', path: child, bytes: st.size, tracked: false });
       else if (st.isFile() && !readable(join(root, child))) out.named.push({ kind: 'unreadable', path: child });

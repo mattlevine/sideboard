@@ -26,7 +26,7 @@ export async function transfer(
   from: Side,
   to: Side,
   outDir: string,
-  opts: Pick<ApplyOptions, 'peer' | 'turnRunning' | 'allowHeld' | 'hold' | 'limits'> & { fullCommits?: boolean } = {},
+  opts: Pick<ApplyOptions, 'peer' | 'turnRunning' | 'allowHeld' | 'hold' | 'limits' | 'prefer'> & { fullCommits?: boolean } = {},
 ): Promise<TransferResult> {
   const sender = await inspectCheckout(from.checkout);
   const snap = await takeSnapshot(sender, { storePath: from.storePath, limits: opts.limits });

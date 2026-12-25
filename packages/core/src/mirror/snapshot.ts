@@ -1,7 +1,8 @@
-import { copyFileSync, lstatSync, readFileSync, utimesSync, accessSync, constants, existsSync, statSync } from 'node:fs';
+import { type Stats, accessSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { mgit, mgitLine, MIRROR_IDENTITY, isSha, splitNul, type GitCtx } from './git.js';
-import { collectByName, CONTEXT_EXCLUDES } from './by-name.js';
+import { collectByName, CONTEXT_EXCLUDES, MAX_ENV_FILE_BYTES } from './by-name.js';
 import { scrubEnvText } from './env-scrub.js';
 import { findBaseSource, inspectCheckout, readGitState, storeInitFor, type Checkout } from './inspect.js';
 import { CARRIED_STATE_FILES, opFromFiles } from './state-files.js';
@@ -17,6 +18,8 @@ export type SnapshotResult =
       unchanged: boolean;
       /** The temp index of the on-disk tree, kept for an apply; release it with `drop`. */
       index?: { file: string; drop: () => void };
+      /** Digest of the real index at the moment it was copied. */
+      indexDigest: string;
     }
   | { ok: false; reason: 'too-large' | 'git-failed' | 'head-moved'; detail: string };
 
@@ -31,6 +34,25 @@ export interface TakeOptions {
 }
 
 const MAX_ATTEMPTS = 3;
+
+/** `lstat`, with a path under something that stopped being a folder (ENOTDIR) or cannot be read as absent too. */
+export function lstatOrNull(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** A split index leans on a `sharedindex.<hash>` file beside it; the copy of the index lives in the store, so those go there too. */
+function syncSharedIndexes(gitDir: string, storeDir: string): void {
+  for (const name of readdirSync(gitDir)) {
+    if (/^sharedindex\.[0-9a-f]{40,64}$/.test(name) && !existsSync(join(storeDir, name))) copyFileSync(join(gitDir, name), join(storeDir, name));
+  }
+  for (const name of readdirSync(storeDir)) {
+    if (/^sharedindex\./.test(name) && !existsSync(join(gitDir, name))) rmSync(join(storeDir, name), { force: true });
+  }
+}
 
 export const META = {
   manifest: 'manifest.json',
@@ -83,8 +105,11 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
   const cleanup = () => dropIndex(index);
   try {
     const realIndex = join(co.gitDir, 'index');
+    syncSharedIndexes(co.gitDir, store.gitDir);
+    let digest = '';
     if (existsSync(realIndex)) {
       copyFileSync(realIndex, index);
+      digest = createHash('sha256').update(readFileSync(index)).digest('hex');
       const st = statSync(realIndex);
       utimesSync(index, st.atime, st.mtime);
     }
@@ -117,6 +142,8 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     }
     for (const name of byName.env) await addScrubbedEnv(c, co.path, name);
 
+    // Entries whose file was touched but not changed keep a stale stat, which an apply would take for an edit.
+    await mgit(c, ['update-index', '-q', '--refresh'], { reject: false });
     await resolveGitlinks(c, co, staged, named);
 
     const work = (await mgit(c, ['write-tree'])).stdout.trim();
@@ -131,12 +158,14 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     const baseTree = baseSource ? await mgitLine({ gitDir: co.commonDir }, ['rev-parse', `${baseSource}^{tree}`]) : EMPTY_TREE;
     const base = await commitTree(ctx, baseTree, [], 'sideboard mirror base', MIRROR_IDENTITY);
 
+    const headTree = co.head ? await mgitLine({ gitDir: co.commonDir }, ['rev-parse', `${co.head}^{tree}`]) : null;
     const stateNames = [...state.files.keys()].filter((n) => CARRIED_STATE_FILES.includes(n)).sort();
     const manifest: MirrorManifest = {
       v: 1,
       head: co.head,
       branch: co.branch,
       baseSource,
+      headTree,
       staged,
       op: opFromFiles(stateNames),
       stateFiles: stateNames,
@@ -145,7 +174,9 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     };
     const meta = await buildMetaTree(ctx, manifest, state.files);
     const stagedCommit = await commitTree(ctx, staged, [base], 'sideboard mirror staged', MIRROR_IDENTITY);
-    const metaCommit = await commitTree(ctx, meta, [base], 'sideboard mirror meta', MIRROR_IDENTITY);
+    // The tree of HEAD rides along (a second parent of the meta commit) so a restore on a branch that moved can measure against it.
+    const headCommit = headTree ? await commitTree(ctx, headTree, [base], 'sideboard mirror head', MIRROR_IDENTITY) : null;
+    const metaCommit = await commitTree(ctx, meta, headCommit ? [base, headCommit] : [base], 'sideboard mirror meta', MIRROR_IDENTITY);
     const id = await commitTree(ctx, work, [stagedCommit, metaCommit], 'sideboard mirror snapshot', MIRROR_IDENTITY);
 
     // HEAD moved while the snapshot was being taken: take it again.
@@ -165,10 +196,10 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     }
     const snapshot: SnapshotInfo = { id, work, staged, manifest };
     if (opts.keepIndex) {
-      return { ok: true, snapshot, unchanged, index: { file: index, drop: cleanup } };
+      return { ok: true, snapshot, unchanged, index: { file: index, drop: cleanup }, indexDigest: digest };
     }
     cleanup();
-    return { ok: true, snapshot, unchanged };
+    return { ok: true, snapshot, unchanged, indexDigest: digest };
   } catch (err) {
     cleanup();
     return { ok: false, reason: 'git-failed', detail: err instanceof Error ? err.message : String(err) };
@@ -204,7 +235,7 @@ async function classifyCandidates(c: GitCtx, root: string, limits: MirrorLimits,
       if (!tracked) named.push({ kind: 'nested-repo', path: path.slice(0, -1) });
       return;
     }
-    const st = lstatSync(join(root, path), { throwIfNoEntry: false });
+    const st = lstatOrNull(join(root, path));
     if (st?.isFile()) {
       if (st.size > limits.maxFileBytes) {
         named.push({ kind: 'oversized', path, bytes: st.size, tracked });
@@ -226,13 +257,23 @@ async function classifyCandidates(c: GitCtx, root: string, limits: MirrorLimits,
 }
 
 async function addScrubbedEnv(c: GitCtx, root: string, name: string): Promise<void> {
-  const full = join(root, name);
-  const st = lstatSync(full, { throwIfNoEntry: false });
-  if (!st?.isFile()) return;
-  const { text } = scrubEnvText(readFileSync(full, 'utf8'));
-  const sha = await blob(c, text);
-  const mode = st.mode & 0o111 ? '100755' : '100644';
-  await setIndexEntries(c, [{ path: name, entry: { mode, sha } }]);
+  // Opened without following a link, so the file cannot be swapped for one between the check and the read.
+  let fd: number;
+  try {
+    fd = openSync(join(root, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    return;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_ENV_FILE_BYTES) return;
+    const { text } = scrubEnvText(readFileSync(fd, 'utf8'));
+    const sha = await blob(c, text);
+    const mode = st.mode & 0o111 ? '100755' : '100644';
+    await setIndexEntries(c, [{ path: name, entry: { mode, sha } }]);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -248,8 +289,8 @@ async function resolveGitlinks(c: GitCtx, co: Checkout, staged: string, named: N
   });
   for (const link of links) {
     const dir = join(co.path, link.path);
-    if (!existsSync(join(dir, '.git'))) continue;
-    const dirty = await submoduleProblem(dir);
+    if (!lstatOrNull(join(dir, '.git'))) continue;
+    const dirty = await submoduleProblem(dir, c.gitDir);
     if (!dirty) continue;
     named.push({ kind: 'submodule-dirty', path: link.path, reason: dirty });
     const before = (await mgit(c, ['ls-tree', '-z', staged, '--', link.path])).stdout;
@@ -258,14 +299,50 @@ async function resolveGitlinks(c: GitCtx, co: Checkout, staged: string, named: N
   }
 }
 
-async function submoduleProblem(dir: string): Promise<string | null> {
-  const sub: GitCtx = { gitDir: '', workTree: undefined };
-  const run = (args: string[]) => mgit(sub, ['-c', 'core.fsmonitor=false', ...args], { cwd: dir, reject: false, env: { GIT_CEILING_DIRECTORIES: dir + '/..' } });
-  const status = await run(['status', '--porcelain']);
-  if (status.exitCode === 0 && status.stdout.trim()) return 'it has uncommitted changes';
-  const ahead = await run(['rev-list', '-n', '1', 'HEAD', '--not', '--remotes']);
+/**
+ * Does a submodule have edits or commits GitHub lacks? Asked without running
+ * anything the submodule configured: its HEAD and history are read with plumbing
+ * that runs no program, and its files are compared in a throwaway repository
+ * with no config, so no filter or monitor of its own can run (on the cloud this
+ * step has the privileges the agent lacks).
+ */
+async function submoduleProblem(dir: string, storeDir: string): Promise<string | null> {
+  const subGit = subGitDir(dir);
+  if (!subGit) return null;
+  const sub: GitCtx = { gitDir: subGit };
+  const head = (await mgit(sub, ['rev-parse', '--verify', '-q', 'HEAD^{commit}'], { reject: false })).stdout.trim();
+  if (!isSha(head)) return null;
+  const ahead = await mgit(sub, ['rev-list', '-n', '1', head, '--not', '--remotes'], { reject: false });
   if (ahead.exitCode === 0 && isSha(ahead.stdout.trim())) return 'it has commits that GitHub does not have';
-  return null;
+  const tmp = join(storeDir, 'tmp', `sm.${randomBytes(6).toString('hex')}`);
+  try {
+    mkdirSync(join(tmp, 'info'), { recursive: true });
+    await mgit({ gitDir: '' }, ['init', '--bare', '-q', tmp], { cwd: storeDir });
+    const exclude = join(subGit, 'info', 'exclude');
+    if (existsSync(exclude)) copyFileSync(exclude, join(tmp, 'info', 'exclude'));
+    const index = join(tmp, 'sub-index');
+    if (existsSync(join(subGit, 'index'))) copyFileSync(join(subGit, 'index'), index);
+    const ctx: GitCtx = { gitDir: tmp, workTree: dir, indexFile: index, borrow: [join(subGit, 'objects')] };
+    await mgit(ctx, ['update-index', '-q', '--refresh'], { reject: false });
+    if ((await mgit(ctx, ['diff-files', '--quiet'], { reject: false })).exitCode !== 0) return 'it has uncommitted changes';
+    if ((await mgit(ctx, ['diff-index', '--cached', '--quiet', head], { reject: false })).exitCode !== 0) return 'it has uncommitted changes';
+    const other = await mgit(ctx, ['ls-files', '-o', '--exclude-standard', '-z'], { reject: false });
+    if (other.stdout.length > 0) return 'it has uncommitted changes';
+    return null;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** The submodule's git directory: `.git` is a folder, or a file naming one. */
+function subGitDir(dir: string): string | null {
+  const dot = join(dir, '.git');
+  const st = lstatOrNull(dot);
+  if (!st) return null;
+  if (st.isDirectory()) return dot;
+  if (!st.isFile()) return null;
+  const m = /^gitdir:\s*(.+)\s*$/m.exec(readFileSync(dot, 'utf8'));
+  return m?.[1] ? join(dir, m[1].trim()) : null;
 }
 
 async function buildMetaTree(ctx: GitCtx, manifest: MirrorManifest, state: Map<string, Buffer>): Promise<string> {

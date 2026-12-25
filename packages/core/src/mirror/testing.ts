@@ -156,7 +156,8 @@ export function side(w: World, who: Who) {
 
 /** One transfer from one checkout to the other, failing the test loudly when a step does not work. */
 export async function move(w: World, from: Who, to: Who, opts: Parameters<typeof transfer>[3] = {}): Promise<Extract<ApplyResult, { status: 'applied' | 'up-to-date' | 'deferred' | 'diverged' | 'needs-commits' | 'failed' }>> {
-  const r = await transfer(side(w, from), side(w, to), join(w.dir, 'out'), opts);
+  // The Mac leads: where both changed the same lines, its lines stay whichever side receives.
+  const r = await transfer(side(w, from), side(w, to), join(w.dir, 'out'), { prefer: from === 'mac' ? 'theirs' : 'mine', ...opts });
   if (!r.ok) throw new Error(`transfer failed at ${r.step}: ${JSON.stringify(r.snapshot ?? r.received)}`);
   return r.applied;
 }

@@ -38,6 +38,8 @@ export const REFS = {
   incoming: 'refs/mirror/incoming',
   theirs: 'refs/mirror/theirs',
   send: 'refs/mirror/send',
+  /** The last snapshot this side bundled: the only one a peer's acknowledgement may name. */
+  sent: 'refs/mirror/sent',
   leftovers: 'refs/mirror/leftovers',
 } as const;
 

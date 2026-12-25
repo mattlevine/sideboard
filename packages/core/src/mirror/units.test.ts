@@ -20,6 +20,10 @@ describe('held paths', () => {
       '.mcp.json', 'pkg/.mcp.json', '.vscode/tasks.json', '.envrc', 'x/.envrc', '.husky/pre-commit', '.gitattributes', 'sub/.gitattributes',
       '.env', '.env.local', 'apps/web/.env.production',
     ]) expect(isHeldPath(p), p).toBe(true);
+    // The last segment counts too (a link named .claude is the folder), and so do the other tools' own folders.
+    for (const p of ['.claude', 'a/.codex', 'opencode.json', '.opencode/plugin/x.js', '.zed/settings.json', '.gemini/settings.json', '.idea/workspace.xml', '.gitmodules', '.devcontainer/devcontainer.json']) {
+      expect(isHeldPath(p), p).toBe(true);
+    }
     for (const p of ['src/app.ts', 'README.md', 'claude.md', '.claudeignore', 'env.ts', '.environment', 'docs/.claude-notes.md', '.github/workflows/ci.yml']) {
       expect(isHeldPath(p), p).toBe(false);
     }

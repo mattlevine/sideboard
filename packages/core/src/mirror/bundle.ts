@@ -62,6 +62,7 @@ export function createBundles(co: Checkout, snapshot: SnapshotInfo, opts: Create
     const base = (await parents(store, stagedCommit))[0];
     if (!base) throw new Error('snapshot has no base');
     const ackedOk = opts.acked && (await readRef(store, REFS.base)) === opts.acked;
+    await setRef(store, REFS.sent, snapshot.id);
     const prerequisite = ackedOk && opts.acked ? { kind: 'snapshot' as const, id: opts.acked } : { kind: 'base' as const, id: base };
     const throwawayId = await commitTree(store, snapshot.work, [stagedCommit, metaCommit, prerequisite.id], 'sideboard mirror throwaway', MIRROR_IDENTITY);
     const stamp = randomBytes(4).toString('hex');
