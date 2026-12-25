@@ -243,6 +243,12 @@ async function restoreIn(store: GitCtx, sent: string, full: string, target: stri
   });
 }
 
+/** Paths that differ between two HEAD trees and that this side has as its own HEAD does, on disk and in the index. */
+export async function unchangedFrom(store: GitCtx, headTree: string, mine: Snap, otherHeadTree: string): Promise<string[]> {
+  const own = new Set([...(await diffTrees(store, headTree, mine.work)), ...(await diffTrees(store, headTree, mine.staged))].map((c) => c.path));
+  return (await diffTrees(store, headTree, otherHeadTree)).map((c) => c.path).filter((p) => !own.has(p));
+}
+
 /** Paths held back by an earlier apply that still differ from the shared snapshot: they stay this side's own. */
 export function readHeldRecord(storePath: string): HeldPath[] {
   try {

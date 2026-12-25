@@ -15,7 +15,7 @@ import { diffTrees, lsTree, substitutePaths } from './tree-ops.js';
 import { dropRef, readRef, REFS, setRef, withStore } from './store.js';
 import {
   branchConflict, divergence, fallbackBase, isAncestor, isCleanAtHead, missingCommit, peerBranchFor, readHeldRecord, restoreTokens, sameState, saveCopy,
-  stateProblem, wholeTarget, withoutHeld, writeHeldRecord, type Snap,
+  stateProblem, unchangedFrom, wholeTarget, withoutHeld, writeHeldRecord, type Snap,
   keptItems, partitionDismissed, readDismissed, readPeerKept, stillKept, withoutPeerKept, writeDismissed, writePeerKept, type KeptItem,
 } from './apply-parts.js';
 import type { MirrorLimits, NamedItem } from './types.js';
@@ -294,13 +294,20 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
       } else {
         mode = 'merged';
         const baseTrees = baseSnap ?? (await fallbackBase(project, mine, incoming));
-        const w = await mergeTrees(store, baseTrees.work, mineEff.work, incoming.work, allow, prefer, hooksDirs);
+        const follow = await followsHead(project, shared, mine, incoming);
+        // Moving HEAD, as `git checkout` does: a path this side has not changed from its own HEAD takes the new HEAD's version,
+        // whatever the shared snapshot had there (an aborted merge here resets files an earlier apply brought).
+        const untouched = follow && mine.manifest.headTree && incoming.manifest.headTree
+          ? await unchangedFrom(store, mine.manifest.headTree, mine, incoming.manifest.headTree)
+          : [];
+        const baseWork = await substitutePaths(store, baseTrees.work, mineEff.work, untouched);
+        const w = await mergeTrees(store, baseWork, mineEff.work, incoming.work, allow, prefer, hooksDirs);
         // What the shared snapshot had conflicted was not installed here: the index entry this side kept for it, with nothing of
         // its own staged there, is no change of this side's.
         const ownOpen = new Set(mine.manifest.unmerged.map((u) => u.path));
         const ownStagedChanges = new Set(mine.manifest.headTree ? (await diffTrees(store, mine.manifest.headTree, mine.staged)).map((c) => c.path) : []);
         const notTaken = mine.manifest.op !== null ? [] : (baseSnap?.manifest.unmerged ?? []).map((u) => u.path).filter((p) => !ownOpen.has(p) && !ownStagedChanges.has(p));
-        const baseStaged = await substitutePaths(store, baseTrees.staged, mineEff.staged, notTaken);
+        const baseStaged = await substitutePaths(store, baseTrees.staged, mineEff.staged, [...notTaken, ...untouched]);
         const s = await mergeTrees(store, baseStaged, mineEff.staged, incoming.staged, allow, prefer, hooksDirs);
         const keepOwn = [...new Set([...w.held, ...s.held, ...stillHeld.map((h) => h.path)])];
         for (const p of keepOwn) if (!held.some((h) => h.path === p)) held.push({ path: p, reason: stillHeld.find((h) => h.path === p)?.reason ?? heldReason(p, hooksDirs) ?? 'link' });
@@ -308,7 +315,6 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
           const savedAs = prefer === 'mine' ? await saveCopy(co, store, incoming.work, p, peer) : await saveCopy(co, store, mine.work, p, 'local');
           conflicts.push({ path: p, savedAs });
         }
-        const follow = await followsHead(project, shared, mine, incoming);
         target = {
           work: await substitutePaths(store, w.tree, mine.work, keepOwn),
           staged: await substitutePaths(store, s.tree, mine.staged, keepOwn),

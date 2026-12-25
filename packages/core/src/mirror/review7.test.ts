@@ -105,14 +105,19 @@ describe('the Mac follows the cloud’s HEAD', () => {
     const before = head(world.mac);
     sh(world.cloud, 'checkout', '-q', '-b', 'topic');
     put(world.cloud, 't.txt', 'topic\n');
+    put(world.cloud, 'b.txt', 'topic bee\n');
     const tip = commitAll(world.cloud, 'topic');
     applied(await move(world, 'cloud', 'mac'));
     expect(branch(world.mac)).toBe('main');
     expect(head(world.mac)).toBe(before);
+    // The abort also resets what the sync had put in the index: following must not record that as the Mac's deletion.
     sh(world.mac, 'merge', '--abort');
     applied(await move(world, 'cloud', 'mac'));
     expect(branch(world.mac)).toBe('topic');
     expect(head(world.mac)).toBe(tip);
+    expect(changes(world.mac)).toBe('');
+    expect(read(world.mac, 't.txt')).toBe('topic\n');
+    expect(read(world.mac, 'b.txt')).toBe('topic bee\n');
   });
 });
 
