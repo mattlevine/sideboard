@@ -196,7 +196,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     try {
       argsSha256 = mcpArgsSha256(call.args);
     } catch {
-      this.host.router.refusals.record(`workspace:${launch.workspace ?? ''}`, 'mcp-call', { server: server.id, tool, project: launch.project ?? '', workspace: launch.workspace ?? null, launch: launch.launch ?? null, outcome: 'refused-invalid' });
+      this.host.router.refusals.record(`workspace:${launch.workspace ?? ''}`, 'mcp-call', { server: server.id, tool, project: launch.project ?? '', workspace: launch.workspace ?? null, launch: launch.launch ?? null, outcome: 'refused-invalid' }, { kind: 'refused-invalid' });
       return { ok: false, code: -32602, message: 'The tool arguments are not JSON.' };
     }
     const base = {
@@ -209,7 +209,8 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     };
     const record = (outcome: string, extra: Record<string, string | null> = {}) => this.host.audit('mcp-call', { ...base, outcome, ...extra });
     // Refused without a person: whatever calls can repeat it at will.
-    const refuse = (outcome: string) => this.host.router.refusals.record(`workspace:${launch.workspace ?? ''}`, 'mcp-call', { ...base, outcome });
+    // Each outcome has its own budget, and a destructive tool's refusal is always recorded in full (refusal-log.ts).
+    const refuse = (outcome: string, write = false) => this.host.router.refusals.record(`workspace:${launch.workspace ?? ''}`, 'mcp-call', { ...base, outcome }, { kind: outcome, write });
     const policy = this.backend.policy();
     const serverPolicy = policy.servers[server.id] ?? {};
     if (!toolListed(serverPolicy.tools, tool)) {
@@ -223,7 +224,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     }
     const mode = policy.projects[launch.project ?? ''] ?? CLOUD_MCP_WRITE_DEFAULT;
     if (mode === 'never') {
-      refuse('refused-never');
+      refuse('refused-never', true);
       return { ok: false, message: `${tool} changes data, and this project does not allow that (mcp-write: never).` };
     }
     if (mode === 'allow') {
@@ -231,7 +232,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
       return { ok: true };
     }
     if (!launch.workspace || !launch.launch) {
-      refuse('refused-no-launch');
+      refuse('refused-no-launch', true);
       return { ok: false, message: 'This call needs a person, and this launch cannot ask.' };
     }
     const outcome: GateOutcome = await this.gate.request(

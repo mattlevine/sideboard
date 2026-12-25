@@ -203,7 +203,7 @@ export class GithubProxy {
   }
 
   private auditRefusal(ctx: Ctx, reason: string, status: number): void {
-    this.cloud.router.refusals.record(ctx.machine.machineId, 'github-refused', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, status, method: ctx.req.method ?? '', path: `${ctx.host}${ctx.rawPath}`.slice(0, 200), reason: reason.slice(0, 300) });
+    this.cloud.router.refusals.record(ctx.machine.machineId, 'github-refused', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, status, method: ctx.req.method ?? '', path: `${ctx.host}${ctx.rawPath}`.slice(0, 200), reason: reason.slice(0, 300) }, { write: isWriteAttempt(ctx) });
   }
 
   private refuse(ctx: Ctx, status: number, reason: string): void {
@@ -475,4 +475,16 @@ export class GithubProxy {
       } else ctx.req.pipe(upstream);
     });
   }
+}
+
+/**
+ * A request that would change something on GitHub, refused or not: any method
+ * but GET and HEAD, except a fetch's `git-upload-pack`, and a push's ref
+ * discovery. Its refusal is always recorded in full (refusal-log.ts).
+ */
+export function isWriteAttempt(ctx: { req: { method?: string | undefined }; rawPath: string; query: string }): boolean {
+  const method = (ctx.req.method ?? 'GET').toUpperCase();
+  if (/(^|\/)git-receive-pack$/.test(ctx.rawPath) || /[?&]service=git-receive-pack(&|$)/.test(ctx.query)) return true;
+  if (method === 'GET' || method === 'HEAD') return false;
+  return !/(^|\/)git-upload-pack$/.test(ctx.rawPath);
 }

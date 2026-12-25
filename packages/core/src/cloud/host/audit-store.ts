@@ -100,11 +100,13 @@ export class HostAuditLog {
     const notes: string[] = [];
     if (cutTornTail(this.bodies.active, parsesAsAuditBody) > 0) notes.push('torn-body');
     if (cutTornTail(this.spine.active, (l) => SPINE_LINE.test(l)) > 0) notes.push('torn-spine');
-    const { segmentBytes, maxBytes, spineMaxBytes } = this.limits;
+    const { segmentBytes, maxBytes } = this.limits;
     // A volume that predates the spine gets it from its bodies.
     if (!existsSync(this.spine.active) && this.spine.sealed().length === 0) this.buildSpine();
     this.bodies.split(segmentBytes, maxBytes);
-    this.spine.split(segmentBytes, spineMaxBytes);
+    // All of the spine, whatever the cap: with small records the retained bodies need more than `spineMaxBytes` of
+    // it, and a remainder sealed whole would then be kept and read in one piece. Retention drops what is not needed.
+    this.spine.split(segmentBytes, Number.POSITIVE_INFINITY);
     const tail = this.head();
     const past: AuditEntry[] = [];
     const files = this.bodies.all();
@@ -260,10 +262,12 @@ export class HostAuditLog {
     let previousLast: number | null = null;
     for (let i = 0; i < files.length; i++) {
       const file = files[i]!;
-      const anchor = file.first > 1 ? (this.spineAt(file.first - 1) ?? this.droppedAnchor(file.first - 1)) : null;
+      // Anchored at the segment's first record, not at its name: a crash inside a rotate can leave a name ahead of it.
+      const head = bodyLine(edgeLines(file.path).first)?.seq ?? file.first;
+      const anchor = head > 1 ? (this.spineAt(head - 1) ?? this.droppedAnchor(head - 1)) : null;
       // The spine segments that can hold this segment's rows.
       const next = files[i + 1]?.first;
-      const from = Math.max(0, this.spine.holding(file.first, spine));
+      const from = Math.max(0, this.spine.holding(head, spine));
       const to = next === undefined ? spine.length - 1 : this.spine.holding(next - 1, spine);
       const near = spine.slice(from, to + 1);
       const key = [statKey(file.path), anchor?.hash ?? '', ...near.map((s) => statKey(s.path))].join(' ');
@@ -382,7 +386,8 @@ export class HostAuditLog {
       if (kept.length === 0) this.dropSegment(file, files[i + 1]);
       else if (gone.length > 0) {
         this.recordDropped(gone[0]!, gone[gone.length - 1]!);
-        writeAtomic(file.path, kept.map((e) => `${JSON.stringify(e)}\n`).join(''));
+        // Named by its new first seq, or `check` would anchor it at a record that is gone.
+        this.bodies.rewrite(file, kept.map((e) => `${JSON.stringify(e)}\n`).join(''), kept[0]!.seq);
       }
     }
     this.bodies.rewritten();

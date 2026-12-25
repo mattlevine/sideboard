@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,8 +9,9 @@ import type { AuditLimits } from './host/audit-store.js';
 import { corruptAuditSeqs } from './host/host-audit-ops.js';
 import { HostJournal } from './host/host-journal.js';
 import { CloudHostStore } from './host/host-store.js';
-import { REFUSAL_BURST } from './host/refusal-log.js';
+import { REFUSAL_BURST, RefusalLog } from './host/refusal-log.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
+import { startGithubEnv, type GithubEnv } from './testing/github-env.js';
 import { resumeSession } from './client/client-flows.js';
 import { approveAsOwner } from './testing/flows.js';
 
@@ -214,4 +215,89 @@ describe('a flood on a running host', () => {
     const [held] = events('refusals-not-recorded');
     expect(held!.data).toMatchObject({ source: 'peer:127.0.0.1', first: 'router-refused', reason: 'no such route', count: sent - recorded });
   }, 30_000);
+});
+
+describe('review of #698', { timeout: 30_000 }, () => {
+  it('a rotate that keeps part of a sealed segment leaves no false break, even if a crash cut it short', () => {
+    const dir = tmp();
+    const store = open(dir);
+    fill(store, 400);
+    const sealed = () => readdirSync(join(dir, 'audit-segments')).filter((f) => f.startsWith('body')).sort();
+    const [first, second] = sealed();
+    const firstSeq = Number(/(\d{16})/.exec(first!)![1]);
+    const secondSeq = Number(/(\d{16})/.exec(second!)![1]);
+    // Inside the oldest sealed segment.
+    const cut = firstSeq + Math.floor((secondSeq - firstSeq) / 2);
+    store.rotateAudit(cut);
+    expect(store.audit()[0]!.seq).toBe(cut);
+    expect(sealed()[0]).toBe(`body-${String(cut).padStart(16, '0')}.jsonl`);
+    expect(store.auditLog.check(corruptAuditSeqs).bad).toEqual([]);
+    expect(open(dir).auditLog.check(corruptAuditSeqs).bad).toEqual([]);
+    // A crash after the rename and before the rewrite: the name is ahead of the first record.
+    const ahead = `body-${String(secondSeq - 1).padStart(16, '0')}.jsonl`;
+    renameSync(join(dir, 'audit-segments', sealed()[0]!), join(dir, 'audit-segments', ahead));
+    const again = open(dir);
+    expect(again.auditLog.check(corruptAuditSeqs).bad).toEqual([]);
+    expect(again.auditLog.after(cut - 1, 5)[0]!.seq).toBe(cut);
+  });
+
+  it('splits all of an old spine at boot, so small records never leave a spine file larger than a segment', () => {
+    const dir = tmp();
+    // Small records: the 64 KiB of bodies kept need more spine than this cap allows.
+    const limits: AuditLimits = { ...SMALL, spineMaxBytes: 8 * 1024 };
+    let last: AuditEntry | null = null;
+    let bodies = '';
+    let rows = '';
+    for (let i = 1; i <= 3000; i++) {
+      last = nextAuditEntry(last, 'x', {}, i);
+      bodies += `${JSON.stringify(last)}\n`;
+      rows += `${last.seq} ${last.hash}\n`;
+    }
+    appendFileSync(join(dir, 'audit.jsonl'), bodies);
+    appendFileSync(join(dir, 'audit-spine.jsonl'), rows);
+    const store = open(dir, limits);
+    for (const size of [...filesBytes(dir, 'body'), ...filesBytes(dir, 'spine')]) expect(size).toBeLessThanOrEqual(SMALL.segmentBytes);
+    expect(store.auditLog.check(corruptAuditSeqs).bad).toEqual([]);
+    expect(store.auditLog.dropped()!.records + store.audit().length).toBe(3000);
+  });
+
+  it('records a refused write in full after the cheap refusals spent their budget, and gives each MCP outcome its own', () => {
+    const recorded: { event: string; data: Record<string, unknown> }[] = [];
+    const log = new RefusalLog((event, data) => recorded.push({ event, data }), () => 0);
+    for (let i = 0; i <= REFUSAL_BURST; i++) log.record('workspace:ws', 'mcp-call', { outcome: 'refused-tool-list', tool: `t${i}` }, { kind: 'refused-tool-list' });
+    log.record('workspace:ws', 'mcp-call', { outcome: 'refused-invalid', tool: 'other' }, { kind: 'refused-invalid' });
+    log.record('workspace:ws', 'mcp-call', { outcome: 'refused-never', tool: 'delete_issue' }, { kind: 'refused-never', write: true });
+    expect(recorded).toHaveLength(REFUSAL_BURST + 2);
+    expect(recorded.at(-2)!.data.outcome).toBe('refused-invalid');
+    expect(recorded.at(-1)!.data).toMatchObject({ outcome: 'refused-never', tool: 'delete_issue' });
+    log.report();
+    expect(recorded.at(-1)).toMatchObject({ event: 'refusals-not-recorded', data: { count: 1, first: 'mcp-call', tool: `t${REFUSAL_BURST}` } });
+  });
+});
+
+describe('a refused GitHub write after a flood of cheap refusals', () => {
+  let env: GithubEnv | undefined;
+  afterEach(async () => {
+    await env?.close();
+    env = undefined;
+  });
+
+  it('is on the chain with its repo, method and path', async () => {
+    env = await startGithubEnv();
+    const m = await env.machine();
+    const launch = await m.launch();
+    const refused = () => env!.stack.host.store.audit().filter((e) => e.event === 'github-refused');
+    // Each refused before GitHub, as a read: a credential the launch was not given. Until one is only counted
+    // (the budget refills one a second meanwhile).
+    let sent = 0;
+    for (let before = -1; refused().length !== before && sent < REFUSAL_BURST + 200; sent++) {
+      before = refused().length;
+      expect((await m.request('GET', `/repos/owner/repo/issues/${sent}`, { token: 'ghp_madeUpPersonalToken000000000000000000' })).status).toBe(401);
+    }
+    expect(sent).toBeGreaterThan(REFUSAL_BURST);
+    expect(refused().length).toBeLessThan(sent);
+    expect((await m.request('POST', '/gists', { token: launch.token, body: { files: { 'a.txt': { content: 'x' } } } })).status).toBe(403);
+    expect(refused().at(-1)!.data).toMatchObject({ repo: 'owner/repo', method: 'POST', path: 'api.github.com/gists', status: 403 });
+    expect(env.fake.requests.filter((r) => r.path === '/gists')).toEqual([]);
+  }, 120_000);
 });

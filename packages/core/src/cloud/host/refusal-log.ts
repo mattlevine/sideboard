@@ -6,8 +6,13 @@ import type { AuditEntry } from '../audit-log.js';
  * §2.6). Anything on a machine can repeat a refused request as fast as it
  * likes, so each source gets a burst of records of each kind and then one a
  * second. What is past that is counted, and the count goes on the chain within
- * a minute, with the first of the refusals it stands for. The kinds have their
- * own budgets, so a flood of bad paths does not hide a refused GitHub write.
+ * a minute with only the first over-budget refusal's details, so a flood can
+ * blur what came after it.
+ *
+ * A refused attempt to change something (a push, a GitHub write or merge, a
+ * destructive MCP tool) is therefore never budgeted: it is always recorded in
+ * full. Cheap refusals cannot spend its room. The disk cap (audit-store.ts)
+ * still bounds what a flood of them adds.
  */
 
 export const REFUSAL_BURST = 200;
@@ -26,9 +31,14 @@ export class RefusalLog {
     private readonly now: () => number,
   ) {}
 
-  /** `source`: who to hold to the budget (a machine, a workspace, else a peer address). */
-  record(source: string, event: string, data: AuditEntry['data']): void {
-    const key = `${event} ${source}`;
+  /**
+   * `source`: who to hold to the budget (a machine, a workspace, else a peer address).
+   * `kind`: refusals of one event with their own budget (an MCP outcome).
+   * `write`: an attempt to change something, recorded in full whatever the budget.
+   */
+  record(source: string, event: string, data: AuditEntry['data'], opts: { kind?: string; write?: boolean } = {}): void {
+    if (opts.write) return this.audit(event, data);
+    const key = `${event} ${opts.kind ?? ''} ${source}`;
     if (this.budget.take(key, this.now()) === 0) return this.audit(event, data);
     const held = this.held.get(key);
     if (held) held.count += 1;

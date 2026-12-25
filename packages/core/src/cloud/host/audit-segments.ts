@@ -119,6 +119,22 @@ export class Segments {
     return null;
   }
 
+  /**
+   * Replace a segment's contents with what is left of it, starting at `first`.
+   * A sealed one is renamed first, then rewritten: a crash between the two
+   * leaves a name ahead of its first record, which reads and checks correctly.
+   */
+  rewrite(segment: Segment, text: string, first: number): void {
+    if (segment.path === this.active) {
+      writeAtomic(this.active, text);
+      this.activeBytes = fileSize(this.active);
+      return;
+    }
+    const path = this.sealedPath(first);
+    if (path !== segment.path) renameSync(segment.path, path);
+    writeAtomic(path, text);
+  }
+
   rewritten(): void {
     this.activeBytes = fileSize(this.active);
   }
