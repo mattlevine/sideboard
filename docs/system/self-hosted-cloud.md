@@ -4718,7 +4718,13 @@ Kept as they were:
 | H0–H5 | Every other harness | §27.3 |
 | M2, SL2, SL3, S4 (GitHub), S5 | As designed. S5's review takes in §26.9 | Their own |
 
-**Order.** F14 and F15 first, side by side (with H0, §27.3): they need no cloud and prove the two hard mechanisms. Then **C8, F12, C9, C10**: the person can see everything from the phone with the Mac off. Then F2, C4, C5, then **F11**, which is the point of the model, with C2, C11, C12. Then F18 (F11 already records the leader per workspace), H1, H2, H4, H3, H5 (§27.3), F16, F9, F3, F4, F6, F5, F17, C6. Open web egress (§2.5) is a separate change, already under way. SL2, SL3, M2 and #688 go on alongside and must be in before F11. S5 before the person turns mirroring on for real work, with one real run in which the Mac sleeps partway through a turn and the work comes back.
+**Order.** F14 and F15 first, side by side (with H0, §27.3): they need no cloud and prove the two hard mechanisms. Then **C8, F12, C9, C10**: the person can see everything from the phone with the Mac off. Then F2, C4, C5, then **F11**, which is the point of the model, with C2, C11, C12. Then the **stop/go checkpoint** below, and only on a go: F18 (F11 already records the leader per workspace), H1, H2, H4, H3, H5 (§27.3), F16, F9, F3, F4, F6, F5, F17, C6. Open web egress (§2.5) is a separate change, already under way. SL2, SL3, M2 and #688 go on alongside and must be in before F11. S5 before the person turns mirroring on for real work, with one real run in which the Mac sleeps partway through a turn and the work comes back.
+
+**Stop/go checkpoint after F11. Decided by the person (2026-12-24).** Right after F11, and before anything later in the order (F18, H1–H5, F16, F9, F3, F4, F6, F5, F17, C6), run one real test on the owner's Mac and their own Fly: start a task, close the lid mid-turn, and check that the cloud continues within the takeover time (§25.3) and that the work comes back to the Mac intact when it reopens: files and session, with no edit lost or duplicated.
+
+- **Go:** continue the order.
+- **Stop:** if it is still fragile after about two rounds of fixes, fall back to "agents always run in the cloud; the Mac is a window and runs Mac-only tools on request". The fallback keeps F14, F15, H0, F12 and the cloud host, so little of what is built by then is wasted.
+- **Why:** the mirror's hard parts (two writers, fencing, merging edits) are where it can fail. This checks them before the rest of the plan builds on them.
 
 **What the model removes, and what is wasted.**
 
@@ -4855,7 +4861,7 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 | H4 | Cursor | **First a real-account test** that the store resumes on another machine and path; then a turn on a Sprite |
 | H5 | Brightsy, with local tools, after the Mac change and once K2's condition holds (it runs without the refresh token) | A real turn on a Sprite that edits a file, runs a command, asks the person and calls another Sideboard tool; plan mode changes nothing; history seeded |
 
-**Order.** F14 and F15 (Claude and Codex) with H0, since the launch seam shapes F15. Then §26.5's order to F11. Then H1, H2, H4, H3, H5, each shippable alone. Until a harness ships, its chats are read and queued from the phone and run on the Mac. S5 covers what has shipped, and each later H slice gets the same review.
+**Order.** F14 and F15 (Claude and Codex) with H0, since the launch seam shapes F15. Then §26.5's order to F11 and its stop/go checkpoint. On a go, H1, H2, H4, H3, H5, each shippable alone. Until a harness ships, its chats are read and queued from the phone and run on the Mac. S5 covers what has shipped, and each later H slice gets the same review.
 
 **Real-account checks still needed**, each with the person's OK when its slice starts: a turn on a Sprite through the proxy for every harness but Claude and Codex.
 
