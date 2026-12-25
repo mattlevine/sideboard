@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { WAITING_FOR_APPROVAL_TEXT } from '../../packages/core/src/cloud/client/approval-view';
-import { listPhoneCloudSecrets, lockFromPhone, phoneAssistants, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeAssistantFromPhone, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
+import { cancelCloudEnroll, listPhoneCloudSecrets, lockFromPhone, phoneAssistants, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeAssistantFromPhone, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
 import { PhoneCloudAsks } from './phone-cloud-asks-view';
 import { usePhoneCloud } from './phone-cloud-offer';
-import { offCloud, PHONE_CLOUD_NOTICE_TEXT, phoneCloudStatusText } from './phone-cloud-view';
+import { offCloud, offForGood, phoneCloudNoticeText, phoneCloudStatusText } from './phone-cloud-view';
 import { styles } from './styles';
 
 /**
@@ -40,12 +40,12 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
   if (sessionTokens.length === 0) return null;
   const readError = phoneCloudReadError();
   // The relay did not answer (or no longer lists it): the saved host is still shown, with its saved list.
-  const saved = view.deviceId && !offCloud(view.notice) && !hosts?.some((r) => r.deviceId === view.deviceId);
+  const saved = view.deviceId && !offForGood(view) && !hosts?.some((r) => r.deviceId === view.deviceId);
   const rows: PhoneCloudRow[] = [...(hosts ?? []), ...(saved ? [{ deviceId: view.deviceId!, deviceLabel: view.hostLabel, online: false, ownerBound: true }] : [])];
   if (rows.length === 0 && lines.length === 0 && !view.notice && !readError) return null;
 
-  // Off the cloud (locked, removed), nothing read from it stays on screen.
-  const onCloud = phoneCloudEnrolledFor() !== null;
+  // Locked or removed, even on the relay's word, nothing read from it stays on screen.
+  const onCloud = phoneCloudEnrolledFor() !== null && !offCloud(view.notice);
 
   function confirmLock() {
     Alert.alert(
@@ -71,7 +71,7 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
     <View>
       <PhoneCloudAsks relayUrl={relayUrl} sessionTokens={sessionTokens} />
       {readError ? <Text style={styles.hint}>{readError}</Text> : null}
-      {view.notice ? <Text style={styles.hint}>{PHONE_CLOUD_NOTICE_TEXT[view.notice]}</Text> : null}
+      {view.notice ? <Text style={styles.hint}>{phoneCloudNoticeText({ notice: view.notice, unproven: view.unproven })}</Text> : null}
       {rows.map((row) => {
         const enrolled = phoneCloudEnrolledFor() === row.deviceId;
         // After a changed key the phone is added again, the same way it was the first time.
@@ -94,6 +94,11 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
               {row.ownerBound && enrolled ? (
                 <Pressable accessibilityRole="button" disabled={busy} onPress={confirmLock}>
                   <Text style={styles.hint}>{busy ? 'Locking…' : 'Lock my cloud'}</Text>
+                </Pressable>
+              ) : null}
+              {row.ownerBound && view.enrollPending ? (
+                <Pressable accessibilityRole="button" onPress={cancelCloudEnroll}>
+                  <Text style={styles.hint}>Cancel adding</Text>
                 </Pressable>
               ) : null}
               {canAdd ? (

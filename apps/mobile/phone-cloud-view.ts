@@ -8,13 +8,19 @@ import { visibleRows, type CloudRow } from '../../packages/core/src/cloud/worksp
 
 /**
  * Why the phone is not simply "on your cloud host". `key-changed` keeps the
- * saved list and the pin. The other three delete the saved list.
+ * saved list and the pin. The other three delete the saved list; they are
+ * `unproven` while only the relay has said so.
  */
 export type PhoneCloudNotice = 'key-changed' | 'removed' | 'locked' | 'gone';
 
-/** The notices after which this phone is no longer on the cloud host. */
+/** The notices that say this phone is no longer on the cloud host. */
 export function offCloud(notice: PhoneCloudNotice | null): boolean {
   return notice === 'removed' || notice === 'locked' || notice === 'gone';
+}
+
+/** Off the cloud, on more than the relay's word: nothing reconnects, and adding the phone starts over. */
+export function offForGood(view: { notice: PhoneCloudNotice | null; unproven?: boolean }): boolean {
+  return offCloud(view.notice) && !view.unproven;
 }
 
 export const PHONE_CLOUD_NOTICE_TEXT: Record<PhoneCloudNotice, string> = {
@@ -24,6 +30,17 @@ export const PHONE_CLOUD_NOTICE_TEXT: Record<PhoneCloudNotice, string> = {
   locked: 'Your cloud was locked. This phone deleted its saved list.',
   gone: 'Your cloud host is no longer on your account. This phone deleted its saved list.',
 };
+
+const UNPROVEN_TEXT: Record<Exclude<PhoneCloudNotice, 'key-changed'>, string> = {
+  removed: 'The relay says this phone was removed from your cloud host. It deleted its saved list and is checking with the host.',
+  locked: 'The relay says your cloud was locked. This phone deleted its saved list and is checking with the host.',
+  gone: 'The relay says your cloud host is no longer on your account. This phone deleted its saved list and is still checking.',
+};
+
+/** What to show for the notice: softer while it is only the relay's word. */
+export function phoneCloudNoticeText(view: { notice: PhoneCloudNotice; unproven?: boolean }): string {
+  return view.unproven && view.notice !== 'key-changed' ? UNPROVEN_TEXT[view.notice] : PHONE_CLOUD_NOTICE_TEXT[view.notice];
+}
 
 export type PhoneCloudWorkspace = { id: string; title: string; meta: string };
 
@@ -53,7 +70,7 @@ export function phoneCloudStatusText(view: { connected: boolean; syncedAt: numbe
   return `Not connected. Saved list from ${sameDay ? time : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`}.`;
 }
 
-export type PhoneCloudOffer = { text: string; action: string | null; dismissable: boolean };
+export type PhoneCloudOffer = { text: string; action: string | null; dismissable: boolean; cancelable?: boolean };
 
 export const PHONE_CLOUD_OFFER_TEXT = 'Add this phone now, while your Mac is on. It can then list your cloud workspaces with the Mac off.';
 export const PHONE_CLOUD_PENDING_TEXT = 'Adding this phone. If nothing happens, open the Mac that set up your cloud.';
@@ -64,14 +81,14 @@ export const PHONE_CLOUD_PENDING_TEXT = 'Adding this phone. If nothing happens, 
  */
 export function phoneCloudOffer(
   hosts: { deviceId: string; ownerBound: boolean }[],
-  view: { deviceId: string | null; notice: PhoneCloudNotice | null; enrollPending: boolean; offerDismissed: string | null },
+  view: { deviceId: string | null; notice: PhoneCloudNotice | null; unproven?: boolean; enrollPending: boolean; offerDismissed: string | null },
 ): PhoneCloudOffer | null {
-  if (view.enrollPending) return { text: PHONE_CLOUD_PENDING_TEXT, action: null, dismissable: false };
+  if (view.enrollPending) return { text: PHONE_CLOUD_PENDING_TEXT, action: null, dismissable: false, cancelable: true };
   if (view.notice === 'key-changed') return { text: PHONE_CLOUD_NOTICE_TEXT['key-changed'], action: 'Add this phone again', dismissable: false };
   const ready = hosts.filter((h) => h.ownerBound);
   if (!view.notice && view.deviceId && ready.some((h) => h.deviceId === view.deviceId)) return null;
   const host = ready[0];
   if (!host || view.offerDismissed === host.deviceId) return null;
-  if (view.notice) return { text: PHONE_CLOUD_NOTICE_TEXT[view.notice], action: 'Add this phone again', dismissable: true };
+  if (view.notice) return { text: phoneCloudNoticeText({ notice: view.notice, unproven: view.unproven }), action: 'Add this phone again', dismissable: true };
   return { text: PHONE_CLOUD_OFFER_TEXT, action: 'Add this phone', dismissable: true };
 }

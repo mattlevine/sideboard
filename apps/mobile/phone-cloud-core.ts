@@ -1,18 +1,17 @@
-import { readAssistants, revokeConnector, type CloudAssistantsView } from '../../packages/core/src/cloud/client/assistants';
 import { CloudClient, type CloudClientEvent, type WebSocketLike } from '../../packages/core/src/cloud/client/cloud-client';
-import { lockCloud, revokeSecret } from '../../packages/core/src/cloud/client/client-flows';
+import { lockCloud } from '../../packages/core/src/cloud/client/client-flows';
 import { refreshRows } from '../../packages/core/src/cloud/client/client-journal';
 import {
   emptyClientState,
   lockResultText,
-  REVOKE_STATE_TEXT,
-  type CloudClientState,
   type CloudClientStore,
 } from '../../packages/core/src/cloud/client/client-state';
 import { generateSigningKeyPair } from '../../packages/core/src/cloud/keys';
 import { acceptCloudEnrolled } from '../../packages/core/src/remote/phone-cloud-reply';
-import { goneFromEveryPairing, listCloudHosts, type PhoneCloudRow } from './phone-cloud-hosts';
-import { offCloud, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudWorkspace } from './phone-cloud-view';
+import { phoneCloudActions } from './phone-cloud-actions';
+import { findOwnerPairing, hasPairing, listCloudHosts, type PhoneCloudRow } from './phone-cloud-hosts';
+import { compactAudit, copy, emptyStored, withoutCache, type Stored } from './phone-cloud-stored';
+import { offCloud, offForGood, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudWorkspace } from './phone-cloud-view';
 
 /**
  * This phone as a client of the person's self-hosted cloud host
@@ -41,6 +40,8 @@ export type PhoneCloudView = {
   deviceId: string | null;
   hostLabel: string;
   notice: PhoneCloudNotice | null;
+  /** The notice is only the relay's word, and this phone is still checking. */
+  unproven: boolean;
   enrollPending: boolean;
   offerDismissed: string | null;
   /** A session is open with a host that is online. */
@@ -53,31 +54,6 @@ export type PhoneCloudView = {
 const KEY = 'sideboard.cloud-client';
 const SECRET_KEY = 'sideboard.cloud-client.device-secret';
 const PHONE_CONTROL_PREFIX = '\u0000sb.phone\n';
-
-type Stored = {
-  state: CloudClientState;
-  deviceId: string | null;
-  hostLabel: string;
-  enrollPending: boolean;
-  requestId: string | null;
-  notice: PhoneCloudNotice | null;
-  syncedAt: number | null;
-  offerDismissed: string | null;
-};
-
-const emptyStored = (): Stored => ({ state: emptyClientState(), deviceId: null, hostLabel: '', enrollPending: false, requestId: null, notice: null, syncedAt: null, offerDismissed: null });
-
-const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-
-/**
- * The saved list, gone: rows, cards, operations and the journal position (so
- * the next catch-up, if there is one, starts over). The key, the pin, the
- * revocation log and the audit copy stay. F12 and C10 delete their cached
- * transcripts here.
- */
-function withoutCache(state: CloudClientState): CloudClientState {
-  return { ...state, rows: {}, cards: [], cursor: null, digestQueue: [], digestSeen: [], ops: [], opsDone: [] };
-}
 
 export function createPhoneCloud(deps: PhoneCloudDeps) {
   const now = deps.now ?? Date.now;
@@ -116,6 +92,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       deviceId: cache.deviceId,
       hostLabel: cache.hostLabel,
       notice: cache.notice,
+      unproven: cache.unproven,
       enrollPending: cache.enrollPending,
       offerDismissed: cache.offerDismissed,
       connected: Boolean(live?.role && live.hostOnline),
@@ -183,8 +160,10 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       return false;
     }
     savedSecret = secret;
-    // Only a key the keychain confirms is gone resets the device (the phone is added again).
-    cache = { ...cache, state: { ...cache.state, device: secret ? { ...device, secretKey: secret } : null } };
+    if (secret) cache = { ...cache, state: { ...cache.state, device: { ...device, secretKey: secret } } };
+    // Only a key the keychain confirms is gone (an Android restore brings the list back without it):
+    // this phone is no longer added, so it is offered again.
+    else cache = { ...cache, deviceId: null, ownerPairing: null, offerDismissed: null, syncedAt: null, state: withoutCache({ ...cache.state, device: null }) };
     return true;
   }
 
@@ -206,35 +185,54 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     if (old) queueMicrotask(() => old.close());
   }
 
-  function clearSaved(notice: PhoneCloudNotice | null, why: 'cleared' | 'unpaired' = 'cleared'): void {
+  /** Delete the saved list. `unproven`: only the relay said why, so the phone keeps its key and pin and keeps trying. */
+  function clearSaved(notice: PhoneCloudNotice | null, { unproven = false, why = 'cleared' as 'cleared' | 'unpaired' } = {}): void {
     dropClient();
-    cache = { ...cache, notice, syncedAt: null, offerDismissed: null, state: withoutCache(cache.state) };
+    cache = { ...cache, notice, unproven, syncedAt: null, offerDismissed: null, state: withoutCache(cache.state) };
+    // The host itself said so: an "Add" tapped meanwhile would send the key it refuses.
+    if (!unproven && offCloud(notice)) cache = { ...cache, enrollPending: false, requestId: null };
     void persist();
     notify();
     for (const listener of clearedListeners) listener(why);
   }
 
   function setNotice(notice: PhoneCloudNotice | null): void {
-    if (cache.notice === notice) return;
-    cache = { ...cache, notice };
+    if (cache.notice === notice && !cache.unproven) return;
+    cache = { ...cache, notice, unproven: false };
     void persist();
     notify();
   }
 
   /**
-   * What ends the saved list. Anything that says this phone is off the cloud
-   * deletes it, the relay's word included: deleting is safe to be wrong about.
-   * Nothing on anyone's word changes the pin or the key.
+   * The relay's word that this phone is off the cloud. Deleting the list is
+   * safe to be wrong about; giving up is not, so nothing else changes.
+   */
+  function relaySays(notice: PhoneCloudNotice): void {
+    // The host already said it.
+    if (offForGood(cache)) return notify();
+    if (!cache.unproven) return clearSaved(notice, { unproven: true });
+    // The list is already gone. Telling the listeners again would reconnect them, to be told again.
+    if (cache.notice !== notice) {
+      cache = { ...cache, notice };
+      void persist();
+    }
+    notify();
+  }
+
+  /**
+   * What ends the saved list. Only the host's sealed `refused` is final. The
+   * relay's word (a closed channel, a forgotten host) is unproven. Nothing on
+   * anyone's word changes the pin or the key.
    */
   function onClientEvent(event: CloudClientEvent): void {
     if (event.kind === 'host-key-mismatch') return setNotice('key-changed');
-    // Only the pinned host can open a session with this key, so a changed-key notice is over.
-    if (event.kind === 'session-open') return cache.notice === 'key-changed' ? setNotice(null) : notify();
+    // Only the pinned host can open a session with this key: a changed key, or the relay calling the phone off, is over.
+    if (event.kind === 'session-open') return cache.notice === 'key-changed' || cache.unproven ? setNotice(null) : notify();
     if (!locking) {
-      const reason = event.kind === 'refused' || event.kind === 'session-closed' ? event.reason : '';
-      if ((event.kind === 'refused' && reason === 'not enrolled') || reason === 'removed') return clearSaved('removed');
-      if (reason === 'locked') return clearSaved('locked');
-      if (event.kind === 'forgotten') return clearSaved('gone');
+      if (event.kind === 'refused' && (event.reason === 'not enrolled' || event.reason === 'removed')) return clearSaved('removed');
+      if (event.kind === 'refused' && event.reason === 'locked') return clearSaved('locked');
+      if (event.kind === 'session-closed' && (event.reason === 'removed' || event.reason === 'locked')) return relaySays(event.reason);
+      if (event.kind === 'forgotten') return relaySays('gone');
     }
     notify();
   }
@@ -253,6 +251,8 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       load: () => ({ ...emptyClientState(), ...copy(cache.state) }),
       save: (state) => {
         if (made !== generation) return;
+        // Trimmed on the client's own state too, so it does not grow in memory.
+        state.localAudit = compactAudit(state.localAudit);
         cache = { ...cache, state: copy(state), ...(client?.role ? { syncedAt: now() } : {}) };
         void persist();
         notify();
@@ -283,7 +283,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
    */
   async function openSession(relayUrl: string, sessionTokens: string[]): Promise<CloudClient | null> {
     await hydrate();
-    if (readError || !cache.deviceId || !cache.state.device || sessionTokens.length === 0 || offCloud(cache.notice)) return null;
+    if (readError || !cache.deviceId || !cache.state.device || sessionTokens.length === 0 || offForGood(cache)) return null;
     const client = clientFor(relayUrl, sessionTokens);
     await client.resume();
     await refreshRows(client);
@@ -306,17 +306,24 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       return hosts;
     }
     const mine = hosts.find((h) => h.deviceId === deviceId);
-    if (!mine && (await goneFromEveryPairing(deps.openSocket, relayUrl, sessionTokens, deviceId))) {
-      if (!offCloud(cache.notice) && cache.deviceId === deviceId) clearSaved('gone');
-      return hosts;
+    // Note which pairing owns the host while it is listed: later, only that one can say it is gone.
+    if (!mine || !hasPairing(cache.ownerPairing, sessionTokens)) {
+      const found = await findOwnerPairing(deps.openSocket, relayUrl, sessionTokens, deviceId, cache.ownerPairing);
+      if (cache.deviceId !== deviceId) return hosts;
+      if (found.owner !== cache.ownerPairing) {
+        cache = { ...cache, ownerPairing: found.owner };
+        void persist();
+      }
+      if (found.gone && !mine) {
+        if (!offCloud(cache.notice)) relaySays('gone');
+        return hosts;
+      }
     }
     if (mine) {
       if (mine.deviceLabel && mine.deviceLabel !== cache.hostLabel) {
         cache = { ...cache, hostLabel: mine.deviceLabel };
         void persist();
       }
-      // Listed again: the relay's earlier word was wrong, or a hiccup.
-      if (cache.notice === 'gone') setNotice(null);
       // Nothing to connect to: show the saved list now rather than wait out a handshake.
       if (!mine.online) {
         notify();
@@ -343,17 +350,25 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     openSession,
     readError: () => readError,
     /** The cloud host this phone is on, or null. */
-    enrolledFor: () => (offCloud(cache.notice) ? null : cache.deviceId),
+    enrolledFor: () => (offForGood(cache) ? null : cache.deviceId),
 
     /** The person tapped "Add this phone": ask the next Mac this phone opens. */
     requestEnroll(): void {
       // A removed key never counts again (the revocation log only grows), so joining again starts over.
-      if (offCloud(cache.notice)) {
+      // Not on the relay's word alone: the key, the pin and the log stay until the host says so.
+      if (offForGood(cache)) {
         dropClient();
         cache = { ...emptyStored(), hostLabel: cache.hostLabel };
       }
       const requestId = Array.from(deps.randomBytes(16), (b) => b.toString(16).padStart(2, '0')).join('');
       cache = { ...cache, enrollPending: true, requestId };
+      void persist();
+      notify();
+    },
+
+    /** Stop waiting for a Mac to answer. A reply that arrives later is not taken. */
+    cancelEnroll(): void {
+      cache = { ...cache, enrollPending: false, requestId: null };
       void persist();
       notify();
     },
@@ -391,7 +406,8 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
         sealed,
       );
       if (!next) return true;
-      const sameHost = next.deviceId === cache.deviceId && next.pinnedHostKey === cache.state.pinnedHostKey;
+      // No device id with the same pin: this phone lost its key and is added to the same host again.
+      const sameHost = next.pinnedHostKey === cache.state.pinnedHostKey && (cache.deviceId === null || next.deviceId === cache.deviceId);
       dropClient();
       // Another host, or another key: nothing learned from the old one carries over.
       const state = sameHost ? cache.state : { ...emptyClientState(), device: cache.state.device, counter: cache.state.counter };
@@ -401,6 +417,8 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
         enrollPending: false,
         requestId: null,
         notice: null,
+        unproven: false,
+        ownerPairing: next.deviceId === cache.deviceId ? cache.ownerPairing : null,
         syncedAt: sameHost ? cache.syncedAt : null,
         state: { ...state, pinnedHostKey: next.pinnedHostKey, bootstrapKey: next.bootstrapKey },
       };
@@ -413,29 +431,13 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     /** Every Mac pairing was forgotten: the saved list goes, and nothing reconnects. */
     async forgetPairings(): Promise<void> {
       await hydrate();
-      clearSaved(cache.notice, 'unpaired');
+      clearSaved(cache.notice, { unproven: cache.unproven, why: 'unpaired' });
     },
 
     close(): void {
       live?.close();
       live = null;
       notify();
-    },
-
-    /** The secrets on the host, by name. */
-    async secrets(relayUrl: string, sessionTokens: string[]): Promise<{ id: string; name: string; version: number }[]> {
-      await hydrate();
-      const client = await openSession(relayUrl, sessionTokens);
-      if (!client) return [];
-      const status = await client.request({ type: 'status' }, ['status']);
-      return Array.isArray(status.secrets) ? (status.secrets as { id: string; name: string; version: number }[]) : [];
-    },
-
-    /** Revoke from the phone: one of the three states, never merged. */
-    async revoke(relayUrl: string, sessionTokens: string[], id: string, version: number): Promise<string> {
-      await hydrate();
-      const result = await revokeSecret(clientFor(relayUrl, sessionTokens), id, version);
-      return REVOKE_STATE_TEXT[result.state];
     },
 
     /**
@@ -448,32 +450,22 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       const client = clientFor(relayUrl, sessionTokens);
       locking = true;
       let confirmed = false;
+      let byHost = false;
       try {
         if (!client.isOpen()) await client.connect().catch(() => undefined);
         const result = await lockCloud(client, { startedAt });
         confirmed = result.relayDisconnect || result.hostConfirmed;
+        byHost = result.hostConfirmed;
         return lockResultText(result);
       } finally {
         locking = false;
-        // Says "locked" only when someone confirmed it; an unconfirmed Lock is retried from the saved log.
-        clearSaved(confirmed ? 'locked' : cache.notice);
+        // Says "locked" only when someone confirmed it. Without the host's own word the phone keeps trying,
+        // which also delivers the Lock from the saved log.
+        clearSaved(confirmed ? 'locked' : cache.notice, { unproven: confirmed ? !byHost : cache.unproven });
       }
     },
 
-    /** S3b: the assistants connected to the cloud host (Settings → Cloud → Assistants), names and hosts only. */
-    async assistants(relayUrl: string, sessionTokens: string[]): Promise<CloudAssistantsView | null> {
-      await hydrate();
-      const client = clientFor(relayUrl, sessionTokens);
-      if (!client.role) await client.resume();
-      return readAssistants(client).catch(() => null);
-    },
-
-    /** S3b: revoke an assistant from the phone (a `revoke-connector` entry): one of the three states, never merged. */
-    async revokeAssistant(relayUrl: string, sessionTokens: string[], grantId: string): Promise<string> {
-      await hydrate();
-      const result = await revokeConnector(clientFor(relayUrl, sessionTokens), grantId);
-      return REVOKE_STATE_TEXT[result.state];
-    },
+    ...phoneCloudActions({ hydrate, openSession, clientFor }),
 
     onChange: (listener: () => void) => listen(changeListeners, listener),
     /** Called when this phone has just been added to a cloud host (the asks feed connects again). */

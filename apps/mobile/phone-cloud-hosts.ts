@@ -1,4 +1,5 @@
 import type { WebSocketLike } from '../../packages/core/src/cloud/client/cloud-client';
+import { sha256B64url, utf8 } from '../../packages/core/src/cloud/encoding';
 
 /**
  * The account's cloud hosts as the relay lists them for this phone's Mac
@@ -43,17 +44,32 @@ export function listCloudHosts(openSocket: (url: string) => WebSocketLike, relay
   });
 }
 
+const pairingId = (sessionToken: string): string => sha256B64url(utf8(sessionToken));
+
+/** Is the recorded pairing still one of this phone's? */
+export function hasPairing(owner: string | null, sessionTokens: string[]): boolean {
+  return owner !== null && sessionTokens.some((t) => pairingId(t) === owner);
+}
+
 /**
  * The relay answers for one account per request, and this phone's Macs may be
- * on two. The host counts as gone only when no pairing lists it, and at least
- * one answered.
+ * on two. Only the pairing that owns the host can say it is gone. While that
+ * one is not known (or was replaced), every pairing has to answer without it:
+ * a pairing that timed out might be the owner.
  */
-export async function goneFromEveryPairing(openSocket: (url: string) => WebSocketLike, relayUrl: string, sessionTokens: string[], deviceId: string): Promise<boolean> {
-  let answered = false;
-  for (const token of sessionTokens) {
+export async function findOwnerPairing(
+  openSocket: (url: string) => WebSocketLike,
+  relayUrl: string,
+  sessionTokens: string[],
+  deviceId: string,
+  owner: string | null,
+): Promise<{ owner: string | null; listed: boolean; gone: boolean }> {
+  const known = sessionTokens.find((t) => pairingId(t) === owner);
+  let everyAnswered = true;
+  for (const token of known ? [known] : sessionTokens) {
     const rows = await listCloudHosts(openSocket, relayUrl, [token]);
-    if (rows?.some((r) => r.deviceId === deviceId)) return false;
-    answered ||= rows !== null;
+    if (rows?.some((r) => r.deviceId === deviceId)) return { owner: pairingId(token), listed: true, gone: false };
+    everyAnswered &&= rows !== null;
   }
-  return answered;
+  return { owner, listed: false, gone: everyAnswered };
 }

@@ -32,6 +32,7 @@ export const phoneCloudReadError = cloud.readError;
 export const phoneCloudEnrolledFor = cloud.enrolledFor;
 export const phoneCloudView = (): PhoneCloudView => cloud.view();
 export const requestCloudEnroll = cloud.requestEnroll;
+export const cancelCloudEnroll = cloud.cancelEnroll;
 export const dismissCloudOffer = cloud.dismissOffer;
 export const pendingCloudEnrollCommand = cloud.pendingEnrollCommand;
 export const applyCloudReply = cloud.applyReply;

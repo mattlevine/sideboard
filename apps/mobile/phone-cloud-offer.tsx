@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
-import { dismissCloudOffer, onPhoneCloudChange, pendingCloudEnrollCommand, phoneCloudView, refreshPhoneCloud, requestCloudEnroll, type PhoneCloudRow, type PhoneCloudView } from './phone-cloud';
+import { cancelCloudEnroll, dismissCloudOffer, onPhoneCloudChange, pendingCloudEnrollCommand, phoneCloudView, refreshPhoneCloud, requestCloudEnroll, type PhoneCloudRow, type PhoneCloudView } from './phone-cloud';
 import { PhoneCloudAsks } from './phone-cloud-asks-view';
 import { phoneCloudOffer } from './phone-cloud-view';
 import { styles } from './styles';
@@ -68,6 +68,11 @@ export function PhoneCloudHome({ relayUrl, sessionTokens, onSend }: { relayUrl: 
               }}
             >
               <Text style={styles.link}>{offer.action}</Text>
+            </Pressable>
+          ) : null}
+          {offer.cancelable ? (
+            <Pressable accessibilityRole="button" onPress={cancelCloudEnroll}>
+              <Text style={styles.hint}>Cancel</Text>
             </Pressable>
           ) : null}
           {offer.dismissable && hostId ? (
