@@ -7,7 +7,7 @@ describe('stack.toml', () => {
     expect(parseStackConfig(formatStackConfig(config))).toEqual(config);
   });
 
-  it('writes egress = "open", and ignores an earlier release’s allowlist settings with a notice', () => {
+  it('writes egress = "open", and ignores an earlier release’s allowlist settings with a notice (S2 check 20, core half)', () => {
     const made = defaultStackConfig({ name: 'matt', release: '0.1.1', org: 'o' });
     const text = formatStackConfig(made);
     expect(text).toContain('egress        = "open"');
