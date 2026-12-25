@@ -4290,7 +4290,7 @@ The agent never works around the run with flyctl, the CLI, a vendor dashboard or
 - **The cloud host holds the cloud's durable copy.** A workspace machine is built from it when the cloud has to run something, and can be destroyed after. Reasons: a write to a stopped Sprite wakes it and bills; a Mac can have many workspaces (135 on the one measured) against `max_machines` 10; the host is always on.
 - **The host runs no git and reads no repo.** It stores bundles, session bytes and records, encrypted like the vault (§6.1), and passes them on.
 - **What is mirrored:** every open chat and workspace of every project the cloud can reach (the GitHub App is installed on its repo), once there is a host. Each project has one switch, **Keep on this Mac**: a privacy setting, off by default. Mirroring by default was to confirm, because it sends all of it up, and is **decided** (2026-12-25, §25.9). Archiving removes the cloud copy.
-- **Not mirrored:** a Cowboy chat's files (it works in the main checkout, which other workspaces branch from), and a project with no GitHub repo the cloud can clone. Their chats and names are mirrored; only the Mac runs them.
+- **Not mirrored:** a Cowboy chat's files (it works in the main checkout, which other workspaces branch from). Its chats and name are mirrored; only the Mac runs it. A project with no GitHub repo the cloud can reach is as if kept on this Mac (§25.9).
 - **More than one Mac:** §25.8.
 
 ### 25.1 Files
@@ -4771,6 +4771,17 @@ mac_only = ["npm.corp.example", "api.corp.example", "db.staging.internal"]
 - **Not covered:** a VPN secret with no recognizable shape that the person put in the checkout, an env file or a chat.
 
 **A company network for the cloud host** (Tailscale or WireGuard) is **out of scope**. Company policy often does not allow it, so it would be the person's choice.
+
+**GitHub organizations with SAML single sign-on** (GitHub's docs read 2026-12-25). The cloud host reaches a repo through the person's own GitHub App, with installation tokens only (§16, "S4, the GitHub half"). So SSO by itself is not a blocker: GitHub says ["Access tokens created by apps are automatically authorized for SAML SSO"](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api#authenticating-with-a-token-generated-by-an-app). That sentence does not name installation tokens, and no SSO organization was tried. Installing the App does take an active SSO session, or the organization may not be listed ([SAML and GitHub Apps](https://docs.github.com/en/enterprise-cloud@latest/apps/using-github-apps/saml-and-github-apps)).
+
+What can block it:
+- **The organization's say over apps.** An org owner has to take part. Sideboard's App is private, so it installs [only on the account that owns it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private): a company org needs an App of its own, [registered](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) by an org owner or someone allowed to manage all its apps, and installed by an owner or app manager.
+- **An IP allow list.** [It applies to installation tokens](https://docs.github.com/en/enterprise-cloud@latest/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization). The org has to allow the host's outbound addresses, or turn on adding the addresses a GitHub App declares. Sideboard's App declares none today. **Open:** whether the host (a Machine or a Sprite) has a fixed outbound address to give them.
+- **Enterprise Managed Users.** A managed user [can't install Apps on their own user account](https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/understanding-iam-for-enterprises/abilities-and-restrictions-of-managed-user-accounts) (privileged apps excepted), and can install on an org only as its owner, or on a repo they administer where the App asks for no organization permission.
+
+**When the cloud can't reach a repo,** that project behaves as if **Keep on this Mac** were on: nothing of it is copied, no turn of it runs in the cloud, and the phone can't read it with the Mac off. **The person is told why**, naming which of these it is where GitHub says.
+- As built, F12 copies only projects whose repo the App is installed on. Its card lists what is copied, not why a project is left out: saying why is not built.
+- An IP allow list can block a repo the App is installed on, and F12 would still copy it. **Proposed:** a repo counts as reached only when the host's installation token can read it. Not built.
 
 **Which side a script runs on.** Setup and run scripts in `.sideboard/settings.toml` say which side they run on. `local` is the Mac, the name the file already uses.
 
