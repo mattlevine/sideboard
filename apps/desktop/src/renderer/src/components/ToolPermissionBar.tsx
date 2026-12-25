@@ -126,7 +126,7 @@ export function ToolPermissionBar({
       </div>
       <div className="plan-question-card">
         <div className="plan-question-text">{prompt.title}</div>
-        {prompt.detail ? <div className="plan-question-text">{prompt.detail}</div> : null}
+        {prompt.detail ? <div className="plan-question-text permission-detail">{prompt.detail}</div> : null}
         {prompt.path ? <div className="plan-question-text">{prompt.path}</div> : null}
         <div className="plan-question-options">
           {pair}

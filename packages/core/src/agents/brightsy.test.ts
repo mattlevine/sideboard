@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adjustBrightsyTurnExit, brightsyAdapter } from './brightsy.js';
+import type { BrightsyTurnRequest } from './brightsy-loop.js';
+import type { Thread } from '../types/thread.js';
 import { decodeBrightsyTarget, encodeBrightsyTarget } from './brightsy-targets.js';
 
 const baseThread = {
@@ -69,51 +74,74 @@ describe('decodeBrightsyTarget / encodeBrightsyTarget', () => {
 });
 
 describe('brightsyAdapter.buildTurn', () => {
-  it('runs chat --json with the flattened prompt on stdin', async () => {
-    const cmd = await brightsyAdapter.buildTurn(baseThread, {
-      cachedPrefix: 'seed',
+  let home = '';
+  const saved = { config: process.env.BRIGHTSY_CONFIG, data: process.env.SIDEBOARD_APP_DATA };
+  beforeAll(() => {
+    home = mkdtempSync(join(tmpdir(), 'sb-brightsy-turn-'));
+    process.env.SIDEBOARD_APP_DATA = join(home, 'data');
+    process.env.BRIGHTSY_CONFIG = join(home, 'config.json');
+    writeFileSync(
+      process.env.BRIGHTSY_CONFIG,
+      JSON.stringify({ access_token: 'token-1', account_id: 'acc-1', endpoint: 'https://brightsy.test' }),
+    );
+  });
+  afterAll(() => {
+    if (saved.config === undefined) delete process.env.BRIGHTSY_CONFIG;
+    else process.env.BRIGHTSY_CONFIG = saved.config;
+    if (saved.data === undefined) delete process.env.SIDEBOARD_APP_DATA;
+    else process.env.SIDEBOARD_APP_DATA = saved.data;
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  async function build(patch: Partial<Thread>, input: { cachedPrefix?: string; prompt: string }) {
+    const cmd = await brightsyAdapter.buildTurn({ ...baseThread, ...patch } as unknown as Thread, input);
+    cmd.onExit?.();
+    return { cmd, req: JSON.parse(cmd.stdin ?? '') as BrightsyTurnRequest };
+  }
+
+  it('starts the runner with the request, history and login on stdin', async () => {
+    const { cmd, req } = await build({}, { cachedPrefix: 'seed', prompt: 'do thing' });
+    expect(cmd.args.join(' ')).toContain('brightsy-runner');
+    expect(cmd.args.join(' ')).not.toContain('token-1');
+    expect(req).toMatchObject({
       prompt: 'do thing',
+      instructions: 'seed',
+      agentId: 'default',
+      accountId: 'acc-1',
+      accessToken: 'token-1',
+      endpoint: 'https://brightsy.test',
+      cwd: '/tmp/wt',
+      planMode: false,
+      permissionMode: 'acceptEdits',
     });
-    expect(cmd.file).toBe('brightsy');
-    expect(cmd.args.slice(0, 2)).toEqual(['chat', '--json']);
-    expect(cmd.stdin).toContain('seed');
-    expect(cmd.stdin).toContain('do thing');
-    expect(cmd.args[cmd.args.indexOf('--agent') + 1]).toBe('default');
+    expect(req.mcpServers.map((s) => s.name)).toContain('sideboard');
   });
 
-  it('maps planMode to --mode plan', async () => {
-    const cmd = await brightsyAdapter.buildTurn(
-      { ...baseThread, planMode: true },
-      { prompt: 'plan feature' },
-    );
-    expect(cmd.args[cmd.args.indexOf('--mode') + 1]).toBe('plan');
+  it('carries planMode and full autonomy to the runner', async () => {
+    const plan = await build({ planMode: true }, { prompt: 'plan feature' });
+    expect(plan.req).toMatchObject({ planMode: true, permissionMode: 'plan' });
+    const full = await build({ autonomy: 'full' }, { prompt: 'go' });
+    expect(full.req.permissionMode).toBe('bypassPermissions');
   });
 
-  it('passes agent targets via --agent', async () => {
-    const cmd = await brightsyAdapter.buildTurn(
-      { ...baseThread, model: encodeBrightsyTarget('agent', 'agent-123') },
+  it('passes agent targets as the agent id', async () => {
+    const { req } = await build({ model: encodeBrightsyTarget('agent', 'agent-123') }, { prompt: 'hi' });
+    expect(req.agentId).toBe('agent-123');
+    expect(req.modelId).toBeUndefined();
+  });
+
+  it('passes model targets as a model of the default agent', async () => {
+    const { req } = await build(
+      { model: encodeBrightsyTarget('model', 'claude_sonnet_latest') },
       { prompt: 'hi' },
     );
-    expect(cmd.args[cmd.args.indexOf('--agent') + 1]).toBe('agent-123');
-    expect(cmd.args).not.toContain('--model');
+    expect(req).toMatchObject({ agentId: 'default', modelId: 'claude_sonnet_latest' });
   });
 
-  it('passes model targets via --model in ask mode', async () => {
-    const cmd = await brightsyAdapter.buildTurn(
-      { ...baseThread, model: encodeBrightsyTarget('model', 'claude_sonnet_latest') },
-      { prompt: 'hi' },
-    );
-    expect(cmd.args[cmd.args.indexOf('--model') + 1]).toBe('claude_sonnet_latest');
-    expect(cmd.args).not.toContain('--agent');
-    expect(cmd.args[cmd.args.indexOf('--mode') + 1]).toBe('ask');
-  });
-
-  it('uses agent mode for agent targets (non-plan)', async () => {
-    const cmd = await brightsyAdapter.buildTurn(
-      { ...baseThread, model: encodeBrightsyTarget('agent', 'agent-123') },
-      { prompt: 'hi' },
-    );
-    expect(cmd.args[cmd.args.indexOf('--mode') + 1]).toBe('agent');
+  it('refuses a chat whose team is not connected', async () => {
+    await expect(
+      build({ model: encodeBrightsyTarget('agent', 'agent-123', 'other-team') }, { prompt: 'hi' }),
+    ).rejects.toThrow(/not connected/);
   });
 });
 

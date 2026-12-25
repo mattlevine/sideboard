@@ -1,4 +1,5 @@
 import type { AgentEvent, MessagePart, ThreadMessage } from '../types/thread.js';
+import { retractText, withEventParentId, withEventsParentId } from './event-parts.js';
 import { clipToolResultForStore } from './error-detail.js';
 
 function asRecord(input: unknown): Record<string, unknown> | undefined {
@@ -571,24 +572,7 @@ function sameParentId(a?: string, b?: string): boolean {
   return (a ?? '') === (b ?? '');
 }
 
-/** Attach a Cursor/Claude/Codex nested-stream parent without clobbering one already set. */
-export function withEventParentId(event: AgentEvent, parentId?: string): AgentEvent {
-  if (!parentId) return event;
-  if (
-    event.type === 'stdout' ||
-    event.type === 'thinking' ||
-    event.type === 'tool_use' ||
-    event.type === 'tool_result'
-  ) {
-    return { ...event, parentId: event.parentId ?? parentId };
-  }
-  return event;
-}
-
-export function withEventsParentId(events: AgentEvent[], parentId?: string): AgentEvent[] {
-  if (!parentId) return events;
-  return events.map((event) => withEventParentId(event, parentId));
-}
+export { withEventParentId, withEventsParentId };
 
 export function toolFilePath(input?: Record<string, unknown>): string | undefined {
   if (!input) return undefined;
@@ -909,6 +893,8 @@ function withCompactFinish(
 }
 
 export function applyAgentEvent(parts: MessagePart[], event: AgentEvent): MessagePart[] {
+  if (event.type === 'text_retract') return retractText(parts, event.data);
+
   if (event.type === 'stdout') {
     const data = event.data;
     if (!data) return parts;

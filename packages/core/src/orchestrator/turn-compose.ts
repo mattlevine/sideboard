@@ -13,7 +13,7 @@ import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { mergeWorktreeActiveRuns } from '../threads/worktree-runtime.js';
 import { expandComposerPrompt } from '../composer/expand.js';
 import { openSteerTurnAttachments, promptAfterJoinedSteer } from './enqueue-thread-send.js';
-import { buildBrightsySessionSeed, buildSessionSeed } from '../composer/context-compact.js';
+import { buildSessionSeed } from '../composer/context-compact.js';
 import { formatArtifactDirective, formatIssueToolsDirective, formatIssueToolsReminder, formatLongRunningDirective, formatLongRunningReminder, formatPrGateDirective, formatRenameBranchDirective, formatUiReminder, connectedOrchestratorTurnReminder, claudeSubagentTurnReminder, formatWorktreeDirective, formatWorktreeReminder, issueTicketFromThread, mentionsPrGoal } from '../agents/instructions.js';
 import { formatReviewWriteGateDirective, formatReviewWriteGateReminder, isReviewWriteGatedThread } from '../review/review-write-gate.js';
 import { formatOptionalServicesDirectiveForTurn, formatOptionalServicesReminderForTurn } from '../integrations/optional-services.js';
@@ -111,7 +111,6 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
           .join('\n')
       : null;
     const worktreeActiveRuns =
-      thread.agent !== 'brightsy' &&
       !isOrchestratorThread(thread) &&
       thread.worktreePath
         ? annotateDevAccessRuns(
@@ -122,23 +121,22 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
           )
         : [];
     // Re-assert on every turn (incl. CLI --resume, which drops cachedPrefix).
-    const artifactReminder =
-      thread.agent !== 'brightsy' ? formatUiReminder() : null;
+    const artifactReminder = formatUiReminder();
     const longRunningReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
+      !isOrchestratorThread(thread)
         ? formatLongRunningReminder({ activeRuns: worktreeActiveRuns })
         : null;
     const worktreeReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
+      !isOrchestratorThread(thread)
         ? formatWorktreeReminder()
         : null;
     const optionalServicesReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
+      !isOrchestratorThread(thread)
         ? await formatOptionalServicesReminderForTurn(loadAppSettings().integrations)
         : null;
     const issueTicket = issueTicketFromThread(thread, resolveEffectiveIssueSource());
     const issueToolsReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
+      !isOrchestratorThread(thread)
         ? formatIssueToolsReminder({
             linear: isLinearConnected(),
             abletime: isAbleTimeConnected(),
@@ -148,11 +146,10 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
           })
         : null;
     const viewerContextReminder =
-      thread.agent !== 'brightsy' && !isOrchestratorThread(thread)
+      !isOrchestratorThread(thread)
         ? `${formatViewerContextReminder()}\n\n${formatEnvReminder(projectNameForRepoPath(thread.repoPath || thread.worktreePath))}`
         : null;
     const reviewWriteGateReminder =
-      thread.agent !== 'brightsy' &&
       !isOrchestratorThread(thread) &&
       isReviewWriteGatedThread(
         thread,
@@ -179,7 +176,6 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
         .join('\n\n') || undefined;
     // Goal-scoped playbook only when this request names one (CI, a review score, until checks pass).
     const prGateDirective =
-      thread.agent !== 'brightsy' &&
       !isOrchestratorThread(thread) &&
       mentionsPrGoal(promptText)
         ? formatPrGateDirective()
@@ -207,16 +203,13 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
       );
     }
     // Local agents need the worktree isolation rule on every turn (incl. resume).
-    // Brightsy agents run hosted — they cannot edit the worktree or open PRs, and
-    // stuffing those directives has contributed to empty model responses.
-    const isBrightsy = fresh.agent === 'brightsy';
     const isOrchestration = isOrchestratorThread(fresh);
     const { autoRenameBranchEnabled, getGithubGitAuthMode, gitBranchPrefixSetting } =
       await import('../store/app-settings.js');
     const gitAuthMode = getGithubGitAuthMode();
     // Orchestrators use Sideboard MCP across registered repos — not a single worktree PR playbook.
     const worktreeDirective =
-      isBrightsy || isOrchestration
+      isOrchestration
         ? null
         : formatWorktreeDirective(fresh, {
             githubSlug: turnOrigin?.forge === 'github' ? turnOrigin.slug : await withTimeout(resolveGithubRepoSlug(fresh.worktreePath), 8_000, 'resolveGithubRepoSlug').catch(() => null),
@@ -231,16 +224,16 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
               fresh.worktreePath,
             ),
           });
-    const artifactDirective = isBrightsy ? null : formatArtifactDirective();
+    const artifactDirective = formatArtifactDirective();
     const longRunningDirective =
-      isBrightsy || isOrchestration ? null : formatLongRunningDirective();
+      isOrchestration ? null : formatLongRunningDirective();
     const optionalServicesDirective =
-      isBrightsy || isOrchestration
+      isOrchestration
         ? null
         : await formatOptionalServicesDirectiveForTurn(loadAppSettings().integrations);
     const freshIssueTicket = issueTicketFromThread(fresh, resolveEffectiveIssueSource());
     const issueToolsDirective =
-      isBrightsy || isOrchestration
+      isOrchestration
         ? null
         : formatIssueToolsDirective({
             linear: isLinearConnected(),
@@ -250,7 +243,6 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
             ticketProvider: freshIssueTicket?.provider,
           });
     const reviewWriteGateDirective =
-      isBrightsy ||
       isOrchestration ||
       !isReviewWriteGatedThread(
         fresh,
@@ -260,7 +252,7 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
         : formatReviewWriteGateDirective();
     let viewerContextDirective: string | null = null;
     let envDirective: string | null = null;
-    if (!isBrightsy && !isOrchestration) {
+    if (!isOrchestration) {
       const repo = fresh.repoPath || fresh.worktreePath;
       try {
         viewerContextDirective = formatViewerContextDirective(resolveViewerProfileForRepo(repo));
@@ -271,7 +263,7 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
     }
     const settings = loadWorkspaceSettings(fresh.worktreePath, fresh.repoPath);
     let renameBranchDirective: string | null = null;
-    if (!isBrightsy && !isOrchestration && autoRenameBranchEnabled()) {
+    if (!isOrchestration && autoRenameBranchEnabled()) {
       const { resolveGitBranchPrefix } = await import('../git/branch-prefix.js');
       renameBranchDirective = formatRenameBranchDirective(fresh, {
         customPrompt: settings?.prompts?.renameBranch,
@@ -281,16 +273,14 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
       });
     }
     // CLIs auto-load CLAUDE.md / AGENTS.md from the worktree — do not duplicate
-    // them in the user message. Brightsy carries its own server-side instructions.
+    // them in the user message. Brightsy's runner adds AGENTS.md / CLAUDE.md itself.
     // Fresh / compacted sessions have no CLI resume — seed from Sideboard history.
     let seed: string | null = null;
-    if (!fresh.sessionId) {
-      const prior = fresh.messages.slice(0, -1);
-      // Brightsy has no session resume. Window from the last successful
-      // `summarize_context` tool (not Sideboard `role: 'summary'`), then every
-      // later turn — text-only so other tool dumps empty-complete. No last-N cap.
-      seed = isBrightsy ? buildBrightsySessionSeed(prior) : buildSessionSeed(prior);
-    }
+    // Brightsy resends structured history, tool calls included, so it takes no
+    // text seed (agents/brightsy-history.ts).
+    const seeds = (t: Thread) =>
+      t.agent === 'brightsy' ? null : buildSessionSeed(t.messages.slice(0, -1));
+    if (!fresh.sessionId) seed = seeds(fresh);
 
     // Fresh orchestration sessions get audience + workspace inventory.
     // Fleet playbook is AGENTS.md in the global cwd. CLAUDE.md imports it.
@@ -352,7 +342,7 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
       });
       },
       retryPrefix: (retryThread) => {
-        const retrySeed = (isBrightsy ? buildBrightsySessionSeed : buildSessionSeed)(retryThread.messages.slice(0, -1));
+        const retrySeed = seeds(retryThread);
         return [
           coordinatorDirective,
           worktreeDirective,

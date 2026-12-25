@@ -960,7 +960,6 @@ export class Orchestrator {
       continueCount: this.jobContinueCount.get(threadId) ?? 0,
       alreadyNudged: this.jobContinueNudged.has(threadId),
       isOrchestrator: isOrchestratorThread(thread),
-      agent: thread.agent,
       watchedJob: turnWatchedDetachedJob(parts),
     });
     if (decision.action === 'none') {

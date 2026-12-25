@@ -271,7 +271,7 @@ const AGENT_PANELS: Array<{
     label: 'Brightsy',
     envKey: null,
     blurb:
-      'Hosted chat via the Brightsy CLI (`brightsy login`) — no local file edits. Connect a team below for Brightsy schema and files. The phone (Settings → Remote) is how you reach this Mac.',
+      'Brightsy’s agents and models, working in your workspace: files, shell, and MCP tools, under each chat’s permissions. What they read is sent to Brightsy. Sign in with `brightsy login`; connect a team below for Brightsy schema and files.',
     docsUrl: 'https://www.npmjs.com/package/@brightsy/cli',
   },
   { id: 'copilot', label: 'Copilot CLI', envKey: null, blurb: 'ACP harness (`copilot --acp`). Sign in with `copilot` or gh. No attach — continue the chat in Sideboard.', docsUrl: 'https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server' },
