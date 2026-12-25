@@ -149,7 +149,7 @@ export async function wholeTarget(
 ): Promise<Target> {
   let work = s.work;
   let staged = s.staged;
-  let unmerged = s.manifest.unmerged;
+  const unmerged = s.manifest.unmerged;
   if (!trusted) {
     const heldWork = await heldAmong(store, await diffTrees(store, mine.work, s.work), allow, s.work, hooksDirs);
     const heldStaged = await heldAmong(store, await diffTrees(store, mine.staged, s.staged), allow, s.staged, hooksDirs);
@@ -160,16 +160,12 @@ export async function wholeTarget(
       if (!seen.has(h.path)) held.push(h);
       seen.add(h.path);
     }
-    // A conflicted entry is a path the other side wrote too.
-    const keep = [];
+    // A conflicted entry is a path the other side wrote too, even where neither tree shows it. The apply drops it.
     for (const u of unmerged) {
       const reason = allow.has(u.path) ? null : heldReason(u.path, hooksDirs);
-      if (reason) {
-        if (!seen.has(u.path)) held.push({ path: u.path, reason });
-        seen.add(u.path);
-      } else keep.push(u);
+      if (reason && !seen.has(u.path)) held.push({ path: u.path, reason });
+      if (reason) seen.add(u.path);
     }
-    unmerged = keep;
   }
   if (stateIssue) {
     held.push({ path: 'git state', reason: 'git-state', detail: stateIssue });

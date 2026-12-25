@@ -334,7 +334,13 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
         };
       }
       // What would replace something this side keeps outside what it mirrors stays as it is.
-      const clashes = await incomingClashes(store, co, mine, target, released);
+      let clashes = await incomingClashes(store, co, mine, target, released);
+      // A cloud workspace has nobody to release a path, and HEAD cannot follow without it: a file the Mac committed replaces
+      // what the cloud ignores there (its own build output). One not committed stays the cloud's.
+      if (opts.hold === false && theirTree && clashes.some((c) => c.reason === 'ignored-here')) {
+        const committed = new Set((await lsTree(store, theirTree)).map((e) => e.path));
+        clashes = clashes.filter((c) => c.reason !== 'ignored-here' || !committed.has(c.path));
+      }
       if (clashes.length) {
         const paths = clashes.map((c) => c.path);
         target.work = await substitutePaths(store, target.work, mine.work, paths);
@@ -351,7 +357,10 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
       // Finishing a stopped merge or rebase commits the index, so with a held file missing from it that records the old one.
       if (target.state !== 'keep' && incoming.manifest.stateFiles.length > 0) {
         const heldAt = new Set(held.map((h) => h.path));
-        const left = (await diffTrees(store, target.staged, incoming.staged)).map((c) => c.path).filter((p) => heldAt.has(p));
+        const differs = new Set((await diffTrees(store, target.staged, incoming.staged)).map((c) => c.path));
+        // A conflicted path is in neither staged tree: it is looked for by name.
+        const open = new Set(incoming.manifest.unmerged.map((u) => u.path));
+        const left = [...heldAt].filter((p) => differs.has(p) || open.has(p)).sort();
         if (left.length) {
           held.push({ path: 'git state', reason: 'git-state', detail: `finishing it here would commit the old version of ${left.join(', ')}` });
           target = { ...target, state: 'keep', head: 'keep', unmerged: [] };

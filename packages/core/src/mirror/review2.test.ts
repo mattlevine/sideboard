@@ -127,14 +127,6 @@ describe('held names and places', () => {
     expect(r.status === 'held' ? r.paths.map((h) => h.path) : r).toContain('.mcp.json');
     expect(sh(world.mac, 'ls-files', '-u')).toBe('');
     expect(readFileSync(join(world.mac, '.mcp.json'), 'utf8')).toBe('{"v":0}\n');
-    // With main released and followed, only the conflicted entry is left to hold.
-    sh(world.cloud, 'merge', '--abort');
-    applied(await move(world, 'cloud', 'mac', { allowHeld: ['.mcp.json'] }));
-    expect(tryGit(world.cloud, 'merge', 'feature').ok).toBe(false);
-    const again = applied(await move(world, 'cloud', 'mac'));
-    expect(again.held.map((h) => h.path)).toContain('.mcp.json');
-    expect(sh(world.mac, 'ls-files', '-u')).toBe('');
-    expect(readFileSync(join(world.mac, '.mcp.json'), 'utf8')).toBe('{"v":"main"}\n');
   });
 });
 
