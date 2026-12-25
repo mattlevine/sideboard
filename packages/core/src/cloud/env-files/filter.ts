@@ -1,5 +1,6 @@
 import { isScrubName } from '../../mirror/env-scrub.js';
 import { foldName, safeRel, unsafeTreePath } from '../../mirror/safe-write.js';
+import { holdsPrivateKey, PEM_BEGIN, PEM_END, TAILSCALE_KEY, vpnName, WIREGUARD_KEY } from './shapes.js';
 import { carriesFlyToken, carriesGithubToken, envEntries, isWithheldFromCloud, maskTokens, type EnvEntry } from '../github/credentials.js';
 import type { LeftOut, LeftOutWhy } from './wire.js';
 
@@ -28,23 +29,9 @@ export function envPathProblem(path: string): LeftOutWhy | null {
   return foldName(path.split('/').pop()!) === 'settings.local.toml' ? 'settings-local' : null;
 }
 
-const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/;
-const PEM_END = /-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/;
-const PUTTY = /PuTTY-User-Key-File-\d/;
-const WIREGUARD_KEY = /^\s*(?:PrivateKey|PresharedKey)\s*=\s*[A-Za-z0-9+/]{43}=/im;
-const TAILSCALE_KEY = /\btskey-[A-Za-z0-9-]{10,}/;
 const KEY_FILE = /\.(p12|pfx|jks|keystore|ppk)$/;
-const VPN_PARTS = new Set(['VPN', 'OPENVPN', 'OVPN', 'WG', 'WIREGUARD', 'TAILSCALE']);
-
-/** `-----BEGIN … PRIVATE KEY-----` written in base64, as CI variables often hold it. */
-function encodedPem(value: string): boolean {
-  for (const run of value.match(/LS0tLS1CRUdJTi[A-Za-z0-9+/]{20,}/g) ?? []) {
-    if (PEM_BEGIN.test(Buffer.from(run.slice(0, 200), 'base64').toString('latin1'))) return true;
-  }
-  return false;
-}
-
-export const holdsPrivateKey = (text: string): boolean => PEM_BEGIN.test(text) || PUTTY.test(text) || encodedPem(text);
+/** The names a VPN config or a private key is kept under. Source and documents are not looked into. */
+const MAY_HOLD = /\.(ovpn|conf|cfg|ini|txt|key|pem|p12|pfx|jks|keystore|ppk)$|^[^.]+$/;
 
 function isVpnConfig(name: string, text: string): boolean {
   if (name.endsWith('.ovpn')) return true;
@@ -54,11 +41,6 @@ function isVpnConfig(name: string, text: string): boolean {
   if (/^\s*remote\s+\S+/m.test(text) && /^\s*(client\s*$|dev\s+(tun|tap))/m.test(text)) return true;
   return /^<(tls-auth|tls-crypt|tls-crypt-v2)>/m.test(text);
 }
-
-const vpnName = (name: string): boolean => {
-  const upper = name.toUpperCase();
-  return upper === 'TS_AUTHKEY' || upper.split(/[_.-]/).some((part) => VPN_PARTS.has(part));
-};
 
 function entryReason(entry: EnvEntry, text: string): LeftOutWhy | null {
   if (holdsPrivateKey(text)) return 'private-key';
@@ -83,6 +65,18 @@ function pemBlocks(lines: string[]): [number, number][] | null {
     i = j;
   }
   return out;
+}
+
+export const mayHoldSecret = (path: string): boolean => MAY_HOLD.test(foldName(path.split('/').pop()!));
+
+/** A file of the checkout that is a VPN config or holds a private key: a snapshot leaves it out unless it is committed. */
+export function secretFile(path: string, bytes: Buffer): 'vpn' | 'private-key' | null {
+  if (!mayHoldSecret(path)) return null;
+  const name = foldName(path.split('/').pop()!);
+  if (KEY_FILE.test(name)) return 'private-key';
+  const text = bytes.toString('latin1').replace(/\0/g, '');
+  if (isVpnConfig(name, text) || WIREGUARD_KEY.test(text)) return 'vpn';
+  return holdsPrivateKey(text) ? 'private-key' : null;
 }
 
 const whole = (file: string, why: LeftOutWhy): Filtered => ({ content: null, left: [{ file, why }], dropped: [] });

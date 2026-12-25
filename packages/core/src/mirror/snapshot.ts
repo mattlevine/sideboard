@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { mgit, mgitLine, MIRROR_IDENTITY, isSha, splitNul, type GitCtx } from './git.js';
 import { collectByName, CONTEXT_EXCLUDES } from './by-name.js';
-import { envPaths } from './env-paths.js';
+import { envPaths, secretsKeptBack, type KeptBack } from './env-paths.js';
 import { isScrubName, scrubEnvText } from './env-scrub.js';
 import { clearStaleMirrorLock } from './lock.js';
 import { findBaseSource, inspectCheckout, readGitState, storeInitFor, type Checkout } from './inspect.js';
@@ -141,7 +141,9 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     // A stash popped into a conflict leaves a stage with a token in it: those blobs are scrubbed like any env file.
     const unmerged = env ? await sentUnmerged(c, unmergedFull.filter((u) => !off(u.path)), co.head) : unmergedFull;
     const stagedFull = (await mgit(c, ['write-tree'])).stdout.trim();
-    const staged = env ? await treeWith(ctx, stagedFull, [...(await sentEntries(c, pre.filter((e) => !off(e.path)), co.head)), ...offIndexed]) : stagedFull;
+    // A VPN config or private key that is not committed stays too (§25.9).
+    const keptStaged = env ? await secretsKeptBack(c, co.path, co.head, stagedFull) : [];
+    const staged = env ? await treeWith(ctx, stagedFull, [...(await sentEntries(c, pre.filter((e) => !off(e.path)), co.head)), ...offIndexed, ...keptStaged]) : stagedFull;
     // Out of the index before `add`, so nothing hashes what is on disk there.
     await setIndexEntries(c, offIndexed);
 
@@ -172,7 +174,9 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
 
     // `workFull` is what is on disk; `work` is what is sent: the same but for token lines in untracked env files.
     const workFull = (await mgit(c, ['write-tree'])).stdout.trim();
-    const work = opts.byName === false ? workFull : await treeWith(ctx, workFull, await sentEntries(c, post, co.head));
+    const keptWork = env ? await secretsKeptBack(c, co.path, co.head, workFull) : [];
+    const work = env ? await treeWith(ctx, workFull, [...(await sentEntries(c, post, co.head)), ...keptWork]) : workFull;
+    named.push(...namedKeptBack([...keptStaged, ...keptWork]));
     const bytes = await treeBytes(c, workFull);
     if (bytes > limits.maxSnapshotBytes) {
       return { ok: false, reason: 'too-large', detail: `${bytes} bytes passes the ${limits.maxSnapshotBytes} byte limit` };
@@ -231,6 +235,11 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     cleanup();
     return { ok: false, reason: 'git-failed', detail: err instanceof Error ? err.message : String(err) };
   }
+}
+
+function namedKeptBack(kept: KeptBack[]): NamedItem[] {
+  const byPath = new Map(kept.map((k) => [k.path, k.why]));
+  return [...byPath].map(([name, why]) => ({ kind: 'not-carried', name, reason: why === 'vpn' ? 'a VPN config' : 'a private key' }));
 }
 
 function sortNamed(named: NamedItem[]): NamedItem[] {

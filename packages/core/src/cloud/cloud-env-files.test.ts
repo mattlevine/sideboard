@@ -172,6 +172,44 @@ describe('C4: env files are never in a mirror bundle', { timeout: 60_000 }, () =
   let world: World;
   afterEach(() => world.clean());
 
+  it('leaves an uncommitted VPN config or private key out of the snapshot, names it, and the Mac keeps it', async () => {
+    world = makeWorld();
+    const key = (mark: string) => `-----BEGIN ${'OPENSSH'} PRIVATE KEY-----\n${mark}\n-----END ${'OPENSSH'} PRIVATE KEY-----\n`;
+    const wg = `[Interface]\nPrivateKey = ${'B'.repeat(43)}=\n`;
+    put(world.mac, '.env.example', 'A=1\n');
+    put(world.mac, 'wg/office.conf', '[Interface]\n# fill in your key\n');
+    sh(world.mac, 'add', '-f', '.env.example', 'wg/office.conf');
+    sh(world.mac, 'commit', '-qm', 'templates');
+    // Uncommitted: a filled-in template, a new config, a staged key, and lines added to a committed env file.
+    put(world.mac, 'wg/office.conf', wg);
+    put(world.mac, 'office.ovpn', `client\ndev tun\nremote vpn.example.invalid 1194\n# ${VALUE}\n`);
+    put(world.mac, 'dev.key', key('bWFya2VyLWtleQ=='));
+    sh(world.mac, 'add', 'dev.key');
+    put(world.mac, '.env.example', `A=1\nSIGNING="${key('bWFya2VyLWVudg==').trim()}"\nWG_KEY=${VALUE}\nB=2\n`);
+    const r = await takeSnapshot(await inspectCheckout(world.mac), { storePath: storeDir('mac') });
+    if (!r.ok) throw new Error(r.detail);
+    const store = storeDir('mac');
+    for (const tree of [r.snapshot.work, r.snapshot.staged]) {
+      expect(sh(store, 'ls-tree', '-r', '--name-only', tree)).not.toMatch(/office\.ovpn|dev\.key/);
+      expect(sh(store, 'cat-file', '-p', `${tree}:wg/office.conf`)).toBe('[Interface]\n# fill in your key\n');
+    }
+    expect(sh(store, 'cat-file', '-p', `${r.snapshot.work}:.env.example`)).toBe('A=1\nB=2\n');
+    expect(r.snapshot.manifest.named.filter((n) => n.kind === 'not-carried').map((n) => (n.kind === 'not-carried' ? [n.name, n.reason] : []))).toEqual([
+      ['dev.key', 'a private key'],
+      ['office.ovpn', 'a VPN config'],
+      ['wg/office.conf', 'a VPN config'],
+    ]);
+    await move(world, 'mac', 'cloud', { hold: false });
+    expect(existsSync(join(world.cloud, 'office.ovpn'))).toBe(false);
+    put(world.cloud, 'b.txt', 'from the cloud\n');
+    expect((await move(world, 'cloud', 'mac')).status).toBe('applied');
+    expect(readFileSync(join(world.mac, 'wg/office.conf'), 'utf8')).toBe(wg);
+    expect(readFileSync(join(world.mac, 'dev.key'), 'utf8')).toBe(key('bWFya2VyLWtleQ=='));
+    expect(sh(world.mac, 'show', ':dev.key')).toBe(key('bWFya2VyLWtleQ=='));
+    expect(existsSync(join(world.mac, 'office.ovpn'))).toBe(true);
+    expect(readFileSync(join(world.mac, '.env.example'), 'utf8')).toContain('SIGNING=');
+  });
+
   it('leaves uncommitted ones out of what is sent, and an apply keeps the receiver’s own', async () => {
     world = makeWorld();
     put(world.mac, '.gitignore', 'node_modules/\n');

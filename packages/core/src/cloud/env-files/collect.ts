@@ -5,7 +5,7 @@ import { execa } from 'execa';
 import { committedAmong } from '../../mirror/env-paths.js';
 import { isScrubName } from '../../mirror/env-scrub.js';
 import { foldName } from '../../mirror/safe-write.js';
-import { envPathProblem, filterEnvFile } from './filter.js';
+import { envPathProblem, filterEnvFile, mayHoldSecret, secretFile } from './filter.js';
 import { listedEnvFiles } from './listed.js';
 import { MAX_ENV_FILE_BYTES, MAX_ENV_FILES, MAX_ENV_TOTAL_BYTES, type EnvDelivery, type EnvFile, type LeftOut, type LeftOutWhy } from './wire.js';
 
@@ -101,5 +101,20 @@ export async function collectEnvFiles(checkout: string): Promise<EnvDelivery> {
     total += filtered.content.length;
     files.push({ path, data: filtered.content.toString('base64'), ignored: ignored.has(path) });
   }
+  left.push(...(await secretsInCheckout(root, new Set(all))));
   return { files, left };
+}
+
+/** VPN configs and private keys elsewhere in the checkout: a snapshot leaves them out (§25.9), and they are named here. */
+async function secretsInCheckout(root: string, seen: Set<string>): Promise<LeftOut[]> {
+  const changed = await git(root, ['status', '--porcelain', '-z', '--no-renames', '-uall', '--', '.', ...SKIP]);
+  if (changed.exitCode !== 0) throw new Error('git could not list the env files');
+  const out: LeftOut[] = [];
+  for (const path of changed.lines.map((line) => line.slice(3))) {
+    if (seen.has(path) || isScrubName(path) || !mayHoldSecret(path) || envPathProblem(path)) continue;
+    const bytes = await readConfined(root, path);
+    const why = bytes && typeof bytes !== 'string' ? secretFile(path, bytes) : null;
+    if (why) out.push({ file: path, why });
+  }
+  return out;
 }

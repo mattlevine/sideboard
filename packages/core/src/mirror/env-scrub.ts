@@ -1,3 +1,4 @@
+import { holdsPrivateKey, PEM_BEGIN, PEM_END, TAILSCALE_KEY, vpnName, WIREGUARD_KEY } from '../cloud/env-files/shapes.js';
 import { isGithubCredential } from '../cloud/github/credentials.js';
 import { foldName } from './safe-write.js';
 
@@ -6,7 +7,8 @@ import { foldName } from './safe-write.js';
  * (docs/system/self-hosted-cloud.md §25.5): a line holding a GitHub token, or a
  * Fly or Sprites token for any organization, is left out of the copy sent. The
  * rest of the file goes. A token cannot say which organization it is for, so
- * every Fly-shaped value is left out.
+ * every Fly-shaped value is left out. So are the lines of a private key and of
+ * a VPN credential.
  */
 
 const FLY_NAME = /^(FLY|SPRITES?)(_[A-Z0-9]+)*_TOKEN$/;
@@ -35,6 +37,8 @@ export function scrubEnvText(text: string, keep: ReadonlySet<string> = new Set()
   const dropped: string[] = [];
   const droppedLines: string[] = [];
   const kept: string[] = [];
+  // Between the first and last line of a private key pasted over several.
+  let inKey = false;
   for (const line of text.split('\n')) {
     // A file written on Windows ends its lines with \r, which `.` does not match.
     const bare = line.replace(/\r$/, '');
@@ -43,7 +47,12 @@ export function scrubEnvText(text: string, keep: ReadonlySet<string> = new Set()
     const value = m?.[2] ?? bare;
     const github = isGithubCredential(name, value);
     const fly = FLY_NAME.test(name.toUpperCase()) || FLY_VALUE.test(value);
-    if ((github || fly) && !keep.has(line)) {
+    const begin = PEM_BEGIN.exec(bare);
+    const key = inKey || holdsPrivateKey(bare);
+    if (begin) inKey = !PEM_END.test(bare.slice(begin.index + begin[0].length));
+    else if (inKey && PEM_END.test(bare)) inKey = false;
+    const vpn = vpnName(name) || WIREGUARD_KEY.test(bare) || TAILSCALE_KEY.test(bare);
+    if ((github || fly || key || vpn) && !keep.has(line)) {
       dropped.push(name || '(unnamed line)');
       droppedLines.push(line);
       continue;

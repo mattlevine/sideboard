@@ -135,6 +135,16 @@ describe('what is collected', () => {
     });
   });
 
+  it('names VPN configs and private keys elsewhere in the checkout, and sends none of them', async () => {
+    put(repo, 'vpn/office.ovpn', OVPN);
+    put(repo, 'notes/wg.conf', WG);
+    put(repo, 'dev.key', `${PEM}\n`);
+    put(repo, 'src/fixture.ts', `export const key = \`${PEM}\`;\n`);
+    const got = await collectEnvFiles(repo);
+    expect(got.files).toEqual([]);
+    expect(got.left.map((l) => [l.file, l.why]).sort()).toEqual([['dev.key', 'private-key'], ['notes/wg.conf', 'vpn'], ['vpn/office.ovpn', 'vpn']]);
+  });
+
   it('leaves out a file over the size limit and a key with no end', async () => {
     put(repo, '.env', 'x'.repeat(MAX_ENV_FILE_BYTES + 1));
     put(repo, '.env.cut', `A=1\nKEY=-----BEGIN ${'RSA'} PRIVATE KEY-----\nabc\n`);
