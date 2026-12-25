@@ -1,7 +1,7 @@
 import { isScrubName } from '../../mirror/env-scrub.js';
 import { foldName, safeRel, unsafeTreePath } from '../../mirror/safe-write.js';
-import { holdsPrivateKey, PEM_BEGIN, PEM_END, TAILSCALE_KEY, vpnName, WIREGUARD_KEY } from './shapes.js';
-import { carriesFlyToken, carriesGithubToken, envEntries, isWithheldFromCloud, maskTokens, type EnvEntry } from '../github/credentials.js';
+import { holdsPrivateKey, joinLines, PEM_BEGIN, PEM_END, splitLines, TAILSCALE_KEY, vpnName, WIREGUARD_KEY } from './shapes.js';
+import { assignments, carriesFlyToken, carriesGithubToken, envEntries, isWithheldFromCloud, maskTokens, type EnvEntry } from '../github/credentials.js';
 import type { LeftOut, LeftOutWhy } from './wire.js';
 
 /**
@@ -30,6 +30,8 @@ export function envPathProblem(path: string): LeftOutWhy | null {
 }
 
 const KEY_FILE = /\.(p12|pfx|jks|keystore|ppk)$/;
+/** Formats that a cut line breaks. */
+const STRUCTURED = /\.(json|jsonc|json5|ya?ml|toml|xml|ini|cfg|conf|properties)$/;
 /** The names a VPN config or a private key is kept under. Source and documents are not looked into. */
 const MAY_HOLD = /\.(ovpn|conf|cfg|ini|txt|key|pem|p12|pfx|jks|keystore|ppk)$|^[^.]+$/;
 
@@ -42,11 +44,19 @@ function isVpnConfig(name: string, text: string): boolean {
   return /^<(tls-auth|tls-crypt|tls-crypt-v2)>/m.test(text);
 }
 
-function entryReason(entry: EnvEntry, text: string): LeftOutWhy | null {
-  if (holdsPrivateKey(text)) return 'private-key';
-  if (WIREGUARD_KEY.test(text) || TAILSCALE_KEY.test(text) || (entry.name !== null && vpnName(entry.name))) return 'vpn';
+/** Why an entry stays behind, and the names to say it under: the entry's own and the one that did it. Never a value. */
+function entryReason(entry: EnvEntry, entryLines: string[]): { why: LeftOutWhy; names: string[] } | null {
+  const lines = entryLines.map((l) => l.replace(/[\r\0]/g, ''));
+  const text = lines.join('\n');
+  // Every line, and every assignment on it: `declare -x`, `A=1 B=2`, a line inside a quoted value.
+  const all = lines.flatMap(assignments);
+  const hit = (why: LeftOutWhy, name?: string) => ({ why, names: [...new Set([entry.name, name].filter((n): n is string => Boolean(n)))] });
+  if (holdsPrivateKey(text)) return hit('private-key');
+  const vpn = all.find((a) => vpnName(a.name));
+  if (vpn || WIREGUARD_KEY.test(text) || TAILSCALE_KEY.test(text)) return hit('vpn', vpn?.name);
+  const named = all.find((a) => isWithheldFromCloud(a.name, a.value));
   const token = entry.name !== null ? isWithheldFromCloud(entry.name, entry.value) : carriesGithubToken(entry.bare) || carriesFlyToken(entry.bare);
-  return token ? 'token' : null;
+  return named || token || carriesGithubToken(text) || carriesFlyToken(text) ? hit('token', named?.name) : null;
 }
 
 /** The line ranges of private keys pasted over several lines; null when one has no end. */
@@ -81,7 +91,17 @@ export function secretFile(path: string, bytes: Buffer): 'vpn' | 'private-key' |
 
 const whole = (file: string, why: LeftOutWhy): Filtered => ({ content: null, left: [{ file, why }], dropped: [] });
 
-export function filterEnvFile(path: string, bytes: Buffer): Filtered {
+/** Read a line at a time, so a line can be left out of it. Anything else goes whole or not at all. */
+function lineBased(path: string, target: string, text: string): boolean {
+  const name = foldName(path.split('/').pop()!);
+  if (!(isScrubName(path) || name.endsWith('.env') || name === '.dev.vars')) return false;
+  // Named like an env file, written like something else: a cut line would leave it unreadable.
+  if (STRUCTURED.test(name) || STRUCTURED.test(foldName(target.split('/').pop()!))) return false;
+  return !/^(?:\u00ef\u00bb\u00bf)?\s*(?:\{|<|\[\s*[{["\d\]])/.test(text);
+}
+
+/** `target` is where `path` leads when it is a link: the bytes are that file's, so its name is judged too. */
+export function filterEnvFile(path: string, bytes: Buffer, target: string = path): Filtered {
   const problem = envPathProblem(path);
   if (problem) return whole(path, problem);
   // A token in the name itself would travel with the file.
@@ -92,21 +112,27 @@ export function filterEnvFile(path: string, bytes: Buffer): Filtered {
   const probe = raw.replace(/\0/g, '');
   if (KEY_FILE.test(name)) return whole(path, 'private-key');
   if (isVpnConfig(name, probe)) return whole(path, 'vpn');
-  const binary = raw.includes('\0');
-  // Lines can be left out of an env file. Anything else with a key in it (a .pem, a JSON key file) stays whole on the Mac.
-  if (binary || !isScrubName(path)) {
+  if (target !== path) {
+    const via = secretFile(target, bytes);
+    if (via) return whole(path, via);
+  }
+  const lineByLine = lineBased(path, target, probe);
+  if (raw.includes('\0')) {
+    // No line can be cut from it as it is: with anything to leave out, the whole file stays.
+    if (lineByLine) {
+      const read = filterEnvFile(path, Buffer.from(probe.replace(/^(?:\u00ff\u00fe|\u00fe\u00ff)/, ''), 'latin1'), target);
+      return read.content && !read.left.length ? { content: bytes, left: [], dropped: [] } : whole(path, read.left[0]?.why ?? 'token');
+    }
     if (holdsPrivateKey(probe)) return whole(path, 'private-key');
     if (TAILSCALE_KEY.test(probe) || WIREGUARD_KEY.test(probe)) return whole(path, 'vpn');
-    if (binary) {
-      return carriesGithubToken(probe) || carriesFlyToken(probe) ? whole(path, 'token') : { content: bytes, left: [], dropped: [] };
-    }
+    return carriesGithubToken(probe) || carriesFlyToken(probe) ? whole(path, 'token') : { content: bytes, left: [], dropped: [] };
   }
-  const lines = raw.split('\n');
+  const { lines, before } = splitLines(raw);
   const blocks = pemBlocks(lines);
   if (!blocks) return whole(path, 'private-key');
   const left: LeftOut[] = [];
   const dropped: Dropped[] = [];
-  const kept: string[] = [];
+  const kept: number[] = [];
   let skipTo = -1;
   for (const entry of envEntries(lines)) {
     if (entry.end <= skipTo) continue;
@@ -114,19 +140,20 @@ export function filterEnvFile(path: string, bytes: Buffer): Filtered {
     let end = entry.end;
     const block = blocks.find(([a, b]) => a <= end && b >= start);
     if (block) end = Math.max(end, block[1]);
-    const text = lines.slice(start, end + 1).join('\n');
-    const why = block ? 'private-key' : entryReason(entry, text.replace(/\r/g, ''));
-    if (!why) {
-      kept.push(...lines.slice(start, end + 1));
+    const range = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+    const found = block ? { why: 'private-key' as const, names: entry.name ? [entry.name] : [] } : entryReason(entry, range.map((i) => lines[i]!));
+    if (!found) {
+      kept.push(...range);
       continue;
     }
-    // The name is shown to the person: a token used as a name is starred out.
-    const key = maskTokens(entry.name ?? `line ${entry.start + 1}`);
-    left.push({ file: path, key, why });
-    dropped.push({ key, text });
+    // The names are shown to the person: a token used as a name is starred out.
+    const key = maskTokens(found.names.join(', ') || `line ${entry.start + 1}`);
+    left.push({ file: path, key, why: found.why });
+    dropped.push({ key: maskTokens(entry.name ?? key), text: joinLines(lines, before, range) });
     skipTo = end;
   }
-  const content = kept.join('\n');
+  if (!lineByLine) return left.length ? whole(path, left[0]!.why) : { content: bytes, left, dropped };
+  const content = joinLines(lines, before, kept);
   // What a token or key slipped past the entries (a name that is one, say) takes the whole file.
   if (carriesGithubToken(content) || carriesFlyToken(content)) return whole(path, 'token');
   if (holdsPrivateKey(content)) return whole(path, 'private-key');

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { mgit, mgitLine, MIRROR_IDENTITY, isSha, splitNul, type GitCtx } from './git.js';
 import { collectByName, CONTEXT_EXCLUDES } from './by-name.js';
 import { envPaths, secretsKeptBack, type KeptBack } from './env-paths.js';
-import { isScrubName, scrubEnvText } from './env-scrub.js';
+import { envLines, isScrubName, scrubEnvText } from './env-scrub.js';
 import { clearStaleMirrorLock } from './lock.js';
 import { findBaseSource, inspectCheckout, readGitState, storeInitFor, type Checkout } from './inspect.js';
 import { CARRIED_STATE_FILES, opFromFiles } from './state-files.js';
@@ -285,7 +285,7 @@ async function sentEntries(c: GitCtx, entries: IndexEntry[], head: string | null
     const headSha = headShas.get(e.path);
     if (headSha === e.sha) continue;
     const text = (await mgit(c, ['cat-file', 'blob', e.sha])).stdout;
-    const headLines = headSha ? new Set((await mgit(c, ['cat-file', 'blob', headSha])).stdout.split('\n')) : new Set<string>();
+    const headLines = headSha ? envLines((await mgit(c, ['cat-file', 'blob', headSha])).stdout) : new Set<string>();
     const scrubbed = scrubEnvText(text, headLines);
     if (scrubbed.dropped.length === 0) continue;
     out.push({ path: e.path, entry: { mode: e.mode, sha: await blob(c, scrubbed.text), path: e.path } });
@@ -302,7 +302,7 @@ async function sentUnmerged(c: GitCtx, entries: UnmergedEntry[], head: string | 
     }
     const text = (await mgit(c, ['cat-file', 'blob', u.sha])).stdout;
     const headSha = head ? (await mgit(c, ['rev-parse', '--verify', '-q', `${head}:${u.path}`], { reject: false })).stdout.trim() : '';
-    const headLines = headSha ? new Set((await mgit(c, ['cat-file', 'blob', headSha])).stdout.split('\n')) : new Set<string>();
+    const headLines = headSha ? envLines((await mgit(c, ['cat-file', 'blob', headSha])).stdout) : new Set<string>();
     const scrubbed = scrubEnvText(text, headLines);
     out.push(scrubbed.dropped.length ? { ...u, sha: await blob(c, scrubbed.text) } : u);
   }

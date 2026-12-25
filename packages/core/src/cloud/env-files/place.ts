@@ -18,7 +18,7 @@ export type PlaceEnvFiles = (chatId: string, delivery: EnvDelivery | undefined) 
 type State = { delivered: Record<string, string>; told: Record<string, string> };
 
 export function leftOutNotice(left: LeftOut[]): string {
-  return `[Sideboard: the env files in this cloud workspace are copies from the Mac, and some things were left out on purpose: ${left.map(leftOutLine).join('; ')}. Do not look for them or try to recreate them. If a step needs one, say so.]`;
+  return `[Sideboard: the env files in this cloud workspace are copies from the Mac, and some things did not come from it, on purpose: ${left.map(leftOutLine).join('; ')}. Do not look for what is missing or try to recreate it. If a step needs it, say so.]`;
 }
 
 export function envPlacer(opts: { spawner: AgentSpawner; checkoutDir: string; storeDir: string; path: string }): PlaceEnvFiles {

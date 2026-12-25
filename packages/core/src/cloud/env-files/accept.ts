@@ -9,7 +9,7 @@ import { MAX_ENV_FILE_BYTES, MAX_ENV_FILES, MAX_ENV_TOTAL_BYTES, type EnvDeliver
  */
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
-const WHY = new Set<LeftOutWhy>(['token', 'vpn', 'private-key', 'settings-local', 'outside', 'too-large', 'total-too-large', 'unreadable', 'not-a-file']);
+const WHY = new Set<LeftOutWhy>(['token', 'vpn', 'private-key', 'settings-local', 'outside', 'too-large', 'total-too-large', 'unreadable', 'not-a-file', 'edited', 'unpushed']);
 
 export function acceptEnvFiles(rawFiles: unknown, rawLeft: unknown): { delivery: EnvDelivery; refused: LeftOut[] } {
   const files: EnvFile[] = [];
