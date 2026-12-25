@@ -13,7 +13,11 @@
  * later is taken only if its value is as plain (a token, a whole number, a
  * boolean, null, or a short list or object of those), so a newer CLI does not
  * push every chat back to text while a line still cannot carry an instruction
- * (no spaces), a path (no `/`, `\`, `..`), an address (no `://`) or free text.
+ * (no spaces), a path (no `/`, `\`, `..`), a URL (no `://`) or free text. A bare host
+ * name, `host:port` or `user@host` is a token and does pass: the shape cannot tell one
+ * from the ids the CLI really writes (`plugin@marketplace`, `server:name`). What keeps it
+ * harmless is measured, not checked: on 2.1.347 and 2.1.358 a resume made no request to
+ * an address a forged line named, URL or bare `host:port` (`session-data-flow.e2e.test.ts`).
  *
  * A reason never repeats a value from the line, nor the name of a field the
  * line made up: it names the fixed fields below by their path, which the host
@@ -31,7 +35,7 @@ const MAX_NODES = 20_000;
 const MAX_DEPTH = 4;
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
-/** A plain token: an id or a name, never a path, an address, a sentence or a number written as text with room to hide in. */
+/** A plain token: an id or a name, never a path, a URL, a sentence or a number written as text with room to hide in (a bare host or `host:port` still fits: see the top of this file). */
 const isToken: Spec = (v) => typeof v === 'string' && TOKEN.test(v) && !v.includes('..');
 const isTokenOrNull: Spec = (v) => v === null || isToken(v);
 const isBool: Spec = (v) => typeof v === 'boolean';
@@ -126,7 +130,7 @@ export const CLAUDE_RECORD_SHAPES: ReadonlyMap<string, (line: Json) => string | 
  * `file-history-snapshot` and `file-history-delta` (rewind checkpoints: written when file checkpointing is on, which
  * `-p` has off and the Mac's SDK chats leave off) are inert on a resume, but a **rewind** acts on what they name: a
  * forged one whose backup is `null` and whose path is absolute, or relative with `..`, made the CLI delete the file it
- * named outside the checkout (measured on 2.1.347 and 2.1.358, `session-records.e2e.test.ts`). Nothing about the line
+ * named outside the checkout (measured on 2.1.347 and 2.1.358, `session-file-history.e2e.test.ts`). Nothing about the line
  * tells a real record from a forged one (a real `null` backup also means "delete this file"), so no shape is safe;
  * and the backups they point at live in `<config>/file-history/<id>/`, not in the session folder, so a mirrored
  * record could not be rewound on the other side anyway.

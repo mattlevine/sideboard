@@ -1,5 +1,5 @@
 import type { AuditEntry } from '../cloud/audit-log.js';
-import type { RecordRefusal } from './session-accept.js';
+import { loggableType, type RecordRefusal } from './session-accept.js';
 
 /**
  * The one way a host logs a session record the receiver turned away
@@ -34,7 +34,7 @@ export function refusalRecord(refusal: RecordRefusal, context: { cli?: string } 
     data: {
       harness: refusal.harness,
       file: fileNameOf(refusal.path),
-      ...(refusal.recordType ? { recordType: refusal.recordType.slice(0, 40) } : {}),
+      ...(refusal.recordType ? { recordType: loggableType(refusal.recordType) } : {}),
       why: refusal.why.slice(0, 300),
       ...(context.cli ? { cli: labelOf(context.cli) } : {}),
     },

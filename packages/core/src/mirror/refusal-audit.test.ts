@@ -77,7 +77,7 @@ describe('refusalAudit: what the host logs of a session record it turned away', 
     const { data } = refusalRecord({ harness: 'claude', path: `${'a/'.repeat(5)}${'n'.repeat(200)} x\n.jsonl`, recordType: 'T'.repeat(100), why: 'w'.repeat(1000) }, { cli: '1.2.3 (Claude Code)\nextra' });
     expect(String(data.file)).toHaveLength(80);
     expect(String(data.file)).toMatch(/^[A-Za-z0-9._-]+$/);
-    expect(String(data.recordType)).toHaveLength(40);
+    expect(data.recordType).toBe('(invalid)');
     expect(String(data.why)).toHaveLength(300);
     expect(data.cli).toBe('1.2.3??Claude?Code??extra');
   });

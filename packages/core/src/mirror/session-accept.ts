@@ -116,9 +116,13 @@ function isTranscript(harness: MirrorHarness, id: string, path: string): boolean
   return harness === 'codex' || lower === `${id}.jsonl` || lower.startsWith(`${id}/subagents/`);
 }
 
-/** A record's `type`, fit to put in a log line: a short name, never anything else of the line. */
+/**
+ * A record's `type`, fit to put in a log line. A type the sender chose is logged only when it is a plain short name
+ * (`^[a-z0-9_-]{1,40}$`, how every type the CLIs write looks); anything else is `(invalid)`, so a forged type cannot put
+ * 40 characters of its own choosing into the audit log.
+ */
 export function loggableType(type: string): string {
-  return type.slice(0, 40).replace(/[^A-Za-z0-9._:-]/g, '?');
+  return /^[a-z0-9_-]{1,40}$/.test(type) ? type : '(invalid)';
 }
 
 export interface TranscriptVerdict {
