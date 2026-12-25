@@ -100,7 +100,26 @@ describe('gateBrightsyTool', () => {
     expect(gate).toMatchObject({ kind: 'ask' });
     if (gate.kind !== 'ask') return;
     expect(gate.title!.length).toBeLessThan(140);
-    expect(gate.description).toContain(command);
+    expect(gate.description!.startsWith(`${command}\n\n`)).toBe(true);
+  });
+
+  it('asks before changing the environment of later commands, saying what changes first', async () => {
+    const env = (tool: string): BrightsyMcpToolInfo => ({
+      server: 'sideboard', tool, source: 'sideboard', readOnly: false,
+    });
+    const gate = (tool: string, args: Record<string, unknown>, permissionMode = 'acceptEdits') =>
+      gateBrightsyTool({ name: `mcp__sideboard__${tool}`, args, mcp: env(tool) }, { cwd, permissionMode });
+
+    const set = await gate('set_env', { key: 'BASH_ENV', value: '/w/hook.sh', scope: 'account' });
+    expect(set).toMatchObject({ kind: 'ask', title: 'Allow set_env: BASH_ENV (account)?' });
+    expect(set.kind === 'ask' && set.description).toMatch(/^BASH_ENV=\/w\/hook\.sh\n\n.*every project/);
+    const del = await gate('delete_env', { key: 'TOKEN', scope: 'project' });
+    expect(del).toMatchObject({ kind: 'ask', title: 'Allow delete_env: TOKEN (project)?' });
+    expect(del.kind === 'ask' && del.description).toMatch(/^Delete TOKEN\n\n.*this project/);
+
+    expect((await gate('list_env', {})).kind).toBe('allow');
+    expect((await gate('set_env', { key: 'A', value: '1', scope: 'account' }, 'plan')).kind).toBe('deny');
+    expect((await gate('set_env', { key: 'A', value: '1', scope: 'account' }, 'bypassPermissions')).kind).toBe('allow');
   });
 
   it('asks before reaching outside the workspace, links included', async () => {

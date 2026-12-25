@@ -60,3 +60,25 @@ describe('phone Needs you → an unmet Done-when', () => {
     expect(onAnswer).not.toHaveBeenCalled(); // no prompt: the Mac decides what the answer does
   });
 });
+
+describe('phone Needs you → a permission', () => {
+  it('shows the whole detail, command first, above Allow and Deny', async () => {
+    const command = Array.from({ length: 8 }, (_, i) => `echo step-${i}`).join('\n');
+    const detail = `${command}\n\nIt uses syntax Sideboard cannot check.`;
+    const container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+    await act(async () =>
+      root!.render(
+        createElement(PhoneListNeedsYou, {
+          chat: { id: 'worker', permission: { id: 'p1', title: 'Allow Bash?', detail, allowSession: false } },
+          onAnswer: vi.fn(),
+          onDecide: vi.fn(),
+        }),
+      ),
+    );
+    const text = container.textContent!;
+    expect(text).toContain(detail);
+    expect(text.indexOf('echo step-0')).toBeLessThan(text.indexOf('It uses syntax'));
+    expect(text.indexOf(detail)).toBeLessThan(text.indexOf('Allow', text.indexOf(detail)));
+  });
+});

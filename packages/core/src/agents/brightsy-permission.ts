@@ -1,8 +1,9 @@
 /**
  * Which Brightsy tool calls run, which wait for the person, and which are
  * refused. The prompt itself is the one Claude turns use
- * (claude-permission.ts → `permission.ask`), so plan mode, full autonomy,
- * Allow / Deny on the Mac and phone, and "Allow this MCP" behave the same.
+ * (claude-permission.ts → `permission.ask`), so plan mode, full autonomy, and
+ * Allow / Deny on the Mac and phone behave the same. "Allow this MCP" allows
+ * only that call: there is no session here to keep the grant.
  *
  * Default autonomy runs file tools inside the checkout, and asks for a path
  * outside it, a credential file, or a write to settings that run later. There is
@@ -47,6 +48,29 @@ const PLAN_UI_TOOLS = new Set(['ask_user', 'present_plan', 'present_artifact', '
 
 const allow: BrightsyGate = { kind: 'allow' };
 
+/**
+ * Sideboard tools that run code, or change what later commands run. The prompt
+ * does not show a tool's arguments, so what is being approved is written here,
+ * first: the lists show only the start.
+ */
+function sideboardToolAsk(tool: string, args: Record<string, unknown>): BrightsyGate | null {
+  // The Dev button runs what workspace files say, and those are written unasked.
+  if (tool === 'run_dev_script') {
+    return { kind: 'ask', description: "This runs the workspace's Dev script, which runs code from its files." };
+  }
+  // A variable like BASH_ENV makes a later `ls` run a file, in any project or agent.
+  if (tool !== 'set_env' && tool !== 'delete_env') return null;
+  const key = String(args.key ?? '');
+  const scope = args.scope === 'project' ? 'project' : 'account';
+  const what = tool === 'set_env' ? `${key}=${String(args.value ?? '')}` : `Delete ${key}`;
+  const reach = scope === 'account' ? 'in every project' : 'in this project';
+  return {
+    kind: 'ask',
+    title: `Allow ${tool}: ${key} (${scope})?`,
+    description: `${what}\n\nThis changes the environment of later commands and agent turns ${reach}.`,
+  };
+}
+
 /** Writing these changes what git, Sideboard, an editor, or an agent runs later. */
 const RUNS_LATER =
   /(^|\/)(\.git(\/|$)|\.husky\/|\.githooks\/|\.mcp\.json$|opencode\.jsonc?$|\.opencode\/|conductor\.json$|\.claude\/(settings[^/]*\.json$|approvals\.yml$|hooks\/|classifiers\/)|\.sideboard\/settings[^/]*\.toml$|\.conductor\/settings[^/]*\.toml$|\.brightsy\/mcp\.json$|\.cursor\/(worktrees\.json$|mcp\.json$|hooks\.json$|hooks\/)|\.codex\/(config\.toml$|hooks\.json$|hooks\/)|\.gemini\/settings\.json$|\.vscode\/tasks\.json$)/i;
@@ -88,10 +112,8 @@ export async function gateBrightsyTool(
         mcp.readonlyServer === true;
       return readable ? allow : { kind: 'deny', message: PLAN_BLOCKED };
     }
-    // The Dev button runs what workspace files say, and those are written unasked.
-    if (mcp.source === 'sideboard' && mcp.tool === 'run_dev_script') {
-      return { kind: 'ask', description: "This runs the workspace's Dev script, which runs code from its files." };
-    }
+    const guarded = mcp.source === 'sideboard' ? sideboardToolAsk(mcp.tool, args) : null;
+    if (guarded) return guarded;
     // Brightsy's own rule for its registry: ask unless the server is readonly.
     return mcp.source === 'user' && !mcp.readonlyServer ? { kind: 'ask' } : allow;
   }
@@ -108,7 +130,8 @@ export async function gateBrightsyTool(
       kind: 'ask',
       title: `Allow Bash: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}?`,
       // The title is short; the person approves what is written here, in full.
-      description: `${why}\n\n${command}`,
+      // The command comes first: the lists show only the start of this.
+      description: `${command}\n\n${why}`,
     };
   }
 
