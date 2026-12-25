@@ -1,4 +1,5 @@
 import { ledgerFind } from '../host-ledger.js';
+import type { EgressMode } from '../workspace/egress-policy.js';
 import type { Autonomy } from '../../types/thread.js';
 import type { FlyMachineState } from '../fly/fly-api.js';
 import { FlyHttpError } from '../fly/fly-http.js';
@@ -50,6 +51,7 @@ export type PoolConfig = {
   hostAddress: string;
   hostPort: number;
   egressAllow: string[];
+  egress: EgressMode;
   preview: boolean;
   /** Sprites (§21.3): rows bind to a per-boot key pinned over exec instead of a token in `files` and an address. */
   channelKeys?: boolean;

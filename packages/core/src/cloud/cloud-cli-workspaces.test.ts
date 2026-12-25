@@ -143,9 +143,9 @@ describe('sideboard cloud: the workspaces app and its token (S2b)', () => {
     expect(stack.fly.calls.filter((c) => c.method === 'restartMachine').length).toBe(restarts);
   });
 
-  it('refuses egress = "full" and "none", and idle_mode = "suspend", in stack.toml during the preview (S2 check 20, cli half) (S2 check 17, cli half)', () => {
+  it('takes egress = "full", and refuses "none" and idle_mode = "suspend", in stack.toml during the preview (S2 check 20, cli half) (S2 check 17, cli half)', () => {
     const base = 'name = "abc"\nrelease = "0.1.1"\n[fly]\norg = "o"\n[workspaces]\n';
-    expect(() => parseStackConfig(`${base}egress = "full"\n`)).toThrow(/not available in the preview/);
+    expect(parseStackConfig(`${base}egress = "full"\n`).workspaces.egress).toBe('full');
     expect(() => parseStackConfig(`${base}egress = "none"\n`)).toThrow(/not available in the preview/);
     expect(() => parseStackConfig(`${base}idle_mode = "suspend"\n`)).toThrow(/suspend/);
   });

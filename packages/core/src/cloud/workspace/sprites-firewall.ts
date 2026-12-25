@@ -1,10 +1,12 @@
 import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
 import { GATEWAY_ROUTE } from './gateway-route.js';
+import { V4_PRIVATE, V6_PRIVATE } from './nftables.js';
 
 /**
  * The workspace firewall inside a Sprite (docs/system/self-hosted-cloud.md
  * §21.5, §21.7, T3f). The platform policy, outside the VM, decides which
- * names any traffic may reach; this layer decides **which uid** may send what:
+ * names any traffic may reach; this layer decides **which uid** may send what,
+ * and keeps `sideboard` and `egress` off private addresses:
  *
  * - `agent`: the stub (127.0.0.53:53), the egress proxy (127.10.0.1:80/443),
  *   the gateway route (127.10.0.2:80), and loopback among its own processes
@@ -117,9 +119,12 @@ export function spritesRuleset(spec: SpritesFirewallSpec): string {
     `    meta skuid ${agent} ip daddr 127.0.0.1 accept`,
     `    meta skuid ${agent} ip6 daddr ::1 accept`,
     `    meta skuid ${agent} counter drop`,
-    // sideboard and egress: HTTPS out (the platform policy decides which names).
-    `    meta skuid ${net} tcp dport 443 accept`,
-    `    meta skuid ${egress} tcp dport 80 accept`,
+    // sideboard and egress: HTTPS out to public addresses (the platform policy decides which names).
+    // With open egress the names are an attacker's to point anywhere, so private ranges are dropped here too.
+    `    meta skuid ${net} ip daddr != ${V4_PRIVATE} tcp dport 443 accept`,
+    `    meta skuid ${net} ip6 daddr != ${V6_PRIVATE} tcp dport 443 accept`,
+    `    meta skuid ${egress} ip daddr != ${V4_PRIVATE} tcp dport 80 accept`,
+    `    meta skuid ${egress} ip6 daddr != ${V6_PRIVATE} tcp dport 80 accept`,
     `    meta skuid ${egress} oif "lo" accept`,
     '    counter drop',
     '  }',

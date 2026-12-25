@@ -3,8 +3,13 @@ import type { DnsDecision } from './stub-dns.js';
 
 type Event = { event: string; data: Record<string, unknown> };
 
+/** An open-egress destination is recorded once in this window, however often it is reached, to bound the log. */
+const SEEN_MS = 10 * 60_000;
+const SEEN_MAX = 5000;
+
 /**
- * Keep refusals in memory until the router acknowledges them. A lost reply
+ * Keep refusals, and the hosts reached because egress is open, in memory until
+ * the router acknowledges them. A lost reply
  * can mean a duplicate. Bound memory during an outage and report any loss
  * when delivery resumes. Never block a DNS answer on the audit link.
  */
@@ -13,14 +18,22 @@ export class EgressAudit {
   private readonly connections: Event[] = [];
   private dropped = 0;
   private sending = false;
+  private readonly seen = new Map<string, number>();
 
-  constructor(private readonly post: (events: Event[]) => Promise<number>) {}
+  constructor(
+    private readonly post: (events: Event[]) => Promise<number>,
+    private readonly now: () => number = Date.now,
+  ) {}
 
-  private record(event: Event): void {
+  private record(event: Event): boolean {
     // Reserve one additional router batch for connections, even during a DNS flood.
     const connection = event.event === 'egress-refused';
-    if (this.queries.length + this.connections.length >= (connection ? 1050 : 1000)) this.dropped++;
-    else (connection ? this.connections : this.queries).push(event);
+    if (this.queries.length + this.connections.length >= (connection ? 1050 : 1000)) {
+      this.dropped++;
+      return false;
+    }
+    (connection ? this.connections : this.queries).push(event);
+    return true;
   }
 
   dns(d: DnsDecision): void {
@@ -29,8 +42,17 @@ export class EgressAudit {
   }
 
   egress(d: EgressDecision): void {
-    if (d.allowed) return;
-    this.record({ event: 'egress-refused', data: { host: d.host.slice(0, 200), port: d.port, reason: d.reason.slice(0, 300) } });
+    if (!d.allowed) {
+      this.record({ event: 'egress-refused', data: { host: d.host.slice(0, 200), port: d.port, reason: d.reason.slice(0, 300) } });
+      return;
+    }
+    if (!d.open) return; // listed hosts (model APIs, registries) are not recorded
+    const key = `${d.port} ${d.host}`;
+    const at = this.now();
+    if (at - (this.seen.get(key) ?? -SEEN_MS) < SEEN_MS) return;
+    if (!this.record({ event: 'egress-allowed', data: { host: d.host.slice(0, 253), port: d.port } })) return;
+    if (this.seen.size >= SEEN_MAX) this.seen.clear();
+    this.seen.set(key, at);
   }
 
   async flush(): Promise<void> {

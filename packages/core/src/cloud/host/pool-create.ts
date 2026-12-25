@@ -134,6 +134,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       ...((pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
       stackProtocol: STACK_PROTOCOL,
       egressAllow: buildAllowlist(spec.harness, pool.config.egressAllow),
+      egress: pool.config.egress,
       harness: spec.harness,
     };
     const guest = WORKSPACE_SIZES[size as WorkspaceSize];

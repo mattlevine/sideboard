@@ -57,7 +57,7 @@ Every cloud behavior hangs off this Mac having a host (`packages/core/src/cloud/
 - **Deployed** (`cloudHostDeployed`: `deploy` wrote a relay device into `state.json`): the approval sheet can offer remote MCP servers, and sign in for them.
 - **Approved** (`cloudHostApproved`: this Mac's owner commit): New workspace offers Where: Cloud; `create_workspace host: "cloud"` and `adopt_chat` work; the Mac polls rows, keeps archive copies, answers cloud questions, and tells the host its default permission mode.
 
-`destroy` clears both. The preview's limits are unchanged: only cloud-only keys are released to a launch, the egress allowlist, no snapshots and no suspend. Nothing deploys until a person runs `sideboard cloud deploy` in a terminal (agents cannot). Charges can start then, before any approval: `deploy` creates and starts the host and only then waits for this Mac to approve it, so a host nobody approves can keep billing until `sideboard cloud destroy`.
+`destroy` clears both. The preview releases only cloud-only keys to a launch and takes no snapshots and no suspend. **Web egress is open by default** (decided 2026-12-24, [self-hosted-cloud.md §2.5](self-hosted-cloud.md)): an injected cloud agent can send the keys and code it can read to any public server. Private, link-local, metadata and internal addresses stay blocked, and `stack.toml` `egress = "allowlist"` limits a stack to listed names. Nothing deploys until a person runs `sideboard cloud deploy` in a terminal (agents cannot). Charges can start then, before any approval: `deploy` creates and starts the host and only then waits for this Mac to approve it, so a host nobody approves can keep billing until `sideboard cloud destroy`.
 
 ## Secrets
 

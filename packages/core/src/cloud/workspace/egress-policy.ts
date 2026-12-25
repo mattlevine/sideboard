@@ -2,12 +2,13 @@ import { isIP } from 'node:net';
 import { MCP_HOSTNAME } from './wire.js';
 
 /**
- * What uid `agent` may reach (docs/system/self-hosted-cloud.md §2.5): a name
- * allowlist enforced by the stub resolver and the transparent proxy, and a
- * refusal of every private or reserved address the proxy resolves.
+ * What uid `agent` may reach (docs/system/self-hosted-cloud.md §2.5), enforced
+ * by the stub resolver and the transparent proxy. By default (`full`) that is
+ * any public host name, as on the Mac; with `allowlist`, only listed names.
+ * Both modes refuse every private or reserved address the proxy resolves.
  */
 
-/** The stub resolver's one answer for an allowlisted name; the transparent proxy listens here. */
+/** The stub resolver's one answer for a permitted name; the transparent proxy listens here. */
 export const SENTINEL_V4 = '127.10.0.1';
 export const STUB_V4 = '127.0.0.53';
 /** Fly's internal resolver: the one private destination besides 8791, for uids `sideboard` and `egress` only. */
@@ -33,14 +34,11 @@ export const HARNESS_ALLOW: Record<string, string[]> = {
   command: [],
 };
 
-export type EgressMode = 'allowlist' | 'none' | 'full';
+export type EgressMode = 'full' | 'allowlist';
 
-/** `full` and `none` are S4's (§2.5): before S4 the CLI and Settings refuse them, and so does this. */
-export function egressModeAllowed(mode: string, preview: boolean): { ok: true } | { ok: false; why: string } {
-  if (mode === 'allowlist') return { ok: true };
-  if (mode === 'full' && preview) return { ok: false, why: 'egress = "full" is not available while cloud workspaces are in preview: real keys are in the agent’s environment until S4' };
-  if (mode === 'none' && preview) return { ok: false, why: 'egress = "none" comes with S4' };
-  return { ok: false, why: `unknown egress mode ${mode}` };
+/** `none` is S4's (§2.5): until then stack.toml refuses it, and so does this. */
+export function egressModeAllowed(mode: string): mode is EgressMode {
+  return mode === 'full' || mode === 'allowlist';
 }
 
 const NAME = /^(\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$/;
@@ -66,6 +64,26 @@ export function allowed(list: readonly string[], name: string): boolean {
     if (entry.startsWith('*.') && n.endsWith(entry.slice(1)) && n.length > entry.length - 1) return true;
   }
   return false;
+}
+
+/** Name suffixes that only a local or private-network resolver answers. */
+export const PRIVATE_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa', '.lan'];
+
+/**
+ * A name that could be on the public web: dotted, not an address in any
+ * spelling, and not a private suffix. What it resolves to is checked
+ * separately, at the proxy.
+ */
+export function publicName(name: string): boolean {
+  const n = name.toLowerCase().replace(/\.$/, '');
+  if (n.length > 253 || !/^([a-z0-9_-]+\.)+[a-z0-9-]+$/.test(n)) return false;
+  if (/^(\d+|0x[0-9a-f]*)$/.test(n.slice(n.lastIndexOf('.') + 1))) return false; // 10.0.0.1, 127.1, 0x7f.0x1
+  return !PRIVATE_SUFFIXES.some((s) => n.endsWith(s));
+}
+
+/** Whether uid `agent` may connect to this name. A listed name passes in either mode. */
+export function permits(mode: EgressMode, list: readonly string[], name: string): boolean {
+  return allowed(list, name) || (mode === 'full' && publicName(name));
 }
 
 // ── Private and reserved ranges (§2.5, S2 check 18) ─────────────────────────
@@ -122,10 +140,14 @@ export function isForbiddenAddress(ip: string): boolean {
   if (kind !== 6) return true;
   const g = v6Groups(ip);
   if (!g) return true;
-  if (g.every((x) => x === 0)) return true; // ::/128
-  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true; // ::1
+  if (g.slice(0, 6).every((x) => x === 0)) return true; // ::/96: ::, ::1 and IPv4-compatible
   if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return v4Blocked(`${g[6]! >> 8}.${g[6]! & 255}.${g[7]! >> 8}.${g[7]! & 255}`); // ::ffff:0:0/96
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return true; // 64:ff9b::/96
+  // Forms that carry an IPv4 address inside them, so a DNS answer cannot smuggle a private one.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true; // 64:ff9b:1::/48
+  if (g[0] === 0x2002 || (g[0] === 0x2001 && g[1] === 0)) return true; // 6to4 2002::/16, Teredo 2001::/32
+  if (g[0] === 0x100 && g.slice(1, 4).every((x) => x === 0)) return true; // 100::/64 discard
+  if ((g[0]! & 0xffc0) === 0xfec0) return true; // fec0::/10, site-local
   if ((g[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7, including Fly's fdaa::/16
   if ((g[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10
   if ((g[0]! & 0xff00) === 0xff00) return true; // ff00::/8

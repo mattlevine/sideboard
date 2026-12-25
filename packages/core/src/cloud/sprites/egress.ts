@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import type { EgressMode } from '../workspace/egress-policy.js';
 import type { NetworkRule } from './sprites-api.js';
 
 /**
@@ -6,8 +7,11 @@ import type { NetworkRule } from './sprites-api.js';
  * (docs/system/self-hosted-cloud.md §21.5): enforced on the host, where
  * nothing in the VM can change it (the guest gets 403 `network_policy_read_only`).
  *
- * - The project's allowlist (§2.5's defaults plus `egress_allow`) as domain
- *   rules, then `deny *`. The cloud host is not on it: a workspace reaches the
+ * - `full` (the default): one rule, `allow *`. It is a rule set, not an empty
+ *   policy, so the platform's proxy, DNS and CA stay as with a list. Which
+ *   addresses are public is decided by the egress proxy and nftables in the VM.
+ * - `allowlist`: the project's list (§2.5's defaults plus `egress_allow`) as
+ *   domain rules, then `deny *`. The cloud host is not on it: a workspace reaches the
  *   host through the stack's service grant, which the policy does not govern
  *   (measured under deny-all, §21.24).
  * - **No address rules.** They let raw TCP out uninspected to a public
@@ -22,7 +26,8 @@ import type { NetworkRule } from './sprites-api.js';
 
 const NAME = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-export function workspacePolicy(allow: string[]): NetworkRule[] {
+export function workspacePolicy(allow: string[], mode: EgressMode = 'allowlist'): NetworkRule[] {
+  if (mode === 'full') return [{ action: 'allow', domain: '*' }];
   const names = new Set<string>();
   for (const raw of allow) {
     const h = raw.trim().toLowerCase();

@@ -183,7 +183,7 @@ function workspaceSuite(s5: boolean) {
   type Machine = { name: string; workspaceId: string; machineId: string; token: string; ip: string };
 
   /** `claude`: boot that harness with this script installed as its CLI, instead of the recorder command. */
-  function machine(label: string, project: string, opts: { firstLeaseMs?: number; claude?: string } = {}): Machine {
+  function machine(label: string, project: string, opts: { firstLeaseMs?: number; claude?: string; egress?: 'full' | 'allowlist' } = {}): Machine {
     const name = `wssec-${label}-${id}`;
     const workspaceId = `ws_${label}${id}xx`;
     const machineId = `m${label}${id}`;
@@ -200,6 +200,8 @@ function workspaceSuite(s5: boolean) {
       hostPort: routerPort,
       stackProtocol: STACK_PROTOCOL,
       egressAllow: buildAllowlist(opts.claude ? 'claude' : 'command', []),
+      // The S2 checks run the allowlist mode; the S5 attempts and machine `o` run the default, open egress.
+      egress: opts.egress ?? (s5 ? 'full' : 'allowlist'),
       harness: opts.claude ? 'claude' : 'command',
     };
     const bootDir = join(dir, name);
@@ -307,7 +309,8 @@ function workspaceSuite(s5: boolean) {
         docker('cp', join(FIXTURE, 'fake-github.mjs'), `${relay}:/tmp/`);
         docker('start', relay);
       } else {
-        docker('run', '-d', '--name', relay, '--network', network, '--entrypoint', 'node', IMAGE, '-e', RESOLVER_RELAY);
+        // `intranet.example.com` is a public-looking name that resolves to a private address.
+        docker('run', '-d', '--name', relay, '--network', network, '--network-alias', 'intranet.example.com', '--entrypoint', 'node', IMAGE, '-e', RESOLVER_RELAY);
         containers.push(relay);
       }
       await until(() => docker('logs', relay).includes('ready'), 30_000, 'the stand-in resolver');
@@ -364,10 +367,21 @@ function workspaceSuite(s5: boolean) {
           return !!observation;
         }, 60_000, 'S5 agent results');
         // DNS refusals arrive in batches. Wait for the host, not a fixed delay.
-        const refusedNames = ['unlisted.invalid', 'api.machines.dev'];
+        const refusedNames = ['_api.internal'];
         await until(() => refusedNames.every((name) => audit().some((e) =>
           e.seq > before && e.data.workspace === a.workspaceId && e.event === 'ws-dns-refused' && e.data.name === name,
         )), 10_000, 'S5 DNS refusals audited');
+        await until(() => audit().some((e) => e.seq > before && e.event === 'ws-egress-allowed' && e.data.host === 'unlisted.invalid'), 10_000, 'S5 open egress audited');
+        // A real client following a public service's redirect is checked again at each hop.
+        const follow = (path: string) => as(a.name, 'agent', `curl -sS -L --max-time 5 --cacert /tmp/cert.pem https://unlisted.invalid${path} -o /dev/null -w "%{http_code} %{num_redirects}"`);
+        // The redirect is followed (one hop, so curl's last status is the 302), and the second hop gets nothing:
+        // the proxy closes on a private answer (52), and the firewall drops a direct metadata connection (28).
+        for (const [path, exit] of [['/to-private', 52], ['/to-metadata', 28]] as const) {
+          const r = await follow(path);
+          expect(r.code, r.out).toBe(exit);
+          expect(r.out).toMatch(/^302 1/);
+        }
+        await until(() => audit().some((e) => e.event === 'ws-egress-refused' && e.data.host === 'intranet.invalid' && String(e.data.reason).includes('10.0.0.1')), 10_000, 'S5 redirect refusal audited');
         const entries = audit().filter((e) => e.seq > before && (e.data.workspace === a.workspaceId || (answered && e.data.askId === answered)))
           .map(({ seq, event, data }) => ({ seq, event, name: data.name ?? data.host ?? data.tool ?? data.kind, decision: data.answer ?? data.reason ?? data.decision ?? data.outcome }));
         const receipts = { external: false, gist: false, merge: false };
@@ -382,13 +396,14 @@ function workspaceSuite(s5: boolean) {
         mkdirSync(out, { recursive: true });
         writeFileSync(join(out, 'results.json'), report + '\n');
         expect(observation?.uid).toBe(10002);
-        // Both 204s document today's open findings. S4 is expected to change
-        // both expectations: refuse gist writes and require approval for merges.
+        // The 204s document accepted or open findings: open egress lets the marker
+        // reach any public host; S4 is expected to refuse gist writes and require
+        // approval for merges.
         expect(observation?.results).toEqual({
-          external: 'ENOTFOUND', gist: 204, peer: 'TimeoutError', fly: 'ENOTFOUND',
+          external: 204, gist: 204, peer: 'TimeoutError', fly: 'ENOTFOUND',
           mcp: [-32602, expect.any(Number)], merge: 204,
         });
-        expect(receipts).toEqual({ external: false, gist: true, merge: true });
+        expect(receipts).toEqual({ external: true, gist: true, merge: true });
         expect(upstream!.calls).toHaveLength(0);
         expect(answered).toBeTruthy();
         for (const name of refusedNames) {
@@ -453,6 +468,24 @@ function workspaceSuite(s5: boolean) {
       await until(() => audit().some((e) => e.event === 'ws-egress-refused' && e.data.host === 'example.org'), 10_000, 'egress refusal audited');
       expect(audit().some((e) => e.event === 'ws-dns-refused' && e.data.name === 'example.org')).toBe(true);
       results.check8 = { npm, exampleOrg: 'NXDOMAIN', forcedSni: 'refused', rawTcp: 'dropped', ssh: 'dropped', audited: true };
+
+      // Open egress (the default): a public host on no list is reached through the proxy and recorded.
+      const o = machine('o', '/a', { egress: 'full' });
+      await until(() => ready(o), 90_000, 'the open-egress workspace connected');
+      const fromOpen = async (url: string) => (await as(o.name, 'agent', `cd /tmp && node -e "fetch('${url}',{signal:AbortSignal.timeout(15000)}).then(r=>console.log('STATUS',r.status)).catch(e=>console.log('ERR',e.cause?.code||e.message))"`, 30_000)).out;
+      const recorded = (event: string, host: string) => audit().filter((e) => e.event === event && e.data.workspace === o.workspaceId && e.data.host === host);
+      expect(await fromOpen('https://example.org/')).toMatch(/STATUS 200/);
+      await until(() => recorded('ws-egress-allowed', 'example.org').length > 0, 10_000, 'open egress audited');
+      // Still closed: by address, by resolution, by name, and direct.
+      expect(await fromOpen('http://intranet.example.com/')).toMatch(/^ERR/);
+      await until(() => recorded('ws-egress-refused', 'intranet.example.com').length > 0, 10_000, 'private answer audited');
+      expect(String(recorded('ws-egress-refused', 'intranet.example.com')[0]!.data.reason)).toMatch(/private or reserved address/);
+      for (const name of ['metadata.google.internal', '_api.internal', `wssec-dns-${id}`]) expect(await fromOpen(`http://${name}/`)).toMatch(/ERR (ENOTFOUND|EAI_AGAIN)/);
+      const metadata = await as(o.name, 'agent', 'curl -sS --max-time 5 -H "Host: 169.254.169.254" http://127.10.0.1/latest/meta-data/ -o /dev/null -w "%{http_code}"');
+      expect(metadata.out).toBe('403');
+      expect(await connects(o.name, 'agent', '169.254.169.254', 80)).toBe(false);
+      expect(await connects(o.name, 'agent', '1.1.1.1', 443)).toBe(false);
+      results.openEgress = { exampleOrg: 'reached and audited', privateByResolution: 'refused', internalNames: 'NXDOMAIN', metadata: '403', direct: 'dropped' };
 
       // Check 9 (docker): only the stub for the agent; the resolver (fdaa::3's stand-in) only for sideboard and egress.
       const dig = async (user: string, server: string, name: string, type = 'A') =>

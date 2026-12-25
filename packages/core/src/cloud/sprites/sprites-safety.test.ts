@@ -176,11 +176,14 @@ describe('Connectors for API keys (§21.6, S4 on Sprites)', () => {
     expect([...s.fake.connections.keys()].sort()).toEqual(theirs.map((c) => c.id).sort());
   });
 
-  it('an unlisted host is refused by the platform policy whatever the request carries (SP check S4-3, fake sprites)', async () => {
+  it('with egress "allowlist", an unlisted host is refused by the platform policy whatever the request carries (SP check S4-3, fake sprites)', async () => {
     const s = await stack();
     const ws = await s.workspace('/repo/a', 'op1');
     await s.host.setPolicy(ws, workspacePolicy(['registry.npmjs.org']));
     expect(['registry.npmjs.org', 'sbsp-host.fly.dev', 'evil.example', 'api.anthropic.com'].map((h) => s.fake.allowsHost(ws, h))).toEqual([true, false, false, false]);
+    // Open egress, the default: the platform lets any name through; the VM's proxy and firewall hold the address rules.
+    await s.host.setPolicy(ws, workspacePolicy(['registry.npmjs.org'], 'full'));
+    expect(['registry.npmjs.org', 'evil.example', 'example.org'].map((h) => s.fake.allowsHost(ws, h))).toEqual([true, true, true]);
   });
 
   it('a restricted token cannot read, create or delete a connector (SP check S2-6, fake sprites)', async () => {

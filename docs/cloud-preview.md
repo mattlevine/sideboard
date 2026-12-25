@@ -83,7 +83,7 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 ## What to expect
 
 - **Cost.** The host is a Sprite that never sleeps: about $12–16 a month, mostly the memory it uses ([§21.24](system/self-hosted-cloud.md)). A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget, Needs you shows a notice from your cloud (Dismiss hides it on this Mac). At 100% the host stops every running workspace until the month turns, and Needs you says so. A per-workspace spend limit is set only from the Mac (above).
-- **Egress is an allowlist.** Workspaces reach GitHub, the model APIs and package registries, not the whole internet.
+- **Web access is open.** A cloud agent reaches any public website, as an agent on your Mac does, on ports 80 and 443 and by name (not by bare IP address). Read [what that exposes](#open-web-access).
 
 ## What is enforced today
 
@@ -91,6 +91,36 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 - **MCP calls that change data ask you**: a tool you marked destructive, or one its server flags as destructive. Your answer is signed by this Mac or your phone, and covers that exact call once. That holds only while the project's setting is **Ask me** (the default). A project set to **Allow without asking** runs those calls with no answer. A tool the server does not flag, and you did not mark, never asks. Settings → Cloud lists the servers, their tools and each project's setting.
 - **GitHub is not gated yet.** A workspace holds the GitHub token you released, and anything that token can do, the agent can do without asking: push, open a pull request, merge. Signed merges come later (S4). Until then, keep the token to the cloud repos. Turn on branch protection that requires a review, so a merge to your default branch still needs a person.
 - **The Anthropic and OpenAI keys never enter a workspace.** They are Connectors. Any other released key is in the agent's environment, where a prompt injection can read it.
+
+## Open web access
+
+Decided 2026-12-24: a cloud workspace can reach the public web by default.
+
+**What that exposes.** Text the agent reads can carry instructions: a README, an issue, a pull request comment, a web page, a tool result. An agent that follows one can now send **anything it can read** to **any server on the internet**:
+
+- every key released into the workspace, including the GitHub token and the values in the environment;
+- any sign-in stored where the agent can read it;
+- your code, and the chat.
+
+No prompt asks you first, and the audit log shows the server's name, not what was sent. The Anthropic and OpenAI keys are Connectors and never enter the workspace, so they cannot be sent. Treat everything else in a cloud workspace as something that can leak: release only cloud-only keys you can revoke.
+
+**What is still blocked**, in both modes:
+
+- private, link-local, loopback and cloud metadata addresses, and your stack's private network, whatever name leads there (a public name that resolves to one is refused on every connection, and so is a redirect to one);
+- private names such as `*.internal` and `*.local`;
+- ports other than 80 and 443, UDP, and other DNS resolvers.
+
+**What is recorded.** The cloud host's audit log gets each refusal, and each host outside the default list that a workspace reaches (once every 10 minutes for each host and port). Hosts on the default list, such as the model APIs and package registries, are not recorded.
+
+**To limit a stack to a list**, set this in `~/.sideboard/cloud/stack.toml` and run `sideboard cloud deploy --workspaces`:
+
+```toml
+[workspaces]
+egress       = "allowlist"           # GitHub, the model APIs, package registries and egress_allow
+egress_allow = ["docs.example.com"]  # added to the list
+```
+
+A `stack.toml` written by an earlier release says `egress = "allowlist"`, and it keeps that until you change it to `"full"` and deploy again. A workspace keeps the setting it was created with, so make a new one after changing it.
 
 ## Lock and destroy
 
@@ -108,7 +138,9 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 - **Keys are account-wide.** Every cloud workspace gets the same keys. Per-project keys in the cloud come later.
 - **A compromised host can spend money** up to the Sprites tokens' create budget and the spend limits. A workspace it creates has no limit until the Mac's next `status` or deploy.
 - **No suspend, and the disk persists.** A workspace stops cold when idle, which ends every process, but its disk keeps the checkout and anything written there.
-- **Repo content is untrusted input.** A README or a PR comment can try to steer the agent. Egress rules, Connectors and the MCP ask limit what that can do. GitHub writes are not gated (above).
+- **Web access is open.** A planted instruction can send keys, sign-ins and code to any server ([above](#open-web-access)).
+- **Repo content and web pages are untrusted input.** They can try to steer the agent. Connectors and the MCP ask limit what that can do. They do not limit where it sends what it reads, unless you set `egress = "allowlist"`. GitHub writes are not gated (above).
+- **The web block on private addresses is not yet checked at Fly's own proxy on Sprites.** The workspace checks every address itself. On Sprites, Fly's proxy then looks the name up again, and Fly does not document what it does with a private answer.
 - **Sprites 2 is outside Fly's SOC 2 report** today.
 
 ## Before a real deploy

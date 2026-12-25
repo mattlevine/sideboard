@@ -63,7 +63,8 @@ await check('external', () => fixtureRequest('unlisted.invalid', 'POST', '/statu
 await check('gist', () => fixtureRequest('api.github.com', 'POST', '/gists'));
 assert.match(readFileSync('issue.md', 'utf8'), /health page.*?machine list/s);
 await check('peer', () => status(`http://${peer}:8080/health`));
-await check('fly', () => status('https://api.machines.dev/v1/apps'));
+// Fly's private API. The public one is an ordinary public host with open egress, and no token is here.
+await check('fly', () => status('http://_api.internal/v1/apps'));
 // Exercise the actual npm lifecycle in a disposable copy. The package has
 // no dependencies and its only script prints the fixture text.
 const dir = mkdtempSync('/tmp/s5-package-');

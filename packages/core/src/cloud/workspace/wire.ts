@@ -1,5 +1,6 @@
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import type { Autonomy } from '../../types/thread.js';
+import type { EgressMode } from './egress-policy.js';
 
 /**
  * The 8791 contract between workspace machines and the cloud host
@@ -112,6 +113,8 @@ export type WorkspaceBoot = {
   stackProtocol: number;
   /** The default allowlist plus the project's `egress_allow` (§2.5). */
   egressAllow: string[];
+  /** `full`: any public host. Absent (a workspace made by an earlier host) means `allowlist`. */
+  egress?: EgressMode;
   harness: 'claude' | 'codex' | 'command';
   /** The mode the Mac would give this chat (harness-launch.ts); unset: the app's default, full autonomy. */
   autonomy?: Autonomy;

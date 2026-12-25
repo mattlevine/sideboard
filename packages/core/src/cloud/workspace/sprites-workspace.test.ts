@@ -146,6 +146,11 @@ describe('the firewall inside a Sprite (§21.5, T3f)', () => {
     expect(out(sideboard, '3.231.209.127', 443)).toBe('accept');
     expect(out(sideboard, '3.231.209.127', 80)).toBe('drop');
     expect(out(egress, '93.184.215.14', 80)).toBe('accept');
+    // Private, link-local and metadata addresses are dropped here too, whatever name led to them.
+    for (const addr of ['10.0.0.1', '169.254.169.254', '172.16.0.5', '192.168.1.1', '100.64.0.1', 'fd00::1', 'fe80::1', '2002:a00:1::1']) {
+      for (const [uid, port] of [[sideboard, 443], [egress, 443], [egress, 80]] as const) expect(out(uid, addr, port), `${uid} ${addr}:${port}`).toBe('drop');
+    }
+    expect(out(egress, '2606:4700::6810:1', 443)).toBe('accept');
     expect(out(0, '172.16.0.5', 10809)).toBe('accept');
   });
 
@@ -392,6 +397,10 @@ describe('the platform policy and the template (§21.3, §21.5)', () => {
     expect(rules.some((r) => 'address' in r)).toBe(false);
     expect(() => workspacePolicy(['10.0.0.1'])).toThrow(/address/);
     expect(() => workspacePolicy(['evil.example/path'])).toThrow(/not a host name/);
+  });
+
+  it('with open egress the policy is one allow-everything rule, not an empty policy (the platform proxy and CA stay)', () => {
+    expect(workspacePolicy(['registry.npmjs.org'], 'full')).toEqual([{ action: 'allow', domain: '*' }]);
   });
 
   it('the template script checks the bundle’s pinned digest first and makes the four uids (SP check S2-4, in-process half)', () => {

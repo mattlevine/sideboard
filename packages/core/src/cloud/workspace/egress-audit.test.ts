@@ -83,3 +83,26 @@ it('stops on a failed batch and resumes there without resending acknowledged eve
   await audit.flush();
   expect(post.mock.calls.map(([batch]) => batch[0]!.data.name)).toEqual(['q0.invalid', 'q50.invalid', 'q50.invalid', 'q100.invalid']);
 });
+
+it('records a host reached through open egress once in ten minutes, and never a listed one', async () => {
+  let now = 1_000_000;
+  const post = vi.fn<ConstructorParameters<typeof EgressAudit>[0]>().mockResolvedValue(200);
+  const audit = new EgressAudit(post, () => now);
+  const reach = (host: string, port = 443) => audit.egress({ host, port, allowed: true, reason: 'open egress', open: true });
+  audit.egress({ host: 'github.com', port: 443, allowed: true, reason: 'allowlisted', open: false });
+  reach('example.org');
+  reach('example.org');
+  reach('example.org', 80);
+  now += 10 * 60_000 - 1;
+  reach('example.org');
+  await audit.flush();
+  const sent = () => post.mock.calls.flatMap(([b]) => b.map((e) => [e.event, e.data.host, e.data.port]));
+  expect(sent()).toEqual([
+    ['egress-allowed', 'example.org', 443],
+    ['egress-allowed', 'example.org', 80],
+  ]);
+  now += 1;
+  reach('example.org');
+  await audit.flush();
+  expect(sent()).toHaveLength(3);
+});

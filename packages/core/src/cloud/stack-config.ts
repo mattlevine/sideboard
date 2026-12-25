@@ -2,12 +2,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { macCloudDir } from './mac-state.js';
+import { egressModeAllowed, type EgressMode } from './workspace/egress-policy.js';
 
 /**
  * `~/.sideboard/cloud/stack.toml` (docs/system/self-hosted-cloud.md §9.2).
  * Secrets are never in this file. Preview rules are enforced here so neither
  * the CLI nor Settings can write a stack the preview does not allow:
- * `egress = "full"` and `idle_mode = "suspend"` are refused until S4.
+ * `egress = "none"` and `idle_mode = "suspend"` are refused until S4.
+ *
+ * `[workspaces] egress` is `"full"` (the public web, the default, also when the
+ * key is absent) or `"allowlist"`. A file that says `"allowlist"` keeps it.
  *
  * `[workspaces] provider` (§21.15): `"sprites"` is the default for a new stack;
  * a file without the key keeps `"machines"`, what it was deployed with, so an
@@ -28,7 +32,7 @@ export type StackConfig = {
     idleStop: string;
     idleMode: 'stop';
     archiveAfter: string;
-    egress: 'allowlist';
+    egress: EgressMode;
     egressAllow: string[];
   };
   /** Sprites (§21.3, §21.9): the Sprites org slug, the fork token's create budget, each workspace's spend limit. */
@@ -61,7 +65,7 @@ export function defaultStackConfig(input: { name: string; release: string; org: 
     provider: 'fly',
     fly: { org: input.org, region: input.region ?? 'sjc', tokenExpiry: '2160h' },
     host: { size: 'xs' },
-    workspaces: { provider: input.provider ?? 'sprites', size: 'large', volumeGb: 10, idleStop: '15m', idleMode: 'stop', archiveAfter: '14d', egress: 'allowlist', egressAllow: [] },
+    workspaces: { provider: input.provider ?? 'sprites', size: 'large', volumeGb: 10, idleStop: '15m', idleMode: 'stop', archiveAfter: '14d', egress: 'full', egressAllow: [] },
     sprites: { org: input.spritesOrg ?? '', maxSprites: 50, spendLimitCents: 2000 },
     limits: { maxRunning: 3, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6, maxMonthlyCents: 3000 },
   };
@@ -153,8 +157,8 @@ export function parseStackConfig(text: string, opts: StackConfigReadOptions = {}
   if (wsSize !== 'medium' && wsSize !== 'large') fail('[workspaces] size must be "medium" or "large"');
   const idleMode = str(ws, 'idle_mode', 'stop');
   if (idleMode !== 'stop') fail('[workspaces] idle_mode "suspend" is not available in the preview (it needs S4 and an untainted volume)');
-  const egress = str(ws, 'egress', 'allowlist');
-  if (egress !== 'allowlist') fail(`[workspaces] egress "${egress}" is not available in the preview; only "allowlist" until S4`);
+  const egress = str(ws, 'egress', 'full');
+  if (!egressModeAllowed(egress)) fail(`[workspaces] egress "${egress}" is not available in the preview; only "full" or "allowlist"`);
   const allow = ws.egress_allow ?? [];
   if (!Array.isArray(allow) || !allow.every((h) => typeof h === 'string' && /^[a-z0-9.-]+$/i.test(h))) fail('[workspaces] egress_allow must be a list of host names');
   const sizes = limits.sizes ?? base.limits.sizes;
@@ -170,7 +174,7 @@ export function parseStackConfig(text: string, opts: StackConfigReadOptions = {}
       idleStop: opts.teardown ? str(ws, 'idle_stop', '15m') : checkedIdleStop(str(ws, 'idle_stop', '15m')),
       idleMode: 'stop',
       archiveAfter: str(ws, 'archive_after', '14d'),
-      egress: 'allowlist',
+      egress,
       egressAllow: allow as string[],
     },
     sprites: { org: spritesOrg, maxSprites: num(sprites, 'max_sprites', 50, 1, 10_000), spendLimitCents: num(sprites, 'spend_limit_cents', 2000, 100, 10_000_000) },
@@ -209,7 +213,7 @@ volume_gb     = ${c.workspaces.volumeGb}
 idle_stop     = ${JSON.stringify(c.workspaces.idleStop)}
 idle_mode     = "stop"
 archive_after = ${JSON.stringify(c.workspaces.archiveAfter)}
-egress        = "allowlist"
+egress        = ${JSON.stringify(c.workspaces.egress)}  # "full" (the public web) or "allowlist" (GitHub, registries, model APIs, egress_allow)
 egress_allow  = ${list(c.workspaces.egressAllow)}
 
 [sprites]

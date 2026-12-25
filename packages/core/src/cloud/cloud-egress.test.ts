@@ -2,14 +2,15 @@ import { Resolver } from 'node:dns/promises';
 import net from 'node:net';
 import tls from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildAllowlist, egressModeAllowed, isForbiddenAddress } from './workspace/egress-policy.js';
+import { buildAllowlist, egressModeAllowed, isForbiddenAddress, permits, publicName } from './workspace/egress-policy.js';
+import { EgressAudit } from './workspace/egress-audit.js';
 import { startStubDns, type DnsDecision } from './workspace/stub-dns.js';
 import { rewriteMcpHead, startSniProxy, type EgressDecision } from './workspace/sni-proxy.js';
 import { workspaceRuleset } from './workspace/nftables.js';
 import { generateSigningKeyPair } from './keys.js';
 import { WorkspaceRouter, type RouterHost } from './host/router.js';
 import { newMachineToken } from './host/launch-bearers.js';
-import { fetchLaunchEnv } from './workspace/host-link.js';
+import { fetchLaunchEnv, postAudit } from './workspace/host-link.js';
 import { MACHINE_HEADER } from './workspace/wire.js';
 import { testBroker } from './testing/test-broker.js';
 import { until } from './testing/cloud-stack.js';
@@ -46,6 +47,13 @@ describe('private and reserved ranges', () => {
     '::ffff:127.0.0.1',
     '64:ff9b::a00:1',
     'ff02::1',
+    // Forms that carry a private IPv4 address inside them, which an attacker's DNS could answer with.
+    '2002:a00:1::1',
+    '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+    '64:ff9b:1::a00:1',
+    '::10.0.0.1',
+    'fec0::1',
+    '100::1',
     'not-an-ip',
   ])('refuses %s (S2 check 18)', (ip) => expect(isForbiddenAddress(ip)).toBe(true));
 
@@ -288,10 +296,11 @@ describe('the transparent proxy', () => {
 });
 
 describe('egress modes and the firewall', () => {
-  it('refuses egress = "full" (and "none") in preview (S2 check 20, core half)', () => {
-    expect(egressModeAllowed('allowlist', true)).toEqual({ ok: true });
-    expect(egressModeAllowed('full', true)).toMatchObject({ ok: false });
-    expect(egressModeAllowed('none', true)).toMatchObject({ ok: false });
+  it('accepts egress = "full" and "allowlist", and still refuses "none" (S2 check 20, core half)', () => {
+    expect(egressModeAllowed('full')).toBe(true);
+    expect(egressModeAllowed('allowlist')).toBe(true);
+    expect(egressModeAllowed('none')).toBe(false);
+    expect(egressModeAllowed('open')).toBe(false);
   });
 
   it('the ruleset lets the agent reach only the stub, the proxy and its own loopback, and accepts nothing inbound', () => {
@@ -305,5 +314,133 @@ describe('egress modes and the firewall', () => {
     expect(rules).toContain('meta skuid { 10001, 10003 } ip6 daddr fdaa::3 udp dport 53 accept');
     // The agent has no rule naming 8791 or fdaa::3.
     expect(rules.split('\n').filter((l) => l.includes('skuid 10002') && (l.includes('8791') || l.includes('fdaa')))).toEqual([]);
+  });
+});
+
+describe('open egress, the default', () => {
+  it('permits any public name, and no private name or address in any spelling', () => {
+    for (const name of ['example.org', 'news.ycombinator.com', 'a_b.example.co.uk', 'EXAMPLE.org.', 'metadata.example.com']) expect(publicName(name), name).toBe(true);
+    const never = ['localhost', 'nas', 'a.localhost', 'printer.local', '_api.internal', 'metadata.google.internal', 'x.flycast.internal.', 'router.lan', 'x.home.arpa', 'sprite.internal'];
+    const addresses = ['169.254.169.254', '10.0.0.1', '93.184.215.14', '127.1', '0x7f.0.0.0x1', '2130706433', '[::1]', 'fdaa::3', '', 'a..b', 'evil.com/path', 'a b.com'];
+    for (const name of [...never, ...addresses]) expect(publicName(name), name).toBe(false);
+    expect(permits('full', [], 'example.org')).toBe(true);
+    expect(permits('allowlist', [], 'example.org')).toBe(false);
+    // The cloud host's own name is listed, so it passes; other .internal names do not.
+    expect(permits('full', buildAllowlist('claude'), 'mcp.sideboard.internal')).toBe(true);
+    expect(permits('full', buildAllowlist('claude'), 'other.sideboard.internal')).toBe(false);
+  });
+
+  it('the stub answers any public name with the sentinel, and a private one with NXDOMAIN', async () => {
+    const s = await startStubDns({ host: '127.0.0.1', port: 0, allow: () => buildAllowlist('claude'), mode: 'full' });
+    cleanup.push(() => s.close());
+    const resolver = new Resolver({ timeout: 1000, tries: 1 });
+    resolver.setServers([`127.0.0.1:${s.port}`]);
+    for (const name of ['example.org', 'registry.npmjs.org', 'mcp.sideboard.internal']) expect(await resolver.resolve4(name)).toEqual(['127.10.0.1']);
+    for (const name of ['metadata.google.internal', '_api.internal', 'localhost.localdomain.local']) await expect(resolver.resolve4(name)).rejects.toMatchObject({ code: 'ENOTFOUND' });
+    await expect(resolver.resolveTxt('example.org')).rejects.toMatchObject({ code: 'EREFUSED' });
+  });
+
+  async function open(resolve: (host: string) => Promise<string[]>, onDecision: (d: EgressDecision) => void = () => {}) {
+    const decisions: EgressDecision[] = [];
+    const asked: string[] = [];
+    const allow = buildAllowlist('claude');
+    const p = await startSniProxy({
+      listenHost: '127.0.0.1',
+      tlsPort: 0,
+      httpPort: 0,
+      mode: 'full',
+      allow: () => allow,
+      resolve: (h) => (asked.push(h), resolve(h)),
+      router: null,
+      machineToken: null,
+      onDecision: (d) => (decisions.push(d), onDecision(d)),
+    });
+    cleanup.push(() => p.close());
+    const tlsTo = (servername: string) => {
+      const s = tls.connect({ host: '127.0.0.1', port: p.tlsPort, servername, rejectUnauthorized: false });
+      s.on('error', () => {});
+      cleanup.push(() => void s.destroy());
+    };
+    const httpTo = (host: string) => {
+      const s = net.connect(p.httpPort, '127.0.0.1', () => s.write(`GET / HTTP/1.1\r\nHost: ${host}\r\n\r\n`));
+      s.on('error', () => {});
+      cleanup.push(() => void s.destroy());
+    };
+    const decided = (n: number) => until(() => decisions.length >= n, 3000, `${n} egress decisions`);
+    return { decisions, asked, tlsTo, httpTo, decided };
+  }
+
+  it('connects an unlisted public host, and the host’s audit log records it through the router', async () => {
+    const identity = generateSigningKeyPair();
+    const machine = newMachineToken();
+    const log: [string, Record<string, unknown>][] = [];
+    const router = new WorkspaceRouter({
+      identity,
+      now: Date.now,
+      audit: (e, d) => log.push([e, d]),
+      admission: () => ({ allow: true }),
+      machineByTokenHash: (h) => (h === machine.tokenHash ? { machineId: 'm-a', workspaceId: 'ws_aaaaaaaaaa', project: '/a' } : null),
+      releaseLaunchEnv: async () => ({ env: {}, released: [], mcpServers: [] }),
+      mcpHandle: async () => {},
+    } as RouterHost);
+    const { port } = await router.listen({ port: 0, host: '127.0.0.1' });
+    cleanup.push(() => router.close());
+    const audit = new EgressAudit((batch) => postAudit({ host: '127.0.0.1', port, pin: identity.publicKey }, machine.token, batch));
+    const { decisions, tlsTo, httpTo, decided } = await open(
+      async () => ['192.0.2.10'],
+      (d) => audit.egress(d),
+    );
+    tlsTo('news.example.com');
+    await decided(1);
+    httpTo('docs.example.com');
+    await decided(2);
+    tlsTo('api.anthropic.com'); // listed: reached, not recorded
+    await decided(3);
+    await audit.flush();
+    expect(decisions.map((d) => [d.host, d.allowed, d.open, d.reason])).toEqual([
+      ['news.example.com', true, true, 'open egress'],
+      ['docs.example.com', true, true, 'open egress'],
+      ['api.anthropic.com', true, false, 'allowlisted'],
+    ]);
+    const recorded = log.filter(([e]) => e === 'ws-egress-allowed').map(([, d]) => [d.host, d.workspace]);
+    expect(recorded).toEqual([
+      ['news.example.com', 'ws_aaaaaaaaaa'],
+      ['docs.example.com', 'ws_aaaaaaaaaa'],
+    ]);
+    expect(log.filter(([, d]) => d.host === 'api.anthropic.com')).toEqual([]);
+  });
+
+  it('still refuses every private answer for a public name, and never looks up a private name or an address', async () => {
+    const answers: Record<string, string[]> = {
+      'a.evil.example': ['10.0.0.1'],
+      'metadata.evil.example': ['169.254.169.254'],
+      'loop.evil.example': ['127.0.0.1'],
+      'six.evil.example': ['fdaa:0:1::3'],
+      'mixed.evil.example': ['93.184.215.14', '192.168.0.1'],
+    };
+    const { decisions, asked, tlsTo, httpTo, decided } = await open(async (h) => answers[h] ?? []);
+    for (const name of Object.keys(answers)) tlsTo(name);
+    await decided(5);
+    for (const host of ['169.254.169.254', '[fdaa::3]', 'metadata.google.internal', '_api.internal:4280', 'localhost', 'db.lan']) httpTo(host);
+    tlsTo('anything.internal');
+    await decided(12);
+    expect(decisions.filter((d) => d.allowed)).toEqual([]);
+    expect(asked.sort()).toEqual(Object.keys(answers).sort());
+    expect(decisions.slice(0, 5).every((d) => d.reason.startsWith('resolves to a private or reserved address'))).toBe(true);
+    expect(decisions.slice(5).every((d) => d.reason === 'not a public host name')).toBe(true);
+  });
+
+  it('a rebinding name is checked again on every connection, and only the checked address is dialled', async () => {
+    let n = 0;
+    const { decisions, asked, tlsTo, decided } = await open(async () => (n++ === 0 ? ['192.0.2.10'] : ['10.0.0.1']));
+    tlsTo('rebind.evil.example');
+    await decided(1);
+    tlsTo('rebind.evil.example');
+    await decided(2);
+    expect(asked).toHaveLength(2);
+    expect(decisions.map((d) => [d.allowed, d.address ?? d.reason])).toEqual([
+      [true, '192.0.2.10'],
+      [false, 'resolves to a private or reserved address (10.0.0.1)'],
+    ]);
   });
 });

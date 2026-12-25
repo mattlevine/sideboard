@@ -106,6 +106,7 @@ export function workspacesEnvValue(config: StackConfig, image: string): string {
     idleStopMs: idleMs(config.workspaces.idleStop),
     hostAddress: `${hostAppName(config.name)}.internal`,
     egressAllow: config.workspaces.egressAllow,
+    egress: config.workspaces.egress,
     limits: config.limits,
   });
 }

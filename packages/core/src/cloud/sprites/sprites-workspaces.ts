@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { EgressMode } from '../workspace/egress-policy.js';
 import type { FlyMachine, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
 import { LABELS, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
@@ -143,9 +144,9 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     this.o.meta.put(name, spec.metadata, spec.volumeId);
     if (!existing) this.o.meta.event(name, { type: 'launch', status: 'created', timestamp: this.now() });
     await this.writeBootFiles(name, spec.files);
-    // The outer egress layer, before the first start: the project's allowlist and the host's route, then deny (§21.5).
-    const boot = JSON.parse(spec.files.find((f) => f.guestPath === WORKSPACE_PATHS.workspace)?.rawValue ?? '{}') as { egressAllow?: string[] };
-    await this.o.host.setPolicy(name, workspacePolicy(boot.egressAllow ?? []));
+    // The outer egress layer, before the first start: everything (`full`), or the project's allowlist then deny (§21.5).
+    const boot = JSON.parse(spec.files.find((f) => f.guestPath === WORKSPACE_PATHS.workspace)?.rawValue ?? '{}') as { egressAllow?: string[]; egress?: EgressMode };
+    await this.o.host.setPolicy(name, workspacePolicy(boot.egressAllow ?? [], boot.egress));
     await this.startMachine('', name);
     const s = await this.o.host.getSprite(name);
     return this.machineOf(s ?? { ...(existing as Sprite), name, status: 'running' });
