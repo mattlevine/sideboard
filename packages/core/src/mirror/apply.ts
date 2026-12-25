@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { isSha, type GitCtx } from './git.js';
 import { heldReason, type HeldPath, type HeldReason } from './held.js';
 import { install, updateRef, type InstallResult, type Target } from './install.js';
-import { hooksDirsOf, inspectCheckout } from './inspect.js';
+import { hookGuardPaths, inspectCheckout } from './inspect.js';
 import { incomingClashes } from './guards.js';
 import { mergeTrees, type Prefer } from './merge.js';
 import { readSnapshot } from './read.js';
@@ -13,7 +13,7 @@ import { dropRef, readRef, REFS, setRef, withStore } from './store.js';
 import {
   branchConflict, divergence, fallbackBase, isAncestor, isCleanAtHead, missingCommit, peerBranchFor, readHeldRecord, restoreTokens, sameState, saveCopy,
   stateProblem, wholeTarget, withoutHeld, writeHeldRecord, type Snap,
-  keptItems, partitionDismissed, readDismissed, readPeerKept, withoutPeerKept, writeDismissed, writePeerKept, type KeptItem,
+  keptItems, partitionDismissed, readDismissed, readPeerKept, stillKept, withoutPeerKept, writeDismissed, writePeerKept, type KeptItem,
 } from './apply-parts.js';
 import type { MirrorLimits, NamedItem } from './types.js';
 
@@ -199,8 +199,10 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     }
     const baseSnap = await readBase(store);
     // What the peer told us it kept its own version of is not a change of the peer's: read it as it was in the shared snapshot.
-    if (which === 'incoming' && !restore && baseSnap) incoming = await withoutPeerKept(store, incoming, baseSnap, readPeerKept(opts.storePath));
-    const hooksDirs = await hooksDirsOf(co);
+    const peerKept = which === 'incoming' && !restore && baseSnap ? readPeerKept(opts.storePath) : [];
+    const peerKeptLeft = peerKept.length ? await stillKept(store, incoming, peerKept) : peerKept;
+    if (peerKept.length && baseSnap) incoming = await withoutPeerKept(store, incoming, baseSnap, peerKept);
+    const hooksDirs = await hookGuardPaths(co);
     const allow: ReadonlySet<string> = opts.hold === false || restore ? ({ has: () => true } as unknown as ReadonlySet<string>) : new Set(opts.allowHeld ?? []);
     const released = new Set(opts.allowHeld ?? []);
     // What an earlier apply held back and that still differs from the shared snapshot stays this side's own, and is no change of its own.
@@ -352,6 +354,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     // edits are no false conflicts. The acknowledgement says which paths were kept, so the sender reads this
     // side's version of them as no change instead of as a delete or a revert.
     await setRef(store, REFS.base, incoming.id);
+    if (peerKept.length) writePeerKept(opts.storePath, peerKeptLeft);
     kept = [...kept, ...(await keptItems(store, mine, heldPaths.map((h) => h.path)))];
     return {
       status: 'applied',
@@ -360,7 +363,8 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
       held,
       conflicts,
       headMoved: done.headMoved,
-      ack: incoming.id,
+      // A stopped merge or rebase this side did not take is not a state both sides share: handing back as if it were wipes it from the sender.
+      ack: held.some((h) => h.reason === 'git-state') ? null : incoming.id,
       kept,
       named: incoming.manifest.named,
     };

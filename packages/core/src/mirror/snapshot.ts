@@ -120,11 +120,13 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
 
     // Conflicted entries: write-tree refuses them, so they are sent beside the trees.
     const pre = await readEntries(c);
-    const unmerged: UnmergedEntry[] = pre.filter((e) => e.stage > 0).map((e) => ({ stage: e.stage as 1 | 2 | 3, mode: e.mode, sha: e.sha, path: e.path }));
-    if (unmerged.length) {
-      const paths = [...new Set(unmerged.map((u) => u.path))];
+    const unmergedFull: UnmergedEntry[] = pre.filter((e) => e.stage > 0).map((e) => ({ stage: e.stage as 1 | 2 | 3, mode: e.mode, sha: e.sha, path: e.path }));
+    if (unmergedFull.length) {
+      const paths = [...new Set(unmergedFull.map((u) => u.path))];
       await setIndexEntries(c, paths.map((path) => ({ path })));
     }
+    // A stash popped into a conflict leaves a stage with a token in it: those blobs are scrubbed like any env file.
+    const unmerged = opts.byName === false ? unmergedFull : await sentUnmerged(c, unmergedFull, co.head);
     const stagedFull = (await mgit(c, ['write-tree'])).stdout.trim();
     const staged = opts.byName === false ? stagedFull : await treeWith(ctx, stagedFull, await sentEntries(c, pre, co.head));
 
@@ -260,6 +262,22 @@ async function sentEntries(c: GitCtx, entries: IndexEntry[], head: string | null
     const scrubbed = scrubEnvText(text, headLines);
     if (scrubbed.dropped.length === 0) continue;
     out.push({ path: e.path, entry: { mode: e.mode, sha: await blob(c, scrubbed.text), path: e.path } });
+  }
+  return out;
+}
+
+async function sentUnmerged(c: GitCtx, entries: UnmergedEntry[], head: string | null): Promise<UnmergedEntry[]> {
+  const out: UnmergedEntry[] = [];
+  for (const u of entries) {
+    if (!isScrubName(u.path) || !/^100(644|755)$/.test(u.mode)) {
+      out.push(u);
+      continue;
+    }
+    const text = (await mgit(c, ['cat-file', 'blob', u.sha])).stdout;
+    const headSha = head ? (await mgit(c, ['rev-parse', '--verify', '-q', `${head}:${u.path}`], { reject: false })).stdout.trim() : '';
+    const headLines = headSha ? new Set((await mgit(c, ['cat-file', 'blob', headSha])).stdout.split('\n')) : new Set<string>();
+    const scrubbed = scrubEnvText(text, headLines);
+    out.push(scrubbed.dropped.length ? { ...u, sha: await blob(c, scrubbed.text) } : u);
   }
   return out;
 }

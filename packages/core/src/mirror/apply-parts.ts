@@ -326,6 +326,13 @@ export async function withoutPeerKept(store: GitCtx, incoming: Snap, base: Snap,
   return { ...incoming, work: await substitutePaths(store, incoming.work, base.work, same), staged: await substitutePaths(store, incoming.staged, base.staged, same) };
 }
 
+/** The kept paths whose version the peer still has: one it has changed since is its own change, and no longer kept. */
+export async function stillKept(store: GitCtx, incoming: Snap, kept: KeptItem[]): Promise<KeptItem[]> {
+  if (kept.length === 0) return kept;
+  const have = await entryShas(store, incoming.work, new Set(kept.map((k) => k.path)));
+  return kept.filter((k) => (have.get(k.path) ?? null) === k.mine);
+}
+
 /** On the receiver: held paths the person dismissed, as the other side's version was when they did. */
 export interface Dismissed {
   path: string;

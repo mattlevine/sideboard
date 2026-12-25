@@ -43,11 +43,10 @@ function readable(path: string): boolean {
 
 /** Paths a snapshot carries by name although git ignores them, so being ignored is no reason to hold them. */
 export function isByNamePath(path: string): boolean {
-  const first = path.split('/')[0] ?? '';
-  if (path.includes('/')) {
-    if (first !== '.context') return false;
-    const second = path.split('/')[1] ?? '';
-    return !CONTEXT_SKIP_DIRS.has(second) && !path.split('/').includes('node_modules');
+  const parts = path.split('/').map(foldName);
+  if (parts.length > 1) {
+    if (parts[0] !== '.context') return false;
+    return !CONTEXT_SKIP_DIRS.has(parts[1] ?? '') && !parts.includes('node_modules');
   }
   return isEnvName(path);
 }
@@ -98,8 +97,8 @@ function walkContext(root: string, rel: string, maxFileBytes: number, out: ByNam
   for (const e of entries) {
     const child = `${rel}/${e.name}`;
     if (e.isDirectory()) {
-      if (rel === '.context' && CONTEXT_SKIP_DIRS.has(e.name)) continue;
-      if (e.name === 'node_modules') continue;
+      if (foldName(rel) === '.context' && CONTEXT_SKIP_DIRS.has(foldName(e.name))) continue;
+      if (foldName(e.name) === 'node_modules') continue;
       walkContext(root, child, maxFileBytes, out);
     } else if (e.isFile() || e.isSymbolicLink()) {
       const st = safeLstat(join(root, child));

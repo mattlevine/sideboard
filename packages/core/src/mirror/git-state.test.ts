@@ -112,7 +112,8 @@ describe('a stopped rebase', () => {
     const r = applied(await move(world, 'mac', 'cloud'));
     expect(r.held).toContainEqual(expect.objectContaining({ path: 'git state', reason: 'git-state' }));
     expect(r.held[0]?.detail).toContain('exec touch');
-    expect(r.ack).not.toBeNull();
+    // A stopped operation this side did not take is not shared: no acknowledgement, or handing back would wipe it from the sender.
+    expect(r.ack).toBeNull();
     // Nothing of the rebase is installed, so there is nothing for --continue to run.
     expect(existsSync(join(world.cloud, '.git/rebase-merge'))).toBe(false);
     expect(tryGit(world.cloud, 'rebase', '--continue').ok).toBe(false);

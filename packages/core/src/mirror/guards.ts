@@ -24,7 +24,15 @@ export async function incomingClashes(
 ): Promise<HeldPath[]> {
   const workChanges = await diffTrees(store, own.work, target.work);
   // What this very apply removes is no obstacle: `button.tsx` → `Button.tsx` removes one name and writes the other.
-  const removed = new Set(workChanges.filter((c) => c.status === 'D' || c.status === 'T').map((c) => c.path.split('/').map(foldName).join('/')));
+  const fold = (p: string) => p.split('/').map(foldName).join('/');
+  const removed = new Set<string>();
+  for (const c of workChanges) {
+    if (c.status !== 'D' && c.status !== 'T') continue;
+    const f = fold(c.path);
+    removed.add(f);
+    // A folder this apply empties goes with its files.
+    for (let i = f.indexOf('/'); i !== -1; i = f.indexOf('/', i + 1)) removed.add(f.slice(0, i));
+  }
   const workAdds = workChanges.filter((c) => c.status === 'A').map((c) => c.path);
   const stagedAdds = (await diffTrees(store, own.staged, target.staged)).filter((c) => c.status === 'A').map((c) => c.path);
   const all = [...new Set([...workAdds, ...stagedAdds])].filter((p) => !allow.has(p));
@@ -39,11 +47,14 @@ export async function incomingClashes(
   // A folder this side tracks that the other side made a file of is a replacement git does itself, not a clash.
   const dirs = new Set<string>();
   if (workAdds.length) {
-    for (const e of await lsTree(store, own.work)) for (let i = e.path.indexOf('/'); i !== -1; i = e.path.indexOf('/', i + 1)) dirs.add(e.path.slice(0, i));
+    for (const e of await lsTree(store, own.work)) {
+      const f = fold(e.path);
+      for (let i = f.indexOf('/'); i !== -1; i = f.indexOf('/', i + 1)) dirs.add(f.slice(0, i));
+    }
   }
   for (const p of all) {
     if (ignored.has(p)) out.push({ path: p, reason: 'ignored-here' });
-    else if (workAdds.includes(p) && !dirs.has(p) && !removed.has(p.split('/').map(foldName).join('/')) && lstatOrNull(join(co.path, p))) out.push({ path: p, reason: 'exists-here' });
+    else if (workAdds.includes(p) && !dirs.has(fold(p)) && !removed.has(fold(p)) && lstatOrNull(join(co.path, p))) out.push({ path: p, reason: 'exists-here' });
   }
   return out;
 }

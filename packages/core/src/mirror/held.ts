@@ -14,12 +14,16 @@ import type { TreeChange } from './tree-ops.js';
 const HELD_NAMES = [
   '.claude', '.codex', '.cursor', '.sideboard', '.conductor', '.vscode', '.husky',
   '.opencode', '.gemini', '.zed', '.idea', '.devcontainer',
+  // Hook managers' own folders (the hook scripts they run).
+  '.lefthook', '.lefthook-local',
 ];
 const HELD_FILES = [
   '.mcp.json', '.envrc', '.gitattributes', '.gitmodules', 'opencode.json', 'opencode.jsonc',
   // Git-hook managers: what their config says runs from the hooks they install.
-  'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml', 'lefthook-local.yml', 'lefthook-local.yaml', '.pre-commit-config.yaml',
+  '.pre-commit-config.yaml',
 ];
+/** lefthook's config, with or without the dot and `-local`, in every format it reads. */
+const LEFTHOOK_CONFIG = /^\.?lefthook(-local)?\.(ya?ml|toml|jsonc?)$/;
 /** `.github/<x>`: hooks that agents run, and workflows. */
 const HELD_GITHUB = ['hooks', 'workflows'];
 
@@ -37,7 +41,7 @@ export function heldReason(path: string, hooksDirs: readonly string[] = []): Hel
   const parts = segs(path);
   const name = parts[parts.length - 1] ?? '';
   if (name === '.env' || name.startsWith('.env.')) return 'env-file';
-  if (HELD_FILES.includes(name)) return 'runs-by-itself';
+  if (HELD_FILES.includes(name) || LEFTHOOK_CONFIG.test(name)) return 'runs-by-itself';
   if (parts.some((s) => HELD_NAMES.includes(s))) return 'runs-by-itself';
   for (let i = 0; i + 1 < parts.length; i++) if (parts[i] === '.github' && HELD_GITHUB.includes(parts[i + 1] ?? '')) return 'runs-by-itself';
   for (const dir of hooksDirs) {
