@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { consentScopeText, consentVerificationText } from '../../packages/core/src/cloud/client/assistants';
 import { AppState, Pressable, Text, View } from 'react-native';
 import type { CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
-import { closePhoneCloud, hydratePhoneCloud, onPhoneCloudEnrolled, openPhoneCloudSession } from './phone-cloud';
+import { closePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, openPhoneCloudSession } from './phone-cloud';
 import { PhoneAskFeed, phoneAskRows } from './phone-cloud-asks';
 import { styles } from './styles';
 
@@ -25,10 +25,7 @@ function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
   if (!feed || key !== feedKey) {
     feed?.stop();
     feedKey = key;
-    feed = new PhoneAskFeed(async () => {
-      await hydratePhoneCloud();
-      return openPhoneCloudSession(relayUrl, sessionTokens);
-    });
+    feed = new PhoneAskFeed(() => openPhoneCloudSession(relayUrl, sessionTokens));
     feed.subscribe((asks) => {
       const a = feed?.assistants();
       for (const count of counters) count(asks.length + (a?.consents.length ?? 0) + (a?.writes.length ?? 0));
@@ -39,6 +36,14 @@ function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
     appStateHooked = true;
     // Just added to the cloud host: connect now rather than at the next retry.
     onPhoneCloudEnrolled(() => void feed?.restartIfRunning());
+    // The saved list was deleted: the feed lets go of its old session. With no Mac paired, it stops for good.
+    onPhoneCloudCleared((why) => {
+      if (why === 'cleared') return void feed?.restartIfRunning();
+      feed?.stop();
+      feed = null;
+      feedKey = '';
+      for (const count of counters) count(0);
+    });
     AppState.addEventListener('change', (state) => {
       if (state === 'active') void feed?.start();
       else if (state === 'background') {
