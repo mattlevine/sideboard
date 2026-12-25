@@ -2,10 +2,11 @@ import type { MessagePart } from '../types/thread.js';
 
 /**
  * What a cloud chat presented to its person, and what it told its orchestrator
- * (docs/system/self-hosted-cloud.md §26.1). A document is not stored apart: it
- * is the presenting tool call in the chat's transcript, which the Mac and the
- * phone already read from the cloud host. No Node APIs: the phone and the Mac's
- * window import this.
+ * (docs/system/self-hosted-cloud.md §26.1). Neither is stored apart: each is
+ * the tool call in the chat's transcript, which the Mac and the phone already
+ * read from the cloud host, so its title and text are kept and deleted as the
+ * chat is. The host's journal gets an id only. No Node APIs: the phone and the
+ * Mac's window import this.
  *
  * Cloud text is shown, never run: HTML and SVG in a page that runs no script
  * and loads nothing, React as its source, and no `$file:` reference is read.
@@ -13,11 +14,13 @@ import type { MessagePart } from '../types/thread.js';
 
 export type CloudDocKind = 'artifact' | 'schema';
 export type CloudDocType = 'html' | 'svg' | 'markdown' | 'react' | 'text';
-export type CloudDocRef = { id: string; kind: CloudDocKind; title: string };
-export type CloudDoc = CloudDocRef & { type: CloudDocType; content: string };
-export type CloudNote = { id: string; reason: 'blocked' | 'input-required'; message: string };
-
-export const CLOUD_DOC_TOOLS = ['present_artifact', 'present_schema'] as const;
+/** What a chat's row, and so the host's journal, holds: no title and no text. */
+export type CloudRowDoc = { id: string; kind: CloudDocKind };
+export type CloudRowNote = { id: string; reason: 'blocked' | 'input-required' };
+export type CloudDocRef = CloudRowDoc & { title: string };
+/** `log`: an append-only buffer. `append`: this call added to the document rather than replacing it. */
+export type CloudDoc = CloudDocRef & { type: CloudDocType; content: string; log?: true; append?: true };
+export type CloudNote = CloudRowNote & { message: string };
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -27,6 +30,36 @@ export function shortHash(value: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 0x01000193);
   return (hash >>> 0).toString(36);
+}
+
+/**
+ * Harnesses name an MCP tool their own way (`mcp__sideboard__x`, `sideboard_x`,
+ * `sideboard-x`, `x (sideboard MCP Server)`), and some nest the arguments.
+ */
+const NAMED = /(?:^|[^a-z0-9])(present_artifact|present_schema|notify_orchestrator)(?![a-z0-9_])/i;
+
+function toolCall(tool: string, raw: unknown): { name: string; input: Record<string, unknown> } {
+  let input = record(raw);
+  const inner = str(input.toolName ?? input.ToolName ?? input.tool_name, 200);
+  const args = record(input.args ?? input.Arguments ?? input.arguments);
+  if (Object.keys(args).length && (inner || input.providerIdentifier || input.ServerName)) input = args;
+  return { name: (NAMED.exec(tool)?.[1] ?? NAMED.exec(inner)?.[1] ?? '').toLowerCase(), input };
+}
+
+/** The id a tool's result returned, wherever the harness wrapped it. */
+function resultId(result: unknown, key: string, depth = 0): string {
+  if (depth > 5) return '';
+  if (typeof result === 'string') {
+    if (!/^\s*[[{]/.test(result)) return '';
+    try {
+      return resultId(JSON.parse(result), key, depth + 1);
+    } catch {
+      return '';
+    }
+  }
+  if (Array.isArray(result)) return result.reduce<string>((found, item) => found || resultId(item, key, depth + 1), '');
+  const fields = record(result);
+  return str(fields[key], 64) || ['data', 'value', 'result', 'content', 'text'].reduce((found, field) => found || resultId(fields[field], key, depth + 1), '');
 }
 
 const cell = (v: unknown) => (v === undefined || v === null ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v)).replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 200));
@@ -51,38 +84,72 @@ function schemaMarkdown(input: Record<string, unknown>): string | null {
   return ['| Field | Value |', '| --- | --- |', ...columns.map((c) => `| ${label(c)} | ${cell(data[c])} |`)].join('\n');
 }
 
-/** The document a presenting tool's input describes, or null. */
-export function cloudDocOf(tool: string, raw: unknown): CloudDoc | null {
-  const name = tool.split('__').pop() ?? tool;
-  const input = record(raw);
+/** The document a presenting tool call describes, or null. */
+export function cloudDocOf(tool: string, raw: unknown, result?: unknown): CloudDoc | null {
+  const { name, input } = toolCall(tool, raw);
   const title = str(input.title, 200).replace(/\s+/g, ' ');
   if (name === 'present_artifact') {
     const content = typeof input.content === 'string' ? input.content : '';
     if (!title || !content) return null;
     const type = input.type === 'html' || input.type === 'svg' || input.type === 'react' || input.type === 'markdown' ? input.type : 'text';
-    return { id: `artifact:${str(input.artifact_id, 64) || shortHash(title)}`, kind: 'artifact', title, type, content };
+    // An update names the id an earlier call returned; with none, the title is the document's name.
+    const id = str(input.artifact_id, 64) || resultId(result, 'artifact_id') || shortHash(title);
+    const append = input.mode === 'append' || (input.type === 'log' && input.mode !== 'replace');
+    return { id: `artifact:${id}`, kind: 'artifact', title, type, content, ...(input.type === 'log' ? { log: true as const } : {}), ...(append ? { append: true as const } : {}) };
   }
   if (name === 'present_schema') {
     const content = title ? schemaMarkdown(input) : null;
     if (content === null) return null;
-    return { id: `schema:${str(input.pane_id, 64) || shortHash(title)}`, kind: 'schema', title, type: 'markdown', content };
+    const id = str(input.pane_id, 64) || resultId(result, 'pane_id') || shortHash(title);
+    return { id: `schema:${id}`, kind: 'schema', title, type: 'markdown', content };
   }
   return null;
 }
 
-/** Every document in these messages, one per id, the newest version of each. */
-export function cloudDocsIn(messages: ReadonlyArray<{ parts?: MessagePart[] | undefined }>): CloudDoc[] {
+/** The note a `notify_orchestrator` call carries, or null. */
+export function cloudNoteOf(tool: string, raw: unknown): CloudNote | null {
+  const { name, input } = toolCall(tool, raw);
+  const message = typeof input.message === 'string' ? input.message.slice(0, 1500) : '';
+  if (name !== 'notify_orchestrator' || !message) return null;
+  const reason = input.reason === 'input-required' ? 'input-required' : 'blocked';
+  return { id: shortHash(`${reason}\n${message}`), reason, message };
+}
+
+type Messages = ReadonlyArray<{ parts?: MessagePart[] | undefined }>;
+
+const toolParts = (messages: Messages) => messages.flatMap((m) => (m.parts ?? []).flatMap((p) => (p.type === 'tool' && p.status !== 'error' ? [p] : [])));
+
+/** As the Mac's own log pane adds a chunk (lib/artifacts.ts). */
+function appended(prev: string, next: string): string {
+  if (next.startsWith(prev)) return next;
+  const chunk = next.replace(/^\n+/, '');
+  if (!chunk || prev.endsWith(chunk)) return prev;
+  return `${prev.endsWith('\n') ? prev : `${prev}\n`}${chunk}`;
+}
+
+/** Every document in these messages, one per id: replaced, or added to by an append. */
+export function cloudDocsIn(messages: Messages): CloudDoc[] {
   const docs = new Map<string, CloudDoc>();
-  for (const message of messages) {
-    for (const part of message.parts ?? []) {
-      if (part.type !== 'tool' || part.status === 'error') continue;
-      const doc = cloudDocOf(part.name, part.input);
-      if (!doc) continue;
-      docs.delete(doc.id);
-      docs.set(doc.id, doc);
-    }
+  for (const part of toolParts(messages)) {
+    const doc = cloudDocOf(part.name, part.input, part.result);
+    if (!doc) continue;
+    const prev = docs.get(doc.id);
+    docs.delete(doc.id);
+    docs.set(doc.id, prev && doc.append ? { ...doc, content: appended(prev.content, doc.content) } : doc);
   }
   return [...docs.values()];
+}
+
+/** Every note in these messages, the newest last. */
+export function cloudNotesIn(messages: Messages): CloudNote[] {
+  const notes = new Map<string, CloudNote>();
+  for (const part of toolParts(messages)) {
+    const note = cloudNoteOf(part.name, part.input);
+    if (!note) continue;
+    notes.delete(note.id);
+    notes.set(note.id, note);
+  }
+  return [...notes.values()];
 }
 
 /** No script, no request, no navigation: what a cloud document may do on this device. */

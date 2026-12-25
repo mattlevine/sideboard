@@ -5,7 +5,9 @@ import { keepArchiveCopy } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { resolveLeadAgent } from '../store/lead-agent.js';
 import { recordCloudSyncEvents } from '../store/orchestrator-sync.js';
-import { answeredText, visibleRows, type CloudRow } from './workspace-rows.js';
+import { CLOUD_NOTES } from '../store/orchestrator-sync-file.js';
+import { macCloudDocs } from './mac-docs.js';
+import { answeredText, visibleRows, type CloudDigestFact, type CloudRow } from './workspace-rows.js';
 
 /**
  * What the owner Mac does with cloud workspace rows after each catch-up
@@ -34,6 +36,35 @@ function writeDurable(path: string, body: string): void {
   renameSync(tmp, path);
 }
 
+/**
+ * The queued facts ready for the Lead. A note's text is read from its chat (the
+ * journal has none), each workspace's newest few only; `spent` leave unsaid. A
+ * note whose chat cannot be read yet waits for the next round.
+ */
+async function withNotes(client: CloudClient, queue: CloudDigestFact[]): Promise<{ ready: CloudDigestFact[]; spent: string[] }> {
+  const ready: CloudDigestFact[] = [];
+  const spent: string[] = [];
+  const count = new Map<string, number>();
+  const docs = macCloudDocs(() => client);
+  for (const fact of [...queue].reverse()) {
+    if (!fact.noteId || !fact.chatId) {
+      ready.unshift(fact);
+      continue;
+    }
+    const n = (count.get(fact.workspaceId) ?? 0) + 1;
+    count.set(fact.workspaceId, n);
+    if (n > CLOUD_NOTES) {
+      spent.push(fact.id);
+      continue;
+    }
+    const read = await docs.shown(fact.workspaceId, fact.chatId, { notes: [fact.noteId] });
+    if (!read.ok) continue;
+    const note = read.notes.find((x) => x.id === fact.noteId)?.message;
+    ready.unshift(note ? { ...fact, note } : fact);
+  }
+  return { ready, spent };
+}
+
 export async function processCloudRows(client: CloudClient, opts: { dir: string; leadId?: () => string | null }): Promise<{ refreshed: number; digested: number; archived: string[] }> {
   let refreshed = 0;
   try {
@@ -46,9 +77,11 @@ export async function processCloudRows(client: CloudClient, opts: { dir: string;
   const lead = (opts.leadId ?? (() => resolveLeadAgent()?.id ?? null))();
   if (queue.length > 0 && lead) {
     // Only what the Lead's sidecar now holds leaves the queue; a failed write or the cap keeps the rest (§18.3).
-    const held = new Set(recordCloudSyncEvents(lead, queue));
+    const { ready, spent } = await withNotes(client, queue);
+    const held = new Set(recordCloudSyncEvents(lead, ready));
     digested = held.size;
-    client.state.digestQueue = queue.filter((f) => !held.has(f.id));
+    // Read again: facts may have queued while a note was fetched.
+    client.state.digestQueue = (client.state.digestQueue ?? []).filter((f) => !held.has(f.id) && !spent.includes(f.id));
     client.save();
   }
   const archived: string[] = [];

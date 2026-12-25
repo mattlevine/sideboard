@@ -56,6 +56,9 @@ export type OrchestratorSyncState = {
 /** Oldest events drop past this; the digest says how many it cannot show. */
 export const MAX_SYNC_EVENTS = 100;
 
+/** Notes from cloud agents the Lead is told about, per workspace: the newest. */
+export const CLOUD_NOTES = 3;
+
 /**
  * The cap drops the oldest local events only. Cloud facts are admitted only
  * while fewer than {@link MAX_SYNC_EVENTS} are pending (orchestrator-sync.ts),

@@ -1,4 +1,4 @@
-import type { CloudDocKind, CloudDocRef, CloudNote } from './cloud-docs.js';
+import type { CloudDocKind, CloudRowDoc, CloudRowNote } from './cloud-docs.js';
 import type { JournalEntry } from './op-envelope.js';
 import { readTurnAsk, type TurnAsk } from './turn-ask.js';
 
@@ -18,7 +18,7 @@ import { readTurnAsk, type TurnAsk } from './turn-ask.js';
 
 export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number; planMode?: boolean;
   /** What it presented and what it told its orchestrator, oldest first (cloud-docs.ts). */
-  docs?: CloudDocRef[]; notes?: CloudNote[] };
+  docs?: CloudRowDoc[]; notes?: CloudRowNote[] };
 /** `content`: what an open ask shows and what its answer signs (turn-ask.ts). `withdrawn`: taken back, never answered. */
 export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; content?: TurnAsk; resolvedBy: string | null; answer: string | null; withdrawn?: boolean; at: number; resolvedAt: number | null };
 export type CloudRow = {
@@ -44,7 +44,7 @@ export type CloudDigestFact = {
   /** S3b: 'started by an assistant' when a chat's owner becomes a connector grant (§17.3 "created while you were away"). */
   fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' | 'started by an assistant' | 'sent you a note';
   /** With a note only: what a cloud agent wrote with `notify_orchestrator`. Untrusted text. */
-  note?: string;
+  noteId?: string; chatId?: string; note?: string;
 };
 
 const DOC_KINDS = new Set(['artifact', 'schema']);
@@ -68,18 +68,28 @@ const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, u
 /** Newest last, one per id, so many at most. */
 const upsert = <T extends { id: string }>(list: T[] | undefined, item: T, max: number): T[] => [...(list ?? []).filter((x) => x.id !== item.id), item].slice(-max);
 
-/** A presented document or a note for the orchestrator. A note is the Lead's to hear; a document is not. */
+/**
+ * A presented document or a note for the orchestrator: ids only, never a title
+ * or text, which stay in the chat (cloud-docs.ts). A note is the Lead's to
+ * hear; a document is not.
+ */
 function applyShown(c: CloudChatView, b: Record<string, unknown>, id: string, workspaceId: string): CloudDigestFact | null {
   const doc = obj(b.presented);
   if (doc && typeof doc.id === 'string' && DOC_KINDS.has(String(doc.kind))) {
-    c.docs = upsert(c.docs, { id: str(doc.id, 100), kind: doc.kind as CloudDocKind, title: str(doc.title) }, 10);
+    c.docs = upsert(c.docs, { id: str(doc.id, 100), kind: doc.kind as CloudDocKind }, 10);
   }
   const note = obj(b.note);
-  if (!note || typeof note.id !== 'string' || typeof note.message !== 'string') return null;
-  const message = str(note.message, 1500);
-  c.notes = upsert(c.notes, { id: str(note.id, 100), reason: note.reason === 'input-required' ? 'input-required' : 'blocked', message }, 3);
+  if (!note || typeof note.id !== 'string') return null;
+  const noteId = str(note.id, 100);
+  c.notes = upsert(c.notes, { id: noteId, reason: note.reason === 'input-required' ? 'input-required' : 'blocked' }, 3);
   // Never from a chat an outside assistant started (§26.3).
-  return c.owner?.startsWith('connector:') ? null : { id, workspaceId, fact: 'sent you a note', note: message };
+  return c.owner?.startsWith('connector:') ? null : { id, workspaceId, fact: 'sent you a note', chatId: c.chatId, noteId };
+}
+
+/** An archived chat lists nothing: what it showed went with it. */
+function forget(c: CloudChatView): void {
+  delete c.docs;
+  delete c.notes;
 }
 
 /** Apply one journal entry. Returns the Lead's fact for it, if it has one. Applying an entry twice is harmless. */
@@ -130,10 +140,13 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
     }
     case 'archived':
       if (chatId) {
-        chatFor(row, chatId).archived = true;
+        const chat = chatFor(row, chatId);
+        chat.archived = true;
+        forget(chat);
         return null;
       }
       if (b.final === true) {
+        Object.values(row.chats).forEach(forget);
         row.lifecycle = 'archived';
         return { id: e.id, workspaceId, fact: 'archived' };
       }

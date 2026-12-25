@@ -49,9 +49,9 @@ export interface RemoteAccountIpc {
   setCloudMirror(change: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }): Promise<import('../cloud/mac-mirror-wiring.js').CloudMirrorView | null>;
   /** Where: Cloud (§9.4): a workspace on the cloud host from a pushed branch. Only the project, repo, branch and title leave this Mac. */
   createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string; prompt?: string; agent?: string; acpHarness?: string | null; attachments?: number; autonomy?: 'default' | 'full'; planMode?: boolean }): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }>;
+  /** The titles, documents and notes a cloud chat showed, read from the chat (§26.1). */
+  readCloudShown(workspaceId: string, chatId: string, want: import('../cloud/mac-docs.js').CloudShownIds): Promise<import('../cloud/mac-docs.js').CloudShownText>;
   /** S2d: cloud workspace rows on the board, from the cloud host's journal. */
-  /** A document a cloud chat presented (cloud-docs.ts). */
-  readCloudDoc(workspaceId: string, chatId: string, docId: string): Promise<{ ok: true; doc: import('../cloud/cloud-docs.js').CloudDoc } | { ok: false; reason: string }>;
   listCloudRows(): Promise<(import('../cloud/workspace-rows.js').CloudRow & { answered: Record<string, string> })[]>;
   answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string | import('../cloud/turn-ask.js').TurnAnswer): Promise<{ ok: boolean; reason?: string }>;
   /** C10: send, or drop, a message the person left for this Mac that waited too long to run unasked. */

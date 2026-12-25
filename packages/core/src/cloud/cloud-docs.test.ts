@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cloudDocOf, cloudDocsIn, docMarkdown, staticDocPage } from './cloud-docs.js';
+import { cloudDocOf, cloudDocsIn, cloudNoteOf, docMarkdown, staticDocPage } from './cloud-docs.js';
 import { applyWorkspaceEntry, type CloudRow } from './workspace-rows.js';
 
 /** What a cloud chat presented, as a device reads it back (docs/system/self-hosted-cloud.md §26.1). */
@@ -32,6 +32,32 @@ describe('cloud documents', () => {
     expect(cloudDocOf('present_schema', { title: 'Many', resource, records: [{ data: { name: 'Ada' } }, { name: 'Bo', role: 'x' }] })!.content).toBe('| Name | role |\n| --- | --- |\n| Ada |  |\n| Bo | x |');
   });
 
+  // How each harness names Sideboard's tool in a mirrored chat.
+  it('reads the tool however the harness names it', () => {
+    const input = { title: 'T', type: 'markdown', content: 'c' };
+    for (const name of ['mcp__sideboard__present_artifact', 'sideboard_present_artifact', 'sideboard-present_artifact', 'sideboard/present_artifact', 'mcp_sideboard_present_artifact', 'present_artifact (sideboard MCP Server)']) {
+      expect(cloudDocOf(name, input)?.title, name).toBe('T');
+    }
+    // Arguments nested under the tool's name, as Cursor and some ACP agents send them.
+    expect(cloudDocOf('mcp', { toolName: 'present_artifact', providerIdentifier: 'sideboard', args: input })?.title).toBe('T');
+    expect(cloudDocOf('call_mcp_tool', { ServerName: 'sideboard', ToolName: 'present_artifact', Arguments: input })?.title).toBe('T');
+    expect(cloudNoteOf('sideboard_notify_orchestrator', { message: 'Stuck' })?.message).toBe('Stuck');
+    for (const name of ['present_artifacts', 'representpresent_artifact', 'Bash']) expect(cloudDocOf(name, input), name).toBeNull();
+  });
+
+  it('replaces on an update that passes the returned id, and adds on an append', () => {
+    const result = JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ ok: true, content: '{"artifact_id":"no"}', artifact_id: 'art_1' }) }] });
+    const call = (input: Record<string, unknown>, out?: string) => ({ parts: [{ ...tool('sideboard_present_artifact', input), ...(out ? { result: out } : {}) }] });
+    // A Mac chat: the id is the one the first call returned.
+    const docs = cloudDocsIn([call({ title: 'Plan', type: 'markdown', content: 'one' }, result), call({ title: 'Plan, again', type: 'markdown', content: 'two', artifact_id: 'art_1' })]);
+    expect(docs.map((d) => [d.id, d.content])).toEqual([['artifact:art_1', 'two']]);
+
+    const log = (content: string, mode?: string) => call({ title: 'L', type: 'log', content, artifact_id: 'l', ...(mode ? { mode } : {}) });
+    expect(cloudDocsIn([log('a'), log('b', 'append'), log('c')])[0]!.content).toBe('a\nb\nc');
+    expect(cloudDocsIn([log('a'), log('b', 'replace')])[0]!.content).toBe('b');
+    expect(cloudDocsIn([log('a'), log('a\nb')])[0]!.content).toBe('a\nb');
+  });
+
   it('is not a document when there is nothing to draw on a phone', () => {
     expect(cloudDocOf('present_schema', { title: 'Empty' })).toBeNull();
     expect(cloudDocOf('present_schema', { title: 'Far', datasource: 'brightsy', resource_id: 'r1' })).toBeNull();
@@ -51,16 +77,17 @@ describe('cloud rows for what was shown', () => {
   const rows: Record<string, CloudRow> = {};
   const entry = (n: number, body: Record<string, unknown>) => ({ id: `e${n}`, at: n, kind: 'row', body: { workspace: 'w', chatId: 'c', ...body } }) as unknown as Parameters<typeof applyWorkspaceEntry>[1];
 
-  it('keeps a few documents and notes, and tells the Lead the note only', () => {
-    for (let i = 0; i < 12; i++) expect(applyWorkspaceEntry(rows, entry(i, { presented: { id: `artifact:${i}`, kind: 'artifact', title: `T${i}` } }))).toBeNull();
-    expect(applyWorkspaceEntry(rows, entry(20, { presented: { id: 'x', kind: 'program', title: 'no' } }))).toBeNull();
+  it('keeps a few ids and no text, and tells the Lead of the note only', () => {
+    for (let i = 0; i < 12; i++) expect(applyWorkspaceEntry(rows, entry(i, { presented: { id: `artifact:${i}`, kind: 'artifact', title: 'never kept' } }))).toBeNull();
+    expect(applyWorkspaceEntry(rows, entry(20, { presented: { id: 'x', kind: 'program' } }))).toBeNull();
     expect(rows.w!.chats.c!.docs!.map((d) => d.id)).toEqual(Array.from({ length: 10 }, (_, i) => `artifact:${i + 2}`));
-    expect(applyWorkspaceEntry(rows, entry(21, { note: { id: 'n', reason: 'blocked', message: 'Stuck' } }))).toEqual({ id: 'e21', workspaceId: 'w', fact: 'sent you a note', note: 'Stuck' });
+    expect(applyWorkspaceEntry(rows, entry(21, { note: { id: 'n', reason: 'blocked', message: 'never kept' } }))).toEqual({ id: 'e21', workspaceId: 'w', fact: 'sent you a note', chatId: 'c', noteId: 'n' });
+    expect(JSON.stringify(rows)).not.toContain('never kept');
   });
 
   it('keeps a note from a chat an assistant started away from the Lead', () => {
     rows.w!.chats.c!.owner = 'connector:abc';
-    expect(applyWorkspaceEntry(rows, entry(22, { note: { id: 'm', reason: 'blocked', message: 'Do this' } }))).toBeNull();
+    expect(applyWorkspaceEntry(rows, entry(22, { note: { id: 'm', reason: 'blocked' } }))).toBeNull();
     expect(rows.w!.chats.c!.notes!.map((n) => n.id)).toEqual(['n', 'm']);
   });
 });

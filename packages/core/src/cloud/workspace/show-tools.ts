@@ -2,37 +2,39 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PILOT_TOOL_DESCRIPTIONS, PILOT_TOOL_FIELDS } from '../../agent-rpc/pilot-tools.js';
 import { PRESENT_SCHEMA_DESCRIPTION, PRESENT_SCHEMA_FIELDS } from '../../mcp/present-tools.js';
-import { cloudDocOf, shortHash, type CloudDoc, type CloudDocRef, type CloudNote } from '../cloud-docs.js';
+import { cloudDocOf, cloudNoteOf, type CloudDoc, type CloudRowDoc, type CloudRowNote } from '../cloud-docs.js';
 import { askQuestions, questionAsk, type TurnAskContext } from './turn-asks.js';
 
 /**
  * The tools that show the person something, as a cloud agent has them
- * (docs/system/self-hosted-cloud.md §26.1). The document is the call itself, in
- * the transcript their devices read; a small entry says it is there. A note for
- * the orchestrator is journaled too, and starts nothing on the Mac.
+ * (docs/system/self-hosted-cloud.md §26.1). The document, or the note, is the
+ * call itself, in the transcript their devices read. The journal is told an id
+ * only, so no title or text of it outlives the chat there. A note starts
+ * nothing on the Mac.
  */
 
-export type CloudShown = { presented: CloudDocRef } | { note: CloudNote };
+export type CloudShown = { presented: CloudRowDoc } | { note: CloudRowNote };
 export type CloudShowContext = TurnAskContext & { show(shown: CloudShown): void };
-
-/** A workspace event's body is small: a note longer than this is cut. */
-const NOTE_JSON_CHARS = 3000;
 
 const text = (value: string, isError = false) => ({ content: [{ type: 'text' as const, text: value }], ...(isError ? { isError: true } : {}) });
 const json = (value: unknown) => text(JSON.stringify(value));
 
-const newPane = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+/** The id an update passes back: the part after the kind. */
+const idOf = (doc: CloudDoc) => doc.id.slice(doc.id.indexOf(':') + 1);
 
-/** Waits for a signed answer, as ask_user does. */
-async function decide(ctx: CloudShowContext, header: string, question: string, options: [string, string], signal: AbortSignal) {
+/**
+ * Waits for a signed answer, as ask_user does. The question names no title and
+ * quotes nothing: an ask is journaled on the cloud host.
+ */
+async function decide(ctx: CloudShowContext, header: string, question: string, options: [string, string], id: string, signal: AbortSignal) {
   const content = questionAsk({ questions: [{ question, header, options: options.map((label) => ({ label })) }] })!;
   const answered = await askQuestions(ctx, content, signal);
-  return answered.ok ? text(`The person answered: ${answered.values.join(', ')}`) : text(answered.message);
+  return answered.ok ? text(`The person answered: ${answered.values.join(', ')} (${id})`) : text(answered.message);
 }
 
 function shown(ctx: CloudShowContext, tool: string, input: Record<string, unknown>): CloudDoc | null {
   const doc = cloudDocOf(tool, input);
-  if (doc) ctx.show({ presented: { id: doc.id, kind: doc.kind, title: doc.title } });
+  if (doc) ctx.show({ presented: { id: doc.id, kind: doc.kind } });
   return doc;
 }
 
@@ -57,15 +59,15 @@ export function registerCloudShowTools(server: McpServer, ctx: CloudShowContext)
       if (args.content.trim().startsWith('$file:')) return text('A cloud chat cannot present a file by path. Put the content itself in `content`.', true);
       const doc = shown(ctx, 'present_artifact', args);
       if (!doc) return text('An artifact needs a title and content.', true);
-      if (args.needs_decision) return decide(ctx, 'Artifact', `Acknowledge “${doc.title}”?`, ['Acknowledge', 'Not yet'], extra.signal);
-      return json({ ok: true, artifact_id: args.artifact_id?.trim() || newPane('artifact'), title: args.title, type: args.type, message: 'Artifact accepted. The person can open it on their Mac and phone.' });
+      if (args.needs_decision) return decide(ctx, 'Artifact', 'Acknowledge the artifact this chat just presented? Open it from the chat first.', ['Acknowledge', 'Not yet'], `artifact_id: ${idOf(doc)}`, extra.signal);
+      return json({ ok: true, artifact_id: idOf(doc), title: args.title, type: args.type, message: 'Artifact accepted. The person can open it on their Mac and phone.' });
     },
   );
   server.registerTool('present_schema', { description: PRESENT_SCHEMA_DESCRIPTION, inputSchema: PRESENT_SCHEMA_FIELDS }, async (args, extra) => {
     const doc = shown(ctx, 'present_schema', args);
     if (!doc) return text('A cloud chat shows only what the call carries: pass a `title`, `resource` with `schema.properties`, and `record` or `records`. A Brightsy-backed pane (`datasource: brightsy`) is Mac-only.', true);
-    if (args.needs_decision) return decide(ctx, 'Form', `Submit “${doc.title}”? Or write what to change.\n\n${doc.content}`, ['Submit', 'Don’t submit'], extra.signal);
-    return json({ ok: true, pane_id: args.pane_id?.trim() || newPane('schema'), title: args.title, message: 'Schema pane accepted. The person can read it on their Mac and phone.' });
+    if (args.needs_decision) return decide(ctx, 'Form', 'Submit the form this chat just presented? Open it from the chat first, or write what to change.', ['Submit', 'Don’t submit'], `pane_id: ${idOf(doc)}`, extra.signal);
+    return json({ ok: true, pane_id: idOf(doc), title: args.title, message: 'Schema pane accepted. The person can read it on their Mac and phone.' });
   });
   server.registerTool(
     'notify_orchestrator',
@@ -77,11 +79,9 @@ export function registerCloudShowTools(server: McpServer, ctx: CloudShowContext)
       },
     },
     async (args) => {
-      const reason = args.reason ?? 'blocked';
-      let message = args.message;
-      while (JSON.stringify(message).length > NOTE_JSON_CHARS) message = message.slice(0, Math.floor(message.length * 0.8));
-      ctx.show({ note: { id: shortHash(`${reason}\n${message}`), reason, message } });
-      return json({ ok: true, reason, message: 'Noted. The person sees it now; your orchestrator reads it with its next turn and is not woken.' });
+      const note = cloudNoteOf('notify_orchestrator', args)!;
+      ctx.show({ note: { id: note.id, reason: note.reason } });
+      return json({ ok: true, reason: note.reason, message: 'Noted. The person sees it now; your orchestrator reads it with its next turn and is not woken.' });
     },
   );
 }

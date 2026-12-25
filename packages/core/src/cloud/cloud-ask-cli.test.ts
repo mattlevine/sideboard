@@ -272,13 +272,17 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
       const expected = [{ id: 'artifact:r1', kind: 'artifact', title: 'Report', type: 'html', content: '<h1>Done</h1>' }];
       expect(await docs()).toEqual(expected);
       await mac.catchUp();
-      expect(mac.state.rows![m.workspaceId]!.chats.r!.docs).toEqual([{ id: 'artifact:r1', kind: 'artifact', title: 'Report' }]);
+      expect(mac.state.rows![m.workspaceId]!.chats.r!.docs).toEqual([{ id: 'artifact:r1', kind: 'artifact' }]);
       expect((await answerWorkspaceAsk(mac, m.workspaceId, 'r', ask.askId, 'Acknowledge')).view).toBe('applied');
       await done(m, 'r');
       expect(await docs()).toEqual(expected);
+      await send(m, 'n', call('mcp__sideboard__notify_orchestrator', { message: 'No bucket access' }));
+      await done(m, 'n');
+      await mac.catchUp();
+      const [noted] = mac.state.rows![m.workspaceId]!.chats.n!.notes!;
+      expect(await macCloudDocs(() => mac).shown(m.workspaceId, 'n', { notes: [noted!.id] })).toMatchObject({ ok: true, notes: [{ id: noted!.id, message: 'No bucket access' }] });
       // The Mac's own reader, which its window asks.
-      expect(await macCloudDocs(() => mac).read(m.workspaceId, 'r', 'artifact:r1')).toEqual({ ok: true, doc: expected[0] });
-      expect(await macCloudDocs(() => mac).read(m.workspaceId, 'r', 'artifact:none')).toMatchObject({ ok: false });
+      expect(await macCloudDocs(() => mac).shown(m.workspaceId, 'r', { docs: ['artifact:r1'] })).toEqual({ ok: true, docs: expected, notes: [] });
     });
   }
 

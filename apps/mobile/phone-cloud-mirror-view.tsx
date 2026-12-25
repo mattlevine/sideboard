@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { cloudDocsIn, type CloudDoc } from '../../packages/core/src/cloud/cloud-docs';
+import { cloudDocsIn, cloudNotesIn, type CloudDoc } from '../../packages/core/src/cloud/cloud-docs';
 import { withoutMirrorPlaceholders } from '../../packages/core/src/cloud/mirror-wire';
 import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import { formatPlanQuestionAnswers } from '../../packages/core/src/plan/ask-user';
@@ -105,11 +105,12 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
       () => setNote('Your cloud host is not reachable.'),
     );
   const messages = shown?.messages ?? [];
+  const docs = cloudDocsIn(messages);
+  const notes = chat.kind === 'cloud' ? cloudNotesIn(messages).slice(-3) : [];
   const outgoing = phoneOutgoing(chat, extras.state, extras.queue, messages, extras.sends);
   const macAsk = chat.kind === 'mac' && page ? phoneMacAsk({ messages, status: page.status }, entry?.waits ?? false, outgoing) : null;
   const cloudAsks = chat.kind === 'cloud' ? phoneCloudAsks(extras.row, chat.chatId) : [];
   const turnId = chat.kind === 'cloud' ? phoneCloudTurn(extras.row, chat.chatId) : null;
-  const notes = chat.kind === 'cloud' ? (extras.row?.chats[chat.chatId]?.notes ?? []) : [];
   // Only a workspace that honours Plan mode reports it: an older one gets no switch, so it is never sent one.
   const rowPlan = chat.kind === 'cloud' ? extras.row?.chats[chat.chatId]?.planMode : undefined;
   const planOn = planPick ?? rowPlan ?? false;
@@ -176,7 +177,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
             <View key={start + i} style={[styles.bubble, m.role === 'user' ? styles.user : null]}>
               <MarkdownText text={withoutMirrorPlaceholders(m.text)} tone={m.role === 'user' ? 'user' : 'agent'} />
               {cloudDocsIn([m]).map((d) => (
-                <Pressable key={d.id} accessibilityRole="button" hitSlop={8} onPress={() => setDoc(d)}>
+                // The newest version, with every earlier piece of a log.
+                <Pressable key={d.id} accessibilityRole="button" hitSlop={8} onPress={() => setDoc(docs.find((x) => x.id === d.id) ?? d)}>
                   <Text style={styles.link}>{d.title}</Text>
                 </Pressable>
               ))}

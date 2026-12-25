@@ -119,6 +119,7 @@ export class HostWorkspaces {
     if (kind === 'row' && Object.keys(body).length === 0) return;
     const entry = this.host.journal.append(kind, { ...body, workspace: workspaceId });
     applyWorkspaceEntry(this.rows, entry);
+    noteChatEvent(this, workspaceId, kind, body); // an archived workspace keeps no chat copy
   }
 
   private releasable(row: WorkspaceRow, owner: string | null): { env: Record<string, string>; withheld: string[] } {
