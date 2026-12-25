@@ -52,7 +52,12 @@ export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudS
                   {r.outOfDate ? ' · updating' : ''}
                 </span>
               </div>
-              <NeedsYouCloudSetup workspaceId={r.workspaceId} setup={r.setup} onDone={refresh} />
+              {r.upgrade ? (
+                <div className="settings-hint">
+                  This workspace and your cloud host are on different versions (stack protocol mismatch; upgrade). It cannot run until both are updated: update your cloud host in Settings → Cloud.
+                </div>
+              ) : null}
+              <NeedsYouCloudSetup workspaceId={r.workspaceId} setup={r.setup} machine={r.machine} onDone={refresh} />
               {open.map((a) => (
                 <NeedsYouCloudAsk key={a.askId} ask={a} busy={busy !== null} onAnswer={(choice) => answer(r, a.chatId, a.askId, choice)} />
               ))}

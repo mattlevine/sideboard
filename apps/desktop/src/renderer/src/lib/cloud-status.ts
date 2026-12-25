@@ -89,11 +89,11 @@ export function cloudHasRows(status: MacCloudStatus | null, hidden: readonly str
   return cloudNeedsYou(status) || visibleNotices(status?.notices ?? [], hidden).length > 0;
 }
 
-type CloudBoardRow = { asks: Record<string, { resolvedBy: string | null }>; waitingNotes?: readonly unknown[] };
+type CloudBoardRow = { asks: Record<string, { resolvedBy: string | null }>; waitingNotes?: readonly unknown[]; upgrade?: boolean };
 
-/** Open questions from cloud workspaces, and notes their agents left for this Mac: each one needs this person, so the board is not empty while one waits. */
+/** Open questions from cloud workspaces, notes their agents left for this Mac, and workspaces that need an update: each one needs this person, so the board is not empty while one waits. */
 export function openCloudQuestions(rows: readonly CloudBoardRow[]): number {
-  return rows.reduce((n, r) => n + Object.values(r.asks).filter((a) => !a.resolvedBy).length + (r.waitingNotes?.length ?? 0), 0);
+  return rows.reduce((n, r) => n + Object.values(r.asks).filter((a) => !a.resolvedBy).length + (r.waitingNotes?.length ?? 0) + (r.upgrade ? 1 : 0), 0);
 }
 
 /** The board's "Nothing needs you": no chat, review, connector or sign-in waits, the cloud section has nothing to show, and no cloud question is open. */

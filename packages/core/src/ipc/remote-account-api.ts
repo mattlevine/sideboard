@@ -54,8 +54,10 @@ export interface RemoteAccountIpc {
   answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string | import('../cloud/turn-ask.js').TurnAnswer): Promise<{ ok: boolean; reason?: string }>;
   /** C10: send, or drop, a message the person left for this Mac that waited too long to run unasked. */
   decideCloudQueued(id: string, send: boolean): Promise<{ ok: boolean; message: string }>;
-  /** C5: Run, or dismiss, a note a cloud agent left for this Mac. */
-  decideCloudNote(workspaceId: string, noteId: string, run: boolean): Promise<{ ok: boolean; message: string }>;
+  /** C5: what a tap on a cloud agent's note would do here; null when it is not waiting. */
+  previewCloudNote(workspaceId: string, noteId: string): Promise<import('../cloud/mac-note-wire.js').NotePreview | null>;
+  /** C5: run its script, run this Mac's setup, or dismiss. `seen` is the preview that was tapped. */
+  decideCloudNote(workspaceId: string, noteId: string, action: 'run' | 'setup' | 'dismiss', seen?: string): Promise<{ ok: boolean; message: string }>;
   /** C5: Run setup again in a cloud workspace. */
   runCloudSetup(workspaceId: string): Promise<{ ok: boolean; message: string }>;
   /** S3b: Settings → Cloud → Assistants (off by default), from the host's status. Null when the host is not connected. */

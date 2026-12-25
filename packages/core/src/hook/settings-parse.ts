@@ -24,6 +24,8 @@ export interface RunScript {
    * window is the app). Omit to infer from the command / package.json.
    */
   preview?: DevPreview;
+  /** Set by a caller that runs this exact command, not the worktree's (C5). */
+  pinned?: boolean;
 }
 
 export interface RepoSettings {

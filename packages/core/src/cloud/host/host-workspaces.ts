@@ -227,12 +227,14 @@ export class HostWorkspaces {
         if (msg.stackProtocol !== STACK_PROTOCOL) {
           this.refuse(conn, 'stack protocol mismatch', { theirs: Number(msg.stackProtocol) || 0 });
           conn.send({ type: 'error', message: 'stack protocol mismatch; upgrade' });
+          if (!this.rows[m.workspaceId]?.upgrade) this.journalRow(m.workspaceId, { upgrade: true });
           conn.close('protocol');
           return;
         }
         if (msg.workspaceId !== m.workspaceId) this.refuse(conn, 'hello names another workspace', { asked: String(msg.workspaceId).slice(0, 80) });
         const marker = msg.taintMarker === 'present' || msg.taintMarker === 'absent' ? msg.taintMarker : 'unreadable';
         this.markers.set(m.machineId, marker);
+        if (this.rows[m.workspaceId]?.upgrade) this.journalRow(m.workspaceId, { upgrade: false });
         host.machines.update(m.workspaceId, { taintMarker: marker, state: 'started' });
         // A volume once tainted stays tainted: a later boot that reports no marker is audited and treated as tainted (§7).
         if (marker !== 'present' && ledgerTainted(host, host.machines.byWorkspace(m.workspaceId)!)) {

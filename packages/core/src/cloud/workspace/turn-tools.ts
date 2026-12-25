@@ -47,7 +47,7 @@ export type TurnToolsDeps = {
   /** C5: the run scripts by side, what a turn is told of them, and a note left for the Mac. */
   scripts(): Promise<CloudScripts>;
   briefing(): Promise<string>;
-  leaveNote(chatId: string, text: string): Promise<string>;
+  leaveNote(chatId: string, script: string, reason: string): Promise<string>;
 };
 
 async function body(req: IncomingMessage): Promise<unknown> {
@@ -124,7 +124,7 @@ export class CloudTurnTools implements TurnTools {
       },
       buildsInThisTurn: !codex,
       scripts: () => this.deps.scripts(),
-      leaveNote: (text) => this.deps.leaveNote(chatId, text),
+      leaveNote: (script, reason) => this.deps.leaveNote(chatId, script, reason),
     };
     this.launches.set(bearer, ctx);
     const directive = [cloudDirective(thread.agent), await this.deps.briefing()].filter(Boolean).join('\n');

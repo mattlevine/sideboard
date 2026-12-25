@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseSettingsText, type ParsedSettings } from '../../hook/settings-parse.js';
@@ -52,6 +52,7 @@ const LOG_MAX = 1024 * 1024;
 const DRAIN_MS = 2_000;
 
 export class CloudSetup {
+  private logBytes: number | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private proc: AgentProcess | null = null;
   private aborted = false;
@@ -83,13 +84,31 @@ export class CloudSetup {
     renameSync(this.file('setup.json.tmp'), this.file('setup.json'));
   }
 
+  /** Kept to two files of LOG_MAX: a setup can print for its whole 15 minutes. */
   private log(line: string): void {
-    appendFileSync(this.file('setup.log'), `${new Date(this.deps.now()).toISOString()} ${line}\n`, { mode: 0o600 });
+    const path = this.file('setup.log');
+    const text = `${new Date(this.deps.now()).toISOString()} ${line}\n`;
+    this.logBytes ??= existsSync(path) ? statSync(path).size : 0;
+    if (this.logBytes > 0 && this.logBytes + text.length > LOG_MAX) {
+      renameSync(path, `${path}.1`);
+      this.logBytes = 0;
+    }
+    appendFileSync(path, text, { mode: 0o600 });
+    this.logBytes += Buffer.byteLength(text);
   }
 
-  private rotate(): void {
-    const path = this.file('setup.log');
-    if (existsSync(path) && statSync(path).size > LOG_MAX) renameSync(path, `${path}.1`);
+  /**
+   * A run the machine died under left its `setup.running` behind, and the row
+   * saying "running". Say it failed, and forget what it ran against so it runs again.
+   */
+  private recover(): void {
+    const flag = this.file('setup.running');
+    if (!existsSync(flag)) return;
+    const command = readFileSync(flag, 'utf8');
+    rmSync(flag, { force: true });
+    const run: SetupRun = { id: randomBytes(8).toString('hex'), command, outcome: 'failed', exitCode: null, tail: 'Setup was interrupted before it finished.', at: this.deps.now() };
+    this.save({ lockHash: '', run, told: [] });
+    this.deps.report('setup-failed');
   }
 
   lastRun(): SetupRun | null {
@@ -149,6 +168,7 @@ export class CloudSetup {
 
   private async check(force: boolean): Promise<void> {
     if (this.deps.dead() || !existsSync(join(this.deps.checkoutDir, '.git'))) return;
+    this.recover();
     if (!hasCloudSettings(this.deps.checkoutDir)) {
       this.parsed = null;
       return;
@@ -174,9 +194,10 @@ export class CloudSetup {
   }
 
   private async run(command: string, probe: RepoProbe): Promise<void> {
-    this.rotate();
     this.aborted = false;
     this.running = true;
+    mkdirSync(this.deps.storeDir, { recursive: true, mode: 0o700 });
+    writeFileSync(this.file('setup.running'), command.slice(0, 500), { mode: 0o600 });
     this.deps.report('setup-running');
     this.log(`setup: ${command.split('\n')[0]!.slice(0, 200)}`);
     const tail: string[] = [];
@@ -238,6 +259,7 @@ export class CloudSetup {
       run: { id: randomBytes(8).toString('hex'), command: command.slice(0, 500), outcome, exitCode, tail: tail.join('\n').slice(-TAIL_CHARS), at: this.deps.now() },
       told: [],
     });
+    rmSync(this.file('setup.running'), { force: true });
     this.deps.report(`setup-${outcome}`);
   }
 }

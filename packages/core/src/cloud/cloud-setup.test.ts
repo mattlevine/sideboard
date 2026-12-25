@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { workspaceOp } from './client/client-flows.js';
-import { MacCloudRepo, openNotes, type NoteTarget } from './mac-repo.js';
+import { HostWorkspaces } from './host/host-workspaces.js';
+import { MacCloudRepo, openNotes } from './mac-repo.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { startWorkspaces, type TestMachine } from './testing/workspace-stack.js';
@@ -216,34 +217,85 @@ describe('C5: repo setup and script sides in a cloud workspace', { timeout: 90_0
     agent.finish();
   });
 
-  it('leaves a note for the Mac that runs only on its person’s tap, and once', async () => {
+  it('leaves a run script for the Mac by name, one note per script, and again after it was dismissed', async () => {
     const { mac, m, send, turn, row } = await workspace(SETTINGS);
     await send('make the game');
     const agent = await turn(1);
-    expect(await agent.tool('leave_note_for_mac', { note: 'Run the game and check level 2.' })).toContain('Left for the Mac');
-    expect(await agent.tool('leave_note_for_mac', { note: 'Run the game and check level 2.' })).toContain('already waiting');
-    agent.finish();
+    const leave = (script: string, note = 'Check level 2.') => agent.tool('leave_note_for_mac', { script, note });
+    expect(await leave('deploy')).toContain('has no run script named "deploy". Its run scripts: game, test, lint');
+    expect(await leave('game')).toContain('Left for the Mac.');
 
     const dir = join(m.dir, 'mac');
     mkdirSync(dir);
-    const ran: NoteTarget[] = [];
-    let fail = true;
-    const repo = new MacCloudRepo({ dir: () => dir, client: () => mac, run: async (target) => (fail ? { ok: false, message: 'No project' } : (ran.push(target), { ok: true, message: 'Sent' })) });
-    const [note, ...more] = openNotes(dir, await row());
+    const repo = new MacCloudRepo({ dir: () => dir, client: () => mac });
+    const waiting = async () => openNotes(dir, await row());
+    const [first, ...more] = await waiting();
     expect(more).toEqual([]);
-    expect(note).toMatchObject({ chatId: 'c1', text: 'Run the game and check level 2.' });
-    expect(ran).toEqual([]);
+    expect(first).toMatchObject({ chatId: 'c1', script: 'game', text: 'Check level 2.', branch: 'main' });
 
-    // A Run that did not start leaves the note waiting.
-    expect((await repo.decideNote(m.workspaceId, note!.noteId, true)).ok).toBe(false);
-    expect(openNotes(dir, await row())).toHaveLength(1);
-    fail = false;
-    expect((await repo.decideNote(m.workspaceId, note!.noteId, true)).ok).toBe(true);
-    expect(ran).toHaveLength(1);
-    expect(ran[0]).toMatchObject({ repo: 'owner/repo', branch: 'main' });
-    expect(ran[0]!.message).toContain('> Run the game and check level 2.');
-    expect((await repo.decideNote(m.workspaceId, note!.noteId, true)).ok).toBe(false);
-    expect(ran).toHaveLength(1);
-    expect(openNotes(dir, await row())).toEqual([]);
+    expect(await leave('game', 'Level 3 too.')).toContain('replaces the note you left before');
+    const [second, ...others] = await waiting();
+    expect(others).toEqual([]);
+    expect(second).toMatchObject({ text: 'Level 3 too.' });
+
+    expect(await repo.decideNote(m.workspaceId, second!.noteId, 'dismiss')).toEqual({ ok: true, message: 'Dismissed.' });
+    expect(await waiting()).toEqual([]);
+    expect((await repo.decideNote(m.workspaceId, second!.noteId, 'dismiss')).ok).toBe(false);
+    // The same words at the same commit wait again: nothing says "already waiting" about one that is gone.
+    expect(await leave('game', 'Level 3 too.')).toContain('Left for the Mac.');
+    expect(await waiting()).toHaveLength(1);
+    agent.finish();
+  });
+
+  it('runs setup again after the machine stops partway through one', async () => {
+    const settings = `[scripts]\nsetup = "if [ -f hang ]; then rm hang; sleep 30; fi; echo ran >> setup-runs.txt"\n`;
+    const { mac, m, put, file, connect, send, turn, row } = await workspace(settings);
+    await send('go');
+    (await turn(1)).finish();
+    expect(file('setup-runs.txt')).toBe('ran\n');
+
+    put('hang', '');
+    expect((await workspaceOp(mac, m.workspaceId, 'setup', {})).view).toBe('applied');
+    await until(() => file('hang') === '' && !existsSync(join(m.dir, 'checkout', 'hang')), 10_000, 'setup is under way');
+    expect((await row()).setup).toBe('setup-running');
+    await m.stop();
+    await connect();
+    await until(() => file('setup-runs.txt') === 'ran\nran\n', 15_000, 'it ran again');
+    await send('after');
+    (await turn(2)).finish();
+    expect((await row()).setup).toBe('setup-done');
+  });
+
+  it('keeps the setup log to two capped files while a setup prints without end', async () => {
+    const { m, send, turn } = await workspace(`[scripts]\nsetup = "head -c 3000000 /dev/zero | tr '\\\\0' a | fold -w 1000"\n`);
+    await send('go');
+    (await turn(1)).finish();
+    const size = (name: string) => statSync(join(m.dir, 'store', name)).size;
+    expect(size('setup.log')).toBeLessThanOrEqual(1024 * 1024);
+    expect(size('setup.log.1')).toBeLessThanOrEqual(1024 * 1024);
+  });
+
+  it('says on the workspace’s row that its protocol does not match the cloud host’s', async () => {
+    // The workspace sends the number it was built with, so an older one is played at the host's door.
+    type Door = { onMessage(conn: unknown, msg: { type: string; stackProtocol?: number }): void };
+    const door = HostWorkspaces.prototype as unknown as Door;
+    const real = door.onMessage;
+    let older = false;
+    const spy = vi.spyOn(door, 'onMessage').mockImplementation(function (this: Door, conn, msg) {
+      real.call(this, conn, older && msg.type === 'hello' ? { ...msg, stackProtocol: 5 } : msg);
+    });
+    try {
+      const { m, connect, row } = await workspace(SETTINGS);
+      await m.stop();
+      older = true;
+      m.start();
+      await expect.poll(async () => (await row()).upgrade, { timeout: 10_000 }).toBe(true);
+      await m.stop();
+      older = false;
+      await connect();
+      await expect.poll(async () => (await row()).upgrade, { timeout: 10_000 }).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

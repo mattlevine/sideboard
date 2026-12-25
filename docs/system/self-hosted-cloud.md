@@ -4540,7 +4540,7 @@ Wall-clock differences between the machines do not matter. A pause counts agains
 | Item | What it is | On return |
 |---|---|---|
 | The person's own message | Their words, with their device signature, which the Mac checks | Runs without asking, once. One older than 24 hours asks first |
-| A note from a cloud turn | A short line about something to do | Waits in Needs you. **Nothing starts until the person taps Run** |
+| A note from a cloud turn | The name of a run script, and a short line saying why | Waits in Needs you. **Nothing starts until the person taps Run**, which runs the Mac’s own script of that name (§25.9) |
 
 **Two histories.** After **Keep working here**, both are kept whole, each headed with where and when, never interleaved; files and branches follow §25.1; actions both sides took on the same thing are listed. Nothing is undone by itself.
 
@@ -4818,15 +4818,25 @@ What can block it:
 
 **As built (C5).** Code: `cloud/workspace/setup.ts` (the run and its marker), `setup-env.ts`, `repo-probe.ts`, `script-sides.ts` (what a turn is told), `leave-note.ts`, `workspace-repo.ts`; `hook/settings-parse.ts` (`runsOn`, `setup_cloud`, `mac_only`); on the Mac `cloud/mac-repo.ts`. `cloud/cloud-setup.test.ts` runs it against a real relay, cloud host and workspace host, with setup scripts that really run and a stand-in agent.
 
-- **Setup** runs when the workspace first connects after its clone, and is checked again before each turn, as uid `agent` with `/bin/bash -lc` in the checkout. The marker is in the host's store, which the agent cannot write: it holds a hash of the lockfiles, so a stop and start repeats nothing and a changed lockfile runs it again. A change to the script alone does not; **Run setup again** does. One that could not start (no keys to be had) is tried again before the next turn. The machine does not idle-stop while it runs.
+- **Setup** runs when the workspace first connects after its clone, and is checked again before each turn, as uid `agent` with `/bin/bash -lc` in the checkout. The marker is in the host's store, which the agent cannot write (a run the machine died under is marked too, so the next start says it failed and runs it again): it holds a hash of the lockfiles, so a stop and start repeats nothing and a changed lockfile runs it again. A change to the script alone does not; **Run setup again** does. One that could not start (no keys to be had) is tried again before the next turn. The machine does not idle-stop while it runs.
 - **Its environment:** the env files are written first, with a copy at `SIDEBOARD_ROOT_PATH`; `SIDEBOARD_WORKSPACE_NAME`/`_PATH`, `IS_LOCAL=0`, their `CONDUCTOR_` names, and the project's released keys. **No sign-in or token Sideboard holds:** no harness credential under any name a harness reads (a project's own key of that name included), no GitHub token or placeholder, no MCP or router bearer. So a setup that fetches from the workspace's own private repository (a submodule, LFS) fails; public downloads work. No `SIDEBOARD_PORT` (C6).
-- **A failure or the 15-minute timeout** is shown on the workspace's row (Needs you on the Mac), as a failed step at the top of each chat's next reply, and to the agent with the last lines. The turn runs. Released key values are starred in the kept log (`setup.log` in the host's store). The log is not yet readable from a device.
+- **A failure or the 15-minute timeout** is shown on the workspace's row (Needs you on the Mac), as a failed step at the top of each chat's next reply, and to the agent with the last lines. The turn runs. Released key values are starred in the kept log (`setup.log` in the host's store, two files of at most 1 MB, rotated while setup runs). The log is not yet readable from a device.
 - **`pnpm` and `yarn`** come through corepack in the workspace image, which fetches the version the repository pins.
 - **Only `.sideboard/settings.toml` and `.conductor/settings.toml`** name a cloud setup. The Mac's other sources (`.cursor/worktrees.json`, `script/setup`, `settings.local.toml`) are not run in the cloud.
 - **Side rules.** `listRunScripts` on the Mac leaves out `["cloud"]` scripts. In the cloud, `list_run_scripts` and each turn's directive name the scripts that run there, with their commands, and the Mac-only ones by name only. The agent runs them in its own shell: starting them from a device is C6.
-- **A note for the Mac.** `leave_note_for_mac` is a cloud-only tool: one line, at most 500 characters, with the branch and commit the workspace is on. It is journaled, shows on the row, and waits in Needs you on the owner Mac, where nothing starts until **Run**. Run sends the words, marked as the cloud agent's and not the person's, to the newest open chat on that repository and branch, or makes a workspace from the branch. What was run or dismissed is kept on that Mac (`notes.json`), so a second Mac would still show it. The phone does not show notes yet.
-- **Protocol:** `STACK_PROTOCOL` is 6, so the cloud host and workspaces are redeployed together.
-- **Not verified:** a built workspace image on Fly (corepack included), a real model's turn, and **Run** starting an agent on a real Mac.
+- **Protocol:** `STACK_PROTOCOL` is 6, so the cloud host and workspaces are redeployed together. A host that turns a workspace away for this marks its row, and Needs you on the Mac says to upgrade. An older host cannot mark a newer workspace.
+- **Not verified:** a built workspace image on Fly (corepack included), a real model's turn, and the Needs you card in the running app.
+
+**A note for the Mac, and what Run does (decided by the person 2026-12-25).** Run only ever runs a script from the Mac's own `settings.toml`, after the person taps it. Code: `cloud/mac-note-wire.ts`, `cloud/workspace/leave-note.ts`, `cloud/mac-note-run.ts`, `cloud/mac-repo.ts`; `cloud/mac-note-run.test.ts` runs it with real git, worktrees and scripts.
+
+- **What a note is.** `leave_note_for_mac` is a cloud-only tool. It takes the name of one of the repository's run scripts and one line saying why (at most 500 characters), and records the branch and commit. It carries no command. The line is shown to the person as the cloud agent's words and **sent to no agent**. Characters a person cannot see (tag characters, variation selectors, soft hyphens, word joiners and every other default-ignorable or control character) are stripped on both sides. A chat has one waiting note per script: leaving it again replaces it, also after Run or Dismiss.
+- **The command** is the one the **project folder's** settings on the Mac (`settings.toml`, then `settings.local.toml`) have under that name, for the Mac's side. Never the branch's copy. A name they do not have cannot run. While the project folder is on the note's branch, its settings are that branch's, so nothing runs until it is switched back.
+- **The checkout** is a workspace on the note's branch, or the one made for this cloud workspace before; never the project folder. With none, one is made from the default branch in **default autonomy**, with no setup and no auto-run. The note's commit is then brought in **without writing any file that runs by itself**: the mirror's held list (§25.1), so `.sideboard/`, `.conductor/`, `.claude/`, `.mcp.json`, git hooks and env files keep the Mac's versions and show as local changes (committing them would undo the branch's change). Git runs no hook while it does this. A checkout with commits of its own, or with its own changes to a file the branch changes, is left alone.
+- **The card** shows, before the tap: the Mac's command, the workspace, the branch and commit, and the files that will not be brought in. A tap acts only on what was shown.
+- **Run setup** is a separate button that runs the Mac's `scripts.setup` in that checkout. Convention setup files (`.cursor/worktrees.json`, `script/setup`) are not run from a note.
+- **The chat used or made is set to default autonomy**, so its next turn asks before acting.
+- **What still runs is the branch's code.** The script builds and starts what the cloud agent wrote, on the Mac, as the person. The card says so; the tap is the consent.
+- What was run or dismissed is kept on that Mac (`notes.json`), so a second Mac would still show it. The phone does not show notes yet.
 
 **Recorded, not built.** Either may be exposed later if it is needed.
 
@@ -4868,7 +4878,7 @@ A cloud turn can ask its person three things: a question, a permission prompt an
 | `ask_user` | Works: 1 to 4 questions, waits for the answer |
 | `present_plan` | Works in Plan mode: waits for Approve or Keep planning |
 | `list_run_scripts` | Works (C5): which run scripts run here, and which are Mac-only |
-| `leave_note_for_mac` (cloud only) | Works (C5): leaves one line that waits for **Run** on the Mac (§25.9) |
+| `leave_note_for_mac` (cloud only) | Works (C5): names a run script for **Run** on the Mac (§25.9) |
 | Every other tool a Mac worktree chat has (`present_artifact`, `present_schema`, `present_files`, `show_plan`, `wait_for_job`, `stop_job`, the run-script tools, `get_run_log`, `notify_orchestrator`, `get_orchestrator`, `list_peers`, `send_to_peer`, `list_env`, `set_env`, `delete_env`, schedules, follow-ups and the rest of `WORKTREE_MCP_TOOLS`) | **Mac-only.** Listed, and refuses with "`<name>` is Mac-only: it does not run in a cloud chat" and what to do instead |
 | The orchestrator's GitHub, Linear and AbleTime tools | **Mac-only**, and not listed (worktree chats do not have them). The launch directive says to use `git`, `gh` or a connected MCP server |
 

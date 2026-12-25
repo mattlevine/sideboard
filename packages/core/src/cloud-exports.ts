@@ -40,7 +40,7 @@ export { setCloudGithubSetup, type GithubSetup } from './cloud/cloud-github-setu
 export type { CloudWorkspaceSpec } from './cloud/client/client-flows.js';
 export { cloudSpecFor } from './mcp/create-cloud-workspace.js';
 export type { CloudRow } from './cloud/workspace-rows.js';
-export type { CloudNote } from './cloud/mac-note-wire.js';
+export type { CloudNote, NotePreview } from './cloud/mac-note-wire.js';
 export type { TurnAnswer, TurnAsk, TurnAskQuestion } from './cloud/turn-ask.js'; // F2
 export { SpritesHttp, mintOrgToken } from './cloud/sprites/sprites-http.js';
 export { SpritesHostFly, hostBundleImage, hostAccessDescription, orgSession } from './cloud/sprites/host-fly.js';

@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { WORKTREE_MCP_TOOLS } from '../../mcp/profile.js';
 import { PRESENT_PLAN_REQUIRES_PLAN_MODE, PRESENT_PLAN_TOOL_DESCRIPTION } from '../../plan/plan-present.js';
-import { NOTE_MAX } from '../mac-note-wire.js';
+import { NOTE_MAX, SCRIPT_NAME_MAX } from '../mac-note-wire.js';
 import { scriptList, type CloudScripts } from './script-sides.js';
 import { askPlan, askQuestions, questionAsk, type TurnAskContext } from './turn-asks.js';
 
@@ -57,8 +57,8 @@ export type CloudToolsContext = TurnAskContext & {
   buildsInThisTurn: boolean;
   /** C5: the repo's run scripts by side, as the checkout has them now. */
   scripts(): Promise<CloudScripts>;
-  /** C5: leave a line for the Mac; resolves with what to tell the agent. */
-  leaveNote(text: string): Promise<string>;
+  /** C5: leave a run script for the Mac; resolves with what to tell the agent. */
+  leaveNote(script: string, reason: string): Promise<string>;
 };
 
 export function cloudToolServer(ctx: CloudToolsContext): McpServer {
@@ -115,10 +115,13 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
     LEAVE_NOTE_TOOL,
     {
       description:
-        'Leave a short note for your person’s Mac, for what only it can do: running and testing the app, a Mac-only script, or a host only the Mac reaches. Push your work first. The note waits in Needs you until they tap Run; nothing comes back in this turn.',
-      inputSchema: { note: z.string().min(1).max(NOTE_MAX).describe('One short line: what to run and what to check') },
+        'Ask your person’s Mac to run one of the repository’s run scripts, for what only it can do (running and testing the app, say). Push your work first. The note waits in Needs you until they tap Run, which runs their own Mac’s script of that name; nothing comes back in this turn.',
+      inputSchema: {
+        script: z.string().min(1).max(SCRIPT_NAME_MAX).describe('The run script’s name, as list_run_scripts gives it'),
+        note: z.string().min(1).max(NOTE_MAX).describe('One short line shown to your person: why, and what to check'),
+      },
     },
-    async ({ note }) => text(await ctx.leaveNote(note)),
+    async ({ script, note }) => text(await ctx.leaveNote(script, note)),
   );
   for (const name of MAC_ONLY_TOOLS) {
     server.registerTool(name, { description: 'Mac-only: not available in a cloud chat.' }, async () => text(macOnlyMessage(name), true));
@@ -130,7 +133,7 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
 export function cloudDirective(harness: string): string {
   return [
     'This chat is running in your person’s cloud workspace, not on their Mac.',
-    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac), in Plan mode present_plan (waits for their approval), list_run_scripts, and leave_note_for_mac (a short line that waits for them to run on their Mac).',
+    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac), in Plan mode present_plan (waits for their approval), list_run_scripts, and leave_note_for_mac (names a run script for them to run on their Mac).',
     'Every other Sideboard tool is Mac-only and refuses: artifacts, schema panes, files, starting and stopping run scripts, background jobs, other chats, schedules, follow-ups and keys. Put content they should read in your reply.',
     'Sideboard’s GitHub, Linear and AbleTime tools are Mac-only too: use git and gh, or a connected MCP server.',
     ...(harness === 'codex'

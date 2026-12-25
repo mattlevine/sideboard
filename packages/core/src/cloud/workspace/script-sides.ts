@@ -34,11 +34,11 @@ export function cloudBriefing(scripts: CloudScripts, setup: SetupRun | null): st
   const lines: string[] = [];
   if (scripts.here.length || scripts.macOnly.length) lines.push(scriptList(scripts));
   if (scripts.macOnly.length) {
-    lines.push('When something needs one of those (running and testing the app, say), commit and push your work, then call leave_note_for_mac with one short line saying what to run and check. It waits for your person, who taps Run on their Mac.');
+    lines.push('When something needs one of those (running and testing the app, say), commit and push your work, then call leave_note_for_mac with the script’s name and one short line saying what to check. It waits for your person, who taps Run; their Mac runs its own script of that name.');
   }
   if (scripts.hosts.length) {
     lines.push(
-      `Only your person’s Mac network reaches: ${scripts.hosts.join(', ')}. You cannot reach them from here. Do not try to get around it: never fetch a package of the same name from a public registry or another source instead, and do not change which registry or host the project uses. Do what you can without them, and leave the rest for the Mac with leave_note_for_mac.`,
+      `Only your person’s Mac network reaches: ${scripts.hosts.join(', ')}. You cannot reach them from here. Do not try to get around it: never fetch a package of the same name from a public registry or another source instead, and do not change which registry or host the project uses. Do what you can without them, and say in your reply what is left for the Mac.`,
     );
   }
   if (setup && setup.outcome !== 'done') {

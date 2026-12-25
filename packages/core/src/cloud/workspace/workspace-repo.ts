@@ -72,6 +72,6 @@ export class WorkspaceRepo {
 
   briefing = async (): Promise<string> => cloudBriefing(await this.scripts(), this.setup.lastRun());
 
-  leaveNote = (chatId: string, text: string): Promise<string> =>
-    leaveNote({ store: this.deps.store, as: this.as, branch: this.deps.boot.branch, forward: this.deps.forward, now: this.deps.now }, chatId, text);
+  leaveNote = (chatId: string, script: string, reason: string): Promise<string> =>
+    leaveNote({ store: this.deps.store, as: this.as, branch: this.deps.boot.branch, scripts: this.scripts, forward: this.deps.forward, now: this.deps.now }, chatId, script, reason);
 }
