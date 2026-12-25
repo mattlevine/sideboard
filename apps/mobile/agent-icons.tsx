@@ -55,7 +55,7 @@ function KindGlyph({ agent, acpHarness }: { agent: string; acpHarness?: string |
       return (
         <View style={{ width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 11, fontWeight: '700', color: palette.text }}>
-            {acpHarness === 'copilot' ? 'C' : 'G'}
+            C
           </Text>
         </View>
       );

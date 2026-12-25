@@ -18,7 +18,7 @@ function KindGlyph({ agent, acpHarness }: { agent: string; acpHarness?: string |
   switch (agent) {
     case 'acp':
       if (acpHarness === 'antigravity') {
-        // Arch mark as a stroke, sized to the G / C glyphs' cap height and baseline.
+        // Arch mark as a stroke, sized to the C glyph's cap height and baseline.
         return (
           <Mark>
             <path
@@ -41,7 +41,7 @@ function KindGlyph({ agent, acpHarness }: { agent: string; acpHarness?: string |
             fontWeight="700"
             fill="currentColor"
           >
-            {acpHarness === 'copilot' ? 'C' : 'G'}
+            C
           </text>
         </Mark>
       );

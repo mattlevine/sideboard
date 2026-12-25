@@ -47,6 +47,27 @@ describe('saved data naming gemini', () => {
     expect(next.listThreads().map((t) => t.id)).toContain(chat.id);
   });
 
+  it('names the Settings default on an ACP chat saved without a harness', async () => {
+    writeFileSync(
+      join(dataDir, 'settings.json'),
+      JSON.stringify({ defaults: { agent: 'acp', acpHarness: 'antigravity' } }),
+    );
+    const store = await import('./thread-store.js');
+    const chat = store.createEmptyThread({
+      title: 'Ajax',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'fix-other',
+      worktreePath: join(dataDir, 'wt'),
+      repoPath: join(dataDir, 'repo'),
+      agent: 'acp',
+    });
+    store.writeThread(chat);
+    vi.resetModules();
+    const next = await import('./thread-store.js');
+    expect(next.readThread(chat.id)?.acpHarness).toBe('antigravity');
+  });
+
   it('loads a default agent setting', async () => {
     writeFileSync(
       join(dataDir, 'settings.json'),
