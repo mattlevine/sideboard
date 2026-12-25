@@ -22,6 +22,8 @@ Project (registered repo)
 
 One project has many workspaces. One workspace has many chats (sibling tabs share files, Run, and git identity). One chat has exactly one agent session. **Orchestration** is a chat with no project workspace (synthetic home).
 
+**No local or cloud kind (design, not built).** A workspace and a chat exist once. With a cloud host they are mirrored there, and the cloud runs them only while the Mac is offline ([self-hosted-cloud.md](self-hosted-cloud.md)). Do not name a workspace, chat, agent or orchestrator "local" or "cloud" as a type; say where it is running.
+
 ## What each is for
 
 - **New workspace** when the work needs its own files or PR (ticket, PR, named branch, or a fork that must not share dirty files). A ticket/PR/named branch may have only one live workspace — `create_workspace` returns that checkout (`alreadyStarted`). Add another agent on it with `fork_chat`.
