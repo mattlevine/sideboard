@@ -169,3 +169,15 @@ export function githubTrustEnv(dir: string): Record<string, string> {
     DENO_CERT: files.extra,
   };
 }
+
+/** {@link githubTrustEnv}, waited for briefly: at boot the proxy may still be writing its files. */
+export async function waitForGithubTrust(dir: string | undefined, say: (line: string) => void): Promise<Record<string, string>> {
+  if (!dir) return {};
+  for (let i = 0; i < 100; i++) {
+    const env = githubTrustEnv(dir);
+    if (env.GIT_CONFIG_SYSTEM) return env;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  say('the egress proxy wrote no CA bundle; GitHub will not be reachable');
+  return {};
+}

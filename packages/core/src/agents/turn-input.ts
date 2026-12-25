@@ -24,6 +24,23 @@ export interface AgentTurnInput {
    * plugin MCP). Coordinators also isolate via `isOrchestratorThread`.
    */
   isolateCodexPlugins?: boolean;
+  /** Set for a harness that runs as another user than this process (a cloud workspace). */
+  isolated?: IsolatedLaunch;
+}
+
+/**
+ * What an adapter needs to build a turn whose checkout it must not read and
+ * whose user it is not: it then looks up nothing on this process's behalf (no
+ * user MCP servers, settings, git or SDK) and takes its MCP servers from here.
+ */
+export interface IsolatedLaunch {
+  /** The harness's MCP flags for this launch, and the servers they name. */
+  mcpArgs: string[];
+  mcpNames: string[];
+  /** The launch env, for flags derived from it. No value of it goes on the command line. */
+  env: Record<string, string>;
+  /** Directories Codex's sandbox may also write (the checkout's git directory). */
+  writableRoots: string[];
 }
 
 export function normalizeTurnInput(

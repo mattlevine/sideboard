@@ -16,6 +16,8 @@ import { startWorkspaces } from './testing/workspace-stack.js';
 import type { CloudDigestFact } from './workspace-rows.js';
 import { readOrchestratorSync, writeOrchestratorSync } from '../store/orchestrator-sync-file.js';
 import { writeFileSync } from 'node:fs';
+import { withAppDataDir } from '../store/paths.js';
+import { readThread, updateThread } from '../store/thread-store.js';
 
 /**
  * Regressions for the S2 stack review of S2d (#603). Each fails on the code
@@ -87,7 +89,10 @@ describe('S2d review', { timeout: 60_000 }, () => {
     await until(() => p.hostFor(id)?.store.chat('c')?.turns.at(-1)?.state === 'done', 10_000, 'turn done');
     // About 3 MB of agent output, with quotes and non-ASCII that grow when escaped.
     const line = `"quoted" output — ünïcødé ${'x'.repeat(3000)}`;
-    for (let i = 0; i < 1000; i++) p.hostFor(id)!.store.appendTranscript('c', { at: i, role: 'agent', text: `${i} ${line}` });
+    withAppDataDir(join(p.hostFor(id)!.opts.storeDir, 'app'), () => {
+      const messages = Array.from({ length: 1000 }, (_, i) => ({ role: 'agent' as const, text: `${i} ${line}`, ts: new Date(i).toISOString() }));
+      updateThread('c', { messages: [...readThread('c')!.messages, ...messages] });
+    });
     expect((await archiveCloudWorkspace(mac, id)).view).toBe('applied');
     let kept: { transcript: { text: string }[] }[] = [];
     const done = await keepArchiveCopy(mac, id, async (records) => {

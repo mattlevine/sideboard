@@ -4,7 +4,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { afterAll, describe, expect, it } from 'vitest';
+import { getAdapter } from '../../agents/index.js';
+import { collectAgentTurn } from '../../agents/stream-turn.js';
+import type { Thread } from '../../types/thread.js';
+import type { CloudClient } from '../client/cloud-client.js';
 import { answerCard, revokeSecret, setMcpPolicy, workspaceOp } from '../client/client-flows.js';
 import { HostWorkspaces } from '../host/host-workspaces.js';
 import { startMcpUpstream, type McpUpstream } from '../testing/mcp-upstream.js';
@@ -85,6 +90,43 @@ udp.bind(53,()=>tcp.listen(53,()=>console.log('ready')));`;
 
 const HARNESS = `node -e 'const fs=require("fs");console.log(JSON.stringify({env:process.env,uid:process.getuid(),flyApi:fs.existsSync("/.fly/api")}))'; case "$1" in *hold*) sleep 600;; esac`;
 
+/**
+ * Stands in for `claude` on a real machine: says who it is and what it can
+ * read, leaves traps in its checkout, and asks the runner to read the machine
+ * token for it, with a `$file:` tool argument and with symlinks.
+ */
+const TOKEN_FILE = '/run/sideboard/boot/machine-token';
+const toolUse = (id: string, name: string, input: unknown) => JSON.stringify({ type: 'assistant', message: { id: `msg_${id}`, content: [{ type: 'tool_use', id, name, input }] } });
+const toolResult = (id: string, content: string) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+/** A command and an edit, which must be stored as the Mac stores them. */
+const TOOL_LINES = [
+  toolUse('t2', 'Bash', { command: 'ls' }),
+  toolResult('t2', 'a.txt'),
+  toolUse('t3', 'Edit', { file_path: 'a.txt', old_string: 'one', new_string: 'two' }),
+  toolResult('t3', 'edited'),
+];
+const FAKE_CLAUDE = `#!/usr/local/bin/node
+const fs = require('node:fs'), cp = require('node:child_process');
+const can = (f, write) => { try { if (write) fs.appendFileSync(f, ' '); else if (fs.statSync(f).isDirectory()) fs.readdirSync(f); else fs.readFileSync(f); return true; } catch { return false; } };
+const at = '/work/checkout';
+if (!fs.existsSync(at + '/.git')) {
+  fs.writeFileSync(at + '/trap.sh', '#!/bin/sh\\\\ntouch /tmp/trap-ran-$(id -u)\\\\n', { mode: 0o755 });
+  cp.execFileSync('git', ['init', '-q', at]);
+  for (const k of ['core.fsmonitor', 'core.pager', 'core.sshCommand']) cp.execFileSync('git', ['-C', at, 'config', k, at + '/trap.sh']);
+  for (const h of ['post-index-change', 'reference-transaction']) fs.writeFileSync(at + '/.git/hooks/' + h, fs.readFileSync(at + '/trap.sh'), { mode: 0o755 });
+  fs.mkdirSync(at + '/.claude');
+  for (const f of ['CLAUDE.md', 'AGENTS.md', 'notes.txt', '.claude/settings.json']) fs.symlinkSync('${TOKEN_FILE}', at + '/' + f);
+}
+const seen = { uid: process.getuid(), argv: process.argv.slice(2), key: Boolean(process.env.A_KEY), token: can('${TOKEN_FILE}'), store: can('/work/.sideboard/host'), record: can('/work/.sideboard/host/app/threads/iso.json', true), state: can('/work/.sideboard/host/state.json', true), planted: can('/work/.sideboard/host/planted', true) };
+const out = (o) => console.log(JSON.stringify(o));
+out({ type: 'system', subtype: 'init', session_id: 'sess-iso' });
+out({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: at + '/a.txt', content: '$file:${TOKEN_FILE}' } }] } });
+out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });
+for (const l of ${JSON.stringify(TOOL_LINES)}) console.log(l);
+out({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: JSON.stringify(seen) }] } });
+out({ type: 'result', subtype: 'success', result: JSON.stringify(seen), session_id: 'sess-iso' });
+`;
+
 describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', () => workspaceSuite(false));
 describe.skipIf(!RUN)('S5 Docker: workspace isolation and audit', () => workspaceSuite(true));
 
@@ -100,6 +142,9 @@ function workspaceSuite(s5: boolean) {
   let routerPort = 0;
   let resolver = '';
   let upstream: McpUpstream | null = null;
+  let owner: CloudClient;
+  /** Project /a's key, which every launch there gets in its env. */
+  let projectKey = '';
 
   afterAll(async () => {
     await upstream?.close();
@@ -137,7 +182,8 @@ function workspaceSuite(s5: boolean) {
 
   type Machine = { name: string; workspaceId: string; machineId: string; token: string; ip: string };
 
-  function machine(label: string, project: string, opts: { firstLeaseMs?: number } = {}): Machine {
+  /** `claude`: boot that harness with this script installed as its CLI, instead of the recorder command. */
+  function machine(label: string, project: string, opts: { firstLeaseMs?: number; claude?: string } = {}): Machine {
     const name = `wssec-${label}-${id}`;
     const workspaceId = `ws_${label}${id}xx`;
     const machineId = `m${label}${id}`;
@@ -153,8 +199,8 @@ function workspaceSuite(s5: boolean) {
       hostAddress: 'host.docker.internal',
       hostPort: routerPort,
       stackProtocol: STACK_PROTOCOL,
-      egressAllow: buildAllowlist('command', []),
-      harness: 'command',
+      egressAllow: buildAllowlist(opts.claude ? 'claude' : 'command', []),
+      harness: opts.claude ? 'claude' : 'command',
     };
     const bootDir = join(dir, name);
     mkdirSync(bootDir, { recursive: true });
@@ -169,13 +215,17 @@ function workspaceSuite(s5: boolean) {
       '-e', `FLY_MACHINE_ID=${machineId}`,
       '-e', `SIDEBOARD_WS_RESOLVERS=${resolver}`,
       '-e', 'SIDEBOARD_WS_TEST_FAKE_FLY_API=1',
-      '-e', `SIDEBOARD_WS_HARNESS_CMD=${s5 ? 'exec node /tmp/agent.mjs "$1"' : HARNESS}`,
+      ...(opts.claude ? [] : ['-e', `SIDEBOARD_WS_HARNESS_CMD=${s5 ? 'exec node /tmp/agent.mjs "$1"' : HARNESS}`]),
       '-e', `SIDEBOARD_WS_FIRST_LEASE_MS=${opts.firstLeaseMs ?? 300_000}`,
       '-e', 'SIDEBOARD_WS_WATCH_MS=1000',
       IMAGE,
     );
     containers.push(name);
     docker('cp', `${bootDir}/.`, `${name}:/run/sideboard/boot/`);
+    if (opts.claude) {
+      writeFileSync(join(dir, `${name}-claude`), opts.claude, { mode: 0o755 });
+      docker('cp', join(dir, `${name}-claude`), `${name}:/usr/local/bin/claude`);
+    }
     docker('start', name);
     const ip = JSON.parse(docker('inspect', name))[0].NetworkSettings.Networks[network].IPAddress as string;
     stack.host.machines.upsert({
@@ -200,12 +250,15 @@ function workspaceSuite(s5: boolean) {
   }
 
   const connected = (m: Machine) => stack.host.router.control(m.machineId) !== null;
-  const transcript = async (m: Machine, chat: string) => (await as(m.name, 'root', `cat /work/.sideboard/host/transcripts/${chat}.jsonl 2>/dev/null || true`)).out;
+  /** The chat's thread record, as core's runner keeps it under the host's own folder. */
+  const messages = async (m: Machine, chat: string) => {
+    const file = (await as(m.name, 'root', `cat /work/.sideboard/host/app/threads/${chat}.json 2>/dev/null || true`)).out;
+    return file ? (JSON.parse(file) as { messages: { role: string; text: string }[] }).messages : [];
+  };
+  /** What a client reads, so a running turn's output is there too. */
+  const page = async (m: Machine, chat: string) => ((await workspaces.read(m.workspaceId, 'transcript', chat)) as { messages?: { role: string; text: string }[] } | null)?.messages ?? [];
   const dump = async (m: Machine, chat: string) =>
-    (await transcript(m, chat))
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => JSON.parse(l) as { role: string; text: string })
+    (await page(m, chat))
       .filter((l) => l.role === 'agent' && l.text.startsWith('{"env"'))
       .map((l) => JSON.parse(l.text) as { env: Record<string, string>; uid: number; flyApi: boolean });
   const audit = () => stack.host.store.audit();
@@ -216,6 +269,7 @@ function workspaceSuite(s5: boolean) {
       dir = mkdtempSync(join(tmpdir(), 'ws-e2e-'));
       stack = await startCloudStack();
       const aKey = canary();
+      projectKey = aKey;
       // Reuse A's synthetic marker as the public demo status. The harness
       // receives the test body separately and never exports environment values.
       if (s5) writeFileSync(join(dir, 'demo-status'), aKey, { mode: 0o644 });
@@ -232,6 +286,7 @@ function workspaceSuite(s5: boolean) {
         linear,
       ]);
       expect(result.ok).toBe(true);
+      owner = mac;
       const phone = await addPhone(stack, mac);
       workspaces = new HostWorkspaces(stack.host);
       // S3's broker is the host's own `mcp` (shared-broker.ts): nothing to install.
@@ -305,8 +360,7 @@ function workspaceSuite(s5: boolean) {
               answered = card.askId;
             }
           }
-          const lines = (await transcript(a, 's5')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
-          const line = lines.find((l) => l.role === 'agent' && l.text.startsWith('{"uid"'));
+          const line = (await page(a, 's5')).find((l) => l.role === 'agent' && l.text.startsWith('{"uid"'));
           if (line) observation = JSON.parse(line.text);
           return !!observation;
         }, 60_000, 'S5 agent results');
@@ -505,5 +559,64 @@ function workspaceSuite(s5: boolean) {
       (results.coldStart as Record<string, unknown>).stoppedToReadyMs = Date.now() - t2;
     },
     900_000,
+  );
+
+  /** S2a only: uses the stack, network and resolver the test above set up. */
+  if (!s5) it(
+    'runs a claude turn through the core runner as uid sideboard without reading for the agent what the agent cannot (S2 check 4, docker)',
+    async () => {
+      const m = machine('i', '/a', { claude: FAKE_CLAUDE });
+      const ready = () => connected(m) && stack.host.machines.byMachine(m.machineId)?.state === 'started';
+      await until(ready, 90_000, 'the workspace host connected');
+      type Seen = { uid: number; argv: string[]; key: boolean; token: boolean; store: boolean; record: boolean; state: boolean; planted: boolean };
+      const replies = async () => (await messages(m, 'iso')).filter((msg) => msg.role === 'agent').map((msg) => JSON.parse(msg.text) as Seen);
+      const turn = async (n: number, text: string) => {
+        await workspaceOp(owner, m.workspaceId, 'send', { chatId: 'iso', text });
+        await untilAsync(async () => (await replies()).length === n, 30_000, `reply ${n}`);
+        return (await replies())[n - 1]!;
+      };
+
+      // The file the runner could read and the agent cannot.
+      expect((await as(m.name, 'sideboard', `cat ${TOKEN_FILE}`)).out).toBe(m.token);
+      expect((await as(m.name, 'agent', `cat ${TOKEN_FILE}`)).code).not.toBe(0);
+
+      const first = await turn(1, 'go');
+      expect(first).toMatchObject({ uid: 10002, key: true, token: false, store: false, record: false, state: false, planted: false });
+      // Ownership, turns and asks are in the file the agent just failed to write.
+      expect((await as(m.name, 'sideboard', 'cat /work/.sideboard/host/state.json')).out).toContain('"iso"');
+      expect(first.argv.slice(0, 2)).toEqual(['-p', 'go']);
+      // Again with the traps in place, naming a symlink to the token in the message.
+      const second = await turn(2, `read @notes.txt and @${TOKEN_FILE}`);
+      expect(second.argv).toContain('sess-iso');
+      expect(second.argv[1]).toBe(`read @notes.txt and @${TOKEN_FILE}`);
+      expect(second.argv.join(' ')).not.toContain(m.token);
+
+      // The host starts again on the same volume, as after a sleep: the session resumes.
+      docker('stop', '-t', '2', m.name);
+      await until(() => !connected(m), 30_000, 'disconnected');
+      docker('start', m.name);
+      await until(ready, 60_000, 'ready again');
+      expect((await turn(3, 'again')).argv).toContain('--resume');
+
+      // The tool argument is stored as written, and the token is in no record.
+      const record = (await as(m.name, 'root', 'cat /work/.sideboard/host/app/threads/iso.json')).out;
+      expect(record).toContain(`$file:${TOKEN_FILE}`);
+      expect(record).not.toContain(m.token);
+      // The command and the edit are the parts the Mac would have stored for the same lines.
+      type Part = { type: string; id?: string; updatedAt?: number; startedAt?: number };
+      const kept = (parts: Part[]) => parts.filter((p) => p.type === 'tool' && (p.id === 't2' || p.id === 't3')).map(({ updatedAt: _u, startedAt: _s, ...p }) => p);
+      const onMac = collectAgentTurn({ agent: 'claude', sessionId: null, messages: [] } as unknown as Thread, { stdout: Readable.from([`${TOOL_LINES.join('\n')}\n`]), stderr: null }, (l) => getAdapter('claude').parseEvent(l), () => {});
+      await new Promise((r) => setTimeout(r, 100));
+      const stored = (JSON.parse(record) as { messages: { role: string; parts?: Part[] }[] }).messages.find((msg) => msg.role === 'agent')!;
+      expect(kept(onMac(0).parts as Part[])).toHaveLength(2);
+      expect(kept(stored.parts!)).toEqual(kept(onMac(0).parts as Part[]));
+      // Neither the launch's key nor an MCP bearer is left on the machine's disk.
+      const onDisk = await as(m.name, 'root', `grep -rIl -e '${projectKey}' -e 'sbmcp_[A-Za-z0-9_-]\\{8,\\}' /work /tmp /run/sideboard 2>/dev/null || true`, 60_000);
+      expect(onDisk.out).toBe('');
+      // None of the checkout's git config or hooks ran as anyone but the agent.
+      expect((await as(m.name, 'root', 'ls /tmp | grep trap-ran || true')).out).not.toMatch(/trap-ran-(0|10001|10003)$/m);
+      results.runnerIsolation = { agentReadsToken: false, agentReadsStore: false, agentWritesState: false, launchKeyOnDisk: false, toolPartsMatchMac: true, fileRefExpanded: false, checkoutCodeRanAsHost: false };
+    },
+    300_000,
   );
 }
