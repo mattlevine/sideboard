@@ -6,6 +6,7 @@ import { withAppDataDir } from '../../store/paths.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
 import type { MessagePart, OrchestratorEvent, Thread, ThreadMessage } from '../../types/thread.js';
 import { spawnCloudTurn, type CloudSpawnDeps } from './cloud-spawn.js';
+import { cloudAutonomy } from './harness-launch.js';
 import { transcriptPage, type TranscriptPage } from './transcript-page.js';
 
 /**
@@ -71,8 +72,8 @@ export class CloudChats {
         worktreePath: checkoutDir,
         repoPath: checkoutDir,
         agent: boot.harness === 'codex' ? 'codex' : 'claude',
-        // As the Mac resolved it at create (SL0); a boot that names none gets Default permissions, never more.
-        autonomy: boot.autonomy ?? 'default',
+        // As the Mac resolved it at create (SL0).
+        autonomy: cloudAutonomy(boot),
       }),
       id: chatId,
     };
