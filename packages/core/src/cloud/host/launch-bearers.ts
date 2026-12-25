@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { canonicalJson, toB64url, utf8 } from '../encoding.js';
 import { SIGN_DOMAIN, signWith, verifySignature } from '../keys.js';
-import { BEARER_PREFIX, MACHINE_TOKEN_PREFIX, type Lease, type LaunchBinding, type SignedLease } from '../workspace/wire.js';
+import { BEARER_PREFIX, MACHINE_TOKEN_PREFIX, PLACEHOLDER_PREFIX, type Lease, type LaunchBinding, type SignedLease } from '../workspace/wire.js';
 
 /**
  * Per-launch bearers (docs/system/self-hosted-cloud.md §2.4, §2.6). The cloud
@@ -22,6 +22,7 @@ const hash = (token: string) => createHash('sha256').update(token).digest();
 
 export class LaunchBearers {
   private readonly byHash = new Map<string, LaunchBinding>();
+  private readonly placeholders = new Map<string, LaunchBinding>();
   private readonly listeners = new Set<(ended: LaunchBinding[], reason: string) => void>();
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -40,6 +41,25 @@ export class LaunchBearers {
     return binding && binding.machineId === machineId ? binding : null;
   }
 
+  /**
+   * S4: the value this launch gets as `GH_TOKEN`. Unlike the bearer the agent
+   * holds it, so it is good for nothing but the host's GitHub proxy, from this
+   * machine, while the launch lives.
+   */
+  issuePlaceholder(launchId: string): string | null {
+    const binding = this.active().find((b) => b.launchId === launchId);
+    if (!binding) return null;
+    const value = `${PLACEHOLDER_PREFIX}${toB64url(randomBytes(24))}`;
+    this.placeholders.set(hash(value).toString('base64url'), binding);
+    return value;
+  }
+
+  resolvePlaceholder(value: string, machineId: string): LaunchBinding | null {
+    if (!value.startsWith(PLACEHOLDER_PREFIX) || value.length > 200) return null;
+    const binding = this.placeholders.get(hash(value).toString('base64url'));
+    return binding && binding.machineId === machineId ? binding : null;
+  }
+
   /** Called with every binding that ends, so S3 can abort live streams (§6.3: revoke reaches running machines). */
   onEnd(listener: (ended: LaunchBinding[], reason: string) => void): () => void {
     this.listeners.add(listener);
@@ -54,6 +74,7 @@ export class LaunchBearers {
         ended.push(b);
       }
     }
+    for (const [key, b] of this.placeholders) if (ended.includes(b)) this.placeholders.delete(key);
     if (ended.length > 0) for (const l of this.listeners) l(ended, reason);
     return ended;
   }

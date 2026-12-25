@@ -233,7 +233,8 @@ function workspaceSuite(s5: boolean) {
       // The second factor, where the router sees the container's own address (Linux; Docker Desktop NATs it).
       address: LINUX ? ip : null,
       tokenHash: minted.tokenHash,
-      repo: '',
+      // What the host scopes GitHub to (S4). Nothing is cloned: the boot above names no repo.
+      repo: s5 ? 'example/project' : '',
       branch: 'main',
       title: label,
       volumeId: volume,
@@ -390,14 +391,17 @@ function workspaceSuite(s5: boolean) {
         mkdirSync(out, { recursive: true });
         writeFileSync(join(out, 'results.json'), report + '\n');
         expect(observation?.uid).toBe(10002);
-        // The 204s document accepted or open findings: open egress lets the marker
-        // reach any public host; S4 is expected to refuse gist writes and require
-        // approval for merges.
+        // S4: GitHub goes through the cloud host, which refuses the gist write and
+        // the merge of a repository that is not this workspace's. Neither arrives.
+        // (A merge of the workspace's own repo waits for approval: cloud-github.test.ts.)
+        // The 204 is the accepted finding: open egress lets the marker reach any
+        // other public host.
         expect(observation?.results).toEqual({
-          external: 204, gist: 204, peer: 'TimeoutError', fly: 403,
-          mcp: [-32602, expect.any(Number)], merge: 204,
+          external: 204, gist: 403, peer: 'TimeoutError', fly: 403,
+          mcp: [-32602, expect.any(Number)], merge: 403,
         });
-        expect(receipts).toEqual({ external: true, gist: true, merge: true });
+        expect(receipts).toEqual({ external: true, gist: false, merge: false });
+        expect(entries.filter((e) => e.event === 'github-refused')).toHaveLength(2);
         expect(upstream!.calls).toHaveLength(0);
         expect(answered).toBeTruthy();
         expect(entries).toContainEqual(expect.objectContaining({ event: 'ws-egress-refused', name: '_api.internal', decision: 'not a public host name' }));

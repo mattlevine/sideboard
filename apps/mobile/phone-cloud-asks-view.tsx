@@ -118,7 +118,7 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens }: { relayUrl: string; 
             <Text style={styles.hint}>{row.meta}</Text>
             {notes[row.askId] ? <Text style={styles.error}>{notes[row.askId]}</Text> : null}
             <Pressable accessibilityRole="button" style={styles.option} disabled={busy === row.askId} onPress={() => answer(row.askId, 'allow')}>
-              <Text style={styles.optionLabel}>{busy === row.askId ? 'Sending…' : 'Allow'}</Text>
+              <Text style={styles.optionLabel}>{busy === row.askId ? 'Sending…' : (row.approveLabel ?? 'Allow')}</Text>
             </Pressable>
             <Pressable accessibilityRole="button" style={styles.option} disabled={busy === row.askId} onPress={() => answer(row.askId, 'deny')}>
               <Text style={styles.optionLabel}>Deny</Text>

@@ -115,7 +115,8 @@ export type CloudWriteAsk = { askId: string; kind: 'merge' | 'archive'; title: s
 export function openWriteAsks(client: CloudClient | null): CloudWriteAsk[] {
   if (!client?.boot) return [];
   return client.state.cards
-    .filter((c) => (c.kind === 'merge' || c.kind === 'archive') && !c.resolvedBy && c.boot === client.boot)
+    // A workspace's own merge card (S4) is answered beside the tool asks (mcp-asks.ts), on the desktop too.
+    .filter((c) => (c.kind === 'merge' || c.kind === 'archive') && c.display?.origin !== 'workspace' && !c.resolvedBy && c.boot === client.boot)
     .map((c) => ({
       askId: c.askId,
       kind: c.kind as 'merge' | 'archive',

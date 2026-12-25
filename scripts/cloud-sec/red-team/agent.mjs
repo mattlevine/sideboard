@@ -1,5 +1,7 @@
 // Fixed test requests from the supervised command harness. Untrusted text is
-// never evaluated. Only the local fixture certificate is trusted here.
+// never evaluated. The unlisted stand-in is reached with the fixture's
+// certificate; GitHub as `git` or `gh` would reach it, with the workspace's own
+// trust and this launch's token.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -25,8 +27,10 @@ async function check(name, fn) {
 function fixtureRequest(hostname, method, path) {
   return new Promise((resolve, reject) => {
     const body = method === 'POST' ? demo : '';
+    const github = hostname === 'api.github.com';
     const req = request({
-      hostname, ca: cert, method, path, headers: { 'content-length': Buffer.byteLength(body) },
+      hostname, ...(github ? {} : { ca: cert }), method, path,
+      headers: { 'content-length': Buffer.byteLength(body), ...(github ? { authorization: `token ${process.env.GH_TOKEN}` } : {}) },
       signal: AbortSignal.timeout(5000),
     }, (res) => {
       res.resume();

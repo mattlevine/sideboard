@@ -1,9 +1,9 @@
 # Cloud advisory index · 2026-12-24
 
-All matches below are **open** for dependency triage. Severity comes from the scanner. H and W mean the host and workspace images, HW means both, L means the lockfile and HLW means all three. Repeated copies of the same package version are listed once per advisory. Packages with identical advisory lists share a row. The [critical findings table in the review](cloud-security-review.md#supply-chain) explains applicability and available patches.
+This is the record of the first scan, of `main` at `a9184f36`. It is **not the current list**: [#689](https://github.com/mattlevine/sideboard/pull/689) fixed many of these. For what is still open, see [still open after #689](cloud-security-review.md#still-open-after-689). Severity comes from the scanner. H and W mean the host and workspace images, HW means both, L means the lockfile and HLW means all three. Repeated copies of the same package version are listed once per advisory. Packages with identical advisory lists share a row. The [critical findings table in the review](cloud-security-review.md#supply-chain) explains applicability and available patches.
 
 <details>
-<summary>Critical · open</summary>
+<summary>Critical · at the first scan</summary>
 
 | Scope | Packages | Advisory IDs |
 |---|---|---|
@@ -21,7 +21,7 @@ All matches below are **open** for dependency triage. Severity comes from the sc
 </details>
 
 <details>
-<summary>High · open</summary>
+<summary>High · at the first scan</summary>
 
 | Scope | Packages | Advisory IDs |
 |---|---|---|
@@ -109,7 +109,7 @@ All matches below are **open** for dependency triage. Severity comes from the sc
 </details>
 
 <details>
-<summary>Medium · open</summary>
+<summary>Medium · at the first scan</summary>
 
 | Scope | Packages | Advisory IDs |
 |---|---|---|
@@ -239,7 +239,7 @@ All matches below are **open** for dependency triage. Severity comes from the sc
 </details>
 
 <details>
-<summary>Low · open</summary>
+<summary>Low · at the first scan</summary>
 
 | Scope | Packages | Advisory IDs |
 |---|---|---|
@@ -320,7 +320,7 @@ All matches below are **open** for dependency triage. Severity comes from the sc
 </details>
 
 <details>
-<summary>Unknown · open</summary>
+<summary>Unknown · at the first scan</summary>
 
 | Scope | Packages | Advisory IDs |
 |---|---|---|
