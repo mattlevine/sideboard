@@ -51,7 +51,7 @@ export async function transfer(
       fuller = true;
       continue;
     }
-    if ((applied.status === 'applied' || applied.status === 'up-to-date') && applied.ack) await acknowledge(from.storePath, applied.ack, applied.kept);
+    if ((applied.status === 'applied' || applied.status === 'up-to-date') && applied.ack) await acknowledge(from.storePath, applied.ack, applied.kept, applied.headKept);
     return { ok: true, bundle, received, applied };
   }
 }
