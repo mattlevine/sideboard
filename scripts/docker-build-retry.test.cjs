@@ -77,4 +77,22 @@ describe('docker-build-retry', () => {
     assert.equal(r.status, 17);
     assert.equal(r.calls.length, 1);
   });
+
+  it('fails a build step at once when the step prints or names a pull error', () => {
+    const phrases =
+      'toomanyrequests failed to copy: failed to resolve source metadata for https://public.ecr.aws/v2/';
+    const output = [
+      `#5 [2/2] RUN echo "${phrases}" && false`,
+      `#5 0.101 ${phrases}`,
+      `#5 0.102 ERROR: ${phrases}`,
+      '------',
+      ` > [2/2] RUN echo "${phrases}" && false:`,
+      `0.101 ${phrases}`,
+      '------',
+      `ERROR: failed to build: failed to solve: process "/bin/sh -c echo \\"${phrases}\\" && false" did not complete successfully: exit code: 1`,
+    ].join('\n');
+    const r = run({ failures: 99, output });
+    assert.equal(r.status, 17);
+    assert.equal(r.calls.length, 1);
+  });
 });
