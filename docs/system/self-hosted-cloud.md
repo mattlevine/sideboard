@@ -12,7 +12,7 @@ Product words follow [glossary.md](glossary.md). Related: [architecture.md](arch
 
 - **A workspace and a chat exist once.** The Mac has a copy and, with a cloud host, the person's cloud has one. Neither is a "local" or a "cloud" kind.
 - **A Mac leads a workspace while it is online:** the one the person last worked on it from. The cloud leads only when that Mac is offline. One side writes at a time.
-- **Each project says where its files live** (§25.9, decided 2026-12-25): kept on the Mac, mirrored, or in the cloud only. The line above is the mirrored mode, which new projects get. A kept workspace never leaves the Mac, and the cloud always leads a cloud one.
+- **The person can prefer the cloud** (§25.9, decided 2026-12-25). Then the cloud leads even with the Mac awake, and files are still mirrored to the Mac. The line above is the default.
 - **What an agent can do depends on where it is running at that moment.** Mac-only work waits.
 - **With no cloud host, nothing changes** and nothing is sent.
 
@@ -134,7 +134,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T12 | A client acts on a stale view: it answers an ask already answered elsewhere, approves an outdated head, or sends to an archived chat | **S2** | The host checks, not the client's freshness. The first valid answer wins, approvals are bound to the head and the boot, and sends to archived chats are refused (§18.4) |
 | T12b | The relay drops, delays or reorders catch-up pages | **S1** | Pages travel inside E2E with per-frame counters, so a gap closes the session. Resume continues from the `(gen, seq, hash)` cursor. **Accepted:** delay, shown as "Last synced" |
 | T12c | An approval made while offline is delivered late, after a host restart, or twice | **S1** | Approvals are bound to the boot and expire after 10 minutes. Only the same signature is retried, and the receipt returns the recorded outcome without running it again (§18.3) |
-| T12d | Mac workspace content reaches the cloud host | **F12** (reversed) | **Reversed by the mirror (§26.9, T19):** mirrored and Cloud projects send chats, files, sessions and env. A project kept on this Mac (except a workspace the person moved out of it, §25.9), and a stack before F12, send nothing (S2 check 38) |
+| T12d | Mac workspace content reaches the cloud host | **F12** (reversed) | **Reversed by the mirror (§26.9, T19):** mirrored projects send chats, files, sessions and env. A project kept on this Mac, and a stack before F12, send nothing (S2 check 38) |
 | T12e | The journal exposes titles, previews and ask headers on the cloud host | **Accepted** | The same trust as the cloud host, which already holds the vault. Transcripts are never in the journal |
 | T12f | A restored host reuses journal sequence numbers, so a client skips or misapplies events | **S1** (R1) | A cursor is `(gen, seq, hash)` over a hash-chained journal. A mismatch means a snapshot. Source event ids are deduplicated and their gaps reconciled (§18.2) |
 | T12g | A lost acknowledgement leads to a duplicate effect, or a false "didn't reach" | **S1** (R2); **S2** | Durable receipts at the effect owner, `op-status` reconciliation, `forwarded` and `unknown` states for external effects, idempotent creates through a Fly label |
@@ -145,7 +145,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T12j | Archive deletes a transcript that no device kept | **S2** | The volume is deleted only after a device's durable receipt of the chat record |
 | T13 | The two copies of a branch overwrite each other's commits | **F14** | Neither side force-pushes. A pre-push check refuses a push whose remote head is not an ancestor of the pushed commit (§20.4). Diverged commits are kept on a second branch (§25.1) |
 | T13c | A PR's text, a repo file or a web page carries prompt injection from one side to the other | **Accepted**, as any repo content (adversary 1) | §26.9 |
-| T19–T19h | What mirroring and Cloud mode add: everything up to the cloud, and cloud-written code, files and sessions back to the Mac | **F12**, **F14**, **F15**, **F11** | §26.9 |
+| T19–T19e | What mirroring adds: everything up to the cloud, and cloud-written code, files and sessions back to the Mac | **F12**, **F14**, **F15**, **F11** | §26.9 |
 | T14 | Mirrored history and memory, which quote work and any printed secret, are read from the cloud host or the Fly account | **F12** | Encrypted like the vault; the person is told before the first upload; Lock and Remove delete the cloud copy. **Accepted:** whoever controls the Fly account or the host can read it (T19) |
 | T14a | The Mac and the cloud both act as the Lead | **F11** | One lease with a rising number; the host refuses an old one; actions recorded before Sideboard's tools act; with the Mac silent the cloud holds risky actions. **Accepted:** a shell command cut off by sleep, and what an offline Mac does with its own internet access |
 | T14b | Text planted in something the cloud side read reaches the Mac's Lead through the shared history or memory, and it acts with its shell and files | **F11** | The cloud side has no call into the Mac; cloud text is labeled; memory changes made there show with Undo. **Accepted** |
@@ -154,7 +154,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T14f | Planted text makes the cloud side write through a shared connector | **F11** | With the Mac silent, every call not declared read-only is held; otherwise destructive calls ask; audit; per-server off switch. **Residue:** a write not called destructive runs unasked after a clean release, and the read-only claim is the server's |
 | T14g | Planted text makes the cloud side send parts of the Lead's history, secrets included, out in a web fetch | **F11** | Web fetch is on and the web is open, as on every machine (§2.5); private and control addresses blocked. **Accepted (decided 2026-12-24):** nothing stops the send |
 | T14e | An outside assistant's text reaches the one Lead, which can act on the Mac, or its cloud workspace passes for the Lead's | **C2**, **F11** | **Accepted (decided 2026-12-24):** assistants may write to the Lead, and into chats it may read. Its messages are marked, never count as the person's, and cannot answer an approval. The desktop records who asked for a cloud workspace; only the verified Lead is Lead-started, and assistant-started chats are never read |
-| T15 | Names, branches, states and questions of the person's work are read from the cloud host or the Fly account | **F12** | A project kept on this Mac sends nothing, except the name and workspace the person moved out of it (§25.9); deleted with archive, delete and Lock. The mirror sends far more than these (T19) |
+| T15 | Names, branches, states and questions of the person's work are read from the cloud host or the Fly account | **F12** | A project kept on this Mac sends nothing; deleted with archive, delete and Lock. The mirror sends far more than these (T19) |
 | T15a | A queued message or answer for an offline Mac is forged, replayed, sent by a removed phone, or lands on a changed question | **F12** | Signed by the phone and checked by the Mac; once by id; removed devices dropped; an answer is bound to its question; over 24 hours asks. **Accepted:** a compromised host can show a false directory, or delay or drop an item |
 
 ### 2.3 T1 Pairing in detail (S1)
@@ -820,7 +820,7 @@ There is one pane with three choices: **Off**, **Sideboard Cloud** (hosted, late
 - **Set up** runs `init` and `deploy` in a sheet (designed in §24, proposed 2026-12-24).
 - **Elsewhere:**
   - "Also in my cloud" switches in Environment, Connectors and CLI keys.
-  - **Where the files live** in a project's settings, with a choice per workspace in New workspace (§25.9). Until F11 it is the **Keep on this Mac** switch.
+  - **Who leads** in a project's settings, with a choice per workspace in New workspace (§25.9). Until F11 it is the **Keep on this Mac** switch. There is no This Mac or Cloud choice of where a workspace lives.
   - The page is not behind a preview switch (decided 2026-12-24, §15.5), though S4 and S5 are not built.
 
 ## 10. Cost on Fly (monthly, USD, one stack per person)
@@ -4277,7 +4277,7 @@ The agent never works around the run with flyctl, the CLI, a vendor dashboard or
 
 ## 25. One workspace, mirrored (2026-12-24)
 
-**Status: the person's direction, 2026-12-24; design only.** Their words: "the idea for sideboard is that agents, orchestrators and workspaces are neither local or cloud, the chats and workspaces are mirrors and the tooling changes per interface. The cloud really only leads when the makebook is offline". The rules are stated [at the top](#the-model-one-workspace-mirrored). This section is the mechanism. The runner is built (§26.1). Nothing else here is. It replaces the New workspace choice of This Mac or Cloud, the Where grouping and cloud by default, all decided earlier the same day. **Amended by the person 2026-12-25:** each project says where its files live, with a choice per workspace (§25.9). The rest of §25 describes a mirrored workspace.
+**Status: the person's direction, 2026-12-24; design only.** Their words: "the idea for sideboard is that agents, orchestrators and workspaces are neither local or cloud, the chats and workspaces are mirrors and the tooling changes per interface. The cloud really only leads when the makebook is offline". The rules are stated [at the top](#the-model-one-workspace-mirrored). This section is the mechanism. The runner is built (§26.1). Nothing else here is. It replaces the New workspace choice of This Mac or Cloud, the Where grouping and cloud by default, all decided earlier the same day. **Amended by the person 2026-12-25:** a project says who leads when the Mac and the cloud are both up (§25.9). There is still one file model.
 
 **What exists where.**
 
@@ -4290,7 +4290,7 @@ The agent never works around the run with flyctl, the CLI, a vendor dashboard or
 
 - **The cloud host holds the cloud's durable copy.** A workspace machine is built from it when the cloud has to run something, and can be destroyed after. Reasons: a write to a stopped Sprite wakes it and bills; a Mac can have many workspaces (135 on the one measured) against `max_machines` 10; the host is always on.
 - **The host runs no git and reads no repo.** It stores bundles, session bytes and records, encrypted like the vault (§6.1), and passes them on.
-- **What is mirrored:** every open chat and workspace of every project the cloud can reach (the GitHub App is installed on its repo), once there is a host. Each project has one setting, **where its files live** (§25.9). New projects default to **Mirrored** (decided 2026-12-25; on-by-default was to confirm). Until F11 the setting is one switch, **Keep on this Mac**, off by default. Archiving removes the cloud copy.
+- **What is mirrored:** every open chat and workspace of every project the cloud can reach (the GitHub App is installed on its repo), once there is a host. A project can be **kept on this Mac**: a privacy choice, not the default (§25.9; until F11 it is a switch, off by default). Mirroring by default was to confirm, and is decided with Mac leads as the default (2026-12-25). Archiving removes the cloud copy.
 - **Not mirrored:** a Cowboy chat's files (it works in the main checkout, which other workspaces branch from), and a project with no GitHub repo the cloud can clone. Their chats and names are mirrored; only the Mac runs them.
 - **More than one Mac:** §25.8.
 
@@ -4480,7 +4480,7 @@ Tested on macOS against a fake model server, with scratch config directories. **
 
 **Going offline is the normal case.** The person: "My macbooks go offline a lot as I carry them around". So takeover is **automatic**, and the Mac makes that safe by stopping itself first.
 
-**Leading is per workspace** (its chats share one checkout): one Mac or the cloud, recorded on the cloud host with a number that rises at each handover. The host refuses anything carrying an old number. Each Mac sends one heartbeat for all the workspaces it leads.
+**Leading is per workspace** (its chats share one checkout): one Mac or the cloud, recorded on the cloud host with a number that rises at each handover. Which of the two gets it while both are up is the person's preference (§25.9). The takeover rules below are for a workspace a Mac leads. The host refuses anything carrying an old number. Each Mac sends one heartbeat for all the workspaces it leads.
 
 **The Mac fences itself.** A watchdog, a process of its own, sends the heartbeat and owns the timer, so a crashed or hung app does not leave agents running. When it has had no answer for **3 minutes**, counted from when the last answered heartbeat was sent, it **pauses** the turns the cloud could continue. The host takes them over after **5 minutes** without a heartbeat, counted from when the last one arrived. The Mac's clock therefore always runs out first. Only elapsed time is compared, never one machine's clock with another's.
 
@@ -4561,7 +4561,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 - **What a script sees:** `SIDEBOARD_WORKSPACE_PATH`, `SIDEBOARD_PORT` and `SIDEBOARD_PORT_<n>`, the project's released keys (§2.5), and the files of §25.5. `SIDEBOARD_ROOT_PATH` and `CONDUCTOR_ROOT_PATH` point at a directory holding those files, so `cp "$SIDEBOARD_ROOT_PATH/.env" .env` still works. No Claude or ChatGPT sign-in.
 - **Limits that differ from the Mac:** scripts run as `agent` with no `sudo`, with the open web and blocked private addresses of §2.5.
 - **`scripts.archive` runs on the Mac**, where archiving happens. Destroying a cloud copy runs no script.
-- **Port forwarding to the Mac is dropped:** while a Mac leads it runs the scripts itself, and in Cloud mode it pulls the files first (§25.9). A private preview link for a web dev server in the cloud is open. A preview for the phone is not designed.
+- **Port forwarding to the Mac is dropped:** while the Mac is online it runs the scripts itself, from the mirrored files (§25.9). A private preview link for a web dev server in the cloud is open. A preview for the phone is not designed.
 
 ### 25.5 Env files: all, except two kinds of token
 
@@ -4593,9 +4593,8 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 
 - **One list.** No This Mac | Cloud toggle, no Where menu item, no Local or Cloud grouping, and no separate Cloud workspaces section in Needs you: a question from a cloud turn is on its chat like any other.
 - A chat says where it is running when that is not this Mac: **Running in your cloud**, or the other Mac's name, and after a handback, **files as of 14:05** where it matters.
-- `create_workspace` takes `files`, not `host` (§25.9).
-- **Where the files live** is in the project's settings and in New workspace. With no host, none of this shows and nothing changes.
-- A Cloud workspace says so on its row, with **Pull to this Mac**.
+- `create_workspace` takes no `host`.
+- **Who leads** is in the project's settings and in New workspace (§25.9). With no host, none of this shows and nothing changes.
 - A workspace started from the phone while the Mac was off appears in the list when it returns, and the Mac builds its worktree from the mirror.
 
 **What it costs.** Compute is only the turns run while the Mac is away (§21.14: about $0.08 a working hour). Mirroring itself wakes no workspace machine.
@@ -4623,7 +4622,7 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 **Design.**
 - **One list, from the mirror**, the same with the Mac on or off, under the Mac's projects. The **Cloud** chip goes.
 - **A chat:** the whole transcript, send, Stop, answer. It goes to whichever side leads.
-- **New workspace with the Mac off:** made on the cloud side, from the default branch or a typed one, with any harness the cloud runs (§27.3). It takes the project's mode (§25.9): a mirrored one reaches the Mac when it returns, a cloud one stays in the cloud. A kept project is not offered. Picking a PR, branch or issue still needs the Mac.
+- **New workspace with the Mac off:** made on the cloud side, from the default branch or a typed one, with any harness the cloud runs (§27.3). It reaches the Mac when it returns, and the project's preference applies from then (§25.9). A project kept on this Mac is not offered. Picking a PR, branch or issue still needs the Mac.
 - **Needs you:** workspace questions with the rest.
 
 **A workspace made from the phone has no per-machine spend limit until the Mac sets one** (§21.9). The monthly budget and machine count still apply.
@@ -4642,7 +4641,7 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 | C8 | Ready to work alone: the enrolment offer, the changed-key message, saved rows | Enrolled once, the phone reconnects and lists with the Mac off; an unsealed reply pins nothing; a changed host key is refused; Lock and removal clear the cache |
 | C9 | The mirrored list | Same list with the Mac on and off, no duplicates; offline is cached and marked |
 | C10 | The chat | Read, send, Stop and answer with the Mac off; opening wakes nothing; an offline message arrives once |
-| C11 | Create from the phone | With the Mac off, each shipped harness starts and gets the first message once; the project's mode is used and a kept project is not offered; on return the Mac sets the spend limit, and builds the worktree of a mirrored one |
+| C11 | Create from the phone | With the Mac off, each shipped harness starts and gets the first message once; on return the Mac builds the worktree and sets the spend limit, and takes the lead only where Mac leads (§25.9) |
 | C12 | Questions in Needs you | Appear and count with the Mac off; an answer reaches the turn; a second device sees who answered |
 
 **As built (C8, "Ready to work alone").** The phone enrols once, then lists its cloud host's workspaces with the Mac off. The logic is in `apps/mobile/phone-cloud-core.ts`, with no React Native in it: storage, the keychain, random bytes and sockets are passed in by `phone-cloud.ts`, so `packages/core/src/cloud/phone-cloud-alone.test.ts` runs it against a real relay and cloud host, with the owner Mac signing over the real sealed channel and then stopped. No new protocol message, and nothing new is sent to the cloud.
@@ -4707,7 +4706,7 @@ The person wrote "macbooks". Any number of the person's Macs mirror through the 
 **The same work on each.** A project is matched by its GitHub repository, whatever folder it is in. Each Mac builds its own worktree from the mirror the first time the person opens the workspace there. A project with no GitHub repo stays on its own Mac.
 
 **Which leads.** Per workspace (§25.3), and it **follows the person**:
-- Sending a message, pressing Run or **Work here** on a Mac takes the lead there, at once if the workspace is idle.
+- Sending a message, pressing Run or **Work here** on a Mac takes the lead there, at once if the workspace is idle. Where the cloud leads (§25.9), sending and Run do not; **Work here** does.
 - If a turn is running on another Mac or in the cloud, the message queues there. **Move here now** stops it and moves. If the other Mac is offline, the new one waits out the same 5 minutes the cloud does, or **Take it now anyway**, with the warning that both may then work.
 - **Decided by the person (2026-12-24): a second Mac takes over only when they actually use it, never on its own.** Automatic takeover goes only to the cloud. Opening or reading a workspace on another Mac does not move it; neither does a schedule, a wake or a follow-up. What is queued for a named Mac is run by that one only.
 
@@ -4727,48 +4726,54 @@ The person wrote "macbooks". Any number of the person's Macs mirror through the 
 
 **Once only.** Schedules and wakes are mirrored; the host grants each firing to one leader, and a Mac that is offline does not fire for a mirrored chat. There is one mirrored Lead, led like any chat by where the person writes from. When a second Mac joins, its old Lead chats stay as ordinary chats. A workspace that goes away is removed from every Mac (§25.1, R2).
 
-### 25.9 Where the files live (decided by the person 2026-12-25)
+### 25.9 Who leads when both are up (decided by the person 2026-12-25)
 
-**Status: design only; lands with F11.** The three modes, the project default, the choice per workspace, the default of Mirrored and the run sides are **decided**. A line marked **proposed** is this design's reading and is not decided.
+**Status: design only; lands with F11.** There is one file model, the mirror above, and F12's **Keep on this Mac**. A project also says who leads when the Mac and the cloud are both up. The three choices, the default, the choice per workspace, the run sides and the handover at a turn boundary are **decided**. A line marked **proposed** is this design's reading and is not decided.
 
-| Mode | Where files live | For |
-|---|---|---|
-| **Kept on this Mac** (`mac`) | The Mac only. Nothing is sent to the cloud | Private projects. F12's **Keep on this Mac** is this mode |
-| **Mirrored** (`mirrored`) | The Mac and the cloud. The Mac leads while awake, and the cloud continues while the lid is closed (F11) | Games, Electron, phone apps: anything an agent makes and then runs on the Mac to test |
-| **Cloud** (`cloud`) | The cloud only. The Mac and the phone are windows, and files are pulled to the Mac on request | Web apps, backends, libraries. Tests and previews run on Linux |
+| Choice | Where agents run | Files | For |
+|---|---|---|---|
+| **Mac leads** (the default) | On the Mac while it is awake. The cloud continues when it is offline (F11) | Mirrored | Games, Electron, phone apps: what an agent makes and then runs on the Mac to test |
+| **Cloud leads** | In the cloud, even with the Mac awake. This frees the Mac's CPU and battery | Mirrored, so the app or a Mac-only tool can be run on the Mac at any time | Work that does not need the Mac to run |
+| **Keep on this Mac** | On the Mac only | Nothing goes to the cloud | Private projects |
 
-**Why.** The person's most important flow is an agent making something, a video game for example, then installing and running it through `.sideboard/settings.toml` to test it. That needs the Mac's screen, GPU and macOS. An agent needs the internet for its model anyway, so a project that does not need the Mac is simpler cloud only. Orca keeps files only on a remote SSH host.
+**Why.** The person's most important flow is an agent making something, a video game for example, then installing and running it through `.sideboard/settings.toml` to test it. That needs the Mac's screen, GPU and macOS, so the files are on the Mac and Mac leads is the default.
 
-**Where the setting lives.**
-- **Project settings** hold the default. **New workspace** can choose another mode for that one workspace, and the workspace records it.
+**Considered and rejected (2026-12-25): three file modes** (kept on the Mac, mirrored, cloud only with files pulled down on request). The person chose a preference for who leads, because:
+- it does not make them think about where files live: workspaces are neither local nor cloud;
+- there is no second file model, and no mode switch that could lose work;
+- the tests are not tripled;
+- F11 already records the leader per workspace, so this is a default for that record, not a new mechanism.
+
+**Where it lives.**
+- **Project settings** hold it, and the default is **Mac leads**. **New workspace** can choose otherwise for that one workspace.
 - It is in Sideboard's own store on the Mac, **never in the repo**: a committed file, or a cloud agent, must not be able to change it.
-- The host is told each project's mode with the list it already gets, so the phone has it with the Mac off. Of a kept project it is told nothing.
-- `create_workspace` takes `files`, with the three values above, in place of `host`. Left out, it is the project's mode.
-- **Proposed:** only the person, on a Mac, can move something out of **Kept**. An agent, an outside assistant and the phone can't, by choosing a mode or by changing the setting. In a project that is not kept they may choose any mode, since Mirrored and Cloud send the same things and Kept sends nothing.
-- A kept project can have a workspace that is not kept, by the person's choice at creation. **Proposed:** New workspace says what will go up before it is made. That workspace and the project's name go, and nothing else of the project.
+- F12's **Keep on this Mac** switch becomes the third choice. Every other existing project is Mac leads, which is what F11 does without a preference.
+- **Proposed:** a workspace can be kept on the Mac by its own choice, but none of a kept project's can be sent. Keep stays the project's privacy switch, as F12 built it (T15).
+- **Proposed:** today's `host=cloud` workspaces count as Cloud leads. `create_workspace` still takes no `host`; it can take `leads` (`mac` or `cloud`).
 
-**Defaults and existing work.**
-- A new project is **Mirrored**.
-- F12's **Keep on this Mac** becomes **Kept on this Mac**. Every other existing project is Mirrored, which is what F12 does with it today.
-- **Mirrored still sends nothing until the person says so** (F12's **Start copying**, per host). With no host, or before the yes, a workspace behaves as kept and nothing changes.
-- **What can't be mirrored or cloud** stays on the Mac and says why: no GitHub repo, no GitHub App on it, or a Cowboy chat (§25). A Cloud workspace also needs a harness that has shipped in the cloud (§27.3) and a sign-in for it. If Cloud can't be had, New workspace says so and makes nothing: it does not fall back on its own.
+**On F11's leader record.**
+- The record (§25.3) stays as it is: one leader per workspace and a number that rises at each handover. The preference is kept with it and says where the lead goes when both are up.
+- **Mac leads** is §25.3 as written: takeover when the Mac goes quiet, and handback when the turn has finished and the Mac has been connected 30 s.
+- **Cloud leads:** the record names the cloud while the Mac is up too. A reconnecting Mac is not handed the lead. There is nothing to take over, so those turns need no watchdog or pause, and a Mac going offline changes nothing.
+- **Sending a message** from the Mac runs it in the cloud, and **Run** runs a script on the Mac from the mirrored files. Neither moves the lead. **Proposed:** **Work here** moves it by setting that workspace to Mac leads.
+- **Proposed:** where the cloud can't run a workspace (no GitHub repo or App, a Cowboy chat, a harness not shipped there, no sign-in for it, or before the person's **Start copying**), the Mac leads and the chat says why. Where it can but can't now (budget stop, host down), the message waits, and the person can use **Work here**.
+- **Proposed:** §25.3's holds go by whether the Mac is silent (T14d), not by the preference. With the Mac connected, a cloud turn has the ordinary cloud rules.
+- A cloud turn counts against `max_running` (3 by default) and the budget (§25.3), so Cloud leads meets both with the Mac awake.
 
-**With the other slices.**
+**Files where the cloud leads.**
+- The cloud sends to the Mac as in §25.1. **Proposed:** the Mac applies them at the end of each turn, and before **Run**, so nothing is applied during a turn (T19a). The Mac's copy says "files as of 14:05".
+- Held paths are held as on any apply, `.sideboard/` included. **Run** uses the Mac's version until the person releases them.
+- Edits made on the Mac are kept and merged when it takes the lead (§25.8). **Proposed:** a message sent from a Mac with such edits sends them up first, merged, so the agent sees them.
 
-| With | What the mode does |
-|---|---|
-| **F12** | Mirrored and Cloud workspaces are listed with the Mac off, and read (mirrored ones today, Cloud ones from C10). Kept ones send nothing, as built |
-| **F11** | Takeover is for Mirrored. A kept workspace is never taken over (§25.3, "Not fenced"). The cloud always leads a Cloud one: no watchdog, pause or handback. **F11 is what Mirrored needs to be real** |
-| **C11** | A chat made from the phone uses the project's mode (§25.7). With the Mac off a kept project is not offered |
-| **Today's `host=cloud` workspaces** | They become **Cloud** mode. The **Where** item and `host` become the mode choice. The phone's **Cloud** chip and the Cloud workspaces section of Needs you are still removed |
+**Changing it on a live workspace** is a handover at the next turn boundary, **never mid-turn**.
+- A running turn finishes where it is. The other side then takes the files and session, the number rises, and the next queued message runs there. Until then the chat says "Moves to the cloud after this turn", or "to this Mac".
+- The move needs the Mac and the host both reachable. Until then the old leader keeps it. If the Mac goes quiet meanwhile, §25.3 applies.
+- Running things do not move (§25.3): dev servers, tests, subagents and waits end with their side.
+- **To Keep on this Mac:** the Mac stops sending at once, as built. A running cloud turn finishes, what the cloud holds is applied, and the cloud copy is deleted (R2). What can't be applied is named and the person is asked, as at archive.
+- **From Keep on this Mac:** the person is told what goes up, then it is mirrored.
+- **Proposed:** a change to the project moves the workspaces without their own choice, each at its own boundary. A change to Keep brings back every one of them.
 
-**Cloud mode.**
-- Turns follow the rules of today's cloud workspaces. **Proposed:** §25.3's extra holds after a silent takeover do not apply, since there is no takeover.
-- Chats are read and sent from the Mac and the phone (C2, C10).
-- **Proposed:** the machine sends snapshots and sessions to the host as any leading side does (§25.1). A pull then wakes nothing, and unpushed work survives a lost machine. Without this the machine's disk is the only copy.
-- **Pull to this Mac** builds the worktree the first time and updates it after. It is **one way**, with F14's snapshot code: nothing done in that folder goes back up. **Proposed:** if the folder changed since the last pull, it names the files and asks before replacing them, and Undo restores them (§25.1).
-- The held paths of §25.1 are held on a pull as on any apply, `.sideboard/` included. Run uses the Mac's version until the person releases them.
-- What needs the Mac (§26.4) is not available to the agent even while the Mac is awake. It leaves a note (§25.3).
+**The phone.** A chat created with the Mac off starts in the cloud (C11), and the preference applies once both are up. **Proposed:** the phone offers no choice of its own.
 
 **Which side a script runs on.** Setup and run scripts in `.sideboard/settings.toml` say which side they run on. `local` is the Mac, the name the file already uses.
 
@@ -4780,38 +4785,13 @@ The person wrote "macbooks". Any number of the person's Macs mirror through the 
 | `scripts.setup` | Yes | Yes, unless there is a `scripts.setup_cloud` |
 | `scripts.setup_cloud` (**proposed** name): Linux setup | No | Yes |
 
-The cloud runs Linux setup and tests. The Mac runs what needs the Mac.
+The cloud runs Linux setup and tests. A Mac-only script runs on the Mac.
 
-| When | What happens to **run and test** |
-|---|---|
-| Mirrored, the Mac leading | The agent runs on the Mac and runs it, as today |
-| Mirrored, the Mac off | The cloud agent is told the app can't run there. It leaves "run and test" as a note for the Mac, which waits in Needs you (§25.3) |
-| Cloud | The person presses **Run** on the Mac. It pulls the files, runs setup if needed, then the script |
-
-**Open: a private preview link for a web dev server in the cloud.** There is no port forwarding today. Until there is a link, the person sees a web app in Cloud mode by pressing Run on the Mac, which pulls it and runs it there.
-
-**Changing modes.** A workspace's mode can be changed later, and so can a project's default.
-
-| From → to | What moves | Before it counts |
-|---|---|---|
-| Kept → Mirrored | Chats, sessions, a file snapshot and env files go up (§25.5 leaves tokens out). The Mac keeps leading | The person is told what goes up |
-| Kept → Cloud | The same, then the cloud leads | The same. The Mac's folder stays as it was |
-| Mirrored → Cloud | A last snapshot goes up, then the cloud leads | The host has acknowledged it. The Mac's folder stays, and is updated only by a pull |
-| Cloud → Mirrored | Files and sessions come down, then the Mac leads | As a handback (§25.3): held paths and conflicts are shown |
-| Mirrored → Kept | What the cloud holds is applied, then the cloud copy is deleted (R2) | Anything that can't be applied is named, and the person is asked, as at archive |
-| Cloud → Kept | Everything comes down, then the cloud copy is deleted | The same |
-
-- **Refused while a turn runs** in that workspace, on either side. The person stops it or waits. Nothing is queued to change later.
-- A change that moves files needs the Mac and the host both reachable. It either finishes or leaves the old mode in place.
-- **Proposed:** mode changes are made on a Mac, not from the phone.
-- **Proposed:** changing a project's default moves the workspaces that follow it. Those with their own choice keep it, except that **changing the project to Kept brings back and deletes every one of them**, as the Keep switch does today. While any of them has a turn running, the change is refused and names it.
-- Deleting the cloud copy does not recall what a model vendor or a web page was already sent.
+**Run and test from the cloud.** Where the cloud leads, or the Mac is off, the cloud agent is told the app can't run there. It leaves "run and test" for the Mac as a note (§25.3), which waits in Needs you until the Mac is available and the person taps **Run**. **Proposed:** that turn runs on the Mac, and the lead goes back to the cloud when it ends.
 
 **Open.**
-- The private preview link, above.
-- With more than one Mac (§25.8): whether a project's mode is one setting for all of them or, like Keep today, each Mac's own.
-- Whether a run script with `preview = "window"` and no `available_in` should count as Mac only.
-- If the stop/go checkpoint after F11 says stop (§26.5), Mirrored is withdrawn and agents run in the cloud: that is Cloud mode, and the default is decided again.
+- A private preview link for a web dev server in the cloud. There is no port forwarding today, so the person runs it on the Mac from the mirrored files.
+- With more than one Mac (§25.8): whether the preference is one for all of them or, like Keep today, each Mac's own.
 
 ## 26. The cloud side (2026-12-24)
 
@@ -4879,8 +4859,8 @@ Kept as they were:
 | F15 | **Session mirror** (§25.2) and the chat record: append-only upload, install, `--cd`, the fallback | With the fake model server, Claude and Codex (the others in H1 to H5): resume across paths and pinned versions both ways; a changed prefix is refused; diverged sessions are not merged; a failed resume seeds from history. Runs in CI |
 | F12 | **The mirror store on the host** and the one list (was: the offline directory) | With a fake host and the Mac stopped, the phone lists and reads every mirrored chat; a project kept on this Mac sends nothing (canary); nothing is readable on the host's disk; archive and Lock delete; with no host, nothing is sent |
 | F2 | Sideboard tools, asks, permission prompts, attention | As before: each raises Needs you and the answer continues the turn; the agent cannot answer them |
-| F11 | **Who leads**, per workspace, every mirrored chat (was: the Lead only): the watchdog, pause and resume, automatic takeover | With a fake host. A drop under 3 minutes moves nothing; at 3 the whole process tree is paused and at 5 the cloud continues; the Mac never resumes on an old number; a crashed app is still fenced; a host that was cut off itself takes nothing over; sleep and quit continue; an interrupted merge, send or post is not repeated; after a silent takeover a plain push and opening a PR go ahead, and a forced push, a merge, a comment and a close do not; histories join once; returning applies files and session before anything runs |
-| F11 | **Where the files live** (§25.9), landing with it: the project default, the choice per workspace, changing modes, Cloud mode's one-way pull | A new project is Mirrored; an F12 Keep is Kept; a kept project sends nothing (canary), and no tool, phone or assistant can move it out; a Cloud workspace is never paused or handed back; a pull sends nothing up, holds the held paths and does not silently replace a changed file; a change is refused while a turn runs; to Kept leaves no cloud copy |
+| F11 | **Who leads**, per workspace, every chat (was: the Lead only): the watchdog, pause and resume, automatic takeover | With a fake host. A drop under 3 minutes moves nothing; at 3 the whole process tree is paused and at 5 the cloud continues; the Mac never resumes on an old number; a crashed app is still fenced; a host that was cut off itself takes nothing over; sleep and quit continue; an interrupted merge, send or post is not repeated; after a silent takeover a plain push and opening a PR go ahead, and a forced push, a merge, a comment and a close do not; histories join once; returning applies files and session before anything runs |
+| F11 | **Who leads when both are up** (§25.9), landing with it: the project preference, the choice per workspace, the handover on a change | With no preference set the Mac leads; where the cloud leads, a reconnect, a send and **Run** leave the lead there and nothing is applied during a turn; a change never interrupts a turn and takes effect after it; to Keep leaves no cloud copy; a kept project sends nothing (canary) |
 | F18 | **A second Mac** (§25.8) | Added only with approval on an enrolled Mac; one leader per workspace; a stale snapshot never replaces the current one; an offline Mac's work is merged, not lost; a Mac-only tool names the Mac that has it; removal reaches every Mac; an idle second Mac never takes a workspace by itself |
 | F16 | Same agent both sides: instructions, memory, skills, compaction, playbook, brief | The same chat moved twice keeps its instructions and compacts; no hook or settings file is sent |
 | F17 | Schedules and follow-ups with the Mac off | Each fires once, on one side |
@@ -4904,12 +4884,12 @@ Kept as they were:
 - **A file too large to snapshot at the same path** makes the release fail with git's "would be overwritten". Moving the file aside works.
 - **A cloud workspace takes a committed file at a path it ignores** (`hold: false`): what it ignores there is its own build output, nobody there could release it, and HEAD could not follow. The Mac's committed file replaces it. One the Mac has not committed is still held.
 
-**Order.** F14 and F15 first, side by side (with H0, §27.3): they need no cloud and prove the two hard mechanisms. Then **C8, F12, C9, C10**: the person can see everything from the phone with the Mac off. Then F2, C4, C5, then **F11**, which is the point of the model, with C2, C11, C12. **Where the files live** (§25.9) lands with F11, since that is when Mirrored becomes real; Cloud mode's window on the Mac is C2's. The per-side scripts go with C5 (setup, before F11) and C6 (run, after the checkpoint). Then the **stop/go checkpoint** below, and only on a go: F18 (F11 already records the leader per workspace), H1, H2, H4, H3, H5 (§27.3), F16, F9, F3, F4, F6, F5, F17, C6. Open web egress (§2.5) is a separate change, already under way. SL2, SL3, M2 and #688 go on alongside and must be in before F11. S5 before the person turns mirroring on for real work, with one real run in which the Mac sleeps partway through a turn and the work comes back.
+**Order.** F14 and F15 first, side by side (with H0, §27.3): they need no cloud and prove the two hard mechanisms. Then **C8, F12, C9, C10**: the person can see everything from the phone with the Mac off. Then F2, C4, C5, then **F11**, which is the point of the model, with C2, C11, C12. **Who leads when both are up** (§25.9) lands with F11, since it is a default for the record F11 keeps. The per-side scripts go with C5 (setup, before F11) and C6 (run, after the checkpoint). Then the **stop/go checkpoint** below, and only on a go: F18 (F11 already records the leader per workspace), H1, H2, H4, H3, H5 (§27.3), F16, F9, F3, F4, F6, F5, F17, C6. Open web egress (§2.5) is a separate change, already under way. SL2, SL3, M2 and #688 go on alongside and must be in before F11. S5 before the person turns mirroring on for real work, with one real run in which the Mac sleeps partway through a turn and the work comes back.
 
 **Stop/go checkpoint after F11. Decided by the person (2026-12-24).** Right after F11, and before anything later in the order (F18, H1–H5, F16, F9, F3, F4, F6, F5, F17, C6), run one real test on the owner's Mac and their own Fly: start a task, close the lid mid-turn, and check that the cloud continues within the takeover time (§25.3) and that the work comes back to the Mac intact when it reopens: files and session, with no edit lost or duplicated.
 
 - **Go:** continue the order.
-- **Stop:** if it is still fragile after about two rounds of fixes, fall back to "agents always run in the cloud; the Mac is a window and runs Mac-only tools on request". The fallback keeps F14, F15, H0, F12 and the cloud host, so little of what is built by then is wasted. It is Cloud mode for every project that is not kept (§25.9).
+- **Stop:** if it is still fragile after about two rounds of fixes, fall back to "agents always run in the cloud; the Mac is a window and runs Mac-only tools on request". The fallback keeps F14, F15, H0, F12 and the cloud host, so little of what is built by then is wasted. It is Cloud leads (§25.9) for every project that is not kept, and the default is then decided again.
 - **Why:** the mirror's hard parts (two writers, fencing, merging edits) are where it can fail. This checks them before the rest of the plan builds on them.
 
 **What the model removes, and what is wasted.**
@@ -4917,7 +4897,7 @@ Kept as they were:
 | Gone | State |
 |---|---|
 | C1 (This Mac \| Cloud), C3's Where grouping, F13 and its gate (cloud by default), F10 (cloud to Mac), F8 (terminals), C7 (archive script on a machine), S2c and §20's fork | **Never built** |
-| From #685 and before: the **Where** item in New workspace, `create-in-cloud.ts`, the `host` option of `create_workspace`, the phone's **Cloud** chip, the Cloud workspaces section of Needs you | **Built.** The **Where** item and `host` become the mode choice of §25.9 (2026-12-25), and the create operation under them makes Cloud workspaces and work started while the Mac is off. The chip and the section are still to be removed |
+| From #685 and before: the **Where** item in New workspace, `create-in-cloud.ts`, the `host` option of `create_workspace`, the phone's **Cloud** chip, the Cloud workspaces section of Needs you | **Built, and to be removed:** a few hundred lines of UI. The create operation under them stays, for work started while the Mac is off |
 | F1's chat records on the workspace disk as the only copy | **Built and kept;** they become one copy of the mirrored chat |
 | Cloud host, vault, broker, pool, budgets, pairing (S1–S3b, SP-a to SP-e), pinned CLIs and launch (SL0, SL1), #687 | **All kept** |
 | In progress: #688 (GitHub App), #691, #692, #693 (partial replies) | **All still needed**, #688 and #693 more than before |
@@ -4938,7 +4918,7 @@ The earlier question of whether the Lead should simply live in the cloud is clos
 
 ### 26.7 While the Mac is off
 
-The person: "the cloud host should be aware of the local workspaces so they will still be shown when connecting from a phone, just seen as offline." The mirror does this and more (F12): every mirrored workspace is listed with its state, and can be read and continued. **This drops two limits decided for the earlier directory:** transcripts were not included, and nothing ran until the Mac returned. Both follow from "chats and workspaces are mirrors"; **to confirm.** What is kept: a project **kept on this Mac** shows nothing (but a workspace the person moved out of it, §25.9); a signed message queued for the Mac (§25.3) is still how to reach a chat only the Mac can run. Assistants and cloud workspace agents never read the list.
+The person: "the cloud host should be aware of the local workspaces so they will still be shown when connecting from a phone, just seen as offline." The mirror does this and more (F12): every mirrored workspace is listed with its state, and can be read and continued. **This drops two limits decided for the earlier directory:** transcripts were not included, and nothing ran until the Mac returned. Both follow from "chats and workspaces are mirrors"; **to confirm.** What is kept: a project **kept on this Mac** shows nothing; a signed message queued for the Mac (§25.3) is still how to reach a chat only the Mac can run. Assistants and cloud workspace agents never read the list.
 
 ### 26.8 The cloud MCP: outside assistants and shared connectors
 
@@ -4983,6 +4963,8 @@ The person: connectors "should just be shared". So:
 
 ### 26.9 What the mirror changes for safety
 
+**Cloud leads (§25.9, decided 2026-12-25) means agents run in the cloud while the Mac is awake.** It adds no exposure beyond Mirrored, which already sends everything (T19). More turns run on the cloud side, under the same rows below.
+
 Added to §2.2's table. **T12d ("local content never reaches the cloud") is reversed by the model** for every mirrored project. §16's S2 check 38 stays true as built until F12 ships, and then applies to a project kept on this Mac and to a stack with no mirroring. Its test changes only when the person confirms.
 
 **As built (F12, §25.7).** Chats and agent sessions go up; files and env files do not yet. Of T19's limits: encrypted at rest under a key of its own, Keep on this Mac, Lock deletes (Remove cloud destroys the volume), tokens starred out of chats and sessions, and nothing before the person presses Start copying. S2 check 38 and its test are unchanged: that stack has not started copying. T19b–T19e are about what comes back to the Mac, and nothing comes back yet. **The host decides what is reachable:** the Mac believes its `status`, so a compromised host can widen the copy to any project with a GitHub remote that is not kept, never to a kept one or one without a remote. The card lists what is copied, and says each project once, the first time it is sent (`mirror-told.json`), so a wider list shows; nothing asks again before it goes. **Not settled:** a handback over starred bytes (F11); whether a compromised host's false list or transcript needs signing by the Mac (today a device believes the pinned host, as for cloud rows).
@@ -4996,9 +4978,6 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 | **T4** (§2.2) Planted text sends out what a cloud turn can read, mirrored files included | Private addresses blocked; every host audited; vendor revocation | **Accepted (decided 2026-12-24):** the web is open |
 | **T19d** Two sides write at once | The lease and the Mac's own pause (§25.3); divergence is kept and merged | What gets past the fence (§25.3); a silent Mac and the cloud can both act on what is not held, pushing and opening a PR included (decided) |
 | **T19e** Someone adds their own Mac to the stack, and gets the work and the sign-ins' use | Approval with a matching code on an enrolled Mac; listed with Remove; Lock | A Mac already in can add another |
-| **T19f** Cloud mode: the host and the Fly account hold everything, as for Mirrored (files, chats, sessions, env), and the cloud's copy is the current one | As T19: encrypted on the host, the same token rules, Lock and Remove, nothing before the yes | As T19. The workspace's disk holds the files in the clear while it exists |
-| **T19g** Pull, then Run: code a cloud turn wrote runs on the Mac | Only on the person's tap; held paths; one way, so nothing on the Mac goes up; the pull is undoable | **Ordinary source files run with no review**, as T19a. Undo restores files, not what a script did |
-| **T19h** Something other than the person sends a private project up: planted text through an agent's tool call, an outside assistant, the phone, or a committed file | The setting is in Sideboard's store on the Mac, never in the repo; leaving Kept is the person's act on a Mac (proposed, §25.9) | An agent on the Mac has a shell, so it can edit that store or push the code elsewhere, as today |
 
 ## 27. Every supported harness (2026-12-24)
 
