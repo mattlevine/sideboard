@@ -75,7 +75,8 @@ export function requestFingerprint(server: FakeModelServer): { requests: number;
     tools: digest(JSON.stringify((body.tools ?? []).map((t) => t.name))),
     system: digest(steady(JSON.stringify(body.system))),
     turns: digest(JSON.stringify(first.turns)),
-    body: digest(steady(JSON.stringify({ ...body, metadata: undefined }))),
+    // In full, not hashed: a mismatch then prints which lines of the request differ.
+    body: steady(JSON.stringify({ ...body, metadata: undefined }, null, 2)),
   };
 }
 

@@ -9,7 +9,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
   return () => void ipcRenderer.removeListener(channel, handler);
 }
 
-type CloudKeys = 'listRemoteCloudHosts' | 'getCloudStatus' | 'onCloudChanged' | 'listCloudCandidates' | 'approveCloudHost' | 'createCloudWorkspace' | 'confirmCloudOnly' | 'answerCloudMcpAsk' | 'getCloudMcpPolicy' | 'setCloudMcpPolicy' | 'listCloudRows' | 'answerCloudAsk' | 'lockMyCloud' | 'listCloudClients' | 'removeCloudClient' | 'listCloudSecrets' | 'revokeCloudSecret' | 'getCloudStack' | 'getCloudAssistants' | 'setCloudAssistants' | 'revokeCloudAssistant' | 'getCloudGithubApp' | 'createCloudGithubApp' | 'removeCloudGithubApp';
+type CloudKeys = 'listRemoteCloudHosts' | 'getCloudStatus' | 'onCloudChanged' | 'listCloudCandidates' | 'approveCloudHost' | 'createCloudWorkspace' | 'confirmCloudOnly' | 'answerCloudMcpAsk' | 'getCloudMcpPolicy' | 'setCloudMcpPolicy' | 'listCloudRows' | 'answerCloudAsk' | 'lockMyCloud' | 'listCloudClients' | 'removeCloudClient' | 'listCloudSecrets' | 'revokeCloudSecret' | 'getCloudStack' | 'getCloudAssistants' | 'setCloudAssistants' | 'revokeCloudAssistant' | 'getCloudGithubApp' | 'createCloudGithubApp' | 'removeCloudGithubApp' | 'getCloudMirror' | 'setCloudMirror';
 
 export const cloudApi: Pick<IpcApi, CloudKeys> = {
   listRemoteCloudHosts: () => ipcRenderer.invoke('listRemoteCloudHosts'),
@@ -33,6 +33,8 @@ export const cloudApi: Pick<IpcApi, CloudKeys> = {
   listCloudSecrets: () => ipcRenderer.invoke('listCloudSecrets'),
   revokeCloudSecret: (id, version) => ipcRenderer.invoke('revokeCloudSecret', id, version),
   getCloudStack: () => ipcRenderer.invoke('getCloudStack'),
+  getCloudMirror: () => ipcRenderer.invoke('getCloudMirror'),
+  setCloudMirror: (change) => ipcRenderer.invoke('setCloudMirror', change),
   getCloudAssistants: () => ipcRenderer.invoke('getCloudAssistants'),
   setCloudAssistants: (change) => ipcRenderer.invoke('setCloudAssistants', change),
   revokeCloudAssistant: (grantId) => ipcRenderer.invoke('revokeCloudAssistant', grantId),

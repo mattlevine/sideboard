@@ -14,7 +14,7 @@ export { startCloudHostFromEnv } from './cloud/host/serve-cloud.js';
 export type { CloudServeHandle } from './cloud/host/serve-cloud.js';
 export { MacCloudAgent } from './cloud/mac-agent.js';
 export { cloudStackView } from './cloud/mac-agent.js';
-export type { CloudCandidate, CloudStackView, MacCloudStatus } from './cloud/mac-agent.js';
+export type { CloudCandidate, CloudMirrorView, CloudStackView, MacCloudStatus } from './cloud/mac-agent.js';
 export type { CloudMcpAsk, CloudNotice } from './cloud/client/mcp-asks.js';
 export type { CloudMcpPolicyChange, CloudMcpPolicyView, McpToolList, McpToolMark, McpWriteMode } from './cloud/mcp-item.js';
 export type { PolicyConfirmation } from './cloud/mcp-policy-widen.js';

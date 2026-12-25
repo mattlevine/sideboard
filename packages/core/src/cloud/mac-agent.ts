@@ -5,6 +5,8 @@ import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js'
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { NO_CLOUD_HOST } from './cloud-create.js';
 import { boardRows, processCloudRows } from './mac-rows.js';
+import { macMirror } from './mac-mirror-wiring.js';
+export type { CloudMirrorView } from './mac-mirror-wiring.js';
 import { type CloudRow } from './workspace-rows.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
@@ -65,6 +67,8 @@ export class MacCloudAgent {
   private readonly asks = new McpAskWatcher(() => this.client, () => this.changed());
   private unwatchMcp: (() => void) | null = null;
   private readonly pushes = new MacPushes({ client: () => this.client, dir: () => this.dir, candidates: () => this.candidates(), timeoutMs: () => this.opts.opTimeoutMs });
+  /** F12: what this Mac mirrors to the cloud host, and its Settings. */
+  readonly mirror = macMirror(() => this.client, () => this.dir);
   /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
   readonly github = macGithubApp(() => this.client, () => this.opts.openUrl);
 
@@ -197,6 +201,7 @@ export class MacCloudAgent {
         // The host restarted (an unset secret, a rotation, an upgrade): resume on our own.
         if (event.kind === 'host-online' && event.online) void this.reconnect();
         if (event.kind === 'forgotten') this.followForgotten();
+        if (event.kind === 'session-open') this.mirror.reset();
         this.changed();
       },
     });
@@ -243,6 +248,7 @@ export class MacCloudAgent {
     try {
       await c.catchUp().catch(() => undefined);
       await processCloudRows(c, { dir: this.dir }).catch(() => undefined);
+      void this.mirror.pass(); // on its own: a long upload does not hold the catch-up
     } finally {
       this.rowsBusy = false;
     }

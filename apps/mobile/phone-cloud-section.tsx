@@ -3,6 +3,7 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import { WAITING_FOR_APPROVAL_TEXT } from '../../packages/core/src/cloud/client/approval-view';
 import { cancelCloudEnroll, listPhoneCloudSecrets, lockFromPhone, phoneAssistants, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeAssistantFromPhone, revokeFromPhone } from './phone-cloud';
 import { PhoneCloudAsks } from './phone-cloud-asks-view';
+import { PhoneCloudMirrorList } from './phone-cloud-mirror-view';
 import { usePhoneCloud } from './phone-cloud-offer';
 import { offCloud, phoneCloudNoticeText, phoneCloudSectionRows, phoneCloudStatusText } from './phone-cloud-view';
 import { styles } from './styles';
@@ -14,7 +15,8 @@ import { styles } from './styles';
  * - approved but this phone not added: "Add this phone", which the owner Mac
  *   signs the next time this phone opens it;
  * - added: its cloud workspaces from the saved list, with the Mac on or off
- *   (marked when not connected), Lock my cloud, with the two results shown
+ *   (marked when not connected), the Mac's mirrored chats under their projects
+ *   (PhoneCloudMirrorList, F12), Lock my cloud, with the two results shown
  *   apart, and any `mcp-write` asks from cloud workspaces (PhoneCloudAsks, S3);
  * - a changed host key, a removal or a Lock says so (§25.7, C8).
  */
@@ -115,6 +117,7 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
                   </View>
                 ))
               : null}
+            {enrolled ? <PhoneCloudMirrorList relayUrl={relayUrl} sessionTokens={sessionTokens} view={view} /> : null}
           </View>
         );
       })}

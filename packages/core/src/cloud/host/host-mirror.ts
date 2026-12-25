@@ -1,0 +1,168 @@
+import { createHash } from 'node:crypto';
+import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
+import { CHAT_RECORD_FIELDS } from '../../mirror/chat-record.js';
+import type { ThreadMessage, ThreadStatus } from '../../types/thread.js';
+import { MIRROR_CHAT_ID, type MirrorChatEntry, type MirrorCommand, type MirrorHave, type MirrorListPage, type MirrorTranscript, type MirrorWorkspace } from '../mirror-wire.js';
+import { transcriptPage } from '../workspace/transcript-page.js';
+import { pageItems } from './host-journal.js';
+import { SessionCopies } from './host-mirror-session.js';
+import { hashName, type MirrorFiles } from './host-mirror-store.js';
+
+/**
+ * The host's copy of the Mac's workspaces and chats (docs/system/self-hosted-cloud.md
+ * §25.7, F12): the list, each chat's record, and its session files. The Mac
+ * says what is mirrored; a chat its list no longer names is deleted here
+ * (archived, deleted, or its project is now kept on this Mac). None of it goes
+ * into the journal, which is not encrypted.
+ */
+
+const MAX_WORKSPACES = 500;
+const MAX_CHATS = 2000;
+const MAX_MESSAGES = 20_000;
+const STATUSES: ThreadStatus[] = ['idle', 'queued', 'running', 'stopped', 'error', 'broken'];
+
+/** A command the host will not apply; its message goes to the Mac. */
+export class MirrorRefusal extends Error {}
+
+type Directory = { workspaces: MirrorWorkspace[]; at: number };
+type Record_ = { fields: Record<string, unknown>; messages: ThreadMessage[] };
+
+const text = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '');
+const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const dirOf = (chatId: string) => `c/${hashName(chatId)}`;
+
+/** Every chat a list names, however long it is: what it leaves out is deleted even when the list is refused. */
+function namedChats(raw: unknown): Set<string> {
+  if (!Array.isArray(raw)) throw new MirrorRefusal('not a mirror list');
+  return new Set(raw.flatMap((w: Partial<MirrorWorkspace>) => (Array.isArray(w?.chats) ? w.chats.flatMap((c: Partial<MirrorChatEntry>) => (typeof c?.chatId === 'string' ? [c.chatId] : [])) : [])));
+}
+
+/** The Mac's list, clipped to what a row holds. */
+function readDirectory(raw: unknown): MirrorWorkspace[] {
+  if (!Array.isArray(raw) || raw.length > MAX_WORKSPACES) throw new MirrorRefusal('not a mirror list');
+  let chats = 0;
+  return raw.map((w: Partial<MirrorWorkspace>) => {
+    const list = Array.isArray(w?.chats) ? w.chats : [];
+    chats += list.length;
+    if (chats > MAX_CHATS) throw new MirrorRefusal(`more than ${MAX_CHATS} chats`);
+    return {
+      id: text(w?.id, 64),
+      project: text(w?.project),
+      projectId: text(w?.projectId, 64),
+      title: text(w?.title),
+      branch: text(w?.branch),
+      chats: list.flatMap((c: Partial<MirrorChatEntry>) =>
+        typeof c?.chatId === 'string' && MIRROR_CHAT_ID.test(c.chatId)
+          ? [{ chatId: c.chatId, title: text(c.title), agent: text(c.agent, 20) as MirrorChatEntry['agent'], status: STATUSES.includes(c.status!) ? c.status! : 'idle', waits: c.waits === true, updatedAt: Number(c.updatedAt) || 0 }]
+          : [],
+      ),
+    };
+  });
+}
+
+export class HostMirror {
+  readonly sessions: SessionCopies;
+  private known: Directory | null = null;
+
+  constructor(
+    private readonly files: MirrorFiles,
+    audit: AuditFn,
+    private readonly now: () => number,
+  ) {
+    this.sessions = new SessionCopies(files, refusalAudit(audit));
+  }
+
+  directory(): Directory {
+    return (this.known ??= this.files.json<Directory>('directory') ?? { workspaces: [], at: 0 });
+  }
+
+  private chat(chatId: string): MirrorChatEntry | null {
+    for (const w of this.directory().workspaces) {
+      const chat = w.chats.find((c) => c.chatId === chatId);
+      if (chat) return chat;
+    }
+    return null;
+  }
+
+  private record(chatId: string): Record_ | null {
+    return this.files.json<Record_>(`${dirOf(chatId)}/record`);
+  }
+
+  private writeDirectory(directory: Directory): void {
+    this.files.writeJson('directory', directory, true);
+    this.known = directory;
+  }
+
+  /** Delete every chat not in `named`: its files, and its row in the list held. */
+  private forget(named: Set<string>): void {
+    const keep = new Set([...named].map(hashName));
+    for (const name of this.files.list('c')) {
+      if (keep.has(name)) continue;
+      this.sessions.drop(`c/${name}`);
+      this.files.remove(`c/${name}`);
+    }
+    const held = this.directory();
+    const workspaces = held.workspaces.map((w) => ({ ...w, chats: w.chats.filter((c) => named.has(c.chatId)) })).filter((w) => w.chats.length > 0);
+    if (JSON.stringify(workspaces) !== JSON.stringify(held.workspaces)) this.writeDirectory({ workspaces, at: held.at });
+  }
+
+  /** Removals first, whatever becomes of the new list: a full mirror, or a list over the limits, still lets go. */
+  private setDirectory(raw: unknown): void {
+    this.forget(namedChats(raw));
+    this.writeDirectory({ workspaces: readDirectory(raw), at: this.now() });
+  }
+
+  private have(chatId: string): MirrorHave {
+    const record = this.record(chatId);
+    const index = this.sessions.index(dirOf(chatId));
+    return {
+      fieldsHash: record ? sha(record.fields) : null,
+      messages: record?.messages.map(sha) ?? [],
+      session: index ? { harness: index.harness, sessionId: index.sessionId, files: Object.fromEntries(Object.entries(index.files).map(([p, f]) => [p, { size: f.size, sha256: f.sha256 }])) } : null,
+    };
+  }
+
+  /** One write from the Mac. Only a chat the list names is stored. */
+  async apply(command: MirrorCommand): Promise<unknown> {
+    if (command.cmd === 'directory') {
+      this.setDirectory(command.workspaces);
+      return null;
+    }
+    const chatId = String(command.chatId);
+    if (!this.chat(chatId)) throw new MirrorRefusal('that chat is not in the mirror list');
+    if (command.cmd === 'have') return this.have(chatId);
+    if (command.cmd === 'record') {
+      const held = this.record(chatId)?.messages ?? [];
+      if (!Number.isSafeInteger(command.from) || command.from < 0 || command.from > held.length) throw new MirrorRefusal('the chat record has a gap');
+      if (!Array.isArray(command.messages) || command.messages.some((m) => !m || typeof m.text !== 'string')) throw new MirrorRefusal('not a chat record');
+      const messages = [...held.slice(0, command.from), ...command.messages];
+      if (messages.length > MAX_MESSAGES) throw new MirrorRefusal(`more than ${MAX_MESSAGES} messages`);
+      const fields = Object.fromEntries(CHAT_RECORD_FIELDS.flatMap((f) => (command.fields?.[f] === undefined ? [] : [[f, command.fields[f]]])));
+      this.files.writeJson(`${dirOf(chatId)}/record`, { fields, messages });
+      return null;
+    }
+    if (command.cmd === 'chunk') {
+      if (command.harness !== 'claude' && command.harness !== 'codex') throw new MirrorRefusal('no session files for that agent');
+      const chunk = { path: String(command.path), offset: command.offset, bytes: Buffer.from(String(command.data), 'base64'), prefixSha256: String(command.prefixSha256) };
+      return this.sessions.accept(dirOf(chatId), command.harness, String(command.sessionId), chunk);
+    }
+    throw new MirrorRefusal('unknown mirror command');
+  }
+
+  /** One page of the list, under the frame caps. */
+  list(offset: number, macOnline: boolean): MirrorListPage {
+    const { workspaces, at } = this.directory();
+    const rows = workspaces.map((w) => ({ ...w, leader: 'mac' as const, macOnline, syncedAt: at }));
+    const start = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
+    const page = pageItems(rows.slice(start))[0] ?? [];
+    return { rows: page, next: start + page.length < rows.length ? start + page.length : null, macOnline };
+  }
+
+  /** One page of a chat, newest first, from the host's copy; null when it is not mirrored. */
+  page(chatId: string, before?: number): MirrorTranscript | null {
+    const chat = this.chat(chatId);
+    if (!chat) return null;
+    const { messages, more, from, status } = transcriptPage(this.record(chatId)?.messages ?? [], { status: chat.status, lastError: null }, before);
+    return { chatId, title: chat.title, messages, more, from, status };
+  }
+}

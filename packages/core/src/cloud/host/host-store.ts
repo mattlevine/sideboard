@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { openJsonWithKey, sealJsonWithKey } from '../../store/secure-file.js';
 import { generateSigningKeyPair, publicKeyFor, type SigningKeyPair } from '../keys.js';
 import { parseLogEntry, type LogEntry } from '../revocation-log.js';
@@ -92,7 +92,7 @@ export function vaultKeyId(key: Buffer): string {
   return createHash('sha256').update('sideboard-cloud/v1/vault-key-id\0').update(key).digest('hex').slice(0, 16);
 }
 
-const SEALED_FILES = ['identity.key', 'relay.key', 'relay-pending.key', 'vault.json'] as const;
+const SEALED_FILES = ['identity.key', 'relay.key', 'relay-pending.key', 'vault.json', 'mirror.key'] as const;
 
 export class CloudHostStore {
   private vaultKey: Buffer;
@@ -326,10 +326,30 @@ export class CloudHostStore {
     }
   }
 
-  /** Lock my cloud: the vault and every credential this host holds are deleted. */
+  /**
+   * The key the Mac's mirrored chats are encrypted with on this volume
+   * (host/host-mirror-store.ts). Its own key, sealed under the vault key like
+   * the vault, so a vault-key rotation re-encrypts one small file and Lock
+   * destroys the only way to read the copy.
+   */
+  mirrorKey(): Buffer {
+    const file = this.path('mirror.key');
+    if (existsSync(file)) return Buffer.from(openJsonWithKey<{ key: string }>(readFileSync(file, 'utf8'), this.vaultKey).key, 'base64');
+    const key = randomBytes(32);
+    this.put(file, sealJsonWithKey({ key: key.toString('base64') }, this.vaultKey));
+    return key;
+  }
+
+  /** A stopped host writes nothing (`close`). */
+  get stopped(): boolean {
+    return this.closed;
+  }
+
+  /** Lock my cloud: the vault, every credential this host holds, and its copy of the Mac's chats are deleted. */
   wipeSecrets(): void {
     if (!this.closed) {
-      for (const name of ['vault.json', 'relay.key', 'relay-pending.key']) rmSync(this.path(name), { force: true });
+      for (const name of ['vault.json', 'relay.key', 'relay-pending.key', 'mirror.key']) rmSync(this.path(name), { force: true });
+      rmSync(this.path('mirror'), { recursive: true, force: true });
       this.vaultChanged();
     }
   }

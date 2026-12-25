@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { CloudMirrorView } from '@sideboard-ai/core';
+import { useCloudStatus } from '../lib/cloud-status';
+import '../styles/cloud-assistants.css';
+
+/** What goes up, said before anything does (docs/system/self-hosted-cloud.md §25.7, T14). */
+export const MIRROR_NOTICE =
+  'Your open chats are copied to your cloud host, so your phone can read them while this Mac is off: messages, tool output and agent session files. ' +
+  'They can quote your code and anything a command printed, including secrets; only GitHub, Fly and Sprites tokens are starred out. ' +
+  'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +
+  'Archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
+
+export function mirrorStatusText(view: Pick<CloudMirrorView, 'stopping' | 'chats' | 'syncedAt' | 'error'>): string {
+  if (view.stopping) return 'Stopping: the copy is deleted when your cloud host is next reachable';
+  if (view.error) return `Not mirroring: ${view.error}`;
+  if (!view.syncedAt) return 'Waiting for your cloud host';
+  return `${view.chats} ${view.chats === 1 ? 'chat' : 'chats'} · last sent ${new Date(view.syncedAt).toLocaleTimeString()}`;
+}
+
+/**
+ * Which projects are copied, so that a list the host widened shows. Before the
+ * yes the host has been asked nothing, so it is every project that could go.
+ */
+export function mirrorProjectsText(view: Pick<CloudMirrorView, 'on' | 'projects'>): string {
+  const names = view.projects.filter((p) => !p.kept && (view.on ? p.reached : p.github)).map((p) => p.name);
+  if (view.on) return names.length ? `Copied to your cloud: ${names.join(', ')}.` : 'No project is being copied yet.';
+  return names.length ? `Start copying sends the open chats of these projects, if your GitHub App reaches them: ${names.join(', ')}.` : 'No project would be copied: none left has a GitHub remote.';
+}
+
+/**
+ * Settings → Cloud → Your chats (F12). Off until the person has read what is
+ * sent and started it. Each project has "Keep on this Mac": nothing of it, not
+ * its name, goes to the cloud.
+ */
+export function CloudMirror() {
+  const status = useCloudStatus();
+  const [view, setView] = useState<CloudMirrorView | null>(null);
+  const reload = useCallback(() => void window.sideboard.getCloudMirror?.().then(setView), []);
+  useEffect(reload, [reload, status]);
+  // What is copied is known only after a pass: keep the card current while it is open.
+  useEffect(() => {
+    const timer = setInterval(reload, 5000);
+    return () => clearInterval(timer);
+  }, [reload]);
+  if (!view) return null;
+  const change = (c: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }) => void window.sideboard.setCloudMirror(c).then(setView);
+  return (
+    <div className="settings-section settings-section-card">
+      <div className="settings-section-title">Your chats in your cloud</div>
+      <p className="settings-hint">{MIRROR_NOTICE}</p>
+      <p className="settings-hint">Only projects your GitHub App reaches are copied. Keep on this Mac leaves a project out.</p>
+      {view.stopping ? null : <p className="settings-hint">{mirrorProjectsText(view)}</p>}
+      {view.firstSent.length ? (
+        <div className="settings-mac-row" role="status">
+          <span>Sent to your cloud for the first time: {view.firstSent.map((p) => p.name).join(', ')}.</span>
+          <button type="button" onClick={() => change({ seen: view.firstSent.map((p) => p.path) })}>
+            OK
+          </button>
+        </div>
+      ) : null}
+      <div className="settings-mac-list">
+        {view.projects.map((p) => (
+          <div key={p.path} className="settings-mac-row">
+            <span>{p.name}</span>
+            <label className="cloud-assistants-project">
+              <input type="checkbox" checked={p.kept} onChange={() => change({ keep: { path: p.path, kept: !p.kept } })} />
+              Keep on this Mac
+            </label>
+          </div>
+        ))}
+        <div className="settings-mac-row">
+          <span className="settings-hint">{view.on || view.stopping ? mirrorStatusText(view) : 'Nothing has been sent.'}</span>
+          {view.on ? (
+            <button type="button" onClick={() => change({ stop: true })}>
+              Stop and delete the copy
+            </button>
+          ) : (
+            <button type="button" onClick={() => change({ start: true })}>
+              Start copying
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

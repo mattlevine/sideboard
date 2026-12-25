@@ -2,6 +2,8 @@ import { readAssistants, revokeConnector, type CloudAssistantsView } from '../..
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import { revokeSecret } from '../../packages/core/src/cloud/client/client-flows';
 import { REVOKE_STATE_TEXT } from '../../packages/core/src/cloud/client/client-state';
+import type { MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
+import type { PhoneMirrorCache } from './phone-cloud-mirror';
 
 /** What the phone asks its cloud host for on a tap, on top of the session phone-cloud-core.ts keeps. */
 export function phoneCloudActions(session: {
@@ -40,6 +42,31 @@ export function phoneCloudActions(session: {
       await hydrate();
       const result = await revokeConnector(clientFor(relayUrl, sessionTokens), grantId);
       return REVOKE_STATE_TEXT[result.state];
+    },
+  };
+}
+
+/** Reading a mirrored chat (F12): from the host when connected, else the page saved here. */
+export function phoneMirrorActions(session: {
+  hydrate(): Promise<void>;
+  openSession(relayUrl: string, sessionTokens: string[]): Promise<CloudClient | null>;
+  live(): CloudClient | null;
+  mirror: PhoneMirrorCache;
+}) {
+  const { hydrate, openSession, live, mirror } = session;
+  return {
+    /** The newest page saved on this phone, or null: shown at once, before the host answers. */
+    async savedChat(chatId: string): Promise<MirrorTranscript | null> {
+      await hydrate();
+      return mirror.cached(chatId);
+    },
+
+    /** One page from the host's copy (`before`: older). Null when the chat is no longer mirrored. Rejects when not reachable. */
+    async readChat(relayUrl: string, sessionTokens: string[], chatId: string, before?: number): Promise<MirrorTranscript | null> {
+      await hydrate();
+      const client = live() ?? (await openSession(relayUrl, sessionTokens));
+      if (!client) throw new Error('This phone is not on your cloud host.');
+      return mirror.read(client, chatId, before);
     },
   };
 }

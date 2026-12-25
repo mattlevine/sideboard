@@ -118,7 +118,7 @@ const refuse = (reason: RefusalReason, detail?: string, recordType?: string): Ch
 type Target = { full: string; size: number | null } | { refusal: ChunkResult };
 
 /** Two names a case-insensitive disk (or Unicode-normalizing one) would not tell apart. */
-const foldedName = (name: string): string => name.normalize('NFD').toLowerCase();
+export const foldedName = (name: string): string => name.normalize('NFD').toLowerCase();
 
 /** The name in `dir` that is `part` but for case or Unicode form, if there is one. */
 async function lookalike(dir: string, part: string): Promise<string | null> {

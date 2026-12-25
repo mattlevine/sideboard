@@ -40,6 +40,27 @@ const FLY_VALUE = /\bFlyV1\s+[A-Za-z0-9_+/=.,-]{20,}|\bfm\d[a-z]?_[A-Za-z0-9_+/=
 
 export const carriesFlyToken = (text: string): boolean => FLY_VALUE.test(text);
 
+const GITHUB_ALL = new RegExp(TOKEN_VALUE.source, 'g');
+/**
+ * Where a token may start: not right after a letter or digit, so `info1_…` and
+ * `confm2_…` stay as they are. Unless that character ends something that is not
+ * part of a word: a terminal colour code (raw, or written as `\u001b[32m`), a
+ * `%20`, or a JSON escape (`\n`, `\u003d`).
+ */
+const FLY_START = /(?:(?<![A-Za-z0-9])|(?<=(?:\x1b|\\u001[bB]|\\x1[bB]|\\033|\\e)\[[0-9;?]*[A-Za-z])|(?<=%(?:25)*[0-9A-Fa-f]{2})|(?<=\\(?:[bfnrt]|u[0-9A-Fa-f]{4})))/.source;
+/** As `FLY_VALUE`, with that start. `%` is taken too, so an encoded `/` or `=` does not end the stars. */
+const FLY_ALL = new RegExp(`${FLY_START}(?:FlyV1\\s+[A-Za-z0-9_+/=.,%-]{20,}|(?:fm\\d[a-z]?|fo1)_[A-Za-z0-9_+/=.%-]{20,})`, 'g');
+
+/**
+ * Every GitHub, Fly or Sprites token in `text`, starred out. As long as
+ * before, so byte offsets in a session file stay where they were (§25.7, F12:
+ * what the mirror sends of chats and sessions is masked).
+ */
+export function maskTokens(text: string): string {
+  const stars = (found: string) => found.replace(/\S/g, '*');
+  return text.replace(GITHUB_ALL, stars).replace(FLY_ALL, stars);
+}
+
 export function isFlyCredential(name: string, value: string): boolean {
   return FLY_NAME.test(name.toUpperCase()) || namesProviderToken(name, ['FLY', 'SPRITE', 'SPRITES'], ['TOKEN']) || carriesFlyToken(value);
 }

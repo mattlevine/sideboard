@@ -18,7 +18,7 @@ setCloudRandom((length) => ExpoCrypto.getRandomBytes(length));
 const SECRET_OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
 const cloud = createPhoneCloud({
-  storage: { getItem: (key) => AsyncStorage.getItem(key), setItem: (key, value) => AsyncStorage.setItem(key, value) },
+  storage: { getItem: (key) => AsyncStorage.getItem(key), setItem: (key, value) => AsyncStorage.setItem(key, value), removeItem: (key) => AsyncStorage.removeItem(key) },
   secure: {
     getItem: (key) => SecureStore.getItemAsync(key, SECRET_OPTIONS),
     setItem: (key, value) => SecureStore.setItemAsync(key, value, SECRET_OPTIONS),
@@ -43,6 +43,8 @@ export const forgetPhoneCloud = cloud.forgetPairings;
 export const listPhoneCloudSecrets = cloud.secrets;
 export const revokeFromPhone = cloud.revoke;
 export const lockFromPhone = cloud.lock;
+export const savedCloudChat = cloud.savedChat;
+export const readCloudChat = cloud.readChat;
 export const phoneAssistants = cloud.assistants;
 export const revokeAssistantFromPhone = cloud.revokeAssistant;
 export const onPhoneCloudChange = cloud.onChange;

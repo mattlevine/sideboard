@@ -78,8 +78,12 @@ export function admissionKindOf(type: string): string {
     case 'journal-ack':
     case 'workspace-row':
     case 'archive-fetch':
+    // F12: reading the mirrored list and chats; writing them.
+    case 'mirror-list':
+    case 'mirror-page':
       return 'resume';
     case 'op':
+    case 'mirror-part':
       return 'op';
     case 'op-status':
       return 'op-status';
