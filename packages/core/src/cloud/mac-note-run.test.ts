@@ -52,6 +52,9 @@ async function world() {
   const pwned = join(root, 'pwned');
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
   execFileSync('git', ['clone', '-q', origin, project], { stdio: 'pipe' });
+  // Sideboard's own commits here need an author; a CI runner has none to guess.
+  sh(project, 'config', 'user.name', 't');
+  sh(project, 'config', 'user.email', 't@t.invalid');
   put(project, '.sideboard/settings.toml', toml('echo mac-setup >> mac-setup.txt', 'echo mac-run >> mac-run.txt'));
   put(project, 'game.txt', 'level 1\n');
   sh(project, 'add', '-A');
