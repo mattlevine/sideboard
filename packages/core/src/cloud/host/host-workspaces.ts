@@ -429,11 +429,11 @@ export class HostWorkspaces {
   }
 
   /** Read a row, a transcript page or the archived chat record from the workspace that owns it. */
-  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page', chatId?: string, offset?: number): Promise<Record<string, unknown> | null> {
+  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page', chatId?: string, offset?: number, before?: number): Promise<Record<string, unknown> | null> {
     const row = this.host.machines.byWorkspace(workspaceId);
     const conn = row?.machineId ? this.host.router.control(row.machineId) : null;
     if (!conn || !row?.machineId) return null;
-    const reply = await this.ask(row.machineId, (id) => conn.send({ type: 'read', id, what, ...(chatId ? { chatId } : {}), ...(offset !== undefined ? { offset } : {}) }));
+    const reply = await this.ask(row.machineId, (id) => conn.send({ type: 'read', id, what, ...(chatId ? { chatId } : {}), ...(offset !== undefined ? { offset } : {}), ...(before !== undefined ? { before } : {}) }));
     return (reply.body as Record<string, unknown>) ?? null;
   }
 

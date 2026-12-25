@@ -226,7 +226,7 @@ export class WorkspaceHost {
     if (msg.what === 'row') {
       this.send({ type: 'reply', id: msg.id, body: { chats: this.store.allChats().map((c) => this.row(c)), asks: this.store.allAsks() } });
     } else if (msg.what === 'transcript' && chat) {
-      this.send({ type: 'reply', id: msg.id, body: this.chats.page(chat.chatId) as unknown as Record<string, unknown> });
+      this.send({ type: 'reply', id: msg.id, body: this.chats.page(chat.chatId, msg.before) as unknown as Record<string, unknown> });
     } else if (msg.what === 'freeze' || msg.what === 'archive-page') {
       void archiveRead({ store: this.store, startArchiving: () => this.startArchiving(), runningTurns: () => this.running.size }, msg).then((body) => this.send({ type: 'reply', id: msg.id, body }));
     } else if (msg.what === 'chat-record' && chat) {

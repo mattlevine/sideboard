@@ -101,9 +101,9 @@ export class CloudChats {
     });
   }
 
-  /** The messages waiting in this chat's queue. */
+  /** The messages waiting in this chat's queue. A copy: the record read here is core's cached one. */
   queued(chatId: string): string[] {
-    return this.scope(() => readThread(chatId)?.queue ?? []);
+    return this.scope(() => [...(readThread(chatId)?.queue ?? [])]);
   }
 
   /** Stopped with messages still queued: they wait for the next send, as on the Mac. */
@@ -136,10 +136,10 @@ export class CloudChats {
     });
   }
 
-  page(chatId: string): TranscriptPage {
+  page(chatId: string, before?: number): TranscriptPage {
     return this.scope(() => {
       const thread = readThread(chatId);
-      return transcriptPage(this.messages(chatId), { status: thread?.status ?? 'idle', lastError: thread?.lastError ?? null });
+      return transcriptPage(this.messages(chatId), { status: thread?.status ?? 'idle', lastError: thread?.lastError ?? null }, before);
     });
   }
 }

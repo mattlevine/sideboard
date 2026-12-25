@@ -2,12 +2,13 @@ import type { ThreadMessage, ThreadStatus } from '../../types/thread.js';
 
 /**
  * One page of a cloud chat (docs/system/self-hosted-cloud.md §18.7): the
- * newest messages that fit, in the shape the Mac stores them.
+ * newest messages that fit, in the shape the Mac stores them. `from` is where
+ * the page starts; ask `before: from` for the one older than it.
  */
 
 export const TRANSCRIPT_PAGE_BYTES = 180 * 1024;
 
-export type TranscriptPage = { messages: ThreadMessage[]; more: boolean; status: ThreadStatus; lastError: string | null };
+export type TranscriptPage = { messages: ThreadMessage[]; more: boolean; from: number; status: ThreadStatus; lastError: string | null };
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -28,15 +29,16 @@ function fit(message: ThreadMessage): ThreadMessage {
   return out;
 }
 
-export function transcriptPage(all: ThreadMessage[], state: { status: ThreadStatus; lastError: string | null }): TranscriptPage {
+export function transcriptPage(all: ThreadMessage[], state: { status: ThreadStatus; lastError: string | null }, before = all.length): TranscriptPage {
   const out: ThreadMessage[] = [];
   let size = 0;
-  for (let i = all.length - 1; i >= 0; i--) {
-    const message = fit(all[i]!);
+  let from = Math.max(0, Math.min(Math.floor(before), all.length));
+  for (; from > 0; from--) {
+    const message = fit(all[from - 1]!);
     const next = bytes(message);
-    if (size + next > TRANSCRIPT_PAGE_BYTES && out.length > 0) return { messages: out.reverse(), more: true, ...state };
+    if (size + next > TRANSCRIPT_PAGE_BYTES && out.length > 0) break;
     out.push(message);
     size += next;
   }
-  return { messages: out.reverse(), more: false, ...state };
+  return { messages: out.reverse(), more: from > 0, from, ...state };
 }

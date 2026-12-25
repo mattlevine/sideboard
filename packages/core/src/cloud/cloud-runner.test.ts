@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CONTEXT_COMPACT_CHARS } from '../composer/context-compact.js';
+import { estimateThreadChars } from '../composer/context-estimate.js';
 import { Orchestrator } from '../orchestrator/orchestrator.js';
 import { updateAgentExecutable } from '../store/app-settings.js';
 import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
@@ -13,6 +15,7 @@ import { workspaceOp } from './client/client-flows.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { startWorkspaces, type TestMachine } from './testing/workspace-stack.js';
+import type { TranscriptPage } from './workspace/transcript-page.js';
 import type { AgentSpawner } from './workspace/workspace-host.js';
 
 /**
@@ -146,8 +149,8 @@ go();
   };
 }
 
-/** A stand-in process for the workspace host: the same output, on the same cue. */
-function fakeSpawner(agent: Agent, hold: boolean) {
+/** A stand-in process for the workspace host: the same output, on the same cue. `output` gives the nth turn's own lines. */
+function fakeSpawner(agent: Agent, hold: boolean, output: (n: number) => string[] = () => OUTPUT[agent].lines) {
   const spawned: { argv: string[]; finish(): void }[] = [];
   const spawner: AgentSpawner = {
     spawn: (spec) => {
@@ -161,7 +164,8 @@ function fakeSpawner(agent: Agent, hold: boolean) {
         stderr.end();
         done(code);
       };
-      const finish = () => end(`${OUTPUT[agent].lines.join('\n')}\n`, 0);
+      const lines = output(spawned.length + 1);
+      const finish = () => end(`${lines.join('\n')}\n`, 0);
       spawned.push({ argv: spec.argv, finish });
       if (!hold) finish();
       return { stdout, stderr, exit, kill: () => end('', null) };
@@ -171,12 +175,12 @@ function fakeSpawner(agent: Agent, hold: boolean) {
   return { spawner, spawned };
 }
 
-async function cloudChat(agent: Agent, autonomy: Autonomy = 'default', hold = false) {
+async function cloudChat(agent: Agent, autonomy: Autonomy = 'default', hold = false, output?: (n: number) => string[]) {
   stack = await startCloudStack();
   const { mac, result } = await approveAsOwner(stack, [{ id: 'env:/a:K', project: '/a', name: 'K', kind: 'env', version: 1, value: canary(), cloudOnly: true, cloudOnlyConfirmed: true }]);
   expect(result.ok).toBe(true);
   ws = await startWorkspaces(stack);
-  const { spawner, spawned } = fakeSpawner(agent, hold);
+  const { spawner, spawned } = fakeSpawner(agent, hold, output);
   const m = await ws.machine({ project: '/a', agent, autonomy, spawner });
   m.start();
   await until(() => m.host.connected, 5000, 'connected');
@@ -202,6 +206,15 @@ function cloudDriver(client: CloudClient, m: TestMachine, spawned: { argv: strin
     thread: () => (existsSync(recordPath(m)) ? record(m) : ({ queue: [], messages: [], status: 'idle' } as unknown as Thread)),
   };
 }
+
+/** A turn with a tool call big enough that a few of them pass the compaction size. */
+const bigTurn = (n: number) => [
+  line({ type: 'system', subtype: 'init', session_id: 'sess-1' }),
+  claudeAssistant(`m${n}a`, { type: 'tool_use', id: `t${n}`, name: 'Write', input: { file_path: `f${n}.txt`, content: `input-${n} ${'x'.repeat(60_000)}` } }),
+  claudeResult(`t${n}`, `result-${n};`),
+  claudeAssistant(`m${n}b`, { type: 'text', text: `reply-${n};` }),
+  line({ type: 'result', subtype: 'success', result: `reply-${n};`, session_id: 'sess-1' }),
+];
 
 const answered = (chat: Chat, n: number) => () => chat.thread().messages.filter((x) => x.role === 'agent').length === n && chat.thread().status !== 'running';
 
@@ -280,6 +293,61 @@ describe('a cloud chat on the core thread runner', { timeout: 60_000 }, () => {
     expect(inCloud).toEqual(onMac);
     expect(inCloud[3]).toEqual({ started: ['one'], queue: ['two', 'three'], status: 'stopped' });
     expect(inCloud.at(-1)!.started).toEqual(['one', 'two', 'three', 'four']);
+  });
+
+  it('leaves a message queued behind a turn the machine stopped mid-way, until the next send, and drops that turn’s partial reply', async () => {
+    const { chat, machine } = await cloudChat('claude', 'default', true);
+    await chat.send('one');
+    await until(() => chat.argv().length === 1, 15_000, 'one is running');
+    await chat.send('two');
+    await until(() => chat.thread().queue.length === 1, 15_000, 'two waits');
+
+    await machine.stop();
+    machine.start();
+    await until(() => machine.host.connected && chat.thread().status === 'stopped', 15_000, 'recovered');
+    await new Promise((r) => setTimeout(r, 500));
+    expect(snapshot(chat, 'claude')).toEqual({ started: ['one'], queue: ['two'], status: 'stopped' });
+    expect(chat.thread().messages.map((m) => m.role)).toEqual(['user']);
+
+    await chat.send('three');
+    await until(() => chat.argv().length === 2, 15_000, 'the queue runs');
+    expect(snapshot(chat, 'claude')).toEqual({ started: ['one', 'two'], queue: ['three'], status: 'running' });
+  });
+
+  it('keeps every message and tool result past the compaction size, in the transcript pages and the archive copy', async () => {
+    const turns = 9;
+    const { chat, machine } = await cloudChat('claude', 'default', false, bigTurn);
+    for (let n = 1; n <= turns; n++) {
+      await chat.send(`message-${n};`);
+      // Not a count of replies: a compacting runner would drop some and never reach it.
+      await until(() => chat.thread().messages.at(-1)?.text === `reply-${n};` && chat.thread().status !== 'running', 15_000, `reply ${n}`);
+    }
+    const stored = chat.thread().messages;
+    const read = async (what: 'transcript' | 'freeze' | 'archive-page', offset?: number, before?: number) => (await ws!.workspaces.read(machine.workspaceId, what, 'c', offset, before))!;
+
+    // Page back from the newest, as a client would.
+    const paged: ThreadMessage[] = [];
+    let pages = 0;
+    for (let before: number | undefined, more = true; more; pages++) {
+      const page = (await read('transcript', undefined, before)) as unknown as TranscriptPage;
+      paged.unshift(...page.messages);
+      ({ more, from: before } = page);
+    }
+
+    // The copy a device keeps before archive deletes the volume.
+    const frozen = (await read('freeze')) as { total: number };
+    let copy = '';
+    while (copy.length < frozen.total) copy += ((await read('archive-page', copy.length)) as { chunk: string }).chunk;
+    const [kept] = JSON.parse(copy) as { transcript: ThreadMessage[] }[];
+
+    for (const messages of [paged, kept!.transcript]) {
+      const json = JSON.stringify(messages);
+      for (let n = 1; n <= turns; n++) for (const mark of [`message-${n};`, `input-${n} `, `result-${n};`, `reply-${n};`]) expect(json, mark).toContain(mark);
+      expect(messages).toEqual(stored);
+    }
+    // Not vacuous: past where the Mac compacts, and more than one page.
+    expect(estimateThreadChars(stored)).toBeGreaterThan(CONTEXT_COMPACT_CHARS);
+    expect(pages).toBeGreaterThan(1);
   });
 
   it.each([

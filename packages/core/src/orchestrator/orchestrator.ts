@@ -10,7 +10,6 @@ import { resolveGitDirsForLockRecovery } from '../git/run.js';
 import { clearStaleIndexLocks } from '../git/stale-lock.js';
 import { spawnAgentTurn, type SpawnTurnHandle } from '../agents/spawn.js';
 import type { AgentTurnInput } from '../agents/turn-input.js';
-import { summarizeWithoutAgent } from '../composer/summarize.js';
 import { composeIsolatedTurn, composeLocalTurn, type ComposeDeps } from './turn-compose.js';
 import type { IsolatedTurnHost } from './turn-host.js';
 import { isPidAlive, isSameAgentProcess, pidStartedAt, waitForPidExit } from './agent-pid.js';
@@ -1328,9 +1327,10 @@ export class Orchestrator {
     }
 
     // Compact oversized history before this turn so the agent session can reset.
+    // Not for an isolated host: its record is the only transcript, so it keeps every message and tool result.
     try {
-      const compact = await maybeCompactContext(thread, {}, this.isolated ? summarizeWithoutAgent : undefined);
-      if (compact.didCompact) {
+      const compact = this.isolated ? null : await maybeCompactContext(thread);
+      if (compact?.didCompact) {
         thread = updateThread(threadId, {
           messages: compact.thread.messages,
           sessionId: compact.thread.sessionId,
