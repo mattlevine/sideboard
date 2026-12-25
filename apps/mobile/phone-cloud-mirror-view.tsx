@@ -29,6 +29,9 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   const [busy, setBusy] = useState(false);
   const [sendNote, setSendNote] = useState('');
   const open = useRef(true);
+  const refreshing = useRef(false);
+  // The app hands a new array on every render: the timer and the reads follow what is in it.
+  const tokens = sessionTokens.join(',');
   const entry = chat.kind === 'mac' ? view.mirror.rows.flatMap((r) => r.chats).find((c) => c.chatId === chat.chatId) : undefined;
   const place = chat.kind === 'cloud' ? view.places[chat.workspaceId] : undefined;
   const listed = chat.kind === 'mac' ? entry !== undefined : (place?.chatIds.includes(chat.chatId) ?? false);
@@ -40,7 +43,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
       const next = await readCloudChatPage(relayUrl, sessionTokens, chat);
       if (!open.current) return;
       setPage(next);
-      setShown((now) => (next ? withNewestPage(now, next) : now));
+      // A Mac chat gone from the cloud leaves nothing of it on screen.
+      setShown((now) => (next ? withNewestPage(now, next) : chat.kind === 'mac' ? null : now));
       setSaved(false);
       setNote(next ? '' : chat.kind === 'mac' ? 'This chat is no longer in your cloud.' : 'No saved copy yet. It shows once a turn ends.');
     } catch {
@@ -49,7 +53,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
       setNote('Your cloud host is not reachable.');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.chatId, relayUrl, sessionTokens.join(',')]);
+  }, [chat.chatId, relayUrl, tokens]);
 
   // The page saved on this phone at once (Mac chats), then the host's; again when the chat moves on.
   useEffect(() => {
@@ -69,9 +73,18 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
 
   // While it is on screen: what waits on the person, what became of a message, and a running turn's text.
   useEffect(() => {
-    const timer = setInterval(() => void refreshPhoneCloud(relayUrl, sessionTokens).then(read, () => undefined), EVERY_MS);
+    const timer = setInterval(() => {
+      // Out of reach, one pass can outlast the interval: never two at once.
+      if (refreshing.current) return;
+      refreshing.current = true;
+      void refreshPhoneCloud(relayUrl, sessionTokens)
+        .then(read)
+        .catch(() => undefined)
+        .finally(() => (refreshing.current = false));
+    }, EVERY_MS);
     return () => clearInterval(timer);
-  }, [read, relayUrl, sessionTokens]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [read, relayUrl, tokens]);
 
   // Deleted with the list (Lock, removal) or no longer listed: nothing of it stays on screen.
   useEffect(() => {
