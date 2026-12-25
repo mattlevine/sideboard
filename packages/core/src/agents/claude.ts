@@ -36,6 +36,8 @@ import {
 import { dropCachedPrefixOnResume, splitTurnInputForSystemPrompt } from './turn-input.js';
 import type { AgentAdapter, AttachCommand, TurnCommand } from './types.js';
 import { permissionMode } from './types.js';
+import { claudeCliArgs } from './claude-args.js';
+import { isolatedClaudeTurn } from './isolated-turn.js';
 import { worktreeAgentRpc } from '../agent-rpc/rpc-env.js';
 import {
   buildClaudeRpcTurnCommand,
@@ -543,6 +545,7 @@ export const claudeAdapter: AgentAdapter = {
   },
 
   async buildTurn(thread, input): Promise<TurnCommand> {
+    if (typeof input !== 'string' && input.isolated) return isolatedClaudeTurn(thread, input, input.isolated);
     const claude = resolveClaudeExecutable();
     const sessionId = await this.resolveSessionId(thread.worktreePath, thread.sessionId);
     // Resumed sessions already carry history via --resume; a prefix here only
@@ -656,50 +659,28 @@ export const claudeAdapter: AgentAdapter = {
     }
     // Plain-text `-p` prompt. stream-json input was merged into the API request and
     // tripped Claude's cache_control limit ("Found 5") after Sideboard stopped adding one.
-    const args = [
-      '-p',
-      ...(useStdin ? [] : [promptText]),
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--include-partial-messages',
-      '--permission-mode',
-      mode.claude,
-      ...(mode.claude === 'bypassPermissions' ? ['--dangerously-skip-permissions'] : []),
-    ];
-    if (systemPrompt) {
-      args.push('--append-system-prompt', systemPrompt);
-    }
     const mcpConfigPath = writeMcpServersConfig(injectedServers, userMcpEntries);
-    if (mcpConfigPath) {
-      args.push('--mcp-config', mcpConfigPath);
+    const args = claudeCliArgs({
+      promptText,
+      useStdin,
+      mode: mode.claude,
+      systemPrompt,
       // Always strict: worktree turns otherwise merge ~/.claude.json (user
       // `sideboard` → Sideboard.app) plus project MCP from inherited Electron
       // PWD (`pnpm dev` cwd is apps/desktop). That nests MCP and never
       // returns — same hang as `claude mcp list`. Orchestrators already
       // needed this so Linear/Gmail HTTP connectors could not flap the
       // first “find me work” turn.
-      args.push('--strict-mcp-config');
-    }
-    if (registered.configPath) args.push('--mcp-config', registered.configPath);
-    if (chromeOn) {
-      args.push('--chrome');
-    }
-    if (useStdin) {
-      args.push('--input-format', 'text');
-    }
-    for (const tool of allowedTools) {
-      args.push('--allowedTools', tool);
-    }
-    if (thread.model) {
-      args.push('--model', thread.model);
-    }
-    const effort =
-      thread.effort ?? (thread.fast ? ('low' as const) : ('high' as const));
-    args.push('--effort', effort);
-    if (sessionId) {
-      args.push('--resume', sessionId);
-    }
+      mcpArgs: [
+        ...(mcpConfigPath ? ['--mcp-config', mcpConfigPath, '--strict-mcp-config'] : []),
+        ...(registered.configPath ? ['--mcp-config', registered.configPath] : []),
+      ],
+      chrome: chromeOn,
+      allowedTools,
+      model: thread.model,
+      effort: thread.effort ?? (thread.fast ? 'low' : 'high'),
+      sessionId,
+    });
     return {
       file: claude,
       args,

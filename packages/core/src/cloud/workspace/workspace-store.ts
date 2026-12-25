@@ -2,13 +2,15 @@ import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, 
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { sha256B64url, toB64url, utf8 } from '../encoding.js';
+import type { ThreadMessage } from '../../types/thread.js';
 import type { WorkspaceEvent } from './wire.js';
 
 /**
  * The single-workspace host's store on the workspace volume
  * (`/work/.sideboard/host`, 0700 `sideboard`; docs/system/self-hosted-cloud.md
- * §7, §18). It is canonical for this workspace's chats, turns, transcripts
- * and receipts. It never holds a credential: launch env lives only in the
+ * §7, §18). It is canonical for this workspace's ownership, turns, asks and
+ * receipts; each chat's messages and queue are core's thread record beside it
+ * (cloud-chats.ts, under `app/`). It never holds a credential: launch env lives only in the
  * process tree that uses it (§6.3).
  *
  * Events get source ids `<workspaceId>:<wgen>:<seq>` (§18.2). `wgen` is drawn
@@ -34,6 +36,7 @@ export type Chat = {
   state: 'open' | 'archived';
   owner: string | null;
   turns: Turn[];
+  /** Sends whose turn has not started, by operation: the messages themselves are queued on the thread record. */
   queue: QueuedSend[];
   createdAt: number;
 };
@@ -41,7 +44,6 @@ export type Chat = {
 export type WorkspaceAsk = { askId: string; chatId: string; header: string; options: string[]; state: 'open' | 'answered'; answer?: string; by?: string; at: number; answeredAt?: number };
 
 export type WsReceipt = { opId: string; fp: string; owner: string; state: 'accepted' | 'applied' | 'refused' | 'forwarded' | 'unknown'; outcome?: Record<string, unknown>; at: number };
-export type TranscriptLine = { at: number; role: 'user' | 'agent' | 'system'; text: string; turnId?: string };
 
 type Meta = { generations: { wgen: string; lastSeq: number }[] };
 type State = { chats: Record<string, Chat>; asks: Record<string, WorkspaceAsk>; receipts: Record<string, WsReceipt> };
@@ -84,7 +86,6 @@ function writeAtomic(path: string, body: string): void {
 export const ARCHIVE_PAGE_CHARS = 48 * 1024;
 
 export const RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000 + 60 * 60 * 1000;
-const TRANSCRIPT_PAGE_BYTES = 180 * 1024;
 
 export class WorkspaceStore {
   readonly wgen: string;
@@ -92,14 +93,15 @@ export class WorkspaceStore {
   private chats: Record<string, Chat>;
   private receipts: Record<string, WsReceipt>;
   private asks: Record<string, WorkspaceAsk>;
-  private isFrozen: boolean;
+  /** Where a chat's messages are read from: its thread record. */
+  messages: (chatId: string) => ThreadMessage[] = () => [];
 
   constructor(
     readonly dir: string,
     readonly workspaceId: string,
     private readonly now: () => number = Date.now,
   ) {
-    mkdirSync(join(dir, 'transcripts'), { recursive: true, mode: 0o700 });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     // A commit the last run wrote but did not finish applying is applied first, in its own generation.
     this.recoverCommit();
     const metaFile = join(dir, 'meta.json');
@@ -108,7 +110,6 @@ export class WorkspaceStore {
     this.chats = state.chats;
     this.asks = state.asks;
     this.receipts = state.receipts;
-    this.isFrozen = existsSync(join(dir, 'archive-copy.json'));
     this.wgen = toB64url(randomBytes(12));
     this.meta.generations.push({ wgen: this.wgen, lastSeq: 0 });
     // A turn that was running when the machine stopped did not finish.
@@ -213,7 +214,6 @@ export class WorkspaceStore {
   /** Freeze once: every chat's record, as it stands now. A second call returns the first copy. */
   freeze(): FrozenCopy {
     const prior = this.frozen();
-    this.isFrozen = true;
     if (prior) return prior;
     const records = this.allChats().map((chat) => ({ chat, transcript: this.transcript(chat.chatId) }));
     writeAtomic(join(this.dir, 'archive-copy.json'), JSON.stringify(records));
@@ -265,33 +265,8 @@ export class WorkspaceStore {
     this.chats[chat.chatId] = chat;
   }
 
-  appendTranscript(chatId: string, line: TranscriptLine): void {
-    // Frozen for archive: the kept copy is final, and nothing is added after it.
-    if (this.isFrozen) return;
-    appendFileSync(join(this.dir, 'transcripts', `${chatId.replace(/[^A-Za-z0-9_-]/g, '_')}.jsonl`), `${JSON.stringify(line)}\n`, { mode: 0o600 });
-  }
-
-  transcript(chatId: string): TranscriptLine[] {
-    const file = join(this.dir, 'transcripts', `${chatId.replace(/[^A-Za-z0-9_-]/g, '_')}.jsonl`);
-    if (!existsSync(file)) return [];
-    return readFileSync(file, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => JSON.parse(l) as TranscriptLine);
-  }
-
-  /** The newest lines that fit one 180 KB page (§18.7). */
-  transcriptTail(chatId: string): { lines: TranscriptLine[]; more: boolean } {
-    const all = this.transcript(chatId);
-    const out: TranscriptLine[] = [];
-    let bytes = 0;
-    for (let i = all.length - 1; i >= 0; i--) {
-      const size = Buffer.byteLength(JSON.stringify(all[i]));
-      if (bytes + size > TRANSCRIPT_PAGE_BYTES && out.length > 0) return { lines: out.reverse(), more: true };
-      out.push(all[i]!);
-      bytes += size;
-    }
-    return { lines: out.reverse(), more: false };
+  transcript(chatId: string): ThreadMessage[] {
+    return this.messages(chatId);
   }
 }
 

@@ -136,6 +136,27 @@ describe('Claude Agent RPC worktree hook', () => {
     expect(req.mcpServers?.sideboard?.env?.[AGENT_RPC_NATIVE_ENV]).toBe('1');
   });
 
+  it('starts a cloud launch on the CLI even when the desktop runtime is live, never the SDK', async () => {
+    const { writeAgentRuntimeMetadata } = await import('../agent-rpc/metadata.js');
+    const { worktreeAgentRpc } = await import('../agent-rpc/rpc-env.js');
+    const { AGENT_RPC_PROTOCOL_VERSION } = await import('../agent-rpc/protocol.js');
+    writeAgentRuntimeMetadata({
+      runtimeId: 'rt',
+      pid: process.pid,
+      protocolVersion: AGENT_RPC_PROTOCOL_VERSION,
+      authToken: 'tok',
+      startedAt: 1,
+      transports: [{ kind: 'websocket', url: 'ws://127.0.0.1:9/agent-rpc' }],
+    });
+    // Agent RPC is up, so a local turn here would take the SDK runner.
+    expect(worktreeAgentRpc(false)).not.toBeNull();
+    const cmd = await claudeAdapter.buildTurn(baseThread, { prompt: 'hi', isolated: { mcpArgs: [], mcpNames: [], env: {}, writableRoots: [] } });
+    expect(cmd.file).toBe('claude');
+    expect(cmd.args.slice(0, 2)).toEqual(['-p', 'hi']);
+    expect(cmd.args.join(' ')).not.toContain('claude-runner');
+    expect(cmd.stdin).toBeUndefined();
+  });
+
   it('copies user ~/.claude.json MCP into the RPC servers and keeps them off ~/.claude settings', async () => {
     userClaudeMcpEntries.gmail = { command: 'npx', args: ['-y', 'gmail'] };
     const { writeAgentRuntimeMetadata } = await import('../agent-rpc/metadata.js');

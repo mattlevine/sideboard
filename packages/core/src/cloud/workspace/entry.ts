@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Resolver } from 'node:dns/promises';
 import { EgressAudit } from './egress-audit.js';
@@ -8,7 +8,8 @@ import { postAudit, type HostTarget } from './host-link.js';
 import { flyResolver, startSniProxy, type EgressDecision } from './sni-proxy.js';
 import { startStubDns, type DnsDecision } from './stub-dns.js';
 import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
-import { DirectSpawner, WorkspaceHost, type AgentProcess, type AgentSpawner } from './workspace-host.js';
+import { DirectSpawner, type AgentProcess, type AgentSpawner, type AgentSpawnSpec } from './agent-spawner.js';
+import { WorkspaceHost } from './workspace-host.js';
 import { WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
 import { SPRITE_CA_ENV } from './sprites-supervisor.js';
 import { BOOT_KEY_PATH, BOOT_TOKEN_PATH, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
@@ -65,7 +66,7 @@ export class SudoAgentSpawner implements AgentSpawner {
     return child;
   }
 
-  spawn(spec: { argv: string[]; env: Record<string, string>; cwd: string }): AgentProcess {
+  spawn(spec: AgentSpawnSpec): AgentProcess {
     const child = this.helper({ ...spec, env: { ...platformCaEnv(process.env), ...spec.env } });
     this.live.add(child);
     const exit = new Promise<number | null>((resolve) => {
@@ -96,6 +97,8 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
     }
   })();
   const command = process.env.SIDEBOARD_WS_HARNESS_CMD?.trim();
+  // This user has no home: anything core keeps goes under the host's own folder, never a default path.
+  process.env.SIDEBOARD_APP_DATA = join(WORKSPACE_PATHS.store, 'app');
   const host = new WorkspaceHost({
     boot,
     target: target(boot, pin, bootKey),
