@@ -10,10 +10,15 @@ import {
 } from 'node:fs';
 import { basename } from 'node:path';
 import lockfile from 'proper-lockfile';
-import { isAcpHarnessId, type RunScriptRequest, type Thread, type ThreadMessage, type ThreadStatus } from '../types/thread.js';
+import { isAcpHarnessId, type Thread, type ThreadMessage, type ThreadStatus } from '../types/thread.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../types/thinking-effort.js';
-import { sanitizeMcpServerName } from '../agents/claude-mcp.js';
 import { cursorSdkStoreDir } from '../agents/cursor-store.js';
+import { loadAppSettings } from './app-settings.js';
+import {
+  normalizeApprovedMcpServers,
+  normalizeRunScriptRequest,
+  sanitizeIssueBlockedBy,
+} from './thread-field-normalizers.js';
 import { threadFilePath, threadLockPath, threadsDir } from './paths.js';
 import { deleteSchedulesForThread } from './schedules.js';
 import { forgetSyncChat } from './orchestrator-sync-file.js';
@@ -39,56 +44,16 @@ export function resolveThreadEffort(
   return 'high';
 }
 
-function normalizeApprovedMcpServers(raw: unknown): string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const ids = [
-    ...new Set(
-      raw
-        .map((value) => (typeof value === 'string' ? sanitizeMcpServerName(value.trim()) : ''))
-        .filter(Boolean),
-    ),
-  ];
-  return ids.length > 0 ? ids : undefined;
-}
-
-function normalizeRunScriptRequest(
-  raw: Thread['runScriptRequest'] | unknown,
-): RunScriptRequest | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const req = raw as RunScriptRequest;
-  if (req.op !== 'start' && req.op !== 'stop') return undefined;
-  if (typeof req.requestId !== 'string' || !req.requestId.trim()) return undefined;
-  if (typeof req.requestedAt !== 'string' || !req.requestedAt.trim()) return undefined;
-  return {
-    op: req.op,
-    scriptName: req.scriptName ?? null,
-    requestId: req.requestId,
-    requestedAt: req.requestedAt,
-    claimedAt: req.claimedAt ?? null,
-    fulfilledAt: req.fulfilledAt ?? null,
-    error: req.error ?? null,
-  };
-}
-
-function sanitizeIssueBlockedBy(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of value) {
-    const id = String(item ?? '').trim();
-    const key = id.toLowerCase();
-    if (!id || seen.has(key)) continue;
-    seen.add(key);
-    out.push(id);
-  }
-  return out;
-}
-
 export function normalizeThread(raw: Thread): Thread {
   return {
     ...raw,
     model: raw.model ?? null,
-    acpHarness: isAcpHarnessId(raw.acpHarness) ? raw.acpHarness : undefined,
+    // An ACP chat saved without one runs the Settings default (Copilot CLI when unset).
+    acpHarness: isAcpHarnessId(raw.acpHarness)
+      ? raw.acpHarness
+      : raw.agent === 'acp'
+        ? loadAppSettings().defaults?.acpHarness
+        : undefined,
     effort: resolveThreadEffort(raw),
     fast: Boolean(raw.fast),
     planMode: Boolean(raw.planMode),

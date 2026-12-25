@@ -374,6 +374,9 @@ importers:
       execa:
         specifier: ^9.5.2
         version: 9.6.1
+      graphql:
+        specifier: ^16
+        version: 16.15.0
       proper-lockfile:
         specifier: ^4.1.2
         version: 4.1.2
@@ -3920,6 +3923,10 @@ packages:
 
   graceful-fs@4.2.12:
     resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
+
+  graphql@16.15.0:
+    resolution: {integrity: sha512-32kz9FecohDiC/tgcViwnRXM7HFBVTPiW7pHO+DikKOI5KjhU/jNULOReXsrFqt2WAYbE9xFXsTffJw6iTO8qw==}
+    engines: {node: ^12.22.0 || ^14.16.0 || ^16.0.0 || >=17.0.0}
 
   hachure-fill@0.5.2:
     resolution: {integrity: sha512-3GKBOn+m2LX9iq+JC1064cSFprJY4jL1jCXTcpnfER5HYE2l/4EfWSGzkPa/ZDBmYI0ZOEj5VHV/eKnPGkHuOg==}
@@ -10209,6 +10216,8 @@ snapshots:
   graceful-fs@4.2.11: {}
 
   graceful-fs@4.2.12: {}
+
+  graphql@16.15.0: {}
 
   hachure-fill@0.5.2: {}
 

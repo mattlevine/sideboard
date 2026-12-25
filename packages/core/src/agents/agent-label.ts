@@ -19,7 +19,6 @@ export const AGENT_KIND_LABELS: Record<AgentKind, string> = {
 
 /** One row per ACP harness core can launch. A missing id fails typecheck. */
 export const ACP_HARNESS_LABELS: Record<AcpHarnessId, string> = {
-  gemini: 'Gemini CLI',
   copilot: 'Copilot CLI',
   antigravity: 'Antigravity CLI',
 };

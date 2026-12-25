@@ -2,7 +2,7 @@
 
 **Oversee more coding agents with less of your attention.**
 
-A lead agent orchestrates the coding agents on your Mac (Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs) and checks every result, so you see only the decisions, with proof attached.
+A lead agent orchestrates the coding agents on your Mac (Claude Code, Codex, OpenCode, Grok Build, and the Copilot and Antigravity CLIs) and checks every result, so you see only the decisions, with proof attached.
 
 An agent development environment designed for cognitive ergonomics.
 
@@ -18,7 +18,7 @@ Each part of the orchestration comes with the way you keep oversight of it.
 
 | Your agents orchestrate | You keep the picture |
 |-|-|
-| **A lead agent** plans the work, assigns it across Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs, follows up, and checks every result: the diff, and a worker's "done" against CI and the code | **Needs you**: one list of the decisions waiting on you, across the whole fleet, each with its reason |
+| **A lead agent** plans the work, assigns it across Claude Code, Codex, OpenCode, Grok Build, and the Copilot and Antigravity CLIs, follows up, and checks every result: the diff, and a worker's "done" against CI and the code | **Needs you**: one list of the decisions waiting on you, across the whole fleet, each with its reason |
 | **Sub-orchestrators** split a large goal, each with its own workspaces, reporting to the one that started it | **The board and the org chart** are the map of the orchestration: every orchestrator, its workspaces and agents, and where each one stands |
 | **Workspaces**, one per task in its own git worktree, with several agents on one checkout when that helps | **The board** runs New, Draft, Review, Approved, Merged, so the state of the whole effort is one glance |
 | **Plans** set the steps, the order, and the gates (a check command, CI green, an approving review), and run only after you agree | **The plan diagram** stays current as gates clear and steps start, so you approve the plan, not every step |
@@ -171,13 +171,11 @@ sideboard detect                     # cursor should show authenticated
 
 Shell env wins if both are set. Docs: [cursor.com/docs/sdk/typescript](https://cursor.com/docs/sdk/typescript)
 
-#### Gemini CLI, Copilot CLI, and Antigravity CLI
+#### Copilot CLI and Antigravity CLI
 
-All three speak the Agent Client Protocol. Sideboard uses one adapter (`agent: acp`) and a harness setting (`gemini`, `copilot`, or `antigravity`). Install from **Settings → Agents**, or:
+Both speak the Agent Client Protocol. Sideboard uses one adapter (`agent: acp`) and a harness setting (`copilot` or `antigravity`). Install from **Settings → Agents**, or:
 
 ```bash
-npm i -g @google/gemini-cli
-gemini          # sign in, or export GEMINI_API_KEY
 npm i -g @github/copilot
 copilot         # sign in, or use gh auth
 curl -fsSL https://antigravity.google/cli/install.sh | bash   # installs ~/.local/bin/agy
@@ -277,7 +275,7 @@ claude mcp add sideboard -- npx -y -p @sideboard-ai/core sideboard-mcp
 
 Confirm with `/mcp` inside a Claude session, or `claude mcp list`.
 
-A Claude worktree turn also loads MCP servers from plugins that are enabled for that checkout (`enabledPlugins` in `~/.claude/settings.json`, then the project’s `.claude/settings.json`, then `.claude/settings.local.json`). A server already in `~/.claude.json` wins on the same name. Orchestration turns stay on the injected Sideboard server. Plugin UIs render in the MCP App frame on the desktop and the phone. claude.ai connectors with an MCP App (for example a `ui://` study card) render there too, using your Claude Code login. Codex, Cursor, OpenCode, and ACP chats (Gemini CLI, Copilot CLI, Antigravity CLI) show the same cards for MCP servers in that agent's own config (`~/.codex/config.toml`, `~/.cursor/mcp.json`, `opencode.json`).
+A Claude worktree turn also loads MCP servers from plugins that are enabled for that checkout (`enabledPlugins` in `~/.claude/settings.json`, then the project’s `.claude/settings.json`, then `.claude/settings.local.json`). A server already in `~/.claude.json` wins on the same name. Orchestration turns stay on the injected Sideboard server. Plugin UIs render in the MCP App frame on the desktop and the phone. claude.ai connectors with an MCP App (for example a `ui://` study card) render there too, using your Claude Code login. Codex, Cursor, OpenCode, and ACP chats (Copilot CLI, Antigravity CLI) show the same cards for MCP servers in that agent's own config (`~/.codex/config.toml`, `~/.cursor/mcp.json`, `opencode.json`).
 
 ### Connect Cursor
 
@@ -351,7 +349,7 @@ Desktop Settings opens on **Agents**. Connections are owned by Sideboard, not pe
 
 | Panel | What |
 |-------|------|
-| **Agents** | Default agent, model, and effort; default orchestrator agent, model, and effort; **Account context** (roles, tickets, review queues as freeform text); then harness setup (Claude, Codex, OpenCode, Cursor, Brightsy, Gemini CLI, Copilot CLI, Antigravity CLI) |
+| **Agents** | Default agent, model, and effort; default orchestrator agent, model, and effort; **Account context** (roles, tickets, review queues as freeform text); then harness setup (Claude, Codex, OpenCode, Cursor, Brightsy, Copilot CLI, Antigravity CLI) |
 | **Projects** | Per-repo context that adds to account context. Agents can update either after you confirm. |
 | **Git** | How this Mac and worktree agents authenticate git (`gh`, SSH, or a PAT) |
 | **Issues** | Preferred tracker plus Linear and AbleTime |
@@ -467,7 +465,7 @@ The community workspace at [sideboard-ai.slack.com](https://sideboard-ai.slack.c
 
 Tokens stay in the Mac vault. Disconnect from the same panel. If `vercel` or `supabase` is missing, **Install CLI** runs `npm i -g` (opens Terminal if npm needs sudo). Sideboard does not auto-install on Connect. Agents write CLI/HTTP dumps to `.context/cli/` (local scratch; not composer drops in `.context/attachments/`) and read a slice — never raw `--json` / `--expand` into the tool result. The phone remote is **Settings → Remote**, not here.
 
-**MCP servers.** Register any MCP server (local stdio, or remote Streamable HTTP with OAuth **Connect** or headers) once under **Settings → Connectors → MCP servers**, scoped to All projects or to one project. Every workspace agent of an allowed project gets it next to Sideboard's own MCP: Claude Code, Codex, Cursor and OpenCode, plus local servers on Gemini CLI and Copilot CLI. Env and header values and sign-in tokens are encrypted on this Mac and never put on a command line; remote servers reach agents only through a loopback proxy on this Mac with a per-turn key, and Sideboard refreshes the token (**Needs you** offers **Reconnect** when it cannot). **Test** lists the server's tools. PostHog (`https://mcp.posthog.com/mcp`, then **Connect**) and Sentry (`https://mcp.sentry.dev/mcp`, then **Connect**) go here; they are no longer built-in connectors. See [Agents — Connectors](https://www.sideboard.build/docs/agents/#connectors-mcp-servers).
+**MCP servers.** Register any MCP server (local stdio, or remote Streamable HTTP with OAuth **Connect** or headers) once under **Settings → Connectors → MCP servers**, scoped to All projects or to one project. Every workspace agent of an allowed project gets it next to Sideboard's own MCP: Claude Code, Codex, Cursor and OpenCode, plus local servers on Copilot CLI. Env and header values and sign-in tokens are encrypted on this Mac and never put on a command line; remote servers reach agents only through a loopback proxy on this Mac with a per-turn key, and Sideboard refreshes the token (**Needs you** offers **Reconnect** when it cannot). **Test** lists the server's tools. PostHog (`https://mcp.posthog.com/mcp`, then **Connect**) and Sentry (`https://mcp.sentry.dev/mcp`, then **Connect**) go here; they are no longer built-in connectors. See [Agents — Connectors](https://www.sideboard.build/docs/agents/#connectors-mcp-servers).
 
 <a id="scheduled-orchestration"></a>
 

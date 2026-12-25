@@ -186,5 +186,9 @@ describe('Codex launch', () => {
     expect(cmd.env?.SIDEBOARD_MCP_SECRET_1_0).toMatch(/^Bearer [A-Za-z0-9_-]{40,}$/);
     expect(JSON.stringify(cmd.env)).not.toContain('sec-launch-456');
     expect(cmd.env?.EVERYTHING_TOKEN).toBeUndefined();
+    // Values ride Codex's own environment, so the agent's shell gets them empty.
+    for (const name of ['SIDEBOARD_MCP_SECRET_0_0', 'SIDEBOARD_MCP_SECRET_1_0']) {
+      expect(argv).toContain(`shell_environment_policy.set.${name}=""`);
+    }
   });
 });

@@ -74,6 +74,8 @@ export function lockNow(host: CloudHost) {
   host.locked = true;
   host.hold = true;
   host.mcpBroker?.endAll('locked');
+  // S4: held merges fail and every GitHub token is ended; the app's key goes with the vault.
+  host.github?.endAll();
   // S2: every launch ends, every machine is told to kill its agents and is stopped through the pool.
   const machinesStopped = host.workspaceHooks?.lock() ?? 0;
   // Every MCP grant, refreshed or as pushed, is collected before the wipe and revoked upstream (§2.7, §6.3).

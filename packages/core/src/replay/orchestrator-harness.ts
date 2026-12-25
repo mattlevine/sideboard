@@ -13,7 +13,7 @@ const NATIVE_AGENTS = ['claude', 'codex', 'opencode', 'brightsy', 'cursor'] as c
 /** Every name `--agents` accepts. */
 export const REPLAY_AGENT_NAMES: readonly string[] = [...NATIVE_AGENTS, ...ACP_HARNESS_ID_VALUES];
 
-/** `claude`, `codex`, … or an ACP harness id (`gemini`, `copilot`, `antigravity`). */
+/** `claude`, `codex`, … or an ACP harness id (`copilot`, `antigravity`). */
 export function replayAgentSpec(name: string): { agent: AgentKind; acpHarness?: AcpHarnessId } {
   if (isAcpHarnessId(name)) return { agent: 'acp', acpHarness: name };
   if ((NATIVE_AGENTS as readonly string[]).includes(name)) return { agent: name as AgentKind };

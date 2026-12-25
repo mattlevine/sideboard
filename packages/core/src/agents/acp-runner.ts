@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Speaks the Agent Client Protocol to one harness (Gemini CLI, Copilot CLI, …).
+ * Speaks the Agent Client Protocol to one harness (Copilot CLI, Antigravity CLI).
  * Reads an AcpTurnRequest JSON blob from stdin. Writes Sideboard AgentEvent
  * NDJSON on stdout. Harness logs stay on the harness stderr and are forwarded
  * as stderr events.

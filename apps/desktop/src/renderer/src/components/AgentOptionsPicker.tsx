@@ -104,7 +104,7 @@ export function AgentOptionsPicker({
 
   const [agent, setAgent] = useState<AgentKind>(value.agent);
   const [acpHarness, setAcpHarness] = useState<AcpHarnessId | null>(
-    value.agent === 'acp' ? (value.acpHarness ?? 'gemini') : null,
+    value.agent === 'acp' ? (value.acpHarness ?? 'copilot') : null,
   );
   const [model, setModel] = useState<string | null>(value.model);
   const [autonomy, setAutonomy] = useState<Autonomy>(value.autonomy);
@@ -283,7 +283,7 @@ export function AgentOptionsPicker({
 
   function selectAgent(row: (typeof AGENT_OPTION_ROWS)[number]) {
     setAgent(row.id);
-    setAcpHarness(row.id === 'acp' ? (row.acpHarness ?? 'gemini') : null);
+    setAcpHarness(row.id === 'acp' ? (row.acpHarness ?? 'copilot') : null);
     setModel(row.id === value.agent ? value.model : defaultModelFor(row.id));
     setQuery('');
   }

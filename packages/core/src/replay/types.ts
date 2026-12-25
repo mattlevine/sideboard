@@ -32,7 +32,7 @@ export interface ReplayResult {
   task: string;
   kind: ReplayTaskKind;
   baseCommit: string;
-  /** `claude`, `codex`, … (the ACP harness id for gemini / copilot / antigravity). */
+  /** `claude`, `codex`, … (the ACP harness id for copilot / antigravity). */
   agent: string;
   /** 1…`repeat`: which pass over the tasks this was. */
   run: number;

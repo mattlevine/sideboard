@@ -28,18 +28,6 @@ export type AcpHarnessSpec = {
 };
 
 export const ACP_HARNESSES: Record<AcpHarnessId, AcpHarnessSpec> = {
-  gemini: {
-    id: 'gemini',
-    label: ACP_HARNESS_LABELS.gemini,
-    bin: 'gemini',
-    args: ['--acp'],
-    npmPackage: '@google/gemini-cli',
-    installCommand: 'npm install -g @google/gemini-cli',
-    loginCommand: 'gemini',
-    docsUrl: 'https://geminicli.com/docs/cli/acp-mode/',
-    authHint:
-      'Gemini CLI is on PATH but no API key or ~/.gemini login was found. Set GEMINI_API_KEY or run `gemini` once to sign in.',
-  },
   copilot: {
     id: 'copilot',
     label: ACP_HARNESS_LABELS.copilot,
@@ -69,10 +57,10 @@ export const ACP_HARNESS_IDS = Object.keys(ACP_HARNESSES) as AcpHarnessId[];
 
 export { acpHarnessLabel };
 
-/** Settings default, else Gemini CLI. */
+/** Settings default, else Copilot CLI. */
 export function defaultAcpHarness(): AcpHarnessId {
   const stored = loadAppSettings().defaults?.acpHarness;
-  return isAcpHarnessId(stored) ? stored : 'gemini';
+  return isAcpHarnessId(stored) ? stored : 'copilot';
 }
 
 export function agentSupportsAttach(agent: AgentKind): boolean {
@@ -133,13 +121,6 @@ export function acpHarnessLooksAuthenticated(
   home: string = homedir(),
   opts?: { ghLoggedIn?: boolean },
 ): boolean {
-  if (id === 'gemini') {
-    if (envSet(env, 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_API_KEY')) return true;
-    return (
-      fileMentionsCredential(join(home, '.gemini', 'oauth_creds.json')) ||
-      fileMentionsCredential(join(home, '.gemini', 'google_accounts.json'))
-    );
-  }
   if (id === 'antigravity') return antigravityLooksAuthenticated(env, home);
   if (envSet(env, 'COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN')) return true;
   if (

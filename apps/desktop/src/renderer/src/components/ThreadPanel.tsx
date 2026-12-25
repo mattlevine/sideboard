@@ -1093,7 +1093,7 @@ export function ThreadPanel({
     const sameProvider =
       next.agent === thread.agent &&
       (next.agent !== 'acp' ||
-        (next.acpHarness ?? 'gemini') === (thread.acpHarness ?? 'gemini'));
+        (next.acpHarness ?? 'copilot') === (thread.acpHarness ?? 'copilot'));
     const midChat = thread.messages.length > 0;
 
     if (sameProvider) {
@@ -1114,7 +1114,7 @@ export function ThreadPanel({
       setOptimisticFast(next.fast);
       patchOptions({
         agent: next.agent,
-        acpHarness: next.agent === 'acp' ? (next.acpHarness ?? 'gemini') : null,
+        acpHarness: next.agent === 'acp' ? (next.acpHarness ?? 'copilot') : null,
         model: next.model,
         autonomy: next.autonomy,
         effort: next.effort,

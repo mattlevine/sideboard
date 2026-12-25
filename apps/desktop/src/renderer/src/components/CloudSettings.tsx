@@ -3,6 +3,7 @@ import type { CloudStackView, MacCloudStatus } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
 import { CloudMcpPolicy } from './CloudMcpPolicy';
 import { CloudAssistants } from './CloudAssistants';
+import { CloudGithubApp } from './CloudGithubApp';
 
 /** The "Try the cloud preview" guide: prerequisites, commands, Lock and destroy, limits. */
 export const CLOUD_PREVIEW_DOCS = 'https://github.com/mattlevine/sideboard/blob/main/docs/cloud-preview.md';
@@ -70,7 +71,7 @@ function CloudSetup() {
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
  * With no cloud host it says how to set one up. Changes go
  * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
- * Below it, the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
+ * Below it, the person's GitHub App (CloudGithubApp, S4), the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
  * Assistants (CloudAssistants, S3b).
  */
 /**
@@ -125,6 +126,7 @@ export function CloudSettings() {
           ))}
         </div>
       </div>
+      {stack.approved ? <CloudGithubApp /> : null}
       {stack.approved ? <CloudMcpPolicy /> : null}
       {stack.approved ? <CloudAssistants /> : null}
     </div>

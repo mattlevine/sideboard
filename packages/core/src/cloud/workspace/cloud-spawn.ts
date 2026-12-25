@@ -29,6 +29,8 @@ export type CloudSpawnDeps = {
   /** Resolves once the checkout exists. */
   checkoutReady(): Promise<void>;
   launchEnv(chatId: string): Promise<LaunchEnvResponse>;
+  /** S4: what makes the harness trust the egress proxy for GitHub; empty where none intercepts it. */
+  githubTrust(): Promise<Record<string, string>>;
   launched(chatId: string, launchId: string): void;
   launchEnded(launchId: string): void;
   /** The workspace host is stopping: nothing this turn does is written any more. */
@@ -68,6 +70,7 @@ export async function spawnCloudTurn(
     const launch = await deps.launchEnv(thread.id);
     launchId = launch.launchId;
     deps.launched(thread.id, launch.launchId);
+    const trust = await deps.githubTrust();
     // Stop, archive or revoke arrived while the launch was being prepared: nothing is spawned.
     if (deps.dead()) return settled(NEVER);
     if (stopped()) {
@@ -76,7 +79,7 @@ export async function spawnCloudTurn(
     }
     const mcp = harnessMcp(boot.harness, launch.mcpServers ?? []);
     // The router's launch bearer stays with this host (S4's tunnel); the agent gets only its MCP servers.
-    const env = harnessEnv(boot.harness, { ...deps.baseEnv, ...launch.env, ...mcp.env });
+    const env = harnessEnv(boot.harness, { ...deps.baseEnv, ...launch.env, ...mcp.env, ...trust });
     const gitDir = join(checkoutDir, '.git');
     let command: { argv: string[]; env: Record<string, string>; stdin?: string };
     if (deps.harness) {

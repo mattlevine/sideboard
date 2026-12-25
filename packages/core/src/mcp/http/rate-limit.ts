@@ -8,8 +8,8 @@ export class TokenBuckets {
     private readonly maxKeys = 10_000,
   ) {}
 
-  /** Seconds to wait, or 0 when this request may pass. */
-  take(key: string, now = Date.now()): number {
+  /** Seconds to wait, or 0 when this request (of `cost` tokens, at most `burst`) may pass. */
+  take(key: string, now = Date.now(), cost = 1): number {
     let row = this.rows.get(key);
     if (!row) {
       if (this.rows.size >= this.maxKeys) this.prune();
@@ -18,8 +18,8 @@ export class TokenBuckets {
     }
     row.tokens = Math.min(this.burst, row.tokens + ((now - row.at) / 60_000) * this.perMinute);
     row.at = now;
-    if (row.tokens < 1) return Math.ceil(((1 - row.tokens) / this.perMinute) * 60);
-    row.tokens -= 1;
+    if (row.tokens < cost) return Math.ceil(((cost - row.tokens) / this.perMinute) * 60);
+    row.tokens -= cost;
     return 0;
   }
 

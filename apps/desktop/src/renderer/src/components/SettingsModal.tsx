@@ -189,7 +189,7 @@ function defaultAgentModelLabel(
   autonomy: Autonomy = 'full',
   acpHarness?: AcpHarnessId | null,
 ): string {
-  const agentLabel = agent === 'acp' ? agentKindLabel('acp', acpHarness ?? 'gemini') : (DEFAULT_AGENT_LABELS[agent] ?? agent);
+  const agentLabel = agent === 'acp' ? agentKindLabel('acp', acpHarness ?? 'copilot') : (DEFAULT_AGENT_LABELS[agent] ?? agent);
   const thinking = thinkingEffortLabel(effort);
   const fastSuffix = agent === 'cursor' && fast ? ' · Fast' : '';
   const autonomyLabel = autonomy === 'full' ? 'Full autonomy' : 'Default permissions';
@@ -274,7 +274,6 @@ const AGENT_PANELS: Array<{
       'Brightsy’s agents and models, working in your workspace: files, shell, and MCP tools, under each chat’s permissions. What they read is sent to Brightsy. Sign in with `brightsy login`; connect a team below for Brightsy schema and files.',
     docsUrl: 'https://www.npmjs.com/package/@brightsy/cli',
   },
-  { id: 'gemini', label: 'Gemini CLI', envKey: 'GEMINI_API_KEY', blurb: 'ACP harness (`gemini --acp`). Sign in or set GEMINI_API_KEY. No attach — continue the chat in Sideboard.', docsUrl: 'https://geminicli.com/docs/cli/acp-mode/' },
   { id: 'copilot', label: 'Copilot CLI', envKey: null, blurb: 'ACP harness (`copilot --acp`). Sign in with `copilot` or gh. No attach — continue the chat in Sideboard.', docsUrl: 'https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server' },
   { id: 'antigravity', label: 'Antigravity CLI', envKey: null, blurb: 'ACP harness (`agy acp`). Install opens Terminal with Google’s install script. Sign in with `agy acp --login`. No attach — continue the chat in Sideboard.', docsUrl: 'https://antigravity.google/docs/cli/acp/' },
 ];
@@ -2380,7 +2379,7 @@ export function SettingsModal({
         onApply={(next) => {
           void saveDefaultsPatch({
             agent: next.agent,
-            acpHarness: next.agent === 'acp' ? (next.acpHarness ?? 'gemini') : null,
+            acpHarness: next.agent === 'acp' ? (next.acpHarness ?? 'copilot') : null,
             model: next.model,
             autonomy: next.autonomy,
             effort: next.effort,

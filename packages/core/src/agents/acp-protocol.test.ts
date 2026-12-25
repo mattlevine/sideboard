@@ -206,18 +206,16 @@ describe('ACP session updates', () => {
 
 describe('ACP harness detect', () => {
   it('reports a missing binary without spawning', () => {
-    const status = acpHarnessStatus({ id: 'gemini', binPath: null, env: {}, home: '/nowhere' });
+    const status = acpHarnessStatus({ id: 'copilot', binPath: null, env: {}, home: '/nowhere' });
     expect(status.agent).toBe('acp');
-    expect(status.acpHarness).toBe('gemini');
-    expect(status.label).toBe('Gemini CLI');
+    expect(status.acpHarness).toBe('copilot');
+    expect(status.label).toBe('Copilot CLI');
     expect(status.installed).toBe(false);
     expect(status.authenticated).toBe(false);
-    expect(status.reason).toMatch(/gemini/);
+    expect(status.reason).toMatch(/copilot/);
   });
 
   it('treats an API key or a GitHub token file as signed in', () => {
-    expect(acpHarnessLooksAuthenticated('gemini', { GEMINI_API_KEY: 'k' }, '/nowhere')).toBe(true);
-    expect(acpHarnessLooksAuthenticated('gemini', {}, '/nowhere')).toBe(false);
     const home = mkdtempSync(join(tmpdir(), 'acp-auth-'));
     writeFileSync(join(home, 'hosts.yml'), 'oauth_token: secret\n');
     expect(
@@ -238,7 +236,7 @@ describe('ACP harness detect', () => {
   });
 
   it('registers Antigravity CLI as `agy acp`, installed by the vendor script', () => {
-    expect(ACP_HARNESS_IDS).toEqual(['gemini', 'copilot', 'antigravity']);
+    expect(ACP_HARNESS_IDS).toEqual(['copilot', 'antigravity']);
     expect(isAcpHarnessId('antigravity')).toBe(true);
     expect(isAcpHarnessId('agy')).toBe(false);
     expect(acpHarnessLabel('antigravity')).toBe('Antigravity CLI');

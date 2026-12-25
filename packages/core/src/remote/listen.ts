@@ -106,7 +106,7 @@ function applyPhoneOptions(chatId: string, draft: PhoneDraft): void {
   const patch: PhoneDraft = {};
   if (draft.agent) patch.agent = draft.agent;
   if (draft.acpHarness !== undefined) patch.acpHarness = draft.acpHarness;
-  else if (draft.agent) patch.acpHarness = draft.agent === 'acp' ? 'gemini' : null;
+  else if (draft.agent && draft.agent !== 'acp') patch.acpHarness = null;
   if ('model' in draft) patch.model = draft.model ?? null;
   if (draft.effort) patch.effort = draft.effort;
   if (draft.fast !== undefined) patch.fast = draft.fast;

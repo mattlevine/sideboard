@@ -123,7 +123,7 @@ function request(overrides: Partial<AcpTurnRequest> & { mode?: string }): AcpTur
     prompt: 'do the thing',
     resumePrompt: 'do the thing',
     cwd: dir,
-    harness: 'gemini',
+    harness: 'copilot',
     command: process.execPath,
     args: [script],
     env: { FAKE_ACP_MODE: mode ?? 'new' },

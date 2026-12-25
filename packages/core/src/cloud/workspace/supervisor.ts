@@ -113,6 +113,7 @@ export async function runSupervisor(opts: SupervisorOptions): Promise<void> {
     [WORKSPACE_PATHS.checkout, UIDS.agent, 0o755],
     ['/work/home', UIDS.agent, 0o700],
     ['/run/sideboard/lease', UIDS.sideboard, 0o755],
+    [WORKSPACE_PATHS.github, UIDS.egress, 0o755],
   ] as const) {
     mkdirSync(dir, { recursive: true });
     own(dir, uid, uid, mode);

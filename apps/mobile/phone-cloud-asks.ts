@@ -16,7 +16,7 @@ import { answerConsent, answerWriteAsk, openConsentAsks, openWriteAsks, type Clo
  * foreground and stops it in the background.
  */
 
-export type PhoneAskRow = { askId: string; title: string; detail: string | null; meta: string };
+export type PhoneAskRow = { askId: string; title: string; detail: string | null; meta: string; approveLabel?: string };
 
 /** What one card shows: "Allow `<tool>` on `<server>`?", the arguments, and where it came from. */
 export function phoneAskRows(asks: CloudMcpAsk[]): PhoneAskRow[] {
@@ -24,7 +24,8 @@ export function phoneAskRows(asks: CloudMcpAsk[]): PhoneAskRow[] {
     askId: a.askId,
     title: a.title,
     detail: a.detail,
-    meta: `Cloud workspace ${a.workspace} · ${a.server} · ${a.tool}`,
+    meta: a.merge ? `Cloud workspace ${a.workspace} · asks to merge` : `Cloud workspace ${a.workspace} · ${a.server} · ${a.tool}`,
+    ...(a.merge ? { approveLabel: 'Approve merge' } : {}),
   }));
 }
 
