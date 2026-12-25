@@ -29,6 +29,7 @@ import { applyNodeLaunch, resolveNodeLaunch } from './node-launch.js';
 import { packagedCursorRuntimeDir } from './packaged-runtime.js';
 import { dropCachedPrefixOnResume, flattenTurnInput } from './turn-input.js';
 import type { AgentAdapter, AttachCommand, TurnCommand } from './types.js';
+import { isolatedAcpTurn } from './isolated-runner-turn.js';
 
 const ACP_ATTACH_ERROR =
   'ACP harnesses have no interactive attach. Continue the chat in Sideboard.';
@@ -82,6 +83,7 @@ export const acpAdapter: AgentAdapter = {
   },
 
   async buildTurn(thread, input): Promise<TurnCommand> {
+    if (typeof input !== 'string' && input.isolated) return isolatedAcpTurn(thread, input, input.isolated);
     const harness = harnessFor(thread);
     const command = await resolveAcpHarnessCommand(harness);
     const sessionId = await this.resolveSessionId(thread.worktreePath, thread.sessionId);

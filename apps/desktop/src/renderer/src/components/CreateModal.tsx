@@ -428,7 +428,7 @@ export function CreateModal({
 
     if (inCloud) {
       setBusy(true);
-      const made = await createInCloud({ repoPath, selection, prompt: dictated ?? prompt, agent: options.agent, attachments: attachments.length, planMode: options.planMode, autonomy: options.autonomy });
+      const made = await createInCloud({ repoPath, selection, prompt: dictated ?? prompt, agent: options.agent, acpHarness: options.agent === 'acp' ? (options.acpHarness ?? 'copilot') : null, attachments: attachments.length, planMode: options.planMode, autonomy: options.autonomy });
       setBusy(false);
       // A refusal keeps the draft; only a create that carried it clears it.
       if (!made.ok) return void setError(made.error);

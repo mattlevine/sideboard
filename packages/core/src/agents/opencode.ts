@@ -9,6 +9,7 @@ import type { AgentModelInfo } from './model-info.js';
 import { flattenTurnInput, dropCachedPrefixOnResume } from './turn-input.js';
 import type { AgentAdapter, AttachCommand, TurnCommand } from './types.js';
 import { permissionMode } from './types.js';
+import { isolatedOpencodeTurn } from './isolated-turn.js';
 
 const FALLBACK_OPENCODE_MODELS: AgentModelInfo[] = [
   { id: 'opencode/big-pickle', displayName: 'opencode · big-pickle' },
@@ -185,6 +186,7 @@ export const opencodeAdapter: AgentAdapter = {
   },
 
   async buildTurn(thread, input): Promise<TurnCommand> {
+    if (typeof input !== 'string' && input.isolated) return isolatedOpencodeTurn(thread, input, input.isolated);
     // OpenCode `run` only accepts a plain-text message (+ file attachments). There
     // is no CLI/API way for callers to set Anthropic `cache_control` breakpoints.
     // OpenCode itself injects provider cache markers in ProviderTransform.applyCaching

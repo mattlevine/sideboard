@@ -7,6 +7,7 @@ import { appendMessage, createEmptyThread, listThreads, readThread, updateThread
 import type { AgentEvent, MessagePart, OrchestratorEvent, Thread, ThreadMessage } from '../../types/thread.js';
 import { spawnCloudTurn, type CloudSpawnDeps } from './cloud-spawn.js';
 import { cloudAutonomy } from './harness-launch.js';
+import { CLOUD_HARNESSES, isCloudHarnessId } from '../harnesses.js';
 import { ReplyLog } from './reply-log.js';
 import { transcriptPage, type TranscriptPage } from './transcript-page.js';
 
@@ -26,6 +27,12 @@ export type CloudChatsOptions = {
   onTurnStarted(chatId: string, prompt: string): void;
   onTurnFinished(chatId: string, exitCode: number | null, stopped: boolean): void;
 };
+
+/** The adapter, and for ACP which of its two harnesses, a chat of this workspace runs. A test's `command` runs as Claude. */
+function chatAgent(harness: string): Pick<Thread, 'agent' | 'acpHarness'> {
+  const h = isCloudHarnessId(harness) ? CLOUD_HARNESSES[harness] : CLOUD_HARNESSES.claude;
+  return { agent: h.agent, ...(h.acpHarness ? { acpHarness: h.acpHarness } : {}) };
+}
 
 /** Whether an output event is part of the reply, and not about the turn. */
 const inReply = ({ type }: AgentEvent) => type !== 'session_id' && type !== 'usage' && type !== 'stderr';
@@ -90,7 +97,7 @@ export class CloudChats {
         branchName: branch,
         worktreePath: checkoutDir,
         repoPath: checkoutDir,
-        agent: boot.harness === 'codex' ? 'codex' : 'claude',
+        ...chatAgent(boot.harness),
         // As the Mac resolved it at create (SL0).
         autonomy: cloudAutonomy(boot),
       }),

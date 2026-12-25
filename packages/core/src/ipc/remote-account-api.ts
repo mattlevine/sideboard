@@ -44,7 +44,7 @@ export interface RemoteAccountIpc {
   /** Settings → Cloud (read-only). Null when there is no stack.toml. */
   getCloudStack(): Promise<CloudStackView | null>;
   /** Where: Cloud (§9.4): a workspace on the cloud host from a pushed branch. Only the project, repo, branch and title leave this Mac. */
-  createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string; prompt?: string; agent?: string; attachments?: number; autonomy?: 'default' | 'full' }): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }>;
+  createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string; prompt?: string; agent?: string; acpHarness?: string | null; attachments?: number; autonomy?: 'default' | 'full' }): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }>;
   /** S2d: cloud workspace rows on the board, from the cloud host's journal. */
   listCloudRows(): Promise<(import('../cloud/workspace-rows.js').CloudRow & { answered: Record<string, string> })[]>;
   answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string): Promise<{ ok: boolean; reason?: string }>;

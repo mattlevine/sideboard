@@ -1,3 +1,4 @@
+import type { CloudHarnessId } from '../harnesses.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,7 +51,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {
   ];
 
   /** `agent` runs the real command for that harness instead of the recorder; `spawner` sees what it would start. */
-  async function machine(opts: { project: string; harness?: HarnessCommand; agent?: 'claude' | 'codex'; autonomy?: 'default' | 'full'; spawner?: AgentSpawner; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string; repo?: string; baseEnv?: Record<string, string>; githubTrustDir?: string; clone?: boolean }): Promise<TestMachine> {
+  async function machine(opts: { project: string; harness?: HarnessCommand; agent?: CloudHarnessId; enabledHarnesses?: ReadonlySet<CloudHarnessId>; autonomy?: 'default' | 'full'; spawner?: AgentSpawner; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string; repo?: string; baseEnv?: Record<string, string>; githubTrustDir?: string; clone?: boolean }): Promise<TestMachine> {
     const workspaceId = opts.workspaceId ?? `ws_${randomBytes(6).toString('hex')}`;
     const machineId = opts.machineId ?? `m${randomBytes(6).toString('hex')}`;
     const minted = opts.token ? { token: opts.token, tokenHash: (await import('../host/launch-bearers.js')).machineTokenHash(opts.token) } : newMachineToken();
@@ -69,6 +70,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {
       state: 'stopped',
       taintMarker: null,
       lastActivity: null,
+      ...(opts.agent ? { harness: opts.agent } : {}),
     };
     if (!stack.host.machines.byWorkspace(workspaceId)) stack.host.machines.upsert(row);
     const dir = join(root, workspaceId);
@@ -94,6 +96,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {
           taintMarker: opts.marker ?? 'present',
           release: 'test',
           ...(opts.agent ? {} : { harness: opts.harness ?? recorder() }),
+          ...(opts.enabledHarnesses ? { enabledHarnesses: opts.enabledHarnesses } : {}),
           baseEnv: { PATH: process.env.PATH ?? '', ...opts.baseEnv },
           ...(opts.githubTrustDir ? { githubTrustDir: opts.githubTrustDir } : {}),
           idleReportMs: 200,

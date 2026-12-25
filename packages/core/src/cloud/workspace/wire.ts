@@ -1,5 +1,6 @@
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import type { Autonomy } from '../../types/thread.js';
+import type { CloudHarnessId } from '../harnesses.js';
 
 /**
  * The 8791 contract between workspace machines and the cloud host
@@ -135,7 +136,8 @@ export type WorkspaceBoot = {
   /** Sprites (§21.6): the Connector gateway connections (`<provider>/<id>`) this project's launches may use, through `sbgw`. */
   gateway?: string[];
   stackProtocol: number;
-  harness: 'claude' | 'codex' | 'command';
+  /** `command`: the image's test hook, which runs as Claude. */
+  harness: CloudHarnessId | 'command';
   /** The mode the Mac would give this chat (harness-launch.ts); unset: the app's default, full autonomy. */
   autonomy?: Autonomy;
 };

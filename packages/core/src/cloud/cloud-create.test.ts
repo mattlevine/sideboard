@@ -63,7 +63,8 @@ describe('cloud.createWorkspace', () => {
     expect(await createCloudFromDraft({ prompt: 'fix it', agent: 'codex', attachments: 0 }, build)).toEqual({ ok: true, workspaceId: 'ws_x' });
     expect(seen).toEqual([{ spec: { project: '/p', repo: 'o/r', branch: 'b', title: 'T', harness: 'codex' }, prompt: 'fix it' }]);
     expect(await createCloudFromDraft({ prompt: 'x', agent: 'claude', attachments: 2 }, build)).toMatchObject({ ok: false, reason: expect.stringMatching(/Attachments stay on this Mac/) });
-    expect(await createCloudFromDraft({ prompt: 'x', agent: 'opencode' }, build)).toMatchObject({ ok: false, reason: expect.stringMatching(/Claude or Codex/) });
+    // H0: any agent may be named; one that has not shipped is refused with its reason, and nothing is created.
+    expect(await createCloudFromDraft({ prompt: 'x', agent: 'opencode' }, build)).toMatchObject({ ok: false, reason: expect.stringMatching(/OpenCode does not run in the cloud yet.*run on your Mac/) });
     expect(seen.length).toBe(1);
     // The phone's command: files or links refuse it; the prompt and agent go with it.
     expect(await createCloudFromPhone({ repoPath: '/nonexistent', prompt: 'p', files: [{}] })).toMatchObject({ op: 'error', message: expect.stringMatching(/Attachments/) });

@@ -102,6 +102,7 @@ export {
   cursorSdkMessageToEvents,
   parseCursorRunnerLine,
 } from './cursor-events.js';
+import { isolatedCursorTurn } from './isolated-runner-turn.js';
 export type { CursorSdkStreamMessage, CursorTurnRequest } from './cursor-events.js';
 
 function entryDir(): string {
@@ -184,6 +185,7 @@ export const cursorAdapter: AgentAdapter = {
   },
 
   async buildTurn(thread, input): Promise<TurnCommand> {
+    if (typeof input !== 'string' && input.isolated) return isolatedCursorTurn(thread, input, input.isolated);
     const agentId = await this.resolveSessionId(thread.worktreePath, thread.sessionId);
     const fullPrompt = flattenTurnInput(input);
     const prompt = flattenTurnInput(dropCachedPrefixOnResume(input, agentId));
