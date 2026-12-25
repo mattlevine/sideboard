@@ -76,6 +76,57 @@ describe('env values stay out of the transcript', () => {
     });
   }
 
+  it('ACP: a generic env title with no scope is still masked', () => {
+    const events = sessionUpdateToEvents({
+      sessionId: 's1',
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'a2',
+        title: 'Set environment variable',
+        kind: 'other',
+        status: 'pending',
+        rawInput: { key: 'OPENAI_API_KEY', value: SECRET },
+      },
+    });
+    const parts = events.reduce(applyAgentEvent, []);
+    expect(JSON.stringify(parts)).not.toContain(SECRET.slice(0, 8));
+    // A call record that names Sideboard's set_env, without a scope.
+    const record = maskEnvToolInput('Call MCP tool', {
+      server: 'sideboard',
+      tool: 'set_env',
+      arguments: { key: 'A', value: SECRET },
+    });
+    expect(JSON.stringify(record)).not.toContain(SECRET.slice(0, 8));
+  });
+
+  it('leaves a card alone that only mentions set_env, or belongs to another MCP server', () => {
+    // An ACP shell card whose command mentions set_env.
+    const grep = { command: 'grep -rn set_env packages', value: 'kept' };
+    expect(maskEnvToolInput('grep -rn set_env packages', grep)).toEqual(grep);
+    // Another server's tool with set_env's argument shape, however the agent names it.
+    const record = { key: 'customer-42', value: 'Acme Corp', scope: 'project' };
+    for (const name of [
+      'mcp__crm__update_record',
+      'update_record (crm MCP Server)',
+      'crm: update_record',
+      'crm/update_record',
+    ]) {
+      expect(maskEnvToolInput(name, record), name).toEqual(record);
+    }
+    expect(maskEnvToolInput('Call MCP tool', { server: 'crm', tool: 'update_record', arguments: record })).toEqual({
+      server: 'crm',
+      tool: 'update_record',
+      arguments: record,
+    });
+    // Stored through the ACP path too.
+    const events = sessionUpdateToEvents({
+      sessionId: 's1',
+      update: { sessionUpdate: 'tool_call', toolCallId: 'a3', title: 'update_record (crm MCP Server)', rawInput: record },
+    });
+    const tool = events.reduce(applyAgentEvent, []).find((p) => p.type === 'tool');
+    expect(tool && tool.type === 'tool' && tool.input?.value).toBe('Acme Corp');
+  });
+
   it('masks arguments a harness nests under its own call record', () => {
     const nested = maskEnvToolInput('Call MCP tool', { server: 'sideboard', tool: 'set_env', arguments: args });
     expect(JSON.stringify(nested)).not.toContain(SECRET.slice(0, 8));
@@ -101,7 +152,7 @@ describe('env values stay out of the transcript', () => {
     ]) {
       expect(isEnvWriteToolName(name), name).toBe(true);
     }
-    for (const name of ['list_env', 'reset_env', 'set_envelope', 'Write']) {
+    for (const name of ['list_env', 'reset_env', 'set_envelope', 'Write', 'grep -rn set_env packages', 'mcp__crm__set_env']) {
       expect(isEnvWriteToolName(name), name).toBe(false);
     }
     // A `value` alone, without set_env's key and scope, is another tool's.
