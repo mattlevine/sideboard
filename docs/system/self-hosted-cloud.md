@@ -4221,22 +4221,33 @@ The agent never works around the run with flyctl, the CLI, a vendor dashboard or
 
 **Snapshot.** The side that leads turns its working tree into commits without touching HEAD, the index, the stash or the repository:
 - copy the index, **keeping its modification time**. In a 30,000-file tree a snapshot then took 0.07 s, against 1.9 s from a fresh index. Git also uses that time to catch a file changed within the same second (not reproduced here);
-- `write-tree` on the copy for what is staged, then `git add -A` and `write-tree` again for what is on disk;
+- `write-tree` on the copy for what is staged, then `git add -A`, `.context/` added by name since git ignores it, and `write-tree` again for what is on disk;
 - a snapshot is a commit of the second tree whose parents are a commit of the first and a **base**: a parentless commit of the tree of the newest commit of the branch that GitHub has. Snapshots are not chained to each other, so an old one can be dropped. Identity and date are fixed, so both sides get the same ids from the same content.
 
-**Snapshots never enter the person's repository.** No ref and no object of theirs: nothing in `git log --all`, and nothing `git push --mirror` can publish, including a secret in a file nobody ignored.
+**Two requirements** (the person: a snapshot is fine "as long as the snapshot is never added to any actual repo and is removed when the workspace goes away"):
+- **R1. A snapshot is never added to any actual repository:** not the Mac's, not the cloud workspace's checkout, not GitHub. Applying one leaves files, never a commit or a ref that could be pushed.
+- **R2. It is removed when the workspace goes away** (archive, delete, `destroy`), on every copy.
+
+So `git log --all` shows nothing and `git push --mirror` has nothing to publish, including a secret in a file nobody ignored. Where each copy is:
 
 | | Objects and refs |
 |---|---|
-| Mac | `~/.sideboard/mirror/<workspace id>.git`, a bare repository of Sideboard's, one per workspace, readable by the person only. Refs `refs/mirror/{base,latest,undo}` are in it |
-| Workspace machine | The same, on its disk, outside the checkout |
-| Cloud host | Sealed bundles. No repository |
+| Mac | `~/.sideboard/mirror/<workspace id>.git`, a bare repository of Sideboard's, one per workspace, readable by the person only, with no remote. Refs `refs/mirror/{base,latest,undo}` are in it |
+| Cloud workspace | The same, outside the checkout, owned by **a user of its own (`sbmirror`, proposed) that the agent cannot read** |
+| Cloud host | Sealed bundles. No repository, no git, no GitHub token |
+| GitHub | Nothing. No snapshot is pushed |
 
 **Guard against the project's `gc`: nothing kept is borrowed.** The store has no `objects/info/alternates` file. It borrows the project's objects only while a command writes a snapshot (`GIT_OBJECT_DIRECTORY` set to the store, `GIT_ALTERNATE_OBJECT_DIRECTORIES` to the project), and then **copies in everything the kept snapshot needs** (`pack-objects`). No history is needed, only the trees. If a prune lands between the two steps, the copy fails and the snapshot is taken again. The cost is one compressed checkout per workspace: 9.8 MB for this repo. The store has `gc.auto=0`; Sideboard prunes it itself.
 
 Tested: taking a snapshot added no object file, ref or log entry to the project; `git push --mirror` carried neither the snapshot nor the untracked file; with **every object removed from the project**, the store still read, merged and bundled.
 
-**What applying writes.** The receiver reads the store the same borrowed way, for that command only. Into the person's repository go the files, the index, the blobs the index needs (as `git add` would write them) and commits the agent really made (as a fetch would). Never a snapshot commit. Tested: `git status` was identical afterwards with the store out of the picture. LFS is the one other write: its filter caches under `.git/lfs` as `git add` does, so the design points `lfs.storage` at the store (not tested).
+**How R1 holds when a snapshot is taken.** Git runs with **the store as its repository** and the checkout as its work tree. So it reads the store's config and not the checkout's: no filter, hook or monitor that a repo or an agent configured runs inside the step that can see the store (tested with a hostile filter and `core.fsmonitor`). The checkout's `info/exclude` is copied in as data. On the cloud workspace this runs as `sbmirror`, which holds nothing else; the checkout must be readable by it, and a file that is not is named (untested).
+
+**How R1 holds when one is applied.** The receiver is handed a temporary pack of **the trees and file contents only, with no commit**, applies it, and deletes it. On the cloud workspace the apply runs as `agent`. Into the repository go the files, the index, the blobs the index needs (as `git add` would write them) and commits an agent or the person really made (as a fetch would).
+
+Tested: after an apply the repository had no new commit and no new ref; committing everything and running `git push --mirror` published neither snapshot commit; `git status` was identical with the store gone.
+
+**What R1 does not do.** Mirrored files are real files in the other checkout, so an agent there can commit and push them as it can on the Mac. And a program running as the person on the Mac could go and read Sideboard's store; nothing there is pushed by Sideboard.
 
 **Kept, and when it is deleted.** Only what recovery needs:
 
@@ -4247,11 +4258,22 @@ Tested: taking a snapshot added no object file, ref or log entry to the project;
 | The receiver's own snapshot from before an apply (undo) | At the next apply, or after 7 days (proposed) |
 | The cloud's version in a conflict | When the person picks |
 | The host's chain | When the sender replaces it with a fresh bundle: after 20 bundles or a day (proposed). Until then a file since deleted is still in it |
-| **Everything for a workspace** | **When it is archived**: the Mac's store, the host's chain, and the workspace machine with its disk. Also on Lock, on **Keep on this Mac**, and by a sweep at start for stores with no workspace |
+| Everything for a workspace | When the workspace goes away (below). Also on Lock and on **Keep on this Mac**, and by a sweep at start for stores with no workspace |
 
-Archive first applies what the cloud holds; if something is held or fails, it asks before deleting. With the host out of reach the deletion is queued. A host checkpoint taken earlier keeps the sealed bundles until that checkpoint is deleted. Unarchiving starts a new mirror.
+**How R2 holds.**
 
-**One thing that does write to their repository today, outside mirroring:** archiving saves uncommitted work to `refs/sideboard/leftovers/<branch>` in it (`worktree-leftovers.ts`), which `git log --all` shows and `git push --mirror` publishes. Moving that into a Sideboard store would give it the same rule. It changes how archive works now, so it is **to confirm**.
+| The workspace goes away by | Mac | Cloud host | Cloud workspace |
+|---|---|---|---|
+| Archive | Store deleted | Chain deleted | Checkpoints deleted, then the machine and its disk |
+| Delete (an archived chat, or from the phone) | Already gone at archive; checked again | The same | The same |
+| `destroy` of the deployment | Every mirror store deleted | Gone with the host | All destroyed |
+
+- Archive and `destroy` **first apply what the cloud holds**. If something is held or fails, they ask, naming the work that would be lost.
+- A copy that cannot be reached is **queued and retried**, and Settings says what is still to delete. A Mac that is off deletes when it returns. If the deployment is removed outside Sideboard, the Mac's sweep finds out.
+- **No backup may hold a copy**, because Fly snapshots cannot be deleted on demand (§7). A mirrored workspace's disk is never snapshotted or checkpointed (the idle-stop checkpoint in `sprites-workspaces.ts` is dropped for it). Before `upgrade` snapshots or checkpoints the host, it applies pending cloud work and clears the chains; the Mac uploads them again.
+- **Limits:** what Fly keeps inside its own storage is outside Sideboard's reach, and a Mac that never returns keeps its store.
+
+**Archive's own save must follow R1 too.** Today archiving saves uncommitted work to `refs/sideboard/leftovers/<branch>` in the person's repository (`worktree-leftovers.ts`), which `git log --all` shows and `git push --mirror` publishes. It moves to a Sideboard store on the Mac. **That copy is kept so unarchiving restores the files, and is deleted when the chat is deleted from History**: removing it at archive would lose uncommitted work. It is the one copy that outlives the workspace, so it is **to confirm**. Refs already in repositories stay until their chats are deleted.
 
 **Transfer.** Two bundles, each of only what the other side lacks.
 - **Unpushed commits**, from the project repository itself (read only).
@@ -4284,12 +4306,12 @@ A snapshot does not take the index lock, so it does not collide with the agent's
 | **Rebase stopped** | Carried: named files from `rebase-merge/`, `REBASE_HEAD`, the conflicted entries, the detached HEAD. Tested: identical status, and it finished on the other side. **A todo list can hold `exec`, and an added line ran on `--continue` in the test.** Coming back from the cloud, the Mac writes the list itself and accepts only `pick`, `reword`, `edit`, `squash`, `fixup` and `drop`. Anything else is held in Needs you. A bisect or `git am` in progress is named and not carried |
 | **Submodules** | Only the commit each points at travels. The workspace runs `git submodule update --init` (it does not today). A submodule with uncommitted changes or unpushed commits is **named and not mirrored** |
 | A repository inside the checkout | Git records a pointer and none of its files (tested), with only a warning. Sideboard detects it, names it, and leaves it on the Mac |
-| **Git LFS** | The snapshot holds the pointer; the content is in `.git/lfs/objects`, not the bundle. Objects GitHub lacks are sent beside the bundle by their id, under the same size limits. Neither the workspace Dockerfile nor the Sprite template installs `git-lfs` today; they must. Not tested |
+| **Git LFS** | No filter runs, so a changed file's content is in the snapshot itself. The objects of staged or unpushed pointers that GitHub lacks are in `.git/lfs/objects` and are sent beside the bundle by their id, under the same size limits. Neither the workspace Dockerfile nor the Sprite template installs `git-lfs` today; they must. Not tested |
 | **Large binaries** | A small change to one is a small delta. A file over 10 MB is left out of `git add`, so it is not copied into the store either, and is named; if tracked, the other side keeps the older version and is told. A workspace whose snapshot passes 200 MB is **Not mirrored**, with the reason. Both numbers are proposed |
 | Env files | Separately, by their own path (§25.5) |
 | Dependencies, build output, caches, anything ignored | Not carried. The cloud builds its own with `scripts.setup` (§25.4), again when a lockfile changes |
-| `.context/` | Carried, except CLI dumps and dependency folders inside it, so attachments are there |
-| Line endings and filters | Files travel as git would commit them. `.gitattributes` conversions can change bytes; a filter the cloud lacks is named |
+| `.context/` | Carried although git ignores it, so attachments are there; CLI dumps and dependency folders inside it are not |
+| Line endings and filters | No filter runs: changed files travel as they are on disk. Line-ending rules in `.gitattributes` still apply and can change bytes |
 | Running processes, databases, empty folders, file times, anything outside the checkout | Not carried |
 
 A name that differs only in case is one file on the Mac and two on Linux.
@@ -4528,7 +4550,7 @@ Kept as they were:
 | Slice | What | Check |
 |---|---|---|
 | F1 | The core runner on the workspace machine | **Built (#690)** |
-| F14 | **File mirror** (§25.1), in core: side store, snapshot, bundle, apply, merge, held paths, undo, deletion, watcher | With two directories and no cloud: HEAD, index and stash unchanged; no object or ref added to the repo by a snapshot, and `push --mirror` carries none; the store still works after the project prunes; archive leaves no store; identical status after transfer, mid-merge and mid-rebase too; an `exec` step is not installed; only real conflicts raised and the Mac's lines kept; held paths not written; ignored files never in a bundle; oversized files, nested repos and dirty submodules named; undo restores |
+| F14 | **File mirror** (§25.1), in core: side store, snapshot, bundle, apply, merge, held paths, undo, deletion, watcher | With two directories and no cloud: HEAD, index and stash unchanged; no object or ref added to the repo by a snapshot, and `push --mirror` carries none; the store still works after the project prunes; no new commit or ref after an apply; archive, delete and `destroy` leave no copy; archive adds no ref to the repository; identical status after transfer, mid-merge and mid-rebase too; an `exec` step is not installed; only real conflicts raised and the Mac's lines kept; held paths not written; ignored files never in a bundle; oversized files, nested repos and dirty submodules named; undo restores |
 | F15 | **Session mirror** (§25.2) and the chat record: append-only upload, install, `--cd`, the fallback | With the fake model server, Claude and Codex (the others in H1 to H5): resume across paths and pinned versions both ways; a changed prefix is refused; diverged sessions are not merged; a failed resume seeds from history. Runs in CI |
 | F12 | **The mirror store on the host** and the one list (was: the offline directory) | With a fake host and the Mac stopped, the phone lists and reads every mirrored chat; a project kept on this Mac sends nothing (canary); nothing is readable on the host's disk; archive and Lock delete; with no host, nothing is sent |
 | F2 | Sideboard tools, asks, permission prompts, attention | As before: each raises Needs you and the answer continues the turn; the agent cannot answer them |
