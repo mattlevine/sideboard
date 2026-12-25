@@ -7,7 +7,7 @@ import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { readQueue, setQueued } from './client/queue-client.js';
 import { isKeptOnThisMac, readMirrorSettings } from './mac-mirror-settings.js';
-import { QUEUED_ASK_AFTER_MS, QUEUED_EXPIRES_MS, QUEUED_NOT_TAKEN, questionBinding, verifyQueuedMessage, type QueuedItem, type QueuedMessage, type SignedQueuedMessage } from './queued-wire.js';
+import { QUEUED_ASK_AFTER_MS, QUEUED_EXPIRES_MS, QUEUED_KEPT_MS, QUEUED_NOT_TAKEN, questionBinding, verifyQueuedMessage, type QueuedItem, type QueuedMessage, type SignedQueuedMessage } from './queued-wire.js';
 import { computeLogState } from './revocation-log.js';
 
 /**
@@ -41,11 +41,11 @@ export type MacQueueDeps = {
 };
 
 /**
- * Longer than any message can still run, so an id is remembered while it could
- * come again. Counted from the later of when it was settled and when it says it
+ * Longer than the host can still list a message, so one that ran is never
+ * called unsent for having been forgotten here. Counted from the later of when it was settled and when it says it
  * was written: a device with a fast clock must not be forgotten early.
  */
-const REMEMBER_MS = QUEUED_EXPIRES_MS + 24 * 60 * 60 * 1000;
+const REMEMBER_MS = QUEUED_EXPIRES_MS + QUEUED_KEPT_MS + 24 * 60 * 60 * 1000;
 
 /** Waits for the person, who alone takes it off the list. */
 const shown = (e: Entry | undefined) => e?.state === 'held' || e?.state === 'dropped' || (e?.state === 'taken' && e.why !== undefined);

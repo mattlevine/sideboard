@@ -59,6 +59,11 @@ function shownInChat(messages: Said[], at: number, text?: string): boolean {
   return messages.some((m) => m.role === 'user' && Date.parse(m.ts ?? '') >= at && (text === undefined || (m.text ?? '').includes(text.trim())));
 }
 
+/** A `lost` one the chat shows did go: saved as delivered, so the list stops saying it did not. */
+export function phoneSendsShown(sends: PhoneSend[], chatId: string, messages: Said[]): PhoneSend[] {
+  return sends.map((s): PhoneSend => (s.chatId === chatId && s.state === 'lost' && !s.dismissed && shownInChat(messages, s.at, s.text) ? { ...s, state: 'delivered' } : s));
+}
+
 const NOT_SENT = 'Not sent yet. It goes when your cloud is reachable.';
 
 function note(send: PhoneSend, transmitted: boolean): string {

@@ -1,5 +1,5 @@
 import type { AppMessage } from '../channel.js';
-import { parseQueuedMessage, QUEUED_EXPIRES_MS, QUEUED_NOT_TAKEN, type QueuedItem, type QueuedState } from '../queued-wire.js';
+import { parseQueuedMessage, QUEUED_EXPIRES_MS, QUEUED_KEPT_MS, QUEUED_NOT_TAKEN, type QueuedItem, type QueuedState } from '../queued-wire.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { mirrorState } from './host-mirror-ops.js';
 import type { MirrorFiles } from './host-mirror-store.js';
@@ -16,8 +16,6 @@ const MAX_WAITING = 100;
 /** Open and finished together: the oldest finished go first. */
 const MAX_KEPT = 300;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A finished item stays this long, so the device that sent it can say what became of it. */
-const KEPT_MS = 30 * DAY_MS;
 /** One the Mac holds for the person waits for them there, much longer than one it never took. */
 const HELD_KEPT_MS = 90 * DAY_MS;
 
@@ -26,14 +24,18 @@ const open = (item: QueuedItem) => item.state === 'waiting' || item.state === 'h
 /**
  * As things stand now. One the Mac did not take within 7 days is not deleted:
  * it becomes `dropped`, which both the Mac and the device that sent it are told.
+ * A read that finds expired ones deletes them from the file.
  */
 function read(host: CloudHost, files: MirrorFiles): QueuedItem[] {
   const now = host.now();
-  return (files.json<QueuedItem[]>(FILE) ?? [])
+  const stored = files.json<QueuedItem[]>(FILE) ?? [];
+  const items = stored
     .map((item): QueuedItem =>
       item.state === 'waiting' && now - item.changedAt >= QUEUED_EXPIRES_MS ? { ...item, state: 'dropped', reason: QUEUED_NOT_TAKEN, changedAt: item.changedAt + QUEUED_EXPIRES_MS } : item,
     )
-    .filter((item) => now - item.changedAt < (item.state === 'held' ? HELD_KEPT_MS : item.state === 'waiting' ? QUEUED_EXPIRES_MS : KEPT_MS));
+    .filter((item) => now - item.changedAt < (item.state === 'held' ? HELD_KEPT_MS : item.state === 'waiting' ? QUEUED_EXPIRES_MS : QUEUED_KEPT_MS));
+  if (items.length < stored.length) files.writeJson(FILE, items, true);
+  return items;
 }
 
 /** Keep one device's signed message. Returns why not, or null when held (again, for a retry). */
@@ -75,9 +77,10 @@ export function handleQueueRead(host: CloudHost, files: MirrorFiles, channel: st
   const state = STATES.find((s) => s === message.state);
   const reason = typeof message.reason === 'string' ? message.reason.slice(0, 200) : undefined;
   const found = items.find((i) => i.message.id === message.id);
-  // A dropped one can only be settled as refused: the Mac saying it has told the person.
-  if (state && found && (open(found) || (found.state === 'dropped' && state === 'refused'))) {
-    const next: QueuedItem = { ...found, state, ...(reason ? { reason } : {}), changedAt: host.now() };
+  // The Mac knows better than the clock that dropped one: it may have run it and not managed to say so.
+  if (state && found && (open(found) || found.state === 'dropped')) {
+    const { reason: _old, ...bare } = found;
+    const next: QueuedItem = { ...bare, state, ...(reason ? { reason } : {}), changedAt: host.now() };
     files.writeJson(FILE, items.map((i) => (i === found ? next : i)), true);
   }
   host.reply(channel, { type: 'mirror-queue-ok', rid });

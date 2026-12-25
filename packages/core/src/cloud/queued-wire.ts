@@ -42,6 +42,8 @@ const ASK_MAX = 8_000;
 const ID = /^[A-Za-z0-9_-]{22}$/;
 
 export const QUEUED_NOT_TAKEN = 'your Mac did not take it within 7 days';
+/** How long the host keeps a finished or dropped one, so the device that sent it can say what became of it. */
+export const QUEUED_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * One asking of one question: the message that asked (its time), the tool call,

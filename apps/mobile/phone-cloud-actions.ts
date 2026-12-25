@@ -8,7 +8,7 @@ import type { MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire
 import type { QueuedItem } from '../../packages/core/src/cloud/queued-wire';
 import type { CloudRow } from '../../packages/core/src/cloud/workspace-rows';
 import type { CloudClientState } from '../../packages/core/src/cloud/client/client-state';
-import { phoneReplayDue, phoneSends, phoneStopNote, type PhoneChatRef, type PhoneSend } from './phone-cloud-chat';
+import { phoneReplayDue, phoneSends, phoneSendsShown, phoneStopNote, type PhoneChatRef, type PhoneSend } from './phone-cloud-chat';
 import type { PhoneMirrorCache } from './phone-cloud-mirror';
 
 /** What the phone asks its cloud host for on a tap, on top of the session phone-cloud-core.ts keeps. */
@@ -97,13 +97,20 @@ async function settleSends(client: CloudClient | null, saved: () => CloudClientS
   const state = { ops: [...ops], opsDone: [...opsDone] };
   const queue = client ? await readQueue(client).catch(() => null) : null;
   mirror.updateSends((now) => [...phoneSends(now.filter((s) => kept.has(s.id)), state, queue), ...now.filter((s) => !kept.has(s.id))]);
+  // One the host has forgotten may be in the chat saved here.
+  for (const chatId of new Set(mirror.sends().filter((s) => s.state === 'lost' && !s.dismissed).map((s) => s.chatId))) {
+    const page = await mirror.cached(chatId);
+    if (page) mirror.updateSends((now) => phoneSendsShown(now, chatId, page.messages));
+  }
   return { queue: queue ?? [], state };
 }
 
 /** After a catch-up: send what is due under the same ids, and hear what became of each send. */
 export async function afterRefresh(client: CloudClient, mirror: PhoneMirrorCache): Promise<void> {
   if (phoneReplayDue(client.state)) await replayOutbox(client);
-  if (mirror.sends().some((s) => s.state === 'unsent' || s.state === 'waiting' || s.state === 'held')) await settleSends(client, () => client.state, mirror);
+  // A dropped one too: the Mac may yet say it went.
+  const unsettled = (s: PhoneSend) => s.state === 'unsent' || s.state === 'waiting' || s.state === 'held' || (s.state === 'dropped' && !s.dismissed);
+  if (mirror.sends().some(unsettled)) await settleSends(client, () => client.state, mirror);
 }
 
 /** Reading, sending, stopping and answering from an opened chat (C10). */
@@ -135,6 +142,7 @@ export function phoneChatActions(session: {
       if (!open) throw new Error(NOT_REACHABLE);
       if (ref.kind === 'mac') {
         const page = await mirror.read(client, ref.chatId, before);
+        if (page) mirror.updateSends((now) => phoneSendsShown(now, ref.chatId, page.messages));
         return page && { messages: page.messages, from: page.from, status: page.status, live: true };
       }
       const read = await readWorkspacePage(client, ref.workspaceId, ref.chatId, before);

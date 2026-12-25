@@ -12,6 +12,8 @@ import { createEmptyThread, listThreads, readThread, updateThread, writeThread }
 import type { Thread } from '../types/thread.js';
 import { addClient, resumeSession } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
+import { readQueue, setQueued } from './client/queue-client.js';
+import { mirrorState } from './host/host-mirror-ops.js';
 import { MacQueue } from './mac-queue.js';
 import { openWs, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
@@ -316,6 +318,47 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
     expect(after.queue).toHaveLength(1);
     expect(phoneOutgoing(t.ref, after.state, after.queue, [], after.sends)).toEqual([]);
     expect(t.app.view().mirror.notSent).toBeUndefined();
+  });
+
+  it('says it went when the Mac reports one the host had given up on', async () => {
+    const t = await setup();
+    t.macOff();
+    await t.send(t.ref, 'slow to report');
+    (stack!.host as unknown as { now: () => number }).now = () => Date.now() + 8 * 24 * 60 * 60 * 1000;
+    await eventually(async () => (await t.refresh(), t.app.view().mirror.notSent?.includes(t.thread.id) ?? false), 30_000, 'told');
+
+    await resumeSession(t.mac);
+    const [item] = await readQueue(t.mac);
+    await setQueued(t.mac, item!.message.id, 'delivered');
+    // The list hears it without the chat being opened.
+    await eventually(async () => (await t.refresh(), t.app.view().mirror.notSent === undefined), 30_000, 'heard it went');
+    expect(await t.outgoing(t.ref)).toEqual([['slow to report', 'Delivered to your Mac.']]);
+  });
+
+  it('stops saying a message was not sent once the chat shows it', async () => {
+    const t = await setup();
+    /** Sent, run and mirrored, and then gone from the host's queue without the phone having heard. */
+    const forgotten = async (text: string, opened: boolean) => {
+      t.macOff();
+      await t.send(t.ref, text);
+      await t.macOn();
+      t.say([{ role: 'user', text: `Phone\n\n${text}`, ts: new Date().toISOString() }]);
+      await t.env.pass();
+      if (opened) await t.page(t.ref);
+      mirrorState(stack!.host).mirror.files.writeJson('queue', [], true);
+      await t.app.chatExtras(t.ref);
+    };
+
+    // The phone has no copy of the chat yet: the list cannot know, until the chat is opened.
+    await forgotten('first', false);
+    expect(t.app.view().mirror.notSent).toEqual([t.thread.id]);
+    await t.page(t.ref);
+    expect(t.app.view().mirror.notSent).toBeUndefined();
+
+    // With the chat saved here, it never says so.
+    await forgotten('second', true);
+    expect(t.app.view().mirror.notSent).toBeUndefined();
+    expect(await t.outgoing(t.ref)).toEqual([]);
   });
 
   it('says a send is unconfirmed when the host no longer knows of it, and says the Mac is away only when it is', () => {

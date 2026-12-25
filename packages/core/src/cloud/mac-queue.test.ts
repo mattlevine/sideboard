@@ -10,6 +10,7 @@ import { addClient, removeClient } from './client/client-flows.js';
 import { enqueue, sendOp } from './client/client-outbox.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { queueForMac, readQueue, setQueued } from './client/queue-client.js';
+import { mirrorState } from './host/host-mirror-ops.js';
 import { setKeptOnThisMac } from './mac-mirror-settings.js';
 import { MacQueue } from './mac-queue.js';
 import { questionBinding, signQueuedMessage, type QueuedMessage } from './queued-wire.js';
@@ -309,5 +310,50 @@ describe('C10: messages that wait for the Mac', { timeout: 60_000 }, () => {
     expect(mac.held()).toEqual([]);
     await mac.drain();
     expect(t.ran).toEqual([]);
+  });
+
+  it('says it went when the Mac could not report it and was away past 7 days', async () => {
+    const t = await setup();
+    const one = t.chat('one');
+    const two = t.chat('two');
+    await t.say(two.id, 'never taken');
+    await t.say(one.id, 'ran');
+    await t.say(one.id, 'half sent');
+    const half = (await readQueue(t.mac)).find((i) => i.message.text === 'half sent')!;
+    const mac = t.queue();
+    const real = t.mac.request.bind(t.mac);
+    const offline = vi.spyOn(t.mac, 'request').mockImplementation((message, types) => (message.type === 'mirror-queue-set' ? Promise.reject(new Error('offline')) : real(message, types)));
+    // Chat two cannot take its own yet; chat one's runs, and the host never hears.
+    t.failNext();
+    mkdirSync(join(t.dir, 'cloud'), { recursive: true });
+    writeFileSync(join(t.dir, 'cloud', 'queued.json'), JSON.stringify({ [half.message.id]: { state: 'taken', at: Date.now(), signed: { message: half.message, sig: half.sig } } }));
+    await expect(mac.drain()).rejects.toThrow();
+    expect(t.ran.map((r) => r.text)).toEqual(['ran']);
+    offline.mockRestore();
+
+    const later = 9 * 24 * 60 * 60 * 1000;
+    (stack!.host as unknown as { now: () => number }).now = () => Date.now() + later;
+    t.wait(later);
+    await t.queue().drain();
+    expect(t.ran.map((r) => r.text)).toEqual(['ran']);
+    expect(await t.states()).toEqual({
+      'never taken': ['refused', 'your Mac did not take it within 7 days'],
+      ran: ['delivered', undefined],
+      'half sent': ['held', undefined],
+    });
+    expect((await t.queue().decide(half.message.id, true)).ok).toBe(true);
+    expect((await t.states())['half sent']).toEqual(['delivered', undefined]);
+  });
+
+  it('deletes what has expired from the host’s file when the queue is read', async () => {
+    const t = await setup();
+    const one = t.chat('one');
+    await t.say(one.id, 'kept a month');
+    await t.queue().drain();
+    const stored = () => mirrorState(stack!.host).mirror.files.json<unknown[]>('queue');
+    expect(stored()).toHaveLength(1);
+    (stack!.host as unknown as { now: () => number }).now = () => Date.now() + 31 * 24 * 60 * 60 * 1000;
+    expect(await readQueue(t.phone)).toEqual([]);
+    expect(stored()).toEqual([]);
   });
 });
