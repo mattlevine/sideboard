@@ -262,7 +262,8 @@ describe('what held work does to later transfers', () => {
     put(world.cloud, 'a.txt', nine({ 9: 'cloud nine' }));
     const first = applied(await move(world, 'cloud', 'mac'));
     expect(first.held.map((h) => h.path)).toEqual(['.claude/settings.json']);
-    expect(first.ack).toBeNull();
+    expect(first.ack).not.toBeNull();
+    expect(first.kept.map((k) => k.path)).toEqual(['.claude/settings.json']);
     expect(await readRef({ gitDir: storeDir('mac') }, REFS.base)).toBe(await readRef({ gitDir: storeDir('mac') }, REFS.incoming));
     // Both sides keep working: the Mac on one line, the cloud on another and on the held file.
     put(world.mac, 'a.txt', nine({ 9: 'cloud nine', 1: 'mac one' }));

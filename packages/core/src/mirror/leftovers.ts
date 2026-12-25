@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { applyIncoming } from './apply.js';
 import { mgit } from './git.js';
 import { inspectCheckout } from './inspect.js';
 import { takeSnapshot } from './snapshot.js';
-import { deleteStore, readRef, REFS, setRef, storeDir } from './store.js';
+import { deleteStore, dropRef, readRef, REFS, setRef, storeDir } from './store.js';
 
 /**
  * What archiving saves of a workspace's uncommitted work, kept in a store of
@@ -14,6 +14,7 @@ import { deleteStore, readRef, REFS, setRef, storeDir } from './store.js';
  */
 
 const NO_LIMIT = Number.MAX_SAFE_INTEGER;
+const OLDER = 'refs/mirror/leftovers-old';
 
 /** One store per project and branch, named by hash so no path comes from a branch name. */
 export function leftoverKey(repoPath: string, branch: string): string {
@@ -48,19 +49,33 @@ async function saveInner(repoPath: string, worktreePath: string, branch: string)
   const clean = r.snapshot.work === headTree && r.snapshot.staged === headTree && !r.snapshot.manifest.op;
   // Nothing to keep. A copy an earlier archive made and a restore could not use stays, for a later try.
   if (clean) return { ok: true, saved: false };
-  await setRef({ gitDir: storeDir(key, 'leftovers') }, REFS.leftovers, r.snapshot.id);
+  const store = { gitDir: storeDir(key, 'leftovers') };
+  // A copy that has not gone back is never overwritten: it moves aside, and a restore puts the older ones back first.
+  const previous = await readRef(store, REFS.leftovers);
+  if (previous && previous !== r.snapshot.id) await setRef(store, `${OLDER}/${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`, previous);
+  await setRef(store, REFS.leftovers, r.snapshot.id);
   return { ok: true, saved: true };
 }
 
-/** Put the saved work back as uncommitted files, then delete the copy. False when there is none or it does not apply. */
+/** Put the saved work back as uncommitted files, oldest copy first, then delete the store. False when there is none or any does not apply: nothing is deleted then but what did go back. */
 export async function restoreLeftoversFromStore(repoPath: string, worktreePath: string, branch: string): Promise<boolean> {
   const key = leftoverKey(repoPath, branch);
   const path = storeDir(key, 'leftovers');
-  const id = await readRef({ gitDir: path }, REFS.leftovers);
-  if (!id) return false;
-  await setRef({ gitDir: path }, REFS.incoming, id);
-  const r = await applyIncoming(worktreePath, { storePath: path, restore: true });
-  if (r.status !== 'applied' && r.status !== 'up-to-date') return false;
+  const store = { gitDir: path };
+  const older = (await mgit(store, ['for-each-ref', '--format=%(refname) %(objectname)', OLDER], { reject: false })).stdout
+    .split('\n')
+    .map((l) => l.trim().split(' '))
+    .filter((p): p is [string, string] => Boolean(p[0] && p[1]))
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  const newest = await readRef(store, REFS.leftovers);
+  const copies: { ref: string; id: string }[] = [...older.map(([ref, id]) => ({ ref, id })), ...(newest ? [{ ref: REFS.leftovers, id: newest }] : [])];
+  if (copies.length === 0) return false;
+  for (const copy of copies) {
+    await setRef(store, REFS.incoming, copy.id);
+    const r = await applyIncoming(worktreePath, { storePath: path, restore: true });
+    if (r.status !== 'applied' && r.status !== 'up-to-date') return false;
+    await dropRef(store, copy.ref);
+  }
   await deleteStore(key, 'leftovers');
   return true;
 }

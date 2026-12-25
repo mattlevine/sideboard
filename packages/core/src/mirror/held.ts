@@ -15,7 +15,11 @@ const HELD_NAMES = [
   '.claude', '.codex', '.cursor', '.sideboard', '.conductor', '.vscode', '.husky',
   '.opencode', '.gemini', '.zed', '.idea', '.devcontainer',
 ];
-const HELD_FILES = ['.mcp.json', '.envrc', '.gitattributes', '.gitmodules', 'opencode.json', 'opencode.jsonc'];
+const HELD_FILES = [
+  '.mcp.json', '.envrc', '.gitattributes', '.gitmodules', 'opencode.json', 'opencode.jsonc',
+  // Git-hook managers: what their config says runs from the hooks they install.
+  'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml', 'lefthook-local.yml', 'lefthook-local.yaml', '.pre-commit-config.yaml',
+];
 /** `.github/<x>`: hooks that agents run, and workflows. */
 const HELD_GITHUB = ['hooks', 'workflows'];
 
@@ -52,8 +56,10 @@ export const isHeldPath = (path: string, hooksDirs: readonly string[] = []): boo
  */
 function resolveThrough(base: string[], target: string, links: ReadonlyMap<string, string>, depth = 0): string[] | null {
   if (target.startsWith('/') || /^[A-Za-z]:[\\/]/.test(target) || depth > 40) return null;
-  const out = [...base];
-  for (const part of target.split('/')) {
+  // Everything is compared as the file system compares it, so `sub/UP` is the link `sub/up`.
+  const out = base.map(foldName);
+  for (const raw of target.split('/')) {
+    const part = raw === '..' ? raw : foldName(raw);
     if (part === '' || part === '.') continue;
     if (part === '..') {
       if (out.length === 0) return null;
@@ -73,6 +79,16 @@ function resolveThrough(base: string[], target: string, links: ReadonlyMap<strin
   return out;
 }
 
+const folded = new WeakMap<ReadonlyMap<string, string>, ReadonlyMap<string, string>>();
+function foldedLinks(links: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  let f = folded.get(links);
+  if (!f) {
+    f = new Map([...links].map(([k, v]) => [k.split('/').map(foldName).join('/'), v] as const));
+    folded.set(links, f);
+  }
+  return f;
+}
+
 /** A link that reaches a held place, or leaves the checkout: the other side can then write through it later. */
 export function heldLinkTarget(
   linkPath: string,
@@ -81,7 +97,7 @@ export function heldLinkTarget(
   hooksDirs: readonly string[] = [],
 ): boolean {
   const dir = posix.dirname(linkPath).split('/').filter((p) => p && p !== '.');
-  const resolved = resolveThrough(dir, target, links);
+  const resolved = resolveThrough(dir, target, foldedLinks(links));
   if (!resolved) return true;
   // The name it is written with counts too: a link to `.claude/x` is held even where `.claude` is itself a link elsewhere.
   const lexical = posix.normalize(posix.join(dir.join('/') || '.', target));

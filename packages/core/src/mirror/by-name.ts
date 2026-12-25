@@ -1,5 +1,6 @@
 import { type Stats, accessSync, constants, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { foldName } from './safe-write.js';
 import type { NamedItem } from './types.js';
 
 /**
@@ -52,6 +53,7 @@ export function isByNamePath(path: string): boolean {
 }
 
 export function isEnvName(name: string): boolean {
+  name = foldName(name);
   return name === '.env' || name.startsWith('.env.');
 }
 

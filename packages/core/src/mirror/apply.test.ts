@@ -152,7 +152,9 @@ describe('apply: files and the index', () => {
     expect(r.held).toEqual([{ path: 'huge.bin', reason: 'exists-here' }]);
     expect(readFileSync(join(world.cloud, 'huge.bin')).length).toBe(4096);
     expect(readFileSync(join(world.cloud, 'a.txt'), 'utf8')).toBe('changed\n');
-    expect(r.ack).toBeNull();
+    // The acknowledgement goes out, naming what this side kept, so the sender does not read it as a delete.
+    expect(r.ack).not.toBeNull();
+    expect(r.kept.map((k) => k.path)).toEqual(['huge.bin']);
     expect(sh(world.cloud, 'for-each-ref')).not.toMatch(/mirror/);
   });
 

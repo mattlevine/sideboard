@@ -1,4 +1,5 @@
 import { isGithubCredential } from '../cloud/github/credentials.js';
+import { foldName } from './safe-write.js';
 
 /**
  * Env files travel by name and are never edited, with one exception
@@ -21,11 +22,16 @@ export interface Scrubbed {
 
 /** The files that get this treatment, at any depth: `.env`, `.env.*` and `.envrc`. */
 export function isScrubName(path: string): boolean {
-  const name = path.split('/').pop() ?? '';
+  // Folded as the Mac's file system folds names: `.ENV` is the same file as `.env`.
+  const name = foldName(path.split('/').pop() ?? '');
   return name === '.env' || name.startsWith('.env.') || name === '.envrc';
 }
 
-export function scrubEnvText(text: string): Scrubbed {
+/**
+ * `keep` holds lines the committed version of the file already has: those are public already and stay, so only
+ * token lines that were added since the last commit are left out.
+ */
+export function scrubEnvText(text: string, keep: ReadonlySet<string> = new Set()): Scrubbed {
   const dropped: string[] = [];
   const droppedLines: string[] = [];
   const kept: string[] = [];
@@ -37,7 +43,7 @@ export function scrubEnvText(text: string): Scrubbed {
     const value = m?.[2] ?? bare;
     const github = isGithubCredential(name, value);
     const fly = FLY_NAME.test(name.toUpperCase()) || FLY_VALUE.test(value);
-    if (github || fly) {
+    if ((github || fly) && !keep.has(line)) {
       dropped.push(name || '(unnamed line)');
       droppedLines.push(line);
       continue;

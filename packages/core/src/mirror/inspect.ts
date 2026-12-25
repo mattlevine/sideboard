@@ -134,12 +134,23 @@ export async function findBaseSource(co: Checkout): Promise<string | null> {
   return boundary && isSha(boundary.slice(1)) ? boundary.slice(1) : null;
 }
 
+/** Config exactly as the person's own `git commit` here will read it: system, global, local, worktree and includes. Runs nothing. */
+async function realConfig(cwd: string, args: string[]): Promise<{ stdout: string; exitCode: number }> {
+  ensureAgentPath();
+  const env: Record<string, string> = {};
+  const repoVars = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_PREFIX']);
+  for (const [k, v] of Object.entries(process.env)) if (v != null && !repoVars.has(k)) env[k] = v;
+  env.GIT_OPTIONAL_LOCKS = '0';
+  const r = await execa('git', ['--no-pager', '-c', 'core.fsmonitor=false', 'config', '--includes', ...args], { cwd, env, extendEnv: false, reject: false });
+  return { stdout: String(r.stdout ?? ''), exitCode: r.exitCode ?? 1 };
+}
+
 /** Folders git runs hooks from in this checkout (`core.hooksPath`), relative to it: the other side must not write them. */
 export async function hooksDirsOf(co: Checkout): Promise<string[]> {
-  const r = await plain(co.path, ['config', '--get', 'core.hooksPath']);
+  const r = await realConfig(co.path, ['--get', 'core.hooksPath']);
   let value = r.exitCode === 0 ? r.stdout.trim() : '';
   if (!value) return [];
-  if (value.startsWith('~/')) value = join(process.env.HOME ?? '', value.slice(2));
+  if (value === '~' || value.startsWith('~/')) value = join(process.env.HOME ?? '', value.slice(2));
   const rel = value.startsWith('/') ? relative(co.path, value) : value;
   if (!rel || rel.startsWith('..') || rel.startsWith('/')) return [];
   return [rel.replace(/^\.\//, '').replace(/\/+$/, '')];

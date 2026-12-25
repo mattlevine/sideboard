@@ -93,8 +93,16 @@ export async function peerBranchFor(project: GitCtx, base: string, peer: string,
       .filter((p) => p[0])
       .map((p) => [foldRef(p[0] ?? ''), { name: p[0] ?? '', sha: p[1] ?? '' }] as const),
   );
+  // A branch some worktree has checked out is never moved from under it.
+  const held = new Set(
+    (await mgit(project, ['worktree', 'list', '--porcelain'], { reject: false })).stdout
+      .split('\n')
+      .filter((l) => l.startsWith('branch '))
+      .map((l) => foldRef(l.slice(7).trim())),
+  );
   for (let i = 1; i < 100; i++) {
     const name = i === 1 ? `${base}-${peer}` : `${base}-${peer}-${i}`;
+    if (held.has(foldRef(name))) continue;
     const have = refs.get(foldRef(name));
     if (!have) return { name, old: null };
     if (have.name === name && (have.sha === head || (await isAncestor(project, have.sha, head)))) return { name, old: have.sha };
@@ -193,14 +201,20 @@ export async function saveCopy(co: Checkout, store: GitCtx, tree: string, path: 
 }
 
 /**
- * Token lines this side left out of an untracked env file when it took its own snapshot are still in the file on
- * disk. An apply works from the sent form (`work`), so what it writes must carry them back: untouched where the
- * target did not change the file, and appended to the other side's version where it did.
+ * Token lines this side left out of an env file when it took its own snapshot are still in the file on disk (and
+ * in the index). An apply works from the sent form, so what it writes must carry them back: untouched where the
+ * target did not change the file, and appended to the other side's version where it did. Done for the on-disk
+ * tree and the staged one.
  */
 export async function restoreTokens(store: GitCtx, mine: Snap, target: Target): Promise<void> {
-  const left = await diffTrees(store, mine.work, mine.workFull);
-  if (left.length === 0) return;
-  const targetEntries = new Map((await lsTree(store, target.work)).map((e) => [e.path, e]));
+  target.work = await restoreIn(store, mine.work, mine.workFull, target.work);
+  target.staged = await restoreIn(store, mine.staged, mine.stagedFull, target.staged);
+}
+
+async function restoreIn(store: GitCtx, sent: string, full: string, target: string): Promise<string> {
+  const left = await diffTrees(store, sent, full);
+  if (left.length === 0) return target;
+  const targetEntries = new Map((await lsTree(store, target)).map((e) => [e.path, e]));
   const set: { path: string; entry: { mode: string; sha: string } }[] = [];
   for (const c of left) {
     if (!c.a || !c.b) continue;
@@ -210,14 +224,16 @@ export async function restoreTokens(store: GitCtx, mine: Snap, target: Target): 
       set.push({ path: c.path, entry: { mode: c.b.mode, sha: c.b.sha } });
       continue;
     }
-    const full = (await mgit(store, ['cat-file', 'blob', c.b.sha])).stdout;
+    const fullText = (await mgit(store, ['cat-file', 'blob', c.b.sha])).stdout;
     const text = (await mgit(store, ['cat-file', 'blob', got.sha])).stdout;
-    const sha = (await mgit(store, ['hash-object', '-w', '--stdin', '--no-filters'], { input: withTokensBack(text, scrubEnvText(full).droppedLines) })).stdout.trim();
+    // Only the lines that were left out go back: those the committed version has were never left out.
+    const dropped = scrubEnvText(fullText, new Set(text.split('\n'))).droppedLines;
+    const sha = (await mgit(store, ['hash-object', '-w', '--stdin', '--no-filters'], { input: withTokensBack(text, dropped) })).stdout.trim();
     set.push({ path: c.path, entry: { mode: got.mode, sha } });
   }
-  if (set.length === 0) return;
-  target.work = await withTempIndex(store, async (t) => {
-    await mgit(t, ['read-tree', target.work]);
+  if (set.length === 0) return target;
+  return withTempIndex(store, async (t) => {
+    await mgit(t, ['read-tree', target]);
     await setIndexEntries(t, set);
     return (await mgit(t, ['write-tree'])).stdout.trim();
   });
@@ -256,3 +272,85 @@ export async function withoutHeld(store: GitCtx, mine: Snap, base: Snap, held: s
 }
 
 export type { HeldPath };
+
+/** A path one side kept its own version of, with the (sent-form) blob that version is. */
+export interface KeptItem {
+  path: string;
+  mine: string | null;
+}
+
+async function entryShas(store: GitCtx, tree: string, paths: Set<string>): Promise<Map<string, string>> {
+  if (paths.size === 0) return new Map();
+  return new Map((await lsTree(store, tree)).filter((e) => paths.has(e.path)).map((e) => [e.path, e.sha]));
+}
+
+export async function keptItems(store: GitCtx, mine: Snap, paths: string[]): Promise<KeptItem[]> {
+  const set = new Set(paths);
+  const have = await entryShas(store, mine.work, set);
+  return [...set].sort().map((path) => ({ path, mine: have.get(path) ?? null }));
+}
+
+function readJson<T>(storePath: string, name: string, ok: (x: unknown) => x is T): T[] {
+  try {
+    const raw = JSON.parse(readFileSync(join(storePath, name), 'utf8')) as unknown;
+    return Array.isArray(raw) ? raw.filter(ok) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeJson(storePath: string, name: string, list: unknown[]): void {
+  const file = join(storePath, name);
+  if (list.length === 0) {
+    if (existsSync(file)) rmSync(file, { force: true });
+    return;
+  }
+  writeFileSync(file, JSON.stringify(list));
+}
+
+const isKept = (x: unknown): x is KeptItem => typeof (x as KeptItem)?.path === 'string' && (typeof (x as KeptItem).mine === 'string' || (x as KeptItem).mine === null);
+
+/** On the sender: the paths the receiver said it kept, as the receiver's own versions then were. */
+export const readPeerKept = (storePath: string): KeptItem[] => readJson(storePath, 'peer-kept.json', isKept);
+export const writePeerKept = (storePath: string, kept: KeptItem[]): void => writeJson(storePath, 'peer-kept.json', kept);
+
+/**
+ * The incoming snapshot with the receiver's kept paths read as they were in the shared snapshot, wherever the
+ * receiver still has the version it said it kept. If it has changed such a path since, that is its change and stands.
+ */
+export async function withoutPeerKept(store: GitCtx, incoming: Snap, base: Snap, kept: KeptItem[]): Promise<Snap> {
+  if (kept.length === 0) return incoming;
+  const have = await entryShas(store, incoming.work, new Set(kept.map((k) => k.path)));
+  const same = kept.filter((k) => (have.get(k.path) ?? null) === k.mine).map((k) => k.path);
+  if (same.length === 0) return incoming;
+  return { ...incoming, work: await substitutePaths(store, incoming.work, base.work, same), staged: await substitutePaths(store, incoming.staged, base.staged, same) };
+}
+
+/** On the receiver: held paths the person dismissed, as the other side's version was when they did. */
+export interface Dismissed {
+  path: string;
+  sha: string | null;
+  reason: HeldPath['reason'];
+}
+const isDismissed = (x: unknown): x is Dismissed => typeof (x as Dismissed)?.path === 'string' && typeof (x as Dismissed).reason === 'string' && (typeof (x as Dismissed).sha === 'string' || (x as Dismissed).sha === null);
+export const readDismissed = (storePath: string): Dismissed[] => readJson(storePath, 'dismissed.json', isDismissed);
+export const writeDismissed = (storePath: string, list: Dismissed[]): void => writeJson(storePath, 'dismissed.json', list);
+
+/** Held items whose incoming version is the one the person dismissed are kept silently; the rest stay held. */
+export async function partitionDismissed<H extends { path: string }>(
+  store: GitCtx,
+  incoming: Snap,
+  mine: Snap,
+  held: H[],
+  dismissed: Dismissed[],
+): Promise<{ held: H[]; kept: KeptItem[]; stillDismissed: Dismissed[] }> {
+  if (dismissed.length === 0) return { held, kept: [], stillDismissed: [] };
+  const have = await entryShas(store, incoming.work, new Set(dismissed.map((d) => d.path)));
+  const active = new Set(dismissed.filter((d) => (have.get(d.path) ?? null) === d.sha).map((d) => d.path));
+  const silent = held.filter((h) => active.has(h.path));
+  return {
+    held: held.filter((h) => !active.has(h.path)),
+    kept: await keptItems(store, mine, silent.map((h) => h.path)),
+    stillDismissed: dismissed.filter((d) => active.has(d.path)),
+  };
+}

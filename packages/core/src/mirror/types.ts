@@ -45,8 +45,10 @@ export interface SnapshotInfo {
   work: string;
   /** Tree of what is on disk, token lines and all. Never sent. */
   workFull: string;
-  /** Tree of what is staged. */
+  /** Tree of what is staged, as sent: token lines added since the last commit are left out of env files. */
   staged: string;
+  /** Tree of what is staged, token lines and all. Never sent. */
+  stagedFull: string;
   manifest: MirrorManifest;
 }
 

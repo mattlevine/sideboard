@@ -139,7 +139,8 @@ describe('held until the person looks', () => {
     expect(r.held.find((h) => h.path === '.env')?.reason).toBe('env-file');
     expect(r.held.find((h) => h.path === '.mcp.json')?.reason).toBe('runs-by-itself');
     // Held work is not a snapshot both sides hold, so it is not acknowledged.
-    expect(r.ack).toBeNull();
+    expect(r.ack).not.toBeNull();
+    expect(r.kept.map((k) => k.path).sort()).toEqual(Object.keys(held).sort());
   });
 
   it('holds in a merge of two changed sides too', async () => {

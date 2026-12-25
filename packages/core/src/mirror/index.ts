@@ -3,8 +3,8 @@
  * copies without touching the real repository. Design:
  * docs/system/self-hosted-cloud.md §25.1.
  */
-export { acknowledge, applyIncoming, undoLastApply } from './apply.js';
-export type { ApplyOptions, ApplyResult, ConflictItem, HeldItem } from './apply.js';
+export { acknowledge, applyIncoming, dismissHeld, undoLastApply } from './apply.js';
+export type { ApplyOptions, ApplyResult, ConflictItem, HeldItem, KeptItem } from './apply.js';
 export { createBundles, receiveCommits, receiveSnapshot } from './bundle.js';
 export type { BundleFile, BundleHeader, ReceiveResult } from './bundle.js';
 export { heldReason, isHeldPath } from './held.js';

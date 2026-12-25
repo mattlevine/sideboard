@@ -121,12 +121,12 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     // Conflicted entries: write-tree refuses them, so they are sent beside the trees.
     const pre = await readEntries(c);
     const unmerged: UnmergedEntry[] = pre.filter((e) => e.stage > 0).map((e) => ({ stage: e.stage as 1 | 2 | 3, mode: e.mode, sha: e.sha, path: e.path }));
-    const tracked = new Set(pre.filter((e) => e.stage === 0).map((e) => e.path));
     if (unmerged.length) {
       const paths = [...new Set(unmerged.map((u) => u.path))];
       await setIndexEntries(c, paths.map((path) => ({ path })));
     }
-    const staged = (await mgit(c, ['write-tree'])).stdout.trim();
+    const stagedFull = (await mgit(c, ['write-tree'])).stdout.trim();
+    const staged = opts.byName === false ? stagedFull : await treeWith(ctx, stagedFull, await sentEntries(c, pre, co.head));
 
     // What goes into `add`: what git lists as changed, minus nested repos, oversized and unreadable files,
     // `.context/` and env files (those go in by name, below). Listed one by one, so an ignored file is never named.
@@ -153,14 +153,7 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
 
     // `workFull` is what is on disk; `work` is what is sent: the same but for token lines in untracked env files.
     const workFull = (await mgit(c, ['write-tree'])).stdout.trim();
-    const scrubbed = opts.byName === false ? [] : await scrubEnvEntries(c, post, tracked);
-    const work = scrubbed.length
-      ? await withTempIndex(ctx, async (t) => {
-          await mgit(t, ['read-tree', workFull]);
-          await setIndexEntries(t, scrubbed);
-          return (await mgit(t, ['write-tree'])).stdout.trim();
-        })
-      : workFull;
+    const work = opts.byName === false ? workFull : await treeWith(ctx, workFull, await sentEntries(c, post, co.head));
     const bytes = await treeBytes(c, workFull);
     if (bytes > limits.maxSnapshotBytes) {
       return { ok: false, reason: 'too-large', detail: `${bytes} bytes passes the ${limits.maxSnapshotBytes} byte limit` };
@@ -208,7 +201,7 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
       await setRef(store, REFS.latest, id);
       if ((await packCount(store)) > 12) await compact(store);
     }
-    const snapshot: SnapshotInfo = { id, work, workFull, staged, manifest };
+    const snapshot: SnapshotInfo = { id, work, workFull, staged, stagedFull, manifest };
     if (opts.keepIndex) {
       return { ok: true, snapshot, unchanged, index: { file: index, drop: cleanup }, indexDigest: digest };
     }
@@ -242,19 +235,42 @@ async function readEntries(c: GitCtx): Promise<IndexEntry[]> {
 }
 
 /**
- * Token lines are left out of untracked env files, wherever they are (`apps/web/.env`, a `.envrc` nobody ignored).
- * A tracked file is committed content and goes as it is.
+ * Token lines are left out of env files (`.env`, `.env.*`, `.envrc`, at any depth), tracked or not: those that the
+ * committed version does not already have, since what is committed is public already. A file never committed has
+ * none, so every token line goes. Returns the replacement entries.
  */
-async function scrubEnvEntries(c: GitCtx, entries: IndexEntry[], tracked: Set<string>): Promise<{ path: string; entry: TreeEntry }[]> {
+async function sentEntries(c: GitCtx, entries: IndexEntry[], head: string | null): Promise<{ path: string; entry: TreeEntry }[]> {
+  const cand = entries.filter((e) => e.stage === 0 && isScrubName(e.path) && /^100(644|755)$/.test(e.mode));
+  if (cand.length === 0) return [];
+  const headShas = new Map<string, string>();
+  if (head) {
+    const r = await mgit(c, ['cat-file', '--batch-check'], { input: `${cand.map((e) => `${head}:${e.path}`).join('\n')}\n` });
+    r.stdout.split('\n').forEach((line, i) => {
+      const [sha, type] = line.split(' ');
+      const e = cand[i];
+      if (e && type === 'blob' && sha) headShas.set(e.path, sha);
+    });
+  }
   const out: { path: string; entry: TreeEntry }[] = [];
-  for (const e of entries) {
-    if (e.stage !== 0 || tracked.has(e.path) || !isScrubName(e.path) || !/^100(644|755)$/.test(e.mode)) continue;
+  for (const e of cand) {
+    const headSha = headShas.get(e.path);
+    if (headSha === e.sha) continue;
     const text = (await mgit(c, ['cat-file', 'blob', e.sha])).stdout;
-    const scrubbed = scrubEnvText(text);
+    const headLines = headSha ? new Set((await mgit(c, ['cat-file', 'blob', headSha])).stdout.split('\n')) : new Set<string>();
+    const scrubbed = scrubEnvText(text, headLines);
     if (scrubbed.dropped.length === 0) continue;
     out.push({ path: e.path, entry: { mode: e.mode, sha: await blob(c, scrubbed.text), path: e.path } });
   }
   return out;
+}
+
+async function treeWith(ctx: GitCtx, tree: string, entries: { path: string; entry: TreeEntry }[]): Promise<string> {
+  if (entries.length === 0) return tree;
+  return withTempIndex(ctx, async (t) => {
+    await mgit(t, ['read-tree', tree]);
+    await setIndexEntries(t, entries);
+    return (await mgit(t, ['write-tree'])).stdout.trim();
+  });
 }
 
 /** Modified, deleted and untracked paths for `add`, with the ones to leave out named. */

@@ -4,6 +4,7 @@ import type { HeldPath } from './held.js';
 import type { Checkout } from './inspect.js';
 import { lstatOrNull } from './snapshot.js';
 import { join } from 'node:path';
+import { foldName } from './safe-write.js';
 import { diffTrees, lsTree } from './tree-ops.js';
 
 /**
@@ -21,7 +22,10 @@ export async function incomingClashes(
   target: { work: string; staged: string },
   allow: ReadonlySet<string>,
 ): Promise<HeldPath[]> {
-  const workAdds = (await diffTrees(store, own.work, target.work)).filter((c) => c.status === 'A').map((c) => c.path);
+  const workChanges = await diffTrees(store, own.work, target.work);
+  // What this very apply removes is no obstacle: `button.tsx` → `Button.tsx` removes one name and writes the other.
+  const removed = new Set(workChanges.filter((c) => c.status === 'D' || c.status === 'T').map((c) => c.path.split('/').map(foldName).join('/')));
+  const workAdds = workChanges.filter((c) => c.status === 'A').map((c) => c.path);
   const stagedAdds = (await diffTrees(store, own.staged, target.staged)).filter((c) => c.status === 'A').map((c) => c.path);
   const all = [...new Set([...workAdds, ...stagedAdds])].filter((p) => !allow.has(p));
   const out: HeldPath[] = [];
@@ -39,7 +43,7 @@ export async function incomingClashes(
   }
   for (const p of all) {
     if (ignored.has(p)) out.push({ path: p, reason: 'ignored-here' });
-    else if (workAdds.includes(p) && !dirs.has(p) && lstatOrNull(join(co.path, p))) out.push({ path: p, reason: 'exists-here' });
+    else if (workAdds.includes(p) && !dirs.has(p) && !removed.has(p.split('/').map(foldName).join('/')) && lstatOrNull(join(co.path, p))) out.push({ path: p, reason: 'exists-here' });
   }
   return out;
 }
