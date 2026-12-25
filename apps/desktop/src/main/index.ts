@@ -241,7 +241,7 @@ import {
   type CreateScheduledTaskInput,
   type UpdateScheduledTaskPatch,
   type RelayAccountProvider,
-  resumeAfterRestart,
+  queueRestartResume,
 } from '@sideboard-ai/core';
 import { closeTsServer, setupTsServer } from './tsserver';
 import { startDesktopHost, stopDesktopHost } from './desktop-host';
@@ -1916,6 +1916,9 @@ app.whenReady().then(async () => {
   // MCP/CLI send_to_chat must not spawn worktree turns in the stdio child —
   // the board adopts persisted queues so live IPC reaches the chat UI.
   startDesktopHost();
+  // Restart to Update: queue the interrupted turns before the store watcher, the
+  // heal interval or reconcile can start what was waiting behind them.
+  await queueRestartResume(orch).catch(() => undefined);
   applyDockIcon();
   bindArtifactPreviewProtocol();
   setupMicrophonePermissions();
@@ -1964,8 +1967,6 @@ app.whenReady().then(async () => {
   } catch {
     // Best-effort; UI can still open.
   }
-  // Chats that were working at Restart to Update carry on.
-  await resumeAfterRestart(orch).catch(() => undefined);
   armSchedules();
   armDesktopHostWatchers();
   syncCaffeinate();
