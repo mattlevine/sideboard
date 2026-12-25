@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { looksLikeInvalidAgentSession } from '../agents/error-detail.js';
 import type { TurnCommand } from '../agents/types.js';
 import type { ThreadMessage } from '../types/thread.js';
-import { resumeFailure, resumeNoteMessage, runWithResumeFallback, sessionIdFromOutput, type TurnRun, type TurnRunner } from './resume-fallback.js';
+import { isResumeNote } from '../threads/injected-notices.js';
+import { resumeFailure, resumeNoteMessage, resumeNoteText, runWithResumeFallback, sessionIdFromOutput, type TurnRun, type TurnRunner } from './resume-fallback.js';
 
 // What the installed CLIs printed (Claude Code 2.1.347 and 2.1.358, Codex 0.177.4 and 0.180.0) for an id they do not have.
 const CLAUDE_FAILED: TurnRun = {
@@ -144,5 +145,11 @@ describe('runWithResumeFallback', () => {
 describe('resumeNoteMessage', () => {
   it('is an agent message in the chat, as Sideboard\'s other notes are', () => {
     expect(resumeNoteMessage('note', new Date('2026-12-24T10:00:00Z'))).toEqual({ role: 'agent', text: 'note', ts: '2026-12-24T10:00:00.000Z' });
+  });
+
+  it('is recognised as Sideboard\'s own note, and a reply that merely mentions it is not', () => {
+    expect(isResumeNote(resumeNoteText('No conversation found with session ID: x'))).toBe(true);
+    expect(isResumeNote(resumeNoteMessage(resumeNoteText('x')).text)).toBe(true);
+    expect(isResumeNote("I found that Sideboard could not resume this chat's earlier session (see above)")).toBe(false);
   });
 });

@@ -39,7 +39,7 @@
   "packages/core/src/ipc/types.ts": 685,
   "packages/core/src/mcp/server.ts": 1745,
   "packages/core/src/mcp/wait-for-job.ts": 515,
-  "packages/core/src/orchestrator/orchestrator.ts": 3910,
+  "packages/core/src/orchestrator/orchestrator.ts": 3506,
   "packages/core/src/order/order-check.ts": 518,
   "packages/core/src/order/order.ts": 507,
   "packages/core/src/remote/listen.ts": 544,

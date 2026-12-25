@@ -4,12 +4,10 @@ import { threadTaskState, type TurnResult } from './task-state.js';
 import { lastActivityAtForWait } from '../mcp/wait-for-turn.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { crashContinueCountAfterRespawn } from '../agents/cursor-stream-cutoff.js';
-import { pushTurnStderr, summarizeTurnStderr, formatTurnExitError, fallbackTurnFailDetail, formatAgentErrorContinuePrompt, looksLikeAgentFailureMessage, looksLikeInvalidAgentSession, looksLikeV8Oom, nextCrashContinueCount, shouldFeedErrorBackToAgent, shouldRetryCodexPluginIsolate, shouldRetryFailedAgentTurn, turnFailChatText } from '../agents/error-detail.js';
-import { resolveGitDirsForLockRecovery } from '../git/run.js';
-import { clearStaleIndexLocks } from '../git/stale-lock.js';
+import { pushTurnStderr, summarizeTurnStderr, formatTurnExitError, fallbackTurnFailDetail, formatAgentErrorContinuePrompt, looksLikeAgentFailureMessage, nextCrashContinueCount, shouldFeedErrorBackToAgent, turnFailChatText } from '../agents/error-detail.js';
 import { spawnAgentTurn, type SpawnTurnHandle } from '../agents/spawn.js';
 import type { AgentTurnInput } from '../agents/turn-input.js';
+import { retryFailedTurn, type TurnRetryHost } from './turn-retry.js';
 import { composeIsolatedTurn, composeLocalTurn, type ComposeDeps } from './turn-compose.js';
 import type { IsolatedTurnHost } from './turn-host.js';
 import { isPidAlive, isSameAgentProcess, pidStartedAt, waitForPidExit } from './agent-pid.js';
@@ -1526,122 +1524,17 @@ export class Orchestrator {
         lastStderr ||
         (exitCode !== 0 ? fallbackTurnFailDetail(assistantText) : '');
 
-      // Claude / Codex / OpenCode / Cursor: stale resume ids, corrupt Cursor
-      // JSONL checkpoints, a dead Node runner, or V8 heap OOM with an existing
-      // session. Drop the session and retry once with a seeded fresh CLI
-      // session (cursor-runner also recovers checkpoints in-process). Homebrew
-      // Current may die again on the retry; first-turn indexing OOM (no
-      // session) is not retried. Then lastError reaches the orchestrator.
-      // Codex plugin/App MCP (PostHog OAuth) is process-fatal — trap it by
-      // isolating Apps/plugins and retrying the same prompt so work continues.
-      const liveThread = this.requireThread(threadId);
-      const isolateCodexPluginRetry =
-        liveThread.agent === 'codex' &&
-        shouldRetryCodexPluginIsolate(detail, {
-          // Coordinators already pass toCodexUnattendedAppsArgs — a second
-          // isolate exec keeps sessionId and burns the crash/OOM retry.
-          alreadyIsolated:
-            liveThread.isolateCodexPlugins === true ||
-            isOrchestratorThread(liveThread),
-        });
-      if (isolateCodexPluginRetry) {
-        updateThread(threadId, { isolateCodexPlugins: true });
-      }
-      if (
-        exitCode !== 0 &&
-        !assistantText &&
-        parts.length === 0 &&
-        !adoptStopFromDisk(this.stoppedTurns, threadId) &&
-        (isolateCodexPluginRetry ||
-          shouldRetryFailedAgentTurn(detail, {
-            hasSession: Boolean(this.requireThread(threadId).sessionId),
-          }))
-      ) {
-        if (!isolateCodexPluginRetry) {
-          updateThread(threadId, { sessionId: null });
-        }
-        // A dead git child (e.g. a commit killed mid-write by the same OOM/crash)
-        // can leave index.lock behind, which blocks every further git command —
-        // Sideboard's own actions and the user's own terminal git alike. We just
-        // confirmed this turn's process is gone, so clear it now instead of
-        // waiting on the generic staleness timeout in git/run.ts.
-        if (!this.isolated) try {
-          const gitDirs = await resolveGitDirsForLockRecovery(thread.worktreePath);
-          const clearedLocks = clearStaleIndexLocks(gitDirs, 2_000);
-          if (clearedLocks.length > 0) {
-            pushTurnStderr(stderrTail, 'Cleared a stale git lock left by the crashed agent process');
-          }
-        } catch {
-          // Best-effort — a real git repo check will surface any remaining lock.
-        }
-        const retryNote = isolateCodexPluginRetry
-          ? 'Codex plugin/MCP failed — continuing without that vendor plugin (register its server under Settings → Connectors → MCP servers)'
-          : looksLikeInvalidAgentSession(detail)
-            ? 'Agent session missing — starting a fresh session'
-            : looksLikeV8Oom(detail)
-              ? 'Agent ran out of memory — starting a fresh session'
-              : 'Agent runner crashed — restarting Node once';
-        pushTurnStderr(stderrTail, retryNote);
-        this.emit({
-          type: 'turn_output',
-          threadId,
-          event: { type: 'stderr', data: retryNote },
-        });
-        const retryThread = this.requireThread(threadId);
-        const respawnCount = crashContinueCountAfterRespawn(retryThread.agent, this.crashContinued.get(threadId) ?? 0);
-        if (respawnCount != null) this.crashContinued.set(threadId, respawnCount);
-        const retryPrefix = composed.retryPrefix(retryThread);
-        const retryHandle = await this.spawnTurn(
-          retryThread,
-          {
-            cachedPrefix: retryPrefix,
-            prompt: promptForAgent,
-            systemPrompt: turnReminders,
-            isolateCodexPlugins:
-              isolateCodexPluginRetry || retryThread.isolateCodexPlugins === true,
-          },
-          (event) => {
-            const paint = clipAgentEventForPaint(event);
-            this.emit({ type: 'turn_output', threadId, event: paint });
-            if (event.type === 'session_id') {
-              updateThread(threadId, { sessionId: event.data });
-            }
-            if (event.type === 'stderr' && typeof event.data === 'string') {
-              pushTurnStderr(stderrTail, event.data);
-            }
-          },
-        );
-        this.activeTurns.set(threadId, retryHandle);
-        peerNotes?.deliver();
-        if (typeof retryHandle.pid === 'number' && retryHandle.pid > 0) {
-          updateThread(threadId, {
-            agentPid: retryHandle.pid,
-            agentPidStartedAt: pidStartedAt(retryHandle.pid),
-          });
-        }
-        this.processes.set(`${threadId}:agent`, {
-          kind: 'agent',
-          pid: retryHandle.pid,
-          startedAt: new Date().toISOString(),
-          kill: retryHandle.kill,
-        });
-        if (adoptStopFromDisk(this.stoppedTurns, threadId)) {
-          retryHandle.kill();
-        }
-        const retryResult = await retryHandle.done;
-        adoptStopFromDisk(this.stoppedTurns, threadId); // a stop_chat during the retry
-        if (retryResult.sessionId) {
-          updateThread(threadId, { sessionId: retryResult.sessionId });
-        }
-        assistantText = retryResult.assistantText.trim();
-        parts = retryResult.parts;
-        usage = retryResult.usage ?? undefined;
-        exitCode = retryResult.exitCode;
-        lastStderr = summarizeTurnStderr(stderrTail);
-        detail =
-          lastStderr ||
-          (exitCode !== 0 ? fallbackTurnFailDetail(assistantText) : '');
-      }
+      // One retry of a turn that failed before it said anything (stale resume
+      // id, dead runner, V8 OOM with a session, Codex plugin): turn-retry.ts.
+      const retried = await retryFailedTurn(this.turnRetryHost(), {
+        threadId,
+        worktreePath: thread.worktreePath,
+        composed,
+        promptForAgent,
+        stderrTail,
+        failed: { assistantText, parts, usage, exitCode, detail, lastStderr },
+      });
+      if (retried) ({ assistantText, parts, usage, exitCode, lastStderr, detail } = retried);
 
       // Put runner crashes / CLI failures with no assistant text in the agent
       // bubble so wait_for_turn and a later retry can plan around them.
@@ -1819,6 +1712,12 @@ export class Orchestrator {
       openSteerPrompt: this.openSteerPrompt,
       childWakes: this.childWakes,
     };
+  }
+
+  private turnRetryHost(): TurnRetryHost {
+    const { stoppedTurns, crashContinued, activeTurns, processes } = this;
+    return { isolated: Boolean(this.isolated), stoppedTurns, crashContinued, activeTurns, processes,
+      requireThread: (ref) => this.requireThread(ref), emit: (event) => this.emit(event), spawnTurn: (t, i, on) => this.spawnTurn(t, i, on) };
   }
 
   private spawnTurn(thread: Thread, input: AgentTurnInput, onEvent: (event: AgentEvent) => void): Promise<SpawnTurnHandle> {
