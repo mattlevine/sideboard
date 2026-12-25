@@ -26,11 +26,14 @@ export const chunkOf = (path: string, before: string, text: string): UploadChunk
   prefixSha256: sha256(Buffer.from(before)),
 });
 
-/** Every file and folder under `dir`, as relative paths. */
+/** Every file and folder under `dir`, as relative paths (none when `dir` is not there). */
 export async function tree(dir: string): Promise<string[]> {
   const out: string[] = [];
   const walk = async (d: string, prefix: string) => {
-    for (const e of await readdir(d, { withFileTypes: true })) {
+    for (const e of await readdir(d, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return [];
+      throw err;
+    })) {
       out.push(`${prefix}${e.name}${e.isDirectory() ? '/' : ''}`);
       if (e.isDirectory()) await walk(join(d, e.name), `${prefix}${e.name}/`);
     }
