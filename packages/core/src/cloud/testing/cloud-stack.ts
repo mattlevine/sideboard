@@ -56,7 +56,7 @@ export type CloudStack = {
   host: CloudHost;
   /** What `deploy` reads through Fly exec. */
   execKey(): string;
-  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void; journalPageMs?: number; now?: () => number; features?: HostFeatures | null; mcpAskMs?: number; connector?: import('../host/connector.js').CloudConnectorOptions }): Promise<CloudHost>;
+  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void; journalPageMs?: number; now?: () => number; features?: HostFeatures | null; mcpAskMs?: number; connector?: import('../host/connector.js').CloudConnectorOptions; github?: import('../github/proxy.js').GithubProxyOptions }): Promise<CloudHost>;
   stopHost(): void;
   snapshot(): string;
   restore(snapshotDir: string): void;
@@ -114,6 +114,7 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
         ...(o.features !== undefined ? { features: o.features } : {}),
         ...(o.mcpAskMs !== undefined ? { mcpAskMs: o.mcpAskMs } : {}),
         ...(o.connector ? { connector: o.connector } : {}),
+        ...(o.github ? { github: o.github } : {}),
         exit: () => {
           host.stop();
           o.onCrash?.();

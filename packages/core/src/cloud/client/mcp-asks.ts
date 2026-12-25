@@ -2,9 +2,10 @@ import { answerCard } from './client-flows.js';
 import type { CloudClient } from './cloud-client.js';
 
 /**
- * The `mcp-write` Ask on any of the person's devices
- * (docs/system/self-hosted-cloud.md §2.6, §4, S3): the open cards a cloud
- * workspace's destructive tool calls raised, for Needs you, and the person's
+ * A cloud workspace's Asks on any of the person's devices
+ * (docs/system/self-hosted-cloud.md §2.5, §2.6, §4): the open cards its
+ * destructive tool calls (`mcp-write`, S3) and its merges (`merge`, S4)
+ * raised, for Needs you, and the person's
  * answer, signed with this device's enrolled key through `answerCard` (the
  * exact call, this boot, 10 minutes, one nonce). Nothing but that signature
  * approves a held call. The client library: the owner Mac (mac-agent.ts) and
@@ -26,21 +27,24 @@ export type CloudMcpAsk = {
   tool: string;
   workspace: string;
   launch: string;
+  /** S4: the ask is this merge, not a tool call (`server`, `tool` and `launch` are then empty). */
+  merge?: { repo: string; pr: number; base: string; headSha: string };
 };
 
-/** Open `mcp-write` cards of the host's current boot (an earlier boot's can never be approved). */
+/** Open `mcp-write` and workspace `merge` cards of the host's current boot (an earlier boot's can never be approved). */
 export function openMcpAsks(client: CloudClient | null): CloudMcpAsk[] {
   if (!client?.boot) return [];
   return client.state.cards
-    .filter((c) => c.kind === 'mcp-write' && !c.resolvedBy && c.boot === client.boot)
+    .filter((c) => (c.kind === 'mcp-write' || (c.kind === 'merge' && c.display?.origin === 'workspace')) && !c.resolvedBy && c.boot === client.boot)
     .map((c) => ({
       askId: c.askId,
-      title: c.display?.title ?? `Allow ${String(c.fields.tool)}?`,
+      title: c.display?.title ?? (c.kind === 'merge' ? `Merge PR #${String(c.fields.pr)}?` : `Allow ${String(c.fields.tool)}?`),
       detail: c.display?.detail ?? null,
       server: String(c.fields.serverId ?? ''),
       tool: String(c.fields.tool ?? ''),
       workspace: String(c.fields.workspace ?? ''),
       launch: String(c.fields.launch ?? ''),
+      ...(c.kind === 'merge' ? { merge: { repo: String(c.fields.repo ?? ''), pr: Number(c.fields.pr), base: String(c.fields.base ?? ''), headSha: String(c.fields.headSha ?? '') } } : {}),
     }));
 }
 

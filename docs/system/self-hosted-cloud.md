@@ -281,7 +281,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
       4. **Containment is vendor revocation.** Revoke and Lock always put revoking the key at the vendor first, and the keys are spend-capped.
 - **The fix (S4): placeholder injection.**
   - The agent's env holds `sbx_secret_…` placeholders. When the transparent proxy sees the SNI of a host that carries a secret, it tunnels that connection to 8791, opening the tunnel with the current launch's bearer, which the agent never handles. The cloud host terminates TLS and swaps in the real value **for that host only**. Bulk package traffic keeps going straight out through the proxy.
-  - GitHub moves to per-repo, one-hour GitHub App installation tokens, with default-branch deletion, force pushes, tag pushes and merges refused unless a device-signed grant exists (§4).
+  - GitHub moves to per-repo, one-hour GitHub App installation tokens, with default-branch deletion, force pushes, tag pushes and merges refused unless a device-signed grant exists (§4). Built 2026-12-24 (§16, "S4, the GitHub half").
   - `egress = "none"` (only the harness API, through the proxy, after setup) matches Codex Cloud (Legacy)'s default.
   - **What S4 injection is bound to.** A secret rule names exactly one credential field for one authenticated upstream. The proxy swaps a placeholder only when every condition holds:
     - the agent's TLS SNI and the HTTP authority (`Host`, or HTTP/2 `:authority`) both equal the rule's host exactly, on port 443;
@@ -1832,6 +1832,76 @@ Checklist:
     - With the marker made unreadable, and separately with the metadata read failing, the workspace is still treated as tainted.
 18. **A failed taint write blocks raw credentials.** A test double makes the marker write fail, then separately the metadata write fail. In both cases no raw credential is delivered to the launch (the spawn-interception dump shows none of the project's raw canaries), the launch is refused with a reason, and the attempt is audited.
 
+#### S4, the GitHub half, as built (2026-12-24)
+
+The person decided on 2026-12-24 to take this design for GitHub in place of releasing the Mac's GitHub sign-in to the cloud (D10, proposed in draft PR #678). Placeholder swapping of other keys, `egress = "none"`, suspend and the taint migration are not part of this change. Code: `cloud/github/` on the host, `cloud/workspace/github-ca.ts` and `github-intercept.ts` in the workspace, `cloud/mac-github.ts` on the Mac. Tests: `cloud/cloud-github.test.ts`, against a fake GitHub (`cloud/testing/fake-github.ts`) with real `git` over HTTPS and made-up keys.
+
+**The App.**
+
+- Settings → Cloud → GitHub → **Create GitHub App** registers one with GitHub's [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest). The person presses one button on GitHub's page, then chooses repositories on GitHub's install page. A manifest cannot choose repositories, so that second step is not avoidable.
+- The Mac serves the form and the redirect on `127.0.0.1` (a secret path and a `state`), and sends only the one-time code to the host. **The host converts it**, so the private key is made for the host and never touches the Mac, a device, the relay or the audit log. The client secret and webhook secret in the reply are dropped. There is no webhook.
+- The App is private (`public: false`), with `contents`, `pull_requests` and `issues` write, and `actions`, `checks` and `statuses` read. It has **no `workflows` permission**, so an agent cannot push a change to `.github/workflows/`, and no `actions: write`.
+- **One App per owner.** GitHub installs a private App [only on the account that owns it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private), so a personal account and each organization need their own. The vault holds them all, keyed by the `owner.login` GitHub returns with the conversion; a new one for an owner replaces that owner's. A request uses only the App of the repository's owner, and a token is still narrowed to the one repository.
+- To pick GitHub's registration page (personal or organization), the Mac asks `api.github.com/users/<name>` with no sign-in. If the browser was signed in as someone else and GitHub made the App there, the Mac says so.
+- Settings names every workspace repo that no App reaches (`no-app`), or that GitHub last said its App is not installed on (`not-installed`, learned when an agent needs a token), and a new cloud workspace for such a repo says so.
+
+**An agent can run the steps** (decided 2026-12-24: assume an agent sets cloud up for people). The orchestrator has `get_cloud_github` and `set_up_cloud_github`, backed by agent RPC `cloud.githubStatus` and `cloud.githubSetUp` (`cloud/cloud-github-setup.ts`, `cloud/mac-github-setup.ts`; tests `cloud-github-setup.test.ts`). The rest of an agent-run cloud setup is designed in draft PR #678 and not built here.
+
+- Status is per repository: `ready`, `needs-app`, `needs-install`, `waiting-for-app`, `unknown`, with a sentence saying what to do. `ready` is said only when GitHub has just confirmed the installation: the status message's `githubCheck` has the host ask with the App's key.
+- A step call opens one page in the person's browser and returns at once. The person approves on GitHub; nothing else is asked of them.
+- **Safe to repeat and resume.** One registration runs at a time, shared with Settings; a page already opened is not opened again unless `reopen` is passed; a code still on its way to the host blocks a second registration. After a desktop restart the host and GitHub alone say which step is next. If the desktop restarts while GitHub's form is open, pressing Create there makes an App no one holds the key to; delete it on GitHub.
+- **No secret reaches the agent.** A result holds repository, owner and App names, GitHub's public install link and sentences. The code, the key, installation tokens and the loopback address of the form (which would let a caller substitute an App of its own) never appear. An agent cannot remove or replace an App: it registers only for an owner that has none.
+
+**How a request travels.**
+
+- The launch env's `GH_TOKEN` and `GITHUB_TOKEN` are an `sbx_secret_…` placeholder, good for one launch on one machine. Any GitHub-named or GitHub-shaped value in the project's vault keys is withheld, and a GitHub MCP server is not accepted for the cloud. The host does not store a pushed key whose value is GitHub-shaped.
+- The egress proxy ends TLS for **every GitHub host**: `github.com`, `githubusercontent.com`, `githubcopilot.com`, `github.ai`, `ghcr.io`, `ghe.com` and all their subdomains, however the name is spelled (case, trailing dots). None is ever passed through. It uses a CA made at each start in uid `egress`, name-constrained to those domains, and signs one certificate per name. Each request goes over the pinned 8791 as `/inject/<host>/<path>`. On Sprites it goes the same way. The Fly GitHub connector is not used (§21). Plain HTTP to a GitHub host gets 403.
+- **Only the App's credential gets through.** On `github.com` and `api.github.com` the host replaces the placeholder with an installation token for **that one repository** (one hour, cached, never sent to a workspace). A request with any other credential gets 401: another authorization value, any cookie, or a token-shaped string in the URL, a header or a Basic pair. This matters because workspaces are to receive the person's `.env` files whole (§25.5 in draft PR #678), so a personal token can be there; if it got through, an agent could merge without the approval. A token is revoked when an App is removed or the cloud is locked.
+- The other GitHub hosts are **downloads only** (GET and HEAD, anonymous), except that the workspace repository's files on `raw.githubusercontent.com` and `codeload.github.com` use the App's token.
+- Other repositories are read anonymously, so public dependencies still clone. Every write to them is refused.
+- A GitHub MCP server, by host name or by a token in its URL or headers, is not accepted for the cloud.
+
+**What is refused, and audited as `github-refused`** (the router's and the egress proxy's own refusals are `router-refused` and `egress-refused`):
+
+- A write to any repository but the workspace's.
+- **Any direct push or content write to the default branch**, not only a delete or a force push. A push there is a merge without an approval. This is stricter than §2.5.
+- Deleting or force-pushing the default branch, and every tag, note or other non-branch ref, over git and over the API.
+- A push to a branch whose pull request has auto-merge on, and a write to a branch that any pull request merges into, open, merged or closed, unless it is the workspace's own branch. Both would merge or change what a person is about to merge. Neither a pull request of the agent's own from that branch nor closing the other one lifts this.
+- In the contents and refs APIs, a branch spelled `heads/…`, `refs/…`, `HEAD` or `@`, which GitHub might read as another branch.
+- Changing a pull request's base (`base`, `baseRefName`). GitHub's merge call can be held to a head commit but not to a base, so an approval for one branch could otherwise land on another.
+- Approving or dismissing a review. While any pull request has auto-merge on: resolving a review thread, and deleting a review or review comment.
+- A merge that names its own commit title, message or author email. The approval card shows none of them, so GitHub writes the merge commit.
+- Releases, `merges`, workflow dispatches, repository settings, and any REST write or GraphQL mutation not on the allowlist (default deny).
+- Every merge route but the two immediate ones, each of which must carry the approved head.
+- A compressed push or request body, a signed push, a batched GraphQL request, and a path that is not plain.
+
+A GraphQL request is judged and forwarded from the same values: the parsed operation printed again, and only its declared variables, held in an object with no prototype.
+
+**The merge approval.** A merge call the proxy would allow raises a Needs you card (desktop and phone) with the repo, PR, base and head, and waits up to 10 minutes. The answer is device-signed over `{repo, pr, base, headSha, method, workspace, boot, expiresAt, nonce}` and spent once. After the answer the proxy reads the pull request again, then forwards with GitHub's own head precondition. A branch that needs a merge queue is refused.
+
+**What is left open.**
+
+- What GitHub runs on its own is outside the proxy: a CI job with a write `GITHUB_TOKEN` that runs on a pushed branch, or a bot that merges on a comment or a label. **Turn on branch protection that requires a review.**
+- An issue or comment on the workspace's repository is a place to write data out (T4b).
+- **The merge commit's text is still the agent's to shape.** GitHub builds it from the pull request's title and body and the branch's commit messages, which the agent writes and can edit after the approval. A `[skip ci]` there reaches the default branch unseen.
+- **A base can still move by GitHub's own doing.** Deleting a branch after its pull request merged can retarget the pull requests that merge into it. Only the workspace's own branch could be deleted that way, in the moment between the last check and the merge.
+- The workspace's own branch stays writable while other pull requests merge into it. No other branch that has ever had a pull request into it can be pushed, so in a stack of three or more the middle branches cannot (accepted). On a public repository, anyone's pull request into a branch has the same effect.
+- A long-lived branch that no pull request has ever merged into (one a deploy follows, say) is writable. **Protect long-lived branches on GitHub**, not only the default one.
+- A key named like a GitHub token whose value is not shaped like one is still stored on the host. It is never given to a workspace.
+- **The proxy sees only requests to GitHub's own names.** It cannot stop a personal token from being sent in a request body to a model API that runs tools on its side (a remote MCP server pointed at GitHub), to another allowlisted service that calls GitHub, to a name outside GitHub's domains that reaches GitHub's servers if the allowlist has one, or by an agent that gained root and went round the egress proxy. Keeping such tokens out of the workspace's files is the person's part; branch protection is the backstop.
+- Private GitHub Packages that need a personal token do not install, GitHub downloads are carried through the cloud host, and a tool with its own certificate store (Java) fails on these hosts.
+- A repository's Git LFS objects are on hosts that are not on the egress list yet.
+- Neither workspace image installs `gh`. An agent uses `git` and the API.
+
+**Only a real App can prove:**
+
+- GitHub accepts this manifest (a loopback `redirect_url`, no `hook_attributes`) and the flow takes the clicks described.
+- The installation token's scope: GitHub itself refuses another repository, and `.github/workflows/` changes.
+- A real 409 on a moved head, `expectedHeadOid` on GraphQL, and finding a merge queue with an installation token.
+- Pull requests authored by the App's bot.
+
+Checked once by hand on 2026-12-24, not in CI: on Debian bookworm (the workspace image's base), `git` (GnuTLS), `curl` and Node accept the CA.
+
 ### S5 Adversarial review and go-live
 
 PRs: `upgrade` with snapshot and rollback, and the full Settings → Cloud; the red-team suite; findings fixed or recorded here as accepted; [safety.md](safety.md) gains the cloud rules; the preview switch is removed only when the person approves.
@@ -3185,11 +3255,10 @@ Code: `cloud/sprites/` (connectors, cost, changefeed, Mac-side operations), `clo
 - **Recovery from the Mac** (`mac-ops.ts`): `recoverFromCheckpoint` mints the one-workspace token, forks into `<name>-rNN` and revokes the token. The host cannot mint one.
 - **`stack.toml`**: `[workspaces] provider` is `"sprites"` for a new stack. A file without the key keeps `"machines"`, so an upgrade never switches a running stack. `[sprites]` holds `org` (the Sprites org slug, not the Fly org's), `max_sprites` and `spend_limit_cents`; `[limits] max_monthly_cents` is the dollar budget.
 - **Not built (stated in the `spc` table):**
-  - S4's GitHub App and merge rules (rows 4, 10, 11, 13, 14);
   - suspend after S4 (12);
   - S4's taint migration (15, 17, 18).
 
-  Each is not built for any provider yet.
+  Each is not built for any provider yet. (S4's GitHub App and merge rules, rows 4, 10, 11, 13 and 14, were built on 2026-12-24: §16.)
 - **Assumed, and corrected by the fixture (§21.22):** replacing a connection's credential is `PUT /v1/oauth/connections/custom_api/{id}` with `access_token` **and** `access_policy`. The generic `PUT /v1/oauth/connections/{id}` answers 200 and keeps the old key.
 
 ### 21.22 Phase 3: the checklist on real Sprites (2026-12-16)
