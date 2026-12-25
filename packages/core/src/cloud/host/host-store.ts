@@ -6,6 +6,7 @@ import { generateSigningKeyPair, publicKeyFor, type SigningKeyPair } from '../ke
 import { parseLogEntry, type LogEntry } from '../revocation-log.js';
 import { emptyLedger, verifyLedger, type Ledger } from '../host-ledger.js';
 import { nextAuditEntry, parseAuditJsonl, type AuditEntry } from '../audit-log.js';
+import type { GithubApp } from '../github/app.js';
 import type { CloudMcpPolicy, McpGrantSecrets } from '../mcp-item.js';
 import { appendDurable, bodiesMissingFromSpine, cutTornTail, fsyncFile, parsesAsAuditBody, SPINE_LINE } from './audit-files.js';
 
@@ -67,9 +68,10 @@ export type VaultMcp = { grants?: Record<string, HostMcpGrant>; policy?: CloudMc
 
 /**
  * `receipts` holds the receipts of vault operations, so effect and receipt are
- * one sealed write. `mcp` is the broker's state (S3), sealed with the rest.
+ * one sealed write. `mcp` is the broker's state (S3), and `githubApps` the person's
+ * GitHub App with its private key (S4), sealed with the rest.
  */
-export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt>; mcp?: VaultMcp };
+export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt>; mcp?: VaultMcp; githubApps?: GithubApp[] };
 
 export const IDENTITY_PUB = 'identity.pub';
 
@@ -279,7 +281,9 @@ export class CloudHostStore {
 
   appendAudit(last: AuditEntry | null, event: string, data: AuditEntry['data'], time: number): AuditEntry {
     const entry = nextAuditEntry(last, event, data, time);
-    this.auditSpine();
+    // A volume that predates the spine gets it from its bodies, before the first new body. Reading
+    // the whole spine on every append would make a flood of records stall the host.
+    if (!existsSync(this.path('audit-spine.jsonl'))) this.auditSpine();
     // Group commit: the body now; its spine row once the burst's bodies are fsynced (end of this turn,
     // before any later message is handled), so the spine is never ahead of the bodies on disk.
     if (!this.closed) appendFileSync(this.path('audit.jsonl'), `${JSON.stringify(entry)}\n`, { mode: 0o600 });

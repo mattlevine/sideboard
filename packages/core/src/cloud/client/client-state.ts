@@ -22,7 +22,7 @@ export type HostCard = {
   boot: string | null;
   fields: Record<string, unknown>;
   /** Shown beside the signed fields (S3 `mcp-write`: "Allow `<tool>` on `<server>`?" and the arguments); never signed. */
-  display?: { title: string; detail?: string; consent?: { codes: string[]; redirectHost: string; verification: 'cimd' | 'dcr'; clientName: string; scopes: string[]; projectNames: string[] } };
+  display?: { title: string; detail?: string; origin?: 'workspace'; consent?: { codes: string[]; redirectHost: string; verification: 'cimd' | 'dcr'; clientName: string; scopes: string[]; projectNames: string[] } };
   seq: number;
   resolvedBy: string | null;
   decision?: string;

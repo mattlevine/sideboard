@@ -1,5 +1,5 @@
 import { ipcMain, Notification, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -31,6 +31,8 @@ function start(getWindow: () => BrowserWindow | null): void {
   setPhoneCloudEnroller((publicKey, label) => agent!.enrollPhone(publicKey, label));
   // Where: Cloud and the Lead's create_workspace host:"cloud" both end here (§9.4).
   setCloudWorkspaceCreator((spec, opts) => agent!.createWorkspace(spec, opts));
+  // S4: the Lead's get_cloud_github and set_up_cloud_github; the person approves in the browser.
+  setCloudGithubSetup({ status: (input) => agent!.github.status(input), setUp: (input) => agent!.github.setUp(input) });
   // S3b (§17.3): the Lead's adopt_chat ends here too.
   setCloudChatAdopter((input) => agent!.assistants.adoptChat(input));
   setCloudChatLister(() => agent!.assistants.chats());
@@ -63,6 +65,10 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
     return agent ? agent.assistants.set(clean) : none;
   });
   ipcMain.handle('revokeCloudAssistant', (_e, grantId: unknown) => (agent ? agent.assistants.revoke(String(grantId)) : 'not-recorded'));
+  // S4: Settings → Cloud → GitHub. GitHub's pages open in the browser; the app's key is made for the cloud host and stays there.
+  ipcMain.handle('getCloudGithubApp', () => (agent ? agent.github.read().catch(() => null) : null));
+  ipcMain.handle('createCloudGithubApp', (_e, owner: unknown) => (agent ? agent.github.create(typeof owner === 'string' ? owner : undefined) : none));
+  ipcMain.handle('removeCloudGithubApp', (_e, owner: unknown) => (agent && typeof owner === 'string' ? agent.github.remove(owner) : none));
   ipcMain.handle('getCloudMcpPolicy', () => (agent ? agent.mcpPolicy().catch(() => null) : null));
   // The agent checks `confirmed` against the host's current policy; a call without it is refused, never applied.
   ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown, confirmed: unknown) =>

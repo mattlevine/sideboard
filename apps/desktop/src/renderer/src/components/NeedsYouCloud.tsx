@@ -91,7 +91,7 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
           {candidates.length > 0 ? (
             <div className="cloud-approve-items">
               <div className="settings-hint">Also in my cloud (off until you check it):</div>
-              {candidates.map((c) => (
+              {candidates.filter((c) => !c.githubToken).map((c) => (
                 <div key={c.id} className="cloud-approve-row">
                   <label className="cloud-approve-item">
                     <input type="checkbox" checked={chosen.has(c.id)} disabled={busy} onChange={() => toggle(c.id)} />
@@ -117,7 +117,7 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
           <div className="settings-hint cloud-approve-terms">
             Cloud workspaces use API keys only: Anthropic (or Bedrock, Vertex) and OpenAI. Signing in with a Claude or ChatGPT plan in a cloud workspace comes later,
             and several unattended agents may not count as ordinary use of a plan. Use separate, spend-capped keys for the cloud: an Anthropic Console workspace
-            key with a monthly limit, an OpenAI project key with a hard limit, and a fine-grained GitHub token for the cloud repos.
+            key with a monthly limit, an OpenAI project key with a hard limit. No GitHub token goes to the cloud: after approving, create your GitHub App in Settings → Cloud.
           </div>
           {message ? <div className="settings-hint">{message}</div> : null}
         </div>

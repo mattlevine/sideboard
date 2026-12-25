@@ -2,8 +2,10 @@ import net from 'node:net';
 import { Resolver } from 'node:dns/promises';
 import { parseSni } from '../../edge/sni.js';
 import { allowed, FLY_RESOLVER, isForbiddenAddress } from './egress-policy.js';
+import type { GithubTls } from './github-ca.js';
+import { githubIntercept } from './github-intercept.js';
 import { pinnedSocket, type HostTarget } from './host-link.js';
-import { MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
+import { isGithubHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
 
 /**
  * The transparent egress proxy (docs/system/self-hosted-cloud.md §2.5), run
@@ -13,8 +15,10 @@ import { MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
  *
  * - **443:** reads the ClientHello's SNI without decrypting, checks it
  *   against the allowlist, resolves the real address itself, and splices
- *   the bytes through. TLS is not terminated in S2, so certificates are
- *   verified end to end by the client.
+ *   the bytes through, so certificates are verified end to end by the client.
+ *   The exception is github.com and api.github.com (S4): TLS ends here, with
+ *   this boot's own CA, and each request goes to the cloud host, which decides
+ *   what reaches GitHub (github-intercept.ts).
  * - **80:** reads the request head's `Host`. `mcp.sideboard.internal` is
  *   never resolved: the request goes over a pinned TLS connection to 8791
  *   with this machine's token added (and any the agent sent removed), and
@@ -37,6 +41,8 @@ export type SniProxyOptions = {
   /** The pinned cloud host, and this machine's token, for `mcp.sideboard.internal`. */
   router: HostTarget | null;
   machineToken: string | null;
+  /** S4: this boot's certificate for github.com and api.github.com. Without it they are spliced (tests of the S2 halves). */
+  github?: GithubTls;
   /** Upstream ports (tests point them elsewhere). */
   upstreamTlsPort?: number;
   upstreamHttpPort?: number;
@@ -134,6 +140,11 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
     upstream.on('close', () => client.destroy());
   };
 
+  const github =
+    opts.github && opts.router && opts.machineToken
+      ? githubIntercept({ tls: opts.github, router: opts.router, machineToken: opts.machineToken, onError: (reason) => decide({ port: opts.tlsPort, host: 'github.com', allowed: false, reason }) })
+      : null;
+
   const tls = net.createServer({ pauseOnConnect: false }, (client) => {
     track(client);
     let buf = Buffer.alloc(0);
@@ -153,6 +164,20 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       if (sni.host === MCP_HOSTNAME || !allowed(opts.allow(), sni.host)) {
         decide({ port: opts.tlsPort, host: sni.host, allowed: false, reason: sni.host === MCP_HOSTNAME ? 'MCP is plain HTTP to the proxy' : 'not on the allowlist' });
         client.destroy();
+        return;
+      }
+      // GitHub's hosts never go around the cloud host, however they were allowed (§2.5).
+      if (isGithubHost(sni.host)) {
+        if (github) {
+          decide({ port: opts.tlsPort, host: sni.host, allowed: true, reason: 'cloud host (GitHub)' });
+          github.take(client, buf);
+          return;
+        }
+        // Nothing to carry it: refused, and a private or reserved answer is still the reason given.
+        void checkedAddress(sni.host, resolve).then((target) => {
+          decide({ port: opts.tlsPort, host: sni.host, allowed: false, reason: 'reason' in target ? target.reason : 'no cloud host to carry GitHub' });
+          client.destroy();
+        });
         return;
       }
       void splice(client, buf, sni.host, opts.tlsPort, opts.upstreamTlsPort ?? 443);
@@ -185,6 +210,12 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       }
       if (host === MCP_HOSTNAME) {
         void toRouter(client, head, rest);
+        return;
+      }
+      // Plain HTTP carries a credential where nothing checks it: GitHub is reached by HTTPS only.
+      if (isGithubHost(host)) {
+        decide({ port: opts.httpPort, host, allowed: false, reason: 'GitHub is reached by HTTPS only' });
+        client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
         return;
       }
       void splice(client, buf, host, opts.httpPort, opts.upstreamHttpPort ?? 80);

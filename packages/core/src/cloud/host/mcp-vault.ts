@@ -3,6 +3,7 @@ import type { VaultBackend } from '../../integrations/mcp-vault-backend.js';
 import type { McpServerRecord } from '../../store/mcp-servers.js';
 import type { McpOAuthErrorKind, McpOAuthWriteExpect, McpServerOAuthSecrets } from '../../store/mcp-servers-oauth.js';
 import { localMcpItemReason, publicOnlyFetch } from '../mcp-address.js';
+import { githubMcpReason } from '../github/credentials.js';
 import { parseCloudMcpServerValue, type CloudMcpPolicy, type CloudMcpServerValue, type McpGrantSecrets } from '../mcp-item.js';
 import type { CloudHostStore, HostMcpGrant, Vault, VaultItem } from './host-store.js';
 
@@ -149,7 +150,7 @@ export class CloudVaultBackend implements VaultBackend {
       if (!value || item.id !== `mcp:${value.serverId}`) continue;
       const grant = currentGrant(item, value, vault.mcp?.grants?.[value.serverId]);
       // An item stored before this rule, or by an older Mac: kept in the vault (revoke and Lock still reach its grant), never used.
-      const why = localMcpItemReason({ ...value, ...(grant ? { grant: grant.secrets } : {}) });
+      const why = localMcpItemReason({ ...value, ...(grant ? { grant: grant.secrets } : {}) }) ?? githubMcpReason(value);
       if (why) {
         refused.push({ id: item.id, version: item.version, reason: why });
         continue;

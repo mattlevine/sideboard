@@ -5,10 +5,12 @@ import type { AddressInfo } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
+import { TokenBuckets } from '../../mcp/http/rate-limit.js';
 import { identityCertificate, peerIdentityKey } from '../identity-tls.js';
 import type { Admission } from './host-admission.js';
 import { LaunchBearers, machineTokenHash } from './launch-bearers.js';
 import {
+  isGithubHost,
   MACHINE_AUTH_SCHEME,
   MACHINE_HEADER,
   ROUTER_PORT,
@@ -33,9 +35,12 @@ import {
  * unchanged (the launch MCP bearer is the broker's to check) and the machine
  * header removed, and an unread, streaming body; it asks admission itself.
  *
- * S4 mounts the injection proxy with {@link WorkspaceRouter.mount}('inject', …),
- * called only after the router has also checked the launch bearer and
- * admission, with both credentials removed.
+ * S4's GitHub proxy (github/proxy.ts) is mounted with
+ * {@link WorkspaceRouter.mount}('github', …) for `/inject/github.com/…` and
+ * `/inject/api.github.com/…`: the router checks the machine and admission,
+ * and the proxy reads the request's own `Authorization` (a launch
+ * placeholder, or nothing for an anonymous read). Any other `/inject/` host
+ * needs the launch bearer, and gets the request with both credentials removed.
  */
 
 /** A machine the cloud host created, as the router needs it. */
@@ -56,6 +61,8 @@ export type MachineRecord = {
 
 export type ProxiedHandler = (req: IncomingMessage, res: ServerResponse, ctx: { binding: LaunchBinding; machine: MachineRecord; path: string }) => void;
 
+export type GithubHandler = (req: IncomingMessage, res: ServerResponse, ctx: { machine: MachineRecord; path: string }) => void;
+
 export interface RouterHost {
   readonly identity: { secretKey: string; publicKey: string };
   now(): number;
@@ -73,7 +80,18 @@ export interface RouterHost {
 }
 
 const MAX_JSON = 64 * 1024;
+const JSON_MS = 30_000;
+/** How long a request may take to arrive: a large `git push` through the GitHub proxy. */
+const REQUEST_MS = 15 * 60_000;
 const MAX_AUDIT_EVENTS = 50;
+/**
+ * The records one machine may add to the audit log: a burst of 2,000, then 60 a second. Past it the
+ * router answers 429, and the machine's proxy holds what it can and counts the rest (egress-audit.ts).
+ * At this rate a full proxy queue of typical records drains within the default 15-minute idle stop,
+ * which would lose what is left. It slows the log's growth; it does not bound its total.
+ */
+const AUDIT_BURST = 2000;
+const AUDIT_PER_MINUTE = 60 * 60;
 const AUDIT_EVENT = /^[a-z][a-z0-9-]{0,39}$/;
 
 function normalizeAddress(addr: string | undefined | null): string {
@@ -97,6 +115,11 @@ function readJson(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    const timer = setTimeout(() => {
+      reject(new Error('too slow'));
+      req.destroy();
+    }, JSON_MS);
+    req.on('close', () => clearTimeout(timer));
     req.on('data', (c: Buffer) => {
       size += c.length;
       if (size > MAX_JSON) {
@@ -107,6 +130,7 @@ function readJson(req: IncomingMessage): Promise<unknown> {
       chunks.push(c);
     });
     req.on('end', () => {
+      clearTimeout(timer);
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null'));
       } catch {
@@ -179,18 +203,22 @@ export class WorkspaceRouter {
   readonly bearers: LaunchBearers;
   private server: https.Server | null = null;
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
-  private readonly mounts: { inject?: ProxiedHandler } = {};
+  private readonly mounts: { inject?: ProxiedHandler; github?: GithubHandler } = {};
   private readonly controls = new Map<string, ControlConnection>();
   /** Sockets an upgrade took over: the HTTP server no longer tracks them, so close() ends them itself. */
   private readonly upgraded = new Set<Duplex>();
+  private readonly auditBudget = new TokenBuckets(AUDIT_PER_MINUTE, AUDIT_BURST);
 
   constructor(private readonly host: RouterHost) {
     this.bearers = new LaunchBearers(() => host.now());
   }
 
-  /** S4 mounts `inject`. Until then it authenticates, then answers 503. (`mcp` is the host's broker.) */
-  mount(route: 'inject', handler: ProxiedHandler): void {
-    this.mounts[route] = handler;
+  /** S4 mounts `github`. A route with nothing mounted authenticates, then answers 503. (`mcp` is the host's broker.) */
+  mount(route: 'inject', handler: ProxiedHandler): void;
+  mount(route: 'github', handler: GithubHandler): void;
+  mount(route: 'inject' | 'github', handler: ProxiedHandler | GithubHandler): void {
+    if (route === 'github') this.mounts.github = handler as GithubHandler;
+    else this.mounts.inject = handler as ProxiedHandler;
   }
 
   /** The route table the server dispatches on (S2 check 12 compares it with §2.4's list). */
@@ -200,7 +228,7 @@ export class WorkspaceRouter {
       { method: 'POST', path: ROUTES.launchEnv, mounted: true },
       { method: 'POST', path: ROUTES.audit, mounted: true },
       { method: '*', path: `${ROUTES.mcp}*`, mounted: true },
-      { method: '*', path: `${ROUTES.inject}*`, mounted: Boolean(this.mounts.inject) },
+      { method: '*', path: `${ROUTES.inject}*`, mounted: Boolean(this.mounts.inject || this.mounts.github) },
     ];
   }
 
@@ -221,7 +249,7 @@ export class WorkspaceRouter {
     const { cert, key } = identityCertificate(this.host.identity.secretKey);
     // A client certificate is asked for, never required here: Sprites workspaces present their boot key; Machines present none.
     const server = https.createServer(
-      { cert, key, minVersion: 'TLSv1.3', requestTimeout: 30_000, requestCert: true, rejectUnauthorized: false, ...(opts.handshakeTimeoutMs ? { handshakeTimeout: opts.handshakeTimeoutMs } : {}) },
+      { cert, key, minVersion: 'TLSv1.3', requestTimeout: REQUEST_MS, requestCert: true, rejectUnauthorized: false, ...(opts.handshakeTimeoutMs ? { handshakeTimeout: opts.handshakeTimeoutMs } : {}) },
       (req, res) => void this.onRequest(req, res),
     );
     server.on('upgrade', (req, socket, head) => this.onUpgrade(req, socket, head));
@@ -274,6 +302,12 @@ export class WorkspaceRouter {
     const url = new URL(req.url ?? '/', 'https://router.invalid');
     const path = url.pathname;
     const route = path === ROUTES.launchEnv ? 'launch-env' : path === ROUTES.audit ? 'audit' : path.startsWith(ROUTES.mcp) ? 'mcp' : path.startsWith(ROUTES.inject) ? 'inject' : null;
+    // `..` and friends are resolved away above: a path that was rewritten is not the path that was sent.
+    if (route && (req.url ?? '/').split('?')[0] !== path) {
+      this.refuse(res, 404, 'no such route', { method: req.method ?? '', path: path.slice(0, 200) });
+      req.resume();
+      return;
+    }
     if (!route) {
       // Not on §2.4's list: a git ref, a file, a blob, anything else. Nothing to read or write here.
       this.refuse(res, 404, 'no such route', { method: req.method ?? '', path: path.slice(0, 200) });
@@ -302,6 +336,12 @@ export class WorkspaceRouter {
       return;
     }
     if (route === 'launch-env') return this.onLaunchEnv(req, res, machine);
+    const target = path.slice(ROUTES.inject.length);
+    if (this.mounts.github && isGithubHost(target.split('/')[0]!)) {
+      delete req.headers[MACHINE_HEADER];
+      this.mounts.github(req, res, { machine, path: target });
+      return;
+    }
     const binding = this.bearers.resolve(bearerOf(req), machine.machineId);
     if (!binding) {
       this.refuse(res, 401, 'no live launch bearer for this machine', { route, machine: machine.machineId, workspace: machine.workspaceId });
@@ -317,7 +357,7 @@ export class WorkspaceRouter {
     // Neither credential travels further than the router.
     delete req.headers.authorization;
     delete req.headers[MACHINE_HEADER];
-    handler(req, res, { binding, machine, path: path.slice(ROUTES.inject.length) });
+    handler(req, res, { binding, machine, path: target });
   }
 
   /** The broker's: the bearer, admission (S3's `mcp`), the body (streamed, its own cap) and the response (SSE allowed). */
@@ -342,6 +382,12 @@ export class WorkspaceRouter {
     }
     const events = Array.isArray((body as { events?: unknown })?.events) ? (body as { events: unknown[] }).events : null;
     if (!events || events.length > MAX_AUDIT_EVENTS) return this.refuse(res, 400, 'events must be a list of at most 50', { route: 'audit', machine: machine.machineId });
+    const wait = this.auditBudget.take(machine.machineId, this.host.now(), events.length);
+    if (wait > 0) {
+      // Not audited: a flood must not grow the log through its own refusals. The proxy retries the batch.
+      res.setHeader('retry-after', String(wait));
+      return send(res, 429, { error: 'audit rate limit' });
+    }
     let accepted = 0;
     for (const raw of events) {
       const e = raw as { event?: unknown; data?: unknown };
