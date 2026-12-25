@@ -224,7 +224,7 @@ describe('env files with tokens', () => {
     expect(sh(world.cloud, 'ls-files', '-u')).toBe(sh(world.mac, 'ls-files', '-u'));
   });
 
-  it('leaves an untracked .env’s token lines out of what is sent, wherever the file is and whatever its line endings', async () => {
+  it('sends no untracked env file at all, wherever it is, and reads token lines whatever their line endings', async () => {
     world = makeWorld();
     // Not ignored, nested, CRLF, and an .envrc nobody ignored.
     put(world.mac, '.gitignore', 'node_modules/\n.context/\n');
@@ -232,17 +232,17 @@ describe('env files with tokens', () => {
     put(world.mac, '.envrc', `export A=1\nexport GH_TOKEN=${TOKEN}\n`);
     const r = await takeSnapshot(await inspectCheckout(world.mac), { storePath: storeDir('mac') });
     if (!r.ok) throw new Error(r.detail);
-    const sent = (p: string) => sh(storeDir('mac'), 'cat-file', '-p', `${r.snapshot.work}:${p}`);
-    expect(sent('apps/web/.env')).toBe('KEEP=1\r\n');
-    expect(sent('.envrc')).toBe('export A=1\n');
-    // What is on disk is whole, and the snapshot knows both.
-    expect((await lsTree({ gitDir: storeDir('mac') }, r.snapshot.workFull)).length).toBeGreaterThan(0);
-    expect(sh(storeDir('mac'), 'cat-file', '-p', `${r.snapshot.workFull}:.envrc`)).toContain(TOKEN);
+    const paths = (await lsTree({ gitDir: storeDir('mac') }, r.snapshot.work)).map((e) => e.path);
+    expect(paths.filter((p) => /\.env/.test(p))).toEqual([]);
     expect(scrubEnvText('GITHUB_TOKEN=x\r\nOK=1\r\n').droppedLines).toEqual(['GITHUB_TOKEN=x\r']);
   });
 
   it('applies a released .env that names a token, and the Mac keeps its own token lines', async () => {
     world = makeWorld();
+    // Committed, so it goes with the repository; only the token line is not.
+    put(world.mac, '.env', 'A=1\n');
+    sh(world.mac, 'add', '-f', '.env');
+    sh(world.mac, 'commit', '-qm', 'env');
     put(world.mac, '.env', `A=1\nGITHUB_TOKEN=${TOKEN}\n`);
     applied(await move(world, 'mac', 'cloud', { hold: false }));
     put(world.cloud, '.env', 'A=2\nB=cloud\n');

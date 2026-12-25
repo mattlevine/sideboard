@@ -18,6 +18,8 @@ export interface MirrorManifest {
   /** Conflicted index entries, blobs under `unmerged/<n>` in the meta tree. */
   unmerged: UnmergedEntry[];
   named: NamedItem[];
+  /** Env files left out by the copy rule, whose names do not show it (§25.5): the receiver leaves its own out too. */
+  leftOut?: string[];
 }
 
 export type OpKind = 'merge' | 'rebase' | 'cherry-pick' | 'revert';

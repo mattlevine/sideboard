@@ -6,6 +6,7 @@ import { applyPromptCacheTtlEnv } from '../../agents/spawn.js';
 import { collectAgentTurn, type AgentTurnOutcome, type SpawnTurnHandle } from '../../agents/stream-turn.js';
 import type { AgentTurnInput } from '../../agents/turn-input.js';
 import type { AgentEvent, Thread } from '../../types/thread.js';
+import type { PlaceEnvFiles } from '../env-files/place.js';
 import { normalizeParseResult } from '../../agents/message-parts.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { continuedProcess, laterToolIds } from './continued-process.js';
@@ -39,6 +40,8 @@ export type CloudSpawnDeps = {
   /** S4: what makes the harness trust the egress proxy for GitHub; empty where none intercepts it. */
   githubTrust(): Promise<Record<string, string>>;
   launched(chatId: string, launchId: string): void;
+  /** C4: writes the launch's env files before the harness starts (env-files/place.ts). */
+  placeEnvFiles?: PlaceEnvFiles | undefined;
   launchEnded(launchId: string): void;
   /** The workspace host is stopping: nothing this turn does is written any more. */
   dead(): boolean;
@@ -83,6 +86,13 @@ export async function spawnCloudTurn(
     launchId = launch.launchId;
     deps.launched(thread.id, launch.launchId);
     const trust = await deps.githubTrust();
+    try {
+      const note = await deps.placeEnvFiles?.(thread.id, launch.envFiles);
+      if (note) input = { ...input, prompt: `${note}\n\n${input.prompt}` };
+    } catch (err) {
+      // The turn still runs, as on the Mac with a file missing, and says so.
+      onEvent({ type: 'stderr', data: `Env files: ${(err as Error).message}` });
+    }
     // Stop, archive or revoke arrived while the launch was being prepared: nothing is spawned.
     if (deps.dead()) return settled(NEVER);
     if (stopped()) {

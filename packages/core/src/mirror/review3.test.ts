@@ -112,8 +112,9 @@ describe('token lines in tracked and staged env files', () => {
     const r = await takeSnapshot(await inspectCheckout(world.mac), { storePath: storeDir('mac') });
     if (!r.ok) throw new Error(r.detail);
     const store = storeDir('mac');
+    // Staged but never committed: it is in neither tree (§25.5).
     for (const tree of [r.snapshot.work, r.snapshot.staged]) {
-      expect(sh(store, 'cat-file', '-p', `${tree}:.env.staged`)).toBe('ONLY=1\n');
+      expect(sh(store, 'ls-tree', '--name-only', tree)).not.toContain('.env.staged');
     }
     expect(sh(store, 'cat-file', '-p', `${r.snapshot.work}:.env.local`)).toBe('API=2\n');
     // What is on disk and in the index is whole.
@@ -121,8 +122,8 @@ describe('token lines in tracked and staged env files', () => {
     expect(sh(world.mac, 'show', ':.env.staged')).toContain(TOKEN);
     // Nothing of it reaches the cloud, and an apply from the cloud leaves the Mac's file and index as they were.
     applied(await move(world, 'mac', 'cloud', { hold: false }));
-    expect(readFileSync(join(world.cloud, '.env.staged'), 'utf8')).toBe('ONLY=1\n');
-    expect(sh(world.cloud, 'show', ':.env.staged')).toBe('ONLY=1\n');
+    expect(existsSync(join(world.cloud, '.env.staged'))).toBe(false);
+    expect(sh(world.cloud, 'ls-files', '.env.staged')).toBe('');
     expect(readFileSync(join(world.cloud, '.env.local'), 'utf8')).toBe('API=2\n');
     const stagedBefore = sh(world.mac, 'show', ':.env.staged');
     put(world.cloud, 'c.txt', 'cloud\n');
@@ -136,6 +137,8 @@ describe('names are judged as the file system folds them', () => {
   it('scrubs an env file written in another case', async () => {
     world = makeWorld();
     put(world.mac, '.gitignore', 'node_modules/\n');
+    put(world.mac, '.ENV', 'OK=1\n');
+    commitAll(world.mac, 'env');
     put(world.mac, '.ENV', `OK=1\nGITHUB_TOKEN=${TOKEN}\n`);
     const r = await takeSnapshot(await inspectCheckout(world.mac), { storePath: storeDir('mac') });
     if (!r.ok) throw new Error(r.detail);

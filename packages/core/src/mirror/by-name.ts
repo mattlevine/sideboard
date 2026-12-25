@@ -5,12 +5,10 @@ import type { NamedItem } from './types.js';
 
 /**
  * Files git ignores that a snapshot still carries, added by name
- * (docs/system/self-hosted-cloud.md §25.1): the root `.env*` files and
- * `.context/`, so attachments are there. Dependency folders and CLI dumps
- * inside `.context/` are not.
+ * (docs/system/self-hosted-cloud.md §25.1): `.context/`, so attachments are
+ * there. Dependency folders and CLI dumps inside it are not. Env files are not
+ * added: they travel on their own path (§25.5).
  */
-
-export const MAX_ENV_FILE_BYTES = 256 * 1024;
 
 /** Inside `.context/`: Sideboard's own state, CLI dumps, the mirror's saved copies, dependencies. */
 const CONTEXT_SKIP_DIRS = new Set(['cli', 'mirror', '.sideboard', 'node_modules', '.git']);
@@ -19,7 +17,6 @@ const CONTEXT_SKIP_DIRS = new Set(['cli', 'mirror', '.sideboard', 'node_modules'
 export const CONTEXT_EXCLUDES = [...CONTEXT_SKIP_DIRS].map((d) => `.context/${d}`);
 
 export interface ByName {
-  env: string[];
   context: string[];
   named: NamedItem[];
 }
@@ -41,7 +38,7 @@ function readable(path: string): boolean {
   }
 }
 
-/** Paths a snapshot carries by name although git ignores them, so being ignored is no reason to hold them. */
+/** `.context/` paths, carried although git ignores them, and root env names: being ignored is no reason to hold either. */
 export function isByNamePath(path: string): boolean {
   const parts = path.split('/').map(foldName);
   if (parts.length > 1) {
@@ -57,27 +54,8 @@ export function isEnvName(name: string): boolean {
 }
 
 export function collectByName(root: string, maxFileBytes: number): ByName {
-  const out: ByName = { env: [], context: [], named: [] };
-  let names: string[] = [];
-  try {
-    names = readdirSync(root);
-  } catch {
-    return out;
-  }
-  for (const name of names) {
-    if (!isEnvName(name)) continue;
-    const full = join(root, name);
-    const st = safeLstat(full);
-    // A link could point anywhere on the Mac: never followed, never read.
-    if (!st || !st.isFile()) continue;
-    if (st.size > MAX_ENV_FILE_BYTES) out.named.push({ kind: 'oversized', path: name, bytes: st.size, tracked: false });
-    else if (!readable(full)) out.named.push({ kind: 'unreadable', path: name });
-    else out.env.push(name);
-  }
-  const ctx = join(root, '.context');
-  const ctxStat = safeLstat(ctx);
-  if (ctxStat?.isDirectory()) walkContext(root, '.context', maxFileBytes, out);
-  out.env.sort();
+  const out: ByName = { context: [], named: [] };
+  if (safeLstat(join(root, '.context'))?.isDirectory()) walkContext(root, '.context', maxFileBytes, out);
   out.context.sort();
   return out;
 }
