@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneOutgoing, phoneReplayDue, type PhoneChatRef } from '../../../../apps/mobile/phone-cloud-chat.ts';
+import { phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, phoneReplayDue, phoneSends, type PhoneChatRef } from '../../../../apps/mobile/phone-cloud-chat.ts';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
 import { mergePhoneList, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
@@ -54,10 +54,13 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
     stack = await startCloudStack();
     const { mac } = await approveAsOwner(stack);
     const wakes: string[] = [];
+    /** A budget cap or a Fly error: the machine does not start. */
+    const wake = { fails: false };
     let cloud!: TestMachine;
     const ws = await startWorkspaces(stack, {
       wake: async (id) => {
         wakes.push(id);
+        if (wake.fails) return false;
         cloud.start();
         await until(() => cloud.host.connected, 5000, 'woken');
         return true;
@@ -82,7 +85,9 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
     const ran: string[] = [];
     const queue = new MacQueue({ dir: () => join(dir, 'mac-cloud'), client: () => mac, send: async (_chat, text) => void ran.push(text) });
 
-    const app: PhoneCloud = createPhoneCloud({ storage: memory(), secure: memory(), randomBytes: (n) => new Uint8Array(randomBytes(n)), openSocket: openWs });
+    /** The phone's own network: down, nothing it opens connects. */
+    const net = { down: false };
+    const app: PhoneCloud = createPhoneCloud({ storage: memory(), secure: memory(), randomBytes: (n) => new Uint8Array(randomBytes(n)), openSocket: (url) => openWs(net.down ? 'ws://127.0.0.1:9' : url) });
     closers.push(() => app.close());
     await enrol(app, mac);
     const tokens = [stack.phoneSession];
@@ -96,7 +101,7 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
     const send = (of: PhoneChatRef, text: string, ask?: string) => app.sendToChat(stack!.relayUrl, tokens, of, text, ask);
     const outgoing = async (of: PhoneChatRef) => {
       const extras = await app.chatExtras(of);
-      return phoneOutgoing(of, extras.state, extras.queue, (await page(of).catch(() => null))?.messages ?? []).map((o) => [o.text, o.note]);
+      return phoneOutgoing(of, extras.state, extras.queue, (await page(of).catch(() => null))?.messages ?? [], extras.sends).map((o) => [o.text, o.note]);
     };
     const row = async () => (await refresh(), (await app.chatExtras(cloudRef)).row);
     /** The Mac goes away and comes back. */
@@ -105,7 +110,7 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
       await resumeSession(mac);
       await queue.drain();
     };
-    return { mac, app, tokens, cloud, wakes, ran, env, thread, say, ref, cloudRef, page, send, outgoing, row, refresh, macOff, macOn };
+    return { mac, app, net, tokens, cloud, wake, wakes, ran, env, thread, say, ref, cloudRef, page, send, outgoing, row, refresh, macOff, macOn };
   }
 
   async function enrol(app: PhoneCloud, mac: CloudClient) {
@@ -173,10 +178,10 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
     const ask = phoneMacAsk(page, true, [])!;
     expect(ask.questions[0]!.question).toBe('Which in {{sideboard:worktree}}?');
     const answer = formatPlanQuestionAnswers(ask.questions, [{ questionIndex: 0, selected: ['Four'] }]);
-    expect(await t.send(t.ref, answer, ask.signature)).toEqual({ view: 'sent' });
+    expect(await t.send(t.ref, answer, ask.binding)).toEqual({ view: 'sent' });
     // Answered here: the question is not offered twice while it waits.
     const extras = await t.app.chatExtras(t.ref);
-    expect(phoneMacAsk(page, true, phoneOutgoing(t.ref, extras.state, extras.queue, page.messages))).toBeNull();
+    expect(phoneMacAsk(page, true, phoneOutgoing(t.ref, extras.state, extras.queue, page.messages, extras.sends))).toBeNull();
     await t.macOn();
     expect(t.ran).toEqual([answer]);
   });
@@ -222,5 +227,110 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
     expect(await t.app.answerChat(stack!.relayUrl, t.tokens, t.cloud.workspaceId, 'c', askId, 'yes')).toEqual({ view: 'sent' });
     await eventually(async () => phoneCloudAsks(await t.row(), 'c').length === 0, 10_000, 'answered');
     expect(t.wakes).toEqual([]);
+  });
+
+  /** The phone loses its network and gets it back. */
+  async function away(t: Awaited<ReturnType<typeof setup>>, meanwhile: () => Promise<void>) {
+    t.net.down = true;
+    t.app.close();
+    await meanwhile();
+    t.net.down = false;
+    t.app.close();
+  }
+
+  const waiting = async (t: Awaited<ReturnType<typeof setup>>, text: string) =>
+    eventually(async () => (await t.refresh(), (await t.outgoing(t.ref)).some(([said, note]) => said === text && note === 'Waiting for your Mac.')), 30_000, `${text} waiting`);
+
+  it('drops a Stop the machine cannot take, and says nothing is running', async () => {
+    const t = await setup();
+    await t.cloud.stop();
+    await until(() => stack!.host.router.connectedMachines().length === 0, 5000, 'stopped');
+    expect(await t.app.stopChat(stack!.relayUrl, t.tokens, t.cloud.workspaceId, 'c', 'turn-1')).toEqual({ view: 'refused', reason: 'Nothing is running: the workspace is stopped.' });
+    expect((await t.app.chatExtras(t.cloudRef)).state.ops).toEqual([]);
+    expect(t.wakes).toEqual([]);
+
+    await away(t, async () => {
+      expect(await t.send(t.ref, 'after the stop')).toEqual({ view: 'queued' });
+    });
+    await waiting(t, 'after the stop');
+  });
+
+  it('holds back only the workspace that will not wake, not every later message', async () => {
+    const t = await setup();
+    await t.cloud.stop();
+    await until(() => stack!.host.router.connectedMachines().length === 0, 5000, 'stopped');
+    t.wake.fails = true;
+    expect(await t.send(t.cloudRef, 'for the capped machine')).toEqual({ view: 'queued' });
+    expect(await t.outgoing(t.cloudRef)).toEqual([['for the capped machine', 'Not sent yet: the workspace did not wake. It will be tried again.']]);
+
+    await away(t, async () => {
+      expect(await t.send(t.ref, 'for the Mac')).toEqual({ view: 'queued' });
+      expect(await t.send(t.cloudRef, 'behind it')).toEqual({ view: 'queued' });
+    });
+    await waiting(t, 'for the Mac');
+    await t.macOn();
+    expect(t.ran).toEqual(['for the Mac']);
+    // Its own workspace's messages wait, in order.
+    expect((await t.app.chatExtras(t.cloudRef)).state.ops.map((o) => o.op.payload.text)).toEqual(['for the capped machine', 'behind it']);
+
+    t.wake.fails = false;
+    t.cloud.start();
+    await until(() => t.cloud.host.connected, 5000, 'back up');
+    await eventually(async () => {
+      t.app.close(); // a new session replays at once
+      await t.refresh();
+      return (await t.app.chatExtras(t.cloudRef)).state.ops.length === 0;
+    }, 30_000, 'both sent');
+    await until(() => t.cloud.host.store.chat('c')?.turns.filter((turn) => turn.state === 'done').length === 2, 15_000, 'turns');
+    expect((await t.page(t.cloudRef))!.messages.filter((m) => m.role === 'user').map((m) => m.text)).toEqual(['for the capped machine', 'behind it']);
+    expect(await t.outgoing(t.cloudRef)).toEqual([]);
+  });
+
+  it('keeps what was sent on screen with the cloud lost, and says when it was not taken', async () => {
+    const t = await setup();
+    t.macOff();
+    await t.send(t.ref, 'still there?');
+    stack!.stopHost();
+    await until(() => !t.app.view().connected, 10_000, 'offline');
+    const offline = await t.app.chatExtras(t.ref);
+    expect(offline.queue).toEqual([]);
+    expect(phoneOutgoing(t.ref, offline.state, offline.queue, [], offline.sends).map((o) => [o.text, o.note])).toEqual([['still there?', 'Waiting for your Mac.']]);
+
+    await stack!.startHost();
+    await until(() => stack!.host.relayMerged, 10_000, 'back');
+    await resumeSession(t.mac);
+    // Eight days on, the Mac never came.
+    (stack!.host as unknown as { now: () => number }).now = () => Date.now() + 8 * 24 * 60 * 60 * 1000;
+    await eventually(async () => (await t.refresh(), t.app.view().mirror.notSent?.includes(t.thread.id) ?? false), 30_000, 'told');
+    const [only] = phoneOutgoing(t.ref, offline.state, [], [], (await t.app.chatExtras(t.ref)).sends);
+    expect(only).toMatchObject({ text: 'still there?', note: 'Not sent: your Mac did not take it within 7 days.', failed: true });
+    // The list says so too, without the chat being opened.
+    const view = t.app.view();
+    const list = mergePhoneList<ListProject>({ live: null, host: view.deviceId!, connected: view.connected, syncedAt: view.syncedAt, mirror: view.mirror, cloud: view.workspaces, places: view.places });
+    expect(list.flatMap((p) => p.worktrees).flatMap((w) => w.chats).find((c) => c.id === t.thread.id)!.preview).toBe('Message not sent');
+
+    await t.app.dismissSend(only!.id, t.thread.id);
+    // Put away for good, though the host still lists it.
+    await t.refresh();
+    const after = await t.app.chatExtras(t.ref);
+    expect(after.queue).toHaveLength(1);
+    expect(phoneOutgoing(t.ref, after.state, after.queue, [], after.sends)).toEqual([]);
+    expect(t.app.view().mirror.notSent).toBeUndefined();
+  });
+
+  it('says a send is unconfirmed when the host no longer knows of it, and says the Mac is away only when it is', () => {
+    const send = { id: 'a', chatId: 'c1', text: 'hello', at: 1000, state: 'waiting' as const };
+    const ref: PhoneChatRef = { kind: 'mac', chatId: 'c1', title: 'One' };
+    const none = { ops: [], opsDone: [] };
+    const lost = phoneSends([send], none, []);
+    expect(lost.map((s) => s.state)).toEqual(['lost']);
+    expect(phoneOutgoing(ref, none, [], [], lost)[0]).toMatchObject({ failed: true, note: 'Not confirmed: your cloud no longer has it. Check the chat before sending it again.' });
+    expect(phoneOutgoing(ref, none, [], [{ role: 'user', ts: new Date(2000).toISOString(), text: 'Phone\n\nhello' }], lost)).toEqual([]);
+    // With the host not read, the saved state stands.
+    expect(phoneSends([send], none, null)).toEqual([send]);
+
+    expect(phoneMacNote('running', false)).toBe('Was working on your Mac. To stop it, open it with your Mac on.');
+    expect(phoneMacNote('running', true)).toBeNull();
+    expect(phoneMacNote('idle', false)).toBeNull();
   });
 });

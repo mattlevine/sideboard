@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { withoutMirrorPlaceholders } from '../../packages/core/src/cloud/mirror-wire';
-import { formatPlanQuestionAnswers, type PendingPlanQuestions } from '../../packages/core/src/plan/ask-user';
+import { formatPlanQuestionAnswers } from '../../packages/core/src/plan/ask-user';
 import { MarkdownText } from './markdown';
-import { answerCloudChat, readCloudChatExtras, readCloudChatPage, refreshPhoneCloud, savedCloudChat, sendToCloudChat, stopCloudChat } from './phone-cloud';
+import { answerCloudChat, dismissCloudSend, readCloudChatExtras, readCloudChatPage, refreshPhoneCloud, savedCloudChat, sendToCloudChat, stopCloudChat } from './phone-cloud';
 import type { PhoneChatExtras, PhoneChatPage, PhoneSent } from './phone-cloud-actions';
-import { phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk } from './phone-cloud-chat';
+import { phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk, type PhoneMacAsk } from './phone-cloud-chat';
 import { withNewestPage, withOlderPage, type ShownChat } from './phone-cloud-mirror';
 import { phoneAsOf } from './phone-cloud-view';
 import type { PhoneCloudView } from './phone-cloud';
@@ -22,7 +22,7 @@ const EVERY_MS = 4000;
 export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }: { chat: PhoneChatRef; relayUrl: string; sessionTokens: string[]; view: PhoneCloudView; onClose: () => void }) {
   const [shown, setShown] = useState<ShownChat | null>(null);
   const [page, setPage] = useState<PhoneChatPage | null>(null);
-  const [extras, setExtras] = useState<PhoneChatExtras>({ queue: [], state: { ops: [] } });
+  const [extras, setExtras] = useState<PhoneChatExtras>({ queue: [], state: { ops: [], opsDone: [] }, sends: [] });
   const [saved, setSaved] = useState(false);
   const [note, setNote] = useState('Loading…');
   const [draft, setDraft] = useState('');
@@ -32,7 +32,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   const refreshing = useRef(false);
   // The app hands a new array on every render: the timer and the reads follow what is in it.
   const tokens = sessionTokens.join(',');
-  const entry = chat.kind === 'mac' ? view.mirror.rows.flatMap((r) => r.chats).find((c) => c.chatId === chat.chatId) : undefined;
+  const macRow = chat.kind === 'mac' ? view.mirror.rows.find((r) => r.chats.some((c) => c.chatId === chat.chatId)) : undefined;
+  const entry = macRow?.chats.find((c) => c.chatId === chat.chatId);
   const place = chat.kind === 'cloud' ? view.places[chat.workspaceId] : undefined;
   const listed = chat.kind === 'mac' ? entry !== undefined : (place?.chatIds.includes(chat.chatId) ?? false);
   const moved = entry?.updatedAt ?? place?.chats?.find((c) => c.id === chat.chatId)?.updatedAt;
@@ -98,20 +99,23 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
       () => setNote('Your cloud host is not reachable.'),
     );
   const messages = shown?.messages ?? [];
-  const outgoing = phoneOutgoing(chat, extras.state, extras.queue, messages);
+  const outgoing = phoneOutgoing(chat, extras.state, extras.queue, messages, extras.sends);
   const macAsk = chat.kind === 'mac' && page ? phoneMacAsk({ messages, status: page.status }, entry?.waits ?? false, outgoing) : null;
   const cloudAsks = chat.kind === 'cloud' ? phoneCloudAsks(extras.row, chat.chatId) : [];
   const turnId = chat.kind === 'cloud' ? phoneCloudTurn(extras.row, chat.chatId) : null;
   /** A question with nothing to tap is answered by what is typed. */
   const typedAsk = cloudAsks.find((a) => a.options.length === 0);
+  const macNote = chat.kind === 'mac' ? phoneMacNote(page?.status, macRow?.macOnline ?? false) : null;
 
-  const act = async (what: () => Promise<PhoneSent>, done?: () => void) => {
+  /** `say`: what to show for a result that is not plainly done. */
+  const notSent = (result: PhoneSent) => (result.view === 'refused' ? `Not sent: ${result.reason ?? 'refused'}.` : '');
+  const act = async (what: () => Promise<PhoneSent>, done?: () => void, say: (result: PhoneSent) => string = notSent) => {
     setBusy(true);
     setSendNote('');
     try {
       const result = await what();
-      if (result.view === 'refused') setSendNote(`Not sent: ${result.reason ?? 'refused'}.`);
-      else done?.();
+      setSendNote(say(result));
+      if (result.view !== 'refused') done?.();
     } catch (err) {
       setSendNote(`Not sent: ${err instanceof Error ? err.message : 'something went wrong'}.`);
     } finally {
@@ -120,7 +124,11 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
     }
   };
   const answerCloud = (ask: PhoneCloudAsk, answer: string, done?: () => void) =>
-    chat.kind === 'cloud' && void act(() => answerCloudChat(relayUrl, sessionTokens, chat.workspaceId, chat.chatId, ask.askId, answer), done);
+    chat.kind === 'cloud' &&
+    void act(() => answerCloudChat(relayUrl, sessionTokens, chat.workspaceId, chat.chatId, ask.askId, answer), done, (result) =>
+      // An answer has no bubble of its own: a queued one is said here, or the tap looks dead.
+      result.view === 'queued' ? 'Not sent yet. It goes when the workspace is reachable.' : notSent(result),
+    );
   const send = () => {
     const text = draft.trim();
     if (!text) return;
@@ -139,7 +147,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
             {chat.title}
           </Text>
           {turnId && chat.kind === 'cloud' ? (
-            <Pressable accessibilityRole="button" disabled={busy} hitSlop={8} onPress={() => void act(() => stopCloudChat(relayUrl, sessionTokens, chat.workspaceId, chat.chatId, turnId))}>
+            <Pressable accessibilityRole="button" disabled={busy} hitSlop={8} onPress={() => void act(() => stopCloudChat(relayUrl, sessionTokens, chat.workspaceId, chat.chatId, turnId), undefined, (result) => result.reason ?? '')}>
               <Text style={styles.link}>Stop</Text>
             </Pressable>
           ) : null}
@@ -161,10 +169,15 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
             <View key={o.id} style={[styles.bubble, styles.user]}>
               <Text style={local.text}>{o.text}</Text>
               <Text style={o.failed ? styles.error : styles.hint}>{o.note}</Text>
+              {o.failed ? (
+                <Pressable accessibilityRole="button" hitSlop={8} onPress={() => void dismissCloudSend(o.id, chat.chatId).then(read)}>
+                  <Text style={styles.link}>Dismiss</Text>
+                </Pressable>
+              ) : null}
             </View>
           ))}
           {macAsk ? (
-            <MacQuestion key={macAsk.signature} ask={macAsk} busy={busy} onAnswer={(text) => void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, macAsk.signature))} />
+            <MacQuestion key={macAsk.binding} ask={macAsk} busy={busy} onAnswer={(text) => void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, macAsk.binding))} />
           ) : null}
           {cloudAsks.map((ask) => (
             <View key={ask.askId} style={styles.ask}>
@@ -177,7 +190,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
               {ask.options.length === 0 ? <Text style={styles.hint}>Type your answer below.</Text> : null}
             </View>
           ))}
-          {chat.kind === 'mac' && page?.status === 'running' ? <Text style={styles.hint}>Was working on your Mac. To stop it, open it with your Mac on.</Text> : null}
+          {macNote ? <Text style={styles.hint}>{macNote}</Text> : null}
           {note ? <Text style={styles.hint}>{note}</Text> : null}
         </ScrollView>
         <View style={styles.composerShell}>
@@ -204,7 +217,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
 }
 
 /** A Mac chat's question. One single-choice question is answered by a tap; anything else by Send answer. */
-function MacQuestion({ ask, busy, onAnswer }: { ask: PendingPlanQuestions; busy: boolean; onAnswer: (text: string) => void }) {
+function MacQuestion({ ask, busy, onAnswer }: { ask: PhoneMacAsk; busy: boolean; onAnswer: (text: string) => void }) {
   const [picked, setPicked] = useState<Record<number, string[]>>({});
   const oneTap = ask.questions.length === 1 && !ask.questions[0]!.multiSelect;
   const answer = (choices: Record<number, string[]>) =>

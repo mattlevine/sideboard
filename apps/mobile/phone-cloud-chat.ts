@@ -1,6 +1,6 @@
 import { OP_RETRY_MS, type CloudClientState } from '../../packages/core/src/cloud/client/client-state';
 import type { MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
-import type { QueuedItem } from '../../packages/core/src/cloud/queued-wire';
+import { questionBinding, type QueuedItem, type QueuedState } from '../../packages/core/src/cloud/queued-wire';
 import type { CloudRow } from '../../packages/core/src/cloud/workspace-rows';
 import { latestPendingPlanQuestions, type PendingPlanQuestions } from '../../packages/core/src/plan/ask-user';
 
@@ -14,50 +14,108 @@ import { latestPendingPlanQuestions, type PendingPlanQuestions } from '../../pac
 /** A chat the Mac leads (read from the host's copy), or one in a cloud workspace. */
 export type PhoneChatRef = { chatId: string; title: string } & ({ kind: 'mac' } | { kind: 'cloud'; workspaceId: string });
 
-/** A message the person sent that the chat does not show yet. */
+/**
+ * The phone's own copy of a send, kept until the chat shows it or the person
+ * dismisses it: what became of it is told even with the cloud out of reach, or
+ * once the host has stopped listing it. `unsent`: still in this phone's outbox.
+ * `lost`: the host no longer knows of it, so it may or may not have gone.
+ */
+/** `cloud`: the workspace it went to. `dismissed`: read and put away, and kept so the host's copy does not bring it back. */
+export type PhoneSend = { id: string; chatId: string; cloud?: string; text: string; at: number; state: 'unsent' | 'lost' | QueuedState; reason?: string; dismissed?: boolean };
+
+/** A message the person sent that the chat does not show yet. `failed`: it can be dismissed. */
 export type PhoneOutgoing = { id: string; text: string; note: string; failed: boolean };
 
-type Said = { role: string; ts?: string };
+type Said = { role: string; ts?: string; text?: string };
+type Outbox = Pick<CloudClientState, 'ops'> & Partial<Pick<CloudClientState, 'opsDone'>>;
+
+const TOO_OLD = 'it waited more than 7 days';
+const final = (state: PhoneSend['state']) => state === 'refused' || state === 'dropped';
+
+/**
+ * The saved copies brought up to date from the outbox and, when it could be
+ * read (`queue` not null), from the host.
+ */
+export function phoneSends(kept: PhoneSend[], state: Outbox, queue: QueuedItem[] | null, now = Date.now()): PhoneSend[] {
+  return kept.flatMap((send): PhoneSend[] => {
+    if (send.dismissed) return [send];
+    const { reason, ...bare } = send;
+    const hosted = queue?.find((i) => i.message.id === send.id);
+    if (hosted) return [{ ...bare, state: hosted.state, ...(hosted.reason ? { reason: hosted.reason } : {}) }];
+    const op = state.ops.find((o) => o.op.opId === send.id);
+    if (op) return [now - op.op.createdAt >= OP_RETRY_MS ? { ...bare, state: 'dropped', reason: TOO_OLD } : { ...bare, state: 'unsent', ...(reason ? { reason } : {}) }];
+    if (final(send.state)) return [send];
+    const done = state.opsDone?.find((d) => d.opId === send.id);
+    if (done && done.view !== 'applied') return [{ ...bare, state: 'refused', reason: done.note ?? done.view }];
+    // A workspace that took a send has it in its chat.
+    if (send.cloud) return [];
+    if (queue) return send.state === 'delivered' ? [] : [{ ...bare, state: 'lost' }];
+    return [done && send.state === 'unsent' ? { ...bare, state: 'waiting' } : send];
+  });
+}
 
 /** The Mac hands a message to its chat before the next copy reaches the host: until then it is shown here. */
-function shownInChat(messages: Said[], at: number): boolean {
-  return messages.some((m) => m.role === 'user' && Date.parse(m.ts ?? '') >= at);
+function shownInChat(messages: Said[], at: number, text?: string): boolean {
+  return messages.some((m) => m.role === 'user' && Date.parse(m.ts ?? '') >= at && (text === undefined || (m.text ?? '').includes(text.trim())));
 }
 
 const NOT_SENT = 'Not sent yet. It goes when your cloud is reachable.';
 
-export function phoneOutgoing(ref: PhoneChatRef, state: Pick<CloudClientState, 'ops'>, queue: QueuedItem[], messages: Said[], now = Date.now()): PhoneOutgoing[] {
-  const out = new Map<string, PhoneOutgoing>();
+function note(send: PhoneSend, transmitted: boolean): string {
+  switch (send.state) {
+    case 'unsent':
+      return send.reason ? `Not sent yet: ${send.reason}. It will be tried again.` : transmitted ? 'Sending. Not confirmed yet.' : NOT_SENT;
+    case 'waiting':
+      return 'Waiting for your Mac.';
+    case 'held':
+      return 'Your Mac will ask before sending this.';
+    case 'delivered':
+      return 'Delivered to your Mac.';
+    case 'lost':
+      return 'Not confirmed: your cloud no longer has it. Check the chat before sending it again.';
+    default:
+      return `Not sent: ${send.reason ?? 'your Mac refused it'}.`;
+  }
+}
+
+export function phoneOutgoing(ref: PhoneChatRef, state: Outbox, queue: QueuedItem[], messages: Said[], sends: PhoneSend[] = []): PhoneOutgoing[] {
+  const all = new Map<string, PhoneSend>();
+  const mine = (send: PhoneSend) => send.chatId === ref.chatId && send.cloud === (ref.kind === 'cloud' ? ref.workspaceId : undefined);
+  for (const send of sends) if (mine(send)) all.set(send.id, send);
+  // What the host and the outbox hold without a saved copy here (another install of this key).
   for (const item of queue) {
     const m = item.message;
-    if (m.chatId !== ref.chatId || ref.kind !== 'mac') continue;
-    if (item.state === 'delivered' && shownInChat(messages, m.at)) continue;
-    const note =
-      item.state === 'waiting' ? 'Waiting for your Mac.'
-      : item.state === 'held' ? 'Your Mac will ask before sending this.'
-      : item.state === 'delivered' ? 'Delivered to your Mac.'
-      : `Not sent: ${item.reason ?? 'your Mac refused it'}.`;
-    out.set(m.id, { id: m.id, text: m.text, note, failed: item.state === 'refused' });
+    if (ref.kind === 'mac' && m.chatId === ref.chatId && !all.has(m.id)) all.set(m.id, { id: m.id, chatId: m.chatId, text: m.text, at: m.at, state: item.state, ...(item.reason ? { reason: item.reason } : {}) });
   }
-  for (const { op, transmitted } of state.ops) {
-    if (now - op.createdAt >= OP_RETRY_MS) continue;
+  for (const { op } of state.ops) {
     const message = (op.payload as { message?: { chatId?: string; text?: string } }).message;
     const mac = ref.kind === 'mac' && op.kind === 'mac-message' && message?.chatId === ref.chatId;
     const cloud = ref.kind === 'cloud' && op.kind === 'send' && op.target === `workspace:${ref.workspaceId}` && op.payload.chatId === ref.chatId;
-    if ((!mac && !cloud) || out.has(op.opId)) continue;
-    const text = String((mac ? message?.text : op.payload.text) ?? '');
-    out.set(op.opId, { id: op.opId, text, note: transmitted ? 'Sending. Not confirmed yet.' : NOT_SENT, failed: false });
+    if ((mac || cloud) && !all.has(op.opId)) all.set(op.opId, { id: op.opId, chatId: ref.chatId, ...(ref.kind === 'cloud' ? { cloud: ref.workspaceId } : {}), text: String((mac ? message?.text : op.payload.text) ?? ''), at: op.createdAt, state: 'unsent' });
   }
-  return [...out.values()];
+  return [...all.values()]
+    .filter((send) => !send.dismissed && !(send.state === 'delivered' && shownInChat(messages, send.at)) && !(send.state === 'lost' && shownInChat(messages, send.at, send.text)))
+    .sort((a, b) => a.at - b.at)
+    .map((send) => ({ id: send.id, text: send.text, note: note(send, state.ops.some((o) => o.op.opId === send.id && o.transmitted)), failed: final(send.state) || send.state === 'lost' }));
 }
 
-/**
- * The question a Mac chat waits on, from its mirrored messages. `signature` is
- * what the answer is bound to: the Mac refuses it for any other question.
- */
-export function phoneMacAsk(page: Pick<MirrorTranscript, 'messages' | 'status'>, waits: boolean, outgoing: PhoneOutgoing[]): PendingPlanQuestions | null {
+/** A question a Mac chat waits on. `binding` is what the answer is for: the Mac refuses it for any other asking. */
+export type PhoneMacAsk = PendingPlanQuestions & { binding: string };
+
+export function phoneMacAsk(page: Pick<MirrorTranscript, 'messages' | 'status'>, waits: boolean, outgoing: PhoneOutgoing[]): PhoneMacAsk | null {
   if (!waits) return null;
-  return latestPendingPlanQuestions({ messages: page.messages, status: page.status, userReplied: outgoing.some((o) => !o.failed) });
+  const pending = latestPendingPlanQuestions({ messages: page.messages, status: page.status, userReplied: outgoing.some((o) => !o.failed) });
+  return pending && { ...pending, binding: questionBinding(page.messages.at(-1)?.ts, pending.id, pending.signature) };
+}
+
+/** A Mac chat that reads as running: said only with its Mac away, when the phone cannot act on it. */
+export function phoneMacNote(status: string | undefined, macOnline: boolean): string | null {
+  return status === 'running' && !macOnline ? 'Was working on your Mac. To stop it, open it with your Mac on.' : null;
+}
+
+/** What to say when Stop did not reach the turn. */
+export function phoneStopNote(reason: string | undefined): string {
+  return /owner-offline|did not wake|disconnected/.test(reason ?? '') ? 'Nothing is running: the workspace is stopped.' : 'Stop was not confirmed. Tap it again if it is still working.';
 }
 
 export type PhoneCloudAsk = { askId: string; header: string; options: string[] };
@@ -78,6 +136,9 @@ export function phoneCloudTurn(row: CloudRow | undefined, chatId: string): strin
 /** An operation in flight is left alone; an older one is sent again, under the same id. */
 const RESEND_AFTER_MS = 60_000;
 
+/** Judged by the oldest operation of each target: what waits behind a stuck one does not count. */
 export function phoneReplayDue(state: Pick<CloudClientState, 'ops'>, now = Date.now()): boolean {
-  return state.ops.length > 0 && state.ops.every((o) => !o.lastSentAt || now - o.lastSentAt >= RESEND_AFTER_MS);
+  const heads = new Map<string, CloudClientState['ops'][number]>();
+  for (const item of state.ops) if (!heads.has(item.op.target)) heads.set(item.op.target, item);
+  return [...heads.values()].some((o) => !o.lastSentAt || now - o.lastSentAt >= RESEND_AFTER_MS);
 }

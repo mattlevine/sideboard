@@ -1,4 +1,4 @@
-import { canonicalJson, utf8 } from './encoding.js';
+import { canonicalJson, sha256B64url, utf8 } from './encoding.js';
 import { isPublicKey, LINE_PREFIX, signLine, verifyLine } from './keys.js';
 import { MIRROR_CHAT_ID } from './mirror-wire.js';
 import type { TranscriptPage } from './workspace/transcript-page.js';
@@ -23,14 +23,14 @@ export type QueuedMessage = {
   text: string;
   /** When the person sent it, by the device's clock. */
   at: number;
-  /** An answer: the signature of the question it answers (`planQuestionsSignature`, mirror placeholders for paths). */
+  /** An answer: which question it answers ({@link questionBinding}). */
   ask?: string;
 };
 
 export type SignedQueuedMessage = { message: QueuedMessage; sig: string };
 
-/** `held`: the Mac has it and waits for the person there. */
-export type QueuedState = 'waiting' | 'held' | 'delivered' | 'refused';
+/** `held`: the Mac has it and waits for the person there. `dropped`: the Mac did not take it in time. */
+export type QueuedState = 'waiting' | 'held' | 'delivered' | 'refused' | 'dropped';
 export type QueuedItem = SignedQueuedMessage & { state: QueuedState; reason?: string; changedAt: number };
 
 /** Older than this when the Mac gets it, it runs only if the person says so again. */
@@ -40,6 +40,17 @@ export const QUEUED_EXPIRES_MS = 7 * 24 * 60 * 60 * 1000;
 export const QUEUED_TEXT_MAX = 20_000;
 const ASK_MAX = 8_000;
 const ID = /^[A-Za-z0-9_-]{22}$/;
+
+export const QUEUED_NOT_TAKEN = 'your Mac did not take it within 7 days';
+
+/**
+ * One asking of one question: the message that asked (its time), the tool call,
+ * and the questions as mirrored. The same words asked again are another one, so
+ * an old answer is not taken for them.
+ */
+export function questionBinding(askedAt: string | undefined, toolCallId: string, signature: string): string {
+  return sha256B64url(utf8(canonicalJson([askedAt ?? '', toolCallId, signature])));
+}
 
 /** The message as signed, or null: only these fields, each in bounds. */
 export function parseQueuedMessage(raw: unknown): QueuedMessage | null {

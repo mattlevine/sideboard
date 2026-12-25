@@ -21,6 +21,14 @@ describe('NeedsYouCloudQueued (C10)', () => {
     expect(renderToStaticMarkup(createElement(NeedsYouCloudQueued, { queued: [] }))).toBe('');
   });
 
+  it('only shows one that was not sent, to be read and dismissed', () => {
+    const html = renderToStaticMarkup(createElement(NeedsYouCloudQueued, { queued: [{ ...held, why: 'dropped' }] }));
+    expect(html).toContain('Not sent to “Fix the login”');
+    expect(html).toContain('ship it');
+    expect(html).toContain('Dismiss');
+    expect(html).not.toContain('>Send<');
+  });
+
   it('counts as needing the person', () => {
     const status = { view: { kind: 'ready' }, asks: [], queued: [held] } as unknown as Parameters<typeof cloudNeedsYou>[0];
     expect(cloudNeedsYou(status)).toBe(true);

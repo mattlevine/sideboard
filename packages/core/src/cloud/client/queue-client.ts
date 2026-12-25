@@ -16,11 +16,11 @@ export type SentForMac = { id: string; view: 'sent' | 'queued' | 'refused'; reas
  * sent, under one id: with the host out of reach it stays `queued` and goes at
  * the next reconnect, once.
  */
-export async function queueForMac(client: CloudClient, input: { chatId: string; text: string; ask?: string }, opts: { timeoutMs?: number } = {}): Promise<SentForMac> {
+export async function queueForMac(client: CloudClient, input: { chatId: string; text: string; ask?: string }, opts: { timeoutMs?: number; id?: string } = {}): Promise<SentForMac> {
   const { device, pinnedHostKey } = client.state;
   if (!device?.secretKey || !pinnedHostKey) throw new Error('This device is not on your cloud host.');
   if (!input.text.trim() || input.text.length > QUEUED_TEXT_MAX) return { id: '', view: 'refused', reason: 'too long to leave for your Mac' };
-  const id = newOpId();
+  const id = opts.id ?? newOpId();
   const signed = signQueuedMessage(device.secretKey, { v: 1, id, host: pinnedHostKey, device: device.publicKey, chatId: input.chatId, text: input.text, at: client.now(), ...(input.ask ? { ask: input.ask } : {}) });
   const item = enqueue(client, 'mac-message', signed, { opId: id });
   try {

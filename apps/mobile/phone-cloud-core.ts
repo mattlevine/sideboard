@@ -8,7 +8,7 @@ import {
 } from '../../packages/core/src/cloud/client/client-state';
 import { generateSigningKeyPair } from '../../packages/core/src/cloud/keys';
 import { acceptCloudEnrolled } from '../../packages/core/src/remote/phone-cloud-reply';
-import { phoneChatActions, phoneCloudActions, phoneMirrorActions, replayIfDue } from './phone-cloud-actions';
+import { phoneChatActions, phoneCloudActions, phoneMirrorActions, afterRefresh } from './phone-cloud-actions';
 import { findOwnerPairing, hasPairing, listCloudHosts, type PhoneCloudRow } from './phone-cloud-hosts';
 import { phoneMirrorCache, type PhoneMirrorStorage, type PhoneMirrorView } from './phone-cloud-mirror';
 import { compactAudit, copy, emptyStored, withoutCache, type Stored } from './phone-cloud-stored';
@@ -352,7 +352,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
         await live.catchUp();
         await refreshRows(live);
         await mirror.sync(live);
-        await replayIfDue(live);
+        await afterRefresh(live, mirror);
       } else await openSession(relayUrl, sessionTokens);
     } catch {
       // Unreachable or refused: the notice (if any) is set, and the next pass tries again.

@@ -3,15 +3,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createEmptyThread, updateThread, writeThread } from '../store/thread-store.js';
+import { createEmptyThread, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import { planQuestionsSignature } from '../plan/ask-user.js';
 import type { Thread } from '../types/thread.js';
 import { addClient, removeClient } from './client/client-flows.js';
 import { enqueue, sendOp } from './client/client-outbox.js';
 import type { CloudClient } from './client/cloud-client.js';
-import { queueForMac, readQueue } from './client/queue-client.js';
-import { signQueuedMessage, type QueuedMessage } from './queued-wire.js';
+import { queueForMac, readQueue, setQueued } from './client/queue-client.js';
+import { setKeptOnThisMac } from './mac-mirror-settings.js';
 import { MacQueue } from './mac-queue.js';
+import { questionBinding, signQueuedMessage, type QueuedMessage } from './queued-wire.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 
@@ -189,12 +190,12 @@ describe('C10: messages that wait for the Mac', { timeout: 60_000 }, () => {
       updateThread(thread.id, { messages: [{ role: 'agent', text: '', ts: new Date().toISOString(), parts: [{ type: 'tool', id: 'q1', name: 'ask_user', input: { questions }, status: 'done' }] }] } as Partial<Thread>);
       // What the phone computes from the mirrored chat, where the Mac's paths are placeholders.
       const signature = planQuestionsSignature([{ question: 'Which in {{sideboard:worktree}}?', options: [{ label: 'Four' }, { label: 'Five' }] }] as never);
-      return { thread, signature };
+      return { thread, binding: questionBinding(readThread(thread.id)!.messages.at(-1)!.ts, 'q1', signature) };
     };
     const open = asked('open');
     const moved = asked('moved');
-    await t.say(open.thread.id, 'Four', open.signature);
-    await t.say(moved.thread.id, 'Five', moved.signature);
+    await t.say(open.thread.id, 'Four', open.binding);
+    await t.say(moved.thread.id, 'Five', moved.binding);
     updateThread(moved.thread.id, { messages: [{ role: 'user', text: 'never mind', ts: new Date().toISOString() }] } as Partial<Thread>);
     await t.queue().drain();
     expect(t.ran).toEqual([{ chat: open.thread.id, text: 'Four' }]);
@@ -212,5 +213,101 @@ describe('C10: messages that wait for the Mac', { timeout: 60_000 }, () => {
     await expect(tablet.request({ type: 'mirror-queue-set', id: item!.message.id, state: 'delivered' }, ['mirror-queue-ok'])).rejects.toThrow('only the owner Mac');
     await t.queue().drain();
     expect(t.ran).toHaveLength(1);
+  });
+
+  it('does not give an old answer to the same question asked again', async () => {
+    const t = await setup();
+    const one = t.chat('one');
+    const questions = [{ question: 'Delete the branch?', options: [{ label: 'Yes' }, { label: 'No' }] }];
+    const ask = (ts: string, call: string) => ({ role: 'agent', text: '', ts, parts: [{ type: 'tool', id: call, name: 'ask_user', input: { questions }, status: 'done' }] });
+    const messages = (...next: unknown[]) => updateThread(one.id, { messages: next } as Partial<Thread>);
+    const signature = planQuestionsSignature(questions as never);
+    const first = ask('2026-12-25T10:00:00.000Z', 'q1');
+    messages(first);
+    await t.say(one.id, 'Yes', questionBinding(first.ts, 'q1', signature));
+    // Answered at the Mac, and then asked again, word for word (a harness may reuse the call id).
+    messages(first, { role: 'user', text: 'no', ts: '2026-12-25T10:01:00.000Z' }, ask('2026-12-25T10:02:00.000Z', 'q1'));
+    await t.queue().drain();
+    expect(t.ran).toEqual([]);
+    expect(await t.states()).toEqual({ Yes: ['refused', 'that question is no longer waiting'] });
+  });
+
+  it('runs nothing in a project kept on this Mac, however the device came to list it', async () => {
+    const t = await setup();
+    const one = t.chat('one');
+    await t.say(one.id, 'ship it');
+    setKeptOnThisMac(join(t.dir, 'cloud'), one.repoPath, true);
+    await t.queue().drain();
+    expect(t.ran).toEqual([]);
+    expect(await t.states()).toEqual({ 'ship it': ['refused', 'that project is kept on your Mac'] });
+  });
+
+  it('keeps the card when a yes did not go through, and never sends it without another', async () => {
+    const t = await setup();
+    const one = t.chat('one');
+    await t.say(one.id, 'maybe sent');
+    const [item] = await readQueue(t.mac);
+    // Stopped mid-send a moment ago: young enough to have run unasked if it were forgotten.
+    mkdirSync(join(t.dir, 'cloud'), { recursive: true });
+    writeFileSync(join(t.dir, 'cloud', 'queued.json'), JSON.stringify({ [item!.message.id]: { state: 'taken', at: Date.now(), signed: { message: item!.message, sig: item!.sig } } }));
+    const mac = t.queue();
+    await mac.drain();
+    t.failNext();
+    expect(await mac.decide(item!.message.id, true)).toEqual({ ok: false, message: 'Not sent: could not keep it. It is still here.' });
+    expect(mac.held().map((h) => [h.text, h.why])).toEqual([['maybe sent', 'unsure']]);
+    await mac.drain();
+    await t.queue().drain();
+    expect(t.ran).toEqual([]);
+    expect(await mac.decide(item!.message.id, true)).toEqual({ ok: true, message: 'Sent.' });
+    expect(t.ran).toHaveLength(1);
+  });
+
+  it('asks about one the host has as held when this Mac has forgotten why', async () => {
+    const t = await setup();
+    const one = t.chat('one');
+    await t.say(one.id, 'once asked about');
+    const [item] = await readQueue(t.mac);
+    await setQueued(t.mac, item!.message.id, 'held');
+    const mac = t.queue();
+    await mac.drain();
+    expect(t.ran).toEqual([]);
+    expect(mac.held().map((h) => h.why)).toEqual(['unsure']);
+  });
+
+  it('lets other chats go on when one cannot take its message', async () => {
+    const t = await setup();
+    const one = t.chat('one');
+    const two = t.chat('two');
+    await t.say(one.id, 'first');
+    await t.say(one.id, 'behind it');
+    await t.say(two.id, 'elsewhere');
+    t.failNext();
+    await expect(t.queue().drain()).rejects.toThrow('could not keep it');
+    expect(t.ran.map((r) => r.text)).toEqual(['elsewhere']);
+    await t.queue().drain();
+    expect(t.ran.map((r) => r.text)).toEqual(['elsewhere', 'first', 'behind it']);
+  });
+
+  it('tells both sides when one waited past 7 days, and sends it to nobody', async () => {
+    const t = await setup();
+    const one = t.chat('one');
+    await t.say(one.id, 'too late');
+    // The host's clock, and the Mac's, a week and a day on.
+    const later = 8 * 24 * 60 * 60 * 1000;
+    (stack!.host as unknown as { now: () => number }).now = () => Date.now() + later;
+    expect(await t.states()).toEqual({ 'too late': ['dropped', 'your Mac did not take it within 7 days'] });
+    t.wait(later);
+    const mac = t.queue();
+    await mac.drain();
+    expect(t.ran).toEqual([]);
+    expect(mac.held().map((h) => [h.text, h.why])).toEqual([['too late', 'dropped']]);
+    expect(t.changes).toHaveBeenCalled();
+    expect(await t.states()).toEqual({ 'too late': ['refused', 'your Mac did not take it within 7 days'] });
+    const [dropped] = mac.held();
+    expect((await mac.decide(dropped!.id, true)).ok).toBe(false);
+    expect(await mac.decide(dropped!.id, false)).toEqual({ ok: true, message: 'Dismissed.' });
+    expect(mac.held()).toEqual([]);
+    await mac.drain();
+    expect(t.ran).toEqual([]);
   });
 });

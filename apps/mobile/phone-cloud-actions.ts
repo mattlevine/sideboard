@@ -1,14 +1,14 @@
 import { readAssistants, revokeConnector, type CloudAssistantsView } from '../../packages/core/src/cloud/client/assistants';
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
-import { answerWorkspaceAsk, revokeSecret, workspaceOp } from '../../packages/core/src/cloud/client/client-flows';
-import { replayOutbox } from '../../packages/core/src/cloud/client/client-outbox';
+import { answerWorkspaceAsk, revokeSecret, stopCloudTurn, workspaceOp } from '../../packages/core/src/cloud/client/client-flows';
+import { newOpId, replayOutbox } from '../../packages/core/src/cloud/client/client-outbox';
 import { REVOKE_STATE_TEXT } from '../../packages/core/src/cloud/client/client-state';
 import { queueForMac, readQueue, readWorkspacePage } from '../../packages/core/src/cloud/client/queue-client';
 import type { MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
 import type { QueuedItem } from '../../packages/core/src/cloud/queued-wire';
 import type { CloudRow } from '../../packages/core/src/cloud/workspace-rows';
 import type { CloudClientState } from '../../packages/core/src/cloud/client/client-state';
-import { phoneReplayDue, type PhoneChatRef } from './phone-cloud-chat';
+import { phoneReplayDue, phoneSends, phoneStopNote, type PhoneChatRef, type PhoneSend } from './phone-cloud-chat';
 import type { PhoneMirrorCache } from './phone-cloud-mirror';
 
 /** What the phone asks its cloud host for on a tap, on top of the session phone-cloud-core.ts keeps. */
@@ -81,15 +81,29 @@ export function phoneMirrorActions(session: {
 export type PhoneChatPage = { messages: MirrorTranscript['messages']; from: number; status: MirrorTranscript['status']; live: boolean; at?: number };
 
 /** What beside its messages a chat's screen shows: what is on its way, and a cloud workspace's row. */
-export type PhoneChatExtras = { queue: QueuedItem[]; state: Pick<CloudClientState, 'ops'>; row?: CloudRow };
+export type PhoneChatExtras = { queue: QueuedItem[]; state: Pick<CloudClientState, 'ops' | 'opsDone'>; sends: PhoneSend[]; row?: CloudRow };
 
 export type PhoneSent = { view: 'sent' | 'queued' | 'refused'; reason?: string };
 
 const NOT_REACHABLE = 'Your cloud host is not reachable.';
 
-/** Send what was saved and never confirmed, under the same ids. */
-export async function replayIfDue(client: CloudClient): Promise<void> {
+/**
+ * Bring the saved sends up to date. The queue is asked only of an open session;
+ * the outbox is read first, so what is confirmed meanwhile is not thought lost.
+ */
+async function settleSends(client: CloudClient | null, saved: () => CloudClientState, mirror: PhoneMirrorCache) {
+  const kept = new Set(mirror.sends().map((s) => s.id));
+  const { ops = [], opsDone = [] } = client?.state ?? saved();
+  const state = { ops: [...ops], opsDone: [...opsDone] };
+  const queue = client ? await readQueue(client).catch(() => null) : null;
+  mirror.updateSends((now) => [...phoneSends(now.filter((s) => kept.has(s.id)), state, queue), ...now.filter((s) => !kept.has(s.id))]);
+  return { queue: queue ?? [], state };
+}
+
+/** After a catch-up: send what is due under the same ids, and hear what became of each send. */
+export async function afterRefresh(client: CloudClient, mirror: PhoneMirrorCache): Promise<void> {
   if (phoneReplayDue(client.state)) await replayOutbox(client);
+  if (mirror.sends().some((s) => s.state === 'unsent' || s.state === 'waiting' || s.state === 'held')) await settleSends(client, () => client.state, mirror);
 }
 
 /** Reading, sending, stopping and answering from an opened chat (C10). */
@@ -130,9 +144,17 @@ export function phoneChatActions(session: {
     async chatExtras(ref: PhoneChatRef): Promise<PhoneChatExtras> {
       await hydrate();
       const client = live();
-      const queue = client && ref.kind === 'mac' ? await readQueue(client).catch(() => []) : [];
-      const state = client?.state ?? saved();
-      return { queue, state: { ops: state.ops ?? [] }, ...(ref.kind === 'cloud' ? { row: state.rows?.[ref.workspaceId] } : {}) };
+      const { queue, state } = await settleSends(client, saved, mirror);
+      const row = ref.kind === 'cloud' ? (client?.state ?? saved()).rows?.[ref.workspaceId] : undefined;
+      return { queue: ref.kind === 'mac' ? queue : [], state, sends: mirror.sends(), ...(row ? { row } : {}) };
+    },
+
+    /** The person has read that one did not go. */
+    async dismissSend(id: string, chatId: string): Promise<void> {
+      await hydrate();
+      mirror.updateSends((now) =>
+        now.some((s) => s.id === id) ? now.map((s) => (s.id === id ? { ...s, dismissed: true } : s)) : [...now, { id, chatId, text: '', at: 0, state: 'refused', dismissed: true }],
+      );
     },
 
     /**
@@ -144,19 +166,39 @@ export function phoneChatActions(session: {
       await hydrate();
       const now = live();
       const client = now ?? clientFor(relayUrl, sessionTokens);
-      const result =
-        ref.kind === 'mac'
-          ? await queueForMac(client, { chatId: ref.chatId, text, ...(ask ? { ask } : {}) })
-          : await workspaceOp(client, ref.workspaceId, 'send', { chatId: ref.chatId, text });
+      const id = newOpId();
+      // Saved here before it is sent, so it is on screen whatever happens to the send.
+      mirror.updateSends((kept) => [...kept, { id, chatId: ref.chatId, ...(ref.kind === 'cloud' ? { cloud: ref.workspaceId } : {}), text, at: client.now(), state: 'unsent' }]);
+      const forget = () => mirror.updateSends((kept) => kept.filter((s) => s.id !== id));
+      let result: { view: string; reason?: string };
+      try {
+        result =
+          ref.kind === 'mac'
+            ? await queueForMac(client, { chatId: ref.chatId, text, ...(ask ? { ask } : {}) }, { id })
+            : await workspaceOp(client, ref.workspaceId, 'send', { chatId: ref.chatId, text }, { opId: id });
+      } catch (err) {
+        if (!client.state.ops.some((o) => o.op.opId === id)) forget();
+        throw err;
+      }
+      // A queued result carries why in `reason`, which `sent` keeps only for a refusal.
+      const done = sent(result);
+      if (done.view === 'refused') forget();
+      else if (ref.kind === 'mac' && done.view === 'sent') mirror.updateSends((kept) => kept.map((s) => (s.id === id ? { ...s, state: 'waiting' } : s)));
+      else if (ref.kind === 'cloud' && done.view === 'sent') forget();
+      // The cloud answered that the workspace could not take it: worth saying, unlike a reply merely late.
+      else if (ref.kind === 'cloud' && /did not wake|owner-offline/.test(result.reason ?? ''))
+        mirror.updateSends((kept) => kept.map((s) => (s.id === id ? { ...s, reason: 'the workspace did not wake' } : s)));
       if (!now) void openSession(relayUrl, sessionTokens).catch(() => undefined);
-      return sent(result);
+      return done;
     },
 
-    /** Stop a cloud chat's turn. Not saved for later: a stopped machine has nothing running. */
+    /** Stop a cloud chat's turn. Never saved for later: a stopped machine has nothing running. */
     async stopChat(relayUrl: string, sessionTokens: string[], workspaceId: string, chatId: string, turnId: string): Promise<PhoneSent> {
       const { client, open } = await reach(relayUrl, sessionTokens);
       if (!open) return { view: 'refused', reason: NOT_REACHABLE };
-      return sent(await workspaceOp(client, workspaceId, 'stop', { chatId, turnId, wake: false }));
+      const done = await stopCloudTurn(client, workspaceId, chatId, turnId);
+      if (done.view === 'applied') return { view: 'sent' };
+      return { view: 'refused', reason: done.view === 'unreachable' ? phoneStopNote(done.reason) : `Not stopped: ${done.reason}.` };
     },
 
     async answerChat(relayUrl: string, sessionTokens: string[], workspaceId: string, chatId: string, askId: string, answer: string): Promise<PhoneSent> {

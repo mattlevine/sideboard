@@ -81,8 +81,10 @@ export function isMirrorSource(live: LiveList<ListProject>, host: string, rows: 
   return listedChatIds(live.projects).some((id) => mirrored.has(id));
 }
 
+const NOT_SENT = 'Message not sent';
+
 /** A mirrored chat as a list row. With the Mac off nothing of it is running: what it was doing is past. */
-function mirrorChat(chat: MirrorChatEntry, current: boolean): ListChat {
+function mirrorChat(chat: MirrorChatEntry, current: boolean, notSent: boolean): ListChat {
   const running = chat.status === 'running' || chat.status === 'queued';
   const meta = chat.waits
     ? current ? 'Waiting on you' : 'Was waiting on you'
@@ -91,7 +93,7 @@ function mirrorChat(chat: MirrorChatEntry, current: boolean): ListChat {
       : chat.status === 'error' || chat.status === 'broken' ? 'Error' : 'Tap to read';
   // A time out of range would throw, and a saved list would then throw at every launch.
   const at = new Date(chat.updatedAt);
-  return { id: chat.chatId, title: chat.title || 'Untitled', agent: chat.agent, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: current ? chat.status : 'idle', preview: meta };
+  return { id: chat.chatId, title: chat.title || 'Untitled', agent: chat.agent, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: current ? chat.status : 'idle', preview: notSent ? NOT_SENT : meta };
 }
 
 /** A project only the cloud has: the repo's name, or owner/name when another project has that name. */
@@ -108,7 +110,7 @@ export function mergePhoneList<P extends ListProject>(input: {
   connected: boolean;
   /** When the cloud workspace rows were last caught up. */
   syncedAt: number | null;
-  mirror: { rows: MirrorRow[]; gone?: Record<string, number> };
+  mirror: { rows: MirrorRow[]; gone?: Record<string, number>; notSent?: string[] };
   cloud: PhoneCloudWorkspace[];
   places: Record<string, PhoneCloudPlace>;
   now?: number;
@@ -122,6 +124,7 @@ export function mergePhoneList<P extends ListProject>(input: {
     return project;
   };
   const listed = new Set<string>();
+  const unsent = new Set(mirror.notSent);
   // With the link to the Mac lost, its rows are what it last said, not what is so now.
   const liveWhere = live?.staleSince === undefined ? live?.mac : `${live.mac} · not connected, as of ${phoneAsOf(live.staleSince, now)}`;
   for (const project of live?.projects ?? []) {
@@ -139,7 +142,7 @@ export function mergePhoneList<P extends ListProject>(input: {
       const mac = row.mac || 'Your Mac';
       const where = !connected ? `${mac} · saved, as of ${at}` : row.macOnline ? `${mac} · as of ${at}` : `${mac} · offline, as of ${at}`;
       const project = byId.get(row.projectId) ?? add({ id: row.projectId, name: row.project, path: '', ...(row.repo ? { repo: row.repo } : {}), worktrees: [] });
-      project.worktrees.push({ id: row.id, label: row.title || 'Untitled', where, readOnly: true, chats: chats.map((c) => mirrorChat(c, connected && row.macOnline)) });
+      project.worktrees.push({ id: row.id, label: row.title || 'Untitled', where, readOnly: true, chats: chats.map((c) => mirrorChat(c, connected && row.macOnline, unsent.has(c.chatId))) });
     }
   }
 
@@ -157,7 +160,7 @@ export function mergePhoneList<P extends ListProject>(input: {
       add({ id: `repo:${repo}`, name: cloudProjectName(place?.repo, out), path: '', ...(place?.repo ? { repo: place.repo } : {}), worktrees: [] });
     const rows = (place?.chats ?? []).filter((c) => !listed.has(c.id)).map((c) => {
       const at = new Date(c.updatedAt);
-      return { id: c.id, title: c.title, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: connected && c.running ? 'running' : 'idle', preview: c.preview };
+      return { id: c.id, title: c.title, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: connected && c.running ? 'running' : 'idle', preview: unsent.has(c.id) ? NOT_SENT : c.preview };
     });
     project.worktrees.push({ id: workspace.id, cloud: workspace.id, label: workspace.title, where: `Your cloud · ${workspace.meta}${saved}`, readOnly: true, chats: rows });
   }
