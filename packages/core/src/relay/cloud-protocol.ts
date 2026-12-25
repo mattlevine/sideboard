@@ -231,3 +231,5 @@ export function parseCloudRelayMessage(raw: string): CloudRelayMessage | null {
 export const CLOUD_BUSY = 'cloud host is busy; slow down';
 /** A client message on a socket with no attachment (its channel was closed, or it never attached). */
 export const CLOUD_NOT_ATTACHED = 'attach to the cloud host first';
+/** `cloud_list` credentials the relay does not know: a refusal, not a failure to answer. */
+export const CLOUD_SIGN_IN = 'sign in required';

@@ -357,10 +357,10 @@ export class CloudClient {
       const statement = this.hostKey ? verifyHostStatement(this.hostKey, message.statement) : null;
       if (statement && statement.kind === 'lock-confirm') {
         const lockIds = new Set(statement.lockIds);
-        if (this.state.log.some((e) => e.kind === 'lock' && lockIds.has(e.id))) {
-          this.lockStatement = statement;
-          this.opts.onEvent?.({ kind: 'lock-confirmed' });
-        }
+        // `lockStatement` answers this device's own Lock only.
+        if (this.state.log.some((e) => e.kind === 'lock' && lockIds.has(e.id))) this.lockStatement = statement;
+        // The pinned host says it is locked, whoever asked: a phone hears of the Mac's Lock here.
+        this.opts.onEvent?.({ kind: 'lock-confirmed' });
       }
     }
     const journalFrame = ['journal-page', 'snapshot-page', 'snapshot-required'].includes(message.type) || (message.type === 'held' && (message.op === 'resume' || message.op === 'snapshot'));
