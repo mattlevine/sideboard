@@ -665,10 +665,8 @@ describe('S4: no GitHub credential but the App’s gets through, on any route (S
     const pr = env.fake.openPr({ head: 'feature' });
     const sha = env.fake.sha('owner/repo', 'feature')!;
     const main = env.fake.sha('owner/repo', 'main');
-    // Names beyond the default allowlist, as a project's egress_allow could add them.
-    const wide = await env.machine({ project: '/repo/b', workspaceId: 'ws_wide00000001', allow: ['ghcr.io', '*.github.com', 'api.githubcopilot.com', 'models.github.ai', 'pkg.githubusercontent.com'] });
     const basic = (user: string, pass: string) => `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
-    const merge = (input: Parameters<typeof m.request>[2], path = MERGE_PATH(pr.number), on = m) => on.request('PUT', path, { body: { sha }, ...input }).then((r) => r.status);
+    const merge = (input: Parameters<typeof m.request>[2], path = MERGE_PATH(pr.number)) => m.request('PUT', path, { body: { sha }, ...input }).then((r) => r.status);
 
     // api.github.com, with the token wherever it can be put.
     for (const authorization of [`token ${personal}`, `Bearer ${personal}`, basic('x-access-token', personal), basic(personal, ''), basic(personal, launch.token)]) {
@@ -681,16 +679,13 @@ describe('S4: no GitHub credential but the App’s gets through, on any route (S
     expect((await m.request('POST', '/graphql', { token: personal, body: { query: `mutation { mergePullRequest(input: { pullRequestId: "PR_${pr.number}", expectedHeadOid: "${sha}" }) { clientMutationId } }` } })).status).toBe(401);
 
     // Other spellings of the name, and every other GitHub host.
-    const defaults = ['api.github.com.', 'api.github.com..', 'API.GitHub.com', 'github.com.', 'codeload.github.com', 'raw.githubusercontent.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'];
-    const added = ['uploads.github.com', 'ghcr.io', 'api.githubcopilot.com', 'models.github.ai', 'pkg.githubusercontent.com'];
-    for (const [on, hosts] of [[m, defaults], [wide, added]] as const) {
-      for (const host of hosts) {
-        // Status 0: the connection was not even made.
-        const status = (input: { headers?: Record<string, string> }) => on.request('PUT', MERGE_PATH(pr.number), { host, body: { sha }, ...input }).then((r) => r.status, () => 0);
-        expect([0, 401, 403], host).toContain(await status({ headers: { authorization: `token ${personal}` } }));
-        const read = await on.request('GET', '/x', { host, token: personal }).then((r) => r.status, () => 0);
-        expect([0, 401, 403], `GET ${host}`).toContain(read);
-      }
+    const hosts = ['api.github.com.', 'api.github.com..', 'API.GitHub.com', 'github.com.', 'codeload.github.com', 'raw.githubusercontent.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'uploads.github.com', 'ghcr.io', 'api.githubcopilot.com', 'models.github.ai', 'pkg.githubusercontent.com'];
+    for (const host of hosts) {
+      // Status 0: the connection was not even made.
+      const status = (input: { headers?: Record<string, string> }) => m.request('PUT', MERGE_PATH(pr.number), { host, body: { sha }, ...input }).then((r) => r.status, () => 0);
+      expect([0, 401, 403], host).toContain(await status({ headers: { authorization: `token ${personal}` } }));
+      const read = await m.request('GET', '/x', { host, token: personal }).then((r) => r.status, () => 0);
+      expect([0, 401, 403], `GET ${host}`).toContain(read);
     }
     // One connection, one name: a GitHub download host does not front the API.
     expect((await m.request('GET', '/user', { host: 'codeload.github.com', token: personal, headers: { host: 'api.github.com' } })).status).toBe(421);

@@ -49,7 +49,6 @@ export type PoolConfig = {
   /** How a workspace reaches this host: `<name>-host.internal` on Fly. */
   hostAddress: string;
   hostPort: number;
-  egressAllow: string[];
   preview: boolean;
   /** Sprites (§21.3): rows bind to a per-boot key pinned over exec instead of a token in `files` and an address. */
   channelKeys?: boolean;

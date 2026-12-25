@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { EgressAudit } from './egress-audit.js';
 
-const refused = { name: 'unlisted.invalid', type: 1, answer: 'nxdomain' } as const;
+const refused = { name: 'refused.invalid', type: 16, answer: 'refused' } as const;
 
 it('keeps refusals through a disconnect and a busy host, with only one batch in flight', async () => {
   const post = vi.fn<ConstructorParameters<typeof EgressAudit>[0]>()
@@ -11,7 +11,6 @@ it('keeps refusals through a disconnect and a busy host, with only one batch in 
   const audit = new EgressAudit(post);
   audit.dns(refused);
   audit.dns({ ...refused, answer: 'sentinel' });
-  audit.egress({ port: 443, host: 'github.com', allowed: true, reason: 'allowlisted' });
   await audit.flush();
   await audit.flush();
   const ack = audit.flush();
@@ -39,7 +38,7 @@ it('delivers every record of a burst far past one batch, with identical repeats 
   const audit = new EgressAudit(post);
   for (let i = 0; i < 20_000; i++) audit.dns(unique(i));
   for (let i = 0; i < 50_000; i++) audit.dns(refused);
-  audit.egress({ host: 'later.invalid', allowed: false, port: 443, reason: 'unlisted' });
+  audit.egress({ host: 'later.invalid', allowed: false, port: 443, reason: 'private' });
   await audit.flush();
   const all = delivered(post);
   expect(all.filter((e) => e.event === 'egress-audit-overflow')).toEqual([]);
@@ -77,7 +76,7 @@ it('keeps room for connection refusals when a DNS flood has filled its own', asy
   const post = post200();
   const audit = new EgressAudit(post);
   for (let i = 0; i < 60_000; i++) audit.dns(unique(i));
-  for (let i = 0; i < 2000; i++) audit.egress({ host: `host-${i}.invalid`, allowed: false, port: 443, reason: 'unlisted' });
+  for (let i = 0; i < 2000; i++) audit.egress({ host: `host-${i}.invalid`, allowed: false, port: 443, reason: 'private' });
   await audit.flush();
   const all = delivered(post);
   expect(all.filter((e) => e.event === 'egress-refused').map((e) => e.data.host)).toEqual(Array.from({ length: 2000 }, (_, i) => `host-${i}.invalid`));
@@ -121,4 +120,28 @@ it('stops on a failed batch and resumes there without resending acknowledged eve
   expect(post).toHaveBeenCalledTimes(2);
   await audit.flush();
   expect(post.mock.calls.map(([batch]) => batch[0]!.data.name)).toEqual(['q0.invalid', 'q50.invalid', 'q50.invalid', 'q100.invalid']);
+});
+
+it('records every host reached, once in ten minutes for each name and port, however often it is reached', async () => {
+  let now = 1_000_000;
+  const post = vi.fn<ConstructorParameters<typeof EgressAudit>[0]>().mockResolvedValue(200);
+  const audit = new EgressAudit(post, () => now);
+  const reach = (host: string, port = 443) => audit.egress({ host, port, allowed: true, reason: 'public address' });
+  reach('github.com');
+  reach('example.org');
+  reach('example.org');
+  reach('example.org', 80);
+  now += 10 * 60_000 - 1;
+  reach('example.org');
+  await audit.flush();
+  const sent = () => post.mock.calls.flatMap(([b]) => b.map((e) => [e.event, e.data.host, e.data.port]));
+  expect(sent()).toEqual([
+    ['egress-allowed', 'github.com', 443],
+    ['egress-allowed', 'example.org', 443],
+    ['egress-allowed', 'example.org', 80],
+  ]);
+  now += 1;
+  reach('example.org');
+  await audit.flush();
+  expect(sent()).toHaveLength(4);
 });

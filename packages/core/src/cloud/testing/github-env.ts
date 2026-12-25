@@ -11,7 +11,6 @@ import { changeGithubApp } from '../client/github-app.js';
 import type { PushItem } from '../client/client-flows.js';
 import type { HostCard } from '../client/client-state.js';
 import type { CloudClient } from '../client/cloud-client.js';
-import { buildAllowlist } from '../workspace/egress-policy.js';
 import { caFiles, githubTls, githubTrustEnv, writeGithubTrust } from '../workspace/github-ca.js';
 import { fetchLaunchEnv } from '../workspace/host-link.js';
 import { startSniProxy } from '../workspace/sni-proxy.js';
@@ -58,9 +57,9 @@ export async function startGithubEnv(opts: { askMs?: number; items?: PushItem[];
   const cleanup: (() => Promise<unknown> | unknown)[] = [];
 
   /** A machine with its egress proxy, and the CONNECT proxy its "agent" reaches GitHub through. */
-  async function machine(input: { project?: string; repo?: string; workspaceId?: string; harness?: Parameters<typeof workspaces.machine>[0]['harness']; clone?: boolean; allow?: string[] } = {}) {
+  async function machine(input: { project?: string; repo?: string; workspaceId?: string; harness?: Parameters<typeof workspaces.machine>[0]['harness']; clone?: boolean } = {}) {
     const minted = newMachineToken();
-    const egress = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, allow: () => buildAllowlist('claude', input.allow ?? []), resolve: async (host) => (carriedDirect.push(host), []), router: workspaces.target, machineToken: minted.token, github: tls, onDecision: (d) => void (d.allowed || egressRefused.push(d.reason)) });
+    const egress = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, resolve: async (host) => (carriedDirect.push(host), []), router: workspaces.target, machineToken: minted.token, github: tls, onDecision: (d) => void (d.allowed || egressRefused.push(d.reason)) });
     const connect = http.createServer();
     connect.on('connect', (req, client, head) => {
       // Only the two names the stub would send to the proxy.

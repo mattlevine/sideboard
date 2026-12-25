@@ -154,7 +154,6 @@ async function main(): Promise<void> {
     idleStopMs: 15 * 60_000,
     hostAddress: `${stackName}-host.internal`,
     hostPort: ROUTER_PORT,
-    egressAllow: [],
     preview: true,
   };
   const limits: PoolLimits = { maxRunning, maxMachines: 6, sizes: ['medium', 'large'], maxMachineHours: 20, maxCreatesPerHour: 10 };

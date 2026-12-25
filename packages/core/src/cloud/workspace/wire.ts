@@ -135,8 +135,6 @@ export type WorkspaceBoot = {
   /** Sprites (§21.6): the Connector gateway connections (`<provider>/<id>`) this project's launches may use, through `sbgw`. */
   gateway?: string[];
   stackProtocol: number;
-  /** The default allowlist plus the project's `egress_allow` (§2.5). */
-  egressAllow: string[];
   harness: 'claude' | 'codex' | 'command';
   /** The mode the Mac would give this chat (harness-launch.ts); unset: the app's default, full autonomy. */
   autonomy?: Autonomy;

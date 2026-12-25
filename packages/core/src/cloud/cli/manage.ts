@@ -70,6 +70,8 @@ export async function plan(deps: CloudCliDeps): Promise<PlanRow[]> {
   for (const row of rows) deps.out(`${row.done ? '✓' : '·'} ${row.step}`);
   if (exists && !ours) deps.out(`${app} exists in org "${exists.org}" on network "${exists.network}", not this stack's. Plan read nothing from it.`);
   if (setupIncomplete) deps.out(`The cloud host's setup is incomplete (an earlier deploy stopped part-way); run sideboard cloud deploy to finish it.`);
+  deps.out('Web egress: open. A cloud agent can reach any public website, and can send it anything the agent can read: keys, sign-ins and code.');
+  for (const note of config.notices) deps.out(note);
   if (config.workspaces.provider === 'sprites') deps.out(`Estimate: $${HOST_SPRITE_MONTHLY_USD.low}–${HOST_SPRITE_MONTHLY_USD.high} a month for the cloud host Sprite (always on, billed on use), plus workspaces while they run.`);
   else deps.out(`Estimate: $${HOST_MONTHLY_USD.toFixed(2)} a month for the cloud host (shared-cpu-1x 256 MB and its volume).`);
   return rows;

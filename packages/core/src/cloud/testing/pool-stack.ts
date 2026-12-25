@@ -63,7 +63,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
     stack.host,
     workspaces,
     fly,
-    { stack: 'test', app, region: 'sjc', image: 'ghcr.io/x/sideboard-workspace@sha256:' + 'a'.repeat(64), size: 'large', volumeGb: 10, idleStopMs: 15 * 60_000, hostAddress: '127.0.0.1', hostPort: port, egressAllow: [], preview: true },
+    { stack: 'test', app, region: 'sjc', image: 'ghcr.io/x/sideboard-workspace@sha256:' + 'a'.repeat(64), size: 'large', volumeGb: 10, idleStopMs: 15 * 60_000, hostAddress: '127.0.0.1', hostPort: port, preview: true },
     limits,
     { readyTimeoutMs: 10_000, startTimeoutS: 5, ...(opts.now ? { now: opts.now } : {}) },
   );

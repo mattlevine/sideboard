@@ -127,25 +127,26 @@ describe('sideboard cloud: the workspaces app and its token (S2b)', () => {
     expect(agent.cloudSecrets().find((c) => c.id === 'env::GH_TOKEN')!.cloudOnly).toBe(true);
   });
 
-  it('10. a redeploy converges the host on stack.toml’s new limits and egress list', async () => {
+  it('10. a redeploy converges the host on stack.toml’s new limits', async () => {
     stack = await startCliStack();
     await deployWithWorkspaces(stack);
     const config = readStackConfig(stack.dir)!;
-    writeStackConfig({ ...config, limits: { ...config.limits, maxRunning: 1, maxMachineHours: 50 }, workspaces: { ...config.workspaces, egressAllow: ['pkg.example.dev'] } }, stack.dir);
+    writeStackConfig({ ...config, limits: { ...config.limits, maxRunning: 1, maxMachineHours: 50 } }, stack.dir);
     await deploy(stack.deps, { waitForApprovalMs: 5000, workspaces: true });
     const env = await stack.fly.getMachineEnv('matt-host', stack.fly.apps.get('matt-host')!.machines[0]!.id);
     const pool = JSON.parse(env[WORKSPACES_ENV]!);
     expect(pool.limits).toMatchObject({ maxRunning: 1, maxMachineHours: 50 });
-    expect(pool.egressAllow).toEqual(['pkg.example.dev']);
+    expect(pool).not.toHaveProperty('egressAllow');
     // Nothing changed: no restart.
     const restarts = stack.fly.calls.filter((c) => c.method === 'restartMachine').length;
     await deploy(stack.deps, { waitForApprovalMs: 5000, workspaces: true });
     expect(stack.fly.calls.filter((c) => c.method === 'restartMachine').length).toBe(restarts);
   });
 
-  it('refuses egress = "full" and "none", and idle_mode = "suspend", in stack.toml during the preview (S2 check 20, cli half) (S2 check 17, cli half)', () => {
+  it('takes egress = "open", ignores "allowlist", and refuses "none" and idle_mode = "suspend", in stack.toml during the preview (S2 check 20, cli half) (S2 check 17, cli half)', () => {
     const base = 'name = "abc"\nrelease = "0.1.1"\n[fly]\norg = "o"\n[workspaces]\n';
-    expect(() => parseStackConfig(`${base}egress = "full"\n`)).toThrow(/not available in the preview/);
+    expect(parseStackConfig(`${base}egress = "open"\n`).notices).toEqual([]);
+    expect(parseStackConfig(`${base}egress = "allowlist"\negress_allow = ["pkg.example.dev"]\n`).notices).toHaveLength(2);
     expect(() => parseStackConfig(`${base}egress = "none"\n`)).toThrow(/not available in the preview/);
     expect(() => parseStackConfig(`${base}idle_mode = "suspend"\n`)).toThrow(/suspend/);
   });

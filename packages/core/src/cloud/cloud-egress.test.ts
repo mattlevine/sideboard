@@ -2,14 +2,15 @@ import { Resolver } from 'node:dns/promises';
 import net from 'node:net';
 import tls from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildAllowlist, egressModeAllowed, isForbiddenAddress } from './workspace/egress-policy.js';
+import { isForbiddenAddress, publicName } from './workspace/egress-policy.js';
+import { EgressAudit } from './workspace/egress-audit.js';
 import { startStubDns, type DnsDecision } from './workspace/stub-dns.js';
 import { rewriteMcpHead, startSniProxy, type EgressDecision } from './workspace/sni-proxy.js';
 import { workspaceRuleset } from './workspace/nftables.js';
 import { generateSigningKeyPair } from './keys.js';
 import { WorkspaceRouter, type RouterHost } from './host/router.js';
 import { newMachineToken } from './host/launch-bearers.js';
-import { fetchLaunchEnv } from './workspace/host-link.js';
+import { fetchLaunchEnv, postAudit } from './workspace/host-link.js';
 import { MACHINE_HEADER } from './workspace/wire.js';
 import { testBroker } from './testing/test-broker.js';
 import { until } from './testing/cloud-stack.js';
@@ -46,6 +47,13 @@ describe('private and reserved ranges', () => {
     '::ffff:127.0.0.1',
     '64:ff9b::a00:1',
     'ff02::1',
+    // Forms that carry a private IPv4 address inside them, which an attacker's DNS could answer with.
+    '2002:a00:1::1',
+    '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+    '64:ff9b:1::a00:1',
+    '::10.0.0.1',
+    'fec0::1',
+    '100::1',
     'not-an-ip',
   ])('refuses %s (S2 check 18)', (ip) => expect(isForbiddenAddress(ip)).toBe(true));
 
@@ -55,29 +63,24 @@ describe('private and reserved ranges', () => {
 describe('the stub resolver', () => {
   async function stub() {
     const decisions: DnsDecision[] = [];
-    const allow = buildAllowlist('claude', ['*.example.dev']);
-    const s = await startStubDns({ host: '127.0.0.1', port: 0, allow: () => allow, onQuery: (d) => decisions.push(d) });
+    const s = await startStubDns({ host: '127.0.0.1', port: 0, onQuery: (d) => decisions.push(d) });
     cleanup.push(() => s.close());
     const resolver = new Resolver({ timeout: 1000, tries: 1 });
     resolver.setServers([`127.0.0.1:${s.port}`]);
     return { resolver, decisions };
   }
 
-  it('answers an allowlisted name with the sentinel, AAAA with nothing, anything else NXDOMAIN, other types REFUSED; it never forwards (S2 check 9, in-process half)', async () => {
+  it('answers every A name with the sentinel, AAAA with nothing, other types REFUSED; it never forwards (S2 check 9, in-process half)', async () => {
     const { resolver, decisions } = await stub();
-    expect(await resolver.resolve4('registry.npmjs.org')).toEqual(['127.10.0.1']);
-    expect(await resolver.resolve4('api.anthropic.com')).toEqual(['127.10.0.1']);
-    expect(await resolver.resolve4('mcp.sideboard.internal')).toEqual(['127.10.0.1']);
-    expect(await resolver.resolve4('a.example.dev')).toEqual(['127.10.0.1']);
-    await expect(resolver.resolve6('registry.npmjs.org')).rejects.toMatchObject({ code: 'ENODATA' });
-    await expect(resolver.resolve4('example.org')).rejects.toMatchObject({ code: 'ENOTFOUND' });
-    await expect(resolver.resolve4('example.dev')).rejects.toMatchObject({ code: 'ENOTFOUND' });
-    await expect(resolver.resolve4('api.openai.com')).rejects.toMatchObject({ code: 'ENOTFOUND' }); // not this harness's API
-    await expect(resolver.resolveTxt('registry.npmjs.org')).rejects.toMatchObject({ code: 'EREFUSED' });
     const random = `${Math.random().toString(36).slice(2)}.attacker.example`;
-    await expect(resolver.resolve4(random)).rejects.toMatchObject({ code: 'ENOTFOUND' });
-    expect(decisions.find((d) => d.name === random)?.answer).toBe('nxdomain');
-    expect(decisions.every((d) => ['sentinel', 'empty', 'nxdomain', 'refused'].includes(d.answer))).toBe(true);
+    // Private names too: it is the proxy that refuses them.
+    for (const name of ['registry.npmjs.org', 'example.org', 'mcp.sideboard.internal', '_api.internal', 'metadata.google.internal', random]) {
+      expect(await resolver.resolve4(name)).toEqual(['127.10.0.1']);
+    }
+    await expect(resolver.resolve6('registry.npmjs.org')).rejects.toMatchObject({ code: 'ENODATA' });
+    await expect(resolver.resolveTxt('registry.npmjs.org')).rejects.toMatchObject({ code: 'EREFUSED' });
+    expect(decisions.find((d) => d.name === random)?.answer).toBe('sentinel');
+    expect(decisions.every((d) => ['sentinel', 'empty', 'refused'].includes(d.answer))).toBe(true);
   });
 
   it('binds UDP and TCP to the same free port, trying another when one side of a port is taken (S2 check 9, in-process half)', async () => {
@@ -87,7 +90,7 @@ describe('the stub resolver', () => {
     cleanup.push(() => new Promise<void>((r) => blocker.close(() => r())));
     const taken = (blocker.address() as net.AddressInfo).port;
     const offered: number[] = [];
-    const s = await startStubDns({ host: '127.0.0.1', port: 0, allow: () => ['github.com'], pickPort: () => (offered.push(offered.length === 0 ? taken : 0), offered.at(-1)!) });
+    const s = await startStubDns({ host: '127.0.0.1', port: 0, pickPort: () => (offered.push(offered.length === 0 ? taken : 0), offered.at(-1)!) });
     cleanup.push(() => s.close());
     expect(offered[0]).toBe(taken);
     expect(offered.length).toBeGreaterThanOrEqual(2);
@@ -110,12 +113,12 @@ describe('the stub resolver', () => {
     await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', () => r()));
     cleanup.push(() => new Promise<void>((r) => blocker.close(() => r())));
     const taken = (blocker.address() as net.AddressInfo).port;
-    await expect(startStubDns({ host: '127.0.0.1', port: taken, allow: () => [] })).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    await expect(startStubDns({ host: '127.0.0.1', port: taken })).rejects.toMatchObject({ code: 'EADDRINUSE' });
   });
 
   it('answers over TCP too (S2 check 9, in-process half)', async () => {
     const decisions: DnsDecision[] = [];
-    const s = await startStubDns({ host: '127.0.0.1', port: 0, allow: () => ['github.com'], onQuery: (d) => decisions.push(d) });
+    const s = await startStubDns({ host: '127.0.0.1', port: 0, onQuery: (d) => decisions.push(d) });
     cleanup.push(() => s.close());
     // A hand-built query for github.com A.
     const name = Buffer.concat([Buffer.from([6]), Buffer.from('github'), Buffer.from([3]), Buffer.from('com'), Buffer.from([0])]);
@@ -139,8 +142,7 @@ describe('the stub resolver', () => {
 describe('the transparent proxy', () => {
   async function proxy(resolve: (host: string) => Promise<string[]>, router: Parameters<typeof startSniProxy>[0]['router'] = null, machineToken: string | null = null) {
     const decisions: EgressDecision[] = [];
-    const allow = buildAllowlist('claude', ['rebind.test', 'private.test']);
-    const p = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, allow: () => allow, resolve, router, machineToken, onDecision: (d) => decisions.push(d) });
+    const p = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, resolve, router, machineToken, onDecision: (d) => decisions.push(d) });
     cleanup.push(() => p.close());
     return { p, decisions };
   }
@@ -153,32 +155,32 @@ describe('the transparent proxy', () => {
       s.on('secureConnect', () => resolve('connected'));
     });
 
-  it('refuses no SNI, a name off the list, and every private or reserved answer (S2 check 18) (S2 check 8, in-process half)', async () => {
+  it('refuses no SNI, a private name, and every private or reserved answer (S2 check 18) (S2 check 8, in-process half)', async () => {
     const answers: Record<string, string[]> = {
       'registry.npmjs.org': ['10.0.0.1'],
       'api.github.com': ['169.254.169.254'],
       'github.com': ['127.0.0.2'],
       'codeload.github.com': ['fdaa::3'],
       'pypi.org': ['::ffff:10.0.0.1'],
-      'private.test': ['104.16.0.1', '10.1.1.1'],
+      'private.example': ['104.16.0.1', '10.1.1.1'],
     };
     const { p, decisions } = await proxy(async (h) => answers[h] ?? []);
     expect(await tlsTo(p.tlsPort, undefined)).not.toBe('connected');
-    expect(await tlsTo(p.tlsPort, 'example.org')).not.toBe('connected');
+    expect(await tlsTo(p.tlsPort, 'metadata.google.internal')).not.toBe('connected');
     for (const name of Object.keys(answers)) expect(await tlsTo(p.tlsPort, name)).not.toBe('connected');
     await new Promise((r) => setTimeout(r, 50));
     expect(decisions.filter((d) => d.allowed)).toEqual([]);
     expect(decisions.map((d) => d.reason)).toEqual(
-      expect.arrayContaining(['no SNI', 'not on the allowlist', 'resolves to a private or reserved address (10.0.0.1)', 'resolves to a private or reserved address (169.254.169.254)', 'resolves to a private or reserved address (127.0.0.2)', 'resolves to a private or reserved address (fdaa::3)', 'resolves to a private or reserved address (::ffff:10.0.0.1)', 'resolves to a private or reserved address (10.1.1.1)']),
+      expect.arrayContaining(['no SNI', 'not a public host name', 'resolves to a private or reserved address (10.0.0.1)', 'resolves to a private or reserved address (169.254.169.254)', 'resolves to a private or reserved address (127.0.0.2)', 'resolves to a private or reserved address (fdaa::3)', 'resolves to a private or reserved address (::ffff:10.0.0.1)', 'resolves to a private or reserved address (10.1.1.1)']),
     );
   });
 
   it('a rebinding name that answers public, then private, is refused on the second answer (S2 check 18)', async () => {
     let n = 0;
     const { p, decisions } = await proxy(async () => (n++ === 0 ? ['192.0.2.10'] : ['10.0.0.1']));
-    void tlsTo(p.tlsPort, 'rebind.test');
+    void tlsTo(p.tlsPort, 'rebind.example');
     await new Promise((r) => setTimeout(r, 100));
-    expect(await tlsTo(p.tlsPort, 'rebind.test')).not.toBe('connected');
+    expect(await tlsTo(p.tlsPort, 'rebind.example')).not.toBe('connected');
     expect(decisions.map((d) => [d.allowed, d.address ?? d.reason])).toEqual([
       [true, '192.0.2.10'],
       [false, 'resolves to a private or reserved address (10.0.0.1)'],
@@ -287,13 +289,7 @@ describe('the transparent proxy', () => {
   });
 });
 
-describe('egress modes and the firewall', () => {
-  it('refuses egress = "full" (and "none") in preview (S2 check 20, core half)', () => {
-    expect(egressModeAllowed('allowlist', true)).toEqual({ ok: true });
-    expect(egressModeAllowed('full', true)).toMatchObject({ ok: false });
-    expect(egressModeAllowed('none', true)).toMatchObject({ ok: false });
-  });
-
+describe('the firewall', () => {
   it('the ruleset lets the agent reach only the stub, the proxy and its own loopback, and accepts nothing inbound', () => {
     const rules = workspaceRuleset({ hostAddresses: ['fdaa:0:1:a7b:1::2'], uids: { sideboard: 10001, agent: 10002, egress: 10003 } });
     expect(rules).toContain('type filter hook input priority 0; policy drop;');
@@ -305,5 +301,111 @@ describe('egress modes and the firewall', () => {
     expect(rules).toContain('meta skuid { 10001, 10003 } ip6 daddr fdaa::3 udp dport 53 accept');
     // The agent has no rule naming 8791 or fdaa::3.
     expect(rules.split('\n').filter((l) => l.includes('skuid 10002') && (l.includes('8791') || l.includes('fdaa')))).toEqual([]);
+  });
+});
+
+describe('open egress', () => {
+  it('a public name is dotted, not an address in any spelling, and not under a private suffix', () => {
+    for (const name of ['example.org', 'news.ycombinator.com', 'a_b.example.co.uk', 'EXAMPLE.org.', 'metadata.example.com']) expect(publicName(name), name).toBe(true);
+    const never = ['localhost', 'nas', 'a.localhost', 'printer.local', '_api.internal', 'metadata.google.internal', 'x.flycast.internal.', 'router.lan', 'x.home.arpa', 'sprite.internal'];
+    const addresses = ['169.254.169.254', '10.0.0.1', '93.184.215.14', '127.1', '0x7f.0.0.0x1', '2130706433', '[::1]', 'fdaa::3', '', 'a..b', 'evil.com/path', 'a b.com'];
+    for (const name of [...never, ...addresses]) expect(publicName(name), name).toBe(false);
+  });
+
+  async function open(resolve: (host: string) => Promise<string[]>, onDecision: (d: EgressDecision) => void = () => {}) {
+    const decisions: EgressDecision[] = [];
+    const asked: string[] = [];
+    const p = await startSniProxy({
+      listenHost: '127.0.0.1',
+      tlsPort: 0,
+      httpPort: 0,
+      resolve: (h) => (asked.push(h), resolve(h)),
+      router: null,
+      machineToken: null,
+      onDecision: (d) => (decisions.push(d), onDecision(d)),
+    });
+    cleanup.push(() => p.close());
+    const tlsTo = (servername: string) => {
+      const s = tls.connect({ host: '127.0.0.1', port: p.tlsPort, servername, rejectUnauthorized: false });
+      s.on('error', () => {});
+      cleanup.push(() => void s.destroy());
+    };
+    const httpTo = (host: string) => {
+      const s = net.connect(p.httpPort, '127.0.0.1', () => s.write(`GET / HTTP/1.1\r\nHost: ${host}\r\n\r\n`));
+      s.on('error', () => {});
+      cleanup.push(() => void s.destroy());
+    };
+    const decided = (n: number) => until(() => decisions.length >= n, 3000, `${n} egress decisions`);
+    return { decisions, asked, tlsTo, httpTo, decided };
+  }
+
+  it('connects any public host, and the host’s audit log records each through the router (S2 check 8, in-process half)', async () => {
+    const identity = generateSigningKeyPair();
+    const machine = newMachineToken();
+    const log: [string, Record<string, unknown>][] = [];
+    const router = new WorkspaceRouter({
+      identity,
+      now: Date.now,
+      audit: (e, d) => log.push([e, d]),
+      admission: () => ({ allow: true }),
+      machineByTokenHash: (h) => (h === machine.tokenHash ? { machineId: 'm-a', workspaceId: 'ws_aaaaaaaaaa', project: '/a' } : null),
+      releaseLaunchEnv: async () => ({ env: {}, released: [], mcpServers: [] }),
+      mcpHandle: async () => {},
+    } as RouterHost);
+    const { port } = await router.listen({ port: 0, host: '127.0.0.1' });
+    cleanup.push(() => router.close());
+    const audit = new EgressAudit((batch) => postAudit({ host: '127.0.0.1', port, pin: identity.publicKey }, machine.token, batch));
+    const { decisions, tlsTo, httpTo, decided } = await open(
+      async () => ['192.0.2.10'],
+      (d) => audit.egress(d),
+    );
+    tlsTo('news.example.com');
+    await decided(1);
+    httpTo('docs.example.com');
+    await decided(2);
+    tlsTo('api.anthropic.com');
+    await decided(3);
+    await audit.flush();
+    expect(decisions.map((d) => [d.host, d.allowed, d.reason])).toEqual([
+      ['news.example.com', true, 'public address'],
+      ['docs.example.com', true, 'public address'],
+      ['api.anthropic.com', true, 'public address'],
+    ]);
+    const recorded = log.filter(([e]) => e === 'ws-egress-allowed').map(([, d]) => [d.host, d.workspace]);
+    expect(recorded).toEqual(['news.example.com', 'docs.example.com', 'api.anthropic.com'].map((h) => [h, 'ws_aaaaaaaaaa']));
+  });
+
+  it('still refuses every private answer for a public name, and never looks up a private name or an address', async () => {
+    const answers: Record<string, string[]> = {
+      'a.evil.example': ['10.0.0.1'],
+      'metadata.evil.example': ['169.254.169.254'],
+      'loop.evil.example': ['127.0.0.1'],
+      'six.evil.example': ['fdaa:0:1::3'],
+      'mixed.evil.example': ['93.184.215.14', '192.168.0.1'],
+    };
+    const { decisions, asked, tlsTo, httpTo, decided } = await open(async (h) => answers[h] ?? []);
+    for (const name of Object.keys(answers)) tlsTo(name);
+    await decided(5);
+    for (const host of ['169.254.169.254', '[fdaa::3]', 'metadata.google.internal', '_api.internal:4280', 'localhost', 'db.lan']) httpTo(host);
+    tlsTo('anything.internal');
+    await decided(12);
+    expect(decisions.filter((d) => d.allowed)).toEqual([]);
+    expect(asked.sort()).toEqual(Object.keys(answers).sort());
+    expect(decisions.slice(0, 5).every((d) => d.reason.startsWith('resolves to a private or reserved address'))).toBe(true);
+    expect(decisions.slice(5).every((d) => d.reason === 'not a public host name')).toBe(true);
+  });
+
+  it('a rebinding name is checked again on every connection, and only the checked address is dialled', async () => {
+    let n = 0;
+    const { decisions, asked, tlsTo, decided } = await open(async () => (n++ === 0 ? ['192.0.2.10'] : ['10.0.0.1']));
+    tlsTo('rebind.evil.example');
+    await decided(1);
+    tlsTo('rebind.evil.example');
+    await decided(2);
+    expect(asked).toHaveLength(2);
+    expect(decisions.map((d) => [d.allowed, d.address ?? d.reason])).toEqual([
+      [true, '192.0.2.10'],
+      [false, 'resolves to a private or reserved address (10.0.0.1)'],
+    ]);
   });
 });
