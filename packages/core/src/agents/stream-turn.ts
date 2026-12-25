@@ -3,6 +3,7 @@ import type { AgentEvent, MessagePart, Thread, TokenUsage } from '../types/threa
 import { expandToolInputFileRefs } from '../util/file-ref-node.js';
 import { adjustBrightsyTurnExit, parseBrightsyCliLine } from './brightsy.js';
 import { createAgentStreamCoalescer } from './cursor-stream-coalesce.js';
+import { maskEnvToolUseEvent } from './env-mask.js';
 import {
   applyAgentEvent,
   finalizeParts,
@@ -123,6 +124,8 @@ export function collectAgentTurn(
               input: expandToolInputFileRefs(parsed.input) as typeof parsed.input,
             };
           }
+          // The live card, the phone, and the stored turn all read this event.
+          parsed = maskEnvToolUseEvent(parsed);
           parts = applyAgentEvent(parts, parsed);
           if (parsed.type === 'stdout' || parsed.type === 'text_retract') {
             assistantText = partsToAssistantText(parts);

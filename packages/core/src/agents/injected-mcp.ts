@@ -63,7 +63,8 @@ export const SIDEBOARD_ARTIFACT_MCP_ALLOWED_TOOLS = [
   'mcp__sideboard__get_orchestrator', 'mcp__sideboard__notify_orchestrator', 'mcp__sideboard__list_peers', 'mcp__sideboard__send_to_peer', 'mcp__sideboard__set_workspace_tags', 'mcp__sideboard__set_wake_on_github_edges',
   'mcp__sideboard__get_viewer_context',
   'mcp__sideboard__update_viewer_context',
-  'mcp__sideboard__list_env', 'mcp__sideboard__set_env', 'mcp__sideboard__delete_env',
+  // set_env / delete_env are not here: their handler asks (mcp/env-approval.ts).
+  'mcp__sideboard__list_env',
   'mcp__sideboard__list_schedules',
   'mcp__sideboard__create_schedule',
   'mcp__sideboard__update_schedule',
