@@ -2,7 +2,7 @@ import type { AgentKind } from '../types/thread.js';
 
 /**
  * Agents that Sideboard can inject Sideboard MCP into for fleet orchestration.
- * Brightsy CLI has no local MCP injection — it cannot be an orchestrator.
+ * Brightsy is not one yet: its runner has Sideboard MCP, but coordinator turns are untested there.
  */
 export const ORCHESTRATOR_AGENT_KINDS = [
   'claude',

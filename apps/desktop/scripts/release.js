@@ -251,13 +251,18 @@ if (doDesktop) {
     appResources,
     'cursor-runtime/core-dist/agents/acp-runner.js',
   );
+  const brightsyRunner = path.join(
+    appResources,
+    'cursor-runtime/core-dist/agents/brightsy-runner.js',
+  );
   if (
     !fs.existsSync(cursorRunner) ||
     !fs.existsSync(cursorExeca) ||
     !fs.existsSync(cursorWs) ||
     !fs.existsSync(cursorClaudeSdk) ||
     !fs.existsSync(claudeRunner) ||
-    !fs.existsSync(acpRunner)
+    !fs.existsSync(acpRunner) ||
+    !fs.existsSync(brightsyRunner)
   ) {
     throw new Error(
       'Packaged extraResources cursor-runtime is incomplete (runner, ws, or Claude SDK missing). Aborting release.',

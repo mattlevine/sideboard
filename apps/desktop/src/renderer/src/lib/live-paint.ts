@@ -118,6 +118,7 @@ export function foldLivePaintOps(
     const ev = op.event;
     if (
       ev.type === 'stdout' ||
+      ev.type === 'text_retract' ||
       ev.type === 'thinking' ||
       ev.type === 'tool_use' ||
       ev.type === 'tool_result'

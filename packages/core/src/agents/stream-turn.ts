@@ -124,7 +124,7 @@ export function collectAgentTurn(
             };
           }
           parts = applyAgentEvent(parts, parsed);
-          if (parsed.type === 'stdout') {
+          if (parsed.type === 'stdout' || parsed.type === 'text_retract') {
             assistantText = partsToAssistantText(parts);
           }
           outbound.push(parsed);

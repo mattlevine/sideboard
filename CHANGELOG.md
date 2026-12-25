@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Brightsy chats can work in the workspace.** They read, search, edit, and run commands, use Sideboard's tools and your MCP servers, show tool cards and diffs, and ask before reaching outside the checkout or running a destructive command. Plan mode and full autonomy apply, Stop stops a running command, and a resumed chat keeps its tool history. These tools run on your Mac, and what the model reads is sent to Brightsy. A model target now runs in Brightsy's agent mode, not ask mode, and a turn no longer changes which team `brightsy` is logged into.
+
 ## [0.1.398] - 2026-12-24
 
 ### Added

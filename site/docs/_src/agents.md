@@ -21,7 +21,7 @@ Then `sideboard detect` (or Settings → Agents) shows which harnesses are insta
 | Cursor | User-installed `@cursor/sdk` + API key |
 | Gemini CLI | `@google/gemini-cli` over ACP (`gemini --acp`). No attach |
 | Copilot CLI | `@github/copilot` over ACP (`copilot --acp`). No attach |
-| Brightsy | Optional chat-only adapter |
+| Brightsy | Optional. Edits files, runs commands, and uses your MCP servers in the workspace |
 
 Mechanical control (list, send, diff, land) stays on the Sideboard CLI — zero tokens. Use MCP when an agent needs judgment across threads or needs to open a pane in the desktop.
 

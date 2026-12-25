@@ -490,14 +490,14 @@ Omit `--thread` to open a new orchestration chat when the job fires (recurring j
 
 ## Also: Brightsy
 
-Optional hosted chat and one schema/files backend. Skip this if you use Claude, Codex, OpenCode, or Cursor. Remote control of this Mac is the **phone app** (Settings → Remote), not Brightsy.
+Optional agent and one schema/files backend. Skip this if you use Claude, Codex, OpenCode, or Cursor. Remote control of this Mac is the **phone app** (Settings → Remote), not Brightsy.
 
 ```bash
 npm install -g @brightsy/cli
 brightsy login
 ```
 
-Then Settings → Agents → Brightsy to connect a team. That unlocks hosted chat in the agent picker (no local file edits) and `datasource=brightsy` for `present_schema` / `present_files`. Inline schema and memory files work with no Brightsy account.
+Then Settings → Agents → Brightsy to connect a team. That unlocks Brightsy in the agent picker (its models work in the workspace: files, shell, and MCP tools, under the chat's permissions) and `datasource=brightsy` for `present_schema` / `present_files`. Inline schema and memory files work with no Brightsy account.
 
 `sideboard brightsy teams` / `connect-team` wrap the same team list. Worktree agents get Brightsy MCP only when you ask, or when Settings → Advanced → Inject Brightsy MCP is on.
 

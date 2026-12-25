@@ -588,6 +588,7 @@ export type AgentEvent =
   | { type: 'stdout'; data: string; parentId?: string }
   | { type: 'stderr'; data: string }
   | { type: 'session_id'; data: string }
+  | { type: 'text_retract'; data: string } // Takes back streamed stdout (Brightsy).
   | {
       type: 'thinking';
       data: string;
