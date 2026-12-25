@@ -1,4 +1,5 @@
 import type { AgentKind, ThreadMessage, ThreadStatus } from '../types/thread.js';
+import type { EnvFile, LeftOut } from './env-files/wire.js';
 
 /**
  * What the owner Mac, the cloud host and a reading device say to each other
@@ -48,6 +49,8 @@ export type MirrorRow = MirrorWorkspace & {
 export type MirrorCommand =
   /** Everything that is mirrored: the host deletes its copy of any chat not named. */
   | { cmd: 'directory'; workspaces: MirrorWorkspace[] }
+  /** C4: all of one listed workspace's env files, and what was left out of them (§25.5). */
+  | { cmd: 'env'; workspaceId: string; files: EnvFile[]; left: LeftOut[] }
   | { cmd: 'have'; chatId: string }
   /** Replace the stored messages from `from` on with `messages`. */
   | { cmd: 'record'; chatId: string; fields: Record<string, unknown>; from: number; messages: ThreadMessage[] }

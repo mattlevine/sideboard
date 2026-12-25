@@ -7,6 +7,7 @@ import '../styles/cloud-assistants.css';
 export const MIRROR_NOTICE =
   'Your open chats are copied to your cloud host, so your phone can read them while this Mac is off: messages, tool output and agent session files. ' +
   'They can quote your code and anything a command printed, including secrets; only GitHub, Fly and Sprites tokens are starred out. ' +
+  'The env files of those workspaces are copied too (.env files and what the workspace copies), with their secrets; GitHub, Fly and Sprites tokens, VPN configs and private keys are left out. ' +
   'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +
   'Archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
 
@@ -50,6 +51,22 @@ export function CloudMirror() {
       <p className="settings-hint">{MIRROR_NOTICE}</p>
       <p className="settings-hint">Only projects your GitHub App reaches are copied. Keep on this Mac leaves a project out.</p>
       {view.stopping ? null : <p className="settings-hint">{mirrorProjectsText(view)}</p>}
+      {view.envFiles.length ? (
+        <>
+          <div className="cloud-assistants-subtitle">Env files</div>
+          <div className="settings-mac-list">
+            {view.envFiles.map((w) => (
+              <div key={w.workspaceId} className="settings-mac-row cloud-mirror-env">
+                <span>
+                  {w.project} · {w.title}
+                </span>
+                <span className="settings-hint">{w.sent.length ? `Sent: ${w.sent.join(', ')}` : 'None sent'}</span>
+                {w.left.length ? <span className="settings-hint">Left out: {w.left.join('; ')}</span> : null}
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
       {view.firstSent.length ? (
         <div className="settings-mac-row" role="status">
           <span>Sent to your cloud for the first time: {view.firstSent.map((p) => p.name).join(', ')}.</span>

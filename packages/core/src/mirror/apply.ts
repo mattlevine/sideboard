@@ -7,6 +7,7 @@ import { install, updateRef, type InstallResult, type Target } from './install.j
 import { hookGuardPaths } from './hook-guard.js';
 import { inspectCheckout } from './inspect.js';
 import { incomingClashes } from './guards.js';
+import { noteLeftOut } from './env-paths.js';
 import { mergeTrees, type Prefer } from './merge.js';
 import { readSnapshot } from './read.js';
 import { receiveCommits } from './bundle.js';
@@ -205,6 +206,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
   // Read from the commit, not taken from the sender's word: it decides what is held.
   const theirTree = !restore && incoming.manifest.head ? await treeOf(project, incoming.manifest.head) : null;
 
+  if (which === 'incoming' && !restore) noteLeftOut(opts.storePath, incoming.manifest.leftOut);
   // This side's own snapshot is taken by the rules the incoming one was: archive's save leaves `.context/` and env files out.
   // A restore has no limits either: the save had none, and a limit that left a file out would fail the check below.
   const limits = restore ? { maxFileBytes: Number.MAX_SAFE_INTEGER, maxSnapshotBytes: Number.MAX_SAFE_INTEGER } : opts.limits;

@@ -120,22 +120,18 @@ export function leftOutNote(names: string[]): string {
   return names.length ? ` Left out, because GitHub, Fly and Sprites tokens never go to the cloud: ${[...new Set(names)].join(', ')}.` : '';
 }
 
-/**
- * A `.env` file for the cloud: each entry that names a GitHub, Fly or Sprites
- * token, or holds one anywhere in its value (a URL, a `.netrc` line), is
- * dropped and the rest is kept as it was, line endings included. An entry is
- * one line, or the lines of a quoted value that runs on. Besides `KEY=value`
- * it reads `export KEY=value`, a compose list item (`- KEY=value`,
- * `- "KEY=value"`) and `KEY: value` or `"KEY": "value"`. `left` is names
- * only: the key, or `line N` for a line with no key (§25.5).
- */
-export function withholdFromEnvFile(text: string): { text: string; left: string[] } {
-  const lines = text.split('\n');
-  const ENTRY = /^\s*(?:-\s+)?(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[=:]\s*(.*)$/;
-  const left: string[] = [];
-  const kept: string[] = [];
+/** One entry of an env file: a line, or the lines of a quoted value that runs on. */
+export type EnvEntry = { start: number; end: number; name: string | null; value: string; bare: string };
+
+/** Besides `KEY=value`: `export KEY=value`, a compose list item and `KEY: value` or `"KEY": "value"`. */
+const ENTRY = /^\s*(?:-\s+)?(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[=:]\s*(.*)$/;
+
+/** The entries of an env file's lines. A byte-order mark (as UTF-8 or latin1 read it) is not part of the first name. */
+export function envEntries(lines: string[]): EnvEntry[] {
+  const out: EnvEntry[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const bare = lines[i]!.replace(/\r$/, '');
+    let bare = lines[i]!.replace(/\r$/, '');
+    if (i === 0) bare = bare.replace(/^(?:\uFEFF|\u00ef\u00bb\u00bf)/, '');
     const m = ENTRY.exec(bare);
     let end = i;
     let value = m ? m[2]! : bare;
@@ -148,10 +144,26 @@ export function withholdFromEnvFile(text: string): { text: string; left: string[
         if (closes(lines[j]!.replace(/\r$/, ''), quote, false)) break;
       }
     }
-    const hit = m ? isWithheldFromCloud(m[1]!, value) : carriesGithubToken(bare) || carriesFlyToken(bare);
-    if (hit) left.push(m ? m[1]! : `line ${i + 1}`);
-    else kept.push(...lines.slice(i, end + 1));
+    out.push({ start: i, end, name: m ? m[1]! : null, value, bare });
     i = end;
+  }
+  return out;
+}
+
+/**
+ * A `.env` file for the cloud: each entry that names a GitHub, Fly or Sprites
+ * token, or holds one anywhere in its value (a URL, a `.netrc` line), is
+ * dropped and the rest is kept as it was, line endings included. `left` is
+ * names only: the key, or `line N` for a line with no key (§25.5).
+ */
+export function withholdFromEnvFile(text: string): { text: string; left: string[] } {
+  const lines = text.split('\n');
+  const left: string[] = [];
+  const kept: string[] = [];
+  for (const e of envEntries(lines)) {
+    const hit = e.name !== null ? isWithheldFromCloud(e.name, e.value) : carriesGithubToken(e.bare) || carriesFlyToken(e.bare);
+    if (hit) left.push(e.name ?? `line ${e.start + 1}`);
+    else kept.push(...lines.slice(e.start, e.end + 1));
   }
   return { text: kept.join('\n'), left: [...new Set(left)] };
 }

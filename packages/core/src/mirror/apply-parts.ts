@@ -209,6 +209,10 @@ export async function saveCopy(co: Checkout, store: GitCtx, tree: string, path: 
 export async function restoreTokens(store: GitCtx, mine: Snap, target: Target): Promise<void> {
   target.work = await restoreIn(store, mine.work, mine.workFull, target.work);
   target.staged = await restoreIn(store, mine.staged, mine.stagedFull, target.staged);
+  // A conflicted env file that is not committed was not sent either: its entries stay in the index.
+  const sent = new Set(mine.manifest.unmerged.map((u) => u.path));
+  const taken = new Set(target.unmerged.map((u) => u.path));
+  target.unmerged = [...target.unmerged, ...mine.unmergedFull.filter((u) => !sent.has(u.path) && !taken.has(u.path))];
 }
 
 async function restoreIn(store: GitCtx, sent: string, full: string, target: string): Promise<string> {
@@ -217,8 +221,13 @@ async function restoreIn(store: GitCtx, sent: string, full: string, target: stri
   const targetEntries = new Map((await lsTree(store, target)).map((e) => [e.path, e]));
   const set: { path: string; entry: { mode: string; sha: string } }[] = [];
   for (const c of left) {
-    if (!c.a || !c.b) continue;
+    if (!c.b) continue;
     const got = targetEntries.get(c.path);
+    // A staged env file that is not committed was not sent at all: it stays staged.
+    if (!c.a) {
+      if (!got) set.push({ path: c.path, entry: { mode: c.b.mode, sha: c.b.sha } });
+      continue;
+    }
     if (!got) continue;
     if (got.sha === c.a.sha) {
       set.push({ path: c.path, entry: { mode: c.b.mode, sha: c.b.sha } });

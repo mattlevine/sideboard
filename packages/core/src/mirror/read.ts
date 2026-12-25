@@ -49,4 +49,5 @@ export async function validateManifest(store: GitCtx, m: MirrorManifest): Promis
     if (![1, 2, 3].includes(u?.stage) || !okMode || !isSha(String(u?.sha)) || typeof u?.path !== 'string' || unsafeTreePath(u.path)) bad('conflicted entries');
   }
   if (!Array.isArray(m.named)) bad('named items');
+  if (m.leftOut !== undefined && !(Array.isArray(m.leftOut) && m.leftOut.every((n) => typeof n === 'string' && !unsafeTreePath(n)))) bad('left-out paths');
 }

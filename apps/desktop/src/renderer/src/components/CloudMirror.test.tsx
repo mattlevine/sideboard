@@ -9,7 +9,7 @@ import { CloudMirror, MIRROR_NOTICE } from './CloudMirror';
 let container: HTMLElement;
 let root: Root;
 
-const off = { on: false, stopping: false, firstSent: [] as { path: string; name: string }[], chats: 0, syncedAt: null, error: null, projects: [
+const off = { on: false, stopping: false, firstSent: [] as { path: string; name: string }[], envFiles: [] as { workspaceId: string; project: string; title: string; sent: string[]; left: string[] }[], chats: 0, syncedAt: null, error: null, projects: [
   { path: '/repos/app', name: 'app', kept: false, github: true, reached: true },
   { path: '/repos/site', name: 'site', kept: false, github: true, reached: false },
   { path: '/repos/notes', name: 'notes', kept: false, github: false, reached: false },
@@ -52,6 +52,20 @@ describe('Settings → Cloud → Your chats', () => {
     expect(container.textContent).toContain('2 chats');
     expect(container.textContent).toContain('Copied to your cloud: app.');
     expect(container.textContent).toContain('Stop and delete the copy');
+  });
+
+  it('names the env files that went and what was left out', async () => {
+    const envFiles = [{ workspaceId: 'w1', project: 'app', title: 'Fix login', sent: ['.env', 'apps/web/.env.local'], left: ['GH_TOKEN in .env (a GitHub, Fly or Sprites token)', 'vpn/office.ovpn (a VPN config or VPN credential)'] }];
+    (window as unknown as { sideboard: unknown }).sideboard = {
+      getCloudMirror: async () => ({ ...off, on: true, envFiles }),
+      setCloudMirror: vi.fn(),
+      getCloudStatus: async () => null,
+      onCloudChanged: () => () => {},
+    };
+    await act(async () => root.render(createElement(CloudMirror)));
+    expect(container.textContent).toContain('app · Fix login');
+    expect(container.textContent).toContain('Sent: .env, apps/web/.env.local');
+    expect(container.textContent).toContain('Left out: GH_TOKEN in .env (a GitHub, Fly or Sprites token); vpn/office.ovpn (a VPN config or VPN credential)');
   });
 
   it('says a project once, the first time it is sent', async () => {

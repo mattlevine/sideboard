@@ -5,6 +5,7 @@ import { PROCESS_DIED_NOTE, writeCrashStop } from '../../orchestrator/stop-reaso
 import { withAppDataDir } from '../../store/paths.js';
 import { appendMessage, createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
 import type { AgentEvent, MessagePart, OrchestratorEvent, Thread, ThreadMessage } from '../../types/thread.js';
+import { envPlacer } from '../env-files/place.js';
 import { spawnCloudTurn, type CloudSpawnDeps } from './cloud-spawn.js';
 import { cloudAutonomy } from './harness-launch.js';
 import { CLOUD_HARNESSES, isCloudHarnessId } from '../harnesses.js';
@@ -48,6 +49,8 @@ export class CloudChats {
   constructor(private readonly opts: CloudChatsOptions) {
     this.appData = join(opts.dir, 'app');
     this.replies = new ReplyLog(join(this.appData, 'replies'));
+    // Set on the object, not a copy: its `harness` is read at each launch.
+    opts.spawn.placeEnvFiles ??= envPlacer({ spawner: opts.spawn.spawner, checkoutDir: opts.spawn.checkoutDir, storeDir: opts.dir, path: opts.spawn.baseEnv.PATH ?? '/usr/local/bin:/usr/bin:/bin' });
     this.orchestrator = new Orchestrator({
       // A workspace holds one person's chats: a message waits for no other chat's turn, as theirs does on the Mac.
       maxConcurrent: Number.MAX_SAFE_INTEGER,

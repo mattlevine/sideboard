@@ -1,11 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
-import { ledgerFind } from '../host-ledger.js';
+import type { EnvDelivery } from '../env-files/wire.js';
 import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
 import { forwardRefusal } from './forward-gate.js';
 import { noteChatEvent, serveChats } from './host-chats.js';
+import { mirrorState } from './host-mirror-ops.js';
+import { ledgerTainted, writeLedgerTaint } from './host-taint.js';
 import { mergedRows, type LiveState } from './host-rows.js';
 import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
@@ -126,7 +128,7 @@ export class HostWorkspaces {
   /** Bumped by every revoke: a launch that began before it is cancelled, whatever it awaited meanwhile. */
   private revokeEpoch = 0;
 
-  async releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest, launchId: string): Promise<{ env: Record<string, string>; released: string[]; mcpServers: ResolvedMcpServer[] } | { refused: string }> {
+  async releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest, launchId: string): Promise<{ env: Record<string, string>; released: string[]; mcpServers: ResolvedMcpServer[]; envFiles?: EnvDelivery } | { refused: string }> {
     const host = this.host;
     if (host.locked) return { refused: 'locked' };
     const row = host.machines.byMachine(machine.machineId);
@@ -142,13 +144,16 @@ export class HostWorkspaces {
     const slotOwner = slot.owner;
     const epoch = this.revokeEpoch;
     const planned = this.releasable(row, slotOwner);
-    if (Object.keys(planned.env).length > 0) {
+    // C4: the env files are raw credentials too (§25.5), and go only once the taint is written.
+    const files = () => mirrorState(host).mirror.envFor(row);
+    const plannedFiles = files()?.files.length ?? 0;
+    if (Object.keys(planned.env).length > 0 || plannedFiles > 0) {
       // §7 write before deliver: root's marker (reported at this boot), the Fly metadata, and the ledger, all before the first raw value.
       if (this.markers.get(machine.machineId) !== 'present') {
         host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: 'taint marker not written on the volume' });
         return { refused: 'the volume’s taint marker is missing; no raw credential is delivered' };
       }
-      if (!this.ledgerTainted(row) && !this.writeLedgerTaint(row)) return { refused: 'could not record the taint in the ledger' };
+      if (!ledgerTainted(host, row) && !writeLedgerTaint(host, row)) return { refused: 'could not record the taint in the ledger' };
       const meta = this.deps.recordTaintMetadata ? await this.deps.recordTaintMetadata(row).catch(() => false) : true;
       if (!meta) {
         host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: 'taint metadata not recorded' });
@@ -176,25 +181,17 @@ export class HostWorkspaces {
     const env: Record<string, string> = {};
     for (const name of Object.keys(planned.env)) if (name in now.env) env[name] = now.env[name]!;
     const names = addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
-    host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names, withheld: now.withheld, launch: launchId });
-    return { env, released: names, mcpServers };
-  }
-
-  private ledgerTainted(row: WorkspaceRow): boolean {
-    const volume = row.volumeId ?? row.workspaceId;
-    return ledgerFind(this.host.ledger, 'taint').some((e) => e.data.volume === volume);
-  }
-
-  private writeLedgerTaint(row: WorkspaceRow): boolean {
-    const volume = row.volumeId ?? row.workspaceId;
-    this.host.appendLedger('taint', { volume, workspace: row.workspaceId });
-    return this.ledgerTainted(row);
+    // Read again after the awaits; a file that was not there when the taint was decided waits for the next launch.
+    const current = files();
+    const envFiles = current && (current.files.length === 0 || plannedFiles > 0) ? current : undefined;
+    host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names, withheld: now.withheld, envFiles: envFiles?.files.length ?? 0, launch: launchId });
+    return { env, released: names, mcpServers, ...(envFiles ? { envFiles } : {}) };
   }
 
   /** §7 eligibility for a snapshot or suspend: any taint anywhere, or anything unreadable, means no. */
   eligibleForSnapshot(row: WorkspaceRow, metadataTainted: boolean | null): boolean {
     if (metadataTainted !== false) return false;
-    if (this.ledgerTainted(row)) return false;
+    if (ledgerTainted(this.host, row)) return false;
     const marker = row.taintMarker;
     return marker === 'absent';
   }
@@ -238,7 +235,7 @@ export class HostWorkspaces {
         this.markers.set(m.machineId, marker);
         host.machines.update(m.workspaceId, { taintMarker: marker, state: 'started' });
         // A volume once tainted stays tainted: a later boot that reports no marker is audited and treated as tainted (§7).
-        if (marker !== 'present' && this.ledgerTainted(host.machines.byWorkspace(m.workspaceId)!)) {
+        if (marker !== 'present' && ledgerTainted(host, host.machines.byWorkspace(m.workspaceId)!)) {
           host.audit('taint-marker-missing', { machine: m.machineId, workspace: m.workspaceId, reported: marker });
         }
         const heads = host.journal.sourceHeads(m.workspaceId);
