@@ -54,7 +54,7 @@ function invalidParams(message: string): Error {
 /** Claude (and any other host) waits here while the composer shows Allow / Deny. */
 export const handlePermissionAsk: AgentRpcHandler = async (
   params: unknown,
-  _ctx: AgentRpcCallContext,
+  ctx: AgentRpcCallContext,
 ) => {
   const rec = asRecord(params);
   const threadId = str(rec.threadId).trim();
@@ -83,7 +83,8 @@ export const handlePermissionAsk: AgentRpcHandler = async (
       decisionClassification: 'user_permanent',
     };
   }
-  const answer = await askToolPermission(ask);
+  // A closed connection never reads the answer: take its prompt down.
+  const answer = await askToolPermission(ask, ctx.signal);
   if (
     serverId &&
     answer.behavior === 'allow' &&
