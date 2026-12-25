@@ -6,6 +6,7 @@
  * `git`/`gh` work and never call osxkeychain. Tokens stay on disk at 0600,
  * not in `GH_TOKEN` / `http.extraHeader` / the prompt.
  */
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -152,10 +153,35 @@ export function readCachedGithubToken(): string | null {
   }
 }
 
-/** When the copy was written, or null when there is no copy. */
-export function cachedGithubAuthWrittenAt(): number | null {
+function readStampPath(): string {
+  return join(githubAgentAuthDir(), 'read-at');
+}
+
+function tokenDigest(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+/**
+ * Record that `token` came from the person's real sign-in at `at`. The copy's
+ * own mtime cannot say this: every spawn and successful push rewrites it.
+ */
+export function stampGithubAuthRead(token: string, at: number): void {
+  writePrivateFile(readStampPath(), `${at} ${tokenDigest(token)}\n`);
+}
+
+/** Forget when the copy was read, so no process trusts it without asking again. */
+export function forgetGithubAuthRead(): void {
+  rmSync(readStampPath(), { force: true });
+}
+
+/** The copy's token and when it was read from the real sign-in; null if unknown. */
+export function stampedGithubAuth(): { token: string; readAt: number } | null {
+  const token = readCachedGithubToken();
+  if (!token) return null;
   try {
-    return statSync(githubCredentialStorePath()).mtimeMs;
+    const [at, digest] = readFileSync(readStampPath(), 'utf8').trim().split(' ');
+    const readAt = Number(at);
+    return Number.isFinite(readAt) && digest === tokenDigest(token) ? { token, readAt } : null;
   } catch {
     return null;
   }
@@ -186,5 +212,6 @@ export function clearGithubAgentAuth(): void {
   for (const file of [githubCredentialStorePath(), join(githubGhConfigDir(), 'hosts.yml')]) {
     rmSync(file, { force: true });
   }
+  forgetGithubAuthRead();
 }
 

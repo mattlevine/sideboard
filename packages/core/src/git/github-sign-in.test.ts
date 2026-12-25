@@ -2,7 +2,7 @@
  * Sideboard's copy of the GitHub sign-in follows the person's real `gh` login.
  * Runs against a fake `gh` and `git` on PATH: no real token, keyring or network.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   chmodSync,
   existsSync,
@@ -103,6 +103,10 @@ describe.skipIf(process.platform === 'win32')('GitHub sign-in copy', () => {
     process.env.PATH = [bin, '/opt/homebrew/bin', '/usr/local/bin', saved.PATH].join(delimiter);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     rmSync(userDir(), { recursive: true, force: true });
     rmSync(join(root, 'auth'), { recursive: true, force: true });
@@ -136,11 +140,84 @@ describe.skipIf(process.platform === 'win32')('GitHub sign-in copy', () => {
     expect(readFileSync(githubCredentialStorePath(), 'utf8')).toContain(':gho_real@');
   });
 
+  /** A new MCP / CLI process: same files, no memo. */
+  const newProcess = () => resetGithubAgentTokenMemo();
+  /** The keyring answers again (or with another token); hosts.yml is untouched. */
+  const keyring = (token: string | null) => {
+    const file = join(userDir(), 'fake-token');
+    if (token) writeFileSync(file, `${token}\n`);
+    else rmSync(file, { force: true });
+  };
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  const HOUR = 60 * 60 * 1000;
+
   it('starts a new process from the copy without asking the keyring', async () => {
     oldLogin('gho_real');
-    materializeGithubAgentAuth('gho_copy');
-    await expect(resolveGithubAgentToken('auto', root)).resolves.toBe('gho_copy');
-    expect(calls('gh auth token')).toBe(0);
+    await warmGithubAgentAuth({ cwd: root, force: true });
+    newProcess();
+    await expect(resolveGithubAgentToken('auto', root)).resolves.toBe('gho_real');
+    expect(calls('gh auth token')).toBe(1);
+  });
+
+  it('re-reads 12 hours after the last real read, however often the copy is rewritten', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    oldLogin('gho_first');
+    await warmGithubAgentAuth({ cwd: root, force: true });
+    keyring('gho_second');
+
+    later(11 * HOUR);
+    materializeGithubAgentAuth('gho_first'); // a spawn or a successful push
+    newProcess();
+    await expect(resolveGithubAgentToken('auto', root)).resolves.toBe('gho_first');
+
+    later(2 * HOUR);
+    materializeGithubAgentAuth('gho_first');
+    await expect(resolveGithubAgentToken('auto', root)).resolves.toBe('gho_second');
+  });
+
+  it('follows `gh auth switch` in a new process even after the copy was rewritten', async () => {
+    oldLogin('gho_first');
+    await warmGithubAgentAuth({ cwd: root, force: true });
+    login('gho_second', Date.now() + 5_000);
+    materializeGithubAgentAuth('gho_first');
+    utimesSync(githubCredentialStorePath(), Date.now() / 1000 + 10, Date.now() / 1000 + 10);
+    newProcess();
+    await expect(resolveGithubAgentToken('auto', root)).resolves.toBe('gho_second');
+  });
+
+  it('does not trust a copy that holds a token it did not read', async () => {
+    oldLogin('gho_real');
+    await warmGithubAgentAuth({ cwd: root, force: true });
+    materializeGithubAgentAuth('ghp_from_elsewhere');
+    newProcess();
+    await expect(resolveGithubAgentToken('auto', root)).resolves.toBe('gho_real');
+  });
+
+  it('asks again after a minute when the keyring could not be read', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    oldLogin('gho_real');
+    keyring(null); // locked
+    await expect(resolveGithubAgentToken('auto', root)).resolves.toBeNull();
+    keyring('gho_real');
+    await expect(resolveGithubAgentToken('auto', root)).resolves.toBeNull();
+    expect(calls('gh auth token')).toBe(1);
+    later(61_000);
+    await expect(resolveGithubAgentToken('auto', root)).resolves.toBe('gho_real');
+  });
+
+  it('keeps the old copy when the keyring cannot be read during a refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    oldLogin('gho_real');
+    accepts('gho_real');
+    materializeGithubAgentAuth('gho_revoked');
+    keyring(null);
+    const failed = await gh(['api', 'user'], root, { reject: false });
+    expect(failed.stderr).toBe(GITHUB_SIGN_IN_NEEDED);
+    expect(readCachedGithubToken()).toBe('gho_revoked');
+
+    keyring('gho_real');
+    later(61_000);
+    await expect(gh(['api', 'user'], root)).resolves.toMatchObject({ stdout: 'me' });
   });
 
   it('follows a new `gh auth login` without waiting for a 401', async () => {
@@ -194,6 +271,8 @@ describe.skipIf(process.platform === 'win32')('GitHub sign-in copy', () => {
   });
 
   it('does not retry when there is no real login left', async () => {
+    mkdirSync(userDir(), { recursive: true });
+    writeFileSync(join(userDir(), 'hosts.yml'), '{}\n'); // `gh auth logout`
     materializeGithubAgentAuth('gho_revoked');
     accepts('gho_good');
     const result = await gh(['api', 'user'], root, { reject: false });

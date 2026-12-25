@@ -3,7 +3,8 @@
  * Kept out of github-issues.ts for the max-lines ratchet.
  */
 import { resolveRepoRoot } from '../git/worktree.js';
-import { resolveGhAuthToken } from '../git/run.js';
+import { resolveGithubAgentToken } from '../git/git-auth-mode.js';
+import { getGithubGitAuthMode } from '../store/app-settings.js';
 import {
   downloadAuthenticatedFile,
   extractHttpUrls,
@@ -66,7 +67,8 @@ export async function downloadGitHubIssueAttachment(
     );
   }
   const cwd = await resolveRepoRoot((opts?.repoPath ?? '').trim() || process.cwd());
-  const token = await resolveGhAuthToken(cwd);
+  // Settings → Git decides the account (PAT in token mode), memoized like spawns.
+  const token = await resolveGithubAgentToken(getGithubGitAuthMode(), cwd);
   return downloadAuthenticatedFile({
     url,
     headers: token

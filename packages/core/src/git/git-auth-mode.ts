@@ -1,20 +1,20 @@
 import { isAbsolute } from 'node:path';
-import { getGithubGitAuthMode, getGithubPat, type GithubGitAuthMode } from '../store/app-settings.js';
-import { GITHUB_SIGN_IN_NEEDED, isGithubGitAuthError } from './gh-errors.js';
+import { getGithubGitAuthMode, type GithubGitAuthMode } from '../store/app-settings.js';
 import {
-  cachedGithubAuthRejected,
-  cachedGithubAuthWrittenAt,
-  clearGithubAgentAuth,
   githubAgentAuthDir,
   githubAgentAuthReady,
   githubCredentialHelperGitConfig,
   githubGhConfigEnv,
   materializeGithubAgentAuth,
-  readCachedGithubToken,
-  userGhLoginChangedSince,
-  userGhSignedOut,
 } from './github-agent-auth.js';
-import { git, resolveGhAuthToken } from './run.js';
+import { resolveGithubAgentToken } from './github-sign-in.js';
+import { git } from './run.js';
+
+export {
+  gitWithGithubToken,
+  resetGithubAgentTokenMemo,
+  resolveGithubAgentToken,
+} from './github-sign-in.js';
 
 const HTTPS_REWRITE: Array<{ key: string; value: string }> = [
   { key: 'url.https://github.com/.insteadOf', value: 'git@github.com:' },
@@ -49,15 +49,6 @@ export function githubHttpsInsteadOfEntries(
 }
 
 type EnvLike = NodeJS.ProcessEnv | Record<string, string | undefined>;
-
-const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
-let tokenMemo: { mode: GithubGitAuthMode; value: string | null; at: number } | null =
-  null;
-/** When re-reading the real sign-in last failed to fix a 401. */
-let signInFailedAt: number | null = null;
-let refreshing: Promise<boolean> | null = null;
-/** Do not hit the Keychain again this soon unless `gh auth login` ran. */
-const FAILED_SIGN_IN_BACKOFF_MS = 60_000;
 
 const GITHUB_CHILD_TOKEN_KEYS = [
   'GH_TOKEN',
@@ -160,173 +151,6 @@ export function mergeAgentGitAuthEnv(
 ): void {
   Object.assign(env, gitEnv);
   scrubGithubTokensFromChildEnv(env);
-}
-
-function signInRecentlyFailed(): boolean {
-  return (
-    signInFailedAt !== null &&
-    Date.now() - signInFailedAt < FAILED_SIGN_IN_BACKOFF_MS &&
-    !userGhLoginChangedSince(signInFailedAt)
-  );
-}
-
-/**
- * PAT, or the person's `gh` sign-in, resolved in the Sideboard parent (not the
- * agent). SSH mode still returns a gh token so `gh pr` works; git remotes stay
- * SSH.
- *
- * The `gh` token is memoized so spawns do not prompt the Keychain, and a new
- * process (MCP, CLI) starts from Sideboard's copy. Both are skipped, and the
- * real sign-in re-read, on `fresh` (app start), when `gh auth login` / `logout`
- * ran since, when the copy was rejected, or after {@link TOKEN_TTL_MS}.
- */
-export async function resolveGithubAgentToken(
-  mode: GithubGitAuthMode,
-  cwd: string,
-  opts?: { fresh?: boolean },
-): Promise<string | null> {
-  // A settings read: never stale, never prompts. The memo still records the mode,
-  // so switching back to `gh` re-reads instead of taking the PAT from the copy.
-  if (mode === 'token') {
-    const pat = getGithubPat();
-    tokenMemo = { mode, value: pat, at: Date.now() };
-    return pat;
-  }
-
-  const current = (at: number) =>
-    Date.now() - at < TOKEN_TTL_MS && !userGhLoginChangedSince(at);
-  const rejected = cachedGithubAuthRejected() && !signInRecentlyFailed();
-  if (!opts?.fresh && !rejected) {
-    if (tokenMemo) {
-      if (tokenMemo.mode === mode && current(tokenMemo.at)) return tokenMemo.value;
-    } else {
-      const at = cachedGithubAuthWrittenAt();
-      const cached = at !== null && current(at) ? readCachedGithubToken() : null;
-      if (cached) {
-        tokenMemo = { mode, value: cached, at: at! };
-        return cached;
-      }
-    }
-  }
-  if (rejected) clearGithubAgentAuth();
-
-  const at = Date.now();
-  let value: string | null = null;
-  try {
-    value = await resolveGhAuthToken(cwd);
-  } catch {
-    value = null;
-  }
-  if (!value) {
-    // Signed out: drop the copy. A locked Keychain or timeout keeps it.
-    if (userGhSignedOut()) clearGithubAgentAuth();
-    else value = readCachedGithubToken();
-  }
-  tokenMemo = { mode, value, at };
-  return value;
-}
-
-/** Test helper — process-local token memo (avoids Keychain on every spawn). */
-export function resetGithubAgentTokenMemo(): void {
-  tokenMemo = null;
-  signInFailedAt = null;
-  refreshing = null;
-}
-
-/**
- * GitHub rejected `used`: drop the memo and Sideboard's copy and read the real
- * sign-in once. False when there is nothing to retry with.
- */
-async function refreshGithubSignIn(cwd: string, used: string | null): Promise<boolean> {
-  const current = readCachedGithubToken();
-  // Another call already replaced it.
-  if (used && current && current !== used && !cachedGithubAuthRejected()) return true;
-
-  let mode: GithubGitAuthMode;
-  try {
-    mode = getGithubGitAuthMode();
-  } catch {
-    mode = 'auto';
-  }
-  if (mode !== 'token' && signInRecentlyFailed()) return false;
-
-  refreshing ??= (async () => {
-    tokenMemo = null;
-    clearGithubAgentAuth();
-    const value = await resolveGithubAgentToken(mode, cwd, { fresh: true });
-    if (value) materializeGithubAgentAuth(value);
-    else signInFailedAt = Date.now();
-    return Boolean(value);
-  })().finally(() => {
-    refreshing = null;
-  });
-  return refreshing;
-}
-
-type GithubCallResult = { stdout: string; stderr: string; exitCode: number };
-
-/**
- * After a 401: re-read the real sign-in and run the call once more. A second
- * rejection becomes {@link GITHUB_SIGN_IN_NEEDED}; there is no further retry.
- */
-export async function retryRejectedGithubSignIn(input: {
-  cwd: string;
-  /** Token the rejected call ran with. */
-  used: string | null;
-  first: GithubCallResult;
-  again: () => Promise<GithubCallResult>;
-  rejected: (stderr: string) => boolean;
-}): Promise<GithubCallResult> {
-  if (!(await refreshGithubSignIn(input.cwd, input.used))) {
-    return { ...input.first, stderr: GITHUB_SIGN_IN_NEEDED };
-  }
-  const second = await input.again();
-  if (second.exitCode === 0) {
-    signInFailedAt = null;
-    return second;
-  }
-  if (!input.rejected(second.stderr)) return second;
-  signInFailedAt = Date.now();
-  return { ...second, stderr: GITHUB_SIGN_IN_NEEDED };
-}
-
-/**
- * `git` over HTTPS with the token in a header: bearer, then Basic. When GitHub
- * rejects both, {@link retryRejectedGithubSignIn}.
- */
-export async function gitWithGithubToken(
-  args: string[],
-  cwd: string,
-  token: string,
-  opts?: { env?: Record<string, string>; timeoutMs?: number },
-): Promise<GithubCallResult> {
-  const send = (header: string) =>
-    git(args, cwd, {
-      reject: false,
-      env: opts?.env,
-      timeoutMs: opts?.timeoutMs,
-      config: { 'http.extraHeader': header },
-    });
-  const attempt = async (value: string) => {
-    // AUTHORIZATION must be uppercase so git does not strip the header.
-    const bearer = await send(`AUTHORIZATION: bearer ${value}`);
-    if (bearer.exitCode === 0) return bearer;
-    const basic = Buffer.from(`x-access-token:${value}`, 'utf8').toString('base64');
-    const result = await send(`Authorization: Basic ${basic}`);
-    return result.exitCode === 0
-      ? result
-      : { ...result, stderr: result.stderr || bearer.stderr || bearer.stdout };
-  };
-
-  const first = await attempt(token);
-  if (first.exitCode === 0 || !isGithubGitAuthError(first.stderr)) return first;
-  return retryRejectedGithubSignIn({
-    cwd,
-    used: token,
-    first,
-    again: () => attempt(readCachedGithubToken() ?? token),
-    rejected: isGithubGitAuthError,
-  });
 }
 
 /**

@@ -106,14 +106,14 @@ export async function git(
   };
 
   const attempt = () => gitWithLockRecovery(gitArgs, cwd, env, opts?.timeoutMs);
-  // Explicit-header calls handle their own 401 (git-auth-mode `gitWithGithubToken`).
+  // Explicit-header calls handle their own 401 (github-sign-in `gitWithGithubToken`).
   const fromCopy =
     !opts?.config?.['http.extraHeader'] &&
     envUsesGithubCredentialStore({ ...process.env, ...env });
   const used = fromCopy ? readCachedGithubToken() : null;
   let result = await attempt();
   if (fromCopy && result.exitCode !== 0 && isGithubGitAuthError(result.stderr)) {
-    const { retryRejectedGithubSignIn } = await import('./git-auth-mode.js');
+    const { retryRejectedGithubSignIn } = await import('./github-sign-in.js');
     result = await retryRejectedGithubSignIn({
       cwd,
       used,
@@ -201,7 +201,7 @@ export async function gh(
   const used = fromCopy ? readCachedGithubToken() : null;
   let result = await attempt();
   if (fromCopy && result.exitCode !== 0 && isGithubBadCredentials(result.stderr)) {
-    const { retryRejectedGithubSignIn } = await import('./git-auth-mode.js');
+    const { retryRejectedGithubSignIn } = await import('./github-sign-in.js');
     result = await retryRejectedGithubSignIn({
       cwd,
       used,
@@ -223,7 +223,7 @@ export async function gh(
 /**
  * The person's real `gh` sign-in (their config dir / keyring), for HTTPS git.
  * Never Sideboard's copy: reading that back kept a revoked token alive forever.
- * May unlock the Keychain — spawns go through the memo in git-auth-mode.
+ * May unlock the Keychain — spawns go through the memo in github-sign-in.
  */
 export async function resolveGhAuthToken(cwd: string): Promise<string | null> {
   const result = await run('gh', ['auth', 'token'], {
