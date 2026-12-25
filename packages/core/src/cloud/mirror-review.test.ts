@@ -81,6 +81,28 @@ describe('F12: Keep and Stop during a pass', { timeout: 60_000 }, () => {
     });
   }
 
+  it('pushes the list right after an archive, ahead of what is still uploading', async () => {
+    const { phone, env } = await setup();
+    const gone = env.chat(env.project('site'), { title: 'Gone soon' });
+    env.say(gone, userMessage('hi'));
+    await env.pass();
+    big(env, 'app');
+    let at = -1;
+    env.during.sent = (command) => {
+      if (command.cmd !== 'chunk' || at !== -1) return;
+      gone.status = 'archived';
+      at = env.sent.length;
+      env.mirror.left(gone.id);
+    };
+    await env.mirror.pass();
+    await env.mirror.pass();
+    expect(env.sent[at]).toMatchObject({ cmd: 'directory' });
+    expect(JSON.stringify(env.sent[at])).not.toContain(gone.id);
+    expect((await readMirrorList(phone)).rows.map((r) => r.project)).toEqual(['app']);
+    // The upload it cut short went on afterwards.
+    expect(chunksOf(env.sent).length).toBeGreaterThan(1);
+  });
+
   it('a change while a pass runs is applied right after it', async () => {
     const { phone, env } = await setup();
     const { repo } = big(env, 'app');

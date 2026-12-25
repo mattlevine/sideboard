@@ -1,0 +1,60 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { PhoneProject } from './phone-agents';
+import { onPhoneCloudChange, phoneCloudView, sawPhoneCloudLive } from './phone-cloud';
+import { PhoneCloudChat } from './phone-cloud-mirror-view';
+import { offForGood } from './phone-cloud-view';
+import { isMirrorSource, listedChatIds, mergePhoneList, type PhoneLiveFrom } from './phone-one-list';
+
+/**
+ * The one list for the app (phone-one-list.ts, C9): which live list is current,
+ * the merge with the cloud host's view, and a mirrored chat's transcript. On no
+ * cloud host the Mac's projects pass through unchanged.
+ */
+export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
+  projects: PhoneProject[];
+  desktops: { deviceId: string; deviceLabel: string; online: boolean | null; sessionToken: string }[];
+  activeId: string | null;
+  relayUrl: string;
+}) {
+  const [view, setView] = useState(phoneCloudView);
+  /** Where `projects` came from. Cleared when that Mac goes off: its live list is over. */
+  const [from, setFrom] = useState<PhoneLiveFrom | null>(null);
+  const [open, setOpen] = useState<{ chatId: string; title: string } | null>(null);
+  useEffect(() => {
+    setView(phoneCloudView());
+    return onPhoneCloudChange(() => setView(phoneCloudView()));
+  }, []);
+
+  const host = offForGood(view) ? null : view.deviceId;
+  const mac = desktops.find((row) => row.deviceId === activeId);
+  const connected = from !== null && mac !== undefined && from.deviceId === activeId && mac.online !== false;
+  const live = () => ({ projects, cloudHost: from!.cloudHost, mac: mac!.deviceLabel, staleSince: from!.staleSince });
+  const merged = useMemo<PhoneProject[]>(() => {
+    if (!host) return projects;
+    return mergePhoneList({ live: connected ? live() : null, host, connected: view.connected, syncedAt: view.syncedAt, mirror: view.mirror, cloud: view.workspaces, places: view.places }) as PhoneProject[];
+  }, [host, connected, from, projects, view, mac?.deviceLabel]);
+
+  useEffect(() => {
+    if (host && connected && isMirrorSource(live(), host, view.mirror.rows)) sawPhoneCloudLive(listedChatIds(projects), from!.at, listedChatIds(projects.filter((p) => p.kept)));
+  }, [host, connected, from, projects, view.mirror.rows]);
+
+  return {
+    projects: merged,
+    /** On a cloud host with no Mac connected. */
+    offline: host !== null && !connected,
+    /** A Mac's live list arrived (`phoneLiveFrom`: sealed ones only). */
+    saw: setFrom,
+    /** The link to the relay dropped: what the Mac last said may no longer be so. */
+    dropped: () => setFrom((now) => now && { ...now, staleSince: now.staleSince ?? Date.now() }),
+    lost: () => setFrom(null),
+    /** Open a mirrored chat; false for a chat the connected Mac has. */
+    open: (chatId: string): boolean => {
+      const chat = host ? merged.flatMap((p) => p.worktrees).filter((w) => w.readOnly).flatMap((w) => w.chats).find((c) => c.id === chatId) : undefined;
+      if (chat) setOpen({ chatId, title: chat.title });
+      return chat !== undefined;
+    },
+    modal: open ? (
+      <PhoneCloudChat key={open.chatId} chat={open} relayUrl={relayUrl} sessionTokens={desktops.map((d) => d.sessionToken)} view={view} onClose={() => setOpen(null)} />
+    ) : null,
+  };
+}

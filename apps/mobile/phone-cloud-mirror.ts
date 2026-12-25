@@ -16,10 +16,12 @@ export type PhoneMirrorStorage = {
   removeItem(key: string): Promise<void>;
 };
 
-export type PhoneMirrorView = { rows: MirrorRow[]; macOnline: boolean };
+/** `gone`: by chat id, the host time the Mac's live list was found without it. */
+export type PhoneMirrorView = { rows: MirrorRow[]; macOnline: boolean; gone?: Record<string, number> };
 
 /** How many chats' newest pages are kept: a page is at most 180 KB. */
 export const CACHED_CHATS = 12;
+const GONE_KEPT = 500;
 const LIST_KEY = 'sideboard.cloud-mirror';
 export const mirrorChatKey = (chatId: string): string => `sideboard.cloud-chat.${chatId}`;
 
@@ -42,7 +44,8 @@ export function withOlderPage(shown: ShownChat, page: ShownChat): ShownChat {
   return { from: page.from, messages: [...page.messages.slice(0, shown.from - page.from), ...shown.messages] };
 }
 
-type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[] };
+/** `clock`: the host's time less this phone's. */
+type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[]; gone?: Record<string, number>; clock?: number };
 const empty = (): Saved => ({ rows: [], macOnline: false, chats: [] });
 
 export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => void) {
@@ -50,6 +53,10 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
   /** Bumped by `clear`: what was read before it is not kept after. */
   let generation = 0;
   let writing: Promise<unknown> = Promise.resolve();
+  let loaded = false;
+  /** The chats on the Mac's last live list, and those of projects it keeps to itself. In memory only. */
+  let seen = new Set<string>();
+  const macOnly = new Set<string>();
 
   /** One storage write at a time, in order. A failed write loses only the cache. */
   function write(task: () => Promise<void>): Promise<void> {
@@ -68,21 +75,49 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
   });
 
   /** A list from the host: cached chats it no longer names are deleted. */
-  function setList(rows: MirrorRow[], macOnline: boolean): void {
+  function setList(rows: MirrorRow[], macOnline: boolean, hostNow?: number): void {
     const listed = new Set(rows.flatMap((r) => r.chats.map((c) => c.chatId)));
     const gone = saved.chats.filter((id) => !listed.has(id));
-    saved = { rows, macOnline, chats: saved.chats.filter((id) => listed.has(id)) };
+    saved = { ...saved, rows, macOnline, chats: saved.chats.filter((id) => listed.has(id)), ...(hostNow === undefined ? {} : { clock: hostNow - Date.now() }) };
     if (gone.length) void drop(gone);
     void saveList();
     changed();
   }
 
   return {
-    view: (): PhoneMirrorView => ({ rows: saved.rows, macOnline: saved.macOnline }),
+    view: (): PhoneMirrorView => ({ rows: saved.rows, macOnline: saved.macOnline, gone: saved.gone }),
+
+    /**
+     * The Mac this copy came from sent its live list at `at` (this phone's time).
+     * A chat it no longer names was archived or deleted: a copy made before then
+     * must not bring it back when the Mac goes off. Of a chat in a project kept
+     * on that Mac (`keptChatIds`) nothing is saved, not even its id.
+     */
+    saw(liveChatIds: string[], at: number, keptChatIds: string[] = []): void {
+      if (!loaded) return;
+      const live = new Set(liveChatIds);
+      const when = at + (saved.clock ?? 0);
+      for (const id of keptChatIds) macOnly.add(id);
+      const gone = { ...saved.gone };
+      for (const id of seen) if (!live.has(id) && !macOnly.has(id)) gone[id] ??= when;
+      // And those a copy made before then names, which the phone may never have seen live.
+      for (const row of saved.rows) {
+        if (row.syncedAt >= when) continue;
+        for (const { chatId } of row.chats) if (!live.has(chatId) && !macOnly.has(chatId) && (gone[chatId] ?? -1) < row.syncedAt) gone[chatId] = when;
+      }
+      for (const id of [...live, ...macOnly]) delete gone[id];
+      seen = live;
+      const kept = Object.fromEntries(Object.entries(gone).sort(([, a], [, b]) => b - a).slice(0, GONE_KEPT));
+      if (JSON.stringify(kept) === JSON.stringify(saved.gone ?? {})) return;
+      saved = { ...saved, gone: kept };
+      void saveList();
+      changed();
+    },
 
     async load(): Promise<void> {
       const made = generation;
       const raw = await storage.getItem(LIST_KEY).catch(() => null);
+      loaded = true;
       if (!raw || made !== generation) return;
       try {
         saved = { ...empty(), ...(JSON.parse(raw) as Partial<Saved>) };
@@ -95,7 +130,7 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
     async sync(client: MirrorRequester): Promise<void> {
       const made = generation;
       const list = await readMirrorList(client).catch(() => null);
-      if (list && made === generation) setList(list.rows, list.macOnline);
+      if (list && made === generation) setList(list.rows, list.macOnline, list.now);
     },
 
     /** One page from the host; the newest page is kept for reading offline. */
@@ -137,6 +172,8 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
       generation += 1;
       const chats = saved.chats;
       saved = empty();
+      seen = new Set();
+      macOnly.clear();
       changed();
       return write(async () => {
         // The stored index too: this process may not have read it.

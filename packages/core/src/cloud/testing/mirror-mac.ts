@@ -18,7 +18,8 @@ import type { MirrorCommand } from '../mirror-wire.js';
 export const userMessage = (text: string): ThreadMessage => ({ role: 'user', text, ts: '2026-12-25T10:00:00.000Z' });
 export const agentMessage = (text: string): ThreadMessage => ({ role: 'agent', text, ts: '2026-12-25T10:01:00.000Z' });
 
-export function mirrorMac(client: () => CloudClient, opts: { host?: () => string | null; consent?: boolean; passBytes?: number } = {}) {
+/** `stored` and `repoSlug`: the chats of a real store, and each project's GitHub repo, in place of the ones made here. */
+export function mirrorMac(client: () => CloudClient, opts: { host?: () => string | null; consent?: boolean; passBytes?: number; stored?: () => Thread[]; repoSlug?: (repoPath: string) => string | undefined } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'mirror-mac-'));
   const settingsDir = join(dir, 'cloud');
   const configHome = join(dir, 'claude');
@@ -40,8 +41,9 @@ export function mirrorMac(client: () => CloudClient, opts: { host?: () => string
       return result;
     },
     source: {
-      threads: () => threads,
+      threads: opts.stored ?? (() => threads),
       projectName: (repo) => projects.get(repo) ?? repo,
+      repoSlug: opts.repoSlug,
       reachable: async (repos) => {
         during.reaching?.();
         return new Set(repos.filter((r) => !unreachable.has(r)));

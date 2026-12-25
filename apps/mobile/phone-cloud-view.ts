@@ -1,5 +1,4 @@
 import { visibleRows, type CloudRow } from '../../packages/core/src/cloud/workspace-rows';
-import type { MirrorChatEntry, MirrorRow } from '../../packages/core/src/cloud/mirror-wire';
 
 /**
  * What the phone says about its cloud host (docs/system/self-hosted-cloud.md
@@ -61,14 +60,28 @@ export function phoneCloudWorkspaces(rows: Record<string, CloudRow>): PhoneCloud
     .map((row) => ({ id: row.workspaceId, title: row.title || row.workspaceId, meta: rowMeta(row) }));
 }
 
+/** What the list needs of a cloud workspace beside its row: its repo, and its open chats. */
+export type PhoneCloudPlace = { repo?: string; chatIds: string[] };
+
+export function phoneCloudPlaces(rows: Record<string, CloudRow>): Record<string, PhoneCloudPlace> {
+  return Object.fromEntries(
+    visibleRows(rows).map((row) => [row.workspaceId, { ...(row.repo ? { repo: row.repo } : {}), chatIds: Object.values(row.chats).filter((c) => !c.archived).map((c) => c.chatId) }]),
+  );
+}
+
+/** How old something is: the time, with the day when it is not today. */
+export function phoneAsOf(ms: number, now = Date.now()): string {
+  const given = new Date(ms);
+  const at = Number.isNaN(given.getTime()) ? new Date(0) : given;
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+}
+
 /** Under the cloud host's name: connected, or how old the saved list is. */
 export function phoneCloudStatusText(view: { connected: boolean; syncedAt: number | null }, now = Date.now()): string {
   if (view.connected) return 'Online';
   if (view.syncedAt === null) return 'Not connected';
-  const at = new Date(view.syncedAt);
-  const sameDay = at.toDateString() === new Date(now).toDateString();
-  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return `Not connected. Saved list from ${sameDay ? time : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`}.`;
+  return `Not connected. Saved list from ${phoneAsOf(view.syncedAt, now)}.`;
 }
 
 export type PhoneCloudOffer = { text: string; action: string | null; dismissable: boolean; cancelable?: boolean };
@@ -126,36 +139,4 @@ export function phoneCloudSectionRows(
     const canAdd = row.ownerBound && (!enrolled || view.notice === 'key-changed') && !view.enrollPending;
     return { ...row, enrolled, lockable: row.ownerBound && enrolled, canAdd };
   });
-}
-
-export type PhoneMirrorChatRow = { chatId: string; title: string; meta: string };
-export type PhoneMirrorWorkspaceRow = { id: string; title: string; meta: string; chats: PhoneMirrorChatRow[] };
-export type PhoneMirrorProject = { id: string; project: string; workspaces: PhoneMirrorWorkspaceRow[] };
-
-function chatMeta(chat: MirrorChatEntry): string {
-  if (chat.waits) return 'Waiting on you';
-  if (chat.status === 'running' || chat.status === 'queued') return 'Working';
-  if (chat.status === 'error' || chat.status === 'broken') return 'Error';
-  return '';
-}
-
-/**
- * The mirrored workspaces under their projects (§25.6, F12): each says which
- * side leads and whether that Mac is online. Not connected, neither is known
- * now, so the row says it is saved.
- */
-export function phoneMirrorProjects(mirror: { rows: MirrorRow[] }, connected: boolean): PhoneMirrorProject[] {
-  const projects = new Map<string, PhoneMirrorProject>();
-  for (const row of mirror.rows) {
-    const project = projects.get(row.projectId) ?? { id: row.projectId, project: row.project, workspaces: [] };
-    projects.set(row.projectId, project);
-    const where = row.leader === 'cloud' ? 'Running in your cloud' : 'On your Mac';
-    project.workspaces.push({
-      id: row.id,
-      title: row.title || row.branch,
-      meta: connected ? `${where} · Mac ${row.macOnline ? 'online' : 'offline'}` : `${where} (saved)`,
-      chats: row.chats.map((c) => ({ chatId: c.chatId, title: c.title || 'Chat', meta: chatMeta(c) })),
-    });
-  }
-  return [...projects.values()].sort((a, b) => a.project.localeCompare(b.project));
 }

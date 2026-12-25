@@ -19,6 +19,8 @@ export type CloudAskView = { askId: string; chatId: string; header: string; opti
 export type CloudRow = {
   workspaceId: string;
   title: string;
+  /** GitHub `owner/name`, when the host's machine registry has one. */
+  repo?: string;
   machine: string | null;
   /** `archiving`: waiting for a device to keep the chat record; `archived`: the machine and volume are gone. */
   lifecycle: 'live' | 'archiving' | 'archived';
@@ -58,7 +60,8 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
   const workspaceId = typeof b.workspace === 'string' ? b.workspace : null;
   if (!workspaceId) return null;
   const row = rowFor(rows, workspaceId, e.at);
-  row.updatedAt = Math.max(row.updatedAt, e.at);
+  // A backfill says nothing happened to the workspace: the list does not reorder.
+  if (b.backfill !== true) row.updatedAt = Math.max(row.updatedAt, e.at);
   const src = SOURCE_ID.exec(e.id);
   if (src) {
     const [, , wgen, seqText] = src;
@@ -74,6 +77,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       // A chat's auto title (its first message's opening) is not the workspace's title (S3b, §17.2), on the host or a client.
       if (typeof b.title === 'string' && b.autoTitle !== true) row.title = str(b.title);
       if (typeof b.machine === 'string') row.machine = str(b.machine, 40);
+      if (typeof b.repo === 'string' && b.repo) row.repo = str(b.repo);
       if (typeof b.setup === 'string') row.setup = str(b.setup, 40);
       if (b.archiving === true && row.lifecycle === 'live') row.lifecycle = 'archiving';
       if (chatId) chatFor(row, chatId);

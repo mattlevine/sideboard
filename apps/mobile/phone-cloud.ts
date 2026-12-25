@@ -45,6 +45,7 @@ export const revokeFromPhone = cloud.revoke;
 export const lockFromPhone = cloud.lock;
 export const savedCloudChat = cloud.savedChat;
 export const readCloudChat = cloud.readChat;
+export const sawPhoneCloudLive = cloud.sawLive;
 export const phoneAssistants = cloud.assistants;
 export const revokeAssistantFromPhone = cloud.revokeAssistant;
 export const onPhoneCloudChange = cloud.onChange;

@@ -49,6 +49,7 @@ import { phoneReviewChatIds, phoneReviewPrFields, type PhoneReviewPr } from './p
 import type { PhoneProofReply } from './phone-proof.js';
 import type { DoneWhenChoice } from '../review/done-when-answer.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
+import { listCloudHost, listMac, listProjectName, listProjects, listWorkspaceId } from '../cloud/list-ids.js';
 import type { PhonePermissionView } from './phone-permission.js';
 import { needsYouFields, phonePlanApproveText } from './phone-needs-you.js';
 import { lastErrorField, phonePreviewText, previewOf } from './phone-preview.js';
@@ -255,6 +256,7 @@ export interface PhoneWorktreeBadge {
 }
 
 export interface PhoneWorktree {
+  id?: string; // as the mirrored copy names it (`cloud/list-ids.ts`)
   label: string;
   workspace?: string;
   chats: PhoneChatSummary[];
@@ -264,6 +266,9 @@ export interface PhoneWorktree {
 }
 
 export interface PhoneProject {
+  id?: string;
+  repo?: string; // GitHub owner/name, what a cloud workspace is matched by
+  kept?: true; // Keep on this Mac
   name: string;
   path: string;
   worktrees: PhoneWorktree[];
@@ -281,6 +286,7 @@ export interface PhoneSidebar {
   reviewsReady?: boolean;
   /** This Mac marks the Lead row (`phone-lead.ts`), so a list without one means no Lead yet. */
   leadSupported?: true;
+  cloudHost?: string; // the cloud host this Mac leads (`listCloudHost`)
 }
 
 export type PhoneControlReply =
@@ -593,10 +599,6 @@ function summarize(thread: Thread, viewer?: PhoneHeaderViewer, /** failing CI be
   };
 }
 
-function repoName(repoPath: string): string {
-  return repoPath.replace(/\/$/, '').split('/').pop() || repoPath;
-}
-
 function isProjectPath(path: string): boolean {
   if (!path || path === '/' || path === '.') return false;
   return !isGlobalThread({ repoPath: path });
@@ -625,10 +627,11 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
     if (!isProjectPath(workspace.path) || byRepo.has(workspace.path)) continue;
     byRepo.set(workspace.path, []);
   }
+  const [mac, projectIds] = [listMac(), listProjects()];
   const projects = [...byRepo.entries()]
-    .sort(([a], [b]) => repoName(a).localeCompare(repoName(b)))
+    .sort(([a], [b]) => listProjectName(a).localeCompare(listProjectName(b)))
     .map(([path, repoThreads]) => ({
-      name: repoName(path),
+      ...projectIds(path),
       path,
       worktrees: groupHomeBoardWorktrees(repoThreads).map((group) => {
         const tags = workspaceTagsFromGroup(group);
@@ -638,6 +641,7 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
         const badge = classifyWorktreeListBadges(group, viewerLogin, viewer.reviewLabel, { closed: true, reviewRequested })[0];
         const blockedBy = issueBlockedByIds(group);
         return {
+          id: listWorkspaceId(mac.id, path, group[0]!.worktreePath),
           ...workspaceRowLabel(group),
           chats: group.map((chat) => summarize(chat, viewer, nonOwners)),
           ...(tags.length > 0 ? { tags } : {}),
@@ -651,7 +655,8 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
   const listed = new Set([...orchestration, ...projects.flatMap((p) => p.worktrees.flatMap((w) => w.chats))].filter((c) => c.needsYou).map((c) => c.id));
   const reviewFields = phoneReviewPrFields();
   const reviews = reviewFields.reviews && needsYouReviewRows(reviewFields.reviews, threads, listed).map(({ label: _label, ...pr }) => pr);
-  return { orchestration, projects, leadSupported: true, defaults: phoneAccountDefaults(), ...reviewFields, ...(reviews ? { reviews } : {}) };
+  const cloudHost = listCloudHost();
+  return { orchestration, projects, leadSupported: true, ...(cloudHost ? { cloudHost } : {}), defaults: phoneAccountDefaults(), ...reviewFields, ...(reviews ? { reviews } : {}) };
 }
 
 export { listPhoneHistory } from './phone-history.js';

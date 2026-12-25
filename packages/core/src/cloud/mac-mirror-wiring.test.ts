@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudClient } from './client/cloud-client.js';
 import { MacCloudAgent } from './mac-agent.js';
-import { macMirror, macMirrorSource } from './mac-mirror-wiring.js';
+import { macMirror, macMirrorSource, watchLeftChats } from './mac-mirror-wiring.js';
 import { updateMacCloudState } from './mac-state.js';
+import { createEmptyThread, updateThread, writeThread } from '../store/thread-store.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 
 /** F12 as the desktop runs it: which projects the cloud reaches, the settings, and the pass the agent makes. */
@@ -35,6 +36,30 @@ describe('the Mac’s mirror wiring', { timeout: 30_000 }, () => {
   };
 
   const check = () => {};
+
+  it('tells the mirror of a listed chat as soon as it is archived', async () => {
+    const thread = (title: string) => {
+      const made = createEmptyThread({ title, sourceType: 'branch', sourceRef: title, branchName: `thread/${title}`, worktreePath: temp(), repoPath: temp(), agent: 'claude' });
+      writeThread(made);
+      return made;
+    };
+    const listed = thread('listed');
+    const unlisted = thread('unlisted');
+    const left: string[] = [];
+    const unwatch = watchLeftChats({ lists: (id) => id === listed.id, left: (id) => void left.push(id) });
+    try {
+      await new Promise((r) => setTimeout(r, 500));
+      updateThread(listed.id, { title: 'renamed' });
+      updateThread(unlisted.id, { status: 'archived' });
+      await new Promise((r) => setTimeout(r, 500));
+      expect(left).toEqual([]);
+      updateThread(listed.id, { status: 'archived' });
+      await until(() => left.length > 0, 10_000, 'archive seen');
+      expect(left[0]).toBe(listed.id);
+    } finally {
+      unwatch();
+    }
+  });
 
   it('counts a project reachable only when the host’s GitHub App is installed on its origin', async () => {
     const yes = repo('https://github.com/Owner/Yes.git');

@@ -1,11 +1,13 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { watch } from 'chokidar';
 import { resolveGithubRepoSlug } from '../git/worktree.js';
 import { loadAppSettings } from '../store/app-settings.js';
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import { resolveAccountForThread, systemConfigDir } from '../store/managed-accounts.js';
-import { listThreads } from '../store/thread-store.js';
-import { listWorkspaces, sameWorkspacePath } from '../store/workspaces.js';
+import { threadsDir } from '../store/paths.js';
+import { isThreadRecordFile, listThreads, readThread } from '../store/thread-store.js';
+import { isRemovedWorkspace, listWorkspaces, sameWorkspacePath } from '../store/workspaces.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
@@ -49,8 +51,11 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
     loaded = true;
   };
   const slugOf = (repoPath: string) => resolveGithubRepoSlug(repoPath).catch(() => null);
+  const found = new Map<string, string>();
   const source: MirrorSource = {
-    threads: () => listThreads(),
+    // A project removed from the sidebar is not on the live list either.
+    threads: () => listThreads().filter((t) => !isRemovedWorkspace(t.repoPath)),
+    repoSlug: (repoPath) => found.get(repoPath),
     projectName: (repoPath) => listWorkspaces().find((w) => sameWorkspacePath(w.path, repoPath))?.name ?? basename(repoPath),
     reachable: async (repoPaths, check) => {
       load();
@@ -58,6 +63,7 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
       for (const repoPath of repoPaths) {
         const slug = await slugOf(repoPath);
         if (slug) slugs.set(repoPath, slug);
+        if (slug) found.set(repoPath, slug);
       }
       const stale = [...new Set([...slugs.values()].map((s) => s.toLowerCase()))].filter((slug) => {
         const row = known.get(slug);
@@ -95,6 +101,21 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
   };
 }
 
+/** Tells `mirror` of a listed chat archived or deleted, by whichever process did it. Returns the unwatch. */
+export function watchLeftChats(mirror: Pick<MacMirror, 'lists' | 'left'>): () => void {
+  const watcher = watch(threadsDir(), { ignoreInitial: true, depth: 0 });
+  const on = (path: string) => {
+    if (!isThreadRecordFile(path)) return;
+    const id = basename(path, '.json');
+    // Only a chat on the list is read: thread files are rewritten all through a turn.
+    if (!mirror.lists(id)) return;
+    const thread = readThread(id);
+    if (!thread || thread.status === 'archived') mirror.left(id);
+  };
+  watcher.on('add', on).on('change', on).on('unlink', on).on('error', () => undefined);
+  return () => void watcher.close();
+}
+
 export type CloudMirrorView = {
   /** The person said yes for the approved host. */
   on: boolean;
@@ -122,8 +143,16 @@ export function macMirror(client: () => CloudClient | null, dir: () => string) {
       return sendMirrorCommand(c, command, { check });
     },
   });
+  let unwatch: (() => void) | null = null;
   return {
-    pass: () => mirror.pass(),
+    pass: () => {
+      unwatch ??= watchLeftChats(mirror);
+      return mirror.pass();
+    },
+    stop: () => {
+      unwatch?.();
+      unwatch = null;
+    },
     reset: () => mirror.reset(),
     view: async (): Promise<CloudMirrorView | null> => {
       const approved = host();
