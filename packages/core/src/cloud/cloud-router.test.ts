@@ -59,6 +59,16 @@ async function up(opts: { admission?: Admission } = {}) {
 }
 
 describe('8791 router', () => {
+  it('times out when the pinned router accepts a request but never replies', async () => {
+    const identity = generateSigningKeyPair();
+    const server = tls.createServer(identityCertificate(identity.secretKey), (socket) => socket.resume());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    cleanup.push(async () => void server.close());
+    const port = (server.address() as { port: number }).port;
+    const target = { host: '127.0.0.1', port, pin: identity.publicKey };
+    await expect(pinnedRequest(target, { method: 'POST', path: ROUTES.audit, timeoutMs: 100 })).rejects.toThrow('router request timed out');
+  });
+
   it('serves only §2.4’s fixed surface; git, file and blob routes find nothing and are audited (S2 check 12)', async () => {
     const h = await up();
     expect(h.router.routeTable().map((r) => `${r.method} ${r.path}`)).toEqual(FIXED_SURFACE.map((r) => `${r.method} ${r.path}`));
