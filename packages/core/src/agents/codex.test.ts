@@ -37,8 +37,16 @@ describe('codexAdapter.buildTurn', () => {
 
   it('opens interactive resume instead of headless exec', async () => {
     const cmd = await codexAdapter.buildAttach({ ...baseThread, sessionId: 'thread-abc' });
-    expect(cmd.args).toEqual(['resume', 'thread-abc']);
+    expect(cmd.args).toEqual(['resume', '--cd', '/tmp/wt', 'thread-abc']);
     expect(cmd.cwd).toBe('/tmp/wt');
+  });
+
+  it('gives interactive resume the chat\'s folder, as an option before the session id', async () => {
+    // A session that came from another machine starts in the folder it was made in without --cd.
+    const cmd = await codexAdapter.buildAttach({ ...baseThread, worktreePath: '/cloud/ws/checkout', sessionId: 'thread-abc' });
+    expect(cmd.args.indexOf('--cd')).toBe(cmd.args.indexOf('resume') + 1);
+    expect(cmd.args[cmd.args.indexOf('--cd') + 1]).toBe('/cloud/ws/checkout');
+    expect(cmd.args.at(-1)).toBe('thread-abc');
   });
 
   it('uses read-only sandbox in plan mode', async () => {

@@ -506,9 +506,12 @@ export const codexAdapter: AgentAdapter = {
     if (sessionId) {
       // `codex exec resume` is the headless runner. Attach opens a PTY, so use
       // the interactive `codex resume` (same as Claude's `claude --resume`).
+      // `--cd` takes the folder the chat is in now: without it a session that
+      // came from another machine runs its commands in the folder it started in
+      // (§25.2). It is an option of `resume`, so it goes before the session id.
       return {
         file: codex,
-        args: ['resume', sessionId],
+        args: ['resume', '--cd', thread.worktreePath, sessionId],
         cwd: thread.worktreePath,
       };
     }

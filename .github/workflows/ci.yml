@@ -96,3 +96,32 @@ jobs:
         with:
           name: cloud-sec-s1
           path: .context/cloud-sec/
+
+  # F15 (docs/system/self-hosted-cloud.md §25.2): the real Claude Code and Codex CLIs, each at its cloud pin
+  # and at the newer version the Mac runs, resume a session across folders and versions and back, against a
+  # fake model server on loopback. No account, no key, no model quota. A separate job so the main one is
+  # not slowed by two npm installs; the installs are cached on the versions that name them.
+  session-resume:
+    runs-on: ubuntu-latest
+    env:
+      RESUME_CLIS_DIR: ${{ github.workspace }}/.context/resume-clis
+      # A missing CLI install fails the job instead of skipping the test.
+      REQUIRE_RESUME_TEST: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.12.3
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @sideboard-ai/core...
+      - uses: actions/cache@v4
+        with:
+          path: .context/resume-clis
+          key: resume-clis-${{ runner.os }}-${{ hashFiles('packages/core/src/cloud/harness-pins.ts', 'packages/core/src/mirror/resume-versions.ts', 'scripts/install-resume-clis.sh') }}
+      - name: Install the CLI versions under test
+        run: bash scripts/install-resume-clis.sh
+      - name: Session resume (real CLIs, fake model server)
+        run: pnpm --filter @sideboard-ai/core exec vitest run src/mirror
