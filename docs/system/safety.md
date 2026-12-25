@@ -64,6 +64,18 @@ Every cloud behavior hangs off this Mac having a host (`packages/core/src/cloud/
 
 `destroy` clears both. The preview releases only cloud-only keys to a launch and takes no snapshots and no suspend. **Web egress is open by default** (decided 2026-12-24, [self-hosted-cloud.md §2.5](self-hosted-cloud.md)): an injected cloud agent can send the keys and code it can read to any public server. Web means HTTP and HTTPS by name on ports 80 and 443: SSH, other ports, UDP and bare IP addresses are dropped. Our proxy refuses private, link-local, metadata and internal addresses itself, on Fly Machines and on Sprites. On Sprites, Fly's proxy looks each name up again after our check and refuses a private answer itself (`502 non_public_address`), so DNS rebinding between the two lookups is refused too (measured on a real Sprite, 2026-12-25, [self-hosted-cloud.md §21.5](self-hosted-cloud.md)). A Fly or Sprites token for the stack's org must stay out of workspaces: their APIs are public hosts now, and such a token reaches the cloud host, its keys and other workspaces. There is no allowlist: an old `egress = "allowlist"` or `egress_allow` in `stack.toml` is ignored with a notice. Nothing deploys until a person runs `sideboard cloud deploy` in a terminal (agents cannot). Charges can start then, before any approval: `deploy` creates and starts the host and only then waits for this Mac to approve it, so a host nobody approves can keep billing until `sideboard cloud destroy`.
 
+## Windows and the preload bridge
+
+`window.sideboard` can start agents, write files, run the terminal, and merge. It comes with whatever page a window holds, so agent-written content must never decide that page.
+
+- `main/navigation-guard.ts` covers every `webContents` the app creates: `will-navigate` and `will-redirect` off the app's own page are refused, `window.open` and `<webview>` are denied, and only `http`/`https` links go to the system browser. The one exception is the in-app URL preview (`allowWebBrowsing`): a sandboxed view with no preload, held to web URLs.
+- A new view that loads content the app did not write gets no preload. Its iframes get `sandbox` without `allow-top-navigation` or `allow-popups`.
+- `about:` navigations load no URL, so `will-navigate` never sees them. The preload cancels them (`preload/navigation-lock.ts`); a window with the bridge needs that preload.
+- The page's `openExternal` takes `http`, `https` and `mailto` only. System Settings panes go through `openPrivacySettings` with a fixed pane id. Add a pane there, not a URL scheme.
+- A packaged app ignores `ELECTRON_RENDERER_URL`.
+- Mermaid runs with `securityLevel: 'strict'` on the desktop and the phone, at the same version (`apps/mobile/mermaid-view.tsx` names it). The phone diagram view refuses navigation itself.
+- Markdown documents (file and artifact previews) do not fetch remote images. Images in diagram labels still load, as do images in chat and PR descriptions.
+
 ## Secrets
 
 - Phone pairing and relay account tokens stay on this Mac. Never log or send raw tokens to the renderer, MCP tool results, or git.

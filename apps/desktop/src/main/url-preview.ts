@@ -1,4 +1,5 @@
-import { BrowserView, shell, type BrowserWindow, type Rectangle } from 'electron';
+import { BrowserView, type BrowserWindow, type Rectangle } from 'electron';
+import { allowWebBrowsing } from './navigation-guard';
 
 export type UrlPreviewBounds = {
   x: number;
@@ -21,10 +22,8 @@ function ensureView(win: BrowserWindow): BrowserView {
       },
     });
     view.setBackgroundColor('#ffffff');
-    view.webContents.setWindowOpenHandler(({ url }) => {
-      void shell.openExternal(url);
-      return { action: 'deny' };
-    });
+    // A browser on purpose. The app guard still denies new windows and non-web URLs.
+    allowWebBrowsing(view.webContents);
     const emitNavigated = () => {
       const current = view?.webContents.getURL() ?? '';
       if (!current || current === 'about:blank') return;

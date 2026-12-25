@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useResolvedTheme } from '../lib/app-theme';
+import { mermaidConfig } from '../lib/mermaid-config';
 import { HOVER_CARD_ATTR } from '../lib/use-hover-intent';
 import { useOverlayEscape } from '../lib/use-overlay-escape';
 
@@ -108,24 +109,7 @@ export function MermaidDiagram({ chart, className = '' }: MermaidDiagramProps) {
       try {
         const mermaid = (await import('mermaid')).default;
 
-        mermaid.initialize({
-          startOnLoad: false,
-          // Mermaid's own palettes: calm greys on light, its dark set on dark.
-          theme: theme === 'dark' ? 'dark' : 'neutral',
-          securityLevel: 'loose',
-          fontFamily: 'inherit',
-          suppressErrorRendering: true,
-          flowchart: {
-            useMaxWidth: true,
-            htmlLabels: true,
-          },
-          sequence: {
-            useMaxWidth: true,
-          },
-          gitGraph: {
-            useMaxWidth: true,
-          },
-        });
+        mermaid.initialize(mermaidConfig(theme === 'dark' ? 'dark' : 'light'));
 
         const cleanedChart = normalizeChart(chart);
         const renderElementId = `${diagramId}-attempt-${currentAttempt}-${Math.random().toString(36).slice(2)}`;

@@ -26,7 +26,7 @@ export function DocumentPreview({ path, content, encoding = 'utf8', className }:
   if (kind === 'markdown') {
     return (
       <div className={`doc-preview doc-preview-md${className ? ` ${className}` : ''}`}>
-        <MarkdownMessage text={content} className="md" />
+        <MarkdownMessage text={content} className="md" remoteImages={false} />
       </div>
     );
   }

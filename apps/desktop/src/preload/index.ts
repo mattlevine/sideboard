@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+import { lockAboutNavigation } from './navigation-lock';
 import type { IpcApi } from '@sideboard-ai/core';
 import { attentionApi } from './attention-api';
 import { agentCliApi, connectorApi, leadSettingsApi } from './settings-apis';
@@ -352,6 +353,7 @@ const api: IpcApi = {
     ipcRenderer.invoke('getRunLog', threadRef, scriptName),
   runSetup: (threadRef) => ipcRenderer.invoke('runSetup', threadRef),
   openExternal: (url) => ipcRenderer.invoke('openExternal', url),
+  openPrivacySettings: (pane) => ipcRenderer.invoke('openPrivacySettings', pane),
   publishArtifactPreview: (id, html) =>
     ipcRenderer.invoke('artifactPreview:publish', id, html),
   clearArtifactPreview: (id) => ipcRenderer.invoke('artifactPreview:clear', id),
@@ -434,6 +436,7 @@ const api: IpcApi = {
   },
 };
 
+lockAboutNavigation();
 contextBridge.exposeInMainWorld('sideboard', api);
 
 contextBridge.exposeInMainWorld('sideboardUpdate', {

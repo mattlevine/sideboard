@@ -48,6 +48,8 @@ interface Props {
   isStreaming?: boolean;
   /** Linked badge images (PR descriptions) should stay clickable links, not expand overlays. */
   expandImages?: boolean;
+  /** Documents (a file or artifact) pass false: fetching an image tells its host who opened it. */
+  remoteImages?: boolean;
 }
 
 type MarkdownHandlers = {
@@ -74,6 +76,18 @@ function isSafeExternalUrl(href: string): boolean {
     return u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'mailto:';
   } catch {
     return false;
+  }
+}
+
+/** Fetched over the network, however it is written (`https:host/x`, `//host/x`). */
+function isRemoteImage(src: string): boolean {
+  try {
+    const url = new URL(src, 'file:///x/');
+    // A `sideboard://file/…` image is read from the worktree.
+    if (url.protocol === 'sideboard:') return false;
+    return url.protocol === 'http:' || url.protocol === 'https:' || Boolean(url.host);
+  } catch {
+    return true;
   }
 }
 
@@ -105,6 +119,7 @@ function MarkdownMessageInner({
   onUrlClick,
   isStreaming = false,
   expandImages = true,
+  remoteImages = true,
 }: Props) {
   const handlersRef = useRef<MarkdownHandlers>(null!);
   handlersRef.current = {
@@ -125,6 +140,14 @@ function MarkdownMessageInner({
       img({ src, alt, title, className: imgClassName }) {
         const srcStr = typeof src === 'string' ? src : '';
         if (!srcStr) return null;
+        if (!remoteImages && isRemoteImage(srcStr)) {
+          // Not a link: a linked badge already sits inside one.
+          return (
+            <span className="md-image-remote" title={srcStr}>
+              [Remote image not loaded{typeof alt === 'string' && alt ? `: ${alt}` : ''}]
+            </span>
+          );
+        }
         return (
           <MarkdownImage
             src={srcStr}
@@ -322,7 +345,7 @@ function MarkdownMessageInner({
         );
       },
     };
-  }, [expandImages, isStreaming, threadId, worktreePath]);
+  }, [expandImages, isStreaming, remoteImages, threadId, worktreePath]);
 
   return (
     <div className={className ?? 'md'}>

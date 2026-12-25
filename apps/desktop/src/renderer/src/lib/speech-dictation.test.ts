@@ -6,7 +6,7 @@ import {
   dictationCaptureSupported,
   dictationErrorMessage,
   dictationPermissionDialogCopy,
-  dictationPrivacySettingsUrl,
+  dictationPrivacyPane,
   dictationTccNames,
   encodeWavPcm16,
   enqueueLivePcm,
@@ -87,12 +87,8 @@ describe('dictationErrorMessage', () => {
       ),
     ).toBe(true);
     expect(isDictationPermissionError(dictationErrorMessage('too-short'))).toBe(false);
-    expect(dictationPrivacySettingsUrl('Speech recognition is blocked.')).toMatch(
-      /Privacy_SpeechRecognition/,
-    );
-    expect(dictationPrivacySettingsUrl(dictationErrorMessage('not-allowed'))).toMatch(
-      /Privacy_Microphone/,
-    );
+    expect(dictationPrivacyPane('Speech recognition is blocked.')).toBe('speech-recognition');
+    expect(dictationPrivacyPane(dictationErrorMessage('not-allowed'))).toBe('microphone');
   });
 
   it('names Electron in Dev and Sideboard Dictation for speech', () => {
