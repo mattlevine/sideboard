@@ -428,8 +428,8 @@ export class HostWorkspaces {
     return chats.every((c) => c.turn?.state !== 'running' && !(c.queued > 0 && !c.parked));
   }
 
-  /** Read a row, a transcript page or the archived chat record from the workspace that owns it. */
-  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page', chatId?: string, offset?: number, before?: number): Promise<Record<string, unknown> | null> {
+  /** Read a row, a transcript page or the archive copy from the workspace that owns it. */
+  async read(workspaceId: string, what: 'row' | 'transcript' | 'freeze' | 'archive-page', chatId?: string, offset?: number, before?: number): Promise<Record<string, unknown> | null> {
     const row = this.host.machines.byWorkspace(workspaceId);
     const conn = row?.machineId ? this.host.router.control(row.machineId) : null;
     if (!conn || !row?.machineId) return null;

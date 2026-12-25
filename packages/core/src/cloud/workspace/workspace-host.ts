@@ -233,8 +233,6 @@ export class WorkspaceHost {
       this.send({ type: 'reply', id: msg.id, body: this.chats.page(chat.chatId, msg.before) as unknown as Record<string, unknown> });
     } else if (msg.what === 'freeze' || msg.what === 'archive-page') {
       void archiveRead({ store: this.store, startArchiving: () => this.startArchiving(), runningTurns: () => this.running.size }, msg).then((body) => this.send({ type: 'reply', id: msg.id, body }));
-    } else if (msg.what === 'chat-record' && chat) {
-      this.send({ type: 'reply', id: msg.id, body: { chat: this.row(chat), transcript: this.store.transcript(chat.chatId) } });
     } else {
       this.send({ type: 'reply', id: msg.id, body: { error: 'not found' } });
     }

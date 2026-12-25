@@ -27,6 +27,7 @@ jobs:
           node scripts/check-max-lines.mjs
           node scripts/check-renderer-core-barrel.mjs
           node scripts/check-css-tokens.mjs
+          node --test scripts/docker-build-retry.test.cjs
       # The phone imports core TypeScript straight from source (relative `.js`
       # specifiers resolve through apps/mobile/metro.config.js). Bundling the
       # release JS for both platforms catches any module Metro cannot resolve.

@@ -259,7 +259,7 @@ jobs:
           owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           version="${GITHUB_REF_NAME#v}"
           image="ghcr.io/${owner}/sideboard-cloud-host:${version}"
-          docker build -f apps/cloud-host/Dockerfile -t "$image" .
+          bash scripts/docker-build-retry.sh -f apps/cloud-host/Dockerfile -t "$image" .
           docker push "$image"
           ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$image")"
           echo "name=ghcr.io/${owner}/sideboard-cloud-host" >> "$GITHUB_OUTPUT"
@@ -301,7 +301,7 @@ jobs:
           owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           version="${GITHUB_REF_NAME#v}"
           image="ghcr.io/${owner}/sideboard-workspace:${version}"
-          docker build -f apps/workspace/Dockerfile -t "$image" .
+          bash scripts/docker-build-retry.sh -f apps/workspace/Dockerfile -t "$image" .
           docker push "$image"
           ref="$(docker inspect --format '{{index .RepoDigests 0}}' "$image")"
           echo "name=ghcr.io/${owner}/sideboard-workspace" >> "$GITHUB_OUTPUT"
