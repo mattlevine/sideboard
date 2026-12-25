@@ -5,8 +5,7 @@ import { Command } from 'commander';
 import {
   detectAgents,
   isAcpHarnessId,
-  isRetiredAcpHarnessId,
-  retiredHarnessSelectError,
+  unknownAgentError,
   followUpBehavior,
   getOrchestrator,
   listBranches,
@@ -86,7 +85,6 @@ async function confirm(question: string): Promise<boolean> {
 
 function parseAgent(raw: string): AgentKind {
   if (raw === 'acp' || isAcpHarnessId(raw)) return 'acp';
-  if (isRetiredAcpHarnessId(raw)) throw new Error(retiredHarnessSelectError(raw));
   if (
     raw === 'claude' ||
     raw === 'codex' ||
@@ -96,7 +94,7 @@ function parseAgent(raw: string): AgentKind {
   ) {
     return raw;
   }
-  throw new Error(`Unknown agent: ${raw}`);
+  throw new Error(unknownAgentError(raw));
 }
 
 function parseAcpHarness(raw: string): AcpHarnessId | undefined {

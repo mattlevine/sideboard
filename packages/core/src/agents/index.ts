@@ -46,6 +46,7 @@ export {
   retiredDefaultNotice,
   retiredHarnessChatError,
   retiredHarnessSelectError,
+  unknownAgentError,
 } from './agent-label.js';
 export type { AcpHarnessSpec } from './acp-harness.js';
 export {

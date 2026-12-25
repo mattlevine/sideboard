@@ -104,9 +104,7 @@ export function AgentOptionsPicker({
   }, [allowedAgents]);
 
   const [agent, setAgent] = useState<AgentKind>(value.agent);
-  const [acpHarness, setAcpHarness] = useState<AcpHarnessId | null>(
-    pickerAcpHarness(value.agent, value.acpHarness),
-  );
+  const [acpHarness, setAcpHarness] = useState<AcpHarnessId | null>(pickerAcpHarness(value.agent, value.acpHarness));
   const [model, setModel] = useState<string | null>(value.model);
   const [autonomy, setAutonomy] = useState<Autonomy>(value.autonomy);
   const [effort, setEffort] = useState<ThinkingEffort>(value.effort ?? 'high');

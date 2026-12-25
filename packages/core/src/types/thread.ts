@@ -2,17 +2,7 @@ import type { ChatFollowUp } from '../threads/chat-follow-ups.js';
 import type { ThinkingEffort } from './thinking-effort.js';
 import type { AcpHarnessId, StoredAcpHarnessId } from './acp-harness-id.js';
 import type { PrAlertFields, PrHeadMeta } from './pr-alert.js';
-export {
-  ACP_HARNESS_ID_VALUES,
-  RETIRED_ACP_HARNESS_ID_VALUES,
-  isAcpHarnessId,
-  isRetiredAcpHarnessId,
-  isRetiredHarnessChat,
-  isStoredAcpHarnessId,
-  type AcpHarnessId,
-  type RetiredAcpHarnessId,
-  type StoredAcpHarnessId,
-} from './acp-harness-id.js';
+export * from './acp-harness-id.js';
 
 export type AgentKind = 'claude' | 'codex' | 'opencode' | 'brightsy' | 'cursor' | 'acp';
 

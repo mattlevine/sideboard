@@ -45,6 +45,11 @@ export function retiredHarnessSelectError(id: RetiredAcpHarnessId): string {
   return `${RETIRED_ACP_HARNESS_LABELS[id]} is no longer supported in Sideboard. Choose another agent.`;
 }
 
+/** Why `--agent <name>` was refused. */
+export function unknownAgentError(name: string): string {
+  return isRetiredAcpHarnessId(name) ? retiredHarnessSelectError(name) : `Unknown agent: ${name}`;
+}
+
 /** Why an old chat on a retired harness cannot take another turn. */
 export function retiredHarnessChatError(id: RetiredAcpHarnessId): string {
   return `${RETIRED_ACP_HARNESS_LABELS[id]} is no longer supported in Sideboard. This chat stays readable; open a new chat to continue on another agent.`;
