@@ -10,7 +10,7 @@ import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
-import { addGithubPlaceholder, isGithubCredential } from '../github/credentials.js';
+import { addGithubPlaceholder, isWithheldFromCloud } from '../github/credentials.js';
 import { isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -119,13 +119,13 @@ export class HostWorkspaces {
 
   /**
    * The values one launch may have now: the project's (and shared) env, CLI and harness keys, not revoked, never a
-   * GitHub credential (S4), and in preview only those confirmed as cloud-only on S2b's approval sheet (§2.5 condition 1).
+   * GitHub, Fly or Sprites token (S4), and in preview only those confirmed as cloud-only on S2b's approval sheet (§2.5 condition 1).
    */
   private releasable(row: WorkspaceRow): { env: Record<string, string>; withheld: string[] } {
     const items = (this.host.store.vault().items as VaultItem[]).filter((i) => i.project === row.project || i.project === '');
     const revoked = new Set(this.host.state.revoked);
     const envItems = items.filter((i) => (i.kind === 'env' || i.kind === 'cli' || i.kind === 'harness') && !revoked.has(`${i.id}@${i.version}`));
-    const ok = (i: VaultItem) => !isGithubCredential(i.name, i.value) && (!this.deps.preview || (i.cloudOnly && i.cloudOnlyConfirmed === true));
+    const ok = (i: VaultItem) => !isWithheldFromCloud(i.name, i.value) && (!this.deps.preview || (i.cloudOnly && i.cloudOnlyConfirmed === true));
     const env: Record<string, string> = {};
     for (const item of envItems) if (ok(item) && ENV_NAME.test(item.name)) env[item.name] = item.value;
     return { env, withheld: envItems.filter((i) => !ok(i)).map((i) => i.name) };

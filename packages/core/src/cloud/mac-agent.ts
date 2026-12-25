@@ -1,3 +1,4 @@
+import { leftOutNote, WITHHELD_CREDENTIAL_REASON } from './github/credentials.js';
 import { githubGapNote } from './mac-github.js';
 import { macGithubApp } from './mac-github-setup.js';
 import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
@@ -304,6 +305,16 @@ export class MacCloudAgent {
   }
 
   /**
+   * A GitHub, Fly or Sprites token is never sent (§2.5, S4): split the chosen ids into those that can go and
+   * those left out, each left out by name only with its reason.
+   */
+  private leftOut(ids: string[]): { rest: string[]; refused: { id: string; reason: string }[]; names: string[] } {
+    const all = this.candidates();
+    const out = all.filter((c) => ids.includes(c.id) && c.leftOut);
+    return { rest: ids.filter((id) => !out.some((c) => c.id === id)), refused: out.map((c) => ({ id: c.id, reason: WITHHELD_CREDENTIAL_REASON })), names: out.map((c) => c.key) };
+  }
+
+  /**
    * The second sign-in for each chosen MCP server that needs one (§6.2). The
    * browser opens once per server; the grant stays sealed here until pushed.
    */
@@ -319,11 +330,12 @@ export class MacCloudAgent {
   async addToCloud(ids: string[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
     if (!this.client?.role) throw new Error('Your cloud host is not connected.');
     await checkCloudMcpAddresses(undefined, this.dir);
-    const { pushIds } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), ids); // connector keys go to Sprites
+    const left = this.leftOut(ids);
+    const { pushIds } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), left.rest); // connector keys go to Sprites
     await this.prepareMcp(pushIds);
     const result = await this.pushes.add(pushIds);
     this.changed();
-    return { stored: result.stored, refused: result.refused, ...(result.queued ? { queued: result.queued } : {}) };
+    return { stored: result.stored, refused: [...left.refused, ...result.refused], ...(result.queued ? { queued: result.queued } : {}) };
   }
 
   pushedState = (): Pushed => this.pushes.pushed();
@@ -333,10 +345,11 @@ export class MacCloudAgent {
     const view = this.status().view;
     if (view.kind !== 'approve' || !this.client) return { ok: false, message: 'Approve is off: the cloud host key did not match, or the session is not open.' };
     const state = readMacCloudState(this.dir);
-    let [pushIds, connectorNote, local] = [ids, '', [] as string[]]; // on Sprites an Anthropic or OpenAI key goes to a Connector, never the vault (§21.23)
+    const left = this.leftOut(ids);
+    let [pushIds, connectorNote, local] = [left.rest, '', [] as string[]]; // on Sprites an Anthropic or OpenAI key goes to a Connector, never the vault (§21.23)
     try {
       local = await checkCloudMcpAddresses(undefined, this.dir); // M1: a server private to this Mac is no candidate
-      ({ pushIds, note: connectorNote } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), ids));
+      ({ pushIds, note: connectorNote } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), left.rest));
       this.pushes.mark(cloudOnly.filter((id) => pushIds.includes(id)));
       await this.prepareMcp(pushIds);
     } catch (err) {
@@ -356,7 +369,7 @@ export class MacCloudAgent {
     await this.pushes.approved(refs, result.stored);
     updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir), connectorNote && void this.rows(); // a connector key: follow revokes now
     this.changed();
-    return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.${connectorNote}${this.pushes.note(local)}` };
+    return { ok: true, message: `Approved. ${result.stored.length} item${result.stored.length === 1 ? '' : 's'} sent to your cloud host.${connectorNote}${leftOutNote(left.names)}${this.pushes.note(local)}` };
   }
 
   /** Where: Cloud (§9.4). The cloud host owns the create; a lost answer is retried by the outbox under the same opId. */

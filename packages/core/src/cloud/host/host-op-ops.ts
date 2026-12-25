@@ -5,7 +5,7 @@ import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import type { Receipt, VaultItem } from './host-store.js';
 import { openCards, resolveCard } from './host-journal-ops.js';
 import { localMcpItemReason } from '../mcp-address.js';
-import { carriesGithubToken, GITHUB_CREDENTIAL_REASON, githubMcpReason } from '../github/credentials.js';
+import { carriesGithubToken, isFlyCredential, WITHHELD_CREDENTIAL_REASON, withheldMcpReason } from '../github/credentials.js';
 import { applyCloudMcpPolicyChange, parseCloudMcpPolicyChange, parseCloudMcpServerValue } from '../mcp-item.js';
 import { adoptPushedMcpGrants } from './mcp-vault.js';
 
@@ -102,13 +102,14 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
         continue;
       }
       const value = item.kind === 'mcp' ? parseCloudMcpServerValue(item.value) : null;
-      const local = value ? (localMcpItemReason(value) ?? githubMcpReason(value)) : null;
+      const local = value ? (localMcpItemReason(value) ?? withheldMcpReason(value)) : null;
       if (revoked.has(`${item.id}@${item.version}`)) refused.push({ id: item.id, reason: 'that version is revoked' });
       // M1 (§23.4): from this host, a local or private address is this host's own network, whichever Mac sent it.
       // S4 (§2.5): and a GitHub server would act with the person's own sign-in.
       else if (local) refused.push({ id: item.id, reason: local });
-      // S4 (§2.5): a GitHub token is not kept here at all. A key that only has GitHub's name is withheld at launch.
-      else if (item.kind === 'env' && carriesGithubToken(item.value)) refused.push({ id: item.id, reason: GITHUB_CREDENTIAL_REASON });
+      // S4 (§2.5): a GitHub, Fly or Sprites token is not kept here at all: a Fly or Sprites name, or any token a value holds.
+      // A key that only has GitHub's name is kept and withheld at launch, where the placeholder takes its name.
+      else if ((item.kind === 'env' || item.kind === 'cli' || item.kind === 'harness') && (carriesGithubToken(item.value) || isFlyCredential(item.name, item.value))) refused.push({ id: item.id, reason: WITHHELD_CREDENTIAL_REASON });
       else {
         const i = vault.items.findIndex((v) => v.id === item.id);
         if (i >= 0 && vault.items[i]!.version >= item.version) refused.push({ id: item.id, reason: 'not newer than the stored version' });
