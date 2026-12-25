@@ -28,6 +28,16 @@ const CLICKS = {
   anchorInLabel: { chart: flow(`A["<a href='ATTACKER/label' target='_self'>report</a>"]`) },
   clickHrefBlank: { chart: flow('A[Report]\n  click A href "ATTACKER/blank" _blank') },
   relativeFile: { chart: flow('A[Report]\n  click A href "other.html" _self') },
+  aboutLink: { chart: flow('A[Report]\n  click A href "about:blank" _self') },
+  aboutHref: { script: `location.href = 'about:blank'; 1` },
+  aboutReplace: { script: `location.replace('about:blank?x#y'); 1` },
+  aboutRefresh: {
+    script: `document.head.insertAdjacentHTML('beforeend', '<meta http-equiv="refresh" content="0;url=about:blank">'); 1`,
+  },
+  aboutForm: {
+    script: `document.getElementById('root').innerHTML = '<form action="about:blank"></form>';
+      document.querySelector('#root form').submit(); 1`,
+  },
   windowOpen: { script: `window.open('ATTACKER/open'); 1` },
   form: {
     script: `document.getElementById('root').innerHTML = '<form action="ATTACKER/form"><button>Go</button></form>';
@@ -77,9 +87,13 @@ async function launch(guard: boolean, clicks: object, diagrams: object): Promise
     join(dir, 'index.html'),
     `<!doctype html><html><head>${csp}</head><body><div id="root"></div><script src="./mermaid.min.js"></script></body></html>`,
   );
+  const lockSource = readFileSync(join(__dirname, '../preload/navigation-lock.ts'), 'utf8');
+  const lock = await transformWithEsbuild(lockSource, 'navigation-lock.ts', { loader: 'ts', format: 'cjs' });
+  writeFileSync(join(dir, 'lock.cjs'), lock.code);
   writeFileSync(
     join(dir, 'preload.cjs'),
-    `require('electron').contextBridge.exposeInMainWorld('sideboard', { ok: true });`,
+    `${guard ? "require('./lock.cjs').lockAboutNavigation();" : ''}
+    require('electron').contextBridge.exposeInMainWorld('sideboard', { ok: true });`,
   );
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'nav-harness', main: 'main.mjs' }));
   writeFileSync(join(dir, 'job.json'), JSON.stringify({ guard, config: mermaidConfig('dark'), clicks, diagrams }));
@@ -96,7 +110,8 @@ describe.skipIf(!canRun)('a diagram link in a real window', () => {
 
   beforeAll(async () => {
     guarded = await launch(true, CLICKS, DIAGRAMS);
-    unguarded = await launch(false, { clickHref: CLICKS.clickHref, anchorInLabel: CLICKS.anchorInLabel }, {});
+    const { clickHref, anchorInLabel, aboutHref } = CLICKS;
+    unguarded = await launch(false, { clickHref, anchorInLabel, aboutHref }, {});
   }, 200_000);
 
   afterAll(() => {
@@ -105,7 +120,8 @@ describe.skipIf(!canRun)('a diagram link in a real window', () => {
 
   it('would take the bridge to the other page without the guard (control)', () => {
     for (const [name, click] of Object.entries(unguarded.clicks)) {
-      expect(click.url.startsWith(unguarded.attacker), name).toBe(true);
+      const away = name === 'aboutHref' ? 'about:blank' : unguarded.attacker;
+      expect(click.url.startsWith(away), name).toBe(true);
       expect(click.bridge, name).toBe('object');
     }
   });

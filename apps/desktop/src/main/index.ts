@@ -31,6 +31,7 @@ import {
   registerArtifactPreviewScheme,
 } from './artifact-preview';
 import { appPageUrl, installNavigationGuard } from './navigation-guard';
+import { registerExternalLinkIpc } from './external-links';
 import {
   bindUpdaterEvents,
   checkForUpdatesManual,
@@ -99,7 +100,9 @@ import {
 // Must run before app.ready so artifact iframes can load outside renderer CSP.
 registerArtifactPreviewScheme();
 // Before the first window: none of them may leave the app's page with the bridge.
-installNavigationGuard(app, { appUrl: appPageUrl(__dirname), openExternal: (url) => shell.openExternal(url) });
+// Read once, before Settings → Environment can set anything.
+const APP_PAGE_URL = appPageUrl(__dirname, app.isPackaged);
+installNavigationGuard(app, { appUrl: APP_PAGE_URL, openExternal: (url) => shell.openExternal(url) });
 
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -669,7 +672,7 @@ function createWindow(): void {
     },
   });
 
-  void mainWindow.loadURL(appPageUrl(__dirname));
+  void mainWindow.loadURL(APP_PAGE_URL);
 
   setupTextContextMenu(mainWindow);
 
@@ -1830,19 +1833,7 @@ function registerIpc(): void {
   ipcMain.handle('installUpdate', () => restartToUpdate());
   ipcMain.handle('checkForUpdates', () => checkForUpdatesManual());
   ipcMain.handle('getAppVersion', () => app.getVersion());
-  ipcMain.handle('openExternal', async (_e, url: string) => {
-    if (typeof url !== 'string' || !url.trim()) return;
-    let parsed: URL;
-    try {
-      parsed = new URL(url.trim());
-    } catch {
-      return;
-    }
-    if (!['http:', 'https:', 'mailto:', 'x-apple.systempreferences:'].includes(parsed.protocol)) {
-      return;
-    }
-    await shell.openExternal(parsed.href);
-  });
+  registerExternalLinkIpc(ipcMain, (url) => shell.openExternal(url));
 
   ipcMain.handle(
     'urlPreview:show',

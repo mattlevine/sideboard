@@ -79,6 +79,18 @@ function isSafeExternalUrl(href: string): boolean {
   }
 }
 
+/** Fetched over the network, however it is written (`https:host/x`, `//host/x`). */
+function isRemoteImage(src: string): boolean {
+  try {
+    const url = new URL(src, 'file:///x/');
+    // A `sideboard://file/…` image is read from the worktree.
+    if (url.protocol === 'sideboard:') return false;
+    return url.protocol === 'http:' || url.protocol === 'https:' || Boolean(url.host);
+  } catch {
+    return true;
+  }
+}
+
 function getTextContent(node: ReactNode): string {
   if (node == null || typeof node === 'boolean') return '';
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -128,7 +140,7 @@ function MarkdownMessageInner({
       img({ src, alt, title, className: imgClassName }) {
         const srcStr = typeof src === 'string' ? src : '';
         if (!srcStr) return null;
-        if (!remoteImages && /^\s*(https?:)?\/\//i.test(srcStr)) {
+        if (!remoteImages && isRemoteImage(srcStr)) {
           // Not a link: a linked badge already sits inside one.
           return (
             <span className="md-image-remote" title={srcStr}>

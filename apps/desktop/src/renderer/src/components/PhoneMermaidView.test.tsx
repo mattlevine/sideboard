@@ -55,6 +55,8 @@ describe('phone diagram view', () => {
     expect(web.onShouldStartLoadWithRequest({ url: 'about:blank' })).toBe(true);
     expect(web.onShouldStartLoadWithRequest({ url: `${web.source.baseUrl}/`, navigationType: 'other' })).toBe(true);
     expect(web.source.html).toContain("securityLevel: 'strict'");
+    // Keep with the desktop's mermaid: older releases carry published XSS advisories.
+    expect(web.source.html).toContain('/npm/mermaid@11.17.2/');
     expect(web.setSupportMultipleWindows).toBe(false);
     expect(seen.openURL).not.toHaveBeenCalled();
   });

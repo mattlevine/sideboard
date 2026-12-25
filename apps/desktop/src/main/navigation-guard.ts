@@ -93,9 +93,13 @@ export function guardWebContents(contents: GuardedContents, options: NavigationG
   });
 }
 
-/** What the main window loads; `createWindow` and the guard share it so they cannot drift. */
-export function appPageUrl(mainDir: string): string {
-  return process.env.ELECTRON_RENDERER_URL || pathToFileURL(join(mainDir, '../renderer/index.html')).href;
+/**
+ * What the main window loads; `createWindow` and the guard share it so they cannot drift.
+ * A packaged app ignores the dev-server variable: nothing in the environment redirects it.
+ */
+export function appPageUrl(mainDir: string, packaged: boolean): string {
+  const devServer = packaged ? undefined : process.env.ELECTRON_RENDERER_URL;
+  return devServer || pathToFileURL(join(mainDir, '../renderer/index.html')).href;
 }
 
 /** Call before the first window: covers every webContents the app creates. */

@@ -1,7 +1,8 @@
 import { pathToFileURL } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   allowWebBrowsing,
+  appPageUrl,
   externalWebUrl,
   guardWebContents,
   isAppPage,
@@ -109,5 +110,15 @@ describe('url helpers', () => {
   it('matches a packaged page however its path is escaped', () => {
     expect(isAppPage(APP.replace('%20', ' '), APP)).toBe(true);
     expect(isAppPage('https://example.com/index.html', APP)).toBe(false);
+  });
+});
+
+describe('appPageUrl', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('follows the dev server only when not packaged', () => {
+    vi.stubEnv('ELECTRON_RENDERER_URL', 'https://elsewhere.example/');
+    expect(appPageUrl('/app/out/main', false)).toBe('https://elsewhere.example/');
+    expect(appPageUrl('/app/out/main', true)).toBe(pathToFileURL('/app/out/renderer/index.html').href);
   });
 });

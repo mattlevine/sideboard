@@ -137,6 +137,12 @@ export function EmbeddedTerminal({
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
             cursorBlink: true,
             theme: xtermTheme(),
+            // OSC 8 links. xterm's own handler uses `window.open()`, which the app denies.
+            linkHandler: {
+              activate: (_event, uri) => {
+                if (/^https?:/i.test(uri)) void window.sideboard.openExternal(uri);
+              },
+            },
           });
           const fit = new FitAddon();
           term.loadAddon(fit);
