@@ -11,7 +11,7 @@ Product words follow [glossary.md](glossary.md). Related: [architecture.md](arch
 **The person's direction, 2026-12-24; design only.** "the idea for sideboard is that agents, orchestrators and workspaces are neither local or cloud, the chats and workspaces are mirrors and the tooling changes per interface. The cloud really only leads when the makebook is offline".
 
 - **A workspace and a chat exist once.** The Mac has a copy and, with a cloud host, the person's cloud has one. Neither is a "local" or a "cloud" kind.
-- **The Mac leads whenever it is online.** The cloud leads only when it is not. One side writes at a time.
+- **A Mac leads a workspace while it is online:** the one the person last worked on it from. The cloud leads only when that Mac is offline. One side writes at a time.
 - **What an agent can do depends on where it is running at that moment.** Mac-only work waits.
 - **With no cloud host, nothing changes** and nothing is sent.
 
@@ -144,7 +144,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T12j | Archive deletes a transcript that no device kept | **S2** | The volume is deleted only after a device's durable receipt of the chat record |
 | T13 | The two copies of a branch overwrite each other's commits | **F14** | Neither side force-pushes. A pre-push check refuses a push whose remote head is not an ancestor of the pushed commit (§20.4). Diverged commits are kept on a second branch (§25.1) |
 | T13c | A PR's text, a repo file or a web page carries prompt injection from one side to the other | **Accepted**, as any repo content (adversary 1) | §26.9 |
-| T19–T19d | What mirroring adds: everything up to the cloud, and cloud-written code, files and sessions back to the Mac | **F12**, **F14**, **F15**, **F11** | §26.9 |
+| T19–T19e | What mirroring adds: everything up to the cloud, and cloud-written code, files and sessions back to the Mac | **F12**, **F14**, **F15**, **F11** | §26.9 |
 | T14 | Mirrored history and memory, which quote work and any printed secret, are read from the cloud host or the Fly account | **F12** | Encrypted like the vault; the person is told before the first upload; Lock and Remove delete the cloud copy. **Accepted:** whoever controls the Fly account or the host can read it (T19) |
 | T14a | The Mac and the cloud both act as the Lead | **F11** | One lease with a rising number; the host refuses an old one; actions recorded before Sideboard's tools act; with the Mac silent the cloud holds risky actions. **Accepted:** a shell command cut off by sleep, and what an offline Mac does with its own internet access |
 | T14b | Text planted in something the cloud side read reaches the Mac's Lead through the shared history or memory, and it acts with its shell and files | **F11** | The cloud side has no call into the Mac; cloud text is labeled; memory changes made there show with Undo. **Accepted** |
@@ -4206,7 +4206,7 @@ The agent never works around the run with flyctl, the CLI, a vendor dashboard or
 - **The host runs no git and reads no repo.** It stores bundles, session bytes and records, encrypted like the vault (§6.1), and passes them on.
 - **What is mirrored:** every open chat and workspace of every project the cloud can reach (the GitHub App is installed on its repo), once there is a host. Each project has one switch, **Keep on this Mac**: a privacy setting, off by default. On-by-default is to confirm, because it sends all of it up. Archiving removes the cloud copy.
 - **Not mirrored:** a Cowboy chat's files (it works in the main checkout, which other workspaces branch from), and a project with no GitHub repo the cloud can clone. Their chats and names are mirrored; only the Mac runs them.
-- **One home Mac.** A second Mac with the same account is not designed.
+- **More than one Mac:** §25.8.
 
 ### 25.1 Files
 
@@ -4364,42 +4364,71 @@ Tested on macOS against a fake model server, with scratch config directories. **
 
 **Privacy.** A session file holds everything the agent read, secrets printed by a command, and excerpts of the Mac's global instructions and memory. The person is told before the first upload.
 
-### 25.3 Which side leads, and a turn cut off
+### 25.3 Which side leads, and frequent disconnects
 
-**One lease for the Mac**, on the cloud host, with a number that rises at each handover. The Mac renews it every 30 seconds and it expires after 90. The host refuses anything carrying an old number.
+**Going offline is the normal case.** The person: "My macbooks go offline a lot as I carry them around". So takeover is **automatic**, and the Mac makes that safe by stopping itself first.
 
-- **The Mac holds it:** it runs every turn, and messages from the phone go to it.
-- **Released:** the Mac quit, or its sleep notice got through (best effort; not verified on a shut lid). The cloud leads as the Mac would.
-- **Silent:** the lease ran out. The host cannot tell a closed Mac from an open one with no network, so the cloud leads with risky actions held (below).
-- **The cloud starts a turn only when something asks:** a message, an answer, a wake, or a cut-off turn to continue. The Mac leaving starts nothing else.
-- **The Mac returns:** idle chats move at once. A running cloud turn finishes, shown live on the Mac, and the chat moves when it ends; **Move here now** stops it. So the Mac leads within one turn. Before the Mac runs anything in a workspace it applies the cloud's files and session (§25.1, §25.2).
+**Leading is per workspace** (its chats share one checkout): one Mac or the cloud, recorded on the cloud host with a number that rises at each handover. The host refuses anything carrying an old number. Each Mac sends one heartbeat for all the workspaces it leads.
 
-**A turn cut off.**
+**The Mac fences itself.** A watchdog, a process of its own, sends the heartbeat and owns the timer, so a crashed or hung app does not leave agents running. When it has had no answer for **3 minutes**, counted from when the last answered heartbeat was sent, it **pauses** the turns the cloud could continue. The host takes them over after **5 minutes** without a heartbeat, counted from when the last one arrived. The Mac's clock therefore always runs out first. Only elapsed time is compared, never one machine's clock with another's.
 
-| Case | What happens |
+- **Pausing means the whole process tree**, and Sideboard's own detached jobs. Claude and Codex both run commands in process groups of their own: signalling only the CLI's group left the command running (tested).
+- **On the sleep notice it pauses at once**, then tells the host it has stopped. A Mac that wakes finds its turns still paused.
+- **On reconnect it sends a heartbeat first.** Only if the host answers with the same number does anything resume. Otherwise the paused turn is ended and recorded as cut off, and the Mac takes the cloud's history and files (§25.1's merge for anything it had not sent).
+- **The host takes over by itself only from a Mac whose watchdog has registered.** From any other, the chat shows **Continue here**.
+
+**Timings** (proposed; the 5 minutes is a setting, with the pause 2 minutes before it):
+
+| What happens | Mac | Cloud | The person sees |
+|---|---|---|---|
+| A drop under 3 minutes (tunnel, Wi-Fi change) | Carries on; the CLI retries its request | Nothing | Mac: "Reconnecting". Phone: "Mac offline 1 min" |
+| 3 to 5 minutes | Turns paused | Waits | "Paused: can't reach your cloud. It continues there at 14:07." Back in time, it resumes where it was |
+| Over 5 minutes | Still paused | Continues the cut-off turn | "Running in your cloud" |
+| Lid shut, notice sent | Paused; says it has stopped | Continues after **2 minutes** | Opened within 2 minutes, nothing moved |
+| Quit | Ends turns, releases | Continues at once | "Running in your cloud" |
+| Offline with nothing running | Nothing | Nothing: it starts only when something asks (a message, an answer, a wake) | Nothing changes |
+| Back online while a cloud turn runs | Shows it live | Finishes the turn, then hands back once the Mac has been connected 30 s. **Move here now** stops it | "Running in your cloud" until then |
+
+So a short drop never moves anything, and a chat never moves in the middle of a turn that is running. A message sent from the phone during the first 5 minutes waits, with the time it will run.
+
+**Not fenced, so not taken over:** a turn the cloud could not continue. A project kept on this Mac, a harness not yet shipped in the cloud (§27.3), a model served by the Mac itself, or a turn that is using a Mac-only tool. It keeps running on the Mac, offline or not, and the chat says why it stays.
+
+**At an offline Mac.** With no network at all, a cloud model cannot answer anyway. Where only the cloud is out of reach, the banner offers **Keep working here**: the turn resumes, but the Mac cannot tell the host, so the cloud may continue the same turn too. Both histories are then kept (below). A message typed on the offline Mac runs there, with the same warning.
+
+**If the host is the one that is cut off,** its 5 minutes do not run: they count only while it is connected to the relay, and start again after a restart. A Mac that reaches the relay and is told the host is away does not pause. **If the relay itself is down, every Mac pauses its turns** and needs **Keep working here**.
+
+**What still gets past the fence.**
+
+| Gets past | Why |
 |---|---|
-| Released with a turn running | The Mac ends the turn, sends what it has, releases. **The cloud continues it by itself** |
-| Silent with a turn running | **Nothing restarts.** The chat says "Cut off on your Mac at 14:05" with **Continue here**; a new message also continues it. The Mac may still be running it |
-| The cloud's turn stopped (Move here now, a machine stop) | The same, the other way round |
-| The Mac wakes with a turn still in memory | Ended on the sleep notice if it got through, and a hook checks the lease before every tool call (to verify on each harness) |
+| A process that detached itself: a daemon, a Docker container, a `launchd` job | It left the tree |
+| A request already sent: a push, a merge, a message, an API call, a deploy or CI run elsewhere, a tool running on a vendor's servers (Brightsy's) | Nothing on the Mac can recall it |
+| A moment after waking, if the sleep notice was missed | Processes run again before the watchdog does. The timer must count time asleep; which Node clock does on macOS is **not verified** |
+| The watchdog itself being killed | The app then ends the turns. If both die, the turns run on, with only the harness's before-each-tool hook, where it has one (to verify on each), to stop them |
+| The person: a terminal, an editor, **Keep working here** | Theirs |
+| An older Sideboard with no watchdog | Never taken over by itself |
 
-- **A command is never replayed.** The next turn is told where and when the last stopped, that the copy it has may be behind what really happened, to check before repeating anything that pushes, merges, sends or deploys, and which processes ended.
+Wall-clock differences between the machines do not matter. A pause counts against a command's own timeout, so a command paused for long may be ended when it resumes (not tested).
+
+**Tested 2026-12-24** with a fake model server, Claude 2.1.358 and Codex 0.180.0 on macOS: paused for about 10 s during a command, or during a model reply whose connection the server then dropped, both resumed and finished. Longer pauses, real models and the other harnesses were not tested.
+
+**Is automatic takeover then safe?** Safe to continue the work: the cloud has its own copy of the files and session, and the worst case is two lines of work that are merged. **It is not exactly-once for anything outside the checkout.** So these stay:
+- **A command is never replayed.** The next turn is told where and when the last stopped, that its copy may be behind what really happened, to check before repeating anything that pushes, merges, sends or deploys, and which processes ended.
 - **Running things do not move:** tests, dev servers, background tasks, subagents and waits end with their side.
-- **Sideboard's own tools** record what they are about to do on the host first and refuse to repeat it until checked: a send or a new workspace by its receipt, a merge or push against GitHub, a comment or post by looking for it. What cannot be checked goes to the person.
-- **The limit:** for a shell command the record shows it started, not whether it took effect. Checking it is the model's judgment.
+- **Sideboard's own tools** record what they are about to do on the host first and refuse to repeat it until checked: a send or a new workspace by its receipt, a merge or push against GitHub, a comment or post by looking for it. What cannot be checked goes to the person. For a shell command the record shows it started, not whether it took effect.
 
-**With the Mac silent, these wait for the person,** who gets them on the phone: merge or Land; push; opening, closing, reviewing or commenting on a PR or issue; posting outside Sideboard; any MCP tool not declared read-only; deploy, publish or release; archiving, deleting or discarding work; creating anything that costs money. The host enforces only what goes through it: connector calls at the broker, and pushes and PRs by giving the turn a read-only GitHub token (to verify with §16's GitHub half). **A shell is not covered.** With the web open (§2.5) and keys in env, it can post, deploy or publish while the Mac is silent, and a personal GitHub token can go round through another server.
+**After a silent takeover a short list waits for the person,** on the phone: merge or Land; deploy, publish or release; deleting, archiving or discarding work; anything that costs money; posting, commenting or messaging outside Sideboard; any MCP tool not declared read-only. **A push that is not forced, and opening a PR, go ahead**: GitHub refuses a second copy of either. That narrows the list approved earlier, which held both, so that carrying a Mac around does not mean tapping all day. **To confirm.** After a sleep notice or a quit, nothing waits except what was sent and never confirmed. The host enforces only what goes through it (connector calls, and GitHub through its token). **A shell is not covered:** with the web open (§2.5) and keys in env, it can post or deploy.
 
-**Queued for the Mac.** What only the Mac can do is left for it, as two kinds of item and nothing else (no tool calls, commands or settings):
+**Queued for the Mac.** What only a Mac can do is left for it, as two kinds of item and nothing else (no tool calls, commands or settings):
 
 | Item | What it is | On return |
 |---|---|---|
 | The person's own message | Their words, with their device signature, which the Mac checks | Runs without asking, once. One older than 24 hours asks first |
 | A note from a cloud turn | A short line about something to do | Waits in Needs you. **Nothing starts until the person taps Run** |
 
-**Mac open but with no network.** Both sides may work. The Mac keeps answering the person with its own tools. The cloud, seeing only silence, holds risky actions. On reconnect the two histories are kept whole, each headed with where and when, never interleaved; files and branches follow §25.1; actions both sides took on the same thing are listed. Nothing is undone by itself.
+**Two histories.** After **Keep working here**, both are kept whole, each headed with where and when, never interleaved; files and branches follow §25.1; actions both sides took on the same thing are listed. Nothing is undone by itself.
 
-**Caps.** At `max_running` (3 by default) further continuations wait in line. A budget stop stops the cloud, and the phone says so.
+**Caps and cost.** Each takeover wakes a workspace machine and bills while it works. At `max_running` (3 by default) further continuations wait in line. A budget stop stops the cloud, and the phone says so.
 
 ### 25.4 Repo settings in a cloud workspace
 
@@ -4436,7 +4465,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 ### 25.6 What the person sees
 
 - **One list.** No This Mac | Cloud toggle, no Where menu item, no Local or Cloud grouping, and no separate Cloud workspaces section in Needs you: a question from a cloud turn is on its chat like any other.
-- A chat the cloud is leading says **Running in your cloud**, and after a handback, **files as of 14:05** where it matters.
+- A chat says where it is running when that is not this Mac: **Running in your cloud**, or the other Mac's name, and after a handback, **files as of 14:05** where it matters.
 - `create_workspace` takes no `host`.
 - **Keep on this Mac** is in the project's settings. With no host, none of this shows and nothing changes.
 - A workspace started from the phone while the Mac was off appears in the list when it returns, and the Mac builds its worktree from the mirror.
@@ -4487,6 +4516,35 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 | C10 | The chat | Read, send, Stop and answer with the Mac off; opening wakes nothing; an offline message arrives once |
 | C11 | Create from the phone | With the Mac off, each shipped harness starts and gets the first message once; on return the Mac builds the worktree and sets the spend limit |
 | C12 | Questions in Needs you | Appear and count with the Mac off; an answer reaches the turn; a second device sees who answered |
+
+### 25.8 More than one Mac
+
+The person wrote "macbooks". Any number of the person's Macs mirror through the one cloud host. Design only; nothing here is built.
+
+**Joining.** Each Mac is its own client with its own key. The first one deployed the stack. Another is added from a Mac already in: it shows a code, and the person approves it there, as phones are added. The approval says what a Mac can do that a phone cannot: run agents and hold the work. Removing a Mac, or Lock, ends its access, and it deletes its mirror stores when it next connects.
+
+**The same work on each.** A project is matched by its GitHub repository, whatever folder it is in. Each Mac builds its own worktree from the mirror the first time the person opens the workspace there. A project with no GitHub repo stays on its own Mac.
+
+**Which leads.** Per workspace (§25.3), and it **follows the person**:
+- Sending a message, pressing Run or **Work here** on a Mac takes the lead there, at once if the workspace is idle.
+- If a turn is running on another Mac or in the cloud, the message queues there. **Move here now** stops it and moves. If the other Mac is offline, the new one waits out the same 5 minutes the cloud does, or **Take it now anyway**, with the warning that both may then work.
+- **Automatic takeover goes only to the cloud, never to another Mac.** A second MacBook may be in a bag; the cloud is always there. Another Mac leads only when the person acts on it. **To confirm.**
+
+**What mirrors, and how.** Everything goes through the host; Macs do not talk to each other.
+
+| | To a Mac that is not leading |
+|---|---|
+| Chat list, records, messages, questions | Always |
+| Files and agent session | When the workspace is opened or taken there, and kept current while it is open |
+| Env files | Each Mac keeps its own. A difference is never overwritten; the Mac taking the lead asks which to use |
+
+- **One current snapshot per workspace on the host.** A sender names the snapshot it built on. One built on an old base does not replace the current one: it is kept beside it, as "from MacBook Air, offline", and the leader merges it (§25.1). Where the same lines changed, the receiving Mac's stay in its tree and the other's are saved under `.context/mirror/`. If both committed, the incoming commits go to `<branch>-<machine>`.
+- Edits the person makes on a Mac that is not leading are kept, and merged the same way when it takes the lead.
+- Session files resume across the CLI versions tested (§25.2). Harness sign-ins are each Mac's own; the cloud's are the host's.
+
+**Mac-only tools are those of the Mac that leads:** computer use, Chrome, the iOS simulator, macOS builds, local MCP servers, `localhost`, files outside the checkout. Each Mac reports which it has. A task that needs one the leader lacks names the Mac that has it, with **Run on MacBook Pro**, which waits until that Mac is online. The cloud has none of them.
+
+**Once only.** Schedules and wakes are mirrored; the host grants each firing to one leader, and a Mac that is offline does not fire for a mirrored chat. There is one mirrored Lead, led like any chat by where the person writes from. When a second Mac joins, its old Lead chats stay as ordinary chats. A workspace that goes away is removed from every Mac (§25.1, R2).
 
 ## 26. The cloud side (2026-12-24)
 
@@ -4541,7 +4599,7 @@ Kept as they were:
 | claude.ai account connectors | A `setup-token` cannot "fetch claude.ai connectors" (§22) |
 | Cowboy, a project with no GitHub repo, and a harness whose slice has not shipped | §25, §27.3 |
 | The person's VPN and local network; SSH, database and other ports, UDP, and URLs with a bare IP address | The proxy carries HTTP and HTTPS by name, and private addresses are blocked (§2.5) |
-| With the Mac silent, risky actions | §25.3 |
+| After a silent takeover, merging, deploying, deleting, spending and posting | §25.3 |
 
 **The agent is told, not left to fail.** A Mac-only tool is not offered on the cloud side; the first turn after the move names what is gone; the agent says what is waiting and can leave a note for the Mac (§25.3). Work the cloud machine attempts anyway fails as it would on any Linux box.
 
@@ -4554,7 +4612,8 @@ Kept as they were:
 | F15 | **Session mirror** (§25.2) and the chat record: append-only upload, install, `--cd`, the fallback | With the fake model server, Claude and Codex (the others in H1 to H5): resume across paths and pinned versions both ways; a changed prefix is refused; diverged sessions are not merged; a failed resume seeds from history. Runs in CI |
 | F12 | **The mirror store on the host** and the one list (was: the offline directory) | With a fake host and the Mac stopped, the phone lists and reads every mirrored chat; a project kept on this Mac sends nothing (canary); nothing is readable on the host's disk; archive and Lock delete; with no host, nothing is sent |
 | F2 | Sideboard tools, asks, permission prompts, attention | As before: each raises Needs you and the answer continues the turn; the agent cannot answer them |
-| F11 | **Who leads**, every chat (was: the Lead only) | With a fake host. Quit and sleep continue a cut turn; silence waits for **Continue here**; an interrupted merge, send or post is not repeated; with the Mac cut off from the host, the cloud refuses every risky action; histories join once; returning applies files and session before anything runs |
+| F11 | **Who leads**, per workspace, every chat (was: the Lead only): the watchdog, pause and resume, automatic takeover | With a fake host. A drop under 3 minutes moves nothing; at 3 the whole process tree is paused and at 5 the cloud continues; the Mac never resumes on an old number; a crashed app is still fenced; a host that was cut off itself takes nothing over; sleep and quit continue; an interrupted merge, send or post is not repeated; histories join once; returning applies files and session before anything runs |
+| F18 | **A second Mac** (§25.8) | Added only with approval on an enrolled Mac; one leader per workspace; a stale snapshot never replaces the current one; an offline Mac's work is merged, not lost; a Mac-only tool names the Mac that has it; removal reaches every Mac |
 | F16 | Same agent both sides: instructions, memory, skills, compaction, playbook, brief | The same chat moved twice keeps its instructions and compacts; no hook or settings file is sent |
 | F17 | Schedules and follow-ups with the Mac off | Each fires once, on one side |
 | F3, F4, F6, F9 | The phone's composer; the cloud Lead's send, stop, wait and review; Proof and Done-when; push | As their §26.2 rows |
@@ -4566,7 +4625,7 @@ Kept as they were:
 | H0–H5 | Every other harness | §27.3 |
 | M2, SL2, SL3, S4 (GitHub), S5 | As designed. S5's review takes in §26.9 | Their own |
 
-**Order.** F14 and F15 first, side by side (with H0, §27.3): they need no cloud and prove the two hard mechanisms. Then **C8, F12, C9, C10**: the person can see everything from the phone with the Mac off. Then F2, C4, C5, then **F11**, which is the point of the model, with C2, C11, C12. Then H1, H2, H4, H3, H5 (§27.3), F16, F9, F3, F4, F6, F5, F17, C6. Open web egress (§2.5) is a separate change, already under way. SL2, SL3, M2 and #688 go on alongside and must be in before F11. S5 before the person turns mirroring on for real work, with one real run in which the Mac sleeps partway through a turn and the work comes back.
+**Order.** F14 and F15 first, side by side (with H0, §27.3): they need no cloud and prove the two hard mechanisms. Then **C8, F12, C9, C10**: the person can see everything from the phone with the Mac off. Then F2, C4, C5, then **F11**, which is the point of the model, with C2, C11, C12. Then F18 (F11 already records the leader per workspace), H1, H2, H4, H3, H5 (§27.3), F16, F9, F3, F4, F6, F5, F17, C6. Open web egress (§2.5) is a separate change, already under way. SL2, SL3, M2 and #688 go on alongside and must be in before F11. S5 before the person turns mirroring on for real work, with one real run in which the Mac sleeps partway through a turn and the work comes back.
 
 **What the model removes, and what is wasted.**
 
@@ -4648,7 +4707,8 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 | **T19b** The cloud agent writes into its own session file, which the Mac's CLI then loads | Append-only: it cannot change what was there; permission mode comes from Sideboard's launch, not the file | It can append invented turns, including a fake "the person said". Treat it as repo content |
 | **T19c** A compromised cloud host sends the Mac invented files or session bytes | The Mac applies only appends and snapshots chained from ones it knows; held paths; T19a's limits | **A compromised host can now put code on the Mac.** Before the mirror it could not. Signing by the workspace machine does not help, since the host builds that machine |
 | **T4** (§2.2) Planted text sends out what a cloud turn can read, mirrored files included | Private addresses blocked; every host audited; vendor revocation | **Accepted (decided 2026-12-24):** the web is open |
-| **T19d** Two sides write at once | The lease (§25.3); divergence is kept, not merged | A silent Mac and the cloud can both act on what is not risky |
+| **T19d** Two sides write at once | The lease and the Mac's own pause (§25.3); divergence is kept and merged | What gets past the fence (§25.3); a silent Mac and the cloud can both act on what is not risky |
+| **T19e** Someone adds their own Mac to the stack, and gets the work and the sign-ins' use | Approval with a matching code on an enrolled Mac; listed with Remove; Lock | A Mac already in can add another |
 
 ## 27. Every supported harness (2026-12-24)
 
