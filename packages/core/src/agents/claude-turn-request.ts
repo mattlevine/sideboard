@@ -17,6 +17,8 @@ export type ClaudeTurnRequest = {
    */
   mcpConfigFile?: string;
   allowedTools: string[];
+  /** The repository's permission rules as `--settings` JSON (repo-permission-rules.ts). */
+  settings?: string;
   agentRpc: AgentRpcConnect;
   isolateClaudeAiMcp?: boolean;
 };

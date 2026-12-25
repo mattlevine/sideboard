@@ -163,6 +163,32 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     expect(m.host.store.allAsks()).toHaveLength(2);
   });
 
+  it('claude: the repository\u2019s .sideboard/settings.toml rules ask and deny, even under full autonomy', async () => {
+    const { m } = await cloudMachine('claude', 'full');
+    const checkout = join(m.dir, 'checkout');
+    mkdirSync(join(checkout, '.sideboard'), { recursive: true });
+    writeFileSync(join(checkout, '.sideboard', 'settings.toml'), '[permissions]\nask = ["Bash(touch ask-me*)"]\ndeny = ["Bash(touch never*)"]\n');
+
+    await send(m, 'p', 'FAKE-TOOL: touch ask-me');
+    const ask = await openAsk(m, 'p');
+    expect(ask.content).toMatchObject({ kind: 'permission', tool: 'Bash' });
+    expect(existsSync(join(checkout, 'ask-me'))).toBe(false);
+    expect((await answerWorkspaceAsk(mac, m.workspaceId, 'p', ask.askId, 'Allow')).view).toBe('applied');
+    await done(m, 'p');
+    expect(existsSync(join(checkout, 'ask-me'))).toBe(true);
+
+    await send(m, 'n', 'FAKE-TOOL: touch never-made');
+    await done(m, 'n');
+    expect(existsSync(join(checkout, 'never-made'))).toBe(false);
+    expect(m.host.store.allAsks()).toHaveLength(1);
+
+    // Rules that cannot be read stop the turn; it does not run without them.
+    writeFileSync(join(checkout, '.sideboard', 'settings.toml'), '[permissions]\ndeny = "Bash(touch never*)"\n');
+    await send(m, 'x', 'FAKE-TOOL: touch never-made');
+    await waitFor(() => turns(m, 'x').length === 1 && turns(m, 'x')[0]!.state !== 'running' && m.host.runningTurns() === 0, 'the turn refused');
+    expect(existsSync(join(checkout, 'never-made'))).toBe(false);
+  });
+
   it('claude: in Plan mode present_plan and ExitPlanMode wait for a signed approval', async () => {
     const { m } = await cloudMachine('claude');
     await send(m, 'a', call('mcp__sideboard__present_plan', { title: 'Tidy', content: '1. sweep' }), { planMode: true });
@@ -192,6 +218,22 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     await waitFor(() => m.host.runningTurns() === 0, 'stopped');
     expect(m.host.store.ask(ask.askId)!.state).toBe('withdrawn');
     expect((await answerWorkspaceAsk(mac, m.workspaceId, 's', ask.askId, 'Apple')).view).toBe('refused');
+  });
+
+  it('codex: an approved plan is implemented in the same turn, with write access it did not have while planning', async () => {
+    const { m } = await cloudMachine('codex', 'full');
+    mkdirSync(join(m.dir, 'checkout'), { recursive: true });
+    const made = join(m.dir, 'checkout', 'implemented');
+    await send(m, 'p', `${call('mcp__sideboard__present_plan', { content: '1. make the file' })}\nFAKE-ON-APPROVAL: touch implemented`, { planMode: true });
+    const presented = await openAsk(m, 'p');
+    expect(presented.content).toMatchObject({ kind: 'plan' });
+    expect(existsSync(made)).toBe(false);
+    expect((await answerWorkspaceAsk(mac, m.workspaceId, 'p', presented.askId, 'Approve')).view).toBe('applied');
+    await waitFor(() => existsSync(made), `the plan carried out\n${transcript(m, 'p').slice(-3000)}`);
+    await done(m, 'p');
+    // One turn, one message from the person, one reply: nothing was queued for later.
+    expect(turns(m, 'p')).toHaveLength(1);
+    expect(m.host.store.chat('p')!.queue).toEqual([]);
   });
 
   it('codex: ask_user waits, and a signed answer continues the same turn', async () => {

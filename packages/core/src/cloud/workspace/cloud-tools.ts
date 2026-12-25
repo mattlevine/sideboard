@@ -98,7 +98,7 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
       return text(
         ctx.buildsInThisTurn
           ? `${decided.message} Call ExitPlanMode, then implement it.`
-          : `${decided.message} This turn cannot change files. End it now: you will be asked to implement the plan in the next message.`,
+          : `${decided.message} You cannot change files yet: end your reply now. You are resumed in this same turn to implement it.`,
       );
     },
   );

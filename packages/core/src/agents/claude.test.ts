@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -109,6 +109,15 @@ describe('claudeAdapter.buildTurn', () => {
     expect(cmd.args[cmd.args.indexOf('--permission-mode') + 1]).toBe('plan');
     const allowed = allowedOf(cmd.args);
     expect(allowed).toContain('mcp__sideboard__present_plan');
+  });
+
+  it('passes the checkout’s .sideboard/settings.toml permission rules to a local turn', async () => {
+    const worktreePath = join(dataDir, 'wt');
+    mkdirSync(join(worktreePath, '.sideboard'), { recursive: true });
+    writeFileSync(join(worktreePath, '.sideboard', 'settings.toml'), '[permissions]\ndeny = ["Bash(rm -rf:*)"]\n');
+    const cmd = await claudeAdapter.buildTurn({ ...baseThread, worktreePath }, { prompt: 'hi' });
+    expect(cmd.args[cmd.args.indexOf('--settings') + 1]).toBe('{"permissions":{"ask":[],"deny":["Bash(rm -rf:*)"]}}');
+    expect((await claudeAdapter.buildTurn(baseThread, { prompt: 'hi' })).args).not.toContain('--settings');
   });
 
   it('passes prompt as plain -p arg without stream-json input format', async () => {

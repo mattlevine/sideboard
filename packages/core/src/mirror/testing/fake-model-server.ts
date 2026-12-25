@@ -126,7 +126,8 @@ export interface FakeToolCall {
  * `FAKE-TOOL: <shell command>` (Bash), `FAKE-WRITE: <file path>` (Write),
  * `FAKE-EDIT: <file path>` (Edit: the file's `one` becomes `ONE`, so the file must hold that word),
  * `FAKE-MCP: ping` (the `ping` tool of the `stub` MCP server, `mcp-stub.cjs`),
- * `FAKE-CALL: <tool> <json input>` (any tool by the CLI's name for it) and
+ * `FAKE-CALL: <tool> <json input>` (any tool by the CLI's name for it),
+ * `FAKE-ON-APPROVAL: <shell command>` (run when a later message approves a plan) and
  * `FAKE-AGENT: <prompt>` (a subagent). When the tool's result comes back the
  * model answers `tool done`, so `lastIsToolResult` means no call. Returns
  * null when the turn asks for none.
@@ -134,7 +135,8 @@ export interface FakeToolCall {
 export function fakeToolCall(turns: FakeTurn[], lastIsToolResult: boolean): FakeToolCall | null {
   if (lastIsToolResult) return null;
   const last = [...turns].reverse().find((t) => t.role === 'user')?.text ?? '';
-  const command = /FAKE-TOOL:\s*(.+)/.exec(last)?.[1]?.trim();
+  const onApproval = /approve the plan/i.test(last) ? turns.map((t) => (t.role === 'user' ? /FAKE-ON-APPROVAL:\s*(.+)/.exec(t.text)?.[1] : undefined)).find(Boolean) : undefined;
+  const command = onApproval?.trim() ?? /FAKE-TOOL:\s*(.+)/.exec(last)?.[1]?.trim();
   if (command) return { name: 'Bash', input: { command, description: 'fake tool call' } };
   const file = /FAKE-WRITE:\s*(\S+)/.exec(last)?.[1];
   if (file) return { name: 'Write', input: { file_path: file, content: 'written by the fake model\n' } };

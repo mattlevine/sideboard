@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { permissionMode } from '../../agents/types.js';
 import type { Thread } from '../../types/thread.js';
+import { IMPLEMENT_PLAN } from './answered.js';
 import type { AgentProcess } from './agent-spawner.js';
 import type { AskDesk } from './ask-desk.js';
 import { ASK_HOLD_MS } from './ask-desk.js';
@@ -30,6 +31,8 @@ export type LaunchTools = {
   directive: string;
   /** Claude: the process with its permission channel answered; the prompt goes to it here, not on the command line. */
   control?: (proc: AgentProcess, prompt: string) => AgentProcess;
+  /** Codex: what to resume the session with, once, when a plan was approved in this launch. */
+  followUp?: () => string | null;
   close(): void;
 };
 
@@ -101,6 +104,7 @@ export class CloudTurnTools implements TurnTools {
     const codex = thread.agent === 'codex';
     const buildMode = permissionMode({ ...thread, planMode: false }).claude;
     let approved = false;
+    let next: string | null = null;
     const ctx: CloudToolsContext = {
       desk: this.deps.desk,
       chatId,
@@ -108,8 +112,9 @@ export class CloudTurnTools implements TurnTools {
       buildMode,
       planApproved: () => approved,
       approvedPlan: () => {
-        // Codex's sandbox was set when the turn started, so this turn stays read-only.
+        // Codex's sandbox was set when its process started: the turn resumes its session in a second one.
         approved = !codex;
+        if (codex) next = IMPLEMENT_PLAN;
         this.deps.leavePlanMode(chatId);
       },
       buildsInThisTurn: !codex,
@@ -120,7 +125,12 @@ export class CloudTurnTools implements TurnTools {
     if (codex) {
       const at = 'mcp_servers.sideboard';
       const args = [`${at}.url=${JSON.stringify(url)}`, `${at}.env_http_headers={ "Authorization" = "${BEARER_ENV}" }`, `${at}.default_tools_approval_mode="approve"`, `${at}.startup_timeout_sec=60`, `${at}.tool_timeout_sec=${TOOL_WAIT_MS / 1000}`, `shell_environment_policy.set.${BEARER_ENV}=""`];
-      return { ...shared, mcpArgs: args.flatMap((a) => ['-c', a]), mcpNames: ['sideboard'], env: { [BEARER_ENV]: `Bearer ${bearer}` } };
+      const followUp = () => {
+        const prompt = next;
+        next = null;
+        return prompt;
+      };
+      return { ...shared, mcpArgs: args.flatMap((a) => ['-c', a]), mcpNames: ['sideboard'], env: { [BEARER_ENV]: `Bearer ${bearer}` }, followUp };
     }
     // The bearer rides the env: the command line is readable by every process of the agent's user.
     const config = { mcpServers: { sideboard: { type: 'http', url, headers: { Authorization: `\${${BEARER_ENV}}` }, timeout: TOOL_WAIT_MS } } };

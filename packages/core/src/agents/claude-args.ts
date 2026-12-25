@@ -19,6 +19,8 @@ export function claudeCliArgs(o: {
   mcpArgs: string[];
   chrome: boolean;
   allowedTools: string[];
+  /** The repository's permission rules (repo-permission-rules.ts). */
+  settings?: string | undefined;
   model: string | null | undefined;
   effort: ThinkingEffort;
   sessionId: string | null;
@@ -35,6 +37,7 @@ export function claudeCliArgs(o: {
     ...(o.mode === 'bypassPermissions' ? ['--dangerously-skip-permissions'] : []),
   ];
   if (o.systemPrompt) args.push('--append-system-prompt', o.systemPrompt);
+  if (o.settings) args.push('--settings', o.settings);
   args.push(...o.mcpArgs);
   if (o.chrome) args.push('--chrome');
   if (o.channel) args.push('--input-format', 'stream-json', '--permission-prompt-tool', 'stdio');

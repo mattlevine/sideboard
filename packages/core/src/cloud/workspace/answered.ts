@@ -18,10 +18,12 @@ export function listedQuestion(header: string, options: string[]): TurnAsk {
   return { kind: 'question', questions: [{ question: header.slice(0, 200), options: options.slice(0, 8).map((o) => ({ label: o.slice(0, 60) })) }], other: options.length === 0 };
 }
 
+export const IMPLEMENT_PLAN = 'I approve the plan. Implement it now.';
+
 /** The message that carries an answer to a turn that is no longer waiting for it. */
 export function continuationText(ask: TurnAsk, answer: TurnAnswer): string | null {
   const note = answer.note ? ` ${answer.note}` : '';
-  if (ask.kind === 'plan') return answer.decision === 'allow' ? 'I approve the plan. Implement it now.' : `Keep planning.${note}`;
+  if (ask.kind === 'plan') return answer.decision === 'allow' ? IMPLEMENT_PLAN : `Keep planning.${note}`;
   if (ask.kind !== 'question') return null;
   if (answer.decision === 'deny') return `I dismissed your question.${note}`;
   return `My answer to your question:\n${ask.questions.map((q, i) => `- ${q.question} → ${answer.values?.[i] ?? ''}`).join('\n')}`;

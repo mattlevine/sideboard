@@ -4547,7 +4547,7 @@ Wall-clock differences between the machines do not matter. A pause counts agains
 
 ### 25.4 Repo settings in a cloud workspace
 
-**Today:** nothing on a workspace machine reads `.sideboard/settings.toml`. After the clone, the next thing is the first turn.
+**Today:** of `.sideboard/settings.toml`, a workspace machine reads only the permission rules (§26.1). After the clone, the next thing is the first turn.
 
 The machine reads the settings file in its checkout (`.sideboard/`, else `.conductor/`, as on the Mac), which now includes the Mac's uncommitted edits to it. It does not inherit from a main checkout or read `settings.local.toml`, and `worktree.shared_directories` is ignored.
 
@@ -4787,18 +4787,26 @@ Nothing a cloud turn calls runs anything on the Mac: the tool server is in the w
 
 **Where it shows.** The Mac's Needs you list shows the whole ask (every question, the command behind a permission prompt, the plan) and counts it in the badge. The phone does the same from the cloud host with the Mac off. **Not built:** a push notification with the Mac off (F9), a typed "Other" answer on either card (a message takes the question back and is read instead), and a cloud chat pane on the Mac (C2).
 
-**Plan mode.** A turn in Plan mode is read-only and `present_plan` and `ExitPlanMode` wait for the person. Claude implements an approved plan in the same turn; Codex's turn cannot change files, so it implements in the next one, which the workspace queues. The `send` operation takes `planMode`, for a chat that moves here in Plan mode (F11). **Creating** a cloud workspace in Plan mode is still refused (`CLOUD_NO_PLAN`).
+**Plan mode.** A turn in Plan mode is read-only and `present_plan` and `ExitPlanMode` wait for the person. An approved plan is carried out in the same turn. Claude leaves plan mode and goes on. Codex fixes its sandbox when its process starts, so the read-only process ends and the launch resumes its session in a second one that can write (`workspace/continued-process.ts`): one turn, one reply, and Stop ends either. A Mac chat starts a new turn for this. An approval that arrives after the turn stopped waiting is the chat's next message, for both. The `send` operation takes `planMode`, for a chat that moves here in Plan mode (F11). **Creating** a cloud workspace in Plan mode is still refused (`CLOUD_NO_PLAN`).
 
-**Permission rules.** `.sideboard/settings.toml` holds no permission rules, on the Mac or here. The rules that apply are Claude's own `permissions.ask` and `permissions.deny` in the checkout's `.claude/settings.json`, which the CLI reads itself on both sides. A test runs both against the real CLI.
+**Permission rules.** A repository sets them in `.sideboard/settings.toml`, in Claude's rule syntax:
+
+```toml
+[permissions]
+ask = ["Bash(git push:*)"]
+deny = ["Bash(rm -rf:*)", "Read(./secrets/**)"]
+```
+
+A local chat and a cloud chat read the file in their own checkout (`agents/repo-permission-rules.ts`) and pass it to Claude as `--settings`, so `deny` blocks and `ask` prompts on both sides, full autonomy included. There is no `allow`: a committed file only narrows. Rules that cannot be read (bad TOML that mentions permissions, a wrong type, a file the agent cannot read) stop the turn with a message. In a workspace the file is read by a process running as `agent`, so the runner still reads nothing in the checkout. `.sideboard/settings.local.toml`, a main checkout's copy and `.conductor/` are not read for rules. **Claude only:** Codex shows no prompts on either side and takes no rules. Claude's own `permissions.ask` and `deny` in `.claude/settings.json` apply as well. This is a guardrail and not a boundary: an agent that can edit the checkout can edit the file, and the change counts from the next turn.
 
 **Limits.**
 
 - A signed answer lasts 10 minutes and names the host's boot, so one that reaches the workspace later, or after the host restarts, is refused and the person answers again.
 - The cloud host builds the workspace machines, so a compromised host could pin a different owner on a new volume. It can also forge a message (never an answer), which takes back a question.
-- An agent on the Mac with a shell can read the Mac's device key, as it can for every other signed approval.
+- **The Mac's own key is not protected from a Mac agent with a shell.** The device key is sealed with the vault key that the CLI and the app share, so anything running as the person can open it, and so could sign an answer, or any other approval. Sealing it for the app alone would not stop a determined agent (it can run code as the app, or drive its window) and would break `sideboard cloud recover`. Closing it needs a separate approval key that asks for the person's presence (Touch ID or password) on each signature, used by every signed approval. That is its own slice and is not built.
 - The workspace protocol number did not change. A workspace with this code under an older host gets no device list and refuses every answer until the host is deployed again.
 
-**Checked by** `cloud/cloud-asks.test.ts` (stand-in harness: forged signatures, holds, Stop, restart, the second device) and `cloud/cloud-ask-cli.test.ts` (the pinned `claude` and `codex` against the fake model server; CI's `session-resume` job). **Not checked on a real Sprite or Fly machine.**
+**Checked by** `cloud/cloud-asks.test.ts` (stand-in harness: forged signatures, holds, Stop, restart, the second device), `cloud/workspace/continued-process.test.ts`, `agents/repo-permission-rules.test.ts` and `cloud/cloud-ask-cli.test.ts` (the pinned `claude` and `codex` against the fake model server, the Codex plan and the repository's rules included; CI's `session-resume` job). **Not checked on a real Sprite or Fly machine.**
 
 ### 26.2 What must match
 

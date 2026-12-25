@@ -37,6 +37,7 @@ export function isolatedClaudeTurn(thread: Thread, input: AgentTurnInput, launch
       // Strict, as on the Mac: the repo's own .mcp.json servers are not loaded.
       mcpArgs: [...launch.mcpArgs, '--strict-mcp-config'],
       chrome: false,
+      settings: launch.settings,
       allowedTools: [...BASE_ALLOWED_TOOLS, ...mcpAllowToolsFromNames(launch.mcpNames)],
       model: thread.model,
       effort: thread.effort ?? (thread.fast ? 'low' : 'high'),
