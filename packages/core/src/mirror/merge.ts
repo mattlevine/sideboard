@@ -60,11 +60,14 @@ export async function mergeTrees(
   for (const p of delTheirs) if (modOurs.has(p)) conflicts.push(p);
   const mergedEntries = new Map((await lsTree(store, merged)).map((e) => [e.path, e]));
   const carried: { path: string; tree: string }[] = [];
+  // A path both sides added was not carried there from anywhere: it is a conflict, and the winner's version stands.
+  const added = (cs: typeof oursChanges) => new Set(cs.filter((c) => c.status === 'A').map((c) => c.path));
+  const [addOurs, addTheirs] = [added(oursChanges), added(theirChanges)];
   for (const [cs, tree] of [[oursChanges, ours], [theirChanges, theirs]] as const) {
     const side = new Map((await lsTree(store, tree)).map((e) => [e.path, e]));
     for (const c of cs) {
       const got = mergedEntries.get(c.path);
-      if (c.status === 'A' && got && got.sha !== side.get(c.path)?.sha) carried.push({ path: c.path, tree });
+      if (c.status === 'A' && !(addOurs.has(c.path) && addTheirs.has(c.path)) && got && got.sha !== side.get(c.path)?.sha) carried.push({ path: c.path, tree });
     }
   }
   const held = (await heldAmong(store, theirChanges, allowHeld, theirs, hooksDirs)).map((h) => h.path);

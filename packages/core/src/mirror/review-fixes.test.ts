@@ -85,17 +85,17 @@ describe('acknowledgements', () => {
     if (!snap.ok) throw new Error(snap.detail);
     const store = { gitDir: storeDir('mac') };
     // Nothing sent yet: nothing can be acknowledged, not the newest snapshot and not the base.
-    expect(await acknowledge(storeDir('mac'), snap.snapshot.id)).toBe(false);
+    expect(await acknowledge(storeDir('mac'), snap.snapshot.id, [], false)).toBe(false);
     const bundle = await createBundles(co, snap.snapshot, { storePath: storeDir('mac'), outDir: join(world.dir, 'out') });
-    expect(await acknowledge(storeDir('mac'), bundle.header.prerequisite.id)).toBe(false);
-    expect(await acknowledge(storeDir('mac'), 'f'.repeat(40))).toBe(false);
+    expect(await acknowledge(storeDir('mac'), bundle.header.prerequisite.id, [], false)).toBe(false);
+    expect(await acknowledge(storeDir('mac'), 'f'.repeat(40), [], false)).toBe(false);
     expect(await readRef(store, REFS.base)).toBeNull();
     // A newer snapshot that was never sent cannot be acknowledged either.
     put(world.mac, 'a.txt', 'two\n');
     const newer = await takeSnapshot(co, { storePath: storeDir('mac') });
     if (!newer.ok) throw new Error(newer.detail);
-    expect(await acknowledge(storeDir('mac'), newer.snapshot.id)).toBe(false);
-    expect(await acknowledge(storeDir('mac'), snap.snapshot.id)).toBe(true);
+    expect(await acknowledge(storeDir('mac'), newer.snapshot.id, [], false)).toBe(false);
+    expect(await acknowledge(storeDir('mac'), snap.snapshot.id, [], false)).toBe(true);
     expect(await readRef(store, REFS.base)).toBe(snap.snapshot.id);
   });
 
