@@ -21,6 +21,8 @@ const MANAGER_FILES = [
 
 const PATHISH =
   /(?:\.{0,2}\/)?[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*(?:\/[A-Za-z0-9_.@+-]+)+|\.\/[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*|[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*\.(?:sh|bash|zsh|js|mjs|cjs|ts|py|rb|pl|ps1)\b/g;
+/** `cd dir && ./name`, `cd dir; name.sh`. */
+const CD_THEN = /\bcd\s+([A-Za-z0-9_@+.\/-]+)\s*(?:&&|;)\s*(\.\/[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*|[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*\.(?:sh|bash|zsh|js|mjs|cjs|ts|py|rb|pl|ps1)\b)/g;
 /** `sh precommit`, `bash -e scripts/x`, `source env`. */
 const INTERPRETED = /\b(?:sh|bash|zsh|source)\s+(?:-[A-Za-z]+\s+)*["']?([A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*(?:\/[A-Za-z0-9_.@+-]+)*)/g;
 
@@ -42,12 +44,16 @@ function listFiles(dir: string, depth: number): string[] {
 export function pathsIn(text: string): string[] {
   const clean = text
     .replace(/(^|\s)#.*$/gm, '$1')
+    // `"$ROOT"/scripts/x` and `"$(git rev-parse --show-toplevel)"/scripts/x` are the same path once the quotes are off.
+    .replace(/["']/g, '')
     .replace(/\$\{[^}]*\}\//g, '')
     .replace(/\$\([^)]*\)\//g, '')
     .replace(/\$[A-Za-z_][A-Za-z0-9_]*\//g, '');
   const out = new Set<string>();
   for (const m of clean.matchAll(PATHISH)) out.add(m[0]);
   for (const m of clean.matchAll(INTERPRETED)) if (m[1]) out.add(m[1]);
+  // `cd scripts && ./check.sh`: the script is in the folder that was entered.
+  for (const m of clean.matchAll(CD_THEN)) if (m[1] && m[2]) out.add(`${m[1].replace(/^\.\//, '').replace(/\/+$/, '')}/${m[2].replace(/^\.\//, '')}`);
   return [...out];
 }
 

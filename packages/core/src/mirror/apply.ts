@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isSha, type GitCtx } from './git.js';
 import { heldReason, type HeldPath, type HeldReason } from './held.js';
@@ -169,6 +170,8 @@ async function readBase(store: GitCtx): Promise<Snap | null> {
 }
 
 const ZERO = '0'.repeat(40);
+/** In the store, so it goes with the workspace: the snapshot whose stopped merge or rebase this side did not take. */
+const UNSHARED = 'unshared';
 
 async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'undo'): Promise<ApplyResult> {
   if (opts.turnRunning?.()) return { status: 'deferred', reason: 'turn-running' };
@@ -223,7 +226,10 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
         writeHeldRecord(opts.storePath, []);
         return { status: 'up-to-date', ack: incoming.id, kept: [] };
       }
-      if (baseSnap && incoming.id === baseSnap.id && heldBefore.length === 0 && dismissed.length === 0) return { status: 'up-to-date', ack: incoming.id, kept: [] };
+      // A snapshot whose stopped merge or rebase was not taken is never "already up to date", whatever the base says.
+      const marker = join(opts.storePath, UNSHARED);
+      const unshared = existsSync(marker) && readFileSync(marker, 'utf8') === incoming.id;
+      if (!unshared && baseSnap && incoming.id === baseSnap.id && heldBefore.length === 0 && dismissed.length === 0) return { status: 'up-to-date', ack: incoming.id, kept: [] };
     }
     if (opts.turnRunning?.()) return { status: 'deferred', reason: 'turn-running' };
 
@@ -281,7 +287,10 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
           const savedAs = prefer === 'mine' ? await saveCopy(co, store, incoming.work, p, peer) : await saveCopy(co, store, mine.work, p, 'local');
           conflicts.push({ path: p, savedAs });
         }
-        const ff = incoming.manifest.head && (await isAncestor(project, mine.manifest.head, incoming.manifest.head));
+        // A branch moves forward only to the same branch's newer commits: not to a detached HEAD, or another branch's, where the
+        // sender happens to be ahead (that would take this side's branch to commits that are not on it).
+        const ff = incoming.manifest.head && mine.manifest.branch !== null && incoming.manifest.branch === mine.manifest.branch
+          && (await isAncestor(project, mine.manifest.head, incoming.manifest.head));
         target = {
           work: await substitutePaths(store, w.tree, mine.work, keepOwn),
           staged: await substitutePaths(store, s.tree, mine.staged, keepOwn),
@@ -362,13 +371,17 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     // The shared snapshot moves on whatever is held: held paths are read against it as this side's own, so later
     // edits are no false conflicts. The acknowledgement says which paths were kept, so the sender reads this
     // side's version of them as no change instead of as a delete or a revert.
-    // Not when a stopped merge or rebase was held: that snapshot is not one both sides hold, and a repeat of it must
-    // not read as already taken (it would be acknowledged, and handing back would wipe the sender's operation).
+    // A stopped merge or rebase that was held, or left uninstalled, makes this a snapshot the two sides do not share: no
+    // acknowledgement, or handing back would wipe the sender's operation.
     const incomingOp = incoming.manifest.stateFiles.length > 0 || incoming.manifest.unmerged.length > 0;
     const sameOp = JSON.stringify([mine.manifest.op, mine.manifest.stateFiles]) === JSON.stringify([incoming.manifest.op, incoming.manifest.stateFiles]);
     // Held, or left alone because this side kept its own files (a merge of two changed sides installs no git state).
     const gitStateHeld = held.some((h) => h.reason === 'git-state') || (target.state === 'keep' && incomingOp && !sameOp);
-    if (!gitStateHeld) await setRef(store, REFS.base, incoming.id);
+    // The shared snapshot moves on regardless: this side has the files, and against an older one they would look like its own
+    // edits and overwrite the other side's later work. What was not shared is remembered instead, in the store.
+    await setRef(store, REFS.base, incoming.id);
+    if (gitStateHeld) writeFileSync(join(opts.storePath, UNSHARED), incoming.id);
+    else rmSync(join(opts.storePath, UNSHARED), { force: true });
     if (peerKept.length) writePeerKept(opts.storePath, peerKeptLeft);
     kept = [...kept, ...(await keptItems(store, mine, heldPaths.map((h) => h.path)))];
     return {
