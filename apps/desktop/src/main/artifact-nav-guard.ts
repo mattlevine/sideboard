@@ -45,7 +45,8 @@ export function injectArtifactNavigationGuard(html: string): string {
     }
     var ext = externalHref(href);
     if (ext) {
-      try { parent.postMessage({ type: MSG, url: ext }, '*'); } catch (e) {}
+      // The pane opens it only if the browser vouches for a click in this frame.
+      try { parent.postMessage({ type: MSG, url: ext }, { targetOrigin: '*', includeUserActivation: true }); } catch (e) {}
     }
   }
   document.addEventListener(

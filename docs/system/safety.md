@@ -73,6 +73,7 @@ Every cloud behavior hangs off this Mac having a host (`packages/core/src/cloud/
 - `about:` navigations load no URL, so `will-navigate` never sees them. The preload cancels them (`preload/navigation-lock.ts`); a window with the bridge needs that preload.
 - The page's `openExternal` takes `http`, `https` and `mailto` only. System Settings panes go through `openPrivacySettings` with a fixed pane id. Add a pane there, not a URL scheme.
 - A packaged app ignores `ELECTRON_RENDERER_URL`.
+- An artifact opens a link only after a click inside it: the pane trusts `event.userActivation`, which the browser sets, and nothing the artifact says (`lib/artifact-open-link.ts`).
 - Mermaid runs with `securityLevel: 'strict'` on the desktop and the phone, at the same version (`apps/mobile/mermaid-view.tsx` names it). The phone diagram view refuses navigation itself.
 - Markdown documents (file and artifact previews) do not fetch remote images. Images in diagram labels still load, as do images in chat and PR descriptions.
 

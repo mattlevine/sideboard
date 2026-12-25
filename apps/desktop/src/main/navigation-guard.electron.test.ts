@@ -3,23 +3,11 @@
  * cannot take the window (and its preload bridge) to another page.
  * Skipped where Electron cannot open a window, unless REQUIRE_ELECTRON_TEST=1.
  */
-import { execFile } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
-import { transformWithEsbuild } from 'vite';
+import { copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mermaidConfig } from '../renderer/src/lib/mermaid-config';
-
-const require = createRequire(import.meta.url);
-const run = promisify(execFile);
-
-const electronInstalled = existsSync(join(dirname(require.resolve('electron/package.json')), 'path.txt'));
-const canRun =
-  process.env.REQUIRE_ELECTRON_TEST === '1' ||
-  (electronInstalled && (process.platform !== 'linux' || Boolean(process.env.DISPLAY)));
+import { appCsp, canRunElectron, compiled, harnessDir, require, runElectron } from './testing/run-electron';
 
 const flow = (body: string) => `flowchart TD\n  ${body}`;
 
@@ -38,6 +26,8 @@ const CLICKS = {
     script: `document.getElementById('root').innerHTML = '<form action="about:blank"></form>';
       document.querySelector('#root form').submit(); 1`,
   },
+  mailLink: { chart: flow('A[Write to us]\n  click A href "mailto:a@example.com" _self') },
+  mailLinkBlank: { chart: flow('A[Write to us]\n  click A href "mailto:b@example.com" _blank') },
   windowOpen: { script: `window.open('ATTACKER/open'); 1` },
   form: {
     script: `document.getElementById('root').innerHTML = '<form action="ATTACKER/form"><button>Go</button></form>';
@@ -72,39 +62,27 @@ type Results = {
 const dirs: string[] = [];
 
 async function launch(guard: boolean, clicks: object, diagrams: object): Promise<Results> {
-  const dir = mkdtempSync(join(tmpdir(), 'sb-nav-'));
+  const dir = harnessDir();
   dirs.push(dir);
-  const source = readFileSync(join(__dirname, 'navigation-guard.ts'), 'utf8');
-  const { code } = await transformWithEsbuild(source, 'navigation-guard.ts', { loader: 'ts', format: 'esm' });
-  writeFileSync(join(dir, 'guard.mjs'), code);
+  const guardCode = await compiled('main/navigation-guard.ts', 'esm');
+  writeFileSync(join(dir, 'guard.mjs'), guardCode.replace('"./external-links"', '"./external-links.mjs"'));
+  writeFileSync(join(dir, 'external-links.mjs'), await compiled('main/external-links.ts', 'esm'));
   copyFileSync(join(__dirname, 'testing/navigation-harness.mjs'), join(dir, 'main.mjs'));
   copyFileSync(require.resolve('mermaid/dist/mermaid.min.js'), join(dir, 'mermaid.min.js'));
-  // The app's own CSP, so the test cannot pass on a stricter page than ships.
-  const csp = readFileSync(join(__dirname, '../renderer/index.html'), 'utf8').match(
-    /<meta\s+http-equiv="Content-Security-Policy"[\s\S]*?\/>/,
-  )![0];
   writeFileSync(
     join(dir, 'index.html'),
-    `<!doctype html><html><head>${csp}</head><body><div id="root"></div><script src="./mermaid.min.js"></script></body></html>`,
+    `<!doctype html><html><head>${appCsp()}</head><body><div id="root"></div><script src="./mermaid.min.js"></script></body></html>`,
   );
-  const lockSource = readFileSync(join(__dirname, '../preload/navigation-lock.ts'), 'utf8');
-  const lock = await transformWithEsbuild(lockSource, 'navigation-lock.ts', { loader: 'ts', format: 'cjs' });
-  writeFileSync(join(dir, 'lock.cjs'), lock.code);
+  writeFileSync(join(dir, 'lock.cjs'), await compiled('preload/navigation-lock.ts', 'cjs'));
   writeFileSync(
     join(dir, 'preload.cjs'),
     `${guard ? "require('./lock.cjs').lockAboutNavigation();" : ''}
     require('electron').contextBridge.exposeInMainWorld('sideboard', { ok: true });`,
   );
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'nav-harness', main: 'main.mjs' }));
-  writeFileSync(join(dir, 'job.json'), JSON.stringify({ guard, config: mermaidConfig('dark'), clicks, diagrams }));
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const flags = process.platform === 'linux' ? ['--no-sandbox'] : [];
-  await run(require('electron') as unknown as string, [...flags, dir], { env, timeout: 90_000 });
-  return JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8')) as Results;
+  return runElectron<Results>(dir, { guard, config: mermaidConfig('dark'), clicks, diagrams });
 }
 
-describe.skipIf(!canRun)('a diagram link in a real window', () => {
+describe.skipIf(!canRunElectron)('a diagram link in a real window', () => {
   let guarded: Results;
   let unguarded: Results;
 
@@ -133,12 +111,14 @@ describe.skipIf(!canRun)('a diagram link in a real window', () => {
     expect(click.windows).toBe(1);
   });
 
-  it('opens web links in the system browser, and nothing else', () => {
+  it('opens web and mail links outside, and nothing else', () => {
     const at = guarded.attacker;
     expect(guarded.clicks.clickHref!.opened).toEqual([`${at}/report`]);
     expect(guarded.clicks.anchorInLabel!.opened).toEqual([`${at}/label`]);
     expect(guarded.clicks.clickHrefBlank!.opened).toEqual([`${at}/blank`]);
     expect(guarded.clicks.windowOpen!.opened).toEqual([`${at}/open`]);
+    expect(guarded.clicks.mailLink!.opened).toEqual(['mailto:a@example.com']);
+    expect(guarded.clicks.mailLinkBlank!.opened).toEqual(['mailto:b@example.com']);
     expect(guarded.clicks.relativeFile!.opened).toEqual([]);
   });
 

@@ -13,31 +13,32 @@ let root: Root | null = null;
 afterEach(() => act(() => root?.unmount()));
 
 describe('a message asking the artifact pane to open a link', () => {
-  it('opens http, https and mailto, and nothing else', async () => {
+  it('opens a link only after a click in its own frame', async () => {
     const openExternal = vi.fn(async (_url: string) => {});
     (window as unknown as { sideboard: object }).sideboard = {
       openExternal,
+      // happy-dom logs that it loads no iframe page; the frame's window is stubbed below.
       publishArtifactPreview: async () => ({ url: 'sideboard-artifact://a/1' }),
       clearArtifactPreview: async () => {},
     };
     root = createRoot(document.body.appendChild(document.createElement('div')));
-    const artifact = { id: 'a', kind: 'text', title: 'A', content: 'x' } as never;
+    const artifact = { id: 'a', kind: 'html', title: 'A', content: '<p>x</p>' } as never;
     await act(async () => root!.render(createElement(ArtifactPane, { artifact, onClose: () => {} })));
+    await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
+    const frame = {};
+    Object.defineProperty(document.querySelector('iframe')!, 'contentWindow', { value: frame });
 
-    const post = (url: unknown) =>
-      window.dispatchEvent(new MessageEvent('message', { data: { type: 'sideboard-artifact-open-external', url } }));
-    for (const url of [
-      'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension',
-      'file:///Applications',
-      'vscode://file/x',
-      'javascript:alert(1)',
-      42,
-    ]) {
-      post(url);
-    }
+    const post = (url: string, clicked: boolean, source: object = frame) => {
+      const event = new MessageEvent('message', { data: { type: 'sideboard-artifact-open-external', url } });
+      Object.defineProperty(event, 'source', { value: source });
+      Object.defineProperty(event, 'userActivation', { value: { isActive: clicked } });
+      window.dispatchEvent(event);
+    };
+    post('https://example.com', false);
+    post('https://example.com', true, {});
+    post('x-apple.systempreferences:com.apple.preference', true);
     expect(openExternal).not.toHaveBeenCalled();
-    post(' https://example.com ');
-    post('mailto:a@example.com');
-    expect(openExternal.mock.calls).toEqual([['https://example.com'], ['mailto:a@example.com']]);
+    post('https://example.com', true);
+    expect(openExternal.mock.calls).toEqual([['https://example.com']]);
   });
 });
