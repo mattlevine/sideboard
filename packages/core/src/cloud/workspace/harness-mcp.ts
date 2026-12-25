@@ -1,8 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claudeRegisteredMcpLaunch, codexRegisteredMcpLaunch, mcpJsonEntries } from '../../agents/registered-mcp.js';
+import { claudeRegisteredMcpLaunch, codexRegisteredMcpLaunch, mcpJsonEntries, opencodeRegisteredMcp } from '../../agents/registered-mcp.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
+import { isCloudHarnessId } from '../harnesses.js';
 
 /**
  * One launch's MCP servers, in the shape each harness reads
@@ -13,6 +14,9 @@ import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
  *   directory (never the volume) and passed inline, because uid `agent`
  *   cannot read a file uid `sideboard` owns, and the config holds no value;
  * - Codex: `-c mcp_servers.…` overrides and `env_http_headers`;
+ * - OpenCode: `OPENCODE_CONFIG_CONTENT`, an inline config holding only these servers;
+ * - Copilot, Antigravity and Cursor take them in the runner's request (isolated-runner-turn.ts), Brightsy
+ *   through its own launch (H5): nothing here;
  * - anything else (the test recorder): `SIDEBOARD_MCP_JSON`, the mcp.json shape.
  */
 export function harnessMcp(harness: string, servers: ResolvedMcpServer[]): { args: string[]; env: Record<string, string>; names?: string[] } {
@@ -28,5 +32,7 @@ export function harnessMcp(harness: string, servers: ResolvedMcpServer[]): { arg
     }
   }
   if (harness === 'codex') return codexRegisteredMcpLaunch(servers, new Set());
+  if (harness === 'opencode') return { args: [], env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: opencodeRegisteredMcp(servers) }) }, names: servers.map((s) => s.name) };
+  if (isCloudHarnessId(harness)) return { args: [], env: {}, names: servers.map((s) => s.name) };
   return { args: [], env: { SIDEBOARD_MCP_JSON: JSON.stringify({ mcpServers: mcpJsonEntries(servers) }) } };
 }

@@ -66,13 +66,13 @@ describe('M1: a queued push', { timeout: 60_000 }, () => {
   /** An approved Mac whose push of `ids` was queued (and marked sent) but never reached the host, then the name went private. */
   async function queuePush(withKey: boolean) {
     saveMcpServer({ name: 'moving', scope: { kind: 'all' }, transport: 'http', url: 'https://moving.example.com/mcp', headers: [{ key: 'x-api-key', value: canary() }] });
-    if (withKey) saveEnvironmentPatch({ GH_TOKEN: canary() });
+    if (withKey) saveEnvironmentPatch({ REGISTRY_API_KEY: canary() });
     stack = await startCloudStack();
     const s = stack;
     updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
     const mac = await agent();
     expect((await mac.approve([])).ok).toBe(true);
-    const ids = [`mcp:${listMcpServers()[0]!.id}`, ...(withKey ? [mac.candidates().find((c) => c.key === 'GH_TOKEN')!.id] : [])];
+    const ids = [`mcp:${listMcpServers()[0]!.id}`, ...(withKey ? [mac.candidates().find((c) => c.key === 'REGISTRY_API_KEY')!.id] : [])];
     clientOf(mac).onTransmit = (_id, phase) => {
       if (phase === 'saved') throw new Error('lost before the write');
     };
@@ -87,21 +87,21 @@ describe('M1: a queued push', { timeout: 60_000 }, () => {
     const mac = await queuePush(true);
     await mac.syncSecrets();
     await until(() => queued(mac) === 0, 10_000, 'settled');
-    expect(vaulted()).toEqual(['GH_TOKEN']);
+    expect(vaulted()).toEqual(['REGISTRY_API_KEY']);
     expect(mac.candidates().some((c) => c.kind === 'mcp')).toBe(false);
   });
 
   it('does not send a server whose lookup fails, private before or not, and sends it once it resolves publicly', async () => {
     const mac = await queuePush(true);
     await mac.syncSecrets();
-    expect(vaulted()).toEqual(['GH_TOKEN']);
+    expect(vaulted()).toEqual(['REGISTRY_API_KEY']);
     // The private answer is followed by a resolver that does not answer.
     dns.moving = 'EAI_AGAIN';
     await mac.syncSecrets();
-    expect(vaulted()).toEqual(['GH_TOKEN']);
+    expect(vaulted()).toEqual(['REGISTRY_API_KEY']);
     dns.moving = '93.184.216.34';
     await mac.syncSecrets();
-    expect(vaulted()).toEqual(['GH_TOKEN', 'moving']);
+    expect(vaulted()).toEqual(['REGISTRY_API_KEY', 'moving']);
   });
 
   it('chosen while its name does not resolve, waits and goes when it does', async () => {

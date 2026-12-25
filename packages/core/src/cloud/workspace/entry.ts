@@ -124,10 +124,9 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
   return host;
 }
 
-/** uid `egress`: the stub on 127.0.0.53:53 and the proxy on 127.10.0.1:80/443, refusals audited through 8791. */
+/** uid `egress`: the stub on 127.0.0.53:53 and the proxy on 127.10.0.1:80/443, hosts reached and refused audited through 8791. */
 export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> {
   const { boot, pin, token, bootKey } = readBoot();
-  const allow = boot.egressAllow;
   const router = target(boot, pin, bootKey);
   const audit = new EgressAudit((batch) => postAudit(router, token, batch));
   const onDns = (d: DnsDecision) => {
@@ -142,12 +141,11 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
   // S4: written before the proxy listens. On Sprites the platform's CA stays in both files.
   const github = githubTls();
   writeGithubTrust(WORKSPACE_PATHS.github, github.ca, process.env.SIDEBOARD_WS_SPRITES === '1' ? { bundle: process.env.SSL_CERT_FILE, extra: process.env.NODE_EXTRA_CA_CERTS } : {});
-  const dns = await startStubDns({ host: STUB_V4, port: 53, allow: () => allow, onQuery: onDns });
+  const dns = await startStubDns({ host: STUB_V4, port: 53, onQuery: onDns });
   const proxy = await startSniProxy({
     listenHost: SENTINEL_V4,
     tlsPort: 443,
     httpPort: 80,
-    allow: () => allow,
     resolve: flyResolver(resolvers.length > 0 ? resolvers : undefined),
     router,
     machineToken: token,

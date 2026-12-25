@@ -1,3 +1,5 @@
+import type { ResolvedMcpServer } from '../store/mcp-servers.js';
+
 /**
  * Turn payload for agent CLIs.
  * `cachedPrefix` is stable context (instructions, conversation seed) sent before
@@ -41,6 +43,10 @@ export interface IsolatedLaunch {
   env: Record<string, string>;
   /** Directories Codex's sandbox may also write (the checkout's git directory). */
   writableRoots: string[];
+  /** The registered servers, for a harness that takes them in its request and not as flags (Cursor, ACP). */
+  servers?: ResolvedMcpServer[];
+  /** Where the image keeps core's runner scripts, if not where isolated-runner-turn.ts expects. */
+  runnerDir?: string;
 }
 
 export function normalizeTurnInput(

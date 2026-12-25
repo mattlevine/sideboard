@@ -1,7 +1,14 @@
 import { execa, type ExecaError } from 'execa';
 import { ensureAgentPath } from '../agents/path.js';
 import { stripNestedElectronEnv } from '../hook/nested-electron-env.js';
-import { githubAgentAuthReady, githubGhConfigEnv } from './github-agent-auth.js';
+import { isGithubBadCredentials, isGithubGitAuthError } from './gh-errors.js';
+import {
+  envUsesGithubCredentialStore,
+  githubAgentAuthReady,
+  githubGhConfigEnv,
+  readCachedGithubToken,
+  userGhConfigDir,
+} from './github-agent-auth.js';
 import { clearStaleIndexLocks, isIndexLockError } from './stale-lock.js';
 
 export async function run(
@@ -81,6 +88,9 @@ export async function git(
       prefix.push('-c', `${key}=${value}`);
     }
   }
+  // An auth header stands alone: with a credential helper still set, git would
+  // erase the stored copy when GitHub rejects the header.
+  if (opts?.config?.['http.extraHeader']) prefix.push('-c', 'credential.helper=');
   const gitArgs = ['--no-pager', ...prefix, ...args];
   const env = {
     // Never block forever on a credential/SSH prompt inside MCP / Electron.
@@ -95,7 +105,39 @@ export async function git(
     ...opts?.env,
   };
 
-  let result = await run('git', gitArgs, { cwd, reject: false, timeoutMs: opts?.timeoutMs, env });
+  const attempt = () => gitWithLockRecovery(gitArgs, cwd, env, opts?.timeoutMs);
+  // Explicit-header calls handle their own 401 (github-sign-in `gitWithGithubToken`).
+  const fromCopy =
+    !opts?.config?.['http.extraHeader'] &&
+    envUsesGithubCredentialStore({ ...process.env, ...env });
+  const used = fromCopy ? readCachedGithubToken() : null;
+  let result = await attempt();
+  if (fromCopy && result.exitCode !== 0 && isGithubGitAuthError(result.stderr)) {
+    const { retryRejectedGithubSignIn } = await import('./github-sign-in.js');
+    result = await retryRejectedGithubSignIn({
+      cwd,
+      used,
+      first: result,
+      again: attempt,
+      rejected: isGithubGitAuthError,
+    });
+  }
+
+  if ((opts?.reject ?? true) && result.exitCode !== 0) {
+    throw new Error(
+      `Command failed with exit code ${result.exitCode}: git ${gitArgs.join(' ')}\n${result.stderr}`,
+    );
+  }
+  return result;
+}
+
+async function gitWithLockRecovery(
+  gitArgs: string[],
+  cwd: string,
+  env: Record<string, string>,
+  timeoutMs: number | undefined,
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const result = await run('git', gitArgs, { cwd, reject: false, timeoutMs, env });
 
   // A crashed/OOM-killed git child (agent commit, Sideboard push/land) can leave
   // index.lock behind, which blocks every further git command — Sideboard's own
@@ -105,14 +147,8 @@ export async function git(
     const gitDirs = await resolveGitDirsForLockRecovery(cwd, env);
     const cleared = clearStaleIndexLocks(gitDirs);
     if (cleared.length > 0) {
-      result = await run('git', gitArgs, { cwd, reject: false, timeoutMs: opts?.timeoutMs, env });
+      return run('git', gitArgs, { cwd, reject: false, timeoutMs, env });
     }
-  }
-
-  if ((opts?.reject ?? true) && result.exitCode !== 0) {
-    throw new Error(
-      `Command failed with exit code ${result.exitCode}: git ${gitArgs.join(' ')}\n${result.stderr}`,
-    );
   }
   return result;
 }
@@ -139,23 +175,63 @@ export async function gh(
   cwd: string,
   opts?: { reject?: boolean; timeoutMs?: number },
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  return run('gh', args, {
-    cwd,
-    reject: opts?.reject,
-    timeoutMs: opts?.timeoutMs,
-    env: {
-      GH_PROMPT_DISABLED: '1',
-      GIT_TERMINAL_PROMPT: '0',
-      // Isolated hosts.yml uses git_protocol: https so `gh pr create` does not
-      // shell out over SSH when Settings → Git is SSH (ask_git in Electron).
-      ...(githubAgentAuthReady() ? githubGhConfigEnv() : {}),
-    },
-  });
+  const fromCopy = githubAgentAuthReady();
+  // Isolated hosts.yml uses git_protocol: https so `gh pr create` does not
+  // shell out over SSH when Settings → Git is SSH (ask_git in Electron).
+  const env = {
+    GH_PROMPT_DISABLED: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    ...(fromCopy ? githubGhConfigEnv() : {}),
+  };
+  let thrown: unknown;
+  const attempt = async () => {
+    thrown = undefined;
+    try {
+      return await run('gh', args, { cwd, reject: opts?.reject, timeoutMs: opts?.timeoutMs, env });
+    } catch (error) {
+      thrown = error;
+      const e = error as ExecaError;
+      return {
+        stdout: String(e.stdout ?? ''),
+        stderr: String(e.stderr ?? ''),
+        exitCode: e.exitCode ?? 1,
+      };
+    }
+  };
+  const used = fromCopy ? readCachedGithubToken() : null;
+  let result = await attempt();
+  if (fromCopy && result.exitCode !== 0 && isGithubBadCredentials(result.stderr)) {
+    const { retryRejectedGithubSignIn } = await import('./github-sign-in.js');
+    result = await retryRejectedGithubSignIn({
+      cwd,
+      used,
+      first: result,
+      again: attempt,
+      rejected: isGithubBadCredentials,
+    });
+    if (result.exitCode !== 0 && (opts?.reject ?? true)) {
+      throw new Error(
+        `Command failed with exit code ${result.exitCode}: gh ${args.join(' ')}\n${result.stderr}`,
+      );
+    }
+    return result;
+  }
+  if (thrown) throw thrown;
+  return result;
 }
 
-/** GitHub CLI token for non-interactive HTTPS git (GUI apps often lack SSH agent). */
+/**
+ * The person's real `gh` sign-in (their config dir / keyring), for HTTPS git.
+ * Never Sideboard's copy: reading that back kept a revoked token alive forever.
+ * May unlock the Keychain — spawns go through the memo in github-sign-in.
+ */
 export async function resolveGhAuthToken(cwd: string): Promise<string | null> {
-  const result = await gh(['auth', 'token'], cwd, { reject: false, timeoutMs: 8_000 });
+  const result = await run('gh', ['auth', 'token'], {
+    cwd,
+    reject: false,
+    timeoutMs: 8_000,
+    env: { GH_PROMPT_DISABLED: '1', GH_CONFIG_DIR: userGhConfigDir() },
+  });
   if (result.exitCode !== 0) return null;
   const token = result.stdout.trim();
   return token || null;

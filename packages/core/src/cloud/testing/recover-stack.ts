@@ -52,7 +52,7 @@ export async function plant(stack: CliStack, hostKey: string, labels: Record<str
     files: [
       { guestPath: WORKSPACE_PATHS.hostKey, rawValue: `${hostKey}\n` },
       { guestPath: WORKSPACE_PATHS.machineToken, rawValue: 'sbm_planted\n' },
-      { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify({ workspaceId, project: '/a', repo: '', branch: '', hostAddress: 'x', hostPort: 8791, stackProtocol: STACK_PROTOCOL, egressAllow: [], harness: 'claude' }) },
+      { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify({ workspaceId, project: '/a', repo: '', branch: '', hostAddress: 'x', hostPort: 8791, stackProtocol: STACK_PROTOCOL, harness: 'claude' }) },
     ],
     metadata: { [LABELS.stack]: 'matt', [LABELS.role]: 'workspace', [LABELS.workspace]: workspaceId, [LABELS.op]: 'op-planted', ...labels },
     env: {},

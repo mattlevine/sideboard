@@ -65,7 +65,6 @@ export function parseWorkspacesEnv(raw: string | undefined): WorkspacesEnv | nul
       idleStopMs: int(v.idleStopMs, 60_000, 24 * 3_600_000) ?? 15 * 60_000,
       hostAddress: str(v.hostAddress) ?? `${app.replace(/-workspaces$/, '')}-host.internal`,
       hostPort: ROUTER_PORT,
-      egressAllow: Array.isArray(v.egressAllow) ? v.egressAllow.filter((h): h is string => typeof h === 'string') : [],
       // Preview until S5: cloud-only keys, no snapshots, no suspend (§1).
       preview: true,
     },

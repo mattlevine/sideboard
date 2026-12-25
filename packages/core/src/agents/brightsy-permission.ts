@@ -45,8 +45,6 @@ export type BrightsyGate =
       blockedPath?: string;
       /** Each call asks: no "Allow this MCP", and an earlier one does not cover it. */
       everyCall?: boolean;
-      /** What the prompt is told the arguments are, when they must not be shown whole. */
-      shownArgs?: Record<string, unknown>;
     };
 
 const PLAN_BLOCKED = 'Plan mode is on, so this action stays blocked.';
@@ -57,11 +55,12 @@ const PLAN_UI_TOOLS = new Set(['ask_user', 'present_plan', 'present_artifact', '
 const allow: BrightsyGate = { kind: 'allow' };
 
 /**
- * Sideboard tools that run code, or change what later commands run. The prompt
- * does not show a tool's arguments, so what is being approved is written here,
- * first: the lists show only the start.
+ * Sideboard tools that run code. The prompt does not show a tool's arguments,
+ * so what is being approved is written here, first: the lists show only the
+ * start. `set_env` / `delete_env` ask in their own handler, for every agent
+ * (mcp/env-approval.ts): asking here too would ask twice.
  */
-function sideboardToolAsk(tool: string, args: Record<string, unknown>): BrightsyGate | null {
+function sideboardToolAsk(tool: string): BrightsyGate | null {
   // The Dev button runs what workspace files say, and those are written unasked.
   if (tool === 'run_dev_script') {
     return {
@@ -70,28 +69,7 @@ function sideboardToolAsk(tool: string, args: Record<string, unknown>): Brightsy
       everyCall: true,
     };
   }
-  // A variable like BASH_ENV makes a later `ls` run a file, in any project or agent.
-  if (tool !== 'set_env' && tool !== 'delete_env') return null;
-  const key = String(args.key ?? '');
-  const scope = args.scope === 'project' ? 'project' : 'account';
-  const value = tool === 'set_env' ? String(args.value ?? '') : '';
-  // An empty value deletes the key.
-  const what = value ? `${key} = ${maskedValue(value)}` : `Delete ${key}`;
-  const reach = scope === 'account' ? 'in every project' : 'in this project';
-  return {
-    kind: 'ask',
-    title: `Allow ${tool}: ${key} (${scope})?`,
-    description: `${what}\n\nThis changes the environment of later commands and agent turns ${reach}.`,
-    everyCall: true,
-    // Values are often keys: the prompt, Needs you, and the phone get only this.
-    shownArgs: { key, scope, ...(value ? { value: maskedValue(value) } : {}) },
-  };
-}
-
-/** A value's length, and its last four characters when that leaves most of it hidden. */
-export function maskedValue(value: string): string {
-  const size = `${value.length} character${value.length === 1 ? '' : 's'}`;
-  return value.length >= 16 ? `(${size}, ending ${value.slice(-4)})` : `(${size})`;
+  return null;
 }
 
 /** Writing these changes what git, Sideboard, an editor, or an agent runs later. */
@@ -135,7 +113,7 @@ export async function gateBrightsyTool(
         mcp.readonlyServer === true;
       return readable ? allow : { kind: 'deny', message: PLAN_BLOCKED };
     }
-    const guarded = mcp.source === 'sideboard' ? sideboardToolAsk(mcp.tool, args) : null;
+    const guarded = mcp.source === 'sideboard' ? sideboardToolAsk(mcp.tool) : null;
     if (guarded) return guarded;
     // Brightsy's own rule for its registry: ask unless the server is readonly.
     return mcp.source === 'user' && !mcp.readonlyServer ? { kind: 'ask' } : allow;
@@ -190,7 +168,7 @@ export async function authorizeBrightsyTool(
       threadId: opts.threadId,
       // An `mcp__server__` name would let the chat's "Allow this MCP" answer it unasked.
       toolName: gate.everyCall && call.mcp ? call.mcp.tool : call.name,
-      toolInput: gate.shownArgs ?? call.args,
+      toolInput: call.args,
       // No server here keeps "Allow this MCP", and an earlier grant, off this prompt.
       mcpServer: gate.everyCall ? undefined : call.mcp?.server,
       ...(opts.call ? { call: opts.call } : {}),

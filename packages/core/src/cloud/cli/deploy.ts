@@ -169,6 +169,7 @@ async function maybeWorkspaces(deps: CloudCliDeps, config: StackConfig, wanted: 
 
 export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitForApprovalMs?: number; workspaces?: boolean; hostEnv?: Record<string, string> } = {}): Promise<{ code: string; approved: boolean }> {
   const config = requireConfig(deps);
+  for (const note of config.notices) deps.out(note);
   await checkRelay(deps);
   const who = await deps.fly.whoami();
   if (!who.orgs.includes(config.fly.org)) throw new Error(`Your Fly login cannot use org "${config.fly.org}".`);

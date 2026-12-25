@@ -71,27 +71,27 @@ describe('the desktop client role (MacCloudAgent)', () => {
   });
 
   it('keeps a pushed key listed and revocable after its local copy is deleted (review of #626)', async () => {
-    saveEnvironmentPatch({ GH_TOKEN: canary() });
+    saveEnvironmentPatch({ REGISTRY_API_KEY: canary() });
     const s = await setup();
-    const candidate = agent!.candidates().find((c) => c.key === 'GH_TOKEN')!;
+    const candidate = agent!.candidates().find((c) => c.key === 'REGISTRY_API_KEY')!;
     expect((await agent!.approve([candidate.id], [candidate.id])).ok).toBe(true);
-    saveEnvironmentPatch({ GH_TOKEN: null });
-    expect(agent!.candidates().some((c) => c.key === 'GH_TOKEN')).toBe(false);
-    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, key: 'GH_TOKEN', project: '', version: 1, revoke: null, cloudOnly: true }]);
+    saveEnvironmentPatch({ REGISTRY_API_KEY: null });
+    expect(agent!.candidates().some((c) => c.key === 'REGISTRY_API_KEY')).toBe(false);
+    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, key: 'REGISTRY_API_KEY', project: '', version: 1, revoke: null, cloudOnly: true }]);
     expect(await agent!.revoke(candidate.id, 1)).toBe('revoked-on-host');
-    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, key: 'GH_TOKEN', revoke: 'revoked-on-host' }]);
+    expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, key: 'REGISTRY_API_KEY', revoke: 'revoked-on-host' }]);
     expect(s.host.state.revoked).toContain(`${candidate.id}@1`);
   });
 
   it('never syncs a revoked key back: a replacement added locally waits for a new approval (third review of #626)', async () => {
     const leaked = canary();
-    saveEnvironmentPatch({ GH_TOKEN: leaked });
+    saveEnvironmentPatch({ REGISTRY_API_KEY: leaked });
     const s = await setup();
-    const candidate = agent!.candidates().find((c) => c.key === 'GH_TOKEN')!;
+    const candidate = agent!.candidates().find((c) => c.key === 'REGISTRY_API_KEY')!;
     expect((await agent!.approve([candidate.id], [candidate.id])).ok).toBe(true);
     expect(await agent!.revoke(candidate.id, 1)).toBe('revoked-on-host');
     const replacement = canary();
-    saveEnvironmentPatch({ GH_TOKEN: replacement });
+    saveEnvironmentPatch({ REGISTRY_API_KEY: replacement });
     expect(await agent!.syncSecrets()).toEqual([]);
     expect(JSON.stringify(s.host.store.vault())).not.toContain(replacement);
     expect(agent!.cloudSecrets()).toMatchObject([{ id: candidate.id, version: 1, revoke: 'revoked-on-host' }]);

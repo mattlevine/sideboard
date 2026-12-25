@@ -7,6 +7,7 @@ import { archiveRead } from './archive-freeze.js';
 import { cloneArgv, needsClone } from './checkout.js';
 import { CloudChats } from './cloud-chats.js';
 import { waitForGithubTrust } from './github-ca.js';
+import type { CloudHarnessId } from '../harnesses.js';
 import type { HarnessCommand } from './harness-launch.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
 import { newId, WorkspaceStore, type Chat, type WsReceipt } from './workspace-store.js';
@@ -49,6 +50,8 @@ export type WorkspaceHostOptions = {
   /** The lease goes where the root watchdog reads it; this process cannot forge one (it is signed). */
   writeLease?: (lease: SignedLease) => void;
   harness?: HarnessCommand;
+  /** Tests: the harnesses that may run here; the shipped ones when unset (harnesses.ts). */
+  enabledHarnesses?: ReadonlySet<CloudHarnessId>;
   /** Base env for agent processes (PATH, HOME); never a credential. */
   baseEnv?: Record<string, string>;
   idleReportMs?: number;
@@ -92,6 +95,7 @@ export class WorkspaceHost {
         checkoutDir: opts.checkoutDir,
         spawner: opts.spawner,
         baseEnv: opts.baseEnv ?? {},
+        enabled: opts.enabledHarnesses,
         // Read at each launch: tests replace it on a running host.
         get harness() {
           return opts.harness;

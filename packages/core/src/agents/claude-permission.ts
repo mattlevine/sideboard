@@ -1,6 +1,7 @@
 import type { AgentRpcConnect } from '../agent-rpc/metadata.js';
 import { AgentRpcClient } from '../agent-rpc/client.js';
 import { isAskUserToolName } from '../plan/ask-user.js';
+import { isSideboardEnvWriteTool } from './env-mask.js';
 import {
   isClaudeAiConnectorMcp,
   mcpServerIdForPermission,
@@ -128,6 +129,11 @@ export async function claudePermissionResult(input: {
   }
   if (input.permissionMode === 'plan') {
     return deny('Plan mode is on, so this action stays blocked.');
+  }
+  // The handler asks with the value masked (mcp/env-approval.ts). Asking here
+  // would ask twice, and show the value.
+  if (isSideboardEnvWriteTool(input.toolName)) {
+    return { behavior: 'allow', decisionClassification: 'user_temporary' };
   }
   if (input.permissionMode === 'bypassPermissions' && !forcedByAskRule(input.options)) {
     const serverId = mcpServerIdForPermission(input.toolName, input.mcpServer);

@@ -13,17 +13,19 @@ import { existsSync, readFileSync } from 'node:fs';
  * - `inherits`: provider-independent host logic that S2's own table proves
  *   (s2-checks.mjs); the row says so instead of re-running it.
  * - `notBuilt`: not built by any Sprites slice, with the reason.
+ * - `remeasure`: the check's meaning changed after the fixture ran (open web egress), so its recorded pass
+ *   does not answer it: the row reads "partial (needs Sprites)" until the fixture runs again. Remove the flag then.
  */
 export const SP_CHECKS = {
   'S2-1': { owner: 'spb', local: [], sprites: 'from workspace A, workspace B has no address and no grant; private ranges fail (platform)' },
   'S2-2': { owner: 'spa', local: ['in-process half'], sprites: 'the host Sprite’s link, through the real grant, dialed from a real workspace Sprite' },
-  'S2-3': { owner: 'spb', local: [], sprites: '`_api.internal` and api.machines.dev under the platform policy, no `/.fly/api`' },
+  'S2-3': { owner: 'spb', local: [], sprites: '`_api.internal` under the open platform policy, no `/.fly/api`', remeasure: true },
   'S2-4': { owner: 'spb', local: ['in-process half'], inherits: 4 },
   'S2-5': { owner: 'spb', local: [], sprites: 'a probe Sprite without the stack’s label reaches neither the host’s link and URL nor any workspace' },
   'S2-6': { owner: 'spa', local: ['fake sprites'], sprites: 'the real fork, host and recovery tokens against a real org' },
   'S2-7': { owner: 'spa', local: ['fake sprites'], inherits: 7 },
-  'S2-8': { owner: 'spb', local: ['in-process half'], sprites: 'Node fetch through the real egress CA; `--resolve` to another address' },
-  'S2-9': { owner: 'spb', local: [], sprites: 'every resolver answered by the platform; uid separation on the stub' },
+  'S2-8': { owner: 'spb', local: ['in-process half'], sprites: 'Node fetch of any public host through the real egress CA; raw TCP dropped; `--resolve` to another address', remeasure: true },
+  'S2-9': { owner: 'spb', local: [], sprites: 'the stub answers every name itself and no other resolver answers; uid separation on the stub', remeasure: true },
   'S2-10': { owner: 'spb', local: ['in-process half'], sprites: 'nft on a real Sprite, and the guest’s 403 on the policy' },
   'S2-11': { owner: 'spa', local: [], inherits: 11 },
   'S2-12': { owner: 'spa', local: [], inherits: 12 },
@@ -73,7 +75,7 @@ export const SP_CHECKS = {
   'H-8': { owner: 'spc', local: [], sprites: 'the child’s isolation on the host Sprite, from its own root and cwd: only /dev and /tmp writable, the stacked /run read-only, /data, /.sprite and /etc/sideboard empty, no vault canary or host env readable, no control socket, standard /dev, its own pid namespace; DNS and the internet reachable, sprite.internal not' },
   'S4-1': { owner: 'spc', local: ['fake sprites'], sprites: 'the harness through a real Connector' },
   'S4-2': { owner: 'spc', local: ['fake sprites'] },
-  'S4-3': { owner: 'spc', local: ['fake sprites'] },
+  'S4-3': { owner: 'spc', notBuilt: 'there is no allowlist (§2.5) and S4’s secret hosts are not built; a Connector’s key never enters the Sprite (S4-1)' },
   'S4-4': { owner: 'spc', local: ['fake github'] },
   'S4-5': { owner: 'spc', local: ['fake sprites'] },
   'S4-6': { owner: 'spc', local: ['fake sprites'] },
@@ -122,6 +124,7 @@ export function spTable({ slice, byCheck, runFailed, results = SPRITES_RESULTS }
     else if (row.local.length > 0 && !haveHalves) result = passing.length ? 'INCOMPLETE' : 'MISSING';
     else if (row.inherits && row.local.length === 0) result = `inherited: S2 check ${row.inherits} (provider-independent host logic, s2-checks.mjs)`;
     // A row the fixture must answer and did not is missing, and fails like a failure (second review).
+    else if (row.remeasure && fixture?.sprites !== 'fail') result = 'partial (needs Sprites)';
     else if (row.sprites && fixture?.sprites !== 'pass') result = fixture?.sprites ? `FAIL on Sprites: ${cell(fixture.note)}` : 'MISSING on Sprites: no recorded fixture result';
     else result = row.inherits ? `pass (and S2 check ${row.inherits})` : 'pass';
     // Any failure, a recorded one on real Sprites included ("FAIL on Sprites: …"), fails the run.

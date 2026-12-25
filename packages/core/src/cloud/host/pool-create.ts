@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
 import { LABELS, WORKSPACE_SIZES, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { FlyMachine } from '../fly/fly-api.js';
-import { buildAllowlist } from '../workspace/egress-policy.js';
+import { cloudHarnessRefusal } from '../harnesses.js';
 import { isWorkspaceId, STACK_PROTOCOL, WORKSPACE_PATHS, type WorkspaceBoot } from '../workspace/wire.js';
 import { newMachineToken } from './launch-bearers.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -45,6 +45,9 @@ function newMode(pool: WorkspacePoolManager, spec: CreateSpec): KeptMode {
 
 export async function createOnce(pool: WorkspacePoolManager, opId: string, spec: CreateSpec, kept?: KeptMode): Promise<CreateResult> {
   const host = pool.host;
+  // A harness that has not shipped is refused here, whoever asked (H0). `command` is the image's test hook.
+  const refusal = spec.harness === 'command' ? null : cloudHarnessRefusal(spec.harness, pool.opts.enabledHarnesses);
+  if (refusal) return { state: 'refused', outcome: { reason: refusal } };
   const existing = host.machines.all().find((r) => r.createOpId === opId && r.state !== 'archived');
   if (existing?.machineId) return { state: 'applied', outcome: { workspaceId: existing.workspaceId, machineId: existing.machineId } };
   let prior: FlyMachine | null;
@@ -103,6 +106,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       createdAt: pool.now(),
       createOpId: opId,
       ...(kept ?? newMode(pool, spec)),
+      ...(spec.harness !== 'command' ? { harness: spec.harness } : {}),
       state: 'creating',
       taintMarker: null,
       lastActivity: null,
@@ -133,7 +137,6 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       // A project with no connector of its own still reaches the stack-wide ones (`''`, SP-d).
       ...((pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
       stackProtocol: STACK_PROTOCOL,
-      egressAllow: buildAllowlist(spec.harness, pool.config.egressAllow),
       harness: spec.harness,
     };
     const guest = WORKSPACE_SIZES[size as WorkspaceSize];
@@ -150,7 +153,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
         { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify(boot) },
       ],
       // Non-secret labels `deploy --recover` re-adopts from (§18.5).
-      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch, ...(row.autonomy ? { [LABELS.autonomy]: row.autonomy } : {}) },
+      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch, ...(row.autonomy ? { [LABELS.autonomy]: row.autonomy } : {}), ...(row.harness ? { [LABELS.harness]: row.harness } : {}) },
       env: { SIDEBOARD_PREVIEW: pool.config.preview ? '1' : '0' },
     });
     pool.noteState(machine.id, machine.state);

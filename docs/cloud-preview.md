@@ -94,7 +94,7 @@ Each App's private key is made for your cloud host and stays there. A workspace 
 
 A public repo reads without the App. Cloning a private repo, and any push, needs it.
 
-**No other GitHub credential works in the cloud.** A token of yours in a `.env` file or a key can sit in a workspace, but the cloud refuses any request to GitHub that carries it, so it cannot merge around your approval. The one thing this takes away: private GitHub Packages that your own token would install on the Mac do not install in the cloud.
+**A GitHub token of yours is left out of what this Mac sends.** The Mac leaves out `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_PAT*` and any value that looks like a GitHub token (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), whatever the key is called, from the keys you choose, the keys released to a launch and a remote MCP server's URL and headers. It names what it left out, by name only, in the approval. Your own token would work against GitHub from a workspace: with [the web open](#open-web-access) an agent can send it to any other server and merge without your approval. On a Fly Machines stack it can also reach GitHub directly under another name that points at GitHub's servers. On Sprites, the default, Fly's proxy refused that request when tried on one Sprite (2026-12-25). A token you commit to the repo or type into a chat is not scanned, and gets that far. Only the App's own token never enters a workspace, and the cloud still refuses any token when a request names a GitHub host. One more effect: private GitHub Packages that your own token would install on the Mac do not install in the cloud.
 
 **If you used an earlier preview with a `GH_TOKEN`:** revoke it under Settings → Remote → Cloud, and delete the token on GitHub.
 
@@ -119,15 +119,41 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 ## What to expect
 
 - **Cost.** The host is a Sprite that never sleeps: about $12–16 a month, mostly the memory it uses ([§21.24](system/self-hosted-cloud.md)). A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget, Needs you shows a notice from your cloud (Dismiss hides it on this Mac). At 100% the host stops every running workspace until the month turns, and Needs you says so. A per-workspace spend limit is set only from the Mac (above).
-- **Egress is an allowlist.** Workspaces reach GitHub, the model APIs and package registries, not the whole internet.
+- **Web access is open.** A cloud agent reaches any public website, as an agent on your Mac does, over HTTP and HTTPS, by name, on ports 80 and 443. There is no allowlist. Read [what that exposes](#open-web-access).
 
 ## What is enforced today
 
 - **The first approval comes from the Mac that deployed**, and only when the key matches byte for byte.
 - **MCP calls that change data ask you**: a tool you marked destructive, or one its server flags as destructive. Your answer is signed by this Mac or your phone, and covers that exact call once. That holds only while the project's setting is **Ask me** (the default). A project set to **Allow without asking** runs those calls with no answer. A tool the server does not flag, and you did not mark, never asks. Settings → Cloud lists the servers, their tools and each project's setting.
-- **GitHub is gated at the cloud host.** A workspace holds no GitHub token. It reaches its own repo only, and a merge needs your signed approval ([Connect GitHub](#connect-github)). Every refusal is in the cloud host's audit log; a flood of them is counted instead of listed.
+- **GitHub is gated at the cloud host.** A workspace holds no GitHub token of the App's. With it, the workspace reaches its own repo only, and a merge needs your signed approval ([Connect GitHub](#connect-github)). Every refusal is in the cloud host's audit log; a flood of them is counted instead of listed. A token of your own is left out of what this Mac sends, but one you commit or type into a chat is not scanned and gets round this ([above](#connect-github)).
 - **The audit log has a size limit.** The cloud host keeps the newest 128 MiB, several hundred thousand entries. Past that the oldest go, the log records how many and from when, and your Mac and phone keep what they had already pulled.
 - **The Anthropic and OpenAI keys never enter a workspace.** They are Connectors. Any other released key is in the agent's environment, where a prompt injection can read it.
+
+## Open web access
+
+Decided 2026-12-24: a cloud workspace can reach the public web by default.
+
+**What that exposes.** Text the agent reads can carry instructions: a README, an issue, a pull request comment, a web page, a tool result. An agent that follows one can now send **anything it can read** to **any server on the internet**:
+
+- every key released into the workspace, and the values in its environment;
+- any sign-in stored where the agent can read it;
+- your code, and the chat.
+
+The GitHub App's token never enters a workspace, so it cannot be sent. A GitHub token of your own is left out of what this Mac sends. One that gets in another way (a committed file, a chat) can be sent to another server, which can use it to get round the [merge approval](#connect-github). On a Fly Machines stack it can also be used on GitHub directly, under another name for GitHub's servers; on Sprites, Fly's proxy refused that when tried on one Sprite.
+
+**Fly and Sprites tokens are left out of what this Mac sends, and the cloud host refuses them.** The Fly and Sprites APIs are public hosts like any other now, and with such a token an agent could reach your cloud host, the keys it stores and your other workspaces. Left out: `FLY_API_TOKEN`, `FLY_ACCESS_TOKEN`, `SPRITES_TOKEN`, any name with `FLY` or `SPRITE` and `TOKEN` or `API_KEY` as whole parts (`FLY_API_TOKEN_STAGING`, `MY_FLY_TOKEN`, `FLY_API_KEY`), and any value that holds a long token starting `FlyV1`, `fm1_`, `fm2_` (also `fm2r_` and the like) or `fo1_`. The same name rule applies to GitHub (`MY_GITHUB_TOKEN`, `GITHUB_API_KEY`). A token cannot say which organization it is for, so one for another organization is left out too. The rest of your keys and `.env` files still go: the cloud agent can read them. The approval says which keys were left out, by name. A token that matches no name or shape, or sits in a source file, is not caught.
+
+No prompt asks you first, and the audit log shows the server's name, not what was sent. The Anthropic and OpenAI keys are Connectors and never enter the workspace, so they cannot be sent. Treat everything else in a cloud workspace as something that can leak: release only cloud-only keys you can revoke.
+
+**What is still blocked:**
+
+- private, link-local, loopback and cloud metadata addresses, and your stack's private network, by the workspace's own proxy, whatever name leads there (a public name that resolves to one is refused on every connection, and so is a redirect to one). On Sprites, Fly's own resolver and proxy refuse private answers too: a name that answered public to the workspace and private to Fly's proxy was refused (measured on a real Sprite, 2026-12-25);
+- private names such as `*.internal` and `*.local`;
+- SSH (git over SSH included: use HTTPS), every port other than 80 and 443, UDP, other DNS resolvers, connections to a bare IP address, and TLS that names no host.
+
+**What is recorded.** The cloud host's audit log gets every host a workspace reaches (once every 10 minutes for each host and port, so a package install does not flood it) and every refusal. It does not get paths or what was sent.
+
+**Stacks set up by an earlier release.** `egress = "allowlist"` and `egress_allow` in `~/.sideboard/cloud/stack.toml` are ignored, and `plan` and `deploy` say so. The web opens for workspaces created once the cloud host and the workspace image run this release. A workspace created before that keeps the list it started with.
 
 ## Lock and destroy
 
@@ -145,7 +171,10 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 - **Keys are account-wide.** Every cloud workspace gets the same keys. Per-project keys in the cloud come later.
 - **A compromised host can spend money** up to the Sprites tokens' create budget and the spend limits. A workspace it creates has no limit until the Mac's next `status` or deploy.
 - **No suspend, and the disk persists.** A workspace stops cold when idle, which ends every process, but its disk keeps the checkout and anything written there.
-- **Repo content is untrusted input.** A README or a PR comment can try to steer the agent. Egress rules, Connectors, the MCP ask and the GitHub rules limit what that can do. It can still write branches, comments and issues on the workspace's repo.
+- **Web access is open.** A planted instruction can send keys, sign-ins and code to any server ([above](#open-web-access)).
+- **A token that matches no name or shape gets through.** GitHub, Fly and Sprites tokens are left out by name and by shape ([above](#open-web-access)). A custom-named token with no prefix, or one inside a source file or a chat, is not. A GitHub one merges without your approval, and a Fly or Sprites one reaches the cloud host and other workspaces.
+- **Repo content and web pages are untrusted input.** They can try to steer the agent. Connectors, the MCP ask and the GitHub rules limit what that can do. They do not limit where it sends what it reads. It can still write branches, comments and issues on the workspace's repo.
+- **Open web access on Sprites was measured on one throwaway Sprite, not on a whole stack.** The rule that opens Fly's network policy (`allow *`), the workspace's proxy and firewall, and Fly's refusal of private addresses were tried there on 2026-12-25 ([§21.5](system/self-hosted-cloud.md)). The full Sprites checklist has not been run again since the web was opened.
 - **Sprites 2 is outside Fly's SOC 2 report** today.
 
 ## Before a real deploy

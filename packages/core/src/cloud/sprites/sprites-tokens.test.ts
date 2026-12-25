@@ -207,16 +207,12 @@ describe('Sprites creates (§21.3)', () => {
     expect([...sprite.disk.values()].some((v) => v.startsWith('sbm_'))).toBe(false);
   });
 
-  it('each workspace gets a names-only policy before its first start, and the platform refuses private addresses (SP check S2-18, fake sprites)', async () => {
+  it('each workspace gets the open-web policy before its first start, and the platform refuses private address rules (SP check S2-18, fake sprites)', async () => {
     const s = await stack();
     const spec = createSpec('/repo/a', 'op-1', 'ws_aaaaaaaaaaaa');
-    spec.files[2] = { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify({ workspaceId: 'ws_aaaaaaaaaaaa', egressAllow: ['registry.npmjs.org', 'mcp.sideboard.internal'], hostAddress: 'link--sbsp-host--default.sprite.internal', hostPort: 8791 }) };
     const m = await compute(s).createWorkspaceMachine('', spec);
-    // The host is not on it: a workspace reaches the host through the link grant, which the policy does not govern (§21.24).
-    expect(s.server.fake.get(m.id).policy).toEqual([
-      { action: 'allow', domain: 'registry.npmjs.org' },
-      { action: 'deny', domain: '*' },
-    ]);
+    // It replaces the template's deny-all. The host is reached through the link grant, which the policy does not govern (§21.24).
+    expect(s.server.fake.get(m.id).policy).toEqual([{ action: 'allow', domain: '*' }]);
     for (const address of ['10.0.0.1', '169.254.169.254', '127.0.0.2', 'fdaa::3']) {
       expect(await denied(s.host.setPolicy(m.id, [{ address, protocol: 'tcp', port: 443 }]), 400)).toMatch(/invalid_policy_address/);
     }

@@ -45,8 +45,8 @@ export type FirewallSpec = {
   uids: { sideboard: number; agent: number; egress: number };
 };
 
-const V4_PRIVATE = '{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 }';
-const V6_PRIVATE = '{ ::/128, ::1/128, ::ffff:0:0/96, 64:ff9b::/96, fc00::/7, fe80::/10, ff00::/8 }';
+export const V4_PRIVATE = '{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4 }';
+export const V6_PRIVATE = '{ ::/96, ::ffff:0:0/96, 64:ff9b::/96, 64:ff9b:1::/48, 100::/64, 2001::/32, 2002::/16, fc00::/7, fe80::/10, fec0::/10, ff00::/8 }';
 
 /**
  * Neighbor discovery in (RA, NS, NA) and out (RS, NS, NA), link-scoped by hop limit 255. An RA must come from

@@ -3,6 +3,22 @@ export const GITHUB_PR_BODY_MAX_CHARS = 65_536;
 /** Leave headroom so the GraphQL mutation itself stays under the request cap. */
 export const GITHUB_PR_BODY_SAFE_CHARS = 60_000;
 
+/** Shown instead of a raw 401 once re-reading the real sign-in did not help. */
+export const GITHUB_SIGN_IN_NEEDED =
+  'GitHub sign-in needed: GitHub rejected the saved sign-in. Run `gh auth login` on this Mac (or update the token in Settings → Git), then retry.';
+
+/** `gh` / REST / GraphQL rejected the token. */
+export function isGithubBadCredentials(text: string): boolean {
+  return /\bHTTP 401\b|\bBad credentials\b/i.test(text);
+}
+
+/** `git` over HTTPS rejected the token (or has none left) for github.com. */
+export function isGithubGitAuthError(text: string): boolean {
+  return /(?:Authentication failed for|could not read (?:Username|Password) for) ['"]https:\/\/(?:[^'"/@]*@)?github\.com\b/i.test(
+    text,
+  );
+}
+
 /** Detect GitHub API / GraphQL rate-limit failures in gh CLI output. */
 export function isGhRateLimitError(text: string): boolean {
   return /API rate limit (already )?exceeded/i.test(text) || /rate limit exceeded/i.test(text);
@@ -106,6 +122,8 @@ export function formatGhLandError(
   if (trimmed.startsWith('GitHub API rate limit exceeded.')) {
     return trimmed;
   }
+
+  if (trimmed.includes(GITHUB_SIGN_IN_NEEDED)) return GITHUB_SIGN_IN_NEEDED;
 
   const detail = extractGhErrorDetail(raw);
   if (

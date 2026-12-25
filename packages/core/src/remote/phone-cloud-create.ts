@@ -15,6 +15,8 @@ export async function createCloudFromPhone(cmd: {
   title?: string;
   prompt?: string;
   agent?: string;
+  /** Which ACP harness when `agent` is `acp` (Copilot CLI or Antigravity). */
+  acpHarness?: string | null;
   autonomy?: Autonomy;
   planMode?: boolean;
   files?: unknown[];
@@ -25,6 +27,7 @@ export async function createCloudFromPhone(cmd: {
     {
       ...(cmd.prompt ? { prompt: cmd.prompt } : {}),
       ...(cmd.agent ? { agent: cmd.agent } : {}),
+      ...(cmd.acpHarness ? { acpHarness: cmd.acpHarness } : {}),
       ...(cmd.autonomy ? { autonomy: cmd.autonomy } : {}),
       ...(cmd.planMode ? { planMode: true } : {}),
       attachments: (cmd.files?.length ?? 0) + (cmd.links?.length ?? 0),

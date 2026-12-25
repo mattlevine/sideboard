@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { withheldMcpReason } from './github/credentials.js';
 import { cloudSignInAddresses, localMcpItemReason, localMcpUrlReason, mcpAddressVerdict, type AddressVerdict } from './mcp-address.js';
 import { signInMcpServerForCloud, type ConnectMcpServerOptions } from '../integrations/mcp-server-oauth.js';
 import { listMcpServers, onMcpServersChanged, resolveMcpServer, type McpServerRecord } from '../store/mcp-servers.js';
@@ -71,6 +72,12 @@ export const cloudMcpConfirmed = (url: string): boolean => publicHere.has(url);
 export function cloudMcpServers(dir = macCloudDir()): McpServerRecord[] {
   if (!cloudHostDeployed(dir)) return [];
   return listMcpServers().filter((s) => s.transport === 'http' && s.url && !localMcpUrlReason(s.url) && !privateHere.has(s.url));
+}
+
+/** A server whose URL or header values hold a GitHub, Fly or Sprites token is never sent: the reason, or null. */
+export function mcpLeftOutReason(record: McpServerRecord): string | null {
+  if (!record.url) return null;
+  return withheldMcpReason({ url: record.url, headers: resolveMcpServer(record).headers });
 }
 
 /** Resolve each remote server's name, so one that is private only by DNS stays here too. Returns the names that did. */
@@ -163,7 +170,7 @@ export function steadyMcpRevision(localRevision: string): string {
 export function resolveCloudMcpRef(ref: SecretRef, version: number, dir: string): PushItem | null {
   const serverId = ref.itemId.replace(/^mcp:/, '');
   const record = cloudMcpServers(dir).find((s) => s.id === serverId);
-  if (!record) return null;
+  if (!record || mcpLeftOutReason(record)) return null;
   const [config, grantRevision] = ref.localRevision.split('|');
   // The scope, URL, name or header values changed since this reference: it is stale, never sent as the new config.
   if (configRevision(record) !== config) return null;

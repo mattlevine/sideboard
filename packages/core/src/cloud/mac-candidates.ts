@@ -1,7 +1,8 @@
+import { loadAppSettings } from '../store/app-settings.js';
 import { listEnvKeys } from '../store/env-vars.js';
 import { connectorKindFor } from './cli/sprites-connectors.js';
-import { isGithubCredential } from './github/credentials.js';
-import { cloudMcpServers, needsCloudGrant } from './mac-mcp.js';
+import { isWithheldFromCloud } from './github/credentials.js';
+import { cloudMcpServers, mcpLeftOutReason, needsCloudGrant } from './mac-mcp.js';
 import { readMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
 import type { Pushed } from './mac-pushed.js';
@@ -15,16 +16,17 @@ import type { Pushed } from './mac-pushed.js';
  * unless marked, and a shared key is never released to a launch in preview.
  * An MCP server is never marked: its credentials stay on the cloud host.
  */
-export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean; connector?: boolean; githubToken?: boolean }; // connector: a Sprites Connector key (§21.23); githubToken: never released to a workspace (§2.5, S4)
+export type CloudCandidate = { id: string; key: string; project: string; pushed: boolean; cloudOnly: boolean; kind?: 'env' | 'mcp'; signIn?: boolean; connector?: boolean; leftOut?: boolean }; // connector: a Sprites Connector key (§21.23); leftOut: a GitHub, Fly or Sprites token, never sent to the cloud (§2.5, S4)
 
 /** Settings → Environment keys and remote MCP servers a project can take to the cloud. Names only. */
 export function cloudCandidates(dir: string): CloudCandidate[] {
   const pushed = (readMacCloudState(dir).stack?.pushed ?? {}) as Pushed;
+  const values = loadAppSettings().environment;
   const env = listEnvKeys()
     .filter((k) => !k.ambiguous && !k.orphaned)
     .map((k): CloudCandidate => {
       const id = `env:${k.repoPath ?? ''}:${k.key}`;
-      return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(dir, k.key)), ...(isGithubCredential(k.key, '') ? { githubToken: true } : {}) };
+      return { id, key: k.key, project: k.repoPath ?? '', pushed: id in pushed, cloudOnly: pushed[id]?.cloudOnly === true, kind: 'env', connector: Boolean(connectorKindFor(dir, k.key)), ...(isWithheldFromCloud(k.key, values[k.key] ?? '') ? { leftOut: true } : {}) };
     });
   const mcp = cloudMcpServers(dir).map((s): CloudCandidate => {
     const id = mcpItemId(s.id);
@@ -36,6 +38,7 @@ export function cloudCandidates(dir: string): CloudCandidate[] {
       cloudOnly: false,
       kind: 'mcp',
       signIn: needsCloudGrant(s, dir, id in pushed),
+      ...(mcpLeftOutReason(s) ? { leftOut: true } : {}),
     };
   });
   return [...env, ...mcp];

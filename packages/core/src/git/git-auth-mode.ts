@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { getGithubGitAuthMode, getGithubPat, type GithubGitAuthMode } from '../store/app-settings.js';
+import { getGithubGitAuthMode, type GithubGitAuthMode } from '../store/app-settings.js';
 import {
   githubAgentAuthDir,
   githubAgentAuthReady,
@@ -7,7 +7,14 @@ import {
   githubGhConfigEnv,
   materializeGithubAgentAuth,
 } from './github-agent-auth.js';
-import { git, resolveGhAuthToken } from './run.js';
+import { resolveGithubAgentToken } from './github-sign-in.js';
+import { git } from './run.js';
+
+export {
+  gitWithGithubToken,
+  resetGithubAgentTokenMemo,
+  resolveGithubAgentToken,
+} from './github-sign-in.js';
 
 const HTTPS_REWRITE: Array<{ key: string; value: string }> = [
   { key: 'url.https://github.com/.insteadOf', value: 'git@github.com:' },
@@ -42,10 +49,6 @@ export function githubHttpsInsteadOfEntries(
 }
 
 type EnvLike = NodeJS.ProcessEnv | Record<string, string | undefined>;
-
-const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
-let tokenMemo: { mode: GithubGitAuthMode; value: string | null; at: number } | null =
-  null;
 
 const GITHUB_CHILD_TOKEN_KEYS = [
   'GH_TOKEN',
@@ -151,36 +154,6 @@ export function mergeAgentGitAuthEnv(
 }
 
 /**
- * PAT or `gh auth token`, resolved in the Sideboard parent (not the agent).
- * SSH mode still returns a gh token so `gh pr` works; git remotes stay SSH.
- */
-export async function resolveGithubAgentToken(
-  mode: GithubGitAuthMode,
-  cwd: string,
-): Promise<string | null> {
-  if (tokenMemo && tokenMemo.mode === mode && Date.now() - tokenMemo.at < TOKEN_TTL_MS) {
-    return tokenMemo.value;
-  }
-  let value: string | null = null;
-  if (mode === 'token') {
-    value = getGithubPat();
-  } else {
-    try {
-      value = await resolveGhAuthToken(cwd);
-    } catch {
-      value = null;
-    }
-  }
-  tokenMemo = { mode, value, at: Date.now() };
-  return value;
-}
-
-/** Test helper — process-local token memo (avoids Keychain on every spawn). */
-export function resetGithubAgentTokenMemo(): void {
-  tokenMemo = null;
-}
-
-/**
  * Non-interactive GitHub env for agent / MCP children (HTTPS + warmed helper).
  * Safe to call without a git checkout (`cwd` only needed for `gh`).
  * Always returns at least {@link nonInteractiveGitProcessEnv} — settings/vault
@@ -188,7 +161,7 @@ export function resetGithubAgentTokenMemo(): void {
  */
 export async function resolveAgentGitAuthEnv(
   existing?: EnvLike,
-  opts?: { cwd?: string; mode?: GithubGitAuthMode },
+  opts?: { cwd?: string; mode?: GithubGitAuthMode; fresh?: boolean },
 ): Promise<Record<string, string>> {
   let mode: GithubGitAuthMode = 'auto';
   if (opts?.mode) {
@@ -203,7 +176,7 @@ export async function resolveAgentGitAuthEnv(
   const cwd = opts?.cwd?.trim() || process.cwd();
   let token: string | null = null;
   try {
-    token = await resolveGithubAgentToken(mode, cwd);
+    token = await resolveGithubAgentToken(mode, cwd, { fresh: opts?.fresh });
   } catch {
     token = null;
   }
@@ -212,7 +185,7 @@ export async function resolveAgentGitAuthEnv(
 
 /**
  * Warm Keychain/`gh` once. Desktop startup uses `{ force: true }` (Keychain
- * is OK then). MCP/CLI skip when credential files already exist so a nested
+ * is OK then), which re-reads the real sign-in over any copy. MCP/CLI skip when credential files already exist so a nested
  * MCP process does not prompt Keychain on every agent turn.
  */
 export async function warmGithubAgentAuth(opts?: {
@@ -220,7 +193,7 @@ export async function warmGithubAgentAuth(opts?: {
   force?: boolean;
 }): Promise<void> {
   if (!opts?.force && githubAgentAuthReady()) return;
-  await resolveAgentGitAuthEnv(undefined, opts);
+  await resolveAgentGitAuthEnv(undefined, { cwd: opts?.cwd, fresh: opts?.force });
 }
 
 function normalizeWritableRoot(raw: string): string | null {
