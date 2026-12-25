@@ -101,7 +101,7 @@ Known issue: current `@sideboard-ai/cli` releases do not install from npm (`Unsu
 
 ### Desktop
 
-Download the latest **Apple Silicon** Mac build:
+Download the latest **Apple Silicon** Mac build (macOS 13 or later):
 
 https://sideboard-downloads.t3.tigrisfiles.io/Sideboard-latest-arm64.dmg
 

@@ -2,7 +2,6 @@ import { loadAppSettings } from '../store/app-settings.js';
 import { listMcpServers } from '../store/mcp-servers.js';
 import { getDefaultAutonomy } from '../store/thread-option-defaults.js';
 import type { Autonomy } from '../types/thread.js';
-import { cloudWorkspacesEnabled } from './cloud-create.js';
 import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
 import { pushSecrets, setMacDefaults, type PushItem } from './client/client-flows.js';
 import type { SecretSource } from './client/client-outbox.js';
@@ -10,7 +9,7 @@ import type { SecretRef } from './client/client-state.js';
 import type { CloudClient } from './client/cloud-client.js';
 import type { CloudCandidate } from './mac-agent.js';
 import { cloudMcpRef, checkCloudMcpAddresses, cloudMcpConfirmed, cloudMcpServers, cloudMcpStaysHere, forgetCloudMcpGrant, resolveCloudMcpRef, staysHereNote, steadyMcpRevision, watchCloudMcpServers } from './mac-mcp.js';
-import { readMacCloudState, updateMacCloudState } from './mac-state.js';
+import { cloudHostApproved, readMacCloudState, updateMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
 import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
 
@@ -119,7 +118,7 @@ export class MacPushes {
     for (const c of this.ctx.candidates()) {
       if (!ids.includes(c.id)) continue;
       if (c.kind === 'mcp') {
-        const record = cloudMcpServers().find((s) => mcpItemId(s.id) === c.id);
+        const record = cloudMcpServers(this.ctx.dir()).find((s) => mcpItemId(s.id) === c.id);
         const ref = record ? cloudMcpRef(record, this.ctx.dir(), pushed[c.id]?.revision) : null;
         // Only a public answer sends it: with a private one or none, it waits.
         if (ref && !cloudMcpConfirmed(record!.url!)) this.hold(c.id);
@@ -185,7 +184,7 @@ export class MacPushes {
    */
   private async tellDefaults(): Promise<void> {
     const client = this.ctx.client();
-    if (!client?.role || client.hold || client.restricted || this.telling || !cloudWorkspacesEnabled()) return;
+    if (!client?.role || client.hold || client.restricted || this.telling || !cloudHostApproved(this.ctx.dir())) return;
     const autonomy = getDefaultAutonomy();
     if (autonomy === this.told) return;
     this.telling = true;
@@ -233,7 +232,7 @@ export class MacPushes {
     const client = this.ctx.client()!;
     const timeoutMs = this.ctx.timeoutMs();
     const settled = await settlePushes(client, timeoutMs);
-    await checkCloudMcpAddresses(); // M1: a server that is private here is never referred to
+    await checkCloudMcpAddresses(undefined, this.ctx.dir()); // M1: a server that is private here is never referred to
     const pending = client.state.ops.find((o) => o.op.kind === 'push')?.op.opId;
     const refs = settled ? read() : [];
     const record = { ...(opts.force ? { forced: true } : {}), cloudOnly: refs.map((r) => r.itemId).filter((id) => !id.startsWith('mcp:') && this.isCloudOnly(id)) };

@@ -2,7 +2,6 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadAppSettings, saveAppSettings } from '../store/app-settings.js';
 import { NO_WORKSPACES_REASON } from './host/host-op-ops.js';
 import { MacCloudAgent } from './mac-agent.js';
 import { updateMacCloudState } from './mac-state.js';
@@ -17,13 +16,9 @@ describe('a cloud host with no workspaces yet', () => {
   afterEach(async () => {
     agent?.stop();
     await stack?.close();
-    const s = loadAppSettings();
-    saveAppSettings({ ...s, advanced: { ...s.advanced, cloudWorkspacesPreview: false } });
   });
 
   it('refuses a create with the command that adds them', async () => {
-    const s = loadAppSettings();
-    saveAppSettings({ ...s, advanced: { ...s.advanced, cloudWorkspacesPreview: true } });
     stack = await startCloudStack();
     const st = stack;
     const dir = mkdtempSync(join(tmpdir(), 'cloud-no-ws-'));

@@ -1,11 +1,23 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename } from 'node:path';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { loadRepoSettings } from '../hook/settings.js';
 
+const scopedAppData = new AsyncLocalStorage<string>();
+
+/**
+ * Run `fn`, and everything it starts, with `dir` as the app data folder. For a
+ * process that holds a thread store of its own (a cloud workspace host, and
+ * the tests that run several of them in one process).
+ */
+export function withAppDataDir<T>(dir: string, fn: () => T): T {
+  return scopedAppData.run(dir, fn);
+}
+
 export function appDataDir(): string {
-  const override = process.env.SIDEBOARD_APP_DATA?.trim();
+  const override = scopedAppData.getStore() ?? process.env.SIDEBOARD_APP_DATA?.trim();
   const base = override
     ? override
     : process.platform === 'darwin'

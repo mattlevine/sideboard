@@ -36,7 +36,7 @@ export type WorkspaceDeps = {
   revoked?: (projects: string[]) => void; // S2b: a revoke reached these projects ('' is all); a wake begun before it does not start
   /** S2d: the chat records a device keeps before an archive deletes anything (pool-archive.ts). */
   serveArchive?: (workspaceId: string, offset: number) => Promise<Record<string, unknown>>;
-  preview?: boolean; // tests: the preview switch, default true (§1: preview releases only cloud-only keys)
+  preview?: boolean; // tests: the preview’s limits, default on (§1: preview releases only cloud-only keys)
   forwardTimeoutMs?: number;
   admitting?: () => boolean; // S2d: false while the pool is held (reconciling, adoption pending); then only Stop is forwarded
   leaseIssued?: (machineId: string, untilMs: number) => void; // Sprites (§21.9): renew the platform's hold with each lease, never a withheld one
@@ -422,17 +422,18 @@ export class HostWorkspaces {
    */
   async confirmIdle(workspaceId: string): Promise<boolean> {
     const body = await this.read(workspaceId, 'row');
-    const chats = Array.isArray(body?.chats) ? (body!.chats as { turn: { state: string } | null; queued: number }[]) : null;
+    const chats = Array.isArray(body?.chats) ? (body!.chats as { turn: { state: string } | null; queued: number; parked?: boolean }[]) : null;
     if (!chats) return false;
-    return chats.every((c) => c.turn?.state !== 'running' && !(c.queued > 0));
+    // A queue parked by a Stop waits for the next send, on the volume: it does not keep the machine up.
+    return chats.every((c) => c.turn?.state !== 'running' && !(c.queued > 0 && !c.parked));
   }
 
   /** Read a row, a transcript page or the archived chat record from the workspace that owns it. */
-  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page', chatId?: string, offset?: number): Promise<Record<string, unknown> | null> {
+  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page', chatId?: string, offset?: number, before?: number): Promise<Record<string, unknown> | null> {
     const row = this.host.machines.byWorkspace(workspaceId);
     const conn = row?.machineId ? this.host.router.control(row.machineId) : null;
     if (!conn || !row?.machineId) return null;
-    const reply = await this.ask(row.machineId, (id) => conn.send({ type: 'read', id, what, ...(chatId ? { chatId } : {}), ...(offset !== undefined ? { offset } : {}) }));
+    const reply = await this.ask(row.machineId, (id) => conn.send({ type: 'read', id, what, ...(chatId ? { chatId } : {}), ...(offset !== undefined ? { offset } : {}), ...(before !== undefined ? { before } : {}) }));
     return (reply.body as Record<string, unknown>) ?? null;
   }
 

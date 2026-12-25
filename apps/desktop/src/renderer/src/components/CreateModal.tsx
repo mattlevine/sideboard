@@ -46,7 +46,6 @@ import {
 import { createModalHasDraft } from '../lib/create-modal-draft';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
-import { cloudPreviewOn } from './CloudPreviewSetting';
 import { CLOUD_NO_PLAN, createInCloud } from '../lib/create-in-cloud';
 
 type Mode = 'create' | 'orchestration';
@@ -184,7 +183,7 @@ export function CreateModal({
   const [createMore, setCreateMore] = useState(false);
   const [cowboyAllowed, setCowboyAllowed] = useState(false);
   const [cowboy, setCowboy] = useState(false);
-  /** Where: This Mac or Cloud (self-hosted-cloud.md §9.4), only while the cloud preview is on. */
+  /** Where: This Mac or Cloud (self-hosted-cloud.md §9.4), only once this Mac has approved a cloud host. */
   const [cloudAllowed, setCloudAllowed] = useState(false);
   const [where, setWhere] = useState<'mac' | 'cloud'>('mac');
   const [busy, setBusy] = useState(false);
@@ -278,13 +277,15 @@ export function CreateModal({
         const allowed = Boolean(s.advanced?.cowboyMode);
         setCowboyAllowed(allowed);
         setCowboy(false);
-        setCloudAllowed(cloudPreviewOn(s.advanced));
         setWhere('mac');
       })
       .catch(() => {
         setLinearConnected(false);
         setAbletimeConnected(false);
       });
+    void Promise.resolve(window.sideboard.getCloudStack?.())
+      .then((stack) => setCloudAllowed(Boolean(stack?.approved)))
+      .catch(() => setCloudAllowed(false));
   }, [initialRepoPath]);
 
   useEffect(() => {

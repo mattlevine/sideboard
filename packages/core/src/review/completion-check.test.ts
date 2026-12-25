@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CompletionCheck } from '../types/completion-check.js';
+import type { CompletionCheckRunner } from './completion-check-runner.js';
 import type { Thread } from '../types/thread.js';
 import { unmetDoneWhen } from '../board/attention.js';
 
@@ -340,7 +341,7 @@ describe('completion check flow', () => {
   let sent: { id: string; prompt: string }[];
   let clock: number;
   let deps: CompletionCheckDeps;
-  let run: ReturnType<typeof vi.fn>;
+  let run: ReturnType<typeof vi.fn<CompletionCheckRunner>>;
   let pr: { url: string; state: string; baseRefName: string; headSha: string | null } | null;
 
   /** The queued correction runs: its user turn lands on the worker. */
@@ -357,7 +358,7 @@ describe('completion check flow', () => {
     sent = [];
     clock = Date.parse('2026-12-21T00:00:00.000Z');
     pr = { url: PR, state: 'OPEN', baseRefName: 'main', headSha: 'abc' };
-    run = vi.fn(async () => replies.shift() ?? '');
+    run = vi.fn<CompletionCheckRunner>(async () => replies.shift() ?? '');
     deps = {
       send: async (id, prompt) => {
         sent.push({ id, prompt });

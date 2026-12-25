@@ -67,7 +67,7 @@ describe('setup guides', () => {
   it('cloud preview: the commands are the CLI’s, and the person runs them', () => {
     const guide = findSetupGuide('cloud-preview')!;
     expect(guide.source).toBe('docs/cloud-preview.md');
-    expect(guide.steps.map((s) => s.id)).toEqual(['switch', 'keys', 'init', 'deploy', 'approve', 'key', 'workspace', 'local-copies']);
+    expect(guide.steps.map((s) => s.id)).toEqual(['keys', 'init', 'deploy', 'approve', 'key', 'workspace', 'local-copies']);
     const commands = [...new Set(guide.steps.flatMap((s) => (s.action.kind === 'person' && s.action.command ? [s.action.command] : [])))];
     expect(commands).toEqual(['sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>', 'sideboard cloud deploy --workspaces']);
     // The init line is the doc's, and every flag in it is one the CLI takes.
@@ -81,13 +81,11 @@ describe('setup guides', () => {
   it('cloud preview: keys before deploy, then each step from the real state', async () => {
     const guide = findSetupGuide('cloud-preview')!;
     const fresh = await checkSetupGuide(guide, ctx());
-    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo', 'done']);
-    expect(fresh).toMatchObject({ next: 'switch', done: 0, total: 7 });
-    const on = settings({ advanced: { cloudWorkspacesPreview: true } });
-    expect((await checkSetupGuide(guide, ctx({ settings: () => on }))).next).toBe('keys');
-    const withKey = { ...on, environment: { ANTHROPIC_API_KEY: 'sk-ant-SECRET', GH_TOKEN: 'ghp_SECRET' } };
+    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo', 'todo', 'done']);
+    expect(fresh).toMatchObject({ next: 'keys', done: 0, total: 6 });
+    const withKey = { ...settings(), environment: { ANTHROPIC_API_KEY: 'sk-ant-SECRET', GH_TOKEN: 'ghp_SECRET' } };
     const keysDone = await checkSetupGuide(guide, ctx({ settings: () => withKey }));
-    expect(keysDone.steps[1]).toMatchObject({ status: 'done', detail: 'In Settings → Environment for all projects: ANTHROPIC_API_KEY, GH_TOKEN (values not shown).' });
+    expect(keysDone.steps[0]).toMatchObject({ status: 'done', detail: 'In Settings → Environment for all projects: ANTHROPIC_API_KEY, GH_TOKEN (values not shown).' });
     expect(keysDone.next).toBe('init');
     expect(JSON.stringify(keysDone)).not.toMatch(/SECRET/);
     expect((await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ deployed: false }) }))).next).toBe('deploy');
@@ -105,9 +103,9 @@ describe('setup guides', () => {
     // After deploy the person may delete the local copies: the keys step stays done from the cloud's copy.
     const deletedHere = await checkSetupGuide(
       guide,
-      ctx({ settings: () => on, cloud: () => cloud({ workspaces: 1, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
+      ctx({ settings: () => settings(), cloud: () => cloud({ workspaces: 1, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
     );
-    expect(deletedHere).toMatchObject({ next: null, done: 7 });
+    expect(deletedHere).toMatchObject({ next: null, done: 6 });
     expect(deletedHere.steps.find((s) => s.id === 'local-copies')?.detail).toMatch(/^Not kept here/);
   });
 

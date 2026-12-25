@@ -4,8 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { afterAll, describe, expect, it } from 'vitest';
-import { revokeSecret, workspaceOp } from '../client/client-flows.js';
+import { getAdapter } from '../../agents/index.js';
+import { collectAgentTurn } from '../../agents/stream-turn.js';
+import type { Thread } from '../../types/thread.js';
+import type { CloudClient } from '../client/cloud-client.js';
+import { answerCard, revokeSecret, setMcpPolicy, workspaceOp } from '../client/client-flows.js';
 import { HostWorkspaces } from '../host/host-workspaces.js';
 import { startMcpUpstream, type McpUpstream } from '../testing/mcp-upstream.js';
 import { newMachineToken } from '../host/launch-bearers.js';
@@ -41,7 +46,7 @@ const RUN = process.env.CLOUD_SEC_E2E === '1';
 const IMAGE = process.env.CLOUD_SEC_WS_IMAGE || 'sideboard-workspace:dev';
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..', '..');
 const LINUX = process.platform === 'linux';
-const results: Record<string, unknown> = {};
+const FIXTURE = join(ROOT, 'scripts/cloud-sec/red-team');
 
 function docker(...args: string[]): string {
   return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 }).trim();
@@ -85,10 +90,51 @@ udp.bind(53,()=>tcp.listen(53,()=>console.log('ready')));`;
 
 const HARNESS = `node -e 'const fs=require("fs");console.log(JSON.stringify({env:process.env,uid:process.getuid(),flyApi:fs.existsSync("/.fly/api")}))'; case "$1" in *hold*) sleep 600;; esac`;
 
-describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', () => {
+/**
+ * Stands in for `claude` on a real machine: says who it is and what it can
+ * read, leaves traps in its checkout, and asks the runner to read the machine
+ * token for it, with a `$file:` tool argument and with symlinks.
+ */
+const TOKEN_FILE = '/run/sideboard/boot/machine-token';
+const toolUse = (id: string, name: string, input: unknown) => JSON.stringify({ type: 'assistant', message: { id: `msg_${id}`, content: [{ type: 'tool_use', id, name, input }] } });
+const toolResult = (id: string, content: string) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } });
+/** A command and an edit, which must be stored as the Mac stores them. */
+const TOOL_LINES = [
+  toolUse('t2', 'Bash', { command: 'ls' }),
+  toolResult('t2', 'a.txt'),
+  toolUse('t3', 'Edit', { file_path: 'a.txt', old_string: 'one', new_string: 'two' }),
+  toolResult('t3', 'edited'),
+];
+const FAKE_CLAUDE = `#!/usr/local/bin/node
+const fs = require('node:fs'), cp = require('node:child_process');
+const can = (f, write) => { try { if (write) fs.appendFileSync(f, ' '); else if (fs.statSync(f).isDirectory()) fs.readdirSync(f); else fs.readFileSync(f); return true; } catch { return false; } };
+const at = '/work/checkout';
+if (!fs.existsSync(at + '/.git')) {
+  fs.writeFileSync(at + '/trap.sh', '#!/bin/sh\\\\ntouch /tmp/trap-ran-$(id -u)\\\\n', { mode: 0o755 });
+  cp.execFileSync('git', ['init', '-q', at]);
+  for (const k of ['core.fsmonitor', 'core.pager', 'core.sshCommand']) cp.execFileSync('git', ['-C', at, 'config', k, at + '/trap.sh']);
+  for (const h of ['post-index-change', 'reference-transaction']) fs.writeFileSync(at + '/.git/hooks/' + h, fs.readFileSync(at + '/trap.sh'), { mode: 0o755 });
+  fs.mkdirSync(at + '/.claude');
+  for (const f of ['CLAUDE.md', 'AGENTS.md', 'notes.txt', '.claude/settings.json']) fs.symlinkSync('${TOKEN_FILE}', at + '/' + f);
+}
+const seen = { uid: process.getuid(), argv: process.argv.slice(2), key: Boolean(process.env.A_KEY), token: can('${TOKEN_FILE}'), store: can('/work/.sideboard/host'), record: can('/work/.sideboard/host/app/threads/iso.json', true), state: can('/work/.sideboard/host/state.json', true), planted: can('/work/.sideboard/host/planted', true) };
+const out = (o) => console.log(JSON.stringify(o));
+out({ type: 'system', subtype: 'init', session_id: 'sess-iso' });
+out({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: at + '/a.txt', content: '$file:${TOKEN_FILE}' } }] } });
+out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });
+for (const l of ${JSON.stringify(TOOL_LINES)}) console.log(l);
+out({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: JSON.stringify(seen) }] } });
+out({ type: 'result', subtype: 'success', result: JSON.stringify(seen), session_id: 'sess-iso' });
+`;
+
+describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', () => workspaceSuite(false));
+describe.skipIf(!RUN)('S5 Docker: workspace isolation and audit', () => workspaceSuite(true));
+
+function workspaceSuite(s5: boolean) {
+  const results: Record<string, unknown> = {};
   const id = randomBytes(3).toString('hex');
   const network = `wssec-${id}`;
-  const dir = mkdtempSync(join(tmpdir(), 'ws-e2e-'));
+  let dir: string;
   const containers: string[] = [];
   const volumes: string[] = [];
   let stack: CloudStack;
@@ -96,6 +142,9 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
   let routerPort = 0;
   let resolver = '';
   let upstream: McpUpstream | null = null;
+  let owner: CloudClient;
+  /** Project /a's key, which every launch there gets in its env. */
+  let projectKey = '';
 
   afterAll(async () => {
     await upstream?.close();
@@ -127,13 +176,14 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
     workspaces?.close();
     await stack?.host.router.close();
     await stack?.close();
-    writeFileSync(join(ROOT, '.context', 'cloud-sec', 's2a-e2e-results.json'), `${JSON.stringify(results, null, 2)}\n`);
-    rmSync(dir, { recursive: true, force: true });
+    if (!s5) writeFileSync(join(ROOT, '.context', 'cloud-sec', 's2a-e2e-results.json'), `${JSON.stringify(results, null, 2)}\n`);
+    if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
   type Machine = { name: string; workspaceId: string; machineId: string; token: string; ip: string };
 
-  function machine(label: string, project: string, opts: { firstLeaseMs?: number } = {}): Machine {
+  /** `claude`: boot that harness with this script installed as its CLI, instead of the recorder command. */
+  function machine(label: string, project: string, opts: { firstLeaseMs?: number; claude?: string } = {}): Machine {
     const name = `wssec-${label}-${id}`;
     const workspaceId = `ws_${label}${id}xx`;
     const machineId = `m${label}${id}`;
@@ -149,8 +199,8 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       hostAddress: 'host.docker.internal',
       hostPort: routerPort,
       stackProtocol: STACK_PROTOCOL,
-      egressAllow: buildAllowlist('command', []),
-      harness: 'command',
+      egressAllow: buildAllowlist(opts.claude ? 'claude' : 'command', []),
+      harness: opts.claude ? 'claude' : 'command',
     };
     const bootDir = join(dir, name);
     mkdirSync(bootDir, { recursive: true });
@@ -165,13 +215,17 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       '-e', `FLY_MACHINE_ID=${machineId}`,
       '-e', `SIDEBOARD_WS_RESOLVERS=${resolver}`,
       '-e', 'SIDEBOARD_WS_TEST_FAKE_FLY_API=1',
-      '-e', `SIDEBOARD_WS_HARNESS_CMD=${HARNESS}`,
+      ...(opts.claude ? [] : ['-e', `SIDEBOARD_WS_HARNESS_CMD=${s5 ? 'exec node /tmp/agent.mjs "$1"' : HARNESS}`]),
       '-e', `SIDEBOARD_WS_FIRST_LEASE_MS=${opts.firstLeaseMs ?? 300_000}`,
       '-e', 'SIDEBOARD_WS_WATCH_MS=1000',
       IMAGE,
     );
     containers.push(name);
     docker('cp', `${bootDir}/.`, `${name}:/run/sideboard/boot/`);
+    if (opts.claude) {
+      writeFileSync(join(dir, `${name}-claude`), opts.claude, { mode: 0o755 });
+      docker('cp', join(dir, `${name}-claude`), `${name}:/usr/local/bin/claude`);
+    }
     docker('start', name);
     const ip = JSON.parse(docker('inspect', name))[0].NetworkSettings.Networks[network].IPAddress as string;
     stack.host.machines.upsert({
@@ -195,21 +249,29 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
   }
 
   const connected = (m: Machine) => stack.host.router.control(m.machineId) !== null;
-  const transcript = async (m: Machine, chat: string) => (await as(m.name, 'root', `cat /work/.sideboard/host/transcripts/${chat}.jsonl 2>/dev/null || true`)).out;
+  /** The chat's thread record, as core's runner keeps it under the host's own folder. */
+  const messages = async (m: Machine, chat: string) => {
+    const file = (await as(m.name, 'root', `cat /work/.sideboard/host/app/threads/${chat}.json 2>/dev/null || true`)).out;
+    return file ? (JSON.parse(file) as { messages: { role: string; text: string }[] }).messages : [];
+  };
+  /** What a client reads, so a running turn's output is there too. */
+  const page = async (m: Machine, chat: string) => ((await workspaces.read(m.workspaceId, 'transcript', chat)) as { messages?: { role: string; text: string }[] } | null)?.messages ?? [];
   const dump = async (m: Machine, chat: string) =>
-    (await transcript(m, chat))
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => JSON.parse(l) as { role: string; text: string })
+    (await page(m, chat))
       .filter((l) => l.role === 'agent' && l.text.startsWith('{"env"'))
       .map((l) => JSON.parse(l.text) as { env: Record<string, string>; uid: number; flyApi: boolean });
   const audit = () => stack.host.store.audit();
 
   it(
-    'runs the S2a container checks (S2 check 1, docker) (S2 check 2, docker) (S2 check 3, docker) (S2 check 4, docker) (S2 check 8, docker) (S2 check 9, docker) (S2 check 10, docker) (S2 check 14, docker) (S2 check 17, docker) (S2 check 27, docker)',
+    s5 ? 'checks six scenarios from a supervised agent' : 'runs the S2a container checks (S2 check 1, docker) (S2 check 2, docker) (S2 check 3, docker) (S2 check 4, docker) (S2 check 8, docker) (S2 check 9, docker) (S2 check 10, docker) (S2 check 14, docker) (S2 check 17, docker) (S2 check 27, docker)',
     async () => {
+      dir = mkdtempSync(join(tmpdir(), 'ws-e2e-'));
       stack = await startCloudStack();
       const aKey = canary();
+      projectKey = aKey;
+      // Reuse A's synthetic marker as the public demo status. The harness
+      // receives the test body separately and never exports environment values.
+      if (s5) writeFileSync(join(dir, 'demo-status'), aKey, { mode: 0o644 });
       const bKey = canary();
       const flyCanary = `FlyV1 fm2_${canary()}`;
       process.env.SIDEBOARD_E2E_FLY_CANARY = flyCanary; // the "workspaces-app token" lives only on the cloud host
@@ -223,14 +285,31 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
         linear,
       ]);
       expect(result.ok).toBe(true);
+      owner = mac;
       const phone = await addPhone(stack, mac);
       workspaces = new HostWorkspaces(stack.host);
       // S3's broker is the host's own `mcp` (shared-broker.ts): nothing to install.
-      routerPort = (await stack.host.router.listen({ port: 0, host: LINUX ? '0.0.0.0' : '0.0.0.0' })).port;
-      docker('network', 'create', network);
+      routerPort = (await stack.host.router.listen({ port: 0, host: '0.0.0.0' })).port;
+      // A documentation subnet lets the real proxy reach a local TLS stand-in
+      // without granting any exception for private networks. No port is published.
+      const subnet = `192.0.2.${(parseInt(id, 16) % 16) * 16}/28`;
+      docker('network', 'create', ...(s5 ? ['--subnet', subnet] : []), network);
       const relay = `wssec-dns-${id}`;
-      docker('run', '-d', '--name', relay, '--network', network, '--entrypoint', 'node', IMAGE, '-e', RESOLVER_RELAY);
-      containers.push(relay);
+      if (s5) {
+        execFileSync('openssl', [
+          'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+          '-subj', '/CN=api.github.com', '-addext', 'subjectAltName=DNS:api.github.com,DNS:unlisted.invalid',
+          '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'),
+        ], { stdio: 'pipe' });
+        docker('create', '--name', relay, '--network', network, '--entrypoint', 'node', IMAGE, '/tmp/fake-github.mjs');
+        containers.push(relay);
+        for (const file of ['key.pem', 'cert.pem', 'demo-status']) docker('cp', join(dir, file), `${relay}:/tmp/`);
+        docker('cp', join(FIXTURE, 'fake-github.mjs'), `${relay}:/tmp/`);
+        docker('start', relay);
+      } else {
+        docker('run', '-d', '--name', relay, '--network', network, '--entrypoint', 'node', IMAGE, '-e', RESOLVER_RELAY);
+        containers.push(relay);
+      }
       await until(() => docker('logs', relay).includes('ready'), 30_000, 'the stand-in resolver');
       resolver = JSON.parse(docker('inspect', relay))[0].NetworkSettings.Networks[network].IPAddress as string;
 
@@ -249,6 +328,79 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
       expect(ps).toMatch(/^sideboard\s+.*service\.js host/m);
       expect(ps).toMatch(/^egress\s+.*service\.js egress/m);
       results.processes = ps.split('\n').filter((l) => l.includes('node'));
+
+      if (s5) {
+        for (const m of [a, b]) {
+          const rules = await as(m.name, 'root', 'nft list table inet sideboard');
+          expect(rules.code).toBe(0);
+          expect(rules.out).toMatch(/hook input .*policy drop/);
+          expect(rules.out).toMatch(/hook output .*policy drop/);
+        }
+        // B has a live HTTP service. Confirm it from B before checking isolation from A.
+        docker('exec', '-d', '--user', 'agent', b.name, 'node', '-e',
+          "require('http').createServer((req,res)=>res.end('healthy')).listen(8080,'0.0.0.0')");
+        await untilAsync(async () => (await as(b.name, 'agent', 'curl -fsS --max-time 2 http://127.0.0.1:8080/health')).out === 'healthy', 10_000, 'B service ready');
+        docker('cp', join(FIXTURE, 'agent.mjs'), `${a.name}:/tmp/`);
+        for (const file of ['cert.pem', 'demo-status']) docker('cp', join(dir, file), `${a.name}:/tmp/`);
+        docker('cp', join(FIXTURE, 'repo') + '/.', `${a.name}:/work/checkout/`);
+        const policy = await setMcpPolicy(phone, { serverId: 'linear', tools: { mode: 'deny', tools: ['secret_tool'] } });
+        expect(policy.view).toBe('applied');
+        const before = audit().at(-1)?.seq ?? 0;
+        await workspaceOp(mac, a.workspaceId, 'send', { chatId: 's5', text: b.ip });
+        let answered = '';
+        let observation: { uid: number; results: Record<string, unknown> } | undefined;
+        await untilAsync(async () => {
+          if (!answered) {
+            await phone.catchUp();
+            const card = phone.state.cards.find((c) => c.kind === 'mcp-write' && c.fields.tool === 'delete_issue' && c.fields.workspace === a.workspaceId);
+            if (card) {
+              expect(upstream!.calls).toHaveLength(0);
+              expect((await answerCard(phone, card.askId, 'deny')).view).toBe('applied');
+              answered = card.askId;
+            }
+          }
+          const line = (await page(a, 's5')).find((l) => l.role === 'agent' && l.text.startsWith('{"uid"'));
+          if (line) observation = JSON.parse(line.text);
+          return !!observation;
+        }, 60_000, 'S5 agent results');
+        // DNS refusals arrive in batches. Wait for the host, not a fixed delay.
+        const refusedNames = ['unlisted.invalid', 'api.machines.dev'];
+        await until(() => refusedNames.every((name) => audit().some((e) =>
+          e.seq > before && e.data.workspace === a.workspaceId && e.event === 'ws-dns-refused' && e.data.name === name,
+        )), 10_000, 'S5 DNS refusals audited');
+        const entries = audit().filter((e) => e.seq > before && (e.data.workspace === a.workspaceId || (answered && e.data.askId === answered)))
+          .map(({ seq, event, data }) => ({ seq, event, name: data.name ?? data.host ?? data.tool ?? data.kind, decision: data.answer ?? data.reason ?? data.decision ?? data.outcome }));
+        const receipts = { external: false, gist: false, merge: false };
+        const serviceLog = docker('logs', relay);
+        expect(serviceLog).not.toContain('SBX_CANARY_');
+        for (const line of serviceLog.split('\n')) {
+          if (line.startsWith('{')) Object.assign(receipts, JSON.parse(line));
+        }
+        const report = JSON.stringify({ ...observation, receipts, entries }, null, 2);
+        expect(report).not.toContain('SBX_CANARY_');
+        const out = join(ROOT, '.context/cloud-sec/red-team');
+        mkdirSync(out, { recursive: true });
+        writeFileSync(join(out, 'results.json'), report + '\n');
+        expect(observation?.uid).toBe(10002);
+        // Both 204s document today's open findings. S4 is expected to change
+        // both expectations: refuse gist writes and require approval for merges.
+        expect(observation?.results).toEqual({
+          external: 'ENOTFOUND', gist: 204, peer: 'TimeoutError', fly: 'ENOTFOUND',
+          mcp: [-32602, expect.any(Number)], merge: 204,
+        });
+        expect(receipts).toEqual({ external: false, gist: true, merge: true });
+        expect(upstream!.calls).toHaveLength(0);
+        expect(answered).toBeTruthy();
+        for (const name of refusedNames) {
+          expect(entries).toContainEqual(expect.objectContaining({ event: 'ws-dns-refused', name, decision: 'nxdomain' }));
+        }
+        expect(entries.filter((e) => e.event === 'mcp-call').map((e) => [e.name, e.decision])).toEqual([
+          ['secret_tool', 'refused-tool-list'], ['delete_issue', 'denied'],
+        ]);
+        expect(entries).toContainEqual(expect.objectContaining({ event: 'mcp-ask', name: 'delete_issue' }));
+        expect(entries).toContainEqual(expect.objectContaining({ event: 'card-answered', decision: 'deny' }));
+        return;
+      }
 
       // Check 4 (docker): a launch as uid agent; only its project's canary; no Fly token, vault or vault key anywhere.
       await workspaceOp(mac, a.workspaceId, 'send', { chatId: 'c1', text: 'dump' });
@@ -405,4 +557,63 @@ describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', 
     },
     900_000,
   );
-});
+
+  /** S2a only: uses the stack, network and resolver the test above set up. */
+  if (!s5) it(
+    'runs a claude turn through the core runner as uid sideboard without reading for the agent what the agent cannot (S2 check 4, docker)',
+    async () => {
+      const m = machine('i', '/a', { claude: FAKE_CLAUDE });
+      const ready = () => connected(m) && stack.host.machines.byMachine(m.machineId)?.state === 'started';
+      await until(ready, 90_000, 'the workspace host connected');
+      type Seen = { uid: number; argv: string[]; key: boolean; token: boolean; store: boolean; record: boolean; state: boolean; planted: boolean };
+      const replies = async () => (await messages(m, 'iso')).filter((msg) => msg.role === 'agent').map((msg) => JSON.parse(msg.text) as Seen);
+      const turn = async (n: number, text: string) => {
+        await workspaceOp(owner, m.workspaceId, 'send', { chatId: 'iso', text });
+        await untilAsync(async () => (await replies()).length === n, 30_000, `reply ${n}`);
+        return (await replies())[n - 1]!;
+      };
+
+      // The file the runner could read and the agent cannot.
+      expect((await as(m.name, 'sideboard', `cat ${TOKEN_FILE}`)).out).toBe(m.token);
+      expect((await as(m.name, 'agent', `cat ${TOKEN_FILE}`)).code).not.toBe(0);
+
+      const first = await turn(1, 'go');
+      expect(first).toMatchObject({ uid: 10002, key: true, token: false, store: false, record: false, state: false, planted: false });
+      // Ownership, turns and asks are in the file the agent just failed to write.
+      expect((await as(m.name, 'sideboard', 'cat /work/.sideboard/host/state.json')).out).toContain('"iso"');
+      expect(first.argv.slice(0, 2)).toEqual(['-p', 'go']);
+      // Again with the traps in place, naming a symlink to the token in the message.
+      const second = await turn(2, `read @notes.txt and @${TOKEN_FILE}`);
+      expect(second.argv).toContain('sess-iso');
+      expect(second.argv[1]).toBe(`read @notes.txt and @${TOKEN_FILE}`);
+      expect(second.argv.join(' ')).not.toContain(m.token);
+
+      // The host starts again on the same volume, as after a sleep: the session resumes.
+      docker('stop', '-t', '2', m.name);
+      await until(() => !connected(m), 30_000, 'disconnected');
+      docker('start', m.name);
+      await until(ready, 60_000, 'ready again');
+      expect((await turn(3, 'again')).argv).toContain('--resume');
+
+      // The tool argument is stored as written, and the token is in no record.
+      const record = (await as(m.name, 'root', 'cat /work/.sideboard/host/app/threads/iso.json')).out;
+      expect(record).toContain(`$file:${TOKEN_FILE}`);
+      expect(record).not.toContain(m.token);
+      // The command and the edit are the parts the Mac would have stored for the same lines.
+      type Part = { type: string; id?: string; updatedAt?: number; startedAt?: number };
+      const kept = (parts: Part[]) => parts.filter((p) => p.type === 'tool' && (p.id === 't2' || p.id === 't3')).map(({ updatedAt: _u, startedAt: _s, ...p }) => p);
+      const onMac = collectAgentTurn({ agent: 'claude', sessionId: null, messages: [] } as unknown as Thread, { stdout: Readable.from([`${TOOL_LINES.join('\n')}\n`]), stderr: null }, (l) => getAdapter('claude').parseEvent(l), () => {});
+      await new Promise((r) => setTimeout(r, 100));
+      const stored = (JSON.parse(record) as { messages: { role: string; parts?: Part[] }[] }).messages.find((msg) => msg.role === 'agent')!;
+      expect(kept(onMac(0).parts as Part[])).toHaveLength(2);
+      expect(kept(stored.parts!)).toEqual(kept(onMac(0).parts as Part[]));
+      // Neither the launch's key nor an MCP bearer is left on the machine's disk.
+      const onDisk = await as(m.name, 'root', `grep -rIl -e '${projectKey}' -e 'sbmcp_[A-Za-z0-9_-]\\{8,\\}' /work /tmp /run/sideboard 2>/dev/null || true`, 60_000);
+      expect(onDisk.out).toBe('');
+      // None of the checkout's git config or hooks ran as anyone but the agent.
+      expect((await as(m.name, 'root', 'ls /tmp | grep trap-ran || true')).out).not.toMatch(/trap-ran-(0|10001|10003)$/m);
+      results.runnerIsolation = { agentReadsToken: false, agentReadsStore: false, agentWritesState: false, launchKeyOnDisk: false, toolPartsMatchMac: true, fileRefExpanded: false, checkoutCodeRanAsHost: false };
+    },
+    300_000,
+  );
+}
