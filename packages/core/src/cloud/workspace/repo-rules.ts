@@ -12,8 +12,8 @@ const READ_MS = 10_000;
  * checkout itself, which is the agent's: the file is read by a process running
  * as `agent`, so a link to something only the host can read gives nothing.
  */
-export async function cloudRepoRules(spawner: AgentSpawner, checkoutDir: string, env: Record<string, string>): Promise<string | undefined> {
-  if (!existsSync(join(checkoutDir, REPO_RULES_PATH))) return undefined;
+export async function cloudRepoRules(spawner: AgentSpawner, checkoutDir: string, env: Record<string, string>): Promise<string> {
+  if (!existsSync(join(checkoutDir, REPO_RULES_PATH))) return repoRuleSettings();
   const proc = spawner.spawn({ argv: ['/bin/cat', '--', REPO_RULES_PATH], env, cwd: checkoutDir });
   const chunks: Buffer[] = [];
   let size = 0;

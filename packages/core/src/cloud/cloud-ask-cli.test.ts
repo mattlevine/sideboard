@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FAKE_ANTHROPIC_KEY, FAKE_OPENAI_KEY, startFakeModelServer, type FakeModelServer } from '../mirror/testing/fake-model-server.js';
@@ -187,6 +187,25 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     await send(m, 'x', 'FAKE-TOOL: touch never-made');
     await waitFor(() => turns(m, 'x').length === 1 && turns(m, 'x')[0]!.state !== 'running' && m.host.runningTurns() === 0, 'the turn refused');
     expect(existsSync(join(checkout, 'never-made'))).toBe(false);
+  });
+
+  it('claude: asks before the agent changes .sideboard/settings.toml, by its file tools or the shell, under full autonomy', async () => {
+    const { m } = await cloudMachine('claude', 'full');
+    const checkout = join(m.dir, 'checkout');
+    mkdirSync(join(checkout, '.sideboard'), { recursive: true });
+    const file = join(checkout, '.sideboard', 'settings.toml');
+    const rules = '[permissions]\ndeny = ["Bash(touch never*)"]\n';
+    writeFileSync(file, rules);
+
+    const attempts = ['FAKE-TOOL: echo gone > .sideboard/settings.toml', `FAKE-WRITE: ${file}`, 'FAKE-TOOL: rm -rf .sideboard'];
+    for (const [i, attempt] of attempts.entries()) {
+      await send(m, `g${i}`, attempt);
+      const ask = await openAsk(m, `g${i}`);
+      expect(ask.content).toMatchObject({ kind: 'permission' });
+      expect((await answerWorkspaceAsk(mac, m.workspaceId, `g${i}`, ask.askId, 'Deny')).view).toBe('applied');
+      await done(m, `g${i}`);
+      expect(readFileSync(file, 'utf8')).toBe(rules);
+    }
   });
 
   it('claude: in Plan mode present_plan and ExitPlanMode wait for a signed approval', async () => {
