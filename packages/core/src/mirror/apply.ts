@@ -129,7 +129,7 @@ async function guarded(run: () => Promise<ApplyResult>): Promise<ApplyResult> {
  * another (an unsent one would make this side think it is unchanged, the base
  * would wedge every later apply).
  */
-export function acknowledge(storePath: string, snapshotId: string, kept: KeptItem[] = [], headKept = false): Promise<boolean> {
+export function acknowledge(storePath: string, snapshotId: string, kept: KeptItem[], headKept: boolean): Promise<boolean> {
   return withStore(storePath, async () => {
     const store: GitCtx = { gitDir: storePath };
     if (!isSha(snapshotId) || (await readRef(store, REFS.sent)) !== snapshotId) return false;
@@ -303,10 +303,13 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
         const baseWork = await substitutePaths(store, baseTrees.work, mineEff.work, untouched);
         const w = await mergeTrees(store, baseWork, mineEff.work, incoming.work, allow, prefer, hooksDirs);
         // What the shared snapshot had conflicted was not installed here: the index entry this side kept for it, with nothing of
-        // its own staged there, is no change of this side's.
+        // its own staged there, is no change of this side's. Only while HEAD is still the sender's from then: a version this side
+        // committed since is its own.
         const ownOpen = new Set(mine.manifest.unmerged.map((u) => u.path));
         const ownStagedChanges = new Set(mine.manifest.headTree ? (await diffTrees(store, mine.manifest.headTree, mine.staged)).map((c) => c.path) : []);
-        const notTaken = mine.manifest.op !== null ? [] : (baseSnap?.manifest.unmerged ?? []).map((u) => u.path).filter((p) => !ownOpen.has(p) && !ownStagedChanges.has(p));
+        const notTaken = mine.manifest.op !== null || mine.manifest.head !== baseSnap?.manifest.head
+          ? []
+          : baseSnap.manifest.unmerged.map((u) => u.path).filter((p) => !ownOpen.has(p) && !ownStagedChanges.has(p));
         const baseStaged = await substitutePaths(store, baseTrees.staged, mineEff.staged, [...notTaken, ...untouched]);
         const s = await mergeTrees(store, baseStaged, mineEff.staged, incoming.staged, allow, prefer, hooksDirs);
         const keepOwn = [...new Set([...w.held, ...s.held, ...stillHeld.map((h) => h.path)])];
@@ -342,6 +345,13 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
       // The other side's conflicted entries are not installed when this side's git state stays, and its staged tree lacks
       // them: without this side's own entry, the next commit here would record their deletion.
       if (target.state === 'keep') target.staged = await substitutePaths(store, target.staged, mine.staged, incoming.manifest.unmerged.map((u) => u.path));
+    }
+    // A held file stays old on disk, but where HEAD moves the index takes the new HEAD's entry, unless this side had staged
+    // something of its own there: the old entry would be a staged revert or deletion for the next commit here to record.
+    if (which === 'incoming' && !restore && target.head !== 'keep' && mine.manifest.headTree && incoming.manifest.headTree) {
+      const ownStaged = new Set((await diffTrees(store, mine.manifest.headTree, mine.stagedFull)).map((c) => c.path));
+      const paths = held.filter((h) => h.reason !== 'git-state' && !ownStaged.has(h.path)).map((h) => h.path);
+      target.staged = await substitutePaths(store, target.staged, incoming.manifest.headTree, paths);
     }
     // Held items the person has dismissed, and the other side has not changed since, stay this side's own without being listed.
     let kept: KeptItem[] = [];
