@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isolatedClaudeTurn, isolatedCodexTurn } from '../../agents/isolated-turn.js';
 import type { TurnCommand } from '../../agents/types.js';
 import type { Thread } from '../../types/thread.js';
@@ -86,6 +87,10 @@ export function threadOf(harness: MirrorHarness, machine: Machine, sessionId: st
   } as unknown as Thread;
 }
 
+/** The stub MCP server the turn can call (`mcp-stub.cjs`), as `--mcp-config` or the SDK's `mcpServers` takes it. */
+export const MCP_STUB_SERVERS = { stub: { type: 'stdio', command: 'node', args: [fileURLToPath(new URL('./mcp-stub.cjs', import.meta.url))] } };
+const MCP_STUB_CONFIG = { mcpServers: MCP_STUB_SERVERS };
+
 /** The turn a cloud workspace would run, with the fake model server as its API. */
 export function turnFor(o: {
   harness: MirrorHarness;
@@ -94,9 +99,19 @@ export function turnFor(o: {
   prompt: string;
   sessionId?: string | null;
   seed?: string | null;
+  /**
+   * Let the CLI evaluate its feature gates (`featureGates` in `feature-gates.ts`): the rig otherwise sets
+   * `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, which keeps a gate-controlled record (`data-flow-records`) from
+   * being written, as it is for every real run (the cloud's launch does not set it).
+   */
+  gates?: boolean;
+  /** Turn file checkpointing on as the SDK's `enableFileCheckpointing` does (the source of `file-history-*` records). */
+  checkpoint?: boolean;
+  /** Give the turn the stub MCP server (`mcp-stub.cjs`), whose tool a prompt asks for with `FAKE-MCP: ping`. */
+  mcpStub?: boolean;
 }): TurnCommand {
   const thread = threadOf(o.harness, o.machine, o.sessionId ?? null);
-  const launch = { mcpArgs: [], mcpNames: [], env: {}, writableRoots: [] };
+  const launch = { mcpArgs: o.mcpStub ? ['--mcp-config', JSON.stringify(MCP_STUB_CONFIG)] : [], mcpNames: o.mcpStub ? ['stub'] : [], env: {}, writableRoots: [] };
   const input = { prompt: o.prompt, ...(o.seed ? { cachedPrefix: o.seed } : {}) };
   if (o.harness === 'claude') {
     const turn = isolatedClaudeTurn(thread, input, launch);
@@ -109,7 +124,8 @@ export function turnFor(o: {
         ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY,
         ANTHROPIC_BASE_URL: o.serverUrl,
         DISABLE_AUTOUPDATER: '1',
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+        ...(o.gates ? {} : { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' }),
+        ...(o.checkpoint ? { CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1' } : {}),
       },
     };
   }
