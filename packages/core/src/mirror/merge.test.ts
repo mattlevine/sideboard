@@ -121,11 +121,9 @@ describe('held until the person looks', () => {
     '.mcp.json': '{}\n',
     '.husky/pre-commit': 'echo hi\n',
     '.Cursor/rules': 'r\n',
-    '.envrc': 'export A=1\n',
     '.gitattributes': '*.txt text\n',
     'pkg/.vscode/tasks.json': '{}\n',
     '.sideboard/settings.toml': 'a = 1\n',
-    '.env': 'KEY=value\n',
   };
 
   it('does not write what runs by itself on the Mac, names it, and writes the rest', async () => {
@@ -136,11 +134,25 @@ describe('held until the person looks', () => {
     expect(readFileSync(join(world.mac, 'src/app.ts'), 'utf8')).toBe('export const x = 99;\n');
     for (const p of Object.keys(held)) expect(existsSync(join(world.mac, p))).toBe(false);
     expect(r.held.map((h) => h.path).sort()).toEqual(Object.keys(held).sort());
-    expect(r.held.find((h) => h.path === '.env')?.reason).toBe('env-file');
     expect(r.held.find((h) => h.path === '.mcp.json')?.reason).toBe('runs-by-itself');
     // Held work is not a snapshot both sides hold, so it is not acknowledged.
     expect(r.ack).not.toBeNull();
     expect(r.kept.map((k) => k.path).sort()).toEqual(Object.keys(held).sort());
+  });
+
+  it('holds a committed env file the cloud changed, and never carries one that is not committed', async () => {
+    await synced();
+    put(world.mac, '.env', 'A=1\n');
+    sh(world.mac, 'add', '-f', '.env');
+    sh(world.mac, 'commit', '-qm', 'env');
+    applied(await move(world, 'mac', 'cloud', { hold: false }));
+    put(world.cloud, '.env', 'A=2\n');
+    // Not committed: env files like this travel on their own path (§25.5), never in a snapshot.
+    put(world.cloud, '.envrc', 'export A=1\n');
+    const r = applied(await move(world, 'cloud', 'mac'));
+    expect(r.held).toEqual([{ path: '.env', reason: 'env-file' }]);
+    expect(readFileSync(join(world.mac, '.env'), 'utf8')).toBe('A=1\n');
+    expect(existsSync(join(world.mac, '.envrc'))).toBe(false);
   });
 
   it('holds in a merge of two changed sides too', async () => {
@@ -174,7 +186,7 @@ describe('held until the person looks', () => {
     const r = applied(await move(world, 'mac', 'cloud', { hold: false }));
     expect(r.held).toEqual([]);
     expect(readFileSync(join(world.cloud, '.claude/settings.json'), 'utf8')).toBe('{}\n');
-    expect(readFileSync(join(world.cloud, '.env'), 'utf8')).toBe('K=v\n');
+    expect(existsSync(join(world.cloud, '.env'))).toBe(false);
   });
 
   it('never carries git’s own hooks or config', async () => {

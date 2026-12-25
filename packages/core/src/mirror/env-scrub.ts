@@ -1,4 +1,5 @@
-import { isGithubCredential } from '../cloud/github/credentials.js';
+import { holdsPrivateKey, joinLines, PEM_BEGIN, PEM_END, splitLines, TAILSCALE_KEY, vpnName, WIREGUARD_KEY } from '../cloud/env-files/shapes.js';
+import { assignments, isGithubCredential } from '../cloud/github/credentials.js';
 import { foldName } from './safe-write.js';
 
 /**
@@ -6,7 +7,8 @@ import { foldName } from './safe-write.js';
  * (docs/system/self-hosted-cloud.md §25.5): a line holding a GitHub token, or a
  * Fly or Sprites token for any organization, is left out of the copy sent. The
  * rest of the file goes. A token cannot say which organization it is for, so
- * every Fly-shaped value is left out.
+ * every Fly-shaped value is left out. So are the lines of a private key and of
+ * a VPN credential.
  */
 
 const FLY_NAME = /^(FLY|SPRITES?)(_[A-Z0-9]+)*_TOKEN$/;
@@ -34,24 +36,33 @@ export function isScrubName(path: string): boolean {
 export function scrubEnvText(text: string, keep: ReadonlySet<string> = new Set()): Scrubbed {
   const dropped: string[] = [];
   const droppedLines: string[] = [];
-  const kept: string[] = [];
-  for (const line of text.split('\n')) {
-    // A file written on Windows ends its lines with \r, which `.` does not match.
-    const bare = line.replace(/\r$/, '');
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(bare);
-    const name = m?.[1] ?? '';
-    const value = m?.[2] ?? bare;
-    const github = isGithubCredential(name, value);
-    const fly = FLY_NAME.test(name.toUpperCase()) || FLY_VALUE.test(value);
-    if ((github || fly) && !keep.has(line)) {
-      dropped.push(name || '(unnamed line)');
+  const kept: number[] = [];
+  const { lines, before } = splitLines(text);
+  // Between the first and last line of a private key pasted over several.
+  let inKey = false;
+  for (const [i, line] of lines.entries()) {
+    // A file written on Windows ends its lines with \r, which `.` does not match; UTF-16 puts a NUL between letters.
+    const bare = line.replace(/[\r\0]/g, '');
+    const all = assignments(bare);
+    const github = isGithubCredential('', bare) || all.some((a) => isGithubCredential(a.name, a.value));
+    const fly = FLY_VALUE.test(bare) || all.some((a) => FLY_NAME.test(a.name.toUpperCase()));
+    const begin = PEM_BEGIN.exec(bare);
+    const key = inKey || holdsPrivateKey(bare);
+    if (begin) inKey = !PEM_END.test(bare.slice(begin.index + begin[0].length));
+    else if (inKey && PEM_END.test(bare)) inKey = false;
+    const vpn = all.some((a) => vpnName(a.name)) || WIREGUARD_KEY.test(bare) || TAILSCALE_KEY.test(bare);
+    if ((github || fly || key || vpn) && !keep.has(line)) {
+      dropped.push(all[0]?.name ?? '(unnamed line)');
       droppedLines.push(line);
       continue;
     }
-    kept.push(line);
+    kept.push(i);
   }
-  return { text: kept.join('\n'), dropped, droppedLines };
+  return { text: joinLines(lines, before, kept), dropped, droppedLines };
 }
+
+/** The lines of a file as `scrubEnvText` reads them, for its `keep`. */
+export const envLines = (text: string): Set<string> => new Set(splitLines(text).lines);
 
 /** The other side's version of an env file, with the token lines this side had put back at the end. */
 export function withTokensBack(incoming: string, droppedLines: string[]): string {
