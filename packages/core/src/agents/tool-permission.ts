@@ -155,8 +155,11 @@ function activate(item: QueueItem): void {
   if (!showPrompt(item)) finish(item, denied('That chat is not on this Mac.'));
 }
 
-/** Block until the user allows or denies. One prompt per chat is on screen. */
-export function askToolPermission(ask: ToolPermissionAsk): Promise<ToolPermissionAnswer> {
+/**
+ * Block until the user allows or denies. One prompt per chat is on screen.
+ * `signal`: the asker stopped listening; its prompt comes down, denied.
+ */
+export function askToolPermission(ask: ToolPermissionAsk, signal?: AbortSignal): Promise<ToolPermissionAnswer> {
   const threadId = clean(ask.threadId);
   const toolName = clean(ask.toolName);
   if (!threadId || !toolName) return Promise.resolve(denied('Missing chat or tool.'));
@@ -178,6 +181,7 @@ export function askToolPermission(ask: ToolPermissionAsk): Promise<ToolPermissio
     ...(mcpServerId ? { sessionLabel: 'Allow this MCP' } : {}),
     defaultToNo: Boolean(ask.defaultToNo),
   };
+  if (signal?.aborted) return Promise.resolve(denied('The request was cancelled.'));
   return new Promise((resolve) => {
     const item: QueueItem = {
       id: prompt.id,
@@ -190,6 +194,9 @@ export function askToolPermission(ask: ToolPermissionAsk): Promise<ToolPermissio
     const q = queues.get(threadId) ?? [];
     q.push(item);
     queues.set(threadId, q);
+    signal?.addEventListener('abort', () => {
+      if (queues.get(threadId)?.includes(item)) finish(item, denied('The request was cancelled.'));
+    }, { once: true });
     if (q.length === 1) activate(item);
   });
 }
