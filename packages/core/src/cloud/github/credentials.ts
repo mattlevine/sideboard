@@ -11,10 +11,21 @@ const TOKEN_NAME = /^(GH|GITHUB)(_[A-Z0-9]+)*_(TOKEN|PAT)$|^(GH|GITHUB)_PAT(_[A-
 /** GitHub's prefixed token formats: classic and fine-grained PATs, OAuth, user, installation and refresh tokens. */
 const TOKEN_VALUE = /gh[pousr]_[A-Za-z0-9_.-]{16,}|github_pat_[A-Za-z0-9_]{20,}/;
 
+/**
+ * A name that holds a provider word and a token word as whole `_` parts, in any
+ * order: `MY_FLY_TOKEN`, `FLY_API_TOKEN_STAGING`, `FLY_API_KEY`, `MY_GITHUB_TOKEN`. Whole parts, so
+ * `FLYWAY_TOKEN`, `FLY_REGION`, `SPRITE_NAME` and `GITHUB_PATH` are not caught.
+ */
+function namesProviderToken(name: string, providers: string[], tokenWords: string[]): boolean {
+  const parts = name.toUpperCase().split('_');
+  const has = (word: string) => parts.includes(word);
+  return providers.some(has) && (tokenWords.some(has) || parts.some((p, i) => p === 'API' && parts[i + 1] === 'KEY'));
+}
+
 export const carriesGithubToken = (text: string): boolean => TOKEN_VALUE.test(text);
 
 export function isGithubCredential(name: string, value: string): boolean {
-  return TOKEN_NAME.test(name.toUpperCase()) || carriesGithubToken(value);
+  return TOKEN_NAME.test(name.toUpperCase()) || namesProviderToken(name, ['GH', 'GITHUB'], ['TOKEN', 'PAT']) || carriesGithubToken(value);
 }
 
 /**
@@ -24,12 +35,13 @@ export function isGithubCredential(name: string, value: string): boolean {
  * so one shape covers both; `fo1_` is Fly's older personal token.
  */
 const FLY_NAME = /^(SIDEBOARD_CLOUD_)?(FLY|SPRITES?)(_[A-Z0-9]+)*_TOKEN$/;
-const FLY_VALUE = /\bFlyV1\s+\S+|\bfm[12]_[A-Za-z0-9_+/=.-]+|\bfo1_[A-Za-z0-9_+/=.-]+/;
+/** A real macaroon is hundreds of characters: the minimum keeps `fm2_config` or `FlyV1 compatible` in prose. */
+const FLY_VALUE = /\bFlyV1\s+[A-Za-z0-9_+/=.,-]{20,}|\bfm\d[a-z]?_[A-Za-z0-9_+/=.-]{20,}|\bfo1_[A-Za-z0-9_+/=.-]{20,}/;
 
 export const carriesFlyToken = (text: string): boolean => FLY_VALUE.test(text);
 
 export function isFlyCredential(name: string, value: string): boolean {
-  return FLY_NAME.test(name.toUpperCase()) || carriesFlyToken(value);
+  return FLY_NAME.test(name.toUpperCase()) || namesProviderToken(name, ['FLY', 'SPRITE', 'SPRITES'], ['TOKEN']) || carriesFlyToken(value);
 }
 
 /** A key that never goes to the cloud, by its name or by the token its value holds: GitHub, Fly or Sprites. */
@@ -88,18 +100,46 @@ export function leftOutNote(names: string[]): string {
 }
 
 /**
- * A `.env` file for the cloud: each line that names a GitHub, Fly or Sprites
+ * A `.env` file for the cloud: each entry that names a GitHub, Fly or Sprites
  * token, or holds one anywhere in its value (a URL, a `.netrc` line), is
- * dropped and the rest is kept as it was. `left` is names only: the key, or
- * `line N` for a line with no key (§25.5).
+ * dropped and the rest is kept as it was, line endings included. An entry is
+ * one line, or the lines of a quoted value that runs on. Besides `KEY=value`
+ * it reads `export KEY=value`, a compose list item (`- KEY=value`,
+ * `- "KEY=value"`) and `KEY: value` or `"KEY": "value"`. `left` is names
+ * only: the key, or `line N` for a line with no key (§25.5).
  */
 export function withholdFromEnvFile(text: string): { text: string; left: string[] } {
+  const lines = text.split('\n');
+  const ENTRY = /^\s*(?:-\s+)?(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[=:]\s*(.*)$/;
   const left: string[] = [];
-  const kept = text.split('\n').filter((line, i) => {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*[=:]\s*(.*)$/.exec(line);
-    const hit = m ? isWithheldFromCloud(m[1]!, m[2]!) : carriesGithubToken(line) || carriesFlyToken(line);
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const bare = lines[i]!.replace(/\r$/, '');
+    const m = ENTRY.exec(bare);
+    let end = i;
+    let value = m ? m[2]! : bare;
+    // A quoted value whose closing quote is on a later line takes those lines too.
+    const quote = /^["']/.exec(value)?.[0];
+    if (m && quote && !closes(value, quote)) {
+      for (let j = i + 1; j < lines.length; j++) {
+        value += `\n${lines[j]!.replace(/\r$/, '')}`;
+        end = j;
+        if (closes(lines[j]!.replace(/\r$/, ''), quote, false)) break;
+      }
+    }
+    const hit = m ? isWithheldFromCloud(m[1]!, value) : carriesGithubToken(bare) || carriesFlyToken(bare);
     if (hit) left.push(m ? m[1]! : `line ${i + 1}`);
-    return !hit;
-  });
+    else kept.push(...lines.slice(i, end + 1));
+    i = end;
+  }
   return { text: kept.join('\n'), left: [...new Set(left)] };
+}
+
+/** Does `text` hold the closing `quote` of a value (after the opening one, when `opened`)? A `\"` does not close. */
+function closes(text: string, quote: string, opened = true): boolean {
+  for (let k = opened ? 1 : 0; k < text.length; k++) {
+    if (text[k] === '\\' && quote === '"') k++;
+    else if (text[k] === quote) return true;
+  }
+  return false;
 }

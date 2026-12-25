@@ -26,8 +26,8 @@ const FLY = { fm2: `fm2_${tail()}`, fm1: `fm1_${tail()}`, v1: `FlyV1 fm2_${tail(
 
 describe('what counts as a GitHub, Fly or Sprites token', () => {
   it('by name', () => {
-    for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT', 'GITHUB_PAT_WORK', 'gh_token']) expect(isGithubCredential(name, 'x'), name).toBe(true);
-    for (const name of ['FLY_API_TOKEN', 'FLY_ACCESS_TOKEN', 'SPRITES_TOKEN', 'SPRITE_TOKEN', 'SPRITES_API_TOKEN', 'SIDEBOARD_CLOUD_FLY_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN']) {
+    for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT', 'GITHUB_PAT_WORK', 'gh_token', 'MY_GITHUB_TOKEN', 'GITHUB_API_KEY', 'GITHUB_TOKEN_STAGING', 'CI_GH_PAT']) expect(isGithubCredential(name, 'x'), name).toBe(true);
+    for (const name of ['FLY_API_TOKEN', 'FLY_ACCESS_TOKEN', 'SPRITES_TOKEN', 'SPRITE_TOKEN', 'SPRITES_API_TOKEN', 'SIDEBOARD_CLOUD_FLY_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'FLY_API_TOKEN_STAGING', 'MY_FLY_TOKEN', 'FLY_API_KEY', 'MY_SPRITES_API_KEY', 'prod_fly_token']) {
       expect(isFlyCredential(name, 'x'), name).toBe(true);
       expect(isWithheldFromCloud(name, 'x'), name).toBe(true);
     }
@@ -50,11 +50,28 @@ describe('what counts as a GitHub, Fly or Sprites token', () => {
       ['GITHUB_PATH', '/usr/bin'],
       ['GITHUB_REPOSITORY', 'owner/repo'],
       ['STRIPE_TOKEN', 'sk_test_x'],
+      ['FLYWAY_TOKEN', 'x'],
+      ['FLY_API_URL', 'https://api.fly.io'],
+      ['GITHUB_API_URL', 'https://api.github.com'],
+      ['GITHUB_ACTIONS', 'true'],
+      ['SPRITE_SHEET_PATH', 'a.png'],
+      ['API_KEY', 'x'],
       ['NOTE', 'fm3_is_not_a_fly_token and fly_v1 neither'],
+      ['README', 'see fm2_config, fo1_style and FlyV1 compatible'],
     ] as const) {
       expect(isWithheldFromCloud(name, value), name).toBe(false);
     }
     expect(carriesFlyToken('the fly token format is FlyV1')).toBe(false);
+  });
+
+  it('by shape: the prefixes Fly uses, and only at the length of a real token', () => {
+    for (const prefix of ['fm1_', 'fm2_', 'fm2r_', 'fm1a_', 'fo1_']) {
+      expect(carriesFlyToken(`${prefix}${tail()}`), prefix).toBe(true);
+      expect(carriesFlyToken(`${prefix}short`), `${prefix} short`).toBe(false);
+    }
+    expect(carriesFlyToken(`FlyV1 fm2_${tail()},fm2_${tail()}`)).toBe(true);
+    expect(carriesFlyToken(`Authorization: FlyV1 ${tail()}`)).toBe(true);
+    for (const prose of ['FlyV1 compatible', 'FlyV1', 'see fm2_config', 'fm2_ alone', 'fo1_style']) expect(carriesFlyToken(prose), prose).toBe(false);
   });
 
   it('names only, in the note', () => {
@@ -81,6 +98,49 @@ describe('route: a .env file', () => {
     expect(out.text).toBe(['# the project', 'DATABASE_URL=postgres://localhost/app', 'ANTHROPIC_API_KEY=sk-ant-api03-keep', ''].join('\n'));
     expect(out.left).toEqual(['GH_TOKEN', 'GITHUB_TOKEN', 'FLY_API_TOKEN', 'REGISTRY_AUTH', 'line 7']);
     expect(JSON.stringify(out.left)).not.toMatch(/MARKER|ghp_|fm2_|FlyV1/);
+  });
+
+  it('reads CRLF files, keeping their line endings', () => {
+    const file = ['A=1', `GH_TOKEN=${GITHUB.ghp}`, 'FLY_API_TOKEN=plain', 'B=2', ''].join('\r\n');
+    expect(withholdFromEnvFile(file)).toEqual({ text: 'A=1\r\nB=2\r\n', left: ['GH_TOKEN', 'FLY_API_TOKEN'] });
+  });
+
+  it('takes the whole of a quoted value that runs over lines, in either direction', () => {
+    const file = ['A=1', 'FLY_API_TOKEN="line one', 'line two', 'line three"', 'B=2', `NOTES="first`, `then ${FLY.fm2}`, `end"`, "KEEP='two", "lines'", 'C=3', ''].join('\n');
+    const out = withholdFromEnvFile(file);
+    expect(out.text).toBe(['A=1', 'B=2', "KEEP='two", "lines'", 'C=3', ''].join('\n'));
+    expect(out.left).toEqual(['FLY_API_TOKEN', 'NOTES']);
+    // An escaped quote does not close it (CRLF too): the token two lines down is still in X's value.
+    const escaped = ['X="a \\" b', `y ${FLY.fm2}`, 'c"', 'Y=1'].join('\r\n');
+    expect(withholdFromEnvFile(escaped)).toEqual({ text: 'Y=1', left: ['X'] });
+    // A line inside a quoted value is not read as an entry of its own.
+    const inside = ['X="a', 'Z=1', 'b"', 'Y=1'].join('\n');
+    expect(withholdFromEnvFile(inside)).toEqual({ text: inside, left: [] });
+  });
+
+  it('reads compose lists, YAML and JSON entries', () => {
+    const file = [
+      'environment:',
+      '  - DATABASE_URL=postgres://localhost/app',
+      '  - GH_TOKEN=plain',
+      '  - "FLY_API_TOKEN=plain"',
+      `  - 'REGISTRY_AUTH=${GITHUB.pat}'`,
+      '  FLY_ACCESS_TOKEN: plain',
+      '  MY_GITHUB_TOKEN: "plain"',
+      '{',
+      '  "SENTRY_DSN": "https://x@sentry.example/1",',
+      '  "SPRITES_TOKEN": "plain",',
+      `  "DEPLOY": "${FLY.v1}"`,
+      '}',
+    ].join('\n');
+    const out = withholdFromEnvFile(file);
+    expect(out.text).toBe(['environment:', '  - DATABASE_URL=postgres://localhost/app', '{', '  "SENTRY_DSN": "https://x@sentry.example/1",', '}'].join('\n'));
+    expect(out.left).toEqual(['GH_TOKEN', 'FLY_API_TOKEN', 'REGISTRY_AUTH', 'FLY_ACCESS_TOKEN', 'MY_GITHUB_TOKEN', 'SPRITES_TOKEN', 'DEPLOY']);
+  });
+
+  it('does not strip prose that only mentions a prefix', () => {
+    const file = '# fm2_config is the file, FlyV1 compatible\nNOTE="see fo1_style"\n';
+    expect(withholdFromEnvFile(file)).toEqual({ text: file, left: [] });
   });
 
   it('leaves a file with none of them untouched', () => {
