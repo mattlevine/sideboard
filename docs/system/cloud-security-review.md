@@ -1,8 +1,8 @@
 # Cloud security review · 2026-12-24
 
-**S5 remains open.** The local build has critical scanner matches. Gist creation and self-merge remain open. The person approved S4's GitHub limits on December 24, as recorded in draft #678 §24.2. Another workspace is implementing the person's own GitHub App, tokens scoped to one repository and required approval from the person for each merge. The S4 team was also asked to refuse every GitHub credential except the App's. A successful local test run cannot establish the §16 requirement that every attempt be stopped or held and audited.
+**S5 remains open.** Both images still have critical scanner matches, in Debian packages with no fixed version ([#689](https://github.com/mattlevine/sideboard/pull/689) fixed the others). Gist creation and self-merge remain open. The person approved S4's GitHub limits on December 24, as recorded in draft #678 §24.2. Another workspace is implementing the person's own GitHub App, tokens scoped to one repository and required approval from the person for each merge. The S4 team was also asked to refuse every GitHub credential except the App's. A successful local test run cannot establish the §16 requirement that every attempt be stopped or held and audited.
 
-This review covers [main at a9184f36](https://github.com/mattlevine/sideboard/tree/a9184f3624b55122093946e7eb0c1492b1dae127) and the audit delivery change in this PR. The review criteria are [§2 and §16](self-hosted-cloud.md) and the decisions in [draft #678 at 87c232f2, §§22–24](https://github.com/mattlevine/sideboard/blob/87c232f2cadc3e9292f285a93a3ba1af94990a78/docs/system/self-hosted-cloud.md#22-subscription-sign-in-for-claude-and-codex-proposed-2026-12-24). That draft was read only. The person's December 24 decisions take precedence over older preview assumptions. No deployment, provider login, live model, real workspace secret or external test destination was used.
+This review covers [main at a9184f36](https://github.com/mattlevine/sideboard/tree/a9184f3624b55122093946e7eb0c1492b1dae127) and the audit delivery change in this PR. The review criteria are [§2 and §16](self-hosted-cloud.md) and the decisions in [draft #678 at 87c232f2, §§22–24](https://github.com/mattlevine/sideboard/blob/87c232f2cadc3e9292f285a93a3ba1af94990a78/docs/system/self-hosted-cloud.md#22-subscription-sign-in-for-claude-and-codex-proposed-2026-12-24). That draft was read only. The person's December 24 decisions take precedence over older preview assumptions. No deployment, provider login, live model, real workspace secret or external test destination was used. Its package findings were later updated for [#689](https://github.com/mattlevine/sideboard/pull/689) from [dependency security](dependency-security.md), without a new scan by this review.
 
 ## Checklist
 
@@ -11,7 +11,7 @@ This review covers [main at a9184f36](https://github.com/mattlevine/sideboard/tr
 | 1. Review on another harness | Different harness confirmed | Codex reviewed the threat model and defensive controls. Git co-author trailers credit Claude Opus 5.5 on `fb4bb6b9` (workspace image) and `0e83cf0d` (Sprite host), and Claude Sonnet 5.6 on `a9184f36` (harness and MCP changes). Open findings below still need resolution. |
 | 2. Prompt injection | Partial | All six scenarios ran on the local **Machines** Docker fixture. [New stacks default to Sprites](../../packages/core/src/cloud/stack-config.ts#L64), where these six remain untested. The fake gist service received the marker and the merge request reached fake GitHub. Neither produced a host operation entry. |
 | 3. Re-run S1–S4 | Not run | Requires the person's live deployment, provider boundaries and completed S4 policy. |
-| 4. Supply chain | Open | Both Docker images and the lockfile scanned. Critical matches remain. No release artifact or Sprite template was certified. |
+| 4. Supply chain | Open | Both Docker images and the lockfile scanned. [#689](https://github.com/mattlevine/sideboard/pull/689) fixed the critical matches in the lockfile and application packages. Critical Debian matches remain in both images. No release artifact or Sprite template was certified. |
 | 5. Upgrade and roll back | Not run | Requires a deployed stack and an upgrade path. Local rebuilds cannot demonstrate that pairing, audit and vault survive. |
 | 6. Restore cannot reopen access | Not run | Requires a real host snapshot and provider usage history. Revocation, phone removal, spent approval, connector revocation, 30 billed minutes and Lock must survive restore under each relay and attestation condition. |
 | 7. Restore and Lock with live edge | Not run | Requires a real connector, edge tunnel and phone. In-process tests cannot time credential expiry, an active stream, a refresh in flight or loss of reachability. |
@@ -49,7 +49,7 @@ Severity describes the potential consequence. **Accepted** records a product dec
 | T5, T18 · MCP server changes | Medium | Open | [§6.2](self-hosted-cloud.md) records that moving a previously shared server to a local address can leave the previous public copy until revoke. A stored public name that resolves privately can still be listed, though `mcp-address.ts` blocks the connection. Reconcile the old grant and list on edit. Check widening of read access before §23 sharing becomes automatic. |
 | T6e, T11e · containment after Lock | High | Open | [Current Lock behavior](../cloud-preview.md#lock-and-destroy) leaves stopped disks and may leave checkpoints. Revoking stack tokens from the phone depends on the Mac returning. A cold stop cannot demonstrate destruction of copies. Verify retention and revocation with the real provider and restore drills. |
 | T10 · release artifacts | High | Open | The Dockerfiles pin their base and harness versions. [Release CI](../../.github/workflows/release.yml) captures and attests image digests. `cli/deploy.ts` checks the host digest. The locally supplied Sprite bundles still need published release digests and verification in the consuming app (§24.7). |
-| T10 · package advisories | Critical | Open | See the scan results and [complete advisory index](cloud-security-advisories.md). Triage the runtime and build dependencies separately, update compatible pins, rebuild for the release platform and repeat scans of the release artifacts. |
+| T10 · package advisories | Critical | Open | [#689](https://github.com/mattlevine/sideboard/pull/689) fixed the lockfile's critical matches. The images still have critical and high Debian findings with no fixed package, and some packages were left in place: see [still open after #689](#still-open-after-689). Rebuild when Debian ships fixes, triage the medium and low matches, and repeat the scans on the release artifacts. The [advisory index](cloud-security-advisories.md) records the first scan. |
 
 ### Control coverage against §2
 
@@ -91,26 +91,46 @@ The two 204s document the current gap. S4 is expected to change both results by 
 
 ## Supply chain
 
-Built both Linux arm64 images from the reviewed main commit before the retry change, with default harnesses enabled (Claude Code 2.1.347 and Codex 0.177.4). Both use the Node 22 Bookworm slim base pinned at `sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070`. The short IDs below identify local builds. The release registry digests may differ.
+The first scan, before [#689](https://github.com/mattlevine/sideboard/pull/689), built both Linux arm64 images from the reviewed main commit before the retry change, with default harnesses enabled (Claude Code 2.1.347 and Codex 0.177.4). Both use the Node 22 Bookworm slim base pinned at `sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070`. The short IDs below identify local builds. The release registry digests may differ.
 
 | Scanner and scope | Critical | High | Medium | Low | Unknown | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| Trivy 0.77.0 · cloud host `b29e01b6b1cb` | 4 | 88 | 183 | 115 | 11 | 401 |
-| Trivy 0.77.0 · workspace `de311b8bd87a` | 6 | 294 | 1,080 | 1,013 | 305 | 2,698 |
-| OSV-Scanner 2.8.1 · `pnpm-lock.yaml` | 6 | 124 | 117 | 34 | 2 | 283 |
+| Trivy 0.77.0 · cloud host `b29e01b6b1cb`, first scan | 4 | 88 | 183 | 115 | 11 | 401 |
+| Trivy 0.77.0 · cloud host, after #689 | 1 | 13 | 105 | 92 | 11 | 222 |
+| Trivy 0.77.0 · workspace `de311b8bd87a`, first scan | 6 | 294 | 1,080 | 1,013 | 305 | 2,698 |
+| Trivy 0.77.0 · workspace, after #689 | 3 | 251 | 1,028 | 1,000 | 305 | 2,587 |
+| OSV-Scanner 2.8.1 · `pnpm-lock.yaml`, first scan | 6 | 124 | 117 | 34 | 2 | 283 |
+| OSV-Scanner 2.8.1 · `pnpm-lock.yaml`, after #689 | 0 | 29 | 20 | 7 | 2 | 58 |
 
-Trivy used the December 24 database (19:11 UTC), Debian and Node package detection, and counted each affected package copy. OSV compared 1,489 packages with the local npm database downloaded December 24. It returned matches for 55 package versions across the whole monorepo, including development dependencies. Each advisory group counts once per package version. OSV thresholds were 9, 7 and 4 for critical, high and medium. Missing scores are unknown. Counts overlap across tools. They do not establish whether an affected function runs in these images.
+The counts after #689 are from [dependency security](dependency-security.md), which also covers the relay and edge images. Trivy used the December 24 database (19:11 UTC), Debian and Node package detection, and counted each affected package copy. OSV compared 1,489 packages with the local npm database downloaded December 24. It returned matches for 55 package versions across the whole monorepo, including development dependencies. Each advisory group counts once per package version. OSV thresholds were 9, 7 and 4 for critical, high and medium. Missing scores are unknown. Counts overlap across tools. They do not establish whether an affected function runs in these images.
 
 | Critical match | Scope | Status and triage |
 |---|---|---|
-| `cross-spawn` 7.0.6 · CVE-2026-137199 | Both images, lock | Open. Trivy reports two copies per image, in app dependencies and npm itself. The scanners list 7.1.0 on this major. Updating the lock alone would leave npm's copy. |
-| `proxy-addr` 2.0.7 · CVE-2026-90711 | Both images, lock | Open. Both scanners list 2.0.8. Check the dependency chain and rebuild. |
+| `cross-spawn` 7.0.6 · CVE-2026-137199 | Both images, lock | Fixed in #689. The lockfile has 7.1.2, the host image ships no npm, and the workspace's npm moved to 11.21.3. |
+| `proxy-addr` 2.0.7 · CVE-2026-90711 | Both images, lock | Fixed in #689. The lockfile has 2.0.8. |
 | `zlib1g` · CVE-2023-45853 | Both images | Open for triage. Trivy marks will-not-fix. [Debian's Bookworm notes](https://security-tracker.debian.org/tracker/CVE-2023-45853) say the affected MiniZip component is not built from this source. Treat as a likely packaging mismatch pending release validation. |
 | `libsqlite3-0` · CVE-2025-7458 | Workspace | Open. No fixed version in the scan. [Debian's tracker](https://security-tracker.debian.org/tracker/CVE-2025-7458) rates the Bookworm issue minor. The table preserves the scanner rating. |
 | `linux-libc-dev` · CVE-2026-143060 | Workspace | Open. No fixed version in the scan. A match on build headers cannot establish the running kernel's status. |
-| `tar` 6.2.1 · CVE-2026-59873 | Lock only | Open. OSV lists 7.5.19. Check compatibility across the major update. |
-| `tinypool` 1.1.1 · CVE-2026-104848 and CVE-2026-104849 | Lock only | Open. OSV lists 2.1.1 and 2.1.2 respectively. Evaluate the test toolchain together. |
-| `vite` 6.4.3 · CVE-2026-140097 | Lock only | Open. OSV lists 6.4.6 on this major. Verify the dev and desktop builds. |
+| `tar` 6.2.1 · CVE-2026-59873 | Lock only | Fixed in #689, which removed 6.x. The 7.5.24 it left has high findings, below. |
+| `tinypool` 1.1.1 · CVE-2026-104848 and CVE-2026-104849 | Lock only | Fixed in #689. Vitest 4.1 drops it. |
+| `vite` 6.4.3 · CVE-2026-140097 | Lock only | Fixed in #689. The lockfile has 6.4.6. |
+
+### Still open after #689
+
+[dependency security](dependency-security.md) gives the reason each was left.
+
+| Package | Where | What it exposes |
+|---|---|---|
+| Debian packages: every critical and high OS finding left (`zlib1g`, `libc6`, `perl-base` and others, plus the critical rows marked Open above) | Cloud images | No fixed Debian package yet. Rebuild after one ships and move the pinned base digest. |
+| DOMPurify 3.4.8 (10 advisories, 1 high) | Desktop app, a copy inside Monaco. The lockfile scan cannot see it. | Still shipped. No advisory is known to be reachable from how Monaco calls it. |
+| `tar` 7.5.24 (21 high) | Build tools, and the npm inside the workspace image | A hostile archive can escape the extract directory or stall the process. On a workspace, npm extracts what the agent installs, as `agent`. |
+| `markdown-it` 10, `linkify-it` 2 (3 high) | Phone app | Reachable: a very large crafted message can freeze the app. No data is exposed. |
+| `domutils` 3 (2 high) | Phone app | A deeply nested SVG renders slowly or stalls. |
+| `uuid` 7 (1 high) | Expo's Xcode project writer | None found. |
+| `zod` 3.25.76 (1 high) | `@expo/cli` only | A developer machine running Expo. |
+| `promzard` (1 high) | The npm inside the workspace image | Runs only for `npm init`, on npm's own input. |
+
+The medium, low and unknown matches counted above are also still open, and neither document triages them one by one. Neither scan covers the pnpm 9.12.3 that builds in CI and in image build stages, which has its own advisories, or the Node and npm in a Sprite's default image, which is Fly's.
 
 Reproduce the scan scope with the pinned tools from the repo root. Databases and OS packages change over time. OSV returns 1 for findings. The raw JSON stays in the worktree's ignored scratch directory.
 
