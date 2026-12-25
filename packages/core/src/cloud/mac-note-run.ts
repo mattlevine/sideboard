@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { execa } from 'execa';
-import { currentBranch, fetchOriginForWorktree, resolveDefaultBranch, resolveGithubRepoSlug } from '../git/worktree.js';
+import { fetchOriginForWorktree, resolveDefaultBranch, resolveGithubRepoSlug } from '../git/worktree.js';
 import { loadRepoSettings, runsOn, type RunScript } from '../hook/settings.js';
 import { heldAmong } from '../mirror/held.js';
 import { hookGuardPaths } from '../mirror/hook-guard.js';
@@ -47,6 +47,12 @@ async function heldBetween(checkout: string, from: string, to: string) {
   const changes = await diffTrees(store, from, to);
   const held = await heldAmong(store, changes, new Set(), to, await hookGuardPaths(co));
   return { changes, held: new Set(held.map((h) => h.path)) };
+}
+
+/** `origin/<default>` where there is one, else the local default branch. */
+async function defaultRefOf(cwd: string, main: string): Promise<string> {
+  const remote = `refs/remotes/origin/${main}`;
+  return (await git(cwd, ['rev-parse', '--verify', '--quiet', remote])).ok ? remote : main;
 }
 
 type Bring = { problem: string } | { done: true } | { write: { path: string; added: boolean }[]; keep: string[] };
@@ -116,9 +122,14 @@ export async function planNote(row: { repo?: string; title: string }, note: Clou
   if (thread) plan.target = { threadId: thread.id, title: thread.title };
 
   const main = await resolveDefaultBranch(repoPath);
-  // The project folder's settings are the trusted ones, so they must not be the note's branch's.
-  if (note.branch !== main && (await currentBranch(repoPath)) === note.branch) {
-    return stop(`Your project folder is on ${note.branch}, so its settings are that branch’s. Switch it to ${main}, then tap Run.`);
+  await fetchOriginForWorktree(repoPath, note.branch);
+  plan.sha = await line(repoPath, ['rev-parse', '--verify', '--quiet', `${note.sha}^{commit}`]);
+  if (!plan.sha || !(await isAncestor(repoPath, plan.sha, `refs/remotes/origin/${note.branch}`))) return stop(`Commit ${note.sha} is not on ${note.branch} on GitHub.`);
+  const defaultRef = await defaultRefOf(repoPath, main);
+  // The project folder's settings are the trusted ones, so it must hold none of the branch's own commits: on it, detached at it, or merged into it.
+  const shared = await line(repoPath, ['merge-base', 'HEAD', plan.sha]);
+  if (shared && !(await isAncestor(repoPath, shared, defaultRef))) {
+    return stop(`Your project folder has commits of ${note.branch} checked out, so its settings may be that branch’s. Switch it to ${main}, then tap Run.`);
   }
   const settings = loadRepoSettings(repoPath);
   const script = settings?.runScripts.find((s) => s.name === note.script && runsOn(s, 'local'));
@@ -126,11 +137,6 @@ export async function planNote(row: { repo?: string; title: string }, note: Clou
   plan.command = script?.command ?? null;
   plan.setup = settings?.setup?.trim() || null;
 
-  await fetchOriginForWorktree(repoPath, note.branch);
-  const tip = `refs/remotes/origin/${note.branch}`;
-  plan.sha = await line(repoPath, ['rev-parse', '--verify', '--quiet', `${note.sha}^{commit}`]);
-  if (!plan.sha || !(await isAncestor(repoPath, plan.sha, tip))) return stop(`Commit ${note.sha} is not on ${note.branch} on GitHub.`);
-  const defaultRef = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${main}`])).ok ? `refs/remotes/origin/${main}` : main;
   const base = await line(repoPath, ['merge-base', defaultRef, plan.sha]);
   if (base) plan.held = [...(await heldBetween(repoPath, base, plan.sha)).held].map((p) => visibleText(p, 120));
   if (thread) {
@@ -195,7 +201,7 @@ export async function runNotePlan(plan: NotePlan, action: NoteAction, host: Note
   if (!worktree) return fail('That workspace is gone.');
   if (action === 'run' && host.running(threadId, plan.script)) return fail(`“${plan.script}” is already running in “${title}”. Stop it, then tap Run.`);
   await host.ask(threadId);
-  const problem = await bringCommit(worktree, plan.sha, (await git(worktree, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${main}`])).ok ? `refs/remotes/origin/${main}` : main);
+  const problem = await bringCommit(worktree, plan.sha, await defaultRefOf(worktree, main));
   if (problem) return fail(problem);
   if (action === 'setup') {
     await host.setup(threadId, plan.setup!);

@@ -154,8 +154,11 @@ describe('Run on a cloud agent’s note', { timeout: 60_000 }, () => {
     sh(w.project, 'checkout', '-q', 'cloud-work');
     writeThread(createEmptyThread({ title: 'Live', sourceType: 'branch', sourceRef: 'cloud-work', branchName: 'cloud-work', worktreePath: w.project, repoPath: w.project, agent: 'claude', status: 'idle' }));
     const preview = await w.repo.previewNote('ws_1', 'n_1');
-    expect(preview).toMatchObject({ target: { threadId: null }, command: null, problem: expect.stringContaining('project folder is on cloud-work') });
+    expect(preview).toMatchObject({ target: { threadId: null }, command: null, problem: expect.stringContaining('commits of cloud-work checked out') });
     expect((await w.act('run')).ok).toBe(false);
+    // Detached at the branch's commit is the same thing with no branch name to go by.
+    sh(w.project, 'checkout', '-q', '--detach', w.sha);
+    expect(await w.repo.previewNote('ws_1', 'n_1')).toMatchObject({ command: null, problem: expect.stringContaining('commits of cloud-work') });
     expect(existsSync(w.pwned)).toBe(false);
   });
 
