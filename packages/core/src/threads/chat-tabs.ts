@@ -15,8 +15,6 @@ import {
   isSlackCoordinatorThread,
 } from '../store/global-workspace.js';
 import { defaultAcpHarness } from '../agents/acp-harness.js';
-import { retiredHarnessSelectError } from '../agents/agent-label.js';
-import { resolveNewThreadOptions } from '../store/thread-option-defaults.js';
 import { assertOrchestratorCapableAgent } from '../agents/orchestrator-capable.js';
 import {
   createEmptyThread,
@@ -27,8 +25,6 @@ import {
 import type { AgentBlockSource } from '../types/agent-block.js';
 import {
   isAcpHarnessId,
-  isRetiredAcpHarnessId,
-  isRetiredHarnessChat,
   type CreateChatTabInput,
   type ForkChatTabInput,
   type Thread,
@@ -205,11 +201,7 @@ export function createChatTab(input: CreateChatTabInput): Thread {
     explicitTitle ||
     allocateTeamName(takenTeamSlugsForChatTab(binding.worktreePath)).name;
 
-  const asked: unknown = input.acpHarness;
-  if (isRetiredAcpHarnessId(asked)) throw new Error(retiredHarnessSelectError(asked));
-  // A retired chat has nothing to copy: the new tab starts on the default agent.
-  const retired = isRetiredHarnessChat(from);
-  const nextAgent = input.agent ?? (retired ? resolveNewThreadOptions().agent : from.agent);
+  const nextAgent = input.agent ?? from.agent;
   const nextHarness =
     nextAgent === 'acp'
       ? isAcpHarnessId(input.acpHarness)
@@ -241,7 +233,7 @@ export function createChatTab(input: CreateChatTabInput): Thread {
     model:
       input.model !== undefined
         ? input.model
-        : retired || nextAgent !== from.agent
+        : input.agent && input.agent !== from.agent
           ? null
           : from.model,
     effort: input.effort !== undefined ? input.effort : from.effort,

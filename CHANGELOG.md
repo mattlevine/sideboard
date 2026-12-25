@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- **Gemini CLI is no longer a supported agent.** Old Gemini CLI chats stay readable; open a new chat to continue on another agent. A default set to Gemini CLI falls back to Claude and says so, and an automation aimed at a Gemini CLI chat moves to a new chat in that workspace. Copilot CLI, Antigravity CLI, and Gemini models in other agents are unchanged.
+- **Gemini CLI is no longer a supported agent.** A chat or default saved with it now uses the default ACP CLI (Copilot CLI unless you set another). Copilot CLI, Antigravity CLI, and Gemini models in other agents are unchanged.
 
 ## [0.1.398] - 2026-12-24
 

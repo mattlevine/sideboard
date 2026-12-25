@@ -41,13 +41,6 @@ export {
   isAcpHarnessId,
   resolveAcpHarnessCommand,
 } from './acp-harness.js';
-export {
-  RETIRED_ACP_HARNESS_LABELS,
-  retiredDefaultNotice,
-  retiredHarnessChatError,
-  retiredHarnessSelectError,
-  unknownAgentError,
-} from './agent-label.js';
 export type { AcpHarnessSpec } from './acp-harness.js';
 export {
   cursorSdkMessageToEvents,

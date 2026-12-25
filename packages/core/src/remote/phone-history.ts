@@ -1,5 +1,5 @@
 import { defaultAcpHarness } from '../agents/acp-harness.js';
-import type { Thread } from '../types/thread.js';
+import { isAcpHarnessId, type Thread } from '../types/thread.js';
 import { workspaceNameLabel } from '../git/worktree-labels.js';
 import { isGlobalThread } from '../store/global-workspace.js';
 import {
@@ -46,7 +46,7 @@ function toHistoryChat(thread: Thread, preview: string): PhoneHistoryChat {
     where: isGlobalThread(thread) ? 'Orchestration' : repoName(thread.repoPath),
     agent: thread.agent,
     ...(thread.agent === 'acp'
-      ? { acpHarness: thread.acpHarness ?? defaultAcpHarness() }
+      ? { acpHarness: isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : defaultAcpHarness() }
       : {}),
     ...(workspace ? { workspace } : {}),
   };

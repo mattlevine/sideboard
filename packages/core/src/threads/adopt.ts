@@ -15,10 +15,8 @@ import {
   createEmptyThread,
   writeThread,
 } from '../store/thread-store.js';
-import { retiredHarnessSelectError } from '../agents/agent-label.js';
 import {
   isAcpHarnessId,
-  isRetiredAcpHarnessId,
   type AdoptInput,
   type AgentKind,
   type ConductorWorkspace,
@@ -124,10 +122,6 @@ export async function adoptThread(input: AdoptInput): Promise<Thread> {
     git(['rev-parse', '--abbrev-ref', 'HEAD'], input.worktreePath),
   );
 
-  const asked: unknown = input.acpHarness;
-  if (input.agent === 'acp' && isRetiredAcpHarnessId(asked)) {
-    throw new Error(retiredHarnessSelectError(asked));
-  }
   const thread = createEmptyThread({
     title: input.title ?? `Adopted ${branch.trim()}`,
     sourceType: 'adopt',

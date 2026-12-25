@@ -30,7 +30,7 @@ import {
   playAgentDoneSound,
 } from '../lib/agent-done-sound';
 import { emptyPublicIntegrations } from '../lib/optional-services';
-import { agentKindLabel, isAcpHarness, retiredDefaultNotice } from '../lib/agent-kind-label';
+import { agentKindLabel, isAcpHarness } from '../lib/agent-kind-label';
 import { orchestratorDefaultsFromSettings } from '../lib/thread-defaults';
 import { SettingsSwitchRow } from './SettingsSwitchRow';
 import { ClaudeAutoUpdateSetting, cliRow, cliVersionLine, useAgentCliVersions } from './AgentCliUpdates';
@@ -189,7 +189,7 @@ function defaultAgentModelLabel(
   autonomy: Autonomy = 'full',
   acpHarness?: AcpHarnessId | null,
 ): string {
-  const agentLabel = agent === 'acp' ? agentKindLabel('acp', acpHarness) : (DEFAULT_AGENT_LABELS[agent] ?? agent);
+  const agentLabel = agent === 'acp' ? agentKindLabel('acp', acpHarness ?? 'copilot') : (DEFAULT_AGENT_LABELS[agent] ?? agent);
   const thinking = thinkingEffortLabel(effort);
   const fastSuffix = agent === 'cursor' && fast ? ' · Fast' : '';
   const autonomyLabel = autonomy === 'full' ? 'Full autonomy' : 'Default permissions';
@@ -943,11 +943,6 @@ export function SettingsModal({
                       <p className="settings-status-text" style={{ marginTop: 8 }}>
                         {defaultAgentModelLabel(defaultAgent, defaultModel, defaultEffort, defaultFast, defaultAutonomy, settings.defaults?.acpHarness)}
                       </p>
-                      {settings.defaults?.retiredDefaultAgent && (
-                        <p className="settings-hint" role="status">
-                          {retiredDefaultNotice(settings.defaults.retiredDefaultAgent, defaultAgent)}
-                        </p>
-                      )}
                     </div>
                     <button
                       type="button"

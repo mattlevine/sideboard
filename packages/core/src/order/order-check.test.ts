@@ -469,7 +469,7 @@ describe('review-tab check', () => {
     expect(
       subjectWritingHarness({ kind: 'workspace', ref: 'impl' }, [newerFork, writer, review]),
     ).toBe('cursor');
-    expect(orderHarnessKey({ agent: 'acp', acpHarness: 'gemini' })).toBe('acp:gemini');
+    expect(orderHarnessKey({ agent: 'acp', acpHarness: 'antigravity' })).toBe('acp:antigravity');
     expect(
       summarizeReviewTab(
         { text: '## Recommendation\n**Approve** — ok.', chatLabel: 'Review', agent: 'cursor' },

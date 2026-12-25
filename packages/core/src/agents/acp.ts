@@ -12,8 +12,6 @@ import {
   isAcpHarnessId,
   resolveAcpHarnessCommand,
 } from './acp-harness.js';
-import { retiredHarnessChatError } from './agent-label.js';
-import { isRetiredAcpHarnessId } from '../types/acp-harness-id.js';
 import type { AcpTurnRequest } from './acp-runner.js';
 import {
   acpPriorTranscript,
@@ -73,9 +71,6 @@ export function acpRunnerPath(): string {
 }
 
 function harnessFor(thread: Pick<Thread, 'acpHarness'>): ReturnType<typeof defaultAcpHarness> {
-  if (isRetiredAcpHarnessId(thread.acpHarness)) {
-    throw new Error(retiredHarnessChatError(thread.acpHarness));
-  }
   return isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : defaultAcpHarness();
 }
 

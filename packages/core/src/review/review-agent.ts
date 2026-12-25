@@ -3,8 +3,7 @@ import { requireAgent } from '../detect/detect.js';
 import { crossAgentReviewEnabled } from '../store/app-settings.js';
 import { listThreads } from '../store/thread-store.js';
 import { sameWorktreePath } from '../threads/chat-tabs.js';
-import { isRetiredHarnessChat } from '../types/acp-harness-id.js';
-import type { AgentKind, StoredAcpHarnessId, Thread } from '../types/thread.js';
+import type { AcpHarnessId, AgentKind, Thread } from '../types/thread.js';
 import { REVIEW_TAB_TITLE } from './review-write-gate.js';
 
 /**
@@ -15,7 +14,7 @@ import { REVIEW_TAB_TITLE } from './review-write-gate.js';
 
 export interface ReviewAgentRef {
   agent: AgentKind;
-  acpHarness?: StoredAcpHarnessId | null;
+  acpHarness?: AcpHarnessId | null;
 }
 
 export interface ReviewerChoice extends ReviewAgentRef {
@@ -141,10 +140,8 @@ export async function chooseReviewAgent(
   siblings: Thread[],
 ): Promise<ReviewerChoice | null> {
   if (from.sourceType === 'pr' || !crossAgentReviewEnabled()) return null;
-  const choice = await selectReviewAgent({
+  return selectReviewAgent({
     author: reviewAuthor(from, [...siblings, ...archivedWorkspaceChats(from)]),
     isAvailable: agentSignedIn,
   });
-  // The "review on the author" fallback cannot use a harness that no longer runs.
-  return isRetiredHarnessChat(choice) ? null : choice;
 }

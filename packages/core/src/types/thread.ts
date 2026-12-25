@@ -1,8 +1,8 @@
 import type { ChatFollowUp } from '../threads/chat-follow-ups.js';
 import type { ThinkingEffort } from './thinking-effort.js';
-import type { AcpHarnessId, StoredAcpHarnessId } from './acp-harness-id.js';
+import type { AcpHarnessId } from './acp-harness-id.js';
 import type { PrAlertFields, PrHeadMeta } from './pr-alert.js';
-export * from './acp-harness-id.js';
+export { ACP_HARNESS_ID_VALUES, isAcpHarnessId, type AcpHarnessId } from './acp-harness-id.js';
 
 export type AgentKind = 'claude' | 'codex' | 'opencode' | 'brightsy' | 'cursor' | 'acp';
 
@@ -104,7 +104,7 @@ export interface Thread extends PrAlertFields {
   repoPath: string;
   agent: AgentKind;
   /** Which ACP harness (Copilot or Antigravity CLI) when `agent` is `acp`. */
-  acpHarness?: StoredAcpHarnessId | null;
+  acpHarness?: AcpHarnessId | null;
   /** Agent model alias (e.g. sonnet, opus). null = Auto / CLI default. */
   model: string | null;
   /**
@@ -280,7 +280,7 @@ export interface ForkThreadWorktreeInput {
 
 export interface ThreadOptionsPatch {
   agent?: AgentKind;
-  acpHarness?: StoredAcpHarnessId | null;
+  acpHarness?: AcpHarnessId | null;
   model?: string | null;
   effort?: ThinkingEffort;
   fast?: boolean;

@@ -5,7 +5,6 @@ import type {
   ThreadAttachment,
   Workspace,
 } from '@sideboard-ai/core';
-import { retiredDefaultNotice } from '../lib/agent-kind-label';
 import { resolveCreateFirstPrompt } from '@sideboard/implied-first-prompt';
 import { ORCHESTRATOR_AGENT_KINDS } from '@sideboard/orchestrator-capable';
 import {
@@ -201,8 +200,6 @@ export function CreateModal({
   const [error, setError] = useState<string | null>(null);
   /** A finished cloud create: said once, in the hint color, not as an error. */
   const [notice, setNotice] = useState<string | null>(null);
-  /** Set when the saved default agent is one Sideboard no longer launches. */
-  const [retiredDefault, setRetiredDefault] = useState<string | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const repoBtnRef = useRef<HTMLButtonElement>(null);
@@ -277,8 +274,6 @@ export function CreateModal({
       .then((s) => {
         setLinearConnected(Boolean(s.integrations?.hasLinearApiKey));
         setAbletimeConnected(Boolean(s.integrations?.hasAbleTimeToken));
-        const retired = s.defaults?.retiredDefaultAgent;
-        setRetiredDefault(retired ? retiredDefaultNotice(retired, 'claude') : null);
         const allowed = Boolean(s.advanced?.cowboyMode);
         setCowboyAllowed(allowed);
         setCowboy(false);
@@ -949,11 +944,8 @@ export function CreateModal({
           </div>
         </div>
 
-        {(agentsLoaded && !agentOk) || error || notice || retiredDefault ? (
+        {(agentsLoaded && !agentOk) || error || notice ? (
           <div className="create-errors">
-            {retiredDefault && mode !== 'orchestration' && (
-              <p className="create-notice">{retiredDefault}</p>
-            )}
             {agentsLoaded && !agentOk && (
               <p>{agentStatus?.reason ?? 'Agent unavailable'}</p>
             )}

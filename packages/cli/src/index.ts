@@ -5,7 +5,6 @@ import { Command } from 'commander';
 import {
   detectAgents,
   isAcpHarnessId,
-  unknownAgentError,
   followUpBehavior,
   getOrchestrator,
   listBranches,
@@ -94,7 +93,7 @@ function parseAgent(raw: string): AgentKind {
   ) {
     return raw;
   }
-  throw new Error(unknownAgentError(raw));
+  throw new Error(`Unknown agent: ${raw}`);
 }
 
 function parseAcpHarness(raw: string): AcpHarnessId | undefined {

@@ -3,14 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isOrchestratorCapableAgent } from '../agents/orchestrator-capable.js';
-import {
-  isAcpHarnessId,
-  isRetiredAcpHarnessId,
-  type AgentKind,
-  type Autonomy,
-  type AcpHarnessId,
-  type RetiredAcpHarnessId,
-} from '../types/thread.js';
+import { isAcpHarnessId, type AgentKind, type Autonomy, type AcpHarnessId } from '../types/thread.js';
 import { getDefaultAgent, normalizeAutonomy } from './thread-option-defaults.js';
 import {
   applyProjectProfilePatch,
@@ -131,12 +124,7 @@ export interface DefaultsAppSettings {
    * `default` is the agent's normal permission prompts.
    */
   autonomy?: Autonomy;
-  /**
-   * The default agent was a harness Sideboard no longer launches. `agent` is
-   * unset (the built-in default) until the person picks another.
-   */
-  retiredDefaultAgent?: RetiredAcpHarnessId;
-  /** ACP CLI for new chats when `agent` is `acp`. */
+  /** ACP CLI for new chats when `agent` is `acp`. Copilot CLI when omitted. */
   acpHarness?: AcpHarnessId;
   /**
    * Account context (Settings → Agents): roles, tickets, review queues.
@@ -920,22 +908,7 @@ function normalizeDefaults(raw: unknown): DefaultsAppSettings {
     out.agent = source.agent as AgentKind;
   }
   if (isAcpHarnessId(source.acpHarness)) out.acpHarness = source.acpHarness;
-  // `acp` with no harness meant Gemini CLI, the only default that was ever omitted.
-  const retired =
-    out.agent === 'acp' && !out.acpHarness
-      ? isRetiredAcpHarnessId(source.acpHarness)
-        ? source.acpHarness
-        : source.acpHarness == null
-          ? 'gemini'
-          : undefined
-      : undefined;
-  if (retired) {
-    delete out.agent;
-    out.retiredDefaultAgent = retired;
-  } else if (!out.agent && isRetiredAcpHarnessId(source.retiredDefaultAgent)) {
-    out.retiredDefaultAgent = source.retiredDefaultAgent;
-  }
-  if (typeof source.model === 'string' && !retired) {
+  if (typeof source.model === 'string') {
     const model = source.model.trim();
     if (model) out.model = model;
   }
@@ -1696,8 +1669,6 @@ export function updateDefaultsSettings(patch: DefaultsSettingsPatch): AppSetting
   }
   if (isAcpHarnessId(patch.acpHarness)) defaults.acpHarness = patch.acpHarness;
   else if ('acpHarness' in patch) delete defaults.acpHarness;
-  if ('agent' in patch) delete defaults.retiredDefaultAgent;
-  if (patch.agent === 'acp' && !defaults.acpHarness) defaults.acpHarness = 'copilot';
   if (patch.orchestratorsAnswerAsks === true) defaults.orchestratorsAnswerAsks = true;
   else if ('orchestratorsAnswerAsks' in patch) delete defaults.orchestratorsAnswerAsks;
   if ('model' in patch) {

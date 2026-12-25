@@ -15,14 +15,10 @@ const LABEL: Record<string, string> = {
   acp: 'ACP',
 };
 
-/**
- * ACP CLI a chat names when `agent` is `acp` (core `StoredAcpHarnessId`).
- * `gemini` is retired: old chats keep the name, and the picker never offers it.
- */
-export type AcpHarness = 'gemini' | 'copilot' | 'antigravity';
+/** ACP CLI the desktop launches when `agent` is `acp` (core `AcpHarnessId`). */
+export type AcpHarness = 'copilot' | 'antigravity';
 
 const ACP_LABEL: Record<AcpHarness, string> = {
-  gemini: 'Gemini CLI',
   copilot: 'Copilot CLI',
   antigravity: 'Antigravity CLI',
 };

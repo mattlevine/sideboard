@@ -7,15 +7,7 @@ import { sendToLead } from '../orchestrator/lead-route.js';
 import { readThread, updateThread } from '../store/thread-store.js';
 import { createChatTab } from '../threads/chat-tabs.js';
 import { createThread } from '../threads/create.js';
-import { retiredHarnessSelectError } from '../agents/agent-label.js';
-import {
-  isAcpHarnessId,
-  isRetiredAcpHarnessId,
-  type AgentKind,
-  type Autonomy,
-  type AcpHarnessId,
-  type StoredAcpHarnessId,
-} from '../types/thread.js';
+import { isAcpHarnessId, type AgentKind, type Autonomy, type AcpHarnessId } from '../types/thread.js';
 import type { ThinkingEffort } from '../types/thinking-effort.js';
 import {
   assertKnownProject,
@@ -30,10 +22,9 @@ import {
 
 function phoneAcpHarness(
   agent: AgentKind,
-  raw: StoredAcpHarnessId | null | undefined,
+  raw: AcpHarnessId | null | undefined,
 ): AcpHarnessId | null {
   if (agent !== 'acp') return null;
-  if (isRetiredAcpHarnessId(raw)) throw new Error(retiredHarnessSelectError(raw));
   if (isAcpHarnessId(raw)) return raw;
   return defaultAcpHarness();
 }

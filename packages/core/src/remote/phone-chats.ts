@@ -3,13 +3,13 @@ import { defaultAcpHarness } from '../agents/acp-harness.js';
 import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, prNonOwnerIds, type Attention } from '../board/home-board.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
 import {
-  isStoredAcpHarnessId,
+  isAcpHarnessId,
   type AgentKind,
   type Autonomy,
   type Thread,
   type ThreadAttachment,
   type ThreadStatus,
-  type StoredAcpHarnessId,
+  type AcpHarnessId,
 } from '../types/thread.js';
 import { isThinkingEffort, type ThinkingEffort } from '../types/thinking-effort.js';
 import type { RemoteAskQuestion } from './protocol.js';
@@ -74,7 +74,7 @@ export interface PhoneChatSummary extends PhoneOrgFields, PhoneLeadFields {
   updatedAt: string;
   agent: AgentKind;
   /** Which ACP harness when `agent` is `acp`. */
-  acpHarness?: StoredAcpHarnessId;
+  acpHarness?: AcpHarnessId;
   /** Set when this chat has a pull request. The phone paints the desktop PR pill from these. */
   prUrl?: string;
   prNumber?: string;
@@ -127,7 +127,7 @@ export interface PhoneOpened {
 export interface PhoneComposerOptions {
   agent: AgentKind;
   /** Set when `agent` is `acp`. */
-  acpHarness?: StoredAcpHarnessId | null;
+  acpHarness?: AcpHarnessId | null;
   model: string | null;
   effort: ThinkingEffort;
   fast: boolean;
@@ -181,7 +181,7 @@ export interface PhoneHistoryChat {
   updatedAt: string;
   where: string;
   agent: string;
-  acpHarness?: StoredAcpHarnessId;
+  acpHarness?: AcpHarnessId;
   workspace?: string;
 }
 
@@ -196,7 +196,7 @@ export interface PhoneHistoryPage {
 /** Fields shared by a prompt and by creating a chat that starts with a message. */
 export interface PhoneDraft {
   agent?: AgentKind;
-  acpHarness?: StoredAcpHarnessId | null;
+  acpHarness?: AcpHarnessId | null;
   model?: string | null;
   effort?: ThinkingEffort;
   fast?: boolean;
@@ -447,7 +447,7 @@ function parsePhoneDraft(value: object): PhoneDraft | 'invalid' {
   if ('acpHarness' in value) {
     const harness = (value as { acpHarness?: unknown }).acpHarness;
     if (harness === null || harness === '') draft.acpHarness = null;
-    else if (isStoredAcpHarnessId(harness)) draft.acpHarness = harness;
+    else if (isAcpHarnessId(harness)) draft.acpHarness = harness;
     else return 'invalid';
   }
   if ('model' in value) {
@@ -582,7 +582,7 @@ function summarize(thread: Thread, viewer?: PhoneHeaderViewer, /** failing CI be
     updatedAt: thread.updatedAt,
     agent: thread.agent,
     ...(thread.agent === 'acp'
-      ? { acpHarness: thread.acpHarness ?? defaultAcpHarness() }
+      ? { acpHarness: isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : defaultAcpHarness() }
       : {}),
     ...(pr?.url ? { prUrl: pr.url } : {}),
     ...(pr?.number ? { prNumber: pr.number } : {}),
@@ -695,7 +695,7 @@ export function phoneComposerOptions(thread: Thread): PhoneComposerOptions {
   return {
     agent: thread.agent,
     ...(thread.agent === 'acp'
-      ? { acpHarness: thread.acpHarness ?? defaultAcpHarness() }
+      ? { acpHarness: isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : defaultAcpHarness() }
       : {}),
     model: thread.model ?? null,
     effort: thread.effort,

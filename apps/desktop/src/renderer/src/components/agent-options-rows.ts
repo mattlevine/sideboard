@@ -1,11 +1,5 @@
-import type {
-  AcpHarnessId,
-  AgentKind,
-  Autonomy,
-  StoredAcpHarnessId,
-  ThinkingEffort,
-} from '@sideboard-ai/core';
-import { isAcpHarness, isRetiredAcpHarness } from '../lib/agent-kind-label';
+import type { AcpHarnessId, AgentKind, Autonomy, ThinkingEffort } from '@sideboard-ai/core';
+import { isAcpHarness } from '../lib/agent-kind-label';
 
 export interface AgentOptionsValue {
   agent: AgentKind;
@@ -16,11 +10,6 @@ export interface AgentOptionsValue {
   effort: ThinkingEffort;
   fast: boolean;
 }
-
-/** What the picker opens on: a chat may still name a retired harness. */
-export type AgentOptionsSeed = Omit<AgentOptionsValue, 'acpHarness'> & {
-  acpHarness?: StoredAcpHarnessId | null;
-};
 
 export type AgentOptionRow = {
   key: string;
@@ -41,11 +30,9 @@ export const AGENT_OPTION_ROWS: AgentOptionRow[] = [
 
 export function pickerAcpHarness(
   agent: AgentKind,
-  harness: StoredAcpHarnessId | null | undefined,
+  harness: AcpHarnessId | null | undefined,
 ): AcpHarnessId | null {
   if (agent !== 'acp') return null;
-  // A chat on a retired harness selects no row: it cannot be picked again.
-  if (isRetiredAcpHarness(harness)) return null;
   return isAcpHarness(harness) ? harness : 'copilot';
 }
 
@@ -54,7 +41,7 @@ export function agentRowSelected(
   harness: AcpHarnessId | null,
   row: AgentOptionRow,
 ): boolean {
-  return agent === row.id && (row.id !== 'acp' || harness === row.acpHarness);
+  return agent === row.id && (row.id !== 'acp' || harness === (row.acpHarness ?? 'copilot'));
 }
 
 export function stampAgentOptions(
@@ -71,6 +58,6 @@ export function stampAgentOptions(
     autonomy,
     effort,
     fast,
-    acpHarness: agent === 'acp' ? harness : null,
+    acpHarness: agent === 'acp' ? (harness ?? 'copilot') : null,
   };
 }

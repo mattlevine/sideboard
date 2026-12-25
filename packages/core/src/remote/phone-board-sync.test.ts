@@ -223,7 +223,7 @@ describe('phone board sync', () => {
       phoneBoardKey(first),
     );
     expect(phoneBoardKey(board({ orchestration: [chat({ agent: 'acp', acpHarness: 'copilot' })] }))).not.toBe(
-      phoneBoardKey(board({ orchestration: [chat({ agent: 'acp', acpHarness: 'gemini' })] })),
+      phoneBoardKey(board({ orchestration: [chat({ agent: 'acp', acpHarness: 'antigravity' })] })),
     );
   });
 
