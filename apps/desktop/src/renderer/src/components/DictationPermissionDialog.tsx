@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   dictationPermissionDialogCopy,
-  dictationPrivacySettingsUrl,
+  dictationPrivacyPane,
   isDictationPermissionError,
 } from '../lib/speech-dictation';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -33,7 +33,7 @@ export function DictationPermissionDialog({
       cancelLabel="OK"
       onCancel={onDismiss}
       onConfirm={() => {
-        void window.sideboard.openExternal(dictationPrivacySettingsUrl(message));
+        void window.sideboard.openPrivacySettings(dictationPrivacyPane(message));
         onDismiss();
       }}
     />

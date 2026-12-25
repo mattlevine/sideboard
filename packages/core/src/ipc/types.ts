@@ -634,7 +634,10 @@ export interface IpcApi
   /** Replay persisted Run-tab stdout/stderr for a named script (default script if omitted). */
   getRunLog(threadRef: string, scriptName?: string): Promise<RunLogSnapshot>;
   runSetup(threadRef: string): Promise<{ exitCode: number | null }>;
+  /** http, https and mailto only. */
   openExternal(url: string): Promise<void>;
+  /** A System Settings → Privacy & Security pane, by id. */
+  openPrivacySettings(pane: 'microphone' | 'speech-recognition'): Promise<void>;
   /**
    * Publish HTML for the artifact side-column iframe (custom protocol bypasses
    * renderer CSP so inline scripts can run).
