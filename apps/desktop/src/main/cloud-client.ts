@@ -80,6 +80,17 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('removeCloudClient', (_e, publicKey: string) => agent?.removeClient(String(publicKey)));
   ipcMain.handle('listCloudSecrets', () => agent?.cloudSecrets() ?? []);
   ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
+  // F12: nothing is copied to the cloud host until the person starts it here, after reading what goes.
+  ipcMain.handle('getCloudMirror', () => agent?.mirror.view() ?? null);
+  ipcMain.handle('setCloudMirror', (_e, change: unknown) => {
+    const c = (change ?? {}) as { start?: unknown; stop?: unknown; keep?: { path?: unknown; kept?: unknown } };
+    agent?.mirror.change({
+      ...(c.start === true ? { start: true } : {}),
+      ...(c.stop === true ? { stop: true } : {}),
+      ...(typeof c.keep?.path === 'string' ? { keep: { path: c.keep.path, kept: c.keep.kept === true } } : {}),
+    });
+    return agent?.mirror.view() ?? null;
+  });
   ipcMain.handle('getCloudStack', () => cloudStackView());
   ipcMain.handle('lockMyCloud', () => (agent ? agent.lockMyCloud() : null));
   ipcMain.handle('listCloudRows', () => agent?.cloudRows() ?? []);

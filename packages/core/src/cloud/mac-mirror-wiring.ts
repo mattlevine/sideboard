@@ -1,0 +1,133 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { resolveGithubRepoSlug } from '../git/worktree.js';
+import { loadAppSettings } from '../store/app-settings.js';
+import { isGlobalRepoPath } from '../store/global-workspace.js';
+import { resolveAccountForThread, systemConfigDir } from '../store/managed-accounts.js';
+import { listThreads } from '../store/thread-store.js';
+import { listWorkspaces, sameWorkspacePath } from '../store/workspaces.js';
+import type { CloudClient } from './client/cloud-client.js';
+import { sendMirrorCommand } from './client/mirror-client.js';
+import type { GithubView } from './github/app.js';
+import { MacMirror, type MirrorSource } from './mac-mirror.js';
+import { isKeptOnThisMac, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring } from './mac-mirror-settings.js';
+import { readMacCloudState } from './mac-state.js';
+
+/** The mirror as the desktop runs it (docs/system/self-hosted-cloud.md §25.7, F12): this Mac's chats, projects and accounts. */
+
+const REACH_KNOWN_MS = 10 * 60_000;
+const REACH_RETRY_MS = 60_000;
+
+/**
+ * Which repos the host last confirmed, kept across restarts: GitHub being
+ * unreachable confirms nothing, and must not drop a project (and so delete its
+ * copy on the host).
+ */
+function reachFile(dir: () => string) {
+  const path = () => join(dir(), 'mirror-reach.json');
+  return {
+    load: (): string[] => {
+      try {
+        return (JSON.parse(readFileSync(path(), 'utf8')) as string[]).filter((s) => typeof s === 'string');
+      } catch {
+        return [];
+      }
+    },
+    save: (slugs: string[]) => {
+      mkdirSync(dir(), { recursive: true, mode: 0o700 });
+      writeFileSync(path(), `${JSON.stringify(slugs)}\n`, { mode: 0o600 });
+    },
+  };
+}
+
+export function macMirrorSource(client: () => CloudClient | null, dir: () => string): MirrorSource {
+  const known = new Map<string, { ok: boolean; at: number }>();
+  const file = reachFile(dir);
+  let loaded = false;
+  return {
+    threads: () => listThreads(),
+    projectName: (repoPath) => listWorkspaces().find((w) => sameWorkspacePath(w.path, repoPath))?.name ?? basename(repoPath),
+    reachable: async (repoPaths) => {
+      if (!loaded) for (const slug of file.load()) known.set(slug, { ok: true, at: 0 });
+      loaded = true;
+      const slugs = new Map<string, string>();
+      for (const repoPath of repoPaths) {
+        const slug = await resolveGithubRepoSlug(repoPath).catch(() => null);
+        if (slug) slugs.set(repoPath, slug);
+      }
+      const stale = [...new Set([...slugs.values()].map((s) => s.toLowerCase()))].filter((slug) => {
+        const row = known.get(slug);
+        return !row || Date.now() - row.at > (row.ok ? REACH_KNOWN_MS : REACH_RETRY_MS);
+      });
+      const c = client();
+      for (let at = 0; c?.role && at < stale.length; at += 20) {
+        const ask = stale.slice(at, at + 20);
+        const view = (await c.request({ type: 'status', githubCheck: ask }, ['status'], 30_000)).github as GithubView | undefined;
+        const installed = new Set((view?.checked ?? []).map((r) => r.toLowerCase()));
+        const missing = new Set((view?.missing ?? []).map((gap) => gap.repo.toLowerCase()));
+        // Neither installed nor missing: GitHub did not answer, so what was known stands.
+        for (const slug of ask) known.set(slug, { ok: installed.has(slug) || (!missing.has(slug) && known.get(slug)?.ok === true), at: Date.now() });
+        file.save([...known].filter(([, row]) => row.ok).map(([slug]) => slug));
+      }
+      return new Set([...slugs].filter(([, slug]) => known.get(slug.toLowerCase())?.ok).map(([repoPath]) => repoPath));
+    },
+    configHome: (thread) => {
+      const account = resolveAccountForThread(thread, loadAppSettings().accounts);
+      if (account) return account.configDir;
+      if (thread.agent === 'codex') return process.env.CODEX_HOME?.trim() || systemConfigDir('codex');
+      return process.env.CLAUDE_CONFIG_DIR?.trim() || systemConfigDir('claude');
+    },
+  };
+}
+
+export type CloudMirrorView = {
+  /** The person said yes for the approved host. */
+  on: boolean;
+  /** Turned off, and the host's copy not yet deleted. */
+  stopping: boolean;
+  projects: { path: string; name: string; kept: boolean }[];
+  chats: number;
+  syncedAt: number | null;
+  error: string | null;
+};
+
+export function macMirror(client: () => CloudClient | null, dir: () => string) {
+  const host = () => readMacCloudState(dir()).ownerBound?.entryId ?? null;
+  const mirror = new MacMirror({
+    dir,
+    host,
+    source: macMirrorSource(client, dir),
+    send: (command) => {
+      const c = client();
+      if (!c?.role) return Promise.reject(new Error('your cloud host is not connected'));
+      return sendMirrorCommand(c, command);
+    },
+  });
+  return {
+    pass: () => mirror.pass(),
+    reset: () => mirror.reset(),
+    view: (): CloudMirrorView | null => {
+      const approved = host();
+      if (!approved) return null;
+      const settings = readMirrorSettings(dir());
+      const on = Boolean(settings.toldAt) && settings.host === approved;
+      return {
+        on: on && !settings.off,
+        stopping: on && settings.off === true,
+        projects: listWorkspaces()
+          .filter((w) => !isGlobalRepoPath(w.path))
+          .map((w) => ({ path: w.path, name: w.name, kept: isKeptOnThisMac(settings, w.path) })),
+        ...mirror.status(),
+      };
+    },
+    change: (change: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean } }): void => {
+      const approved = host();
+      if (!approved) return;
+      if (change.keep) setKeptOnThisMac(dir(), change.keep.path, change.keep.kept);
+      if (change.start) startMirroring(dir(), approved);
+      if (change.stop) stopMirroring(dir());
+      mirror.reset();
+      void mirror.pass();
+    },
+  };
+}

@@ -1,0 +1,89 @@
+import type { AgentKind, ThreadMessage, ThreadStatus } from '../types/thread.js';
+
+/**
+ * What the owner Mac, the cloud host and a reading device say to each other
+ * about the mirror (docs/system/self-hosted-cloud.md §25.7, F12). Types and
+ * pure helpers only: the phone imports this file.
+ *
+ * - Writes (owner Mac only): one {@link MirrorCommand} as JSON, sent in
+ *   `mirror-part` frames and answered `mirror-ok`.
+ * - Reads (any enrolled device): `mirror-list` → `mirror-list-page`, and
+ *   `mirror-page` → `mirror-chat-page`. Reading wakes nothing.
+ */
+
+export type MirrorChatEntry = {
+  chatId: string;
+  title: string;
+  agent: AgentKind;
+  status: ThreadStatus;
+  /** The chat waits on the person (a question or an approval). */
+  waits: boolean;
+  updatedAt: number;
+};
+
+export type MirrorWorkspace = {
+  /** Opaque: a hash of the checkout path, so no path leaves the Mac. */
+  id: string;
+  project: string;
+  /** Opaque: a hash of the project path. */
+  projectId: string;
+  title: string;
+  branch: string;
+  chats: MirrorChatEntry[];
+};
+
+/** A workspace as the host lists it. */
+export type MirrorRow = MirrorWorkspace & {
+  /** Which side leads. Only the Mac does until F11. */
+  leader: 'mac' | 'cloud';
+  macOnline: boolean;
+  /** When the Mac last sent its list. */
+  syncedAt: number;
+};
+
+export type MirrorCommand =
+  /** Everything that is mirrored: the host deletes its copy of any chat not named. */
+  | { cmd: 'directory'; workspaces: MirrorWorkspace[] }
+  | { cmd: 'have'; chatId: string }
+  /** Replace the stored messages from `from` on with `messages`. */
+  | { cmd: 'record'; chatId: string; fields: Record<string, unknown>; from: number; messages: ThreadMessage[] }
+  /** An append to one session file (`data`: base64). */
+  | { cmd: 'chunk'; chatId: string; harness: 'claude' | 'codex'; sessionId: string; path: string; offset: number; prefixSha256: string; data: string };
+
+/** What the host holds of one chat. */
+export type MirrorHave = {
+  fieldsHash: string | null;
+  /** SHA-256 of each stored message's JSON. */
+  messages: string[];
+  session: { harness: string; sessionId: string; files: Record<string, { size: number; sha256: string }> } | null;
+};
+
+export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean };
+
+export type MirrorTranscript = {
+  chatId: string;
+  title: string;
+  messages: ThreadMessage[];
+  more: boolean;
+  from: number;
+  status: ThreadStatus;
+};
+
+/** Characters of a command's JSON in one frame: sealed and base64, far under the relay's frame limit. */
+export const MIRROR_PART_CHARS = 200_000;
+/** The largest command the host puts together. */
+export const MIRROR_COMMAND_CHARS = 48 * 1024 * 1024;
+
+export function mirrorParts(command: MirrorCommand): string[] {
+  const text = JSON.stringify(command);
+  const parts: string[] = [];
+  for (let at = 0; at < text.length; at += MIRROR_PART_CHARS) parts.push(text.slice(at, at + MIRROR_PART_CHARS));
+  return parts;
+}
+
+export const MIRROR_CHAT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** The mirror writes paths of the Mac as placeholders; a reader shows them relative. */
+export function withoutMirrorPlaceholders(text: string): string {
+  return text.replace(/\{\{sideboard:(worktree|repo)\}\}\/?/g, '');
+}

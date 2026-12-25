@@ -40,6 +40,20 @@ const FLY_VALUE = /\bFlyV1\s+[A-Za-z0-9_+/=.,-]{20,}|\bfm\d[a-z]?_[A-Za-z0-9_+/=
 
 export const carriesFlyToken = (text: string): boolean => FLY_VALUE.test(text);
 
+const GITHUB_ALL = new RegExp(TOKEN_VALUE.source, 'g');
+/** As `FLY_VALUE`, and also right after a JSON escape: `\nfm2_…` is a token at the start of a line, though `n` and `f` make no word boundary. */
+const FLY_ALL = /(?:(?<![A-Za-z0-9_])|(?<=\\[bfnrt]))(?:FlyV1\s+[A-Za-z0-9_+/=.,-]{20,}|(?:fm\d[a-z]?|fo1)_[A-Za-z0-9_+/=.-]{20,})/g;
+
+/**
+ * Every GitHub, Fly or Sprites token in `text`, starred out. As long as
+ * before, so byte offsets in a session file stay where they were (§25.7, F12:
+ * what the mirror sends of chats and sessions is masked).
+ */
+export function maskTokens(text: string): string {
+  const stars = (found: string) => found.replace(/\S/g, '*');
+  return text.replace(GITHUB_ALL, stars).replace(FLY_ALL, stars);
+}
+
 export function isFlyCredential(name: string, value: string): boolean {
   return FLY_NAME.test(name.toUpperCase()) || namesProviderToken(name, ['FLY', 'SPRITE', 'SPRITES'], ['TOKEN']) || carriesFlyToken(value);
 }

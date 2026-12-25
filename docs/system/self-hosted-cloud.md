@@ -4598,7 +4598,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 - **Not measured:** storage-write charges from continuous uploads (roughly $0.50 a month if each is one write), and the first upload's time.
 - **The relay carries it.** The Mac reaches the host through the relay, which Sideboard runs by default. Volume this size was not in §18.7's estimate (a few MB a day). **To decide:** accept it, or give the Mac a direct path to the host.
 
-### 25.7 The phone (decided 2026-12-24; C8 built, the rest design only)
+### 25.7 The phone (decided 2026-12-24; C8 and F12 built, the rest design only)
 
 The person said yes: the phone matches the desktop, and works while the Mac is off.
 
@@ -4654,7 +4654,24 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 - **Revoking a phone's Mac pairing from the Mac is not removal from the cloud.** With no other pairing, the relay then answers nothing for that phone, which reads as unreachable, and the saved list stays. With another pairing whose account does not list the host, it reads as "gone" (unproven). Remove the phone under Settings → Remote → Cloud, or forget the Mac on the phone.
 - **Not verified:** a real phone (AsyncStorage, the keychain, the screens, backgrounding, losing the network, an Android restore or transfer) and a real Fly host. The phone's whole saved state is one AsyncStorage value, and Android refuses to read one past about 2 MB. The audit copy is now bounded (a repeated row replaces the last; 200 rows at most); F12's rows and pages must not go in that value.
 
-**What F12 must add.** The host's copy of the Mac's workspaces and chats, in the same journal and snapshot, so they are rows here; on each row its project (to group under the Mac's projects, which `CloudRow` cannot say today), which side leads and whether that Mac is online; a way to read a chat's pages from the host's copy without waking a machine (C10); deletion on archive and Lock, and nothing from a project kept on this Mac. On the phone, cached pages are deleted where the rows are (`withoutCache`).
+**As built (F12, the mirror store and the one list).** With a host, the owner Mac copies its open chats to it, and the phone lists and reads them with the Mac off. Code: `cloud/mirror-wire.ts` (what is said), `cloud/mac-mirror*.ts` (the Mac), `cloud/host/host-mirror*.ts` (the host), `cloud/client/mirror-client.ts` (both readers), `apps/mobile/phone-cloud-mirror*.ts(x)` (the phone). `cloud-mirror.test.ts`, `phone-cloud-mirror.test.ts` and `mac-mirror-wiring.test.ts` run it against a real relay and cloud host.
+
+- **Nothing until the person says so.** Settings → Cloud → **Your chats in your cloud** says what goes up (T14) and has **Start copying**. The yes is kept with the host it was given for (`~/.sideboard/cloud/mirror.json`), so a redeployed or different host asks again. With no approved host nothing is sent. **Stop and delete the copy** sends an empty list.
+- **What is copied:** open chats of projects the host's GitHub App is installed on, unless the project is **Keep on this Mac** (in that same card, not yet in a project settings screen). Of a kept project nothing is sent, not its name (T15). Not copied: the Lead and other global chats, archived chats, and projects the App does not reach. A repo once confirmed stays confirmed while GitHub cannot be reached, so an outage deletes nothing; "not installed" removes it.
+- **Per chat:** a list entry (workspace title, branch, project name, chat title, agent, status, whether it waits on you), the chat record (`exportChatRecord`: paths of this Mac as placeholders), and for Claude and Codex the session files. The record is sent as the messages from the first one that differs; a session file as appends from what the host holds. GitHub, Fly and Sprites tokens quoted anywhere in them are starred out before sending, with the same length, so offsets hold. **Other secrets a chat or command printed are copied** (T14).
+- **On the host** it is under `/data/mirror/`, outside the journal (which is not encrypted): each file AES-256-GCM under its own key, `mirror.key`, sealed with the vault key, and bound to its file name. Chat ids, session paths and names appear only as hashes. A session is taken by the same rules as `acceptChunk` (`sessionAcceptOptions`: paths, record types, only appends); a refused record is logged through `refusalAudit`, and a file rewritten on the Mac is left as the host has it. Only the owner Mac writes; any enrolled device reads; assistants and workspace agents have no way to it. **Lock** deletes the copy and its key. A chat that leaves the Mac's list (archived, deleted, kept, or no longer reachable) is deleted at the next list.
+- **The list** says each workspace's project, that the Mac leads (`leader: 'mac'` until F11), and whether the Mac is online: an open session heard from in the last 30 s. A chat is read a page at a time (at most 180 KB), and reading wakes nothing.
+- **On the phone** the mirrored workspaces are under their projects on Choose a desktop, each chat opening a read-only transcript. The list and the newest page of the last 12 chats opened are stored as their own AsyncStorage values, not in the one client value, and are deleted wherever the saved list is (`phoneMirrorCache`). Not connected, rows say **saved**.
+- **Limits chosen here:** 512 MB for the whole copy and 128 MB for one chat's sessions on the host, 2,000 chats, 20,000 messages a chat; the Mac sends about 8 MB a pass and keeps under 6 MB of frames in 10 s, half the relay's limit.
+
+**Not in F12:**
+
+- **The list is not one list with cloud workspaces yet.** Workspaces the host runs still show as their own rows, because `CloudRow` has no project. C9 joins them.
+- **Sending, Stop and answering** (C10), and so T15a's signed queue. **Choosing the leader** (F11). The **file mirror** is not sent, and its apply is wired into nothing on the Mac.
+- **For F11:** where a token was starred, the host's session file differs from the Mac's in those bytes, so a handback must compare the two with the Mac's copy masked, and never install the stars over it.
+- **A host deployed before F12** refuses the new messages: redeploy it. The Mac shows the refusal under the card.
+
+**Not verified:** a real Fly host (its 1 GB volume, its 256 MB of memory with a very long chat), the real relay over a slow link and how long a first upload takes, the GitHub App check against GitHub (tests give the answer), a real phone (the screens, AsyncStorage limits), the desktop card in a running app, and a real signed-in Claude or Codex session (the files in the tests are written by the test).
 
 ### 25.8 More than one Mac
 
@@ -4844,6 +4861,8 @@ The person: connectors "should just be shared". So:
 ### 26.9 What the mirror changes for safety
 
 Added to §2.2's table. **T12d ("local content never reaches the cloud") is reversed by the model** for every mirrored project. §16's S2 check 38 stays true as built until F12 ships, and then applies to a project kept on this Mac and to a stack with no mirroring. Its test changes only when the person confirms.
+
+**As built (F12, §25.7).** Chats and agent sessions go up; files and env files do not yet. Of T19's limits: encrypted at rest under a key of its own, Keep on this Mac, Lock deletes (Remove cloud destroys the volume), tokens starred out of chats and sessions, and nothing before the person presses Start copying. S2 check 38 and its test are unchanged: that stack has not started copying. T19b–T19e are about what comes back to the Mac, and nothing comes back yet. **Not settled:** a handback over starred bytes (F11); whether a compromised host's false list or transcript needs signing by the Mac (today a device believes the pinned host, as for cloud rows).
 
 | Threat | What limits it | What remains |
 |---|---|---|

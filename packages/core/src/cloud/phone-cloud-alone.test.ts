@@ -37,7 +37,7 @@ function handset() {
     apps,
     app(): PhoneCloud {
       const made = createPhoneCloud({
-        storage: { getItem: async (k) => storage.get(k) ?? null, setItem: async (k, v) => void storage.set(k, v) },
+        storage: { getItem: async (k) => storage.get(k) ?? null, setItem: async (k, v) => void storage.set(k, v), removeItem: async (k) => void storage.delete(k) },
         secure: { getItem: async (k) => keychain.get(k) ?? null, setItem: async (k, v) => void keychain.set(k, v) },
         randomBytes: (n) => new Uint8Array(randomBytes(n)),
         openSocket: openWs,

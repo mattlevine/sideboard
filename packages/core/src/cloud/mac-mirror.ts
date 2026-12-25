@@ -1,0 +1,263 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { exportChatRecord } from '../mirror/chat-record.js';
+import type { ChunkResult } from '../mirror/append-only.js';
+import { listSessionFiles, sessionRoot, type MirrorHarness } from '../mirror/session-files.js';
+import { isGlobalRepoPath } from '../store/global-workspace.js';
+import type { Thread } from '../types/thread.js';
+import { maskTokens } from './github/credentials.js';
+import { isKeptOnThisMac, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
+import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
+
+/**
+ * The owner Mac's half of the mirror (docs/system/self-hosted-cloud.md §25.7,
+ * F12): the list of what is mirrored, then each chat's record and session files
+ * as they grow. A pass runs after each catch-up with the cloud host.
+ *
+ * What goes: open chats of projects the cloud can reach and that are not kept
+ * on this Mac, after the person started mirroring. GitHub, Fly and Sprites
+ * tokens quoted in a chat or a session are starred out first.
+ */
+
+export type MirrorSource = {
+  threads(): Thread[];
+  projectName(repoPath: string): string;
+  /** Of these project folders, the ones the cloud host's GitHub App reaches. */
+  reachable(repoPaths: string[]): Promise<Set<string>>;
+  /** The folder a chat's harness keeps sessions under (its account's). */
+  configHome(thread: Thread): string;
+};
+
+export type MirrorProgress = { chats: number; syncedAt: number | null; error: string | null };
+
+/** A pass stops adding after this much and goes on at the next one. */
+const PASS_BYTES = 8 * 1024 * 1024;
+const CHUNK_BYTES = 256 * 1024;
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+/** The list goes again this often even when nothing changed, so a host that lost it gets it back. */
+const LIST_EVERY_MS = 60_000;
+const RETRY_FAILED_MS = 60_000;
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+const masked = <T>(value: T): T => JSON.parse(maskTokens(JSON.stringify(value))) as T;
+/** Byte for byte: a token is ASCII, and stars are as long as what they replace. */
+const maskedBytes = (bytes: Buffer): Buffer => Buffer.from(maskTokens(bytes.toString('latin1')), 'latin1');
+
+type Sent = { signature: string; have: MirrorHave };
+
+export class MacMirror {
+  private listHash = '';
+  private listAt = 0;
+  private readonly chats = new Map<string, Sent>();
+  /** Session files the host turned away, by chat, session and path: not sent again in this run. */
+  private readonly refused = new Set<string>();
+  private readonly sizes = new Map<string, number>();
+  /** Chats the host would not take, tried again when they change or a minute later. */
+  private readonly failed = new Map<string, { signature: string; at: number; why: string }>();
+  private running: Promise<void> | null = null;
+  private progress: MirrorProgress = { chats: 0, syncedAt: null, error: null };
+
+  constructor(
+    private readonly opts: {
+      dir: () => string;
+      send: (command: MirrorCommand) => Promise<unknown>;
+      source: MirrorSource;
+      /** Which cloud host is approved, or null: nothing goes anywhere else. */
+      host: () => string | null;
+      now?: () => number;
+      passBytes?: number;
+    },
+  ) {}
+
+  /** A new session with the host: ask it again what it holds. */
+  reset(): void {
+    this.listHash = '';
+    this.chats.clear();
+    this.sizes.clear();
+    this.failed.clear();
+  }
+
+  status(): MirrorProgress {
+    return this.progress;
+  }
+
+  /** One pass at a time. Never rejects: what went wrong is in `status`. */
+  pass(): Promise<void> {
+    this.running ??= this.run()
+      .catch((err: unknown) => {
+        this.reset();
+        this.progress = { ...this.progress, error: err instanceof Error ? err.message : String(err) };
+      })
+      .finally(() => (this.running = null));
+    return this.running;
+  }
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  private async run(): Promise<void> {
+    const dir = this.opts.dir();
+    const settings = readMirrorSettings(dir);
+    // With no host, or before the person said yes to this one, nothing is sent.
+    const host = this.opts.host();
+    if (!host || !settings.toldAt || settings.host !== host) {
+      this.progress = { chats: 0, syncedAt: null, error: null };
+      return;
+    }
+    if (settings.off) {
+      await this.opts.send({ cmd: 'directory', workspaces: [] });
+      writeMirrorSettings(dir, { v: 1, keep: settings.keep });
+      this.reset();
+      this.progress = { chats: 0, syncedAt: null, error: null };
+      return;
+    }
+    const open = this.opts.source
+      .threads()
+      .filter((t) => t.status !== 'archived' && t.repoPath && !isGlobalRepoPath(t.repoPath) && MIRROR_CHAT_ID.test(t.id) && !isKeptOnThisMac(settings, t.repoPath));
+    const reachable = await this.opts.source.reachable([...new Set(open.map((t) => t.repoPath))]);
+    const threads = open.filter((t) => reachable.has(t.repoPath));
+    await this.sendList(this.list(threads));
+    // A chat that left the list was deleted on the host: if it comes back, ask again what is held.
+    const listed = new Set(threads.map((t) => t.id));
+    for (const id of this.chats.keys()) if (!listed.has(id)) this.chats.delete(id);
+
+    for (const id of this.failed.keys()) if (!listed.has(id)) this.failed.delete(id);
+
+    let budget = this.opts.passBytes ?? PASS_BYTES;
+    let failures = 0;
+    for (const thread of threads) {
+      // Several failures in one pass is the connection, not the chats: stop.
+      if (budget <= 0 || failures >= 3) break;
+      const signature = `${thread.updatedAt}|${thread.status}|${thread.sessionId ?? ''}`;
+      if (this.chats.get(thread.id)?.signature === signature && thread.status !== 'running') continue;
+      const failed = this.failed.get(thread.id);
+      if (failed?.signature === signature && this.now() - failed.at < RETRY_FAILED_MS) continue;
+      // Kept or turned off while this pass ran: stop before the next chat goes.
+      const latest = readMirrorSettings(dir);
+      if (latest.off || isKeptOnThisMac(latest, thread.repoPath)) return;
+      // One chat the host will not take does not hold back the others.
+      try {
+        budget = await this.sendChat(thread, signature, budget);
+        this.failed.delete(thread.id);
+      } catch (err) {
+        failures += 1;
+        this.chats.delete(thread.id);
+        this.failed.set(thread.id, { signature, at: this.now(), why: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    const [first] = this.failed.values();
+    this.progress = { chats: threads.length, syncedAt: this.now(), error: first ? `${this.failed.size} could not be sent: ${first.why}` : null };
+  }
+
+  private list(threads: Thread[]): MirrorWorkspace[] {
+    const groups = new Map<string, Thread[]>();
+    for (const thread of threads) {
+      const key = `${thread.repoPath}\n${thread.worktreePath}`;
+      groups.set(key, [...(groups.get(key) ?? []), thread]);
+    }
+    return [...groups.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, chats]) => {
+        const first = [...chats].sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))[0]!;
+        return {
+          id: sha(key).slice(0, 32),
+          project: this.opts.source.projectName(first.repoPath),
+          projectId: sha(first.repoPath).slice(0, 32),
+          title: first.prTitle || first.branchName || first.title,
+          branch: first.branchName,
+          chats: chats
+            .sort((a, b) => (a.id < b.id ? -1 : 1))
+            .map((t) => ({ chatId: t.id, title: t.title, agent: t.agent, status: t.status, waits: Boolean(t.agentBlock), updatedAt: Date.parse(t.updatedAt) || 0 })),
+        };
+      });
+  }
+
+  private async sendList(workspaces: MirrorWorkspace[]): Promise<void> {
+    const clean = masked(workspaces);
+    const hash = sha(JSON.stringify(clean));
+    if (hash === this.listHash && this.now() - this.listAt < LIST_EVERY_MS) return;
+    await this.opts.send({ cmd: 'directory', workspaces: clean });
+    this.listHash = hash;
+    this.listAt = this.now();
+  }
+
+  private async sendChat(thread: Thread, signature: string, budget: number): Promise<number> {
+    const have = this.chats.get(thread.id)?.have ?? ((await this.opts.send({ cmd: 'have', chatId: thread.id })) as MirrorHave);
+    const record = masked(exportChatRecord(thread));
+    const hashes = record.messages.map((m) => sha(JSON.stringify(m)));
+    let from = 0;
+    while (from < hashes.length && from < have.messages.length && hashes[from] === have.messages[from]) from += 1;
+    const fieldsHash = sha(JSON.stringify(record.fields));
+    if (from < hashes.length || hashes.length !== have.messages.length || fieldsHash !== have.fieldsHash) {
+      const messages = record.messages.slice(from);
+      await this.opts.send({ cmd: 'record', chatId: thread.id, fields: record.fields as Record<string, unknown>, from, messages });
+      budget -= JSON.stringify(messages).length;
+      have.messages = hashes;
+      have.fieldsHash = fieldsHash;
+    }
+    budget = await this.sendSession(thread, have, budget);
+    // Out of budget part way: the signature stays open, so the next pass goes on.
+    this.chats.set(thread.id, { signature: budget > 0 ? signature : '', have });
+    return budget;
+  }
+
+  private async sendSession(thread: Thread, have: MirrorHave, budget: number): Promise<number> {
+    const harness: MirrorHarness | null = thread.agent === 'claude' || thread.agent === 'codex' ? thread.agent : null;
+    const sessionId = thread.sessionId;
+    if (!harness || !sessionId || !SESSION_ID.test(sessionId) || !thread.worktreePath) return budget;
+    const home = this.opts.source.configHome(thread);
+    const root = await sessionRoot(harness, home, thread.worktreePath);
+    if (!have.session || have.session.harness !== harness || have.session.sessionId !== sessionId) have.session = { harness, sessionId, files: {} };
+    const held = have.session.files;
+    for (const file of await listSessionFiles(harness, home, thread.worktreePath, sessionId)) {
+      if (budget <= 0) return budget;
+      const key = `${thread.id}/${sessionId}/${file.path}`;
+      if (this.refused.has(key) || (held[file.path] && this.sizes.get(key) === file.size)) continue;
+      if (file.size > MAX_FILE_BYTES) {
+        this.refused.add(key);
+        continue;
+      }
+      const bytes = maskedBytes(await readFile(join(root, file.path)));
+      const lines = file.path.endsWith('.jsonl');
+      // A line still being written waits for the next pass.
+      const end = lines ? bytes.lastIndexOf(0x0a) + 1 : bytes.length;
+      let offset = held[file.path]?.size ?? 0;
+      if (offset > end || (offset > 0 && sha(bytes.subarray(0, offset)) !== held[file.path]!.sha256)) {
+        // Rewritten here, so it is no longer an append: the host keeps what it has.
+        this.refused.add(key);
+        continue;
+      }
+      while (offset < end || !held[file.path]) {
+        let next = Math.min(offset + CHUNK_BYTES, end);
+        if (lines && next < end) {
+          const cut = bytes.lastIndexOf(0x0a, next - 1) + 1;
+          next = cut > offset ? cut : bytes.indexOf(0x0a, offset) + 1;
+        }
+        const data = bytes.subarray(offset, next);
+        const result = (await this.opts.send({
+          cmd: 'chunk',
+          chatId: thread.id,
+          harness,
+          sessionId,
+          path: file.path,
+          offset,
+          prefixSha256: sha(bytes.subarray(0, offset)),
+          data: data.toString('base64'),
+        })) as ChunkResult;
+        if (result.status !== 'accepted' && result.status !== 'duplicate') {
+          this.refused.add(key);
+          break;
+        }
+        offset = next;
+        held[file.path] = { size: offset, sha256: sha(bytes.subarray(0, offset)) };
+        budget -= data.length;
+        if (budget <= 0) return budget;
+      }
+      if (offset >= end) this.sizes.set(key, file.size);
+    }
+    return budget;
+  }
+}

@@ -1,0 +1,48 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { CloudMirror, MIRROR_NOTICE } from './CloudMirror';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLElement;
+let root: Root;
+
+const off = { on: false, stopping: false, chats: 0, syncedAt: null, error: null, projects: [{ path: '/repos/app', name: 'app', kept: false }] };
+
+beforeEach(() => {
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe('Settings → Cloud → Your chats', () => {
+  it('says what goes up before anything does, and starts only on the button', async () => {
+    const setCloudMirror = vi.fn(async (change: { start?: boolean }) => (change.start ? { ...off, on: true, chats: 2, syncedAt: 1 } : off));
+    (window as unknown as { sideboard: unknown }).sideboard = {
+      getCloudMirror: async () => off,
+      setCloudMirror,
+      getCloudStatus: async () => null,
+      onCloudChanged: () => () => {},
+    };
+    await act(async () => root.render(createElement(CloudMirror)));
+    expect(container.textContent).toContain(MIRROR_NOTICE);
+    expect(container.textContent).toContain('Nothing has been sent.');
+    expect(setCloudMirror).not.toHaveBeenCalled();
+
+    const keep = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    await act(async () => keep.click());
+    expect(setCloudMirror).toHaveBeenLastCalledWith({ keep: { path: '/repos/app', kept: true } });
+
+    const start = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Start copying')!;
+    await act(async () => start.click());
+    expect(setCloudMirror).toHaveBeenLastCalledWith({ start: true });
+    expect(container.textContent).toContain('2 chats');
+    expect(container.textContent).toContain('Stop and delete the copy');
+  });
+});

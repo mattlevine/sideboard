@@ -8,8 +8,9 @@ import {
 } from '../../packages/core/src/cloud/client/client-state';
 import { generateSigningKeyPair } from '../../packages/core/src/cloud/keys';
 import { acceptCloudEnrolled } from '../../packages/core/src/remote/phone-cloud-reply';
-import { phoneCloudActions } from './phone-cloud-actions';
+import { phoneCloudActions, phoneMirrorActions } from './phone-cloud-actions';
 import { findOwnerPairing, hasPairing, listCloudHosts, type PhoneCloudRow } from './phone-cloud-hosts';
+import { phoneMirrorCache, type PhoneMirrorStorage, type PhoneMirrorView } from './phone-cloud-mirror';
 import { compactAudit, copy, emptyStored, withoutCache, type Stored } from './phone-cloud-stored';
 import { offCloud, offForGood, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudWorkspace } from './phone-cloud-view';
 
@@ -26,7 +27,7 @@ import { offCloud, offForGood, phoneCloudWorkspaces, type PhoneCloudNotice, type
 
 export type PhoneCloudDeps = {
   /** AsyncStorage: everything but the signing key. */
-  storage: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
+  storage: PhoneMirrorStorage;
   /** The keychain: the signing key only. */
   secure: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
   randomBytes(length: number): Uint8Array;
@@ -49,6 +50,8 @@ export type PhoneCloudView = {
   /** The last time this phone was in step with its host. */
   syncedAt: number | null;
   workspaces: PhoneCloudWorkspace[];
+  /** The Mac's workspaces and chats, from the host's copy (F12). */
+  mirror: PhoneMirrorView;
 };
 
 const KEY = 'sideboard.cloud-client';
@@ -81,6 +84,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
   const enrolledListeners = new Set<() => void>();
   /** `cleared`: the saved list was deleted. `unpaired`: and no Mac is paired, so nothing may reconnect. */
   const clearedListeners = new Set<(why: 'cleared' | 'unpaired') => void>();
+  const mirror = phoneMirrorCache(deps.storage, () => notify());
 
   function listen<T>(set: Set<T>, listener: T): () => void {
     set.add(listener);
@@ -98,6 +102,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       connected: Boolean(live?.role && live.hostOnline),
       syncedAt: cache.syncedAt,
       workspaces: phoneCloudWorkspaces(cache.state.rows ?? {}),
+      mirror: mirror.view(),
     };
   }
 
@@ -139,6 +144,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       return false;
     }
     loaded = true;
+    await mirror.load();
     try {
       if (raw) cache = { ...emptyStored(), ...(JSON.parse(raw) as Partial<Stored>) };
     } catch {
@@ -163,7 +169,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     if (secret) cache = { ...cache, state: { ...cache.state, device: { ...device, secretKey: secret } } };
     // Only a key the keychain confirms is gone (an Android restore brings the list back without it):
     // this phone is no longer added, so it is offered again.
-    else cache = { ...cache, deviceId: null, ownerPairing: null, offerDismissed: null, syncedAt: null, state: withoutCache({ ...cache.state, device: null }) };
+    else void mirror.clear(), (cache = { ...cache, deviceId: null, ownerPairing: null, offerDismissed: null, syncedAt: null, state: withoutCache({ ...cache.state, device: null }) });
     return true;
   }
 
@@ -188,6 +194,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
   /** Delete the saved list. `unproven`: only the relay said why, so the phone keeps its key and pin and keeps trying. */
   function clearSaved(notice: PhoneCloudNotice | null, { unproven = false, why = 'cleared' as 'cleared' | 'unpaired' } = {}): void {
     dropClient();
+    void mirror.clear();
     cache = { ...cache, notice, unproven, syncedAt: null, offerDismissed: null, state: withoutCache(cache.state) };
     // The host itself said so: an "Add" tapped meanwhile would send the key it refuses.
     if (!unproven && offCloud(notice)) cache = { ...cache, enrollPending: false, requestId: null };
@@ -288,6 +295,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     const client = clientFor(relayUrl, sessionTokens);
     await client.resume();
     await refreshRows(client);
+    await mirror.sync(client);
     notify();
     return client;
   }
@@ -336,6 +344,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       if (live?.role && !live.hold && !live.restricted && live.features?.journal) {
         await live.catchUp();
         await refreshRows(live);
+        await mirror.sync(live);
       } else await openSession(relayUrl, sessionTokens);
     } catch {
       // Unreachable or refused: the notice (if any) is set, and the next pass tries again.
@@ -412,6 +421,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       dropClient();
       // Another host, or another key: nothing learned from the old one carries over.
       const state = sameHost ? cache.state : { ...emptyClientState(), device: cache.state.device, counter: cache.state.counter };
+      if (!sameHost) void mirror.clear();
       cache = {
         ...cache,
         deviceId: next.deviceId,
@@ -467,6 +477,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     },
 
     ...phoneCloudActions({ hydrate, openSession, clientFor }),
+    ...phoneMirrorActions({ hydrate, openSession, live: () => (live?.role && live.hostOnline ? live : null), mirror }),
 
     onChange: (listener: () => void) => listen(changeListeners, listener),
     /** Called when this phone has just been added to a cloud host (the asks feed connects again). */

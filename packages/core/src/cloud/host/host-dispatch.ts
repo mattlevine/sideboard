@@ -3,6 +3,7 @@ import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { admission, admissionKindOf } from './host-admission.js';
 import { handleAuditOp } from './host-audit-ops.js';
 import { handleJournalOp } from './host-journal-ops.js';
+import { handleMirrorOp, noteOwnerHeard } from './host-mirror-ops.js';
 import { handleOp, handleOpStatus } from './host-op-ops.js';
 import { handleClientOp } from './host-ops.js';
 
@@ -34,7 +35,9 @@ export function dispatch(host: CloudHost, channel: string, row: HostSessionRow, 
     host.reply(channel, { type: 'error', op: message.type, message: 'update needed: this device did not negotiate the protocol' });
     return;
   }
+  noteOwnerHeard(host, row);
   const run = () => {
+    if (message.type.startsWith('mirror-')) return handleMirrorOp(host, channel, row, message);
     switch (kind) {
       case 'audit':
         return handleAuditOp(host, channel, row, message);

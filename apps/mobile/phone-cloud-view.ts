@@ -1,4 +1,5 @@
 import { visibleRows, type CloudRow } from '../../packages/core/src/cloud/workspace-rows';
+import type { MirrorChatEntry, MirrorRow } from '../../packages/core/src/cloud/mirror-wire';
 
 /**
  * What the phone says about its cloud host (docs/system/self-hosted-cloud.md
@@ -125,4 +126,36 @@ export function phoneCloudSectionRows(
     const canAdd = row.ownerBound && (!enrolled || view.notice === 'key-changed') && !view.enrollPending;
     return { ...row, enrolled, lockable: row.ownerBound && enrolled, canAdd };
   });
+}
+
+export type PhoneMirrorChatRow = { chatId: string; title: string; meta: string };
+export type PhoneMirrorWorkspaceRow = { id: string; title: string; meta: string; chats: PhoneMirrorChatRow[] };
+export type PhoneMirrorProject = { id: string; project: string; workspaces: PhoneMirrorWorkspaceRow[] };
+
+function chatMeta(chat: MirrorChatEntry): string {
+  if (chat.waits) return 'Waiting on you';
+  if (chat.status === 'running' || chat.status === 'queued') return 'Working';
+  if (chat.status === 'error' || chat.status === 'broken') return 'Error';
+  return '';
+}
+
+/**
+ * The mirrored workspaces under their projects (§25.6, F12): each says which
+ * side leads and whether that Mac is online. Not connected, neither is known
+ * now, so the row says it is saved.
+ */
+export function phoneMirrorProjects(mirror: { rows: MirrorRow[] }, connected: boolean): PhoneMirrorProject[] {
+  const projects = new Map<string, PhoneMirrorProject>();
+  for (const row of mirror.rows) {
+    const project = projects.get(row.projectId) ?? { id: row.projectId, project: row.project, workspaces: [] };
+    projects.set(row.projectId, project);
+    const where = row.leader === 'cloud' ? 'Running in your cloud' : 'On your Mac';
+    project.workspaces.push({
+      id: row.id,
+      title: row.title || row.branch,
+      meta: connected ? `${where} · Mac ${row.macOnline ? 'online' : 'offline'}` : `${where} (saved)`,
+      chats: row.chats.map((c) => ({ chatId: c.chatId, title: c.title || 'Chat', meta: chatMeta(c) })),
+    });
+  }
+  return [...projects.values()].sort((a, b) => a.project.localeCompare(b.project));
 }
