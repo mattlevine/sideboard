@@ -11,12 +11,14 @@ import { nextAuditEntry, type AuditEntry } from './audit-log.js';
 /**
  * The default `xs` cloud host has 256 MB. Loading the whole audit log, it was
  * killed at boot by about 150,000 entries. This writes far more, as one file
- * from before the log was bounded, and boots a real host on it in a process
- * whose heap could not hold them.
+ * from before the log was bounded, and boots a real host on it with a 64 MB
+ * heap: the 154 MB file alone is more than twice that, and the records parsed
+ * whole take several times it. (The 256 MB container measurements are in the
+ * cloud security review.)
  */
 
 const RECORDS = 600_000;
-const HEAP_MB = 128;
+const HEAP_MB = 64;
 
 const core = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -59,8 +61,8 @@ describe('a 256 MB cloud host and a very large audit log', () => {
       await bundleChild(child);
       expect(writeOldLog(dir)).toBeGreaterThan(128 * 1024 * 1024);
       const key = randomBytes(32).toString('hex');
-      const boot = () =>
-        JSON.parse(execFileSync(process.execPath, [`--max-old-space-size=${HEAP_MB}`, child, dir, key], { encoding: 'utf8' }).trim().split('\n').at(-1)!) as {
+      const boot = (on = dir) =>
+        JSON.parse(execFileSync(process.execPath, [`--max-old-space-size=${HEAP_MB}`, child, on, key], { encoding: 'utf8' }).trim().split('\n').at(-1)!) as {
           bootMs: number;
           recheckMs: number;
           head: number;
@@ -69,6 +71,12 @@ describe('a 256 MB cloud host and a very large audit log', () => {
           dropped: number;
           maxRssMb: number;
         };
+      // For the log only: peak resident memory counts Node's own code and read buffers, and differs
+      // by platform. The heap limit is what this test holds the host to.
+      const empty = mkdtempSync(join(tmpdir(), 'audit-boot-empty-'));
+      const baseline = boot(empty);
+      rmSync(empty, { recursive: true, force: true });
+      console.log('empty volume', baseline);
       const first = boot();
       console.log('first boot', first);
       const second = boot();
@@ -81,8 +89,6 @@ describe('a 256 MB cloud host and a very large audit log', () => {
         // Past the disk cap the oldest went, and every one of them is counted.
         expect(run.dropped).toBeGreaterThan(0);
         expect(run.dropped).toBe(run.firstHeld - 1);
-        // The whole process, against the host's whole memory.
-        expect(run.maxRssMb).toBeLessThan(256);
       }
       expect(second.dropped).toBeGreaterThanOrEqual(first.dropped);
     } finally {
