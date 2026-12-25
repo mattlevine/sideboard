@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { execa } from 'execa';
 import { ensureAgentPath } from '../agents/path.js';
@@ -146,7 +146,7 @@ async function realConfig(cwd: string, args: string[]): Promise<{ stdout: string
 }
 
 /** Folders git runs hooks from in this checkout (`core.hooksPath`), relative to it: the other side must not write them. */
-async function hooksPathDirs(co: Checkout): Promise<string[]> {
+export async function hooksPathDirs(co: Checkout): Promise<string[]> {
   const r = await realConfig(co.path, ['--get', 'core.hooksPath']);
   let value = r.exitCode === 0 ? r.stdout.trim() : '';
   if (!value) return [];
@@ -154,60 +154,4 @@ async function hooksPathDirs(co: Checkout): Promise<string[]> {
   const rel = value.startsWith('/') ? relative(co.path, value) : value;
   if (!rel || rel.startsWith('..') || rel.startsWith('/')) return [];
   return [rel.replace(/^\.\//, '').replace(/\/+$/, '')];
-}
-
-const HOOK_MANAGER_FILES = ['lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml', 'lefthook.toml', 'lefthook.json', '.pre-commit-config.yaml'];
-const PATHISH = /(?:\.{0,2}\/)?[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*(?:\/[A-Za-z0-9_.@+-]+)+\/?|[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*\.(?:sh|bash|zsh|js|mjs|cjs|ts|py|rb|pl|ps1)\b/g;
-
-function listFiles(dir: string, depth: number): string[] {
-  const out: string[] = [];
-  try {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, e.name);
-      if (e.isFile()) out.push(full);
-      else if (e.isDirectory() && depth > 0 && e.name !== 'node_modules') out.push(...listFiles(full, depth - 1));
-    }
-  } catch {
-    /* no such folder */
-  }
-  return out;
-}
-
-/**
- * What this checkout's own hooks would run, so the other side cannot change it: the hooks folder named by
- * `core.hooksPath`, and every file in the checkout that a hook script, a hook manager's config or `.husky/` names
- * (`./scripts/lint.sh`, `.lefthook/pre-commit/lint.sh`). Names, not a parse: a path that merely appears in one of
- * those files is held too, which is the safe side.
- */
-export async function hookGuardPaths(co: Checkout): Promise<string[]> {
-  const dirs = await hooksPathDirs(co);
-  const sources = [
-    ...listFiles(join(co.commonDir, 'hooks'), 0).filter((f) => !f.endsWith('.sample')),
-    ...dirs.flatMap((d) => listFiles(join(co.path, d), 2)),
-    ...listFiles(join(co.path, '.husky'), 1),
-    ...HOOK_MANAGER_FILES.map((f) => join(co.path, f)),
-  ].slice(0, 80);
-  const referenced = new Set<string>();
-  for (const file of sources) {
-    let text = '';
-    try {
-      const st = lstatSync(file);
-      if (!st.isFile() || st.size > 256 * 1024) continue;
-      text = readFileSync(file, 'utf8');
-    } catch {
-      continue;
-    }
-    for (const m of text.matchAll(PATHISH)) {
-      const token = m[0].replace(/^\.\//, '').replace(/\/+$/, '');
-      if (!token || token.startsWith('..') || token.startsWith('/')) continue;
-      try {
-        lstatSync(join(co.path, token));
-      } catch {
-        continue;
-      }
-      referenced.add(token);
-      if (referenced.size >= 500) break;
-    }
-  }
-  return [...new Set([...dirs, ...referenced])];
 }

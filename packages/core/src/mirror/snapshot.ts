@@ -203,7 +203,7 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
       await setRef(store, REFS.latest, id);
       if ((await packCount(store)) > 12) await compact(store);
     }
-    const snapshot: SnapshotInfo = { id, work, workFull, staged, stagedFull, manifest };
+    const snapshot: SnapshotInfo = { id, work, workFull, staged, stagedFull, unmergedFull, manifest };
     if (opts.keepIndex) {
       return { ok: true, snapshot, unchanged, index: { file: index, drop: cleanup }, indexDigest: digest };
     }

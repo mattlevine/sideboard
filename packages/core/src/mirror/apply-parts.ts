@@ -15,7 +15,11 @@ import type { HeldItem } from './apply.js';
 export type Snap = Awaited<ReturnType<typeof readSnapshot>>;
 
 export function sameState(a: Snap, b: Snap): boolean {
-  return a.work === b.work && a.staged === b.staged && a.manifest.head === b.manifest.head && a.manifest.branch === b.manifest.branch;
+  // A stopped merge or rebase is part of the state: the same files with and without one are not the same.
+  const op = (s: Snap) => JSON.stringify([s.manifest.op, s.manifest.stateFiles, s.manifest.unmerged.map((u) => [u.stage, u.path])]);
+  return (
+    a.work === b.work && a.staged === b.staged && a.manifest.head === b.manifest.head && a.manifest.branch === b.manifest.branch && op(a) === op(b)
+  );
 }
 
 export async function isCleanAtHead(project: GitCtx, mine: Snap): Promise<boolean> {

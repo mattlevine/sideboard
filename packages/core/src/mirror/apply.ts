@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import { isSha, type GitCtx } from './git.js';
 import { heldReason, type HeldPath, type HeldReason } from './held.js';
 import { install, updateRef, type InstallResult, type Target } from './install.js';
-import { hookGuardPaths, inspectCheckout } from './inspect.js';
+import { hookGuardPaths } from './hook-guard.js';
+import { inspectCheckout } from './inspect.js';
 import { incomingClashes } from './guards.js';
 import { mergeTrees, type Prefer } from './merge.js';
 import { readSnapshot } from './read.js';
@@ -188,7 +189,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
   const limits = restore ? { maxFileBytes: Number.MAX_SAFE_INTEGER, maxSnapshotBytes: Number.MAX_SAFE_INTEGER } : opts.limits;
   const own = await snapshotLocked(co, { storePath: opts.storePath, keepIndex: true, limits, byName: !restore } satisfies TakeOptions);
   if (!own.ok) return { status: 'failed', reason: own.reason, detail: own.detail };
-  const mine: Snap = { ...(await readSnapshot(store, own.snapshot.id)), workFull: own.snapshot.workFull, stagedFull: own.snapshot.stagedFull };
+  const mine: Snap = { ...(await readSnapshot(store, own.snapshot.id)), workFull: own.snapshot.workFull, stagedFull: own.snapshot.stagedFull, unmergedFull: own.snapshot.unmergedFull };
   try {
     if (which === 'undo' && !opts.force) {
       const post = await readRef(store, REFS.undoPost);
@@ -284,7 +285,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
         target = {
           work: await substitutePaths(store, w.tree, mine.work, keepOwn),
           staged: await substitutePaths(store, s.tree, mine.staged, keepOwn),
-          unmerged: mine.manifest.unmerged,
+          unmerged: mine.unmergedFull,
           state: 'keep',
           head: ff && incoming.manifest.head ? { sha: incoming.manifest.head, branch: mine.manifest.branch } : 'keep',
         };
@@ -297,6 +298,14 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
         target.staged = await substitutePaths(store, target.staged, mine.staged, paths);
         for (const c of clashes) if (!held.some((h) => h.path === c.path)) held.push(c);
       }
+    }
+    // A path held back stays as it is in the index too: a conflict of this side's own at it is not dropped with the other side's.
+    if (which === 'incoming' && !restore) {
+      const heldAt = new Set(held.map((h) => h.path));
+      target.unmerged =
+        target.state === 'keep'
+          ? mine.unmergedFull
+          : [...target.unmerged.filter((u) => !heldAt.has(u.path)), ...mine.unmergedFull.filter((u) => heldAt.has(u.path))];
     }
     // Held items the person has dismissed, and the other side has not changed since, stay this side's own without being listed.
     let kept: KeptItem[] = [];
@@ -353,7 +362,13 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     // The shared snapshot moves on whatever is held: held paths are read against it as this side's own, so later
     // edits are no false conflicts. The acknowledgement says which paths were kept, so the sender reads this
     // side's version of them as no change instead of as a delete or a revert.
-    await setRef(store, REFS.base, incoming.id);
+    // Not when a stopped merge or rebase was held: that snapshot is not one both sides hold, and a repeat of it must
+    // not read as already taken (it would be acknowledged, and handing back would wipe the sender's operation).
+    const incomingOp = incoming.manifest.stateFiles.length > 0 || incoming.manifest.unmerged.length > 0;
+    const sameOp = JSON.stringify([mine.manifest.op, mine.manifest.stateFiles]) === JSON.stringify([incoming.manifest.op, incoming.manifest.stateFiles]);
+    // Held, or left alone because this side kept its own files (a merge of two changed sides installs no git state).
+    const gitStateHeld = held.some((h) => h.reason === 'git-state') || (target.state === 'keep' && incomingOp && !sameOp);
+    if (!gitStateHeld) await setRef(store, REFS.base, incoming.id);
     if (peerKept.length) writePeerKept(opts.storePath, peerKeptLeft);
     kept = [...kept, ...(await keptItems(store, mine, heldPaths.map((h) => h.path)))];
     return {
@@ -364,7 +379,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
       conflicts,
       headMoved: done.headMoved,
       // A stopped merge or rebase this side did not take is not a state both sides share: handing back as if it were wipes it from the sender.
-      ack: held.some((h) => h.reason === 'git-state') ? null : incoming.id,
+      ack: gitStateHeld ? null : incoming.id,
       kept,
       named: incoming.manifest.named,
     };

@@ -49,6 +49,8 @@ export interface SnapshotInfo {
   staged: string;
   /** Tree of what is staged, token lines and all. Never sent. */
   stagedFull: string;
+  /** The conflicted entries as they are in the index, token lines and all. Never sent. */
+  unmergedFull: UnmergedEntry[];
   manifest: MirrorManifest;
 }
 
