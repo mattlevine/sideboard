@@ -97,6 +97,28 @@ jobs:
           name: cloud-sec-s1
           path: .context/cloud-sec/
 
+  # Window safety (docs/system/safety.md): a link in agent-written content must not take a window, and
+  # its preload bridge, to another page. Runs the real guard in real Electron under a virtual display.
+  window-safety:
+    runs-on: ubuntu-latest
+    env:
+      # A missing Electron or display fails the job instead of skipping the test.
+      REQUIRE_ELECTRON_TEST: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.12.3
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Navigation guard, external links, phone diagram view, document images
+        run: >-
+          xvfb-run -a pnpm --filter @sideboard-ai/desktop exec vitest run navigation-guard external-links
+          ArtifactPaneLinks EmbeddedTerminalLinks PhoneMermaidView DocumentRemoteImages
+
   # F15 (docs/system/self-hosted-cloud.md §25.2): the real Claude Code and Codex CLIs, each at its cloud pin
   # and at the newer version the Mac runs, resume a session across folders and versions and back, against a
   # fake model server on loopback. No account, no key, no model quota. A separate job so the main one is

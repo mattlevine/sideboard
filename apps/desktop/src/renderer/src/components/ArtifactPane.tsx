@@ -164,8 +164,10 @@ export function ArtifactPane({
       const data = event.data as { type?: unknown; url?: unknown } | null;
       if (!data || typeof data.type !== 'string') return;
       if (data.type === ARTIFACT_OPEN_EXTERNAL_MSG) {
-        if (typeof data.url !== 'string' || !data.url.trim()) return;
-        void window.sideboard.openExternal(data.url.trim());
+        // The artifact's own script can post this, without a click.
+        const url = typeof data.url === 'string' ? data.url.trim() : '';
+        if (!/^(https?|mailto):/i.test(url)) return;
+        void window.sideboard.openExternal(url);
         return;
       }
       if (data.type === ARTIFACT_READY_MSG) {
@@ -398,6 +400,7 @@ export function ArtifactPane({
                 text={artifact.content}
                 className="md"
                 threadId={worktreeThreadId}
+                remoteImages={false}
               />
             </div>
           ) : (

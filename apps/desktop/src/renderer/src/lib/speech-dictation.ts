@@ -159,11 +159,10 @@ export function isDictationPermissionError(message: string | null | undefined): 
   return Boolean(message && PERMISSION_ERROR_RE.test(message));
 }
 
-export function dictationPrivacySettingsUrl(message: string | null | undefined): string {
-  if (message && /speech recognition/i.test(message)) {
-    return 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_SpeechRecognition';
-  }
-  return 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone';
+export function dictationPrivacyPane(
+  message: string | null | undefined,
+): 'microphone' | 'speech-recognition' {
+  return message && /speech recognition/i.test(message) ? 'speech-recognition' : 'microphone';
 }
 
 /** Names macOS Privacy actually lists (Dev Electron vs packaged Sideboard.app). */
