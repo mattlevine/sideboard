@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { stackCents } from '../sprites/cost.js';
+import { SpritesApiError } from '../sprites/sprites-api.js';
 import { mintOrgToken, SpritesHttp } from '../sprites/sprites-http.js';
 import { TEMPLATE_INSTALL_STEP } from '../sprites/template-setup.js';
 import { SPRITES_UIDS } from '../workspace/sprites-supervisor.js';
@@ -16,11 +17,23 @@ import { SPRITES_UIDS } from '../workspace/sprites-supervisor.js';
  * and egress proxy as uid egress. Then, as `agent`, `egress` and root: the open web through
  * the platform's proxy and CA, our private-address refusals, the platform's second lookup
  * (a name that answers public, then private), GitHub under another name with a fake token,
- * and the firewall. The Sprite is destroyed and the token revoked however the run ends.
- * Writes results.txt to the state dir. No real credential enters the Sprite.
+ * and the firewall. Writes results.txt to the state dir. No real credential enters the Sprite.
+ *
+ * Cleanup: the Sprite's name is written to `pending.json` before it is created. `cleanup` (run
+ * here on every end, on SIGINT/SIGTERM/SIGHUP and at the deadline, and again by the shell's
+ * trap) destroys that name with retries and revokes each probe token for it in its own step;
+ * `pending.json` is removed only when all of that succeeded, so a failed cleanup can be rerun.
+ * Any failure, in the run or in the cleanup, exits non-zero.
  */
 
 const DESC = 'sbeg probe';
+/** The Sprite's own spend limit, set before anything runs in it. */
+const SPEND_LIMIT_CENTS = 100;
+/** The whole run, create to cleanup. */
+const DEADLINE_MS = 30 * 60_000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const log = (l: string) => console.log(`[sprites-egress] ${l}`);
 
 /** The person's Fly login (as sprites-fixture-ops.ts, which runs its own CLI when imported). Never printed. */
 function flyLogin(): string {
@@ -97,29 +110,122 @@ echo "platform (root, no firewall): 10.0.0.1:443 $(conn 10.0.0.1 443); 169.254.1
 for i in $(seq 1 8); do echo "platform: rebinding name #$i, sent to 1.1.1.1: $(c -m 8 --resolve $REBIND:80:1.1.1.1 http://$REBIND/)"; done
 `;
 
+type Pending = { name: string; startedAt: string };
+
+/**
+ * Destroy the recorded Sprite and revoke its probe tokens, each step guarded on its own. True only
+ * when the destroy was accepted (or the Sprite never existed) and every token was revoked.
+ */
+async function cleanup(dir: string, org: string): Promise<boolean> {
+  const file = join(dir, 'pending.json');
+  if (!existsSync(file)) return true;
+  const { name, startedAt } = JSON.parse(readFileSync(file, 'utf8')) as Pending;
+  const desc = `${DESC} ${name} cleanup ${randomBytes(2).toString('hex')}`;
+  let api: SpritesHttp;
+  try {
+    api = new SpritesHttp(await mintOrgToken(flyLogin(), org, desc));
+  } catch (e) {
+    log(`cleanup: no token to clean up with (${msg(e)}); ${name} may still exist. Run this again.`);
+    return false;
+  }
+  let ok = true;
+  let destroyed = false;
+  for (let i = 0; i < 5 && !destroyed; i++) {
+    try {
+      await api.destroySprite(name);
+      destroyed = true;
+    } catch (e) {
+      if (e instanceof SpritesApiError && e.status === 404) {
+        destroyed = true;
+        log(`cleanup: ${name} does not exist`);
+      } else {
+        log(`cleanup: destroy ${name}, attempt ${i + 1} of 5: ${msg(e)}`);
+        if (i < 4) await sleep(2000 * 2 ** i);
+      }
+    }
+  }
+  if (!destroyed) ok = false;
+  const after = await api.getSprite(name).then((s) => (s ? s.status : 'gone'), (e: unknown) => `unread (${msg(e)})`);
+  log(`cleanup: destroy ${destroyed ? 'accepted' : 'FAILED'}; ${name} now ${after}`);
+  const cents = await api.usage(startedAt).then((rows) => stackCents(rows, name).toFixed(2), () => 'unread');
+  log(`cleanup: usage so far ${cents} cents at list prices (usage lags)`);
+  let tokens: Awaited<ReturnType<SpritesHttp['listTokens']>> = [];
+  try {
+    tokens = await api.listTokens();
+  } catch (e) {
+    ok = false;
+    log(`cleanup: could not list tokens (${msg(e)}); the probe tokens for ${name} may still be active`);
+  }
+  const self = tokens.find((t) => !t.revoked && t.description === desc)?.id;
+  for (const t of tokens) {
+    if (t.revoked || t.id === self || !t.description.startsWith(`${DESC} ${name}`)) continue;
+    try {
+      await api.revokeToken(t.id);
+      log(`cleanup: revoked "${t.description}"`);
+    } catch (e) {
+      ok = false;
+      log(`cleanup: could not revoke "${t.description}": ${msg(e)}`);
+    }
+  }
+  if (!self) {
+    ok = false;
+    log(`cleanup: could not find this cleanup's own token "${desc}" to revoke`);
+  } else {
+    // Last: it is the token these calls use.
+    try {
+      await api.revokeToken(self);
+    } catch (e) {
+      ok = false;
+      log(`cleanup: could not revoke its own token "${desc}": ${msg(e)}`);
+    }
+  }
+  if (ok) unlinkSync(file);
+  log(ok ? `cleanup: done for ${name}` : `cleanup: INCOMPLETE for ${name}; run \`sprites-egress.sh cleanup\` again`);
+  return ok;
+}
+
 async function main(dir: string, org: string): Promise<void> {
+  if (existsSync(join(dir, 'pending.json'))) {
+    log('an earlier run is not cleaned up; run `sprites-egress.sh cleanup` first');
+    process.exit(2);
+  }
   const name = `sbeg-${randomBytes(3).toString('hex')}`;
   const startedAt = new Date().toISOString();
-  const api = new SpritesHttp(await mintOrgToken(flyLogin(), org, `${DESC} ${name}`));
   const out: string[] = [`sprite ${name}, started ${startedAt}`];
   const say = (l: string) => {
     out.push(l);
-    console.log(`[sprites-egress] ${l}`);
+    log(l);
   };
-  const exec = async (script: string, uid?: keyof typeof SPRITES_UIDS, env = '') => {
-    const as = uid ? `setpriv --reuid=${SPRITES_UIDS[uid]} --regid=${SPRITES_UIDS[uid]} --clear-groups -- ` : '';
-    const r = await api.exec(name, ['sh', '-c', `echo ${b64(script)} | base64 -d > /var/tmp/s.sh && chmod 0755 /var/tmp/s.sh && ${env} ${as}bash /var/tmp/s.sh`], { user: 'root', timeoutMs: 300_000 });
-    for (const l of `${r.stdout}${r.stderr}`.trim().split('\n')) if (l) say(l);
-  };
+  // One cleanup per process: an end, a signal and the deadline may all ask for it.
+  let ending: Promise<never> | null = null;
+  const end = (code: number, why: string): Promise<never> =>
+    (ending ??= (async () => {
+      say(why);
+      const cleaned = await cleanup(dir, org).catch((e: unknown) => (log(`cleanup: ${msg(e)}`), false));
+      writeFileSync(join(dir, 'results.txt'), `${out.join('\n')}\n`, { mode: 0o600 });
+      process.exit(code === 0 && !cleaned ? 1 : code);
+    })());
+  for (const [sig, n] of [['SIGINT', 2], ['SIGTERM', 15], ['SIGHUP', 1]] as const) process.on(sig, () => void end(128 + n, `stopped by ${sig}`));
+  const deadline = setTimeout(() => void end(1, `the ${DEADLINE_MS / 60_000}-minute deadline passed`), DEADLINE_MS);
+  // Recorded before anything is created, so every cleanup path knows what to destroy.
+  writeFileSync(join(dir, 'pending.json'), JSON.stringify({ name, startedAt } satisfies Pending), { mode: 0o600 });
+  let failed = false;
   try {
-    // The smallest the API takes; the default size if it refuses one.
-    await api.createSprite({ name, config: { maxRamGb: 1, maxCpus: 1 } }).catch(async (e: Error) => {
-      say(`create with 1 CPU and 1 GB refused (${e.message}); default size`);
-      await api.createSprite({ name });
-    });
+    const api = new SpritesHttp(await mintOrgToken(flyLogin(), org, `${DESC} ${name}`));
+    const exec = async (script: string, uid?: keyof typeof SPRITES_UIDS, env = '') => {
+      const as = uid ? `setpriv --reuid=${SPRITES_UIDS[uid]} --regid=${SPRITES_UIDS[uid]} --clear-groups -- ` : '';
+      const r = await api.exec(name, ['sh', '-c', `echo ${b64(script)} | base64 -d > /var/tmp/s.sh && chmod 0755 /var/tmp/s.sh && ${env} ${as}bash /var/tmp/s.sh`], { user: 'root', timeoutMs: 300_000 });
+      for (const l of `${r.stdout}${r.stderr}`.trim().split('\n')) if (l) say(l);
+    };
+    // The smallest size; a refusal ends the run rather than falling back to a larger one.
+    await api.createSprite({ name, config: { maxRamGb: 1, maxCpus: 1 } });
+    await api.updateSprite(name, { spendLimitCents: SPEND_LIMIT_CENTS });
+    const limit = (await api.getSprite(name))?.spendLimitCents;
+    if (limit !== SPEND_LIMIT_CENTS) throw new Error(`the spend limit did not take (read ${limit})`);
+    say(`spend limit ${limit} cents`);
     for (let i = 0; i < 60; i++) {
       if ((await api.exec(name, ['true'], { user: 'root' }).catch(() => null))?.exitCode === 0) break;
-      await new Promise((r) => setTimeout(r, 2000));
+      await sleep(2000);
     }
     say(`policy before: ${JSON.stringify(await api.getPolicy(name))}`);
     await api.setPolicy(name, [{ action: 'allow', domain: '*' }]);
@@ -138,40 +244,50 @@ async function main(dir: string, org: string): Promise<void> {
     await exec('cut -c26- /var/tmp/egress.log | grep -v "^dns sentinel" | sort | uniq -c | sort -rn | head -60');
     say(`counters: ${(await api.exec(name, ['sh', '-c', 'nft list table inet sideboard | grep -c "counter packets [1-9]"'], { user: 'root' })).stdout.trim()} drop rules hit`);
   } catch (err) {
-    say(`error: ${err instanceof Error ? err.message : String(err)}`);
-  } finally {
-    const cents = await api.usage(startedAt).then((rows) => stackCents(rows, name), () => null);
-    await api.destroySprite(name).catch((e: Error) => say(`destroy: ${e.message}`));
-    say(`destroyed; usage so far ${cents === null ? 'unread' : `${cents.toFixed(2)} cents`} at list prices (usage lags)`);
-    // A fresh token checks that nothing is left, then both are revoked, the checker last.
-    const check = new SpritesHttp(await mintOrgToken(flyLogin(), org, `${DESC} ${name} verify`));
-    const left = (await check.listSprites()).filter((s) => s.name === name).map((s) => `${s.name} ${s.status}`);
-    for (const t of await check.listTokens()) if (!t.revoked && t.description === `${DESC} ${name}`) await check.revokeToken(t.id);
-    const verifyId = (await check.listTokens()).find((t) => !t.revoked && t.description === `${DESC} ${name} verify`)?.id;
-    const stray = (await check.listTokens()).filter((t) => !t.revoked && t.description.startsWith(DESC) && t.id !== verifyId);
-    say(`left: ${left.length ? left.join(', ') : 'no Sprite'}; ${stray.length} other probe tokens active`);
-    if (verifyId) await check.revokeToken(verifyId);
-    writeFileSync(join(dir, 'results.txt'), `${out.join('\n')}\n`, { mode: 0o600 });
+    failed = true;
+    say(`error: ${msg(err)}`);
   }
+  clearTimeout(deadline);
+  await end(failed ? 1 : 0, failed ? 'the run failed' : 'the run finished');
 }
 
-/** After the runs: no `sbeg-` Sprite and no active probe token is left, and what they cost (usage lags by some minutes). */
+/** No `sbeg-` Sprite and no active probe token is left, and what they cost (usage lags by some minutes). Revokes any probe token it finds. */
 async function verify(org: string, since: string): Promise<void> {
   const desc = `${DESC} verify ${randomBytes(3).toString('hex')}`;
   const api = new SpritesHttp(await mintOrgToken(flyLogin(), org, desc));
-  const sprites = (await api.listSprites()).filter((s) => s.name.startsWith('sbeg-')).map((s) => `${s.name} ${s.status}`);
-  const cents = stackCents(await api.usage(since), 'sbeg-');
-  const tokens = await api.listTokens();
+  let ok = true;
+  const step = async <T>(what: string, fn: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await fn();
+    } catch (e) {
+      ok = false;
+      log(`verify: ${what}: ${msg(e)}`);
+      return null;
+    }
+  };
+  const sprites = await step('list Sprites', async () => (await api.listSprites()).filter((s) => s.name.startsWith('sbeg-')).map((s) => `${s.name} ${s.status}`));
+  const cents = await step('read usage', async () => stackCents(await api.usage(since), 'sbeg-'));
+  const tokens = (await step('list tokens', () => api.listTokens())) ?? [];
   const mine = tokens.find((t) => !t.revoked && t.description === desc)?.id;
   const stray = tokens.filter((t) => !t.revoked && t.description.startsWith(DESC) && t.id !== mine);
-  for (const t of stray) await api.revokeToken(t.id);
-  console.log(`[sprites-egress] sbeg- Sprites left: ${sprites.length ? sprites.join(', ') : 'none'}; probe tokens revoked now: ${stray.length}; usage since ${since}: ${cents.toFixed(2)} cents at list prices`);
-  if (mine) await api.revokeToken(mine);
+  for (const t of stray) await step(`revoke "${t.description}"`, () => api.revokeToken(t.id));
+  log(`verify: sbeg- Sprites: ${sprites === null ? 'unread' : sprites.length ? sprites.join(', ') : 'none'}; probe tokens that were still active: ${stray.length}; usage since ${since}: ${cents === null ? 'unread' : `${cents.toFixed(2)} cents`} at list prices`);
+  if (mine) await step('revoke its own token', () => api.revokeToken(mine));
+  else (ok = false), log(`verify: could not find its own token "${desc}" to revoke`);
+  if (!ok || (sprites?.length ?? 1) > 0) process.exitCode = 1;
 }
 
-const [dir, org, since] = process.argv.slice(2);
+const [mode, dir, org, since] = process.argv.slice(2);
+const usage = 'usage: sprites-egress-run.cjs run|cleanup <state dir> <sprites org> | verify - <sprites org> [<since ISO>]';
 if (!dir || !org) {
-  console.error('usage: sprites-egress-run.cjs <state dir> <sprites org> [verify <since ISO>]');
+  console.error(usage);
   process.exit(2);
 }
-void (dir === 'verify' ? verify(org, since ?? new Date(Date.now() - 86_400_000).toISOString()) : main(dir, org));
+if (mode === 'run') void main(dir, org);
+else if (mode === 'cleanup') void cleanup(dir, org).then((ok) => process.exit(ok ? 0 : 1), (e: unknown) => (log(`cleanup: ${msg(e)}`), process.exit(1)));
+// An empty or missing time means the last 24 hours.
+else if (mode === 'verify') void verify(org, since || new Date(Date.now() - 86_400_000).toISOString()).catch((e: unknown) => (log(`verify: ${msg(e)}`), process.exit(1)));
+else {
+  console.error(usage);
+  process.exit(2);
+}
