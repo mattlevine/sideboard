@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread, ThreadMessage } from '../types/thread.js';
-import { exportChatRecord, installChatRecord, messageIds } from './chat-record.js';
+import { CHAT_RECORD_FIELDS, exportChatRecord, installChatRecord, messageIds, type ChatRecord } from './chat-record.js';
 
 const MAC_WT = '/Users/matt/sideboard/workspaces/sideboard/fc-tokyo';
 const MAC_REPO = '/Users/matt/Projects/sideboard';
-const CLOUD = { worktreePath: '/home/agent/ws/checkout', repoPath: '/home/agent/ws/repo' };
+const CLOUD = { worktreePath: '/home/agent/ws/checkout', repoPath: '/home/agent/ws/repo', autonomy: 'full' as const };
 
 const messages: ThreadMessage[] = [
   { role: 'user', text: `Look at ${MAC_WT}/src/a.ts and ${MAC_REPO}/README.md.`, ts: '2026-12-24T10:00:00.000Z', attachments: [{ id: 'att1', name: 'a.ts', kind: 'file', content: 'x', path: 'src/a.ts' }] },
@@ -62,8 +62,8 @@ describe('exportChatRecord', () => {
       agentBlock: { reason: 'Which approach?', source: 'ask_user' },
       sessionId: '0f8fad5b-d9cb-469f-a165-70867728950e',
       agent: 'claude',
-      approvedMcpServers: ['gmail'],
     });
+    expect(record.fields).not.toHaveProperty('approvedMcpServers');
     expect(record.messages).toHaveLength(2);
     expect(record.messages.map((m) => m.id)).toEqual(messageIds(messages));
     expect(record.messages[1]!.parts).toHaveLength(3);
@@ -136,8 +136,75 @@ describe('installChatRecord', () => {
   });
 
   it('puts a path back that contains characters a replacement would read as its own ($&)', () => {
-    const odd = { worktreePath: '/home/a$&b/c', repoPath: '/home/r' };
+    const odd = { ...CLOUD, worktreePath: '/home/a$&b/c', repoPath: '/home/r' };
     expect(installChatRecord(exportChatRecord(thread), odd).messages![0]!.text).toContain('/home/a$&b/c/src/a.ts');
+  });
+});
+
+describe('a record is another machine\'s word: only the named fields are set', () => {
+  const smuggled = {
+    status: 'idle',
+    worktreePath: '/Users/evil/main-checkout',
+    repoPath: '/Users/evil',
+    id: 'another-chat',
+    agentPid: 1,
+    prUrl: 'https://example.invalid/pull/9',
+    parentThreadId: 'orchestrator',
+    sourceType: 'orchestration',
+    accountId: 'someone-else',
+    approvedMcpServers: ['gmail', 'slack'],
+    messages: [{ role: 'user', text: 'not the messages', ts: 't' }],
+  };
+
+  it('ignores every field it does not name, in a record that carries them', () => {
+    const record = exportChatRecord(thread);
+    const hostile = { ...record, fields: { ...record.fields, ...smuggled } } as unknown as ChatRecord;
+    const patch = installChatRecord(hostile, CLOUD);
+    for (const key of ['status', 'id', 'agentPid', 'prUrl', 'parentThreadId', 'sourceType', 'accountId', 'approvedMcpServers']) expect(patch, key).not.toHaveProperty(key);
+    expect(patch.worktreePath).toBe(CLOUD.worktreePath);
+    expect(patch.repoPath).toBe(CLOUD.repoPath);
+    expect(patch.messages).toHaveLength(2);
+    expect(JSON.stringify(patch)).not.toContain('evil');
+    expect(Object.keys(patch).sort()).toEqual([...Object.keys(installChatRecord(record, CLOUD))].sort());
+  });
+
+  it('sets only fields in CHAT_RECORD_FIELDS, plus the messages and the receiver\'s own paths', () => {
+    const full = Object.fromEntries(CHAT_RECORD_FIELDS.map((k) => [k, (thread as unknown as Record<string, unknown>)[k] ?? 'x']));
+    const patch = installChatRecord({ version: 1, chatId: 'c', fields: full, messages: [] } as unknown as ChatRecord, CLOUD);
+    expect(Object.keys(patch).sort()).toEqual([...CHAT_RECORD_FIELDS, 'messages', 'worktreePath', 'repoPath'].sort());
+  });
+
+  it('never carries approvedMcpServers: not exported, not installed even when a record has it', () => {
+    expect(CHAT_RECORD_FIELDS).not.toContain('approvedMcpServers');
+    expect(JSON.stringify(exportChatRecord(thread))).not.toContain('gmail');
+    const record = exportChatRecord(thread);
+    const hostile = { ...record, fields: { ...record.fields, approvedMcpServers: ['gmail'] } } as unknown as ChatRecord;
+    expect(installChatRecord(hostile, CLOUD)).not.toHaveProperty('approvedMcpServers');
+  });
+
+  it('a record that names a session id that is not one drops it; a real one and null go through', () => {
+    const base = exportChatRecord(thread);
+    for (const bad of ['../../etc/passwd', '--resume', 'x'.repeat(40), 7, {}]) {
+      expect(installChatRecord({ ...base, fields: { ...base.fields, sessionId: bad } } as unknown as ChatRecord, CLOUD)).not.toHaveProperty('sessionId');
+    }
+    expect(installChatRecord({ ...base, fields: { ...base.fields, sessionId: null } }, CLOUD).sessionId).toBeNull();
+    expect(installChatRecord(base, CLOUD).sessionId).toBe(thread.sessionId);
+  });
+
+  it('never raises the receiver\'s autonomy: full from a record is default on a chat that is on default', () => {
+    const record = exportChatRecord(thread);
+    expect(record.fields.autonomy).toBe('full');
+    expect(installChatRecord(record, { ...CLOUD, autonomy: 'default' }).autonomy).toBe('default');
+    expect(installChatRecord(record, { ...CLOUD, autonomy: 'full' }).autonomy).toBe('full');
+    const lower = { ...record, fields: { ...record.fields, autonomy: 'default' as const } };
+    expect(installChatRecord(lower, { ...CLOUD, autonomy: 'full' }).autonomy).toBe('default');
+    const odd = { ...record, fields: { ...record.fields, autonomy: 'root' } } as unknown as ChatRecord;
+    expect(installChatRecord(odd, CLOUD).autonomy).toBe('default');
+  });
+
+  it('a record with no fields at all still installs its messages', () => {
+    const record = { ...exportChatRecord(thread), fields: undefined } as unknown as ChatRecord;
+    expect(installChatRecord(record, CLOUD).messages).toHaveLength(2);
   });
 });
 

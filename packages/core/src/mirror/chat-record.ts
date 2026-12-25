@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Thread, ThreadMessage } from '../types/thread.js';
+import type { Autonomy, Thread, ThreadMessage } from '../types/thread.js';
 
 /**
  * The chat itself, mirrored beside its session file (docs/system/self-hosted-cloud.md §25.2): messages with
@@ -15,7 +15,14 @@ import type { Thread, ThreadMessage } from '../types/thread.js';
 
 export const CHAT_RECORD_VERSION = 1;
 
-/** What a chat record carries of a {@link Thread}. */
+/**
+ * What a chat record carries of a {@link Thread}, and so all it can set on a
+ * receiver's chat: `installChatRecord` picks these and nothing else, whatever
+ * else a record holds. Not here, on purpose: the chat's status, paths, PR and
+ * process fields (the receiver's own), and `approvedMcpServers`, which grants
+ * the chat tool permissions, so each side's approvals are its person's own
+ * and never travel.
+ */
 export const CHAT_RECORD_FIELDS = [
   'title',
   'agent',
@@ -25,7 +32,6 @@ export const CHAT_RECORD_FIELDS = [
   'fast',
   'planMode',
   'autonomy',
-  'approvedMcpServers',
   'isolateCodexPlugins',
   'sessionId',
   'queue',
@@ -55,7 +61,15 @@ export interface LocalPaths {
   worktreePath: string;
   /** The receiver's copy of the project's folder. */
   repoPath: string;
+  /**
+   * The autonomy the receiver's chat has now. A record carries the sender's
+   * setting, but never raises the receiver's: `full` means no permission
+   * prompts, which the person gives on the machine that runs the agent.
+   */
+  autonomy: Autonomy;
 }
+
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const WORKTREE = '{{sideboard:worktree}}';
 const REPO = '{{sideboard:repo}}';
@@ -123,12 +137,18 @@ export function installChatRecord(record: ChatRecord, local: LocalPaths): Partia
   if (record?.version !== CHAT_RECORD_VERSION) throw new Error(`unsupported chat record version: ${String(record?.version)}`);
   const back = (value: unknown) =>
     mapStrings(value, (s) => s.split(WORKTREE).join(local.worktreePath).split(REPO).join(local.repoPath));
-  const fields = back(structuredClone(record.fields)) as Partial<Thread>;
+  // Pick, never spread: a record is another machine's word, and a key it adds is not ours to set.
+  const carried = (record.fields ?? {}) as Record<string, unknown>;
+  const fields: Record<string, unknown> = {};
+  for (const key of CHAT_RECORD_FIELDS) if (Object.hasOwn(carried, key) && carried[key] !== undefined) fields[key] = back(structuredClone(carried[key]));
+  // A session id is a session id, not a path or a flag; and a chat never gets more autonomy than it has here.
+  if (fields.sessionId !== undefined && fields.sessionId !== null && !(typeof fields.sessionId === 'string' && SESSION_ID.test(fields.sessionId))) delete fields.sessionId;
+  if (fields.autonomy !== undefined) fields.autonomy = fields.autonomy === 'full' && local.autonomy === 'full' ? 'full' : 'default';
   const messages = back(structuredClone(record.messages)) as RecordMessage[];
   return {
     ...fields,
     messages: messages.map(({ id: _id, ...message }) => message),
     worktreePath: local.worktreePath,
     repoPath: local.repoPath,
-  };
+  } as Partial<Thread>;
 }
