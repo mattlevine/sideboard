@@ -47,7 +47,7 @@ export type WorkspaceDeps = {
   leaseIssued?: (machineId: string, untilMs: number) => void; // Sprites (§21.9): renew the platform's hold with each lease, never a withheld one
 };
 
-const EVENT_KINDS = new Set<WorkspaceEvent['kind']>(['row', 'turn', 'ask', 'ask-resolved', 'pr', 'plan', 'owner', 'send', 'archived']);
+const EVENT_KINDS = new Set<WorkspaceEvent['kind']>(['row', 'turn', 'ask', 'ask-resolved', 'pr', 'plan', 'owner', 'send', 'archived', 'note']);
 const MAX_EVENT_BODY = 4096;
 
 type Pending = { machineId: string; resolve: (msg: Record<string, unknown>) => void; timer: NodeJS.Timeout };
@@ -253,7 +253,7 @@ export class HostWorkspaces {
       }
       case 'ready': {
         host.machines.update(m.workspaceId, { state: 'started', lastActivity: host.now() });
-        void this.read(m.workspaceId, 'row').then((body) => body && Array.isArray(body.chats) && this.live.set(m.workspaceId, { chats: body.chats, asks: Array.isArray(body.asks) ? body.asks : [] } as LiveState));
+        void this.read(m.workspaceId, 'row').then((body) => body && Array.isArray(body.chats) && this.live.set(m.workspaceId, { chats: body.chats, asks: Array.isArray(body.asks) ? body.asks : [], notes: Array.isArray(body.notes) ? body.notes : [] } as LiveState));
         for (const fn of this.ready.get(m.workspaceId)?.splice(0) ?? []) fn();
         return;
       }
@@ -420,7 +420,8 @@ export class HostWorkspaces {
   async confirmIdle(workspaceId: string): Promise<boolean> {
     const body = await this.read(workspaceId, 'row');
     const chats = Array.isArray(body?.chats) ? (body!.chats as { turn: { state: string } | null; queued: number; parked?: boolean }[]) : null;
-    if (!chats) return false;
+    // C5: setup runs outside any turn.
+    if (!chats || body!.setupRunning === true) return false;
     // A queue parked by a Stop waits for the next send, on the volume: it does not keep the machine up.
     return chats.every((c) => c.turn?.state !== 'running' && !(c.queued > 0 && !c.parked));
   }

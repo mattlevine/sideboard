@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { sha256B64url, toB64url, utf8 } from '../encoding.js';
 import type { TurnAsk } from '../turn-ask.js';
 import type { ThreadMessage } from '../../types/thread.js';
+import { keepNotes, type CloudNote } from '../mac-note-wire.js';
 import type { WorkspaceEvent } from './wire.js';
 
 /**
@@ -64,7 +65,7 @@ export type WorkspaceAsk = {
 export type WsReceipt = { opId: string; fp: string; owner: string; state: 'accepted' | 'applied' | 'refused' | 'forwarded' | 'unknown'; outcome?: Record<string, unknown>; at: number };
 
 type Meta = { generations: { wgen: string; lastSeq: number }[] };
-type State = { chats: Record<string, Chat>; asks: Record<string, WorkspaceAsk>; receipts: Record<string, WsReceipt> };
+type State = { chats: Record<string, Chat>; asks: Record<string, WorkspaceAsk>; receipts: Record<string, WsReceipt>; notes?: Record<string, CloudNote> };
 type CommitRecord = { events: WorkspaceEvent[]; meta: Meta; state: State };
 
 /** Archive's frozen copy (pool-archive.ts): every chat's record, as the exact bytes a device keeps and acknowledges. */
@@ -111,6 +112,8 @@ export class WorkspaceStore {
   private chats: Record<string, Chat>;
   private receipts: Record<string, WsReceipt>;
   private asks: Record<string, WorkspaceAsk>;
+  /** C5: what was left for the Mac. */
+  private notes: Record<string, CloudNote>;
   /** Where a chat's messages are read from: its thread record. */
   messages: (chatId: string) => ThreadMessage[] = () => [];
 
@@ -128,6 +131,7 @@ export class WorkspaceStore {
     this.chats = state.chats;
     this.asks = state.asks;
     this.receipts = state.receipts;
+    this.notes = state.notes ?? {};
     this.wgen = toB64url(randomBytes(12));
     this.meta.generations.push({ wgen: this.wgen, lastSeq: 0 });
     // A turn that was running when the machine stopped did not finish.
@@ -136,7 +140,7 @@ export class WorkspaceStore {
   }
 
   private state(): State {
-    return { chats: this.chats, asks: this.asks, receipts: this.receipts };
+    return { chats: this.chats, asks: this.asks, receipts: this.receipts, notes: this.notes };
   }
 
   /** `state.json`, or (a volume from before it) the three files it replaced. */
@@ -217,6 +221,14 @@ export class WorkspaceStore {
 
   putAsk(ask: WorkspaceAsk): void {
     this.asks[ask.askId] = ask;
+  }
+
+  allNotes(): Record<string, CloudNote> {
+    return this.notes;
+  }
+
+  putNote(note: CloudNote): void {
+    this.notes = keepNotes({ ...this.notes, [note.noteId]: note });
   }
 
   // ── Archive's frozen copy (§18.5, T12j) ──────────────────────────────────

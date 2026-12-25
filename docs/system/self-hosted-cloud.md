@@ -4547,7 +4547,7 @@ Wall-clock differences between the machines do not matter. A pause counts agains
 
 ### 25.4 Repo settings in a cloud workspace
 
-**Today:** of `.sideboard/settings.toml`, a workspace machine reads only the permission rules (§26.1). After the clone, the next thing is the first turn.
+**Built (C5, §25.9):** setup, `available_in`, `setup_cloud` and `[network] mac_only`. A workspace machine also reads the permission rules (§26.1). **Run** from the phone and port variables are not built (C6).
 
 The machine reads the settings file in its checkout (`.sideboard/`, else `.conductor/`, as on the Mac), which now includes the Mac's uncommitted edits to it. It does not inherit from a main checkout or read `settings.local.toml`, and `worktree.shared_directories` is ignored.
 
@@ -4556,7 +4556,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 | `scripts.setup`, or `scripts.setup_cloud` where the file has one (§25.9) | After the machine is built, before its first turn; again when a lockfile changes | The turn waits. A failure or a 15-minute timeout shows in the log, and the turn runs anyway, as on the Mac. A marker records the run, so a stop and start does not repeat it. **Run setup again** repeats it by hand |
 | `scripts.run.*` | When the cloud agent starts one, or **Run** from the phone | Those with no `available_in`, or one that includes `cloud`. The machine stays awake while one runs and bills for it, within the budget |
 
-- **`available_in`.** The parser takes a list (`["cloud"]`). A plain string (`"cloud"`) is dropped today, which leaves the script available everywhere. It will accept both.
+- **`available_in`.** The parser takes a list (`["cloud"]`). A plain string (`"cloud"`) means the same, on both sides (C5; before it, a string was dropped and the script ran everywhere).
 - **What a script sees:** `SIDEBOARD_WORKSPACE_PATH`, `SIDEBOARD_PORT` and `SIDEBOARD_PORT_<n>`, the project's released keys (§2.5), and the files of §25.5. `SIDEBOARD_ROOT_PATH` and `CONDUCTOR_ROOT_PATH` point at a directory holding those files, so `cp "$SIDEBOARD_ROOT_PATH/.env" .env` still works. No Claude or ChatGPT sign-in.
 - **Limits that differ from the Mac:** scripts run as `agent` with no `sudo`, with the open web and blocked private addresses of §2.5.
 - **`scripts.archive` runs on the Mac**, where archiving happens. Destroying a cloud copy runs no script.
@@ -4599,7 +4599,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 - **Writing** (`writer.ts`, a `node -e` program run as uid `agent`): mode 0600, through no link, no `..`, never `settings.local.toml`, never over a file the cloud checkout has committed. A file git ignores on the Mac is ignored there too (`.git/info/exclude`). While the Mac has not changed a file, the cloud's edit of it stays; when the Mac has, the Mac's replaces it and the cloud's is saved under `.context/mirror/local/`. A file the Mac removed is removed.
 - **Told.** Settings → Cloud → Your chats lists, per workspace, the names sent and each name left out with why. The first turn of a chat after that list changes is told what is missing. Names only.
 - **Coming back.** `returned.ts` writes a changed env file on the Mac with the Mac's own left-out lines kept, and refuses to replace a file that never went up. **Nothing calls it yet:** carrying the cloud's copy back, and holding it in Needs you, is F11's.
-- **C5 has to call the writer** after the clone and before `scripts.setup`, and provide `SIDEBOARD_ROOT_PATH`. Today the files are written before a turn.
+- **As built (C5):** setup calls the same writer before the script, and `SIDEBOARD_ROOT_PATH` holds a copy of the files.
 - **Not caught:** a private key with no armor (raw hex or bytes under another name), a VPN secret or token with no recognizable name or shape, and a secret in a committed or ordinary source file.
 - **Not verified:** a real two-user Linux workspace (tests spawn the writer directly, not through `sudo`), a real Fly or Sprites stack, and the Settings card in a running app (a component test only).
 
@@ -4762,7 +4762,7 @@ The person wrote "macbooks". Any number of the person's Macs mirror through the 
 
 ### 25.9 The Mac leads, and work behind a company network (decided by the person 2026-12-25)
 
-**Status: design only.** A line marked **proposed** is this design's reading and is not decided.
+**Status: the script sides and the `mac_only` list are built (C5, below); the rest is design only.** A line marked **proposed** is this design's reading and is not decided.
 
 **Mac leads is the only behavior for now, with no setting in the UI.** The Mac runs agents while it is awake, and the cloud continues while the lid is closed (F11). Workspaces are mirrored by default.
 
@@ -4771,14 +4771,16 @@ The person wrote "macbooks". Any number of the person's Macs mirror through the 
 
 **What only the Mac's network reaches.** A project can list it, such as hosts and registries, in `.sideboard/settings.toml`.
 - When a turn runs in the cloud, the agent is told what it can't reach. It works on what it can and defers the rest to the Mac, as a note (§25.3), instead of failing or retrying.
-- **Proposed:** it is also told not to work around this, for example by fetching an internal package's name from a public registry.
+- **As built (C5):** it is also told not to work around this, for example by fetching an internal package's name from a public registry.
 - The list only informs. It opens no route and grants nothing, and private addresses stay blocked (§2.5).
-- **Open:** the exact format. For example:
+- **Format (settled in C5).** A list of strings:
 
 ```toml
 [network]
-mac_only = ["npm.corp.example", "api.corp.example", "db.staging.internal"]
+mac_only = ["npm.corp.example", "*.internal.corp.example", "db.staging.internal", "10.20.0.0/16"]
 ```
+
+  An entry is a host name, `*.` before one for everything under it, or an IPv4 range. A URL or `host:port` is cut to its host name, so no path or sign-in written there goes further. Anything else is skipped, and at most 100 are read. In a cloud workspace the list is read from `.sideboard/settings.toml` (else `.conductor/`); the Mac does not act on it.
 
 **The Mac's VPN stays on the Mac.** A cloud that inherits a task needing the VPN is **not handed VPN credentials**. The Mac's VPN config and tokens are **never sent**, and the cloud has no tunnel or proxy through the Mac.
 - Sideboard reads no VPN client's settings or keychain items, and nothing outside the checkout is mirrored (§25.1). SSO sessions in a browser or a CLI's own files are outside it too.
@@ -4806,11 +4808,23 @@ What can block it:
 | `scripts.run.*` with `available_in = ["cloud"]` | No | Yes |
 | `scripts.run.*` with no `available_in` | Yes | Yes |
 | `scripts.setup` | Yes | Yes, unless there is a `scripts.setup_cloud` |
-| `scripts.setup_cloud` (**proposed** name): Linux setup | No | Yes |
+| `scripts.setup_cloud`: Linux setup | No | Yes |
 
 - The cloud runs Linux setup and tests. A Mac-only script runs on the Mac.
 - With the Mac off, the cloud agent is told the app can't run there. It leaves "run and test" as a note for the Mac (§25.3), which waits in Needs you until the person taps **Run**.
 - **Open:** a private preview link for a web dev server in the cloud. There is no port forwarding today.
+
+**As built (C5).** Code: `cloud/workspace/setup.ts` (the run and its marker), `setup-env.ts`, `repo-probe.ts`, `script-sides.ts` (what a turn is told), `leave-note.ts`, `workspace-repo.ts`; `hook/settings-parse.ts` (`runsOn`, `setup_cloud`, `mac_only`); on the Mac `cloud/mac-repo.ts`. `cloud/cloud-setup.test.ts` runs it against a real relay, cloud host and workspace host, with setup scripts that really run and a stand-in agent.
+
+- **Setup** runs when the workspace first connects after its clone, and is checked again before each turn, as uid `agent` with `/bin/bash -lc` in the checkout. The marker is in the host's store, which the agent cannot write: it holds a hash of the lockfiles, so a stop and start repeats nothing and a changed lockfile runs it again. A change to the script alone does not; **Run setup again** does. One that could not start (no keys to be had) is tried again before the next turn. The machine does not idle-stop while it runs.
+- **Its environment:** the env files are written first, with a copy at `SIDEBOARD_ROOT_PATH`; `SIDEBOARD_WORKSPACE_NAME`/`_PATH`, `IS_LOCAL=0`, their `CONDUCTOR_` names, and the project's released keys. **No sign-in or token Sideboard holds:** no harness credential under any name a harness reads (a project's own key of that name included), no GitHub token or placeholder, no MCP or router bearer. So a setup that fetches from the workspace's own private repository (a submodule, LFS) fails; public downloads work. No `SIDEBOARD_PORT` (C6).
+- **A failure or the 15-minute timeout** is shown on the workspace's row (Needs you on the Mac), as a failed step at the top of each chat's next reply, and to the agent with the last lines. The turn runs. Released key values are starred in the kept log (`setup.log` in the host's store). The log is not yet readable from a device.
+- **`pnpm` and `yarn`** come through corepack in the workspace image, which fetches the version the repository pins.
+- **Only `.sideboard/settings.toml` and `.conductor/settings.toml`** name a cloud setup. The Mac's other sources (`.cursor/worktrees.json`, `script/setup`, `settings.local.toml`) are not run in the cloud.
+- **Side rules.** `listRunScripts` on the Mac leaves out `["cloud"]` scripts. In the cloud, `list_run_scripts` and each turn's directive name the scripts that run there, with their commands, and the Mac-only ones by name only. The agent runs them in its own shell: starting them from a device is C6.
+- **A note for the Mac.** `leave_note_for_mac` is a cloud-only tool: one line, at most 500 characters, with the branch and commit the workspace is on. It is journaled, shows on the row, and waits in Needs you on the owner Mac, where nothing starts until **Run**. Run sends the words, marked as the cloud agent's and not the person's, to the newest open chat on that repository and branch, or makes a workspace from the branch. What was run or dismissed is kept on that Mac (`notes.json`), so a second Mac would still show it. The phone does not show notes yet.
+- **Protocol:** `STACK_PROTOCOL` is 6, so the cloud host and workspaces are redeployed together.
+- **Not verified:** a built workspace image on Fly (corepack included), a real model's turn, and **Run** starting an agent on a real Mac.
 
 **Recorded, not built.** Either may be exposed later if it is needed.
 
@@ -4851,6 +4865,8 @@ A cloud turn can ask its person three things: a question, a permission prompt an
 |---|---|
 | `ask_user` | Works: 1 to 4 questions, waits for the answer |
 | `present_plan` | Works in Plan mode: waits for Approve or Keep planning |
+| `list_run_scripts` | Works (C5): which run scripts run here, and which are Mac-only |
+| `leave_note_for_mac` (cloud only) | Works (C5): leaves one line that waits for **Run** on the Mac (§25.9) |
 | Every other tool a Mac worktree chat has (`present_artifact`, `present_schema`, `present_files`, `show_plan`, `wait_for_job`, `stop_job`, the run-script tools, `get_run_log`, `notify_orchestrator`, `get_orchestrator`, `list_peers`, `send_to_peer`, `list_env`, `set_env`, `delete_env`, schedules, follow-ups and the rest of `WORKTREE_MCP_TOOLS`) | **Mac-only.** Listed, and refuses with "`<name>` is Mac-only: it does not run in a cloud chat" and what to do instead |
 | The orchestrator's GitHub, Linear and AbleTime tools | **Mac-only**, and not listed (worktree chats do not have them). The launch directive says to use `git`, `gh` or a connected MCP server |
 

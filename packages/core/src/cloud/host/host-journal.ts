@@ -31,7 +31,7 @@ import { fileLines, fileSize, truncateDurable } from './audit-files.js';
  * an entry's age no longer keeps it past those caps.
  */
 
-export type JournalKind = 'owner' | 'ask' | 'ask-resolved' | 'log' | 'audit' | 'row' | 'turn' | 'send' | 'pr' | 'plan' | 'archived' | 'machine';
+export type JournalKind = 'owner' | 'ask' | 'ask-resolved' | 'log' | 'audit' | 'row' | 'turn' | 'send' | 'pr' | 'plan' | 'archived' | 'machine' | 'note';
 
 export type { JournalEntry } from '../op-envelope.js';
 

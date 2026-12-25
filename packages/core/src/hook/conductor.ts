@@ -19,6 +19,7 @@ import {
   loadConductorSettings,
   loadRepoSettings,
   loadWorkspaceSettings,
+  runsOn,
   settingsSourceLabel,
   workspaceSettingsSourceLabel,
   type RepoSettings,
@@ -555,10 +556,7 @@ export function listRunScripts(
 ): RunScript[] {
   const settings = loadWorkspaceSettings(worktreePath, repoPath);
   if (!settings?.runScripts.length) return [];
-  return settings.runScripts.filter((s) => {
-    if (!s.availableIn?.length) return true;
-    return s.availableIn.includes('local');
-  });
+  return settings.runScripts.filter((s) => runsOn(s, 'local'));
 }
 
 export function getDefaultRunScript(

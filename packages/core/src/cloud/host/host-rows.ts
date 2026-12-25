@@ -1,3 +1,4 @@
+import { keepNotes, type CloudNote } from '../mac-note-wire.js';
 import { readTurnAsk } from '../turn-ask.js';
 import type { CloudAskView, CloudChatView, CloudRow } from '../workspace-rows.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -16,7 +17,7 @@ import type { WorkspaceRow } from './machine-registry.js';
  * later changes through a shared reference (S2d review 11).
  */
 
-export type LiveState = { chats: { chatId: string; title?: string; state?: string; owner?: string | null; turn?: { turnId: string; state: string } | null; queued?: number }[]; asks: { askId: string; chatId: string; header: string; options: string[]; content?: unknown; state: string; answer?: string; by?: string; at: number; answeredAt?: number }[] };
+export type LiveState = { chats: { chatId: string; title?: string; state?: string; owner?: string | null; turn?: { turnId: string; state: string } | null; queued?: number }[]; asks: { askId: string; chatId: string; header: string; options: string[]; content?: unknown; state: string; answer?: string; by?: string; at: number; answeredAt?: number }[]; notes?: CloudNote[] };
 
 /** How a workspace's own ask record reads on a row. */
 function askView(a: LiveState['asks'][number]): CloudAskView {
@@ -55,6 +56,7 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
         if (have.resolvedBy) delete have.content;
       }
     }
+    if (state?.notes?.length) row.notes = keepNotes({ ...Object.fromEntries(state.notes.map((n) => [n.noteId, n])), ...row.notes });
     out.set(reg.workspaceId, row);
   }
   return [...out.values()];

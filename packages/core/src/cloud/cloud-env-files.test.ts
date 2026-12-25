@@ -68,6 +68,20 @@ describe('C4: env files to the cloud copy', { timeout: 90_000 }, () => {
       .filter((l) => l.role === 'agent' && l.text.startsWith('{'))
       .map((l) => (JSON.parse(l.text) as { argv: string[] }).argv.join(' '));
 
+  it('has them in the checkout, and at $SIDEBOARD_ROOT_PATH, when setup runs (C5)', async () => {
+    const { mac, env, app, local } = await setup();
+    put(local, '.env', `API_URL=${VALUE}\n`);
+    await env.pass();
+    const m = await ws!.machine({ project: app });
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: join(m.dir, 'checkout') });
+    put(join(m.dir, 'checkout'), '.sideboard/settings.toml', `[scripts]\nsetup = 'cat .env > saw.txt; cat "$SIDEBOARD_ROOT_PATH/.env" >> saw.txt; cat .env'\n`);
+    m.start();
+    await until(() => m.host.connected, 5000, 'workspace connected');
+    await workspaceOp(mac, m.workspaceId, 'send', { chatId: 'c1', text: 'go' });
+    await until(() => argv(m, 'c1').length > 0, 15_000, 'the turn ran');
+    expect(readFileSync(cloudFile(m, 'saw.txt'), 'utf8')).toBe(`API_URL=${VALUE}\nAPI_URL=${VALUE}\n`);
+  });
+
   it('writes them into the cloud checkout before the turn, without tokens, and says which went and which did not', async () => {
     const { mac, env, app, local } = await setup();
     put(local, '.env', `API_URL=${VALUE}\nGITHUB_TOKEN=${GH}\nFLY_API_TOKEN=FlyV1 fm2_${TAIL}\n`);

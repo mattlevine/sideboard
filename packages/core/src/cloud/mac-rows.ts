@@ -4,6 +4,8 @@ import { refreshRows } from './client/client-journal.js';
 import { keepArchiveCopy } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { resolveLeadAgent } from '../store/lead-agent.js';
+import type { CloudNote } from './mac-note-wire.js';
+import { openNotes } from './mac-repo.js';
 import { recordCloudSyncEvents } from '../store/orchestrator-sync.js';
 import { answeredText, visibleRows, type CloudRow } from './workspace-rows.js';
 
@@ -65,11 +67,14 @@ export async function processCloudRows(client: CloudClient, opts: { dir: string;
 
 export { visibleRows };
 
-/** Rows for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered. */
-export function boardRows(rows: Record<string, CloudRow>, labels: Record<string, string>, me: string): (CloudRow & { answered: Record<string, string> })[] {
+export type BoardRow = CloudRow & { answered: Record<string, string>; waitingNotes: CloudNote[] };
+
+/** Rows for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered, and the notes still waiting here (C5). */
+export function boardRows(rows: Record<string, CloudRow>, labels: Record<string, string>, me: string, dir: string): BoardRow[] {
   const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return visibleRows(rows).map((r) => ({
     ...r,
+    waitingNotes: openNotes(dir, r),
     answered: Object.fromEntries(
       Object.values(r.asks).flatMap((a) => {
         const text = answeredText(a, labels, me, clock);

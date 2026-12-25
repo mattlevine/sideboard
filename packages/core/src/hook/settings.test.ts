@@ -7,6 +7,7 @@ import {
   hasWorkspaceHook,
   getRepoSetupInfo,
   loadRepoSettings,
+  runsOn,
   loadWorkspaceSettings,
   settingsSourceLabel,
 } from './settings.js';
@@ -239,6 +240,36 @@ describe('getRepoSetupInfo', () => {
     );
     expect(getRepoSetupInfo(root).hasSettingsToml).toBe(false);
     expect(getRepoSetupInfo(root).hasConfig).toBe(true);
+  });
+});
+
+describe('sides and cloud setup (C5)', () => {
+  const load = (toml: string) => {
+    const root = mkdtempSync(join(tmpdir(), 'sideboard-sides-'));
+    mkdirSync(join(root, '.sideboard'));
+    writeFileSync(join(root, '.sideboard', 'settings.toml'), toml);
+    return loadRepoSettings(root);
+  };
+
+  it('reads scripts.setup_cloud, and available_in as a list or one side', () => {
+    const settings = load(
+      `[scripts]\nsetup = "make mac"\nsetup_cloud = "make linux"\n` +
+        `[scripts.run.game]\ncommand = "a"\navailable_in = ["local"]\n` +
+        `[scripts.run.lint]\ncommand = "b"\navailable_in = "cloud"\n` +
+        `[scripts.run.test]\ncommand = "c"\n` +
+        `[scripts.run.odd]\ncommand = "d"\navailable_in = ["elsewhere"]\n`,
+    );
+    expect(settings).toMatchObject({ setup: 'make mac', setupCloud: 'make linux' });
+    const on = (side: 'local' | 'cloud') => settings!.runScripts.filter((s) => runsOn(s, side)).map((s) => s.name);
+    expect(on('local')).toEqual(['game', 'test', 'odd']);
+    expect(on('cloud')).toEqual(['lint', 'test', 'odd']);
+  });
+
+  it('reads [network] mac_only as hosts, with no path or sign-in', () => {
+    const settings = load(
+      `[network]\nmac_only = ["https://user:secretpw@Registry.Corp.Example:8443/npm/?t=1", "*.internal.example", "db:5432", "10.0.0.0/8", "not a host", 7, "registry.corp.example"]\n`,
+    );
+    expect(settings?.macOnly).toEqual(['registry.corp.example', '*.internal.example', 'db', '10.0.0.0/8']);
   });
 });
 

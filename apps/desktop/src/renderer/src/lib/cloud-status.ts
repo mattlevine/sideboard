@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { CloudNotice, CloudRow, MacCloudStatus } from '@sideboard-ai/core';
+import type { CloudNote, CloudNotice, CloudRow, MacCloudStatus } from '@sideboard-ai/core';
 import { ipcSnapshotStore } from './ipc-snapshot-store';
 
 /**
@@ -18,7 +18,7 @@ export function useCloudStatus(): MacCloudStatus | null {
 }
 
 /** Cloud workspace rows, one poll for the Needs you list and the counts. */
-type ListedCloudRow = CloudRow & { answered: Record<string, string> };
+type ListedCloudRow = CloudRow & { answered: Record<string, string>; waitingNotes?: CloudNote[] };
 const ROWS_POLL_MS = 5000;
 const readRows = () => window.sideboard.listCloudRows?.();
 const rowStore = ipcSnapshotStore<ListedCloudRow[]>([], readRows, (apply) => {
@@ -89,11 +89,11 @@ export function cloudHasRows(status: MacCloudStatus | null, hidden: readonly str
   return cloudNeedsYou(status) || visibleNotices(status?.notices ?? [], hidden).length > 0;
 }
 
-type CloudBoardRow = { asks: Record<string, { resolvedBy: string | null }> };
+type CloudBoardRow = { asks: Record<string, { resolvedBy: string | null }>; waitingNotes?: readonly unknown[] };
 
-/** Open questions from cloud workspaces: each one needs this person, so the board is not empty while one waits. */
+/** Open questions from cloud workspaces, and notes their agents left for this Mac: each one needs this person, so the board is not empty while one waits. */
 export function openCloudQuestions(rows: readonly CloudBoardRow[]): number {
-  return rows.reduce((n, r) => n + Object.values(r.asks).filter((a) => !a.resolvedBy).length, 0);
+  return rows.reduce((n, r) => n + Object.values(r.asks).filter((a) => !a.resolvedBy).length + (r.waitingNotes?.length ?? 0), 0);
 }
 
 /** The board's "Nothing needs you": no chat, review, connector or sign-in waits, the cloud section has nothing to show, and no cloud question is open. */
