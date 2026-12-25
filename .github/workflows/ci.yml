@@ -114,8 +114,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Navigation guard, phone diagram view, document images
-        run: xvfb-run -a pnpm --filter @sideboard-ai/desktop exec vitest run navigation-guard PhoneMermaidView DocumentRemoteImages
+      - name: Navigation guard, external links, phone diagram view, document images
+        run: >-
+          xvfb-run -a pnpm --filter @sideboard-ai/desktop exec vitest run navigation-guard external-links
+          ArtifactPaneLinks EmbeddedTerminalLinks PhoneMermaidView DocumentRemoteImages
 
   # F15 (docs/system/self-hosted-cloud.md §25.2): the real Claude Code and Codex CLIs, each at its cloud pin
   # and at the newer version the Mac runs, resume a session across folders and versions and back, against a
