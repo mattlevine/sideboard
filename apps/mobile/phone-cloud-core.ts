@@ -8,7 +8,7 @@ import {
 } from '../../packages/core/src/cloud/client/client-state';
 import { generateSigningKeyPair } from '../../packages/core/src/cloud/keys';
 import { acceptCloudEnrolled } from '../../packages/core/src/remote/phone-cloud-reply';
-import { phoneCloudActions, phoneMirrorActions } from './phone-cloud-actions';
+import { phoneChatActions, phoneCloudActions, phoneMirrorActions, afterRefresh } from './phone-cloud-actions';
 import { findOwnerPairing, hasPairing, listCloudHosts, type PhoneCloudRow } from './phone-cloud-hosts';
 import { phoneMirrorCache, type PhoneMirrorStorage, type PhoneMirrorView } from './phone-cloud-mirror';
 import { compactAudit, copy, emptyStored, withoutCache, type Stored } from './phone-cloud-stored';
@@ -54,6 +54,8 @@ export type PhoneCloudView = {
   places: Record<string, PhoneCloudPlace>;
   /** The Mac's workspaces and chats, from the host's copy (F12). */
   mirror: PhoneMirrorView;
+  /** Sends saved and not yet confirmed (C10): an open chat reads them again when this changes. */
+  pending: number;
 };
 
 const KEY = 'sideboard.cloud-client';
@@ -106,6 +108,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       workspaces: phoneCloudWorkspaces(cache.state.rows ?? {}),
       places: phoneCloudPlaces(cache.state.rows ?? {}),
       mirror: mirror.view(),
+      pending: cache.state.ops?.length ?? 0,
     };
   }
 
@@ -349,6 +352,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
         await live.catchUp();
         await refreshRows(live);
         await mirror.sync(live);
+        await afterRefresh(live, mirror);
       } else await openSession(relayUrl, sessionTokens);
     } catch {
       // Unreachable or refused: the notice (if any) is set, and the next pass tries again.
@@ -482,6 +486,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
 
     ...phoneCloudActions({ hydrate, openSession, clientFor }),
     ...phoneMirrorActions({ hydrate, openSession, live: () => (live?.role && live.hostOnline ? live : null), mirror }),
+    ...phoneChatActions({ hydrate, openSession, clientFor, live: () => (live?.role && live.hostOnline ? live : null), mirror, saved: () => cache.state }),
     sawLive: mirror.saw,
 
     onChange: (listener: () => void) => listen(changeListeners, listener),

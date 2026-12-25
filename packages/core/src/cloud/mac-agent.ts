@@ -6,6 +6,7 @@ import { cloudApprovalView, type CloudApprovalView } from './client/approval-vie
 import { NO_CLOUD_HOST } from './cloud-create.js';
 import { boardRows, processCloudRows } from './mac-rows.js';
 import { macMirror } from './mac-mirror-wiring.js';
+import type { HeldMessage } from './mac-queue.js';
 export type { CloudMirrorView } from './mac-mirror-wiring.js';
 import { type CloudRow } from './workspace-rows.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
@@ -51,6 +52,7 @@ export type MacCloudStatus = {
   /** For Needs you: open `mcp-write` asks from cloud workspaces (S3), and the host's notices (budgets, caps). */
   asks: CloudMcpAsk[];
   notices: CloudNotice[];
+  queued: HeldMessage[]; // C10: messages the person left that wait for a yes here
 } & MacAssistantsStatus;
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
@@ -68,7 +70,7 @@ export class MacCloudAgent {
   private unwatchMcp: (() => void) | null = null;
   private readonly pushes = new MacPushes({ client: () => this.client, dir: () => this.dir, candidates: () => this.candidates(), timeoutMs: () => this.opts.opTimeoutMs });
   /** F12: what this Mac mirrors to the cloud host, and its Settings. */
-  readonly mirror = macMirror(() => this.client, () => this.dir);
+  readonly mirror = macMirror(() => this.client, () => this.dir, () => this.changed());
   /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
   readonly github = macGithubApp(() => this.client, () => this.opts.openUrl);
 
@@ -110,6 +112,7 @@ export class MacCloudAgent {
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
+      queued: this.mirror.queue.held(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };
   }

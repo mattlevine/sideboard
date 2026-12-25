@@ -55,7 +55,7 @@ export async function sendMirrorCommand(client: MirrorRequester, command: Mirror
 /** One read at a time per client: replies are matched by type, so two in flight could cross. */
 const reads = new WeakMap<MirrorRequester, Promise<unknown>>();
 
-function read(client: MirrorRequester, message: Record<string, unknown>, replyType: string): Promise<AppMessage> {
+export function readMirrorReply(client: MirrorRequester, message: Record<string, unknown>, replyType: string): Promise<AppMessage> {
   const rid = nextId();
   const run = async () => {
     const reply = await client.request({ ...message, rid }, [replyType, 'held'], 15_000);
@@ -75,7 +75,7 @@ export async function readMirrorList(client: MirrorRequester): Promise<{ rows: M
   let macOnline = false;
   let now: number | undefined;
   while (offset !== null) {
-    const reply = (await read(client, { type: 'mirror-list', offset }, 'mirror-list-page')) as unknown as MirrorListPage;
+    const reply = (await readMirrorReply(client, { type: 'mirror-list', offset }, 'mirror-list-page')) as unknown as MirrorListPage;
     rows.push(...(Array.isArray(reply.rows) ? reply.rows : []));
     macOnline = reply.macOnline === true;
     if (typeof reply.now === 'number') now = reply.now;
@@ -86,6 +86,6 @@ export async function readMirrorList(client: MirrorRequester): Promise<{ rows: M
 
 /** One page of a chat from the host's copy (no machine is woken); null when it is not mirrored any more. */
 export async function readMirrorPage(client: MirrorRequester, chatId: string, before?: number): Promise<MirrorTranscript | null> {
-  const reply = await read(client, { type: 'mirror-page', chatId, ...(before !== undefined ? { before } : {}) }, 'mirror-chat-page');
+  const reply = await readMirrorReply(client, { type: 'mirror-page', chatId, ...(before !== undefined ? { before } : {}) }, 'mirror-chat-page');
   return (reply.page as MirrorTranscript | null) ?? null;
 }

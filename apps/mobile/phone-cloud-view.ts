@@ -60,12 +60,23 @@ export function phoneCloudWorkspaces(rows: Record<string, CloudRow>): PhoneCloud
     .map((row) => ({ id: row.workspaceId, title: row.title || row.workspaceId, meta: rowMeta(row) }));
 }
 
+export type PhoneCloudPlaceChat = { id: string; title: string; preview: string; running: boolean; updatedAt: number };
+
 /** What the list needs of a cloud workspace beside its row: its repo, and its open chats. */
-export type PhoneCloudPlace = { repo?: string; chatIds: string[] };
+export type PhoneCloudPlace = { repo?: string; chatIds: string[]; chats?: PhoneCloudPlaceChat[] };
 
 export function phoneCloudPlaces(rows: Record<string, CloudRow>): Record<string, PhoneCloudPlace> {
   return Object.fromEntries(
-    visibleRows(rows).map((row) => [row.workspaceId, { ...(row.repo ? { repo: row.repo } : {}), chatIds: Object.values(row.chats).filter((c) => !c.archived).map((c) => c.chatId) }]),
+    visibleRows(rows).map((row) => {
+      const open = Object.values(row.chats).filter((c) => !c.archived);
+      const chats = open.map((c) => {
+        const waits = Object.values(row.asks).some((a) => a.chatId === c.chatId && !a.resolvedBy);
+        const running = c.turn?.state === 'running';
+        const preview = waits ? 'Waiting on you' : running ? 'Working' : c.turn?.state === 'failed' ? 'Failed' : 'Tap to open';
+        return { id: c.chatId, title: c.title || row.title || 'Chat', preview, running, updatedAt: row.updatedAt };
+      });
+      return [row.workspaceId, { ...(row.repo ? { repo: row.repo } : {}), chatIds: open.map((c) => c.chatId), chats }];
+    }),
   );
 }
 

@@ -2,6 +2,7 @@ import type { AppMessage } from '../channel.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { admission, admissionKindOf } from './host-admission.js';
 import { handleAuditOp } from './host-audit-ops.js';
+import { handleWorkspacePage } from './host-chats.js';
 import { handleJournalOp } from './host-journal-ops.js';
 import { handleMirrorOp, noteOwnerHeard } from './host-mirror-ops.js';
 import { handleOp, handleOpStatus } from './host-op-ops.js';
@@ -38,6 +39,7 @@ export function dispatch(host: CloudHost, channel: string, row: HostSessionRow, 
   noteOwnerHeard(host, row);
   const run = () => {
     if (message.type.startsWith('mirror-')) return handleMirrorOp(host, channel, row, message);
+    if (message.type === 'workspace-page') return handleWorkspacePage(host, channel, row, message);
     switch (kind) {
       case 'audit':
         return handleAuditOp(host, channel, row, message);

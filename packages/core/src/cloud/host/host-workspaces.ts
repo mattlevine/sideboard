@@ -5,6 +5,7 @@ import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
 import { forwardRefusal } from './forward-gate.js';
+import { noteChatEvent, serveChats } from './host-chats.js';
 import { mergedRows, type LiveState } from './host-rows.js';
 import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
@@ -77,6 +78,7 @@ export class HostWorkspaces {
       }
     });
     host.controlHandler = (conn) => this.onControl(conn);
+    serveChats(this); // C10: devices read cloud chats, waking nothing
     // S2d: the rows every snapshot carries, rebuilt from the retained journal, then kept with each append.
     for (const e of host.journal.all()) applyWorkspaceEntry(this.rows, e);
     // Rows from before they carried their repo get it now: a device that has caught up hears only of new entries.
@@ -98,9 +100,7 @@ export class HostWorkspaces {
     this.renewTimer.unref?.();
   }
 
-  close(): void {
-    if (this.renewTimer) clearInterval(this.renewTimer);
-  }
+  close(): void { if (this.renewTimer) clearInterval(this.renewTimer); }
 
   // ── Launch env (§2.5, §6.3, §7) ──────────────────────────────────────────
 
@@ -329,6 +329,7 @@ export class HostWorkspaces {
       }
       const entry = host.journal.append(e.kind, { ...body, workspace: ws }, e.id);
       applyWorkspaceEntry(this.rows, entry);
+      noteChatEvent(this, ws, e.kind, body);
       if (e.kind === 'row' && typeof body.title === 'string' && body.autoTitle !== true) host.machines.update(ws, { title: String(body.title).slice(0, 200) }); // never a chat's auto title (S3b, §17.2)
       host.machines.update(ws, { lastActivity: host.now() });
     }

@@ -14,7 +14,7 @@ import type { JournalEntry } from './op-envelope.js';
  *   ask's text. Each fact carries its source id, so a digest takes it once.
  */
 
-export type CloudChatView = { chatId: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number };
+export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number };
 export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; resolvedBy: string | null; answer: string | null; at: number; resolvedAt: number | null };
 export type CloudRow = {
   workspaceId: string;
@@ -76,6 +76,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
     case 'row':
       // A chat's auto title (its first message's opening) is not the workspace's title (S3b, §17.2), on the host or a client.
       if (typeof b.title === 'string' && b.autoTitle !== true) row.title = str(b.title);
+      if (chatId && typeof b.title === 'string') chatFor(row, chatId).title = str(b.title);
       if (typeof b.machine === 'string') row.machine = str(b.machine, 40);
       if (typeof b.repo === 'string' && b.repo) row.repo = str(b.repo);
       if (typeof b.setup === 'string') row.setup = str(b.setup, 40);
