@@ -5,6 +5,7 @@ import { safeWrite } from '../../mirror/safe-write.js';
 import { envEntries, maskTokens } from '../github/credentials.js';
 import { envPathProblem, filterEnvFile, type Dropped } from './filter.js';
 import { listedEnvFiles } from './listed.js';
+import { joinLines, splitLines } from './shapes.js';
 import { MAX_ENV_FILE_BYTES, type LeftOutWhy } from './wire.js';
 
 /**
@@ -19,12 +20,12 @@ import { MAX_ENV_FILE_BYTES, type LeftOutWhy } from './wire.js';
 export function withMacLines(cloud: string, dropped: Dropped[]): string {
   if (dropped.length === 0) return cloud;
   const names = new Set(dropped.map((d) => d.key));
-  const lines = cloud.split('\n');
+  const { lines, before } = splitLines(cloud);
   const kept = envEntries(lines)
     .filter((e) => e.name === null || !names.has(maskTokens(e.name)))
-    .flatMap((e) => lines.slice(e.start, e.end + 1));
-  const text = kept.join('\n');
-  const sep = text === '' || text.endsWith('\n') ? '' : '\n';
+    .flatMap((e) => Array.from({ length: e.end - e.start + 1 }, (_, i) => e.start + i));
+  const text = joinLines(lines, before, kept);
+  const sep = text === '' || /[\r\n]$/.test(text) ? '' : '\n';
   return `${text}${sep}${dropped.map((d) => d.text).join('\n')}\n`;
 }
 

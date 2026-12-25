@@ -3,6 +3,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { scrubEnvText } from '../../mirror/env-scrub.js';
+import { withholdFromEnvFile } from '../github/credentials.js';
 import { DirectSpawner } from '../workspace/agent-spawner.js';
 import { acceptEnvFiles } from './accept.js';
 import { collectEnvFiles } from './collect.js';
@@ -43,6 +45,9 @@ function checkout(name: string): string {
   return dir;
 }
 
+/** Says GitHub has everything committed so far: a remote-tracking ref at HEAD. */
+const onGitHub = (dir: string) => git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'env-files-'));
   repo = checkout('repo');
@@ -60,6 +65,7 @@ describe('what is collected', () => {
     put(repo, '.env.example', 'EXAMPLE=1\n');
     git(repo, 'add', '-f', '.env.example');
     git(repo, 'commit', '-qm', 'example');
+    onGitHub(repo);
     // Staged and never committed: a snapshot leaves it out, so it goes here.
     put(repo, '.env.staged', 'S=1\n');
     git(repo, 'add', '-f', '.env.staged');
@@ -153,8 +159,100 @@ describe('what is collected', () => {
     expect(got.left.map((l) => [l.file, l.why])).toEqual([['.env', 'too-large'], ['.env.cut', 'private-key']]);
   });
 
+  it('judges a link by where it leads, so a link to a key file sends no key', async () => {
+    put(repo, 'certs/dev.p12', Buffer.from('made-up key bytes'));
+    put(repo, 'certs/office.ovpn', 'just a name\n');
+    put(repo, 'certs/dev.pem', `${PEM}\n`);
+    symlinkSync('certs/dev.p12', join(repo, '.env.cert'));
+    symlinkSync('certs/office.ovpn', join(repo, '.env.office'));
+    symlinkSync('certs/dev.pem', join(repo, '.env.pem'));
+    const got = await collectEnvFiles(repo);
+    expect(got.files).toEqual([]);
+    expect(Object.fromEntries(got.left.filter((l) => l.file.startsWith('.env')).map((l) => [l.file, l.why]))).toEqual({ '.env.cert': 'private-key', '.env.office': 'vpn', '.env.pem': 'private-key' });
+  });
+
+  it('keeps a listed file that is not a line-per-entry env file whole on the Mac, never cut', async () => {
+    put(repo, 'config/app.json', `{"url":"x","auth":"${GH}"}\n`);
+    put(repo, 'config/app.yml', `name: x\nGITHUB_TOKEN: abc\n`);
+    put(repo, '.env.json', `{\n  "GH_TOKEN": "abc",\n  "keep": 1\n}\n`);
+    put(repo, '.env.blob', `{\n  "GH_TOKEN": "abc"\n}\n`);
+    put(repo, 'config/clean.json', '{"a":1}\n');
+    put(repo, 'local.env', 'A=1\nGH_TOKEN=abc\n');
+    put(repo, '.worktreeinclude', 'config/app.json\nconfig/app.yml\nconfig/clean.json\nlocal.env\n');
+    const got = await collectEnvFiles(repo);
+    expect(sent(got)).toEqual({ 'config/clean.json': '{"a":1}\n', 'local.env': 'A=1\n' });
+    expect(Object.fromEntries(got.left.filter((l) => l.file !== 'local.env').map((l) => [l.file, l.why]))).toEqual({
+      '.env.blob': 'token',
+      '.env.json': 'token',
+      'config/app.json': 'token',
+      'config/app.yml': 'token',
+    });
+  });
+
+  it('names a committed env file whose version here GitHub does not have', async () => {
+    for (const name of ['.env.edited', '.env.pushed', '.env.removed']) put(repo, name, 'A=1\n');
+    git(repo, 'add', '-f', '.env.edited', '.env.pushed', '.env.removed');
+    git(repo, 'commit', '-qm', 'pushed');
+    onGitHub(repo);
+    put(repo, '.env.unpushed', 'B=1\n');
+    git(repo, 'add', '-f', '.env.unpushed');
+    git(repo, 'commit', '-qm', 'not pushed');
+    put(repo, '.env.edited', 'A=2\n');
+    rmSync(join(repo, '.env.removed'));
+    const got = await collectEnvFiles(repo);
+    expect(got.files).toEqual([]);
+    expect(got.left.map((l) => [l.file, l.why])).toEqual([['.env.edited', 'edited'], ['.env.removed', 'edited'], ['.env.unpushed', 'unpushed']]);
+    expect(leftOutLine(got.left[2]!)).toBe('.env.unpushed (committed but not pushed: the cloud gets it once you push)');
+    expect(acceptEnvFiles([], got.left).delivery.left).toEqual(got.left);
+  });
+
   it('does not answer with an empty list when git cannot list the files', async () => {
     await expect(collectEnvFiles(mkdtempSync(join(root, 'bare-')))).rejects.toThrow('git could not list');
+  });
+});
+
+describe('a name that keeps a line on the Mac is found however it is written', () => {
+  const read1 = (text: string | Buffer) => {
+    const got = filterEnvFile('.env', Buffer.from(text));
+    return { content: got.content?.toString('utf8') ?? null, keys: got.left.map((l) => l.key ?? l.why) };
+  };
+
+  it('after a quote that is never closed', () => {
+    expect(read1('A="oops\nVPN_PASSWORD=abc\nB=1\n')).toEqual({ content: 'A="oops\nB=1\n', keys: ['VPN_PASSWORD'] });
+    // Closed by a quote further down: the names inside still count.
+    expect(read1('A="oops\nVPN_PASSWORD="abc"\nB=1\n')).toEqual({ content: 'B=1\n', keys: ['A, VPN_PASSWORD'] });
+  });
+
+  it('behind declare -x', () => {
+    expect(read1('declare -x VPN_PASSWORD=abc\ndeclare -x GH_TOKEN="abc"\ntypeset -rx WG_KEY=abc\nC=1\n')).toEqual({ content: 'C=1\n', keys: ['VPN_PASSWORD', 'GH_TOKEN', 'WG_KEY'] });
+  });
+
+  it('as a second assignment on one line', () => {
+    expect(read1('A=1 VPN_PASSWORD=abc\nB=1; export GH_TOKEN=abc\nC=1 && FLY_API_TOKEN=abc\nURL=https://x.test/?a=1&wg=2\n')).toEqual({
+      content: 'URL=https://x.test/?a=1&wg=2\n',
+      keys: ['A, VPN_PASSWORD', 'B, GH_TOKEN', 'C, FLY_API_TOKEN'],
+    });
+  });
+
+  it('in a file with a NUL byte, which then stays whole', () => {
+    expect(read1('A=1\0\nVPN_PASSWORD=abc\n')).toEqual({ content: null, keys: ['vpn'] });
+    expect(read1(Buffer.from('\ufeffGH_TOKEN=abc\n', 'utf16le'))).toEqual({ content: null, keys: ['token'] });
+    expect(read1('A=1\0\nB=2\n')).toEqual({ content: 'A=1\0\nB=2\n', keys: [] });
+  });
+
+  it('with lone CR line endings', () => {
+    expect(read1('A=1\rVPN_PASSWORD=abc\rGH_TOKEN=abc\rB=2')).toEqual({ content: 'A=1\rB=2', keys: ['VPN_PASSWORD', 'GH_TOKEN'] });
+    expect(withholdFromEnvFile('A=1\rGH_TOKEN=abc\rB=2')).toEqual({ text: 'A=1\rB=2', left: ['GH_TOKEN'] });
+  });
+
+  it('in a base64 private key that starts with blank lines', () => {
+    for (const lead of ['\n', '\r\n', '\n\n', '  \n']) expect(read1(`K=${Buffer.from(`${lead}${PEM}`).toString('base64')}\nB=1\n`)).toEqual({ content: 'B=1\n', keys: ['K'] });
+  });
+
+  it('and in the committed env files a snapshot carries', () => {
+    const scrubbed = scrubEnvText('A=1\rdeclare -x VPN_PASSWORD=abc\rB=1 GH_TOKEN=abc\rC="open\rWG_KEY=abc\rD=1\r');
+    expect(scrubbed.text).toBe('A=1\rC="open\rD=1\r');
+    expect(scrubbed.droppedLines).toHaveLength(3);
   });
 });
 

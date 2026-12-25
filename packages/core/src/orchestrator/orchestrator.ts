@@ -1114,7 +1114,7 @@ export class Orchestrator {
     return sent.thread;
   }
 
-  private sendHost(): EnqueueSendHost {
+  sendHost(): EnqueueSendHost { // public: `restart-resume.ts` reads which turns are this process's
     const { activeTurns, startingTurns, openSteerPrompt, reusedUserPrompt, crashContinued, jobContinueCount, jobContinueNudged, haltDrain } = this;
     return { activeTurns, startingTurns, openSteerPrompt, reusedUserPrompt, crashContinued, jobContinueCount, jobContinueNudged, haltDrain,
       emit: (event) => this.emit(event), armDrain: (id) => this.armDrain(id), requireThread: (ref) => this.requireThread(ref), pidAlive: (pid) => isPidAlive(pid) };

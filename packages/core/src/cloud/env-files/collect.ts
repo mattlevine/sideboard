@@ -4,7 +4,9 @@ import { join, relative, sep } from 'node:path';
 import { execa } from 'execa';
 import { committedAmong } from '../../mirror/env-paths.js';
 import { isScrubName } from '../../mirror/env-scrub.js';
+import { findBaseSource, inspectCheckout } from '../../mirror/inspect.js';
 import { foldName } from '../../mirror/safe-write.js';
+import { EMPTY_TREE } from '../../mirror/tree-ops.js';
 import { envPathProblem, filterEnvFile, mayHoldSecret, secretFile } from './filter.js';
 import { listedEnvFiles } from './listed.js';
 import { MAX_ENV_FILE_BYTES, MAX_ENV_FILES, MAX_ENV_TOTAL_BYTES, type EnvDelivery, type EnvFile, type LeftOut, type LeftOutWhy } from './wire.js';
@@ -31,7 +33,7 @@ async function git(cwd: string, args: string[], input?: string): Promise<{ lines
 const inside = (root: string, path: string) => path.startsWith(root + sep);
 
 /** The bytes of a regular file whose real path is inside the checkout and not in a `.git`, or why not. */
-async function readConfined(root: string, rel: string): Promise<Buffer | LeftOutWhy | null> {
+async function readConfined(root: string, rel: string): Promise<{ bytes: Buffer; target: string } | LeftOutWhy | null> {
   let real: string;
   try {
     real = await realpath(join(root, rel));
@@ -42,7 +44,8 @@ async function readConfined(root: string, rel: string): Promise<Buffer | LeftOut
   if (!inside(root, real)) return 'outside';
   const to = relative(root, real).split(sep);
   if (to.some((part) => foldName(part) === '.git')) return 'outside';
-  const problem = envPathProblem(to.join('/'));
+  const target = to.join('/');
+  const problem = envPathProblem(target);
   if (problem) return problem;
   try {
     // Not following: a link put there since `realpath` is not read.
@@ -51,7 +54,7 @@ async function readConfined(root: string, rel: string): Promise<Buffer | LeftOut
       const stat = await file.stat();
       if (!stat.isFile()) return 'not-a-file';
       if (stat.size > MAX_ENV_FILE_BYTES) return 'too-large';
-      return await file.readFile();
+      return { bytes: await file.readFile(), target };
     } finally {
       await file.close();
     }
@@ -85,13 +88,13 @@ export async function collectEnvFiles(checkout: string): Promise<EnvDelivery> {
       left.push({ file: path, why: problem });
       continue;
     }
-    const bytes = await readConfined(root, path);
-    if (bytes === null) continue;
-    if (typeof bytes === 'string') {
-      left.push({ file: path, why: bytes });
+    const read = await readConfined(root, path);
+    if (read === null) continue;
+    if (typeof read === 'string') {
+      left.push({ file: path, why: read });
       continue;
     }
-    const filtered = filterEnvFile(path, bytes);
+    const filtered = filterEnvFile(path, read.bytes, read.target);
     left.push(...filtered.left);
     if (!filtered.content) continue;
     if (files.length >= MAX_ENV_FILES || total + filtered.content.length > MAX_ENV_TOTAL_BYTES) {
@@ -101,8 +104,30 @@ export async function collectEnvFiles(checkout: string): Promise<EnvDelivery> {
     total += filtered.content.length;
     files.push({ path, data: filtered.content.toString('base64'), ignored: ignored.has(path) });
   }
+  left.push(...(await committedNotThere(root, named)));
   left.push(...(await secretsInCheckout(root, new Set(all))));
   return { files, left };
+}
+
+/**
+ * Committed env files are not sent: they reach the cloud with the repository.
+ * One whose version here is not the one GitHub has is named, so it is not
+ * silently different over there.
+ */
+async function committedNotThere(root: string, named: string[]): Promise<LeftOut[]> {
+  const co = await inspectCheckout(root);
+  if (!co.head) return [];
+  const pushed = (await findBaseSource(co)) ?? EMPTY_TREE;
+  const specs = [...GLOBS, ...named.map((p) => `:(literal)${p}`), ...SKIP];
+  const differing = async (...revs: string[]) => {
+    const r = await git(root, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', ...revs, '--', ...specs]);
+    if (r.exitCode !== 0) throw new Error('git could not list the env files');
+    return r.lines;
+  };
+  const unpushed = new Set(await differing(pushed, co.head));
+  const paths = [...new Set([...unpushed, ...(await differing(co.head))])];
+  const committed = await committedAmong(root, paths);
+  return paths.filter((p) => committed.has(p)).sort().map((file) => ({ file, why: unpushed.has(file) ? 'unpushed' : 'edited' }));
 }
 
 /** VPN configs and private keys elsewhere in the checkout: a snapshot leaves them out (§25.9), and they are named here. */
@@ -112,8 +137,8 @@ async function secretsInCheckout(root: string, seen: Set<string>): Promise<LeftO
   const out: LeftOut[] = [];
   for (const path of changed.lines.map((line) => line.slice(3))) {
     if (seen.has(path) || isScrubName(path) || !mayHoldSecret(path) || envPathProblem(path)) continue;
-    const bytes = await readConfined(root, path);
-    const why = bytes && typeof bytes !== 'string' ? secretFile(path, bytes) : null;
+    const read = await readConfined(root, path);
+    const why = read && typeof read !== 'string' ? secretFile(path, read.bytes) : null;
     if (why) out.push({ file: path, why });
   }
   return out;

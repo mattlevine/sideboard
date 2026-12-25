@@ -7,6 +7,13 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import {
+  clearRestartResume,
+  getOrchestrator,
+  recordRestartResume,
+  restartPromptDetail,
+  workingChats,
+} from '@sideboard-ai/core';
 import { formatUpdaterCheckError } from './updater-error';
 
 type UpdatePhase = 'idle' | 'checking' | 'available' | 'ready' | 'error';
@@ -15,6 +22,8 @@ let phase: UpdatePhase = 'idle';
 let latestVersion: string | null = null;
 /** True while a menu/settings-triggered check is in flight (drives result dialogs). */
 let manualCheck = false;
+/** True once this process asked to install; an updater error then means that install failed. */
+let restartRequested = false;
 
 function sendOpenSettings(win: BrowserWindow | null): void {
   if (!win || win.isDestroyed()) return;
@@ -40,17 +49,29 @@ async function showUpToDate(): Promise<void> {
   });
 }
 
+/** Restart to Update: agents working now carry on after the relaunch. */
+export function restartToUpdate(): void {
+  try {
+    recordRestartResume(getOrchestrator());
+  } catch (err) {
+    // The update still installs.
+    console.warn('Restart resume not recorded:', err instanceof Error ? err.message : err);
+  }
+  restartRequested = true;
+  autoUpdater.quitAndInstall();
+}
+
 async function showReadyPrompt(version: string): Promise<void> {
   const { response } = await dialog.showMessageBox({
     type: 'info',
     message: `Sideboard ${version} is ready to install`,
-    detail: 'Restart now to apply the update.',
+    detail: restartPromptDetail(workingChats(getOrchestrator()).length),
     buttons: ['Restart to Update', 'Later'],
     defaultId: 0,
     cancelId: 1,
   });
   if (response === 0) {
-    autoUpdater.quitAndInstall();
+    restartToUpdate();
   }
 }
 
@@ -139,6 +160,12 @@ export function bindUpdaterEvents(_getMainWindow: () => BrowserWindow | null): v
   });
 
   autoUpdater.on('error', (err) => {
+    // A failed install must not resume on a later launch. A failed update check
+    // is not one: the relaunched app's first check can run before it reads the record.
+    if (restartRequested) {
+      restartRequested = false;
+      clearRestartResume();
+    }
     presentManualCheckFailure(err);
     phase = 'idle';
   });

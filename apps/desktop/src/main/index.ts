@@ -30,7 +30,12 @@ import {
   bindArtifactPreviewProtocol,
   registerArtifactPreviewScheme,
 } from './artifact-preview';
-import { bindUpdaterEvents, checkForUpdatesManual, setupApplicationMenu } from './app-menu';
+import {
+  bindUpdaterEvents,
+  checkForUpdatesManual,
+  restartToUpdate,
+  setupApplicationMenu,
+} from './app-menu';
 import { applyNativeTheme, syncWindowBackgrounds, windowBackground } from './native-theme';
 import { registerLeadSettings } from './lead-settings';
 import { setupTextContextMenu } from './text-context-menu';
@@ -236,6 +241,7 @@ import {
   type CreateScheduledTaskInput,
   type UpdateScheduledTaskPatch,
   type RelayAccountProvider,
+  queueRestartResume,
 } from '@sideboard-ai/core';
 import { closeTsServer, setupTsServer } from './tsserver';
 import { startDesktopHost, stopDesktopHost } from './desktop-host';
@@ -1822,9 +1828,7 @@ function registerIpc(): void {
       return attachmentsFromBuffers(list);
     },
   );
-  ipcMain.handle('installUpdate', () => {
-    autoUpdater.quitAndInstall();
-  });
+  ipcMain.handle('installUpdate', () => restartToUpdate());
   ipcMain.handle('checkForUpdates', () => checkForUpdatesManual());
   ipcMain.handle('getAppVersion', () => app.getVersion());
   ipcMain.handle('openExternal', async (_e, url: string) => {
@@ -1912,6 +1916,9 @@ app.whenReady().then(async () => {
   // MCP/CLI send_to_chat must not spawn worktree turns in the stdio child —
   // the board adopts persisted queues so live IPC reaches the chat UI.
   startDesktopHost();
+  // Restart to Update: queue the interrupted turns before the store watcher, the
+  // heal interval or reconcile can start what was waiting behind them.
+  await queueRestartResume(orch).catch(() => undefined);
   applyDockIcon();
   bindArtifactPreviewProtocol();
   setupMicrophonePermissions();

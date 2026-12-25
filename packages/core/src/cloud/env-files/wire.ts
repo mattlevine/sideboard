@@ -24,7 +24,9 @@ export type LeftOutWhy =
   | 'total-too-large'
   | 'unreadable'
   | 'not-a-file'
-  | 'tracked-there';
+  | 'tracked-there'
+  | 'edited'
+  | 'unpushed';
 
 /** A file, or one entry of it, that did not go. Names only, never a value. */
 export type LeftOut = { file: string; key?: string; why: LeftOutWhy };
@@ -46,6 +48,8 @@ export const LEFT_OUT_TEXT: Record<LeftOutWhy, string> = {
   unreadable: 'it could not be read',
   'not-a-file': 'it is not a file',
   'tracked-there': 'the cloud checkout has its own committed file there',
+  edited: 'committed, with changes not committed: the cloud gets the committed version',
+  unpushed: 'committed but not pushed: the cloud gets it once you push',
 };
 
 /** `GH_TOKEN in .env (a GitHub, Fly or Sprites token)`. */

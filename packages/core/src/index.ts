@@ -174,6 +174,7 @@ export {
   pendingInjectedNotices,
 } from './threads/injected-notices.js';
 export * from './orchestrator/orchestrator.js';
+export * from './orchestrator/restart-resume.js';
 export {
   deriveTaskState,
   endedOnAskUser,

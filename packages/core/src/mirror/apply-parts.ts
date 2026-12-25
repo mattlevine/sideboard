@@ -2,7 +2,8 @@ import { mgit, mgitBytes, isSha, type GitCtx } from './git.js';
 import { writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { heldAmong, heldReason, type HeldPath } from './held.js';
-import { scrubEnvText, withTokensBack } from './env-scrub.js';
+import { envLines, scrubEnvText, withTokensBack } from './env-scrub.js';
+import { mergeTrees } from './merge.js';
 import type { Checkout } from './inspect.js';
 import type { Target } from './install.js';
 import { readStateFile, type readSnapshot } from './read.js';
@@ -206,18 +207,35 @@ export async function saveCopy(co: Checkout, store: GitCtx, tree: string, path: 
  * target did not change the file, and appended to the other side's version where it did. Done for the on-disk
  * tree and the staged one.
  */
-export async function restoreTokens(store: GitCtx, mine: Snap, target: Target): Promise<void> {
-  target.work = await restoreIn(store, mine.work, mine.workFull, target.work);
-  target.staged = await restoreIn(store, mine.staged, mine.stagedFull, target.staged);
+export async function restoreTokens(store: GitCtx, mine: Snap, target: Target): Promise<Restored> {
+  // Kept back whole (§25.9): the other side never saw this side's version, so no line of it can be taken from theirs.
+  const whole = new Set(mine.manifest.named.flatMap((n) => (n.kind === 'not-carried' ? [n.name] : [])));
+  const theirs = target.work;
+  const work = await restoreIn(store, mine.work, mine.workFull, target.work, whole);
+  const staged = await restoreIn(store, mine.staged, mine.stagedFull, target.staged, whole);
+  target.work = work.tree;
+  target.staged = staged.tree;
   // A conflicted env file that is not committed was not sent either: its entries stay in the index.
   const sent = new Set(mine.manifest.unmerged.map((u) => u.path));
   const taken = new Set(target.unmerged.map((u) => u.path));
   target.unmerged = [...target.unmerged, ...mine.unmergedFull.filter((u) => !sent.has(u.path) && !taken.has(u.path))];
+  const own = [...new Set([...work.merged, ...staged.merged])];
+  return { own, conflicts: [...new Set([...work.conflicts, ...staged.conflicts])], theirs };
 }
 
-async function restoreIn(store: GitCtx, sent: string, full: string, target: string): Promise<string> {
+export interface Restored {
+  /** Paths whose content here was brought together with the other side's: this side's own version. */
+  own: string[];
+  /** Those where both changed the same lines, or the other side deleted the file: this side's stayed. */
+  conflicts: string[];
+  /** The on-disk tree as it was before anything was put back: the other side's versions. */
+  theirs: string;
+}
+
+async function restoreIn(store: GitCtx, sent: string, full: string, target: string, whole: ReadonlySet<string>): Promise<{ tree: string; merged: string[]; conflicts: string[] }> {
   const left = await diffTrees(store, sent, full);
-  if (left.length === 0) return target;
+  const merged: string[] = [];
+  if (left.length === 0) return { tree: target, merged, conflicts: [] };
   const targetEntries = new Map((await lsTree(store, target)).map((e) => [e.path, e]));
   const set: { path: string; entry: { mode: string; sha: string } }[] = [];
   for (const c of left) {
@@ -228,25 +246,39 @@ async function restoreIn(store: GitCtx, sent: string, full: string, target: stri
       if (!got) set.push({ path: c.path, entry: { mode: c.b.mode, sha: c.b.sha } });
       continue;
     }
-    if (!got) continue;
-    if (got.sha === c.a.sha) {
+    if (got?.sha === c.a.sha) {
       set.push({ path: c.path, entry: { mode: c.b.mode, sha: c.b.sha } });
+      continue;
+    }
+    // Deleted over there, or changed and never seen whole: merged below, so this side's lines are not lost.
+    if (!got || whole.has(c.path)) {
+      merged.push(c.path);
       continue;
     }
     const fullText = (await mgit(store, ['cat-file', 'blob', c.b.sha])).stdout;
     const text = (await mgit(store, ['cat-file', 'blob', got.sha])).stdout;
     // Only the lines that were left out go back: those the committed version has were never left out.
-    const dropped = scrubEnvText(fullText, new Set(text.split('\n'))).droppedLines;
+    const dropped = scrubEnvText(fullText, envLines(text)).droppedLines;
     const sha = (await mgit(store, ['hash-object', '-w', '--stdin', '--no-filters'], { input: withTokensBack(text, dropped) })).stdout.trim();
     set.push({ path: c.path, entry: { mode: got.mode, sha } });
   }
-  if (set.length === 0) return target;
-  return withTempIndex(store, async (t) => {
-    await mgit(t, ['read-tree', target]);
-    await setIndexEntries(t, set);
-    return (await mgit(t, ['write-tree'])).stdout.trim();
-  });
+  let tree = set.length
+    ? await withTempIndex(store, async (t) => {
+        await mgit(t, ['read-tree', target]);
+        await setIndexEntries(t, set);
+        return (await mgit(t, ['write-tree'])).stdout.trim();
+      })
+    : target;
+  if (merged.length === 0) return { tree, merged, conflicts: [] };
+  // What was sent is the base; this side's whole file and the other side's version are the two changes to it.
+  const mineWhole = await substitutePaths(store, sent, full, merged);
+  const both = await mergeTrees(store, sent, mineWhole, tree, EVERY_PATH, 'mine');
+  tree = await substitutePaths(store, tree, both.tree, merged);
+  return { tree, merged, conflicts: both.conflicts.filter((p) => merged.includes(p)) };
 }
+
+/** Nothing is held here: what reaches this merge was already let through. */
+const EVERY_PATH = { has: () => true } as unknown as ReadonlySet<string>;
 
 /** Paths that differ between two HEAD trees and that this side has as its own HEAD does, on disk and in the index. */
 export async function unchangedFrom(store: GitCtx, headTree: string, mine: Snap, otherHeadTree: string): Promise<string[]> {

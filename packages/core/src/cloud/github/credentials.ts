@@ -1,3 +1,4 @@
+import { joinLines, splitLines } from '../env-files/shapes.js';
 import { isGithubHost } from '../workspace/wire.js';
 
 /**
@@ -123,8 +124,19 @@ export function leftOutNote(names: string[]): string {
 /** One entry of an env file: a line, or the lines of a quoted value that runs on. */
 export type EnvEntry = { start: number; end: number; name: string | null; value: string; bare: string };
 
+/** `export`, `declare -x` and the other words a shell puts before an assignment. */
+const DECLARE = String.raw`(?:(?:export|declare|typeset|local|readonly)\s+(?:-[A-Za-z]+\s+)*)?`;
 /** Besides `KEY=value`: `export KEY=value`, a compose list item and `KEY: value` or `"KEY": "value"`. */
-const ENTRY = /^\s*(?:-\s+)?(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[=:]\s*(.*)$/;
+const ENTRY = new RegExp(String.raw`^\s*(?:-\s+)?${DECLARE}["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[=:]\s*(.*)$`);
+/** A later assignment on the same line: `A=1 B=2`, `A=1; export B=2`. */
+const MORE = new RegExp(String.raw`(?:;|&&|\s)\s*${DECLARE}([A-Za-z_][A-Za-z0-9_]*)=`, 'g');
+
+/** Every name a line gives a value to. */
+export function assignments(line: string): { name: string; value: string }[] {
+  const first = ENTRY.exec(line);
+  const more = [...line.matchAll(MORE)].map((m) => ({ name: m[1]!, value: line.slice(m.index + m[0].length) }));
+  return first ? [{ name: first[1]!, value: first[2]! }, ...more] : more;
+}
 
 /** The entries of an env file's lines. A byte-order mark (as UTF-8 or latin1 read it) is not part of the first name. */
 export function envEntries(lines: string[]): EnvEntry[] {
@@ -135,13 +147,19 @@ export function envEntries(lines: string[]): EnvEntry[] {
     const m = ENTRY.exec(bare);
     let end = i;
     let value = m ? m[2]! : bare;
-    // A quoted value whose closing quote is on a later line takes those lines too.
+    // A quoted value whose closing quote is on a later line takes those lines too. One never closed is a single
+    // line: it must not hide the names on the lines after it.
     const quote = /^["']/.exec(value)?.[0];
     if (m && quote && !closes(value, quote)) {
+      let joined = value;
       for (let j = i + 1; j < lines.length; j++) {
-        value += `\n${lines[j]!.replace(/\r$/, '')}`;
-        end = j;
-        if (closes(lines[j]!.replace(/\r$/, ''), quote, false)) break;
+        const next = lines[j]!.replace(/\r$/, '');
+        joined += `\n${next}`;
+        if (closes(next, quote, false)) {
+          value = joined;
+          end = j;
+          break;
+        }
       }
     }
     out.push({ start: i, end, name: m ? m[1]! : null, value, bare });
@@ -157,15 +175,16 @@ export function envEntries(lines: string[]): EnvEntry[] {
  * names only: the key, or `line N` for a line with no key (§25.5).
  */
 export function withholdFromEnvFile(text: string): { text: string; left: string[] } {
-  const lines = text.split('\n');
+  const { lines, before } = splitLines(text);
   const left: string[] = [];
-  const kept: string[] = [];
+  const kept: number[] = [];
   for (const e of envEntries(lines)) {
-    const hit = e.name !== null ? isWithheldFromCloud(e.name, e.value) : carriesGithubToken(e.bare) || carriesFlyToken(e.bare);
-    if (hit) left.push(e.name ?? `line ${e.start + 1}`);
-    else kept.push(...lines.slice(e.start, e.end + 1));
+    const own = e.name !== null ? isWithheldFromCloud(e.name, e.value) : carriesGithubToken(e.bare) || carriesFlyToken(e.bare);
+    const others = lines.slice(e.start, e.end + 1).flatMap((l) => assignments(l.replace(/[\r\0]/g, ''))).filter((a) => isWithheldFromCloud(a.name, a.value));
+    if (own || others.length) left.push(...(own ? [e.name ?? `line ${e.start + 1}`] : others.map((a) => a.name)));
+    else for (let i = e.start; i <= e.end; i++) kept.push(i);
   }
-  return { text: kept.join('\n'), left: [...new Set(left)] };
+  return { text: joinLines(lines, before, kept), left: [...new Set(left)] };
 }
 
 /** Does `text` hold the closing `quote` of a value (after the opening one, when `opened`)? A `\"` does not close. */

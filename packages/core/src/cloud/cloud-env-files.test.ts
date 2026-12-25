@@ -224,6 +224,52 @@ describe('C4: env files are never in a mirror bundle', { timeout: 60_000 }, () =
     expect(readFileSync(join(world.mac, '.env.example'), 'utf8')).toContain('SIGNING=');
   });
 
+  const template = (endpoint: string, note = '') => `[Interface]\n# fill in your key\n\n# and your address${note}\n\n[Peer]\nEndpoint = ${endpoint}\n`;
+  const filled = `[Interface]\nPrivateKey = ${'C'.repeat(43)}=\n\n# and your address\n\n[Peer]\nEndpoint = mine.example.invalid:51820\n`;
+
+  /** A committed template, filled in on the Mac and left uncommitted, with the cloud holding the committed one. */
+  async function filledIn() {
+    world = makeWorld();
+    put(world.mac, 'wg/office.conf', template('vpn.example.invalid:51820'));
+    sh(world.mac, 'add', '.');
+    sh(world.mac, 'commit', '-qm', 'template');
+    await move(world, 'mac', 'cloud', { hold: false });
+    put(world.mac, 'wg/office.conf', filled);
+    await move(world, 'mac', 'cloud', { hold: false });
+    expect(readFileSync(join(world.cloud, 'wg/office.conf'), 'utf8')).toBe(template('vpn.example.invalid:51820'));
+  }
+
+  it('keeps every uncommitted line of a filled-in template when the cloud edits the template', async () => {
+    await filledIn();
+    put(world.cloud, 'wg/office.conf', template('vpn.example.invalid:51820', ' (from the cloud)'));
+    const back = await move(world, 'cloud', 'mac');
+    expect(back.status === 'applied' && back.conflicts).toEqual([]);
+    expect(readFileSync(join(world.mac, 'wg/office.conf'), 'utf8')).toBe(filled.replace('# and your address', '# and your address (from the cloud)'));
+    // The Mac sends HEAD's version again: that is not read as undoing the cloud's line.
+    put(world.mac, 'a.txt', 'mac\n');
+    await move(world, 'mac', 'cloud', { hold: false });
+    expect(readFileSync(join(world.cloud, 'wg/office.conf'), 'utf8')).toBe(template('vpn.example.invalid:51820', ' (from the cloud)'));
+  });
+
+  it('keeps the Mac’s file and names a conflict when both changed the same line', async () => {
+    await filledIn();
+    put(world.cloud, 'wg/office.conf', template('cloud.example.invalid:51820'));
+    const back = await move(world, 'cloud', 'mac');
+    if (back.status !== 'applied') throw new Error(back.status);
+    expect(back.conflicts).toEqual([{ path: 'wg/office.conf', savedAs: '.context/mirror/cloud/wg/office.conf' }]);
+    expect(readFileSync(join(world.mac, 'wg/office.conf'), 'utf8')).toBe(filled);
+    expect(readFileSync(join(world.mac, '.context/mirror/cloud/wg/office.conf'), 'utf8')).toBe(template('cloud.example.invalid:51820'));
+  });
+
+  it('keeps the Mac’s file when the cloud deletes the template', async () => {
+    await filledIn();
+    rmSync(join(world.cloud, 'wg/office.conf'));
+    const back = await move(world, 'cloud', 'mac');
+    if (back.status !== 'applied') throw new Error(back.status);
+    expect(back.conflicts.map((c) => c.path)).toEqual(['wg/office.conf']);
+    expect(readFileSync(join(world.mac, 'wg/office.conf'), 'utf8')).toBe(filled);
+  });
+
   it('leaves uncommitted ones out of what is sent, and an apply keeps the receiver’s own', async () => {
     world = makeWorld();
     put(world.mac, '.gitignore', 'node_modules/\n');
