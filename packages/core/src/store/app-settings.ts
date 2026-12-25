@@ -124,7 +124,7 @@ export interface DefaultsAppSettings {
    * `default` is the agent's normal permission prompts.
    */
   autonomy?: Autonomy;
-  /** ACP CLI for new chats when `agent` is `acp`. Gemini CLI when omitted. */
+  /** ACP CLI for new chats when `agent` is `acp`. Copilot CLI when omitted. */
   acpHarness?: AcpHarnessId;
   /**
    * Account context (Settings → Agents): roles, tickets, review queues.

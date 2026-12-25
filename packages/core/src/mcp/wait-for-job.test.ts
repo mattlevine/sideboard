@@ -21,6 +21,7 @@ import {
   orchestratorPromisedLaterReport,
   MCP_WAIT_JOB_STILL_RUNNING_HINT,
   planJobContinue,
+  turnWatchedDetachedJob,
   stopDetachedJob,
   waitForDetachedJob,
 } from './wait-for-job.js';
@@ -296,34 +297,31 @@ describe('planJobContinue', () => {
     ).toBe('none');
   });
 
-  it('resumes Claude, Cursor, Codex, and OpenCode worktrees the same way', () => {
-    const chatText = 'A background poll will notify me when the checks finish.';
-    for (const agent of ['claude', 'cursor', 'codex', 'opencode'] as const) {
-      const d = planJobContinue({
-        runningJobIds: ['pr-checks'],
-        chatText,
-        queueLength: 0,
-        continueCount: 0,
-        alreadyNudged: false,
-        isOrchestrator: false,
-        agent,
-      });
-      expect(d.action).toBe('wait');
-    }
+  it('resumes a worktree that said it would be notified', () => {
+    const d = planJobContinue({
+      runningJobIds: ['pr-checks'],
+      chatText: 'A background poll will notify me when the checks finish.',
+      queueLength: 0,
+      continueCount: 0,
+      alreadyNudged: false,
+      isOrchestrator: false,
+    });
+    expect(d.action).toBe('wait');
   });
 
-  it('does not resume Brightsy (no wait_for_job loop)', () => {
+  it('resumes a Brightsy turn that watched a job, like other agents', () => {
+    const watchedJob = turnWatchedDetachedJob([{ type: 'tool', name: 'mcp__sideboard__wait_for_job' }]);
     expect(
       planJobContinue({
         runningJobIds: ['core-test'],
-        chatText: "I'll let you know when they're done.",
+        chatText: 'Still building.',
         queueLength: 0,
         continueCount: 0,
         alreadyNudged: false,
         isOrchestrator: false,
-        agent: 'brightsy',
+        watchedJob,
       }).action,
-    ).toBe('none');
+    ).toBe('wait');
   });
 });
 

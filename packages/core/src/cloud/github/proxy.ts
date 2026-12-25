@@ -30,7 +30,8 @@ export type GithubProxyOptions = {
   beforeForward?: () => Promise<void>;
 };
 
-type Ctx = { req: IncomingMessage; res: ServerResponse; machine: MachineRecord; repo: string; branch: string; host: string; rawPath: string; query: string; git: boolean; binding: LaunchBinding | null; abort: AbortController };
+/** `write`: this launch's own attempt to change something on GitHub; its refusal has the write budget (refusal-log.ts). */
+type Ctx = { req: IncomingMessage; res: ServerResponse; machine: MachineRecord; repo: string; branch: string; host: string; rawPath: string; query: string; git: boolean; binding: LaunchBinding | null; abort: AbortController; write?: boolean };
 
 export class GithubProxy {
   readonly gate: MergeGate;
@@ -203,7 +204,10 @@ export class GithubProxy {
   }
 
   private auditRefusal(ctx: Ctx, reason: string, status: number): void {
-    this.cloud.audit('github-refused', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, status, method: ctx.req.method ?? '', path: `${ctx.host}${ctx.rawPath}`.slice(0, 200), reason: reason.slice(0, 300) });
+    this.cloud.router.refusals.record(ctx.machine.machineId, 'github-refused', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, status, method: ctx.req.method ?? '', path: `${ctx.host}${ctx.rawPath}`.slice(0, 200), reason: reason.slice(0, 300) }, {
+      write: ctx.write === true,
+      target: `${ctx.req.method ?? ''} ${ctx.host}${ctx.rawPath}`.slice(0, 200),
+    });
   }
 
   private refuse(ctx: Ctx, status: number, reason: string): void {
@@ -217,6 +221,8 @@ export class GithubProxy {
     const method = ctx.req.method ?? 'GET';
     const read = method === 'GET' || method === 'HEAD';
     const git = gitRequest(method, segments, query);
+    // A push (its ref discovery too) or an LFS write. An LFS batch is how downloads start, so it is a read here.
+    ctx.write = Boolean(ctx.binding && git && (git.service === 'receive-pack' || (git.service === 'lfs' && !read && segments.at(-1) !== 'batch')));
     if (!git) {
       // Release downloads, archives, web pages: read anonymously, never written.
       if (!read) throw new Refused(403, 'github.com pages are read-only here; use git or the API');
@@ -320,6 +326,7 @@ export class GithubProxy {
       const token = ctx.binding && (!named || sameRepo(named, ctx.repo)) ? await this.token(ctx, false) : null;
       return this.forward(ctx, { origin: this.upstream.api, ...(token ? { authorization: `Bearer ${token}` } : {}), anonymousOwn: Boolean(ctx.binding && !token && named && sameRepo(named, ctx.repo)) });
     }
+    ctx.write = Boolean(ctx.binding);
     if (!named || !sameRepo(named, ctx.repo)) throw named ? onlyRepo(ctx.repo) : new Refused(403, `${method} /${segments[0] ?? ''} is not something a cloud agent may do`);
     if (!ctx.binding) throw new Refused(401, 'a write needs this launch’s $GH_TOKEN');
     if (ctx.req.headers['content-encoding']) throw new Refused(415, 'a compressed request cannot be checked');
@@ -340,7 +347,11 @@ export class GithubProxy {
     if (ctx.req.method !== 'POST') throw new Refused(405, 'GraphQL is POST only');
     if (!ctx.binding) throw new Refused(401, 'GraphQL needs this launch’s $GH_TOKEN');
     if (ctx.req.headers['content-encoding']) throw new Refused(415, 'a compressed request cannot be checked');
-    const verdict = graphqlVerdict(json(await readBody(ctx.req, MAX_GRAPHQL_BODY)));
+    const body = json(await readBody(ctx.req, MAX_GRAPHQL_BODY));
+    // A query is a read; only a mutation is a write.
+    const text = (body as { query?: unknown } | undefined)?.query;
+    ctx.write = typeof text === 'string' && /^\s*mutation\b/.test(text);
+    const verdict = graphqlVerdict(body);
     if (!verdict.ok) throw new Refused(403, verdict.reason);
     const reason = await this.judge(ctx, verdict);
     if (reason) throw new Refused(403, reason);

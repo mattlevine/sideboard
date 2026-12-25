@@ -450,7 +450,8 @@ function NeedsYouRow({
       ) : null}
       {verdict ? <CompletionVerdict check={verdict} now={Date.now()} /> : null}
       {verdict ? <NeedsYouDoneWhen key={verdict.at} chatId={row.thread.id} at={verdict.at} onAnswered={onRefresh} /> : null}
-      {permissionDetail ? <p className="needs-you-detail">{permissionDetail}</p> : null}
+      {/* Keeps a command's line breaks, so one command cannot pass for part of another. */}
+      {permissionDetail ? <p className="needs-you-detail permission-detail">{permissionDetail}</p> : null}
       {permissionPath ? <p className="needs-you-detail">{permissionPath}</p> : null}
       <ChatTurnImage chatId={row.thread.id} refreshKey={`${row.at}:${row.thread.status}`} />
       {sent ? (

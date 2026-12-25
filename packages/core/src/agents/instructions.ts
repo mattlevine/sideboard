@@ -224,12 +224,12 @@ export function formatConnectedOrchestratorReminder(
   return `Connected orchestrator: "${title}" (${parent.agent}, ${parent.status}). Open [${title}](sideboard://chat/${parent.id}). ${wakes} You are not the orchestrator.`;
 }
 
-/** Worktree turn reminder. Null for Brightsy and for orchestration chats. */
+/** Worktree turn reminder. Null for orchestration chats. */
 export function connectedOrchestratorTurnReminder(
   thread: Thread,
   find: (id: string) => Thread | null | undefined,
 ): string | null {
-  if (thread.agent === 'brightsy' || isOrchestratorThread(thread)) return null;
+  if (isOrchestratorThread(thread)) return null;
   return formatConnectedOrchestratorReminder(connectedOrchestrator(thread, find));
 }
 

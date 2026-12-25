@@ -34,6 +34,7 @@ import { getDefaultAutonomy } from '../store/app-settings.js';
 import { ensureWorkspace } from '../store/workspaces.js';
 import type { ThinkingEffort } from '../types/thinking-effort.js';
 import type {
+  AcpHarnessId,
   AgentKind,
   Autonomy,
   CreateThreadInput,
@@ -41,38 +42,14 @@ import type {
   PrStackLayer,
   Thread,
 } from '../types/thread.js';
-export function stackIdFrom(stack: PrStack): string | null {
-  if (stack.stackNumber != null) return `gh-stack-${stack.stackNumber}`;
-  // Stable fallback when GitHub has not assigned a stack number yet.
-  const key = stack.layers.map((l) => l.branchName).join('|');
-  if (!key) return null;
-  return `gh-stack-local-${hashShort(key)}`;
-}
+import { layerSlug, stackIdFrom } from './stack-layer-ids.js';
 
-function hashShort(s: string): string {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-  return Math.abs(h).toString(36);
-}
+export { stackIdFrom };
 
 function requireThread(idOrRef: string): Thread {
   const thread = findThreadByRef(idOrRef) ?? readThread(idOrRef);
   if (!thread) throw new Error(`Thread not found: ${idOrRef}`);
   return thread;
-}
-
-function sanitizeSlugPart(name: string): string {
-  return name
-    .trim()
-    .replace(/^refs\/heads\//, '')
-    .replace(/[^a-zA-Z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48) || 'layer';
-}
-
-function layerSlug(stackId: string, layer: PrStackLayer): string {
-  const stackPart = stackId.replace(/^gh-stack-/, 's');
-  return sanitizeSlugPart(`${stackPart}-L${layer.position}-${layer.branchName}`);
 }
 
 export function findThreadForStackLayer(
@@ -99,6 +76,8 @@ export type OpenStackLayerInput = {
   stack: PrStack;
   layer: PrStackLayer;
   agent: AgentKind;
+  /** Which ACP CLI when `agent` is `acp`. */
+  acpHarness?: AcpHarnessId | null;
   autonomy?: Autonomy;
   model?: string | null;
   effort?: ThinkingEffort;
@@ -120,7 +99,7 @@ export async function openStackLayer(
   input: OpenStackLayerInput,
   _onSetupLine?: (line: string) => void,
 ): Promise<OpenStackLayerResult> {
-  await requireAgent(input.agent);
+  await requireAgent(input.agent, { acpHarness: input.acpHarness ?? undefined });
   const repoPath = await resolveRepoRoot(input.repoPath);
   const stackId = stackIdFrom(input.stack);
   if (!stackId) throw new Error('Cannot open stack layer without a stack id');
@@ -192,6 +171,7 @@ export async function openStackLayer(
     worktreePath,
     repoPath,
     agent: input.agent,
+    ...(input.acpHarness ? { acpHarness: input.acpHarness } : {}),
     autonomy: input.autonomy ?? getDefaultAutonomy(),
     model: input.model ?? null,
     effort: input.effort ?? 'high',
@@ -251,6 +231,7 @@ export async function openPrStackLayers(
         stack,
         layer,
         agent: from.agent,
+        acpHarness: from.acpHarness,
         autonomy: from.autonomy,
         model: from.model,
         effort: from.effort,
@@ -314,6 +295,7 @@ export async function addStackLayerFromThread(
       stack,
       layer,
       agent: from.agent,
+      acpHarness: from.acpHarness,
       autonomy: from.autonomy,
       model: from.model,
       effort: from.effort,

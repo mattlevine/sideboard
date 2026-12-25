@@ -66,6 +66,15 @@ describe('codexRegisteredMcpLaunch', () => {
     expect(cfg(args, key(stdio, 'default_tools_approval_mode'))).toBe('"approve"');
   });
 
+  it('blanks every value name in the agent shell, leaving the rest of the policy alone', () => {
+    // Codex passes its environment to the shell, so each name has to be set empty.
+    const { args, env } = codexRegisteredMcpLaunch([stdio, http], none);
+    expect(args.filter((a) => a.startsWith('shell_environment_policy.'))).toEqual(
+      Object.keys(env).map((name) => `shell_environment_policy.set.${name}=""`),
+    );
+    expect(Object.keys(env)).toHaveLength(4);
+  });
+
   it('launches under sb_<name>_<id hash>, never a bare or sb_<name> a native entry may use', () => {
     const { args } = codexRegisteredMcpLaunch([stdio, http], none);
     expect(args.filter((a) => /^mcp_servers\.(everything|remote-docs|sb_everything|sb_remote-docs)\./.test(a))).toEqual([]);

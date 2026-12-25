@@ -8,7 +8,8 @@
  *
  * `@cursor/sdk` is user-installed (`npm i -g`), not staged here. The runner
  * still imports `execa` / `smol-toml` / `ws` / `proper-lockfile` / `croner` from this tree,
- * and the Claude runner also needs `@anthropic-ai/claude-agent-sdk` and `zod`.
+ * and the Claude runner also needs `@anthropic-ai/claude-agent-sdk` and `zod`,
+ * the Brightsy runner `@modelcontextprotocol/sdk`.
  * Those resolve
  * in the repo by walking up to root node_modules; inside Sideboard.app that
  * walk stops at Resources/. Flattening by package name is not enough either
@@ -104,6 +105,20 @@ function assertIsolatedRunnerLoads() {
     if (!/empty stdin/i.test(acpOut)) {
       throw new Error(`Isolated acp-runner unexpected output:\n${acpOut}`);
     }
+    const brightsyRunner = path.join(isolated, 'core-dist', 'agents', 'brightsy-runner.js');
+    const brightsyResult = spawnSync(process.execPath, [brightsyRunner], {
+      encoding: 'utf8',
+      input: '',
+      timeout: 20000,
+      env: { ...process.env, NODE_PATH: '' },
+    });
+    const brightsyOut = `${brightsyResult.stdout || ''}${brightsyResult.stderr || ''}`;
+    if (/Cannot find (module|package)|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND/i.test(brightsyOut)) {
+      throw new Error(`Isolated brightsy-runner failed to load:\n${brightsyOut}`);
+    }
+    if (!/empty stdin/i.test(brightsyOut)) {
+      throw new Error(`Isolated brightsy-runner unexpected output:\n${brightsyOut}`);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -121,17 +136,21 @@ fs.writeFileSync(
 const packageCount = copyProductionDeps({
   destNm,
   fromFile: corePkg,
-  names: ['execa', 'smol-toml', 'ws', 'zod', 'proper-lockfile', 'croner', '@anthropic-ai/claude-agent-sdk'],
+  names: ['execa', 'smol-toml', 'ws', 'zod', 'proper-lockfile', 'croner', '@anthropic-ai/claude-agent-sdk', '@modelcontextprotocol/sdk'],
   platformSdk,
 });
 
 const runner = path.join(dest, 'core-dist', 'agents', 'cursor-runner.js');
 const acpRunner = path.join(dest, 'core-dist', 'agents', 'acp-runner.js');
+const brightsyRunner = path.join(dest, 'core-dist', 'agents', 'brightsy-runner.js');
 if (!fs.existsSync(runner)) {
   throw new Error(`stage-cursor-runtime: runner not built (${runner})`);
 }
 if (!fs.existsSync(acpRunner)) {
   throw new Error(`stage-cursor-runtime: acp-runner not built (${acpRunner})`);
+}
+if (!fs.existsSync(brightsyRunner)) {
+  throw new Error(`stage-cursor-runtime: brightsy-runner not built (${brightsyRunner})`);
 }
 
 assertIsolatedRunnerLoads();

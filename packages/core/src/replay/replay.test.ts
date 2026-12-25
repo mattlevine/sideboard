@@ -347,8 +347,9 @@ describe('orchestrator harness', () => {
 
   it('maps agent names to agent kinds', () => {
     expect(replayAgentSpec('claude')).toEqual({ agent: 'claude' });
-    expect(replayAgentSpec('gemini')).toEqual({ agent: 'acp', acpHarness: 'gemini' });
-    expect(() => replayAgentSpec('gpt')).toThrow(/Unknown replay agent: gpt\. Use claude, codex, opencode, brightsy, cursor, gemini, copilot, antigravity\./);
+    expect(replayAgentSpec('copilot')).toEqual({ agent: 'acp', acpHarness: 'copilot' });
+    expect(() => replayAgentSpec('gemini')).toThrow(/Unknown replay agent: gemini\./);
+    expect(() => replayAgentSpec('gpt')).toThrow(/Unknown replay agent: gpt\. Use claude, codex, opencode, brightsy, cursor, copilot, antigravity\./);
   });
 });
 

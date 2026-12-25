@@ -103,7 +103,7 @@ export interface Thread extends PrAlertFields {
   worktreePath: string;
   repoPath: string;
   agent: AgentKind;
-  /** Which ACP harness (Gemini, Copilot, or Antigravity CLI) when `agent` is `acp`. */
+  /** Which ACP harness (Copilot or Antigravity CLI) when `agent` is `acp`. */
   acpHarness?: AcpHarnessId | null;
   /** Agent model alias (e.g. sonnet, opus). null = Auto / CLI default. */
   model: string | null;
@@ -588,6 +588,7 @@ export type AgentEvent =
   | { type: 'stdout'; data: string; parentId?: string }
   | { type: 'stderr'; data: string }
   | { type: 'session_id'; data: string }
+  | { type: 'text_retract'; data: string } // Takes back streamed stdout (Brightsy).
   | {
       type: 'thinking';
       data: string;
@@ -726,7 +727,7 @@ export interface CreateThreadInput {
   sourceType: Exclude<SourceType, 'orchestration'>;
   sourceRef: string;
   agent: AgentKind;
-  /** Which ACP harness (Gemini, Copilot, or Antigravity CLI) when `agent` is `acp`. */
+  /** Which ACP harness (Copilot or Antigravity CLI) when `agent` is `acp`. */
   acpHarness?: AcpHarnessId | null;
   repoPath: string;
   autonomy?: Autonomy;

@@ -125,7 +125,8 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 
 - **The first approval comes from the Mac that deployed**, and only when the key matches byte for byte.
 - **MCP calls that change data ask you**: a tool you marked destructive, or one its server flags as destructive. Your answer is signed by this Mac or your phone, and covers that exact call once. That holds only while the project's setting is **Ask me** (the default). A project set to **Allow without asking** runs those calls with no answer. A tool the server does not flag, and you did not mark, never asks. Settings → Cloud lists the servers, their tools and each project's setting.
-- **GitHub is gated at the cloud host.** A workspace holds no GitHub token of the App's. With it, the workspace reaches its own repo only, and a merge needs your signed approval ([Connect GitHub](#connect-github)). Every refusal is in the cloud host's audit log. A token of your own in the workspace gets round this ([above](#connect-github)).
+- **GitHub is gated at the cloud host.** A workspace holds no GitHub token of the App's. With it, the workspace reaches its own repo only, and a merge needs your signed approval ([Connect GitHub](#connect-github)). Every refusal is in the cloud host's audit log; a flood of them is counted instead of listed. A token of your own in the workspace gets round this ([above](#connect-github)).
+- **The audit log has a size limit.** The cloud host keeps the newest 128 MiB, several hundred thousand entries. Past that the oldest go, the log records how many and from when, and your Mac and phone keep what they had already pulled.
 - **The Anthropic and OpenAI keys never enter a workspace.** They are Connectors. Any other released key is in the agent's environment, where a prompt injection can read it.
 
 ## Open web access

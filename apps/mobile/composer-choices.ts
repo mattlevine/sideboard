@@ -8,7 +8,6 @@ export const AGENTS: Array<{ key: string; id: AgentId; label: string; acpHarness
   { key: 'opencode', id: 'opencode', label: 'OpenCode' },
   { key: 'cursor', id: 'cursor', label: 'Grok Build' },
   { key: 'brightsy', id: 'brightsy', label: 'Brightsy' },
-  { key: 'gemini', id: 'acp', label: 'Gemini CLI', acpHarness: 'gemini' },
   { key: 'copilot', id: 'acp', label: 'Copilot CLI', acpHarness: 'copilot' },
   { key: 'antigravity', id: 'acp', label: 'Antigravity CLI', acpHarness: 'antigravity' },
 ];

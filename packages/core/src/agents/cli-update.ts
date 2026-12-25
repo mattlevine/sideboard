@@ -327,7 +327,7 @@ function enrichPathOnce(): Promise<void> {
 
 /** The executable Sideboard would run: the Settings override, else the CLI on PATH. */
 export async function resolveCliBin(id: CliUpdateId): Promise<string | null> {
-  if (id === 'gemini' || id === 'copilot' || id === 'antigravity') return resolveAcpHarnessBin(id);
+  if (id === 'copilot' || id === 'antigravity') return resolveAcpHarnessBin(id);
   const override = resolveAgentExecutable(id);
   if (isAbsolute(override) && existsSync(override)) return override;
   await enrichPathOnce();
