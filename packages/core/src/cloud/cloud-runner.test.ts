@@ -166,8 +166,12 @@ function fakeSpawner(agent: Agent, hold: boolean, output: (n: number) => string[
       };
       const lines = output(spawned.length + 1);
       const finish = () => end(`${lines.join('\n')}\n`, 0);
-      /** Print some of the turn and stay running. */
-      const say = (some: number) => void stdout.write(`${lines.slice(0, some).join('\n')}\n`);
+      /** Print some of the turn, after what was printed before, and stay running. */
+      let said = 0;
+      const say = (some: number) => {
+        stdout.write(`${lines.slice(said, some).join('\n')}\n`);
+        said = some;
+      };
       spawned.push({ argv: spec.argv, finish, say });
       if (!hold) finish();
       return { stdout, stderr, exit, kill: () => end('', null) };
@@ -352,6 +356,59 @@ describe('a cloud chat on the core thread runner', { timeout: 60_000 }, () => {
     machine.start();
     await until(() => machine.host.connected, 5000, 'connected again');
     expect(machine.host.store.transcript('c')).toHaveLength(2);
+  });
+
+  it('restores a long message whole, though the live view keeps only its tail', async () => {
+    const long = `start-of-message ${'y'.repeat(40_000)} end-of-message`;
+    const output = () => [line({ type: 'thread.started', thread_id: 'cdx-1' }), line({ type: 'turn.started' }), line({ type: 'item.completed', item: { id: 'i0', type: 'agent_message', text: long } })];
+    const { chat, machine, spawned } = await cloudChat('codex', 'default', true, output);
+    await chat.send('explain');
+    await until(() => spawned.length === 1, 15_000, 'running');
+    spawned[0]!.say(3);
+    await until(() => JSON.stringify(machine.host.store.transcript('c')).includes('end-of-message'), 15_000, 'partial reply');
+
+    await machine.stop();
+    machine.start();
+    await until(() => machine.host.connected && chat.thread().status === 'stopped', 15_000, 'recovered');
+
+    const reply = chat.thread().messages[1]!;
+    expect(reply.text).toHaveLength(long.length);
+    expect(reply.text).toBe(long);
+  });
+
+  it('restores each step with its own start and end times', async () => {
+    const { chat, machine, spawned } = await cloudChat('claude', 'default', true);
+    await chat.send('fix it');
+    await until(() => spawned.length === 1, 15_000, 'running');
+    const seen = () => JSON.stringify(machine.host.store.transcript('c'));
+    const pause = () => new Promise((r) => setTimeout(r, 200));
+    /** Print up to line `some`, and say when the runner had it: after `from`, before `to`. */
+    const step = async (some: number, mark: string) => {
+      await pause();
+      const from = Date.now();
+      spawned[0]!.say(some);
+      await until(() => seen().includes(mark), 15_000, mark);
+      return { from, to: Date.now() };
+    };
+    const lsCalled = await step(3, '"command":"ls"');
+    const lsDone = await step(4, 'a.txt');
+    const editCalled = await step(5, 'old_string');
+
+    await machine.stop();
+    await pause();
+    machine.start();
+    await until(() => machine.host.connected && chat.thread().status === 'stopped', 15_000, 'recovered');
+
+    const [ls, edit] = chat.thread().messages[1]!.parts!.filter((p) => p.type === 'tool');
+    const within = (at: number | undefined, when: { from: number; to: number }) => {
+      expect(at).toBeGreaterThanOrEqual(when.from);
+      expect(at).toBeLessThanOrEqual(when.to);
+    };
+    within(ls!.startedAt, lsCalled);
+    within(ls!.updatedAt, lsDone);
+    within(edit!.startedAt, editCalled);
+    within(edit!.updatedAt, editCalled);
+    within(Date.parse(chat.thread().messages[1]!.ts), editCalled);
   });
 
   it('keeps every message and tool result past the compaction size, in the transcript pages and the archive copy', async () => {

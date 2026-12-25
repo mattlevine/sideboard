@@ -4,7 +4,7 @@ import { Orchestrator } from '../../orchestrator/orchestrator.js';
 import { PROCESS_DIED_NOTE, writeCrashStop } from '../../orchestrator/stop-reason.js';
 import { withAppDataDir } from '../../store/paths.js';
 import { appendMessage, createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
-import type { MessagePart, OrchestratorEvent, Thread, ThreadMessage } from '../../types/thread.js';
+import type { AgentEvent, MessagePart, OrchestratorEvent, Thread, ThreadMessage } from '../../types/thread.js';
 import { spawnCloudTurn, type CloudSpawnDeps } from './cloud-spawn.js';
 import { cloudAutonomy } from './harness-launch.js';
 import { ReplyLog } from './reply-log.js';
@@ -27,6 +27,9 @@ export type CloudChatsOptions = {
   onTurnFinished(chatId: string, exitCode: number | null, stopped: boolean): void;
 };
 
+/** Whether an output event is part of the reply, and not about the turn. */
+const inReply = ({ type }: AgentEvent) => type !== 'session_id' && type !== 'usage' && type !== 'stderr';
+
 export class CloudChats {
   private readonly appData: string;
   private readonly orchestrator: Orchestrator;
@@ -41,7 +44,16 @@ export class CloudChats {
     this.orchestrator = new Orchestrator({
       // A workspace holds one person's chats: a message waits for no other chat's turn, as theirs does on the Mac.
       maxConcurrent: Number.MAX_SAFE_INTEGER,
-      isolated: { spawnTurn: (thread, input, onEvent, stopped) => spawnCloudTurn(opts.spawn, thread, input, onEvent, stopped) },
+      isolated: {
+        spawnTurn: (thread, input, onEvent, stopped) => {
+          // Logged here, as the harness sent it: what the runner emits is clipped for the screen.
+          const logged = (event: AgentEvent) => {
+            if (!opts.spawn.dead() && inReply(event)) this.replies.append(thread.id, event);
+            onEvent(event);
+          };
+          return spawnCloudTurn(opts.spawn, thread, input, logged, stopped);
+        },
+      },
     });
     this.orchestrator.on((event) => this.onEvent(event));
   }
@@ -53,11 +65,7 @@ export class CloudChats {
   private onEvent(event: OrchestratorEvent): void {
     if (this.opts.spawn.dead()) return;
     if (event.type === 'turn_output') {
-      const { type } = event.event;
-      if (type !== 'session_id' && type !== 'usage' && type !== 'stderr') {
-        this.live.set(event.threadId, applyAgentEvent(this.live.get(event.threadId) ?? [], event.event));
-        this.replies.append(event.threadId, event.event);
-      }
+      if (inReply(event.event)) this.live.set(event.threadId, applyAgentEvent(this.live.get(event.threadId) ?? [], event.event));
     }
     // A finished turn's reply is in the record by now.
     if (event.type === 'turn_started' || event.type === 'turn_finished') {
