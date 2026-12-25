@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
 
 const border = '#2e2e32';
 const elevated = '#18191a';
 const muted = '#9b9b9b';
 const err = '#f87171';
+const BASE_URL = 'https://cdn.jsdelivr.net';
 
 function escapeHtml(value: string): string {
   return value
@@ -38,7 +39,7 @@ function diagramHtml(chart: string): string {
     mermaid.initialize({
       startOnLoad: false,
       theme: 'dark',
-      securityLevel: 'loose',
+      securityLevel: 'strict',
       fontFamily: 'ui-sans-serif, system-ui, sans-serif',
       suppressErrorRendering: true
     });
@@ -55,13 +56,25 @@ function diagramHtml(chart: string): string {
 </html>`;
 }
 
+/**
+ * The diagram box only ever holds the diagram. A link in it (or anything else
+ * that navigates) is refused here; web links open in the system browser.
+ */
+function allowDiagramRequest({ url, navigationType }: { url: string; navigationType?: string }): boolean {
+  if (url.startsWith('about:')) return true;
+  // The first load: iOS asks for the base URL itself, as type `other`.
+  if (navigationType !== 'click' && url.replace(/\/$/, '') === BASE_URL) return true;
+  // Android sends no navigationType; iOS says `click` for a tap on a link.
+  if (/^https?:\/\//i.test(url) && (navigationType === undefined || navigationType === 'click')) {
+    void Linking.openURL(url).catch(() => {});
+  }
+  return false;
+}
+
 /** Finished ```mermaid fence. While the reply is still streaming, the caller shows the source. */
 export function MermaidView({ chart }: { chart: string }) {
   const html = useMemo(() => diagramHtml(chart), [chart]);
-  const source = useMemo(
-    () => ({ html, baseUrl: 'https://cdn.jsdelivr.net' }),
-    [html],
-  );
+  const source = useMemo(() => ({ html, baseUrl: BASE_URL }), [html]);
   const [height, setHeight] = useState(160);
   const [error, setError] = useState<string | null>(null);
   if (error) {
@@ -77,7 +90,11 @@ export function MermaidView({ chart }: { chart: string }) {
   return (
     <View style={[styles.frame, { height }]}>
       <WebView
+        // '*' so every URL reaches the check below; an unlisted one would be opened for us.
         originWhitelist={['*']}
+        onShouldStartLoadWithRequest={allowDiagramRequest}
+        // Android: `target=_blank` then goes through the same check.
+        setSupportMultipleWindows={false}
         source={source}
         scrollEnabled={false}
         style={styles.web}

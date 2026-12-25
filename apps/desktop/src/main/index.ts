@@ -30,6 +30,7 @@ import {
   bindArtifactPreviewProtocol,
   registerArtifactPreviewScheme,
 } from './artifact-preview';
+import { appPageUrl, installNavigationGuard } from './navigation-guard';
 import {
   bindUpdaterEvents,
   checkForUpdatesManual,
@@ -97,6 +98,8 @@ import {
 
 // Must run before app.ready so artifact iframes can load outside renderer CSP.
 registerArtifactPreviewScheme();
+// Before the first window: none of them may leave the app's page with the bridge.
+installNavigationGuard(app, { appUrl: appPageUrl(__dirname), openExternal: (url) => shell.openExternal(url) });
 
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -666,11 +669,7 @@ function createWindow(): void {
     },
   });
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
-  } else {
-    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
-  }
+  void mainWindow.loadURL(appPageUrl(__dirname));
 
   setupTextContextMenu(mainWindow);
 

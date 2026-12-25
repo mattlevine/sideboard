@@ -398,6 +398,7 @@ export function ArtifactPane({
                 text={artifact.content}
                 className="md"
                 threadId={worktreeThreadId}
+                remoteImages={false}
               />
             </div>
           ) : (

@@ -48,6 +48,8 @@ interface Props {
   isStreaming?: boolean;
   /** Linked badge images (PR descriptions) should stay clickable links, not expand overlays. */
   expandImages?: boolean;
+  /** Documents (a file or artifact) pass false: fetching an image tells its host who opened it. */
+  remoteImages?: boolean;
 }
 
 type MarkdownHandlers = {
@@ -105,6 +107,7 @@ function MarkdownMessageInner({
   onUrlClick,
   isStreaming = false,
   expandImages = true,
+  remoteImages = true,
 }: Props) {
   const handlersRef = useRef<MarkdownHandlers>(null!);
   handlersRef.current = {
@@ -125,6 +128,14 @@ function MarkdownMessageInner({
       img({ src, alt, title, className: imgClassName }) {
         const srcStr = typeof src === 'string' ? src : '';
         if (!srcStr) return null;
+        if (!remoteImages && /^\s*(https?:)?\/\//i.test(srcStr)) {
+          // Not a link: a linked badge already sits inside one.
+          return (
+            <span className="md-image-remote" title={srcStr}>
+              [Remote image not loaded{typeof alt === 'string' && alt ? `: ${alt}` : ''}]
+            </span>
+          );
+        }
         return (
           <MarkdownImage
             src={srcStr}
@@ -322,7 +333,7 @@ function MarkdownMessageInner({
         );
       },
     };
-  }, [expandImages, isStreaming, threadId, worktreePath]);
+  }, [expandImages, isStreaming, remoteImages, threadId, worktreePath]);
 
   return (
     <div className={className ?? 'md'}>

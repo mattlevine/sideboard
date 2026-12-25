@@ -4348,6 +4348,10 @@ mark.chat-search-hit.chat-search-current {
   height: 1px;
 }
 
+.md-image-remote {
+  color: var(--muted);
+}
+
 .tool-image-thumbs .md-image {
   margin: 0;
 }
