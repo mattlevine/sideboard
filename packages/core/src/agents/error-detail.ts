@@ -319,6 +319,8 @@ export function looksLikeInvalidAgentSession(text: string): boolean {
     /no conversation found/.test(lower) ||
     /conversation .+ not found/.test(lower) ||
     /thread .+ not found/.test(lower) ||
+    // Codex 0.177.4 and 0.180.0 resuming an id its disk has no rollout for (docs/system/self-hosted-cloud.md §25.2).
+    /no rollout found for thread/.test(lower) ||
     /unknown session/.test(lower) ||
     /invalid session/.test(lower) ||
     /session .+ (missing|expired|deleted|gone)/.test(lower) ||

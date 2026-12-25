@@ -168,6 +168,11 @@ describe('humanizeAgentFailDetail / formatTurnExitError', () => {
     expect(looksLikeInvalidAgentSession('failed to load session')).toBe(true);
     expect(
       looksLikeInvalidAgentSession(
+        'Error: thread/resume: thread/resume failed: no rollout found for thread id 11111111-2222-3333-4444-555555555555 (code -32600)',
+      ),
+    ).toBe(true);
+    expect(
+      looksLikeInvalidAgentSession(
         'Cursor startup failed: Corrupt local agent checkpoint: missing root blob abc for agent agent-1',
       ),
     ).toBe(true);
