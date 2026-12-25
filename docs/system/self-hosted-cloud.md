@@ -4507,7 +4507,7 @@ A workspace machine runs core's thread record, adapters, message parts and queue
 |---|---|---|---|
 | **Network** | Open, VPN and LAN included | An allowlist per workspace machine | **Decided 2026-12-24: the public web is open** (§2.5), through the proxy on ports 80 and 443. The code change is made separately. What still differs is in §26.4 |
 | Operating system | macOS | Linux, no screen, no `sudo` | Stays different. Setup scripts install the rest |
-| Harnesses | Eight | Claude and Codex, pinned (2.1.347, 0.177.4; this Mac has 2.1.358 and 0.180.0) | All eight (§27, H0 to H5). Keep the pins inside what the resume test passes (F15) |
+| Harnesses | Seven | Claude and Codex, pinned (2.1.347, 0.177.4; this Mac has 2.1.358 and 0.180.0) | All seven (§27, H0 to H5). Keep the pins inside what the resume test passes (F15) |
 | Sign-in | The person's | API keys | Subscription for Claude and Codex, SL2 and SL3. The others, §27 |
 | Sideboard tools, questions, plans, permission prompts | Yes | None | F2 |
 | Composer: model, effort, Plan, attachments, `@` files | Yes | Text and a title | Settings travel with the record (F15); the phone's composer is F3 |
@@ -4652,7 +4652,7 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 
 ## 27. Every supported harness (2026-12-24)
 
-**Status: design only.** The person: "And we also want full support for all the supported agents." So the cloud side runs all eight harnesses Sideboard runs on the Mac (`AgentKind`, with ACP's three agents counted). **None has to be left out.** Some ways of signing in cannot work, and three decisions are open (§27.4).
+**Status: design only.** The person: "And we also want full support for all the supported agents." So the cloud side runs all seven harnesses Sideboard supports (`AgentKind`, with ACP's two agents counted). **None has to be left out.** Gemini CLI is being removed as a supported agent (the person's decision), so no slice builds it; Antigravity, which also takes a Gemini API key, stays. On the same day: Brightsy is to do whatever it needs, with local tools sent in the request for the model to use. Both code changes for the Mac are made separately. Some ways of signing in cannot work, and three decisions are open (§27.4).
 
 ### 27.1 The table
 
@@ -4664,10 +4664,15 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 | **Codex** | Yes. Real turns on Sprites ✓ | Subscription (decided). Host refreshes; a Sprite gets an access token only ✓ (§22.4) | Copy the rollout; needs `--cd` ✓ (macOS, fake model). Real model ? | Tools and asks; sandbox, no per-call prompts C | §22.1 D | Nothing known |
 | **OpenCode** 1.19.6 | Starts on arm64 and x86_64 ✓. Turns: arm64, fake model ✓ | API key per provider: host → `OPENCODE_AUTH_CONTENT`, read with no file written ✓. Its OAuth providers: **K2** | `export`, then `import` on the other side ✓ (both ways). Subagent and diverged sessions ? | Tools and asks, injected by env C. Rules by autonomy, no prompts C | Each provider's own. No Claude subscription except through Claude Code D. OpenCode's paid Zen and Go bar processes "while you are not logged into the Services" D | A Claude subscription; a model served on the Mac (Ollama); a provider defined only in the Mac's config, until it is mirrored ? |
 | **Cursor** `@cursor/sdk` 1.7.0 | SDK loads, both architectures ✓. A turn ? | A user API key, the only sign-in Sideboard uses on the Mac C. It bills the person's plan and expires within a year D. Host → the runner's stdin | Sideboard's own JSONL store, one folder per chat C. Resume on another machine or path **?** | Tools and asks C. The SDK has no per-call prompt D | The acceptable use policy bars access "through automated or non-human means" ✓, though the SDK is documented for headless use D. xAI's terms: unread ? | Per-call prompts D. Chats from Cursor's CLI or app ? |
-| **Gemini CLI** 0.74.1 (ACP) | Starts ✓. Turns: arm64, fake model ✓ | **A Gemini API key or Vertex.** Google ended consumer sign-in on 2026-06-18 ✓. Host → `GEMINI_API_KEY`. Enterprise sign-in: not designed | Copy the chat file into the other side's folder for its own path ✓. Deleted after 30 days by default D | Tools and asks through ACP C. The runner answers permission requests itself by autonomy; the person is never asked, on the Mac too C | Gemini API: "for professional or business purposes, not for consumer use" D | A Google AI Pro or Ultra subscription; a first OAuth sign-in in a process with no terminal D |
-| **Copilot CLI** 1.0.129 (ACP) | Starts ✓. Turns: arm64, own-key mode, fake model ✓. ACP is a public preview D | The subscription, by a fine-grained token with only **Copilot Requests**: made once on GitHub, host → `COPILOT_GITHUB_TOKEN`, which outranks the repo token in `GH_TOKEN` D. A turn with it ? | Copy `session-state/<id>/` ✓ (own-key mode; signed in ?) | As Gemini C | One person per login; individuals' data trains GitHub's models unless opted out; no "excessive automated bulk activity". Preview terms may apply ? D | Classic tokens; `/login` and `/resume` over ACP D |
-| **Antigravity** `agy` 1.6.4 (ACP) | Starts ✓ (glibc only D). Turns: arm64, API key, fake model ✓ | A Gemini API key ✓ (host → env), or the Google subscription: `agy acp --login`, a pasted code, a file under `~/.gemini/` D. Handing that file over: **K2** | Copy the conversation's database, `brain/<id>/` and annotations ✓ (API key; Google sign-in ?) | As Gemini C | Wrapping the unmodified CLI through ACP is permitted; using its sign-in tokens outside it is barred ✓. Unattended use on a consumer sign-in: forum replies conflict D | musl Linux; desktop or IDE conversations; a first sign-in with nobody there D |
-| **Brightsy** 0.1.12 | Starts ✓. A turn ? | `brightsy login`: a browser with a `localhost` callback, no device code seen ✓ (code). The refresh token may be replaced on use ✓ (code). **K2** | Nothing to mirror: each turn is seeded from the chat's history C | **None**, on the Mac too C. It can't edit or run commands: without `--yes`, JSON mode denies them ✓ (CLI code) | Not read ? | Sideboard tools, asks and edits, as on the Mac |
+| **Copilot CLI** 1.0.129 (ACP) | Starts ✓. Turns: arm64, own-key mode, fake model ✓. ACP is a public preview D | The subscription, by a fine-grained token with only **Copilot Requests**: made once on GitHub, host → `COPILOT_GITHUB_TOKEN`, which outranks the repo token in `GH_TOKEN` D. A turn with it ? | Copy `session-state/<id>/` ✓ (own-key mode; signed in ?) | As Antigravity C | One person per login; individuals' data trains GitHub's models unless opted out; no "excessive automated bulk activity". Preview terms may apply ? D | Classic tokens; `/login` and `/resume` over ACP D |
+| **Antigravity** `agy` 1.6.4 (ACP) | Starts ✓ (glibc only D). Turns: arm64, API key, fake model ✓ | A Gemini API key ✓ (host → env), or the Google subscription: `agy acp --login`, a pasted code, a file under `~/.gemini/` D. Handing that file over: **K2** | Copy the conversation's database, `brain/<id>/` and annotations ✓ (API key; Google sign-in ?) | Tools and asks through ACP C. The runner answers permission requests itself by autonomy; the person is never asked, on the Mac too C | Wrapping the unmodified CLI through ACP is permitted; using its sign-in tokens outside it is barred ✓. Unattended use on a consumer sign-in: forum replies conflict D. With an API key, the Gemini API's terms: "for professional or business purposes, not for consumer use" D | musl Linux; desktop or IDE conversations; a first sign-in with nobody there D |
+| **Brightsy** 0.1.12 | Starts ✓. A turn ? | `brightsy login`: a browser with a `localhost` callback, no device code seen ✓ (code). The refresh token may be replaced on use ✓ (code). **K2** | Nothing to mirror: each turn is seeded from the chat's history C | **Files, shell, git and Sideboard tools, through local tools** (below). The calls with a real model ? | Not read ? | Per-call prompts (there is no terminal); resuming a session of its own |
+
+**Brightsy's local tools.** Each `brightsy chat` request carries the tool definitions in `tools`; the model chooses, the CLI runs the call in the checkout and posts the result back ✓ (CLI code, 0.1.10 and 0.1.12).
+- **Edits:** the CLI's `local_*` tools (files, search, shell, git). `--yes` approves changes, set by the chat's autonomy; without it JSON mode denies them, which is what Sideboard does today. `--mode ask` and `plan` offer read-only tools ✓ (code).
+- **Sideboard tools, asks included:** 0.1.12 also sends the tools of MCP servers listed in `~/.brightsy/mcp.json`. **0.1.10, on this Mac, does not.** In the cloud each launch has its own HOME with a `mcp.json` naming Sideboard and the person's shared servers (M2). A repo's `.brightsy/mcp.json` does not run untrusted ✓. How the Mac change wires Sideboard's tools is that worker's, and the cloud follows it.
+- **Limits** ✓ (code): a tool result is cut at 8,000 characters, and a turn stops after 32 rounds.
+- **Not verified:** a real turn that calls a tool; that a chosen `--agent`, not only `--model`, uses the tools sent; a long `ask_user` wait inside a tool call.
 
 ### 27.2 What they share
 
@@ -4677,12 +4682,12 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 
   | Format | Checked how |
   |---|---|
-  | Claude, Codex, Gemini files; Copilot's `events.jsonl` | Earlier bytes unchanged (Copilot's other files ?) |
+  | Claude and Codex files; Copilot's `events.jsonl` | Earlier bytes unchanged (Copilot's other files ?) |
   | OpenCode export | Same session id, earlier messages and parts unchanged |
   | Cursor JSONL | Earlier bytes unchanged, if the store proves append-only ? |
   | Antigravity database | **Not checkable.** The Mac does not install it; the chat goes on from the cloud turns as text (§25.2's fallback) |
 
-- **Pins and the resume test.** Every CLI is pinned in `harness-pins.ts`, and F15's CI test runs for each. The fake model server covered OpenCode, Gemini, Copilot and Antigravity here; Cursor needs an account.
+- **Pins and the resume test.** Every CLI is pinned in `harness-pins.ts`, and F15's CI test runs for each. The fake model server covered OpenCode, Copilot and Antigravity here; Cursor needs an account.
 - **Instructions and skills.** F16 takes in each harness's own global folders. Which ones was not surveyed.
 - **More to lose.** An agent can read the key or token its harness uses, and the web is open (§2.5). Each harness added to the cloud adds one. The person is told when they add it.
 
@@ -4692,10 +4697,10 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 |---|---|---|
 | H0 | Any harness in a workspace: pins and install, an isolated launch per adapter, a vault slot per credential, cloud chats accept every agent | Each CLI reports its pin in the template; each launch runs as `agent` with only its own credential (canary); a harness not yet shipped is refused with the reason |
 | H1 | OpenCode with API-key providers | A real turn on a Sprite; export and import resume both ways, subagent sessions too; a changed earlier message is refused |
-| H2 | Copilot and Gemini CLI, one ACP launch | A real turn with each credential; the session resumes both ways |
+| H2 | Copilot, the ACP launch that Antigravity reuses | A real turn with the token; the session resumes both ways |
 | H3 | Antigravity, API key first | A real turn; resume Mac to cloud; the return goes by text. Google sign-in only after K2 |
 | H4 | Cursor | **First a real-account test** that the store resumes on another machine and path; then a turn on a Sprite |
-| H5 | Brightsy, after K2 | A real turn on a Sprite, seeded from history |
+| H5 | Brightsy, with local tools, after the Mac change and K2 | A real turn on a Sprite that edits a file, runs a command, asks the person and calls another Sideboard tool; plan mode changes nothing; history seeded |
 
 **Order.** F14 and F15 (Claude and Codex) with H0, since the launch seam shapes F15. Then §26.5's order to F11. Then H1, H2, H4, H3, H5, each shippable alone. Until a harness ships, its chats are read and queued from the phone and run on the Mac. S5 covers what has shipped, and each later H slice gets the same review.
 
@@ -4707,12 +4712,11 @@ The subscription-only, no-key-fallback rule was decided for **Claude and Codex o
 
 | | Question | Recommendation |
 |---|---|---|
-| **K1** | Use keys and tokens where that is what a harness offers? Gemini CLI: API key or Vertex, billed per use. OpenCode: provider keys. Cursor: a user key, on the plan. Copilot: a token, on the plan | Yes, the same credential as the Mac. Spend limits apply |
+| **K1** | Use keys and tokens where that is what a harness offers? Antigravity: a Gemini API key, billed per use. OpenCode: provider keys. Cursor: a user key, on the plan. Copilot: a token, on the plan | Yes, the same credential as the Mac. Spend limits apply |
 | **K2** | Three sign-ins are only a renewable file (Antigravity's Google sign-in, Brightsy, OpenCode's OAuth providers). §22's rule is that a Sprite gets no refresh token. (a) The host keeps a second sign-in, refreshes it and hands over access only; (b) copy the file to the Sprite; (c) sign in on each workspace, which the person ruled out | (a) for Brightsy and OpenCode, once each CLI is shown to run without the refresh token ?. For Antigravity (a) would use its token outside the CLI, which its terms bar: use an API key, or accept (b) |
 | **K3** | Run unattended where the terms are unclear? Cursor's policy wording, and Antigravity on a consumer sign-in | Cursor: yes, a user key in the SDK is the documented way. Antigravity: API key, not the consumer sign-in |
 
 ### 27.5 Found on the way (about the Mac, not fixed here)
 
-- Gemini CLI's Google sign-in no longer serves consumer accounts ✓, and Sideboard's sign-in hint still says to run `gemini`.
 - OpenCode's docs now install **v2** (`@opencode/cli`) ✓. Sideboard installs and drives v1. v2 was not tested.
 - Cursor's CLI is renamed **Grok Build** ✓. Sideboard uses the SDK, which keeps its name.
