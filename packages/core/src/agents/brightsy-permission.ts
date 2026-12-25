@@ -1,9 +1,8 @@
 /**
  * Which Brightsy tool calls run, which wait for the person, and which are
  * refused. The prompt itself is the one Claude turns use
- * (claude-permission.ts → `permission.ask`), so plan mode, full autonomy, and
- * Allow / Deny on the Mac and phone behave the same. "Allow this MCP" allows
- * only that call: there is no session here to keep the grant.
+ * (claude-permission.ts → `permission.ask`), so plan mode, full autonomy,
+ * Allow / Deny on the Mac and phone, and "Allow this MCP" behave the same.
  *
  * Default autonomy runs file tools inside the checkout, and asks for a path
  * outside it, a credential file, or a write to settings that run later. There is
@@ -39,7 +38,16 @@ export type BrightsyToolCallInfo = {
 export type BrightsyGate =
   | { kind: 'allow' }
   | { kind: 'deny'; message: string }
-  | { kind: 'ask'; title?: string; description?: string; blockedPath?: string };
+  | {
+      kind: 'ask';
+      title?: string;
+      description?: string;
+      blockedPath?: string;
+      /** Each call asks: no "Allow this MCP", and an earlier one does not cover it. */
+      everyCall?: boolean;
+      /** What the prompt is told the arguments are, when they must not be shown whole. */
+      shownArgs?: Record<string, unknown>;
+    };
 
 const PLAN_BLOCKED = 'Plan mode is on, so this action stays blocked.';
 
@@ -56,19 +64,34 @@ const allow: BrightsyGate = { kind: 'allow' };
 function sideboardToolAsk(tool: string, args: Record<string, unknown>): BrightsyGate | null {
   // The Dev button runs what workspace files say, and those are written unasked.
   if (tool === 'run_dev_script') {
-    return { kind: 'ask', description: "This runs the workspace's Dev script, which runs code from its files." };
+    return {
+      kind: 'ask',
+      description: "This runs the workspace's Dev script, which runs code from its files.",
+      everyCall: true,
+    };
   }
   // A variable like BASH_ENV makes a later `ls` run a file, in any project or agent.
   if (tool !== 'set_env' && tool !== 'delete_env') return null;
   const key = String(args.key ?? '');
   const scope = args.scope === 'project' ? 'project' : 'account';
-  const what = tool === 'set_env' ? `${key}=${String(args.value ?? '')}` : `Delete ${key}`;
+  const value = tool === 'set_env' ? String(args.value ?? '') : '';
+  // An empty value deletes the key.
+  const what = value ? `${key} = ${maskedValue(value)}` : `Delete ${key}`;
   const reach = scope === 'account' ? 'in every project' : 'in this project';
   return {
     kind: 'ask',
     title: `Allow ${tool}: ${key} (${scope})?`,
     description: `${what}\n\nThis changes the environment of later commands and agent turns ${reach}.`,
+    everyCall: true,
+    // Values are often keys: the prompt, Needs you, and the phone get only this.
+    shownArgs: { key, scope, ...(value ? { value: maskedValue(value) } : {}) },
   };
+}
+
+/** A value's length, and its last four characters when that leaves most of it hidden. */
+export function maskedValue(value: string): string {
+  const size = `${value.length} character${value.length === 1 ? '' : 's'}`;
+  return value.length >= 16 ? `(${size}, ending ${value.slice(-4)})` : `(${size})`;
 }
 
 /** Writing these changes what git, Sideboard, an editor, or an agent runs later. */
@@ -165,9 +188,11 @@ export async function authorizeBrightsyTool(
     claudePermissionResult({
       permissionMode: opts.permissionMode,
       threadId: opts.threadId,
-      toolName: call.name,
-      toolInput: call.args,
-      mcpServer: call.mcp?.server,
+      // An `mcp__server__` name would let the chat's "Allow this MCP" answer it unasked.
+      toolName: gate.everyCall && call.mcp ? call.mcp.tool : call.name,
+      toolInput: gate.shownArgs ?? call.args,
+      // No server here keeps "Allow this MCP", and an earlier grant, off this prompt.
+      mcpServer: gate.everyCall ? undefined : call.mcp?.server,
       ...(opts.call ? { call: opts.call } : {}),
       rpc: opts.rpc ?? undefined,
       options: {
@@ -176,7 +201,7 @@ export async function authorizeBrightsyTool(
         description: gate.description,
         blockedPath: gate.blockedPath,
         // There is no session to keep a folder or command grant in: Allow / Deny only.
-        suppressAlwaysAllowRule: !call.mcp,
+        suppressAlwaysAllowRule: !call.mcp || gate.everyCall === true,
       },
     }),
   ]);

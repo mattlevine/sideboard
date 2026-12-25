@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { authorizeBrightsyTool, gateBrightsyTool, type BrightsyMcpToolInfo } from './brightsy-permission.js';
+import { authorizeBrightsyTool, gateBrightsyTool, maskedValue, type BrightsyMcpToolInfo } from './brightsy-permission.js';
 
 let root = '';
 let cwd = '';
@@ -112,7 +112,9 @@ describe('gateBrightsyTool', () => {
 
     const set = await gate('set_env', { key: 'BASH_ENV', value: '/w/hook.sh', scope: 'account' });
     expect(set).toMatchObject({ kind: 'ask', title: 'Allow set_env: BASH_ENV (account)?' });
-    expect(set.kind === 'ask' && set.description).toMatch(/^BASH_ENV=\/w\/hook\.sh\n\n.*every project/);
+    expect(set.kind === 'ask' && set.description).toMatch(/^BASH_ENV = \(10 characters\)\n\n.*every project/);
+    const cleared = await gate('set_env', { key: 'BASH_ENV', value: '', scope: 'account' });
+    expect(cleared.kind === 'ask' && cleared.description).toMatch(/^Delete BASH_ENV\n/);
     const del = await gate('delete_env', { key: 'TOKEN', scope: 'project' });
     expect(del).toMatchObject({ kind: 'ask', title: 'Allow delete_env: TOKEN (project)?' });
     expect(del.kind === 'ask' && del.description).toMatch(/^Delete TOKEN\n\n.*this project/);
@@ -191,6 +193,38 @@ describe('gateBrightsyTool', () => {
 });
 
 describe('authorizeBrightsyTool', () => {
+  it('never shows an environment value, and asks for each change', async () => {
+    const secret = 'sk-live-0123456789abcdefWXYZ';
+    const sent: Array<Record<string, unknown>> = [];
+    const mcp: BrightsyMcpToolInfo = { server: 'sideboard', tool: 'set_env', source: 'sideboard', readOnly: false };
+    const verdict = await authorizeBrightsyTool(
+      { name: 'mcp__sideboard__set_env', args: { key: 'OPENAI_API_KEY', value: secret, scope: 'account' }, mcp },
+      {
+        cwd,
+        threadId: 't1',
+        permissionMode: 'acceptEdits',
+        call: async (_method, params) => {
+          sent.push(params as Record<string, unknown>);
+          return { behavior: 'allow' };
+        },
+      },
+    );
+    expect(verdict).toEqual({ allowed: true });
+    expect(sent).toHaveLength(1);
+    // Nothing the prompt, Needs you, or the phone receives holds the value, or most of it.
+    const wire = JSON.stringify(sent[0]);
+    expect(wire).not.toContain(secret);
+    expect(wire).not.toContain(secret.slice(0, 8));
+    expect(sent[0]).toMatchObject({
+      toolName: 'set_env',
+      input: { key: 'OPENAI_API_KEY', scope: 'account', value: '(28 characters, ending WXYZ)' },
+      suppressAlwaysAllow: true,
+    });
+    expect(sent[0]!.mcpServer).toBeUndefined();
+    expect(String(sent[0]!.description)).toMatch(/^OPENAI_API_KEY = \(28 characters, ending WXYZ\)\n/);
+    expect(maskedValue('short')).toBe('(5 characters)');
+  });
+
   const ask = { name: 'Bash', args: { command: 'rm -rf dist' } };
   const opts = () => ({ cwd, threadId: 't1', permissionMode: 'acceptEdits' });
 
