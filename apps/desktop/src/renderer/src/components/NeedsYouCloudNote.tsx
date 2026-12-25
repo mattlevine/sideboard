@@ -50,7 +50,7 @@ export function NeedsYouCloudNote({ workspaceId, note, onDone }: { workspaceId: 
           Dismiss
         </button>
         {preview?.setup ? (
-          <button type="button" disabled={busy !== null || preview.problem !== null} title={preview.setup} onClick={() => decide('setup')}>
+          <button type="button" disabled={busy !== null || preview.problem !== null} onClick={() => decide('setup')}>
             {busy === 'setup' ? 'Starting…' : 'Run setup'}
           </button>
         ) : null}
@@ -78,8 +78,14 @@ export function NoteDetails({ note, preview }: { note: CloudNote; preview: NoteP
           <div className="settings-hint">
             In {preview.target.title} · {note.branch} at {preview.commit}. It runs the branch’s code on this Mac.
           </div>
+          {preview.setup ? (
+            <>
+              <div className="settings-hint">Run setup runs this first, if you tap it:</div>
+              <pre className="cloud-ask-detail">{preview.setup}</pre>
+            </>
+          ) : null}
           {preview.held.length ? (
-            <div className="settings-hint">The branch also changes {preview.held.join(', ')}. Those are not brought into the checkout.</div>
+            <div className="settings-hint">The branch also changes {preview.held.join(', ')}. Those are not brought into the checkout, and commits there leave the branch’s versions alone.</div>
           ) : null}
           {preview.problem ? <div className="settings-hint">{preview.problem}</div> : null}
         </>

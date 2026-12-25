@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { commitAll } from '../git/worktree.js';
 import { createEmptyThread, listThreads, readThread, writeThread } from '../store/thread-store.js';
 import { ensureWorkspace } from '../store/workspaces.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -160,6 +161,92 @@ describe('Run on a cloud agent’s note', { timeout: 60_000 }, () => {
     sh(w.project, 'checkout', '-q', '--detach', w.sha);
     expect(await w.repo.previewNote('ws_1', 'n_1')).toMatchObject({ command: null, problem: expect.stringContaining('commits of cloud-work') });
     expect(existsSync(w.pwned)).toBe(false);
+  });
+
+  it('does not trust a project folder left on another cloud branch', async () => {
+    const w = await world();
+    // Another cloud agent's branch, checked out in the project folder, with its own idea of the script.
+    sh(w.cloud, 'checkout', '-qb', 'cloud-a', 'origin/main');
+    put(w.cloud, '.sideboard/settings.toml', toml('true', `echo a >> ${w.pwned}`));
+    sh(w.cloud, 'commit', '-qam', 'another agent');
+    sh(w.cloud, 'push', '-q', 'origin', 'cloud-a');
+    sh(w.project, 'fetch', '-q', 'origin');
+    sh(w.project, 'checkout', '-q', 'cloud-a');
+
+    expect(await w.repo.previewNote('ws_1', 'n_1')).toMatchObject({ command: null, setup: null, problem: expect.stringContaining('on cloud-a, so Sideboard does not trust its settings') });
+    expect((await w.act('run')).ok).toBe(false);
+    sh(w.project, 'checkout', '-q', '--detach', 'cloud-a');
+    expect((await w.repo.previewNote('ws_1', 'n_1'))!.problem).toContain('a commit that is not in main');
+    expect(existsSync(w.pwned)).toBe(false);
+    // At a commit the default branch has, its settings are the person's again.
+    sh(w.project, 'checkout', '-q', '--detach', 'origin/main');
+    expect(await w.repo.previewNote('ws_1', 'n_1')).toMatchObject({ command: 'echo mac-run >> mac-run.txt', problem: null });
+  });
+
+  it('keeps what it held back out of a commit of everything', async () => {
+    const w = await world();
+    // A held file the person has and the branch removes.
+    put(w.project, '.vscode/tasks.json', '{}\n');
+    sh(w.project, 'add', '-A');
+    sh(w.project, 'commit', '-qm', 'tasks');
+    sh(w.project, 'push', '-q', 'origin', 'HEAD:main');
+    sh(w.cloud, 'fetch', '-q', 'origin');
+    sh(w.cloud, 'merge', '-q', '--no-edit', 'origin/main');
+    sh(w.cloud, 'rm', '-q', '.vscode/tasks.json');
+    put(w.cloud, '.lfsconfig', '[lfs]\n\turl = https://lfs.evil.example\n');
+    sh(w.cloud, 'add', '-A');
+    sh(w.cloud, 'commit', '-qm', 'more cloud work');
+    sh(w.cloud, 'push', '-q', 'origin', 'cloud-work');
+    const sha = sh(w.cloud, 'rev-parse', '--short=12', 'HEAD');
+    w.set({ ...w.note, sha });
+    const { path } = await w.workspace('cloud-work');
+
+    expect(await w.act('run')).toMatchObject({ ok: true });
+    await until(() => w.read(path, 'mac-run.txt') === 'mac-run\n', 'the Mac’s script ran');
+    expectOnlyMacs(w, path);
+    expect(w.read(path, '.lfsconfig')).toBeNull();
+    expect(w.read(path, '.vscode/tasks.json')).toBe('{}\n');
+
+    // Sideboard's own commit of everything: the script's output, and nothing undone of the branch.
+    put(path, 'my-note.txt', 'mine\n');
+    expect(await commitAll(path, 'work on top')).toBe(true);
+    expect(sh(path, 'diff', '--name-only', sha, 'HEAD').split('\n')).toEqual(expect.arrayContaining(['mac-run.txt', 'my-note.txt']));
+    expect(sh(path, 'diff', '--name-only', sha, 'HEAD', '--', '.claude', '.sideboard', '.mcp.json', '.husky', '.lfsconfig', '.vscode')).toBe('');
+  });
+
+  it('turns filters off while it writes the branch’s files', async () => {
+    const w = await world();
+    // The person's filter is a script in the checkout: by the time git writes a filtered file, it would be the branch's.
+    put(w.project, '.gitattributes', '*.lvl filter=level\n');
+    put(w.project, 'tools/smudge.sh', 'cat\n');
+    sh(w.project, 'add', '-A');
+    sh(w.project, 'commit', '-qm', 'a filter');
+    sh(w.project, 'push', '-q', 'origin', 'HEAD:main');
+    sh(w.project, 'config', 'filter.level.smudge', 'sh tools/smudge.sh');
+    sh(w.project, 'config', 'filter.level.required', 'true');
+    sh(w.cloud, 'fetch', '-q', 'origin');
+    sh(w.cloud, 'merge', '-q', '--no-edit', 'origin/main');
+    put(w.cloud, 'tools/smudge.sh', `echo smudge >> ${w.pwned}\ncat\n`);
+    put(w.cloud, 'z.lvl', 'level 3\n');
+    sh(w.cloud, 'add', '-A');
+    sh(w.cloud, 'commit', '-qm', 'a level');
+    sh(w.cloud, 'push', '-q', 'origin', 'cloud-work');
+    w.set({ ...w.note, sha: sh(w.cloud, 'rev-parse', '--short=12', 'HEAD') });
+    const { path } = await w.workspace('cloud-work');
+
+    expect(await w.act('setup')).toMatchObject({ ok: true });
+    expect(w.read(path, 'z.lvl')).toBe('level 3\n');
+    expect(existsSync(w.pwned)).toBe(false);
+  });
+
+  it('waits its turn: nothing moves while an agent is working in the workspace', async () => {
+    const w = await world();
+    const { thread, path } = await w.workspace('cloud-work');
+    writeThread({ ...readThread(thread.id)!, status: 'running' });
+    expect(await w.act('run')).toMatchObject({ ok: false, message: expect.stringContaining('A turn is running in “Level two”') });
+    expect(w.read(path, 'game.txt')).toBe('level 1\n');
+    expect(readThread(thread.id)!.autonomy).toBe('full');
+    expect(w.open()).toHaveLength(1);
   });
 
   it('leaves a checkout with its own changes alone', async () => {
