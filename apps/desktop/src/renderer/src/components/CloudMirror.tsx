@@ -24,7 +24,7 @@ export function mirrorStatusText(view: Pick<CloudMirrorView, 'stopping' | 'chats
 export function mirrorProjectsText(view: Pick<CloudMirrorView, 'on' | 'projects'>): string {
   const names = view.projects.filter((p) => !p.kept && (view.on ? p.reached : p.github)).map((p) => p.name);
   if (view.on) return names.length ? `Copied to your cloud: ${names.join(', ')}.` : 'No project is being copied yet.';
-  return names.length ? `Start copying sends the open chats of those of these your GitHub App reaches: ${names.join(', ')}.` : 'No project would be copied: none left has a GitHub remote.';
+  return names.length ? `Start copying sends the open chats of these projects, if your GitHub App reaches them: ${names.join(', ')}.` : 'No project would be copied: none left has a GitHub remote.';
 }
 
 /**

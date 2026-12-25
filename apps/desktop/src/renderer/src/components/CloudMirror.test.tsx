@@ -39,7 +39,7 @@ describe('Settings → Cloud → Your chats', () => {
     expect(container.textContent).toContain(MIRROR_NOTICE);
     expect(container.textContent).toContain('Nothing has been sent.');
     // Every project that could go: the host has not been asked which it reaches.
-    expect(container.textContent).toContain('your GitHub App reaches: app, site.');
+    expect(container.textContent).toContain('if your GitHub App reaches them: app, site.');
     expect(setCloudMirror).not.toHaveBeenCalled();
 
     const keep = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
