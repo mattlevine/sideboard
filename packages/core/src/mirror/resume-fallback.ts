@@ -1,5 +1,6 @@
 import type { TurnCommand } from '../agents/types.js';
 import { buildSessionSeed } from '../composer/context-compact.js';
+import { RESUME_NOTE_PREFIX } from '../threads/injected-notices.js';
 import type { ThreadMessage } from '../types/thread.js';
 import type { MirrorHarness } from './session-files.js';
 
@@ -104,9 +105,12 @@ export async function runWithResumeFallback(o: {
     run: retry,
     sessionId: sessionIdFromOutput(o.harness, retry.stdout),
     resumed: false,
-    note: `Sideboard could not resume this chat's earlier session (${failure}). It started a new session from the chat's history instead.`,
+    note: resumeNoteText(failure),
   };
 }
+
+/** What the chat says when a resume failed and a new session took the turn. `failure` is the CLI's own line. */
+export const resumeNoteText = (failure: string): string => `${RESUME_NOTE_PREFIX}${failure}). It started a new session from the chat's history instead.`;
 
 /** The note as a message in the chat, as Sideboard's other notices are. */
 export const resumeNoteMessage = (note: string, now: Date = new Date()): ThreadMessage => ({ role: 'agent', text: note, ts: now.toISOString() });

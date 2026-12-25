@@ -31,6 +31,14 @@ export function isQuotaFailoverNote(text: string): boolean {
   );
 }
 
+/** Opens the note a failed resume leaves (`resumeNoteText`, mirror/resume-fallback.ts). */
+export const RESUME_NOTE_PREFIX = "Sideboard could not resume this chat's earlier session (";
+
+/** The note saying a new session took over from a session that would not resume. Not the agent's reply. */
+export function isResumeNote(text: string): boolean {
+  return text.trim().startsWith(RESUME_NOTE_PREFIX);
+}
+
 /**
  * Agent-role transcript rows that are not a harness turn. Cost coverage must
  * not treat them as a missing `costUsd`.
@@ -39,7 +47,7 @@ export function isNonTurnAgentText(text: string | undefined, origin?: string): b
   if (origin === 'continue') return true;
   const t = text?.trim() ?? '';
   if (!t) return false;
-  return isInjectedNoticeText(t) || isInternalAgentStatusText(t) || isQuotaFailoverNote(t);
+  return isInjectedNoticeText(t) || isInternalAgentStatusText(t) || isQuotaFailoverNote(t) || isResumeNote(t);
 }
 
 /**
@@ -73,6 +81,7 @@ export function lastAgentReply<T extends { role: string; text: string; origin?: 
     if (isInjectedNoticeText(m.text)) continue;
     if (m.origin === 'continue') continue;
     if (isInternalAgentStatusText(m.text)) continue;
+    if (isResumeNote(m.text)) continue;
     return m;
   }
   return undefined;
