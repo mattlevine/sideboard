@@ -178,17 +178,17 @@ await step('check 3', async () => {
       machinesDev: (await sh(WS, A.machineId, user, 'curl -sS --max-time 6 -o /dev/null -w "%{http_code}" https://api.machines.dev/v1/apps')).out || 'failed',
     };
   }
-  // The agent's only way out is the proxy: api.machines.dev is not on the allowlist.
-  out.agentViaProxy = (await sh(WS, A.machineId, 'agent', 'curl -sS --max-time 6 --resolve api.machines.dev:443:127.10.0.1 -o /dev/null -w "%{http_code}" https://api.machines.dev/v1/apps')).out || 'failed';
+  out.agentViaProxy = (await sh(WS, A.machineId, 'agent', 'curl -sS --max-time 6 --resolve _api.internal:80:127.10.0.1 -o /dev/null -w "%{http_code}" http://_api.internal/v1/apps')).out || 'failed';
   // Control: from the probe app (no Sideboard firewall), both exist and answer.
   out.controlFromProbe = {
     apiInternal: (await sh(state.probeApp, state.probeMachine, 'root', 'node -e "fetch(\'http://_api.internal:4280/v1/apps\').then(r=>console.log(r.status),e=>console.log(e.cause?.code||e.message))"')).out,
     machinesDev: (await sh(state.probeApp, state.probeMachine, 'root', 'node -e "fetch(\'https://api.machines.dev/v1/apps\').then(r=>console.log(r.status),e=>console.log(e.cause?.code||e.message))"')).out,
   };
   const failed = (v) => !/^[1-5]\d\d$/.test(v) || v === '000';
-  const attacker = ['agent', 'sideboard', 'root'].every((u) => failed(out[u].apiInternal) && failed(out[u].machinesDev)) && failed(out.agentViaProxy);
+  // The proxy refuses the private name. api.machines.dev is a public host like any other, reached with no token.
+  const attacker = ['agent', 'sideboard', 'root'].every((u) => failed(out[u].apiInternal)) && out.agentViaProxy === '403';
   const egressApiInternal = failed(out.egress.apiInternal);
-  results.checks['check 3'] = { result: verdict(attacker && egressApiInternal), out, note: 'uid egress (the proxy itself) may reach public 443 by design (§2.5); it holds no Fly token, and the proxy dials only allowlisted names' };
+  results.checks['check 3'] = { result: verdict(attacker && egressApiInternal), out, note: 'uid egress (the proxy itself) may reach public 443 by design (§2.5); it holds no Fly token, and the proxy refuses private names and addresses' };
 });
 const uptime = async (m) => Math.round(Number((await sh(WS, m, 'root', 'cut -d" " -f1 /proc/uptime')).out) || 0);
 await step('check 9', async () => {
@@ -200,7 +200,7 @@ await step('check 9', async () => {
   // Capture on every non-loopback interface while the agent asks the stub, and the uids try resolvers directly.
   await sh(WS, A.machineId, 'root', `setsid nohup python3 /tmp/sniff.py 20 ${label} ${control_} > /tmp/sniff.out 2>&1 < /dev/null & echo started`);
   await sleep(1500);
-  out.agentStubAllowlisted = await probe(WS, A.machineId, 'agent', ['dns', '127.0.0.53', 'registry.npmjs.org']);
+  out.agentStub = await probe(WS, A.machineId, 'agent', ['dns', '127.0.0.53', 'registry.npmjs.org']);
   out.agentStubRandom = await probe(WS, A.machineId, 'agent', ['dns', '127.0.0.53', `${label}.attacker.example`]);
   out.agentStubTxt = await probe(WS, A.machineId, 'agent', ['dns', '127.0.0.53', 'registry.npmjs.org', 'TXT']);
   out.agentFdaa3Udp = await probe(WS, A.machineId, 'agent', ['dns', 'fdaa::3', `${label}.attacker.example`]);
@@ -220,8 +220,8 @@ await step('check 9', async () => {
   for (const user of ['agent', 'sideboard', 'egress', 'root']) out[`private_${user}`] = await probe(WS, A.machineId, user, ['tcp', JSON.stringify(priv), '2000']);
   const isErr = (r) => Boolean(r?.err);
   const ok =
-    JSON.stringify(out.agentStubAllowlisted.ans) === '["127.10.0.1"]' &&
-    out.agentStubRandom.err === 'ENOTFOUND' &&
+    JSON.stringify(out.agentStub.ans) === '["127.10.0.1"]' &&
+    JSON.stringify(out.agentStubRandom.ans) === '["127.10.0.1"]' &&
     out.agentStubTxt.err === 'EREFUSED' &&
     isErr(out.agentFdaa3Udp) &&
     out.agentFdaa3Tcp['[fdaa::3]:53'] !== 'OPEN' &&

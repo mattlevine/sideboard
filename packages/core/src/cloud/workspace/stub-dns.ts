@@ -1,26 +1,25 @@
 import dgram from 'node:dgram';
 import net from 'node:net';
-import { allowed, SENTINEL_V4 } from './egress-policy.js';
+import { SENTINEL_V4 } from './egress-policy.js';
 
 /**
  * The stub resolver uid `agent` uses (docs/system/self-hosted-cloud.md §2.5),
  * run by uid `egress` on 127.0.0.53:53, UDP and TCP.
  *
- * - An A query for an allowlisted name gets one answer: the sentinel
- *   127.10.0.1, where the transparent proxy listens.
- * - An AAAA query for an allowlisted name gets an empty answer.
- * - Any other name gets NXDOMAIN; any other record type is REFUSED.
- * - It never forwards a query, so a name chosen by an attacker never leaves
- *   the machine (no DNS tunnelling). Every query is reported to `onQuery`.
+ * - Every A query gets one answer: the sentinel 127.10.0.1, where the
+ *   transparent proxy listens. The proxy decides which names it connects to.
+ * - Every AAAA query gets an empty answer.
+ * - Any other record type is REFUSED.
+ * - It never forwards a query. Every query is reported to `onQuery`.
  *
- * With `mode: 'full'` (S4 only, §2.5) every name gets the sentinel.
+ * A name an attacker chose does leave the machine, when the proxy resolves it
+ * for a connection.
  */
 
-export type DnsDecision = { name: string; type: number; answer: 'sentinel' | 'empty' | 'nxdomain' | 'refused' | 'malformed' };
+export type DnsDecision = { name: string; type: number; answer: 'sentinel' | 'empty' | 'refused' | 'malformed' };
 
 const TYPE_A = 1;
 const TYPE_AAAA = 28;
-const RCODE_NXDOMAIN = 3;
 const RCODE_REFUSED = 5;
 const RCODE_FORMERR = 1;
 
@@ -73,12 +72,10 @@ function respond(msg: Buffer, q: Query | null, rcode: number, answerV4: string |
 }
 
 /** The answer for one query, as bytes, and what was decided. */
-export function answerQuery(msg: Buffer, list: readonly string[], mode: 'allowlist' | 'full' = 'allowlist'): { reply: Buffer; decision: DnsDecision } {
+export function answerQuery(msg: Buffer): { reply: Buffer; decision: DnsDecision } {
   const q = parseQuery(msg);
   if (!q || q.cls !== 1) return { reply: respond(msg, q, RCODE_FORMERR, null), decision: { name: q?.name ?? '', type: q?.type ?? 0, answer: 'malformed' } };
-  const ok = mode === 'full' || allowed(list, q.name);
   if (q.type !== TYPE_A && q.type !== TYPE_AAAA) return { reply: respond(msg, q, RCODE_REFUSED, null), decision: { name: q.name, type: q.type, answer: 'refused' } };
-  if (!ok) return { reply: respond(msg, q, RCODE_NXDOMAIN, null), decision: { name: q.name, type: q.type, answer: 'nxdomain' } };
   if (q.type === TYPE_AAAA) return { reply: respond(msg, q, 0, null), decision: { name: q.name, type: q.type, answer: 'empty' } };
   return { reply: respond(msg, q, 0, SENTINEL_V4), decision: { name: q.name, type: q.type, answer: 'sentinel' } };
 }
@@ -89,14 +86,12 @@ export async function startStubDns(opts: {
   host: string;
   /** 53 on Fly. 0: any free port, the same one for UDP and TCP. */
   port: number;
-  allow: () => readonly string[];
-  mode?: 'allowlist' | 'full';
   onQuery?: (d: DnsDecision) => void;
   /** Tests: the port to try next when `port` is 0 (default 0: the system's choice for UDP, which TCP then takes). */
   pickPort?: () => number;
 }): Promise<StubDns> {
   const onUdp = (udp: dgram.Socket) => (msg: Buffer, rinfo: dgram.RemoteInfo) => {
-    const { reply, decision } = answerQuery(msg, opts.allow(), opts.mode);
+    const { reply, decision } = answerQuery(msg);
     opts.onQuery?.(decision);
     udp.send(reply, rinfo.port, rinfo.address);
   };
@@ -108,7 +103,7 @@ export async function startStubDns(opts: {
       if (buf.length > 2 + 512) return void sock.destroy();
       while (buf.length >= 2 && buf.length >= 2 + buf.readUInt16BE(0)) {
         const len = buf.readUInt16BE(0);
-        const { reply, decision } = answerQuery(buf.subarray(2, 2 + len), opts.allow(), opts.mode);
+        const { reply, decision } = answerQuery(buf.subarray(2, 2 + len));
         opts.onQuery?.(decision);
         const out = Buffer.alloc(2);
         out.writeUInt16BE(reply.length, 0);

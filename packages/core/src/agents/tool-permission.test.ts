@@ -123,4 +123,20 @@ describe('askToolPermission', () => {
     denyPendingToolPermissions('t1');
     await expect(pending).resolves.toMatchObject({ behavior: 'deny' });
   });
+
+  it('takes a prompt down, denied, when its asker stops listening', async () => {
+    const cleared: string[] = [];
+    setToolPermissionPublisher({ ...publisher, clear: (_t, id) => cleared.push(id) });
+    const gone = new AbortController();
+    const first = askToolPermission({ threadId: 't1', toolName: 'set_env' }, gone.signal);
+    const second = askToolPermission({ threadId: 't1', toolName: 'Edit', blockedPath: '/tmp/a.md' });
+    expect(shown).toHaveLength(1);
+    gone.abort();
+    await expect(first).resolves.toMatchObject({ behavior: 'deny' });
+    // The next prompt in the chat comes up.
+    expect(shown).toHaveLength(2);
+    expect(answerToolPermission(shown[1]!.id, 'allow')).toBe(true);
+    await expect(second).resolves.toMatchObject({ behavior: 'allow' });
+    expect(cleared).toEqual([shown[1]!.id]);
+  });
 });

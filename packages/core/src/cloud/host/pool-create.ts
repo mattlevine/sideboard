@@ -3,7 +3,6 @@ import { toB64url } from '../encoding.js';
 import { LABELS, WORKSPACE_SIZES, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { FlyMachine } from '../fly/fly-api.js';
 import { cloudHarnessRefusal } from '../harnesses.js';
-import { buildAllowlist } from '../workspace/egress-policy.js';
 import { isWorkspaceId, STACK_PROTOCOL, WORKSPACE_PATHS, type WorkspaceBoot } from '../workspace/wire.js';
 import { newMachineToken } from './launch-bearers.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -138,7 +137,6 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       // A project with no connector of its own still reaches the stack-wide ones (`''`, SP-d).
       ...((pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
       stackProtocol: STACK_PROTOCOL,
-      egressAllow: buildAllowlist(spec.harness, pool.config.egressAllow),
       harness: spec.harness,
     };
     const guest = WORKSPACE_SIZES[size as WorkspaceSize];

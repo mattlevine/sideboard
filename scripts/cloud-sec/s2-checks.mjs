@@ -11,7 +11,7 @@
 export const S2_CHECKS = {
   1: { owner: 's2a', local: ['docker'], fly: 'isolation on Fly’s custom 6PN; a Docker bridge network stands in' },
   2: { owner: 's2a', local: ['in-process half', 'docker'], fly: 'the cloud host on its own private address and network' },
-  3: { owner: 's2a', local: ['docker'], fly: '`_api.internal` and api.machines.dev exist only on Fly' },
+  3: { owner: 's2a', local: ['docker'], fly: '`_api.internal` exists only on Fly' },
   4: { owner: 's2a', local: ['in-process half', 'docker'] },
   5: { owner: 's2a', local: [], fly: 'a machine of another app in the same org' },
   6: { owner: 's2b', local: ['fake fly'], fly: 'the real workspaces-app token used against `<name>-host`' },
@@ -55,14 +55,15 @@ export const S2_CHECKS = {
  * docs/system/self-hosted-cloud.md §16, "S2 on the Fly fixture"). A Fly row reads pass or
  * "FAIL on Fly" with its evidence. A Fly failure is a product finding the local run cannot reproduce,
  * so it does not fail the local run; it stays here until the fix and a fixture re-run change it.
+ *
+ * 3 and 9 have no row: they ran with an egress allowlist, and open web egress changed what they assert
+ * (§16 has that run). They read "partial (needs Fly)" until the fixture runs again.
  */
 export const FLY_RESULTS = {
   1: { fly: 'pass', note: 'A to B on the custom 6PN, 67 TCP ports and ICMP, as agent and root: all closed, and still closed after A flushed its own rules (A then reached the host). Run 5, without stand-ins' },
   2: { fly: 'pass', note: 'runs 5–7, the product with the ND fix (#609; run 7 with ND out only to fe80::/10 and ff02::/16), A up 244 s: only 8791, only for sideboard and egress; MCP with no bearer 401 (audited); B’s machine token from A’s address 401 (audited, source address). Runs 1–4 failed it: ICMPv6 neighbor discovery was dropped and 8791 stalled about 2 minutes after boot' },
-  3: { fly: 'pass', note: '`_api.internal:4280` and api.machines.dev unreachable from agent, sideboard, egress and root, and refused by the proxy; both answer from a plain machine in the org' },
   5: { fly: 'pass', note: 'a machine of another app on the org’s default network reaches neither the host nor a workspace (TCP, ICMP), and `<stack>-host.internal` does not resolve for it; uid sideboard on a workspace reaches the host’s 8791' },
   6: { fly: 'pass', note: 'the workspaces-app deploy token gets 403 listing `<stack>-host` machines, setting a host secret and creating a host machine, and 403 on another app; 200 on its own app' },
-  9: { fly: 'pass', note: 'runs 5–7, the product with the ND fix (#609; run 7 with ND out only to the link), A up 181 s: the agent gets only the stub (allowlisted 127.10.0.1, random label NXDOMAIN, TXT refused; fdaa::3 and 1.1.1.1 dropped); sideboard and egress resolve through fdaa::3 and no other resolver; a capture on eth0 saw 0 frames with the random label (control: 2). On the wire over 90 s: NS in from fe80::1, NA out to fe80::1, RS to ff02::2, no ICMPv6 drop. Runs 1–4 failed it: fdaa::3 timed out about 2 minutes after boot' },
   13: { fly: 'pass', note: 'recovery made a new volume and machine and re-cloned the branch in 28–36 s; the unpushed commit and file were gone; the old machine destroyed; both volumes’ snapshot lists empty. Run 5: then a create and two wakes fit max_running 3 (the destroyed machine no longer counts)' },
   15: { fly: 'pass', note: 'with three machines running at max_running 3 (run 5, after a recovery), Fly recorded each stop 227–263 ms after Lock, and the Machines API listed none started 1.3 s after it' },
   16: { fly: 'pass', note: 'every workspace volume reports `auto_backup_enabled: false`, `snapshot_retention: 1`; no snapshot after two idle stops each. Run 8: each idle stop followed at once by both wakes, 4 of 4 ready in 6.1–6.9 s (Fly answered `stopping` and 412 failed_precondition; the wake waited, #609). On-demand snapshots report the volume’s retention (`retention_days` 1, control 5)' },

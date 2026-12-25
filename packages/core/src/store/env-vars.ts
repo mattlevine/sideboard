@@ -130,21 +130,19 @@ export function saveEnvironmentPatch(patch: Record<string, string | null | undef
   return updateAppEnvironment(patch, owners);
 }
 
-export function setEnvVar(input: {
-  key: string;
-  value: string;
-  scope: EnvScope;
-  projectName?: string | null;
-}): { key: string; scope: EnvScope; prefix?: string; project?: string } {
-  const value = input.value;
-  const workspaces = listWorkspaces();
-  withRecordedOwners(undefined, workspaces);
+/**
+ * The key `setEnvVar` would store, after every check it makes, without
+ * writing: `set_env` asks the person only for a write that will succeed.
+ * `repo` is the owner of a project key that gets a value.
+ */
+export function checkEnvWrite(
+  input: { key: string; value: string; scope: EnvScope; projectName?: string | null },
+  workspaces = listWorkspaces(),
+): { key: string; prefix?: string; project?: string; repo?: string } {
+  const blank = input.value.trim() === '';
   if (input.scope === 'account') {
     const key = assertEnvKey(input.key);
-    if (value.trim() === '') {
-      updateAppEnvironment({ [key]: null });
-      return { key, scope: 'account' };
-    }
+    if (blank) return { key };
     const hit = envKeyOwner(envPrefixOwners(workspaces), key);
     if (hit) {
       const names = [...new Set(hit.repos.map((r) => `"${r.name}"`))].join(', ');
@@ -152,20 +150,29 @@ export function setEnvVar(input: {
         `${key} starts with ${hit.prefix}, the env prefix of project ${names}. Use scope=project for that project, or a name that does not start with ${hit.prefix}.`,
       );
     }
-    updateAppEnvironment({ [key]: value }, { [key]: null });
-    return { key, scope: 'account' };
+    return { key };
   }
   const project = input.projectName?.trim();
   if (!project) throw new Error('Project name required for scope=project.');
   const prefix = projectEnvPrefix(project);
   const key = qualifyProjectEnvKey(prefix, input.key);
-  if (value.trim() === '') {
-    updateAppEnvironment({ [key]: null });
-  } else {
-    const repo = assertKeyResolvesTo(key, project, envPrefixOwners(workspaces));
-    updateAppEnvironment({ [key]: value }, { [key]: { repo } });
-  }
-  return { key, scope: 'project', prefix, project };
+  if (blank) return { key, prefix, project };
+  return { key, prefix, project, repo: assertKeyResolvesTo(key, project, envPrefixOwners(workspaces)) };
+}
+
+export function setEnvVar(input: {
+  key: string;
+  value: string;
+  scope: EnvScope;
+  projectName?: string | null;
+}): { key: string; scope: EnvScope; prefix?: string; project?: string } {
+  const workspaces = listWorkspaces();
+  withRecordedOwners(undefined, workspaces);
+  const { key, prefix, project, repo } = checkEnvWrite(input, workspaces);
+  if (input.value.trim() === '') updateAppEnvironment({ [key]: null });
+  // An account key is shared; a project key's owner is its repo.
+  else updateAppEnvironment({ [key]: input.value }, { [key]: repo ? { repo } : null });
+  return input.scope === 'account' ? { key, scope: 'account' } : { key, scope: 'project', prefix, project };
 }
 
 export function deleteEnvVar(input: {

@@ -5,7 +5,7 @@ import { isIP, type LookupFunction } from 'node:net';
 import { Readable } from 'node:stream';
 import type { SignInAddresses } from '../integrations/mcp-oauth-secure.js';
 import type { CloudMcpServerValue } from './mcp-item.js';
-import { isForbiddenAddress } from './workspace/egress-policy.js';
+import { isForbiddenAddress, PRIVATE_SUFFIXES } from './workspace/egress-policy.js';
 
 /**
  * Which MCP servers can run in the cloud
@@ -17,9 +17,6 @@ import { isForbiddenAddress } from './workspace/egress-policy.js';
  * refuses one: at push, when it reads its vault, and again for the address
  * each connection actually resolves to (a public name can point anywhere).
  */
-
-/** Name suffixes that only a local resolver answers. */
-const PRIVATE_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa', '.lan'];
 
 let testExempt: ReadonlySet<string> = new Set();
 

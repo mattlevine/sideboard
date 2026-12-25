@@ -142,7 +142,7 @@ describe.skipIf(!RUN)('workspace firewall over IPv6: neighbor discovery, and not
     // stand-in is reached at its link-local address, so every ND exchange is with a link-local neighbor, as on Fly.
     const hostLl = await linkLocal(listener);
 
-    const boot: WorkspaceBoot = { workspaceId: `ws_v6${id}xxxx`, project: '/a', repo: '', branch: 'main', hostAddress: hostLl, hostPort: PORT, stackProtocol: STACK_PROTOCOL, egressAllow: [], harness: 'command' };
+    const boot: WorkspaceBoot = { workspaceId: `ws_v6${id}xxxx`, project: '/a', repo: '', branch: 'main', hostAddress: hostLl, hostPort: PORT, stackProtocol: STACK_PROTOCOL, harness: 'command' };
     writeFileSync(join(dir, 'host.pub'), `${generateSigningKeyPair().publicKey}\n`);
     writeFileSync(join(dir, 'machine-token'), `${newMachineToken().token}\n`);
     writeFileSync(join(dir, 'workspace.json'), JSON.stringify(boot));

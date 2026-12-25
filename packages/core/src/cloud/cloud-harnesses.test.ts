@@ -11,7 +11,6 @@ import { CLOUD_HARNESS_IDS, CLOUD_HARNESSES, cloudHarnessRefusal, foreignCredent
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { startWorkspaces } from './testing/workspace-stack.js';
-import { buildAllowlist } from './workspace/egress-policy.js';
 import { harnessEnv } from './workspace/harness-launch.js';
 import type { AgentSpawner } from './workspace/workspace-host.js';
 
@@ -74,13 +73,6 @@ describe('H0: the harness registry', () => {
     expect(foreignCredentialNames('codex').has('ANTHROPIC_API_KEY')).toBe(false);
     expect(foreignCredentialNames('codex').has('CLAUDE_CODE_OAUTH_TOKEN')).toBe(true);
     expect(foreignCredentialNames('claude').has('CODEX_API_KEY')).toBe(true);
-  });
-
-  it('the egress allowlist takes each harness’s own API host, and a harness that has not shipped adds none', () => {
-    expect(buildAllowlist('claude')).toContain('api.anthropic.com');
-    expect(buildAllowlist('claude')).not.toContain('api.openai.com');
-    expect(buildAllowlist('codex')).toContain('api.openai.com');
-    for (const id of CLOUD_HARNESS_IDS.filter((x) => !SHIPPED_HARNESSES.has(x))) expect(buildAllowlist(id)).toEqual(buildAllowlist('command'));
   });
 });
 
@@ -164,7 +156,10 @@ describe('H0: a launch holds only its own credential (canary)', { timeout: 60_00
     for (const [key, value] of Object.entries(values)) {
       const [owner, name] = key.split(':') as [CloudHarnessId, string];
       // Claude with a subscription token sends no API key (§22.5); that rule predates H0 and wins over the slot.
-      if (owner === id) id === 'claude' && name !== 'CLAUDE_CODE_OAUTH_TOKEN' ? undefined : expect(whole, `${id} has ${name}`).toContain(value);
+      // Two rules that predate H0 win over the slot: Claude with a subscription token sends no API key (§22.5), and a name
+      // that reads as a GitHub token is withheld (S4, §2.5), which COPILOT_GITHUB_TOKEN does: H2 has to settle that.
+      const withheld = (id === 'claude' && name !== 'CLAUDE_CODE_OAUTH_TOKEN') || name === 'COPILOT_GITHUB_TOKEN';
+      if (owner === id) withheld ? expect(whole, `${id} must not hold ${name}`).not.toContain(value) : expect(whole, `${id} has ${name}`).toContain(value);
       else expect(whole, `${id} must not hold ${owner}’s ${name}`).not.toContain(value);
     }
     // What a project sets for itself is still there.
@@ -228,7 +223,7 @@ describe('H0: creating a workspace for a harness', { timeout: 60_000 }, () => {
     const row = stack.host.machines.byWorkspace(made.workspaceId!)!;
     expect(row.harness).toBe('codex');
     const config = p.fly.machineConfig(row.machineId)!;
-    expect(JSON.parse(config.files.find((f) => f.guestPath.endsWith('workspace.json'))!.rawValue)).toMatchObject({ harness: 'codex', egressAllow: expect.arrayContaining(['api.openai.com']) });
+    expect(JSON.parse(config.files.find((f) => f.guestPath.endsWith('workspace.json'))!.rawValue)).toMatchObject({ harness: 'codex' });
     expect(config.metadata[LABELS.harness]).toBe('codex');
     // A recovered workspace is the same harness, not Claude.
     const fresh = await p.pool.recreate(made.workspaceId!);

@@ -1,6 +1,7 @@
 import type { AgentEvent, MessagePart, ThreadMessage } from '../types/thread.js';
 import { retractText, withEventParentId, withEventsParentId } from './event-parts.js';
 import { clipToolResultForStore } from './error-detail.js';
+import { maskEnvToolUseEvent } from './env-mask.js';
 
 function asRecord(input: unknown): Record<string, unknown> | undefined {
   if (input && typeof input === 'object' && !Array.isArray(input)) {
@@ -892,7 +893,9 @@ function withCompactFinish(
   return ensureCompactTool(markRunningCompactDone(parts, parentId), parentId);
 }
 
-export function applyAgentEvent(parts: MessagePart[], event: AgentEvent): MessagePart[] {
+export function applyAgentEvent(parts: MessagePart[], rawEvent: AgentEvent): MessagePart[] {
+  // Every stored and streamed tool card comes through here: no env value in it.
+  const event = maskEnvToolUseEvent(rawEvent);
   if (event.type === 'text_retract') return retractText(parts, event.data);
 
   if (event.type === 'stdout') {

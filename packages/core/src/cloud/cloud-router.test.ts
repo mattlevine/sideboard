@@ -105,7 +105,7 @@ describe('8791 router', () => {
     const proxy = new EgressAudit((batch) => postAudit(h.target, h.a.token, batch));
     // JSON escapes these names to six bytes a character, so the flood also overfills the proxy's queue.
     const flood = (from: number, to: number) => {
-      for (let i = from; i < to; i++) proxy.dns({ name: `${i}`.padEnd(200, '\0'), type: 1, answer: 'nxdomain' });
+      for (let i = from; i < to; i++) proxy.dns({ name: `${i}`.padEnd(200, '\0'), type: 16, answer: 'refused' });
     };
     const written = () => h.audit.filter((e) => e.event === 'ws-dns-refused' && e.data.machine === 'm-a');
     flood(0, 10_000);

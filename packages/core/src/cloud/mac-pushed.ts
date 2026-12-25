@@ -3,6 +3,7 @@ import { listMcpServers } from '../store/mcp-servers.js';
 import { getDefaultAutonomy } from '../store/thread-option-defaults.js';
 import type { Autonomy } from '../types/thread.js';
 import { envRevision, stampEnvRevisions } from '../store/env-revisions.js';
+import { isWithheldFromCloud } from './github/credentials.js';
 import { pushSecrets, setMacDefaults, type PushItem } from './client/client-flows.js';
 import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
@@ -118,6 +119,7 @@ export class MacPushes {
     for (const c of this.ctx.candidates()) {
       if (!ids.includes(c.id)) continue;
       if (c.kind === 'mcp') {
+        if (c.leftOut) continue; // a GitHub, Fly or Sprites token in its URL or headers
         const record = cloudMcpServers(this.ctx.dir()).find((s) => mcpItemId(s.id) === c.id);
         const ref = record ? cloudMcpRef(record, this.ctx.dir(), pushed[c.id]?.revision) : null;
         // Only a public answer sends it: with a private one or none, it waits.
@@ -125,7 +127,7 @@ export class MacPushes {
         else if (ref) out.push(ref);
         continue;
       }
-      if (!env[c.key]) continue;
+      if (!env[c.key] || c.leftOut) continue; // a GitHub, Fly or Sprites token is never sent
       if (!envRevision(c.key)) stampEnvRevisions([c.key]);
       const revision = envRevision(c.key)!;
       if (pushed[c.id]?.revision === revision) continue;
@@ -262,7 +264,7 @@ export class MacSecretSource implements SecretSource {
     if (ref.itemId.startsWith('mcp:')) return resolveCloudMcpRef(ref, (this.pushes.pushed()[ref.itemId]?.version ?? 0) + 1, this.ctx.dir());
     const c = this.ctx.candidates().find((x) => x.id === ref.itemId);
     const value = c ? loadAppSettings().environment[c.key] : undefined;
-    if (!c || !value || envRevision(c.key) !== ref.localRevision) return null;
+    if (!c || !value || envRevision(c.key) !== ref.localRevision || isWithheldFromCloud(c.key, value)) return null;
     const prior = this.pushes.pushed()[c.id];
     // Shared with this Mac unless the person marked it cloud-only (S1 marked every key cloud-only; S2 asks).
     const cloudOnly = this.pushes.isCloudOnly(c.id);

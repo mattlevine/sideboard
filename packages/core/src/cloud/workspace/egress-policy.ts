@@ -1,71 +1,32 @@
 import { isIP } from 'node:net';
-import { CLOUD_HARNESS_IDS, CLOUD_HARNESSES } from '../harnesses.js';
-import { MCP_HOSTNAME } from './wire.js';
 
 /**
- * What uid `agent` may reach (docs/system/self-hosted-cloud.md §2.5): a name
- * allowlist enforced by the stub resolver and the transparent proxy, and a
- * refusal of every private or reserved address the proxy resolves.
+ * What uid `agent` may reach (docs/system/self-hosted-cloud.md §2.5): the
+ * public web, by name, over HTTP and HTTPS on ports 80 and 443. There is no
+ * allowlist. The stub resolver answers every name with the proxy's address,
+ * and the proxy refuses anything that is not a public name, or resolves to a
+ * private or reserved address.
  */
 
-/** The stub resolver's one answer for an allowlisted name; the transparent proxy listens here. */
+/** The stub resolver's one answer to every A query; the transparent proxy listens here. */
 export const SENTINEL_V4 = '127.10.0.1';
 export const STUB_V4 = '127.0.0.53';
 /** Fly's internal resolver: the one private destination besides 8791, for uids `sideboard` and `egress` only. */
 export const FLY_RESOLVER = 'fdaa::3';
 
-/** Package registries and GitHub, before the harness API and the project's `egress_allow` are added. */
-export const DEFAULT_ALLOW = [
-  'registry.npmjs.org',
-  'registry.yarnpkg.com',
-  'pypi.org',
-  'files.pythonhosted.org',
-  'github.com',
-  'api.github.com',
-  'codeload.github.com',
-  'objects.githubusercontent.com',
-  'raw.githubusercontent.com',
-  'release-assets.githubusercontent.com',
-] as const;
+/** Name suffixes that only a local or private-network resolver answers. */
+export const PRIVATE_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa', '.lan'];
 
-export const HARNESS_ALLOW: Record<string, string[]> = {
-  ...Object.fromEntries(CLOUD_HARNESS_IDS.map((id) => [id, [...CLOUD_HARNESSES[id].egress]])),
-  command: [],
-};
-
-export type EgressMode = 'allowlist' | 'none' | 'full';
-
-/** `full` and `none` are S4's (§2.5): before S4 the CLI and Settings refuse them, and so does this. */
-export function egressModeAllowed(mode: string, preview: boolean): { ok: true } | { ok: false; why: string } {
-  if (mode === 'allowlist') return { ok: true };
-  if (mode === 'full' && preview) return { ok: false, why: 'egress = "full" is not available while cloud workspaces are in preview: real keys are in the agent’s environment until S4' };
-  if (mode === 'none' && preview) return { ok: false, why: 'egress = "none" comes with S4' };
-  return { ok: false, why: `unknown egress mode ${mode}` };
-}
-
-const NAME = /^(\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$/;
-
-export function normalizeAllow(names: readonly string[]): string[] {
-  const out = new Set<string>();
-  for (const raw of names) {
-    const n = raw.trim().toLowerCase().replace(/\.$/, '');
-    if (NAME.test(n) && n.length <= 253 && !isIP(n.replace(/^\*\./, ''))) out.add(n);
-  }
-  return [...out].sort();
-}
-
-export function buildAllowlist(harness: string, projectAllow: readonly string[] = []): string[] {
-  return normalizeAllow([...DEFAULT_ALLOW, ...(HARNESS_ALLOW[harness] ?? []), MCP_HOSTNAME, ...projectAllow]);
-}
-
-/** Exact names, plus `*.example.com` for subdomains (never the bare apex, never deeper than one wildcard). */
-export function allowed(list: readonly string[], name: string): boolean {
+/**
+ * A name that could be on the public web: dotted, not an address in any
+ * spelling, and not a private suffix. What it resolves to is checked
+ * separately, at the proxy.
+ */
+export function publicName(name: string): boolean {
   const n = name.toLowerCase().replace(/\.$/, '');
-  for (const entry of list) {
-    if (entry === n) return true;
-    if (entry.startsWith('*.') && n.endsWith(entry.slice(1)) && n.length > entry.length - 1) return true;
-  }
-  return false;
+  if (n.length > 253 || !/^([a-z0-9_-]+\.)+[a-z0-9-]+$/.test(n)) return false;
+  if (/^(\d+|0x[0-9a-f]*)$/.test(n.slice(n.lastIndexOf('.') + 1))) return false; // 10.0.0.1, 127.1, 0x7f.0x1
+  return !PRIVATE_SUFFIXES.some((s) => n.endsWith(s));
 }
 
 // ── Private and reserved ranges (§2.5, S2 check 18) ─────────────────────────
@@ -122,10 +83,14 @@ export function isForbiddenAddress(ip: string): boolean {
   if (kind !== 6) return true;
   const g = v6Groups(ip);
   if (!g) return true;
-  if (g.every((x) => x === 0)) return true; // ::/128
-  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true; // ::1
+  if (g.slice(0, 6).every((x) => x === 0)) return true; // ::/96: ::, ::1 and IPv4-compatible
   if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return v4Blocked(`${g[6]! >> 8}.${g[6]! & 255}.${g[7]! >> 8}.${g[7]! & 255}`); // ::ffff:0:0/96
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return true; // 64:ff9b::/96
+  // Forms that carry an IPv4 address inside them, so a DNS answer cannot smuggle a private one.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true; // 64:ff9b:1::/48
+  if (g[0] === 0x2002 || (g[0] === 0x2001 && g[1] === 0)) return true; // 6to4 2002::/16, Teredo 2001::/32
+  if (g[0] === 0x100 && g.slice(1, 4).every((x) => x === 0)) return true; // 100::/64 discard
+  if ((g[0]! & 0xffc0) === 0xfec0) return true; // fec0::/10, site-local
   if ((g[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7, including Fly's fdaa::/16
   if ((g[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10
   if ((g[0]! & 0xff00) === 0xff00) return true; // ff00::/8

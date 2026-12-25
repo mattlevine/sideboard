@@ -7,7 +7,6 @@ import { mcpArgsSha256, type CloudMcpServerValue } from '../mcp-item.js';
 import { opFingerprint } from '../op-envelope.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { fetchLaunchEnv } from '../workspace/host-link.js';
-import { buildAllowlist } from '../workspace/egress-policy.js';
 import { startSniProxy } from '../workspace/sni-proxy.js';
 import { startWorkspaces, type TestMachine } from './workspace-stack.js';
 import { canary, startCloudStack, until, type CloudStack } from './cloud-stack.js';
@@ -74,7 +73,7 @@ export async function wireWorkspaces(stack: CloudStack, ids: { workspaceId: stri
   const machines: EnvMachine[] = [];
   const add = async (opts: { workspaceId: string; project: string; machineId?: string; token?: string }) => {
     const machine = await workspaces.machine(opts);
-    const p = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, allow: () => buildAllowlist('claude', []), resolve: async () => [], router: workspaces.target, machineToken: machine.token });
+    const p = await startSniProxy({ listenHost: '127.0.0.1', tlsPort: 0, httpPort: 0, resolve: async () => [], router: workspaces.target, machineToken: machine.token });
     proxies.push(p);
     const m = { machine, origin: `http://127.0.0.1:${p.httpPort}` };
     machines.push(m);

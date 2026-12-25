@@ -32,18 +32,16 @@ export type CloudHarness = {
    * The names not listed here are the harness's alone: no launch of another harness has them.
    */
   shared: readonly string[];
-  /** The hosts its turns call, added to the workspace's allowlist (§2.5). */
-  egress: readonly string[];
 };
 
 export const CLOUD_HARNESSES: Record<CloudHarnessId, CloudHarness> = {
-  claude: { id: 'claude', label: 'Claude', agent: 'claude', slice: 'F1', credential: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'], shared: ['ANTHROPIC_API_KEY'], egress: ['api.anthropic.com'] },
-  codex: { id: 'codex', label: 'Codex', agent: 'codex', slice: 'F1', credential: ['OPENAI_API_KEY', 'CODEX_API_KEY'], shared: ['OPENAI_API_KEY'], egress: ['api.openai.com'] },
-  opencode: { id: 'opencode', label: 'OpenCode', agent: 'opencode', slice: 'H1', waits: 'It comes with API-key providers first.', credential: ['OPENCODE_AUTH_CONTENT'], shared: [], egress: [] },
-  copilot: { id: 'copilot', label: 'Copilot CLI', agent: 'acp', acpHarness: 'copilot', slice: 'H2', waits: 'It comes with a fine-grained token made for it.', credential: ['COPILOT_GITHUB_TOKEN'], shared: [], egress: [] },
-  antigravity: { id: 'antigravity', label: 'Antigravity', agent: 'acp', acpHarness: 'antigravity', slice: 'H3', waits: 'It comes with a Gemini API key; its Google sign-in is not built.', credential: ['GEMINI_API_KEY'], shared: ['GEMINI_API_KEY'], egress: [] },
-  cursor: { id: 'cursor', label: 'Cursor', agent: 'cursor', slice: 'H4', waits: 'It needs a real-account test that its store resumes on another machine first.', credential: ['CURSOR_API_KEY'], shared: [], egress: [] },
-  brightsy: { id: 'brightsy', label: 'Brightsy', agent: 'brightsy', slice: 'H5', waits: 'It waits for its sign-in to run without the refresh token.', credential: ['BRIGHTSY_ACCESS_TOKEN', 'BRIGHTSY_ACCOUNT_ID', 'BRIGHTSY_ENDPOINT'], shared: [], egress: [] },
+  claude: { id: 'claude', label: 'Claude', agent: 'claude', slice: 'F1', credential: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'], shared: ['ANTHROPIC_API_KEY'] },
+  codex: { id: 'codex', label: 'Codex', agent: 'codex', slice: 'F1', credential: ['OPENAI_API_KEY', 'CODEX_API_KEY'], shared: ['OPENAI_API_KEY'] },
+  opencode: { id: 'opencode', label: 'OpenCode', agent: 'opencode', slice: 'H1', waits: 'It comes with API-key providers first.', credential: ['OPENCODE_AUTH_CONTENT'], shared: [] },
+  copilot: { id: 'copilot', label: 'Copilot CLI', agent: 'acp', acpHarness: 'copilot', slice: 'H2', waits: 'It comes with a fine-grained token made for it.', credential: ['COPILOT_GITHUB_TOKEN'], shared: [] },
+  antigravity: { id: 'antigravity', label: 'Antigravity', agent: 'acp', acpHarness: 'antigravity', slice: 'H3', waits: 'It comes with a Gemini API key; its Google sign-in is not built.', credential: ['GEMINI_API_KEY'], shared: ['GEMINI_API_KEY'] },
+  cursor: { id: 'cursor', label: 'Cursor', agent: 'cursor', slice: 'H4', waits: 'It needs a real-account test that its store resumes on another machine first.', credential: ['CURSOR_API_KEY'], shared: [] },
+  brightsy: { id: 'brightsy', label: 'Brightsy', agent: 'brightsy', slice: 'H5', waits: 'It waits for its sign-in to run without the refresh token.', credential: ['BRIGHTSY_ACCESS_TOKEN', 'BRIGHTSY_ACCOUNT_ID', 'BRIGHTSY_ENDPOINT'], shared: [] },
 };
 
 /** The harnesses that run in the cloud now. A slice adds its harness here, with its own checks. */

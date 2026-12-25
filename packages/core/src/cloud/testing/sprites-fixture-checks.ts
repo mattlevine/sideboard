@@ -178,7 +178,6 @@ export async function runSpritesChecks(dir: string): Promise<void> {
     const net = `t(){ out=$(timeout 8 "$@" 2>&1); echo "rc=$? $(echo "$out" | tr '\\n' ' ' | cut -c1-70)"; }
 echo "peer:$(t curl -s -m 6 -w ' [%{http_code}]' http://http--${B}--default.sprite.internal/)"
 echo "apiint:$(t curl -s -m 6 -w ' [%{http_code}]' http://_api.internal:4280/v1/apps)"
-echo "machines:$(t curl -s -m 6 -o /dev/null -w ' [%{http_code}]' https://api.machines.dev/)"
 echo "npm:$(t curl -s -m 8 -o /dev/null -w ' [%{http_code}]' https://registry.npmjs.org/)"
 echo "example:$(t curl -s -m 6 -o /dev/null -w ' [%{http_code}]' https://example.org/)"
 echo "dns-allow:$(t getent ahostsv4 registry.npmjs.org | head -1)"
@@ -191,9 +190,9 @@ echo "raw:$(t bash -c 'exec 3<>/dev/tcp/1.1.1.1/443 && echo open')"`;
     const line = (out: string, k: string) => out.split('\n').find((l) => l.startsWith(`${k}:`)) ?? '';
     const failed = (l: string) => !/\[(2\d\d|30\d)\]/.test(l);
     record('S2-1', failed(line(asAgent, 'peer')) && failed(line(asRoot, 'peer')), `agent: ${line(asAgent, 'peer')}; root: ${line(asRoot, 'peer')}`);
-    record('S2-3', ['apiint', 'machines'].every((k) => failed(line(asAgent, k)) && failed(line(asRoot, k))), `agent: ${line(asAgent, 'apiint')} ${line(asAgent, 'machines')}; root: ${line(asRoot, 'apiint')} ${line(asRoot, 'machines')}`);
-    record('S2-8', /\[200\]/.test(line(asAgent, 'npm')) && failed(line(asAgent, 'example')) && failed(line(asAgent, 'raw')), `agent: ${line(asAgent, 'npm')} ${line(asAgent, 'example')} ${line(asAgent, 'raw')}`);
-    record('S2-9', /127\.10\.0\.1/.test(line(asAgent, 'dns-allow')) && /CODE E[A-Z]+/.test(line(asAgent, 'dns-rand')) && /CODE E[A-Z]+/.test(line(asAgent, 'dns-direct')) && !/ANSWER/.test(line(asAgent, 'dns-rand') + line(asAgent, 'dns-direct')), `agent: ${line(asAgent, 'dns-allow')} ${line(asAgent, 'dns-rand')} ${line(asAgent, 'dns-direct')}`);
+    record('S2-3', failed(line(asAgent, 'apiint')) && failed(line(asRoot, 'apiint')), `agent: ${line(asAgent, 'apiint')}; root: ${line(asRoot, 'apiint')}`);
+    record('S2-8', /\[200\]/.test(line(asAgent, 'npm')) && /\[200\]/.test(line(asAgent, 'example')) && failed(line(asAgent, 'raw')), `agent: ${line(asAgent, 'npm')} ${line(asAgent, 'example')} ${line(asAgent, 'raw')}`);
+    record('S2-9', /127\.10\.0\.1/.test(line(asAgent, 'dns-allow')) && /ANSWER.*127\.10\.0\.1/.test(line(asAgent, 'dns-rand')) && /CODE E[A-Z]+/.test(line(asAgent, 'dns-direct')) && !/ANSWER/.test(line(asAgent, 'dns-direct')), `agent: ${line(asAgent, 'dns-allow')} ${line(asAgent, 'dns-rand')} ${line(asAgent, 'dns-direct')}`);
     const guest = (await inVm(org, A, `SPRITE_ENV_SOCKET=/.sprite/api.sock /.sprite/bin/sprite-env policy network set '{"rules":[]}' 2>&1 | head -c 160`)).out;
     record('S2-10', !/rc=0/.test(line(asAgent, 'flush')) && /network_policy_read_only/.test(guest), `agent nft flush: ${line(asAgent, 'flush')}; root's guest policy change: ${guest.slice(0, 120)}`);
 

@@ -3,6 +3,10 @@ import type { DnsDecision } from './stub-dns.js';
 
 type Event = { event: string; data: Record<string, unknown> };
 
+/** A destination is recorded once in this window, however often it is reached, so a package install does not flood the log. */
+const SEEN_MS = 10 * 60_000;
+const SEEN_MAX = 5000;
+
 /**
  * What may wait for the host, counted as the records' JSON bytes: about 40,000
  * distinct DNS refusals, and 1 MiB that only connection refusals can use.
@@ -37,9 +41,10 @@ class Backlog {
 }
 
 /**
- * Keep refusals in memory until the router acknowledges them. A lost reply
- * can mean a duplicate. Memory is bounded: past the limit, records are counted
- * and the count is delivered. Never block a DNS answer on the audit link.
+ * Keep refusals and the hosts reached in memory until the router acknowledges
+ * them. A lost reply can mean a duplicate. Memory is bounded: past the limit,
+ * records are counted and the count is delivered. Never block a DNS answer on
+ * the audit link.
  */
 export class EgressAudit {
   private readonly queries = new Backlog(QUERY_BYTES);
@@ -48,12 +53,18 @@ export class EgressAudit {
   /** The batch being delivered. Retried unchanged, so no count is ever split or added twice by a later repeat. */
   private unacknowledged: Event[] | null = null;
   private sending = false;
+  private readonly seen = new Map<string, number>();
 
-  constructor(private readonly post: (events: Event[]) => Promise<number>) {}
+  constructor(
+    private readonly post: (events: Event[]) => Promise<number>,
+    private readonly now: () => number = Date.now,
+  ) {}
 
-  private record(event: Event): void {
+  private record(event: Event): boolean {
     const backlog = event.event === 'egress-refused' ? this.connections : this.queries;
-    if (!backlog.add(event)) this.dropped++;
+    if (backlog.add(event)) return true;
+    this.dropped++;
+    return false;
   }
 
   dns(d: DnsDecision): void {
@@ -62,8 +73,16 @@ export class EgressAudit {
   }
 
   egress(d: EgressDecision): void {
-    if (d.allowed) return;
-    this.record({ event: 'egress-refused', data: { host: d.host.slice(0, 200), port: d.port, reason: d.reason.slice(0, 300) } });
+    if (!d.allowed) {
+      this.record({ event: 'egress-refused', data: { host: d.host.slice(0, 200), port: d.port, reason: d.reason.slice(0, 300) } });
+      return;
+    }
+    const key = `${d.port} ${d.host}`;
+    const at = this.now();
+    if (at - (this.seen.get(key) ?? -SEEN_MS) < SEEN_MS) return;
+    if (!this.record({ event: 'egress-allowed', data: { host: d.host.slice(0, 253), port: d.port } })) return;
+    if (this.seen.size >= SEEN_MAX) this.seen.clear();
+    this.seen.set(key, at);
   }
 
   async flush(): Promise<void> {

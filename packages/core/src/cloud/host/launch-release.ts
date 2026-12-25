@@ -1,4 +1,4 @@
-import { isGithubCredential } from '../github/credentials.js';
+import { isWithheldFromCloud } from '../github/credentials.js';
 import type { LaunchEnvRequest } from '../workspace/wire.js';
 import type { VaultItem } from './host-store.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -28,7 +28,7 @@ export function slotOwnerOf(row: WorkspaceRow, req: LaunchEnvRequest): { owner: 
 export function releasableItems(items: VaultItem[], row: WorkspaceRow, owner: string | null, revoked: ReadonlySet<string>, preview: boolean): { env: Record<string, string>; withheld: string[] } {
   const own = items.filter((i) => i.project === row.project || i.project === '');
   const candidates = own.filter((i) => (i.kind === 'env' || i.kind === 'cli' || (i.kind === 'harness' && i.harness !== undefined && i.harness === owner)) && !revoked.has(`${i.id}@${i.version}`));
-  const ok = (i: VaultItem) => !isGithubCredential(i.name, i.value) && (!preview || (i.cloudOnly && i.cloudOnlyConfirmed === true));
+  const ok = (i: VaultItem) => !isWithheldFromCloud(i.name, i.value) && (!preview || (i.cloudOnly && i.cloudOnlyConfirmed === true));
   const env: Record<string, string> = {};
   for (const item of candidates) if (ok(item) && ENV_NAME.test(item.name)) env[item.name] = item.value;
   return { env, withheld: candidates.filter((i) => !ok(i)).map((i) => i.name) };

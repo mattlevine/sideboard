@@ -52,8 +52,6 @@ describe('injected-mcp', () => {
       'mcp__sideboard__get_viewer_context',
       'mcp__sideboard__update_viewer_context',
       'mcp__sideboard__list_env',
-      'mcp__sideboard__set_env',
-      'mcp__sideboard__delete_env',
       'mcp__sideboard__list_schedules',
       'mcp__sideboard__create_schedule',
       'mcp__sideboard__update_schedule',
@@ -69,6 +67,10 @@ describe('injected-mcp', () => {
       'mcp__sideboard__satisfy_dependency',
     ]);
     expect(SIDEBOARD_ARTIFACT_MCP_ALLOWED_TOOLS.join(' ')).not.toMatch(/slack|list_teams/i);
+    // Their handler asks the person (mcp/env-approval.ts).
+    expect(sideboardWorktreeAllowedTools({ linear: true, abletime: true, planMode: true }).join(' ')).not.toMatch(
+      /set_env|delete_env/,
+    );
     expect(sideboardWorktreeAllowedTools()).not.toContain('mcp__sideboard__posthog_api');
     expect(sideboardWorktreeAllowedTools()).toContain('mcp__sideboard__github_*');
     expect(sideboardWorktreeAllowedTools()).not.toContain('mcp__sideboard__linear_*');
