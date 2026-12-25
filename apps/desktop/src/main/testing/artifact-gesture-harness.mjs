@@ -25,7 +25,9 @@ let html = '';
 
 async function run() {
   protocol.handle('sideboard-artifact', () => new Response(injectArtifactNavigationGuard(html), { headers: { 'content-type': 'text/html' } }));
-  const win = new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { sandbox: false } });
+  // Linux CI draws to a virtual display, and a window never shown there takes no clicks in its frame.
+  const show = process.platform === 'linux';
+  const win = new BrowserWindow({ show, width: 800, height: 600, webPreferences: { sandbox: false } });
   await win.loadURL(pathToFileURL(join(dir, 'index.html')).href);
   const js = (code) => win.webContents.executeJavaScript(code);
   win.webContents.debugger.attach('1.3');
@@ -59,7 +61,13 @@ async function run() {
       frame.src = 'sideboard-artifact://html/${n++}';
     })`);
     await sleep(200);
-    if (attempt.click) await click(200, 300);
+    if (attempt.click) {
+      // A frame that has not painted yet cannot be hit. Click again only while it has said nothing.
+      for (let tries = 0; tries < 10 && !(await js('asked.length')); tries++) {
+        await click(200, 300);
+        await sleep(400);
+      }
+    }
     await sleep(300);
     results[name] = await js('({ asked: [...asked], opened: [...opened] })');
   }

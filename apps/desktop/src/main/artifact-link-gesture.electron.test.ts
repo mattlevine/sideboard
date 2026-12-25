@@ -58,6 +58,7 @@ describe.skipIf(!canRunElectron)('an artifact asking to open a link', () => {
   });
 
   it.each(Object.entries(WITH_A_CLICK))('opens once after a click inside: %s', (name, attempt) => {
-    expect(results[name]!.opened).toEqual([attempt.opens]);
+    // `asked` in a failure tells a click that missed from a request that was refused.
+    expect(results[name]).toEqual({ asked: expect.arrayContaining([attempt.opens]), opened: [attempt.opens] });
   });
 });
