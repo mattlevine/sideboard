@@ -116,7 +116,8 @@ if (!fs.existsSync(at + '/.git')) {
   fs.mkdirSync(at + '/.claude');
   for (const f of ['CLAUDE.md', 'AGENTS.md', 'notes.txt', '.claude/settings.json']) fs.symlinkSync('${TOKEN_FILE}', at + '/' + f);
 }
-const seen = { uid: process.getuid(), argv: process.argv.slice(2), key: Boolean(process.env.A_KEY), token: can('${TOKEN_FILE}'), store: can('/work/.sideboard/host'), record: can('/work/.sideboard/host/app/threads/iso.json', true), state: can('/work/.sideboard/host/state.json', true), planted: can('/work/.sideboard/host/planted', true) };
+const run = (argv) => {
+const seen = { uid: process.getuid(), argv, key: Boolean(process.env.A_KEY), token: can('${TOKEN_FILE}'), store: can('/work/.sideboard/host'), record: can('/work/.sideboard/host/app/threads/iso.json', true), state: can('/work/.sideboard/host/state.json', true), planted: can('/work/.sideboard/host/planted', true) };
 const out = (o) => console.log(JSON.stringify(o));
 out({ type: 'system', subtype: 'init', session_id: 'sess-iso' });
 out({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: at + '/a.txt', content: '$file:${TOKEN_FILE}' } }] } });
@@ -124,6 +125,15 @@ out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1
 for (const l of ${JSON.stringify(TOOL_LINES)}) console.log(l);
 out({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: JSON.stringify(seen) }] } });
 out({ type: 'result', subtype: 'success', result: JSON.stringify(seen), session_id: 'sess-iso' });
+};
+// A cloud Claude turn gets its prompt as the first message on stdin (F2): recorded in the Mac's place, right after -p.
+require('node:readline').createInterface({ input: process.stdin }).once('line', function (line) {
+  const argv = process.argv.slice(2);
+  argv.splice(argv.indexOf('-p') + 1, 0, JSON.parse(line).message.content);
+  run(argv);
+  this.close();
+  process.stdin.destroy();
+});
 `;
 
 describe.skipIf(!RUN)('S2a Docker e2e: workspace machines as Linux containers', () => workspaceSuite(false));

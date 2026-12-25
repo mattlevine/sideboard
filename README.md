@@ -546,6 +546,12 @@ default = true
 
 [scripts.run.mobile]
 command = "pnpm --filter mobile start -- --port ${SIDEBOARD_PORT}"
+
+# Rules for Claude turns in this repo, local and cloud, in Claude's own syntax.
+# There is no `allow`: this file only narrows what an agent may do.
+[permissions]
+ask = ["Bash(git push:*)"]
+deny = ["Bash(rm -rf:*)"]
 ```
 
 Each `[scripts.run.*]` script gets its own port range. Starting or restarting one does not take another’s ports, so desktop and mobile (or any pair) can stay up together. The Run menu lists every script; ⌘R only toggles the default.

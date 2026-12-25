@@ -100,7 +100,7 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
     const ref: PhoneChatRef = { kind: 'mac', chatId: thread.id, title: thread.title };
     const cloudRef: PhoneChatRef = { kind: 'cloud', workspaceId: cloud.workspaceId, chatId: 'c', title: 'Cloud chat' };
     const page = (of: PhoneChatRef) => app.chatPage(stack!.relayUrl, tokens, of);
-    const send = (of: PhoneChatRef, text: string, ask?: string) => app.sendToChat(stack!.relayUrl, tokens, of, text, ask);
+    const send = (of: PhoneChatRef, text: string, ask?: string, planMode?: boolean) => app.sendToChat(stack!.relayUrl, tokens, of, text, ask, planMode);
     const outgoing = async (of: PhoneChatRef) => {
       const extras = await app.chatExtras(of);
       return phoneOutgoing(of, extras.state, extras.queue, (await page(of).catch(() => null))?.messages ?? [], extras.sends).map((o) => [o.text, o.note]);
@@ -210,6 +210,18 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
     expect(t.wakes).toEqual([t.cloud.workspaceId]);
     await until(() => t.cloud.host.store.chat('c')?.turns.filter((turn) => turn.state === 'done').length === 2, 15_000, 'second turn');
     expect((await t.page(t.cloudRef))!.messages.filter((m) => m.role === 'user').map((m) => m.text)).toEqual(['first', 'second']);
+  });
+
+  it('sends a cloud chat’s Plan switch with the message, and reads it back from the row', async () => {
+    const t = await setup();
+    const planMode = async () => (await t.row())?.chats.c?.planMode;
+    expect(await t.send(t.cloudRef, 'plan this', undefined, true)).toEqual({ view: 'sent' });
+    await eventually(async () => (await planMode()) === true, 10_000, 'Plan on in the row');
+    // Left alone, the chat stays in Plan mode; switched off, it leaves.
+    expect(await t.send(t.cloudRef, 'still planning')).toEqual({ view: 'sent' });
+    expect(await planMode()).toBe(true);
+    expect(await t.send(t.cloudRef, 'now do it', undefined, false)).toEqual({ view: 'sent' });
+    await eventually(async () => (await planMode()) === false, 10_000, 'Plan off in the row');
   });
 
   it('stops a cloud turn and answers a cloud question', async () => {

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { CloudNotice, MacCloudStatus } from '@sideboard-ai/core';
+import type { CloudNotice, CloudRow, MacCloudStatus } from '@sideboard-ai/core';
 import { ipcSnapshotStore } from './ipc-snapshot-store';
 
 /**
@@ -15,6 +15,23 @@ const store = ipcSnapshotStore<MacCloudStatus | null>(
 
 export function useCloudStatus(): MacCloudStatus | null {
   return store.use();
+}
+
+/** Cloud workspace rows, one poll for the Needs you list and the counts. */
+type ListedCloudRow = CloudRow & { answered: Record<string, string> };
+const ROWS_POLL_MS = 5000;
+const readRows = () => window.sideboard.listCloudRows?.();
+const rowStore = ipcSnapshotStore<ListedCloudRow[]>([], readRows, (apply) => {
+  const pull = () => void readRows()?.then(apply).catch(() => undefined);
+  setInterval(pull, ROWS_POLL_MS);
+});
+
+export function useCloudRowList(): ListedCloudRow[] {
+  return rowStore.use();
+}
+
+export function refreshCloudRows(): void {
+  void readRows()?.then(rowStore.apply).catch(() => undefined);
 }
 
 /** True when the cloud host needs this person: an Approve, a key mismatch, an `mcp-write` ask, a message from the phone that waits for a yes, or an assistant's consent, merge or archive (S3b, answered on the phone). */

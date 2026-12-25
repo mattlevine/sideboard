@@ -8,7 +8,7 @@ import { postAudit, type HostTarget } from './host-link.js';
 import { flyResolver, startSniProxy, type EgressDecision } from './sni-proxy.js';
 import { startStubDns, type DnsDecision } from './stub-dns.js';
 import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
-import { DirectSpawner, type AgentProcess, type AgentSpawner, type AgentSpawnSpec } from './agent-spawner.js';
+import { DirectSpawner, inputOf, type AgentProcess, type AgentSpawner, type AgentSpawnSpec } from './agent-spawner.js';
 import { WorkspaceHost } from './workspace-host.js';
 import { WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
 import { githubTls, writeGithubTrust } from './github-ca.js';
@@ -63,7 +63,10 @@ export class SudoAgentSpawner implements AgentSpawner {
 
   private helper(spec: Record<string, unknown>, stdio: 'pipe' | 'ignore' = 'pipe') {
     const child = spawn('sudo', ['-n', '-u', 'agent', '--', '/usr/bin/setpriv', '--no-new-privs', '--', NODE, AGENT_EXEC], { stdio: ['pipe', stdio, stdio] });
-    child.stdin!.end(JSON.stringify(spec));
+    child.stdin!.on('error', () => {});
+    // The job is the first line; what follows is the process's own input (agent-exec.ts).
+    child.stdin!.write(`${JSON.stringify(spec)}\n`);
+    if (spec.duplex !== true) child.stdin!.end();
     return child;
   }
 
@@ -77,7 +80,7 @@ export class SudoAgentSpawner implements AgentSpawner {
       });
       child.once('error', () => resolve(127));
     });
-    return { stdout: child.stdout!, stderr: child.stderr!, exit, kill: (signal = 'SIGTERM') => child.kill(signal) };
+    return { stdout: child.stdout!, stderr: child.stderr!, exit, ...(spec.duplex ? inputOf(child.stdin!) : {}), kill: (signal = 'SIGTERM') => child.kill(signal) };
   }
 
   async killAll(): Promise<void> {

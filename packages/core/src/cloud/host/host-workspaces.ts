@@ -13,7 +13,7 @@ import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
-import { isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
+import { isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /**
@@ -247,9 +247,10 @@ export class HostWorkspaces {
           workspaceId: m.workspaceId,
           project: m.project,
           machineId: m.machineId,
-          boot: host.boot,
+          boot: host.boot, maxAskBytes: MAX_ASK_EVENT_BODY,
           journaled: Object.entries(heads).map(([wgen, lastSeq]) => ({ wgen, lastSeq })),
         });
+        host.sendDevices(conn); // before any operation: a signed answer is checked against it
         this.issueLease(conn);
         return;
       }
@@ -323,7 +324,7 @@ export class HostWorkspaces {
         return;
       }
       const body = e.body && typeof e.body === 'object' ? e.body : {};
-      if (JSON.stringify(body).length > MAX_EVENT_BODY) {
+      if (JSON.stringify(body).length > (e.kind === 'ask' ? MAX_ASK_EVENT_BODY : MAX_EVENT_BODY)) { // an ask carries the whole question (turn-ask.ts)
         this.refuse(conn, 'event body too large', { id: e.id });
         continue;
       }

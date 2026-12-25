@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { withoutMirrorPlaceholders } from '../../packages/core/src/cloud/mirror-wire';
+import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import { formatPlanQuestionAnswers } from '../../packages/core/src/plan/ask-user';
 import { MarkdownText } from './markdown';
+import { CloudAskCard, QuestionPicker } from './phone-cloud-ask-card';
 import { answerCloudChat, dismissCloudSend, readCloudChatExtras, readCloudChatPage, refreshPhoneCloud, savedCloudChat, sendToCloudChat, stopCloudChat } from './phone-cloud';
 import type { PhoneChatExtras, PhoneChatPage, PhoneSent } from './phone-cloud-actions';
 import { phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk, type PhoneMacAsk } from './phone-cloud-chat';
@@ -28,6 +30,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [sendNote, setSendNote] = useState('');
+  const [planPick, setPlanPick] = useState<boolean | null>(null);
   const open = useRef(true);
   const refreshing = useRef(false);
   // The app hands a new array on every render: the timer and the reads follow what is in it.
@@ -103,8 +106,13 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   const macAsk = chat.kind === 'mac' && page ? phoneMacAsk({ messages, status: page.status }, entry?.waits ?? false, outgoing) : null;
   const cloudAsks = chat.kind === 'cloud' ? phoneCloudAsks(extras.row, chat.chatId) : [];
   const turnId = chat.kind === 'cloud' ? phoneCloudTurn(extras.row, chat.chatId) : null;
+  // Only a workspace that honours Plan mode reports it: an older one gets no switch, so it is never sent one.
+  const rowPlan = chat.kind === 'cloud' ? extras.row?.chats[chat.chatId]?.planMode : undefined;
+  const planOn = planPick ?? rowPlan ?? false;
+  // The chat's own mode changed (sent, or a plan approved): the switch follows it again.
+  useEffect(() => setPlanPick(null), [rowPlan]);
   /** A question with nothing to tap is answered by what is typed. */
-  const typedAsk = cloudAsks.find((a) => a.options.length === 0);
+  const typedAsk = cloudAsks.find((a) => !a.content && a.options.length === 0);
   const macNote = chat.kind === 'mac' ? phoneMacNote(page?.status, macRow?.macOnline ?? false) : null;
 
   /** `say`: what to show for a result that is not plainly done. */
@@ -123,7 +131,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
       void read();
     }
   };
-  const answerCloud = (ask: PhoneCloudAsk, answer: string, done?: () => void) =>
+  const answerCloud = (ask: PhoneCloudAsk, answer: string | TurnAnswer, done?: () => void) =>
     chat.kind === 'cloud' &&
     void act(() => answerCloudChat(relayUrl, sessionTokens, chat.workspaceId, chat.chatId, ask.askId, answer), done, (result) =>
       // An answer has no bubble of its own: a queued one is said here, or the tap looks dead.
@@ -133,7 +141,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
     const text = draft.trim();
     if (!text) return;
     if (typedAsk) return void answerCloud(typedAsk, text, () => setDraft(''));
-    void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text), () => setDraft(''));
+    void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, undefined, planPick ?? undefined), () => setDraft(''));
   };
 
   return (
@@ -180,15 +188,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
             <MacQuestion key={macAsk.binding} ask={macAsk} busy={busy} onAnswer={(text) => void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, macAsk.binding))} />
           ) : null}
           {cloudAsks.map((ask) => (
-            <View key={ask.askId} style={styles.ask}>
-              <Text style={styles.askText}>{ask.header}</Text>
-              {ask.options.map((option) => (
-                <Pressable key={option} accessibilityRole="button" style={styles.option} disabled={busy} onPress={() => answerCloud(ask, option)}>
-                  <Text style={styles.optionLabel}>{option}</Text>
-                </Pressable>
-              ))}
-              {ask.options.length === 0 ? <Text style={styles.hint}>Type your answer below.</Text> : null}
-            </View>
+            <CloudAskCard key={ask.askId} ask={ask} busy={busy} onAnswer={(answer) => answerCloud(ask, answer)} />
           ))}
           {macNote ? <Text style={styles.hint}>{macNote}</Text> : null}
           {note ? <Text style={styles.hint}>{note}</Text> : null}
@@ -205,6 +205,11 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
               placeholderTextColor={palette.muted}
             />
             <View style={styles.composerActions}>
+              {rowPlan !== undefined ? (
+                <Pressable accessibilityRole="switch" accessibilityState={{ checked: planOn }} accessibilityLabel="Plan mode" style={[local.chip, planOn && local.chipOn]} onPress={() => setPlanPick(!planOn)}>
+                  <Text style={local.chipText}>Plan</Text>
+                </Pressable>
+              ) : null}
               <Pressable accessibilityRole="button" accessibilityLabel="Send" style={[styles.send, busy || !draft.trim() ? styles.sendDisabled : null]} disabled={busy || !draft.trim()} onPress={send}>
                 <Text style={styles.sendText}>↑</Text>
               </Pressable>
@@ -216,36 +221,11 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   );
 }
 
-/** A Mac chat's question. One single-choice question is answered by a tap; anything else by Send answer. */
+/** A Mac chat's question: its answers go back as the message the composer would send. */
 function MacQuestion({ ask, busy, onAnswer }: { ask: PhoneMacAsk; busy: boolean; onAnswer: (text: string) => void }) {
-  const [picked, setPicked] = useState<Record<number, string[]>>({});
-  const oneTap = ask.questions.length === 1 && !ask.questions[0]!.multiSelect;
-  const answer = (choices: Record<number, string[]>) =>
-    onAnswer(formatPlanQuestionAnswers(ask.questions, ask.questions.map((_, questionIndex) => ({ questionIndex, selected: choices[questionIndex] ?? [] }))));
-  const pick = (i: number, label: string, multi: boolean) => {
-    if (oneTap) return answer({ 0: [label] });
-    setPicked((now) => {
-      const had = now[i] ?? [];
-      return { ...now, [i]: had.includes(label) ? had.filter((l) => l !== label) : multi ? [...had, label] : [label] };
-    });
-  };
   return (
     <View style={styles.ask}>
-      {ask.questions.map((q, i) => (
-        <View key={i}>
-          <Text style={styles.askText}>{withoutMirrorPlaceholders(q.question)}</Text>
-          {q.options.map((o) => (
-            <Pressable key={o.label} accessibilityRole="button" style={[styles.option, picked[i]?.includes(o.label) ? styles.optionPicked : null]} disabled={busy} onPress={() => pick(i, o.label, Boolean(q.multiSelect))}>
-              <Text style={styles.optionLabel}>{withoutMirrorPlaceholders(o.label)}</Text>
-            </Pressable>
-          ))}
-        </View>
-      ))}
-      {oneTap ? null : (
-        <Pressable accessibilityRole="button" style={styles.primary} disabled={busy || ask.questions.some((_, i) => !picked[i]?.length)} onPress={() => answer(picked)}>
-          <Text style={styles.primaryText}>Send answer</Text>
-        </Pressable>
-      )}
+      <QuestionPicker questions={ask.questions} busy={busy} onAnswer={(picked) => onAnswer(formatPlanQuestionAnswers(ask.questions, picked.map((selected, questionIndex) => ({ questionIndex, selected }))))} />
     </View>
   );
 }
@@ -256,4 +236,7 @@ const local = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 8 },
   title: { flex: 1, color: palette.text, fontSize: 16, fontWeight: '600' },
   text: { color: palette.text, fontSize: 16, lineHeight: 22 },
+  chip: { marginRight: 'auto', alignSelf: 'center', borderWidth: 1, borderColor: palette.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  chipOn: { borderColor: palette.accent, backgroundColor: '#143044' },
+  chipText: { color: palette.secondary, fontSize: 12, fontWeight: '600' },
 });

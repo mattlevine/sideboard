@@ -35,6 +35,7 @@ export function buildClaudeSdkQueryOptions(
     | 'effort'
     | 'chrome'
     | 'mcpConfigFile'
+    | 'settings'
   >,
   mcpServers: Record<string, unknown>,
   abortController: AbortController,
@@ -64,6 +65,8 @@ export function buildClaudeSdkQueryOptions(
   if (req.chrome) extraArgs.chrome = null;
   // A second `--mcp-config` (by path) next to the SDK's own; the CLI merges both.
   if (req.mcpConfigFile) extraArgs['mcp-config'] = req.mcpConfigFile;
+  // The flag, as a `claude -p` turn passes it, so the rules apply the same way.
+  if (req.settings) extraArgs.settings = req.settings;
   if (Object.keys(extraArgs).length > 0) options.extraArgs = extraArgs;
   return options;
 }

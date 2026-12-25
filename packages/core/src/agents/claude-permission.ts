@@ -7,6 +7,7 @@ import {
   mcpServerIdForPermission,
   mcpServerPermissionUpdate,
 } from './claude-mcp.js';
+import { RULES_GUARD_REASON } from './repo-permission-rules.js';
 import type { ToolPermissionAnswer } from './tool-permission.js';
 
 export type ClaudePermissionOptions = {
@@ -93,10 +94,11 @@ function claudeAiConnectorAlreadyAllowed(input: {
 /**
  * The person wrote a `permissions.ask` rule for this tool. Claude keeps that
  * ask under bypass, and so does Sideboard: it is explicit configuration, like
- * a deny rule (deny rules never reach `canUseTool`).
+ * a deny rule (deny rules never reach `canUseTool`). The guard on the rules file
+ * itself (repo-permission-rules.ts) asks from a hook, and counts the same way.
  */
 function forcedByAskRule(options: ClaudePermissionOptions): boolean {
-  return Boolean(options.matchedAskRule) || options.decisionReasonType === 'rule';
+  return Boolean(options.matchedAskRule) || options.decisionReasonType === 'rule' || options.decisionReason === RULES_GUARD_REASON;
 }
 
 /**

@@ -37,6 +37,7 @@ import { dropCachedPrefixOnResume, splitTurnInputForSystemPrompt } from './turn-
 import type { AgentAdapter, AttachCommand, TurnCommand } from './types.js';
 import { permissionMode } from './types.js';
 import { claudeCliArgs } from './claude-args.js';
+import { repoRuleSettingsAt } from './repo-permission-rules.js';
 import { isolatedClaudeTurn } from './isolated-turn.js';
 import { worktreeAgentRpc } from '../agent-rpc/rpc-env.js';
 import {
@@ -582,6 +583,7 @@ export const claudeAdapter: AgentAdapter = {
     // plus Sideboard MCP for fleet control. Identity prompts forbid treating the
     // synthetic global cwd as a project worktree.
     const chromeOn = claudeChromeEnabled();
+    const settings = repoRuleSettingsAt(thread.worktreePath);
     // `--strict-mcp-config` only loads the temp file. Copy user ~/.claude.json
     // servers (not sideboard/brightsy) into it so Gmail/etc. still work, and
     // only auto-approve names we actually wrote. Coordinators stay injected-only
@@ -648,6 +650,7 @@ export const claudeAdapter: AgentAdapter = {
         allowedTools: withClaudePilotRpcTools(allowedTools),
         agentRpc: rpc,
         isolateClaudeAiMcp,
+        ...(settings ? { settings } : {}),
         ...(registered.configPath ? { mcpConfigFile: registered.configPath } : {}),
       });
       return {
@@ -677,6 +680,7 @@ export const claudeAdapter: AgentAdapter = {
       ],
       chrome: chromeOn,
       allowedTools,
+      settings,
       model: thread.model,
       effort: thread.effort ?? (thread.fast ? 'low' : 'high'),
       sessionId,

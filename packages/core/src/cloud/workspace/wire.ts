@@ -1,3 +1,4 @@
+import type { LogEntry } from '../revocation-log.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import type { Autonomy } from '../../types/thread.js';
 import type { CloudHarnessId } from '../harnesses.js';
@@ -178,12 +179,14 @@ export type WorkspaceToHost =
 
 /** Cloud host → workspace. */
 export type HostToWorkspace =
-  | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[] }
+  | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[]; /** F2: the largest ask event this host journals; an older host sends none. */ maxAskBytes?: number }
   | { type: 'lease'; lease: SignedLease }
   | { type: 'op'; op: Record<string, unknown> }
   | { type: 'op-status'; id: string; ops: { opId: string; owner: string }[] }
   /** Ask for events the host never journaled (it crashed between commit and journal). */
   | { type: 'replay'; wgen: string; afterSeq: number }
+  /** F2: the person's devices, as signed log entries. The workspace checks them itself (device-trust.ts). */
+  | { type: 'devices'; bootstrap: string[]; entries: LogEntry[] }
   /** Revoke reached this machine: end every agent process now (§6.3, S2 check 14). */
   | { type: 'kill-launches'; reason: string }
   | { type: 'read'; id: string; what: 'row' | 'transcript' | 'freeze' | 'archive-page'; chatId?: string; before?: number; offset?: number }
@@ -198,6 +201,8 @@ export type Lease = { machineId: string; until: number; boot: string };
 export type SignedLease = Lease & { sig: string };
 
 export const LEASE_MS = 5 * 60_000;
+/** A journaled `ask` is larger than other events: the whole question goes to every device (turn-ask.ts). */
+export const MAX_ASK_EVENT_BODY = 64 * 1024;
 export const LEASE_RENEW_MS = 60_000;
 
 // ── Launch env (POST /v1/launch-env) ────────────────────────────────────────
