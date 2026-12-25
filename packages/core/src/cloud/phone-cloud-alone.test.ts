@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
 import { findOwnerPairing, hasPairing } from '../../../../apps/mobile/phone-cloud-hosts.ts';
 import { compactAudit } from '../../../../apps/mobile/phone-cloud-stored.ts';
-import { PHONE_CLOUD_NOTICE_TEXT, phoneCloudNoticeText, phoneCloudOffer, phoneCloudStatusText, phoneCloudWorkspaces } from '../../../../apps/mobile/phone-cloud-view.ts';
+import { PHONE_CLOUD_NOTICE_TEXT, phoneCloudNoticeText, phoneCloudOffer, phoneCloudSectionRows, phoneCloudStatusText, phoneCloudWorkspaces } from '../../../../apps/mobile/phone-cloud-view.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { generateHostSecretKey, generatePhoneToken, HostChannel, hostPublicKey, PhoneChannel } from '../remote/phone-e2ee.js';
 import { addClient, lockCloud, removeClient } from './client/client-flows.js';
@@ -292,6 +292,43 @@ describe('C8: the phone works with the Mac off', { timeout: 60_000 }, () => {
     expect(restarted.view()).toMatchObject({ notice: 'locked', workspaces: [] });
   });
 
+  /** What "Choose a desktop" would offer after a look, given what the relay lists. */
+  const offered = (app: PhoneCloud, hosts: Parameters<typeof phoneCloudSectionRows>[0]) => phoneCloudSectionRows(hosts, app.view()).filter((r) => r.lockable);
+
+  it('a Lock from the Mac with the app open ends final "locked", with no Lock button', async () => {
+    const { stack, mac, phone, tokens } = await setup();
+    const app = phone.app();
+    await enrol(app, mac);
+    await app.refresh(stack.relayUrl, tokens);
+    expect(app.view().connected).toBe(true);
+    await expect(lockCloud(mac)).resolves.toMatchObject({ relayDisconnect: true, hostConfirmed: true });
+    await until(() => app.view().notice === 'locked' && !app.view().unproven, 5000, 'locked, by the host');
+    expect(app.view().workspaces).toEqual([]);
+    expect(app.enrolledFor()).toBeNull();
+    const hosts = await app.refresh(stack.relayUrl, tokens);
+    expect(offered(app, hosts)).toEqual([]);
+    expect(phoneCloudSectionRows(hosts, app.view())).toEqual([]);
+    expect(await app.openSession(stack.relayUrl, tokens)).toBeNull();
+  });
+
+  it('a Lock from the Mac with the app closed shows no Lock button, and says it is expected', async () => {
+    const { stack, mac, phone, tokens } = await setup();
+    const app = phone.app();
+    await enrol(app, mac);
+    await app.refresh(stack.relayUrl, tokens);
+    app.close();
+    await lockCloud(mac);
+    const later = phone.app();
+    const hosts = await later.refresh(stack.relayUrl, tokens);
+    await settled();
+    expect(hosts).toEqual([]);
+    expect(later.view()).toMatchObject({ notice: 'gone', unproven: true });
+    // No row, so no button to tap and no "Not locked" to read; a relay that goes quiet changes neither.
+    expect(phoneCloudSectionRows(hosts, later.view())).toEqual([]);
+    expect(phoneCloudSectionRows(null, later.view())).toEqual([]);
+    expect(phoneCloudNoticeText({ notice: 'gone', unproven: true })).toContain('If you locked it from your Mac, this is expected.');
+  });
+
   it('a Lock made elsewhere deletes the saved list at the next look', async () => {
     const { stack, mac, phone, tokens } = await setup();
     const app = phone.app();
@@ -522,8 +559,9 @@ describe('C8: the phone works with the Mac off', { timeout: 60_000 }, () => {
   });
 });
 
-/** A relay that only lists: each session token's hosts, or null for one that gets no usable answer. */
-function listingRelay(answers: Record<string, string[] | null>) {
+/** A relay that only lists: each session token's hosts, `refused`, or null for one that gets no answer. */
+type Listing = Record<string, string[] | 'refused' | null>;
+function listingRelay(answers: Listing) {
   return () => {
     const on: Record<string, ((event: { data: string }) => void)[]> = {};
     const emit = (type: string, data = '') => queueMicrotask(() => on[type]?.forEach((f) => f({ data })));
@@ -533,7 +571,8 @@ function listingRelay(answers: Record<string, string[] | null>) {
       addEventListener: (type: string, f: (event: { data: string }) => void) => void (on[type] ??= []).push(f),
       send: (raw: string) => {
         const ids = answers[(JSON.parse(raw) as { sessionTokens: string[] }).sessionTokens[0]!];
-        emit('message', JSON.stringify(ids ? { type: 'cloud_hosts', hosts: ids.map((deviceId) => ({ deviceId })) } : { type: 'error' }));
+        if (ids === null) emit('close');
+        else emit('message', JSON.stringify(ids === 'refused' ? { type: 'error', message: 'sign in required' } : { type: 'cloud_hosts', hosts: ids!.map((deviceId) => ({ deviceId })) }));
       },
       close: () => {},
     };
@@ -541,7 +580,7 @@ function listingRelay(answers: Record<string, string[] | null>) {
 }
 
 describe('C8: which pairing can say the host is gone', () => {
-  const find = (answers: Record<string, string[] | null>, owner: string | null) =>
+  const find = (answers: Listing, owner: string | null) =>
     findOwnerPairing(listingRelay(answers) as never, 'ws://relay', Object.keys(answers), 'cloud-x', owner);
 
   it('takes only the owner’s answer', async () => {
@@ -551,6 +590,15 @@ describe('C8: which pairing can say the host is gone', () => {
     expect(await find({ other: [], mine: null }, found.owner)).toMatchObject({ gone: false });
     // The owner answers without it: gone, whatever the others do.
     expect(await find({ other: null, mine: [] }, found.owner)).toMatchObject({ gone: true });
+  });
+
+  it('asks the others when the relay refuses the owner, so a forgotten pairing does not keep the list', async () => {
+    const { owner } = await find({ other: [], mine: ['cloud-x'] }, null);
+    expect(await find({ other: [], mine: 'refused' }, owner)).toMatchObject({ gone: true });
+    expect(await find({ other: ['cloud-x'], mine: 'refused' }, owner)).toMatchObject({ listed: true, gone: false });
+    expect(await find({ other: null, mine: 'refused' }, owner)).toMatchObject({ gone: false });
+    // No pairing left that the relay knows: nothing was said either way.
+    expect(await find({ mine: 'refused' }, owner)).toMatchObject({ gone: false });
   });
 
   it('needs every pairing to answer while the owner is not known', async () => {

@@ -4,6 +4,7 @@ import { CloudEvidenceReads } from './cloud-evidence.js';
 import {
   CLOUD_BUSY,
   CLOUD_NOT_ATTACHED,
+  CLOUD_SIGN_IN,
   MAX_CLOUD_CHANNELS,
   parseCloudMessage,
   type CloudClientMessage,
@@ -306,7 +307,7 @@ export class CloudRelayHub {
     if (msg.type === 'cloud_list') {
       const accountId = this.store.accountFor(msg);
       if (!accountId) {
-        send(socket, { type: 'error', message: 'sign in required' });
+        send(socket, { type: 'error', message: CLOUD_SIGN_IN });
         return;
       }
       this.opts.onAuthorized?.(socket);

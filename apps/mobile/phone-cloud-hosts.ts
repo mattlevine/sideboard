@@ -1,5 +1,6 @@
 import type { WebSocketLike } from '../../packages/core/src/cloud/client/cloud-client';
 import { sha256B64url, utf8 } from '../../packages/core/src/cloud/encoding';
+import { CLOUD_SIGN_IN } from '../../packages/core/src/relay/cloud-protocol';
 
 /**
  * The account's cloud hosts as the relay lists them for this phone's Mac
@@ -11,7 +12,13 @@ export type PhoneCloudRow = { deviceId: string; deviceLabel: string; online: boo
 const LIST_TIMEOUT_MS = 8000;
 
 /** Null when the relay did not answer, or refused these credentials: not the same as "no hosts". */
-export function listCloudHosts(openSocket: (url: string) => WebSocketLike, relayUrl: string, sessionTokens: string[]): Promise<PhoneCloudRow[] | null> {
+export async function listCloudHosts(openSocket: (url: string) => WebSocketLike, relayUrl: string, sessionTokens: string[]): Promise<PhoneCloudRow[] | null> {
+  const answer = await askCloudHosts(openSocket, relayUrl, sessionTokens);
+  return answer === 'refused' ? null : answer;
+}
+
+/** `refused`: the relay knows none of these credentials. Null: no usable answer (down, slow, limiting). */
+function askCloudHosts(openSocket: (url: string) => WebSocketLike, relayUrl: string, sessionTokens: string[]): Promise<PhoneCloudRow[] | 'refused' | null> {
   return new Promise((resolve) => {
     let ws: WebSocketLike;
     try {
@@ -21,7 +28,7 @@ export function listCloudHosts(openSocket: (url: string) => WebSocketLike, relay
       return;
     }
     let settled = false;
-    const done = (rows: PhoneCloudRow[] | null) => {
+    const done = (rows: PhoneCloudRow[] | 'refused' | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -32,9 +39,9 @@ export function listCloudHosts(openSocket: (url: string) => WebSocketLike, relay
     ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'cloud_list', sessionTokens })));
     ws.addEventListener('message', (event) => {
       try {
-        const msg = JSON.parse(String(event.data)) as { type?: string; hosts?: PhoneCloudRow[] };
+        const msg = JSON.parse(String(event.data)) as { type?: string; hosts?: PhoneCloudRow[]; message?: string };
         if (msg.type === 'cloud_hosts' && Array.isArray(msg.hosts)) done(msg.hosts);
-        else if (msg.type === 'error') done(null);
+        else if (msg.type === 'error') done(msg.message === CLOUD_SIGN_IN ? 'refused' : null);
       } catch {
         done(null);
       }
@@ -53,9 +60,10 @@ export function hasPairing(owner: string | null, sessionTokens: string[]): boole
 
 /**
  * The relay answers for one account per request, and this phone's Macs may be
- * on two. Only the pairing that owns the host can say it is gone. While that
- * one is not known (or was replaced), every pairing has to answer without it:
- * a pairing that timed out might be the owner.
+ * on two. Only the pairing that owns the host can say it is gone. The others are
+ * asked when the relay refuses that one (it was forgotten there), when it is not
+ * known yet, or when it is no longer on this phone; then one has to answer, and
+ * none may be left unheard. A timeout is never read as "not listed".
  */
 export async function findOwnerPairing(
   openSocket: (url: string) => WebSocketLike,
@@ -65,11 +73,17 @@ export async function findOwnerPairing(
   owner: string | null,
 ): Promise<{ owner: string | null; listed: boolean; gone: boolean }> {
   const known = sessionTokens.find((t) => pairingId(t) === owner);
-  let everyAnswered = true;
-  for (const token of known ? [known] : sessionTokens) {
-    const rows = await listCloudHosts(openSocket, relayUrl, [token]);
-    if (rows?.some((r) => r.deviceId === deviceId)) return { owner: pairingId(token), listed: true, gone: false };
-    everyAnswered &&= rows !== null;
+  let answered = false;
+  let unheard = false;
+  for (const token of known ? [known, ...sessionTokens.filter((t) => t !== known)] : sessionTokens) {
+    const rows = await askCloudHosts(openSocket, relayUrl, [token]);
+    if (rows === null) unheard = true;
+    else if (rows !== 'refused') {
+      answered = true;
+      if (rows.some((r) => r.deviceId === deviceId)) return { owner: pairingId(token), listed: true, gone: false };
+    }
+    // The owner's word, or its silence, settles it.
+    if (token === known && rows !== 'refused') break;
   }
-  return { owner, listed: false, gone: everyAnswered };
+  return { owner, listed: false, gone: answered && !unheard };
 }

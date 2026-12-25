@@ -220,9 +220,10 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
   }
 
   /**
-   * What ends the saved list. Only the host's sealed `refused` is final. The
-   * relay's word (a closed channel, a forgotten host) is unproven. Nothing on
-   * anyone's word changes the pin or the key.
+   * What ends the saved list. Only the host's own word is final: a sealed
+   * `refused`, or its signed lock statement. The relay's word (a closed
+   * channel, a forgotten host) is unproven. Nothing on anyone's word changes
+   * the pin or the key.
    */
   function onClientEvent(event: CloudClientEvent): void {
     if (event.kind === 'host-key-mismatch') return setNotice('key-changed');
@@ -230,7 +231,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     if (event.kind === 'session-open') return cache.notice === 'key-changed' || cache.unproven ? setNotice(null) : notify();
     if (!locking) {
       if (event.kind === 'refused' && (event.reason === 'not enrolled' || event.reason === 'removed')) return clearSaved('removed');
-      if (event.kind === 'refused' && event.reason === 'locked') return clearSaved('locked');
+      if (event.kind === 'lock-confirmed' || (event.kind === 'refused' && event.reason === 'locked')) return clearSaved('locked');
       if (event.kind === 'session-closed' && (event.reason === 'removed' || event.reason === 'locked')) return relaySays(event.reason);
       if (event.kind === 'forgotten') return relaySays('gone');
     }

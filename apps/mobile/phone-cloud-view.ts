@@ -28,13 +28,13 @@ export const PHONE_CLOUD_NOTICE_TEXT: Record<PhoneCloudNotice, string> = {
     'Your cloud host’s key changed, so this phone did not connect. If you set your cloud up again, add this phone again. If you did not, check Settings → Cloud on your Mac first.',
   removed: 'This phone was removed from your cloud host. Its saved list was deleted.',
   locked: 'Your cloud was locked. This phone deleted its saved list.',
-  gone: 'Your cloud host is no longer on your account. This phone deleted its saved list.',
+  gone: 'Your cloud host is no longer on your account. This phone deleted its saved list. If you locked it from your Mac, this is expected.',
 };
 
 const UNPROVEN_TEXT: Record<Exclude<PhoneCloudNotice, 'key-changed'>, string> = {
   removed: 'The relay says this phone was removed from your cloud host. It deleted its saved list and is checking with the host.',
   locked: 'The relay says your cloud was locked. This phone deleted its saved list and is checking with the host.',
-  gone: 'The relay says your cloud host is no longer on your account. This phone deleted its saved list and is still checking.',
+  gone: 'The relay says your cloud host is no longer on your account. This phone deleted its saved list and is still checking. If you locked it from your Mac, this is expected.',
 };
 
 /** What to show for the notice: softer while it is only the relay's word. */
@@ -91,4 +91,38 @@ export function phoneCloudOffer(
   if (!host || view.offerDismissed === host.deviceId) return null;
   if (view.notice) return { text: phoneCloudNoticeText({ notice: view.notice, unproven: view.unproven }), action: 'Add this phone again', dismissable: true };
   return { text: PHONE_CLOUD_OFFER_TEXT, action: 'Add this phone', dismissable: true };
+}
+
+export type PhoneCloudSectionRow = {
+  deviceId: string;
+  deviceLabel: string;
+  online: boolean;
+  ownerBound: boolean;
+  /** This phone is on this host: its saved list shows under it. */
+  enrolled: boolean;
+  /** Offer "Lock my cloud". */
+  lockable: boolean;
+  /** Offer "Add this phone". */
+  canAdd: boolean;
+};
+
+/**
+ * The cloud hosts "Choose a desktop" shows: the relay's, and the saved one when
+ * the relay did not answer or does not list it. Once anyone has said the phone
+ * is off it, the relay included, only a host the relay still lists is shown: a
+ * forgotten host has nothing left to lock.
+ */
+export function phoneCloudSectionRows(
+  hosts: { deviceId: string; deviceLabel: string; online: boolean; ownerBound: boolean }[] | null,
+  view: { deviceId: string | null; hostLabel: string; notice: PhoneCloudNotice | null; unproven?: boolean; enrollPending: boolean },
+): PhoneCloudSectionRow[] {
+  const saved = view.deviceId && !offCloud(view.notice) && !hosts?.some((r) => r.deviceId === view.deviceId);
+  const rows = [...(hosts ?? []), ...(saved ? [{ deviceId: view.deviceId!, deviceLabel: view.hostLabel, online: false, ownerBound: true }] : [])];
+  const enrolledId = offForGood(view) ? null : view.deviceId;
+  return rows.map((row) => {
+    const enrolled = row.deviceId === enrolledId;
+    // After a changed key the phone is added again, the same way it was the first time.
+    const canAdd = row.ownerBound && (!enrolled || view.notice === 'key-changed') && !view.enrollPending;
+    return { ...row, enrolled, lockable: row.ownerBound && enrolled, canAdd };
+  });
 }
