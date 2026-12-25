@@ -39,6 +39,8 @@ export type PhoneProject = {
   id?: string;
   name: string;
   path: string;
+  repo?: string;
+  kept?: boolean;
   worktrees: PhoneWorktree[];
 };
 

@@ -46,8 +46,8 @@ import { RELAY_UNREACHABLE, type RelayLink } from './relay-link';
 import { parsePairingBlob, type SealMaterial } from '../../packages/core/src/remote/phone-e2ee';
 import { PairMacScreen } from './pair-mac';
 import { PhoneDesktopsScreen } from './phone-desktops';
-import { PhoneCloudSection } from './phone-cloud-section'; import { usePhoneOneList } from './phone-one-list-hook'; import { PhoneCloudHome } from './phone-cloud-offer';
-import { applyCloudReply, forgetPhoneCloud, pendingCloudEnrollCommand, phoneCloudEnrolledFor } from './phone-cloud';
+import { PhoneCloudSection } from './phone-cloud-section'; import { usePhoneOneList } from './phone-one-list-hook'; import { phoneHostOffline, phoneLiveFrom } from './phone-one-list'; import { PhoneCloudHome } from './phone-cloud-offer';
+import { applyCloudReply, forgetPhoneCloud, hydratePhoneCloud, pendingCloudEnrollCommand, phoneCloudEnrolledFor } from './phone-cloud';
 import { projectCreateCommand } from './phone-create';
 import { AgentKindIcon } from './agent-icons';
 import { SearchGlyph } from './sidebar-icons';
@@ -422,16 +422,17 @@ export default function App() {
     setOrchestration((prev) => phoneUpsertOrchestration(prev, chat));
   }
 
-  function applyControl(control: PhoneControl) {
+  function applyControl(control: PhoneControl, sealed: boolean) {
     if (deliverPhoneMcpUi(control)) return;
     if (control.op === 'permission' && control.chatId) {
       setPermissionByChat((prev) => ({ ...prev, [control.chatId]: control.prompt ?? null }));
       return;
     }
     if (control.op === 'sidebar') {
+      const from = phoneLiveFrom(control, sealed, activeIdRef.current, Date.now()); if (!from) return; // the Mac seals; the relay could have written it
       const { orchestration: nextOrchestration, projects: nextProjects, leadSupported: hasLead } = phoneSidebarPayload(control);
       setOrchestration(nextOrchestration);
-      setProjects(nextProjects); one.saw(activeIdRef.current, control);
+      setProjects(nextProjects); one.saw(from);
       setLeadSupported(hasLead);
       const inbox = parsePhoneReviews(control);
       if (inbox) setReviewInbox(inbox);
@@ -749,7 +750,7 @@ export default function App() {
       if (msg.type === 'assistant') {
         const control = decodePhoneReply(msg.text);
         if (control) {
-          if (!applyCloudReply(control as unknown as Record<string, unknown>, sealed)) applyControl(control);
+          if (!applyCloudReply(control as unknown as Record<string, unknown>, sealed)) applyControl(control, sealed);
           return;
         }
       }
@@ -775,10 +776,9 @@ export default function App() {
     if (msg.type === 'host_offline') {
       detach();
       pairingCodeRef.current = null; setPairing(false);
-      if (screenRef.current === 'desktops' && checkingHostsRef.current) return;
-      const token = pendingTokenRef.current;
+      const token = pendingTokenRef.current, away = phoneHostOffline({ screen: screenRef.current, token, checkingHosts: checkingHostsRef.current, desktops: desktopsRef.current, enrolled: phoneCloudEnrolledFor() !== null }); if (away === 'ignore') return;
       if (token) patchDesktop(token, { online: false });
-      one.lost(); if (screenRef.current === 'desktops' && phoneCloudEnrolledFor() !== null) showList(desktopsRef.current.find((row) => row.sessionToken === token)?.deviceId ?? null); // the list stays, from the cloud's copy
+      one.lost(); if (away) showList(away.list); // the list stays, from the cloud's copy
       setError(
         onMac(screenRef.current)
           ? 'That Mac is offline. Reconnecting…'
@@ -824,7 +824,7 @@ export default function App() {
     return true;
   }
 
-  const detach = () => ((attachedRef.current = false), dropPendingImages()); // image waits end now, not after IMAGE_WAIT_MS
+  const detach = () => ((attachedRef.current = false), dropPendingImages(), one.dropped()); // image waits end now, not after IMAGE_WAIT_MS
 
   function showDesktops() {
     link.cancelResume();
@@ -1205,7 +1205,7 @@ export default function App() {
   useEffect(() => {
     if (!relay.loaded) return;
     let cancelled = false;
-    void loadDesktops().then((saved) => {
+    void Promise.all([loadDesktops(), hydratePhoneCloud().catch(() => undefined)]).then(([saved]) => { // hydrated: a tapped notification can open the list
       if (cancelled) return;
       if (saved.length === 0) {
         setScreen('pair');

@@ -54,8 +54,9 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
   let generation = 0;
   let writing: Promise<unknown> = Promise.resolve();
   let loaded = false;
-  /** The chats on the Mac's last live list. In memory only: a project kept on the Mac is on it. */
+  /** The chats on the Mac's last live list, and those of projects it keeps to itself. In memory only. */
   let seen = new Set<string>();
+  const macOnly = new Set<string>();
 
   /** One storage write at a time, in order. A failed write loses only the cache. */
   function write(task: () => Promise<void>): Promise<void> {
@@ -89,20 +90,22 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
     /**
      * The Mac this copy came from sent its live list at `at` (this phone's time).
      * A chat it no longer names was archived or deleted: a copy made before then
-     * must not bring it back when the Mac goes off.
+     * must not bring it back when the Mac goes off. Of a chat in a project kept
+     * on that Mac (`keptChatIds`) nothing is saved, not even its id.
      */
-    saw(liveChatIds: string[], at: number): void {
+    saw(liveChatIds: string[], at: number, keptChatIds: string[] = []): void {
       if (!loaded) return;
       const live = new Set(liveChatIds);
       const when = at + (saved.clock ?? 0);
+      for (const id of keptChatIds) macOnly.add(id);
       const gone = { ...saved.gone };
-      for (const id of seen) if (!live.has(id)) gone[id] ??= when;
+      for (const id of seen) if (!live.has(id) && !macOnly.has(id)) gone[id] ??= when;
       // And those a copy made before then names, which the phone may never have seen live.
       for (const row of saved.rows) {
         if (row.syncedAt >= when) continue;
-        for (const { chatId } of row.chats) if (!live.has(chatId) && (gone[chatId] ?? -1) < row.syncedAt) gone[chatId] = when;
+        for (const { chatId } of row.chats) if (!live.has(chatId) && !macOnly.has(chatId) && (gone[chatId] ?? -1) < row.syncedAt) gone[chatId] = when;
       }
-      for (const id of live) delete gone[id];
+      for (const id of [...live, ...macOnly]) delete gone[id];
       seen = live;
       const kept = Object.fromEntries(Object.entries(gone).sort(([, a], [, b]) => b - a).slice(0, GONE_KEPT));
       if (JSON.stringify(kept) === JSON.stringify(saved.gone ?? {})) return;
@@ -170,6 +173,7 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
       const chats = saved.chats;
       saved = empty();
       seen = new Set();
+      macOnly.clear();
       changed();
       return write(async () => {
         // The stored index too: this process may not have read it.

@@ -49,7 +49,7 @@ import { phoneReviewChatIds, phoneReviewPrFields, type PhoneReviewPr } from './p
 import type { PhoneProofReply } from './phone-proof.js';
 import type { DoneWhenChoice } from '../review/done-when-answer.js';
 import { phoneViewerLogin } from './phone-viewer-login.js';
-import { listCloudHost, listProjectId, listProjectName, listWorkspaceId } from '../cloud/list-ids.js';
+import { listCloudHost, listMac, listProjectName, listProjects, listWorkspaceId } from '../cloud/list-ids.js';
 import type { PhonePermissionView } from './phone-permission.js';
 import { needsYouFields, phonePlanApproveText } from './phone-needs-you.js';
 import { lastErrorField, phonePreviewText, previewOf } from './phone-preview.js';
@@ -267,6 +267,8 @@ export interface PhoneWorktree {
 
 export interface PhoneProject {
   id?: string;
+  repo?: string; // GitHub owner/name, what a cloud workspace is matched by
+  kept?: true; // Keep on this Mac
   name: string;
   path: string;
   worktrees: PhoneWorktree[];
@@ -625,11 +627,11 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
     if (!isProjectPath(workspace.path) || byRepo.has(workspace.path)) continue;
     byRepo.set(workspace.path, []);
   }
+  const [mac, projectIds] = [listMac(), listProjects()];
   const projects = [...byRepo.entries()]
     .sort(([a], [b]) => listProjectName(a).localeCompare(listProjectName(b)))
     .map(([path, repoThreads]) => ({
-      id: listProjectId(path),
-      name: listProjectName(path),
+      ...projectIds(path),
       path,
       worktrees: groupHomeBoardWorktrees(repoThreads).map((group) => {
         const tags = workspaceTagsFromGroup(group);
@@ -639,7 +641,7 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
         const badge = classifyWorktreeListBadges(group, viewerLogin, viewer.reviewLabel, { closed: true, reviewRequested })[0];
         const blockedBy = issueBlockedByIds(group);
         return {
-          id: listWorkspaceId(path, group[0]!.worktreePath),
+          id: listWorkspaceId(mac.id, path, group[0]!.worktreePath),
           ...workspaceRowLabel(group),
           chats: group.map((chat) => summarize(chat, viewer, nonOwners)),
           ...(tags.length > 0 ? { tags } : {}),

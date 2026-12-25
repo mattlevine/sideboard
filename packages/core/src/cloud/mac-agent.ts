@@ -295,6 +295,7 @@ export class MacCloudAgent {
 
   stop(): void {
     this.asks.stop();
+    this.mirror.stop();
     this.pushes.stop();
     this.unwatchMcp?.();
     this.unwatchMcp = null;

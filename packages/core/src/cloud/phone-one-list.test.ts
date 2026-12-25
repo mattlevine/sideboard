@@ -4,12 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
-import { isMirrorSource, listedChatIds, mergePhoneList, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
+import { isMirrorSource, listedChatIds, mergePhoneList, phoneHostOffline, phoneLiveFrom, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { listPhoneSidebar } from '../remote/phone-chats.js';
+import { generateHostSecretKey, generatePhoneToken, HostChannel, hostPublicKey, PhoneChannel } from '../remote/phone-e2ee.js';
 import { createEmptyThread, listThreads, updateThread, writeThread } from '../store/thread-store.js';
 import { addClient } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
+import { HostWorkspaces } from './host/host-workspaces.js';
+import { listMac, listWorkspaceId } from './list-ids.js';
 import { setKeptOnThisMac } from './mac-mirror-settings.js';
 import { updateMacCloudState } from './mac-state.js';
 import type { MirrorRow } from './mirror-wire.js';
@@ -37,6 +40,8 @@ const later = () => new Promise((r) => setTimeout(r, 15));
 const shape = (list: ListProject[]) => list.map((p) => [p.name, p.worktrees.map((w) => [w.id, w.label, w.chats.map((c) => [c.id, c.title])])]);
 const chatIds = (list: ListProject[]) => listedChatIds(list);
 const rowsOf = (list: ListProject[]) => list.flatMap((p) => p.worktrees);
+/** The Mac's name, as it pairs and as its copy says it. */
+const macName = () => listMac().name;
 
 describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
   let stack: CloudStack | undefined;
@@ -81,7 +86,8 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
 
     const env = mirrorMac(() => mac, { stored: () => listThreads(), repoSlug: (path) => (path === paths.app ? 'owner/app' : path === paths.site ? 'owner/site' : undefined) });
     closers.push(() => env.close());
-    setKeptOnThisMac(env.settingsDir, paths.secret, true);
+    // One settings folder in the app: the uploader and the sidebar both read it.
+    for (const settings of [env.settingsDir, join(dir, 'mac-cloud')]) setKeptOnThisMac(settings, paths.secret, true);
     await env.pass();
 
     const storage = memory();
@@ -119,9 +125,9 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
   /** The list as the app's hook builds it, with the Mac connected or not. */
   function list(phone: PhoneCloud, mac: 'on' | 'off'): ListProject[] {
     const sidebar = mac === 'on' ? listPhoneSidebar() : null;
-    const live = sidebar && { projects: sidebar.projects as ListProject[], cloudHost: sidebar.cloudHost ?? null };
+    const live = sidebar && { projects: sidebar.projects as ListProject[], cloudHost: sidebar.cloudHost ?? null, mac: macName() };
     const host = phone.view().deviceId!;
-    if (live && isMirrorSource(live, host, phone.view().mirror.rows)) phone.sawLive(listedChatIds(live.projects), Date.now());
+    if (live && isMirrorSource(live, host, phone.view().mirror.rows)) phone.sawLive(listedChatIds(live.projects), Date.now(), listedChatIds(live.projects.filter((p) => p.kept)));
     const view = phone.view();
     return mergePhoneList<ListProject>({ live, host, connected: view.connected, syncedAt: view.syncedAt, mirror: view.mirror, cloud: view.workspaces, places: view.places });
   }
@@ -143,11 +149,11 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
 
     // The cloud workspace of the same repo sits in the Mac's project; one of another repo gets its own.
     const app = on.find((p) => p.name === 'app')!;
-    expect(app.worktrees.map((w) => w.where!.split(' · ')[0])).toEqual(['Your Mac', 'Your Mac', 'Your cloud']);
+    expect(app.worktrees.map((w) => w.where!.split(' · ')[0])).toEqual([macName(), macName(), 'Your cloud']);
     expect(app.worktrees.at(-1)).toMatchObject({ id: t.cloud.app, readOnly: true });
     expect(on.find((p) => p.name === 'other')!.worktrees).toMatchObject([{ id: t.cloud.other }]);
-    expect(rowsOf(on).filter((w) => !w.readOnly).every((w) => w.where === 'Your Mac')).toBe(true);
-    for (const row of rowsOf(off).filter((w) => w.where!.startsWith('Your Mac'))) expect(row).toMatchObject({ readOnly: true, where: expect.stringMatching(/^Your Mac · as of \d/) });
+    expect(rowsOf(on).filter((w) => !w.readOnly).every((w) => w.where === macName())).toBe(true);
+    for (const row of rowsOf(off).filter((w) => w.where!.startsWith(macName()))) expect(row).toMatchObject({ readOnly: true, where: expect.stringContaining(`${macName()} · as of `) });
 
     // Nothing of the kept project reached the phone's storage.
     const saved = JSON.stringify([...t.storage.map]);
@@ -159,14 +165,14 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
     await t.refresh(t.app);
     await until(() => t.app.view().mirror.macOnline === false, 10_000, 'host sees the Mac off');
     expect(shape(list(t.app, 'off'))).toEqual(shape(off));
-    expect(rowsOf(list(t.app, 'off'))[0]!.where).toMatch(/^Your Mac · offline, as of \d/);
+    expect(rowsOf(list(t.app, 'off'))[0]!.where).toContain(`${macName()} · offline, as of `);
     // The host gone too, in a new app process: the saved copy, marked.
     t.app.close();
     stack!.stopHost();
     const again = t.make();
     await again.hydrate();
     expect(shape(list(again, 'off'))).toEqual(shape(off));
-    expect(rowsOf(list(again, 'off')).map((w) => w.where)).toEqual(expect.arrayContaining([expect.stringMatching(/^Your Mac · saved, as of \d/), expect.stringMatching(/^Your cloud · .+ · saved, as of \d/)]));
+    expect(rowsOf(list(again, 'off')).map((w) => w.where)).toEqual(expect.arrayContaining([expect.stringContaining(`${macName()} · saved, as of `), expect.stringMatching(/^Your cloud · .+ · saved, as of \d/)]));
   });
 
   it('never shows a duplicate or a ghost row while the Mac goes on and off and chats are archived', async () => {
@@ -179,6 +185,13 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
     const first = unique(list(t.app, 'on'));
     unique(list(t.app, 'off'));
     expect(shape(unique(list(t.app, 'on')))).toEqual(shape(first));
+
+    // A kept project's chat archived while connected: not even its id is saved.
+    expect(listPhoneSidebar().projects.filter((p) => p.kept).map((p) => p.name)).toEqual(['sekrit-project']);
+    updateThread(t.chats.kept.id, { status: 'archived' });
+    list(t.app, 'on');
+    await settled();
+    expect(JSON.stringify([...t.storage.map])).not.toContain(t.chats.kept.id);
 
     // Archived on the Mac, which goes off before it mirrors again: the copy still has it, the list does not.
     await later();
@@ -234,7 +247,7 @@ describe('C9: merging the sources', () => {
     ...extra,
   });
   const base = { host: 'h', connected: true, syncedAt: 1, cloud: [], places: {}, now: 200 };
-  const live = (cloudHost: string | null, ...ids: string[]) => ({ cloudHost, projects: [{ id: 'p-live', name: 'app', path: '/b/app', worktrees: [{ id: 'w-live', label: 'live', chats: ids.map(chat) }] }] });
+  const live = (cloudHost: string | null, ...ids: string[]) => ({ cloudHost, mac: 'Studio', projects: [{ id: 'p-live', name: 'app', path: '/b/app', repo: 'owner/app', worktrees: [{ id: 'w-live', label: 'live', chats: ids.map(chat) }] }] });
 
   it('adds nothing of the copy to the list of the Mac it came from, and all of it to another Mac’s', () => {
     const rows = [mirrorRow('w1', ['a'])];
@@ -263,5 +276,133 @@ describe('C9: merging the sources', () => {
     const places = { ws1: { repo: 'owner/app', chatIds: ['a'] } };
     const rows = [mirrorRow('w1', ['a'])];
     expect(rowsOf(mergePhoneList({ ...base, live: null, mirror: { rows }, cloud, places })).map((w) => w.id)).toEqual(['w1']);
+  });
+
+  it('gives two Macs with the same path rows of their own, each with its Mac’s name', () => {
+    expect(listWorkspaceId('mac-a', '/Users/sam/app', '/Users/sam/app')).not.toBe(listWorkspaceId('mac-b', '/Users/sam/app', '/Users/sam/app'));
+    const merged = mergePhoneList({ ...base, live: live('other', 'z'), mirror: { rows: [mirrorRow('w1', ['a'], { mac: 'Laptop' })] } });
+    expect(rowsOf(merged).map((w) => w.where)).toEqual(['Studio', expect.stringContaining('Laptop · as of ')]);
+  });
+
+  it('marks the live rows once the link to the Mac is lost', () => {
+    const merged = mergePhoneList({ ...base, live: { ...live('h', 'z'), staleSince: 100 }, mirror: { rows: [] } });
+    expect(rowsOf(merged)[0]!.where).toContain('Studio · not connected, as of ');
+  });
+
+  it('takes a time out of range from the host without failing', () => {
+    const row = mirrorRow('w1', ['a'], { syncedAt: 1e20 });
+    row.chats[0]!.updatedAt = 1e20;
+    const [project] = mergePhoneList({ ...base, syncedAt: 1e20, connected: false, live: null, mirror: { rows: [row] } });
+    expect(project!.worktrees[0]!.chats[0]).toMatchObject({ updatedAt: new Date(0).toISOString() });
+  });
+
+  it('puts a cloud workspace under its owner/repo, not under a project that only shares the name', () => {
+    const cloud = [{ id: 'mine', title: 'Mine', meta: 'Running' }, { id: 'theirs', title: 'Theirs', meta: 'Running' }];
+    const places = { mine: { repo: 'Owner/App', chatIds: [] }, theirs: { repo: 'someoneelse/app', chatIds: [] } };
+    const merged = mergePhoneList({ ...base, live: live('h', 'z'), mirror: { rows: [] }, cloud, places });
+    expect(merged.map((p) => [p.name, p.worktrees.map((w) => w.id)])).toEqual([
+      ['app', ['w-live', 'mine']],
+      ['someoneelse/app', ['theirs']],
+    ]);
+  });
+});
+
+describe('C9: what the app takes from the Mac, and from the relay', () => {
+  const PREFIX = '\u0000sb.phone\n';
+
+  /** The sealed channel after its handshake. The relay can write to the phone too, but cannot seal. */
+  function channel() {
+    const secret = generateHostSecretKey();
+    const token = generatePhoneToken();
+    const phone = new PhoneChannel(() => ({ hostPublicKey: hostPublicKey(secret), phoneToken: token }));
+    const mac = new HostChannel(secret, (got) => got === token);
+    const hello = phone.onRelayMessage(JSON.stringify({ type: 'paired', deviceId: 'mac-a' })).send[0] as { clientPublicKey: string; clientNonce: string };
+    const ready = mac.readyFor({ v: 1, clientPublicKey: hello.clientPublicKey, clientNonce: hello.clientNonce })!;
+    const auth = phone.onRelayMessage(JSON.stringify({ type: 'e2ee_ready', ...ready })).send[0] as { frame: string };
+    phone.onRelayMessage(JSON.stringify({ type: 'e2ee', frame: mac.openFrame(auth.frame)!.okFrame! }));
+    const sidebar = (cloudHost: string) => ({ type: 'assistant', text: PREFIX + JSON.stringify({ op: 'sidebar', cloudHost, projects: [] }) });
+    /** As the app: the control in the message, and whether it may be applied. */
+    const deliver = (raw: string) => {
+      const step = phone.onRelayMessage(raw);
+      if (!step.forward) return null;
+      const control = JSON.parse((JSON.parse(step.forward) as { text: string }).text.slice(PREFIX.length)) as { cloudHost?: string };
+      return phoneLiveFrom(control, step.sealed === true, 'mac-a', 5);
+    };
+    return { sidebar, deliver, sealed: (message: object) => JSON.stringify({ type: 'e2ee', frame: mac.sealApp(message as never)! }) };
+  }
+
+  it('applies a sidebar only when it came sealed', () => {
+    const c = channel();
+    expect(c.deliver(JSON.stringify(c.sidebar('h')))).toBeNull();
+    expect(c.deliver(c.sealed(c.sidebar('h')))).toEqual({ deviceId: 'mac-a', cloudHost: 'h', at: 5 });
+  });
+
+  it('takes no cloudHost from the relay, which could hide saved chats with it', () => {
+    const c = channel();
+    expect(c.deliver(JSON.stringify({ ...c.sidebar('forged-host'), sealed: true }))).toBeNull();
+    expect(phoneLiveFrom({ cloudHost: 'forged-host' }, false, 'mac-a', 5)).toBeNull();
+  });
+
+  const desktops = [{ deviceId: 'mac-a', sessionToken: 'token-a' }];
+  const offline = (extra: Partial<Parameters<typeof phoneHostOffline>[0]>) => phoneHostOffline({ screen: 'desktops', token: null, checkingHosts: false, desktops, enrolled: true, ...extra });
+
+  it('opens the list only for a Mac the person chose, never for one the relay still had them on', () => {
+    expect(offline({ token: 'token-a' })).toEqual({ list: 'mac-a' });
+    // Back on Choose a desktop when that Mac's lid closes: stay, or nothing would ever reconnect.
+    expect(offline({})).toBeNull();
+    expect(offline({ token: 'token-a', screen: 'agents' })).toBeNull();
+    expect(offline({ token: 'token-a', enrolled: false })).toBeNull();
+  });
+
+  it('opens it for a tapped notification while the desktops are still being listed', () => {
+    expect(offline({ token: 'token-a', checkingHosts: true })).toEqual({ list: 'mac-a' });
+    expect(offline({ checkingHosts: true })).toBe('ignore');
+    expect(offline({ token: 'token-a', checkingHosts: true, enrolled: false })).toBe('ignore');
+  });
+});
+
+describe('C9: rows from before they carried their repo', { timeout: 60_000 }, () => {
+  it('sends the repo of every one when the host is redeployed, to a phone that has caught up', async () => {
+    const stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    const ws = await startWorkspaces(stack);
+    const storage = memory();
+    const app = createPhoneCloud({ storage, secure: memory(), randomBytes: (n) => new Uint8Array(randomBytes(n)), openSocket: openWs });
+    let redeployed: HostWorkspaces | undefined;
+    try {
+      const { workspaceId } = await ws.machine({ project: '/app', repo: '' });
+      setPhoneCloudEnroller(async (publicKey, label) => {
+        await addClient(mac, publicKey, label);
+        return { deviceId: stack.deviceId, hostKey: mac.hostKey!, bootstrapKey: mac.state.bootstrapKey!, label };
+      });
+      await app.hydrate();
+      app.requestEnroll();
+      const command = (await app.pendingEnrollCommand())!;
+      app.applyReply(JSON.parse(JSON.stringify(await new Promise<object>((resolve) => dispatchPhoneCloud(command.text, resolve)))) as Record<string, unknown>, true);
+      const refresh = async () => {
+        await app.refresh(stack.relayUrl, [stack.phoneSession]);
+        await settled();
+      };
+      await refresh();
+      // Known to the machine registry, and never said in the journal the phone follows.
+      stack.host.machines.update(workspaceId, { repo: 'owner/app' });
+      await refresh();
+      expect(app.view().places[workspaceId]?.repo).toBeUndefined();
+
+      const before = stack.host.workspace!.rows().find((r) => r.workspaceId === workspaceId)!.updatedAt;
+      ws.workspaces.close();
+      redeployed = new HostWorkspaces(stack.host);
+      await refresh();
+      expect(app.view().places[workspaceId]?.repo).toBe('owner/app');
+      // Saying it again is not activity.
+      expect(stack.host.workspace!.rows().find((r) => r.workspaceId === workspaceId)!.updatedAt).toBe(before);
+    } finally {
+      setPhoneCloudEnroller(null);
+      app.close();
+      redeployed?.close();
+      await ws.close();
+      mac.close();
+      await stack.close();
+    }
   });
 });

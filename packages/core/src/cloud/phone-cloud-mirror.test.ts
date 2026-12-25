@@ -4,6 +4,7 @@ import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone
 import { CACHED_CHATS, mirrorChatKey, phoneMirrorCache, withNewestPage, withOlderPage, type ShownChat } from '../../../../apps/mobile/phone-cloud-mirror.ts';
 import { mergePhoneList } from '../../../../apps/mobile/phone-one-list.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
+import { listMac } from './list-ids.js';
 import { addClient, lockCloud, removeClient } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import type { MirrorRow } from './mirror-wire.js';
@@ -84,7 +85,7 @@ describe('F12: the phone reads the mirror', { timeout: 60_000 }, () => {
     t.mac.close();
     await t.app.refresh(t.relayUrl, t.tokens);
     const [project] = listed(t.app);
-    expect(project).toMatchObject({ name: 'app', worktrees: [{ where: expect.stringMatching(/^Your Mac · offline, as of /), chats: [{ id: t.chat.id, title: 'Fix the login' }] }] });
+    expect(project).toMatchObject({ name: 'app', worktrees: [{ where: expect.stringContaining(`${listMac().name} · offline, as of `), chats: [{ id: t.chat.id, title: 'Fix the login' }] }] });
 
     expect(await t.app.savedChat(t.chat.id)).toBeNull();
     const page = await t.app.readChat(t.relayUrl, t.tokens, t.chat.id);
@@ -99,7 +100,7 @@ describe('F12: the phone reads the mirror', { timeout: 60_000 }, () => {
     stack!.stopHost();
     const again = t.make();
     await again.hydrate();
-    expect(listed(again)[0]!.worktrees[0]!.where).toMatch(/^Your Mac · saved, as of /);
+    expect(listed(again)[0]!.worktrees[0]!.where).toContain(`${listMac().name} · saved, as of `);
     expect((await again.savedChat(t.chat.id))!.messages.map((m) => m.text)).toEqual([t.said, 'Fixed.']);
   });
 

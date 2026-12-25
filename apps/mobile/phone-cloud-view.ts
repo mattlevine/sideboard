@@ -71,7 +71,8 @@ export function phoneCloudPlaces(rows: Record<string, CloudRow>): Record<string,
 
 /** How old something is: the time, with the day when it is not today. */
 export function phoneAsOf(ms: number, now = Date.now()): string {
-  const at = new Date(ms);
+  const given = new Date(ms);
+  const at = Number.isNaN(given.getTime()) ? new Date(0) : given;
   const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
 }

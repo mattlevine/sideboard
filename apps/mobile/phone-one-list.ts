@@ -23,11 +23,50 @@ export type ListWorktree = {
   readOnly?: boolean;
 };
 
-/** `path` is empty when no connected Mac has the project. */
-export type ListProject<W extends ListWorktree = ListWorktree> = { id?: string; name: string; path: string; worktrees: W[] };
+/**
+ * `path` is empty when no connected Mac has the project. `repo` is GitHub
+ * `owner/name`; `kept`: Keep on this Mac.
+ */
+export type ListProject<W extends ListWorktree = ListWorktree> = { id?: string; name: string; path: string; repo?: string; kept?: boolean; worktrees: W[] };
 
-/** The connected Mac's list; `cloudHost` is the host it leads (an older Mac does not say). */
-export type LiveList<P> = { projects: P[]; cloudHost: string | null };
+/**
+ * The connected Mac's list; `cloudHost` is the host it leads (an older Mac does
+ * not say), `mac` its name. `staleSince`: when the phone lost its link to it.
+ */
+export type LiveList<P> = { projects: P[]; cloudHost: string | null; mac: string; staleSince?: number };
+
+/** Where a live list came from, and when. */
+export type PhoneLiveFrom = { deviceId: string | null; cloudHost: string | null; at: number; staleSince?: number };
+
+/**
+ * A sidebar is the Mac's only when it came out of the E2E session, which the
+ * Mac always uses. The relay can write anything else: rows that would show as
+ * live, or a `cloudHost` that would mark saved chats gone. Null: apply nothing.
+ */
+export function phoneLiveFrom(control: { cloudHost?: unknown }, sealed: boolean, deviceId: string | null, at: number): PhoneLiveFrom | null {
+  return sealed ? { deviceId, cloudHost: typeof control.cloudHost === 'string' ? control.cloudHost : null, at } : null;
+}
+
+/**
+ * What `host_offline` does beyond saying so. On Choose a desktop, `token` is the
+ * Mac the person (or a tapped notification) chose: the list opens for it and
+ * goes on trying it. The relay can still have the phone on a Mac it has left,
+ * with no token: opening the list then would leave nothing to reconnect.
+ * `ignore`: the desktops are being listed and no list is to open.
+ */
+export function phoneHostOffline(input: {
+  screen: string;
+  token: string | null;
+  checkingHosts: boolean;
+  desktops: { deviceId: string; sessionToken: string }[];
+  /** This phone is on a cloud host. */
+  enrolled: boolean;
+}): 'ignore' | { list: string } | null {
+  if (input.screen !== 'desktops') return null;
+  const mac = input.token ? input.desktops.find((row) => row.sessionToken === input.token) : undefined;
+  if (mac && input.enrolled) return { list: mac.deviceId };
+  return input.checkingHosts ? 'ignore' : null;
+}
 
 export function listedChatIds(projects: ListProject[]): string[] {
   return projects.flatMap((p) => p.worktrees.flatMap((w) => w.chats.map((c) => c.id)));
@@ -48,7 +87,15 @@ function mirrorChat(chat: MirrorChatEntry, current: boolean): ListChat {
     : running
       ? current ? 'Working' : 'Was working'
       : chat.status === 'error' || chat.status === 'broken' ? 'Error' : 'Tap to read';
-  return { id: chat.chatId, title: chat.title || 'Untitled', agent: chat.agent, updatedAt: new Date(chat.updatedAt).toISOString(), status: current ? chat.status : 'idle', preview: meta };
+  // A time out of range would throw, and a saved list would then throw at every launch.
+  const at = new Date(chat.updatedAt);
+  return { id: chat.chatId, title: chat.title || 'Untitled', agent: chat.agent, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: current ? chat.status : 'idle', preview: meta };
+}
+
+/** A project only the cloud has: the repo's name, or owner/name when another project has that name. */
+function cloudProjectName(repo: string | undefined, projects: ListProject[]): string {
+  const name = repo?.split('/').pop() || 'Cloud';
+  return repo && projects.some((p) => p.name.toLowerCase() === name.toLowerCase()) ? repo : name;
 }
 
 export function mergePhoneList<P extends ListProject>(input: {
@@ -73,9 +120,11 @@ export function mergePhoneList<P extends ListProject>(input: {
     return project;
   };
   const listed = new Set<string>();
+  // With the link to the Mac lost, its rows are what it last said, not what is so now.
+  const liveWhere = live?.staleSince === undefined ? live?.mac : `${live.mac} · not connected, as of ${phoneAsOf(live.staleSince, now)}`;
   for (const project of live?.projects ?? []) {
     for (const id of listedChatIds([project])) listed.add(id);
-    add({ ...project, worktrees: project.worktrees.map((w) => ({ ...w, where: 'Your Mac' })) });
+    add({ ...project, worktrees: project.worktrees.map((w) => ({ ...w, where: liveWhere })) });
   }
 
   if (!live || !isMirrorSource(live, host, mirror.rows)) {
@@ -85,25 +134,25 @@ export function mergePhoneList<P extends ListProject>(input: {
       if (chats.length === 0) continue;
       for (const c of chats) listed.add(c.chatId);
       const at = phoneAsOf(row.syncedAt, now);
-      const where = !connected ? `Your Mac · saved, as of ${at}` : row.macOnline ? `Your Mac · as of ${at}` : `Your Mac · offline, as of ${at}`;
-      const project = byId.get(row.projectId) ?? add({ id: row.projectId, name: row.project, path: '', worktrees: [] });
+      const mac = row.mac || 'Your Mac';
+      const where = !connected ? `${mac} · saved, as of ${at}` : row.macOnline ? `${mac} · as of ${at}` : `${mac} · offline, as of ${at}`;
+      const project = byId.get(row.projectId) ?? add({ id: row.projectId, name: row.project, path: '', ...(row.repo ? { repo: row.repo } : {}), worktrees: [] });
       project.worktrees.push({ id: row.id, label: row.title || 'Untitled', where, readOnly: true, chats: chats.map((c) => mirrorChat(c, connected && row.macOnline)) });
     }
   }
 
-  // A cloud workspace goes under its repo's project: the Mac says each project's repo, else by name.
+  // A cloud workspace goes under the project of its owner/repo, never one that only shares the name.
   const repos = new Map(mirror.rows.flatMap((r) => (r.repo ? [[r.repo.toLowerCase(), r.projectId] as const] : [])));
   const saved = connected ? '' : input.syncedAt === null ? ' · saved' : ` · saved, as of ${phoneAsOf(input.syncedAt, now)}`;
   for (const workspace of input.cloud) {
     const place = input.places[workspace.id];
     const chats = place?.chatIds ?? [];
     if (chats.length > 0 && chats.every((id) => listed.has(id))) continue;
-    const repo = place?.repo?.toLowerCase();
-    const name = place?.repo?.split('/').pop() || 'Cloud';
+    const repo = place?.repo?.toLowerCase() ?? '';
     const project =
-      (repo ? byId.get(repos.get(repo) ?? '') : undefined) ??
-      out.find((p) => p.name.toLowerCase() === name.toLowerCase()) ??
-      add({ id: `repo:${repo ?? ''}`, name, path: '', worktrees: [] });
+      (repo ? (out.find((p) => p.repo?.toLowerCase() === repo) ?? byId.get(repos.get(repo) ?? '')) : undefined) ??
+      byId.get(`repo:${repo}`) ??
+      add({ id: `repo:${repo}`, name: cloudProjectName(place?.repo, out), path: '', ...(place?.repo ? { repo: place.repo } : {}), worktrees: [] });
     project.worktrees.push({ id: workspace.id, label: workspace.title, where: `Your cloud · ${workspace.meta}${saved}`, readOnly: true, chats: [] });
   }
 

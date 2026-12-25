@@ -60,7 +60,8 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
   const workspaceId = typeof b.workspace === 'string' ? b.workspace : null;
   if (!workspaceId) return null;
   const row = rowFor(rows, workspaceId, e.at);
-  row.updatedAt = Math.max(row.updatedAt, e.at);
+  // A backfill says nothing happened to the workspace: the list does not reorder.
+  if (b.backfill !== true) row.updatedAt = Math.max(row.updatedAt, e.at);
   const src = SOURCE_ID.exec(e.id);
   if (src) {
     const [, , wgen, seqText] = src;

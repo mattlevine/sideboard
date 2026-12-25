@@ -29,6 +29,8 @@ export type MirrorWorkspace = {
   projectId: string;
   /** The project's GitHub `owner/name`, which the host already asks its App about. */
   repo?: string;
+  /** The Mac's name, as it pairs. */
+  mac?: string;
   title: string;
   branch: string;
   chats: MirrorChatEntry[];

@@ -9,7 +9,7 @@ import { workspaceRowLabel } from '../git/worktree-labels.js';
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import type { Thread } from '../types/thread.js';
 import { maskTokens } from './github/credentials.js';
-import { listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
+import { listMac, listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
 import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
 import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
 
@@ -65,6 +65,10 @@ export class MacMirror {
   /** Chats the host would not take, tried again when they change or a minute later. */
   private readonly failed = new Map<string, { signature: string; at: number; why: string }>();
   private running: Promise<void> | null = null;
+  /** The chats of the last list sent. */
+  private sent = new Set<string>();
+  /** A listed chat was archived or deleted: the running pass stops uploading and another starts. */
+  private relist = false;
   private progress: MirrorProgress = { chats: 0, syncedAt: null, error: null };
   /** Of the pass that is running. */
   private check: () => void = () => {};
@@ -96,6 +100,18 @@ export class MacMirror {
     return (this.running ?? Promise.resolve()).then(() => this.pass());
   }
 
+  /** Whether the list on the host names this chat. */
+  lists(chatId: string): boolean {
+    return this.sent.has(chatId);
+  }
+
+  /** A listed chat was archived or deleted here: the list goes again now, ahead of any upload. */
+  left(chatId: string): void {
+    if (!this.sent.has(chatId)) return;
+    this.relist = true;
+    void this.pass();
+  }
+
   status(): MirrorProgress {
     return this.progress;
   }
@@ -108,7 +124,10 @@ export class MacMirror {
         if (err instanceof Changed) return;
         this.progress = { ...this.progress, error: err instanceof Error ? err.message : String(err) };
       })
-      .finally(() => (this.running = null));
+      .finally(() => {
+        this.running = null;
+        if (this.relist) void this.pass();
+      });
     return this.running;
   }
 
@@ -122,6 +141,7 @@ export class MacMirror {
   }
 
   private async run(): Promise<void> {
+    this.relist = false;
     const dir = this.opts.dir();
     const settings = readMirrorSettings(dir);
     // With no host, or before the person said yes to this one, nothing is sent.
@@ -156,6 +176,7 @@ export class MacMirror {
     await this.sendList(this.list(threads));
     // A chat that left the list was deleted on the host: if it comes back, ask again what is held.
     const listed = new Set(threads.map((t) => t.id));
+    this.sent = listed;
     for (const id of this.chats.keys()) if (!listed.has(id)) this.chats.delete(id);
 
     for (const id of this.failed.keys()) if (!listed.has(id)) this.failed.delete(id);
@@ -164,7 +185,7 @@ export class MacMirror {
     let failures = 0;
     for (const thread of threads) {
       // Several failures in one pass is the connection, not the chats: stop.
-      if (budget <= 0 || failures >= 3) break;
+      if (budget <= 0 || failures >= 3 || this.relist) break;
       const signature = `${thread.updatedAt}|${thread.status}|${thread.sessionId ?? ''}`;
       if (this.chats.get(thread.id)?.signature === signature && thread.status !== 'running') continue;
       const failed = this.failed.get(thread.id);
@@ -188,12 +209,14 @@ export class MacMirror {
   private list(threads: Thread[]): MirrorWorkspace[] {
     const repos = new Map<string, Thread[]>();
     for (const thread of threads) repos.set(thread.repoPath, [...(repos.get(thread.repoPath) ?? []), thread]);
+    const mac = listMac();
     return [...repos.entries()]
       .sort(([a], [b]) => listProjectName(a).localeCompare(listProjectName(b)))
       .flatMap(([repoPath, of]) => {
         const repo = this.opts.source.repoSlug?.(repoPath);
         return groupHomeBoardWorktrees(of).map((group) => ({
-          id: listWorkspaceId(repoPath, group[0]!.worktreePath),
+          id: listWorkspaceId(mac.id, repoPath, group[0]!.worktreePath),
+          mac: mac.name,
           project: listProjectName(repoPath),
           projectId: listProjectId(repoPath),
           ...(repo ? { repo } : {}),
@@ -229,7 +252,7 @@ export class MacMirror {
     }
     budget = await this.sendSession(thread, have, budget);
     // Out of budget part way: the signature stays open, so the next pass goes on.
-    this.chats.set(thread.id, { signature: budget > 0 ? signature : '', have });
+    this.chats.set(thread.id, { signature: budget > 0 && !this.relist ? signature : '', have });
     return budget;
   }
 
@@ -242,7 +265,7 @@ export class MacMirror {
     if (!have.session || have.session.harness !== harness || have.session.sessionId !== sessionId) have.session = { harness, sessionId, files: {} };
     const held = have.session.files;
     for (const file of await listSessionFiles(harness, home, thread.worktreePath, sessionId)) {
-      if (budget <= 0) return budget;
+      if (budget <= 0 || this.relist) return budget;
       const key = `${thread.id}/${sessionId}/${file.path}`;
       if (this.refused.has(key) || (held[file.path] && this.sizes.get(key) === file.size)) continue;
       if (file.size > MAX_FILE_BYTES) {
@@ -283,7 +306,7 @@ export class MacMirror {
         offset = next;
         held[file.path] = { size: offset, sha256: sha(bytes.subarray(0, offset)) };
         budget -= data.length;
-        if (budget <= 0) return budget;
+        if (budget <= 0 || this.relist) return budget;
       }
       if (offset >= end) this.sizes.set(key, file.size);
     }

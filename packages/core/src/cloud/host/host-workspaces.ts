@@ -79,6 +79,8 @@ export class HostWorkspaces {
     host.controlHandler = (conn) => this.onControl(conn);
     // S2d: the rows every snapshot carries, rebuilt from the retained journal, then kept with each append.
     for (const e of host.journal.all()) applyWorkspaceEntry(this.rows, e);
+    // Rows from before they carried their repo get it now: a device that has caught up hears only of new entries.
+    for (const w of host.machines.all()) if (w.repo && w.state !== 'archived' && this.rows[w.workspaceId]?.repo !== w.repo) this.journalRow(w.workspaceId, { repo: w.repo, backfill: true });
     host.workspace = {
       rows: () => mergedRows(this.rows, host.machines.all(), this.live),
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
