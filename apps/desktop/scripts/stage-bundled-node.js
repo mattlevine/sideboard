@@ -14,7 +14,7 @@ const os = require('os');
 const path = require('path');
 
 /** Keep in lockstep with @cursor/sdk engines (>=22.13) and better-sqlite3 ABI. */
-const BUNDLED_NODE_VERSION = '22.23.2';
+const BUNDLED_NODE_VERSION = '22.24.0';
 const BUNDLED_NODE_PLATFORM = 'darwin-arm64';
 
 const desktopRoot = path.resolve(__dirname, '..');
@@ -140,6 +140,7 @@ async function stageBundledNode() {
 }
 
 module.exports = {
+  BUNDLED_NODE_PLATFORM,
   BUNDLED_NODE_VERSION,
   bundledNodeDestBin,
   stageBundledNode,

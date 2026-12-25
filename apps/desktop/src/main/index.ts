@@ -1873,7 +1873,7 @@ app.whenReady().then(async () => {
   // Chromium networking — Node undici `fetch` fails as "fetch failed" on many VPNs.
   setHttpFetchImpl(net.fetch.bind(net) as typeof fetch);
   // Chromium (`net.fetch`, GitHub login) already trusts Keychain CAs. The
-  // phone relay `ws` client is Node TLS (Electron 34 = Node 20) and needs
+  // phone relay `ws` client is Node TLS and needs
   // the Keychain dump — NODE_EXTRA_CA_CERTS is too late in this process.
   bootstrapSystemCa();
   try {

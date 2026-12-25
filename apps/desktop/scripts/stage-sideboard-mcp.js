@@ -29,7 +29,11 @@ const {
   copyTree,
   copyProductionDeps,
 } = require('./stage-node-deps.js');
-const { bundledNodeDestBin, stageBundledNode } = require('./stage-bundled-node.js');
+const {
+  BUNDLED_NODE_PLATFORM,
+  bundledNodeDestBin,
+  stageBundledNode,
+} = require('./stage-bundled-node.js');
 
 const desktopRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktopRoot, '../..');
@@ -39,68 +43,23 @@ const corePkgJson = path.join(repoRoot, 'packages/core/package.json');
 const cliPkgJson = path.join(repoRoot, 'packages/cli/package.json');
 const CORE_PKG_NAME = '@sideboard-ai/core';
 
-function findNpmCliJs() {
-  try {
-    return require.resolve('npm/bin/npm-cli.js');
-  } catch {
-    // not resolvable from this node
+/**
+ * better-sqlite3 is Node-API and ships its binaries, so the one for this Mac
+ * loads in the bundled Node without a rebuild. Keep only that binary: the
+ * others are other platforms' code, `deps/` and `src/` are compiler input, and
+ * a local `build/` would be loaded ahead of the shipped binary.
+ */
+function pruneBetterSqlite3(sqliteDir = path.join(destNm, 'better-sqlite3')) {
+  const keep = `${BUNDLED_NODE_PLATFORM}.node`;
+  const prebuilds = path.join(sqliteDir, 'prebuilds');
+  if (!fs.existsSync(path.join(prebuilds, keep))) {
+    throw new Error(`stage-sideboard-mcp: better-sqlite3 has no prebuilds/${keep}`);
   }
-  const which = spawnSync('which', ['npm'], { encoding: 'utf8' });
-  const npmBin = which.stdout.trim();
-  if (which.status === 0 && npmBin) {
-    const prefix = spawnSync(npmBin, ['prefix', '-g'], { encoding: 'utf8' });
-    if (prefix.status === 0) {
-      const cli = path.join(prefix.stdout.trim(), 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
-      if (fs.existsSync(cli)) return cli;
-    }
+  for (const name of fs.readdirSync(prebuilds)) {
+    if (name !== keep) fs.rmSync(path.join(prebuilds, name), { recursive: true, force: true });
   }
-  throw new Error('stage-sideboard-mcp: cannot find npm/bin/npm-cli.js to rebuild sqlite');
-}
-
-function rebuildBetterSqlite3ForBundledNode(nodeBin) {
-  const sqliteDir = path.join(destNm, 'better-sqlite3');
-  if (!fs.existsSync(path.join(sqliteDir, 'package.json'))) {
-    throw new Error('stage-sideboard-mcp: better-sqlite3 missing after copy');
-  }
-  const target = spawnSync(nodeBin, ['-p', 'process.versions.node'], { encoding: 'utf8' });
-  if (target.status !== 0 || !target.stdout.trim()) {
-    throw new Error(`stage-sideboard-mcp: bundled node -p process.versions.node failed:\n${target.stderr}`);
-  }
-  const env = { ...process.env };
-  delete env.npm_config_runtime;
-  delete env.npm_config_target;
-  env.npm_config_runtime = 'node';
-  env.npm_config_target = target.stdout.trim();
-  // Run npm's CLI *with* the bundled binary so lifecycle scripts (prebuild-install)
-  // see that Node's ABI — Homebrew npm's shebang would rebuild for Cellar node.
-  const result = spawnSync(nodeBin, [findNpmCliJs(), 'run', 'install'], {
-    cwd: sqliteDir,
-    encoding: 'utf8',
-    env,
-  });
-  if (result.status !== 0) {
-    throw new Error(
-      `stage-sideboard-mcp: better-sqlite3 bundled-node rebuild failed:\n${result.stdout || ''}${result.stderr || ''}`,
-    );
-  }
-  // node-gyp leaves Mach-O .o files under obj.target. codesign --timestamp
-  // rejects them ("A timestamp was expected but was not found") and fails the pack.
-  pruneSqliteObjects(sqliteDir);
-}
-
-function pruneSqliteObjects(sqliteDir) {
-  fs.rmSync(path.join(sqliteDir, 'build', 'Release', 'obj.target'), { recursive: true, force: true });
-  fs.rmSync(path.join(sqliteDir, 'build', 'Release', '.deps'), { recursive: true, force: true });
-  const buildDir = path.join(sqliteDir, 'build');
-  if (!fs.existsSync(buildDir)) return;
-  const stack = [buildDir];
-  while (stack.length > 0) {
-    const dir = stack.pop();
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) stack.push(full);
-      else if (entry.name.endsWith('.o')) fs.rmSync(full);
-    }
+  for (const name of ['build', 'deps', 'src']) {
+    fs.rmSync(path.join(sqliteDir, name), { recursive: true, force: true });
   }
 }
 
@@ -114,7 +73,8 @@ function assertIsolatedMcpLoads(nodeBin) {
       nodeBin,
       [
         '-e',
-        `require('module').createRequire(${JSON.stringify(mcp)})('better-sqlite3'); console.log('sqlite-ok');`,
+        // The native binary loads on the first Database, not on require.
+        `const D = require('module').createRequire(${JSON.stringify(mcp)})('better-sqlite3'); new D(':memory:').close(); console.log('sqlite-ok');`,
       ],
       {
         encoding: 'utf8',
@@ -273,7 +233,7 @@ async function main() {
   });
   stageCoreShim();
 
-  rebuildBetterSqlite3ForBundledNode(nodeBin);
+  pruneBetterSqlite3();
   assertIsolatedMcpLoads(nodeBin);
   assertIsolatedCliRuns(nodeBin, dest);
 

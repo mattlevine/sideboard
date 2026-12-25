@@ -16,6 +16,9 @@ describe('integrations / issues', () => {
   async function load() {
     home = mkdtempSync(join(tmpdir(), 'sb-issues-'));
     process.env.HOME = home;
+    // AbleTime lookups run in pairs and each imports this lazily. Vitest 4 can hand the
+    // second of two concurrent first imports a half-loaded module, so load it up front.
+    await import('./abletime-oauth.js');
     return {
       settings: await import('../store/app-settings.js'),
       issues: await import('./issues.js'),

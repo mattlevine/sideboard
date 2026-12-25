@@ -12,6 +12,7 @@ Read [docs/system/README.md](docs/system/README.md) before changing code. Then o
 - [docs/system/conventions.md](docs/system/conventions.md) — build, test, PRs
 - [docs/system/safety.md](docs/system/safety.md) — land/purge, secrets, remote control
 - [docs/system/deploy.md](docs/system/deploy.md) — marketing site + relay (Fly)
+- [docs/system/dependency-security.md](docs/system/dependency-security.md) — vulnerable dependencies: updated, left and why, how to rescan
 - [docs/system/self-hosted-cloud.md](docs/system/self-hosted-cloud.md) — self-hosted cloud workspaces (approved 2026-12-14): the stack, threat model, decisions, and security checklist per slice
 - [docs/system/slack-marketplace.md](docs/system/slack-marketplace.md) — legacy notes. The remote is the phone app, not Slack
 

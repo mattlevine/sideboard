@@ -26,7 +26,7 @@ Optional desktop:
 pnpm --filter @sideboard-ai/desktop dev
 ```
 
-Node ≥ 20. Package manager: pnpm 9 (see root `packageManager`).
+Node ≥ 22. Package manager: pnpm 9 (see root `packageManager`).
 
 ## Checks
 
