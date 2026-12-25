@@ -43,13 +43,21 @@ export function CloudMirror() {
     return () => clearInterval(timer);
   }, [reload]);
   if (!view) return null;
-  const change = (c: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean } }) => void window.sideboard.setCloudMirror(c).then(setView);
+  const change = (c: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }) => void window.sideboard.setCloudMirror(c).then(setView);
   return (
     <div className="settings-section settings-section-card">
       <div className="settings-section-title">Your chats in your cloud</div>
       <p className="settings-hint">{MIRROR_NOTICE}</p>
       <p className="settings-hint">Only projects your GitHub App reaches are copied. Keep on this Mac leaves a project out.</p>
       {view.stopping ? null : <p className="settings-hint">{mirrorProjectsText(view)}</p>}
+      {view.firstSent.length ? (
+        <div className="settings-mac-row" role="status">
+          <span>Sent to your cloud for the first time: {view.firstSent.map((p) => p.name).join(', ')}.</span>
+          <button type="button" onClick={() => change({ seen: view.firstSent.map((p) => p.path) })}>
+            OK
+          </button>
+        </div>
+      ) : null}
       <div className="settings-mac-list">
         {view.projects.map((p) => (
           <div key={p.path} className="settings-mac-row">

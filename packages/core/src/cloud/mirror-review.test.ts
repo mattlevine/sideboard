@@ -8,7 +8,7 @@ import { maskTokens } from './github/credentials.js';
 import { HostMirror } from './host/host-mirror.js';
 import { SessionCopies } from './host/host-mirror-session.js';
 import { hashName, MirrorFiles } from './host/host-mirror-store.js';
-import { readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring } from './mac-mirror-settings.js';
+import { markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
 import type { MirrorCommand, MirrorWorkspace } from './mirror-wire.js';
 import { canary, startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
@@ -93,6 +93,23 @@ describe('F12: Keep and Stop during a pass', { timeout: 60_000 }, () => {
     await env.mirror.pass();
     await followed;
     expect((await readMirrorList(phone)).rows).toEqual([]);
+  });
+
+  it('a project is noted to be said the first time it is sent, and not again', async () => {
+    const { env } = await setup();
+    const app = env.project('app');
+    env.say(env.chat(app, { title: 'T' }), userMessage('hi'));
+    await env.pass();
+    expect(unseenProjects(env.settingsDir)).toEqual([app]);
+    markProjectsSeen(env.settingsDir, [app]);
+    // One added later, or let in by the host's answer: it is said, the first one is not again.
+    const site = env.project('site');
+    env.say(env.chat(site, { title: 'T' }), userMessage('hi'));
+    setKeptOnThisMac(env.settingsDir, env.project('private'), true);
+    env.say(env.chat(env.project('private'), { title: 'T' }), userMessage('hi'));
+    env.mirror.reset();
+    await env.pass();
+    expect(unseenProjects(env.settingsDir)).toEqual([site]);
   });
 
   it('Start pressed again while the delete is on its way is kept', async () => {
@@ -208,7 +225,38 @@ describe('F12: tokens are starred wherever they start', () => {
     if (text.startsWith('"')) expect(() => JSON.parse(out)).not.toThrow();
   });
 
-  it('leaves short words that only look like a prefix', () => {
-    for (const text of ['fm2_config', 'FlyV1 compatible', 'src/fo1_test.ts']) expect(maskTokens(text)).toBe(text);
+  const token = `fm2_${tail}`;
+  it.each([
+    ['at the start', ''],
+    ['after a space', 'token '],
+    ['after punctuation', '('],
+    ['after =', 'FLY_API_TOKEN='],
+    ['after a quote', '"'],
+    ['after an underscore', 'TOKEN_'],
+    ['after a colour code written out', 'printf "\\x1b[32m'],
+    ['after a colour reset', `${esc}[m`],
+    ['after an encoded /', '%2F'],
+    ['after a twice-encoded =', '%253D'],
+    ['after a JSON newline', 'line\\n'],
+    ['after a JSON \\u003d', 'key\\u003d'],
+  ])('%s', (_, before) => {
+    expect(maskTokens(`${before}${token}`)).toBe(`${before}${'*'.repeat(token.length)}`);
+  });
+
+  it('leaves ordinary text that only holds a prefix', () => {
+    for (const text of [
+      'fm2_config',
+      'FlyV1 compatible',
+      'src/fo1_test.ts',
+      'info1_description_of_the_first_column',
+      'confm2_settings_for_the_second_screen',
+      `abc9${token}`,
+      `Xfo1_${tail}`,
+      // The letters before are a word, whatever came before the word.
+      `${esc}[32minfo1_description_of_the_first_column`,
+      '%20info1_description_of_the_first_column',
+      'line\\ninfo1_description_of_the_first_column',
+    ])
+      expect(maskTokens(text)).toBe(text);
   });
 });

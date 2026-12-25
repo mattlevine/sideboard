@@ -7,7 +7,7 @@ import { listSessionFiles, sessionRoot, type MirrorHarness } from '../mirror/ses
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import type { Thread } from '../types/thread.js';
 import { maskTokens } from './github/credentials.js';
-import { isKeptOnThisMac, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
+import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
 import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
 
 /**
@@ -145,6 +145,9 @@ export class MacMirror {
       .filter((t) => t.status !== 'archived' && t.repoPath && !isGlobalRepoPath(t.repoPath) && MIRROR_CHAT_ID.test(t.id) && !isKeptOnThisMac(settings, t.repoPath));
     const reachable = await this.opts.source.reachable([...new Set(open.map((t) => t.repoPath))], this.check);
     const threads = open.filter((t) => reachable.has(t.repoPath));
+    // Noted before the names go, so a host that refuses the list cannot keep one from being said.
+    this.check();
+    noteProjectsSent(dir, [...new Set(threads.map((t) => t.repoPath))]);
     await this.sendList(this.list(threads));
     // A chat that left the list was deleted on the host: if it comes back, ask again what is held.
     const listed = new Set(threads.map((t) => t.id));

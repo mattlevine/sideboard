@@ -83,11 +83,12 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   // F12: nothing is copied to the cloud host until the person starts it here, after reading what goes.
   ipcMain.handle('getCloudMirror', () => agent?.mirror.view() ?? null);
   ipcMain.handle('setCloudMirror', (_e, change: unknown) => {
-    const c = (change ?? {}) as { start?: unknown; stop?: unknown; keep?: { path?: unknown; kept?: unknown } };
+    const c = (change ?? {}) as { start?: unknown; stop?: unknown; keep?: { path?: unknown; kept?: unknown }; seen?: unknown };
     agent?.mirror.change({
       ...(c.start === true ? { start: true } : {}),
       ...(c.stop === true ? { stop: true } : {}),
       ...(typeof c.keep?.path === 'string' ? { keep: { path: c.keep.path, kept: c.keep.kept === true } } : {}),
+      ...(Array.isArray(c.seen) ? { seen: c.seen.filter((p): p is string => typeof p === 'string') } : {}),
     });
     return agent?.mirror.view() ?? null;
   });

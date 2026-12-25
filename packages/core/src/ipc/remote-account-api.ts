@@ -46,7 +46,7 @@ export interface RemoteAccountIpc {
   /** F12: Settings → Cloud → Your chats. Null with no approved cloud host. */
   getCloudMirror(): Promise<import('../cloud/mac-mirror-wiring.js').CloudMirrorView | null>;
   /** Start copying (after the notice), stop and delete the copy, or keep a project on this Mac. */
-  setCloudMirror(change: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean } }): Promise<import('../cloud/mac-mirror-wiring.js').CloudMirrorView | null>;
+  setCloudMirror(change: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }): Promise<import('../cloud/mac-mirror-wiring.js').CloudMirrorView | null>;
   /** Where: Cloud (§9.4): a workspace on the cloud host from a pushed branch. Only the project, repo, branch and title leave this Mac. */
   createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string; prompt?: string; agent?: string; acpHarness?: string | null; attachments?: number; autonomy?: 'default' | 'full' }): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }>;
   /** S2d: cloud workspace rows on the board, from the cloud host's journal. */

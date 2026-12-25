@@ -9,7 +9,7 @@ import { CloudMirror, MIRROR_NOTICE } from './CloudMirror';
 let container: HTMLElement;
 let root: Root;
 
-const off = { on: false, stopping: false, chats: 0, syncedAt: null, error: null, projects: [
+const off = { on: false, stopping: false, firstSent: [] as { path: string; name: string }[], chats: 0, syncedAt: null, error: null, projects: [
   { path: '/repos/app', name: 'app', kept: false, github: true, reached: true },
   { path: '/repos/site', name: 'site', kept: false, github: true, reached: false },
   { path: '/repos/notes', name: 'notes', kept: false, github: false, reached: false },
@@ -52,5 +52,22 @@ describe('Settings → Cloud → Your chats', () => {
     expect(container.textContent).toContain('2 chats');
     expect(container.textContent).toContain('Copied to your cloud: app.');
     expect(container.textContent).toContain('Stop and delete the copy');
+  });
+
+  it('says a project once, the first time it is sent', async () => {
+    const first = { ...off, on: true, firstSent: [{ path: '/repos/site', name: 'site' }] };
+    const setCloudMirror = vi.fn(async () => ({ ...off, on: true }));
+    (window as unknown as { sideboard: unknown }).sideboard = {
+      getCloudMirror: async () => first,
+      setCloudMirror,
+      getCloudStatus: async () => null,
+      onCloudChanged: () => () => {},
+    };
+    await act(async () => root.render(createElement(CloudMirror)));
+    expect(container.textContent).toContain('Sent to your cloud for the first time: site.');
+    const ok = [...container.querySelectorAll('button')].find((b) => b.textContent === 'OK')!;
+    await act(async () => ok.click());
+    expect(setCloudMirror).toHaveBeenLastCalledWith({ seen: ['/repos/site'] });
+    expect(container.textContent).not.toContain('for the first time');
   });
 });

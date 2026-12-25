@@ -10,7 +10,7 @@ import type { CloudClient } from './client/cloud-client.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
-import { isKeptOnThisMac, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring } from './mac-mirror-settings.js';
+import { isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
 import { readMacCloudState } from './mac-state.js';
 
 /** The mirror as the desktop runs it (docs/system/self-hosted-cloud.md §25.7, F12): this Mac's chats, projects and accounts. */
@@ -102,6 +102,8 @@ export type CloudMirrorView = {
   stopping: boolean;
   /** `github`: it has a GitHub remote, so it can be copied. `reached`: the host has said its GitHub App reaches it. */
   projects: { path: string; name: string; kept: boolean; github: boolean; reached: boolean }[];
+  /** Projects sent for the first time that the person has not been told of yet. */
+  firstSent: { path: string; name: string }[];
   chats: number;
   syncedAt: number | null;
   error: string | null;
@@ -136,12 +138,15 @@ export function macMirror(client: () => CloudClient | null, dir: () => string) {
             .filter((w) => !isGlobalRepoPath(w.path))
             .map(async (w) => ({ path: w.path, name: w.name, kept: isKeptOnThisMac(settings, w.path), ...(await source.reach(w.path)) })),
         ),
+        firstSent: unseenProjects(dir()).map((path) => ({ path, name: source.projectName(path) })),
         ...mirror.status(),
       };
     },
-    change: (change: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean } }): void => {
+    change: (change: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }): void => {
       const approved = host();
       if (!approved) return;
+      if (change.seen) markProjectsSeen(dir(), change.seen);
+      if (!change.start && !change.stop && !change.keep) return;
       if (change.keep) setKeptOnThisMac(dir(), change.keep.path, change.keep.kept);
       if (change.start) startMirroring(dir(), approved);
       if (change.stop) stopMirroring(dir());

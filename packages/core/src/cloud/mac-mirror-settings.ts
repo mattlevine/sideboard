@@ -65,3 +65,44 @@ export function stopMirroring(dir: string): void {
   const settings = readMirrorSettings(dir);
   if (settings.toldAt) writeMirrorSettings(dir, { ...settings, off: true });
 }
+
+/**
+ * Which projects have been sent, and which of those the person has not been
+ * told of: a project is said once, when it first goes, so one added later, or
+ * one a host's answer let in, is seen. Its own file: writing it must not end a
+ * pass as a change of choices does.
+ */
+type Told = { known: string[]; unseen: string[] };
+
+const toldPath = (dir: string) => join(dir, 'mirror-told.json');
+const has = (paths: string[], repoPath: string) => paths.some((p) => sameWorkspacePath(p, repoPath));
+
+function readTold(dir: string): Told {
+  try {
+    const raw = JSON.parse(readFileSync(toldPath(dir), 'utf8')) as Partial<Told>;
+    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string') : []);
+    return { known: strings(raw.known), unseen: strings(raw.unseen) };
+  } catch {
+    return { known: [], unseen: [] };
+  }
+}
+
+function writeTold(dir: string, told: Told): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(toldPath(dir), `${JSON.stringify(told)}\n`, { mode: 0o600 });
+}
+
+/** Projects about to be sent: the ones never sent before wait to be said. */
+export function noteProjectsSent(dir: string, repoPaths: string[]): void {
+  const told = readTold(dir);
+  const first = repoPaths.filter((p) => !has(told.known, p));
+  if (first.length) writeTold(dir, { known: [...told.known, ...first], unseen: [...told.unseen, ...first] });
+}
+
+export const unseenProjects = (dir: string): string[] => readTold(dir).unseen;
+
+/** The person saw these. */
+export function markProjectsSeen(dir: string, repoPaths: string[]): void {
+  const told = readTold(dir);
+  writeTold(dir, { ...told, unseen: told.unseen.filter((p) => !has(repoPaths, p)) });
+}
