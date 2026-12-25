@@ -1,9 +1,9 @@
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { acceptChunk, receiverState } from './accept-chunk.js';
 import { sha256, type SessionFile } from './append-only.js';
-import { useTmpDirs } from './testing/tmp-dirs.js';
+import { TAKES_ANYTHING, useTmpDirs } from './testing/tmp-dirs.js';
 import { planUpload } from './upload-plan.js';
 
 const tmp = useTmpDirs();
@@ -86,6 +86,35 @@ describe('planUpload', () => {
     expect(await planUpload(root, { 's.jsonl': 8 }, [file('s.jsonl', 'one\n')])).toEqual({ chunks: [], shrunk: ['s.jsonl'] });
   });
 
+  it('ends, and reports the file, when it is cut short after it was measured (a line longer than a chunk is read on to its end)', { timeout: 10_000 }, async () => {
+    const root = await tmp();
+    const text = `${'x'.repeat(5000)}\nshort\n`;
+    await writeFile(join(root, 's.jsonl'), text);
+    // Half of the long line is left when it is read: it was growing a moment ago and is shorter now.
+    const plan = await planUpload(root, {}, [file('s.jsonl', text)], { chunkBytes: 100, hooks: { beforeRead: () => truncate(join(root, 's.jsonl'), 2500) } });
+    expect(plan).toEqual({ chunks: [], shrunk: ['s.jsonl'] });
+  });
+
+  it('ends, and sends none of the file, when it is emptied after it was measured', { timeout: 10_000 }, async () => {
+    const root = await tmp();
+    const text = 'one\ntwo\nthree\n';
+    await writeFile(join(root, 's.jsonl'), text);
+    await writeFile(join(root, 't.jsonl'), 'fine\n');
+    const plan = await planUpload(root, {}, [file('s.jsonl', text), file('t.jsonl', 'fine\n')], { hooks: { beforeRead: async (path) => (path === 's.jsonl' ? truncate(join(root, 's.jsonl'), 0) : undefined) } });
+    expect(plan.shrunk).toEqual(['s.jsonl']);
+    expect(plan.chunks.map((c) => c.path)).toEqual(['t.jsonl']);
+  });
+
+  it('a file cut short part way through its chunks sends none of them', { timeout: 10_000 }, async () => {
+    const root = await tmp();
+    const text = 'aaaa\nbbbb\ncccc\ndddd\n';
+    await writeFile(join(root, 's.jsonl'), text);
+    await writeFile(join(root, 't.jsonl'), 'fine\n');
+    const plan = await planUpload(root, {}, [file('s.jsonl', text), file('t.jsonl', 'fine\n')], { chunkBytes: 5, hooks: { beforeRead: async (path) => (path === 's.jsonl' ? truncate(join(root, 's.jsonl'), 12) : undefined) } });
+    expect(plan.shrunk).toEqual(['s.jsonl']);
+    expect(plan.chunks.map((c) => c.path)).toEqual(['t.jsonl']);
+  });
+
   it('skips a file that is gone, or is a link', async () => {
     const root = await tmp();
     expect(await planUpload(root, {}, [file('gone.jsonl', 'x')])).toEqual({ chunks: [], shrunk: [] });
@@ -100,7 +129,7 @@ describe('planUpload', () => {
       await writeFile(join(from, 's.jsonl'), text);
       const files = [file('s.jsonl', text)];
       const plan = await planUpload(from, await receiverState(to, ['s.jsonl']), files, { chunkBytes: 500 });
-      for (const chunk of plan.chunks) expect((await acceptChunk(to, chunk)).status).toBe('accepted');
+      for (const chunk of plan.chunks) expect((await acceptChunk(to, chunk, TAKES_ANYTHING)).status).toBe('accepted');
       expect(await readFile(join(to, 's.jsonl'), 'utf8')).toBe(text);
     }
   });
