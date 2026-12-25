@@ -24,14 +24,19 @@ import { chatUnderWorktreeLabel } from './phone-display';
 import { palette, styles } from './styles';
 
 export type PhoneWorktree = {
+  id?: string;
   label: string;
   chats: PhoneChat[];
   tags?: string[];
   badge?: PhonePrBadge;
   blockedBy?: string[];
+  /** Which side leads, and how old a copy is (phone-one-list.ts). */
+  where?: string;
+  readOnly?: boolean;
 };
 
 export type PhoneProject = {
+  id?: string;
   name: string;
   path: string;
   worktrees: PhoneWorktree[];
@@ -94,6 +99,7 @@ export function PhoneAgentsScreen({
   onHistory,
   create,
   cloudAsks,
+  offline = false,
 }: {
   deviceLabel: string;
   error: string | null;
@@ -135,23 +141,27 @@ export function PhoneAgentsScreen({
   create: ComponentProps<typeof CreateChatSheet> | null;
   /** S3: a cloud workspace's `mcp-write` asks (PhoneCloudAsks), first in Needs you. */
   cloudAsks?: ReactNode;
+  /** No Mac is connected and the list is the cloud host's: nothing only a Mac does is offered. */
+  offline?: boolean;
 }) {
   const cloudAskCount = usePhoneCloudAskCount();
   const tagsOn = filterOpen || tagFilters.length > 0;
-  const shownChats = needsYou.filter((chat) =>
+  const shownChats = (offline ? [] : needsYou).filter((chat) =>
     matchesQuery(`${chat.title} ${chat.blockedReason ?? ''} ${chat.preview ?? ''}`, query),
   );
-  const shownReviews = reviews.filter((pr) =>
+  const shownReviews = (offline ? [] : reviews).filter((pr) =>
     matchesQuery(`${pr.repoName} ${pr.title} #${pr.number}`, query),
   );
   const queryOn = query.trim().length > 0;
   const shownOrchestration = new Set(orchestration.map((chat) => chat.id));
-  const waiting = !reviewsReady && shownReviews.length === 0 && !reviewsError;
+  const waiting = !offline && !reviewsReady && shownReviews.length === 0 && !reviewsError;
   const quiet =
-    reviewsReady && !reviewsError && shownChats.length === 0 && shownReviews.length === 0 && cloudAskCount === 0
+    (offline || (reviewsReady && !reviewsError)) && shownChats.length === 0 && shownReviews.length === 0 && cloudAskCount === 0
       ? queryOn
         ? 'Nothing matched'
-        : 'Nothing needs you'
+        : offline
+          ? 'Nothing from your cloud needs you'
+          : 'Nothing needs you'
       : null;
   // A chat already answered up in Needs you is listed again below as a plain row.
   const inNeedsYou = new Set(needsYou.map((chat) => chat.id));
@@ -196,10 +206,10 @@ export function PhoneAgentsScreen({
             onOpen={() => onOpenReview(pr)}
           />
         ))}
-        {reviewsError ? <Text style={[styles.meta, styles.error]}>{reviewsError}</Text> : null}
+        {reviewsError && !offline ? <Text style={[styles.meta, styles.error]}>{reviewsError}</Text> : null}
         {waiting ? <Text style={styles.meta}>Checking GitHub…</Text> : null}
         {quiet ? <Text style={styles.meta}>{quiet}</Text> : null}
-        {showOrchestration ? (
+        {showOrchestration && !offline ? (
           <>
             <View style={[styles.sectionRow, styles.projectsHead]}>
               <Text style={styles.sectionLabel}>Orchestration</Text>
@@ -298,7 +308,7 @@ export function PhoneAgentsScreen({
           <Text style={styles.meta}>{filtering ? 'Nothing matched' : 'No projects yet'}</Text>
         ) : null}
         {projects.map((project) => (
-          <View key={project.path} style={styles.projectBlock}>
+          <View key={project.id ?? project.path} style={styles.projectBlock}>
             <View style={styles.sectionRow}>
               <View style={styles.glyphRow}>
                 <ProjectGlyph />
@@ -306,18 +316,20 @@ export function PhoneAgentsScreen({
                   {project.name}
                 </Text>
               </View>
-              <AddButton
-                compact
-                label="New workspace"
-                hint={`New workspace in ${project.name}`}
-                busy={pendingAdd === `project:${project.path}`}
-                onPress={() => onOpenCreate({ kind: 'project', repoPath: project.path, name: project.name })}
-              />
+              {project.path && !offline ? (
+                <AddButton
+                  compact
+                  label="New workspace"
+                  hint={`New workspace in ${project.name}`}
+                  busy={pendingAdd === `project:${project.path}`}
+                  onPress={() => onOpenCreate({ kind: 'project', repoPath: project.path, name: project.name })}
+                />
+              ) : null}
             </View>
             {project.worktrees.map((worktree) => {
               const anchor = worktree.chats[0];
               return (
-                <View key={`${project.path}:${worktree.label}`} style={styles.worktreeBlock}>
+                <View key={worktree.id ?? `${project.path}:${worktree.label}`} style={styles.worktreeBlock}>
                   <View
                     style={[
                       styles.sectionRow,
@@ -333,6 +345,7 @@ export function PhoneAgentsScreen({
                         </Text>
                         {worktree.badge ? <PrBadge badge={worktree.badge} /> : null}
                       </View>
+                      {worktree.where ? <Text style={styles.meta}>{worktree.where}</Text> : null}
                       {worktree.blockedBy?.length ? (
                         <Text style={styles.blockedBy} numberOfLines={1}>
                           {`Blocked by ${worktree.blockedBy.join(', ')}`}
@@ -353,7 +366,7 @@ export function PhoneAgentsScreen({
                         </View>
                       ) : null}
                     </View>
-                    {anchor ? (
+                    {anchor && !worktree.readOnly && !offline ? (
                       <AddButton
                         compact
                         label="Add agent"
@@ -368,8 +381,8 @@ export function PhoneAgentsScreen({
                       key={chat.id}
                       chat={chatUnderWorktreeLabel(chat, worktree.badge)}
                       onOpen={() => onOpenChat(chat.id)}
-                      onArchive={() => onArchiveChat(chat.id)}
-                      {...answerHere(chat)}
+                      onArchive={worktree.readOnly ? undefined : () => onArchiveChat(chat.id)}
+                      {...(worktree.readOnly ? {} : answerHere(chat))}
                     />
                   ))}
                 </View>
@@ -377,9 +390,11 @@ export function PhoneAgentsScreen({
             })}
           </View>
         ))}
-        <Pressable style={styles.historyButton} onPress={onHistory} accessibilityRole="button">
-          <Text style={styles.link}>Archived chats</Text>
-        </Pressable>
+        {offline ? null : (
+          <Pressable style={styles.historyButton} onPress={onHistory} accessibilityRole="button">
+            <Text style={styles.link}>Archived chats</Text>
+          </Pressable>
+        )}
       </ScrollView>
       {error ? <Text style={[styles.error, styles.errorPad]}>{error}</Text> : null}
       {create ? <CreateChatSheet {...create} /> : null}

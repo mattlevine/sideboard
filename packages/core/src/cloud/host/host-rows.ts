@@ -25,6 +25,7 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
   for (const reg of registry) {
     const row = out.get(reg.workspaceId) ?? empty(reg.workspaceId, reg.createdAt);
     row.title = reg.title || row.title;
+    if (reg.repo) row.repo = reg.repo;
     row.machine = reg.state;
     if (reg.state === 'archived') row.lifecycle = 'archived';
     else if (reg.archiving && row.lifecycle === 'live') row.lifecycle = 'archiving';

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
 import { CACHED_CHATS, mirrorChatKey, phoneMirrorCache, withNewestPage, withOlderPage, type ShownChat } from '../../../../apps/mobile/phone-cloud-mirror.ts';
-import { phoneMirrorProjects } from '../../../../apps/mobile/phone-cloud-view.ts';
+import { mergePhoneList } from '../../../../apps/mobile/phone-one-list.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { addClient, lockCloud, removeClient } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -71,14 +71,20 @@ describe('F12: the phone reads the mirror', { timeout: 60_000 }, () => {
     await settled();
   }
 
+  /** The one list as the phone builds it with the Mac off (C9). */
+  const listed = (app: PhoneCloud) => {
+    const view = app.view();
+    return mergePhoneList({ live: null, host: view.deviceId!, connected: view.connected, syncedAt: view.syncedAt, mirror: view.mirror, cloud: view.workspaces, places: view.places });
+  };
+
   const chatKeys = (map: Map<string, string>) => [...map.keys()].filter((k) => k.startsWith('sideboard.cloud-chat.') || k === 'sideboard.cloud-mirror');
 
   it('lists under projects and reads with the Mac off, and keeps a copy outside the one saved value', async () => {
     const t = await setup();
     t.mac.close();
     await t.app.refresh(t.relayUrl, t.tokens);
-    const [project] = phoneMirrorProjects(t.app.view().mirror, t.app.view().connected);
-    expect(project).toMatchObject({ project: 'app', workspaces: [{ meta: 'On your Mac · Mac offline', chats: [{ chatId: t.chat.id, title: 'Fix the login' }] }] });
+    const [project] = listed(t.app);
+    expect(project).toMatchObject({ name: 'app', worktrees: [{ where: expect.stringMatching(/^Your Mac · offline, as of /), chats: [{ id: t.chat.id, title: 'Fix the login' }] }] });
 
     expect(await t.app.savedChat(t.chat.id)).toBeNull();
     const page = await t.app.readChat(t.relayUrl, t.tokens, t.chat.id);
@@ -93,7 +99,7 @@ describe('F12: the phone reads the mirror', { timeout: 60_000 }, () => {
     stack!.stopHost();
     const again = t.make();
     await again.hydrate();
-    expect(phoneMirrorProjects(again.view().mirror, again.view().connected)[0]!.workspaces[0]!.meta).toBe('On your Mac (saved)');
+    expect(listed(again)[0]!.worktrees[0]!.where).toMatch(/^Your Mac · saved, as of /);
     expect((await again.savedChat(t.chat.id))!.messages.map((m) => m.text)).toEqual([t.said, 'Fixed.']);
   });
 

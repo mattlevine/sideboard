@@ -51,7 +51,7 @@ export function handleMirrorOp(host: CloudHost, channel: string, row: HostSessio
   if (message.type === 'mirror-list' || message.type === 'mirror-page') {
     try {
       if (message.type === 'mirror-list') {
-        host.reply(channel, { type: 'mirror-list-page', rid, ...state.mirror.list(Number(message.offset ?? 0), macOnline(host, state)) });
+        host.reply(channel, { type: 'mirror-list-page', rid, ...state.mirror.list(Number(message.offset ?? 0), macOnline(host, state)), now: host.now() });
       } else {
         const before = typeof message.before === 'number' ? message.before : undefined;
         host.reply(channel, { type: 'mirror-chat-page', rid, page: state.mirror.page(String(message.chatId ?? ''), before) });

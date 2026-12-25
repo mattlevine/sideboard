@@ -49,6 +49,7 @@ function readDirectory(raw: unknown): MirrorWorkspace[] {
       id: text(w?.id, 64),
       project: text(w?.project),
       projectId: text(w?.projectId, 64),
+      ...(typeof w?.repo === 'string' && w.repo ? { repo: text(w.repo) } : {}),
       title: text(w?.title),
       branch: text(w?.branch),
       chats: list.flatMap((c: Partial<MirrorChatEntry>) =>

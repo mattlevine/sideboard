@@ -12,7 +12,7 @@ import { phoneCloudActions, phoneMirrorActions } from './phone-cloud-actions';
 import { findOwnerPairing, hasPairing, listCloudHosts, type PhoneCloudRow } from './phone-cloud-hosts';
 import { phoneMirrorCache, type PhoneMirrorStorage, type PhoneMirrorView } from './phone-cloud-mirror';
 import { compactAudit, copy, emptyStored, withoutCache, type Stored } from './phone-cloud-stored';
-import { offCloud, offForGood, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudWorkspace } from './phone-cloud-view';
+import { offCloud, offForGood, phoneCloudPlaces, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudPlace, type PhoneCloudWorkspace } from './phone-cloud-view';
 
 /**
  * This phone as a client of the person's self-hosted cloud host
@@ -50,6 +50,8 @@ export type PhoneCloudView = {
   /** The last time this phone was in step with its host. */
   syncedAt: number | null;
   workspaces: PhoneCloudWorkspace[];
+  /** Each cloud workspace's repo and open chats, for the one list (C9). */
+  places: Record<string, PhoneCloudPlace>;
   /** The Mac's workspaces and chats, from the host's copy (F12). */
   mirror: PhoneMirrorView;
 };
@@ -102,6 +104,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       connected: Boolean(live?.role && live.hostOnline),
       syncedAt: cache.syncedAt,
       workspaces: phoneCloudWorkspaces(cache.state.rows ?? {}),
+      places: phoneCloudPlaces(cache.state.rows ?? {}),
       mirror: mirror.view(),
     };
   }
@@ -479,6 +482,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
 
     ...phoneCloudActions({ hydrate, openSession, clientFor }),
     ...phoneMirrorActions({ hydrate, openSession, live: () => (live?.role && live.hostOnline ? live : null), mirror }),
+    sawLive: mirror.saw,
 
     onChange: (listener: () => void) => listen(changeListeners, listener),
     /** Called when this phone has just been added to a cloud host (the asks feed connects again). */

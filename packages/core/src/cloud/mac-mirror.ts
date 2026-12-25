@@ -4,9 +4,12 @@ import { join } from 'node:path';
 import { exportChatRecord } from '../mirror/chat-record.js';
 import type { ChunkResult } from '../mirror/append-only.js';
 import { listSessionFiles, sessionRoot, type MirrorHarness } from '../mirror/session-files.js';
+import { groupHomeBoardWorktrees } from '../board/home-board.js';
+import { workspaceRowLabel } from '../git/worktree-labels.js';
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import type { Thread } from '../types/thread.js';
 import { maskTokens } from './github/credentials.js';
+import { listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
 import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
 import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
 
@@ -23,6 +26,8 @@ import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorHave, type MirrorWorkspa
 export type MirrorSource = {
   threads(): Thread[];
   projectName(repoPath: string): string;
+  /** `owner/name` of a project `reachable` looked at: what the phone matches a cloud workspace to it by. */
+  repoSlug?(repoPath: string): string | undefined;
   /** Of these project folders, the ones the cloud host's GitHub App reaches. `check` throws, before anything is asked, once the person changed their mind. */
   reachable(repoPaths: string[], check: () => void): Promise<Set<string>>;
   /** The folder a chat's harness keeps sessions under (its account's). */
@@ -179,26 +184,23 @@ export class MacMirror {
     this.progress = { chats: threads.length, syncedAt: this.now(), error: first ? `${this.failed.size} could not be sent: ${first.why}` : null };
   }
 
+  /** Grouped, ordered and named as the Mac's live sidebar is (`listPhoneSidebar`), so the list reads the same with the Mac off. */
   private list(threads: Thread[]): MirrorWorkspace[] {
-    const groups = new Map<string, Thread[]>();
-    for (const thread of threads) {
-      const key = `${thread.repoPath}\n${thread.worktreePath}`;
-      groups.set(key, [...(groups.get(key) ?? []), thread]);
-    }
-    return [...groups.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([key, chats]) => {
-        const first = [...chats].sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))[0]!;
-        return {
-          id: sha(key).slice(0, 32),
-          project: this.opts.source.projectName(first.repoPath),
-          projectId: sha(first.repoPath).slice(0, 32),
-          title: first.prTitle || first.branchName || first.title,
-          branch: first.branchName,
-          chats: chats
-            .sort((a, b) => (a.id < b.id ? -1 : 1))
-            .map((t) => ({ chatId: t.id, title: t.title, agent: t.agent, status: t.status, waits: Boolean(t.agentBlock), updatedAt: Date.parse(t.updatedAt) || 0 })),
-        };
+    const repos = new Map<string, Thread[]>();
+    for (const thread of threads) repos.set(thread.repoPath, [...(repos.get(thread.repoPath) ?? []), thread]);
+    return [...repos.entries()]
+      .sort(([a], [b]) => listProjectName(a).localeCompare(listProjectName(b)))
+      .flatMap(([repoPath, of]) => {
+        const repo = this.opts.source.repoSlug?.(repoPath);
+        return groupHomeBoardWorktrees(of).map((group) => ({
+          id: listWorkspaceId(repoPath, group[0]!.worktreePath),
+          project: listProjectName(repoPath),
+          projectId: listProjectId(repoPath),
+          ...(repo ? { repo } : {}),
+          title: workspaceRowLabel(group).label,
+          branch: group[0]!.branchName,
+          chats: group.map((t) => ({ chatId: t.id, title: t.title?.trim() || 'Untitled', agent: t.agent, status: t.status, waits: Boolean(t.agentBlock), updatedAt: Date.parse(t.updatedAt) || 0 })),
+        }));
       });
   }
 

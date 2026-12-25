@@ -27,6 +27,8 @@ export type MirrorWorkspace = {
   project: string;
   /** Opaque: a hash of the project path. */
   projectId: string;
+  /** The project's GitHub `owner/name`, which the host already asks its App about. */
+  repo?: string;
   title: string;
   branch: string;
   chats: MirrorChatEntry[];
@@ -58,7 +60,8 @@ export type MirrorHave = {
   session: { harness: string; sessionId: string; files: Record<string, { size: number; sha256: string }> } | null;
 };
 
-export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean };
+/** `now`: the host's clock, which `syncedAt` is in. */
+export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean; now?: number };
 
 export type MirrorTranscript = {
   chatId: string;

@@ -3,7 +3,6 @@ import { Alert, Pressable, Text, View } from 'react-native';
 import { WAITING_FOR_APPROVAL_TEXT } from '../../packages/core/src/cloud/client/approval-view';
 import { cancelCloudEnroll, listPhoneCloudSecrets, lockFromPhone, phoneAssistants, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeAssistantFromPhone, revokeFromPhone } from './phone-cloud';
 import { PhoneCloudAsks } from './phone-cloud-asks-view';
-import { PhoneCloudMirrorList } from './phone-cloud-mirror-view';
 import { usePhoneCloud } from './phone-cloud-offer';
 import { offCloud, phoneCloudNoticeText, phoneCloudSectionRows, phoneCloudStatusText } from './phone-cloud-view';
 import { styles } from './styles';
@@ -14,13 +13,12 @@ import { styles } from './styles';
  *   deployed it can approve);
  * - approved but this phone not added: "Add this phone", which the owner Mac
  *   signs the next time this phone opens it;
- * - added: its cloud workspaces from the saved list, with the Mac on or off
- *   (marked when not connected), the Mac's mirrored chats under their projects
- *   (PhoneCloudMirrorList, F12), Lock my cloud, with the two results shown
- *   apart, and any `mcp-write` asks from cloud workspaces (PhoneCloudAsks, S3);
+ * - added: a way into the one list, with the Mac on or off (phone-one-list.ts,
+ *   C9), Lock my cloud, with the two results shown apart, and any `mcp-write`
+ *   asks from cloud workspaces (PhoneCloudAsks, S3);
  * - a changed host key, a removal or a Lock says so (§25.7, C8).
  */
-export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: string; sessionTokens: string[] }) {
+export function PhoneCloudSection({ relayUrl, sessionTokens, onOpenList }: { relayUrl: string; sessionTokens: string[]; onOpenList: () => void }) {
   const [lines, setLines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [secrets, setSecrets] = useState<{ id: string; name: string; version: number }[]>([]);
@@ -77,7 +75,7 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
         return (
           <View key={row.deviceId}>
             <View style={styles.row}>
-              <View style={styles.rowMain}>
+              <Pressable accessibilityRole="button" style={styles.rowMain} disabled={!enrolled} onPress={onOpenList}>
                 <Text style={styles.rowTitle}>{row.deviceLabel || 'Cloud'}</Text>
                 <Text style={styles.hint}>
                   {!row.ownerBound
@@ -88,7 +86,8 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
                         ? phoneCloudStatusText(view)
                         : 'This phone is not on your cloud host yet.'}
                 </Text>
-              </View>
+                {enrolled ? <Text style={styles.link}>Workspaces</Text> : null}
+              </Pressable>
               {row.lockable ? (
                 <Pressable accessibilityRole="button" disabled={busy} onPress={confirmLock}>
                   <Text style={styles.hint}>{busy ? 'Locking…' : 'Lock my cloud'}</Text>
@@ -105,19 +104,6 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
                 </Pressable>
               ) : null}
             </View>
-            {enrolled
-              ? view.workspaces.map((w) => (
-                  <View key={w.id} style={styles.row}>
-                    <View style={styles.rowMain}>
-                      <Text style={styles.rowTitle} numberOfLines={1}>
-                        {w.title}
-                      </Text>
-                      <Text style={styles.hint}>{view.connected ? w.meta : `${w.meta} (saved)`}</Text>
-                    </View>
-                  </View>
-                ))
-              : null}
-            {enrolled ? <PhoneCloudMirrorList relayUrl={relayUrl} sessionTokens={sessionTokens} view={view} /> : null}
           </View>
         );
       })}

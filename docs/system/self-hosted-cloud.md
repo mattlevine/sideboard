@@ -4601,7 +4601,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 - **Not measured:** storage-write charges from continuous uploads (roughly $0.50 a month if each is one write), and the first upload's time.
 - **The relay carries it.** The Mac reaches the host through the relay, which Sideboard runs by default. Volume this size was not in §18.7's estimate (a few MB a day). **To decide:** accept it, or give the Mac a direct path to the host.
 
-### 25.7 The phone (decided 2026-12-24; C8 and F12 built, the rest design only)
+### 25.7 The phone (decided 2026-12-24; C8, F12 and C9 built, the rest design only)
 
 The person said yes: the phone matches the desktop, and works while the Mac is off.
 
@@ -4664,17 +4664,35 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 - **Per chat:** a list entry (workspace title, branch, project name, chat title, agent, status, whether it waits on you), the chat record (`exportChatRecord`: paths of this Mac as placeholders), and for Claude and Codex the session files. The record is sent as the messages from the first one that differs; a session file as appends from what the host holds. GitHub, Fly and Sprites tokens quoted anywhere in them are starred out before sending, with the same length, so offsets hold. **Other secrets a chat or command printed are copied** (T14).
 - **On the host** it is under `/data/mirror/`, outside the journal (which is not encrypted): each file AES-256-GCM under its own key, `mirror.key`, sealed with the vault key, and bound to its file name. Chat ids, session paths and names appear only as hashes. A session is taken by the same rules as `acceptChunk` (`sessionAcceptOptions`: paths, record types, only appends); a refused record is logged through `refusalAudit`, and a file rewritten on the Mac is left as the host has it. Only the owner Mac writes; any enrolled device reads; assistants and workspace agents have no way to it. **Lock** deletes the copy and its key. A chat that leaves the Mac's list (archived, deleted, kept, or no longer reachable) is deleted at the next list, before the new list is stored: a full mirror, or a list over the limits, still deletes.
 - **The list** says each workspace's project, that the Mac leads (`leader: 'mac'` until F11), and whether the Mac is online: an open session heard from in the last 30 s. A chat is read a page at a time (at most 180 KB), and reading wakes nothing.
-- **On the phone** the mirrored workspaces are under their projects on Choose a desktop, each chat opening a read-only transcript. The list and the newest page of the last 12 chats opened are stored as their own AsyncStorage values, not in the one client value, and are deleted wherever the saved list is (`phoneMirrorCache`). Not connected, rows say **saved**.
+- **On the phone** each mirrored chat opens a read-only transcript (C9 put them in the one list). The list and the newest page of the last 12 chats opened are stored as their own AsyncStorage values, not in the one client value, and are deleted wherever the saved list is (`phoneMirrorCache`). Not connected, rows say **saved**.
 - **Limits chosen here:** 512 MB for the whole copy and 128 MB for one chat's sessions on the host, 2,000 chats, 20,000 messages a chat; the Mac sends about 8 MB a pass and keeps under 6 MB of frames in 10 s, half the relay's limit.
 
 **Not in F12:**
 
-- **The list is not one list with cloud workspaces yet.** Workspaces the host runs still show as their own rows, because `CloudRow` has no project. C9 joins them.
+- **One list with cloud workspaces** (C9, below).
 - **Sending, Stop and answering** (C10), and so T15a's signed queue. **Choosing the leader** (F11). The **file mirror** is not sent, and its apply is wired into nothing on the Mac.
 - **For F11:** where a token was starred, the host's session file differs from the Mac's in those bytes, so a handback must compare the two with the Mac's copy masked, and never install the stars over it.
 - **A host deployed before F12** refuses the new messages: redeploy it. The Mac shows the refusal under the card.
 
 **Not verified:** a real Fly host (its 1 GB volume, its 256 MB of memory with a very long chat), the real relay over a slow link and how long a first upload takes, the GitHub App check against GitHub (tests give the answer), a real phone (the screens, AsyncStorage limits), the desktop card in a running app, and a real signed-in Claude or Codex session (the files in the tests are written by the test).
+
+**As built (C9, the mirrored list).** On a phone that is on a cloud host there is one list, the Mac's agents screen, with the Mac on or off. It merges the connected Mac's live projects, the host's copy of the Mac's chats, and the host's own workspaces. The merge is `apps/mobile/phone-one-list.ts` (no React Native, so `packages/core/src/cloud/phone-one-list.test.ts` runs it against `listPhoneSidebar`, a real relay and a cloud host); `phone-one-list-hook.tsx` wires it into the app. With no cloud host nothing changes.
+
+- **Same rows either way.** The Mac's live sidebar and its copy are keyed, named and ordered by the same code (`cloud/list-ids.ts`, `groupHomeBoardWorktrees`, `workspaceRowLabel`). A removed project is in neither.
+- **Live wins.** While the phone is connected to the Mac the copy came from, none of the copy is shown. That Mac is known by `cloudHost` on its sidebar (the host it approved), or, for a Mac before C9, by a chat that is in both. Connected to another Mac, both show. A chat or a cloud workspace whose chats are already listed is not listed again.
+- **Off.** Each row says which side leads and how old it is: **Your Mac · as of**, **· offline, as of**, or **· saved, as of** (the host not reached); cloud rows say **Your cloud** and their state. A mirrored chat says what it **was** doing, and opens read only. Nothing on a copied row archives, answers or adds. Orchestration, Ready for review, Needs you from the Mac and Archived chats are the Mac's and show only while it is on.
+- **No ghosts.** A Mac that archives a chat and goes off before it has mirrored again leaves the chat in the host's copy. So the phone remembers each chat the source Mac's live list stopped naming, at the host's time (`mirror-list-page` now carries `now`), and hides it in every copy made before then. A later copy that names it (brought back on the Mac) shows it. A cloud workspace goes when the host says it is archived.
+- **Projects.** A cloud workspace goes under the project with its GitHub repo, which the Mac's copy now names (`repo`) and the host's rows now carry, else under a project with the repo's name. A **Keep on this Mac** project is on the list only while the Mac is on: nothing of it goes to the host, and the phone saves nothing of it.
+- **Getting there with the Mac off.** Choosing a Mac that turns out to be offline opens the list instead of staying on Choose a desktop, and keeps trying the Mac. **Workspaces** under the cloud host opens it too, connecting a Mac if one answers. Cloud workspaces are no longer listed on Choose a desktop.
+- **Redeploy the host** for it: an older one sends no time and drops the repo, so cloud workspaces sit under **Cloud**.
+
+**Not in C9:**
+
+- Reading a cloud workspace's chats, sending, Stop and answering (C10); the **Cloud** chip stays until C11.
+- A project with no open chat, or one the cloud cannot reach, is listed only while the Mac is on: the copy has nothing of it. Badges, tags and pull request state are not copied, so an offline row has none, and a tag filter hides it.
+- A chat archived while the Mac was out of the phone's sight and off before it mirrored again stays listed, as of the old time, until the Mac returns. So does one archived from a Mac older than C9 once no chat of that Mac is in both lists.
+
+**Not verified:** a real phone (the screens, choosing an offline Mac, the transcript modal over the list), a real Fly host, and two real Macs.
 
 ### 25.8 More than one Mac
 

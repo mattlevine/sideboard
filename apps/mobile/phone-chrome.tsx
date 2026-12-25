@@ -247,7 +247,7 @@ export function ChatRow({
 }: {
   chat: PhoneChat;
   onOpen: () => void;
-  onArchive: () => void;
+  onArchive?: () => void; // absent on a row the connected Mac does not have
   /** Sub-orchestrator level in the Orchestration list (↳ and a left inset). */
   indent?: number;
   /** Orchestration list only: the subtree count badge. */
@@ -283,13 +283,13 @@ export function ChatRow({
     <Pressable
       style={styles.rowMain}
       onPress={onOpen}
-      onLongPress={() => confirmArchive(phoneChatTitle(chat), onArchive)}
+      onLongPress={onArchive && (() => confirmArchive(phoneChatTitle(chat), onArchive))}
       delayLongPress={400}
       accessibilityRole="button"
-      accessibilityHint="Opens the chat. Long press to archive."
-      accessibilityActions={[{ name: 'archive', label: 'Archive' }]}
+      accessibilityHint={onArchive ? 'Opens the chat. Long press to archive.' : 'Opens the chat.'}
+      accessibilityActions={onArchive ? [{ name: 'archive', label: 'Archive' }] : []}
       onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === 'archive') onArchive();
+        if (event.nativeEvent.actionName === 'archive') onArchive?.();
       }}
     >
       <View style={styles.titleRow}>

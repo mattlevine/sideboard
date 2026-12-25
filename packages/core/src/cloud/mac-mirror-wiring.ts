@@ -5,7 +5,7 @@ import { loadAppSettings } from '../store/app-settings.js';
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import { resolveAccountForThread, systemConfigDir } from '../store/managed-accounts.js';
 import { listThreads } from '../store/thread-store.js';
-import { listWorkspaces, sameWorkspacePath } from '../store/workspaces.js';
+import { isRemovedWorkspace, listWorkspaces, sameWorkspacePath } from '../store/workspaces.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
@@ -49,8 +49,11 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
     loaded = true;
   };
   const slugOf = (repoPath: string) => resolveGithubRepoSlug(repoPath).catch(() => null);
+  const found = new Map<string, string>();
   const source: MirrorSource = {
-    threads: () => listThreads(),
+    // A project removed from the sidebar is not on the live list either.
+    threads: () => listThreads().filter((t) => !isRemovedWorkspace(t.repoPath)),
+    repoSlug: (repoPath) => found.get(repoPath),
     projectName: (repoPath) => listWorkspaces().find((w) => sameWorkspacePath(w.path, repoPath))?.name ?? basename(repoPath),
     reachable: async (repoPaths, check) => {
       load();
@@ -58,6 +61,7 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
       for (const repoPath of repoPaths) {
         const slug = await slugOf(repoPath);
         if (slug) slugs.set(repoPath, slug);
+        if (slug) found.set(repoPath, slug);
       }
       const stale = [...new Set([...slugs.values()].map((s) => s.toLowerCase()))].filter((slug) => {
         const row = known.get(slug);

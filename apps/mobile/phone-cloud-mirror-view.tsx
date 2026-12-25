@@ -4,50 +4,15 @@ import { withoutMirrorPlaceholders } from '../../packages/core/src/cloud/mirror-
 import { MarkdownText } from './markdown';
 import { readCloudChat, savedCloudChat } from './phone-cloud';
 import { withNewestPage, withOlderPage, type ShownChat } from './phone-cloud-mirror';
-import { phoneMirrorProjects, type PhoneMirrorChatRow } from './phone-cloud-view';
 import type { PhoneCloudView } from './phone-cloud';
 import { palette, styles } from './styles';
 
 /**
- * The Mac's workspaces and chats from the cloud host's copy (docs/system/self-hosted-cloud.md
- * §25.7, F12), under their projects, and a chat's transcript. Read only: it
- * wakes nothing, and sending is C10.
+ * A chat's transcript from the cloud host's copy (docs/system/self-hosted-cloud.md
+ * §25.7, F12), opened from a mirrored row of the one list. Read only: it wakes
+ * nothing, and sending is C10.
  */
-export function PhoneCloudMirrorList({ relayUrl, sessionTokens, view }: { relayUrl: string; sessionTokens: string[]; view: PhoneCloudView }) {
-  const [open, setOpen] = useState<PhoneMirrorChatRow | null>(null);
-  const projects = phoneMirrorProjects(view.mirror, view.connected);
-  return (
-    <View>
-      {projects.map((project) => (
-        <View key={project.id}>
-          <Text style={styles.projectName} numberOfLines={1}>
-            {project.project}
-          </Text>
-          {project.workspaces.map((w) => (
-            <View key={w.id}>
-              <Text style={styles.hint} numberOfLines={1}>
-                {w.title} · {w.meta}
-              </Text>
-              {w.chats.map((chat) => (
-                <Pressable key={chat.chatId} accessibilityRole="button" style={styles.row} onPress={() => setOpen(chat)}>
-                  <View style={styles.rowMain}>
-                    <Text style={styles.rowTitle} numberOfLines={1}>
-                      {chat.title}
-                    </Text>
-                    {chat.meta ? <Text style={styles.hint}>{chat.meta}</Text> : null}
-                  </View>
-                </Pressable>
-              ))}
-            </View>
-          ))}
-        </View>
-      ))}
-      {open ? <PhoneCloudChat key={open.chatId} chat={open} relayUrl={relayUrl} sessionTokens={sessionTokens} view={view} onClose={() => setOpen(null)} /> : null}
-    </View>
-  );
-}
-
-function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }: { chat: PhoneMirrorChatRow; relayUrl: string; sessionTokens: string[]; view: PhoneCloudView; onClose: () => void }) {
+export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }: { chat: { chatId: string; title: string }; relayUrl: string; sessionTokens: string[]; view: PhoneCloudView; onClose: () => void }) {
   const [shown, setShown] = useState<ShownChat | null>(null);
   const [saved, setSaved] = useState(false);
   const [note, setNote] = useState('Loading…');

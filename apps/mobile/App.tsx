@@ -46,7 +46,7 @@ import { RELAY_UNREACHABLE, type RelayLink } from './relay-link';
 import { parsePairingBlob, type SealMaterial } from '../../packages/core/src/remote/phone-e2ee';
 import { PairMacScreen } from './pair-mac';
 import { PhoneDesktopsScreen } from './phone-desktops';
-import { PhoneCloudSection } from './phone-cloud-section'; import { PhoneCloudHome } from './phone-cloud-offer';
+import { PhoneCloudSection } from './phone-cloud-section'; import { usePhoneOneList } from './phone-one-list-hook'; import { PhoneCloudHome } from './phone-cloud-offer';
 import { applyCloudReply, forgetPhoneCloud, pendingCloudEnrollCommand, phoneCloudEnrolledFor } from './phone-cloud';
 import { projectCreateCommand } from './phone-create';
 import { AgentKindIcon } from './agent-icons';
@@ -89,7 +89,7 @@ type PhonePlace =
   | { kind: 'orchestration' }
   | { kind: 'project'; repoPath: string; worktree: string };
 type PhoneControl =
-  | { op: 'sidebar'; orchestration: PhoneChat[]; projects: PhoneProject[]; defaults?: PhoneAccountDefaults; reviews?: PhoneReviewPr[]; reviewsError?: string; reviewsReady?: boolean; leadSupported?: boolean }
+  | { op: 'sidebar'; orchestration: PhoneChat[]; projects: PhoneProject[]; defaults?: PhoneAccountDefaults; reviews?: PhoneReviewPr[]; reviewsError?: string; reviewsReady?: boolean; leadSupported?: boolean; cloudHost?: string }
   | {
       op: 'history';
       chats: PhoneHistoryChat[];
@@ -212,7 +212,8 @@ export default function App() {
   const [rightHeader, setRightHeader] = useState<PhoneRightHeader | null | false>(null);
   const openDocs = usePhoneOpenDocs();
 
-  const tagChoices = useMemo(() => phoneTagChoices(projects, tagFilters), [projects, tagFilters]);
+  const one = usePhoneOneList({ projects, desktops, activeId, relayUrl: relay.url }); // the list, with the Mac on or off (C9)
+  const tagChoices = useMemo(() => phoneTagChoices(one.projects, tagFilters), [one.projects, tagFilters]);
   const visibleOrchestration = useMemo(
     () => filterPhoneOrchestration(orchestration, sidebarQuery),
     [orchestration, sidebarQuery],
@@ -222,8 +223,8 @@ export default function App() {
     [orchestration, sidebarQuery],
   );
   const visibleProjects = useMemo(
-    () => filterPhoneProjects(projects, sidebarQuery, tagFilters),
-    [projects, sidebarQuery, tagFilters],
+    () => filterPhoneProjects(one.projects, sidebarQuery, tagFilters),
+    [one.projects, sidebarQuery, tagFilters],
   );
   const needsYouChats = useMemo(() => collectNeedsYou(orchestration, projects), [orchestration, projects]);
   const sidebarFiltering = sidebarQuery.trim().length > 0 || tagFilters.length > 0;
@@ -430,7 +431,7 @@ export default function App() {
     if (control.op === 'sidebar') {
       const { orchestration: nextOrchestration, projects: nextProjects, leadSupported: hasLead } = phoneSidebarPayload(control);
       setOrchestration(nextOrchestration);
-      setProjects(nextProjects);
+      setProjects(nextProjects); one.saw(activeIdRef.current, control);
       setLeadSupported(hasLead);
       const inbox = parsePhoneReviews(control);
       if (inbox) setReviewInbox(inbox);
@@ -777,6 +778,7 @@ export default function App() {
       if (screenRef.current === 'desktops' && checkingHostsRef.current) return;
       const token = pendingTokenRef.current;
       if (token) patchDesktop(token, { online: false });
+      one.lost(); if (screenRef.current === 'desktops' && phoneCloudEnrolledFor() !== null) showList(desktopsRef.current.find((row) => row.sessionToken === token)?.deviceId ?? null); // the list stays, from the cloud's copy
       setError(
         onMac(screenRef.current)
           ? 'That Mac is offline. Reconnecting…'
@@ -845,6 +847,7 @@ export default function App() {
     link.send({ type: 'list_hosts', sessionTokens: tokens });
   }
 
+  const showList = (deviceId: string | null) => (setActiveId((activeIdRef.current = deviceId)), setScreen((screenRef.current = 'agents')));
   function choose(desktop: Desktop) {
     setError(null);
     sealMaterialRef.current = null;
@@ -1317,7 +1320,7 @@ export default function App() {
         onForget={forget}
         onToggleNotify={toggleNotify}
         pushSupported={hostedPushRelay(relay.url)}
-        cloud={<PhoneCloudSection relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} />}
+        cloud={<PhoneCloudSection relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} onOpenList={() => (showList(null), ordered[0] && !ordered[0].expired && choose(ordered[0]))} />}
         onPair={() => {
           setError(null);
           setScreen('pair');
@@ -1363,14 +1366,14 @@ export default function App() {
         onClearTags={() => setTagFilters([])}
         filtering={sidebarFiltering}
         projects={visibleProjects}
-        needsYou={needsYouChats} cloudAsks={<PhoneCloudHome relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} onSend={(command) => link.send(command)} />}
+        offline={one.offline} needsYou={needsYouChats} cloudAsks={<><PhoneCloudHome relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} onSend={(command) => link.send(command)} />{one.modal}</>}
         reviews={reviewInbox.reviews}
         reviewsError={reviewInbox.error}
         reviewsReady={reviewInbox.ready}
         pendingReview={pendingReview}
         onOpenReview={openReview}
         onOpenCreate={openCreate}
-        onOpenChat={openChat}
+        onOpenChat={(chatId) => one.open(chatId) || openChat(chatId)}
         onArchiveChat={archiveChat}
         onAnswer={answerFromList}
         onDecide={decideFromList} onDoneWhen={doneWhenFromList}
