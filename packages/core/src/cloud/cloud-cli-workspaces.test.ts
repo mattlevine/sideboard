@@ -89,19 +89,19 @@ describe('sideboard cloud: the workspaces app and its token (S2b)', () => {
 
   it('a Mac key is pushed as shared with the Mac unless the person marks it cloud-only, so preview never releases it (§2.5 condition 1)', { timeout: 30_000 }, async () => {
     stack = await startCliStack();
-    saveEnvironmentPatch({ ANTHROPIC_API_KEY: canary(), GH_TOKEN: canary() });
+    saveEnvironmentPatch({ ANTHROPIC_API_KEY: canary(), REGISTRY_API_KEY: canary() });
     const running = deploy(stack.deps, { waitForApprovalMs: 20_000 });
     await until(() => Boolean(readMacCloudState(stack.dir).execKey), 10_000, 'deploy read the key');
     const agent = stack.agent();
     await agent.start();
     await until(() => agent.status().view.kind === 'approve', 5000, 'approve view');
     // Both go to the cloud; only one is a separate, cloud-only key.
-    expect((await agent.approve(['env::ANTHROPIC_API_KEY', 'env::GH_TOKEN'], ['env::ANTHROPIC_API_KEY'])).ok).toBe(true);
+    expect((await agent.approve(['env::ANTHROPIC_API_KEY', 'env::REGISTRY_API_KEY'], ['env::ANTHROPIC_API_KEY'])).ok).toBe(true);
     await running;
     const vault = stack.hosts.at(-1)!.host.store.vault().items;
     expect(vault.find((i) => i.name === 'ANTHROPIC_API_KEY')!.cloudOnly).toBe(true);
-    expect(vault.find((i) => i.name === 'GH_TOKEN')!.cloudOnly).toBe(false);
-    expect(agent.candidates().find((c) => c.id === 'env::GH_TOKEN')!.cloudOnly).toBe(false);
+    expect(vault.find((i) => i.name === 'REGISTRY_API_KEY')!.cloudOnly).toBe(false);
+    expect(agent.candidates().find((c) => c.id === 'env::REGISTRY_API_KEY')!.cloudOnly).toBe(false);
     // A later sync keeps the mark it was pushed with (once the client is back in an attested session).
     // deploy restarted the host after approval: wait for this Mac's session on the new one, out of hold.
     await until(() => {
@@ -114,17 +114,17 @@ describe('sideboard cloud: the workspaces app and its token (S2b)', () => {
     // Marked on the sheet: confirmed. Shared: neither.
     const items = () => stack.hosts.at(-1)!.host.store.vault().items;
     expect(items().find((i) => i.name === 'ANTHROPIC_API_KEY')!.cloudOnlyConfirmed).toBe(true);
-    expect(items().find((i) => i.name === 'GH_TOKEN')!.cloudOnlyConfirmed).toBeUndefined();
+    expect(items().find((i) => i.name === 'REGISTRY_API_KEY')!.cloudOnlyConfirmed).toBeUndefined();
     // 8. "Mark cloud-only" later (also how a key S1 pushed is confirmed): a new version, confirmed.
     // (It may go through the outbox if the host is still restarting from deploy.)
-    for (let i = 0; i < 10 && items().find((x) => x.name === 'GH_TOKEN')!.cloudOnlyConfirmed !== true; i++) {
-      await agent.confirmCloudOnly(['env::GH_TOKEN']);
+    for (let i = 0; i < 10 && items().find((x) => x.name === 'REGISTRY_API_KEY')!.cloudOnlyConfirmed !== true; i++) {
+      await agent.confirmCloudOnly(['env::REGISTRY_API_KEY']);
       await new Promise((r) => setTimeout(r, 500));
     }
-    expect(items().find((i) => i.name === 'GH_TOKEN')!.cloudOnlyConfirmed).toBe(true);
-    const gh = items().find((i) => i.name === 'GH_TOKEN')!;
+    expect(items().find((i) => i.name === 'REGISTRY_API_KEY')!.cloudOnlyConfirmed).toBe(true);
+    const gh = items().find((i) => i.name === 'REGISTRY_API_KEY')!;
     expect([gh.cloudOnly, gh.cloudOnlyConfirmed, gh.version >= 2]).toEqual([true, true, true]);
-    expect(agent.cloudSecrets().find((c) => c.id === 'env::GH_TOKEN')!.cloudOnly).toBe(true);
+    expect(agent.cloudSecrets().find((c) => c.id === 'env::REGISTRY_API_KEY')!.cloudOnly).toBe(true);
   });
 
   it('10. a redeploy converges the host on stack.toml’s new limits', async () => {
