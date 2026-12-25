@@ -1,4 +1,5 @@
 import type { AcceptOptions } from './accept-chunk.js';
+import { CLAUDE_REFUSED_RECORD_REASONS, CLAUDE_RECORD_SHAPES } from './record-shapes.js';
 import { codexRollouts, isSessionPath, type MirrorHarness } from './session-files.js';
 
 /**
@@ -36,11 +37,10 @@ import { codexRollouts, isSessionPath, type MirrorHarness } from './session-file
  * session files of headless turns (`-p`, as the cloud launches it) and of the
  * Agent SDK turns the Mac's local chats run, with an API key and with a stored
  * login: plain turns, tool calls (Bash, Write), a subagent, `/compact`,
- * `/rename` and `/clear`, in the main file and in `subagents/`. Types seen
- * only in other sessions (`file-history-snapshot`, `data-flow-records`) are
- * not here: a session that has one falls back to text rather than being
- * trusted unseen, and the refusal names the type (`recordType`) so it can be
- * logged and judged.
+ * `/rename` and `/clear`, in the main file and in `subagents/`. A type not
+ * here is refused: the session falls back to text rather than being trusted
+ * unseen, and the refusal names the type (`recordType`) so the host can log
+ * it (`refusal-audit.ts`) and a person can judge it.
  *
  * Four were missing from the first list, and each is written by an ordinary
  * session of a signed-in person (measured, both versions, `session-records.e2e.test.ts`):
@@ -62,6 +62,21 @@ import { codexRollouts, isSessionPath, type MirrorHarness } from './session-file
  * reached a model request), and a `derived-from` naming another session in the same
  * folder, and a path, (that session's content never reached a request). Each ran
  * its tools in its own folder and remembered its own history.
+ *
+ * Two more, `data-flow-records` and `data-flow-incomplete`, are written once per turn
+ * by every launch (`-p`, SDK, an API key, a stored login, both versions) when the
+ * CLI's feature gate `tengu_pewter_grebe` is on, as it is on the Mac's CLIs. (The
+ * rig used to set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, which keeps the CLI
+ * from reading its gates; `turnFor`'s `gates` seeds that gate and leaves the
+ * variable out.) They are taken with a shape check (`record-shapes.ts`): 64
+ * forged variants each, on both versions, left the resumed request, its tools, its
+ * system prompt and its headers exactly as a control resume made them, and made no
+ * request and no file.
+ *
+ * Not taken, judged: `file-history-snapshot` and `file-history-delta`. A resume
+ * ignores them, but a rewind deletes the file a forged one names, outside the
+ * checkout (`CLAUDE_REFUSED_RECORD_REASONS` says why, and a shape cannot tell a
+ * forged line from a real one).
  */
 export const CLAUDE_RECORD_TYPES: ReadonlySet<string> = new Set([
   'user',
@@ -85,6 +100,8 @@ export const CLAUDE_RECORD_TYPES: ReadonlySet<string> = new Set([
   'ai-title',
   'pr-link',
   'derived-from',
+  'data-flow-records',
+  'data-flow-incomplete',
 ]);
 
 /**
@@ -139,7 +156,12 @@ export function inspectTranscriptBytes(harness: MirrorHarness, bytes: Uint8Array
     if (harness === 'claude') {
       const type = (record as { type?: unknown }).type;
       if (typeof type !== 'string') return { why: `line ${i + 1} is a typeless record, which a session may not gain` };
-      if (!CLAUDE_RECORD_TYPES.has(type)) return { why: `line ${i + 1} is a "${loggableType(type)}" record, which a session may not gain`, recordType: loggableType(type) };
+      if (!CLAUDE_RECORD_TYPES.has(type)) {
+        const reason = CLAUDE_REFUSED_RECORD_REASONS.get(type);
+        return { why: `line ${i + 1} is a "${loggableType(type)}" record, which a session may not gain${reason ? `: ${reason}` : ''}`, recordType: loggableType(type) };
+      }
+      const badShape = CLAUDE_RECORD_SHAPES.get(type)?.(record as Record<string, unknown>);
+      if (badShape) return { why: `line ${i + 1} is a "${loggableType(type)}" record of a shape the CLI does not write: ${badShape}`, recordType: loggableType(type) };
     }
   }
   return null;

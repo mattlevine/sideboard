@@ -13,7 +13,9 @@ const worktreeState = (path: string) =>
 
 describe('unsafeTranscriptBytes: what a Claude transcript may gain', () => {
   it('takes every record type a headless turn writes, and nothing without a type', () => {
-    for (const type of CLAUDE_RECORD_TYPES) expect(unsafeTranscriptBytes('claude', Buffer.from(rec({ type, cwd: '/x', sessionId: ID }))), type).toBeNull();
+    // The two data-flow types are read, not just named (`record-shapes.test.ts`): they get a line of their measured shape.
+    const shaped: Record<string, object> = { 'data-flow-records': { type: 'data-flow-records', v: 1, sessionId: ID, records: [] }, 'data-flow-incomplete': { type: 'data-flow-incomplete', v: 1, sessionId: ID, codes: [7, 6] } };
+    for (const type of CLAUDE_RECORD_TYPES) expect(unsafeTranscriptBytes('claude', Buffer.from(rec(shaped[type] ?? { type, cwd: '/x', sessionId: ID }))), type).toBeNull();
     expect(unsafeTranscriptBytes('claude', Buffer.from(rec({ cwd: '/x' })))).toMatch(/typeless/);
     expect(unsafeTranscriptBytes('claude', Buffer.from(rec({ type: 7 })))).toMatch(/typeless/);
   });
