@@ -7,6 +7,13 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import {
+  clearRestartResume,
+  getOrchestrator,
+  recordRestartResume,
+  restartPromptDetail,
+  workingChats,
+} from '@sideboard-ai/core';
 import { formatUpdaterCheckError } from './updater-error';
 
 type UpdatePhase = 'idle' | 'checking' | 'available' | 'ready' | 'error';
@@ -40,17 +47,28 @@ async function showUpToDate(): Promise<void> {
   });
 }
 
+/** Restart to Update: agents working now carry on after the relaunch. */
+export function restartToUpdate(): void {
+  try {
+    recordRestartResume(getOrchestrator());
+  } catch (err) {
+    // The update still installs.
+    console.warn('Restart resume not recorded:', err instanceof Error ? err.message : err);
+  }
+  autoUpdater.quitAndInstall();
+}
+
 async function showReadyPrompt(version: string): Promise<void> {
   const { response } = await dialog.showMessageBox({
     type: 'info',
     message: `Sideboard ${version} is ready to install`,
-    detail: 'Restart now to apply the update.',
+    detail: restartPromptDetail(workingChats(getOrchestrator()).length),
     buttons: ['Restart to Update', 'Later'],
     defaultId: 0,
     cancelId: 1,
   });
   if (response === 0) {
-    autoUpdater.quitAndInstall();
+    restartToUpdate();
   }
 }
 
@@ -139,6 +157,7 @@ export function bindUpdaterEvents(_getMainWindow: () => BrowserWindow | null): v
   });
 
   autoUpdater.on('error', (err) => {
+    clearRestartResume(); // a failed install must not resume on a later launch
     presentManualCheckFailure(err);
     phase = 'idle';
   });

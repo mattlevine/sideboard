@@ -30,7 +30,12 @@ import {
   bindArtifactPreviewProtocol,
   registerArtifactPreviewScheme,
 } from './artifact-preview';
-import { bindUpdaterEvents, checkForUpdatesManual, setupApplicationMenu } from './app-menu';
+import {
+  bindUpdaterEvents,
+  checkForUpdatesManual,
+  restartToUpdate,
+  setupApplicationMenu,
+} from './app-menu';
 import { applyNativeTheme, syncWindowBackgrounds, windowBackground } from './native-theme';
 import { registerLeadSettings } from './lead-settings';
 import { setupTextContextMenu } from './text-context-menu';
@@ -236,6 +241,7 @@ import {
   type CreateScheduledTaskInput,
   type UpdateScheduledTaskPatch,
   type RelayAccountProvider,
+  resumeAfterRestart,
 } from '@sideboard-ai/core';
 import { closeTsServer, setupTsServer } from './tsserver';
 import { startDesktopHost, stopDesktopHost } from './desktop-host';
@@ -1822,9 +1828,7 @@ function registerIpc(): void {
       return attachmentsFromBuffers(list);
     },
   );
-  ipcMain.handle('installUpdate', () => {
-    autoUpdater.quitAndInstall();
-  });
+  ipcMain.handle('installUpdate', () => restartToUpdate());
   ipcMain.handle('checkForUpdates', () => checkForUpdatesManual());
   ipcMain.handle('getAppVersion', () => app.getVersion());
   ipcMain.handle('openExternal', async (_e, url: string) => {
@@ -1960,6 +1964,8 @@ app.whenReady().then(async () => {
   } catch {
     // Best-effort; UI can still open.
   }
+  // Chats that were working at Restart to Update carry on.
+  await resumeAfterRestart(orch).catch(() => undefined);
   armSchedules();
   armDesktopHostWatchers();
   syncCaffeinate();
