@@ -15,7 +15,7 @@ import { readTurnAsk, type TurnAsk } from './turn-ask.js';
  *   ask's text. Each fact carries its source id, so a digest takes it once.
  */
 
-export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number };
+export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number; planMode?: boolean };
 /** `content`: what an open ask shows and what its answer signs (turn-ask.ts). `withdrawn`: taken back, never answered. */
 export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; content?: TurnAsk; resolvedBy: string | null; answer: string | null; withdrawn?: boolean; at: number; resolvedAt: number | null };
 export type CloudRow = {
@@ -89,6 +89,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (!chatId) return null;
       const c = chatFor(row, chatId);
       if (b.queued === true) c.queued += 1;
+      if (typeof b.planMode === 'boolean') c.planMode = b.planMode;
       return null;
     }
     case 'turn': {
@@ -97,6 +98,8 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       const state = str(b.state, 20);
       if (state === 'running' && c.queued > 0 && c.turn && c.turn.turnId !== b.turnId) c.queued -= 1;
       c.turn = { turnId: str(b.turnId, 40), state };
+      // Only a workspace that honours Plan mode says whether it is on.
+      if (typeof b.planMode === 'boolean') c.planMode = b.planMode;
       const fact = state === 'done' ? 'turn completed' : state === 'failed' ? 'turn failed' : state === 'stopped' || state === 'killed' ? 'turn stopped' : null;
       return fact ? { id: e.id, workspaceId, fact } : null;
     }

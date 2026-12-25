@@ -169,9 +169,10 @@ export function phoneChatActions(session: {
     /**
      * `ask`: the question a Mac chat's answer is for. With no session open the
      * message is saved and `queued` at once, not after a connection times out:
-     * opening the session then sends it, under the same id.
+     * opening the session then sends it, under the same id. `planMode`: a cloud
+     * chat's Plan switch, when the person set it for this message.
      */
-    async sendToChat(relayUrl: string, sessionTokens: string[], ref: PhoneChatRef, text: string, ask?: string): Promise<PhoneSent> {
+    async sendToChat(relayUrl: string, sessionTokens: string[], ref: PhoneChatRef, text: string, ask?: string, planMode?: boolean): Promise<PhoneSent> {
       await hydrate();
       const now = live();
       const client = now ?? clientFor(relayUrl, sessionTokens);
@@ -184,7 +185,7 @@ export function phoneChatActions(session: {
         result =
           ref.kind === 'mac'
             ? await queueForMac(client, { chatId: ref.chatId, text, ...(ask ? { ask } : {}) }, { id })
-            : await workspaceOp(client, ref.workspaceId, 'send', { chatId: ref.chatId, text }, { opId: id });
+            : await workspaceOp(client, ref.workspaceId, 'send', { chatId: ref.chatId, text, ...(planMode === undefined ? {} : { planMode }) }, { opId: id });
       } catch (err) {
         if (!client.state.ops.some((o) => o.op.opId === id)) forget();
         throw err;

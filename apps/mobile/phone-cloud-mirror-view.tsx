@@ -30,6 +30,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [sendNote, setSendNote] = useState('');
+  const [planPick, setPlanPick] = useState<boolean | null>(null);
   const open = useRef(true);
   const refreshing = useRef(false);
   // The app hands a new array on every render: the timer and the reads follow what is in it.
@@ -105,6 +106,11 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   const macAsk = chat.kind === 'mac' && page ? phoneMacAsk({ messages, status: page.status }, entry?.waits ?? false, outgoing) : null;
   const cloudAsks = chat.kind === 'cloud' ? phoneCloudAsks(extras.row, chat.chatId) : [];
   const turnId = chat.kind === 'cloud' ? phoneCloudTurn(extras.row, chat.chatId) : null;
+  // Only a workspace that honours Plan mode reports it: an older one gets no switch, so it is never sent one.
+  const rowPlan = chat.kind === 'cloud' ? extras.row?.chats[chat.chatId]?.planMode : undefined;
+  const planOn = planPick ?? rowPlan ?? false;
+  // The chat's own mode changed (sent, or a plan approved): the switch follows it again.
+  useEffect(() => setPlanPick(null), [rowPlan]);
   /** A question with nothing to tap is answered by what is typed. */
   const typedAsk = cloudAsks.find((a) => !a.content && a.options.length === 0);
   const macNote = chat.kind === 'mac' ? phoneMacNote(page?.status, macRow?.macOnline ?? false) : null;
@@ -135,7 +141,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
     const text = draft.trim();
     if (!text) return;
     if (typedAsk) return void answerCloud(typedAsk, text, () => setDraft(''));
-    void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text), () => setDraft(''));
+    void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, undefined, planPick ?? undefined), () => setDraft(''));
   };
 
   return (
@@ -199,6 +205,11 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
               placeholderTextColor={palette.muted}
             />
             <View style={styles.composerActions}>
+              {rowPlan !== undefined ? (
+                <Pressable accessibilityRole="switch" accessibilityState={{ checked: planOn }} accessibilityLabel="Plan mode" style={[local.chip, planOn && local.chipOn]} onPress={() => setPlanPick(!planOn)}>
+                  <Text style={local.chipText}>Plan</Text>
+                </Pressable>
+              ) : null}
               <Pressable accessibilityRole="button" accessibilityLabel="Send" style={[styles.send, busy || !draft.trim() ? styles.sendDisabled : null]} disabled={busy || !draft.trim()} onPress={send}>
                 <Text style={styles.sendText}>↑</Text>
               </Pressable>
@@ -225,4 +236,7 @@ const local = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 8 },
   title: { flex: 1, color: palette.text, fontSize: 16, fontWeight: '600' },
   text: { color: palette.text, fontSize: 16, lineHeight: 22 },
+  chip: { marginRight: 'auto', alignSelf: 'center', borderWidth: 1, borderColor: palette.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  chipOn: { borderColor: palette.accent, backgroundColor: '#143044' },
+  chipText: { color: palette.secondary, fontSize: 12, fontWeight: '600' },
 });

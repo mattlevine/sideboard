@@ -46,7 +46,7 @@ import {
 import { createModalHasDraft } from '../lib/create-modal-draft';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
-import { CLOUD_NO_PLAN, createInCloud } from '../lib/create-in-cloud';
+import { createInCloud } from '../lib/create-in-cloud';
 
 type Mode = 'create' | 'orchestration';
 
@@ -861,7 +861,7 @@ export function CreateModal({
           )}
           {options.planMode && (
             <div className="composer-plan-banner">
-              {inCloud ? CLOUD_NO_PLAN : 'Plan mode stays on until you turn it off (no file edits).'}
+              {inCloud ? 'The agent plans your prompt and waits for you to approve it.' : 'Plan mode stays on until you turn it off (no file edits).'}
             </div>
           )}
           <ComposerAttachmentChips

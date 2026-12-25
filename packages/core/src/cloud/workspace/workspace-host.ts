@@ -330,7 +330,7 @@ export class WorkspaceHost {
             return sent.then(() => this.asks.release(chatId));
           };
           return {
-            events: [...(created ? ([['row', this.row(chat)]] as [WorkspaceEvent['kind'], Record<string, unknown>][]) : []), ['send', { chatId, opId, queued: busy }]],
+            events: [...(created ? ([['row', this.row(chat)]] as [WorkspaceEvent['kind'], Record<string, unknown>][]) : []), ['send', { chatId, opId, queued: busy, ...(typeof p.planMode === 'boolean' ? { planMode: p.planMode } : {}) }]],
             receipt: receipt('applied', { queued: busy }),
           };
         }
@@ -417,7 +417,7 @@ export class WorkspaceHost {
         const at = chat.queue.findIndex((q) => q.text === prompt);
         const sent = at >= 0 ? chat.queue.splice(at, 1)[0] : undefined;
         this.store.upsertChat(chat);
-        return { events: [['turn', { chatId, turnId, state: 'running', ...(sent ? { sendOpId: sent.opId } : {}) }]] };
+        return { events: [['turn', { chatId, turnId, state: 'running', planMode: this.chats.planMode(chatId), ...(sent ? { sendOpId: sent.opId } : {}) }]] };
       }),
     );
     this.starting.get(chatId)?.();
@@ -436,7 +436,7 @@ export class WorkspaceHost {
         const t = chat.turns.find((x) => x.turnId === slot.turnId);
         if (t) Object.assign(t, { state, endedAt: this.now(), exitCode, ...(slot.launchId ? { launchId: slot.launchId } : {}) });
         this.store.upsertChat(chat);
-        return { events: [['turn', { chatId, turnId: slot.turnId, state }]] };
+        return { events: [['turn', { chatId, turnId: slot.turnId, state, planMode: this.chats.planMode(chatId) }]] };
       }),
     );
     if (this.running.size === 0 && !this.waitingToStart()) this.idleSince = this.now();

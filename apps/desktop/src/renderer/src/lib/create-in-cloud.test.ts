@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CLOUD_CREATED_NOTICE, CLOUD_NO_PLAN, createInCloud } from './create-in-cloud';
+import { CLOUD_CREATED_NOTICE, createInCloud } from './create-in-cloud';
 
 const setBridge = (createCloudWorkspace: unknown) => ((globalThis as unknown as { window: unknown }).window = { sideboard: { createCloudWorkspace } });
 
@@ -39,11 +39,11 @@ describe('New workspace → Where: Cloud', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('refuses Plan mode, which the cloud harness would drop', async () => {
+  it('sends Plan mode with the create, for the first message', async () => {
     const create = vi.fn(async () => ({ ok: true as const, workspaceId: 'w1' }));
     setBridge(create);
-    expect(await createInCloud({ repoPath: '/r', selection: { kind: 'branch', ref: 'fix-it' }, prompt: 'plan it', agent: 'claude', attachments: 0, planMode: true })).toEqual({ ok: false, error: CLOUD_NO_PLAN });
-    expect(create).not.toHaveBeenCalled();
+    expect(await createInCloud({ repoPath: '/r', selection: { kind: 'branch', ref: 'fix-it' }, prompt: 'plan it', agent: 'codex', attachments: 0, planMode: true })).toMatchObject({ ok: true });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'plan it', planMode: true }));
   });
 
   it('keeps a refusal or a thrown bridge call as an error', async () => {

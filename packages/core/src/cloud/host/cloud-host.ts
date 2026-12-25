@@ -122,7 +122,7 @@ export class CloudHost implements HostOpContext {
     const store = opts.store;
     this.journalPageMs = opts.journalPageMs ?? 250;
     this.journal = new HostJournal(store.dir, this.now);
-    this.features = opts.features === undefined ? { proto: 1, journal: 1, logKinds: [...KNOWN_LOG_KINDS], connector: true } : opts.features;
+    this.features = opts.features === undefined ? { proto: 1, journal: 2, logKinds: [...KNOWN_LOG_KINDS], connector: true } : opts.features;
     this.identity = store.identity();
     this.locked = store.locked();
     this.machines = new MachineRegistry(store.dir);

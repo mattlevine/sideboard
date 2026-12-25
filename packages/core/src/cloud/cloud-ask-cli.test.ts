@@ -246,10 +246,14 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     await send(m, 'p', `${call('mcp__sideboard__present_plan', { content: '1. make the file' })}\nFAKE-ON-APPROVAL: touch implemented`, { planMode: true });
     const presented = await openAsk(m, 'p');
     expect(presented.content).toMatchObject({ kind: 'plan' });
+    // The row the phone reads shows Plan on, then off once the plan is approved.
+    const planMode = async () => (await mac.catchUp(), mac.state.rows![m.workspaceId]!.chats.p!.planMode);
+    expect(await planMode()).toBe(true);
     expect(existsSync(made)).toBe(false);
     expect((await answerWorkspaceAsk(mac, m.workspaceId, 'p', presented.askId, 'Approve')).view).toBe('applied');
     await waitFor(() => existsSync(made), `the plan carried out\n${transcript(m, 'p').slice(-3000)}`);
     await done(m, 'p');
+    await waitFor(async () => (await planMode()) === false, 'Plan off in the row');
     // One turn, one message from the person, one reply: nothing was queued for later.
     expect(turns(m, 'p')).toHaveLength(1);
     expect(m.host.store.chat('p')!.queue).toEqual([]);

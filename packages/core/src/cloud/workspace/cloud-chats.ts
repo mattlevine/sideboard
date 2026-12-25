@@ -142,6 +142,10 @@ export class CloudChats {
     this.scope(() => this.orchestrator.adoptPersistedQueues());
   }
 
+  planMode(chatId: string): boolean {
+    return this.scope(() => Boolean(readThread(chatId)?.planMode));
+  }
+
   /** The chat's Plan mode, as the composer's switch sets it on the Mac. */
   setPlanMode(chatId: string, planMode: boolean, title = ''): void {
     this.scope(() => {

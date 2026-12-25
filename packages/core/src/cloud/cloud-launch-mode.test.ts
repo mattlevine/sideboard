@@ -28,6 +28,7 @@ describe('the mode a create carries', () => {
   let dir = '';
   const prevData = process.env.SIDEBOARD_APP_DATA;
   const sent: (Autonomy | undefined)[] = [];
+  const plan: (boolean | undefined)[] = [];
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'cloud-mode-'));
@@ -35,8 +36,10 @@ describe('the mode a create carries', () => {
     vi.stubEnv('SIDEBOARD_CLOUD_DIR', join(dir, 'cloud'));
     approvedHost();
     sent.length = 0;
+    plan.length = 0;
     setCloudWorkspaceCreator(async (_spec, opts) => {
       sent.push(opts.autonomy);
+      if (opts.planMode !== undefined) plan.push(opts.planMode);
       return { ok: true, workspaceId: 'ws_x' };
     });
     settings();
@@ -71,10 +74,13 @@ describe('the mode a create carries', () => {
     expect(sent).toEqual(['default']);
   });
 
-  it('cannot be set by the caller of the agent method, and Plan mode is refused rather than dropped', async () => {
+  it('cannot be set by the caller of the agent method, and Plan mode is never dropped', async () => {
     expect(await createWorkspaceInCloud({ ...spec, autonomy: 'full' })).toMatchObject({ ok: false, reason: expect.stringMatching(/unexpected fields: autonomy/) });
-    expect(await createCloudFromDraft({ prompt: 'p', planMode: true }, build)).toMatchObject({ ok: false, reason: expect.stringMatching(/Plan mode/) });
+    // With no prompt there is no first message to carry it, so nothing is made.
+    expect(await createCloudFromDraft({ planMode: true }, build)).toMatchObject({ ok: false, reason: expect.stringMatching(/Plan mode/) });
     expect(sent).toEqual([]);
+    expect(await createCloudFromDraft({ prompt: 'p', planMode: true }, build)).toMatchObject({ ok: true });
+    expect(plan).toEqual([true]);
   });
 });
 

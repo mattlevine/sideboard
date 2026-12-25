@@ -15,10 +15,11 @@ import { cloudHostApproved } from './mac-state.js';
 /** What every cloud path says on a Mac with no approved host. */
 export const NO_CLOUD_HOST = 'No approved cloud host on this Mac. Settings → Cloud says how to set one up.';
 
-const CLOUD_NO_PLAN = 'Plan mode does not run in the cloud yet. Turn Plan off to create there, or create on this Mac.';
+const PLAN_NEEDS_PROMPT = 'Plan mode goes with the first message. Add a prompt, or turn Plan off.';
 
 export type CloudCreateResult = { ok: true; workspaceId: string; note?: string } | { ok: false; reason: string };
-type Creator = (spec: CloudWorkspaceSpec, opts: { prompt?: string; autonomy?: Autonomy }) => Promise<CloudCreateResult>;
+type CreateOptions = { prompt?: string; autonomy?: Autonomy; planMode?: boolean };
+type Creator = (spec: CloudWorkspaceSpec, opts: CreateOptions) => Promise<CloudCreateResult>;
 
 let creator: Creator | null = null;
 
@@ -48,7 +49,7 @@ export function parseCloudSpec(raw: unknown): CloudWorkspaceSpec | string {
   return { project, repo, branch: str('branch', 250) || 'main', title: (str('title', 200) ?? '').trim() || repo, harness, ...(size ? { size } : {}), ...(pr ? { pr } : {}) };
 }
 
-export async function createWorkspaceInCloud(raw: unknown, opts: { prompt?: string; autonomy?: Autonomy } = {}): Promise<CloudCreateResult> {
+export async function createWorkspaceInCloud(raw: unknown, opts: CreateOptions = {}): Promise<CloudCreateResult> {
   if (!cloudHostApproved()) return { ok: false, reason: NO_CLOUD_HOST };
   const spec = parseCloudSpec(raw);
   if (typeof spec === 'string') return { ok: false, reason: spec };
@@ -56,7 +57,7 @@ export async function createWorkspaceInCloud(raw: unknown, opts: { prompt?: stri
   const prompt = opts.prompt?.trim();
   // The mode this Mac would give the same new chat: the draft's, else the person's default. Never from `raw` (an agent's).
   const { autonomy } = resolveNewThreadOptions({ agent: CLOUD_HARNESSES[spec.harness].agent, autonomy: opts.autonomy });
-  return creator(spec, { ...(prompt ? { prompt } : {}), autonomy });
+  return creator(spec, { ...(prompt ? { prompt } : {}), autonomy, ...(opts.planMode ? { planMode: true } : {}) });
 }
 
 /**
@@ -70,8 +71,8 @@ export async function createCloudFromDraft(
   draft: { prompt?: string; agent?: string; acpHarness?: string; attachments?: number; autonomy?: Autonomy; planMode?: boolean },
   build: () => Promise<{ ok: true; spec: Record<string, unknown> } | { ok: false; text: string }>,
 ): Promise<CloudCreateResult> {
-  // A cloud chat has no Plan mode yet: refused, never dropped (dropping it would let the agent act).
-  if (draft.planMode) return { ok: false, reason: CLOUD_NO_PLAN };
+  // Plan mode is the first message's: with none there is nothing to carry it, and it is never dropped.
+  if (draft.planMode && !draft.prompt?.trim()) return { ok: false, reason: PLAN_NEEDS_PROMPT };
   if ((draft.attachments ?? 0) > 0) return { ok: false, reason: 'Attachments stay on this Mac. Remove them to create in your cloud, or create on this Mac.' };
   const harness = draft.agent === 'acp' ? draft.acpHarness : draft.agent;
   if (draft.agent) {
@@ -81,5 +82,5 @@ export async function createCloudFromDraft(
   }
   const built = await build();
   if (!built.ok) return { ok: false, reason: built.text };
-  return createWorkspaceInCloud({ ...built.spec, ...(harness ? { harness } : {}) }, { ...(draft.prompt ? { prompt: draft.prompt } : {}), ...(draft.autonomy ? { autonomy: draft.autonomy } : {}) });
+  return createWorkspaceInCloud({ ...built.spec, ...(harness ? { harness } : {}) }, { ...(draft.prompt ? { prompt: draft.prompt } : {}), ...(draft.autonomy ? { autonomy: draft.autonomy } : {}), ...(draft.planMode ? { planMode: true } : {}) });
 }
