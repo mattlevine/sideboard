@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { acceptEnvFiles } from '../env-files/accept.js';
+import type { EnvDelivery, LeftOut } from '../env-files/wire.js';
 import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { CHAT_RECORD_FIELDS } from '../../mirror/chat-record.js';
 import type { ThreadMessage, ThreadStatus } from '../../types/thread.js';
@@ -30,6 +32,9 @@ type Record_ = { fields: Record<string, unknown>; messages: ThreadMessage[] };
 const text = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '');
 const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const dirOf = (chatId: string) => `c/${hashName(chatId)}`;
+
+/** A workspace's env files (§25.5), sealed like the rest and deleted when the list no longer names it. */
+const envOf = (workspaceId: string) => `e/${hashName(workspaceId)}`;
 
 /** Every chat a list names, however long it is: what it leaves out is deleted even when the list is refused. */
 function namedChats(raw: unknown): Set<string> {
@@ -68,7 +73,7 @@ export class HostMirror {
 
   constructor(
     readonly files: MirrorFiles,
-    audit: AuditFn,
+    private readonly audit: AuditFn,
     private readonly now: () => number,
   ) {
     this.sessions = new SessionCopies(files, refusalAudit(audit));
@@ -95,8 +100,10 @@ export class HostMirror {
     this.known = directory;
   }
 
-  /** Delete every chat not in `named`: its files, and its row in the list held. */
-  private forget(named: Set<string>): void {
+  /** Delete every chat and workspace not named: its files, and its row in the list held. */
+  private forget(named: Set<string>, workspaceIds: Set<string>): void {
+    const envKeep = new Set([...workspaceIds].map(hashName));
+    for (const name of this.files.list('e')) if (!envKeep.has(name)) this.files.remove(`e/${name}`);
     const keep = new Set([...named].map(hashName));
     for (const name of this.files.list('c')) {
       if (keep.has(name)) continue;
@@ -110,7 +117,8 @@ export class HostMirror {
 
   /** Removals first, whatever becomes of the new list: a full mirror, or a list over the limits, still lets go. */
   private setDirectory(raw: unknown): void {
-    this.forget(namedChats(raw));
+    const chats = namedChats(raw);
+    this.forget(chats, new Set((raw as Partial<MirrorWorkspace>[]).flatMap((w) => (typeof w?.id === 'string' ? [w.id.slice(0, 64)] : []))));
     this.writeDirectory({ workspaces: readDirectory(raw), at: this.now() });
   }
 
@@ -130,6 +138,7 @@ export class HostMirror {
       this.setDirectory(command.workspaces);
       return null;
     }
+    if (command.cmd === 'env') return this.setEnv(String(command.workspaceId), command.files, command.left);
     const chatId = String(command.chatId);
     if (!this.chat(chatId)) throw new MirrorRefusal('that chat is not in the mirror list');
     if (command.cmd === 'have') return this.have(chatId);
@@ -149,6 +158,31 @@ export class HostMirror {
       return this.sessions.accept(dirOf(chatId), command.harness, String(command.sessionId), chunk);
     }
     throw new MirrorRefusal('unknown mirror command');
+  }
+
+  /** C4: the whole set each time. What the filter here would still change is not stored, and is said back. */
+  private setEnv(workspaceId: string, files: unknown, left: unknown): { refused: LeftOut[] } {
+    if (!this.directory().workspaces.some((w) => w.id === workspaceId)) throw new MirrorRefusal('that workspace is not in the mirror list');
+    const { delivery, refused } = acceptEnvFiles(files, left);
+    this.files.writeJson(envOf(workspaceId), delivery);
+    // Counts only: the audit log is not encrypted, and file names say something about the work.
+    if (refused.length) this.audit('env-file-refused', { files: refused.length, why: refused[0]!.why });
+    return { refused };
+  }
+
+  /**
+   * The env files for a workspace machine: those of the Mac's workspace on the
+   * same project, repo and branch. Null when the Mac mirrors no such workspace,
+   * so nothing on the machine is written or removed.
+   */
+  envFor(machine: { project: string; repo: string; branch: string }): EnvDelivery | null {
+    const projectId = hashName(machine.project); // the Mac's `listProjectId`
+    for (const w of this.directory().workspaces) {
+      if (w.projectId !== projectId || w.branch !== machine.branch || w.repo?.toLowerCase() !== machine.repo.toLowerCase()) continue;
+      const held = this.files.json<EnvDelivery>(envOf(w.id));
+      if (held) return held;
+    }
+    return null;
   }
 
   /** One page of the list, under the frame caps. */

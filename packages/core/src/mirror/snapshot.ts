@@ -3,7 +3,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { mgit, mgitLine, MIRROR_IDENTITY, isSha, splitNul, type GitCtx } from './git.js';
 import { collectByName, CONTEXT_EXCLUDES } from './by-name.js';
-import { isScrubName, scrubEnvText } from './env-scrub.js';
+import { envPaths, secretsKeptBack, type KeptBack } from './env-paths.js';
+import { envLines, isScrubName, scrubEnvText } from './env-scrub.js';
 import { clearStaleMirrorLock } from './lock.js';
 import { findBaseSource, inspectCheckout, readGitState, storeInitFor, type Checkout } from './inspect.js';
 import { CARRIED_STATE_FILES, opFromFiles } from './state-files.js';
@@ -30,7 +31,10 @@ export interface TakeOptions {
   keepIndex?: boolean;
   /** The store to use: one per workspace; the archive's leftovers have their own. */
   storePath: string;
-  /** Add `.context/` and root env files by name (default). Off: only what git does not ignore. */
+  /**
+   * A mirror snapshot (default): `.context/` is added by name, and env files that are not committed are left out.
+   * Off (archive's save): only what git does not ignore, env files and all.
+   */
   byName?: boolean;
 }
 
@@ -43,6 +47,11 @@ export function lstatOrNull(path: string): Stats | null {
   } catch {
     return null;
   }
+}
+
+function isFileWithin(root: string, path: string, maxBytes: number): boolean {
+  const st = lstatOrNull(join(root, path));
+  return Boolean(st?.isFile() && st.size <= maxBytes);
 }
 
 /** A split index leans on a `sharedindex.<hash>` file beside it; the copy of the index lives in the store, so those go there too. */
@@ -77,8 +86,8 @@ async function blob(ctx: GitCtx, content: string | Buffer): Promise<string> {
  *
  * - git runs with the store as its repository and the checkout as its work
  *   tree, on a copy of the index that keeps its modification time;
- * - the staged tree, then `add -A` (plus `.context/` and env files by name) and
- *   the tree of what is on disk;
+ * - the staged tree, then `add -A` (plus `.context/` by name, and never an env
+ *   file that is not committed) and the tree of what is on disk;
  * - a snapshot is a commit of the second tree whose parents are a commit of the
  *   first and a meta commit, each on a parentless base commit.
  */
@@ -125,23 +134,33 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
       const paths = [...new Set(unmergedFull.map((u) => u.path))];
       await setIndexEntries(c, paths.map((path) => ({ path })));
     }
+    // Env files that are not committed travel on their own path (§25.5): in neither tree, nor among the conflicts.
+    const env = opts.byName === false ? null : await envPaths(co.path, opts.storePath, pre.map((e) => e.path));
+    const off = (path: string) => env?.has(path) ?? false;
+    const offIndexed = [...new Set(pre.map((e) => e.path).filter(off))].map((path) => ({ path }));
     // A stash popped into a conflict leaves a stage with a token in it: those blobs are scrubbed like any env file.
-    const unmerged = opts.byName === false ? unmergedFull : await sentUnmerged(c, unmergedFull, co.head);
+    const unmerged = env ? await sentUnmerged(c, unmergedFull.filter((u) => !off(u.path)), co.head) : unmergedFull;
     const stagedFull = (await mgit(c, ['write-tree'])).stdout.trim();
-    const staged = opts.byName === false ? stagedFull : await treeWith(ctx, stagedFull, await sentEntries(c, pre, co.head));
+    // A VPN config or private key that is not committed stays too (§25.9).
+    const keptStaged = env ? await secretsKeptBack(c, co.path, co.head, stagedFull) : [];
+    const staged = env ? await treeWith(ctx, stagedFull, [...(await sentEntries(c, pre.filter((e) => !off(e.path)), co.head)), ...offIndexed, ...keptStaged]) : stagedFull;
+    // Out of the index before `add`, so nothing hashes what is on disk there.
+    await setIndexEntries(c, offIndexed);
 
     // What goes into `add`: what git lists as changed, minus nested repos, oversized and unreadable files,
-    // `.context/` and env files (those go in by name, below). Listed one by one, so an ignored file is never named.
-    const byName = opts.byName === false ? { env: [], context: [], named: [] } : collectByName(co.path, limits.maxFileBytes);
+    // `.context/` (it goes in by name, below) and env files. Listed one by one, so an ignored file is never named.
+    const byName = env ? collectByName(co.path, limits.maxFileBytes) : { context: [], named: [] };
     named.push(...byName.named);
-    const include = await classifyCandidates(c, co.path, limits, named, opts.byName === false ? [] : CONTEXT_EXCLUDES);
+    const include = await classifyCandidates(c, co.path, limits, named, env ? CONTEXT_EXCLUDES : [], off);
     if (include.length) {
       await mgit(c, ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], {
         input: include.map((p) => `:(literal)${p}`).join('\0') + '\0',
       });
     }
 
-    const forced = [...byName.context, ...byName.env];
+    // A conflicted file left the index above, and `add` passes over an ignored one: a committed env file goes by name.
+    const conflicted = env ? unmergedFull.map((u) => u.path).filter((p) => isScrubName(p) && !off(p) && isFileWithin(co.path, p, limits.maxFileBytes)) : [];
+    const forced = [...byName.context.filter((p) => !off(p)), ...new Set(conflicted)];
     if (forced.length) {
       await mgit(c, ['add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], {
         input: forced.map((p) => `:(literal)${p}`).join('\0') + '\0',
@@ -155,7 +174,9 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
 
     // `workFull` is what is on disk; `work` is what is sent: the same but for token lines in untracked env files.
     const workFull = (await mgit(c, ['write-tree'])).stdout.trim();
-    const work = opts.byName === false ? workFull : await treeWith(ctx, workFull, await sentEntries(c, post, co.head));
+    const keptWork = env ? await secretsKeptBack(c, co.path, co.head, workFull) : [];
+    const work = env ? await treeWith(ctx, workFull, [...(await sentEntries(c, post, co.head)), ...keptWork]) : workFull;
+    named.push(...namedKeptBack([...keptStaged, ...keptWork]));
     const bytes = await treeBytes(c, workFull);
     if (bytes > limits.maxSnapshotBytes) {
       return { ok: false, reason: 'too-large', detail: `${bytes} bytes passes the ${limits.maxSnapshotBytes} byte limit` };
@@ -180,6 +201,7 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
       stateFiles: stateNames,
       unmerged: unmerged.sort((a, b) => a.path.localeCompare(b.path) || a.stage - b.stage),
       named: sortNamed(named),
+      ...(env?.named.length ? { leftOut: env.named } : {}),
     };
     const meta = await buildMetaTree(ctx, manifest, state.files);
     const stagedCommit = await commitTree(ctx, staged, [base], 'sideboard mirror staged', MIRROR_IDENTITY);
@@ -213,6 +235,11 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     cleanup();
     return { ok: false, reason: 'git-failed', detail: err instanceof Error ? err.message : String(err) };
   }
+}
+
+function namedKeptBack(kept: KeptBack[]): NamedItem[] {
+  const byPath = new Map(kept.map((k) => [k.path, k.why]));
+  return [...byPath].map(([name, why]) => ({ kind: 'not-carried', name, reason: why === 'vpn' ? 'a VPN config' : 'a private key' }));
 }
 
 function sortNamed(named: NamedItem[]): NamedItem[] {
@@ -258,7 +285,7 @@ async function sentEntries(c: GitCtx, entries: IndexEntry[], head: string | null
     const headSha = headShas.get(e.path);
     if (headSha === e.sha) continue;
     const text = (await mgit(c, ['cat-file', 'blob', e.sha])).stdout;
-    const headLines = headSha ? new Set((await mgit(c, ['cat-file', 'blob', headSha])).stdout.split('\n')) : new Set<string>();
+    const headLines = headSha ? envLines((await mgit(c, ['cat-file', 'blob', headSha])).stdout) : new Set<string>();
     const scrubbed = scrubEnvText(text, headLines);
     if (scrubbed.dropped.length === 0) continue;
     out.push({ path: e.path, entry: { mode: e.mode, sha: await blob(c, scrubbed.text), path: e.path } });
@@ -275,14 +302,14 @@ async function sentUnmerged(c: GitCtx, entries: UnmergedEntry[], head: string | 
     }
     const text = (await mgit(c, ['cat-file', 'blob', u.sha])).stdout;
     const headSha = head ? (await mgit(c, ['rev-parse', '--verify', '-q', `${head}:${u.path}`], { reject: false })).stdout.trim() : '';
-    const headLines = headSha ? new Set((await mgit(c, ['cat-file', 'blob', headSha])).stdout.split('\n')) : new Set<string>();
+    const headLines = headSha ? envLines((await mgit(c, ['cat-file', 'blob', headSha])).stdout) : new Set<string>();
     const scrubbed = scrubEnvText(text, headLines);
     out.push(scrubbed.dropped.length ? { ...u, sha: await blob(c, scrubbed.text) } : u);
   }
   return out;
 }
 
-async function treeWith(ctx: GitCtx, tree: string, entries: { path: string; entry: TreeEntry }[]): Promise<string> {
+async function treeWith(ctx: GitCtx, tree: string, entries: { path: string; entry?: TreeEntry }[]): Promise<string> {
   if (entries.length === 0) return tree;
   return withTempIndex(ctx, async (t) => {
     await mgit(t, ['read-tree', tree]);
@@ -292,7 +319,7 @@ async function treeWith(ctx: GitCtx, tree: string, entries: { path: string; entr
 }
 
 /** Modified, deleted and untracked paths for `add`, with the ones to leave out named. */
-async function classifyCandidates(c: GitCtx, root: string, limits: MirrorLimits, named: NamedItem[], byNameOnly: string[]): Promise<string[]> {
+async function classifyCandidates(c: GitCtx, root: string, limits: MirrorLimits, named: NamedItem[], byNameOnly: string[], off: (path: string) => boolean): Promise<string[]> {
   const [modified, deleted, others] = await Promise.all([
     mgit(c, ['ls-files', '-m', '-z']),
     mgit(c, ['ls-files', '-d', '-z']),
@@ -301,7 +328,7 @@ async function classifyCandidates(c: GitCtx, root: string, limits: MirrorLimits,
   const out = new Set<string>();
   const left = (path: string) => byNameOnly.some((n) => path === n || path.startsWith(`${n}/`));
   const check = (path: string, tracked: boolean) => {
-    if (left(path)) return;
+    if (left(path) || off(path)) return;
     if (path.endsWith('/')) {
       if (!tracked) named.push({ kind: 'nested-repo', path: path.slice(0, -1) });
       return;
@@ -323,7 +350,7 @@ async function classifyCandidates(c: GitCtx, root: string, limits: MirrorLimits,
   };
   for (const p of splitNul(modified.stdout)) check(p, true);
   for (const p of splitNul(others.stdout)) check(p, false);
-  for (const p of splitNul(deleted.stdout)) if (!left(p)) out.add(p);
+  for (const p of splitNul(deleted.stdout)) if (!left(p) && !off(p)) out.add(p);
   return [...out].sort();
 }
 

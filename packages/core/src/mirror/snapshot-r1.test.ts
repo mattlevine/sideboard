@@ -172,28 +172,26 @@ describe('what a snapshot carries and what it names', () => {
     expect(hasObject(storeDir('cloud'), sh(world.mac, 'hash-object', 'new.txt').trim())).toBe(true);
   });
 
-  it('carries .context and root env files by name, and leaves a GitHub or Fly token out of them', async () => {
+  it('carries .context by name, and no env file that is not committed', async () => {
     world = makeWorld();
     put(world.mac, '.context/attachments/note.txt', 'attachment\n');
     put(world.mac, '.context/cli/dump.json', '{}\n');
     put(world.mac, '.context/.sideboard/pkg-cache/x', 'cache\n');
     put(world.mac, '.context/mirror/cloud/a.txt', 'saved copy\n');
     put(world.mac, '.context/node_modules/p/i.js', 'x\n');
-    put(world.mac, '.env', 'API_URL=https://x.test\nGITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\nFLY_API_TOKEN=FlyV1 fm2_abcdefgh\nOTHER=1\n');
+    put(world.mac, '.env', 'API_URL=https://x.test\nOTHER=1\n');
     put(world.mac, '.env.local', 'LOCAL=1\n');
+    put(world.mac, 'apps/web/.envrc', 'export A=1\n');
     const r = await takeSnapshot(await inspectCheckout(world.mac), { storePath: storeDir('mac') });
     if (!r.ok) throw new Error(r.detail);
     const store = storeDir('mac');
     const paths = (await lsTree({ gitDir: store }, r.snapshot.work)).map((e) => e.path);
-    expect(paths).toEqual(expect.arrayContaining(['.context/attachments/note.txt', '.env', '.env.local']));
-    for (const gone of ['.context/cli/dump.json', '.context/.sideboard/pkg-cache/x', '.context/mirror/cloud/a.txt', '.context/node_modules/p/i.js']) {
+    expect(paths).toContain('.context/attachments/note.txt');
+    // Env files travel on their own path (§25.5): not in what is sent, nor in what the snapshot says is on disk.
+    for (const gone of ['.env', '.env.local', 'apps/web/.envrc', '.context/cli/dump.json', '.context/.sideboard/pkg-cache/x', '.context/mirror/cloud/a.txt', '.context/node_modules/p/i.js']) {
       expect(paths).not.toContain(gone);
     }
-    const env = sh(store, 'cat-file', '-p', `${r.snapshot.work}:.env`);
-    expect(env).toContain('API_URL=https://x.test');
-    expect(env).toContain('OTHER=1');
-    expect(env).not.toContain('ghp_');
-    expect(env).not.toContain('fm2_');
+    expect((await lsTree({ gitDir: store }, r.snapshot.workFull)).map((e) => e.path)).not.toContain('.env');
     expect(sh(world.mac, 'status', '--porcelain', '--ignored').includes('.env')).toBe(true);
   });
 

@@ -16,6 +16,8 @@ import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { MacQueue } from './mac-queue.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
+import { leftOutLine } from './env-files/wire.js';
+import { readEnvSent } from './mac-mirror-env.js';
 import { isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
 import { readMacCloudState } from './mac-state.js';
 
@@ -129,6 +131,8 @@ export type CloudMirrorView = {
   projects: { path: string; name: string; kept: boolean; github: boolean; reached: boolean }[];
   /** Projects sent for the first time that the person has not been told of yet. */
   firstSent: { path: string; name: string }[];
+  /** C4: per workspace, the env file names that went, and a line for each file or key that was left out. */
+  envFiles: { workspaceId: string; project: string; title: string; sent: string[]; left: string[] }[];
   chats: number;
   syncedAt: number | null;
   error: string | null;
@@ -183,6 +187,7 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
             .map(async (w) => ({ path: w.path, name: w.name, kept: isKeptOnThisMac(settings, w.path), ...(await source.reach(w.path)) })),
         ),
         firstSent: unseenProjects(dir()).map((path) => ({ path, name: source.projectName(path) })),
+        envFiles: (on && !settings.off ? readEnvSent(dir()) : []).filter((r) => r.sent.length || r.left.length).map((r) => ({ ...r, left: r.left.map(leftOutLine) })),
         ...mirror.status(),
       };
     },

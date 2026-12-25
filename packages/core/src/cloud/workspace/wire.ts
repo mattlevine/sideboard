@@ -1,6 +1,7 @@
 import type { LogEntry } from '../revocation-log.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import type { Autonomy } from '../../types/thread.js';
+import type { EnvDelivery } from '../env-files/wire.js';
 import type { CloudHarnessId } from '../harnesses.js';
 
 /**
@@ -58,8 +59,12 @@ import type { CloudHarnessId } from '../harnesses.js';
  * github.com and api.github.com to `/inject/<host>/…`, where the host swaps it
  * and decides what reaches GitHub. An older half of either side would leave a
  * workspace with no way to GitHub, so they are refused to each other.
+ *
+ * 5 (C4, §25.5): a launch carries the workspace's env files, and the workspace
+ * writes them before the turn. An older half of either side would drop them
+ * without a word, so they are refused to each other.
  */
-export const STACK_PROTOCOL = 4;
+export const STACK_PROTOCOL = 5;
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
 export const GITHUB_HOSTS = ['github.com', 'api.github.com'] as const;
 /**
@@ -224,6 +229,12 @@ export type LaunchEnvResponse = {
    * <launch MCP bearer>`. The workspace host hands them to the harness.
    */
   mcpServers: ResolvedMcpServer[];
+  /**
+   * The env files of the Mac's workspace on this repo and branch (§25.5). Unset
+   * when the host holds none for it, which removes nothing; an empty list means
+   * the Mac has none.
+   */
+  envFiles?: EnvDelivery;
 };
 
 /** What a launch bearer resolves to. S3's broker reads this; it never reads the token itself. */
