@@ -118,7 +118,7 @@ export class HostWorkspaces {
   }
 
   private releasable(row: WorkspaceRow, owner: string | null): { env: Record<string, string>; withheld: string[] } {
-    return releasableItems(this.host.store.vault().items as VaultItem[], row, owner, new Set(this.host.state.revoked), this.deps.preview);
+    return releasableItems(this.host.store.vault().items as VaultItem[], row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview));
   }
 
   /** Bumped by every revoke: a launch that began before it is cancelled, whatever it awaited meanwhile. */
