@@ -9,6 +9,7 @@ import { TokenBuckets } from '../../mcp/http/rate-limit.js';
 import { identityCertificate, peerIdentityKey } from '../identity-tls.js';
 import type { Admission } from './host-admission.js';
 import { LaunchBearers, machineTokenHash } from './launch-bearers.js';
+import { RefusalLog } from './refusal-log.js';
 import {
   isGithubHost,
   MACHINE_AUTH_SCHEME,
@@ -208,9 +209,12 @@ export class WorkspaceRouter {
   /** Sockets an upgrade took over: the HTTP server no longer tracks them, so close() ends them itself. */
   private readonly upgraded = new Set<Duplex>();
   private readonly auditBudget = new TokenBuckets(AUDIT_PER_MINUTE, AUDIT_BURST);
+  /** Refusals go to the audit log through this, here, in the broker and in the GitHub proxy (refusal-log.ts). */
+  readonly refusals: RefusalLog;
 
   constructor(private readonly host: RouterHost) {
     this.bearers = new LaunchBearers(() => host.now());
+    this.refusals = new RefusalLog((event, data) => host.audit(event, data), () => host.now());
   }
 
   /** S4 mounts `github`. A route with nothing mounted authenticates, then answers 503. (`mcp` is the host's broker.) */
@@ -264,6 +268,7 @@ export class WorkspaceRouter {
   }
 
   async close(): Promise<void> {
+    this.refusals.close();
     for (const c of this.controls.values()) c.close('router stopping');
     this.bearers.endAll('router stopping');
     const server = this.server;
@@ -276,8 +281,10 @@ export class WorkspaceRouter {
     await closed;
   }
 
-  private refuse(res: ServerResponse | null, status: number, reason: string, data: Record<string, string | number | boolean | null> = {}): void {
-    this.host.audit('router-refused', { status, reason, ...data });
+  /** Held to the machine's budget, or before it is known the peer's. */
+  private refuse(res: ServerResponse | null, status: number, reason: string, data: Record<string, string | number | boolean | null> = {}, peer = res?.req.socket.remoteAddress): void {
+    const source = typeof data.machine === 'string' ? data.machine : `peer:${normalizeAddress(peer)}`;
+    this.refusals.record(source, 'router-refused', { status, reason, ...data });
     if (res) send(res, status, { error: reason });
   }
 
@@ -367,7 +374,7 @@ export class WorkspaceRouter {
     try {
       await this.host.mcpHandle(req, res, { workspace: machine.workspaceId, machine });
     } catch (err) {
-      this.host.audit('mcp-error', { machine: machine.machineId, workspace: machine.workspaceId, error: (err as Error).message.slice(0, 200) });
+      this.refusals.record(machine.machineId, 'mcp-error', { machine: machine.machineId, workspace: machine.workspaceId, error: (err as Error).message.slice(0, 200) });
       if (!res.headersSent) send(res, 500, { error: 'mcp broker failed' });
       else res.destroy();
     }
@@ -435,7 +442,7 @@ export class WorkspaceRouter {
     socket.once('close', () => this.upgraded.delete(socket));
     const path = new URL(req.url ?? '/', 'https://router.invalid').pathname;
     const reject = (status: number, reason: string, data: Record<string, string | number | boolean | null> = {}) => {
-      this.refuse(null, status, reason, { route: 'control', ...data });
+      this.refuse(null, status, reason, { route: 'control', ...data }, req.socket.remoteAddress);
       socket.end(`HTTP/1.1 ${status} ${status === 404 ? 'Not Found' : 'Unauthorized'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     };
     if (path !== ROUTES.control) return reject(404, 'no such route', { path: path.slice(0, 200) });

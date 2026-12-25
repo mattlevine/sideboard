@@ -1,8 +1,9 @@
-import { appendFileSync, closeSync, ftruncateSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalJson, toB64url, utf8 } from '../encoding.js';
 import { journalHash, type JournalEntry } from '../op-envelope.js';
 import { cloudRandomBytes } from '../keys.js';
+import { fileLines, fileSize, truncateDurable } from './audit-files.js';
 
 /**
  * The cloud host's event journal (docs/system/self-hosted-cloud.md §18.2,
@@ -25,7 +26,9 @@ import { cloudRandomBytes } from '../keys.js';
  * pointers: `log` (entry ids) and `audit` (the audit seq). The revocation log
  * and the audit chain never depend on the journal.
  *
- * Retention: 14 days or 50,000 entries, whichever keeps more.
+ * Retention: the newest 50,000 entries or 12 MiB, whichever is less
+ * ({@link JOURNAL_LIMITS}). The journal is held in memory on a 256 MB host, so
+ * an entry's age no longer keeps it past those caps.
  */
 
 export type JournalKind = 'owner' | 'ask' | 'ask-resolved' | 'log' | 'audit' | 'row' | 'turn' | 'send' | 'pr' | 'plan' | 'archived' | 'machine';
@@ -35,7 +38,8 @@ export type { JournalEntry } from '../op-envelope.js';
 export type Cursor = { gen: string; seq: number; hash: string };
 
 export const JOURNAL_KEEP_ENTRIES = 50_000;
-export const JOURNAL_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+/** The most the journal holds, in memory and on disk. Age alone never drops or keeps an entry. */
+export const JOURNAL_LIMITS = { entries: JOURNAL_KEEP_ENTRIES, bytes: 12 * 1024 * 1024 };
 /** §18.7: a catch-up or snapshot frame holds at most 500 items or 256 KB. */
 export const PAGE_ITEMS = 500;
 export const PAGE_BYTES = 256 * 1024;
@@ -86,14 +90,18 @@ export function parseSourceId(id: string): { workspace: string; wgen: string; se
 }
 
 export class HostJournal {
-  private entries: JournalEntry[];
+  private readonly entries: JournalEntry[] = [];
+  /** Each entry's line length, and their sum. */
+  private readonly sizes: number[] = [];
+  private bytes = 0;
   private meta: Meta;
 
   constructor(
     private readonly dir: string,
     private readonly now: () => number,
+    private readonly limits: { entries: number; bytes: number } = JOURNAL_LIMITS,
   ) {
-    this.entries = HostJournal.read(join(dir, FILE));
+    const released = this.load(join(dir, FILE));
     const saved = existsSync(join(dir, META)) ? (JSON.parse(readFileSync(join(dir, META), 'utf8')) as Partial<Meta>) : null;
     const gen = this.entries[0]?.gen ?? saved?.gen ?? toB64url(cloudRandomBytes(16));
     // The head survives a retention that dropped every entry, so `seq` never repeats in a generation.
@@ -101,6 +109,9 @@ export class HostJournal {
     const head = last ? { gen, seq: last.seq, hash: last.hash } : (saved?.head ?? null);
     this.meta = { gen, head, acks: saved?.acks ?? {}, ...(saved?.sources ? { sources: saved.sources } : {}) };
     if (!saved) this.saveMeta();
+    // A journal from before the caps: what was not held in memory leaves the file too.
+    if (released) this.dropBefore(this.entries[0]!.seq);
+    this.trim();
   }
 
   /**
@@ -108,31 +119,54 @@ export class HostJournal {
    * does not chain, ends it, and the file is cut back to that point, so the
    * next append follows the last good entry instead of the garbage (without
    * the cut, every boot would roll back to the torn point and reuse its seqs).
+   * Read a chunk at a time, keeping only what the caps allow.
    */
-  private static read(path: string): JournalEntry[] {
-    if (!existsSync(path)) return [];
-    const text = readFileSync(path, 'utf8');
-    const out: JournalEntry[] = [];
+  private load(path: string): boolean {
+    let released = false;
     let good = 0;
-    let at = 0;
-    for (const line of text.split('\n')) {
-      const end = at + line.length + 1;
-      if (end > text.length && line !== '') break; // unterminated: a write the crash stopped
+    let previous: JournalEntry | null = null;
+    for (const { line, end, terminated } of fileLines(path)) {
+      if (!terminated && line !== '') break; // unterminated: a write the crash stopped
       if (line.trim()) {
+        let e: JournalEntry;
         try {
-          const e = JSON.parse(line) as JournalEntry;
-          const prev = out[out.length - 1];
-          if (e.hash !== journalHash(e) || (prev && (e.seq !== prev.seq + 1 || e.prevHash !== prev.hash || e.gen !== prev.gen))) break;
-          out.push(e);
+          e = JSON.parse(line) as JournalEntry;
+          if (e.hash !== journalHash(e) || (previous && (e.seq !== previous.seq + 1 || e.prevHash !== previous.hash || e.gen !== previous.gen))) break;
         } catch {
           break;
         }
+        previous = e;
+        this.hold(e, Buffer.byteLength(line) + 1);
+        // Twice the cap at most while reading; `trim` settles it once the whole file is in.
+        if (this.entries.length > this.limits.entries * 2 || this.bytes > this.limits.bytes * 2) released = this.release(this.excess()).length > 0;
       }
-      good = Math.min(end, text.length);
-      at = end;
+      good = end;
     }
-    if (Buffer.byteLength(text.slice(0, good)) < Buffer.byteLength(text)) cutJournal(path, Buffer.byteLength(text.slice(0, good)));
-    return out;
+    if (good < fileSize(path)) truncateDurable(path, good);
+    return released;
+  }
+
+  private hold(entry: JournalEntry, bytes: number): void {
+    this.entries.push(entry);
+    this.sizes.push(bytes);
+    this.bytes += bytes;
+  }
+
+  private release(count: number): JournalEntry[] {
+    for (const size of this.sizes.splice(0, count)) this.bytes -= size;
+    return this.entries.splice(0, count);
+  }
+
+  /** How many of the oldest entries to drop to get back under four fifths of the caps (so a full journal is not rewritten on every append). */
+  private excess(): number {
+    let drop = 0;
+    let bytes = this.bytes;
+    while (this.entries.length - drop > 1 && (this.entries.length - drop > this.limits.entries * 0.8 || bytes > this.limits.bytes * 0.8)) bytes -= this.sizes[drop++]!;
+    return drop;
+  }
+
+  private full(): boolean {
+    return this.entries.length > this.limits.entries || this.bytes > this.limits.bytes;
   }
 
   /** Set when the host stops: a stopped host writes nothing (host-store.ts `close`). */
@@ -169,8 +203,9 @@ export class HostJournal {
     const entry: JournalEntry = { ...draft, hash: journalHash(draft) };
     // Not fsynced: a journal the crash shortened is recoverable (a torn tail is cut at load, and a
     // client whose cursor is past the head takes a snapshot); the audit files are the durable record.
-    if (!this.closed) appendFileSync(join(this.dir, FILE), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-    this.entries.push(entry);
+    const line = `${JSON.stringify(entry)}\n`;
+    if (!this.closed) appendFileSync(join(this.dir, FILE), line, { mode: 0o600 });
+    this.hold(entry, Buffer.byteLength(line));
     this.meta.head = { gen: entry.gen, seq: entry.seq, hash: entry.hash };
     // Every source id journaled is recorded, whatever its workspace part looks like: an id the
     // head did not record would look new on every replay and be journaled again (a loop).
@@ -180,26 +215,41 @@ export class HostJournal {
       ws[src.wgen] = Math.max(ws[src.wgen] ?? 0, src.seq);
     }
     this.saveMeta();
-    if (this.entries.length > JOURNAL_KEEP_ENTRIES) this.trim();
+    this.trim();
     return entry;
   }
 
+  private trimming = false;
+
+  /**
+   * Retention: past either cap, the oldest go, so a flood cannot grow the
+   * journal past what the host can load. Cards still open survive: they are
+   * appended again, or a flood would take an approval with it.
+   */
   private trim(): void {
-    const cutoff = this.now() - JOURNAL_KEEP_MS;
-    let drop = 0;
-    while (this.entries.length - drop > JOURNAL_KEEP_ENTRIES && this.entries[drop]!.at < cutoff) drop++;
-    if (drop > 0) this.dropBefore(this.entries[drop]!.seq);
+    if (!this.full() || this.trimming) return;
+    const drop = this.excess();
+    const cut = this.entries[drop]!.seq;
+    const open = this.openAsks().filter((ask) => ask.seq < cut);
+    this.trimming = true;
+    try {
+      this.dropBefore(cut);
+      for (const ask of open) this.append('ask', ask.body);
+    } finally {
+      this.trimming = false;
+    }
   }
 
   /** Drop entries below `seq` (retention; tests move the boundary directly). */
   dropBefore(seq: number): void {
-    this.entries = this.entries.filter((e) => e.seq >= seq);
+    const first = this.entries.findIndex((e) => e.seq >= seq);
+    this.release(first < 0 ? this.entries.length : first);
     if (this.closed) return;
     const path = join(this.dir, FILE);
     const tmp = `${path}.tmp-${process.pid}`;
-    writeFileSync(tmp, this.entries.map((e) => `${JSON.stringify(e)}\n`).join(''), { mode: 0o600 });
-    const fd = openSync(tmp, 'r');
+    const fd = openSync(tmp, 'w', 0o600);
     try {
+      for (let at = 0; at < this.entries.length; at += PAGE_ITEMS) writeSync(fd, this.entries.slice(at, at + PAGE_ITEMS).map((e) => `${JSON.stringify(e)}\n`).join(''));
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -228,7 +278,7 @@ export class HostJournal {
 
   /** Entries after `seq`, one page. */
   after(seq: number): JournalEntry[] {
-    const rest = this.entries.filter((e) => e.seq > seq);
+    const rest = this.entries.filter((e) => e.seq > seq).slice(0, PAGE_ITEMS);
     return pageItems(rest)[0] ?? [];
   }
 
@@ -264,15 +314,5 @@ export class HostJournal {
 
   acked(): Acks {
     return { ...this.meta.acks };
-  }
-}
-
-function cutJournal(path: string, bytes: number): void {
-  const fd = openSync(path, 'r+');
-  try {
-    ftruncateSync(fd, bytes);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
   }
 }

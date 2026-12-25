@@ -221,7 +221,7 @@ export class HostWorkspaces {
   }
 
   private refuse(conn: ControlConnection, reason: string, data: Record<string, string | number | boolean | null> = {}): void {
-    this.host.audit('router-refused', { route: 'control', reason, machine: conn.machine.machineId, workspace: conn.machine.workspaceId, ...data });
+    this.host.router.refusals.record(conn.machine.machineId, 'router-refused', { route: 'control', reason, machine: conn.machine.machineId, workspace: conn.machine.workspaceId, ...data });
   }
 
   private onMessage(conn: ControlConnection, msg: WorkspaceToHost): void {
