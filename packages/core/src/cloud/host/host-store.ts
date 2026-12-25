@@ -279,7 +279,9 @@ export class CloudHostStore {
 
   appendAudit(last: AuditEntry | null, event: string, data: AuditEntry['data'], time: number): AuditEntry {
     const entry = nextAuditEntry(last, event, data, time);
-    this.auditSpine();
+    // A volume that predates the spine gets it from its bodies, before the first new body. Reading
+    // the whole spine on every append would make a flood of records stall the host.
+    if (!existsSync(this.path('audit-spine.jsonl'))) this.auditSpine();
     // Group commit: the body now; its spine row once the burst's bodies are fsynced (end of this turn,
     // before any later message is handled), so the spine is never ahead of the bodies on disk.
     if (!this.closed) appendFileSync(this.path('audit.jsonl'), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
