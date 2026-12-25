@@ -1,39 +1,31 @@
 import { readThread, updateThread } from '../store/thread-store.js';
 import { lastErrorOnArchive } from '../orchestrator/stop-reason.js';
 import type { Thread } from '../types/thread.js';
+import { deleteLeftoversStore, saveLeftoversToStore, restoreLeftoversFromStore, type LeftoverSave } from '../mirror/leftovers.js';
 import { git } from './run.js';
 import { removeWorktree } from './worktree.js';
 
-/** Hidden commits of uncommitted work, kept across `git worktree remove --force`. */
-export const LEFTOVER_REF_PREFIX = 'refs/sideboard/leftovers/';
+/**
+ * Before the mirror, archiving kept uncommitted work as hidden commits on this
+ * ref prefix in the person's repository, where `git log --all` shows them and
+ * `git push --mirror` publishes them. It now keeps it in a store of Sideboard's
+ * (`mirror/leftovers.ts`). Refs an older version left behind still restore and
+ * are removed when their chat is deleted.
+ */
+export const LEGACY_LEFTOVER_REF_PREFIX = 'refs/sideboard/leftovers/';
 
-export type LeftoverSaveResult =
-  | { ok: true; ref: string | null }
-  | { ok: false; error: string };
+export type LeftoverSaveResult = LeftoverSave;
 
-export function leftoverRefName(branch: string): string {
+export function legacyLeftoverRefName(branch: string): string {
   const safe = branch.trim().replace(/[^A-Za-z0-9._/-]+/g, '-') || 'branch';
-  return `${LEFTOVER_REF_PREFIX}${safe}`;
-}
-
-function gitFailure(
-  result: { stderr: string; stdout: string },
-  fallback: string,
-): string {
-  const text = (result.stderr || result.stdout).trim();
-  return text || fallback;
-}
-
-async function restoreIndex(worktreePath: string, treeSha: string): Promise<void> {
-  await git(['read-tree', '--reset', treeSha], worktreePath, { reject: false });
+  return `${LEGACY_LEFTOVER_REF_PREFIX}${safe}`;
 }
 
 /**
- * Snapshot a dirty worktree (tracked edits and untracked files, not ignored
- * files) onto `refs/sideboard/leftovers/<branch>` before the folder is removed.
- * `ref` is null when there is nothing to save. `ok: false` means the snapshot
- * failed and the caller must leave the checkout in place. The index is restored
- * when the snapshot fails.
+ * Save a dirty worktree (tracked edits and untracked files, not ignored files)
+ * before the folder is removed. `saved` is false when there is nothing to
+ * save. `ok: false` means the save failed and the caller must leave the
+ * checkout in place. Nothing is added to the repository: no object, no ref.
  */
 export async function saveWorktreeLeftovers(
   repoPath: string,
@@ -42,62 +34,31 @@ export async function saveWorktreeLeftovers(
 ): Promise<LeftoverSaveResult> {
   const status = await git(['status', '--porcelain'], worktreePath, { reject: false });
   if (status.exitCode !== 0) {
-    return { ok: false, error: gitFailure(status, 'git status failed') };
+    const text = (status.stderr || status.stdout).trim();
+    return { ok: false, error: text || 'git status failed' };
   }
-  if (!status.stdout.trim()) return { ok: true, ref: null };
-
-  const indexBefore = await git(['write-tree'], worktreePath, { reject: false });
-  const indexSha = indexBefore.stdout.trim();
-  if (indexBefore.exitCode !== 0 || !/^[0-9a-f]{7,64}$/i.test(indexSha)) {
-    return { ok: false, error: gitFailure(indexBefore, 'git write-tree failed') };
+  if (!status.stdout.trim()) {
+    await deleteLeftoversStore(repoPath, branch);
+    return { ok: true, saved: false };
   }
-
-  const fail = async (result: { stderr: string; stdout: string }, fallback: string) => {
-    await restoreIndex(worktreePath, indexSha);
-    return { ok: false as const, error: gitFailure(result, fallback) };
-  };
-
-  const added = await git(['add', '-A'], worktreePath, { reject: false });
-  if (added.exitCode !== 0) return fail(added, 'git add failed');
-
-  const tree = await git(['write-tree'], worktreePath, { reject: false });
-  const treeSha = tree.stdout.trim();
-  if (tree.exitCode !== 0 || !/^[0-9a-f]{7,64}$/i.test(treeSha)) {
-    return fail(tree, 'git write-tree failed');
-  }
-
-  const head = await git(['rev-parse', 'HEAD'], worktreePath, { reject: false });
-  const parent = head.stdout.trim();
-  if (head.exitCode !== 0 || !parent) return fail(head, 'git rev-parse HEAD failed');
-
-  const commit = await git(
-    ['commit-tree', treeSha, '-p', parent, '-m', 'sideboard leftover'],
-    worktreePath,
-    { reject: false },
-  );
-  const sha = commit.stdout.trim();
-  if (commit.exitCode !== 0 || !/^[0-9a-f]{7,64}$/i.test(sha)) {
-    return fail(commit, 'git commit-tree failed');
-  }
-
-  const ref = leftoverRefName(branch);
-  const updated = await git(['update-ref', ref, sha], repoPath, { reject: false });
-  if (updated.exitCode !== 0) return fail(updated, 'git update-ref failed');
-
-  await git(['reset'], worktreePath, { reject: false });
-  return { ok: true, ref };
+  return saveLeftoversToStore(repoPath, worktreePath, branch);
 }
 
 /**
- * Put a saved leftover back as uncommitted files, then drop the ref.
- * Returns false when there is no ref or the apply does not apply cleanly.
+ * Put saved work back as uncommitted files, then drop the copy. Returns false
+ * when there is none or it does not apply cleanly.
  */
 export async function applyWorktreeLeftovers(
   repoPath: string,
   worktreePath: string,
   branch: string,
 ): Promise<boolean> {
-  const ref = leftoverRefName(branch);
+  if (await restoreLeftoversFromStore(repoPath, worktreePath, branch)) return true;
+  return applyLegacyLeftovers(repoPath, worktreePath, branch);
+}
+
+async function applyLegacyLeftovers(repoPath: string, worktreePath: string, branch: string): Promise<boolean> {
+  const ref = legacyLeftoverRefName(branch);
   const shown = await git(['rev-parse', '--verify', '--quiet', ref], repoPath, { reject: false });
   const sha = shown.stdout.trim();
   if (shown.exitCode !== 0 || !sha) return false;
@@ -109,9 +70,10 @@ export async function applyWorktreeLeftovers(
   return true;
 }
 
-/** Drop a leftover ref. History Delete uses this so a removed chat cannot come back. */
+/** Drop a leftover copy. History Delete uses this so a removed chat cannot come back. */
 export async function deleteWorktreeLeftovers(repoPath: string, branch: string): Promise<void> {
-  await git(['update-ref', '-d', leftoverRefName(branch)], repoPath, { reject: false });
+  await deleteLeftoversStore(repoPath, branch);
+  await git(['update-ref', '-d', legacyLeftoverRefName(branch)], repoPath, { reject: false });
 }
 
 /** Archive the thread and drop follow-ups so a later poll cannot send them. */
