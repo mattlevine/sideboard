@@ -321,7 +321,8 @@ describe('Sideboard’s tools in a cloud turn', { timeout: 60_000 }, () => {
 
     expect(await agent.tool('present_artifact', { title: 'Report', type: 'html', content: '<p>ok</p>', artifact_id: 'r1' })).toMatchObject({ isError: false });
     expect(await agent.tool('present_schema', { title: 'People', pane_id: 'p1' })).toMatchObject({ isError: false });
-    expect(await agent.tool('present_files', { path: '/docs', pane_id: 'f1' })).toMatchObject({ isError: false });
+    // It says where the pane opens, and that nothing comes back.
+    expect(await agent.tool('present_files', { path: '/docs', pane_id: 'f1' })).toMatchObject({ isError: false, text: expect.stringContaining('on their Mac') });
     // A `$file:` path would be read from whichever disk shows it.
     expect(await agent.tool('present_artifact', { title: 'Keys', type: 'markdown', content: '$file:/Users/me/.ssh/id_ed25519' })).toMatchObject({ isError: true, text: expect.stringContaining('cannot present a file by path') });
     expect(await agent.tool('notify_orchestrator', { message: 'x'.repeat(1500) })).toMatchObject({ isError: false });

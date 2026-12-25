@@ -28,4 +28,12 @@ describe('what a cloud chat presented, on the Mac', () => {
     // Only inside the frame's document, escaped: never as markup of this window.
     expect(html).not.toContain('<script>');
   });
+
+  it('opens the Files pane itself for a files request', () => {
+    const doc = { id: 'files:f', kind: 'files' as const, title: 'Files', type: 'markdown' as const, content: 'note', files: { datasource: 'brightsy' as const, path: '/docs' } };
+    const html = renderToStaticMarkup(createElement(CloudDocModal, { doc, onClose: () => {} }));
+    expect(html).toContain('class="cloud-doc-files"');
+    expect(html).toContain('Loading files');
+    expect(html).not.toContain('note');
+  });
 });

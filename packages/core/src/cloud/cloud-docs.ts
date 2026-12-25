@@ -14,7 +14,9 @@ import type { MessagePart } from '../types/thread.js';
 export type CloudDocKind = 'artifact' | 'schema' | 'files';
 export type CloudDocType = 'html' | 'svg' | 'markdown' | 'react' | 'text';
 export type CloudDocRef = { id: string; kind: CloudDocKind; title: string };
-export type CloudDoc = CloudDocRef & { type: CloudDocType; content: string };
+/** Where `present_files` asked the person's Files pane to open. */
+export type CloudDocFiles = { datasource: 'brightsy' | 'memory'; path?: string };
+export type CloudDoc = CloudDocRef & { type: CloudDocType; content: string; files?: CloudDocFiles };
 export type CloudNote = { id: string; reason: 'blocked' | 'input-required'; message: string };
 
 export const CLOUD_DOC_TOOLS = ['present_artifact', 'present_schema', 'present_files'] as const;
@@ -63,8 +65,10 @@ export function cloudDocOf(tool: string, raw: unknown): CloudDoc | null {
   }
   if (name === 'present_files') {
     const path = str(input.path, 500);
-    const where = input.datasource === 'memory' ? 'the session’s demo files' : 'your Brightsy files';
-    return { id: `files:${str(input.pane_id, 64) || shortHash(title || 'Files')}`, kind: 'files', title: title || 'Files', type: 'markdown', content: `The agent asked you to open ${where}${path ? ` at \`${cell(path)}\`` : ''}.` };
+    const datasource = input.datasource === 'memory' ? 'memory' : 'brightsy';
+    const where = datasource === 'memory' ? 'the session’s demo files' : 'your Brightsy files';
+    const content = `The agent asked you to open ${where}${path ? ` at \`${cell(path)}\`` : ''}. The Files pane is on your Mac.`;
+    return { id: `files:${str(input.pane_id, 64) || shortHash(title || 'Files')}`, kind: 'files', title: title || 'Files', type: 'markdown', content, files: { datasource, ...(path ? { path } : {}) } };
   }
   return null;
 }

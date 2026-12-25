@@ -21,8 +21,9 @@ describe('cloud documents', () => {
     ]);
     expect(docs.map((d) => [d.id, d.content])).toEqual([
       ['artifact:a', 'two'],
-      ['files:f', 'The agent asked you to open your Brightsy files at `/x`.'],
+      ['files:f', 'The agent asked you to open your Brightsy files at `/x`. The Files pane is on your Mac.'],
     ]);
+    expect(docs[1]!.files).toEqual({ datasource: 'brightsy', path: '/x' });
   });
 
   it('shows a form’s record as fields and many records as a table', () => {

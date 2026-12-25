@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PILOT_TOOL_DESCRIPTIONS, PILOT_TOOL_FIELDS } from '../../agent-rpc/pilot-tools.js';
-import { PRESENT_FILES_DESCRIPTION, PRESENT_FILES_FIELDS, PRESENT_SCHEMA_DESCRIPTION, PRESENT_SCHEMA_FIELDS } from '../../mcp/present-tools.js';
+import { PRESENT_FILES_FIELDS, PRESENT_SCHEMA_DESCRIPTION, PRESENT_SCHEMA_FIELDS } from '../../mcp/present-tools.js';
 import { cloudDocOf, shortHash, type CloudDoc, type CloudDocRef, type CloudNote } from '../cloud-docs.js';
 import { askQuestions, questionAsk, type TurnAskContext } from './turn-asks.js';
 
@@ -14,6 +14,9 @@ import { askQuestions, questionAsk, type TurnAskContext } from './turn-asks.js';
 
 export type CloudShown = { presented: CloudDocRef } | { note: CloudNote };
 export type CloudShowContext = TurnAskContext & { show(shown: CloudShown): void };
+
+/** The Files pane is the Mac's, on the person's own account storage, which the workspace cannot reach. */
+const CLOUD_FILES_DESCRIPTION = 'Offer to open Sideboard’s Files pane at a folder of the person’s account storage, on their Mac. You are not told what they pick or upload.';
 
 /** A workspace event's body is small: a note longer than this is cut. */
 const NOTE_JSON_CHARS = 3000;
@@ -67,9 +70,9 @@ export function registerCloudShowTools(server: McpServer, ctx: CloudShowContext)
     if (args.needs_decision) return decide(ctx, 'Form', `Submit “${doc.title}”? Or write what to change.\n\n${doc.content}`, ['Submit', 'Don’t submit'], extra.signal);
     return json({ ok: true, pane_id: args.pane_id?.trim() || newPane('schema'), title: args.title, message: 'Schema pane accepted. The person can read it on their Mac and phone.' });
   });
-  server.registerTool('present_files', { description: PRESENT_FILES_DESCRIPTION, inputSchema: PRESENT_FILES_FIELDS }, async (args) => {
+  server.registerTool('present_files', { description: CLOUD_FILES_DESCRIPTION, inputSchema: PRESENT_FILES_FIELDS }, async (args) => {
     shown(ctx, 'present_files', args);
-    return json({ ok: true, pane_id: args.pane_id?.trim() || newPane('files'), title: args.title?.trim() || 'Files', message: 'The person is asked to open their Files pane. You cannot read what they pick from here.' });
+    return json({ ok: true, pane_id: args.pane_id?.trim() || newPane('files'), title: args.title?.trim() || 'Files', message: 'The person can open their Files pane at that folder on their Mac, once it is on. Their phone has no Files pane, so name the folder in your reply too. Nothing they pick or upload is sent to you.' });
   });
   server.registerTool(
     'notify_orchestrator',
