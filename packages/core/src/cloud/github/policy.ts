@@ -173,7 +173,8 @@ export function restWriteVerdict(method: string, tail: string[], body: unknown):
   const n = tail.length;
   const b2 = isObject(body) ? body : {};
   const branchWrite = (branch: unknown) => {
-    if (typeof branch !== 'string' || !branchOfRef(`refs/heads/${branch}`)) return refuse('name a branch other than the default branch');
+    // `HEAD` and `@` mean the default branch wherever a revision is accepted.
+    if (typeof branch !== 'string' || /^(head|@)$/i.test(branch) || !branchOfRef(`refs/heads/${branch}`)) return refuse('name a branch other than the default branch');
     // GitHub may read `heads/main` or `refs/heads/main` as main itself, so only a branch's name is taken.
     if (/^(refs|heads)\//i.test(branch)) return refuse(`name the branch without ${branch.slice(0, branch.indexOf('/') + 1)}`);
     return needs({ kind: 'branch-write', branch });

@@ -270,7 +270,8 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
       if (tail === '/pulls' && req.method === 'GET') {
         const head = url.searchParams.get('head')?.split(':')[1];
         const base = url.searchParams.get('base');
-        return send(res, 200, prs.filter((p) => p.repo === repo && p.state === 'open' && (!head || p.head === head) && (!base || p.base === base)).map(view));
+        const wanted = url.searchParams.get('state') ?? 'open';
+        return send(res, 200, prs.filter((p) => p.repo === repo && (wanted === 'all' || p.state === wanted) && (!head || p.head === head) && (!base || p.base === base)).map(view));
       }
       if (tail === '/pulls' && req.method === 'POST') {
         const { head, base, title } = json();

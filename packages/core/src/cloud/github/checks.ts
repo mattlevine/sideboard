@@ -65,8 +65,9 @@ async function landing(at: RepoAccess, branch: string): Promise<string | null> {
   // The workspace's own branch is the agent's to write. A PR of its own from any other branch
   // does not make that branch writable while others merge into it.
   if (branch === at.branch) return null;
-  const into = await api<unknown[]>(at, `/repos/${at.repo}/pulls?state=open&per_page=1&base=${encodeURIComponent(branch)}`);
-  return into.length > 0 ? `open pull requests merge into ${branch}: writing it directly would merge without approval` : null;
+  // Closed ones too: the agent can close another's PR, write the branch, and leave it to be reopened.
+  const into = await api<unknown[]>(at, `/repos/${at.repo}/pulls?state=all&per_page=1&base=${encodeURIComponent(branch)}`);
+  return into.length > 0 ? `pull requests merge into ${branch} (a closed one can be reopened): writing it directly would merge without approval` : null;
 }
 
 /** Why this {@link Need} does not hold, or null. */

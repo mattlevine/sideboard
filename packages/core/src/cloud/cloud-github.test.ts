@@ -562,7 +562,7 @@ describe('S4: what the proxy judges is what GitHub receives', () => {
 
   it('the contents API takes a branch by its name only, not another spelling of the default branch (SP check S4-4, fake github)', async () => {
     const { env, m, launch } = await setup();
-    for (const branch of ['refs/heads/main', 'heads/main', 'Refs/Heads/main', 'refs/heads/feature', 'refs/tags/v1']) {
+    for (const branch of ['refs/heads/main', 'heads/main', 'Refs/Heads/main', 'refs/heads/feature', 'refs/tags/v1', 'HEAD', '@']) {
       for (const method of ['PUT', 'DELETE']) {
         const res = await m.request(method, '/repos/owner/repo/contents/a.txt', { token: launch.token, body: { message: 'm', content: 'aGk=', sha: 'x', branch } });
         expect(res.status, `${method} ${branch}`).toBe(403);
@@ -576,7 +576,7 @@ describe('S4: what the proxy judges is what GitHub receives', () => {
   it('a branch other PRs merge into stays refused after the agent opens its own PR from it (SP check S4-4, fake github)', async () => {
     const { env, m, launch } = await setup();
     env.fake.commit('owner/repo', 'release');
-    env.fake.openPr({ head: 'fix', base: 'release' });
+    const theirs = env.fake.openPr({ head: 'fix', base: 'release' });
     const before = env.fake.sha('owner/repo', 'release');
     const opened = await m.request('POST', '/repos/owner/repo/pulls', { token: launch.token, body: { head: 'release', base: 'main', title: 'mine' } });
     expect(opened.status).toBe(201);
@@ -588,6 +588,15 @@ describe('S4: what the proxy judges is what GitHub receives', () => {
     }
     const contents = await m.request('PUT', '/repos/owner/repo/contents/a.txt', { token: launch.token, body: { message: 'm', content: 'aGk=', branch: 'release' } });
     expect(contents).toMatchObject({ status: 403, body: { message: expect.stringContaining('merge into release') } });
+    // Closing the other PR does not lift it: it can be reopened over what was pushed. Nor does its merge.
+    expect((await m.request('PATCH', `/repos/owner/repo/pulls/${theirs.number}`, { token: launch.token, body: { state: 'closed' } })).status).toBeLessThan(300);
+    theirs.state = 'closed';
+    for (const merged of [false, true]) {
+      theirs.merged = merged;
+      const res = await m.run(launch.env, join(env.dir, 'co'), 'git', 'push', 'origin', 'release');
+      expect(res.code, `merged: ${merged}`).not.toBe(0);
+      expect(res.out, `merged: ${merged}`).toContain('pull requests merge into release');
+    }
     expect(env.fake.sha('owner/repo', 'release')).toBe(before);
   }, 60_000);
 });

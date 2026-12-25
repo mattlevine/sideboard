@@ -76,7 +76,7 @@ You can also ask Sideboard to set this up: the orchestrator opens GitHub for you
 1. **Settings → Cloud → GitHub → Create GitHub App.** Leave **Organization** blank if the repos are yours. For an organization's repos, type its name. GitHub lets you create it only if you may create Apps in that organization; otherwise ask an owner of it.
 2. **On GitHub, press Create GitHub App.** GitHub already has the name and permissions filled in. Your browser may ask you to sign in first.
 3. **GitHub then asks where to install it.** Choose **Only select repositories**, pick the repos the cloud works on, and press **Install**. To add one later, use **Choose repositories** on the same card.
-4. **Protect your default branch** on GitHub, requiring a pull request and a review. This covers what Sideboard cannot see, such as a CI job or a bot that merges by itself.
+4. **Protect your default branch** on GitHub, requiring a pull request and a review, and any other long-lived branch (a release or deploy branch). This covers what Sideboard cannot see, such as a CI job or a bot that merges by itself.
 
 Each App's private key is made for your cloud host and stays there. A workspace gets a placeholder; the host swaps it for a one-hour token for that workspace's repo only.
 
@@ -89,7 +89,7 @@ Each App's private key is made for your cloud host and stays there. A workspace 
 - Turn on auto-merge or join a merge queue. Merge those yourself on GitHub.
 - Change which branch a pull request merges into. It closes the pull request and opens another.
 - Write the merge commit's title, message or author. GitHub writes them from the pull request and its commits.
-- Push to a branch that other pull requests merge into, unless it is the branch the workspace was made on.
+- Push to a branch that pull requests merge into or have merged into, unless it is the branch the workspace was made on.
 - Change `.github/workflows/`, approve a review, or publish a release.
 
 A public repo reads without the App. Cloning a private repo, and any push, needs it.

@@ -1864,8 +1864,8 @@ The person decided on 2026-12-24 to take this design for GitHub in place of rele
 - A write to any repository but the workspace's.
 - **Any direct push or content write to the default branch**, not only a delete or a force push. A push there is a merge without an approval. This is stricter than §2.5.
 - Deleting or force-pushing the default branch, and every tag, note or other non-branch ref, over git and over the API.
-- A push to a branch whose pull request has auto-merge on, and a write to a branch that open pull requests merge into, unless it is the workspace's own branch. Both would merge or change what a person is about to merge. A pull request of the agent's own from that branch does not lift this.
-- In the contents and refs APIs, a branch spelled `heads/…` or `refs/…`, which GitHub might read as another branch.
+- A push to a branch whose pull request has auto-merge on, and a write to a branch that any pull request merges into, open, merged or closed, unless it is the workspace's own branch. Both would merge or change what a person is about to merge. Neither a pull request of the agent's own from that branch nor closing the other one lifts this.
+- In the contents and refs APIs, a branch spelled `heads/…`, `refs/…`, `HEAD` or `@`, which GitHub might read as another branch.
 - Changing a pull request's base (`base`, `baseRefName`). GitHub's merge call can be held to a head commit but not to a base, so an approval for one branch could otherwise land on another.
 - Approving or dismissing a review. While any pull request has auto-merge on: resolving a review thread, and deleting a review or review comment.
 - A merge that names its own commit title, message or author email. The approval card shows none of them, so GitHub writes the merge commit.
@@ -1883,7 +1883,8 @@ A GraphQL request is judged and forwarded from the same values: the parsed opera
 - An issue or comment on the workspace's repository is a place to write data out (T4b).
 - **The merge commit's text is still the agent's to shape.** GitHub builds it from the pull request's title and body and the branch's commit messages, which the agent writes and can edit after the approval. A `[skip ci]` there reaches the default branch unseen.
 - **A base can still move by GitHub's own doing.** Deleting a branch after its pull request merged can retarget the pull requests that merge into it. Only the workspace's own branch could be deleted that way, in the moment between the last check and the merge.
-- The workspace's own branch stays writable while other pull requests merge into it. The lower branches of a stack of pull requests, other than that one, cannot be pushed once something merges into them.
+- The workspace's own branch stays writable while other pull requests merge into it. No other branch that has ever had a pull request into it can be pushed, so in a stack of three or more the middle branches cannot (accepted). On a public repository, anyone's pull request into a branch has the same effect.
+- A long-lived branch that no pull request has ever merged into (one a deploy follows, say) is writable. **Protect long-lived branches on GitHub**, not only the default one.
 - A key named like a GitHub token whose value is not shaped like one is still stored on the host. It is never given to a workspace.
 - **The proxy sees only requests to GitHub's own names.** It cannot stop a personal token from being sent in a request body to a model API that runs tools on its side (a remote MCP server pointed at GitHub), to another allowlisted service that calls GitHub, to a name outside GitHub's domains that reaches GitHub's servers if the allowlist has one, or by an agent that gained root and went round the egress proxy. Keeping such tokens out of the workspace's files is the person's part; branch protection is the backstop.
 - Private GitHub Packages that need a personal token do not install, GitHub downloads are carried through the cloud host, and a tool with its own certificate store (Java) fails on these hosts.
