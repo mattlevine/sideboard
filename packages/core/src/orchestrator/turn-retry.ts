@@ -57,8 +57,15 @@ export interface TurnRetryInput {
 /** The CLI's own line saying the session is not there, cut short, for the note. */
 export function missingSessionLine(detail: string): string | null {
   const line = detail.split('\n').find((l) => looksLikeInvalidAgentSession(l));
-  return line?.replace(/^Error:\s*/, '').trim().slice(0, 200) || null;
+  if (!line) return null;
+  const text = line.replace(/^Error:\s*/, '').trim();
+  // A long line (telemetry ahead of the message) is cut around the message, not at its start.
+  const at = text.search(MISSING_SESSION_LINE);
+  return (at > 40 ? text.slice(at - 40) : text).slice(0, 200) || null;
 }
+
+/** The two lines the CLIs print for an id they do not have (Claude, Codex), wherever they sit in the turn's stderr. */
+const MISSING_SESSION_LINE = /no rollout found for thread|no conversation found/i;
 
 /**
  * Retry a failed turn once, if its failure is one a second run can fix: run it
@@ -83,15 +90,16 @@ export async function retryFailedTurn(host: TurnRetryHost, input: TurnRetryInput
   if (isolateCodexPluginRetry) {
     updateThread(threadId, { isolateCodexPlugins: true });
   }
+  // `detail` is the stderr summary, cut to its first 500 characters: Codex's telemetry lines ahead of the
+  // real one can push it out (0.180.0), so the tail itself is searched for the CLI's own line as well.
+  const hasSession = Boolean(host.requireThread(threadId).sessionId);
+  const cliLine = stderrTail.find((l) => MISSING_SESSION_LINE.test(l));
   if (
     exitCode !== 0 &&
     !assistantText &&
     parts.length === 0 &&
     !adoptStopFromDisk(host.stoppedTurns, threadId) &&
-    (isolateCodexPluginRetry ||
-      shouldRetryFailedAgentTurn(detail, {
-        hasSession: Boolean(host.requireThread(threadId).sessionId),
-      }))
+    (isolateCodexPluginRetry || shouldRetryFailedAgentTurn(detail, { hasSession }) || (cliLine !== undefined && hasSession))
   ) {
     if (!isolateCodexPluginRetry) {
       updateThread(threadId, { sessionId: null });
@@ -110,7 +118,7 @@ export async function retryFailedTurn(host: TurnRetryHost, input: TurnRetryInput
     } catch {
       // Best-effort — a real git repo check will surface any remaining lock.
     }
-    const sessionMissing = !isolateCodexPluginRetry && looksLikeInvalidAgentSession(detail);
+    const sessionMissing = !isolateCodexPluginRetry && (cliLine !== undefined || looksLikeInvalidAgentSession(detail));
     const retryNote = isolateCodexPluginRetry
       ? 'Codex plugin/MCP failed — continuing without that vendor plugin (register its server under Settings → Connectors → MCP servers)'
       : sessionMissing
@@ -128,9 +136,6 @@ export async function retryFailedTurn(host: TurnRetryHost, input: TurnRetryInput
     const respawnCount = crashContinueCountAfterRespawn(retryThread.agent, host.crashContinued.get(threadId) ?? 0);
     if (respawnCount != null) host.crashContinued.set(threadId, respawnCount);
     const retryPrefix = composed.retryPrefix(retryThread);
-    // After the seed: it is the chat's history minus its last message (the
-    // person's), and a note appended before would take that message's place.
-    if (sessionMissing) appendMessage(threadId, resumeNoteMessage(resumeNoteText(missingSessionLine(detail) ?? 'no such session')));
     const retryHandle = await host.spawnTurn(
       retryThread,
       {
@@ -152,6 +157,9 @@ export async function retryFailedTurn(host: TurnRetryHost, input: TurnRetryInput
       },
     );
     host.activeTurns.set(threadId, retryHandle);
+    // Only now, once the new session has started, so the note is never untrue; and after the seed (the chat's
+    // history minus its last message, the person's), which a note appended before would have taken the place of.
+    if (sessionMissing) appendMessage(threadId, resumeNoteMessage(resumeNoteText(missingSessionLine(cliLine ?? detail) ?? 'no such session')));
     composed.peerNotes?.deliver();
     if (typeof retryHandle.pid === 'number' && retryHandle.pid > 0) {
       updateThread(threadId, {

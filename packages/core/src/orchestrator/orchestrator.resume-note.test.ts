@@ -48,6 +48,7 @@ const fakeRun = (stderr: string, end: { exitCode: number; sessionId?: string | n
 
 describe('a turn whose session will not resume', () => {
   let dataDir: string;
+  let lastChatId = '';
 
   beforeEach(() => {
     dataDir = mkdtempSync(join(tmpdir(), 'sideboard-resume-note-'));
@@ -81,6 +82,7 @@ describe('a turn whose session will not resume', () => {
       { role: 'agent', text: 'first answer about the parser', ts: '2026-01-01T00:00:01.000Z' },
     ];
     writeThread(chat);
+    lastChatId = chat.id;
     const orch = new Orchestrator() as unknown as { runTurn: (threadId: string, prompt: string) => Promise<void> };
     await orch.runTurn(chat.id, 'now do the lexer');
     return readThread(chat.id)!;
@@ -130,8 +132,8 @@ describe('a turn whose session will not resume', () => {
         expect(seed).not.toContain('could not resume');
         expect(seed).not.toContain('now do the lexer');
         expect(spawns[1]!.prompt).toContain('now do the lexer');
-        // The note went in after the seed was built, before the second spawn.
-        expect(spawns[1]!.messages.at(-1)).toMatch(/^agent:Sideboard could not resume/);
+        // At the second spawn the chat is as the first saw it; the note follows once that session has started.
+        expect(spawns[1]!.messages.at(-1)).toBe('user:now do the lexer');
         expect(spawns[0]!.messages.at(-1)).toBe('user:now do the lexer');
       });
 
@@ -146,6 +148,40 @@ describe('a turn whose session will not resume', () => {
       });
     });
   }
+
+  it('still says so when long telemetry lines come before the CLI’s missing-session line (Codex 0.180.0)', async () => {
+    // The stderr summary keeps only its first 500 characters, so the line that names the problem is not in it.
+    const telemetry = (n: number) => `2026-12-25T07:00:0${n}Z INFO codex_otel::traces: ${'span '.repeat(120)}`;
+    const stderr = [telemetry(1), telemetry(2), CODEX_MISSING].join('\n');
+    spawnAgentTurn
+      .mockImplementationOnce(async (thread: Thread, input: { cachedPrefix?: string; prompt: string }, onEvent: OnEvent) => {
+        for (const line of stderr.split('\n')) onEvent({ type: 'stderr', data: line });
+        return fakeRun('', { exitCode: 1 })(thread, input, onEvent);
+      })
+      .mockImplementationOnce(fakeRun('', { exitCode: 0, sessionId: 'fresh-3', text: 'lexer done' }));
+
+    const chat = await runNextTurn('codex');
+
+    expect(spawnAgentTurn).toHaveBeenCalledTimes(2);
+    const notes = chat.messages.filter((m) => isResumeNote(m.text));
+    expect(notes).toHaveLength(1);
+    // The note shows the CLI's own words, cut around them, not the telemetry in front.
+    expect(notes[0]!.text).toContain('no rollout found for thread id');
+    expect(notes[0]!.text).not.toContain('span span span span span');
+    expect(chat.sessionId).toBe('fresh-3');
+  });
+
+  it('puts no note in the chat when the retry cannot start, since no new session did', async () => {
+    spawnAgentTurn
+      .mockImplementationOnce(fakeRun(CLAUDE_MISSING, { exitCode: 1 }))
+      .mockImplementationOnce(async () => {
+        throw new Error('spawn failed');
+      });
+
+    const chat = await runNextTurn('claude').catch(() => readThread(lastChatId)!);
+
+    expect(chat.messages.filter((m) => isResumeNote(m.text))).toHaveLength(0);
+  });
 
   it('retries only once: a second missing session leaves one note and the error', async () => {
     spawnAgentTurn.mockImplementation(fakeRun(CLAUDE_MISSING, { exitCode: 1 }));

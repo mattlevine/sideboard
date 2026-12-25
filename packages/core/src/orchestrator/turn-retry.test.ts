@@ -194,4 +194,13 @@ describe('retryFailedTurn', () => {
     expect(spawned[0]!.input).toMatchObject({ isolateCodexPlugins: true });
     expect(live.messages.filter((m) => isResumeNote(m.text))).toHaveLength(0);
   });
+
+describe('missingSessionLine on a long line', () => {
+  it('cuts around the CLI’s message, not at the start of the line', () => {
+    const line = `${'telemetry '.repeat(60)}Error: thread/resume: thread/resume failed: no rollout found for thread id saved (code -32600)`;
+    const cut = missingSessionLine(line)!;
+    expect(cut.length).toBeLessThanOrEqual(200);
+    expect(cut).toContain('no rollout found for thread id saved');
+  });
+});
 });
