@@ -3,10 +3,11 @@ import { applyAgentEvent, partsToAssistantText } from '../../agents/message-part
 import { Orchestrator } from '../../orchestrator/orchestrator.js';
 import { PROCESS_DIED_NOTE, writeCrashStop } from '../../orchestrator/stop-reason.js';
 import { withAppDataDir } from '../../store/paths.js';
-import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
+import { appendMessage, createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
 import type { MessagePart, OrchestratorEvent, Thread, ThreadMessage } from '../../types/thread.js';
 import { spawnCloudTurn, type CloudSpawnDeps } from './cloud-spawn.js';
 import { cloudAutonomy } from './harness-launch.js';
+import { ReplyLog } from './reply-log.js';
 import { transcriptPage, type TranscriptPage } from './transcript-page.js';
 
 /**
@@ -31,9 +32,12 @@ export class CloudChats {
   private readonly orchestrator: Orchestrator;
   /** The running turns' parts so far, by chat. */
   private readonly live = new Map<string, MessagePart[]>();
+  /** The same on the volume, for a machine that stops mid-turn. */
+  private readonly replies: ReplyLog;
 
   constructor(private readonly opts: CloudChatsOptions) {
     this.appData = join(opts.dir, 'app');
+    this.replies = new ReplyLog(join(this.appData, 'replies'));
     this.orchestrator = new Orchestrator({
       // A workspace holds one person's chats: a message waits for no other chat's turn, as theirs does on the Mac.
       maxConcurrent: Number.MAX_SAFE_INTEGER,
@@ -50,9 +54,16 @@ export class CloudChats {
     if (this.opts.spawn.dead()) return;
     if (event.type === 'turn_output') {
       const { type } = event.event;
-      if (type !== 'session_id' && type !== 'usage' && type !== 'stderr') this.live.set(event.threadId, applyAgentEvent(this.live.get(event.threadId) ?? [], event.event));
+      if (type !== 'session_id' && type !== 'usage' && type !== 'stderr') {
+        this.live.set(event.threadId, applyAgentEvent(this.live.get(event.threadId) ?? [], event.event));
+        this.replies.append(event.threadId, event.event);
+      }
     }
-    if (event.type === 'turn_started' || event.type === 'turn_finished') this.live.delete(event.threadId);
+    // A finished turn's reply is in the record by now.
+    if (event.type === 'turn_started' || event.type === 'turn_finished') {
+      this.live.delete(event.threadId);
+      this.replies.clear(event.threadId);
+    }
     if (event.type === 'turn_started') this.opts.onTurnStarted(event.threadId, event.prompt);
     if (event.type === 'turn_finished') this.opts.onTurnFinished(event.threadId, event.exitCode, readThread(event.threadId)?.status === 'stopped');
   }
@@ -81,9 +92,22 @@ export class CloudChats {
     return thread;
   }
 
+  /** A reply the machine stopped in the middle of goes into the record as far as it got. */
+  private keepPartial(chatId: string): void {
+    const thread = readThread(chatId);
+    // Anything but the person's message last: the reply was stored before the turn could end.
+    if (thread?.messages.at(-1)?.role !== 'user') return;
+    const { parts, at } = this.replies.read(chatId);
+    if (parts.length > 0) appendMessage(chatId, { role: 'agent', text: partsToAssistantText(parts), parts, ts: at });
+  }
+
   /** At boot: a turn that was running when the machine stopped did not finish. */
   recover(): void {
     this.scope(() => {
+      for (const chatId of this.replies.chats()) {
+        this.keepPartial(chatId);
+        this.replies.clear(chatId);
+      }
       for (const thread of listThreads()) if (thread.status === 'running') writeCrashStop(thread.id, `${PROCESS_DIED_NOTE} (the workspace stopped)`);
     });
   }
