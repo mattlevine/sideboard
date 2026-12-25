@@ -232,13 +232,13 @@ function AgentSheet(props: {
             {agents.map((agent) => (
               <Pressable
                 key={agent.key}
-                style={[styles.chip, props.options.agent === agent.id && (agent.id !== 'acp' || (props.options.acpHarness ?? 'gemini') === agent.acpHarness) && styles.chipOn]}
+                style={[styles.chip, props.options.agent === agent.id && (agent.id !== 'acp' || props.options.acpHarness === agent.acpHarness) && styles.chipOn]}
                 onPress={() => {
                   props.onNeedModels(agent.id);
                   props.onChange({
                     ...props.options,
                     agent: agent.id,
-                    acpHarness: agent.id === 'acp' ? (agent.acpHarness ?? 'gemini') : null,
+                    acpHarness: agent.acpHarness ?? null,
                     model: agent.id === 'cursor' ? 'default' : null,
                     fast: agent.id === 'cursor' ? props.options.fast : false,
                   });

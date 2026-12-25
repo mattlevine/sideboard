@@ -100,6 +100,7 @@ import type {
   ThreadOptionsPatch,
   TokenUsage,
   WorktreeDirtyStat,
+  AcpHarnessId,
 } from '../types/thread.js';
 import { isAdoptableRunScriptRequest } from '../types/thread.js';
 import { clipAgentEventForPaint, isInternalAgentStatusText } from '../agents/message-parts.js';
@@ -3226,7 +3227,7 @@ export class Orchestrator {
   createChatTab(input: {
     fromThreadId: string;
     agent?: Thread['agent'];
-    acpHarness?: Thread['acpHarness'];
+    acpHarness?: AcpHarnessId;
     model?: string | null;
     autonomy?: Thread['autonomy'];
     effort?: Thread['effort'];
@@ -3241,7 +3242,7 @@ export class Orchestrator {
     threadId: string;
     throughIndex?: number;
     agent?: Thread['agent'];
-    acpHarness?: Thread['acpHarness'];
+    acpHarness?: AcpHarnessId;
     model?: string | null;
     title?: string;
   }): Thread {
@@ -3252,7 +3253,7 @@ export class Orchestrator {
     threadId: string;
     throughIndex?: number;
     agent?: Thread['agent'];
-    acpHarness?: Thread['acpHarness'];
+    acpHarness?: AcpHarnessId;
     model?: string | null;
     title?: string;
   }): Promise<Thread> {

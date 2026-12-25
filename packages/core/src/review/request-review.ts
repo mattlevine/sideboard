@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { isAcpHarnessId, isRetiredHarnessChat, type AcpHarnessId } from '../types/acp-harness-id.js';
 import type { Thread, ThreadAttachment } from '../types/thread.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
 import { createChatTab, threadsSharingWorktree } from '../threads/chat-tabs.js';
@@ -261,6 +262,11 @@ export interface RequestReviewResult {
   from: Thread;
 }
 
+/** `chooseReviewAgent` never returns a retired harness; this narrows the type. */
+function liveHarness(reviewer: ReviewerChoice): AcpHarnessId | null {
+  return isAcpHarnessId(reviewer.acpHarness) ? reviewer.acpHarness : null;
+}
+
 type SendFn = (threadRef: string, prompt: string) => Promise<Thread>;
 
 /**
@@ -269,11 +275,12 @@ type SendFn = (threadRef: string, prompt: string) => Promise<Thread>;
  * clears the session). A fallback reviewer is that chat's own agent: no switch.
  */
 function reviewerAgentPatch(from: Thread, reviewer: ReviewerChoice | null): Partial<Thread> {
-  if (!reviewer || reviewer.agent === from.agent) return {};
+  // A retired chat switches even within `acp`: its own harness cannot run.
+  if (!reviewer || (reviewer.agent === from.agent && !isRetiredHarnessChat(from))) return {};
   const next: Partial<Thread> = { model: null };
   applyThreadAgentPatch(
     from,
-    { agent: reviewer.agent, acpHarness: reviewer.acpHarness ?? null, model: null },
+    { agent: reviewer.agent, acpHarness: liveHarness(reviewer), model: null },
     next,
   );
   return next;
@@ -363,7 +370,9 @@ export async function requestReview(
   const siblings = threadsSharingWorktree(from.worktreePath);
   const reviewer = await chooseReviewAgent(from, siblings);
   const prompt = reviewer ? `${reviewer.note}\n\n${REVIEW_REQUEST_PREFILL}` : REVIEW_REQUEST_PREFILL;
-  if (canReuseIdleWorktreeAgentForReview(from, siblings)) {
+  // An unused chat on a retired harness cannot run the review itself.
+  const stuck = !reviewer && isRetiredHarnessChat(from);
+  if (!stuck && canReuseIdleWorktreeAgentForReview(from, siblings)) {
     const reused = updateThread(from.id, {
       title: REVIEW_TAB_TITLE,
       userSetTitle: true,
@@ -379,7 +388,7 @@ export async function requestReview(
     fromThreadId: from.id,
     title: REVIEW_TAB_TITLE,
     attachments,
-    ...(reviewer ? { agent: reviewer.agent, acpHarness: reviewer.acpHarness ?? null } : {}),
+    ...(reviewer ? { agent: reviewer.agent, acpHarness: liveHarness(reviewer) } : {}),
   });
   if (reviewRequestedBy) updateThread(tab.id, { reviewRequestedBy });
   const started = await send(tab.id, prompt);

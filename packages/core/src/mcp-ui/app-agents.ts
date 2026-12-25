@@ -7,7 +7,7 @@
  *   server key; Codex keeps it; Cursor uses its provider id, which may carry a
  *   prefix for servers it loads from `mcp.json` itself.
  * - OpenCode: `<server>_<tool>`, both sanitized.
- * - ACP harnesses (Gemini CLI, Copilot CLI, Antigravity): only the tool
+ * - ACP harnesses (Copilot CLI, Antigravity): only the tool
  *   call's title, so matching is best effort (`server__tool`, `server/tool`,
  *   `server: tool`, `tool (server MCP Server)`).
  * - Brightsy runs hosted and loads no local MCP servers.

@@ -5,6 +5,8 @@ import { Command } from 'commander';
 import {
   detectAgents,
   isAcpHarnessId,
+  isRetiredAcpHarnessId,
+  retiredHarnessSelectError,
   followUpBehavior,
   getOrchestrator,
   listBranches,
@@ -84,6 +86,7 @@ async function confirm(question: string): Promise<boolean> {
 
 function parseAgent(raw: string): AgentKind {
   if (raw === 'acp' || isAcpHarnessId(raw)) return 'acp';
+  if (isRetiredAcpHarnessId(raw)) throw new Error(retiredHarnessSelectError(raw));
   if (
     raw === 'claude' ||
     raw === 'codex' ||
@@ -149,7 +152,7 @@ async function main(): Promise<void> {
       'Create a thread from branch, PR, or ticket (empty ticket prompt starts “Resolve this issue.”)',
     )
     .requiredOption('--from <spec>', 'branch:<name>|pr:<n>|ticket:<key>')
-    .requiredOption('--agent <agent>', 'claude|codex|opencode|brightsy|cursor|gemini|copilot|antigravity')
+    .requiredOption('--agent <agent>', 'claude|codex|opencode|brightsy|cursor|copilot|antigravity')
     .option('--repo <path>', 'repo path', process.cwd())
     .option('--title <title>', 'thread title')
     .option('--cowboy', 'work on the project checkout (default branch); requires Settings → Advanced → Cowboy mode')
@@ -184,7 +187,7 @@ async function main(): Promise<void> {
     .command('adopt')
     .description('Adopt an existing worktree or import from Conductor')
     .argument('[path]', 'worktree path')
-    .option('--agent <agent>', 'claude|codex|opencode|brightsy|cursor|gemini|copilot|antigravity', 'claude')
+    .option('--agent <agent>', 'claude|codex|opencode|brightsy|cursor|copilot|antigravity', 'claude')
     .option('--from-conductor', 'import from Conductor DB')
     .option('--all', 'import all Conductor workspaces')
     .option('--id <id>', 'Conductor workspace id')

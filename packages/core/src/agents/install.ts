@@ -103,7 +103,7 @@ const SETUP: Record<AgentKind, AgentSetupInfo> = {
     agent: 'acp',
     kind: 'cli',
     summary:
-      'One adapter for every ACP harness. Install Gemini CLI, Copilot CLI, or Antigravity CLI from Settings — there is no separate ACP binary, and no interactive attach.',
+      'One adapter for every ACP harness. Install Copilot CLI or Antigravity CLI from Settings — there is no separate ACP binary, and no interactive attach.',
     docsUrl: 'https://agentclientprotocol.com',
     installCommand: null,
     loginCommand: null,
@@ -353,7 +353,7 @@ function isCurlInstaller(command: string): boolean {
 }
 
 /**
- * Install one ACP harness CLI. npm harnesses (`gemini`, `copilot`) install
+ * Install one ACP harness CLI. npm harnesses (`copilot`) install
  * in-process; a vendor curl installer (`agy`) opens in Terminal.
  */
 export async function installAcpHarness(id: AcpHarnessId): Promise<AgentSetupActionResult> {
@@ -387,7 +387,7 @@ export async function loginAcpHarness(id: AcpHarnessId): Promise<AgentSetupActio
   };
 }
 
-/** Install or update a CLI agent. An ACP harness id (`gemini`, `copilot`, `antigravity`) installs that harness. */
+/** Install or update a CLI agent. An ACP harness id (`copilot`, `antigravity`) installs that harness. */
 export async function installAgent(
   agent: AgentKind | AcpHarnessId,
 ): Promise<AgentSetupActionResult> {
@@ -395,7 +395,7 @@ export async function installAgent(
   if (agent === 'acp') {
     return {
       ok: false,
-      message: 'Install Gemini CLI, Copilot CLI, or Antigravity CLI from Settings → Agents. ACP is the adapter, not a binary.',
+      message: 'Install Copilot CLI or Antigravity CLI from Settings → Agents. ACP is the adapter, not a binary.',
     };
   }
   const info = getAgentSetupInfo(agent);
@@ -443,7 +443,7 @@ export async function loginAgent(
   if (agent === 'acp') {
     return {
       ok: false,
-      message: 'Log in to Gemini CLI, Copilot CLI, or Antigravity CLI from Settings → Agents.',
+      message: 'Log in to Copilot CLI or Antigravity CLI from Settings → Agents.',
     };
   }
   const info = getAgentSetupInfo(agent);

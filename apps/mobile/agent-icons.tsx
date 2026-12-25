@@ -12,10 +12,13 @@ const LABEL: Record<string, string> = {
   opencode: 'OpenCode',
   cursor: 'Grok Build',
   brightsy: 'Brightsy',
-  acp: 'Gemini CLI',
+  acp: 'ACP',
 };
 
-/** ACP CLI the desktop launches when `agent` is `acp` (core `AcpHarnessId`). */
+/**
+ * ACP CLI a chat names when `agent` is `acp` (core `StoredAcpHarnessId`).
+ * `gemini` is retired: old chats keep the name, and the picker never offers it.
+ */
 export type AcpHarness = 'gemini' | 'copilot' | 'antigravity';
 
 const ACP_LABEL: Record<AcpHarness, string> = {
@@ -25,7 +28,7 @@ const ACP_LABEL: Record<AcpHarness, string> = {
 };
 
 export function agentKindLabel(agent: string, acpHarness?: string | null): string {
-  if (agent === 'acp') return (acpHarness && ACP_LABEL[acpHarness as AcpHarness]) || 'Gemini CLI';
+  if (agent === 'acp') return (acpHarness && ACP_LABEL[acpHarness as AcpHarness]) || 'ACP';
   return LABEL[agent] ?? agent;
 }
 

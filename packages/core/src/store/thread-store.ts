@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { basename } from 'node:path';
 import lockfile from 'proper-lockfile';
-import { isAcpHarnessId, type RunScriptRequest, type Thread, type ThreadMessage, type ThreadStatus } from '../types/thread.js';
+import { isAcpHarnessId, isStoredAcpHarnessId, type RunScriptRequest, type Thread, type ThreadMessage, type ThreadStatus } from '../types/thread.js';
 import { normalizeThinkingEffort, type ThinkingEffort } from '../types/thinking-effort.js';
 import { sanitizeMcpServerName } from '../agents/claude-mcp.js';
 import { cursorSdkStoreDir } from '../agents/cursor-store.js';
@@ -88,7 +88,7 @@ export function normalizeThread(raw: Thread): Thread {
   return {
     ...raw,
     model: raw.model ?? null,
-    acpHarness: isAcpHarnessId(raw.acpHarness) ? raw.acpHarness : undefined,
+    acpHarness: isStoredAcpHarnessId(raw.acpHarness) ? raw.acpHarness : undefined,
     effort: resolveThreadEffort(raw),
     fast: Boolean(raw.fast),
     planMode: Boolean(raw.planMode),

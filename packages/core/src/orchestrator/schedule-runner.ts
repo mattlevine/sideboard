@@ -10,12 +10,16 @@ import {
   getSchedule,
   listSchedules,
   recordScheduleRun,
+  updateSchedule,
   type ScheduleRunClaim,
   type ScheduledTask,
 } from '../store/schedules.js';
 import { claimScheduleRun, noteScheduleRunChat, releaseScheduleClaim } from '../store/schedule-claim.js';
 import { scheduleAutoFireAt } from '../store/schedule-health.js';
 import { findThreadByRef } from '../store/thread-store.js';
+import { createChatTab } from '../threads/chat-tabs.js';
+import { agentKindLabel } from '../agents/agent-label.js';
+import { isRetiredHarnessChat } from '../types/acp-harness-id.js';
 import { persistPendingFileAttachments } from '../composer/stage-files.js';
 import type { AgentKind, Thread, ThreadOptionsPatch } from '../types/thread.js';
 import { fireTicketAssigned, resetTicketAssignWatch } from './ticket-assign-watch.js';
@@ -77,6 +81,8 @@ export interface ScheduleFireDeps {
     /** The new chat exists and its prompt has not been sent yet. */
     onChatCreated?: (threadId: string) => void;
   }) => Promise<Thread>;
+  /** A new chat in the same workspace, for a target whose agent no longer runs. */
+  replaceChat?: (id: string) => Thread;
   /** Delete a chat the fire opened and never sent its prompt to. */
   discardChat?: (id: string) => Promise<void>;
 }
@@ -143,6 +149,7 @@ async function defaultDeps(): Promise<ScheduleFireDeps> {
       return orch.send(id, prompt, { attachments });
     },
     startOrchestration: (opts) => startOrchestration(opts),
+    replaceChat: (id) => createChatTab({ fromThreadId: id }),
     discardChat: (id) => orch.purge(id),
   };
 }
@@ -310,8 +317,8 @@ export async function fireSchedule(
   try {
     if (schedule.when.kind === 'ticket-assigned') return await fireTicketAssigned(schedule);
     deps = fireHooks ?? (await defaultDeps());
-    const prompt = formatScheduledPrompt(schedule.name, schedule.prompt);
-    const target = schedule.threadId ? deps.findThread(schedule.threadId) : null;
+    let prompt = formatScheduledPrompt(schedule.name, schedule.prompt);
+    let target = schedule.threadId ? deps.findThread(schedule.threadId) : null;
     if (schedule.threadId && (!target || target.status === 'archived')) {
       deleteSchedule(schedule.id);
       return {
@@ -320,6 +327,14 @@ export async function fireSchedule(
         pendingRun: null,
         lastError: 'Removed because its chat is archived or gone.',
       };
+    }
+    if (target && isRetiredHarnessChat(target) && deps.replaceChat) {
+      // Move the automation to a chat that can run, and say so in that chat.
+      const from = agentKindLabel(target.agent, target.acpHarness);
+      target = deps.replaceChat(target.id);
+      updateSchedule(schedule.id, { threadId: target.id });
+      schedule = { ...schedule, threadId: target.id };
+      prompt = `${from} is no longer supported in Sideboard, so this automation moved to this chat on ${agentKindLabel(target.agent, target.acpHarness)}.\n\n${prompt}`;
     }
     if (target) {
       const sent = await deps.send(target.id, prompt, {

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { defaultAcpHarness } from '../agents/acp-harness.js';
+import { retiredHarnessSelectError } from '../agents/agent-label.js';
 import { requireAgent } from '../detect/detect.js';
 import {
   allocateTeamSlug,
@@ -37,6 +38,7 @@ import {
 import { ensureWorkspace, isRemovedWorkspace } from '../store/workspaces.js';
 import {
   isAcpHarnessId,
+  isRetiredAcpHarnessId,
   type AgentKind,
   type CreateThreadInput,
   type Thread,
@@ -123,6 +125,10 @@ export async function createThread(
     fast: input.fast,
     autonomy: input.autonomy,
   });
+  const asked: unknown = input.acpHarness;
+  if (resolved.agent === 'acp' && isRetiredAcpHarnessId(asked)) {
+    throw new Error(retiredHarnessSelectError(asked));
+  }
   const acpHarness =
     resolved.agent === 'acp'
       ? isAcpHarnessId(input.acpHarness)

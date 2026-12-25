@@ -16,7 +16,9 @@ describe('agentKindLabel', () => {
   });
 
   it('knows every ACP harness', () => {
-    expect(Object.keys(ACP_HARNESS_LABELS)).toEqual(['gemini', 'copilot', 'antigravity']);
+    expect(Object.keys(ACP_HARNESS_LABELS)).toEqual(['copilot', 'antigravity']);
+    // Old chats keep their name, but Gemini CLI is not a harness any more.
+    expect(isAcpHarness('gemini')).toBe(false);
     expect(isAcpHarness('antigravity')).toBe(true);
     expect(isAcpHarness('toString')).toBe(false);
     expect(isAcpHarness(null)).toBe(false);

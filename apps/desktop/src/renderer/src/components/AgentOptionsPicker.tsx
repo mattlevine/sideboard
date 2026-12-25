@@ -5,6 +5,7 @@ import {
   agentRowSelected,
   pickerAcpHarness,
   stampAgentOptions,
+  type AgentOptionsSeed,
   type AgentOptionsValue,
 } from './agent-options-rows';
 import { shouldSnapshotPickerFromHost } from '../lib/agent-options-picker-sync';
@@ -39,7 +40,7 @@ const BRIGHTSY_AGENT_LIMIT = 40;
 
 interface Props {
   open: boolean;
-  value: AgentOptionsValue;
+  value: AgentOptionsSeed;
   onClose: () => void;
   onApply: (next: AgentOptionsValue) => void;
   /**
@@ -104,7 +105,7 @@ export function AgentOptionsPicker({
 
   const [agent, setAgent] = useState<AgentKind>(value.agent);
   const [acpHarness, setAcpHarness] = useState<AcpHarnessId | null>(
-    value.agent === 'acp' ? (value.acpHarness ?? 'gemini') : null,
+    pickerAcpHarness(value.agent, value.acpHarness),
   );
   const [model, setModel] = useState<string | null>(value.model);
   const [autonomy, setAutonomy] = useState<Autonomy>(value.autonomy);
@@ -283,7 +284,7 @@ export function AgentOptionsPicker({
 
   function selectAgent(row: (typeof AGENT_OPTION_ROWS)[number]) {
     setAgent(row.id);
-    setAcpHarness(row.id === 'acp' ? (row.acpHarness ?? 'gemini') : null);
+    setAcpHarness(row.acpHarness ?? null);
     setModel(row.id === value.agent ? value.model : defaultModelFor(row.id));
     setQuery('');
   }

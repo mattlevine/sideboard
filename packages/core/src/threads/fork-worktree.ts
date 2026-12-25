@@ -1,6 +1,12 @@
 import { findThreadByRef } from '../store/thread-store.js';
 import { isOrchestratorThread } from '../store/global-workspace.js';
-import { isAcpHarnessId, type ForkThreadWorktreeInput, type Thread } from '../types/thread.js';
+import { resolveNewThreadOptions } from '../store/thread-option-defaults.js';
+import {
+  isAcpHarnessId,
+  isRetiredHarnessChat,
+  type ForkThreadWorktreeInput,
+  type Thread,
+} from '../types/thread.js';
 import {
   buildForkTranscriptAttachment,
   forkMessageSlice,
@@ -35,11 +41,13 @@ export async function forkThreadWorktree(
 
   // Same createThread path as ticket/branch create (worktree + setup scripts),
   // branched from the source workspace's current branch.
-  const nextAgent = input.agent ?? from.agent;
+  // A retired chat has nothing to copy: the fork starts on the default agent.
+  const retired = isRetiredHarnessChat(from);
+  const nextAgent = input.agent ?? (retired ? resolveNewThreadOptions().agent : from.agent);
   const nextModel =
     input.model !== undefined
       ? input.model
-      : input.agent && input.agent !== from.agent
+      : retired || nextAgent !== from.agent
         ? null
         : from.model;
 
@@ -51,9 +59,7 @@ export async function forkThreadWorktree(
       agent: nextAgent,
       acpHarness:
         nextAgent === 'acp'
-          ? isAcpHarnessId(input.acpHarness)
-            ? input.acpHarness
-            : from.acpHarness
+          ? (input.acpHarness ?? (isAcpHarnessId(from.acpHarness) ? from.acpHarness : undefined))
           : undefined,
       autonomy: from.autonomy,
       model: nextModel,

@@ -1093,7 +1093,8 @@ export function ThreadPanel({
     const sameProvider =
       next.agent === thread.agent &&
       (next.agent !== 'acp' ||
-        (next.acpHarness ?? 'gemini') === (thread.acpHarness ?? 'gemini'));
+        // No harness picked keeps the chat's own (a retired one selects no row).
+        (next.acpHarness ?? thread.acpHarness) === thread.acpHarness);
     const midChat = thread.messages.length > 0;
 
     if (sameProvider) {
@@ -1114,7 +1115,7 @@ export function ThreadPanel({
       setOptimisticFast(next.fast);
       patchOptions({
         agent: next.agent,
-        acpHarness: next.agent === 'acp' ? (next.acpHarness ?? 'gemini') : null,
+        acpHarness: next.agent === 'acp' ? (next.acpHarness ?? null) : null,
         model: next.model,
         autonomy: next.autonomy,
         effort: next.effort,

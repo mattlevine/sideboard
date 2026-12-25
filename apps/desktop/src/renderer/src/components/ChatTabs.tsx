@@ -167,7 +167,7 @@ export function ChatTabs({
     }
     onNewTab({
       agent,
-      acpHarness: agent === 'acp' ? (defaults.acpHarness ?? 'gemini') : null,
+      acpHarness: agent === 'acp' ? (defaults.acpHarness ?? 'copilot') : null,
       model,
       autonomy: defaults.autonomy,
       effort: defaults.effort,
