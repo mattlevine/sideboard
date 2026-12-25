@@ -1,13 +1,14 @@
-import { type Stats, accessSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { type Stats, accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { mgit, mgitLine, MIRROR_IDENTITY, isSha, splitNul, type GitCtx } from './git.js';
-import { collectByName, CONTEXT_EXCLUDES, MAX_ENV_FILE_BYTES } from './by-name.js';
-import { scrubEnvText } from './env-scrub.js';
+import { collectByName, CONTEXT_EXCLUDES } from './by-name.js';
+import { isScrubName, scrubEnvText } from './env-scrub.js';
+import { clearStaleMirrorLock } from './lock.js';
 import { findBaseSource, inspectCheckout, readGitState, storeInitFor, type Checkout } from './inspect.js';
 import { CARRIED_STATE_FILES, opFromFiles } from './state-files.js';
 import { compact, ensureStore, packCount, packInto, readMirrorRefs, REFS, setRef, withStore } from './store.js';
-import { commitTree, dropIndex, EMPTY_TREE, setIndexEntries, tempIndexPath, treeBytes, withTempIndex } from './tree-ops.js';
+import { commitTree, dropIndex, EMPTY_TREE, setIndexEntries, tempIndexPath, treeBytes, withTempIndex, type TreeEntry } from './tree-ops.js';
 import { DEFAULT_LIMITS, type MirrorLimits, type MirrorManifest, type NamedItem, type SnapshotInfo, type UnmergedEntry } from './types.js';
 
 export type SnapshotResult =
@@ -104,6 +105,7 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
   const index = tempIndexPath(store.gitDir);
   const cleanup = () => dropIndex(index);
   try {
+    clearStaleMirrorLock(co.gitDir);
     const realIndex = join(co.gitDir, 'index');
     syncSharedIndexes(co.gitDir, store.gitDir);
     let digest = '';
@@ -117,7 +119,9 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     const named: NamedItem[] = [];
 
     // Conflicted entries: write-tree refuses them, so they are sent beside the trees.
-    const unmerged = await readUnmerged(c);
+    const pre = await readEntries(c);
+    const unmerged: UnmergedEntry[] = pre.filter((e) => e.stage > 0).map((e) => ({ stage: e.stage as 1 | 2 | 3, mode: e.mode, sha: e.sha, path: e.path }));
+    const tracked = new Set(pre.filter((e) => e.stage === 0).map((e) => e.path));
     if (unmerged.length) {
       const paths = [...new Set(unmerged.map((u) => u.path))];
       await setIndexEntries(c, paths.map((path) => ({ path })));
@@ -128,26 +132,36 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
     // `.context/` and env files (those go in by name, below). Listed one by one, so an ignored file is never named.
     const byName = opts.byName === false ? { env: [], context: [], named: [] } : collectByName(co.path, limits.maxFileBytes);
     named.push(...byName.named);
-    const include = await classifyCandidates(c, co.path, limits, named, opts.byName === false ? [] : [...byName.env, ...CONTEXT_EXCLUDES]);
+    const include = await classifyCandidates(c, co.path, limits, named, opts.byName === false ? [] : CONTEXT_EXCLUDES);
     if (include.length) {
       await mgit(c, ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], {
         input: include.map((p) => `:(literal)${p}`).join('\0') + '\0',
       });
     }
 
-    if (byName.context.length) {
+    const forced = [...byName.context, ...byName.env];
+    if (forced.length) {
       await mgit(c, ['add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], {
-        input: byName.context.map((p) => `:(literal)${p}`).join('\0') + '\0',
+        input: forced.map((p) => `:(literal)${p}`).join('\0') + '\0',
       });
     }
-    for (const name of byName.env) await addScrubbedEnv(c, co.path, name);
 
     // Entries whose file was touched but not changed keep a stale stat, which an apply would take for an edit.
     await mgit(c, ['update-index', '-q', '--refresh'], { reject: false });
-    await resolveGitlinks(c, co, staged, named);
+    const post = await readEntries(c);
+    await resolveGitlinks(c, co, staged, named, post);
 
-    const work = (await mgit(c, ['write-tree'])).stdout.trim();
-    const bytes = await treeBytes(c, work);
+    // `workFull` is what is on disk; `work` is what is sent: the same but for token lines in untracked env files.
+    const workFull = (await mgit(c, ['write-tree'])).stdout.trim();
+    const scrubbed = opts.byName === false ? [] : await scrubEnvEntries(c, post, tracked);
+    const work = scrubbed.length
+      ? await withTempIndex(ctx, async (t) => {
+          await mgit(t, ['read-tree', workFull]);
+          await setIndexEntries(t, scrubbed);
+          return (await mgit(t, ['write-tree'])).stdout.trim();
+        })
+      : workFull;
+    const bytes = await treeBytes(c, workFull);
     if (bytes > limits.maxSnapshotBytes) {
       return { ok: false, reason: 'too-large', detail: `${bytes} bytes passes the ${limits.maxSnapshotBytes} byte limit` };
     }
@@ -194,7 +208,7 @@ async function attemptSnapshot(co0: Checkout, opts: TakeOptions, limits: MirrorL
       await setRef(store, REFS.latest, id);
       if ((await packCount(store)) > 12) await compact(store);
     }
-    const snapshot: SnapshotInfo = { id, work, staged, manifest };
+    const snapshot: SnapshotInfo = { id, work, workFull, staged, manifest };
     if (opts.keepIndex) {
       return { ok: true, snapshot, unchanged, index: { file: index, drop: cleanup }, indexDigest: digest };
     }
@@ -211,13 +225,36 @@ function sortNamed(named: NamedItem[]): NamedItem[] {
   return [...named].sort((a, b) => key(a).localeCompare(key(b)));
 }
 
-async function readUnmerged(c: GitCtx): Promise<UnmergedEntry[]> {
-  const r = await mgit(c, ['ls-files', '-u', '-z']);
-  return splitNul(r.stdout).flatMap((rec) => {
+interface IndexEntry {
+  mode: string;
+  sha: string;
+  stage: number;
+  path: string;
+}
+
+async function readEntries(c: GitCtx): Promise<IndexEntry[]> {
+  const r = await mgit(c, ['ls-files', '-s', '-z']);
+  return splitNul(r.stdout).map((rec) => {
     const tab = rec.indexOf('\t');
     const [mode = '', sha = '', stage = ''] = rec.slice(0, tab).split(' ');
-    return [{ stage: Number(stage) as 1 | 2 | 3, mode, sha, path: rec.slice(tab + 1) }];
+    return { mode, sha, stage: Number(stage), path: rec.slice(tab + 1) };
   });
+}
+
+/**
+ * Token lines are left out of untracked env files, wherever they are (`apps/web/.env`, a `.envrc` nobody ignored).
+ * A tracked file is committed content and goes as it is.
+ */
+async function scrubEnvEntries(c: GitCtx, entries: IndexEntry[], tracked: Set<string>): Promise<{ path: string; entry: TreeEntry }[]> {
+  const out: { path: string; entry: TreeEntry }[] = [];
+  for (const e of entries) {
+    if (e.stage !== 0 || tracked.has(e.path) || !isScrubName(e.path) || !/^100(644|755)$/.test(e.mode)) continue;
+    const text = (await mgit(c, ['cat-file', 'blob', e.sha])).stdout;
+    const scrubbed = scrubEnvText(text);
+    if (scrubbed.dropped.length === 0) continue;
+    out.push({ path: e.path, entry: { mode: e.mode, sha: await blob(c, scrubbed.text), path: e.path } });
+  }
+  return out;
 }
 
 /** Modified, deleted and untracked paths for `add`, with the ones to leave out named. */
@@ -256,37 +293,12 @@ async function classifyCandidates(c: GitCtx, root: string, limits: MirrorLimits,
   return [...out].sort();
 }
 
-async function addScrubbedEnv(c: GitCtx, root: string, name: string): Promise<void> {
-  // Opened without following a link, so the file cannot be swapped for one between the check and the read.
-  let fd: number;
-  try {
-    fd = openSync(join(root, name), constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch {
-    return;
-  }
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.size > MAX_ENV_FILE_BYTES) return;
-    const { text } = scrubEnvText(readFileSync(fd, 'utf8'));
-    const sha = await blob(c, text);
-    const mode = st.mode & 0o111 ? '100755' : '100644';
-    await setIndexEntries(c, [{ path: name, entry: { mode, sha } }]);
-  } finally {
-    closeSync(fd);
-  }
-}
-
 /**
  * Submodules are tracked pointers: only the commit travels. One with edits or
  * unpushed commits is named and keeps the pointer the index already had.
  */
-async function resolveGitlinks(c: GitCtx, co: Checkout, staged: string, named: NamedItem[]): Promise<void> {
-  const r = await mgit(c, ['ls-files', '-s', '-z']);
-  const links = splitNul(r.stdout).flatMap((rec) => {
-    const tab = rec.indexOf('\t');
-    const [mode = '', sha = '', stage = ''] = rec.slice(0, tab).split(' ');
-    return mode === '160000' && stage === '0' ? [{ sha, path: rec.slice(tab + 1) }] : [];
-  });
+async function resolveGitlinks(c: GitCtx, co: Checkout, staged: string, named: NamedItem[], entries: IndexEntry[]): Promise<void> {
+  const links = entries.filter((e) => e.mode === '160000' && e.stage === 0);
   for (const link of links) {
     const dir = join(co.path, link.path);
     if (!lstatOrNull(join(dir, '.git'))) continue;

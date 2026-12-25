@@ -1,7 +1,8 @@
 import { readThread, updateThread } from '../store/thread-store.js';
 import { lastErrorOnArchive } from '../orchestrator/stop-reason.js';
 import type { Thread } from '../types/thread.js';
-import { deleteLeftoversStore, saveLeftoversToStore, restoreLeftoversFromStore, type LeftoverSave } from '../mirror/leftovers.js';
+import { existsSync } from 'node:fs';
+import { deleteLeftoversStore, leftoverStorePath, saveLeftoversToStore, restoreLeftoversFromStore, type LeftoverSave } from '../mirror/leftovers.js';
 import { git } from './run.js';
 import { removeWorktree } from './worktree.js';
 
@@ -40,6 +41,11 @@ export async function saveWorktreeLeftovers(
   // Nothing to keep. A copy an earlier archive made stays: a restore that could not use it must not lose it here.
   if (!status.stdout.trim()) return { ok: true, saved: false };
   return saveLeftoversToStore(repoPath, worktreePath, branch);
+}
+
+/** Is there saved work for this branch that has not been put back? */
+export function leftoversKept(repoPath: string, branch: string): boolean {
+  return existsSync(leftoverStorePath(repoPath, branch));
 }
 
 /**

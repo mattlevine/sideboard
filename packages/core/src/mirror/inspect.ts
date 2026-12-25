@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { execa } from 'execa';
 import { ensureAgentPath } from '../agents/path.js';
 import { mgit, isSha, type GitCtx } from './git.js';
@@ -132,4 +132,15 @@ export async function findBaseSource(co: Checkout): Promise<string | null> {
   if (lines.length === 0) return co.head;
   const boundary = lines.find((l) => l.startsWith('-'));
   return boundary && isSha(boundary.slice(1)) ? boundary.slice(1) : null;
+}
+
+/** Folders git runs hooks from in this checkout (`core.hooksPath`), relative to it: the other side must not write them. */
+export async function hooksDirsOf(co: Checkout): Promise<string[]> {
+  const r = await plain(co.path, ['config', '--get', 'core.hooksPath']);
+  let value = r.exitCode === 0 ? r.stdout.trim() : '';
+  if (!value) return [];
+  if (value.startsWith('~/')) value = join(process.env.HOME ?? '', value.slice(2));
+  const rel = value.startsWith('/') ? relative(co.path, value) : value;
+  if (!rel || rel.startsWith('..') || rel.startsWith('/')) return [];
+  return [rel.replace(/^\.\//, '').replace(/\/+$/, '')];
 }

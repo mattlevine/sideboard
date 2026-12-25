@@ -181,20 +181,18 @@ describe('branches and commits', () => {
     expect(sh(world.cloud, 'status', '--porcelain')).not.toMatch(/committed-in-gap/);
   });
 
-  it('keeps the earlier undo copy when a later apply fails', async () => {
+  it('keeps the earlier undo copy when a later apply does not go through', async () => {
     world = makeWorld();
     put(world.mac, 'a.txt', 'first\n');
     applied(await move(world, 'mac', 'cloud'));
-    const afterFirst = statusOf(world.cloud);
-    // The second apply fails whole: an oversized file stands in the way.
-    put(world.cloud, 'huge.bin', Buffer.alloc(4096, 1));
-    put(world.mac, 'huge.bin', 'small\n');
-    expect((await move(world, 'mac', 'cloud', { limits: { maxFileBytes: 1024 } })).status).toBe('failed');
-    rmSync(join(world.cloud, 'huge.bin'));
+    // The second apply cannot start: git is using the index.
+    put(world.mac, 'a.txt', 'second\n');
+    writeFileSync(join(world.cloud, '.git/index.lock'), 'someone else\n');
+    expect((await move(world, 'mac', 'cloud')).status).toBe('deferred');
+    rmSync(join(world.cloud, '.git/index.lock'));
     const u = await undoLastApply(world.cloud, { storePath: storeDir('cloud') });
     expect(u.status).toBe('applied');
     expect(readFileSync(join(world.cloud, 'a.txt'), 'utf8')).not.toBe('first\n');
-    expect(afterFirst).not.toBe(statusOf(world.cloud));
   });
 });
 

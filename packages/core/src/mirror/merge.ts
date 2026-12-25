@@ -32,6 +32,7 @@ export async function mergeTrees(
   theirs: string,
   allowHeld: ReadonlySet<string> = new Set(),
   prefer: Prefer = 'mine',
+  hooksDirs: readonly string[] = [],
 ): Promise<TreeMerge> {
   const mk = (tree: string, label: string) => commitTree(store, tree, [], `sideboard mirror ${label}`, MIRROR_IDENTITY);
   const [b, o, t] = [await mk(base, 'base'), await mk(ours, 'ours'), await mk(theirs, 'theirs')];
@@ -66,7 +67,7 @@ export async function mergeTrees(
       if (c.status === 'A' && got && got.sha !== side.get(c.path)?.sha) carried.push({ path: c.path, tree });
     }
   }
-  const held = (await heldAmong(store, theirChanges, allowHeld)).map((h) => h.path);
+  const held = (await heldAmong(store, theirChanges, allowHeld, theirs, hooksDirs)).map((h) => h.path);
   const winner = prefer === 'mine' ? ours : theirs;
   // A file moved aside for a directory is the merge's leftover, not content: drop it, the winner's entry stands.
   const aside = (await lsTree(store, merged)).map((e) => e.path).filter((p) => ASIDE.test(p));
@@ -74,5 +75,7 @@ export async function mergeTrees(
   let tree = await substitutePaths(store, merged, winner, keepWinner);
   for (const c of carried) tree = await substitutePaths(store, tree, c.tree, [c.path]);
   tree = await substitutePaths(store, tree, ours, [...new Set(held)]);
-  return { tree, conflicts: [...new Set(conflicts)].sort(), held: [...new Set(held)].sort() };
+  // A path held back is not a conflict to raise: the receiver's version stands whatever the other side did.
+  const heldSet = new Set(held);
+  return { tree, conflicts: [...new Set(conflicts)].filter((p) => !heldSet.has(p)).sort(), held: [...heldSet].sort() };
 }

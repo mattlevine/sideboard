@@ -1,15 +1,17 @@
 import { isSha, type GitCtx } from './git.js';
-import { heldReason, type HeldReason } from './held.js';
+import { heldReason, type HeldPath, type HeldReason } from './held.js';
 import { install, updateRef, type InstallResult, type Target } from './install.js';
-import { inspectCheckout } from './inspect.js';
+import { hooksDirsOf, inspectCheckout } from './inspect.js';
+import { incomingClashes } from './guards.js';
 import { mergeTrees, type Prefer } from './merge.js';
 import { readSnapshot } from './read.js';
 import { receiveCommits } from './bundle.js';
 import { snapshotLocked, type TakeOptions } from './snapshot.js';
+import { diffTrees, substitutePaths } from './tree-ops.js';
 import { dropRef, readRef, REFS, setRef, withStore } from './store.js';
 import {
-  branchConflict, divergence, fallbackBase, isAncestor, isCleanAtHead, missingCommit, sameState, saveCopy, stateProblem, wholeTarget,
-  type Snap,
+  branchConflict, divergence, fallbackBase, isAncestor, isCleanAtHead, missingCommit, peerBranchFor, readHeldRecord, restoreTokens, sameState, saveCopy,
+  stateProblem, wholeTarget, withoutHeld, writeHeldRecord, type Snap,
 } from './apply-parts.js';
 import type { MirrorLimits, NamedItem } from './types.js';
 
@@ -27,7 +29,7 @@ export interface ConflictItem {
 }
 
 export type ApplyResult =
-  | { status: 'up-to-date'; ack: string }
+  | { status: 'up-to-date'; ack: string | null }
   | { status: 'deferred'; reason: 'turn-running' | 'index-locked'; detail?: string }
   | { status: 'needs-commits'; missing: string }
   | { status: 'diverged'; branch: string; peerBranch: string }
@@ -67,6 +69,8 @@ export interface ApplyOptions {
    * top of the checkout as they were measured from the commit that was HEAD when they were saved.
    */
   restore?: boolean;
+  /** Undo although the checkout changed since the apply (the work done since is discarded). */
+  force?: boolean;
   limits?: Partial<MirrorLimits>;
 }
 
@@ -134,6 +138,8 @@ async function readBase(store: GitCtx): Promise<Snap | null> {
   }
 }
 
+const ZERO = '0'.repeat(40);
+
 async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'undo'): Promise<ApplyResult> {
   const store: GitCtx = { gitDir: opts.storePath };
   if (opts.turnRunning?.()) return { status: 'deferred', reason: 'turn-running' };
@@ -147,21 +153,42 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
   const missing = restore ? null : await missingCommit(project, store, incoming);
   if (missing) return { status: 'needs-commits', missing };
 
-  const own = await snapshotLocked(co, { storePath: opts.storePath, keepIndex: true, limits: opts.limits } satisfies TakeOptions);
+  // This side's own snapshot is taken by the rules the incoming one was: archive's save leaves `.context/` and env files out.
+  const own = await snapshotLocked(co, { storePath: opts.storePath, keepIndex: true, limits: opts.limits, byName: !restore } satisfies TakeOptions);
   if (!own.ok) return { status: 'failed', reason: own.reason, detail: own.detail };
-  const mine = await readSnapshot(store, own.snapshot.id);
+  const mine: Snap = { ...(await readSnapshot(store, own.snapshot.id)), workFull: own.snapshot.workFull };
   try {
+    if (which === 'undo' && !opts.force) {
+      const post = await readRef(store, REFS.undoPost);
+      const after = post ? await readSnapshot(store, post).catch(() => null) : null;
+      if (!after || !sameState(after, mine)) {
+        return { status: 'failed', reason: 'changed-since-apply', detail: 'files, the index or HEAD changed after the apply: undoing it would discard that work' };
+      }
+    }
     const baseSnap = await readBase(store);
+    const hooksDirs = await hooksDirsOf(co);
+    const allow: ReadonlySet<string> = opts.hold === false || restore ? ({ has: () => true } as unknown as ReadonlySet<string>) : new Set(opts.allowHeld ?? []);
+    const released = new Set(opts.allowHeld ?? []);
+    // What an earlier apply held back and that still differs from the shared snapshot stays this side's own, and is no change of its own.
+    let heldBefore: HeldPath[] = [];
+    if (which === 'incoming' && !restore && baseSnap) {
+      const differs = new Set((await diffTrees(store, baseSnap.work, mine.work)).map((c) => c.path));
+      const differsStaged = new Set((await diffTrees(store, baseSnap.staged, mine.staged)).map((c) => c.path));
+      heldBefore = readHeldRecord(opts.storePath).filter((h) => differs.has(h.path) || differsStaged.has(h.path));
+    }
+    // A path the person has just released is still this side's own until the apply writes it.
+    const stillHeld = heldBefore.filter((h) => !released.has(h.path));
+    const mineEff = baseSnap ? await withoutHeld(store, mine, baseSnap, heldBefore.map((h) => h.path)) : mine;
     if (which === 'incoming' && !restore) {
       if (incoming.id === mine.id || sameState(incoming, mine)) {
         await setRef(store, REFS.base, incoming.id);
+        writeHeldRecord(opts.storePath, []);
         return { status: 'up-to-date', ack: incoming.id };
       }
-      if (baseSnap && incoming.id === baseSnap.id) return { status: 'up-to-date', ack: incoming.id };
+      if (baseSnap && incoming.id === baseSnap.id && heldBefore.length === 0) return { status: 'up-to-date', ack: incoming.id };
     }
     if (opts.turnRunning?.()) return { status: 'deferred', reason: 'turn-running' };
 
-    const allow: ReadonlySet<string> = opts.hold === false || restore ? ({ has: () => true } as unknown as ReadonlySet<string>) : new Set(opts.allowHeld ?? []);
     const prefer: Prefer = opts.prefer ?? 'mine';
     const held: HeldItem[] = [];
     const conflicts: ConflictItem[] = [];
@@ -172,10 +199,11 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     const keepTheirCommits = async (): Promise<ApplyResult> => {
       const branch = incoming.manifest.branch ?? mine.manifest.branch;
       if (!branch || !incoming.manifest.head) return { status: 'failed', reason: 'diverged', detail: 'the histories differ and no branch names them' };
-      const peerBranch = `${branch}-${peer}`;
-      await updateRef(co, ['-m', 'sideboard mirror', peerBranch, incoming.manifest.head]);
+      // Compare-and-swap: a name a local commit sits on is never taken, and an existing one only moves forward.
+      const { name, old } = await peerBranchFor(project, branch, peer, incoming.manifest.head);
+      if (old !== incoming.manifest.head) await updateRef(co, ['-m', 'sideboard mirror', name, incoming.manifest.head, old ?? ZERO]);
       await setRef(store, REFS.theirs, incoming.id);
-      return { status: 'diverged', branch: mine.manifest.branch ?? branch, peerBranch };
+      return { status: 'diverged', branch: mine.manifest.branch ?? branch, peerBranch: name };
     };
 
     if (which === 'undo') {
@@ -194,35 +222,45 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     } else if (await branchConflict(project, co, incoming)) {
       return await keepTheirCommits();
     } else {
-      const unchanged = baseSnap ? sameState(baseSnap, mine) : await isCleanAtHead(project, mine);
+      const unchanged = baseSnap ? sameState(baseSnap, mineEff) : await isCleanAtHead(project, mine);
       // With no shared snapshot to tell, taking the other side whole could drop commits this side made and the other lacks.
       const diverged = await divergence(project, mine.manifest.head, incoming.manifest.head);
       const ahead = !baseSnap && mine.manifest.head !== null && incoming.manifest.head !== null && mine.manifest.head !== incoming.manifest.head
         && (await isAncestor(project, incoming.manifest.head, mine.manifest.head));
       if (unchanged && !(!baseSnap && (diverged || ahead))) {
-        target = await wholeTarget(store, incoming, mine, held, false, allow, await stateProblem(store, incoming));
+        target = await wholeTarget(store, incoming, mine, held, false, allow, await stateProblem(store, incoming), false, hooksDirs);
       } else if (diverged) {
         return await keepTheirCommits();
       } else {
         mode = 'merged';
         const baseTrees = baseSnap ?? (await fallbackBase(project, mine, incoming));
-        const w = await mergeTrees(store, baseTrees.work, mine.work, incoming.work, allow, prefer);
-        const s = await mergeTrees(store, baseTrees.staged, mine.staged, incoming.staged, allow, prefer);
-        for (const p of w.held) held.push({ path: p, reason: heldReason(p) ?? 'link' });
+        const w = await mergeTrees(store, baseTrees.work, mineEff.work, incoming.work, allow, prefer, hooksDirs);
+        const s = await mergeTrees(store, baseTrees.staged, mineEff.staged, incoming.staged, allow, prefer, hooksDirs);
+        const keepOwn = [...new Set([...w.held, ...s.held, ...stillHeld.map((h) => h.path)])];
+        for (const p of keepOwn) if (!held.some((h) => h.path === p)) held.push({ path: p, reason: stillHeld.find((h) => h.path === p)?.reason ?? heldReason(p, hooksDirs) ?? 'link' });
         for (const p of w.conflicts) {
           const savedAs = prefer === 'mine' ? await saveCopy(co, store, incoming.work, p, peer) : await saveCopy(co, store, mine.work, p, 'local');
           conflicts.push({ path: p, savedAs });
         }
         const ff = incoming.manifest.head && (await isAncestor(project, mine.manifest.head, incoming.manifest.head));
         target = {
-          work: w.tree,
-          staged: s.tree,
+          work: await substitutePaths(store, w.tree, mine.work, keepOwn),
+          staged: await substitutePaths(store, s.tree, mine.staged, keepOwn),
           unmerged: mine.manifest.unmerged,
           state: 'keep',
           head: ff && incoming.manifest.head ? { sha: incoming.manifest.head, branch: mine.manifest.branch } : 'keep',
         };
       }
+      // What would replace something this side keeps outside what it mirrors stays as it is.
+      const clashes = await incomingClashes(store, co, mine, target, released);
+      if (clashes.length) {
+        const paths = clashes.map((c) => c.path);
+        target.work = await substitutePaths(store, target.work, mine.work, paths);
+        target.staged = await substitutePaths(store, target.staged, mine.staged, paths);
+        for (const c of clashes) if (!held.some((h) => h.path === c.path)) held.push(c);
+      }
     }
+    await restoreTokens(store, mine, target);
 
     // The previous undo copy is kept until this apply is through, so a failed one does not cost it.
     const before = which === 'incoming' ? await readRef(store, REFS.undo) : null;
@@ -230,7 +268,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     const done: InstallResult = await install({
       co,
       store,
-      ownWork: mine.work,
+      ownWork: mine.workFull,
       ownStaged: mine.staged,
       indexDigest: own.indexDigest,
       index: own.index?.file ?? '',
@@ -247,13 +285,25 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     }
     if (which === 'undo') {
       await dropRef(store, REFS.undo);
+      await dropRef(store, REFS.undoPost);
       return { status: 'applied', mode, changed: done.changed, held: [], conflicts: [], headMoved: done.headMoved, ack: null, named: [] };
     }
-    if (restore) return { status: 'applied', mode, changed: done.changed, held, conflicts, headMoved: false, ack: null, named: [] };
+    // Look again at what was written: a restore that did not produce the saved work is a failure, and its copy stays.
+    const after = await snapshotLocked(co, { storePath: opts.storePath, limits: opts.limits, byName: !restore });
+    if (restore) {
+      if (!after.ok || after.snapshot.work !== target.work || after.snapshot.staged !== target.staged) {
+        return { status: 'failed', reason: 'not-restored', detail: 'the saved work did not come back as it was saved' };
+      }
+      return { status: 'applied', mode, changed: done.changed, held, conflicts, headMoved: false, ack: null, named: [] };
+    }
+    if (after.ok) await setRef(store, REFS.undoPost, after.snapshot.id);
+    else await dropRef(store, REFS.undoPost);
     if (held.length || conflicts.length) await setRef(store, REFS.theirs, incoming.id);
     else await dropRef(store, REFS.theirs);
-    // A snapshot with something held back is not one both sides hold.
-    if (held.length === 0) await setRef(store, REFS.base, incoming.id);
+    writeHeldRecord(opts.storePath, held.filter((h): h is HeldItem & { reason: HeldPath['reason'] } => h.reason !== 'git-state').map((h) => ({ path: h.path, reason: h.reason })));
+    // The shared snapshot moves on whatever is held: held paths are read against it as this side's own, so later
+    // edits are no false conflicts. Only the sender's base waits, for an acknowledgement it would misuse.
+    await setRef(store, REFS.base, incoming.id);
     return {
       status: 'applied',
       mode,
@@ -268,4 +318,3 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     own.index?.drop();
   }
 }
-

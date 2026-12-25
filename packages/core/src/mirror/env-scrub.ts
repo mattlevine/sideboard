@@ -15,22 +15,41 @@ export interface Scrubbed {
   text: string;
   /** Names of the lines left out. */
   dropped: string[];
+  /** The lines left out, exactly as written (line ending kept), for putting back where they came from. */
+  droppedLines: string[];
+}
+
+/** The files that get this treatment, at any depth: `.env`, `.env.*` and `.envrc`. */
+export function isScrubName(path: string): boolean {
+  const name = path.split('/').pop() ?? '';
+  return name === '.env' || name.startsWith('.env.') || name === '.envrc';
 }
 
 export function scrubEnvText(text: string): Scrubbed {
   const dropped: string[] = [];
+  const droppedLines: string[] = [];
   const kept: string[] = [];
   for (const line of text.split('\n')) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
+    // A file written on Windows ends its lines with \r, which `.` does not match.
+    const bare = line.replace(/\r$/, '');
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(bare);
     const name = m?.[1] ?? '';
-    const value = m?.[2] ?? line;
+    const value = m?.[2] ?? bare;
     const github = isGithubCredential(name, value);
     const fly = FLY_NAME.test(name.toUpperCase()) || FLY_VALUE.test(value);
     if (github || fly) {
       dropped.push(name || '(unnamed line)');
+      droppedLines.push(line);
       continue;
     }
     kept.push(line);
   }
-  return { text: kept.join('\n'), dropped };
+  return { text: kept.join('\n'), dropped, droppedLines };
+}
+
+/** The other side's version of an env file, with the token lines this side had put back at the end. */
+export function withTokensBack(incoming: string, droppedLines: string[]): string {
+  if (droppedLines.length === 0) return incoming;
+  const sep = incoming === '' || incoming.endsWith('\n') ? '' : '\n';
+  return `${incoming}${sep}${droppedLines.join('\n')}\n`;
 }

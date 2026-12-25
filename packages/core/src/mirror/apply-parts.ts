@@ -1,11 +1,15 @@
 import { mgit, mgitBytes, isSha, type GitCtx } from './git.js';
-import { heldAmong } from './held.js';
+import { writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { heldAmong, heldReason, type HeldPath } from './held.js';
+import { scrubEnvText, withTokensBack } from './env-scrub.js';
 import type { Checkout } from './inspect.js';
 import type { Target } from './install.js';
 import { readStateFile, type readSnapshot } from './read.js';
 import { safeWrite } from './safe-write.js';
 import { checkStateFile } from './state-files.js';
-import { diffTrees, EMPTY_TREE, lsTree, substitutePaths } from './tree-ops.js';
+import { diffTrees, EMPTY_TREE, lsTree, setIndexEntries, substitutePaths, withTempIndex } from './tree-ops.js';
+import { foldName } from './safe-write.js';
 import type { HeldItem } from './apply.js';
 
 export type Snap = Awaited<ReturnType<typeof readSnapshot>>;
@@ -50,15 +54,52 @@ export async function divergence(project: GitCtx, mine: string | null, theirs: s
   return true;
 }
 
-/** The snapshot names a branch this checkout is not on, and moving to it would take a branch from somewhere else. */
+const foldRef = (ref: string) => ref.split('/').map(foldName).join('/');
+
+/**
+ * The snapshot names a branch this checkout is not on, and moving to it would take a branch from somewhere else:
+ * one another worktree holds, one that would have to move backwards, or one that is the same file as a local
+ * branch on a disk that ignores case (`Main` and `main`).
+ */
 export async function branchConflict(project: GitCtx, co: Checkout, incoming: Snap): Promise<boolean> {
   const branch = incoming.manifest.branch;
   const head = incoming.manifest.head;
   if (!branch || !head || co.branch === branch) return false;
+  const folded = foldRef(branch);
   const list = (await mgit(project, ['worktree', 'list', '--porcelain'], { reject: false })).stdout;
-  if (list.split('\n').some((l) => l.trim() === `branch ${branch}`)) return true;
-  const local = (await mgit(project, ['rev-parse', '--verify', '-q', branch], { reject: false })).stdout.trim();
-  return Boolean(local) && !(await isAncestor(project, local, head));
+  if (list.split('\n').some((l) => l.startsWith('branch ') && foldRef(l.slice(7).trim()) === folded)) return true;
+  const refs = (await mgit(project, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'], { reject: false })).stdout
+    .split('\n')
+    .map((l) => l.trim().split(' '))
+    .filter((p) => p[0]);
+  if (co.branch && foldRef(co.branch) === folded) return true;
+  for (const [name, sha] of refs) {
+    if (foldRef(name ?? '') !== folded) continue;
+    if (name !== branch) return true;
+    if (!(await isAncestor(project, sha ?? null, head))) return true;
+  }
+  return false;
+}
+
+/**
+ * Where the other side's commits go when they cannot take this side's branch: `<branch>-<peer>`, or the first
+ * `<branch>-<peer>-2`, `-3` … that is free or that only moves forward. Never a name that a local commit sits on.
+ */
+export async function peerBranchFor(project: GitCtx, base: string, peer: string, head: string): Promise<{ name: string; old: string | null }> {
+  const refs = new Map(
+    (await mgit(project, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'], { reject: false })).stdout
+      .split('\n')
+      .map((l) => l.trim().split(' '))
+      .filter((p) => p[0])
+      .map((p) => [foldRef(p[0] ?? ''), { name: p[0] ?? '', sha: p[1] ?? '' }] as const),
+  );
+  for (let i = 1; i < 100; i++) {
+    const name = i === 1 ? `${base}-${peer}` : `${base}-${peer}-${i}`;
+    const have = refs.get(foldRef(name));
+    if (!have) return { name, old: null };
+    if (have.name === name && (have.sha === head || (await isAncestor(project, have.sha, head)))) return { name, old: have.sha };
+  }
+  throw new Error('no free name for the other side’s branch');
 }
 
 /** What a merge of two changed sides is measured from when no snapshot was ever shared. */
@@ -92,12 +133,14 @@ export async function wholeTarget(
   allow: ReadonlySet<string> = new Set(),
   stateIssue: string | null = null,
   leaveHead = false,
+  hooksDirs: readonly string[] = [],
 ): Promise<Target> {
   let work = s.work;
   let staged = s.staged;
+  let unmerged = s.manifest.unmerged;
   if (!trusted) {
-    const heldWork = await heldAmong(store, await diffTrees(store, mine.work, s.work), allow);
-    const heldStaged = await heldAmong(store, await diffTrees(store, mine.staged, s.staged), allow);
+    const heldWork = await heldAmong(store, await diffTrees(store, mine.work, s.work), allow, s.work, hooksDirs);
+    const heldStaged = await heldAmong(store, await diffTrees(store, mine.staged, s.staged), allow, s.staged, hooksDirs);
     work = await substitutePaths(store, s.work, mine.work, heldWork.map((h) => h.path));
     staged = await substitutePaths(store, s.staged, mine.staged, heldStaged.map((h) => h.path));
     const seen = new Set<string>();
@@ -105,6 +148,16 @@ export async function wholeTarget(
       if (!seen.has(h.path)) held.push(h);
       seen.add(h.path);
     }
+    // A conflicted entry is a path the other side wrote too.
+    const keep = [];
+    for (const u of unmerged) {
+      const reason = allow.has(u.path) ? null : heldReason(u.path, hooksDirs);
+      if (reason) {
+        if (!seen.has(u.path)) held.push({ path: u.path, reason });
+        seen.add(u.path);
+      } else keep.push(u);
+    }
+    unmerged = keep;
   }
   if (stateIssue) {
     held.push({ path: 'git state', reason: 'git-state', detail: stateIssue });
@@ -118,7 +171,7 @@ export async function wholeTarget(
   return {
     work,
     staged,
-    unmerged: s.manifest.unmerged,
+    unmerged,
     state: files,
     head: s.manifest.head && !leaveHead ? { sha: s.manifest.head, branch: s.manifest.branch } : 'keep',
   };
@@ -138,3 +191,68 @@ export async function saveCopy(co: Checkout, store: GitCtx, tree: string, path: 
   }
   return saved;
 }
+
+/**
+ * Token lines this side left out of an untracked env file when it took its own snapshot are still in the file on
+ * disk. An apply works from the sent form (`work`), so what it writes must carry them back: untouched where the
+ * target did not change the file, and appended to the other side's version where it did.
+ */
+export async function restoreTokens(store: GitCtx, mine: Snap, target: Target): Promise<void> {
+  const left = await diffTrees(store, mine.work, mine.workFull);
+  if (left.length === 0) return;
+  const targetEntries = new Map((await lsTree(store, target.work)).map((e) => [e.path, e]));
+  const set: { path: string; entry: { mode: string; sha: string } }[] = [];
+  for (const c of left) {
+    if (!c.a || !c.b) continue;
+    const got = targetEntries.get(c.path);
+    if (!got) continue;
+    if (got.sha === c.a.sha) {
+      set.push({ path: c.path, entry: { mode: c.b.mode, sha: c.b.sha } });
+      continue;
+    }
+    const full = (await mgit(store, ['cat-file', 'blob', c.b.sha])).stdout;
+    const text = (await mgit(store, ['cat-file', 'blob', got.sha])).stdout;
+    const sha = (await mgit(store, ['hash-object', '-w', '--stdin', '--no-filters'], { input: withTokensBack(text, scrubEnvText(full).droppedLines) })).stdout.trim();
+    set.push({ path: c.path, entry: { mode: got.mode, sha } });
+  }
+  if (set.length === 0) return;
+  target.work = await withTempIndex(store, async (t) => {
+    await mgit(t, ['read-tree', target.work]);
+    await setIndexEntries(t, set);
+    return (await mgit(t, ['write-tree'])).stdout.trim();
+  });
+}
+
+/** Paths held back by an earlier apply that still differ from the shared snapshot: they stay this side's own. */
+export function readHeldRecord(storePath: string): HeldPath[] {
+  try {
+    const raw = JSON.parse(readFileSync(join(storePath, 'held.json'), 'utf8')) as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((h): h is HeldPath => typeof h?.path === 'string' && typeof h?.reason === 'string');
+  } catch {
+    return [];
+  }
+}
+
+export function writeHeldRecord(storePath: string, held: Iterable<HeldPath>): void {
+  const byPath = new Map<string, HeldPath>();
+  for (const h of held) byPath.set(h.path, h);
+  const file = join(storePath, 'held.json');
+  if (byPath.size === 0) {
+    if (existsSync(file)) rmSync(file, { force: true });
+    return;
+  }
+  writeFileSync(file, JSON.stringify([...byPath.values()].sort((a, b) => a.path.localeCompare(b.path))));
+}
+
+/** `mine` with the held paths read as they are in the shared snapshot, so holding them is not a change of this side's. */
+export async function withoutHeld(store: GitCtx, mine: Snap, base: Snap, held: string[]): Promise<Snap> {
+  if (held.length === 0) return mine;
+  return {
+    ...mine,
+    work: await substitutePaths(store, mine.work, base.work, held),
+    staged: await substitutePaths(store, mine.staged, base.staged, held),
+  };
+}
+
+export type { HeldPath };

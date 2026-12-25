@@ -142,28 +142,34 @@ describe('apply: files and the index', () => {
     expect(readFileSync(join(world.cloud, 'a.txt'), 'utf8')).toBe('one\n');
   });
 
-  it('writes nothing when a file it left out of its snapshot is in the way, rather than overwrite it', async () => {
+  it('leaves a file it left out of its snapshot where it is, and holds the incoming one, rather than overwrite it', async () => {
     world = makeWorld();
     // On the receiver an oversized file stands where an incoming file goes: it was never in a snapshot.
     put(world.cloud, 'huge.bin', Buffer.alloc(4096, 9));
     put(world.mac, 'huge.bin', 'small\n');
     put(world.mac, 'a.txt', 'changed\n');
-    const before = statusOf(world.cloud);
-    const r = await move(world, 'mac', 'cloud', { limits: { maxFileBytes: 1024 } });
-    expect(r.status).toBe('failed');
+    const r = applied(await move(world, 'mac', 'cloud', { limits: { maxFileBytes: 1024 } }));
+    expect(r.held).toEqual([{ path: 'huge.bin', reason: 'exists-here' }]);
     expect(readFileSync(join(world.cloud, 'huge.bin')).length).toBe(4096);
-    expect(statusOf(world.cloud)).toBe(before);
-    expect(readFileSync(join(world.cloud, 'a.txt'), 'utf8')).not.toBe('changed\n');
+    expect(readFileSync(join(world.cloud, 'a.txt'), 'utf8')).toBe('changed\n');
+    expect(r.ack).toBeNull();
     expect(sh(world.cloud, 'for-each-ref')).not.toMatch(/mirror/);
   });
 
-  it('replaces an ignored file at the same path, as a checkout would', async () => {
+  it('keeps an ignored file at the same path, holds the incoming one, and undo does not touch it', async () => {
     world = makeWorld();
     put(world.cloud, 'debug.log', 'ignored here\n');
     put(world.mac, '.gitignore', 'node_modules/\n.context/\n.env\n');
     put(world.mac, 'debug.log', 'incoming\n');
-    applied(await move(world, 'mac', 'cloud'));
-    expect(readFileSync(join(world.cloud, 'debug.log'), 'utf8')).toBe('incoming\n');
+    put(world.mac, 'node_modules/.bin/tool', 'forced in\n');
+    sh(world.mac, 'add', '-f', 'node_modules/.bin/tool');
+    put(world.cloud, 'node_modules/.bin/tool', 'the receiver’s own\n');
+    const r = applied(await move(world, 'mac', 'cloud', { hold: false }));
+    expect(r.held.map((h) => `${h.path}:${h.reason}`).sort()).toEqual(['debug.log:ignored-here', 'node_modules/.bin/tool:ignored-here']);
+    expect(readFileSync(join(world.cloud, 'debug.log'), 'utf8')).toBe('ignored here\n');
+    expect(readFileSync(join(world.cloud, 'node_modules/.bin/tool'), 'utf8')).toBe('the receiver’s own\n');
+    await undoLastApply(world.cloud, { storePath: storeDir('cloud') });
+    expect(readFileSync(join(world.cloud, 'node_modules/.bin/tool'), 'utf8')).toBe('the receiver’s own\n');
   });
 });
 

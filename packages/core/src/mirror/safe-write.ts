@@ -45,7 +45,15 @@ const IGNORABLE = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g;
 export function unsafeTreePath(path: string): boolean {
   if (!path || path.startsWith('/') || path.includes('\0')) return true;
   return path.split('/').some((seg) => {
-    const folded = seg.normalize('NFKC').replace(IGNORABLE, '').toLowerCase().replace(/[. ]+$/, '');
+    const folded = foldName(seg);
     return seg === '' || seg === '.' || seg === '..' || folded === '.git' || folded === 'git~1';
   });
+}
+
+/**
+ * A name as the Mac's file system compares it: compatibility-normalised (so `ſ` is `s` and the Kelvin sign is `k`),
+ * without the code points it ignores, case-folded, and without trailing dots or spaces.
+ */
+export function foldName(name: string): string {
+  return name.normalize('NFKC').replace(IGNORABLE, '').toLowerCase().replace(/[. ]+$/, '');
 }

@@ -1,9 +1,10 @@
-import { closeSync, copyFileSync, existsSync, openSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { mgit, MIRROR_IDENTITY, type GitCtx } from './git.js';
 import { inspectCheckout, type Checkout } from './inspect.js';
+import { takeIndexLock } from './lock.js';
 import { safeWrite, unsafeTreePath } from './safe-write.js';
 import { CARRIED_STATE_FILES } from './state-files.js';
 import { diffTrees, setIndexEntries } from './tree-ops.js';
@@ -75,13 +76,8 @@ export async function install(inp: InstallInput): Promise<InstallResult> {
   const badLink = target.unmerged.find((u) => unsafeTreePath(u.path));
   if (badLink) return { ok: false, reason: 'blocked', detail: `the snapshot names a path that must not be written: ${JSON.stringify(badLink.path)}` };
   const lockPath = join(co.gitDir, 'index.lock');
-  let fd: number;
-  try {
-    fd = openSync(lockPath, 'wx');
-  } catch {
-    return { ok: false, reason: 'index-locked', detail: 'git is using the index right now' };
-  }
-  closeSync(fd);
+  // The lock says whose it is: one left by a crashed apply is removed by the next run instead of blocking git for good.
+  if (!takeIndexLock(co.gitDir)) return { ok: false, reason: 'index-locked', detail: 'git is using the index right now' };
   let installed = false;
   try {
     // Under the lock, nothing may have changed since the snapshot: a `git add` or a commit in the gap is not lost.

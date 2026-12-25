@@ -40,6 +40,17 @@ function readable(path: string): boolean {
   }
 }
 
+/** Paths a snapshot carries by name although git ignores them, so being ignored is no reason to hold them. */
+export function isByNamePath(path: string): boolean {
+  const first = path.split('/')[0] ?? '';
+  if (path.includes('/')) {
+    if (first !== '.context') return false;
+    const second = path.split('/')[1] ?? '';
+    return !CONTEXT_SKIP_DIRS.has(second) && !path.split('/').includes('node_modules');
+  }
+  return isEnvName(path);
+}
+
 export function isEnvName(name: string): boolean {
   return name === '.env' || name.startsWith('.env.');
 }

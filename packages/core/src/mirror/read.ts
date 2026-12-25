@@ -13,7 +13,7 @@ export async function readSnapshot(store: GitCtx, id: string): Promise<SnapshotI
   const raw = (await mgit(store, ['cat-file', 'blob', `${metaCommit}:manifest.json`])).stdout;
   const manifest = JSON.parse(raw) as MirrorManifest;
   await validateManifest(store, manifest);
-  return { id, work, staged, manifest, stagedCommit, metaCommit };
+  return { id, work, workFull: work, staged, manifest, stagedCommit, metaCommit };
 }
 
 export async function readStateFile(store: GitCtx, metaCommit: string, name: string): Promise<Buffer | null> {

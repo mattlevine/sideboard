@@ -35,6 +35,8 @@ export const REFS = {
   base: 'refs/mirror/base',
   latest: 'refs/mirror/latest',
   undo: 'refs/mirror/undo',
+  /** The checkout as the last apply left it: an undo that finds something else refuses. */
+  undoPost: 'refs/mirror/undo-post',
   incoming: 'refs/mirror/incoming',
   theirs: 'refs/mirror/theirs',
   send: 'refs/mirror/send',

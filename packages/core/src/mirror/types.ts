@@ -41,8 +41,10 @@ export type NamedItem =
 export interface SnapshotInfo {
   /** The snapshot commit id (the same on both sides for the same content). */
   id: string;
-  /** Tree of what is on disk. */
+  /** Tree of what is sent: what is on disk, but for token lines left out of untracked env files. */
   work: string;
+  /** Tree of what is on disk, token lines and all. Never sent. */
+  workFull: string;
   /** Tree of what is staged. */
   staged: string;
   manifest: MirrorManifest;
