@@ -10,7 +10,7 @@ import { carriesFlyToken, isFlyCredential, isGithubCredential, isWithheldFromClo
 import { MacCloudAgent } from './mac-agent.js';
 import { mcpLeftOutReason } from './mac-mcp.js';
 import { updateMacCloudState } from './mac-state.js';
-import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
+import { canary, startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { startGithubEnv, type GithubEnv } from './testing/github-env.js';
 
 /**
@@ -202,7 +202,10 @@ describe('routes on the cloud host: a push, and a launch', () => {
     m.machine.start();
     // A launch with keys waits for the marker this machine reports at boot.
     let launch: Awaited<ReturnType<typeof m.launch>> | undefined;
-    for (let i = 0; i < 50 && !launch; i++) launch = await m.launch().catch(() => (new Promise((r) => setTimeout(r, 200)) as Promise<undefined>));
+    for (let i = 0; i < 50 && !launch; i++) {
+      launch = await m.launch().catch(() => undefined);
+      if (!launch) await new Promise<void>((r) => setTimeout(r, 200));
+    }
     if (!launch) throw new Error('no launch');
     expect(launch.env.OTHER_KEY).toBe('kept');
     for (const name of stored.map((i) => i.name)) expect(launch.env[name], name).toBeUndefined();
