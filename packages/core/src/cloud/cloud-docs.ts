@@ -11,15 +11,13 @@ import type { MessagePart } from '../types/thread.js';
  * and loads nothing, React as its source, and no `$file:` reference is read.
  */
 
-export type CloudDocKind = 'artifact' | 'schema' | 'files';
+export type CloudDocKind = 'artifact' | 'schema';
 export type CloudDocType = 'html' | 'svg' | 'markdown' | 'react' | 'text';
 export type CloudDocRef = { id: string; kind: CloudDocKind; title: string };
-/** Where `present_files` asked the person's Files pane to open. */
-export type CloudDocFiles = { datasource: 'brightsy' | 'memory'; path?: string };
-export type CloudDoc = CloudDocRef & { type: CloudDocType; content: string; files?: CloudDocFiles };
+export type CloudDoc = CloudDocRef & { type: CloudDocType; content: string };
 export type CloudNote = { id: string; reason: 'blocked' | 'input-required'; message: string };
 
-export const CLOUD_DOC_TOOLS = ['present_artifact', 'present_schema', 'present_files'] as const;
+export const CLOUD_DOC_TOOLS = ['present_artifact', 'present_schema'] as const;
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -33,14 +31,19 @@ export function shortHash(value: string): string {
 
 const cell = (v: unknown) => (v === undefined || v === null ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v)).replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 200));
 
-/** A schema pane as a document: its record as fields, or its records as a table. */
-function schemaMarkdown(input: Record<string, unknown>): string {
-  if (input.datasource === 'brightsy') return `Records of the Brightsy resource \`${cell(input.resource_id)}\`${input.record_id ? `, record \`${cell(input.record_id)}\`` : ''}. Open it on your Mac.`;
+/**
+ * A schema pane as a document: its record as fields, or its records as a table.
+ * Null when there is nothing to draw: the records are in Brightsy, which only
+ * the Mac reads, or the call carries no fields.
+ */
+function schemaMarkdown(input: Record<string, unknown>): string | null {
+  if (input.datasource === 'brightsy') return null;
   const schema = record(record(input.resource).schema);
   const properties = record(schema.properties);
   const data = record(record(input.record).data);
   const records = Array.isArray(input.records) ? input.records.slice(0, 50).map((r) => record(record(r).data ?? r)) : [];
   const columns = (Object.keys(properties).length ? Object.keys(properties) : Object.keys(records[0] ?? data)).slice(0, 12);
+  if (columns.length === 0) return null;
   const label = (name: string) => cell(record(properties[name]).title ?? name);
   if (records.length > 0 && input.mode !== 'form') {
     return [`| ${columns.map(label).join(' | ')} |`, `| ${columns.map(() => '---').join(' | ')} |`, ...records.map((r) => `| ${columns.map((c) => cell(r[c])).join(' | ')} |`)].join('\n');
@@ -60,15 +63,9 @@ export function cloudDocOf(tool: string, raw: unknown): CloudDoc | null {
     return { id: `artifact:${str(input.artifact_id, 64) || shortHash(title)}`, kind: 'artifact', title, type, content };
   }
   if (name === 'present_schema') {
-    if (!title) return null;
-    return { id: `schema:${str(input.pane_id, 64) || shortHash(title)}`, kind: 'schema', title, type: 'markdown', content: schemaMarkdown(input) };
-  }
-  if (name === 'present_files') {
-    const path = str(input.path, 500);
-    const datasource = input.datasource === 'memory' ? 'memory' : 'brightsy';
-    const where = datasource === 'memory' ? 'the session’s demo files' : 'your Brightsy files';
-    const content = `The agent asked you to open ${where}${path ? ` at \`${cell(path)}\`` : ''}. The Files pane is on your Mac.`;
-    return { id: `files:${str(input.pane_id, 64) || shortHash(title || 'Files')}`, kind: 'files', title: title || 'Files', type: 'markdown', content, files: { datasource, ...(path ? { path } : {}) } };
+    const content = title ? schemaMarkdown(input) : null;
+    if (content === null) return null;
+    return { id: `schema:${str(input.pane_id, 64) || shortHash(title)}`, kind: 'schema', title, type: 'markdown', content };
   }
   return null;
 }

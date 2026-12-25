@@ -47,7 +47,7 @@ export type CloudDigestFact = {
   note?: string;
 };
 
-const DOC_KINDS = new Set(['artifact', 'schema', 'files']);
+const DOC_KINDS = new Set(['artifact', 'schema']);
 
 const SOURCE_ID = /^(ws_[A-Za-z0-9_-]+):([A-Za-z0-9_-]+):(\d+)$/;
 

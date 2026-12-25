@@ -16,20 +16,25 @@ describe('cloud documents', () => {
           tool('present_artifact', { title: 'B', type: 'markdown', content: 'refused' }, 'error'),
           tool('Bash', { command: 'ls' }),
           tool('present_files', { path: '/x', pane_id: 'f' }),
+          tool('present_schema', { title: 'S', pane_id: 's', records: [{ name: 'Ada' }] }),
         ],
       },
     ]);
     expect(docs.map((d) => [d.id, d.content])).toEqual([
       ['artifact:a', 'two'],
-      ['files:f', 'The agent asked you to open your Brightsy files at `/x`. The Files pane is on your Mac.'],
+      ['schema:s', '| name |\n| --- |\n| Ada |'],
     ]);
-    expect(docs[1]!.files).toEqual({ datasource: 'brightsy', path: '/x' });
   });
 
   it('shows a form’s record as fields and many records as a table', () => {
     const resource = { schema: { properties: { name: { title: 'Name' }, role: {} } } };
     expect(cloudDocOf('present_schema', { title: 'One', resource, record: { data: { name: 'Ada', role: 'a|b' } } })!.content).toBe('| Field | Value |\n| --- | --- |\n| Name | Ada |\n| role | a\\|b |');
     expect(cloudDocOf('present_schema', { title: 'Many', resource, records: [{ data: { name: 'Ada' } }, { name: 'Bo', role: 'x' }] })!.content).toBe('| Name | role |\n| --- | --- |\n| Ada |  |\n| Bo | x |');
+  });
+
+  it('is not a document when there is nothing to draw on a phone', () => {
+    expect(cloudDocOf('present_schema', { title: 'Empty' })).toBeNull();
+    expect(cloudDocOf('present_schema', { title: 'Far', datasource: 'brightsy', resource_id: 'r1' })).toBeNull();
   });
 
   it('shows cloud text and never runs it', () => {

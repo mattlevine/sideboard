@@ -179,18 +179,6 @@
   gap: 12px;
 }
 
-.cloud-doc-files {
-  display: flex;
-  flex-direction: column;
-  height: 64vh;
-  min-height: 0;
-}
-
-.cloud-doc-files > .files-pane-embedded {
-  flex: 1;
-  min-height: 0;
-}
-
 .cloud-doc-frame {
   width: 100%;
   height: 64vh;

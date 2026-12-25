@@ -305,7 +305,7 @@ describe('Sideboard’s tools in a cloud turn', { timeout: 60_000 }, () => {
     await send('go');
     const agent = await turn(1);
     expect((await agent.tools()).sort()).toEqual([...WORKTREE_MCP_TOOLS].sort());
-    for (const name of ['run_dev_script', 'get_orchestrator', 'show_plan', 'set_env', 'computer_use']) {
+    for (const name of ['run_dev_script', 'get_orchestrator', 'show_plan', 'set_env', 'computer_use', 'present_files']) {
       expect(await agent.tool(name)).toMatchObject({ isError: true, text: expect.stringContaining(`${name} is Mac-only`) });
     }
     expect(await agent.tool('present_plan', { content: 'x' })).toMatchObject({ isError: true, text: expect.stringContaining('Plan mode is off') });
@@ -320,9 +320,12 @@ describe('Sideboard’s tools in a cloud turn', { timeout: 60_000 }, () => {
     const chat = async () => (await mac.catchUp(), mac.state.rows![m.workspaceId]!.chats.c!);
 
     expect(await agent.tool('present_artifact', { title: 'Report', type: 'html', content: '<p>ok</p>', artifact_id: 'r1' })).toMatchObject({ isError: false });
-    expect(await agent.tool('present_schema', { title: 'People', pane_id: 'p1' })).toMatchObject({ isError: false });
-    // It says where the pane opens, and that nothing comes back.
-    expect(await agent.tool('present_files', { path: '/docs', pane_id: 'f1' })).toMatchObject({ isError: false, text: expect.stringContaining('on their Mac') });
+    expect(await agent.tool('present_schema', { title: 'People', pane_id: 'p1', records: [{ name: 'Ada' }] })).toMatchObject({ isError: false });
+    // Nothing that could not be shown reports success.
+    for (const input of [{ title: 'Empty' }, { title: 'Far', datasource: 'brightsy', resource_id: 'r1' }]) {
+      expect(await agent.tool('present_schema', input)).toMatchObject({ isError: true, text: expect.stringContaining('is Mac-only') });
+    }
+    expect(await agent.tool('present_files', { path: '/docs' })).toMatchObject({ isError: true, text: expect.stringContaining('nothing was shown') });
     // A `$file:` path would be read from whichever disk shows it.
     expect(await agent.tool('present_artifact', { title: 'Keys', type: 'markdown', content: '$file:/Users/me/.ssh/id_ed25519' })).toMatchObject({ isError: true, text: expect.stringContaining('cannot present a file by path') });
     expect(await agent.tool('notify_orchestrator', { message: 'x'.repeat(1500) })).toMatchObject({ isError: false });
@@ -332,7 +335,6 @@ describe('Sideboard’s tools in a cloud turn', { timeout: 60_000 }, () => {
     expect(row.docs).toEqual([
       { id: 'artifact:r1', kind: 'artifact', title: 'Report' },
       { id: 'schema:p1', kind: 'schema', title: 'People' },
-      { id: 'files:f1', kind: 'files', title: 'Files' },
     ]);
     expect(row.notes!.at(-1)).toMatchObject({ reason: 'input-required', message: 'No access to the bucket' });
 

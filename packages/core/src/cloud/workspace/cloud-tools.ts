@@ -15,7 +15,7 @@ import { askPlan, askQuestions, questionAsk, type TurnAskContext } from './turn-
  */
 
 /** The tools that work in the cloud. */
-export const CLOUD_TOOLS = ['ask_user', 'present_plan', 'present_artifact', 'present_schema', 'present_files', 'notify_orchestrator'] as const;
+export const CLOUD_TOOLS = ['ask_user', 'present_plan', 'present_artifact', 'present_schema', 'notify_orchestrator'] as const;
 
 export const MAC_ONLY_TOOLS: string[] = WORKTREE_MCP_TOOLS.filter((name) => !(CLOUD_TOOLS as readonly string[]).includes(name));
 
@@ -25,6 +25,7 @@ const NO_OTHER_CHATS = 'A cloud chat cannot reach the Mac’s other chats. Use n
 
 /** What to do instead, for the Mac-only tools that have an answer. */
 const INSTEAD: Record<string, string> = {
+  present_files: 'It opens the Files pane on the person’s account storage, which only their Mac reads, so nothing was shown. Name the folder or files in your reply, or present the content itself with present_artifact.',
   show_plan: IN_REPLY,
   wait_for_job: IN_SHELL,
   stop_job: IN_SHELL,
@@ -113,8 +114,8 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
 export function cloudDirective(harness: string): string {
   return [
     'This chat is running in your person’s cloud workspace, not on their Mac.',
-    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact, present_schema and present_files (shown on their Mac and phone; put content in the call itself, never a $file: path); and notify_orchestrator (read with the orchestrator’s next turn).',
-    'Every other Sideboard tool is Mac-only and refuses: run scripts, background jobs, other chats, schedules, follow-ups and keys.',
+    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (shown on their Mac and phone; put content in the call itself, never a $file: path or a Brightsy resource); and notify_orchestrator (read with the orchestrator’s next turn).',
+    'Every other Sideboard tool is Mac-only and refuses: the Files pane, run scripts, background jobs, other chats, schedules, follow-ups and keys.',
     'Sideboard’s GitHub, Linear and AbleTime tools are Mac-only too: use git and gh, or a connected MCP server.',
     ...(harness === 'codex'
       ? ['When you call ask_user or present_plan from exec, start the script with `// @exec: {"yield_time_ms": 3600000}` so it can wait for the person.']

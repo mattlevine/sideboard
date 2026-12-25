@@ -99,17 +99,6 @@ export const PRESENT_SCHEMA_FIELDS = {
     ),
 };
 
-export const PRESENT_FILES_DESCRIPTION = 'Open Sideboard’s Files pane to browse, upload, and pick files.';
-export const PRESENT_FILES_FIELDS = {
-  title: z.string().optional().describe('Default Files'),
-  datasource: z
-    .enum(['brightsy', 'memory'])
-    .optional()
-    .describe('brightsy (default; account storage, needs login) or memory (session demo)'),
-  path: z.string().optional().describe('Initial folder'),
-  pane_id: z.string().optional().describe('Reuse to update the same pane'),
-};
-
 /** Schema form or table. needs_decision is what puts the form on the Needs you list. */
 export function registerPresentSchemaTool(
   server: McpServer,

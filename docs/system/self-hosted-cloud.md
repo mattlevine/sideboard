@@ -4853,7 +4853,8 @@ A cloud turn can ask its person three things: a question, a permission prompt an
 |---|---|
 | `ask_user` | Works: 1 to 4 questions, waits for the answer |
 | `present_plan` | Works in Plan mode: waits for Approve or Keep planning |
-| `present_artifact`, `present_schema`, `present_files` | Work: shown on the person's devices (below). `needs_decision` waits for a signed answer |
+| `present_artifact`, `present_schema` | Work: shown on the person's devices (below). `needs_decision` waits for a signed answer. A schema pane must carry its own fields and records; one backed by Brightsy is refused as Mac-only |
+| `present_files` | **Mac-only.** Listed, and refuses, saying nothing was shown |
 | `notify_orchestrator` | Works differently: a note to the person and the Lead that wakes nothing (below) |
 | Every other tool a Mac worktree chat has (`show_plan`, `wait_for_job`, `stop_job`, the run-script tools, `get_run_log`, `get_orchestrator`, `list_peers`, `send_to_peer`, `list_env`, `set_env`, `delete_env`, schedules, follow-ups and the rest of `WORKTREE_MCP_TOOLS`) | **Mac-only.** Listed, and refuses with "`<name>` is Mac-only: it does not run in a cloud chat" and what to do instead |
 | The orchestrator's GitHub, Linear and AbleTime tools | **Mac-only**, and not listed (worktree chats do not have them). The launch directive says to use `git`, `gh` or a connected MCP server |
@@ -4862,10 +4863,10 @@ Nothing a cloud turn calls runs anything on the Mac: the tool server is in the w
 
 **What a cloud chat shows.**
 
-- **The document is the call.** Nothing is stored apart: an artifact, form or files request is the tool call in the chat's transcript, which the Mac and the phone already read from the cloud host, live while the machine runs and from the saved copy after (`cloud/cloud-docs.ts`). The journal adds `{id, kind, title}` to the chat's row (the newest 10).
+- **The document is the call.** Nothing is stored apart: an artifact or form is the tool call in the chat's transcript, which the Mac and the phone already read from the cloud host, live while the machine runs and from the saved copy after (`cloud/cloud-docs.ts`). The journal adds `{id, kind, title}` to the chat's row (the newest 10).
 - **Cloud text is shown, never run.** HTML and SVG render with no script, no network and no navigation; React shows as source; a form is read-only, as a table. A `$file:` path is refused, so no device is made to read its own disk.
 - **Where.** On the phone, a chip under the message, in cloud chats and in mirrored Mac chats. On the Mac, buttons on the workspace's row in Needs you, since there is no cloud chat pane yet (C2).
-- **Files.** `present_files` opens the Mac's own Files pane, on the person's account storage, at the folder asked for. The phone has no Files pane, for a Mac chat either, so there it names the folder. The workspace cannot reach that storage, and nothing picked or uploaded is sent back, as in a Mac chat. The tool's description and result tell the agent both.
+- **Files are Mac-only.** The Files pane browses the person's account storage, which neither the workspace nor the phone reads. The refusal tells the agent to name the folder or present the content. So a success always means something was shown.
 - **A note for the orchestrator** shows on the Mac's row and in the phone's chat (the newest 3), and reaches the Lead's next digest quoted as a cloud agent's words, not an instruction. It does not wake the Lead, start a turn or raise Needs you. That differs from a Mac chat on purpose: a wake would let cloud text start a Mac turn (**to confirm**). A chat an outside assistant started sends the Lead nothing.
 - **Limits.** The phone and the Mac need the newest pages: the Mac looks back five, and an older page needs the machine running. A message larger than a page (180 KB) is cut to fit, so a very large artifact is shown cut. The row's list and the notes need the cloud host and the workspace image updated.
 
@@ -4912,7 +4913,7 @@ A local chat and a cloud chat read the file in their own checkout (`agents/repo-
 | Operating system | macOS | Linux, no screen, no `sudo` | Stays different. Setup scripts install the rest |
 | Harnesses | Seven | Claude and Codex, pinned (2.1.347, 0.177.4; this Mac has 2.1.358 and 0.180.0) | All seven (§27, H0 to H5). Keep the pins inside what the resume test passes (F15) |
 | Sign-in | The person's | API keys | Subscription for Claude and Codex, SL2 and SL3. The others, §27 |
-| Sideboard tools, questions, plans, permission prompts | Yes | **Built (§26.1):** asks, permission prompts, plan approval, artifacts, forms and files requests, and notes for the orchestrator; the other Sideboard tools refuse as Mac-only | A chat pane with a side column on the Mac (C2) |
+| Sideboard tools, questions, plans, permission prompts | Yes | **Built (§26.1):** asks, permission prompts, plan approval, artifacts, forms, and notes for the orchestrator; the other Sideboard tools refuse as Mac-only | A chat pane with a side column on the Mac (C2) |
 | Composer: model, effort, Plan, attachments, `@` files | Yes | Text and a title | Settings travel with the record (F15); the phone's composer is F3 |
 | Attention, notifications, push with the Mac off | Yes | Asks, in Needs you (F2); no push | F9 |
 | Compaction, playbook and reminders, task brief | Yes | None | F16 |
