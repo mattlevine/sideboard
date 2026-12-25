@@ -4210,33 +4210,76 @@ The agent never works around the run with flyctl, the CLI, a vendor dashboard or
 
 ### 25.1 Files
 
-**Snapshots.** The side that leads turns its working tree into a git commit without touching HEAD, the index or the stash: a throwaway copy of the index, `git add -A`, `git write-tree`, a second commit for what is staged, and `git commit-tree` over HEAD and the previous snapshot. A ref under `refs/sideboard/mirror/` keeps it from being collected. It is never pushed to GitHub (`git push --mirror` would push it, as it pushes every ref).
+**Mechanism: git moves the difference.** The person asked for something better than uploading and downloading whole files, "like a diff syntax". This is it: git sends only new objects, and stores a changed file as a delta against the version the other side already has. In scratch repos (git 2.48, macOS):
 
-**Transfer.** A git bundle of only what the other side lacks: not what GitHub has, and not what the last acknowledged snapshot had. Unpushed commits are in it. It goes to the host over the sealed session, in chunks within §18.7's caps. The host keeps a chain per workspace; a long chain is replaced by one fresh bundle. A receiver that lacks a prerequisite (a force-pushed or deleted branch) asks for a fuller bundle.
-
-**When.** 2 seconds after the last change, at least every 10 seconds while changes continue, at the end of each turn, and on the sleep notice. **What happened in the last seconds before a lid shuts or the network drops does not arrive.** The cloud side shows "files as of 14:05".
-
-**Carried and not.**
-
-| Carried | Not carried |
+| Change | What travels |
 |---|---|
-| Tracked and untracked files that git does not ignore; deletions; the executable bit; symlinks | Anything `.gitignore` ignores: dependencies, build output, caches. The cloud builds its own with `scripts.setup` (§25.4), again when a lockfile changes |
-| Staged state and unpushed commits of the checked-out branch | The stash and other branches |
-| `.context/`, except CLI dumps and dependency folders inside it, so attachments are there | A file over 10 MB (named in the chat). A workspace whose snapshot passes 200 MB is marked **Not mirrored**, with the reason. Both numbers are proposed |
-| Env files, by their own path (§25.5) | Uncommitted Git LFS content and changes inside submodules |
-| | Running processes, databases, anything outside the checkout |
+| 3 lines in a 1 MB text file, plus a staged, an untracked and a deleted file | 859 bytes (`git diff --binary`, tracked files only: 1,001) |
+| One more line | 577 bytes |
+| 100 bytes inside a 5 MB binary | 733 bytes |
+| That binary replaced with different content | 5 MB: there is nothing to take a delta from |
+
+**Snapshot.** The side that leads turns its working tree into commits without touching HEAD, the index or the stash:
+- copy the index, **keeping its modification time**. In a 30,000-file tree a snapshot then took 0.07 s, against 1.9 s from a fresh index. Git also uses that time to catch a file changed within the same second (not reproduced here);
+- one commit for what is staged (`write-tree` on the copy), then `git add -A` and `write-tree` again for what is on disk, and `commit-tree` over HEAD, the staged commit and the previous snapshot.
+
+**The new objects go to a side store, not into the person's repository:** a bare repository of Sideboard's that reads the real one through `objects/info/alternates`. So a secret in a file nobody ignored does not enter their object database, `git push --mirror` cannot publish a snapshot, and the store can be deleted whole. It is a cache: if `git gc` in the real repo removes something it leans on, a fresh full snapshot replaces it (not tested). `saveWorktreeLeftovers` (`git/worktree-leftovers.ts`) snapshots today, but through the real index, then `git reset`: F14 shares its ref handling and not that part.
+
+**Transfer.** A git bundle of only what the other side lacks: not what GitHub has, and not what the last acknowledged snapshot had. Unpushed commits are in it.
+
+**Where it is held: the cloud host, never GitHub,** so unfinished work and stray secrets are not published. It goes over the sealed session, in chunks within §18.7's caps.
+- The host keeps a chain of bundles per workspace as sealed blobs. It runs no git and needs no GitHub token. It cannot compact thin bundles without their bases, so **the sender** replaces a long chain with one fresh bundle.
+- **A sleeping workspace is not woken.** It pulls the chain when it takes over, and applies it in order before a turn starts.
+- A receiver that lacks a prerequisite (a force-pushed or deleted branch) asks for a fuller bundle.
+- **Disk.** A Sprite host has 100 GB by default (`host-fly.ts`), billed by use. A Machine host has a 1 GB volume, which does not fit this. Bundles are small next to sessions (§25.6): the last 20 commits here, 146 files and about 11,000 changed lines, bundle to 258 KB. The worst case is the per-workspace cap times the open workspaces (200 MB × 30 = 6 GB). **Proposed:** 10 GB for the mirror on either host; when it is full, new uploads are refused and the person is told. Nothing newer is dropped silently.
+
+**When.**
+- 2 seconds after the last change, and at least every 10 seconds while changes continue. A recursive watcher covers the checkout **and its git directory** (in a worktree, outside the checkout), so a commit, a stage or a merge counts. No such watcher exists today.
+- At the end of each turn, and on reconnect.
+- On the sleep notice, as far as macOS allows.
+- A slow sweep, in case the watcher missed something.
+
+A snapshot does not take the index lock, so it does not collide with the agent's git commands. A file caught half-written is corrected by the next one; if HEAD moved during a snapshot, it is taken again. **What happened in the last seconds before a lid shuts or the network drops does not arrive.** The cloud side shows "files as of 14:05".
+
+**Direction.** Only the side that leads sends, so normally the flow is one way and flips at handover. **That is not a guarantee:** a Mac that is offline can be edited while the cloud leads. So a receiver always checks that it still holds the base, and merges if it does not.
+
+**Each case.**
+
+| Case | What happens |
+|---|---|
+| Tracked and untracked files, deletions, the executable bit, symlinks | Carried |
+| **Staged vs unstaged** | Carried, as the two commits. Tested: `git status` identical on the other side. `git add -N` marks and `skip-worktree` flags are not carried (not tested) |
+| Unpushed commits of the checked-out branch | Carried. The stash and other branches are not. The cloud clone uses `--branch` today (`checkout.ts`), which fails for a branch GitHub has not seen: F14 changes that |
+| **Merge stopped on conflicts** | Carried. `write-tree` refuses such an index, so the conflicted entries and their blobs are sent beside the trees, with `MERGE_HEAD`, `MERGE_MSG` and `MERGE_MODE`. Tested: identical status, and the merge was concluded on the other side with both parents. Cherry-pick and revert the same way (not tested) |
+| **Rebase stopped** | Carried: named files from `rebase-merge/`, `REBASE_HEAD`, the conflicted entries, the detached HEAD. Tested: identical status, and it finished on the other side. **A todo list can hold `exec`, and an added line ran on `--continue` in the test.** Coming back from the cloud, the Mac writes the list itself and accepts only `pick`, `reword`, `edit`, `squash`, `fixup` and `drop`. Anything else is held in Needs you. A bisect or `git am` in progress is named and not carried |
+| **Submodules** | Only the commit each points at travels. The workspace runs `git submodule update --init` (it does not today). A submodule with uncommitted changes or unpushed commits is **named and not mirrored** |
+| A repository inside the checkout | Git records a pointer and none of its files (tested), with only a warning. Sideboard detects it, names it, and leaves it on the Mac |
+| **Git LFS** | The snapshot holds the pointer; the content is in `.git/lfs/objects`, not the bundle. Objects GitHub lacks are sent beside the bundle by their id, under the same size limits. Neither the workspace Dockerfile nor the Sprite template installs `git-lfs` today; they must. Not tested |
+| **Large binaries** | A small change to one is a small delta. A file over 10 MB is left out of `git add`, so it is not copied into the store either, and is named; if tracked, the other side keeps the older version and is told. A workspace whose snapshot passes 200 MB is **Not mirrored**, with the reason. Both numbers are proposed |
+| Env files | Separately, by their own path (§25.5) |
+| Dependencies, build output, caches, anything ignored | Not carried. The cloud builds its own with `scripts.setup` (§25.4), again when a lockfile changes |
+| `.context/` | Carried, except CLI dumps and dependency folders inside it, so attachments are there |
+| Line endings and filters | Files travel as git would commit them. `.gitattributes` conversions can change bytes; a filter the cloud lacks is named |
+| Running processes, databases, empty folders, file times, anything outside the checkout | Not carried |
 
 A name that differs only in case is one file on the Mac and two on Linux.
 
 **Bringing the two together.** Each side remembers the last snapshot both held (the base).
 
-- **Only one side changed:** the other takes it whole. This is the normal case.
+- **Only one side changed:** the other takes it whole, moving its files from the base to the new tree (`git read-tree -m -u`, then the staged tree into the index). This is the normal case.
 - **Both changed** (the Mac worked offline while the cloud worked too): a three-way merge of the two snapshots over the base (`git merge-tree`, which needs git 2.40; this Mac has 2.48). Changes that do not collide are taken. Where the same lines changed, **the Mac's stay in the tree**, the cloud's version is saved under `.context/mirror/`, and Needs you shows the files: **Keep mine**, **Take the cloud's**, or **Ask the agent**. No conflict markers are written.
 - **Both committed:** the Mac's branch stays, the cloud's commits go to `<branch>-cloud`, and the same row says so. Neither side force-pushes (§20.4).
 - **Applying is safe to undo.** The receiver snapshots itself first, writes only paths that differ, never applies while a turn runs in that checkout, and takes a new snapshot if a file changed meanwhile.
-- **Held until the person looks:** changes the cloud made to files that run by themselves on the Mac (`.claude/`, `.codex/`, `.cursor/`, `.sideboard/`, `.conductor/`, `.mcp.json`, `.vscode/`, `.envrc`, `.husky/`, `.gitattributes`) and to env files (§26.9, T19a). Git's own hooks are not in the tree and never travel.
+- **Held until the person looks:** changes the cloud made to files that run by themselves on the Mac (`.claude/`, `.codex/`, `.cursor/`, `.sideboard/`, `.conductor/`, `.mcp.json`, `.vscode/`, `.envrc`, `.husky/`, `.gitattributes`), to env files (§26.9, T19a), and rebase steps that run commands. Git's own hooks and config are not in a snapshot and never travel.
 
-**Tested 2026-12-24** in two scratch clones: a snapshot left HEAD, index and stash unchanged; an ignored 2 MB dependency stayed out; the other clone showed an identical `git status`; two diverged snapshots merged with only the real conflict reported. The bundle for that small set of changes was 973 bytes. On this repo's clean 2,179-file tree a snapshot took 30 ms. Large trees, LFS, submodules and Linux were not tested.
+**Why not the other ways.**
+
+| | Why not |
+|---|---|
+| **Mutagen, Unison** (rsync-style, continuous) | They need a process at both ends and a live connection, so the workspace would be awake for every edit and nothing would be stored for when the Mac is off. They move files, not git's state. Mutagen's own docs advise against syncing `.git`, partly because hooks there run code. Their conflict handling stops or picks a side; it does not merge lines as git does |
+| **Plain unified diffs** | About the same size on a small edit. But untracked files must be added separately, binaries need `--binary`, a patch fails or guesses when the base differs, and there is no checked identity to acknowledge or chain |
+
+**Also tested 2026-12-24:** the real index was byte-identical after a snapshot through the side store; an ignored file stayed out; two diverged snapshots merged with only the real conflict reported. Not tested: Linux, LFS, submodule update, the watcher, `git gc` against the store.
 
 ### 25.2 Agent sessions and chat history
 
@@ -4347,7 +4390,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 - A workspace started from the phone while the Mac was off appears in the list when it returns, and the Mac builds its worktree from the mirror.
 
 **What it costs.** Compute is only the turns run while the Mac is away (§21.14: about $0.08 a working hour). Mirroring itself wakes no workspace machine.
-- **Storage on the host.** File bundles are small, holding only what GitHub does not have. Sessions are the bulk: this workspace's Claude folder is 30 MB (8 MB gzipped), and this Mac holds 2.6 GB of Claude sessions and 256 MB of Codex in all. Only open chats are mirrored; 1 to 3 GB is assumed. On a Sprite host, which is always awake, that is about $0.50 to $1.50 a month at §21.14's rates; on a Machine host $0.15 to $0.45, and its 1 GB volume must grow.
+- **Storage on the host.** File bundles are small, holding only what GitHub does not have. Sessions are the bulk: this workspace's Claude folder is 30 MB (8 MB gzipped), and this Mac holds 2.6 GB of Claude sessions and 256 MB of Codex in all. Only open chats are mirrored; 1 to 3 GB is assumed. On a Sprite host, which is always awake, that is about $0.50 to $1.50 a month at §21.14's rates; on a Machine host $0.15 to $0.45, and its 1 GB volume must grow. The proposed 10 GB limit is in §25.1.
 - **Not measured:** storage-write charges from continuous uploads (roughly $0.50 a month if each is one write), and the first upload's time.
 - **The relay carries it.** The Mac reaches the host through the relay, which Sideboard runs by default. Volume this size was not in §18.7's estimate (a few MB a day). **To decide:** accept it, or give the Mac a direct path to the host.
 
@@ -4455,7 +4498,7 @@ Kept as they were:
 | Slice | What | Check |
 |---|---|---|
 | F1 | The core runner on the workspace machine | **Built (#690)** |
-| F14 | **File mirror** (§25.1), in core: snapshot, bundle, apply, merge, held paths, undo | With two directories and no cloud: HEAD, index and stash unchanged; identical status after transfer; only real conflicts raised and the Mac's lines kept; held paths not written; ignored files never in a bundle; undo restores |
+| F14 | **File mirror** (§25.1), in core: side store, snapshot, bundle, apply, merge, held paths, undo, watcher | With two directories and no cloud: HEAD, index and stash unchanged and nothing added to the repo until applied; identical status after transfer, mid-merge and mid-rebase too; an `exec` step is not installed; only real conflicts raised and the Mac's lines kept; held paths not written; ignored files never in a bundle; oversized files, nested repos and dirty submodules named; undo restores |
 | F15 | **Session mirror** (§25.2) and the chat record: append-only upload, install, `--cd`, the fallback | With the fake model server, Claude and Codex (the others in H1 to H5): resume across paths and pinned versions both ways; a changed prefix is refused; diverged sessions are not merged; a failed resume seeds from history. Runs in CI |
 | F12 | **The mirror store on the host** and the one list (was: the offline directory) | With a fake host and the Mac stopped, the phone lists and reads every mirrored chat; a project kept on this Mac sends nothing (canary); nothing is readable on the host's disk; archive and Lock delete; with no host, nothing is sent |
 | F2 | Sideboard tools, asks, permission prompts, attention | As before: each raises Needs you and the answer continues the turn; the agent cannot answer them |
