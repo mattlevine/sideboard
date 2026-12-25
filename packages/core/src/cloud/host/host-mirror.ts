@@ -67,7 +67,7 @@ export class HostMirror {
   private known: Directory | null = null;
 
   constructor(
-    private readonly files: MirrorFiles,
+    readonly files: MirrorFiles,
     audit: AuditFn,
     private readonly now: () => number,
   ) {

@@ -4,7 +4,7 @@ import { sha256B64url, utf8 } from '../encoding.js';
 import { verifyHostStatement } from '../statements.js';
 import { revokeState, type LockResult, type RevokeState } from './client-state.js';
 import { CloudClient, CloudClientError } from './cloud-client.js';
-import { enqueue, MemorySecretSource, QueuedError, RestrictedError, sendOp } from './client-outbox.js';
+import { enqueue, MemorySecretSource, QueuedError, RestrictedError, sendOp, unsavedOp } from './client-outbox.js';
 import { makeApproval, signApproval, type ApprovalAsk, type ApprovalDecision } from '../approvals.js';
 import { parseCloudMcpPolicyChange, type CloudMcpPolicyChange } from '../mcp-item.js';
 import type { CloudHarnessId } from '../harnesses.js';
@@ -285,6 +285,29 @@ export async function workspaceOp(
     return { view: done.view, opId: item.op.opId, ...(done.outcome ? { outcome: done.outcome } : {}), ...(done.note ? { reason: done.note } : {}) };
   } catch (err) {
     if (err instanceof QueuedError) return { view: 'queued', queued: err.opId, reason: err.reason, opId: item.op.opId };
+    throw err;
+  }
+}
+
+/**
+ * Stop a cloud turn from the phone (§25.7). Not saved: a Stop the machine
+ * never got is dropped, since a stopped machine has nothing running and one
+ * arriving later would be for another turn. `unreachable` carries why.
+ */
+export async function stopCloudTurn(
+  client: CloudClient,
+  workspaceId: string,
+  chatId: string,
+  turnId: string,
+  opts: { timeoutMs?: number } = {},
+): Promise<{ view: 'applied' | 'refused' | 'unreachable'; reason?: string }> {
+  if (client.restricted) throw new RestrictedError();
+  const item = unsavedOp(client, 'stop', { chatId, turnId, wake: false }, { target: `workspace:${workspaceId}` });
+  try {
+    const done = await sendOp(client, item, opts.timeoutMs ?? 40_000);
+    return done.view === 'applied' ? { view: 'applied' } : { view: 'refused', reason: done.note ?? done.view };
+  } catch (err) {
+    if (err instanceof QueuedError) return { view: 'unreachable', reason: err.reason };
     throw err;
   }
 }

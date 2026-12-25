@@ -107,8 +107,9 @@ function finish(client: OutboxClient, item: OutboxOp, view: OpView, note: string
   return done;
 }
 
-export function enqueue(client: OutboxClient, kind: string, payload: Record<string, unknown>, opts: { opId?: string; target?: string } = {}): OutboxOp {
-  const item: OutboxOp = {
+/** An operation that is sent once and not saved: with no answer it is forgotten, never replayed. */
+export function unsavedOp(client: OutboxClient, kind: string, payload: Record<string, unknown>, opts: { opId?: string; target?: string } = {}): OutboxOp {
+  return {
     op: { opId: opts.opId ?? newOpId(), kind, target: opts.target ?? 'host', principal: client.device.publicKey, payload, createdAt: client.now() },
     transmitted: false,
     firstSentAt: null,
@@ -116,6 +117,10 @@ export function enqueue(client: OutboxClient, kind: string, payload: Record<stri
     attempts: 0,
     hostIdentity: hostOf(client),
   };
+}
+
+export function enqueue(client: OutboxClient, kind: string, payload: Record<string, unknown>, opts: { opId?: string; target?: string } = {}): OutboxOp {
+  const item = unsavedOp(client, kind, payload, opts);
   client.state.ops.push(item);
   client.save();
   return item;
@@ -295,18 +300,26 @@ export async function flushLogOutbox(
   return accepted;
 }
 
-/** Step 6: settle approvals, then send everything still queued, in order. Returns how many were answered. */
+/**
+ * Step 6: settle approvals, then send everything still queued, in order.
+ * Returns how many were answered. A workspace that cannot take one (stopped,
+ * will not wake) holds back only its own later operations; anything else that
+ * stays queued means the cloud host is not taking them, and the rest wait.
+ */
 export async function replayOutbox(client: OutboxClient, timeoutMs = 10_000): Promise<number> {
   if (client.restricted) return 0;
   await reconcileApprovals(client, timeoutMs);
   let answered = 0;
+  const stuck = new Set<string>();
   for (const item of [...client.state.ops]) {
-    if (!client.state.ops.includes(item)) continue;
+    if (!client.state.ops.includes(item) || stuck.has(item.op.target)) continue;
     try {
       await sendOp(client, item, timeoutMs);
       answered++;
     } catch (err) {
-      if (err instanceof QueuedError && err.reason !== 'approval needs reconciling' && err.reason !== PUSH_UNSETTLED) break;
+      if (!(err instanceof QueuedError) || err.reason === 'approval needs reconciling' || err.reason === PUSH_UNSETTLED) continue;
+      if (!client.role || !item.op.target.startsWith('workspace:')) break;
+      stuck.add(item.op.target);
     }
   }
   return answered;

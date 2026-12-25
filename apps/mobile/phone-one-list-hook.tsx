@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { PhoneProject } from './phone-agents';
 import { onPhoneCloudChange, phoneCloudView, sawPhoneCloudLive } from './phone-cloud';
+import type { PhoneChatRef } from './phone-cloud-chat';
 import { PhoneCloudChat } from './phone-cloud-mirror-view';
 import { offForGood } from './phone-cloud-view';
-import { isMirrorSource, listedChatIds, mergePhoneList, type PhoneLiveFrom } from './phone-one-list';
+import { isMirrorSource, listedChatIds, mergePhoneList, type ListWorktree, type PhoneLiveFrom } from './phone-one-list';
 
 /**
  * The one list for the app (phone-one-list.ts, C9): which live list is current,
- * the merge with the cloud host's view, and a mirrored chat's transcript. On no
+ * the merge with the cloud host's view, and a chat opened from the cloud (C10). On no
  * cloud host the Mac's projects pass through unchanged.
  */
 export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
@@ -19,7 +20,7 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
   const [view, setView] = useState(phoneCloudView);
   /** Where `projects` came from. Cleared when that Mac goes off: its live list is over. */
   const [from, setFrom] = useState<PhoneLiveFrom | null>(null);
-  const [open, setOpen] = useState<{ chatId: string; title: string } | null>(null);
+  const [open, setOpen] = useState<PhoneChatRef | null>(null);
   useEffect(() => {
     setView(phoneCloudView());
     return onPhoneCloudChange(() => setView(phoneCloudView()));
@@ -47,10 +48,12 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
     /** The link to the relay dropped: what the Mac last said may no longer be so. */
     dropped: () => setFrom((now) => now && { ...now, staleSince: now.staleSince ?? Date.now() }),
     lost: () => setFrom(null),
-    /** Open a mirrored chat; false for a chat the connected Mac has. */
+    /** Open a mirrored or cloud chat; false for a chat the connected Mac has. */
     open: (chatId: string): boolean => {
-      const chat = host ? merged.flatMap((p) => p.worktrees).filter((w) => w.readOnly).flatMap((w) => w.chats).find((c) => c.id === chatId) : undefined;
-      if (chat) setOpen({ chatId, title: chat.title });
+      const rows: ListWorktree[] = host ? merged.flatMap((p) => p.worktrees as ListWorktree[]).filter((w) => w.readOnly) : [];
+      const row = rows.find((w) => w.chats.some((c) => c.id === chatId));
+      const chat = row?.chats.find((c) => c.id === chatId);
+      if (row && chat) setOpen(row.cloud ? { kind: 'cloud', workspaceId: row.cloud, chatId, title: chat.title } : { kind: 'mac', chatId, title: chat.title });
       return chat !== undefined;
     },
     modal: open ? (

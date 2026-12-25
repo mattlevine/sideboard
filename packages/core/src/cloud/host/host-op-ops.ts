@@ -9,6 +9,7 @@ import { localMcpItemReason } from '../mcp-address.js';
 import { carriesGithubToken, isFlyCredential, WITHHELD_CREDENTIAL_REASON, withheldMcpReason } from '../github/credentials.js';
 import { applyCloudMcpPolicyChange, parseCloudMcpPolicyChange, parseCloudMcpServerValue } from '../mcp-item.js';
 import { adoptPushedMcpGrants } from './mcp-vault.js';
+import { holdForMac } from './host-queue.js';
 
 export const NO_WORKSPACES_REASON = 'Your cloud host has no workspaces yet. Run sideboard cloud deploy --workspaces on the Mac that deployed it.';
 
@@ -136,6 +137,14 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     return;
   }
   if (kind === 'approval') return answerCard(host, channel, row, opId, fp, payload, at);
+  if (kind === 'mac-message') {
+    const refused = holdForMac(host, row.client, opId, payload, at);
+    if (refused) return refuse(refused);
+    const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: {}, at };
+    host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
+    host.reply(channel, result(receipt));
+    return;
+  }
   if (kind === 'mac-defaults') {
     if (row.client !== host.state.owner) return refuse('only the owner Mac sets the default permissions');
     const { autonomy, at: set } = (payload ?? {}) as { autonomy?: unknown; at?: unknown };
