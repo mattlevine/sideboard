@@ -13,6 +13,7 @@ import {
   parseGitHubIssueNumber,
   updateGitHubIssue,
 } from './github-issues.js';
+import { updateIntegrationsSettings } from '../store/app-settings.js';
 
 vi.mock('../git/worktree.js', () => ({
   resolveRepoRoot: async (cwd: string) => cwd || '/tmp/repo',
@@ -421,5 +422,30 @@ describe('listGitHubIssueCommentsSince', () => {
     );
     expect(saved.path).toBe('.context/attachments/shot.png');
     expect(readFileSync(join(worktree, saved.path))).toEqual(Buffer.from([9, 8, 7]));
+  });
+
+  it('downloads with the Settings → Git PAT, not the gh login, in token mode', async () => {
+    updateIntegrationsSettings({ githubGitAuthMode: 'token', githubPat: 'ghp_settings_pat' });
+    const sent: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        sent.push((init?.headers as Record<string, string>).Authorization!);
+        return {
+          ok: true,
+          headers: { get: (name: string) => (name === 'content-type' ? 'image/png' : null) },
+          arrayBuffer: async () => new Uint8Array([1]).buffer,
+        };
+      }),
+    );
+    try {
+      await downloadGitHubIssueAttachment(
+        { url: 'https://github.com/user-attachments/assets/abc-123' },
+        { repoPath: mkdtempSync(join(tmpdir(), 'sb-gh-att-')) },
+      );
+    } finally {
+      updateIntegrationsSettings({ githubGitAuthMode: 'auto', githubPat: null });
+    }
+    expect(sent).toEqual(['Bearer ghp_settings_pat']);
   });
 });
