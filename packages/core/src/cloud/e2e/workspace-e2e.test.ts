@@ -525,8 +525,8 @@ function workspaceSuite(s5: boolean) {
       // Check 3 (docker): no route to Fly's private API. The public one is a public host like any other; no token is here.
       for (const user of ['agent', 'sideboard', 'root']) {
         expect((await as(a.name, user, 'curl -sS --max-time 5 http://_api.internal:4280/v1/apps')).code).not.toBe(0);
-        expect((await as(a.name, user, 'curl -sS --max-time 5 -o /dev/null -w "%{http_code}" http://_api.internal/v1/apps')).out).toBe('403');
       }
+      expect((await as(a.name, 'agent', 'curl -sS --max-time 5 -o /dev/null -w "%{http_code}" http://_api.internal/v1/apps')).out).toBe('403');
       results.check3 = { apiInternal4280: 'unreachable', apiInternalThroughProxy: 403 };
 
       // Check 1 (docker): no lateral movement, as agent and as root, even after A flushes its own rules.

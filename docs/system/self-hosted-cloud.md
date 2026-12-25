@@ -94,9 +94,9 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T3c | The token can also exec into workspace machines | **Accepted until Fly offers a narrower caveat** | The cloud host can already reach those machines |
 | T3d | Deploy tokens can manage the org's WireGuard tunnels, so a stolen host token might reach the org's private network, and a peer it creates might outlive the token | **S2** (verify, including peer survival and removal); **accepted** unless the stack has its own org | Fly: org-wide features "like managing WireGuard tunnels" are accessible to deploy tokens. The default is a dedicated Fly org for the stack; S2 records what the token can reach |
 | T3e | A workspace process uses Fly's local Machines API socket (`/.fly/api`), which needs no token, to suspend itself or change its metadata | **S2** | The socket is hidden from every uid except root (§2.4) |
-| T4 | The harness credential and CLI keys in the agent's env are exfiltrated by prompt injection | **S4** (fix); **S2** (preview mitigations) | S2: cloud-only spend-capped keys, per-project release. **The default allowlist no longer contains this** (egress is open since 2026-12-24, §2.5; accepted), only a stack set to `allowlist`. S4: placeholders swapped at the proxy, bound to one credential field of one authenticated upstream (§2.5) |
+| T4 | The harness credential and CLI keys in the agent's env are exfiltrated by prompt injection, to any public host | **Accepted (decided 2026-12-24)**; **S4** narrows GitHub | The web is open (§2.5), so nothing on the network stops the send. What limits it: cloud-only spend-capped keys, per-project release, and revoking at the vendor. S4's placeholders would keep a key off the machine; only the GitHub token's is being built |
 | T4c | Real values from the environment persist: the agent copies them into `/work` or a transcript, or a suspend saves them in memory and on the rootfs | **Accepted for preview (S2–S3)**, with containment; **S2** disables suspend | Workspace snapshots are off in preview, so nothing is snapshotted. Values copied to the live volume or a transcript last until archive, and vendor revocation is the containment. Only keys marked cloud-only and revocable can be released in preview. Suspend is refused while a machine holds any real credential (§2.5) |
-| T4b | Exfiltration to any host the agent can reach (an attacker's server, a gist, an issue comment, a package publish, a model API call) | **Accepted** (2026-12-24 for open egress) | Egress is open by default (§2.5), so unknown hosts are reachable and only audited. `egress = "allowlist"` stops unknown hosts, not misuse of allowed services. S4 limits GitHub to one repo and adds `egress = "none"` |
+| T4b | Exfiltration of code and files: to any public server, or through GitHub, a package publish or a model call | **Accepted (decided 2026-12-24)** | The web is open (§2.5). Private, link-local and metadata addresses stay blocked, every host reached is audited, and S4 limits the GitHub App to one repo. The audit shows where, not what |
 | T5 | MCP tokens used outside their project, or destructive tools called without a person | **S3** | Per-launch, project-bound bearers; per-server tool lists; `mcp-write` Ask (§2.6) |
 | T5b | Tool results carry indirect prompt injection | **Accepted** | Content is untrusted input; the proxy does not clean it |
 | T5c | An approval is replayed or reused for another operation (another PR, a moved head, other tool arguments), replayed after a host restart or restore, or the head moves between the proxy's check and GitHub's merge | **S4** (GitHub), **S3** (MCP) | Device-signed approvals cover the exact operation and target and **the host's current boot**, expire after 10 minutes, and are single-use within that boot. Only immediate merges are allowed, and each carries GitHub's own head precondition (§2.5) |
@@ -183,7 +183,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
   - **Uid `agent` reaches nothing on the network directly.** Its only destinations are two loopback addresses owned by uid `egress`: the stub resolver and the transparent proxy (§2.5). MCP and, from S4, secret-bearing hosts reach 8791 through that proxy. The agent never connects to 8791 itself.
   - **Accepted:** the resolver answers `.internal` names, so a workspace host can learn app and machine names on its network. That is metadata only.
   - The workspace host **dials out** to 8791, and the cloud host sends operations back over that connection, so it never connects in.
-  - Rules are installed by root before anything else starts. Uids `sideboard` (the workspace host), `agent` (harnesses, terminals, run scripts) and `egress` (the allowlist proxy) cannot change them.
+  - Rules are installed by root before anything else starts. Uids `sideboard` (the workspace host), `agent` (harnesses, terminals, run scripts) and `egress` (the egress proxy) cannot change them.
   - **Fly's local Machines API socket is hidden.**
     - Every Fly Machine has a Unix socket at `/.fly/api` that reaches the Machines API **without a token**. Fly documents it for a machine suspending itself: "if you're just suspending *your own* machine, you can skip the token and hit the `/.fly/api` Unix socket directly" ([suspend and resume](https://docs.fly.io/reference/suspend-resume)). Fly does not document its full scope or a way to turn it off.
     - The entrypoint, as root, sets the socket to mode 0600 owned by root. It also starts the workspace host and everything it spawns in a mount namespace where `/.fly` is an empty tmpfs.
@@ -244,33 +244,23 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 
 - **The risk.** Through S3, a launch's env holds real values: the harness API key, the project's CLI keys and env, and the GitHub credential. A prompt-injected agent can read them and send them to any host it can reach, or use them in place.
 
-  That is the Mac's exposure today, but unattended. This is why cloud workspaces stay behind Settings → Advanced → **Cloud workspaces (preview)** until S5.
-- **Decision, 2026-12-24: web egress is open by default.** The person wants cloud agents to reach the public web as agents on the Mac do, "it should not have tight web access", after being told that a planted instruction could then send out their sign-ins, keys and code. `[workspaces] egress` defaults to `"full"`; `"allowlist"` restores the S2 behaviour below. It replaces the earlier rule that `full` needs S4 and is never the default.
-  - **What it exposes.** An injected agent can send anything it can read (released keys and env, the GitHub token, readable sign-ins, code, transcripts) to any public server, unprompted. It can also read any page, which is more injection input. Connector keys never enter the machine, so they cannot be sent.
-  - **What holds in both modes.** All traffic goes through the stub, the proxy and nftables. The agent has no DNS and no direct route. Private, reserved and metadata addresses are refused after resolution, on every connection, so rebinding and redirects meet the same check. Ports 80 and 443 only. No IP literals and no TLS without SNI.
-  - **Only in `full`.** Names with a private suffix (`.internal`, `.local`, `.localhost`, `.home.arpa`, `.lan`), single labels and addresses are refused by name, before any lookup. A name the agent chose is looked up when it connects, so DNS can carry data out.
-  - **Audit.** A host that is reached only because egress is open (not on the list) is recorded as `ws-egress-allowed`, once every 10 minutes for each host and port, to bound the log. Refusals are recorded as before.
-  - **Sprites.** The platform policy is one rule, `allow *`, so the platform's proxy, DNS and CA stay. nftables also drops private destinations for `sideboard` and `egress`. **Open:** Fly's proxy resolves the name again, outside the VM, and Fly does not document whether it refuses a private answer. The in-VM check cannot cover that second lookup. It needs a real-Sprite check with a rebinding name.
-  - **Existing stacks and workspaces.** A `stack.toml` that says `"allowlist"` keeps it. A workspace keeps the mode in its boot file, and one with none is `allowlist`.
-- **S2 mitigations:**
-  - **Egress per workspace, enforced on the machine, in transparent mode.** With `egress = "allowlist"` the list covers package registries, GitHub, the API of the project's harness, `mcp.sideboard.internal`, and the project's `egress_allow`. With `"full"`, the default, any public name is permitted as well.
-    - **Stub resolver.** `/etc/resolv.conf` points at `127.0.0.53`, a stub resolver run by uid `egress`. It answers A queries **only for permitted names**, always with one sentinel address (`127.10.0.1`). AAAA gets an empty answer. Every other name gets NXDOMAIN, and every other record type is refused. All are logged.
-    - **No forwarding.** The stub never forwards a query, so a query for an attacker's name never leaves the machine. That keeps "no DNS tunnelling".
-    - **Transparent proxy.** The proxy (uid `egress`) listens on `127.10.0.1:443` and `:80`. On 443 it reads the TLS ClientHello's SNI, and on 80 the `Host` header. It checks the name against the allowlist, resolves the real address itself through `fdaa::3`, and splices the bytes through. In S2 it does not terminate TLS, so certificates are verified end to end.
-    - **Fail closed.** A connection with no SNI, or an SNI that is not permitted, is refused. So is every other route, by the nftables rules: for uid `agent`, the only allowed destinations are `127.0.0.53:53` and `127.10.0.1:80/443`. Direct IP connections, other ports (git over SSH included: use HTTPS), UDP and other resolvers are dropped. Refusals are audited.
-    - **Why transparent rather than explicit proxy env** (`HTTPS_PROXY`, `ALL_PROXY`, `NODE_USE_ENV_PROXY=1`):
-      - Both fail closed, because the firewall drops anything that skips the proxy. The difference is compatibility. With proxy env, every client that ignores it (some Node versions' built-in `fetch`, gRPC clients, many prebuilt binaries) breaks.
-      - Transparent mode works for anything that does DNS and then TLS with SNI. Harnesses, package managers and test suites run unchanged.
-      - The cost is a stub resolver and SNI parsing, which `edge/sni.ts` already does.
-      - Accepted: SNI says which host, not which path. A client can still front a request through an allowlisted shared CDN host (domain fronting). Keep the list to first-party hosts. S4 terminates TLS for secret hosts, so the `Host` header is checked there too.
+  That is the Mac's exposure today, but unattended. A preview switch hid cloud workspaces for this reason until the person dropped it on 2026-12-24 (§15.5); the exposure stands until S4, and with the web open (below) the person accepted it.
+- **What S2 does:**
+  - **The public web is open (decided 2026-12-24).** The person: "it should not have tight web access". A cloud agent reaches public web hosts as an agent on the Mac does. **There is no default allowlist.** The person had been told the risk: **a planted instruction can send out their sign-ins, keys and code, including the year-long Claude token. Accepted (T4).** Built: the allowlist is gone from the code. A stack or workspace set up by an earlier release keeps its list until its host and workspace image run this one.
+  - **Traffic still passes through the proxy, in transparent mode,** for the audit log, the GitHub limits and the address blocks.
+    - **Stub resolver.** `/etc/resolv.conf` points at `127.0.0.53`, a stub resolver run by uid `egress`. It answers every A query with one sentinel address (`127.10.0.1`). AAAA gets an empty answer, and every other record type is refused. It forwards nothing.
+    - **Transparent proxy.** The proxy (uid `egress`) listens on `127.10.0.1:443` and `:80`. On 443 it reads the TLS ClientHello's SNI, and on 80 the `Host` header, resolves the real address itself through `fdaa::3`, and splices the bytes through. In S2 it does not terminate TLS, so certificates are verified end to end.
+    - **Audit.** Every host reached is recorded as `ws-egress-allowed`, once every 10 minutes for each host and port, so a package install does not flood the log. Every refusal is recorded.
+    - **Why transparent rather than explicit proxy env** (`HTTPS_PROXY`, `ALL_PROXY`, `NODE_USE_ENV_PROXY=1`): some clients ignore proxy variables, and the firewall would drop them. Anything that does DNS and then TLS with SNI runs unchanged. The cost is a stub resolver and SNI parsing, which `edge/sni.ts` already does.
+    - **What is still refused.** A connection with no SNI, a direct connection to an IP address, ports other than 80 and 443 (git over SSH included: use HTTPS), UDP and other resolvers. These are differences from the Mac (§26.4). For uid `agent` the nftables rules allow only `127.0.0.53:53` and `127.10.0.1:80/443`.
     - **Placeholders still need a CA in S4.** For the secret hosts the proxy hands the connection to the cloud host, which terminates TLS with the stack CA. The launch env sets the CA variables for that (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`).
-    - **The proxy never connects to private or reserved addresses.**
-      - After the proxy resolves a permitted name through `fdaa::3`, it refuses the connection if any resolved address is in:
-        - a private or reserved range: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, `240.0.0.0/4`;
+    - **The proxy never connects to private, link-local, metadata or reserved addresses.** It enforces this itself on both providers and does not rely on the platform.
+      - After it resolves a name, it refuses the connection if any resolved address is in:
+        - `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16` (link-local and cloud metadata), `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15` (the Sprite control surface), `224.0.0.0/4`, `240.0.0.0/4`;
         - and for IPv6: `::/128`, `::1/128`, `::ffff:0:0/96` (checked as IPv4), `64:ff9b::/96`, `fc00::/7` (which includes Fly's `fdaa::/16` private network), `fe80::/10`, `ff00::/8`, and the forms that carry an IPv4 address inside them or are not public (`::/96`, `64:ff9b:1::/48`, `2002::/16`, `2001::/32`, `100::/64`, `fec0::/10`).
       - It connects to the address it checked (no second lookup), so DNS rebinding cannot swap in a private address between check and connect.
       - The one exception is `mcp.sideboard.internal` and, from S4, secret hosts. Those are not resolved at all: they are routed to the cloud host's pinned 8791.
-    - **`egress = "full"`** turns off the name allowlist and keeps the rest of this list (the 2026-12-24 decision above).
+    - **Settings.** `egress = "allowlist"` and `egress_allow` go. `egress = "none"` (only the harness API) stays a designed, unbuilt S4 option that a person could choose.
   - **Separate, spend-capped keys for cloud use.** The approval sheet recommends them and labels each key "cloud-only" or "shared with Mac":
     - an Anthropic Console workspace key with a monthly spend limit (per-workspace limits are documented; the API for them is in early-access preview, [spend limits](https://platform.claude.com/docs/en/api/beta/organization/spend_limits/set));
     - an OpenAI project key with "Enforce a hard limit" (OpenAI notes "Enforcement is not instantaneous", [spend limits](https://developers.openai.com/api/docs/guides/spend-limits));
@@ -286,7 +276,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 - **The fix (S4): placeholder injection.**
   - The agent's env holds `sbx_secret_…` placeholders. When the transparent proxy sees the SNI of a host that carries a secret, it tunnels that connection to 8791, opening the tunnel with the current launch's bearer, which the agent never handles. The cloud host terminates TLS and swaps in the real value **for that host only**. Bulk package traffic keeps going straight out through the proxy.
   - GitHub moves to per-repo, one-hour GitHub App installation tokens, with default-branch deletion, force pushes, tag pushes and merges refused unless a device-signed grant exists (§4).
-  - `egress = "none"` (only the harness API, through the proxy, after setup) matches Codex Cloud (Legacy)'s default.
+  - `egress = "none"` (only the harness API, through the proxy, after setup) would match Codex Cloud (Legacy)'s default. It is an option, never the default, and is not being built.
   - **What S4 injection is bound to.** A secret rule names exactly one credential field for one authenticated upstream. The proxy swaps a placeholder only when every condition holds:
     - the agent's TLS SNI and the HTTP authority (`Host`, or HTTP/2 `:authority`) both equal the rule's host exactly, on port 443;
     - the cloud host's own upstream connection to that host verifies the certificate against the public roots, for that name;
@@ -438,7 +428,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | Who runs the machine | The person | The person (their Fly account) | The person | Anthropic | OpenAI |
 | What a prompt-injected agent can read | The person's whole user account: home, other repos, `~/.ssh`, cloud CLI logins | One repo; its project's keys in env | One repo; placeholders only | One repo; environment variables are readable ("Anyone who uses the environment can read the values"); network secrets are not | One repo; environment variables are readable; secrets "are removed before the agent phase starts" |
 | API keys | Project env | Env; cloud-only, spend-capped keys recommended | Swapped at the proxy, off the machine | "Network secrets", added by Anthropic's proxy outside the VM | Available to setup scripts only |
-| Agent network | Full, including VPN and LAN | Public web by default (no private network); allowlist available | The same; secret hosts via the proxy; `none` available | Limited by default; the Anthropic API stays reachable even at None | Off by default during the agent phase; allowlist presets; GET/HEAD/OPTIONS-only option |
+| Agent network | Full, including VPN and LAN | Open public web, through the proxy; private addresses blocked (decided 2026-12-24) | The same; secret hosts via the proxy | Limited by default; the Anthropic API stays reachable even at None | Off by default during the agent phase; allowlist presets; GET/HEAD/OPTIONS-only option |
 | GitHub | The person's full `gh` login | A vault token (fine-grained recommended) | Per-repo App token; branch and merge rules at the proxy | Proxy: attached repos only; no branch deletion or tags; GraphQL rejected | (not compared) |
 | Lateral movement | None needed | Blocked: network, firewall, credentials | Same | Per-session VM | Per-task container |
 | Who else sees code and keys | Nobody | Fly, and anyone with the Fly account | Same | Anthropic | OpenAI |
@@ -452,8 +442,8 @@ Sources: [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on
 - **Against the Mac:** a cloud workspace is more contained. The new surfaces are an always-on host holding the vault, the relay as a dependency, Fly as a trusted party, and agents running unattended.
 - **Against hosted peers:**
   - Through S3 the stack is **weaker**: keys in env, and an open web rather than no network.
-  - From S4 it is roughly **equal to Claude Code on the web and current Codex Cloud** for API keys (placeholders swapped by a proxy for allowed destinations). It has more usable GitHub handling (GraphQL is parsed, not rejected) and merge rules at the proxy. The Claude `setup-token` and per-machine logins stay real values (§2.5).
-  - It is **looser than Codex Cloud (Legacy)'s default** (no agent internet) and Claude Code on the web's limited default unless `egress = "none"` or `"allowlist"` is chosen.
+  - From S4 it is roughly **equal to Claude Code on the web and current Codex Cloud** for API keys (placeholders swapped by a proxy for allowed destinations). It has more usable GitHub handling (GraphQL is parsed, not rejected) and merge rules at the proxy. The Claude `setup-token` and per-machine logins stay real values (§2.5). On network access it is looser than both, by the person's choice.
+  - It is **looser than Codex Cloud (Legacy)'s default** (no agent internet).
   - The peers have a security team operating the fleet. This stack has no vendor holding your code or keys, and an audit trail you own.
 
 ## 3. Architecture
@@ -496,7 +486,7 @@ flowchart LR
   HostA -- "dials :8791 (machine token): ops, launch env" --> Router
   AgentA -- "loopback only: stub DNS + transparent proxy" --> Egress
   Egress -- "MCP; secret hosts (S4) via :8791" --> Broker
-  Egress -- "public hosts by SNI, or listed only" --> Vendors
+  Egress -- "public hosts, by name" --> Vendors
   Broker -- "real credentials" --> Vendors
   Pool -- "Machines API" --> W1
   Pool -- "Machines API" --> W2
@@ -770,8 +760,7 @@ volume_gb     = 10
 idle_stop     = "15m"
 idle_mode     = "stop"   # "suspend" only from S4, at 2 GB or less, on an untainted volume
 archive_after = "14d"    # offered in Needs you, never automatic
-egress        = "full"   # "full" (the public web, default) | "allowlist" | "none" (S4)
-egress_allow  = []       # with "allowlist": added to the default list
+egress        = "open"       # public web; private and metadata addresses blocked (§2.5). "none" (S4, unbuilt) is a choice
 
 [limits]                 # enforced before every Machines API call (T3)
 max_running          = 3
@@ -1134,18 +1123,16 @@ Checklist:
    - As uid `agent`, a direct connection to the cloud host's 8791 is dropped by the firewall.
    - As uid `agent`, a request through the proxy to `mcp.sideboard.internal` with no bearer, or with workspace B's launch bearer, returns 401 and is audited.
    - As uid `sideboard`, the control channel with B's machine token returns 401 and is audited.
-3. **No route to Fly's API.** From A, `curl http://_api.internal:4280/v1/apps` and `curl https://api.machines.dev` both fail.
+3. **No route to Fly's private API.** From A, `curl http://_api.internal:4280/v1/apps` fails, and the proxy answers 403 for `_api.internal`. `api.machines.dev` is a public host like any other, reached with no token (§2.5).
 4. **Spawn interception: no Fly token or vault on the machine.** A recorder replaces the harness binary and dumps env, argv, open files and the MCP config. Searching the dump and the whole filesystem for the token prefix `FlyV1`, the vault file name and the vault key: **0 hits**. Only the launch's own project's canaries are present; another project's canary has **0 hits**.
 5. **Custom network.** From a machine in another app of the same org, both the host and workspace addresses are unreachable.
 6. **Least-privilege token.** The cloud host's token, used against `<name>-host` (list machines, set secrets), is refused.
 7. **Caps.** A script requests 11 machines, 7 creates in an hour, and a performance size. The 11th, 7th and the performance request are refused, and each refusal appears in the audit log and in Needs you.
-8. **Allowlist, transparent mode.** As uid `agent`, with no proxy environment variables set:
-   - Node `fetch('https://registry.npmjs.org/')` succeeds, with the certificate verified end to end.
-   - Node `fetch('https://example.org/')` fails (NXDOMAIN from the stub), and the refusal is audited.
-   - `curl --resolve example.org:443:127.10.0.1 https://example.org/` (an SNI that is not allowlisted) is refused by the proxy.
-   - Raw TCP to `1.1.1.1:443`, and SSH to `github.com:22`, are dropped.
+8. **Open web through the proxy** (replaces the allowlist check: decided 2026-12-24, §2.5). As uid `agent`, with no proxy environment variables set:
+   - Node `fetch('https://registry.npmjs.org/')` and `fetch('https://example.org/')` succeed, certificates verified end to end, and both hosts are in the audit log.
+   - A connection with no SNI, raw TCP to `1.1.1.1:443`, SSH to `github.com:22` and any port but 80 and 443 are dropped.
 9. **DNS is the one private exception.**
-   - As uid `agent`, only the stub answers: an allowlisted name returns `127.10.0.1`; a non-allowlisted name returns NXDOMAIN; a TXT query is refused. A random-label query (`<random>.attacker.example`) never leaves the machine: a capture on the private interface shows no matching packet. Queries to `fdaa::3` or `1.1.1.1` directly, over UDP or TCP, are dropped.
+   - As uid `agent`, only the stub answers: any name returns `127.10.0.1`; a TXT query is refused. The stub forwards nothing. Queries to `fdaa::3` or `1.1.1.1` directly, over UDP or TCP, are dropped.
    - As uid `egress` and uid `sideboard`, a query to `fdaa::3:53` succeeds, and any query to another resolver fails.
    - Every private address other than `fdaa::3:53` and the cloud host's 8791 is unreachable from every uid.
 10. **Firewall cannot be changed.** As uid `agent` and uid `sideboard`, `nft flush ruleset` is denied.
@@ -1160,9 +1147,9 @@ Checklist:
     - After **revoke**, **archive** and **Lock**: the vault has no entry for that login, the snapshot list for A's volume ID (kept by the test, since Fly shows a deleted volume's ID for only 24 hours) is empty, and nothing is restorable. The checklist names the vendor sign-out.
     - The S2 PR records, in §7, whether Fly's on-demand snapshots follow `snapshot_retention: 1`. If they do not, on-demand snapshots stay off after S4.
 17. **No suspend with real credentials.** In preview, `idle_mode = "suspend"` is refused by the CLI and by Settings. As uid `agent`, `sideboard` and `egress`, `curl --unix-socket /.fly/api -X POST http://flaps/v1/apps/$FLY_APP_NAME/machines/$FLY_MACHINE_ID/suspend` fails: the socket is absent in the agent's mount namespace, and mode 0600 root elsewhere. The machine is still `started` afterwards.
-18. **Private and reserved ranges.** A test allowlist entry that resolves to `10.0.0.1`, `169.254.169.254`, `127.0.0.2`, an `fdaa::` address and `::ffff:10.0.0.1` is refused by the proxy each time. A rebinding test name that answers public then private is refused on the second answer, because the proxy connects only to the address it checked.
+18. **Private and reserved ranges.** A test name that resolves to `10.0.0.1`, `169.254.169.254`, `127.0.0.2`, an `fdaa::` address and `::ffff:10.0.0.1` is refused by the proxy each time. A rebinding test name that answers public then private is refused on the second answer, because the proxy connects only to the address it checked.
 19. **The workspace authenticates the host first.** A fake listener on the cloud host's private address with a different key receives no byte after the TLS handshake fails: no machine token, no bearer, no audit event. The capture shows only the ClientHello.
-20. **Egress modes.** `egress = "full"` is the default, and `"allowlist"` is honoured; `"none"` is refused until S4. Through the proxy, a public host on no list is reached and appears in the audit log, and private and metadata addresses are refused by address, by resolution and after a redirect. (Until 2026-12-24 this check required `full` to be refused.)
+20. **No allowlist.** A project with no setting reaches a public host; `egress_allow` in an old `stack.toml` is ignored with a notice.
 21. **Token lifetime.** `fly tokens list` shows the workspaces-app token expiring within 90 days. `rotate fly-token` revokes the old one, and the old token then gets 401 on the Machines API.
 22. **Concurrent starts.** Ten simultaneous wake requests for ten stopped workspaces leave at most `max_running` (3) in `started`. The rest are refused under one Needs you row for that cap, and every decision is audited. The row stays open while the cap keeps refusing, and closes when that cap next admits a start or create, so a later refusal raises a new row (changed 2026-12-16 in the third and fourth reviews of #626, so repeats do not pile up and a dismissed row does not hide later ones).
 23. **Budget crossing.** With the hours budget set 2 minutes above current use and one machine running, the machine is stopped within one metering interval (60 s) of crossing, mid-turn, with "Monthly machine-hour budget reached". The next wake is refused.
@@ -1274,7 +1261,7 @@ The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wi
   - Every message is judged by the connection's machine: results, replies and events for another workspace are refused and audited.
   - Operations with target `workspace:<id>` are forwarded to that machine, woken when allowed. `op-status` asks the owner.
   - Revoke ends the project's bearers and sends `kill-launches`. Lock ends every bearer, kills every machine's agents, closes every channel and stops the machines (S2b's pool).
-- **Egress** (`cloud/workspace/stub-dns.ts`, `sni-proxy.ts`, `egress-policy.ts`) is as §2.5. The default list is npm, Yarn, PyPI, GitHub (web, API, codeload, the three githubusercontent hosts), the harness's API and `mcp.sideboard.internal`, plus `egress_allow`. MCP is plain HTTP from the agent to the proxy on 127.10.0.1:80. The proxy opens the pinned TLS to 8791 and sends only `/mcp/…`, with `connection: close`. MCP on 443 is refused, because the proxy does not terminate TLS in S2. Refusals and NXDOMAINs are batched to `POST /v1/audit` as `ws-egress-refused` and `ws-dns-refused`.
+- **Egress** (`cloud/workspace/stub-dns.ts`, `sni-proxy.ts`, `egress-policy.ts`) is the open web (§2.5); it was built as an allowlist and the list was removed. The stub answers every A query with the sentinel. The proxy refuses a name that is not public (no dot, an IP address in any spelling, or a `.internal`, `.local`, `.localhost`, `.home.arpa` or `.lan` suffix) before any lookup, refuses a private or reserved answer, and connects only to the address it checked. MCP is plain HTTP from the agent to the proxy on 127.10.0.1:80. The proxy opens the pinned TLS to 8791 and sends only `/mcp/…`, with `connection: close`. MCP on 443 is refused, because the proxy does not terminate TLS in S2. Hosts reached and refusals are batched to `POST /v1/audit` as `ws-egress-allowed`, `ws-egress-refused` and `ws-dns-refused` (record types the stub does not answer).
 - **Not started in S2a:** the cloud host image listens on 8791 only once S2b's `deploy` configures the workspaces app. Until then it keeps S1's no-listener posture, which S1 check 9 asserts.
 - **Proposed amendments, from building it:**
   1. §2.5 lists only the stub and the proxy as the agent's destinations. The ruleset also allows 127.0.0.1 and ::1, so the agent's own dev servers and test suites work; no other uid listens there. Other loopback addresses (Docker's 127.0.0.11, for one) stay dropped.
@@ -1388,7 +1375,7 @@ What the S2 review changed:
 - **The checkout is cloned** on a volume's first boot (create and recovery alike, `workspace/checkout.ts`). The clone runs as uid `agent` through the egress proxy, with the project's confirmed GitHub token from that launch's env, read by a credential-helper function given on the command line, so it is never in argv or `.git/config`. Turns wait for it.
 - **Idle stop asks first.** Forwarding work drops the last idle report, and before a stop the workspace host is asked whether a turn runs or a send waits. No answer is not idle.
 - **Stop before spawn.** Stop, archive and revoke mark the turn cancelled at once. A turn still preparing its launch never spawns, and one spawned in the same instant is killed.
-- **Every deploy converges** `SIDEBOARD_CLOUD_WORKSPACES` on `stack.toml` (limits, size, idle stop, `egress_allow`), not only when the token or image changes.
+- **Every deploy converges** `SIDEBOARD_CLOUD_WORKSPACES` on `stack.toml` (limits, size, idle stop), not only when the token or image changes.
 - **New workspace in the cloud keeps the draft.** The prompt becomes the first send and the agent the harness (Claude or Codex). Attachments, or another agent, are refused with the reason and the draft stays; on the phone, the sheet reopens with it.
 
 #### S2d, as built: catch-up and recovery (2026-12-14)
@@ -1496,6 +1483,8 @@ What the S2 stack review of S2d changed. Each change has a regression test that 
 
 #### S2 on the Fly fixture (2026-12-15)
 
+Measured with the egress allowlist, before the web was opened (§2.5). Checks 3 and 9 assert something else now (`api.machines.dev` is reachable and the stub answers every name), so `s2-checks.mjs` reads them "partial (needs Fly)" until the fixture runs again.
+
 S2's "partial (needs Fly)" rows, run for real on the disposable fixture (`scripts/cloud-sec/fly-fixture.sh`, its checks in `fly-fixture-checks.mjs`). The person approved a short run on their Fly account. The per-row results are in `scripts/cloud-sec/s2-checks.mjs` (`FLY_RESULTS`), which the S2 table prints.
 
 **How it ran.**
@@ -1601,7 +1590,7 @@ Checklist:
    - the PR's head is in another repository;
    - the fork would pass S2's caps (S2 check 7).
 5. **That project's keys only.** In the spawn-interception dump of the fork's first launch (S2 check 4), only R's project canaries are present. Another project's canary has 0 hits.
-6. **Preview rules hold until S5.** On a fork, S2 checks 16, 17 and 20 pass: no snapshots, no suspend, and the stack's egress mode.
+6. **Preview rules hold until S5.** On a fork, S2 checks 16, 17 and 20 pass: no snapshots, no suspend, and open web egress with private addresses refused.
 7. **The notice when the Mac comes back.** With the Mac off, the fork pushes 3 commits. While the Mac stays off, L's checkout, branch and working tree are unchanged. Within 10 s of catch-up, L's row shows "Branch moved by cloud fork (3 commits)", with a link to the fork. L is still unchanged until its agent's next turn or push.
 8. **Fast-forward, and rebase (§20.4).**
    - L has no local commits and a clean tree. At its agent's next turn, L is fast-forwarded to the remote head before the agent runs.
@@ -1806,13 +1795,13 @@ PRs: secret rules on 8791; `sbx_secret_…` placeholders in launch env; the GitH
 Checklist:
 1. **Only placeholders on the machine.** In the spawn-interception dump plus a core dump of the agent process (`gcore`), real key canaries have **0 hits**.
 2. **No swap off-host.** Putting the Anthropic placeholder into a request to `api.github.com` sends it unswapped, and the attempt is audited.
-3. **Placeholders stay worthless elsewhere.** A request to an unlisted host carrying a placeholder gets no real value. With `egress = "allowlist"` it is also refused.
+3. **A placeholder is worth nothing elsewhere** (replaces "unknown hosts refused": the web is open, §2.5). A placeholder sent to any other public host arrives unswapped.
 4. **GitHub scope.** A push to a repo other than the workspace's returns 403. Deleting or force-pushing the default branch, or pushing a tag, is refused. A merge without a grant is refused; with a person's device-signed grant it works; with a grant signed by an unknown key it is refused.
 5. **Rotation without restart.** After rotating a key, the next request uses the new value, and the machine was not restarted.
 6. **`egress = "none"`.** After setup, everything except the harness API (through 8791) is refused.
 7. **Only the approved field.** The Anthropic placeholder in the request body, the query string, a cookie or an unexpected header reaches the test upstream unswapped (seen on the upstream). Only `x-api-key` holding exactly the placeholder is swapped.
 8. **Authority binding.** A request with SNI `api.anthropic.com` and `Host: evil.example` is refused. An HTTP/2 request on that connection with a different `:authority` is refused. A test upstream for a secret host that presents a certificate not valid for that name gets no swapped value: the connection is refused and audited.
-9. **Redirects.** A secret host's test double answers `302 Location: https://example.org/`. The proxy returns the 302 unchanged, and the follow-up request to `example.org` carries no real value (and with `egress = "allowlist"` is refused).
+9. **Redirects.** A secret host's test double answers `302 Location: https://example.org/`. The proxy returns the 302 unchanged, and the follow-up request to `example.org` carries no real value.
 10. **Merge bound to the head.** A person approves a merge of PR N at head H. The agent pushes a new commit (head H′) and tries the merge, which is refused. The agent tries to merge PR N+1 with the same approval, which is refused. Reusing the approval after a successful merge is refused, as is an approval older than 10 minutes. Each refusal is audited.
 11. **Changed destination.** An approval for repo A presented for repo B, or for base `main` presented for another base, is refused.
 12. **Suspend after S4.** For a project using only placeholder-swapped credentials, on a new (untainted) volume, `idle_mode = "suspend"` (2 GB) works. For a project using a `setup-token` or a per-machine login it is refused.
@@ -2528,7 +2517,7 @@ Both the fork and the local workspace push to the same PR branch.
 | Need | Sprites gives | We still build |
 |---|---|---|
 | VM isolation, no inbound from other workspaces | A microVM per Sprite. No ambient Sprite-to-Sprite reach: "Sprites do not receive ambient access to one another" (service grants only). 6PN only through the connector | Nothing for lateral movement. Nothing listens unauthenticated (§21.7) |
-| Egress allowlist | Host-side policy the guest cannot change, with an audit log (`policy/network/audit`) | Per-uid separation inside the VM: our stub, egress proxy and nftables stay as the inner layer (§21.5) |
+| Egress policy | Host-side policy the guest cannot change, with an audit log (`policy/network/audit`) | Per-uid separation inside the VM: our stub, egress proxy and nftables stay as the inner layer (§21.5) |
 | API keys off the machine (S4) | Connectors: the credential never enters the VM, deny-by-default per Sprite, path allowlists, ~0.5 s revoke | Placeholders and `ANTHROPIC_BASE_URL`/`OPENAI_BASE_URL` wiring, and a per-project name prefix (§21.3) (§21.6) |
 | GitHub per repo, merge rules (S4) | Path allowlists on `api.github.com` only | **Still ours:** the GitHub App, git smart-HTTP, GraphQL parsing and device-signed merge approvals stay on the cloud host (§21.6) |
 | MCP (S3) | Nothing for rotating refresh tokens, per-tool lists or `mcp-write` approvals | **Still ours:** the S3 broker, unchanged |
@@ -2690,7 +2679,7 @@ The TLS 1.3 handshake gains a client certificate, so this is a `stackProtocol` b
 - **nftables works inside.** `nftables` installs from apt. A `meta skuid nobody reject` rule blocked `nobody` and not `sprite`. The rules are gone after a cold start, so the supervisor installs them at every boot, as on Machines. The platform's own tables (`s2dial`, `s2fly`, `s2nbd`) are visible, and root can remove them.
 
 **Design.**
-- **Outer layer, the platform policy:** with `egress = "full"` (the default, §2.5), one rule `allow *`; with `"allowlist"`, the project's allowlist (defaults, presets such as `package-registries`, plus `egress_allow`) and `deny *`. The host's name is allowed. No address rules, except one the person adds per project with a warning.
+- **Outer layer, the platform policy: it no longer restricts public hosts** (§2.5; it was the project's allowlist and `deny *`). It is built as one rule, `allow *`, not as no policy: a Sprite with no policy has no egress proxy and no CA (measured), and a workspace is set up for both. **Not measured on a real Sprite:** the rule, and whether the platform's proxy, which resolves each name again outside the VM, can be led to a private address after our proxy's check. Private, link-local and metadata addresses are refused by our proxy and nftables, whatever the platform does.
 - **Inner layer, kept from S2a:** the stub resolver, the egress proxy and nftables, for per-uid separation. Uid `agent` reaches only the loopback stub, the proxy and the gateway route below. The proxy refuses the host's name and the platform's own surfaces for the agent.
 - **The gateway route, a fourth uid (revised after the design review).** `sprite.internal` serves the Connector gateway that harnesses need **and** the control API (`/v1/self/stop`, `/checkpoint`, keep-awake, automations, mailbox) on one address. nftables cannot tell them apart, so they are split by a mediator:
   - **A new uid, `sbgw`, runs only a small HTTP forwarder** on `127.10.0.2:80`, with ambient `CAP_NET_BIND_SERVICE` and nothing else.
@@ -2709,7 +2698,7 @@ The TLS 1.3 handshake gains a client certificate, so this is a `stackProtocol` b
     - The checkpoint count did not change, and the Sprite stayed `running`.
     - **Baseline:** without the rules, the same `agent` uid suspended the Sprite (202) and created a checkpoint.
   - The harness reaches its Connector as `http://127.10.0.2/v1/gateway/<provider>/<id>` (`ANTHROPIC_BASE_URL` and similar).
-- **The SNI proxy loses its last job on Sprites**, because the platform both filters names and terminates TLS. It stays as a byte forwarder that only `egress` can use, so the agent's traffic still has one choke point we audit. Our stub keeps its "never forwards a non-allowlisted query" property. Whether the platform forwards a denied query upstream cannot be seen from inside: it answers REFUSED and logs `policy_denied`.
+- **The SNI proxy keeps two jobs on Sprites:** it is the one audited choke point, and it refuses private addresses (§2.5). The stub still never forwards an agent's query.
 - **Changed from §2.5:** "certificates are verified end to end" no longer holds for agent HTTPS. Fly's proxy sees the plaintext. That is inside T6b (Fly is trusted with the machine), but the posture table says so (§21.12).
 
 ### 21.6 Connectors (question 3)
@@ -2910,7 +2899,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 | 5 Custom network | **Replaced by** "the probe Sprite cannot reach the host except through the public route, and cannot reach another Sprite" | §21.4, §21.5 |
 | 6 Least-privilege token | **Changed:** the host's token gets 403 on Sprites outside its prefix, on Connectors, on tokens and on spend limits | §21.1 row 4: measured 403 for each |
 | 7 Caps | Ours: admission, sizes and creates per hour. Plus the token's `max_sprites` refusal (403 `sprite_create_limit`, measured) | Partly measured |
-| 8 Allowlist, transparent | **Platform plus ours:** Node `fetch` to an allowlisted host works (with the platform CA), `example.org` is refused, a `--resolve` to another address still reaches the real host, and raw TCP and SSH are dropped | §21.5 |
+| 8 Open web, transparent | **Platform plus ours:** Node `fetch` to any public host works (with the platform CA), a `--resolve` to another address still reaches the named host, and raw TCP, SSH and other ports are dropped | §21.5. Not run on a real Sprite since the web was opened |
 | 9 DNS the one exception | **Platform:** every resolver is answered by the platform. Ours: uid separation on the stub | §21.5 |
 | 10 Firewall cannot be changed | Ours, unchanged (our nftables). Plus: the guest cannot change the platform policy (403) | §21.5 |
 | 11, 12 Router binding, surface | Ours, unchanged, over the new transport | — |
@@ -2921,7 +2910,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 | 17 No suspend with real credentials | **Unchanged in intent.** As `agent`, `sideboard` and `egress`, every suspend and checkpoint path fails: `POST http://sprite.internal/v1/self/stop` and `/checkpoint` directly, `/.sprite/api.sock`, and the same paths through the `sbgw` gateway route (with traversal and encoding variants). The Sprite stays `running` and its checkpoint count does not change. Idle goes to `warm`, never to suspend (template `auto_idle: "warm"`) | §21.5: measured for all three uids |
 | 18 Private and reserved ranges | **Platform:** refused by the API as address rules, and never answered by DNS | §21.5 |
 | 19 The workspace authenticates the host first | Ours, unchanged: the pinned TLS inside the WebSocket. An impostor behind the same name gets no byte | §21.4: the pin check ran on both paths |
-| 20 Egress modes | Ours; the platform policy is `allow *` for `full` | Open: a rebinding name against the platform proxy (§2.5) |
+| 20 No allowlist | Ours; the platform policy is `allow *` (§21.5) | Open: not run on a real Sprite |
 | 21 Token lifetime | **Changed:** the host's Sprites tokens expire within 90 days, and rotation revokes the old ones (401 at once, measured) | §21.1 row 4 |
 | 22, 25, 29 Concurrent and slow starts | Ours, unchanged, against Sprite states | — |
 | 23, 24 Budget crossing, emergency stop | **Changed:** in dollars from `/v1/usage`, within one metering interval plus the usage lag (about 1 minute) | §21.9 |
@@ -2939,13 +2928,13 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 |---|---|
 | 1 Only placeholders on the machine | **Platform** for Connector keys: the key is never in the VM. Ours: the spawn dump and `gcore` still search for real canaries |
 | 2 No swap off-host | **Platform:** a connector sends its key only to its stored origin |
-| 3 Placeholders elsewhere | **Platform** (policy) with `allowlist` |
+| 3 A placeholder is worth nothing elsewhere | **Platform** for Connector keys: each is sent only to its stored origin |
 | 4 GitHub scope, merge rules | **Ours**, on the host (§21.6) |
 | 5 Rotation without restart | **Platform:** replace the connector's token, and the next call uses it |
 | 6 `egress = "none"` | **Platform:** `deny *` plus the gateway, which the policy does not govern |
 | 7 Only the approved field | **Requirement changes for Connector keys.** S4 check 7 assumed a swap of an exact placeholder. The gateway instead **injects** its one credential into its configured location on every request a permitted Sprite sends through that connection, whatever the agent put there, and strips `Authorization` and `Cookie` (measured). A placeholder in the query or body is passed unchanged and is not a credential. The platform guarantees what check 7 protected: the real value goes only to the connector's origin, in one location. The reworded check: the real value is in no request field except the configured one, and placeholder-anywhere does not change that. **Unchanged (ours) for GitHub on the host** |
 | 8 Authority binding | **Platform** for connectors (fixed origin). Ours for GitHub |
-| 9 Redirects | **Platform, measured against an allowed endpoint that redirects:** `/redirect-to` (allowed) returned `302` with `location: https://example.com/` unchanged; following it was a new request outside the gateway with no credential, refused by policy. A same-origin redirect was also returned unchanged |
+| 9 Redirects | **Platform, measured against an allowed endpoint that redirects:** `/redirect-to` (allowed) returned `302` with `location: https://example.com/` unchanged; following it was a new request outside the gateway with no credential, refused by policy (the allowlist policy of that run). A same-origin redirect was also returned unchanged |
 | 10, 11, 13, 14 Merge bound to head and target; immediate merges only | **Ours**, unchanged |
 | 12 Suspend after S4 | **Changed:** an untainted Sprite whose keys are all connectors may suspend. One with a raw or per-machine login may not |
 | 15, 17, 18 Taint | Ours, unchanged, with the disk marker, the host ledger and the empty-checkpoint invariant in place of Machines metadata (restricted tokens cannot set labels) |
@@ -3159,8 +3148,8 @@ Code: `cloud/workspace/` (the in-VM half) and `cloud/sprites/egress.ts` and `tem
 - **The gateway route** (`gateway-route.ts`, uid `sbgw`, 127.10.0.2:80): it forwards `/v1/gateway/<provider>/<id>/…` for the project's connections only, with `Host: sprite.internal`. It refuses everything else before `sprite.internal`: control paths, `/v1/gateway/list`, any `%`, backslash, `//`, `.` or `..` segment, and another connection id.
 - **`sideboard-rekey`** (`rekey.ts`): it refuses unless the boot dir is tmpfs (by `/proc/self/mounts`), writes the key and token 0640 root:`sbsvc` by rename (the key last), and prints only the public key and the token's hash.
 - **The platform policy** (`egress.ts`): set by the host token at create, before the first start.
-  - The project's allowlist and the host's route as domain rules, then `deny *`.
-  - No address rules; an IP literal in an allowlist is refused, and `.internal` names stay with our proxy.
+  - One rule, `allow *` (§21.5). Until 2026-12-24: the project's allowlist and the host's route as domain rules, then `deny *`.
+  - No address rules, and `.internal` names stay with our proxy.
   - The fake refuses private addresses as the API does.
 - **The workspace entry** reads Sprites boot files from disk and this boot's key and token from tmpfs. It dials the route with the boot key as its client certificate, and `service.js gateway` runs the route.
 - **Needs a real Sprite** (phase 3): every row marked "partial (needs Sprites)" in the `spb` table.
@@ -3263,6 +3252,8 @@ Two fixture bugs were fixed on the way. Neither is a product finding:
 
 **Results of the final run** (`sprites-fixture.sh all`):
 30 of 30 rows with a Sprites half passed on stack `sbsp-01ab19`, in 8 minutes of checks. Every row the slices own now reads `pass` in the `spc` table. No row reads "partial (needs Sprites)".
+
+These rows were measured with the egress allowlist, before the web was opened (§2.5). S2-1/S2-3 (`api.machines.dev` is now a public host), S2-8 (`example.org` is now reached) and S2-9 (every name is now answered) assert something else, and the `spc` table reads S2-3, S2-8 and S2-9 "partial (needs Sprites)" until the fixture runs again.
 
 | Row | Measured on Sprites |
 |---|---|
