@@ -7,6 +7,7 @@ import { WorkspaceRouter, type MachineRecord, type RouterHost } from './host/rou
 import { newMachineToken, signLease, verifyLease } from './host/launch-bearers.js';
 import { fetchLaunchEnv, openControl, pinnedRequest, postAudit, proxiedHeaders, type HostTarget } from './workspace/host-link.js';
 import { STACK_PROTOCOL, FIXED_SURFACE, ROUTES } from './workspace/wire.js';
+import { EgressAudit } from './workspace/egress-audit.js';
 import { testBroker } from './testing/test-broker.js';
 import type { Admission } from './host/host-admission.js';
 
@@ -19,7 +20,7 @@ import type { Admission } from './host/host-admission.js';
 
 type Audit = { event: string; data: Record<string, unknown> };
 
-function harness(opts: { admission?: Admission } = {}) {
+function harness(opts: { admission?: Admission; now?: () => number } = {}) {
   const identity = generateSigningKeyPair();
   const audit: Audit[] = [];
   const a = newMachineToken();
@@ -30,7 +31,7 @@ function harness(opts: { admission?: Admission } = {}) {
   ]);
   const host: RouterHost = {
     identity,
-    now: Date.now,
+    now: opts.now ?? Date.now,
     audit: (event, data) => audit.push({ event, data }),
     admission: () => opts.admission ?? { allow: true },
     machineByTokenHash: (h) => machines.get(h) ?? null,
@@ -50,7 +51,7 @@ afterEach(async () => {
   for (const c of cleanup.splice(0)) await c();
 });
 
-async function up(opts: { admission?: Admission } = {}) {
+async function up(opts: { admission?: Admission; now?: () => number } = {}) {
   const h = harness(opts);
   const { port } = await h.router.listen({ port: 0, host: '127.0.0.1' });
   cleanup.push(() => h.router.close());
@@ -97,6 +98,41 @@ describe('8791 router', () => {
     const tagged = h.audit.find((e) => e.event === 'ws-egress-refused')!;
     expect(tagged.data).toMatchObject({ host: 'example.org', machine: 'm-a', workspace: 'ws_aaaaaaaaaa' });
   });
+
+  it('rate limits one machine’s audit flood, and every record is delivered or counted exactly', async () => {
+    let now = Date.now();
+    const h = await up({ now: () => now });
+    const proxy = new EgressAudit((batch) => postAudit(h.target, h.a.token, batch));
+    // JSON escapes these names to six bytes a character, so the flood also overfills the proxy's queue.
+    const flood = (from: number, to: number) => {
+      for (let i = from; i < to; i++) proxy.dns({ name: `${i}`.padEnd(200, '\0'), type: 1, answer: 'nxdomain' });
+    };
+    const written = () => h.audit.filter((e) => e.event === 'ws-dns-refused' && e.data.machine === 'm-a');
+    flood(0, 10_000);
+    await proxy.flush();
+    expect(written().length).toBeGreaterThan(1900);
+    expect(written().length).toBeLessThanOrEqual(2000);
+    const atLimit = written().length;
+    await proxy.flush();
+    expect(written()).toHaveLength(atLimit);
+    // The budget is the machine's own, and a refused batch writes nothing.
+    expect(await postAudit(h.target, h.b.token, [{ event: 'dns-refused', data: { name: 'other.invalid' } }])).toBe(200);
+    expect(h.audit.filter((e) => e.event === 'router-refused')).toEqual([]);
+    flood(10_000, 11_000);
+    // Two seconds, the proxy's timer, buys 120 records: two batches, three with what was left over.
+    now += 2000;
+    await proxy.flush();
+    expect(written().length - atLimit).toBeLessThanOrEqual(150);
+    expect(written().length).toBeGreaterThan(atLimit);
+    for (let tick = 0; tick < 100; tick++) {
+      now += 2000;
+      await proxy.flush();
+    }
+    const lost = h.audit.filter((e) => e.event === 'ws-egress-audit-overflow').reduce((n, e) => n + (e.data.dropped as number), 0);
+    expect(lost).toBeGreaterThan(5000);
+    expect(new Set(written().map((e) => e.data.name)).size).toBe(written().length);
+    expect(written().length + lost).toBe(11_000);
+  }, 30_000);
 
   it('binds launch env and the control channel to the connection’s machine (S2 check 11)', async () => {
     const h = await up();

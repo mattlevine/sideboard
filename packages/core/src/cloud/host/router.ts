@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
+import { TokenBuckets } from '../../mcp/http/rate-limit.js';
 import { identityCertificate, peerIdentityKey } from '../identity-tls.js';
 import type { Admission } from './host-admission.js';
 import { LaunchBearers, machineTokenHash } from './launch-bearers.js';
@@ -83,6 +84,14 @@ const JSON_MS = 30_000;
 /** How long a request may take to arrive: a large `git push` through the GitHub proxy. */
 const REQUEST_MS = 15 * 60_000;
 const MAX_AUDIT_EVENTS = 50;
+/**
+ * The records one machine may add to the audit log: a burst of 2,000, then 60 a second. Past it the
+ * router answers 429, and the machine's proxy holds what it can and counts the rest (egress-audit.ts).
+ * At this rate a full proxy queue of typical records drains within the default 15-minute idle stop,
+ * which would lose what is left. It slows the log's growth; it does not bound its total.
+ */
+const AUDIT_BURST = 2000;
+const AUDIT_PER_MINUTE = 60 * 60;
 const AUDIT_EVENT = /^[a-z][a-z0-9-]{0,39}$/;
 
 function normalizeAddress(addr: string | undefined | null): string {
@@ -198,6 +207,7 @@ export class WorkspaceRouter {
   private readonly controls = new Map<string, ControlConnection>();
   /** Sockets an upgrade took over: the HTTP server no longer tracks them, so close() ends them itself. */
   private readonly upgraded = new Set<Duplex>();
+  private readonly auditBudget = new TokenBuckets(AUDIT_PER_MINUTE, AUDIT_BURST);
 
   constructor(private readonly host: RouterHost) {
     this.bearers = new LaunchBearers(() => host.now());
@@ -372,6 +382,12 @@ export class WorkspaceRouter {
     }
     const events = Array.isArray((body as { events?: unknown })?.events) ? (body as { events: unknown[] }).events : null;
     if (!events || events.length > MAX_AUDIT_EVENTS) return this.refuse(res, 400, 'events must be a list of at most 50', { route: 'audit', machine: machine.machineId });
+    const wait = this.auditBudget.take(machine.machineId, this.host.now(), events.length);
+    if (wait > 0) {
+      // Not audited: a flood must not grow the log through its own refusals. The proxy retries the batch.
+      res.setHeader('retry-after', String(wait));
+      return send(res, 429, { error: 'audit rate limit' });
+    }
     let accepted = 0;
     for (const raw of events) {
       const e = raw as { event?: unknown; data?: unknown };
