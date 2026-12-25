@@ -147,6 +147,29 @@ describe('set_env / delete_env ask the person, for every agent', () => {
     expect(stored().SIDEBOARD_APPLE_ID).toBe('me@example.com');
   });
 
+  it('refuses a write that would fail before asking, so an Allow is never for nothing', async () => {
+    const repo = join(dir, 'sideboard');
+    mkdirSync(repo, { recursive: true });
+    writeFileSync(
+      join(dir, 'workspaces.json'),
+      JSON.stringify([{ path: repo, name: 'sideboard', addedAt: '2026-01-01T00:00:00.000Z' }]),
+    );
+    const chat = { agent: 'claude' as const, sourceType: 'branch' as const, autonomy: 'default' as const, planMode: false };
+    for (const args of [
+      // An account key carrying a project's prefix.
+      { key: 'SIDEBOARD_TOKEN', value: 'x', scope: 'account' },
+      { key: 'not a key', value: 'x', scope: 'account' },
+      { key: 'bad-name', value: 'x', scope: 'project', repoPath: repo },
+    ]) {
+      const r = await callAs(chat, 'set_env', args);
+      expect(r.asked, JSON.stringify(args)).toHaveLength(0);
+      expect(r.isError).toBe(true);
+    }
+    const del = await callAs(chat, 'delete_env', { key: 'not a key', scope: 'account' });
+    expect(del.asked).toHaveLength(0);
+    expect(del.isError).toBe(true);
+  });
+
   it('refuses when it cannot tell which chat to ask, or no desktop is running to ask', async () => {
     const chat = { id: 'chat-1', agent: 'opencode', sourceType: 'branch', autonomy: 'default', planMode: false } as Thread;
     for (const deps of [{ env: {} }, { env: { SIDEBOARD_THREAD_ID: 'chat-1' }, readThread: () => chat }]) {

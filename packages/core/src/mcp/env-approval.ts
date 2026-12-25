@@ -84,10 +84,10 @@ export async function askEnvChange(
     call = (method, params) => client!.call(method, params);
   }
   const prompt = envChangePrompt(change);
+  let onAbort = (): void => {};
   const stopped = new Promise<{ behavior: 'deny'; message: string }>((done) => {
-    deps.signal?.addEventListener('abort', () => done({ behavior: 'deny', message: 'The call was cancelled.' }), {
-      once: true,
-    });
+    onAbort = () => done({ behavior: 'deny', message: 'The call was cancelled.' });
+    deps.signal?.addEventListener('abort', onAbort, { once: true });
   });
   try {
     const answer = await Promise.race([
@@ -111,6 +111,7 @@ export async function askEnvChange(
     ]);
     return answer.behavior === 'allow' ? { allowed: true } : { allowed: false, message: answer.message };
   } finally {
+    deps.signal?.removeEventListener('abort', onAbort);
     // Closing the socket takes the prompt down when the call was cancelled.
     client?.close?.();
   }

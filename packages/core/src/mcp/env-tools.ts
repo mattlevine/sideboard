@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   assertEnvKey,
+  checkEnvWrite,
   deleteEnvVar,
   listEnvKeys,
   projectEnvPrefix,
@@ -29,9 +30,18 @@ async function projectFor(repoPath?: string): Promise<{ name: string; prefix: st
 
 export const ENV_MCP_TOOLS = ['list_env', 'set_env', 'delete_env'] as const;
 
-/** Ask first, naming the key as it will be stored. Null when allowed; else the refusal. */
-async function refusal(change: EnvChange, project: { prefix: string } | null, deps: EnvApprovalDeps) {
-  const key = project ? qualifyProjectEnvKey(project.prefix, change.key) : assertEnvKey(change.key);
+/**
+ * Ask first, naming the key as it will be stored. A write that would fail
+ * throws before the ask: the person never allows a change that is not made.
+ * Null when allowed; else the refusal.
+ */
+async function refusal(change: EnvChange, project: { name: string; prefix: string } | null, deps: EnvApprovalDeps) {
+  const key =
+    change.tool === 'set_env'
+      ? checkEnvWrite({ key: change.key, value: change.value ?? '', scope: change.scope, projectName: project?.name }).key
+      : project
+        ? qualifyProjectEnvKey(project.prefix, change.key)
+        : assertEnvKey(change.key);
   const verdict = await askEnvChange({ ...change, key }, deps);
   return verdict.allowed ? null : text({ ok: false, key, scope: change.scope, error: verdict.message }, true);
 }

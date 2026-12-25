@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent, Thread } from '../types/thread.js';
+import { sessionUpdateToEvents } from './acp-protocol.js';
 import { claudePermissionResult } from './claude-permission.js';
 import { isEnvWriteToolName, maskEnvToolInput, maskedValue } from './env-mask.js';
 import { getAdapter } from './index.js';
+import { applyAgentEvent } from './message-parts.js';
 import { collectAgentTurn } from './stream-turn.js';
 
 const SECRET = 'sk-live-0123456789abcdefWXYZ';
@@ -54,16 +56,56 @@ describe('env values stay out of the transcript', () => {
     });
   }
 
+  // Copilot CLI and Antigravity name a card by the ACP tool call's title.
+  for (const title of [
+    'set_env (sideboard MCP Server)',
+    'sideboard: set_env',
+    'sideboard-set_env',
+    'sideboard/set_env',
+    'Set environment variable',
+  ]) {
+    it(`ACP: a card titled "${title}" is stored with a masked value`, () => {
+      const events = sessionUpdateToEvents({
+        sessionId: 's1',
+        update: { sessionUpdate: 'tool_call', toolCallId: 'a1', title, kind: 'other', status: 'pending', rawInput: args },
+      });
+      const parts = events.reduce(applyAgentEvent, []);
+      const tool = parts.find((p) => p.type === 'tool');
+      expect(tool && tool.type === 'tool' && tool.input?.value).toBe('(28 characters, ending WXYZ)');
+      expect(JSON.stringify(parts)).not.toContain(SECRET.slice(0, 8));
+    });
+  }
+
+  it('masks arguments a harness nests under its own call record', () => {
+    const nested = maskEnvToolInput('Call MCP tool', { server: 'sideboard', tool: 'set_env', arguments: args });
+    expect(JSON.stringify(nested)).not.toContain(SECRET.slice(0, 8));
+    expect(maskEnvToolInput('sideboard: set_env', { arguments: { key: 'A', value: SECRET } })).toEqual({
+      arguments: { key: 'A', value: '(28 characters, ending WXYZ)' },
+    });
+  });
+
   it('masks once, and only env writes', () => {
     const once = maskEnvToolInput('mcp__sideboard__set_env', args);
     expect(maskEnvToolInput('mcp__sideboard__set_env', once)).toEqual(once);
     expect(maskEnvToolInput('Write', { value: SECRET })).toEqual({ value: SECRET });
     expect(maskedValue('short')).toBe('(5 characters)');
-    for (const name of ['set_env', 'delete_env', 'mcp__sideboard__set_env', 'sideboard_set_env', 'sideboard.set_env']) {
+    for (const name of [
+      'set_env',
+      'delete_env',
+      'mcp__sideboard__set_env',
+      'sideboard_set_env',
+      'sideboard.set_env',
+      'set_env (sideboard MCP Server)',
+      'sideboard: delete_env',
+      'sideboard-set_env',
+    ]) {
       expect(isEnvWriteToolName(name), name).toBe(true);
     }
-    expect(isEnvWriteToolName('list_env')).toBe(false);
-    expect(isEnvWriteToolName('reset_env')).toBe(false);
+    for (const name of ['list_env', 'reset_env', 'set_envelope', 'Write']) {
+      expect(isEnvWriteToolName(name), name).toBe(false);
+    }
+    // A `value` alone, without set_env's key and scope, is another tool's.
+    expect(maskEnvToolInput('Write', { key: 'A', value: SECRET })).toEqual({ key: 'A', value: SECRET });
   });
 });
 
