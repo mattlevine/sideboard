@@ -90,6 +90,12 @@ export async function destroyWorkspaceOf(pool: WorkspacePoolManager, workspaceId
 export async function recreateWorkspaceOf(pool: WorkspacePoolManager, workspaceId: string): Promise<{ workspaceId: string; machineId: string } | null> {
   const row = pool.host.machines.byWorkspace(workspaceId);
   if (!row) return null;
+  // A row from before H0 does not say which harness its chats ran, and a guess would bring a Codex workspace back as Claude.
+  // Nothing is destroyed: the machine, if it still runs, keeps its work, and the person is told by the audit and the caller's null.
+  if (!row.harness) {
+    pool.host.audit('workspace-recreate-refused', { workspace: workspaceId, reason: 'the workspace does not record its harness' });
+    return null;
+  }
   if (row.machineId) {
     try {
       await pool.destroyMachine(row.machineId);
@@ -101,7 +107,7 @@ export async function recreateWorkspaceOf(pool: WorkspacePoolManager, workspaceI
   if (row.volumeId) await pool.fly.destroyVolume(pool.config.app, row.volumeId).catch(() => {});
   pool.host.machines.remove(workspaceId);
   pool.host.audit('workspace-recreating', { workspace: workspaceId, oldMachine: row.machineId, oldVolume: row.volumeId });
-  const done = await pool.create(`re_${toB64url(randomBytes(16))}`.slice(0, 22), { project: row.project, repo: row.repo, branch: row.branch, title: row.title, harness: row.harness ?? 'claude' }, {
+  const done = await pool.create(`re_${toB64url(randomBytes(16))}`.slice(0, 22), { project: row.project, repo: row.repo, branch: row.branch, title: row.title, harness: row.harness }, {
     // The mode it ran with (a row from before modes were stored ran with the default), not one chosen again.
     autonomy: row.autonomy ?? 'default',
   });

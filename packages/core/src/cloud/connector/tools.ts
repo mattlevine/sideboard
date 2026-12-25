@@ -1,4 +1,4 @@
-import { cloudHarnessRefusal, isCloudHarnessId, type CloudHarnessId } from '../harnesses.js';
+import { CLOUD_HARNESS_IDS, cloudHarnessRefusal, isCloudHarnessId, type CloudHarnessId } from '../harnesses.js';
 import type { CloudScope } from './policy.js';
 
 /**
@@ -122,7 +122,7 @@ export const CLOUD_TOOLS: readonly ToolDef[] = [
     annotations: write,
     description: 'Create a cloud workspace for a repository in one of this connector’s projects. Then send it work with send_to_chat.',
     inputSchema: obj(
-      { project: s('A project id from read_board'), repo: s('owner/name on GitHub'), branch: s('Branch to work on'), title: s('Short title'), harness: { type: 'string', enum: ['claude', 'codex'] } },
+      { project: s('A project id from read_board'), repo: s('owner/name on GitHub'), branch: s('Branch to work on'), title: s('Short title'), harness: { type: 'string', enum: [...CLOUD_HARNESS_IDS] } },
       ['repo', 'title'],
     ),
   },

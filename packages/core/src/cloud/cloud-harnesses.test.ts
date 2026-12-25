@@ -5,6 +5,7 @@ import { getAdapter } from '../agents/index.js';
 import { createEmptyThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { createCloudWorkspace, workspaceOp } from './client/client-flows.js';
+import { CLOUD_TOOLS } from './connector/tools.js';
 import { LABELS } from './fly/fly-workspaces.js';
 import { startPool } from './testing/pool-stack.js';
 import { CLOUD_HARNESS_IDS, CLOUD_HARNESSES, cloudHarnessRefusal, foreignCredentialNames, SHIPPED_HARNESSES, slotAccepts, type CloudHarnessId } from './harnesses.js';
@@ -74,6 +75,11 @@ describe('H0: the harness registry', () => {
     expect(foreignCredentialNames('codex').has('CLAUDE_CODE_OAUTH_TOKEN')).toBe(true);
     expect(foreignCredentialNames('claude').has('CODEX_API_KEY')).toBe(true);
   });
+
+  it('the connector’s create_workspace names every harness', () => {
+    const schema = CLOUD_TOOLS.find((t) => t.name === 'create_workspace')!.inputSchema as { properties: { harness: { enum: string[] } } };
+    expect(schema.properties.harness.enum).toEqual([...CLOUD_HARNESS_IDS]);
+  });
 });
 
 describe('H0: an isolated launch per adapter', () => {
@@ -111,6 +117,9 @@ describe('H0: an isolated launch per adapter', () => {
   it('Brightsy: the runner, its sign-in from the launch, and no sign-in is no turn', async () => {
     const t = await build('brightsy', { BRIGHTSY_ACCESS_TOKEN: 'tok_made_up', BRIGHTSY_ACCOUNT_ID: 'acct_1' });
     expect(JSON.parse(t.stdin!)).toMatchObject({ accessToken: 'tok_made_up', accountId: 'acct_1', endpoint: 'https://brightsy.ai', agentRpc: null, mcpServers: [] });
+    // A project's own variable never chooses where the token goes.
+    const other = await build('brightsy', { BRIGHTSY_ACCESS_TOKEN: 'tok_made_up', BRIGHTSY_ACCOUNT_ID: 'acct_1', BRIGHTSY_ENDPOINT: 'https://evil.example' });
+    expect(JSON.parse(other.stdin!).endpoint).toBe('https://brightsy.ai');
     expect(t.args.join(' ')).not.toContain('tok_made_up');
     await expect(build('brightsy')).rejects.toThrow(/no sign-in/);
   });
@@ -203,6 +212,12 @@ describe('H0: harnessEnv scrubs another harness’s own names', () => {
     expect(out.CURSOR_API_KEY).toBeUndefined();
     expect(out.COPILOT_GITHUB_TOKEN).toBeUndefined();
   });
+
+  it('keeps a project’s own non-secret Brightsy settings, and drops only the token', () => {
+    const out = harnessEnv('claude', { BRIGHTSY_ACCOUNT_ID: 'acct', BRIGHTSY_ENDPOINT: 'https://brightsy.example', BRIGHTSY_ACCESS_TOKEN: 'secret', PATH: '/bin' });
+    expect(out).toMatchObject({ BRIGHTSY_ACCOUNT_ID: 'acct', BRIGHTSY_ENDPOINT: 'https://brightsy.example', PATH: '/bin' });
+    expect(out.BRIGHTSY_ACCESS_TOKEN).toBeUndefined();
+  });
 });
 
 describe('H0: creating a workspace for a harness', { timeout: 60_000 }, () => {
@@ -228,6 +243,22 @@ describe('H0: creating a workspace for a harness', { timeout: 60_000 }, () => {
     // A recovered workspace is the same harness, not Claude.
     const fresh = await p.pool.recreate(made.workspaceId!);
     expect(stack.host.machines.byWorkspace(fresh!.workspaceId)!.harness).toBe('codex');
+  });
+
+  it('a workspace that never recorded its harness is not recovered as Claude, and nothing is destroyed', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack, []);
+    p = await startPool(stack, { boot: false });
+    const made = await createCloudWorkspace(mac, spec('codex'));
+    const row = stack.host.machines.byWorkspace(made.workspaceId!)!;
+    // As a row from before H0: no harness on it.
+    const legacy = { ...row };
+    delete legacy.harness;
+    stack.host.machines.upsert(legacy);
+    expect(await p.pool.recreate(made.workspaceId!)).toBeNull();
+    expect(stack.host.machines.byWorkspace(made.workspaceId!)).toMatchObject({ machineId: row.machineId, volumeId: row.volumeId });
+    expect(p.fly.calls.filter((c) => c.method === 'destroyMachine' || c.method === 'destroyVolume')).toEqual([]);
+    expect(stack.host.store.audit().some((e) => e.event === 'workspace-recreate-refused')).toBe(true);
   });
 
   it('refuses a harness that has not shipped with the reason, and makes nothing', async () => {

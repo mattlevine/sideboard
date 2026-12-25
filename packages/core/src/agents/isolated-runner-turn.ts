@@ -88,7 +88,8 @@ export function isolatedBrightsyTurn(thread: Thread, input: AgentTurnInput, laun
   const req: BrightsyTurnRequest = {
     cwd: thread.worktreePath,
     threadId: thread.id,
-    endpoint: launch.env.BRIGHTSY_ENDPOINT || 'https://brightsy.ai',
+    // Fixed: a project's variable must not choose where the access token is sent. A team's own endpoint is H5's.
+    endpoint: 'https://brightsy.ai',
     accountId,
     accessToken,
     agentId: target.type === 'agent' ? target.id : 'default',
