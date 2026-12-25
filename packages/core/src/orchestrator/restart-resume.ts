@@ -52,6 +52,16 @@ function recordPath(): string {
 }
 
 /**
+ * The turn has put a question, plan or decision to the person. A continue would
+ * carry on without the answer, and the queued item would hide the question.
+ * Permission prompts are not this: they die with the app, so the turn asks again.
+ */
+function waitsOnPerson(thread: Thread): boolean {
+  const source = thread.agentBlock?.source;
+  return source === 'ask_user' || source === 'plan' || source === 'decision';
+}
+
+/**
  * Chats whose turn is in this process, so a restart ends it. A turn another
  * process runs survives, and a queued chat starts by itself after relaunch.
  */
@@ -61,7 +71,8 @@ export function workingChats(host: TurnHost): Thread[] {
     (t) =>
       t.status === 'running' &&
       !t.externalHost &&
-      (activeTurns.has(t.id) || startingTurns.has(t.id)),
+      // While a turn prepares, the mark is from the question its request may be answering.
+      (startingTurns.has(t.id) || (activeTurns.has(t.id) && !waitsOnPerson(t))),
   );
 }
 
@@ -134,6 +145,7 @@ async function queueInterrupted(
     if (otherPid && (!ownBubble || isPidAlive(thread.agentPid ?? 0))) return false;
 
     const undelivered = otherPid ? undefined : request;
+    if (!undelivered && waitsOnPerson(thread)) return false; // asked after the click
     const last = thread.messages.at(-1);
     // Its bubble is already in the transcript: do not add a second one.
     if (undelivered && last?.role === 'user' && last.text === undelivered.prompt) {

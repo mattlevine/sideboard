@@ -12,6 +12,7 @@ import {
 } from '../store/thread-store.js';
 import { writeCrashStop, writeStoppedStatus } from './stop-reason.js';
 import { buildQueuedWake } from './queued-wake.js';
+import { latestPendingPlanQuestions } from '../plan/ask-user.js';
 import { isPidAlive, Orchestrator } from './orchestrator.js';
 import {
   queueRestartResume,
@@ -237,6 +238,43 @@ describe('restart resume', () => {
     expect(turns.map(([id]) => id).sort()).toEqual([queued.id, lead.id].sort());
   });
 
+  describe('a turn that has asked the person', () => {
+    const asked = () => ({
+      source: 'ask_user' as const,
+      reason: 'Which database?',
+      at: new Date().toISOString(),
+      questionSignature: 'db',
+      questions: [{ question: 'Which database?', options: [{ label: 'SQLite' }] }],
+    });
+    /** What the composer, and a phone answer relayed to this Mac, look for. */
+    const pending = (id: string) => {
+      const t = readThread(id)!;
+      return latestPendingPlanQuestions({
+        messages: t.messages,
+        agentBlock: t.agentBlock,
+        status: t.status,
+        userReplied: t.queue.length > 0,
+      });
+    };
+
+    it.each(['before', 'after'] as const)(
+      'is left waiting for the answer when it asked %s the click',
+      async (when) => {
+        const chat = seed(`asking-${when}`, 'running');
+        if (when === 'before') updateThread(chat.id, { agentBlock: asked() });
+        const old = before(chat);
+        expect(workingChats(old)).toHaveLength(when === 'before' ? 0 : 1);
+        recordRestartResume(old);
+        if (when === 'after') updateThread(chat.id, { agentBlock: asked() });
+
+        expect(await relaunch()).toEqual([]);
+        await settle();
+        expect(turns).toEqual([]);
+        expect(pending(chat.id)).not.toBeNull();
+      },
+    );
+  });
+
   describe('a turn whose agent had not started', () => {
     const file: ThreadAttachment = { id: 'a1', name: 'notes.txt', kind: 'file', content: 'the notes' };
     const ask = 'Fix the login bug';
@@ -244,7 +282,9 @@ describe('restart resume', () => {
 
     /** A real turn in the old app, held in preparation or at the agent spawn. */
     async function held(at: 'preparation' | 'spawn') {
-      const chat = seed(`held-${at}`, 'idle');
+      const chat = seed(`held-${at}`, 'idle', {
+        agentBlock: { source: 'ask_user', reason: 'Which bug?', at: new Date().toISOString() },
+      });
       const old = new Orchestrator();
       const spawned = vi
         .spyOn(internals(old), 'spawnTurn')
