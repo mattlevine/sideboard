@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_CODE_VERSION, CODEX_VERSION, HARNESS_INSTALL_STEP, HARNESS_PREFIX } from './harness-pins.js';
+import { BRIGHTSY_VERSION, CLAUDE_CODE_VERSION, CODEX_VERSION, COPILOT_VERSION, CURSOR_SDK_VERSION, HARNESS_INSTALL_STEP, HARNESS_PREFIX, OPENCODE_VERSION } from './harness-pins.js';
+import { CLOUD_HARNESS_IDS } from './harnesses.js';
 import { hostSetupScript } from './sprites/host-sprite.js';
 import { bundleDigest, templateSetupScript } from './sprites/template-setup.js';
 import { EXEC_ARG_MAX } from './testing/fake-sprites.js';
@@ -14,8 +15,19 @@ import { EXEC_ARG_MAX } from './testing/fake-sprites.js';
 const bundle = { path: '/tmp/sideboard-workspace.tgz', sha256: bundleDigest(Buffer.from('b')) };
 const dockerfile = (app: string) => readFileSync(fileURLToPath(new URL(`../../../../apps/${app}/Dockerfile`, import.meta.url)), 'utf8');
 
+/** Each pinned CLI, how its stand-in prints its version, and the name the install's failure gives it. */
+const REPORTS = {
+  claude: (v: string) => `${v} (Claude Code)`,
+  codex: (v: string) => `codex-cli ${v}`,
+  opencode: (v: string) => v,
+  copilot: (v: string) => `GitHub Copilot CLI ${v}.\nRun 'copilot update' to check for updates.`,
+  brightsy: (v: string) => v,
+} as const;
+const PINS = { claude: CLAUDE_CODE_VERSION, codex: CODEX_VERSION, opencode: OPENCODE_VERSION, copilot: COPILOT_VERSION, brightsy: BRIGHTSY_VERSION, '@cursor/sdk': CURSOR_SDK_VERSION };
+type Versions = Record<keyof typeof PINS, string>;
+
 /** The install step run for real, against a stand-in npm that "installs" CLIs reporting `versions`. */
-function install(versions: { claude: string; codex: string }) {
+function install(versions: Versions) {
   const dir = mkdtempSync(join(tmpdir(), 'harness-pins-'));
   try {
     const bin = join(dir, 'bin');
@@ -26,13 +38,16 @@ function install(versions: { claude: string; codex: string }) {
       writeFileSync(path, `#!/bin/sh\n${body}\n`);
       chmodSync(path, 0o755);
     };
-    exe(join(bin, 'node'), 'exit 0');
+    // The real node, behind a file of its own, so `dirname $(readlink -f node)` finds the stand-in npm beside it.
+    exe(join(bin, 'node'), `exec "${process.execPath}" "$@"`);
+    // What npm "installs": a copy of each CLI's stand-in, which prints what that CLI prints for --version.
+    mkdirSync(join(dir, 'stubs'));
+    for (const tool of Object.keys(REPORTS) as (keyof typeof REPORTS)[]) exe(join(dir, 'stubs', tool), `cat <<'EOF_VERSION'\n${REPORTS[tool](versions[tool])}\nEOF_VERSION`);
     exe(
       join(bin, 'npm'),
       `echo "$@" > "${dir}/npm-args"
-printf '#!/bin/sh\\necho "${versions.claude} (Claude Code)"\\n' > "${prefix}/bin/claude"
-printf '#!/bin/sh\\necho "codex-cli ${versions.codex}"\\n' > "${prefix}/bin/codex"
-chmod 0755 "${prefix}/bin/claude" "${prefix}/bin/codex"`,
+cp ${dir}/stubs/* "${prefix}/bin/"
+mkdir -p "${prefix}/lib/node_modules/@cursor/sdk" && echo '{"version":"${versions['@cursor/sdk']}"}' > "${prefix}/lib/node_modules/@cursor/sdk/package.json"`,
     );
     const script = `set -eu\n${HARNESS_INSTALL_STEP.replaceAll(HARNESS_PREFIX, prefix).replaceAll('/usr/local/bin', bin).replaceAll('/tmp/harness-install.log', join(dir, 'log'))}`;
     const r = spawnSync('sh', ['-c', script], { encoding: 'utf8' });
@@ -42,18 +57,36 @@ chmod 0755 "${prefix}/bin/claude" "${prefix}/bin/codex"`,
   }
 }
 
-describe('SL0: pinned harness CLIs', () => {
-  it('the Sprites template and the host Sprite setup install the pins and stop unless both report them', () => {
+describe('SL0 and H0: pinned harness CLIs', () => {
+  it('the Sprites template and the host Sprite setup install the pins and stop unless every CLI reports its own', () => {
     expect(templateSetupScript(bundle)).toContain(HARNESS_INSTALL_STEP);
     expect(hostSetupScript(bundle)).toContain(HARNESS_INSTALL_STEP);
-    const ok = install({ claude: CLAUDE_CODE_VERSION, codex: CODEX_VERSION });
+    const ok = install({ ...PINS });
     expect(ok).toMatchObject({ status: 0 });
-    expect(ok.args).toContain(`@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION}`);
-    expect(install({ claude: '2.1.286', codex: CODEX_VERSION })).toMatchObject({ status: 1, stderr: expect.stringContaining(`claude is not ${CLAUDE_CODE_VERSION}`) });
-    expect(install({ claude: CLAUDE_CODE_VERSION, codex: '0.159.2' })).toMatchObject({ status: 1, stderr: expect.stringContaining(`codex is not ${CODEX_VERSION}`) });
+    for (const [pkg, version] of [
+      ['@anthropic-ai/claude-code', CLAUDE_CODE_VERSION],
+      ['@openai/codex', CODEX_VERSION],
+      ['opencode-ai', OPENCODE_VERSION],
+      ['@github/copilot', COPILOT_VERSION],
+      ['@brightsy/cli', BRIGHTSY_VERSION],
+      ['@cursor/sdk', CURSOR_SDK_VERSION],
+    ]) {
+      expect(ok.args, pkg).toContain(`${pkg}@${version}`);
+    }
+    // One wrong version stops the setup, and the message names the CLI.
+    for (const tool of Object.keys(PINS) as (keyof typeof PINS)[]) {
+      const bad = install({ ...PINS, [tool]: '0.0.1' });
+      expect(bad, tool).toMatchObject({ status: 1, stderr: expect.stringContaining(`${tool} is not ${PINS[tool]}`) });
+    }
   });
 
-  it('the template script still fits in one exec argument', () => {
+  it('every harness the registry names has a pin here or says why not', () => {
+    // Antigravity is the one without a pin: its installer is a script that updates itself (harness-pins.ts).
+    const pinned = new Set(['claude', 'codex', 'opencode', 'copilot', 'brightsy', 'cursor']);
+    for (const id of CLOUD_HARNESS_IDS) expect(pinned.has(id) || id === 'antigravity', id).toBe(true);
+  });
+
+it('the template script still fits in one exec argument', () => {
     expect(Buffer.byteLength(templateSetupScript(bundle))).toBeLessThanOrEqual(EXEC_ARG_MAX);
   });
 
@@ -62,7 +95,11 @@ describe('SL0: pinned harness CLIs', () => {
       const file = dockerfile(app);
       expect(file, app).toContain(`ARG CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION}\n`);
       expect(file, app).toContain(`ARG CODEX_VERSION=${CODEX_VERSION}\n`);
-      expect(file, app).toContain('npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}"');
+      expect(file, app).toContain(`ARG OPENCODE_VERSION=${OPENCODE_VERSION}\n`);
+      expect(file, app).toContain(`ARG COPILOT_VERSION=${COPILOT_VERSION}\n`);
+      expect(file, app).toContain(`ARG BRIGHTSY_VERSION=${BRIGHTSY_VERSION}\n`);
+      expect(file, app).toContain(`ARG CURSOR_SDK_VERSION=${CURSOR_SDK_VERSION}\n`);
+      expect(file, app).toContain('npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" "opencode-ai@${OPENCODE_VERSION}" "@github/copilot@${COPILOT_VERSION}" "@brightsy/cli@${BRIGHTSY_VERSION}" "@cursor/sdk@${CURSOR_SDK_VERSION}"');
     }
   });
 });

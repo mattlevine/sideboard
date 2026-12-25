@@ -18,6 +18,7 @@ import { packagedCursorRuntimeDir } from './packaged-runtime.js';
 import { registeredMcpLaunchForThread } from './registered-mcp.js';
 import { normalizeTurnInput, type AgentTurnInput } from './turn-input.js';
 import { permissionMode, type TurnCommand } from './types.js';
+import { isolatedBrightsyTurn } from './isolated-runner-turn.js';
 
 function entryDir(): string {
   const cjsDir = typeof __dirname !== 'undefined' ? __dirname : '';
@@ -96,6 +97,7 @@ async function brightsyTurnMcpServers(
 
 /** The command for one turn: the runner, with the request on its stdin. */
 export async function buildBrightsyTurn(thread: Thread, input: string | AgentTurnInput): Promise<TurnCommand> {
+  if (typeof input !== 'string' && input.isolated) return isolatedBrightsyTurn(thread, input, input.isolated);
   const turn = normalizeTurnInput(input);
   const target = decodeBrightsyTarget(thread.model);
   const auth = await brightsyAccessToken(target.accountId);

@@ -24,6 +24,10 @@ FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:c88745c2d38bc82b
 ARG HARNESSES=1
 ARG CLAUDE_CODE_VERSION=2.1.347
 ARG CODEX_VERSION=0.177.4
+ARG OPENCODE_VERSION=1.19.6
+ARG COPILOT_VERSION=1.0.129
+ARG BRIGHTSY_VERSION=0.1.12
+ARG CURSOR_SDK_VERSION=1.7.0
 ENV NODE_ENV=production
 ENV SIDEBOARD_CLOUD_DATA_DIR=/data
 RUN groupadd --system --gid 10001 sideboard \
@@ -39,7 +43,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends sudo \
  && useradd --system --uid 10004 --gid connector --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin connector \
  && printf '%s\n' 'Defaults!/usr/local/bin/sideboard-connector-launch closefrom_override' 'Defaults!/usr/local/bin/sideboard-connector-launch !requiretty' 'sideboard ALL=(root) NOPASSWD: /usr/local/bin/sideboard-connector-launch ""' > /etc/sudoers.d/sideboard-connector \
  && chmod 0440 /etc/sudoers.d/sideboard-connector && visudo -cf /etc/sudoers.d/sideboard-connector
-RUN if [ "$HARNESSES" = "1" ]; then npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" && npm cache clean --force; fi
+RUN if [ "$HARNESSES" = "1" ]; then npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" "opencode-ai@${OPENCODE_VERSION}" "@github/copilot@${COPILOT_VERSION}" "@brightsy/cli@${BRIGHTSY_VERSION}" "@cursor/sdk@${CURSOR_SDK_VERSION}" && npm cache clean --force; fi
 # The host never runs a package manager, so none ships (docs/system/dependency-security.md).
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg

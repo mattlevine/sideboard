@@ -10,7 +10,8 @@ import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
-import { addGithubPlaceholder, isGithubCredential } from '../github/credentials.js';
+import { addGithubPlaceholder } from '../github/credentials.js';
+import { releasableItems, slotOwnerOf } from './launch-release.js';
 import { isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -43,7 +44,6 @@ export type WorkspaceDeps = {
   leaseIssued?: (machineId: string, untilMs: number) => void; // Sprites (§21.9): renew the platform's hold with each lease, never a withheld one
 };
 
-const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/;
 const EVENT_KINDS = new Set<WorkspaceEvent['kind']>(['row', 'turn', 'ask', 'ask-resolved', 'pr', 'plan', 'owner', 'send', 'archived']);
 const MAX_EVENT_BODY = 4096;
 
@@ -117,18 +117,8 @@ export class HostWorkspaces {
     applyWorkspaceEntry(this.rows, entry);
   }
 
-  /**
-   * The values one launch may have now: the project's (and shared) env, CLI and harness keys, not revoked, never a
-   * GitHub credential (S4), and in preview only those confirmed as cloud-only on S2b's approval sheet (§2.5 condition 1).
-   */
-  private releasable(row: WorkspaceRow): { env: Record<string, string>; withheld: string[] } {
-    const items = (this.host.store.vault().items as VaultItem[]).filter((i) => i.project === row.project || i.project === '');
-    const revoked = new Set(this.host.state.revoked);
-    const envItems = items.filter((i) => (i.kind === 'env' || i.kind === 'cli' || i.kind === 'harness') && !revoked.has(`${i.id}@${i.version}`));
-    const ok = (i: VaultItem) => !isGithubCredential(i.name, i.value) && (!this.deps.preview || (i.cloudOnly && i.cloudOnlyConfirmed === true));
-    const env: Record<string, string> = {};
-    for (const item of envItems) if (ok(item) && ENV_NAME.test(item.name)) env[item.name] = item.value;
-    return { env, withheld: envItems.filter((i) => !ok(i)).map((i) => i.name) };
+  private releasable(row: WorkspaceRow, owner: string | null): { env: Record<string, string>; withheld: string[] } {
+    return releasableItems(this.host.store.vault().items as VaultItem[], row, owner, new Set(this.host.state.revoked), this.deps.preview);
   }
 
   /** Bumped by every revoke: a launch that began before it is cancelled, whatever it awaited meanwhile. */
@@ -142,8 +132,14 @@ export class HostWorkspaces {
     if (row.state === 'archived' || row.state === 'quarantined') return { refused: `workspace is ${row.state}` };
     // Ids the broker signs into mcp-write approvals (§19.1 R5).
     if (!MCP_ID.test(row.workspaceId) || !MCP_ID.test(launchId)) return { refused: 'workspace or launch id is not a valid MCP id' };
+    const slot = slotOwnerOf(row, req);
+    if ('refused' in slot) {
+      host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: 'the launch names another harness than the workspace’s', asked: String(req.harness).slice(0, 40) });
+      return slot;
+    }
+    const slotOwner = slot.owner;
     const epoch = this.revokeEpoch;
-    const planned = this.releasable(row);
+    const planned = this.releasable(row, slotOwner);
     if (Object.keys(planned.env).length > 0) {
       // §7 write before deliver: root's marker (reported at this boot), the Fly metadata, and the ledger, all before the first raw value.
       if (this.markers.get(machine.machineId) !== 'present') {
@@ -174,7 +170,7 @@ export class HostWorkspaces {
       return { refused: reason };
     }
     // Only names the taint was written for, and only those still releasable now.
-    const now = this.releasable(row);
+    const now = this.releasable(row, slotOwner);
     const env: Record<string, string> = {};
     for (const name of Object.keys(planned.env)) if (name in now.env) env[name] = now.env[name]!;
     const names = addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));

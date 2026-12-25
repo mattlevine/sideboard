@@ -1,3 +1,4 @@
+import type { CloudHarnessId } from '../harnesses.js';
 import { ledgerFind } from '../host-ledger.js';
 import type { Autonomy } from '../../types/thread.js';
 import type { FlyMachineState } from '../fly/fly-api.js';
@@ -56,7 +57,7 @@ export type PoolConfig = {
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
-export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex' | 'command'; size?: string; pr?: number; autonomy?: Autonomy };
+export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy };
 
 /** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
 type Reservation = PersistedReservation;
@@ -96,7 +97,7 @@ export class WorkspacePoolManager {
     readonly fly: WorkspaceFlyApi,
     readonly config: PoolConfig,
     readonly limits: PoolLimits,
-    readonly opts: { meterMs?: number; readyTimeoutMs?: number; startTimeoutS?: number; now?: () => number; adopt?: AdoptList | null } = {},
+    readonly opts: { /** Tests: the harnesses that may be created; the shipped ones when unset. */ enabledHarnesses?: ReadonlySet<CloudHarnessId>; meterMs?: number; readyTimeoutMs?: number; startTimeoutS?: number; now?: () => number; adopt?: AdoptList | null } = {},
   ) {
     this.now = opts.now ?? (() => host.now());
     this.stateFile = new PoolStateFile(host.store.dir);

@@ -1,3 +1,4 @@
+import { cloudHarnessRefusal, isCloudHarnessId, type CloudHarnessId } from '../harnesses.js';
 import type { CloudScope } from './policy.js';
 
 /**
@@ -74,7 +75,7 @@ export interface CloudToolAccess {
   /** Host cards an assistant raised (merge, archive) that are still open, for this grant. */
   hostAsks(): { askId: string; workspaceId: string; kind: 'merge' | 'archive'; createdAt: number }[];
   wait(ws: WorkspaceView, chatId: string, timeoutMs: number, signal: AbortSignal): Promise<TurnStatus>;
-  create(spec: { project: string; repo: string; branch: string; title: string; harness: 'claude' | 'codex' }, signal: AbortSignal): Promise<{ id: string; status: WorkspaceStatus } | ToolFailure>;
+  create(spec: { project: string; repo: string; branch: string; title: string; harness: CloudHarnessId }, signal: AbortSignal): Promise<{ id: string; status: WorkspaceStatus } | ToolFailure>;
   send(ws: WorkspaceView, chatId: string, text: string, signal: AbortSignal): Promise<Receipt>;
   stop(ws: WorkspaceView, chatId: string, signal: AbortSignal): Promise<Receipt>;
   askMerge(ws: WorkspaceView, target: { pr: number; base: string; headSha: string; method: 'merge' | 'squash' | 'rebase' }): { askId: string } | ToolFailure;
@@ -86,7 +87,7 @@ export const TOOL_ERRORS = {
   not_found: 'Not found.',
   invalid: 'Invalid arguments.',
   create_cap: 'This assistant reached its daily limit of new cloud workspaces. Send work to an existing workspace, or ask the person to raise the limit in Settings → Cloud → Assistants.',
-  create_refused: 'The cloud host did not create the workspace (a limit, or the budget). Ask the person to check Settings → Cloud.',
+  create_refused: 'The cloud host did not create the workspace (a limit, the budget, or an agent that does not run in the cloud yet). Ask the person to check Settings → Cloud.',
   create_unknown: 'The cloud host could not tell whether the workspace was created. Call list_workspaces before trying again.',
   revoked: 'Access was revoked.',
   pr_unavailable: 'PR status is not available on the cloud host yet.',
@@ -251,8 +252,10 @@ export async function callCloudTool(name: string, args: Record<string, unknown>,
       const harness = args.harness === undefined ? 'claude' : args.harness;
       const projects = access.projects();
       const project = args.project === undefined ? (projects.length === 1 ? projects[0]!.id : null) : idOr(args.project, PROJECT_REF);
-      if (!repo || !REPO.test(repo) || !title || branch === null || (branch && !BRANCH.test(branch)) || (harness !== 'claude' && harness !== 'codex') || !project) return fail('invalid');
+      if (!repo || !REPO.test(repo) || !title || branch === null || (branch && !BRANCH.test(branch)) || !isCloudHarnessId(harness) || !project) return fail('invalid');
       if (!projects.some((p) => p.id === project)) return fail('not_found');
+      // Before the grant's daily cap is spent on a create the host would refuse (H0).
+      if (cloudHarnessRefusal(harness)) return fail('create_refused');
       const made = await access.create({ project, repo, branch, title: title.slice(0, 120), harness }, signal);
       if ('error' in made) return fail(made.error);
       return done({ id: idOr(made.id, WS_ID) ?? '', status: clampEnum(made.status, WORKSPACE_STATUS, 'starting') });

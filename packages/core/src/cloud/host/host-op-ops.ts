@@ -1,3 +1,4 @@
+import { slotAccepts, type CloudHarnessId } from '../harnesses.js';
 import type { AppMessage } from '../channel.js';
 import { opFingerprint, RECEIPT_TTL_MS } from '../op-envelope.js';
 import { checkApproval, parseSignedApproval, type ApprovalAsk } from '../approvals.js';
@@ -45,7 +46,9 @@ function parseItem(raw: unknown): VaultItem | null {
   if (!id || !name || !value || project === null || version === null) return null;
   if (typeof r.kind !== 'string' || !ITEM_KINDS.has(r.kind as VaultItem['kind'])) return null;
   const cloudOnly = r.cloudOnly === true;
-  return { id, name, value, project, version, kind: r.kind as VaultItem['kind'], cloudOnly, ...(cloudOnly && r.cloudOnlyConfirmed === true ? { cloudOnlyConfirmed: true } : {}) };
+  // H0: a harness's credential slot names its owner, and carries only the names that owner reads.
+  if (r.kind === 'harness' && !slotAccepts(r.harness, name)) return null;
+  return { id, name, value, project, version, kind: r.kind as VaultItem['kind'], ...(r.kind === 'harness' ? { harness: r.harness as CloudHarnessId } : {}), cloudOnly, ...(cloudOnly && r.cloudOnlyConfirmed === true ? { cloudOnlyConfirmed: true } : {}) };
 }
 
 /** Every receipt this host holds, from both stores, without the expired ones. */

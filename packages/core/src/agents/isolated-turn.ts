@@ -75,3 +75,33 @@ export function isolatedCodexTurn(thread: Thread, input: AgentTurnInput, launch:
     ...(useStdin ? { stdin: `${prompt}\n` } : {}),
   };
 }
+
+/**
+ * OpenCode's `run`, as a local chat builds it, without the lookups: its providers, plugins and MCP
+ * servers come from the launch env (`OPENCODE_AUTH_CONTENT` holds the keys; `OPENCODE_CONFIG_CONTENT`
+ * the servers), never this user's `~/.config/opencode`.
+ */
+export function isolatedOpencodeTurn(thread: Thread, input: AgentTurnInput, _launch: IsolatedLaunch): TurnCommand {
+  const sessionId = thread.sessionId?.trim() || null;
+  const model = thread.model?.trim();
+  const variant = thread.effort?.trim() ?? '';
+  return {
+    file: 'opencode',
+    args: [
+      'run',
+      '--dir',
+      thread.worktreePath,
+      '--format',
+      'json',
+      // Never `--continue`: it is global under concurrency.
+      ...(sessionId ? ['--session', sessionId] : []),
+      ...(model ? ['--model', model] : []),
+      '--thinking',
+      ...(/^(minimal|low|medium|high|max|xhigh)$/i.test(variant) ? ['--variant', variant] : []),
+    ],
+    cwd: thread.worktreePath,
+    // `opencode run` reads the message from a non-TTY stdin, so a long seed avoids ARG_MAX.
+    stdin: flattenTurnInput(dropCachedPrefixOnResume(input, sessionId)),
+    env: { OPENCODE_PERMISSION: permissionMode(thread).opencodePermission },
+  };
+}

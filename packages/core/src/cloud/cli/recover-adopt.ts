@@ -1,3 +1,4 @@
+import { isCloudHarnessId, type CloudHarnessId } from '../harnesses.js';
 import { hostAppName, stackNetworkName, STACK_LABEL } from '../fly/fly-api.js';
 import type { StackConfig } from '../stack-config.js';
 import { LABELS, workspacesAppName, type WorkspaceFlyApi } from '../fly/fly-workspaces.js';
@@ -73,6 +74,7 @@ export async function entryFor(fly: WorkspaceFlyApi, app: string, m: { id: strin
       project: m.metadata[LABELS.project] ?? '',
       repo: m.metadata[LABELS.repo] ?? '',
       branch: m.metadata[LABELS.branch] ?? '',
+      ...(isCloudHarnessId(m.metadata[LABELS.harness]) ? { harness: m.metadata[LABELS.harness] as CloudHarnessId } : {}),
       ...(m.metadata[LABELS.autonomy] === 'full' || m.metadata[LABELS.autonomy] === 'default' ? { autonomy: m.metadata[LABELS.autonomy] as Autonomy } : {}),
       volumeId,
       opId: m.metadata[LABELS.op] ?? null,

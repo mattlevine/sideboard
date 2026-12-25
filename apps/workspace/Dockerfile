@@ -27,6 +27,10 @@ FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:c88745c2d38bc82b
 ARG HARNESSES=1
 ARG CLAUDE_CODE_VERSION=2.1.347
 ARG CODEX_VERSION=0.177.4
+ARG OPENCODE_VERSION=1.19.6
+ARG COPILOT_VERSION=1.0.129
+ARG BRIGHTSY_VERSION=0.1.12
+ARG CURSOR_SDK_VERSION=1.7.0
 # The base image's npm bundles packages with known advisories: a newer npm, plus the tar
 # patch that release does not carry yet (docs/system/dependency-security.md).
 ARG NPM_VERSION=11.21.3
@@ -51,7 +55,7 @@ RUN npm install -g "npm@${NPM_VERSION}" \
  && rm -rf /usr/local/lib/node_modules/npm/node_modules/tar && mkdir /usr/local/lib/node_modules/npm/node_modules/tar \
  && tar -xzf "tar-${NPM_TAR_VERSION}.tgz" -C /usr/local/lib/node_modules/npm/node_modules/tar --strip-components=1 \
  && rm "tar-${NPM_TAR_VERSION}.tgz" && npm cache clean --force
-RUN if [ "$HARNESSES" = "1" ]; then npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" && npm cache clean --force; fi
+RUN if [ "$HARNESSES" = "1" ]; then npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" "opencode-ai@${OPENCODE_VERSION}" "@github/copilot@${COPILOT_VERSION}" "@brightsy/cli@${BRIGHTSY_VERSION}" "@cursor/sdk@${CURSOR_SDK_VERSION}" && npm cache clean --force; fi
 COPY --from=build /out /app
 WORKDIR /app
 VOLUME ["/work"]

@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { CLOUD_HARNESS_IDS, CLOUD_HARNESSES } from '../harnesses.js';
 import { MCP_HOSTNAME } from './wire.js';
 
 /**
@@ -28,8 +29,7 @@ export const DEFAULT_ALLOW = [
 ] as const;
 
 export const HARNESS_ALLOW: Record<string, string[]> = {
-  claude: ['api.anthropic.com'],
-  codex: ['api.openai.com'],
+  ...Object.fromEntries(CLOUD_HARNESS_IDS.map((id) => [id, [...CLOUD_HARNESSES[id].egress]])),
   command: [],
 };
 

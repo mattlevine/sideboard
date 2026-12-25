@@ -3,6 +3,7 @@ import type { Autonomy } from '../../types/thread.js';
 import { join } from 'node:path';
 import type { MachineRecord } from './router.js';
 import { isWorkspaceId } from '../workspace/wire.js';
+import type { CloudHarnessId } from '../harnesses.js';
 
 /**
  * The cloud host's list of workspace machines (docs/system/self-hosted-cloud.md
@@ -22,6 +23,8 @@ export type WorkspaceRow = MachineRecord & {
   createOpId: string | null;
   /** The mode resolved when the workspace was made; its recovery reuses it. */
   autonomy?: Autonomy;
+  /** The harness its chats run (H0); a row from before it is read as unknown, never as Claude. */
+  harness?: CloudHarnessId;
   state: 'creating' | 'stopped' | 'starting' | 'started' | 'stopping' | 'archived' | 'quarantined' | 'failed';
   /** Root's marker at the last boot of this volume (§7). */
   taintMarker: 'present' | 'absent' | 'unreadable' | null;
