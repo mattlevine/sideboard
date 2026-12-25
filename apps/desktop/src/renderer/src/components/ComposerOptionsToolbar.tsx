@@ -356,7 +356,7 @@ export function ComposerOptionsToolbar({
         onApply={(next) => {
           patch({
             agent: next.agent,
-            acpHarness: next.agent === 'acp' ? (next.acpHarness ?? 'gemini') : null,
+            acpHarness: next.agent === 'acp' ? (next.acpHarness ?? 'copilot') : null,
             model: next.model,
             autonomy: next.autonomy,
             effort: next.effort,

@@ -16,7 +16,7 @@ The comparison that matters is **oversight of the orchestration**: your agents o
 | UI changes | Proof: before and after captures, on the desktop and the phone |
 | Schedules and triggers that start work while you are away | The phone: Needs you, Proof, and the diff |
 
-It does this across Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs. The README section Who it's for is the ICP cut.
+It does this across Claude Code, Codex, OpenCode, Grok Build, and the Copilot and Antigravity CLIs. The README section Who it's for is the ICP cut.
 
 Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics. Its desktop has a file editor, a terminal, and a URL preview beside a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). The checkout is the unit, and `attach` returns to the harness session.
 
@@ -64,7 +64,7 @@ Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is 
 | What reaches you | A Needs you list on its phone Home, and decision gates in a Run | Needs you, with Proof and verified review findings |
 | Map of the orchestration | A Run's tasks and workers in the Orca app | The board and org chart: every orchestrator, sub-orchestrator, workspace, and agent |
 | Checkout | A worker can take the current worktree or a new child | Several chats share one checkout |
-| Board | Inside the Orca app | One board across Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs |
+| Board | Inside the Orca app | One board across Claude Code, Codex, OpenCode, Grok Build, and the Copilot and Antigravity CLIs |
 | Other systems | `orca` CLI against a running Orca app; mobile companion | `sideboard` CLI, stdio MCP, phone paired to this Mac |
 | Desktop OS | macOS, Windows, Linux | macOS (Apple Silicon) |
 
@@ -101,7 +101,7 @@ With Projects, "Sideboard orchestrates and Claude does not" is not the split. Th
 
 | | Claude Code desktop | Sideboard |
 |-|---------------------|-----------|
-| Agents | Claude Code | Claude Code, Codex, OpenCode, Grok Build, and the Gemini, Copilot, and Antigravity CLIs |
+| Agents | Claude Code | Claude Code, Codex, OpenCode, Grok Build, and the Copilot and Antigravity CLIs |
 | Checkout | Your project folder, or a worktree per session | A worktree per workspace, which several chats can share |
 | Who orchestrates | You, with Claude messaging your other sessions, or a Project where Claude starts and tracks threads | A lead agent plans, assigns, opens sub-orchestrators, and checks each result against the diff, CI, and the code |
 | What reaches you | Session notifications, and in a Project an Overview of its threads | Needs you: the decisions, each with its reason, and Proof for UI changes |

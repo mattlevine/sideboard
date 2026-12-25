@@ -9,14 +9,13 @@ describe('agentKindLabel', () => {
     expect(agentKindLabel('cursor')).toBe('Grok Build');
     expect(agentKindLabel('brightsy')).toBe('Brightsy');
     expect(agentKindLabel('acp')).toBe('ACP');
-    expect(agentKindLabel('acp', 'gemini')).toBe('Gemini CLI');
     expect(agentKindLabel('acp', 'copilot')).toBe('Copilot CLI');
     expect(agentKindLabel('acp', 'antigravity')).toBe('Antigravity CLI');
     expect(agentKindLabel('acp', 'agy')).toBe('ACP');
   });
 
   it('knows every ACP harness', () => {
-    expect(Object.keys(ACP_HARNESS_LABELS)).toEqual(['gemini', 'copilot', 'antigravity']);
+    expect(Object.keys(ACP_HARNESS_LABELS)).toEqual(['copilot', 'antigravity']);
     expect(isAcpHarness('antigravity')).toBe(true);
     expect(isAcpHarness('toString')).toBe(false);
     expect(isAcpHarness(null)).toBe(false);

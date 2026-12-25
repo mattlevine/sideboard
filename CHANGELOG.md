@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Gemini CLI is no longer a supported agent.** A chat or default saved with it now uses the default ACP CLI (Copilot CLI unless you set another). Copilot CLI, Antigravity CLI, and Gemini models in other agents are unchanged.
+
 ## [0.1.398] - 2026-12-24
 
 ### Added

@@ -61,7 +61,7 @@ Start from the compare notes' peers: Conductor, Orca (ADE with an embedded edito
 
 ### Agents and CLIs
 
-Survey only what Sideboard runs, per `origin/main`: `docs/agent-adapters.md` and **Agent CLIs** in `README.md` (Claude Code, Codex, OpenCode, Cursor via `@cursor/sdk`, hosted Brightsy, and Gemini CLI, Copilot CLI, Antigravity CLI over ACP), plus `vercel` and `supabase` in `packages/core/src/integrations/optional-services.ts`. Services in `packages/core/src/store/mcp-servers.ts` (PostHog, Sentry, …) matter only when a dated change breaks the stdio / header-token setup.
+Survey only what Sideboard runs, per `origin/main`: `docs/agent-adapters.md` and **Agent CLIs** in `README.md` (Claude Code, Codex, OpenCode, Cursor via `@cursor/sdk`, hosted Brightsy, and Copilot CLI, Antigravity CLI over ACP), plus `vercel` and `supabase` in `packages/core/src/integrations/optional-services.ts`. Services in `packages/core/src/store/mcp-servers.ts` (PostHog, Sentry, …) matter only when a dated change breaks the stdio / header-token setup.
 
 An advance matters when Sideboard should incorporate it (an adapter flag or session change, a breaking CLI change, a command the connector path should grow), not because it shipped. Note what, the date, the URL, and whether `origin/main` already covers it.
 

@@ -221,7 +221,7 @@ export function WorktreeSidebarRow({
     }
     onAddAgent?.(primary.id, {
       agent: defaults.agent,
-      acpHarness: defaults.agent === 'acp' ? (defaults.acpHarness ?? 'gemini') : null,
+      acpHarness: defaults.agent === 'acp' ? (defaults.acpHarness ?? 'copilot') : null,
       model: defaults.model,
       autonomy: defaults.autonomy,
       effort: defaults.effort,

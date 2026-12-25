@@ -81,7 +81,7 @@ describe('selectReviewAgent', () => {
     [{ agent: 'cursor' }, 'Grok Build'],
     [{ agent: 'opencode' }, 'OpenCode'],
     [{ agent: 'brightsy' }, 'Brightsy'],
-    [{ agent: 'acp', acpHarness: 'gemini' }, 'Gemini CLI'],
+    [{ agent: 'acp', acpHarness: 'copilot' }, 'Copilot CLI'],
   ])('other authors (%o) review on Claude', async (author, label) => {
     const choice = await pick(author);
     expect(choice.agent).toBe('claude');

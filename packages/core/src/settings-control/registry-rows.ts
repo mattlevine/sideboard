@@ -148,7 +148,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
       return defs(s, {
         agent,
         model: modelAfterAgentSwitch(agent),
-        acpHarness: agent === 'acp' ? (s.defaults.acpHarness ?? 'gemini') : undefined,
+        acpHarness: agent === 'acp' ? (s.defaults.acpHarness ?? 'copilot') : undefined,
         fast: agent === 'cursor' ? s.defaults.fast : undefined,
       });
     },
@@ -186,7 +186,7 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     description: 'Which ACP CLI new chats use when the default agent is ACP. Changes only with the default agent.',
     kind: 'text',
     writable: false,
-    read: (s) => (s.defaults.agent === 'acp' ? (s.defaults.acpHarness ?? 'gemini') : ''),
+    read: (s) => (s.defaults.agent === 'acp' ? (s.defaults.acpHarness ?? 'copilot') : ''),
     apply: (s) => s,
   },
   {

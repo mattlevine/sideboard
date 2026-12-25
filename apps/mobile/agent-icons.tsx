@@ -12,20 +12,19 @@ const LABEL: Record<string, string> = {
   opencode: 'OpenCode',
   cursor: 'Grok Build',
   brightsy: 'Brightsy',
-  acp: 'Gemini CLI',
+  acp: 'ACP',
 };
 
 /** ACP CLI the desktop launches when `agent` is `acp` (core `AcpHarnessId`). */
-export type AcpHarness = 'gemini' | 'copilot' | 'antigravity';
+export type AcpHarness = 'copilot' | 'antigravity';
 
 const ACP_LABEL: Record<AcpHarness, string> = {
-  gemini: 'Gemini CLI',
   copilot: 'Copilot CLI',
   antigravity: 'Antigravity CLI',
 };
 
 export function agentKindLabel(agent: string, acpHarness?: string | null): string {
-  if (agent === 'acp') return (acpHarness && ACP_LABEL[acpHarness as AcpHarness]) || 'Gemini CLI';
+  if (agent === 'acp') return (acpHarness && ACP_LABEL[acpHarness as AcpHarness]) || 'ACP';
   return LABEL[agent] ?? agent;
 }
 
@@ -56,7 +55,7 @@ function KindGlyph({ agent, acpHarness }: { agent: string; acpHarness?: string |
       return (
         <View style={{ width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ fontSize: 11, fontWeight: '700', color: palette.text }}>
-            {acpHarness === 'copilot' ? 'C' : 'G'}
+            C
           </Text>
         </View>
       );

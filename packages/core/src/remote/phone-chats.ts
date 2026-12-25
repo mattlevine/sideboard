@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { defaultAcpHarness } from '../agents/acp-harness.js';
 import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, prNonOwnerIds, type Attention } from '../board/home-board.js';
 import { workspaceRowLabel, workspaceTagsFromGroup, worktreeAnchorLabel } from '../git/worktree-labels.js';
 import {
@@ -581,7 +582,7 @@ function summarize(thread: Thread, viewer?: PhoneHeaderViewer, /** failing CI be
     updatedAt: thread.updatedAt,
     agent: thread.agent,
     ...(thread.agent === 'acp'
-      ? { acpHarness: isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : ('gemini' as const) }
+      ? { acpHarness: isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : defaultAcpHarness() }
       : {}),
     ...(pr?.url ? { prUrl: pr.url } : {}),
     ...(pr?.number ? { prNumber: pr.number } : {}),
@@ -694,7 +695,7 @@ export function phoneComposerOptions(thread: Thread): PhoneComposerOptions {
   return {
     agent: thread.agent,
     ...(thread.agent === 'acp'
-      ? { acpHarness: isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : ('gemini' as const) }
+      ? { acpHarness: isAcpHarnessId(thread.acpHarness) ? thread.acpHarness : defaultAcpHarness() }
       : {}),
     model: thread.model ?? null,
     effort: thread.effort,

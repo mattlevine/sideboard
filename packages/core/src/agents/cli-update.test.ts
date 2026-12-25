@@ -179,7 +179,7 @@ describe('getCliVersions', () => {
     versions['/bin/codex'] = 'codex-cli 9.9.9';
     bins.brightsy = '/bin/brightsy'; // present, but --version fails
     const fetchDistTags = vi.fn(async (pkg: string): Promise<Record<string, string>> => {
-      if (pkg === '@google/gemini-cli') throw new Error('offline');
+      if (pkg === '@github/copilot') throw new Error('offline');
       return pkg === '@anthropic-ai/claude-code' ? { latest: '2.1.355', stable: '2.1.352' } : { latest: '9.9.9' };
     });
     const now = 5_000_000;
@@ -189,7 +189,7 @@ describe('getCliVersions', () => {
     expect(row('codex')).toMatchObject({ installed: '9.9.9', outdated: false });
     expect(row('opencode')).toMatchObject({ present: false, installed: null });
     expect(row('brightsy')).toMatchObject({ present: true, installed: null, outdated: false });
-    expect(row('gemini')).toMatchObject({ latest: null, lookupError: 'offline' });
+    expect(row('copilot')).toMatchObject({ latest: null, lookupError: 'offline' });
     expect(row('antigravity')).toMatchObject({ latest: null });
     expect(row('antigravity').lookupError).toBeUndefined();
     // /bin/claude is not native, so Claude is in the notice with an Update button.
