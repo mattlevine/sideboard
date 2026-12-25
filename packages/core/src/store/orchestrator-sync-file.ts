@@ -36,10 +36,12 @@ export type SyncEvent = {
       /**
        * A cloud workspace's structured fact (self-hosted-cloud.md §17.3, T11i):
        * `chatId` is the workspace id, `id` the source event id. Never a title,
-       * a reply or a question's text.
+       * a reply or a question's text, but for `note`: what a cloud agent sent
+       * with `notify_orchestrator`, which is untrusted text and labeled so.
        */
       kind: 'cloud';
-      fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' | 'started by an assistant';
+      fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' | 'started by an assistant' | 'sent you a note';
+      note?: string;
     }
 );
 

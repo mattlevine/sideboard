@@ -9,7 +9,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
   return () => void ipcRenderer.removeListener(channel, handler);
 }
 
-type CloudKeys = 'listRemoteCloudHosts' | 'getCloudStatus' | 'onCloudChanged' | 'listCloudCandidates' | 'approveCloudHost' | 'createCloudWorkspace' | 'confirmCloudOnly' | 'answerCloudMcpAsk' | 'getCloudMcpPolicy' | 'setCloudMcpPolicy' | 'listCloudRows' | 'answerCloudAsk' | 'decideCloudQueued' | 'lockMyCloud' | 'listCloudClients' | 'removeCloudClient' | 'listCloudSecrets' | 'revokeCloudSecret' | 'getCloudStack' | 'getCloudAssistants' | 'setCloudAssistants' | 'revokeCloudAssistant' | 'getCloudGithubApp' | 'createCloudGithubApp' | 'removeCloudGithubApp' | 'getCloudMirror' | 'setCloudMirror';
+type CloudKeys = 'listRemoteCloudHosts' | 'readCloudDoc' | 'getCloudStatus' | 'onCloudChanged' | 'listCloudCandidates' | 'approveCloudHost' | 'createCloudWorkspace' | 'confirmCloudOnly' | 'answerCloudMcpAsk' | 'getCloudMcpPolicy' | 'setCloudMcpPolicy' | 'listCloudRows' | 'answerCloudAsk' | 'decideCloudQueued' | 'lockMyCloud' | 'listCloudClients' | 'removeCloudClient' | 'listCloudSecrets' | 'revokeCloudSecret' | 'getCloudStack' | 'getCloudAssistants' | 'setCloudAssistants' | 'revokeCloudAssistant' | 'getCloudGithubApp' | 'createCloudGithubApp' | 'removeCloudGithubApp' | 'getCloudMirror' | 'setCloudMirror';
 
 export const cloudApi: Pick<IpcApi, CloudKeys> = {
   listRemoteCloudHosts: () => ipcRenderer.invoke('listRemoteCloudHosts'),
@@ -27,6 +27,7 @@ export const cloudApi: Pick<IpcApi, CloudKeys> = {
   setCloudMcpPolicy: (change, confirmed) => ipcRenderer.invoke('setCloudMcpPolicy', change, confirmed),
   listCloudRows: () => ipcRenderer.invoke('listCloudRows'),
   answerCloudAsk: (workspaceId, chatId, askId, answer) => ipcRenderer.invoke('answerCloudAsk', workspaceId, chatId, askId, answer),
+  readCloudDoc: (workspaceId, chatId, docId) => ipcRenderer.invoke('readCloudDoc', workspaceId, chatId, docId),
   decideCloudQueued: (id, send) => ipcRenderer.invoke('decideCloudQueued', id, send),
   lockMyCloud: () => ipcRenderer.invoke('lockMyCloud'),
   listCloudClients: () => ipcRenderer.invoke('listCloudClients'),

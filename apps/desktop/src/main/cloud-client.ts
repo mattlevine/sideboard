@@ -98,6 +98,9 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('answerCloudAsk', (_e, ws: unknown, chat: unknown, ask: unknown, answer: unknown) =>
     agent ? agent.answerCloudAsk(String(ws), String(chat), String(ask), answer && typeof answer === 'object' ? (answer as TurnAnswer) : String(answer)) : { ok: false, reason: 'No cloud host on this Mac.' },
   );
+  ipcMain.handle('readCloudDoc', (_e, ws: unknown, chat: unknown, doc: unknown) =>
+    agent ? agent.docs.read(String(ws), String(chat), String(doc)) : { ok: false, reason: 'No cloud host on this Mac.' },
+  );
   ipcMain.handle('decideCloudQueued', (_e, id: unknown, send: unknown) =>
     agent ? agent.mirror.queue.decide(String(id), send === true) : { ok: false, message: 'No cloud host on this Mac.' },
   );

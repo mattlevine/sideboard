@@ -11,6 +11,7 @@ import { ASK_HOLD_MS } from './ask-desk.js';
 import { withClaudeControl } from './claude-control.js';
 import { cloudDirective, cloudToolServer, type CloudToolsContext } from './cloud-tools.js';
 import { cloudCanUseTool } from './turn-asks.js';
+import type { CloudShown } from './show-tools.js';
 
 /**
  * What one launch of a cloud agent gets to reach its person
@@ -43,6 +44,7 @@ export type TurnToolsDeps = {
   /** The chat's record as it stands now. */
   thread(chatId: string): Thread | null;
   leavePlanMode(chatId: string): void;
+  show(chatId: string, shown: CloudShown): void;
 };
 
 async function body(req: IncomingMessage): Promise<unknown> {
@@ -118,6 +120,7 @@ export class CloudTurnTools implements TurnTools {
         this.deps.leavePlanMode(chatId);
       },
       buildsInThisTurn: !codex,
+      show: (shown) => this.deps.show(chatId, shown),
     };
     this.launches.set(bearer, ctx);
     const directive = cloudDirective(thread.agent);

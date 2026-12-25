@@ -4836,10 +4836,21 @@ A cloud turn can ask its person three things: a question, a permission prompt an
 |---|---|
 | `ask_user` | Works: 1 to 4 questions, waits for the answer |
 | `present_plan` | Works in Plan mode: waits for Approve or Keep planning |
-| Every other tool a Mac worktree chat has (`present_artifact`, `present_schema`, `present_files`, `show_plan`, `wait_for_job`, `stop_job`, the run-script tools, `get_run_log`, `notify_orchestrator`, `get_orchestrator`, `list_peers`, `send_to_peer`, `list_env`, `set_env`, `delete_env`, schedules, follow-ups and the rest of `WORKTREE_MCP_TOOLS`) | **Mac-only.** Listed, and refuses with "`<name>` is Mac-only: it does not run in a cloud chat" and what to do instead |
+| `present_artifact`, `present_schema`, `present_files` | Work: shown on the person's devices (below). `needs_decision` waits for a signed answer |
+| `notify_orchestrator` | Works differently: a note to the person and the Lead that wakes nothing (below) |
+| Every other tool a Mac worktree chat has (`show_plan`, `wait_for_job`, `stop_job`, the run-script tools, `get_run_log`, `get_orchestrator`, `list_peers`, `send_to_peer`, `list_env`, `set_env`, `delete_env`, schedules, follow-ups and the rest of `WORKTREE_MCP_TOOLS`) | **Mac-only.** Listed, and refuses with "`<name>` is Mac-only: it does not run in a cloud chat" and what to do instead |
 | The orchestrator's GitHub, Linear and AbleTime tools | **Mac-only**, and not listed (worktree chats do not have them). The launch directive says to use `git`, `gh` or a connected MCP server |
 
 Nothing a cloud turn calls runs anything on the Mac: the tool server is in the workspace, and the Mac only reads rows and sends the person's answers.
+
+**What a cloud chat shows.**
+
+- **The document is the call.** Nothing is stored apart: an artifact, form or files request is the tool call in the chat's transcript, which the Mac and the phone already read from the cloud host, live while the machine runs and from the saved copy after (`cloud/cloud-docs.ts`). The journal adds `{id, kind, title}` to the chat's row (the newest 10).
+- **Cloud text is shown, never run.** HTML and SVG render with no script, no network and no navigation; React shows as source; a form is read-only, as a table. A `$file:` path is refused, so no device is made to read its own disk.
+- **Where.** On the phone, a chip under the message, in cloud chats and in mirrored Mac chats. On the Mac, buttons on the workspace's row in Needs you, since there is no cloud chat pane yet (C2).
+- **Files.** The Files pane reads the person's own storage on the Mac, so `present_files` only says which path the agent asked for. The agent cannot read what is picked.
+- **A note for the orchestrator** shows on the Mac's row and in the phone's chat (the newest 3), and reaches the Lead's next digest quoted as a cloud agent's words, not an instruction. It does not wake the Lead, start a turn or raise Needs you. That differs from a Mac chat on purpose: a wake would let cloud text start a Mac turn (**to confirm**). A chat an outside assistant started sends the Lead nothing.
+- **Limits.** The phone and the Mac need the newest pages: the Mac looks back five, and an older page needs the machine running. A message larger than a page (180 KB) is cut to fit, so a very large artifact is shown cut. The row's list and the notes need the cloud host and the workspace image updated.
 
 **Only a person's signed answer counts.** The answer is a `sideboard-approval/v1` object of kind `turn-ask`, signed by a device key over the workspace, the chat, the ask id and the hashes of the ask and the answer (`client/client-answer.ts`). The workspace checks it against its own record of the ask and its own view of which devices are the person's (`workspace/device-trust.ts`): the cloud host sends it the signed entries of the revocation log, and the workspace keeps only those that verify, grow-only, so the host can neither add a device nor bring a removed one back. One owner entry is taken, ever: a second is refused, and two that arrive together are both refused. The host sends committed owner entries only, so a leftover from an interrupted pairing is not read as a second owner. An unsigned answer, one signed by any other key (the host's included), or one for another ask, chat or host boot is refused. The first valid answer wins, and the others see "Answered on your phone at 10:42". No agent has a tool that answers.
 
@@ -4872,7 +4883,7 @@ A local chat and a cloud chat read the file in their own checkout (`agents/repo-
 - **The Mac's own key is not protected from a Mac agent with a shell.** The device key is sealed with the vault key that the CLI and the app share, so anything running as the person can open it, and so could sign an answer, or any other approval. Sealing it for the app alone would not stop a determined agent (it can run code as the app, or drive its window) and would break `sideboard cloud recover`. Closing it needs a separate approval key that asks for the person's presence (Touch ID or password) on each signature, used by every signed approval. That is its own slice and is not built.
 - The workspace protocol number did not change. A host says in its `welcome` how large an ask may be. A workspace under a host that does not say it asks nothing, and the agent is told to tell the person "Update Sideboard on this device and your cloud host": such a host refuses an event over 4 KB and would have the workspace replay it for good. An unsigned answer, from an older app, is refused with the same words. An ask over the host's limit is refused to the agent, which is told to shorten it.
 
-**Checked by** `cloud/cloud-asks.test.ts` (stand-in harness: forged signatures, holds, Stop, restart, the second device), `cloud/workspace/continued-process.test.ts`, `cloud/cloud-plan-mode.test.ts` (the create from the Mac, and an older host), `cloud/workspace/ask-desk.test.ts`, `cloud/workspace/device-trust.test.ts`, `agents/repo-permission-rules.test.ts` and `cloud/cloud-ask-cli.test.ts` (the pinned `claude` and `codex` against the fake model server, the Codex plan and the repository's rules included; CI's `session-resume` job). **Not checked on a real Sprite or Fly machine.**
+**Checked by** `cloud/cloud-asks.test.ts` (stand-in harness: forged signatures, holds, Stop, restart, the second device), `cloud/workspace/continued-process.test.ts`, `cloud/cloud-plan-mode.test.ts` (the create from the Mac, and an older host), `cloud/workspace/ask-desk.test.ts`, `cloud/workspace/device-trust.test.ts`, `agents/repo-permission-rules.test.ts`, `cloud/cloud-docs.test.ts` and `cloud/cloud-ask-cli.test.ts` (the pinned `claude` and `codex` against the fake model server, the Codex plan and the repository's rules included; CI's `session-resume` job). **Not checked on a real Sprite or Fly machine.**
 
 ### 26.2 What must match
 
@@ -4884,7 +4895,7 @@ A local chat and a cloud chat read the file in their own checkout (`agents/repo-
 | Operating system | macOS | Linux, no screen, no `sudo` | Stays different. Setup scripts install the rest |
 | Harnesses | Seven | Claude and Codex, pinned (2.1.347, 0.177.4; this Mac has 2.1.358 and 0.180.0) | All seven (§27, H0 to H5). Keep the pins inside what the resume test passes (F15) |
 | Sign-in | The person's | API keys | Subscription for Claude and Codex, SL2 and SL3. The others, §27 |
-| Sideboard tools, questions, plans, permission prompts | Yes | **Built (F2, §26.1):** asks, permission prompts and plan approval; the other Sideboard tools refuse as Mac-only | A side column, and files, for a cloud chat |
+| Sideboard tools, questions, plans, permission prompts | Yes | **Built (§26.1):** asks, permission prompts, plan approval, artifacts, forms and files requests, and notes for the orchestrator; the other Sideboard tools refuse as Mac-only | A chat pane with a side column on the Mac (C2) |
 | Composer: model, effort, Plan, attachments, `@` files | Yes | Text and a title | Settings travel with the record (F15); the phone's composer is F3 |
 | Attention, notifications, push with the Mac off | Yes | Asks, in Needs you (F2); no push | F9 |
 | Compaction, playbook and reminders, task brief | Yes | None | F16 |
@@ -4905,6 +4916,7 @@ Kept as they were:
 - **Never read, by any route:** a chat an outside assistant started, and a chat from a public fork (a head in another repository, or unknown). The host records who started it and where its checkout came from, at creation, never from the agent. The desktop records who asked in the signed operation (§26.8).
 - **The files of an assistant-started chat are not applied to the Mac until the person taps**, since the person did not start the work.
 - **Waking:** a chat the Lead may read wakes it when it finishes, fails or blocks, with facts only, as today. Other events go to the cloud companion of §17.3, whose inventory stays work started in the cloud, never mirrored work.
+- **One piece of text, not only facts:** what a cloud agent writes with `notify_orchestrator` is quoted in the digest, on one line, as its words (§26.1). It wakes nothing. This is an exception to §17.3's structured facts, and **to confirm**.
 - **The risk the person accepted:** planted text read by an unattended cloud turn can reach the Lead, which can act on the Mac.
 
 ### 26.4 What waits for the Mac

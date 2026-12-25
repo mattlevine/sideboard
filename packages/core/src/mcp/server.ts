@@ -95,7 +95,7 @@ import { registerPeerTools } from './peer-tools.js';
 import { registerMcpServersTool } from './mcp-servers-tool.js';
 import { registerSettingsTools } from './settings-tools.js';
 import { registerCloudGithubTools } from './cloud-github-tools.js';
-import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
+import { registerAskUserTool, registerPresentArtifactTool, PRESENT_FILES_DESCRIPTION, PRESENT_FILES_FIELDS, registerPresentSchemaTool } from './present-tools.js';
 import {
   attachSideboardCard,
   clientRendersCards,
@@ -471,16 +471,8 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
   registerPresentSchemaTool(server, outside);
   server.tool(
     'present_files',
-    'Open Sideboard’s Files pane to browse, upload, and pick files.',
-    {
-      title: z.string().optional().describe('Default Files'),
-      datasource: z
-        .enum(['brightsy', 'memory'])
-        .optional()
-        .describe('brightsy (default; account storage, needs login) or memory (session demo)'),
-      path: z.string().optional().describe('Initial folder'),
-      pane_id: z.string().optional().describe('Reuse to update the same pane'),
-    },
+    PRESENT_FILES_DESCRIPTION,
+    PRESENT_FILES_FIELDS,
     async (args) => {
       const id =
         args.pane_id?.trim() ||

@@ -12,6 +12,7 @@ import { CLOUD_HARNESSES, isCloudHarnessId } from '../harnesses.js';
 import { ReplyLog } from './reply-log.js';
 import { transcriptPage, type TranscriptPage } from './transcript-page.js';
 import { CloudTurnTools } from './turn-tools.js';
+import type { CloudShown } from './show-tools.js';
 
 /**
  * A cloud workspace's chats on core's thread runner
@@ -23,6 +24,8 @@ import { CloudTurnTools } from './turn-tools.js';
  */
 
 export type CloudChatsOptions = {
+  /** A turn presented something, or wrote to its orchestrator: journaled for the person's devices. */
+  show(chatId: string, shown: CloudShown): void;
   /** The host's store folder; the thread records go in `app/` under it. */
   dir: string;
   spawn: CloudSpawnDeps;
@@ -57,6 +60,7 @@ export class CloudChats {
       desk: opts.desk,
       thread: (chatId) => this.scope(() => readThread(chatId)),
       leavePlanMode: (chatId) => this.setPlanMode(chatId, false),
+      show: (chatId, shown) => opts.show(chatId, shown),
     });
     this.orchestrator = new Orchestrator({
       // A workspace holds one person's chats: a message waits for no other chat's turn, as theirs does on the Mac.

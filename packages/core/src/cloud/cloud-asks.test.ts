@@ -305,11 +305,42 @@ describe('Sideboard’s tools in a cloud turn', { timeout: 60_000 }, () => {
     await send('go');
     const agent = await turn(1);
     expect((await agent.tools()).sort()).toEqual([...WORKTREE_MCP_TOOLS].sort());
-    for (const name of ['present_artifact', 'run_dev_script', 'notify_orchestrator', 'set_env', 'computer_use']) {
+    for (const name of ['run_dev_script', 'get_orchestrator', 'show_plan', 'set_env', 'computer_use']) {
       expect(await agent.tool(name)).toMatchObject({ isError: true, text: expect.stringContaining(`${name} is Mac-only`) });
     }
     expect(await agent.tool('present_plan', { content: 'x' })).toMatchObject({ isError: true, text: expect.stringContaining('Plan mode is off') });
     expect(open(m)).toHaveLength(0);
+    agent.finish();
+  });
+
+  it('shows what it presents, and a note for the orchestrator, on the person’s devices', async () => {
+    const { mac, m, send, turn } = await setup();
+    await send('go');
+    const agent = await turn(1);
+    const chat = async () => (await mac.catchUp(), mac.state.rows![m.workspaceId]!.chats.c!);
+
+    expect(await agent.tool('present_artifact', { title: 'Report', type: 'html', content: '<p>ok</p>', artifact_id: 'r1' })).toMatchObject({ isError: false });
+    expect(await agent.tool('present_schema', { title: 'People', pane_id: 'p1' })).toMatchObject({ isError: false });
+    expect(await agent.tool('present_files', { path: '/docs', pane_id: 'f1' })).toMatchObject({ isError: false });
+    // A `$file:` path would be read from whichever disk shows it.
+    expect(await agent.tool('present_artifact', { title: 'Keys', type: 'markdown', content: '$file:/Users/me/.ssh/id_ed25519' })).toMatchObject({ isError: true, text: expect.stringContaining('cannot present a file by path') });
+    expect(await agent.tool('notify_orchestrator', { message: 'x'.repeat(1500) })).toMatchObject({ isError: false });
+    expect(await agent.tool('notify_orchestrator', { message: 'No access to the bucket', reason: 'input-required' })).toMatchObject({ isError: false, text: expect.stringContaining('is not woken') });
+
+    const row = await chat();
+    expect(row.docs).toEqual([
+      { id: 'artifact:r1', kind: 'artifact', title: 'Report' },
+      { id: 'schema:p1', kind: 'schema', title: 'People' },
+      { id: 'files:f1', kind: 'files', title: 'Files' },
+    ]);
+    expect(row.notes!.at(-1)).toMatchObject({ reason: 'input-required', message: 'No access to the bucket' });
+
+    // A decision waits for a signed answer, as a question does.
+    const decided = agent.tool('present_artifact', { title: 'Ship it?', type: 'markdown', content: 'notes', needs_decision: true });
+    const ask = await asked(m);
+    expect((await view(mac, m, ask.askId)).content).toMatchObject({ kind: 'question', questions: [{ question: 'Acknowledge “Ship it?”?' }] });
+    expect((await answerWorkspaceAsk(mac, m.workspaceId, 'c', ask.askId, 'Acknowledge')).view).toBe('applied');
+    expect(await decided).toMatchObject({ isError: false, text: 'The person answered: Acknowledge' });
     agent.finish();
   });
 

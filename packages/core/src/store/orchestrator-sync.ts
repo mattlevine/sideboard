@@ -120,7 +120,7 @@ export function dropSyncEvents(orchestratorId: string, ids: readonly string[]): 
  */
 export function recordCloudSyncEvents(
   orchestratorId: string,
-  facts: { id: string; workspaceId: string; fact: Extract<import('./orchestrator-sync-file.js').SyncEvent, { kind: 'cloud' }>['fact'] }[],
+  facts: ({ workspaceId: string } & Pick<Extract<import('./orchestrator-sync-file.js').SyncEvent, { kind: 'cloud' }>, 'id' | 'fact' | 'note'>)[],
   now: () => string = () => new Date().toISOString(),
 ): string[] {
   let held: string[] = [];
@@ -128,7 +128,7 @@ export function recordCloudSyncEvents(
     updateOrchestratorSync(orchestratorId, (s) => {
       const have = new Set(s.events.map((e) => e.id));
       const room = Math.max(0, MAX_SYNC_EVENTS - s.events.filter((e) => e.kind === 'cloud').length);
-      const fresh = facts.filter((f) => !have.has(f.id)).slice(0, room).map((f) => ({ id: f.id, at: now(), chatId: f.workspaceId, kind: 'cloud' as const, fact: f.fact }));
+      const fresh = facts.filter((f) => !have.has(f.id)).slice(0, room).map((f) => ({ id: f.id, at: now(), chatId: f.workspaceId, kind: 'cloud' as const, fact: f.fact, ...(f.note ? { note: f.note } : {}) }));
       held = facts.filter((f) => have.has(f.id) || fresh.some((x) => x.id === f.id)).map((f) => f.id);
       return { ...s, events: [...s.events, ...fresh] };
     });

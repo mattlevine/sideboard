@@ -68,6 +68,48 @@ export function registerPresentArtifactTool(
   }
 }
 
+export const PRESENT_SCHEMA_DESCRIPTION = 'Open a schema-driven table or form in the side column, for records the user will edit or publish.';
+export const PRESENT_SCHEMA_FIELDS = {
+  title: z.string(),
+  mode: z
+    .enum(['table', 'form'])
+    .optional()
+    .describe('Default form when a record is given'),
+  datasource: z
+    .enum(['brightsy', 'inline'])
+    .optional()
+    .describe('inline: resource and records. brightsy: resource_id, with the user’s Brightsy login'),
+  resource_id: z
+    .string()
+    .optional()
+    .describe('Brightsy record type UUID or resource id'),
+  record_id: z.string().optional().describe('Record to open in form mode'),
+  resource: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe('Inline { id, title, schema (JSON Schema), schemaUi?, slug? }'),
+  record: z.record(z.string(), z.unknown()).optional().describe('Inline { id, data, published_at? }'),
+  records: z.array(z.record(z.string(), z.unknown())).optional().describe('Inline records'),
+  pane_id: z.string().optional().describe('Stable pane id'),
+  needs_decision: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when the person must submit it before you continue; stop and wait. Include schema properties and the record.',
+    ),
+};
+
+export const PRESENT_FILES_DESCRIPTION = 'Open Sideboard’s Files pane to browse, upload, and pick files.';
+export const PRESENT_FILES_FIELDS = {
+  title: z.string().optional().describe('Default Files'),
+  datasource: z
+    .enum(['brightsy', 'memory'])
+    .optional()
+    .describe('brightsy (default; account storage, needs login) or memory (session demo)'),
+  path: z.string().optional().describe('Initial folder'),
+  pane_id: z.string().optional().describe('Reuse to update the same pane'),
+};
+
 /** Schema form or table. needs_decision is what puts the form on the Needs you list. */
 export function registerPresentSchemaTool(
   server: McpServer,
@@ -75,36 +117,8 @@ export function registerPresentSchemaTool(
 ): void {
   server.tool(
     'present_schema',
-    'Open a schema-driven table or form in the side column, for records the user will edit or publish.',
-    {
-      title: z.string(),
-      mode: z
-        .enum(['table', 'form'])
-        .optional()
-        .describe('Default form when a record is given'),
-      datasource: z
-        .enum(['brightsy', 'inline'])
-        .optional()
-        .describe('inline: resource and records. brightsy: resource_id, with the user’s Brightsy login'),
-      resource_id: z
-        .string()
-        .optional()
-        .describe('Brightsy record type UUID or resource id'),
-      record_id: z.string().optional().describe('Record to open in form mode'),
-      resource: z
-        .record(z.string(), z.unknown())
-        .optional()
-        .describe('Inline { id, title, schema (JSON Schema), schemaUi?, slug? }'),
-      record: z.record(z.string(), z.unknown()).optional().describe('Inline { id, data, published_at? }'),
-      records: z.array(z.record(z.string(), z.unknown())).optional().describe('Inline records'),
-      pane_id: z.string().optional().describe('Stable pane id'),
-      needs_decision: z
-        .boolean()
-        .optional()
-        .describe(
-          'True when the person must submit it before you continue; stop and wait. Include schema properties and the record.',
-        ),
-    },
+    PRESENT_SCHEMA_DESCRIPTION,
+    PRESENT_SCHEMA_FIELDS,
     async (args) => {
       const id =
         args.pane_id?.trim() ||

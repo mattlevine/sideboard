@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CloudRow, MacCloudStatus, TurnAnswer } from '@sideboard-ai/core';
+import type { CloudDoc } from '@sideboard/cloud-docs';
+import { CloudDocModal } from './CloudDocModal';
 import { useCloudRowList, refreshCloudRows } from '../lib/cloud-status';
 import { NeedsYouCloudAsk } from './NeedsYouCloudAsk';
 import '../styles/connectors.css';
@@ -22,6 +24,7 @@ export function useCloudRows(status: MacCloudStatus | null): { rows: Row[]; refr
 export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudStatus | null; rows: Row[]; refresh: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [doc, setDoc] = useState<CloudDoc | null>(null);
   if (!status || status.view.kind !== 'none' || rows.length === 0) return null;
   const answer = (r: Row, chatId: string, askId: string, choice: string | TurnAnswer) => {
     setBusy(askId);
@@ -33,12 +36,17 @@ export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudS
         refresh();
       });
   };
+  const open = (workspaceId: string, chatId: string, docId: string) =>
+    void window.sideboard.readCloudDoc(workspaceId, chatId, docId).then((res) => {
+      setNote(res.ok ? null : res.reason);
+      if (res.ok) setDoc(res.doc);
+    });
   return (
     <section className="needs-you-connectors" aria-label="Cloud workspaces">
       {rows.map((r) => {
         const chats = Object.values(r.chats);
         const running = chats.filter((c) => c.turn?.state === 'running').length;
-        const open = Object.values(r.asks).filter((a) => !a.resolvedBy);
+        const asks = Object.values(r.asks).filter((a) => !a.resolvedBy);
         return (
           <div key={r.workspaceId} className="connector-request">
             <div className="connector-request-text">
@@ -50,9 +58,27 @@ export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudS
                   {r.outOfDate ? ' · updating' : ''}
                 </span>
               </div>
-              {open.map((a) => (
+              {asks.map((a) => (
                 <NeedsYouCloudAsk key={a.askId} ask={a} busy={busy !== null} onAnswer={(choice) => answer(r, a.chatId, a.askId, choice)} />
               ))}
+              {chats.flatMap((c) =>
+                (c.notes ?? []).map((n) => (
+                  <div key={`${c.chatId}:${n.id}`} className="settings-hint">
+                    {n.reason === 'input-required' ? 'Waits on you' : 'For your orchestrator'}: {n.message}
+                  </div>
+                )),
+              )}
+              {chats.some((c) => c.docs?.length) ? (
+                <div className="cloud-docs">
+                  {chats.flatMap((c) =>
+                    (c.docs ?? []).map((d) => (
+                      <button key={`${c.chatId}:${d.id}`} type="button" onClick={() => open(r.workspaceId, c.chatId, d.id)}>
+                        {d.title}
+                      </button>
+                    )),
+                  )}
+                </div>
+              ) : null}
               {Object.values(r.answered).map((text) => (
                 <div key={text} className="settings-hint">
                   {text}
@@ -63,6 +89,7 @@ export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudS
         );
       })}
       {note ? <div className="settings-hint">{note}</div> : null}
+      {doc ? <CloudDocModal doc={doc} onClose={() => setDoc(null)} /> : null}
     </section>
   );
 }
