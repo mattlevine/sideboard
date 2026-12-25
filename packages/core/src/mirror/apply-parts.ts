@@ -149,7 +149,7 @@ export async function wholeTarget(
 ): Promise<Target> {
   let work = s.work;
   let staged = s.staged;
-  let unmerged = s.manifest.unmerged;
+  const unmerged = s.manifest.unmerged;
   if (!trusted) {
     const heldWork = await heldAmong(store, await diffTrees(store, mine.work, s.work), allow, s.work, hooksDirs);
     const heldStaged = await heldAmong(store, await diffTrees(store, mine.staged, s.staged), allow, s.staged, hooksDirs);
@@ -160,16 +160,12 @@ export async function wholeTarget(
       if (!seen.has(h.path)) held.push(h);
       seen.add(h.path);
     }
-    // A conflicted entry is a path the other side wrote too.
-    const keep = [];
+    // A conflicted entry is a path the other side wrote too, even where neither tree shows it. The apply drops it.
     for (const u of unmerged) {
       const reason = allow.has(u.path) ? null : heldReason(u.path, hooksDirs);
-      if (reason) {
-        if (!seen.has(u.path)) held.push({ path: u.path, reason });
-        seen.add(u.path);
-      } else keep.push(u);
+      if (reason && !seen.has(u.path)) held.push({ path: u.path, reason });
+      if (reason) seen.add(u.path);
     }
-    unmerged = keep;
   }
   if (stateIssue) {
     held.push({ path: 'git state', reason: 'git-state', detail: stateIssue });
@@ -248,6 +244,38 @@ export async function unchangedFrom(store: GitCtx, headTree: string, mine: Snap,
   const own = new Set([...(await diffTrees(store, headTree, mine.work)), ...(await diffTrees(store, headTree, mine.staged))].map((c) => c.path));
   return (await diffTrees(store, headTree, otherHeadTree)).map((c) => c.path).filter((p) => !own.has(p));
 }
+
+/**
+ * Held files that moving HEAD from one tree to the other would leave behind: changed between the two, not on disk as
+ * the new one has them, and either held by this apply already or held by rule. With HEAD there and the old file on
+ * disk, `git add -A` would commit the old one over the other side's change.
+ */
+export async function heldByHeadMove(
+  store: GitCtx,
+  from: string,
+  to: string,
+  disk: string,
+  held: HeldItem[],
+  allow: ReadonlySet<string>,
+  hooksDirs: readonly string[],
+): Promise<HeldItem[]> {
+  const differs = new Set((await diffTrees(store, to, disk)).map((c) => c.path));
+  const unwritten = (await diffTrees(store, from, to)).filter((c) => differs.has(c.path));
+  const paths = new Set(unwritten.map((c) => c.path));
+  const out = new Map<string, HeldItem>();
+  for (const h of held) if (h.reason !== 'git-state' && paths.has(h.path)) out.set(h.path, h);
+  for (const h of await heldAmong(store, unwritten, allow, to, hooksDirs)) if (!out.has(h.path)) out.set(h.path, h);
+  return [...out.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** The tree the two histories part from: what the other side's commits are measured against. */
+export async function forkTree(project: GitCtx, mine: string | null, theirs: string | null): Promise<string> {
+  if (!mine || !theirs) return EMPTY_TREE;
+  const base = (await mgit(project, ['merge-base', mine, theirs], { reject: false })).stdout.trim();
+  return base ? treeOf(project, base) : EMPTY_TREE;
+}
+
+export const treeOf = async (project: GitCtx, commit: string): Promise<string> => (await mgit(project, ['rev-parse', `${commit}^{tree}`])).stdout.trim();
 
 /** Paths held back by an earlier apply that still differ from the shared snapshot: they stay this side's own. */
 export function readHeldRecord(storePath: string): HeldPath[] {
