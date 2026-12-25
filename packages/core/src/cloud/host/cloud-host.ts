@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { HostToWorkspace } from '../workspace/wire.js';
+import { deviceEntries } from '../workspace/device-trust.js';
 import { toB64url } from '../encoding.js';
 import { bootstrapKeyPair, type SigningKeyPair } from '../keys.js';
 import { CloudHostSession, type HostFeatures } from '../channel.js';
@@ -344,8 +345,7 @@ export class CloudHost implements HostOpContext {
 
   /** F2: what a workspace needs to check a signed answer itself (device-trust.ts). */
   sendDevices(conn?: { send(msg: HostToWorkspace): void } | null): void {
-    const enrolment = new Set(['owner-bound', 'add-client', 'remove-client', 'lock']);
-    const message: HostToWorkspace = { type: 'devices', bootstrap: [...this.bootstrap], entries: this.logEntries.filter((e) => enrolment.has(e.kind)) };
+    const message: HostToWorkspace = { type: 'devices', bootstrap: [...this.bootstrap], entries: deviceEntries(this.logEntries, this.committed) };
     for (const to of conn ? [conn] : this.router.connectedMachines().map((id) => this.router.control(id))) to?.send(message);
   }
 

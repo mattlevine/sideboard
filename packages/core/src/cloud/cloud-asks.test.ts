@@ -161,8 +161,9 @@ describe('who can answer a cloud turn', { timeout: 60_000 }, () => {
     const tryIt = (signed: unknown, answer: TurnAnswer = allow) => workspaceOp(mac, m.workspaceId, 'answer', { chatId: 'c', askId: ask.askId, answer, ...(signed ? { signed } : {}) });
 
     const stranger = generateSigningKeyPair();
+    // No signature at all is a device from before F2: it is told what to update.
+    expect(await tryIt(undefined)).toMatchObject({ view: 'refused', outcome: { reason: 'Update Sideboard on this device and your cloud host' } });
     const cases: [string, unknown, TurnAnswer?][] = [
-      ['unsigned', undefined],
       ['a key nobody enrolled', sign(stranger.secretKey, allow)],
       ['the cloud host’s own key', sign(stack!.host.identity.secretKey, allow)],
       ['a signed Deny sent as Allow', sign(mac.device.secretKey, deny)],

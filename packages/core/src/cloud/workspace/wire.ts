@@ -179,7 +179,7 @@ export type WorkspaceToHost =
 
 /** Cloud host → workspace. */
 export type HostToWorkspace =
-  | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[] }
+  | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[]; /** F2: the largest ask event this host journals; an older host sends none. */ maxAskBytes?: number }
   | { type: 'lease'; lease: SignedLease }
   | { type: 'op'; op: Record<string, unknown> }
   | { type: 'op-status'; id: string; ops: { opId: string; owner: string }[] }

@@ -18,10 +18,15 @@ export type AskOutcome =
   | { kind: 'held' }
   /** The person sent a message instead. It is their next message, not an answer. */
   | { kind: 'message' }
-  | { kind: 'withdrawn' };
+  | { kind: 'withdrawn' }
+  /** It could not be asked at all; nothing was journaled. */
+  | { kind: 'unavailable'; message: string };
 
 /** How long a turn holds for an answer before it is told to stop and wait. */
 export const ASK_HOLD_MS = 60 * 60_000;
+
+/** What an answer from, or an ask to, a device or host that predates F2 is told. */
+export const UPDATE_SIDEBOARD = 'Update Sideboard on this device and your cloud host';
 
 export type AskDeskDeps = {
   store: WorkspaceStore;
@@ -30,6 +35,8 @@ export type AskDeskDeps = {
   /** The cloud host's identity key, and its current boot: what a signed answer is bound to. */
   hostKey: string;
   hostBoot(): string | null;
+  /** The largest ask event the cloud host journals; null when it predates F2. */
+  hostAskLimit(): number | null;
   forward(events: WorkspaceEvent[]): void;
   now(): number;
   holdMs?: number | undefined;
@@ -67,9 +74,23 @@ export class AskDesk {
     return askId;
   }
 
+  /**
+   * Why the host would not take this ask. An older host refuses one over 4 KB
+   * and then waits for it forever, holding back every later event, and it could
+   * not carry an answer back anyway; so nothing is journaled.
+   */
+  private unsendable(chatId: string, content: TurnAsk): string | null {
+    const limit = this.deps.hostAskLimit();
+    if (limit === null) return `The person could not be asked: their cloud host is out of date. Tell them: "${UPDATE_SIDEBOARD}."`;
+    const size = JSON.stringify({ chatId, askId: newId('q_'), header: turnAskHeader(content), options: turnAskOptions(content), content }).length;
+    return size > limit ? `That is too long to send to the person (${size} characters; the limit is ${limit}). Make it shorter and ask again.` : null;
+  }
+
   /** Raise an ask from a running turn and wait for what becomes of it. */
   ask(chatId: string, content: TurnAsk, opts: { closes: 'turn' | 'answer'; signal?: AbortSignal | undefined }): Promise<AskOutcome> {
     if (opts.signal?.aborted) return Promise.resolve({ kind: 'withdrawn' });
+    const unsendable = this.unsendable(chatId, content);
+    if (unsendable) return Promise.resolve({ kind: 'unavailable', message: unsendable });
     const askId = this.raise(chatId, content, { from: 'turn', closes: opts.closes });
     return new Promise((resolve) => {
       const done = (outcome: AskOutcome) => {
@@ -121,6 +142,8 @@ export class AskDesk {
     if (ask.state === 'withdrawn') return refused({ reason: 'no longer needed' });
     const content = readTurnAsk(ask.content);
     if (!content) return refused({ reason: 'no such question' });
+    // A device or host from before F2: it sends no signature, or this workspace was told of no devices.
+    if (payload.signed === undefined || trust.state().enrolled.length === 0) return refused({ reason: UPDATE_SIDEBOARD });
     const answer = checkTurnAnswer(content, payload.answer);
     if (!answer) return refused({ reason: 'not one of the choices' });
     const boot = this.deps.hostBoot();

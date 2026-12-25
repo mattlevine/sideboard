@@ -73,6 +73,8 @@ export class WorkspaceHost {
   private readonly devices: DeviceTrust;
   /** The cloud host's boot, from its welcome: a signed answer is for this one. */
   private hostBoot: string | null = null;
+  /** F2: null under a cloud host too old to carry an ask or its answer. */
+  private hostAskLimit: number | null = null;
   private channel: ControlChannel | null = null;
   private stopped = false;
   private readonly running = new Map<string, TurnSlot>();
@@ -96,7 +98,7 @@ export class WorkspaceHost {
     this.store = new WorkspaceStore(opts.storeDir, opts.boot.workspaceId, this.now);
     this.archiving = this.store.frozen() !== null;
     this.devices = new DeviceTrust(opts.storeDir, opts.target.pin);
-    this.asks = new AskDesk({ store: this.store, trust: this.devices, workspaceId: opts.boot.workspaceId, hostKey: opts.target.pin, hostBoot: () => this.hostBoot, forward: (events) => this.forward(events), now: this.now, holdMs: opts.askHoldMs });
+    this.asks = new AskDesk({ store: this.store, trust: this.devices, workspaceId: opts.boot.workspaceId, hostKey: opts.target.pin, hostBoot: () => this.hostBoot, hostAskLimit: () => this.hostAskLimit, forward: (events) => this.forward(events), now: this.now, holdMs: opts.askHoldMs });
     this.chats = new CloudChats({
       dir: opts.storeDir,
       desk: this.asks,
@@ -202,6 +204,7 @@ export class WorkspaceHost {
           else this.store.journaled(g.wgen, journaled);
         }
         this.hostBoot = msg.boot;
+        this.hostAskLimit = typeof msg.maxAskBytes === 'number' ? msg.maxAskBytes : null;
         this.connected = true;
         this.send({ type: 'ready' });
         this.reportIdle();

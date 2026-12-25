@@ -108,7 +108,7 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
 
     // Neither an unsigned answer nor a key nobody enrolled counts.
     const unsigned = await workspaceOp(mac, m.workspaceId, 'answer', { chatId: 'q', askId: ask.askId, answer: { decision: 'allow', values: ['Apple'] } });
-    expect(unsigned).toMatchObject({ view: 'refused', outcome: { reason: 'only an answer signed by one of your devices counts' } });
+    expect(unsigned).toMatchObject({ view: 'refused', outcome: { reason: 'Update Sideboard on this device and your cloud host' } });
     expect(m.host.store.ask(ask.askId)!.state).toBe('open');
 
     // The phone answers; the Mac sees who did.

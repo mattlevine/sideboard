@@ -247,7 +247,7 @@ export class HostWorkspaces {
           workspaceId: m.workspaceId,
           project: m.project,
           machineId: m.machineId,
-          boot: host.boot,
+          boot: host.boot, maxAskBytes: MAX_ASK_EVENT_BODY,
           journaled: Object.entries(heads).map(([wgen, lastSeq]) => ({ wgen, lastSeq })),
         });
         host.sendDevices(conn); // before any operation: a signed answer is checked against it

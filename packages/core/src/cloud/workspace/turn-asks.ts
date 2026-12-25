@@ -28,7 +28,7 @@ const NOT_YET = `The person has not answered yet. ${STOP_AND_WAIT} Their answer 
 const MESSAGE_INSTEAD = 'The person sent a message instead of answering. It is not an answer. End your turn; their message comes next.';
 const WITHDRAWN = 'The question was taken back without an answer. Do not act as if it was answered.';
 
-const unanswered = (outcome: AskOutcome) => (outcome.kind === 'held' ? NOT_YET : outcome.kind === 'message' ? MESSAGE_INSTEAD : WITHDRAWN);
+const unanswered = (outcome: AskOutcome) => (outcome.kind === 'unavailable' ? outcome.message : outcome.kind === 'held' ? NOT_YET : outcome.kind === 'message' ? MESSAGE_INSTEAD : WITHDRAWN);
 
 const clean = (text: string, max: number) => cutText(maskTokens(text), max).text;
 
@@ -129,6 +129,7 @@ export async function cloudCanUseTool(ctx: TurnAskContext, request: CanUseTool, 
     call: async () => {
       const content = permissionAsk({ ...request, suppressAlwaysAllow: request.suppressAlwaysAllowRule });
       const outcome = await ctx.desk.ask(ctx.chatId, content, { closes: 'turn', signal });
+      if (outcome.kind === 'unavailable') return { behavior: 'deny', message: outcome.message };
       if (outcome.kind === 'held') return { behavior: 'deny', message: `Nobody answered the permission prompt. Do not retry it. ${STOP_AND_WAIT}` };
       if (outcome.kind !== 'answered') return { behavior: 'deny', message: 'The permission prompt was taken back without an answer.' };
       const { decision, note, session } = outcome.answer;
