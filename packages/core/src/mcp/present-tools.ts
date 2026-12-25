@@ -92,11 +92,11 @@ export function registerPresentSchemaTool(
         .describe('Brightsy record type UUID or resource id'),
       record_id: z.string().optional().describe('Record to open in form mode'),
       resource: z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .optional()
         .describe('Inline { id, title, schema (JSON Schema), schemaUi?, slug? }'),
-      record: z.record(z.unknown()).optional().describe('Inline { id, data, published_at? }'),
-      records: z.array(z.record(z.unknown())).optional().describe('Inline records'),
+      record: z.record(z.string(), z.unknown()).optional().describe('Inline { id, data, published_at? }'),
+      records: z.array(z.record(z.string(), z.unknown())).optional().describe('Inline records'),
       pane_id: z.string().optional().describe('Stable pane id'),
       needs_decision: z
         .boolean()

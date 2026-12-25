@@ -4,7 +4,7 @@
 # The base image is pinned by digest (T10). The process runs as an unprivileged
 # user, keeps its state on the /data volume, and listens on no port: its only
 # connection is outbound to the relay. There is no EXPOSE on purpose.
-FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS build
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.12.3 --activate
 
@@ -18,7 +18,7 @@ COPY apps/cloud-host apps/cloud-host
 RUN pnpm --filter @sideboard-ai/core build && pnpm --filter @sideboard-ai/cloud-host build \
  && pnpm --filter @sideboard-ai/cloud-host deploy --prod /out
 
-FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
+FROM public.ecr.aws/docker/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS runtime
 # The pinned harness CLIs (packages/core/src/cloud/harness-pins.ts), as the workspace image has them.
 # HARNESSES=0 leaves them out of the test image.
 ARG HARNESSES=1
@@ -40,6 +40,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends sudo \
  && printf '%s\n' 'Defaults!/usr/local/bin/sideboard-connector-launch closefrom_override' 'Defaults!/usr/local/bin/sideboard-connector-launch !requiretty' 'sideboard ALL=(root) NOPASSWD: /usr/local/bin/sideboard-connector-launch ""' > /etc/sudoers.d/sideboard-connector \
  && chmod 0440 /etc/sudoers.d/sideboard-connector && visudo -cf /etc/sudoers.d/sideboard-connector
 RUN if [ "$HARNESSES" = "1" ]; then npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" && npm cache clean --force; fi
+# The host never runs a package manager, so none ships (docs/system/dependency-security.md).
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 COPY --chown=root:root --chmod=0755 apps/cloud-host/connector-launch.sh /usr/local/bin/sideboard-connector-launch
 COPY --from=build /out /app
 WORKDIR /app
