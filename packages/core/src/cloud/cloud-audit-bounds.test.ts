@@ -9,7 +9,7 @@ import type { AuditLimits } from './host/audit-store.js';
 import { corruptAuditSeqs } from './host/host-audit-ops.js';
 import { HostJournal } from './host/host-journal.js';
 import { CloudHostStore } from './host/host-store.js';
-import { REFUSAL_BURST, RefusalLog } from './host/refusal-log.js';
+import { MAX_TARGETS, REFUSAL_BURST, RefusalLog } from './host/refusal-log.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { startGithubEnv, type GithubEnv } from './testing/github-env.js';
 import { resumeSession } from './client/client-flows.js';
@@ -261,7 +261,7 @@ describe('review of #698', { timeout: 30_000 }, () => {
     expect(store.auditLog.dropped()!.records + store.audit().length).toBe(3000);
   });
 
-  it('records a refused write in full after the cheap refusals spent their budget, and gives each MCP outcome its own', () => {
+  it('gives a refused write a budget apart from the cheap refusals, and each MCP outcome its own', () => {
     const recorded: { event: string; data: Record<string, unknown> }[] = [];
     const log = new RefusalLog((event, data) => recorded.push({ event, data }), () => 0);
     for (let i = 0; i <= REFUSAL_BURST; i++) log.record('workspace:ws', 'mcp-call', { outcome: 'refused-tool-list', tool: `t${i}` }, { kind: 'refused-tool-list' });
@@ -299,5 +299,41 @@ describe('a refused GitHub write after a flood of cheap refusals', () => {
     expect((await m.request('POST', '/gists', { token: launch.token, body: { files: { 'a.txt': { content: 'x' } } } })).status).toBe(403);
     expect(refused().at(-1)!.data).toMatchObject({ repo: 'owner/repo', method: 'POST', path: 'api.github.com/gists', status: 403 });
     expect(env.fake.requests.filter((r) => r.path === '/gists')).toEqual([]);
+  }, 120_000);
+
+  it('budgets a flood of refused POSTs, cheap and write alike, and counts the rest with the targets they covered', async () => {
+    env = await startGithubEnv();
+    const m = await env.machine();
+    const launch = await m.launch();
+    const audit = () => env!.stack.host.store.audit();
+    const refused = () => audit().filter((e) => e.event === 'github-refused');
+    /** Send until one is only counted; returns how many were sent and how many recorded. */
+    const flood = async (send: (i: number) => Promise<number>, status: number) => {
+      const start = refused().length;
+      let sent = 0;
+      for (let before = -1; refused().length !== before && sent < REFUSAL_BURST + 200; sent++) {
+        before = refused().length;
+        expect(await send(sent)).toBe(status);
+      }
+      return { sent, recorded: refused().length - start };
+    };
+    // Cheap whatever the method: a GraphQL POST with a credential this launch was not given.
+    const cheap = await flood((i) => m.request('POST', '/graphql', { token: 'ghp_madeUpPersonalToken000000000000000000', body: { query: `mutation { m${i} }` } }).then((r) => r.status), 401);
+    // Writes with this launch's own credential, each to another place.
+    const writes = await flood((i) => m.request('POST', `/repos/someone/else${i}/issues`, { token: launch.token, body: { title: 't' } }).then((r) => r.status), 403);
+    for (const f of [cheap, writes]) {
+      expect(f.sent).toBeGreaterThan(REFUSAL_BURST);
+      // The burst, plus what refilled while they were sent (one a second).
+      expect(f.recorded).toBeGreaterThanOrEqual(REFUSAL_BURST);
+      expect(f.recorded).toBeLessThan(f.sent);
+    }
+    env.stack.host.router.refusals.report();
+    const counts = audit().filter((e) => e.event === 'refusals-not-recorded' && e.data.first === 'github-refused');
+    expect(counts.map((c) => c.data.count).sort()).toEqual([cheap.sent - cheap.recorded, writes.sent - writes.recorded].sort());
+    const ofWrites = counts.find((c) => String(c.data.path).startsWith('api.github.com/repos/someone/'))!;
+    expect(ofWrites.data.targets).toEqual(Array.from({ length: writes.sent - writes.recorded }, (_, k) => `POST api.github.com/repos/someone/else${writes.recorded + k}/issues`).slice(0, MAX_TARGETS));
+    expect(ofWrites.data.notListed).toBe(Math.max(0, writes.sent - writes.recorded - MAX_TARGETS));
+    // Only the setup's own App conversion reached GitHub.
+    expect(env.fake.requests.filter((r) => r.method === 'POST' && !r.path.startsWith('/app-manifests/'))).toEqual([]);
   }, 120_000);
 });

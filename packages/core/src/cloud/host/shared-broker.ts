@@ -196,7 +196,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     try {
       argsSha256 = mcpArgsSha256(call.args);
     } catch {
-      this.host.router.refusals.record(`workspace:${launch.workspace ?? ''}`, 'mcp-call', { server: server.id, tool, project: launch.project ?? '', workspace: launch.workspace ?? null, launch: launch.launch ?? null, outcome: 'refused-invalid' }, { kind: 'refused-invalid' });
+      this.host.router.refusals.record(`workspace:${launch.workspace ?? ''}`, 'mcp-call', { server: server.id, tool, project: launch.project ?? '', workspace: launch.workspace ?? null, launch: launch.launch ?? null, outcome: 'refused-invalid' }, { kind: 'refused-invalid', target: `${server.id} ${tool}` });
       return { ok: false, code: -32602, message: 'The tool arguments are not JSON.' };
     }
     const base = {
@@ -209,8 +209,8 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     };
     const record = (outcome: string, extra: Record<string, string | null> = {}) => this.host.audit('mcp-call', { ...base, outcome, ...extra });
     // Refused without a person: whatever calls can repeat it at will.
-    // Each outcome has its own budget, and a destructive tool's refusal is always recorded in full (refusal-log.ts).
-    const refuse = (outcome: string, write = false) => this.host.router.refusals.record(`workspace:${launch.workspace ?? ''}`, 'mcp-call', { ...base, outcome }, { kind: outcome, write });
+    // Each outcome has its own budget, and a destructive tool’s refusal has the write budget (refusal-log.ts).
+    const refuse = (outcome: string, write = false) => this.host.router.refusals.record(`workspace:${launch.workspace ?? ''}`, 'mcp-call', { ...base, outcome }, { kind: outcome, write, target: `${server.id} ${tool}` });
     const policy = this.backend.policy();
     const serverPolicy = policy.servers[server.id] ?? {};
     if (!toolListed(serverPolicy.tools, tool)) {
