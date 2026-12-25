@@ -468,4 +468,17 @@ describe('a cloud chat on the core thread runner', { timeout: 60_000 }, () => {
     await until(answered(chat, 1), 15_000, 'cloud reply');
     expect(flags(chat.argv()[0]!)).toEqual(onMac);
   });
+
+  it('a stopped workspace host acts on nothing still in flight to it', async () => {
+    const { machine } = await cloudChat('claude');
+    const lease = join(machine.dir, 'lease.json');
+    await until(() => existsSync(lease), 5000, 'first lease');
+    // Sent before the host stops, so the closing socket still delivers it.
+    ws!.workspaces.renewLeases();
+    await machine.stop();
+    // Teardown removes the machine's folder here; a late write would fail there.
+    rmSync(lease);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(existsSync(lease)).toBe(false);
+  });
 });

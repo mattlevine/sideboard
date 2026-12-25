@@ -152,7 +152,8 @@ export class WorkspaceHost {
             this.channel = null;
             resolve();
           });
-          ch.onMessage((msg) => this.onHost(msg));
+          // A closing socket still delivers what was in flight; a stopped host acts on none of it.
+          ch.onMessage((msg) => void (this.stopped || this.onHost(msg)));
           ch.send({
             type: 'hello',
             workspaceId: this.opts.boot.workspaceId,
