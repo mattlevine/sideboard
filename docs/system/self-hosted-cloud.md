@@ -4601,7 +4601,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 - **Not measured:** storage-write charges from continuous uploads (roughly $0.50 a month if each is one write), and the first upload's time.
 - **The relay carries it.** The Mac reaches the host through the relay, which Sideboard runs by default. Volume this size was not in §18.7's estimate (a few MB a day). **To decide:** accept it, or give the Mac a direct path to the host.
 
-### 25.7 The phone (decided 2026-12-24; C8, F12 and C9 built, the rest design only)
+### 25.7 The phone (decided 2026-12-24; C8, F12, C9 and C10 built, the rest design only)
 
 The person said yes: the phone matches the desktop, and works while the Mac is off.
 
@@ -4695,6 +4695,25 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 - A chat archived while the Mac was out of the phone's sight and off before it mirrored again stays listed, as of the old time, until the Mac returns. So does one archived from a Mac older than C9 once no chat of that Mac is in both lists.
 
 **Not verified:** a real phone (the screens, choosing an offline Mac, the transcript modal over the list), a real Fly host, and two real Macs.
+
+**As built (C10, the chat).** A chat opened from the phone's list, with the Mac off, can be read and written to. A Mac chat's message waits on the host for the Mac; a cloud chat's goes to its workspace. Code: `cloud/queued-wire.ts` (the signed message), `cloud/mac-queue.ts` (the Mac's check), `cloud/host/host-queue.ts` and `host-chats.ts` (the host), `cloud/client/queue-client.ts` (both devices), `apps/mobile/phone-cloud-chat.ts` and `phone-cloud-actions.ts` (the phone, no React Native), `phone-cloud-mirror-view.tsx` (the screen). `mac-queue.test.ts`, `cloud-chat.test.ts` and `phone-cloud-chat.test.ts` run it against a real relay, cloud host and workspace host.
+
+- **A message for the Mac** is signed by the phone's key over its id, the host, the device, the chat, the text, when it was written and, for an answer, the question. It goes as a `mac-message` operation, so it is saved on the phone before it is sent and a retry gets the same receipt. The host only holds it (with the mirror: encrypted, outside the journal, deleted by Lock; 100 open at most, 7 days), and does not judge the signature.
+- **The Mac checks it** (T15a) on each mirror pass: signed by the device it names, made for this host, the device still on the Mac's own copy of the revocation log (synced first), the chat open, and, for an answer, that question still waiting. It goes to the chat as the person's own follow-up, behind a running turn. Ids are remembered in `~/.sideboard/cloud/queued.json`, so it runs once through a restart or a host that offers it again.
+- **It asks first** for a message older than 24 hours, and for one the Mac may already have sent (it stopped between taking it and hearing that the chat kept it): **Needs you** shows **Send** and **Discard**. A message dated more than a day ahead is refused.
+- **The phone says** what became of it: waiting for your Mac, your Mac will ask, delivered, or not sent and why. With the cloud out of reach it shows **Not sent** at once and goes at the next connection, while the app is open.
+- **A cloud chat** is read a page at a time (`workspace-page`). A running machine is asked. A stopped one is **not woken**: the host answers the newest page it last saw, taken when each turn ends and at each read, and the screen says from when. Sending wakes the machine; Stop and answering are the signed-session operations S2 already has.
+- **In the list** a cloud workspace now has its chats, and each opens. A mirrored chat is no longer read only.
+- **Redeploy the host** for it: an older one refuses the new messages, and the phone's send stays unconfirmed.
+
+**Limits of C10:**
+
+- **A Mac chat cannot be stopped from here.** Only the person's words and cloud notes are queued for the Mac (§25.3), and a Stop that arrived hours later would end something else. With the Mac on, its chat opens live as before, with Stop.
+- **Older messages of a cloud chat** need its machine running: only the newest page is kept. A chat no turn of which has ended since the host was redeployed has no copy until then. The phone keeps no saved copy of cloud pages.
+- **A Mac question** is offered only when it is in the mirrored messages; one the Mac holds only as a sidebar stamp is answered at the Mac.
+- **For F11:** a message queued for the Mac stays for the Mac. When the cloud can lead, the phone must send to whichever side leads.
+
+**Not verified:** a real phone (the chat screen, the keyboard over it, backgrounding with a message unsent), the desktop Needs you card in a running app, a real turn started by a queued message on a real Mac, and a real Fly host.
 
 ### 25.8 More than one Mac
 

@@ -1,67 +1,123 @@
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { withoutMirrorPlaceholders } from '../../packages/core/src/cloud/mirror-wire';
+import { formatPlanQuestionAnswers, type PendingPlanQuestions } from '../../packages/core/src/plan/ask-user';
 import { MarkdownText } from './markdown';
-import { readCloudChat, savedCloudChat } from './phone-cloud';
+import { answerCloudChat, readCloudChatExtras, readCloudChatPage, refreshPhoneCloud, savedCloudChat, sendToCloudChat, stopCloudChat } from './phone-cloud';
+import type { PhoneChatExtras, PhoneChatPage, PhoneSent } from './phone-cloud-actions';
+import { phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk } from './phone-cloud-chat';
 import { withNewestPage, withOlderPage, type ShownChat } from './phone-cloud-mirror';
+import { phoneAsOf } from './phone-cloud-view';
 import type { PhoneCloudView } from './phone-cloud';
 import { palette, styles } from './styles';
 
+const EVERY_MS = 4000;
+
 /**
- * A chat's transcript from the cloud host's copy (docs/system/self-hosted-cloud.md
- * §25.7, F12), opened from a mirrored row of the one list. Read only: it wakes
- * nothing, and sending is C10.
+ * A chat opened from the one list with the Mac not in the way
+ * (docs/system/self-hosted-cloud.md §25.7, C10): the Mac's chats from the
+ * host's copy, and cloud workspaces' chats. Reading wakes nothing. A message
+ * for a Mac chat waits for the Mac; one for a cloud chat wakes its machine.
  */
-export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }: { chat: { chatId: string; title: string }; relayUrl: string; sessionTokens: string[]; view: PhoneCloudView; onClose: () => void }) {
+export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }: { chat: PhoneChatRef; relayUrl: string; sessionTokens: string[]; view: PhoneCloudView; onClose: () => void }) {
   const [shown, setShown] = useState<ShownChat | null>(null);
+  const [page, setPage] = useState<PhoneChatPage | null>(null);
+  const [extras, setExtras] = useState<PhoneChatExtras>({ queue: [], state: { ops: [] } });
   const [saved, setSaved] = useState(false);
   const [note, setNote] = useState('Loading…');
-  const updatedAt = view.mirror.rows.flatMap((r) => r.chats).find((c) => c.chatId === chat.chatId)?.updatedAt;
-  const listed = updatedAt !== undefined;
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sendNote, setSendNote] = useState('');
+  const open = useRef(true);
+  const entry = chat.kind === 'mac' ? view.mirror.rows.flatMap((r) => r.chats).find((c) => c.chatId === chat.chatId) : undefined;
+  const place = chat.kind === 'cloud' ? view.places[chat.workspaceId] : undefined;
+  const listed = chat.kind === 'mac' ? entry !== undefined : (place?.chatIds.includes(chat.chatId) ?? false);
+  const moved = entry?.updatedAt ?? place?.chats?.find((c) => c.id === chat.chatId)?.updatedAt;
 
-  // The saved page at once, then the host's; again when the chat moves on.
-  useEffect(() => {
-    let live = true;
-    void savedCloudChat(chat.chatId).then((kept) => {
-      if (live && kept) setShown((now) => now ?? (setSaved(true), withNewestPage(null, kept)));
-    });
-    void readCloudChat(relayUrl, sessionTokens, chat.chatId).then(
-      (next) => {
-        if (!live) return;
-        setShown((now) => (next ? withNewestPage(now, next) : null));
-        setSaved(false);
-        setNote(next ? '' : 'This chat is no longer in your cloud.');
-      },
-      () => {
-        if (!live) return;
-        setSaved(true);
-        setNote('Your cloud host is not reachable.');
-      },
-    );
-    return () => {
-      live = false;
-    };
+  const read = useCallback(async () => {
+    void readCloudChatExtras(chat).then((next) => open.current && setExtras(next));
+    try {
+      const next = await readCloudChatPage(relayUrl, sessionTokens, chat);
+      if (!open.current) return;
+      setPage(next);
+      setShown((now) => (next ? withNewestPage(now, next) : now));
+      setSaved(false);
+      setNote(next ? '' : chat.kind === 'mac' ? 'This chat is no longer in your cloud.' : 'No saved copy yet. It shows once a turn ends.');
+    } catch {
+      if (!open.current) return;
+      setSaved(true);
+      setNote('Your cloud host is not reachable.');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.chatId, updatedAt, view.connected]);
+  }, [chat.chatId, relayUrl, sessionTokens.join(',')]);
 
-  // Deleted with the list (Lock, removal) or no longer mirrored: nothing of it stays on screen.
+  // The page saved on this phone at once (Mac chats), then the host's; again when the chat moves on.
+  useEffect(() => {
+    open.current = true;
+    if (chat.kind === 'mac')
+      void savedCloudChat(chat.chatId).then((kept) => {
+        if (open.current && kept) setShown((now) => now ?? (setSaved(true), withNewestPage(null, kept)));
+      });
+    return () => {
+      open.current = false;
+    };
+  }, [chat.chatId, chat.kind]);
+
+  useEffect(() => {
+    void read();
+  }, [read, moved, view.connected, view.pending]);
+
+  // While it is on screen: what waits on the person, what became of a message, and a running turn's text.
+  useEffect(() => {
+    const timer = setInterval(() => void refreshPhoneCloud(relayUrl, sessionTokens).then(read, () => undefined), EVERY_MS);
+    return () => clearInterval(timer);
+  }, [read, relayUrl, sessionTokens]);
+
+  // Deleted with the list (Lock, removal) or no longer listed: nothing of it stays on screen.
   useEffect(() => {
     if (!listed) onClose();
   }, [listed, onClose]);
 
   const start = shown?.from ?? 0;
   const loadOlder = () =>
-    void readCloudChat(relayUrl, sessionTokens, chat.chatId, start).then(
-      (next) => {
-        if (next) setShown((now) => now && withOlderPage(now, next));
-      },
+    void readCloudChatPage(relayUrl, sessionTokens, chat, start).then(
+      (next) => (next ? setShown((now) => now && withOlderPage(now, next)) : setNote('Older messages show while the workspace is running.')),
       () => setNote('Your cloud host is not reachable.'),
     );
   const messages = shown?.messages ?? [];
+  const outgoing = phoneOutgoing(chat, extras.state, extras.queue, messages);
+  const macAsk = chat.kind === 'mac' && page ? phoneMacAsk({ messages, status: page.status }, entry?.waits ?? false, outgoing) : null;
+  const cloudAsks = chat.kind === 'cloud' ? phoneCloudAsks(extras.row, chat.chatId) : [];
+  const turnId = chat.kind === 'cloud' ? phoneCloudTurn(extras.row, chat.chatId) : null;
+  /** A question with nothing to tap is answered by what is typed. */
+  const typedAsk = cloudAsks.find((a) => a.options.length === 0);
+
+  const act = async (what: () => Promise<PhoneSent>, done?: () => void) => {
+    setBusy(true);
+    setSendNote('');
+    try {
+      const result = await what();
+      if (result.view === 'refused') setSendNote(`Not sent: ${result.reason ?? 'refused'}.`);
+      else done?.();
+    } catch (err) {
+      setSendNote(`Not sent: ${err instanceof Error ? err.message : 'something went wrong'}.`);
+    } finally {
+      setBusy(false);
+      void read();
+    }
+  };
+  const answerCloud = (ask: PhoneCloudAsk, answer: string, done?: () => void) =>
+    chat.kind === 'cloud' && void act(() => answerCloudChat(relayUrl, sessionTokens, chat.workspaceId, chat.chatId, ask.askId, answer), done);
+  const send = () => {
+    const text = draft.trim();
+    if (!text) return;
+    if (typedAsk) return void answerCloud(typedAsk, text, () => setDraft(''));
+    void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text), () => setDraft(''));
+  };
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
-      <View style={local.screen}>
+      <KeyboardAvoidingView style={local.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={local.head}>
           <Pressable accessibilityRole="button" onPress={onClose} hitSlop={8}>
             <Text style={styles.link}>Close</Text>
@@ -69,9 +125,15 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
           <Text style={local.title} numberOfLines={1}>
             {chat.title}
           </Text>
+          {turnId && chat.kind === 'cloud' ? (
+            <Pressable accessibilityRole="button" disabled={busy} hitSlop={8} onPress={() => void act(() => stopCloudChat(relayUrl, sessionTokens, chat.workspaceId, chat.chatId, turnId))}>
+              <Text style={styles.link}>Stop</Text>
+            </Pressable>
+          ) : null}
         </View>
-        <ScrollView style={styles.transcript} contentContainerStyle={styles.listPad}>
+        <ScrollView style={styles.transcript} contentContainerStyle={styles.listPad} keyboardShouldPersistTaps="handled">
           {saved && shown ? <Text style={styles.hint}>Saved on this phone.</Text> : null}
+          {page && !page.live && page.at ? <Text style={styles.hint}>Workspace stopped. As of {phoneAsOf(page.at)}.</Text> : null}
           {start > 0 ? (
             <Pressable accessibilityRole="button" onPress={loadOlder}>
               <Text style={styles.hint}>Older messages</Text>
@@ -82,10 +144,83 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
               <MarkdownText text={withoutMirrorPlaceholders(m.text)} tone={m.role === 'user' ? 'user' : 'agent'} />
             </View>
           ))}
+          {outgoing.map((o) => (
+            <View key={o.id} style={[styles.bubble, styles.user]}>
+              <Text style={local.text}>{o.text}</Text>
+              <Text style={o.failed ? styles.error : styles.hint}>{o.note}</Text>
+            </View>
+          ))}
+          {macAsk ? (
+            <MacQuestion key={macAsk.signature} ask={macAsk} busy={busy} onAnswer={(text) => void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, macAsk.signature))} />
+          ) : null}
+          {cloudAsks.map((ask) => (
+            <View key={ask.askId} style={styles.ask}>
+              <Text style={styles.askText}>{ask.header}</Text>
+              {ask.options.map((option) => (
+                <Pressable key={option} accessibilityRole="button" style={styles.option} disabled={busy} onPress={() => answerCloud(ask, option)}>
+                  <Text style={styles.optionLabel}>{option}</Text>
+                </Pressable>
+              ))}
+              {ask.options.length === 0 ? <Text style={styles.hint}>Type your answer below.</Text> : null}
+            </View>
+          ))}
+          {chat.kind === 'mac' && page?.status === 'running' ? <Text style={styles.hint}>Was working on your Mac. To stop it, open it with your Mac on.</Text> : null}
           {note ? <Text style={styles.hint}>{note}</Text> : null}
         </ScrollView>
-      </View>
+        <View style={styles.composerShell}>
+          {sendNote ? <Text style={styles.error}>{sendNote}</Text> : null}
+          <View style={styles.composerBox}>
+            <TextInput
+              style={styles.composerInput}
+              value={draft}
+              onChangeText={setDraft}
+              multiline
+              placeholder={chat.kind === 'mac' ? 'Message (waits for your Mac)' : 'Message'}
+              placeholderTextColor={palette.muted}
+            />
+            <View style={styles.composerActions}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Send" style={[styles.send, busy || !draft.trim() ? styles.sendDisabled : null]} disabled={busy || !draft.trim()} onPress={send}>
+                <Text style={styles.sendText}>↑</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+/** A Mac chat's question. One single-choice question is answered by a tap; anything else by Send answer. */
+function MacQuestion({ ask, busy, onAnswer }: { ask: PendingPlanQuestions; busy: boolean; onAnswer: (text: string) => void }) {
+  const [picked, setPicked] = useState<Record<number, string[]>>({});
+  const oneTap = ask.questions.length === 1 && !ask.questions[0]!.multiSelect;
+  const answer = (choices: Record<number, string[]>) =>
+    onAnswer(formatPlanQuestionAnswers(ask.questions, ask.questions.map((_, questionIndex) => ({ questionIndex, selected: choices[questionIndex] ?? [] }))));
+  const pick = (i: number, label: string, multi: boolean) => {
+    if (oneTap) return answer({ 0: [label] });
+    setPicked((now) => {
+      const had = now[i] ?? [];
+      return { ...now, [i]: had.includes(label) ? had.filter((l) => l !== label) : multi ? [...had, label] : [label] };
+    });
+  };
+  return (
+    <View style={styles.ask}>
+      {ask.questions.map((q, i) => (
+        <View key={i}>
+          <Text style={styles.askText}>{withoutMirrorPlaceholders(q.question)}</Text>
+          {q.options.map((o) => (
+            <Pressable key={o.label} accessibilityRole="button" style={[styles.option, picked[i]?.includes(o.label) ? styles.optionPicked : null]} disabled={busy} onPress={() => pick(i, o.label, Boolean(q.multiSelect))}>
+              <Text style={styles.optionLabel}>{withoutMirrorPlaceholders(o.label)}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ))}
+      {oneTap ? null : (
+        <Pressable accessibilityRole="button" style={styles.primary} disabled={busy || ask.questions.some((_, i) => !picked[i]?.length)} onPress={() => answer(picked)}>
+          <Text style={styles.primaryText}>Send answer</Text>
+        </Pressable>
+      )}
+    </View>
   );
 }
 
@@ -94,4 +229,5 @@ const local = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.bg, paddingTop: 54 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 8 },
   title: { flex: 1, color: palette.text, fontSize: 16, fontWeight: '600' },
+  text: { color: palette.text, fontSize: 16, lineHeight: 22 },
 });

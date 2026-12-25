@@ -4,6 +4,7 @@ import { MIRROR_COMMAND_CHARS, type MirrorCommand } from '../mirror-wire.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { HostMirror, MirrorRefusal } from './host-mirror.js';
 import { MirrorFiles } from './host-mirror-store.js';
+import { handleQueueRead } from './host-queue.js';
 
 /**
  * The mirror's messages on the cloud host (docs/system/self-hosted-cloud.md
@@ -48,6 +49,7 @@ const kindOf = (err: unknown) => (err instanceof Error ? ((err as NodeJS.ErrnoEx
 export function handleMirrorOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
   const state = mirrorState(host);
   const rid = typeof message.rid === 'string' ? message.rid.slice(0, 64) : '';
+  if (message.type === 'mirror-queue' || message.type === 'mirror-queue-set') return handleQueueRead(host, state.mirror.files, channel, row, message);
   if (message.type === 'mirror-list' || message.type === 'mirror-page') {
     try {
       if (message.type === 'mirror-list') {

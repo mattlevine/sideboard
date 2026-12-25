@@ -1,8 +1,14 @@
 import { readAssistants, revokeConnector, type CloudAssistantsView } from '../../packages/core/src/cloud/client/assistants';
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
-import { revokeSecret } from '../../packages/core/src/cloud/client/client-flows';
+import { answerWorkspaceAsk, revokeSecret, workspaceOp } from '../../packages/core/src/cloud/client/client-flows';
+import { replayOutbox } from '../../packages/core/src/cloud/client/client-outbox';
 import { REVOKE_STATE_TEXT } from '../../packages/core/src/cloud/client/client-state';
+import { queueForMac, readQueue, readWorkspacePage } from '../../packages/core/src/cloud/client/queue-client';
 import type { MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
+import type { QueuedItem } from '../../packages/core/src/cloud/queued-wire';
+import type { CloudRow } from '../../packages/core/src/cloud/workspace-rows';
+import type { CloudClientState } from '../../packages/core/src/cloud/client/client-state';
+import { phoneReplayDue, type PhoneChatRef } from './phone-cloud-chat';
 import type { PhoneMirrorCache } from './phone-cloud-mirror';
 
 /** What the phone asks its cloud host for on a tap, on top of the session phone-cloud-core.ts keeps. */
@@ -67,6 +73,96 @@ export function phoneMirrorActions(session: {
       const client = live() ?? (await openSession(relayUrl, sessionTokens));
       if (!client) throw new Error('This phone is not on your cloud host.');
       return mirror.read(client, chatId, before);
+    },
+  };
+}
+
+/** A page of an opened chat. `live` false: a cloud chat's machine is stopped, and this is the last copy, from `at`. */
+export type PhoneChatPage = { messages: MirrorTranscript['messages']; from: number; status: MirrorTranscript['status']; live: boolean; at?: number };
+
+/** What beside its messages a chat's screen shows: what is on its way, and a cloud workspace's row. */
+export type PhoneChatExtras = { queue: QueuedItem[]; state: Pick<CloudClientState, 'ops'>; row?: CloudRow };
+
+export type PhoneSent = { view: 'sent' | 'queued' | 'refused'; reason?: string };
+
+const NOT_REACHABLE = 'Your cloud host is not reachable.';
+
+/** Send what was saved and never confirmed, under the same ids. */
+export async function replayIfDue(client: CloudClient): Promise<void> {
+  if (phoneReplayDue(client.state)) await replayOutbox(client);
+}
+
+/** Reading, sending, stopping and answering from an opened chat (C10). */
+export function phoneChatActions(session: {
+  hydrate(): Promise<void>;
+  openSession(relayUrl: string, sessionTokens: string[]): Promise<CloudClient | null>;
+  clientFor(relayUrl: string, sessionTokens: string[]): CloudClient;
+  live(): CloudClient | null;
+  mirror: PhoneMirrorCache;
+  saved(): CloudClientState;
+}) {
+  const { hydrate, openSession, clientFor, live, mirror, saved } = session;
+
+  /** The open session, or the client as saved, which keeps what is sent until it can go. */
+  async function reach(relayUrl: string, sessionTokens: string[]): Promise<{ client: CloudClient; open: boolean }> {
+    await hydrate();
+    const now = live() ?? (await openSession(relayUrl, sessionTokens).catch(() => null));
+    const client = now ?? clientFor(relayUrl, sessionTokens);
+    return { client, open: Boolean(client.role && client.hostOnline) };
+  }
+
+  const sent = (done: { view: string; reason?: string }): PhoneSent =>
+    done.view === 'applied' || done.view === 'sent' ? { view: 'sent' } : done.view === 'queued' || done.view === 'sending' ? { view: 'queued' } : { view: 'refused', reason: done.reason ?? done.view };
+
+  return {
+    /** Null when the chat is no longer there. Wakes nothing. Rejects when the host is not reachable. */
+    async chatPage(relayUrl: string, sessionTokens: string[], ref: PhoneChatRef, before?: number): Promise<PhoneChatPage | null> {
+      const { client, open } = await reach(relayUrl, sessionTokens);
+      if (!open) throw new Error(NOT_REACHABLE);
+      if (ref.kind === 'mac') {
+        const page = await mirror.read(client, ref.chatId, before);
+        return page && { messages: page.messages, from: page.from, status: page.status, live: true };
+      }
+      const read = await readWorkspacePage(client, ref.workspaceId, ref.chatId, before);
+      return read && { messages: read.page.messages, from: read.page.from, status: read.page.status, live: read.live, at: read.at };
+    },
+
+    async chatExtras(ref: PhoneChatRef): Promise<PhoneChatExtras> {
+      await hydrate();
+      const client = live();
+      const queue = client && ref.kind === 'mac' ? await readQueue(client).catch(() => []) : [];
+      const state = client?.state ?? saved();
+      return { queue, state: { ops: state.ops ?? [] }, ...(ref.kind === 'cloud' ? { row: state.rows?.[ref.workspaceId] } : {}) };
+    },
+
+    /**
+     * `ask`: the question a Mac chat's answer is for. With no session open the
+     * message is saved and `queued` at once, not after a connection times out:
+     * opening the session then sends it, under the same id.
+     */
+    async sendToChat(relayUrl: string, sessionTokens: string[], ref: PhoneChatRef, text: string, ask?: string): Promise<PhoneSent> {
+      await hydrate();
+      const now = live();
+      const client = now ?? clientFor(relayUrl, sessionTokens);
+      const result =
+        ref.kind === 'mac'
+          ? await queueForMac(client, { chatId: ref.chatId, text, ...(ask ? { ask } : {}) })
+          : await workspaceOp(client, ref.workspaceId, 'send', { chatId: ref.chatId, text });
+      if (!now) void openSession(relayUrl, sessionTokens).catch(() => undefined);
+      return sent(result);
+    },
+
+    /** Stop a cloud chat's turn. Not saved for later: a stopped machine has nothing running. */
+    async stopChat(relayUrl: string, sessionTokens: string[], workspaceId: string, chatId: string, turnId: string): Promise<PhoneSent> {
+      const { client, open } = await reach(relayUrl, sessionTokens);
+      if (!open) return { view: 'refused', reason: NOT_REACHABLE };
+      return sent(await workspaceOp(client, workspaceId, 'stop', { chatId, turnId, wake: false }));
+    },
+
+    async answerChat(relayUrl: string, sessionTokens: string[], workspaceId: string, chatId: string, askId: string, answer: string): Promise<PhoneSent> {
+      const { client, open } = await reach(relayUrl, sessionTokens);
+      if (!open) return { view: 'refused', reason: NOT_REACHABLE };
+      return sent(await answerWorkspaceAsk(client, workspaceId, chatId, askId, answer));
     },
   };
 }

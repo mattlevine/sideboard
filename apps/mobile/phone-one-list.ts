@@ -19,8 +19,10 @@ export type ListWorktree = {
   blockedBy?: string[];
   /** Which side leads, and how old the row is when it is a copy. Absent with no cloud host. */
   where?: string;
-  /** Not from the connected Mac: nothing on the row acts on it. */
+  /** Not from the connected Mac: nothing on the row acts on it. Its chats open (C10). */
   readOnly?: boolean;
+  /** A cloud workspace: its id, which its chats are sent to. */
+  cloud?: string;
 };
 
 /**
@@ -153,7 +155,11 @@ export function mergePhoneList<P extends ListProject>(input: {
       (repo ? (out.find((p) => p.repo?.toLowerCase() === repo) ?? byId.get(repos.get(repo) ?? '')) : undefined) ??
       byId.get(`repo:${repo}`) ??
       add({ id: `repo:${repo}`, name: cloudProjectName(place?.repo, out), path: '', ...(place?.repo ? { repo: place.repo } : {}), worktrees: [] });
-    project.worktrees.push({ id: workspace.id, label: workspace.title, where: `Your cloud · ${workspace.meta}${saved}`, readOnly: true, chats: [] });
+    const rows = (place?.chats ?? []).filter((c) => !listed.has(c.id)).map((c) => {
+      const at = new Date(c.updatedAt);
+      return { id: c.id, title: c.title, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: connected && c.running ? 'running' : 'idle', preview: c.preview };
+    });
+    project.worktrees.push({ id: workspace.id, cloud: workspace.id, label: workspace.title, where: `Your cloud · ${workspace.meta}${saved}`, readOnly: true, chats: rows });
   }
 
   return out.sort((a, b) => a.name.localeCompare(b.name));

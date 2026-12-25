@@ -2,15 +2,19 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { watch } from 'chokidar';
 import { resolveGithubRepoSlug } from '../git/worktree.js';
+import { formatRemotePrompt } from '../remote/phone-turn.js';
 import { loadAppSettings } from '../store/app-settings.js';
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import { resolveAccountForThread, systemConfigDir } from '../store/managed-accounts.js';
+import { asPerson, recordPersonSend } from '../store/person-send.js';
 import { threadsDir } from '../store/paths.js';
 import { isThreadRecordFile, listThreads, readThread } from '../store/thread-store.js';
 import { isRemovedWorkspace, listWorkspaces, sameWorkspacePath } from '../store/workspaces.js';
+import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
+import { MacQueue } from './mac-queue.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
 import { isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
 import { readMacCloudState } from './mac-state.js';
@@ -130,7 +134,15 @@ export type CloudMirrorView = {
   error: string | null;
 };
 
-export function macMirror(client: () => CloudClient | null, dir: () => string) {
+/** The person's message, sent to their chat as their own follow-up: it waits behind a running turn. */
+async function sendAsPerson(thread: Thread, text: string): Promise<void> {
+  const { getOrchestrator } = await import('../orchestrator/orchestrator.js');
+  recordPersonSend(thread, text, 'phone');
+  await asPerson(() => getOrchestrator().send(thread.id, formatRemotePrompt(text), { followUp: 'queue', attachments: [] }));
+}
+
+export function macMirror(client: () => CloudClient | null, dir: () => string, changed?: () => void) {
+  const queue = new MacQueue({ dir, client, send: sendAsPerson, changed });
   const host = () => readMacCloudState(dir()).ownerBound?.entryId ?? null;
   const source = macMirrorSource(client, dir);
   const mirror = new MacMirror({
@@ -145,8 +157,11 @@ export function macMirror(client: () => CloudClient | null, dir: () => string) {
   });
   let unwatch: (() => void) | null = null;
   return {
+    queue,
     pass: () => {
       unwatch ??= watchLeftChats(mirror);
+      // C10: what the person left while this Mac was away. An older host refuses the question; the next pass asks again.
+      void queue.drain().catch(() => undefined);
       return mirror.pass();
     },
     stop: () => {

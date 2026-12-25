@@ -52,6 +52,8 @@ export interface RemoteAccountIpc {
   /** S2d: cloud workspace rows on the board, from the cloud host's journal. */
   listCloudRows(): Promise<(import('../cloud/workspace-rows.js').CloudRow & { answered: Record<string, string> })[]>;
   answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string): Promise<{ ok: boolean; reason?: string }>;
+  /** C10: send, or drop, a message the person left for this Mac that waited too long to run unasked. */
+  decideCloudQueued(id: string, send: boolean): Promise<{ ok: boolean; message: string }>;
   /** S3b: Settings → Cloud → Assistants (off by default), from the host's status. Null when the host is not connected. */
   getCloudAssistants(): Promise<import('../cloud/client/assistants.js').CloudAssistantsView | null>;
   /** On or off, the projects a consent proposes, the daily create limit. On is refused, with why, when revocation cannot be enforced. */

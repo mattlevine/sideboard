@@ -15,7 +15,7 @@ import type { WorkspaceRow } from './machine-registry.js';
  * later changes through a shared reference (S2d review 11).
  */
 
-export type LiveState = { chats: { chatId: string; state?: string; owner?: string | null; turn?: { turnId: string; state: string } | null; queued?: number }[]; asks: { askId: string; chatId: string; header: string; options: string[]; state: string; answer?: string; by?: string; at: number; answeredAt?: number }[] };
+export type LiveState = { chats: { chatId: string; title?: string; state?: string; owner?: string | null; turn?: { turnId: string; state: string } | null; queued?: number }[]; asks: { askId: string; chatId: string; header: string; options: string[]; state: string; answer?: string; by?: string; at: number; answeredAt?: number }[] };
 
 const empty = (workspaceId: string, at: number): CloudRow => ({ workspaceId, title: '', machine: null, lifecycle: 'live', setup: null, chats: {}, asks: {}, sources: {}, outOfDate: false, updatedAt: at });
 
@@ -32,7 +32,7 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
     const state = live.get(reg.workspaceId);
     for (const c of state?.chats ?? []) {
       if (row.chats[c.chatId]) continue;
-      const chat: CloudChatView = { chatId: c.chatId, turn: c.turn ?? null, archived: c.state === 'archived', owner: c.owner ?? null, queued: c.queued ?? 0 };
+      const chat: CloudChatView = { chatId: c.chatId, ...(c.title ? { title: c.title } : {}), turn: c.turn ?? null, archived: c.state === 'archived', owner: c.owner ?? null, queued: c.queued ?? 0 };
       row.chats[c.chatId] = chat;
     }
     for (const a of state?.asks ?? []) {

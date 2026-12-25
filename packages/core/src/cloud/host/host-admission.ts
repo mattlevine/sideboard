@@ -81,9 +81,13 @@ export function admissionKindOf(type: string): string {
     // F12: reading the mirrored list and chats; writing them.
     case 'mirror-list':
     case 'mirror-page':
+    // C10: the messages waiting for the Mac, and a cloud chat's page (waking nothing).
+    case 'mirror-queue':
+    case 'workspace-page':
       return 'resume';
     case 'op':
     case 'mirror-part':
+    case 'mirror-queue-set':
       return 'op';
     case 'op-status':
       return 'op-status';

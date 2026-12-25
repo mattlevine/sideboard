@@ -84,6 +84,8 @@ export function signWith(secretKey: string, domain: SignDomain, message: Uint8Ar
 export const LINE_PREFIX = {
   approval: 'sideboard-approval/v1',
   evidence: 'sideboard-cloud-evidence/v1',
+  /** A message a device leaves for the owner Mac (queued-wire.ts). */
+  queued: 'sideboard-cloud-queued/v1',
 } as const;
 export type LinePrefix = (typeof LINE_PREFIX)[keyof typeof LINE_PREFIX];
 
