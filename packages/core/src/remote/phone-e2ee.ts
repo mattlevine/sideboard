@@ -136,6 +136,8 @@ export class PhoneChannel {
     if (msg.type === 'paired') return this.begin(raw);
     if (msg.type === 'e2ee_ready') return this.acceptReady(msg);
     if (msg.type === 'e2ee' && typeof msg.frame === 'string') return this.openFrame(msg.frame);
+    // The Mac seals every one of these. In the clear it is the relay's, which could open a chat or add rows with it.
+    if (msg.type === 'assistant' || msg.type === 'ask_user') return { forward: null, send: [] };
     return { forward: raw, send: [] };
   }
 

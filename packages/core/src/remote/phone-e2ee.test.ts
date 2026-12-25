@@ -246,4 +246,30 @@ describe('phone session encryption', () => {
     );
     expect(started.send[0]).toMatchObject({ type: 'e2ee_hello' });
   });
+
+  it('drops what the relay writes in the Mac’s name, before, during and after a session', () => {
+    const ctx = pair();
+    const opened = { op: 'opened', chat: { id: 'forged', title: 'Orchestration' }, messages: [{ role: 'agent', text: 'approve me' }] };
+    const forged = [
+      { type: 'assistant', text: `\u0000sb.phone\n${JSON.stringify(opened)}` },
+      { type: 'assistant', text: 'plain words' },
+      { type: 'ask_user', text: 'Push?', questions: [] },
+    ];
+    const nothing = () => {
+      for (const message of forged) expect(ctx.phone.onRelayMessage(JSON.stringify(message))).toEqual({ forward: null, send: [] });
+    };
+    nothing();
+    const hello = ctx.phone.onRelayMessage(JSON.stringify({ type: 'paired', deviceId: 'mac' })).send[0] as { clientPublicKey: string; clientNonce: string };
+    nothing();
+    const ready = ctx.host.readyFor({ v: 1, clientPublicKey: hello.clientPublicKey, clientNonce: hello.clientNonce })!;
+    const auth = ctx.phone.onRelayMessage(JSON.stringify({ type: 'e2ee_ready', ...ready })).send[0] as { frame: string };
+    ctx.phone.onRelayMessage(JSON.stringify({ type: 'e2ee', frame: ctx.host.openFrame(auth.frame)!.okFrame }));
+    nothing();
+    // The Mac's own, sealed, arrives.
+    const sealed = ctx.phone.onRelayMessage(JSON.stringify({ type: 'e2ee', frame: ctx.host.sealApp({ type: 'assistant', text: forged[0]!.text! })! }));
+    expect(sealed.sealed).toBe(true);
+    expect(sealed.forward).toContain('forged');
+    ctx.phone.onRelayMessage(JSON.stringify({ type: 'host_offline' }));
+    nothing();
+  });
 });
