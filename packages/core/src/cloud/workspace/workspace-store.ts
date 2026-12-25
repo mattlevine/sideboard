@@ -203,12 +203,20 @@ export class WorkspaceStore {
 
   // ── Archive's frozen copy (§18.5, T12j) ──────────────────────────────────
 
+  /** The copy, read once: it never changes, and a page of it must not read and hash the whole file again. */
+  private copy: { text: string; hash: string; chats: number } | null = null;
+
+  private frozenCopy(): { text: string; hash: string; chats: number } | null {
+    const file = join(this.dir, 'archive-copy.json');
+    if (this.copy || !existsSync(file)) return this.copy;
+    const text = readFileSync(file, 'utf8');
+    return (this.copy = { text, hash: sha256B64url(utf8(text)), chats: (JSON.parse(text) as unknown[]).length });
+  }
+
   /** The copy made when archive froze this workspace, or null. Kept on the volume, so a restart serves the same bytes. */
   frozen(): FrozenCopy | null {
-    const file = join(this.dir, 'archive-copy.json');
-    if (!existsSync(file)) return null;
-    const text = readFileSync(file, 'utf8');
-    return { hash: sha256B64url(utf8(text)), total: text.length, chats: (JSON.parse(text) as unknown[]).length };
+    const copy = this.frozenCopy();
+    return copy && { hash: copy.hash, total: copy.text.length, chats: copy.chats };
   }
 
   /** Freeze once: every chat's record, as it stands now. A second call returns the first copy. */
@@ -222,11 +230,10 @@ export class WorkspaceStore {
 
   /** A page of the frozen copy, by character offset, under the control channel's frame cap. */
   frozenPage(offset: number, max = ARCHIVE_PAGE_CHARS): { chunk: string; offset: number; total: number; hash: string } | null {
-    const file = join(this.dir, 'archive-copy.json');
-    if (!existsSync(file)) return null;
-    const text = readFileSync(file, 'utf8');
-    const at = Math.max(0, Math.min(Math.floor(offset), text.length));
-    return { chunk: text.slice(at, at + max), offset: at, total: text.length, hash: sha256B64url(utf8(text)) };
+    const copy = this.frozenCopy();
+    if (!copy) return null;
+    const at = Math.max(0, Math.min(Math.floor(offset), copy.text.length));
+    return { chunk: copy.text.slice(at, at + max), offset: at, total: copy.text.length, hash: copy.hash };
   }
 
   /** Events after `afterSeq` in generation `wgen` (the cloud host asks for what it never journaled). */

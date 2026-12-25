@@ -112,7 +112,7 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
  * "Allow `<tool>` on `<server>`?" and the arguments summarized); it is never
  * signed, so nothing in it can change what an answer approves.
  */
-export type CardSpec = { askId: string; kind: string; fields: Record<string, unknown>; display?: { title: string; detail?: string; consent?: ConsentDisplay } };
+export type CardSpec = { askId: string; kind: string; fields: Record<string, unknown>; display?: { title: string; detail?: string; origin?: 'workspace'; consent?: ConsentDisplay } };
 
 /**
  * S3b: what a `connector-consent` card shows beside its signed fields (§17.4):
@@ -124,8 +124,9 @@ export type ConsentDisplay = { codes: string[]; redirectHost: string; verificati
 
 /**
  * Cards that die with their boot instead of being raised again: an
- * `mcp-write` card holds an agent's call, and that request ended with the
- * process (§2.6). The agent asks again in the new boot.
+ * `mcp-write` card, or a workspace's `merge` card (`origin: 'workspace'`),
+ * holds an agent's call, and that request ended with the process (§2.5,
+ * §2.6). The agent asks again in the new boot.
  */
 // A consent card (S3b) is raised again: its pending /authorize is kept on disk until it expires (connector/auth.ts).
 const BOOT_ONLY_KINDS = new Set(['mcp-write']);
@@ -180,7 +181,7 @@ export function raiseBootCards(host: CloudHost): void {
     if (ask.body.boot !== host.boot) host.journal.append('ask-resolved', { askId: ask.body.askId, by: 'expired' });
   }
   const cards = openCards(host);
-  for (const [askId, card] of Object.entries(cards)) if (BOOT_ONLY_KINDS.has(card.kind)) delete cards[askId];
+  for (const [askId, card] of Object.entries(cards)) if (BOOT_ONLY_KINDS.has(card.kind) || card.display?.origin === 'workspace') delete cards[askId];
   if (host.binding !== 'bound' && !host.locked) cards['approve-host'] = { askId: 'approve-host', kind: 'approve-host', fields: {} };
   saveCards(host, cards);
   if (host.locked) return;

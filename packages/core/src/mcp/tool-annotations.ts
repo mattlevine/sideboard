@@ -58,6 +58,8 @@ export const SIDEBOARD_TOOL_ANNOTATIONS: Readonly<Record<string, Hints>> = {
   add_project: write('Add project', { idempotent: true }),
   remove_project: write('Remove project', replaces),
   create_workspace: write('Create workspace', remote),
+  get_cloud_github: read('Check cloud GitHub access'),
+  set_up_cloud_github: write('Set up cloud GitHub access', remote),
   start_board_card: write('Start board card', remote),
   fork_workspace: write('Fork into new workspace', remote),
   fork_chat: write('Add chat to workspace', remote),

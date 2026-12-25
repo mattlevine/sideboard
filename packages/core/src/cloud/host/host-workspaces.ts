@@ -10,6 +10,7 @@ import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
 import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
+import { addGithubPlaceholder, isGithubCredential } from '../github/credentials.js';
 import { isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -117,16 +118,14 @@ export class HostWorkspaces {
   }
 
   /**
-   * The values one launch may have, as of now: the project's (and shared)
-   * env, CLI and harness keys, not revoked, and in preview only those the
-   * person confirmed as cloud-only under S2b's approval sheet. A key S1 pushed
-   * as cloud-only without that confirmation is withheld (§2.5 condition 1).
+   * The values one launch may have now: the project's (and shared) env, CLI and harness keys, not revoked, never a
+   * GitHub credential (S4), and in preview only those confirmed as cloud-only on S2b's approval sheet (§2.5 condition 1).
    */
   private releasable(row: WorkspaceRow): { env: Record<string, string>; withheld: string[] } {
     const items = (this.host.store.vault().items as VaultItem[]).filter((i) => i.project === row.project || i.project === '');
     const revoked = new Set(this.host.state.revoked);
     const envItems = items.filter((i) => (i.kind === 'env' || i.kind === 'cli' || i.kind === 'harness') && !revoked.has(`${i.id}@${i.version}`));
-    const ok = (i: VaultItem) => !this.deps.preview || (i.cloudOnly && i.cloudOnlyConfirmed === true);
+    const ok = (i: VaultItem) => !isGithubCredential(i.name, i.value) && (!this.deps.preview || (i.cloudOnly && i.cloudOnlyConfirmed === true));
     const env: Record<string, string> = {};
     for (const item of envItems) if (ok(item) && ENV_NAME.test(item.name)) env[item.name] = item.value;
     return { env, withheld: envItems.filter((i) => !ok(i)).map((i) => i.name) };
@@ -178,8 +177,9 @@ export class HostWorkspaces {
     const now = this.releasable(row);
     const env: Record<string, string> = {};
     for (const name of Object.keys(planned.env)) if (name in now.env) env[name] = now.env[name]!;
-    host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names: Object.keys(env), withheld: now.withheld, launch: launchId });
-    return { env, released: Object.keys(env), mcpServers };
+    const names = addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
+    host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names, withheld: now.withheld, launch: launchId });
+    return { env, released: names, mcpServers };
   }
 
   private ledgerTainted(row: WorkspaceRow): boolean {
@@ -221,7 +221,7 @@ export class HostWorkspaces {
   }
 
   private refuse(conn: ControlConnection, reason: string, data: Record<string, string | number | boolean | null> = {}): void {
-    this.host.audit('router-refused', { route: 'control', reason, machine: conn.machine.machineId, workspace: conn.machine.workspaceId, ...data });
+    this.host.router.refusals.record(conn.machine.machineId, 'router-refused', { route: 'control', reason, machine: conn.machine.machineId, workspace: conn.machine.workspaceId, ...data });
   }
 
   private onMessage(conn: ControlConnection, msg: WorkspaceToHost): void {
@@ -428,8 +428,8 @@ export class HostWorkspaces {
     return chats.every((c) => c.turn?.state !== 'running' && !(c.queued > 0 && !c.parked));
   }
 
-  /** Read a row, a transcript page or the archived chat record from the workspace that owns it. */
-  async read(workspaceId: string, what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page', chatId?: string, offset?: number, before?: number): Promise<Record<string, unknown> | null> {
+  /** Read a row, a transcript page or the archive copy from the workspace that owns it. */
+  async read(workspaceId: string, what: 'row' | 'transcript' | 'freeze' | 'archive-page', chatId?: string, offset?: number, before?: number): Promise<Record<string, unknown> | null> {
     const row = this.host.machines.byWorkspace(workspaceId);
     const conn = row?.machineId ? this.host.router.control(row.machineId) : null;
     if (!conn || !row?.machineId) return null;

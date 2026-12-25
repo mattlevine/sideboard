@@ -94,6 +94,7 @@ import { registerOrderTools } from './order-tools.js';
 import { registerPeerTools } from './peer-tools.js';
 import { registerMcpServersTool } from './mcp-servers-tool.js';
 import { registerSettingsTools } from './settings-tools.js';
+import { registerCloudGithubTools } from './cloud-github-tools.js';
 import { registerAskUserTool, registerPresentArtifactTool, registerPresentSchemaTool } from './present-tools.js';
 import {
   attachSideboardCard,
@@ -239,6 +240,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
   }
 
   if (!worktreeProfile) {
+  registerCloudGithubTools(server);
   registerSettingsTools(server, () => {
     const chatId = callerOrchestratorId();
     return { chatId, title: chatId ? orch.getThread(chatId)?.title : undefined };

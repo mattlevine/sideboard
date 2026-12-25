@@ -278,9 +278,9 @@ export const codexAdapter: AgentAdapter = {
       cwd: thread.worktreePath,
       sandbox: mode.codexSandbox,
       // Seatbelt cannot use the login Keychain. inherit=all keeps GH_CONFIG_DIR
-      // and GIT_CONFIG_*. Default excludes still strip *TOKEN*/*SECRET*/*KEY*;
-      // GIT_CONFIG_KEY_n is re-set because it matches *KEY*. Linked worktrees
-      // need the main repo `.git` as writable_roots so git commit can lock.
+      // and GIT_CONFIG_*. Codex does not strip token names by default: GitHub
+      // tokens are removed from the env at spawn. Linked worktrees need the
+      // main repo `.git` as writable_roots so git commit can lock.
       gitArgs: codexUnattendedGitConfigArgs(mode.codexSandbox, {
         writableRoots,
         preserveEnv: gitEnv,

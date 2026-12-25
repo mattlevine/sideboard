@@ -66,8 +66,8 @@ describe('S2 check 37: deploy --recover', () => {
     const adoptedAudit = handle.host.store.audit().filter((e) => e.event === 'machine-adopted');
     expect(adoptedAudit.map((e) => e.data)).toEqual([expect.objectContaining({ machine: lost.machineId, result: 'verified', by: 'inventory' })]);
     // Transcripts intact, read through the new host.
-    const record = await handle.pool!.workspaces.read(lost.workspaceId, 'chat-record', 'main');
-    expect(JSON.stringify(record?.transcript)).toContain('did the work');
+    const record = await handle.pool!.workspaces.read(lost.workspaceId, 'transcript', 'main');
+    expect(JSON.stringify(record?.messages)).toContain('did the work');
     // The operation queued for the old identity never reaches the new one.
     await until(() => new MacClientStore(stack.dir).load().opsDone.some((d) => d.opId === lost.queuedOp), 15_000, 'old op settled');
     const done = new MacClientStore(stack.dir).load().opsDone.find((d) => d.opId === lost.queuedOp)!;
@@ -95,8 +95,8 @@ describe('S2 check 37: deploy --recover', () => {
     await until(() => after.host.router.control(lost.machineId) !== null, 20_000, 'adopted by hand');
     expect(after.host.store.audit().filter((e) => e.event === 'machine-adopted').map((e) => e.data)).toEqual([expect.objectContaining({ machine: lost.machineId, result: 'unavailable', by: 'person' })]);
     expect(after.host.machines.byMachine(lost.plantedId)).toBeNull();
-    const record = await after.pool!.workspaces.read(lost.workspaceId, 'chat-record', 'main');
-    expect(JSON.stringify(record?.transcript)).toContain('did the work');
+    const record = await after.pool!.workspaces.read(lost.workspaceId, 'transcript', 'main');
+    expect(JSON.stringify(record?.messages)).toContain('did the work');
     newAgent.stop();
   }, 120_000);
 });

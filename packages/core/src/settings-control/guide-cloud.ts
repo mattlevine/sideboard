@@ -49,7 +49,7 @@ export const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'keys',
       title: 'Put the cloud keys in Sideboard',
-      how: 'Before deploy, the person adds in Settings → Environment, for all projects (not a project key: its prefix hides it from the cloud), ANTHROPIC_API_KEY: a separate, spend-capped key, and GH_TOKEN if the repos are private. Never ask for a key in chat.',
+      how: 'Before deploy, the person adds in Settings → Environment, for all projects (not a project key: its prefix hides it from the cloud), ANTHROPIC_API_KEY: a separate, spend-capped key. No GitHub token: cloud agents use the person’s GitHub App (the approve step). Never ask for a key in chat.',
       action: { kind: 'person', link: settingsPaneLink('environment') },
       check: (ctx) => {
         if (ctx.cloud()?.modelKeys.length) return done('The cloud already has its model key.');
@@ -76,7 +76,7 @@ export const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'approve',
       title: 'Approve the cloud host on this Mac',
-      how: 'Needs you → Approve your cloud host, when the code matches. On the sheet the person checks ANTHROPIC_API_KEY (on Sprites it becomes a Connector) and checks GH_TOKEN with Cloud-only key marked.',
+      how: 'Needs you → Approve your cloud host, when the code matches. On the sheet the person checks ANTHROPIC_API_KEY (on Sprites it becomes a Connector). Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.',
       action: { kind: 'person', link: settingsPaneLink('cloud') },
       check: (ctx) =>
         ctx.cloud()?.approved ? done('This Mac approved the cloud host.') : todo('Waiting for the person to approve the host on this Mac.'),

@@ -11,7 +11,7 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 - **Sideboard signed in under Settings → Remote.** The cloud host enrolls on that account and talks to your devices through its relay, end to end encrypted.
 - **The `sideboard` CLI, at the same version as Sideboard.app.** `npm i -g @sideboard-ai/cli` installs it, but npm can be behind the app (check `sideboard --version`). If it is, run the CLI from the same checkout you build the bundles from: `pnpm install`, `pnpm --filter "@sideboard-ai/cli..." build`, then `node packages/cli/dist/index.js cloud …` wherever this page says `sideboard cloud …`.
 - **A spend-capped Anthropic API key used only for the cloud.** Make a separate key in an Anthropic Console workspace with a monthly limit. Do not reuse the key this Mac uses. Signing in with a Claude plan inside a cloud workspace is not supported. An OpenAI project key with a hard limit works the same way for Codex.
-- **A fine-grained GitHub token for the repos you want in the cloud**, if those repos are private: only those repos, and only the permissions the work needs. See [What is enforced today](#what-is-enforced-today) for why branch protection matters.
+- **A GitHub account that can own an App** and install it on the repos you want in the cloud (for an organization's repos, the right to create an App in it). No GitHub token is needed. See [Connect GitHub](#connect-github).
 - **Docker**, while the preview builds its own workspace and host bundles (below).
 
 ## Where it is in the app
@@ -22,11 +22,12 @@ There is nothing to turn on. **Settings → Cloud** is there for everyone, and s
 
 1. **Put the cloud keys in Sideboard.** Settings → Environment, as **account** keys (all projects), under these exact names:
    - `ANTHROPIC_API_KEY`: the cloud-only Anthropic key. On Sprites it becomes a Connector (step 5).
-   - `GH_TOKEN`: the GitHub token, if the repos are private. The clone reads `GH_TOKEN` or `GITHUB_TOKEN`.
 
-   **Not as project keys.** A project key is stored as `<PROJECT>_ANTHROPIC_API_KEY`, and it reaches the cloud under that name. So it is not turned into a Connector, the clone does not find a prefixed GitHub token, and the harness does not find a prefixed Anthropic key. Per-project keys come later.
+   **Not as project keys.** A project key is stored as `<PROJECT>_ANTHROPIC_API_KEY`, and it reaches the cloud under that name. So it is not turned into a Connector, and the harness does not find it. Per-project keys come later.
 
-   **While an account key is in Settings → Environment, every agent on this Mac gets it too.** A local Claude Code run bills the cloud key, and a local agent can read the GitHub token. Step 7 covers the trade-off.
+   **Do not add a GitHub token.** One named or shaped like a GitHub token is never given to a workspace.
+
+   **While an account key is in Settings → Environment, every agent on this Mac gets it too.** A local Claude Code run bills the cloud key. Step 7 covers the trade-off.
 2. **Build the workspace and host bundles** from a Sideboard checkout at your release's tag. Releases do not publish them yet. The cloud host runs on a Sprite too, from the second bundle:
 
    ```bash
@@ -55,14 +56,49 @@ There is nothing to turn on. **Settings → Cloud** is there for everyone, and s
    It creates the cloud host as a Sprite, `<name>-host`, with no route from the internet, enrolls it on your relay, and prints `Approve when your Mac shows XXXX-XXXX-XXXX-XXXX`. Then it waits for you. Your workspaces reach the host only through one Sprites service grant, which `deploy` creates.
 5. **Approve on this Mac.** Needs you shows **Approve your cloud host**, with the same code. Approve is enabled only when the key the relay delivered equals, byte for byte, the key `deploy` read through the Sprites exec API. A phone cannot be the first approver.
    - The sheet lists your Settings → Environment keys and MCP servers. Everything is off. Check `ANTHROPIC_API_KEY`. It goes to a Sprites Connector, never into a workspace: the workspace gets a placeholder, and Fly's gateway adds the key on the way to Anthropic.
-   - Check `GH_TOKEN` and mark it **Cloud-only key**. It goes to the cloud host's vault and is released into each workspace's environment. During the preview, a workspace gets only keys marked cloud-only.
+   - Any other key you check must be marked **Cloud-only key**. It goes to the cloud host's vault and is released into each workspace's environment. During the preview, a workspace gets only keys marked cloud-only.
 6. **`deploy` finishes on its own.** After the approval it builds the workspace template from your bundle, mints the stack's Sprites tokens, and gives them to the host. If you approve after it stopped waiting, or approve a new key later, run `sideboard cloud deploy --workspaces` again.
 7. **Know what stays in sync.** An approved key follows Settings → Environment: when you change its value here, the next sync updates the Connector in place or pushes a new vault version, without asking again.
    - **Keeping the keys here** means local agents get them too (above).
    - **Deleting them here** keeps the cloud's copies, still listed under Settings → Remote → Cloud, where Revoke works. But a key with the same name added here later, even a different one, goes to the cloud at the next sync without asking ([#629](https://github.com/mattlevine/sideboard/issues/629)). Delete one only if you won't reuse that name for another key, or revoke the cloud copy first.
-   - **Revoking** a key under Settings → Remote → Cloud ends it in the cloud for good. A new value you add here under the same name, such as the replacement for a leaked token, stays on this Mac. It cannot reach the cloud yet ([#629](https://github.com/mattlevine/sideboard/issues/629)), so after you revoke and rotate a key, cloud workspaces lose that access until you destroy the stack and deploy again.
+   - **Revoking** a key under Settings → Remote → Cloud ends it in the cloud for good. A new value you add here under the same name, such as the replacement for a leaked key, stays on this Mac. It cannot reach the cloud yet ([#629](https://github.com/mattlevine/sideboard/issues/629)), so after you revoke and rotate a key, cloud workspaces lose that access until you destroy the stack and deploy again.
 
 `sideboard cloud status` shows health, the code, the relay state and any problem.
+
+## Connect GitHub
+
+Cloud agents reach GitHub through GitHub Apps that you own. Your own GitHub sign-in stays on this Mac.
+
+A private App can be [installed only on the account that owns it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private), so you need **one App per owner**: one for your account, and one for each organization whose repos the cloud works on. Settings → Cloud → GitHub names every cloud repo that has no App, with a button that creates the right one.
+
+You can also ask Sideboard to set this up: the orchestrator opens GitHub for you and checks each step, and you press **Create GitHub App** and **Install** in your browser. It never sees a key or a token. By hand:
+
+1. **Settings → Cloud → GitHub → Create GitHub App.** Leave **Organization** blank if the repos are yours. For an organization's repos, type its name. GitHub lets you create it only if you may create Apps in that organization; otherwise ask an owner of it.
+2. **On GitHub, press Create GitHub App.** GitHub already has the name and permissions filled in. Your browser may ask you to sign in first.
+3. **GitHub then asks where to install it.** Choose **Only select repositories**, pick the repos the cloud works on, and press **Install**. To add one later, use **Choose repositories** on the same card.
+4. **Protect your default branch** on GitHub, requiring a pull request and a review, and any other long-lived branch (a release or deploy branch). This covers what Sideboard cannot see, such as a CI job or a bot that merges by itself.
+
+Each App's private key is made for your cloud host and stays there. A workspace gets a placeholder; the host swaps it for a one-hour token for that workspace's repo only.
+
+**What a cloud agent can do with it:** clone, push branches, open and comment on pull requests and issues, and read checks. It can read other public repos, and write to none of them.
+
+**What it cannot do:**
+
+- Push to the default branch, delete or force-push it, or push a tag.
+- Merge without you. A merge shows in **Needs you** on this Mac and your phone, with the repo, PR and commit. **Approve merge** covers that PR at that commit, once. After 10 minutes, or a new commit, it asks again.
+- Turn on auto-merge or join a merge queue. Merge those yourself on GitHub.
+- Change which branch a pull request merges into. It closes the pull request and opens another.
+- Write the merge commit's title, message or author. GitHub writes them from the pull request and its commits.
+- Push to a branch that pull requests merge into or have merged into, unless it is the branch the workspace was made on.
+- Change `.github/workflows/`, approve a review, or publish a release.
+
+A public repo reads without the App. Cloning a private repo, and any push, needs it.
+
+**No other GitHub credential works in the cloud.** A token of yours in a `.env` file or a key can sit in a workspace, but the cloud refuses any request to GitHub that carries it, so it cannot merge around your approval. The one thing this takes away: private GitHub Packages that your own token would install on the Mac do not install in the cloud.
+
+**If you used an earlier preview with a `GH_TOKEN`:** revoke it under Settings → Remote → Cloud, and delete the token on GitHub.
+
+**To disconnect,** use **Remove** beside the App, then delete it on GitHub (Settings → Developer settings → GitHub Apps, on the account or organization that owns it).
 
 ## Create a cloud workspace
 
@@ -89,7 +125,8 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 
 - **The first approval comes from the Mac that deployed**, and only when the key matches byte for byte.
 - **MCP calls that change data ask you**: a tool you marked destructive, or one its server flags as destructive. Your answer is signed by this Mac or your phone, and covers that exact call once. That holds only while the project's setting is **Ask me** (the default). A project set to **Allow without asking** runs those calls with no answer. A tool the server does not flag, and you did not mark, never asks. Settings → Cloud lists the servers, their tools and each project's setting.
-- **GitHub is not gated yet.** A workspace holds the GitHub token you released, and anything that token can do, the agent can do without asking: push, open a pull request, merge. Signed merges come later (S4). Until then, keep the token to the cloud repos. Turn on branch protection that requires a review, so a merge to your default branch still needs a person.
+- **GitHub is gated at the cloud host.** A workspace holds no GitHub token. It reaches its own repo only, and a merge needs your signed approval ([Connect GitHub](#connect-github)). Every refusal is in the cloud host's audit log; a flood of them is counted instead of listed.
+- **The audit log has a size limit.** The cloud host keeps the newest 128 MiB, several hundred thousand entries. Past that the oldest go, the log records how many and from when, and your Mac and phone keep what they had already pulled.
 - **The Anthropic and OpenAI keys never enter a workspace.** They are Connectors. Any other released key is in the agent's environment, where a prompt injection can read it.
 
 ## Lock and destroy
@@ -100,15 +137,15 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
   - **A cold stop keeps the disk.** The workspace's checkout, and anything the agent wrote under `/home`, stays on the stopped Sprite until it is destroyed.
 - **`sideboard cloud destroy`** (in a terminal, type the stack name) destroys every Sprite of the stack, disks included. It deletes the Connectors, revokes the tokens, deletes the host's Fly app, and makes the relay forget the cloud device.
 - **When to destroy, not just Lock:** when a workspace may have been steered by injected content, or a key may have leaked. Lock stops it; only destroy removes the disks.
-- **Revoke the keys at the vendor** after either: the Anthropic key in the Anthropic Console, and the GitHub token on GitHub. Revoking at the vendor is what makes a leaked key useless.
+- **Revoke the keys at the vendor** after either: the Anthropic key in the Anthropic Console, and delete the GitHub App on GitHub. Revoking at the vendor is what makes a leaked key useless.
 
 ## What the preview does not protect yet
 
-- **A key in the vault is in the agent's environment.** A prompt injection can read it, the GitHub token included. Swapping every secret outside the workspace comes later (S4).
+- **A key in the vault is in the agent's environment.** A prompt injection can read it. GitHub is the exception. Swapping every other secret outside the workspace comes later (S4).
 - **Keys are account-wide.** Every cloud workspace gets the same keys. Per-project keys in the cloud come later.
 - **A compromised host can spend money** up to the Sprites tokens' create budget and the spend limits. A workspace it creates has no limit until the Mac's next `status` or deploy.
 - **No suspend, and the disk persists.** A workspace stops cold when idle, which ends every process, but its disk keeps the checkout and anything written there.
-- **Repo content is untrusted input.** A README or a PR comment can try to steer the agent. Egress rules, Connectors and the MCP ask limit what that can do. GitHub writes are not gated (above).
+- **Repo content is untrusted input.** A README or a PR comment can try to steer the agent. Egress rules, Connectors, the MCP ask and the GitHub rules limit what that can do. It can still write branches, comments and issues on the workspace's repo.
 - **Sprites 2 is outside Fly's SOC 2 report** today.
 
 ## Before a real deploy

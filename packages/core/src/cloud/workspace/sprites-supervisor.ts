@@ -59,7 +59,7 @@ mkdir -p /work/.sideboard && chown 0:0 /work/.sideboard && chmod 0755 /work/.sid
 [ -f ${WORKSPACE_PATHS.taint} ] || printf '%s\\n' '{"since":${now},"reason":"preview launches carry raw credentials"}' > ${WORKSPACE_PATHS.taint}
 chown 0:0 ${WORKSPACE_PATHS.taint} && chmod 0644 ${WORKSPACE_PATHS.taint}
 mkdir -p /run/sideboard && chmod 0755 /run/sideboard && echo present > /run/sideboard/taint-state && chmod 0644 /run/sideboard/taint-state
-for spec in ${WORKSPACE_PATHS.store}:${u.sideboard}:700 ${WORKSPACE_PATHS.checkout}:${u.agent}:755 /work/home:${u.agent}:700 ${WORKSPACE_PATHS.lease.replace(/\/[^/]+$/, '')}:${u.sideboard}:755; do
+for spec in ${WORKSPACE_PATHS.store}:${u.sideboard}:700 ${WORKSPACE_PATHS.checkout}:${u.agent}:755 /work/home:${u.agent}:700 ${WORKSPACE_PATHS.lease.replace(/\/[^/]+$/, '')}:${u.sideboard}:755 ${WORKSPACE_PATHS.github}:${u.egress}:755; do
   IFS=: read -r d id mode <<EOF_SPEC
 $spec
 EOF_SPEC

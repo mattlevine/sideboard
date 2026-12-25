@@ -1,13 +1,15 @@
-import { appendFileSync, existsSync, fsyncSync, mkdirSync, openSync, closeSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openJsonWithKey, sealJsonWithKey } from '../../store/secure-file.js';
 import { generateSigningKeyPair, publicKeyFor, type SigningKeyPair } from '../keys.js';
 import { parseLogEntry, type LogEntry } from '../revocation-log.js';
 import { emptyLedger, verifyLedger, type Ledger } from '../host-ledger.js';
-import { nextAuditEntry, parseAuditJsonl, type AuditEntry } from '../audit-log.js';
+import type { AuditEntry } from '../audit-log.js';
+import type { GithubApp } from '../github/app.js';
 import type { CloudMcpPolicy, McpGrantSecrets } from '../mcp-item.js';
-import { appendDurable, bodiesMissingFromSpine, cutTornTail, fsyncFile, parsesAsAuditBody, SPINE_LINE } from './audit-files.js';
+import { writeAtomic } from './audit-files.js';
+import { HostAuditLog, type AuditHead, type AuditLimits } from './audit-store.js';
 
 /**
  * The cloud host's volume (`/data` on Fly). Secret material is encrypted with
@@ -67,23 +69,12 @@ export type VaultMcp = { grants?: Record<string, HostMcpGrant>; policy?: CloudMc
 
 /**
  * `receipts` holds the receipts of vault operations, so effect and receipt are
- * one sealed write. `mcp` is the broker's state (S3), sealed with the rest.
+ * one sealed write. `mcp` is the broker's state (S3), and `githubApps` the person's
+ * GitHub App with its private key (S4), sealed with the rest.
  */
-export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt>; mcp?: VaultMcp };
+export type Vault = { v: 1; items: VaultItem[]; receipts?: Record<string, Receipt>; mcp?: VaultMcp; githubApps?: GithubApp[] };
 
 export const IDENTITY_PUB = 'identity.pub';
-
-function writeAtomic(path: string, contents: string): void {
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, contents, { mode: 0o600 });
-  const fd = openSync(tmp, 'r');
-  try {
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  renameSync(tmp, path);
-}
 
 export function parseVaultKey(raw: string | undefined): Buffer {
   const text = raw?.trim() ?? '';
@@ -118,34 +109,17 @@ export class CloudHostStore {
     if (!this.closed) writeAtomic(path, contents);
   }
 
+  /** The bounded audit log on this volume (audit-store.ts). */
+  readonly auditLog: HostAuditLog;
+
   constructor(
     readonly dir: string,
     vaultKey: Buffer,
+    opts: { auditLimits?: AuditLimits; now?: () => number } = {},
   ) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.vaultKey = vaultKey;
-    this.auditRepairs = this.repairAudit();
-  }
-
-  /** What boot repaired in the audit files after a crash (the host records it in its audit log). */
-  readonly auditRepairs: string[];
-
-  /**
-   * At boot, before the host's chain check (§19.1 R1): cut a torn last line
-   * from the bodies and the spine, then give the bodies a crash left past the
-   * spine's tail their rows, as far as they chain from the spine's last hash.
-   */
-  private repairAudit(): string[] {
-    const notes: string[] = [];
-    if (cutTornTail(this.path('audit.jsonl'), parsesAsAuditBody) > 0) notes.push('torn-body');
-    if (cutTornTail(this.path('audit-spine.jsonl'), (l) => SPINE_LINE.test(l)) > 0) notes.push('torn-spine');
-    if (!existsSync(this.path('audit-spine.jsonl'))) return notes;
-    const missing = bodiesMissingFromSpine(this.audit(), this.auditSpine());
-    if (missing.length > 0) {
-      appendDurable(this.path('audit-spine.jsonl'), missing.map((e) => `${e.seq} ${e.hash}\n`).join(''));
-      notes.push(`spine-rows:${missing[0]!.seq}-${missing[missing.length - 1]!.seq}`);
-    }
-    return notes;
+    this.auditLog = new HostAuditLog(dir, opts.now ?? Date.now, () => this.closed, opts.auditLimits);
   }
 
   /**
@@ -272,60 +246,32 @@ export class CloudHostStore {
     this.put(this.path('ledger.json'), `${JSON.stringify(ledger)}\n`);
   }
 
+  /** Every retained audit entry. The whole log in memory: tests read it, the host never does (`auditLog`). */
   audit(): AuditEntry[] {
-    const file = this.path('audit.jsonl');
-    return existsSync(file) ? parseAuditJsonl(readFileSync(file, 'utf8')) : [];
+    return this.auditLog.all();
   }
 
-  appendAudit(last: AuditEntry | null, event: string, data: AuditEntry['data'], time: number): AuditEntry {
-    const entry = nextAuditEntry(last, event, data, time);
-    this.auditSpine();
-    // Group commit: the body now; its spine row once the burst's bodies are fsynced (end of this turn,
-    // before any later message is handled), so the spine is never ahead of the bodies on disk.
-    if (!this.closed) appendFileSync(this.path('audit.jsonl'), `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-    this.pendingSpine.push(entry);
-    if (this.pendingSpine.length === 1) queueMicrotask(() => this.flushAudit());
-    return entry;
+  appendAudit(last: AuditHead | null, event: string, data: AuditEntry['data'], time: number): AuditEntry {
+    return this.auditLog.append(last, event, data, time);
   }
-
-  private pendingSpine: AuditEntry[] = [];
 
   /** fsync the bodies, then write and fsync their spine rows (one of each per burst). */
   flushAudit(): void {
-    if (this.pendingSpine.length === 0) return;
-    const rows = this.pendingSpine.splice(0);
-    fsyncFile(this.path('audit.jsonl'));
-    appendDurable(this.path('audit-spine.jsonl'), rows.map((e) => `${e.seq} ${e.hash}\n`).join(''));
+    this.auditLog.flush();
   }
 
   /**
-   * The audit chain's hash spine, `(seq, hash)` for every entry ever written,
-   * kept after the bodies are rotated away (§19.1 R1), so a retention gap can
-   * still be checked against a client's copy. Rebuilt from the bodies once
-   * when a volume predates it.
+   * The audit chain's hash spine, `(seq, hash)`, kept after the bodies are
+   * gone (§19.1 R1), so a retention gap can still be checked against a
+   * client's copy. All of it in memory, as `audit()`.
    */
-  auditSpine(): { seq: number; hash: string }[] {
-    const file = this.path('audit-spine.jsonl');
-    if (!existsSync(file)) {
-      const rows = this.audit().filter((e) => e.seq > 0);
-      this.put(file, rows.map((e) => `${e.seq} ${e.hash}\n`).join(''));
-      return rows.map((e) => ({ seq: e.seq, hash: e.hash }));
-    }
-    const out: { seq: number; hash: string }[] = [];
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
-      const m = SPINE_LINE.exec(line.trim());
-      if (m && Number(m[1]) === out.length + 1) out.push({ seq: Number(m[1]), hash: m[2]! });
-    }
-    // Rows of this turn's bodies, not yet on disk (group commit).
-    for (const e of this.pendingSpine) if (e.seq === out.length + 1) out.push({ seq: e.seq, hash: e.hash });
-    return out;
+  auditSpine(): AuditHead[] {
+    return this.auditLog.spineAll();
   }
 
   /** Rotate audit bodies before `seq` away; the spine stays. */
   rotateAudit(beforeSeq: number): void {
-    this.auditSpine();
-    const kept = this.audit().filter((e) => e.seq >= beforeSeq);
-    this.put(this.path('audit.jsonl'), kept.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    this.auditLog.rotate(beforeSeq);
   }
 
   /** Receipts of operations with no vault effect (answers to the stack's own cards). */

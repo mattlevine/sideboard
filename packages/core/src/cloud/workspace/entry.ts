@@ -11,6 +11,7 @@ import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
 import { DirectSpawner, type AgentProcess, type AgentSpawner, type AgentSpawnSpec } from './agent-spawner.js';
 import { WorkspaceHost } from './workspace-host.js';
 import { WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
+import { githubTls, writeGithubTrust } from './github-ca.js';
 import { SPRITE_CA_ENV } from './sprites-supervisor.js';
 import { BOOT_KEY_PATH, BOOT_TOKEN_PATH, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
 import { cachedResolve, SPRITE_INTERNAL, startGatewayRoute } from './gateway-route.js';
@@ -108,6 +109,7 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
     spawner: process.env.SIDEBOARD_WS_DIRECT_SPAWN === '1' ? new DirectSpawner() : new SudoAgentSpawner(),
     taintMarker: taint,
     release: process.env.SIDEBOARD_RELEASE ?? 'dev',
+    githubTrustDir: WORKSPACE_PATHS.github,
     ...(command ? { harness: (prompt: string) => ['/bin/sh', '-c', command, 'harness', prompt] } : {}),
     baseEnv: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/work/home', LANG: 'C.UTF-8' },
     writeLease: (lease) => {
@@ -137,6 +139,9 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
     audit.egress(d);
   };
   const resolvers = (process.env.SIDEBOARD_WS_RESOLVERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  // S4: written before the proxy listens. On Sprites the platform's CA stays in both files.
+  const github = githubTls();
+  writeGithubTrust(WORKSPACE_PATHS.github, github.ca, process.env.SIDEBOARD_WS_SPRITES === '1' ? { bundle: process.env.SSL_CERT_FILE, extra: process.env.NODE_EXTRA_CA_CERTS } : {});
   const dns = await startStubDns({ host: STUB_V4, port: 53, allow: () => allow, onQuery: onDns });
   const proxy = await startSniProxy({
     listenHost: SENTINEL_V4,
@@ -146,6 +151,7 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
     resolve: flyResolver(resolvers.length > 0 ? resolvers : undefined),
     router,
     machineToken: token,
+    github,
     onDecision: onEgress,
   });
   const timer = setInterval(() => void audit.flush(), 2000).unref();

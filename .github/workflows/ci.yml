@@ -27,6 +27,7 @@ jobs:
           node scripts/check-max-lines.mjs
           node scripts/check-renderer-core-barrel.mjs
           node scripts/check-css-tokens.mjs
+          node --test scripts/docker-build-retry.test.cjs
       # The phone imports core TypeScript straight from source (relative `.js`
       # specifiers resolve through apps/mobile/metro.config.js). Bundling the
       # release JS for both platforms catches any module Metro cannot resolve.
@@ -74,7 +75,7 @@ jobs:
       - name: S3 checks (the shared MCP broker)
         run: node scripts/cloud-sec/checks.mjs --slice s3 --out .context/cloud-sec/s3-checks.md src/cloud
       - name: Sprites provider checks (fake Sprites; §21.13)
-        run: node scripts/cloud-sec/checks.mjs --slice spc --out .context/cloud-sec/sp-checks.md src/cloud/sprites src/cloud/workspace/sprites-workspace.test.ts
+        run: node scripts/cloud-sec/checks.mjs --slice spc --out .context/cloud-sec/sp-checks.md src/cloud/sprites src/cloud/workspace/sprites-workspace.test.ts src/cloud/cloud-github.test.ts
       # S3b: the connector child's isolation in the cloud host image (built by e2e.sh above), and the
       # edge e2e (Pebble, a real edge and relay, the child, the MCP SDK client and the MCP Inspector).
       - name: S3b edge e2e (Pebble, the edge, the connector child, the MCP Inspector)

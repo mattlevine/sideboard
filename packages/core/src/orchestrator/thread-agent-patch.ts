@@ -26,9 +26,9 @@ export function applyThreadAgentPatch(
         thread.agent === 'acp'
           ? isAcpHarnessId(thread.acpHarness)
             ? thread.acpHarness
-            : 'gemini'
+            : 'copilot'
           : thread.agent;
-      const to = agent === 'acp' ? (harness ?? 'gemini') : agent;
+      const to = agent === 'acp' ? (harness ?? 'copilot') : agent;
       throw new Error(
         `Cannot switch agent provider mid-chat (${from} → ${to}). Start a new chat tab instead.`,
       );

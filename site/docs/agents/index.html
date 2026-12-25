@@ -78,7 +78,7 @@ export CURSOR_API_KEY=&quot;cursor_...&quot;</code></pre>
 </tr>
 <tr>
 <td>Brightsy</td>
-<td>Optional chat-only adapter</td>
+<td>Optional. Edits files, runs commands, and uses your MCP servers in the workspace</td>
 </tr>
 </tbody></table>
 <p>Mechanical control (list, send, diff, land) stays on the Sideboard CLI — zero tokens. Use MCP when an agent needs judgment across threads or needs to open a pane in the desktop.</p>
@@ -87,7 +87,7 @@ export CURSOR_API_KEY=&quot;cursor_...&quot;</code></pre>
 <p>When another app starts the Sideboard MCP server (Claude desktop’s Code tab or chat, Codex desktop), four tools show cards in that app’s chat: <code>present_artifact</code> shows the document inline, <code>list_board</code> shows your workspaces by stage with what needs you first, <code>list_org</code> shows each orchestrator and the workspaces it owns with what needs you first, and <code>ask_user</code> shows the question with a Send answer button. A card only reads and links; Send answer, and a fleet row’s Ask, post a chat message only after you click them. Board and fleet rows also have Open, which opens that chat in Sideboard. Claude opens only web links from a card, so there it goes through a page on sideboard.build that opens Sideboard; the chat’s id is not sent to the site. Any app on your Mac can do the same with a <code>sideboard://chat/&lt;id&gt;</code> link. Claude Code and Codex in a terminal get plain text instead.</p>
 <p>That chat can also run a goal as a Sideboard orchestrator when you ask it to. It shows in the org chart as run from Claude or Codex and owns the workspaces it opens. Sideboard never runs its turns: wakes from its workspaces wait until that chat next uses a Sideboard tool. If the chat goes away, hand its workspaces to one of your Sideboard orchestrators.</p>
 <h2 id="connectors-mcp-servers">Connectors: MCP servers for every agent</h2>
-<p>Register an MCP server once in <strong>Settings → Connectors → MCP servers</strong>, and every agent Sideboard starts in a workspace gets it: Claude Code, Codex, Cursor and OpenCode. Gemini CLI and Copilot CLI get local servers only. You don't have to repeat it in each harness's own config, and Sideboard never edits <code>~/.claude.json</code>, <code>~/.codex</code> or <code>~/.cursor</code>.</p>
+<p>Register an MCP server once in <strong>Settings → Connectors → MCP servers</strong>, and every agent Sideboard starts in a workspace gets it: Claude Code, Codex, Cursor and OpenCode. Copilot CLI gets local servers only. You don't have to repeat it in each harness's own config, and Sideboard never edits <code>~/.claude.json</code>, <code>~/.codex</code> or <code>~/.cursor</code>.</p>
 <ul>
 <li><strong>Local (stdio):</strong> a command, arguments and environment variables. Example: <code>npx</code> with <code>-y @modelcontextprotocol/server-everything</code>.</li>
 <li><strong>Remote (Streamable HTTP):</strong> a URL, then <strong>Connect</strong> to sign in in your browser when the server uses OAuth, or optional headers such as <code>Authorization: Bearer …</code>.</li>

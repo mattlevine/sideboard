@@ -11,11 +11,11 @@ import type { CloudHostStore } from './host-store.js';
 import type { HostStatement, LockConfirm } from '../statements.js';
 import { applyEffects, lockNow } from './host-effects.js';
 import type { HostOpContext } from './host-ops.js';
-import { admitClient } from './host-admit.js';
+import { onChannel, type ChannelMessage } from './host-channel.js';
 import { HostJournal } from './host-journal.js';
+import { TokenBuckets } from '../../mcp/http/rate-limit.js';
 import { raiseBootCards, resolveCard } from './host-journal-ops.js';
 import { admission, type Admission, type HostState } from './host-admission.js';
-import { dispatch } from './host-dispatch.js';
 import { checkAuditAtBoot } from './host-audit-ops.js';
 import type { RouterHost, WorkspaceRouter } from './router.js';
 import { createHostRouter } from './router-host.js';
@@ -24,7 +24,11 @@ import type { WorkspaceHooks } from './host-workspaces.js';
 import { stubMcpBroker, type CloudMcpBroker } from './mcp-broker.js';
 import { SharedMcpBroker } from './shared-broker.js';
 import { CloudConnector } from './connector.js';
+import { GithubProxy } from '../github/proxy.js';
 import type { CloudHostOptions, CrashPoint } from './host-options.js';
+
+const AUDIT_POINTER_BURST = 2000;
+const AUDIT_POINTERS_PER_MINUTE = 60;
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -64,7 +68,10 @@ export class CloudHost implements HostOpContext {
   ledgerDiverged = false;
   locked: boolean;
   readonly sessions = new Map<string, HostSessionRow>();
-  private lastAudit: AuditEntry | null;
+  private lastAudit: { seq: number; hash: string } | null;
+  /** Audit pointers the journal takes: a flood of records leaves it one a second, not one each. */
+  private readonly pointers = new TokenBuckets(AUDIT_POINTERS_PER_MINUTE, AUDIT_POINTER_BURST);
+  private pointerTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly bootstrap: Set<string>;
   /**
    * owner-bound entries known to be committed: they came from the relay (it
@@ -103,6 +110,8 @@ export class CloudHost implements HostOpContext {
   mcp: CloudMcpBroker = stubMcpBroker(this);
   /** S3: the shared broker behind `mcp` (shared-broker.ts): card answers, Lock, revocation and hold reach it here. */
   readonly mcpBroker: SharedMcpBroker;
+  /** S4 (§2.5): the person's GitHub App, and what workspaces may ask GitHub for. */
+  readonly github: GithubProxy;
   readonly connector: CloudConnector; // S3b: the assistant connector's trusted half (connector.ts)
 
   constructor(readonly opts: CloudHostOptions) {
@@ -119,8 +128,8 @@ export class CloudHost implements HostOpContext {
     // S3's broker is the host's `mcp` (S2's interface, mcp-broker.ts); tests may swap `mcp` for S2's test broker.
     this.mcpBroker = new SharedMcpBroker(this, opts.mcpAskMs !== undefined ? { askMs: opts.mcpAskMs } : {});
     this.mcp = this.mcpBroker;
-    const audit = store.audit();
-    this.lastAudit = audit[audit.length - 1] ?? null;
+    this.github = new GithubProxy(this, opts.github); // mounts itself on the router
+    this.lastAudit = store.auditLog.last();
     this.logEntries = store.log();
     this.ledger = store.ledger(this.identity.publicKey) ?? emptyLedger();
     this.bootstrap = new Set(store.bootstrapKeys());
@@ -140,7 +149,9 @@ export class CloudHost implements HostOpContext {
         this.state = this.compute();
       }
     }
-    this.audit('boot', { identity: this.identity.publicKey, locked: this.locked, hold: true });
+    // Dropped history is named at every boot, so no flood can push the fact of it out for good.
+    const dropped = store.auditLog.dropped();
+    this.audit('boot', { identity: this.identity.publicKey, locked: this.locked, hold: true, ...(dropped ? { auditRecordsDropped: dropped.records, auditDroppedFrom: dropped.fromTime, auditDroppedTo: dropped.toTime } : {}) });
     // Re-apply what the saved log says before anything else: a crash after saving the log
     // and before its effects must not leave a revoked secret or an unapplied lock.
     applyEffects(this, computeLogState([], { host: this.identity.publicKey, bootstrapKeys: new Set() }), { boot: true });
@@ -205,7 +216,10 @@ export class CloudHost implements HostOpContext {
   stop(mode: 'draining' | 'stopped' = 'stopped'): void {
     if (mode === 'draining') return void (this.ending ??= 'draining');
     this.ending = 'stopped';
+    this.router.refusals.close(); // while the store still writes
+    if (this.pointerTimer) clearTimeout(this.pointerTimer);
     this.mcpBroker.endAll('stopped');
+    this.github.endAll();
     this.connector.close();
     this.link?.stop();
     this.link = null;
@@ -238,7 +252,22 @@ export class CloudHost implements HostOpContext {
 
   audit(event: string, data: AuditEntry['data']): void {
     this.lastAudit = this.store.appendAudit(this.lastAudit, event, data, this.now());
-    this.journal.append('audit', { seq: this.lastAudit.seq });
+    this.pointAudit();
+    // Retention ran: what it removed goes on the chain (audit-dropped.json already holds it).
+    const dropped = this.store.auditLog.takeDropNote();
+    if (dropped) this.audit('audit-records-dropped', dropped);
+  }
+
+  /** Journal where the audit log now ends; past the budget, once a second with the latest. */
+  private pointAudit(): void {
+    if (this.pointerTimer) return;
+    const wait = this.pointers.take('audit', this.now());
+    if (wait === 0) return void this.journal.append('audit', { seq: this.lastAudit!.seq });
+    this.pointerTimer = setTimeout(() => {
+      this.pointerTimer = null;
+      this.journal.append('audit', { seq: this.lastAudit!.seq });
+    }, wait * 1000);
+    this.pointerTimer.unref?.();
   }
 
   appendLedger(kind: LedgerKind, data: Record<string, string | number | boolean>): void {
@@ -395,7 +424,7 @@ export class CloudHost implements HostOpContext {
       case 'cloud_close':
       case 'cloud_frame':
         if (!this.relayMerged) this.queued.push(msg);
-        else this.onChannel(msg);
+        else onChannel(this, msg);
         return;
       default:
         return;
@@ -436,48 +465,11 @@ export class CloudHost implements HostOpContext {
     }
     if (this.state.owner) this.recordOwnerFinal();
     if (this.relayLedgerBehind(relayLedger)) this.link?.send({ type: 'cloud_ledger_put', ledger: JSON.stringify(this.ledger) });
-    for (const msg of this.queued.splice(0)) this.onChannel(msg as Extract<CloudRelayMessage, { type: 'cloud_open' | 'cloud_close' | 'cloud_frame' }>);
+    for (const msg of this.queued.splice(0)) onChannel(this, msg as ChannelMessage);
   }
 
   private relayLedgerBehind(relay: Ledger | null): boolean {
     return !this.ledgerDiverged && (!relay || relay.seq < this.ledger.seq);
-  }
-
-  private onChannel(msg: Extract<CloudRelayMessage, { type: 'cloud_open' | 'cloud_close' | 'cloud_frame' }>): void {
-    if (msg.type === 'cloud_open') {
-      this.sessions.set(msg.channel, {
-        session: new CloudHostSession(this.identity.secretKey, this.identity.publicKey, this.boot, this.features ?? undefined),
-        role: 'pending',
-        client: null,
-        ledgerHead: null,
-      });
-      return;
-    }
-    if (msg.type === 'cloud_close') {
-      this.sessions.delete(msg.channel);
-      return;
-    }
-    const channel = msg.channel ?? '';
-    let row = this.sessions.get(channel);
-    if (!row) {
-      row = { session: new CloudHostSession(this.identity.secretKey, this.identity.publicKey, this.boot, this.features ?? undefined), role: 'pending', client: null, ledgerHead: null };
-      this.sessions.set(channel, row);
-    }
-    if (this.locked) {
-      this.audit('handshake-refused', { reason: 'locked' });
-      const answer = () => (row.role !== 'pending' && this.lockStatement && this.reply(channel, { type: 'lock-confirmed', statement: this.lockStatement }), this.closeChannel(channel, 'locked'));
-      if (!this.lockStatement && this.lockSigned) void this.lockSigned.then(answer); // signed after the connector's tunnel closed
-      else answer();
-      return;
-    }
-    for (const step of row.session.receive(msg.frame)) {
-      if (step.kind === 'send') this.sendFrame(channel, step.frame);
-      else if (step.kind === 'close') {
-        this.audit(row.role === 'pending' ? 'handshake-refused' : 'session-closed', { client: row.client, reason: step.reason });
-        this.closeChannel(channel, step.reason);
-      } else if (step.kind === 'auth') admitClient(this, channel, row, step.auth);
-      else dispatch(this, channel, row, step.message);
-    }
   }
 
   crash(): void {

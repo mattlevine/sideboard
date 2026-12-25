@@ -329,10 +329,10 @@ export class CloudConnector {
         .then((r) => this.host.audit('archive-requested', { workspace: origin.workspaceId, principal, opId, state: r?.state ?? 'refused' }));
       return;
     }
-    // A merge needs a GitHub credential the cloud host does not hold before S4's GitHub App.
-    // The approval is recorded for exactly this head; nothing runs it yet.
+    // S4's GitHub proxy merges only what a workspace asks to merge. An assistant's card is not
+    // such an ask: the approval is recorded for exactly this head, and nothing runs it.
     this.host.audit('merge-approved', { askId: card.askId, workspace: origin.workspaceId, principal, by: signer, headSha: String(card.fields.headSha ?? ''), pr: Number(card.fields.pr ?? 0) });
-    this.host.audit('merge-not-run', { askId: card.askId, reason: 'no GitHub credential on the cloud host before S4' });
+    this.host.audit('merge-not-run', { askId: card.askId, reason: 'an assistant’s merge is not run from the cloud' });
   }
 
   private asks(): AskOrigin[] {

@@ -15,6 +15,7 @@ import { waitInboxReady, type WaitReports } from '../orchestrator/wait-inbox.js'
 import { resolveFileRefContent } from '../util/file-ref-node.js';
 import { handlePermissionAsk } from './permission-handler.js';
 import { createWorkspaceInCloud } from '../cloud/cloud-create.js';
+import { cloudGithubSetup } from '../cloud/cloud-github-setup.js';
 import {
   holdElapsedJobResult,
   holdElapsedTurnResult,
@@ -312,5 +313,8 @@ export function createAgentRpcDispatcher(): Record<string, AgentRpcHandler> {
     // S3b (§17.3): the Lead's adopt_chat, a compare-and-set on the cloud workspace host.
     'cloud.adoptChat': (params) => adoptCloudChat(params),
     'cloud.chats': async () => listCloudChats(),
+    // S4: the GitHub App steps. No key, code or token is in either answer.
+    'cloud.githubStatus': (params) => cloudGithubSetup('status', params),
+    'cloud.githubSetUp': (params) => cloudGithubSetup('setUp', params),
   };
 }

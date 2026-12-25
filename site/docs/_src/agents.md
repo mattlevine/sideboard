@@ -8,7 +8,7 @@ npm i -g @openai/codex
 curl -fsSL https://opencode.ai/install | bash
 npm i -g @cursor/sdk
 export CURSOR_API_KEY="cursor_..."
-npm i -g @google/gemini-cli @github/copilot
+npm i -g @github/copilot
 ```
 
 Then `sideboard detect` (or Settings → Agents) shows which harnesses are installed and signed in.
@@ -19,9 +19,8 @@ Then `sideboard detect` (or Settings → Agents) shows which harnesses are insta
 | Codex | Official CLI on PATH |
 | OpenCode | Official CLI on PATH |
 | Cursor | User-installed `@cursor/sdk` + API key |
-| Gemini CLI | `@google/gemini-cli` over ACP (`gemini --acp`). No attach |
 | Copilot CLI | `@github/copilot` over ACP (`copilot --acp`). No attach |
-| Brightsy | Optional chat-only adapter |
+| Brightsy | Optional. Edits files, runs commands, and uses your MCP servers in the workspace |
 
 Mechanical control (list, send, diff, land) stays on the Sideboard CLI — zero tokens. Use MCP when an agent needs judgment across threads or needs to open a pane in the desktop.
 
@@ -35,7 +34,7 @@ That chat can also run a goal as a Sideboard orchestrator when you ask it to. It
 
 ## Connectors: MCP servers for every agent
 
-Register an MCP server once in **Settings → Connectors → MCP servers**, and every agent Sideboard starts in a workspace gets it: Claude Code, Codex, Cursor and OpenCode. Gemini CLI and Copilot CLI get local servers only. You don't have to repeat it in each harness's own config, and Sideboard never edits `~/.claude.json`, `~/.codex` or `~/.cursor`.
+Register an MCP server once in **Settings → Connectors → MCP servers**, and every agent Sideboard starts in a workspace gets it: Claude Code, Codex, Cursor and OpenCode. Copilot CLI gets local servers only. You don't have to repeat it in each harness's own config, and Sideboard never edits `~/.claude.json`, `~/.codex` or `~/.cursor`.
 
 - **Local (stdio):** a command, arguments and environment variables. Example: `npx` with `-y @modelcontextprotocol/server-everything`.
 - **Remote (Streamable HTTP):** a URL, then **Connect** to sign in in your browser when the server uses OAuth, or optional headers such as `Authorization: Bearer …`.

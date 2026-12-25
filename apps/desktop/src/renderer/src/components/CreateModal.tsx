@@ -257,7 +257,7 @@ export function CreateModal({
           {
             ...prev,
             agent: defaults.agent,
-            acpHarness: defaults.agent === 'acp' ? (defaults.acpHarness ?? 'gemini') : null,
+            acpHarness: defaults.agent === 'acp' ? (defaults.acpHarness ?? 'copilot') : null,
             model: defaults.model,
             effort: defaults.effort,
             fast: defaults.fast,
@@ -353,7 +353,7 @@ export function CreateModal({
 
   const agentStatus = statuses.find((s) =>
     options.agent === 'acp'
-      ? s.agent === 'acp' && s.acpHarness === (options.acpHarness ?? 'gemini')
+      ? s.agent === 'acp' && s.acpHarness === (options.acpHarness ?? 'copilot')
       : s.agent === options.agent,
   );
   /** Where: Cloud runs the harness on the cloud host, so this Mac's sign-in for it does not gate Create. */
@@ -389,7 +389,7 @@ export function CreateModal({
             {
             ...prev,
             agent: defaults.agent,
-            acpHarness: defaults.agent === 'acp' ? (defaults.acpHarness ?? 'gemini') : null,
+            acpHarness: defaults.agent === 'acp' ? (defaults.acpHarness ?? 'copilot') : null,
             model: defaults.model,
             effort: defaults.effort,
             fast: defaults.fast,
@@ -475,7 +475,7 @@ export function CreateModal({
     try {
       const draft = {
         agent: options.agent,
-        ...(options.agent === 'acp' ? { acpHarness: options.acpHarness ?? 'gemini' } : {}),
+        ...(options.agent === 'acp' ? { acpHarness: options.acpHarness ?? 'copilot' } : {}),
         autonomy: options.autonomy,
         model: options.model,
         effort: options.effort,

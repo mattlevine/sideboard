@@ -258,11 +258,8 @@ export function PhoneListNeedsYou({
     const path = shownText(reason, prompt.path);
     body = (
       <>
-        {detail ? (
-          <Text style={styles.optionDesc} numberOfLines={3}>
-            {detail}
-          </Text>
-        ) : null}
+        {/* Whole: Allow is right below, and this is what it allows. */}
+        {detail ? <Text style={styles.optionDesc}>{detail}</Text> : null}
         {path ? (
           <Text style={styles.optionDesc} numberOfLines={1}>
             {path}

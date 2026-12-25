@@ -51,8 +51,31 @@ import type { Autonomy } from '../../types/thread.js';
  * Sprites workspace dials `hostAddress` (the host's `link` grant address)
  * directly, with the same pinned TLS and per-boot client key; `hostUrl` is no
  * longer in the boot. Routes unchanged.
+ *
+ * 4 (S4): a launch's `GH_TOKEN` is a placeholder, and the egress proxy carries
+ * github.com and api.github.com to `/inject/<host>/…`, where the host swaps it
+ * and decides what reaches GitHub. An older half of either side would leave a
+ * workspace with no way to GitHub, so they are refused to each other.
  */
-export const STACK_PROTOCOL = 3;
+export const STACK_PROTOCOL = 4;
+/** The two names a launch's placeholder does something on: git, and the API (§2.5). */
+export const GITHUB_HOSTS = ['github.com', 'api.github.com'] as const;
+/**
+ * Every domain where GitHub takes a GitHub credential, or serves from the same
+ * front ends. The egress proxy ends TLS for each name in them and carries it to
+ * the host, so no credential but the app's reaches GitHub. Nothing here is
+ * spliced through.
+ */
+export const GITHUB_DOMAINS = ['github.com', 'githubusercontent.com', 'githubcopilot.com', 'github.ai', 'ghcr.io', 'ghe.com'] as const;
+/** A name as it is compared: DNS takes `api.github.com.` for `api.github.com`, so the dot cannot change the rules. */
+export const hostName = (name: string): string => name.toLowerCase().replace(/\.+$/, '');
+export function isGithubHost(name: string): boolean {
+  const n = hostName(name);
+  return GITHUB_DOMAINS.some((d) => n === d || n.endsWith(`.${d}`));
+}
+/** What a workspace holds instead of a GitHub token: good for one launch, at the host's proxy only. */
+export const PLACEHOLDER_PREFIX = 'sbx_secret_';
+
 export const ROUTER_PORT = 8791;
 
 /** The name the agent uses for the MCP proxy; the egress proxy routes it to the pinned 8791, never to DNS. */
@@ -91,6 +114,8 @@ export const WORKSPACE_PATHS = {
   creds: '/run/sideboard/creds',
   /** The signed lease the root watchdog enforces (§2.4). Written by uid `sideboard`; verified by root. */
   lease: '/run/sideboard/lease/lease.json',
+  /** Written by uid `egress` at each start: the proxy's CA bundle and a git config. Nothing secret. */
+  github: '/run/sideboard/github',
   /** The volume. The taint marker is in a root-owned directory the agent cannot change (§7). */
   work: '/work',
   taint: '/work/.sideboard/taint',
@@ -161,7 +186,7 @@ export type HostToWorkspace =
   | { type: 'replay'; wgen: string; afterSeq: number }
   /** Revoke reached this machine: end every agent process now (§6.3, S2 check 14). */
   | { type: 'kill-launches'; reason: string }
-  | { type: 'read'; id: string; what: 'row' | 'transcript' | 'chat-record' | 'freeze' | 'archive-page'; chatId?: string; before?: number; offset?: number }
+  | { type: 'read'; id: string; what: 'row' | 'transcript' | 'freeze' | 'archive-page'; chatId?: string; before?: number; offset?: number }
   | { type: 'error'; message: string };
 
 /**

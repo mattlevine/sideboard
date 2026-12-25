@@ -21,8 +21,8 @@ import {
   formatUnknownDetail,
   looksLikeBrightsyEmptyCompletion,
 } from './error-detail.js';
-import { flattenTurnInput } from './turn-input.js';
-import type { AgentAdapter, AttachCommand, TurnCommand } from './types.js';
+import { buildBrightsyTurn } from './brightsy-turn.js';
+import type { AgentAdapter, AttachCommand } from './types.js';
 
 export type {
   BrightsyChatTarget,
@@ -69,6 +69,9 @@ export function parseBrightsyCliLine(line: string): AgentEvent | AgentEvent[] | 
         ] satisfies AgentEvent[];
       }
       return { type: 'stdout', data: obj.text };
+    }
+    if (obj.type === 'text_retract' && typeof obj.text === 'string') {
+      return { type: 'text_retract', data: obj.text };
     }
     if (obj.type === 'thinking' && typeof obj.text === 'string') {
       return { type: 'thinking', data: obj.text };
@@ -353,14 +356,15 @@ async function syncCliForTarget(accountId: string | undefined): Promise<void> {
 }
 
 /**
- * Brightsy hosted-agent adapter. `brightsy chat --json` emits NDJSON events
- * (text deltas, tool output, usage, error, done); the message is piped on
- * stdin. The CLI has no session resume (`chat` is a stateless completion), so
- * resolveSessionId always returns null and Sideboard seeds each turn from the
- * last `summarize_context` tool through the current turn. Brightsy agents run
- * server-side — they converse about the worktree but never edit local files.
- * All Brightsy agents/models use OpenRouter chat-completions syntax; the CLI
- * owns that wire format.
+ * Brightsy adapter. A turn is our own tool loop (brightsy-runner.ts) against
+ * Brightsy's chat completion API: it sends the chat's history, Sideboard's
+ * file, shell and MCP tools, and runs the calls the model chooses in this
+ * checkout, under the same permission modes as the other agents. The agent's
+ * own server-side tools keep running on Brightsy.
+ *
+ * The API is stateless, so resolveSessionId returns null and each turn resends
+ * history from the last `summarize_context` (brightsy-history.ts). The CLI is
+ * still the login, the target list, and the attach terminal.
  *
  * Thread.model encodes the chat target as `agent:<id>` or `model:<id>`
  * (null → Default Agent).
@@ -408,37 +412,14 @@ export const brightsyAdapter: AgentAdapter = {
     };
   },
 
-  async buildTurn(thread, input): Promise<TurnCommand> {
-    const prompt = flattenTurnInput(input);
-    const target = decodeBrightsyTarget(thread.model);
-    await syncCliForTarget(target.accountId);
-    // Direct model completions are more reliable in `ask` mode — `agent` mode
-    // can return Brightsy's empty-completion fallback ("I did not receive a
-    // valid model response…") for some providers (e.g. Gemini).
-    const mode = thread.planMode ? 'plan' : target.type === 'model' ? 'ask' : 'agent';
-    const args = [
-      'chat',
-      '--json',
-      '--mode',
-      mode,
-      target.type === 'model' ? '--model' : '--agent',
-      target.id,
-    ];
-    return {
-      file: resolveAgentExecutable('brightsy'),
-      args,
-      cwd: thread.worktreePath,
-      // Piped stdin becomes the message body (avoids ARG_MAX for long seeds).
-      stdin: prompt,
-    };
-  },
+  buildTurn: buildBrightsyTurn,
 
   parseEvent(line: string): AgentEvent | AgentEvent[] | null {
     return parseBrightsyCliLine(line);
   },
 
   async resolveSessionId(): Promise<string | null> {
-    // No CLI session resume — Sideboard seeds each turn from thread history.
+    // The API is stateless — each turn resends the chat's history.
     return null;
   },
 

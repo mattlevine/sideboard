@@ -197,9 +197,13 @@ const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * a unique env name (`SIDEBOARD_MCP_SECRET_<server>_<n>`): headers through
  * `env_http_headers`; stdio env through `env_vars` plus a `/bin/sh` wrapper
  * that exports each value under the key the server expects. Argv carries only
- * variable references, nothing is written under `~/.codex`, and the
- * `*SECRET*` names match Codex's default shell-environment excludes, so the
- * agent's own shell commands do not inherit them.
+ * variable references, and nothing is written under `~/.codex`.
+ *
+ * Codex passes its whole environment to the agent's shell: its default
+ * `*KEY*` / `*SECRET*` / `*TOKEN*` excludes are off (seen on 0.177.4 and
+ * 0.180.0). So each name is also set empty in `shell_environment_policy.set`,
+ * which merges per name and leaves the person's own policy alone. MCP launch
+ * and headers read Codex's environment, not the shell's.
  */
 export function codexRegisteredMcpLaunch(
   servers: ResolvedMcpServer[],
@@ -241,5 +245,6 @@ export function codexRegisteredMcpLaunch(
     args.push('-c', `${prefix}.default_tools_approval_mode="approve"`);
     args.push('-c', `${prefix}.startup_timeout_sec=60`);
   });
+  for (const name of Object.keys(env)) args.push('-c', `shell_environment_policy.set.${name}=""`);
   return { args, env };
 }

@@ -50,6 +50,8 @@ export type HostOpContext = {
   readonly connectorItems?: { id: string; name: string; project: string }[];
   /** S3b: Settings → Cloud → Assistants (connector.ts). */
   readonly connector?: { view(): import('./connector.js').AssistantsView };
+  /** S4: the person's GitHub App, without its key. */
+  readonly github?: { view(): import('../github/app.js').GithubView; check(asked: unknown[]): Promise<import('../github/app.js').GithubView> };
 };
 
 function statusOf(ctx: HostOpContext): Record<string, unknown> {
@@ -70,6 +72,8 @@ function statusOf(ctx: HostOpContext): Record<string, unknown> {
     ...(!ctx.locked && ctx.mcpBroker ? { mcp: ctx.mcpBroker.policyView() } : {}),
     // S3b: Assistants on or off, the projects a consent proposes, and the grants (names and hosts, never tokens).
     ...(!ctx.locked && ctx.connector ? { assistants: ctx.connector.view() } : {}),
+    // S4: the GitHub App's name and install link, or null when there is none. Never its key.
+    ...(!ctx.locked && ctx.github ? { github: ctx.github.view() } : {}),
     // Names, projects and versions only. Values never leave the vault in a status.
     secrets: [
       ...vault.items.map((item) => ({ id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version })),
@@ -124,9 +128,12 @@ export async function handleClientOp(ctx: HostOpContext, channel: string, row: H
   }
 
   switch (message.type) {
-    case 'status':
-      ctx.reply(channel, statusOf(ctx));
+    case 'status': {
+      // S4: `githubCheck` asks GitHub now whether the app is installed (the listed repos and the workspaces').
+      const github = Array.isArray(message.githubCheck) && ctx.github ? await ctx.github.check(message.githubCheck) : null;
+      ctx.reply(channel, { ...statusOf(ctx), ...(github ? { github } : {}) });
       return;
+    }
     case 'sync': {
       const raws = Array.isArray(message.entries) ? message.entries : [];
       ctx.mergeEntries(raws, 'client');

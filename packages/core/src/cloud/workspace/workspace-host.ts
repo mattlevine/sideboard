@@ -6,6 +6,7 @@ import type { AgentSpawner } from './agent-spawner.js';
 import { archiveRead } from './archive-freeze.js';
 import { cloneArgv, needsClone } from './checkout.js';
 import { CloudChats } from './cloud-chats.js';
+import { waitForGithubTrust } from './github-ca.js';
 import type { HarnessCommand } from './harness-launch.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
 import { newId, WorkspaceStore, type Chat, type WsReceipt } from './workspace-store.js';
@@ -51,6 +52,8 @@ export type WorkspaceHostOptions = {
   /** Base env for agent processes (PATH, HOME); never a credential. */
   baseEnv?: Record<string, string>;
   idleReportMs?: number;
+  /** S4: where the egress proxy writes its CA bundle and git config; unset where nothing intercepts GitHub. */
+  githubTrustDir?: string;
   /** Where repos are cloned from (tests point it at local bare repos). */
   gitBase?: string;
   now?: () => number;
@@ -94,6 +97,7 @@ export class WorkspaceHost {
           return opts.harness;
         },
         checkoutReady: async () => void (await this.checkoutReady),
+        githubTrust: () => waitForGithubTrust(opts.githubTrustDir, this.say),
         launchEnv: (chatId) => {
           // Archive froze this workspace: nothing more starts here.
           if (this.archiving) return Promise.reject(new Error('archiving'));
@@ -229,8 +233,6 @@ export class WorkspaceHost {
       this.send({ type: 'reply', id: msg.id, body: this.chats.page(chat.chatId, msg.before) as unknown as Record<string, unknown> });
     } else if (msg.what === 'freeze' || msg.what === 'archive-page') {
       void archiveRead({ store: this.store, startArchiving: () => this.startArchiving(), runningTurns: () => this.running.size }, msg).then((body) => this.send({ type: 'reply', id: msg.id, body }));
-    } else if (msg.what === 'chat-record' && chat) {
-      this.send({ type: 'reply', id: msg.id, body: { chat: this.row(chat), transcript: this.store.transcript(chat.chatId) } });
     } else {
       this.send({ type: 'reply', id: msg.id, body: { error: 'not found' } });
     }
@@ -441,7 +443,7 @@ export class WorkspaceHost {
       launchId = launch.launchId;
       const proc = this.opts.spawner.spawn({
         argv: cloneArgv({ repo: boot.repo, branch: boot.branch, checkoutDir, ...(this.opts.gitBase ? { gitBase: this.opts.gitBase } : {}) }),
-        env: { ...(this.opts.baseEnv ?? {}), ...launch.env, GIT_TERMINAL_PROMPT: '0' },
+        env: { ...(this.opts.baseEnv ?? {}), ...launch.env, ...(await waitForGithubTrust(this.opts.githubTrustDir, this.say)), GIT_TERMINAL_PROMPT: '0' },
         // Not the store (0700 sideboard): the agent clones from the volume's root.
         cwd: dirname(checkoutDir),
       });

@@ -15,7 +15,7 @@ Sideboard is where a developer runs a fleet of coding agents — any agent, on a
 Seven parts:
 
 1. **A lead agent you talk to.** One standing agent per person that takes requests from anywhere, triages what comes in, plans, follows up, remembers, and reports. It does small work itself and delegates when that is worth it, splitting work by the context each part needs. Sub-orchestrators are one option, not the way work is divided. It works while you sleep.
-2. **Any agent, the best agent.** Claude Code, Codex, OpenCode, Grok Build, Gemini, Copilot, Antigravity, and whatever ships next. Sideboard measures which one does which kind of task best for this person, routes to it, and switches when one hits a limit or fails.
+2. **Any agent, the best agent.** Claude Code, Codex, OpenCode, Grok Build, Copilot, Antigravity, and whatever ships next. Sideboard measures which one does which kind of task best for this person, routes to it, and switches when one hits a limit or fails.
 3. **Runs anywhere, always on.** This Mac, a Mac mini, a Linux box, or Sideboard Cloud: agents Sideboard runs on its own machines and bills for, like any SaaS. Closing the laptop does not stop anything. Every screen is a client of the same fleet.
 4. **Proof, not trust.** Every change arrives with evidence: tests run, before and after images or a recording of the running app, and a check against the change's Done-when. A second agent reviews only where the data shows it catches misses. A person decides from evidence, on any screen.
 5. **One queue for your attention.** Every decision across every agent and machine in one ranked list, on desktop, phone, notifications, and voice. Similar decisions batch. Answer with a tap, your voice, or by drawing on a screenshot.
