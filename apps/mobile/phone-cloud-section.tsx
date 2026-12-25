@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { WAITING_FOR_APPROVAL_TEXT } from '../../packages/core/src/cloud/client/approval-view';
-import { hydratePhoneCloud, listPhoneCloud, lockFromPhone, openPhoneCloud, phoneAssistants, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeAssistantFromPhone, revokeFromPhone, type PhoneCloudRow } from './phone-cloud';
+import { cancelCloudEnroll, listPhoneCloudSecrets, lockFromPhone, phoneAssistants, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeAssistantFromPhone, revokeFromPhone } from './phone-cloud';
 import { PhoneCloudAsks } from './phone-cloud-asks-view';
+import { usePhoneCloud } from './phone-cloud-offer';
+import { offCloud, phoneCloudNoticeText, phoneCloudSectionRows, phoneCloudStatusText } from './phone-cloud-view';
 import { styles } from './styles';
 
 /**
@@ -11,48 +13,42 @@ import { styles } from './styles';
  *   deployed it can approve);
  * - approved but this phone not added: "Add this phone", which the owner Mac
  *   signs the next time this phone opens it;
- * - added: Lock my cloud, with the two results shown apart, and any
- *   `mcp-write` asks from cloud workspaces (PhoneCloudAsks, S3).
+ * - added: its cloud workspaces from the saved list, with the Mac on or off
+ *   (marked when not connected), Lock my cloud, with the two results shown
+ *   apart, and any `mcp-write` asks from cloud workspaces (PhoneCloudAsks, S3);
+ * - a changed host key, a removal or a Lock says so (§25.7, C8).
  */
 export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: string; sessionTokens: string[] }) {
-  const [rows, setRows] = useState<PhoneCloudRow[]>([]);
   const [lines, setLines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [asked, setAsked] = useState(false);
   const [secrets, setSecrets] = useState<{ id: string; name: string; version: number }[]>([]);
   const [revokes, setRevokes] = useState<Record<string, string>>({});
   // S3b: assistants connected to the cloud host, with Revoke (a revoke-connector entry).
   const [assistants, setAssistants] = useState<{ id: string; clientName: string; redirectHost: string; revokedAt: number | null }[]>([]);
-  const tokens = sessionTokens.join(',');
+  const { hosts, view } = usePhoneCloud(relayUrl, sessionTokens);
+  // Secrets and assistants are read live, once connected; only the workspace list is saved.
   useEffect(() => {
+    if (!view.connected) return;
     let live = true;
-    void hydratePhoneCloud()
-      .then(() => {
-        const error = phoneCloudReadError();
-        if (error && live) setLines([error]);
-        return listPhoneCloud(relayUrl, sessionTokens);
-      })
-      .then((next) => {
-        if (!live) return;
-        setRows(next);
-        // An added phone keeps a session here, so it attests a restarted host and can revoke.
-        if (next.some((r) => r.ownerBound && r.deviceId === phoneCloudEnrolledFor())) {
-          void openPhoneCloud(relayUrl, sessionTokens).then((list) => live && setSecrets(list), () => undefined);
-          void phoneAssistants(relayUrl, sessionTokens).then((view) => live && setAssistants(view?.grants ?? []), () => undefined);
-        }
-      });
-    // The session stays open for the mcp-write asks feed (phone-cloud-asks-view.tsx), which closes it in the background.
+    void listPhoneCloudSecrets(relayUrl, sessionTokens).then((list) => live && setSecrets(list), () => undefined);
+    void phoneAssistants(relayUrl, sessionTokens).then((next) => live && setAssistants(next?.grants ?? []), () => undefined);
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [relayUrl, tokens]);
-  if (rows.length === 0 && lines.length === 0) return null;
+  }, [view.connected]);
+  if (sessionTokens.length === 0) return null;
+  const readError = phoneCloudReadError();
+  const rows = phoneCloudSectionRows(hosts, view);
+  if (rows.length === 0 && lines.length === 0 && !view.notice && !readError) return null;
+
+  // Locked or removed, even on the relay's word, nothing read from it stays on screen.
+  const onCloud = phoneCloudEnrolledFor() !== null && !offCloud(view.notice);
 
   function confirmLock() {
     Alert.alert(
       'Lock my cloud?',
-      'Your cloud host stops every workspace, deletes its vault and stops answering. The relay forgets it. This is final.',
+      'Your cloud host stops every workspace, deletes its vault and stops answering. The relay forgets it, and this phone deletes its saved list. This is final.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -72,44 +68,57 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
   return (
     <View>
       <PhoneCloudAsks relayUrl={relayUrl} sessionTokens={sessionTokens} />
+      {readError ? <Text style={styles.hint}>{readError}</Text> : null}
+      {view.notice ? <Text style={styles.hint}>{phoneCloudNoticeText({ notice: view.notice, unproven: view.unproven })}</Text> : null}
       {rows.map((row) => {
-        const enrolled = phoneCloudEnrolledFor() === row.deviceId;
+        const { enrolled } = row;
         return (
-          <View key={row.deviceId} style={styles.row}>
-            <View style={styles.rowMain}>
-              <Text style={styles.rowTitle}>{row.deviceLabel || 'Cloud'}</Text>
-              <Text style={styles.hint}>
-                {!row.ownerBound
-                  ? WAITING_FOR_APPROVAL_TEXT
-                  : enrolled
-                    ? row.online
-                      ? 'Online'
-                      : 'Offline'
-                    : asked
+          <View key={row.deviceId}>
+            <View style={styles.row}>
+              <View style={styles.rowMain}>
+                <Text style={styles.rowTitle}>{row.deviceLabel || 'Cloud'}</Text>
+                <Text style={styles.hint}>
+                  {!row.ownerBound
+                    ? WAITING_FOR_APPROVAL_TEXT
+                    : view.enrollPending
                       ? 'Open the Mac that deployed it to finish adding this phone.'
-                      : 'This phone is not on your cloud host yet.'}
-              </Text>
+                      : enrolled
+                        ? phoneCloudStatusText(view)
+                        : 'This phone is not on your cloud host yet.'}
+                </Text>
+              </View>
+              {row.lockable ? (
+                <Pressable accessibilityRole="button" disabled={busy} onPress={confirmLock}>
+                  <Text style={styles.hint}>{busy ? 'Locking…' : 'Lock my cloud'}</Text>
+                </Pressable>
+              ) : null}
+              {row.ownerBound && view.enrollPending ? (
+                <Pressable accessibilityRole="button" onPress={cancelCloudEnroll}>
+                  <Text style={styles.hint}>Cancel adding</Text>
+                </Pressable>
+              ) : null}
+              {row.canAdd ? (
+                <Pressable accessibilityRole="button" onPress={requestCloudEnroll}>
+                  <Text style={styles.hint}>{view.notice ? 'Add this phone again' : 'Add this phone'}</Text>
+                </Pressable>
+              ) : null}
             </View>
-            {row.ownerBound && enrolled ? (
-              <Pressable accessibilityRole="button" disabled={busy} onPress={confirmLock}>
-                <Text style={styles.hint}>{busy ? 'Locking…' : 'Lock my cloud'}</Text>
-              </Pressable>
-            ) : null}
-            {row.ownerBound && !enrolled && !asked ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  requestCloudEnroll();
-                  setAsked(true);
-                }}
-              >
-                <Text style={styles.hint}>Add this phone</Text>
-              </Pressable>
-            ) : null}
+            {enrolled
+              ? view.workspaces.map((w) => (
+                  <View key={w.id} style={styles.row}>
+                    <View style={styles.rowMain}>
+                      <Text style={styles.rowTitle} numberOfLines={1}>
+                        {w.title}
+                      </Text>
+                      <Text style={styles.hint}>{view.connected ? w.meta : `${w.meta} (saved)`}</Text>
+                    </View>
+                  </View>
+                ))
+              : null}
           </View>
         );
       })}
-      {secrets.map((s) => (
+      {(onCloud ? secrets : []).map((s) => (
         <View key={s.id} style={styles.row}>
           <View style={styles.rowMain}>
             <Text style={styles.rowTitle}>{s.name}</Text>
@@ -134,7 +143,7 @@ export function PhoneCloudSection({ relayUrl, sessionTokens }: { relayUrl: strin
           )}
         </View>
       ))}
-      {assistants.map((g) => (
+      {(onCloud ? assistants : []).map((g) => (
         <View key={g.id} style={styles.row}>
           <View style={styles.rowMain}>
             <Text style={styles.rowTitle}>Assistant “{g.clientName}” (self-reported)</Text>

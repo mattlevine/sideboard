@@ -46,8 +46,8 @@ import { RELAY_UNREACHABLE, type RelayLink } from './relay-link';
 import { parsePairingBlob, type SealMaterial } from '../../packages/core/src/remote/phone-e2ee';
 import { PairMacScreen } from './pair-mac';
 import { PhoneDesktopsScreen } from './phone-desktops';
-import { PhoneCloudSection } from './phone-cloud-section'; import { PhoneCloudAsks } from './phone-cloud-asks-view';
-import { applyCloudReply, pendingCloudEnrollCommand, phoneCloudEnrolledFor } from './phone-cloud';
+import { PhoneCloudSection } from './phone-cloud-section'; import { PhoneCloudHome } from './phone-cloud-offer';
+import { applyCloudReply, forgetPhoneCloud, pendingCloudEnrollCommand, phoneCloudEnrolledFor } from './phone-cloud';
 import { projectCreateCommand } from './phone-create';
 import { AgentKindIcon } from './agent-icons';
 import { SearchGlyph } from './sidebar-icons';
@@ -863,6 +863,7 @@ export default function App() {
     const next = desktopsRef.current.filter((row) => row.deviceId !== deviceId);
     setDesktops(next);
     persist(next);
+    if (next.length === 0) void forgetPhoneCloud(); // no pairing left to reach the cloud with: its saved list goes (§25.7)
     if (wasActive) {
       setActiveId(null);
       link.cancelResume();
@@ -1362,7 +1363,7 @@ export default function App() {
         onClearTags={() => setTagFilters([])}
         filtering={sidebarFiltering}
         projects={visibleProjects}
-        needsYou={needsYouChats} cloudAsks={<PhoneCloudAsks relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} />}
+        needsYou={needsYouChats} cloudAsks={<PhoneCloudHome relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} onSend={(command) => link.send(command)} />}
         reviews={reviewInbox.reviews}
         reviewsError={reviewInbox.error}
         reviewsReady={reviewInbox.ready}
