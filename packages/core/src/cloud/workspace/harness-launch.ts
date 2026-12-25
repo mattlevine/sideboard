@@ -1,5 +1,6 @@
 import { permissionMode } from '../../agents/types.js';
 import type { Autonomy } from '../../types/thread.js';
+import { foreignCredentialNames } from '../harnesses.js';
 import { isConnectorRoute } from '../sprites/connectors.js';
 import type { WorkspaceBoot } from './wire.js';
 
@@ -45,6 +46,9 @@ const COMPETES_WITH_SUBSCRIPTION = /^(ANTHROPIC_|OPENAI_|CLAUDE_CODE_USE_|CODEX_
 
 export function harnessEnv(harness: string, env: Record<string, string>): Record<string, string> {
   const out = { ...env };
+  // H0: only this harness's own credential. The host releases a slot item to its harness alone; this is the
+  // second check, for a name that arrived another way (an `env` item) and that no project uses for itself.
+  for (const name of foreignCredentialNames(harness)) delete out[name];
   if (harness === 'claude') {
     // A repo's settings file must not choose where the credential is sent (§22.3).
     out.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST = '1';

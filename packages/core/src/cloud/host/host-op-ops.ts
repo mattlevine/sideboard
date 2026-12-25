@@ -1,3 +1,4 @@
+import { slotAccepts, type CloudHarnessId } from '../harnesses.js';
 import type { AppMessage } from '../channel.js';
 import { opFingerprint, RECEIPT_TTL_MS } from '../op-envelope.js';
 import { checkApproval, parseSignedApproval, type ApprovalAsk } from '../approvals.js';
@@ -45,7 +46,7 @@ function parseItem(raw: unknown): VaultItem | null {
   if (!id || !name || !value || project === null || version === null) return null;
   if (typeof r.kind !== 'string' || !ITEM_KINDS.has(r.kind as VaultItem['kind'])) return null;
   const cloudOnly = r.cloudOnly === true;
-  return { id, name, value, project, version, kind: r.kind as VaultItem['kind'], cloudOnly, ...(cloudOnly && r.cloudOnlyConfirmed === true ? { cloudOnlyConfirmed: true } : {}) };
+  return { id, name, value, project, version, kind: r.kind as VaultItem['kind'], ...(r.kind === 'harness' && typeof r.harness === 'string' ? { harness: r.harness as CloudHarnessId } : {}), cloudOnly, ...(cloudOnly && r.cloudOnlyConfirmed === true ? { cloudOnlyConfirmed: true } : {}) };
 }
 
 /** Every receipt this host holds, from both stores, without the expired ones. */
@@ -110,6 +111,8 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
       // S4 (§2.5): a GitHub, Fly or Sprites token is not kept here at all: a Fly or Sprites name, or any token a value holds.
       // A key that only has GitHub's name is kept and withheld at launch, where the placeholder takes its name.
       else if ((item.kind === 'env' || item.kind === 'cli' || item.kind === 'harness') && (carriesGithubToken(item.value) || isFlyCredential(item.name, item.value))) refused.push({ id: item.id, reason: WITHHELD_CREDENTIAL_REASON });
+      // H0 (§27.3): a harness's credential slot names its owner, and carries only the names that owner reads.
+      else if (item.kind === 'harness' && !slotAccepts(item.harness, item.name)) refused.push({ id: item.id, reason: 'a harness credential names its harness and a variable that harness reads' });
       else {
         const i = vault.items.findIndex((v) => v.id === item.id);
         if (i >= 0 && vault.items[i]!.version >= item.version) refused.push({ id: item.id, reason: 'not newer than the stored version' });

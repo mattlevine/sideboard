@@ -7,6 +7,7 @@ import { collectAgentTurn, type AgentTurnOutcome, type SpawnTurnHandle } from '.
 import type { AgentTurnInput } from '../../agents/turn-input.js';
 import type { AgentEvent, Thread } from '../../types/thread.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
+import { cloudHarnessRefusal, type CloudHarnessId } from '../harnesses.js';
 import { harnessEnv, type HarnessCommand } from './harness-launch.js';
 import { harnessMcp } from './harness-mcp.js';
 import type { LaunchEnvResponse, WorkspaceBoot } from './wire.js';
@@ -24,6 +25,8 @@ export type CloudSpawnDeps = {
   spawner: AgentSpawner;
   /** Base env for agent processes (PATH, HOME); never a credential. */
   baseEnv: Record<string, string>;
+  /** The harnesses that may run here; the shipped ones when unset (harnesses.ts). */
+  enabled?: ReadonlySet<CloudHarnessId> | undefined;
   /** Tests and the image's test hook: run this instead, and keep each output line as agent text. */
   harness?: HarnessCommand | undefined;
   /** Resolves once the checkout exists. */
@@ -86,11 +89,13 @@ export async function spawnCloudTurn(
       command = { argv: deps.harness(input.prompt, { boot, env, checkoutDir, mcpArgs: mcp.args, mcpNames: mcp.names ?? [] }), env };
       parseLine = textLine;
     } else {
-      if (boot.harness !== 'claude' && boot.harness !== 'codex') throw new Error(`no command for harness ${boot.harness}`);
-      const adapter = getAdapter(boot.harness);
+      // A harness that has not shipped is refused with the reason, whoever created the chat (H0).
+      const refusal = cloudHarnessRefusal(boot.harness, deps.enabled);
+      if (refusal) throw new Error(refusal);
+      const adapter = getAdapter(thread.agent);
       const turn = await adapter.buildTurn(thread, {
         ...input,
-        isolated: { mcpArgs: mcp.args, mcpNames: mcp.names ?? [], env, writableRoots: existsSync(gitDir) ? [gitDir] : [] },
+        isolated: { mcpArgs: mcp.args, mcpNames: mcp.names ?? [], env, writableRoots: existsSync(gitDir) ? [gitDir] : [], servers: launch.mcpServers ?? [] },
       });
       const full = { ...env, ...turn.env };
       applyPromptCacheTtlEnv(thread.agent, full);

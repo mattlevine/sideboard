@@ -18,6 +18,8 @@ export async function createInCloud(input: {
   selection: CreateFromSelection | null;
   prompt: string;
   agent: string;
+  /** Which ACP harness when `agent` is `acp`. */
+  acpHarness?: string | null;
   attachments: number;
   /** Plan mode: the cloud harness runs without it, so a cloud create refuses rather than drop it. */
   planMode?: boolean;
@@ -39,6 +41,7 @@ export async function createInCloud(input: {
       ...(selection && 'title' in selection && selection.title ? { title: selection.title } : {}),
       ...(input.prompt.trim() ? { prompt: input.prompt.trim() } : {}),
       agent: input.agent,
+      ...(input.agent === 'acp' && input.acpHarness ? { acpHarness: input.acpHarness } : {}),
       ...(input.autonomy ? { autonomy: input.autonomy } : {}),
       attachments: input.attachments,
     });

@@ -6,6 +6,7 @@ import { generateSigningKeyPair, publicKeyFor, type SigningKeyPair } from '../ke
 import { parseLogEntry, type LogEntry } from '../revocation-log.js';
 import { emptyLedger, verifyLedger, type Ledger } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
+import type { CloudHarnessId } from '../harnesses.js';
 import type { GithubApp } from '../github/app.js';
 import type { CloudMcpPolicy, McpGrantSecrets } from '../mcp-item.js';
 import { writeAtomic } from './audit-files.js';
@@ -28,6 +29,8 @@ export type VaultItem = {
   project: string;
   name: string;
   kind: 'env' | 'cli' | 'connector' | 'mcp' | 'harness';
+  /** A `harness` item's owner (H0): the one harness whose launches may hold it. */
+  harness?: CloudHarnessId;
   version: number;
   value: string;
   cloudOnly: boolean;
