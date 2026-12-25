@@ -390,17 +390,8 @@ describe('sideboard-rekey (§21.3)', () => {
 });
 
 describe('the platform policy and the template (§21.3, §21.5)', () => {
-  it('a workspace’s policy allows names only, then denies the rest; the host is not on it, the grant is its way in (SP checks S2-8 and S2-18, in-process half; §21.24)', () => {
-    const rules = workspacePolicy(['registry.npmjs.org', 'api.anthropic.com', 'mcp.sideboard.internal', '*.githubusercontent.com']);
-    expect(rules.at(-1)).toEqual({ action: 'deny', domain: '*' });
-    expect(rules.map((r) => ('domain' in r ? r.domain : '?'))).toEqual(['*.githubusercontent.com', 'api.anthropic.com', 'registry.npmjs.org', '*']);
-    expect(rules.some((r) => 'address' in r)).toBe(false);
-    expect(() => workspacePolicy(['10.0.0.1'])).toThrow(/address/);
-    expect(() => workspacePolicy(['evil.example/path'])).toThrow(/not a host name/);
-  });
-
-  it('with open egress the policy is one allow-everything rule, not an empty policy (the platform proxy and CA stay)', () => {
-    expect(workspacePolicy(['registry.npmjs.org'], 'full')).toEqual([{ action: 'allow', domain: '*' }]);
+  it('a workspace’s policy is one allow-everything rule, not an empty policy, with no address rules (SP checks S2-8 and S2-18, in-process half; §21.5)', () => {
+    expect(workspacePolicy()).toEqual([{ action: 'allow', domain: '*' }]);
   });
 
   it('the template script checks the bundle’s pinned digest first and makes the four uids (SP check S2-4, in-process half)', () => {

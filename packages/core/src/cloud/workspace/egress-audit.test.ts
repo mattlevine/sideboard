@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { EgressAudit } from './egress-audit.js';
 
-const refused = { name: 'unlisted.invalid', type: 1, answer: 'nxdomain' } as const;
+const refused = { name: 'refused.invalid', type: 16, answer: 'refused' } as const;
 
 it('keeps refusals through a disconnect and a busy host, with only one batch in flight', async () => {
   const post = vi.fn<ConstructorParameters<typeof EgressAudit>[0]>()
@@ -11,7 +11,6 @@ it('keeps refusals through a disconnect and a busy host, with only one batch in 
   const audit = new EgressAudit(post);
   audit.dns(refused);
   audit.dns({ ...refused, answer: 'sentinel' });
-  audit.egress({ port: 443, host: 'github.com', allowed: true, reason: 'allowlisted' });
   await audit.flush();
   await audit.flush();
   const ack = audit.flush();
@@ -47,7 +46,7 @@ it('reserves connection capacity during a DNS burst, including while the router 
   const audit = new EgressAudit(post);
   for (let i = 0; i < 1000; i++) audit.dns({ ...refused, name: `name-${i}.invalid` });
   const inFlight = audit.flush();
-  for (let i = 0; i < 51; i++) audit.egress({ host: `host-${i}.invalid`, allowed: false, port: 443, reason: 'unlisted' });
+  for (let i = 0; i < 51; i++) audit.egress({ host: `host-${i}.invalid`, allowed: false, port: 443, reason: 'private' });
   await inFlight;
   for (let i = 0; i < 25; i++) await audit.flush();
   const batches = post.mock.calls.map(([events]) => events);
@@ -84,12 +83,12 @@ it('stops on a failed batch and resumes there without resending acknowledged eve
   expect(post.mock.calls.map(([batch]) => batch[0]!.data.name)).toEqual(['q0.invalid', 'q50.invalid', 'q50.invalid', 'q100.invalid']);
 });
 
-it('records a host reached through open egress once in ten minutes, and never a listed one', async () => {
+it('records every host reached, once in ten minutes for each name and port, however often it is reached', async () => {
   let now = 1_000_000;
   const post = vi.fn<ConstructorParameters<typeof EgressAudit>[0]>().mockResolvedValue(200);
   const audit = new EgressAudit(post, () => now);
-  const reach = (host: string, port = 443) => audit.egress({ host, port, allowed: true, reason: 'open egress', open: true });
-  audit.egress({ host: 'github.com', port: 443, allowed: true, reason: 'allowlisted', open: false });
+  const reach = (host: string, port = 443) => audit.egress({ host, port, allowed: true, reason: 'public address' });
+  reach('github.com');
   reach('example.org');
   reach('example.org');
   reach('example.org', 80);
@@ -98,11 +97,12 @@ it('records a host reached through open egress once in ten minutes, and never a 
   await audit.flush();
   const sent = () => post.mock.calls.flatMap(([b]) => b.map((e) => [e.event, e.data.host, e.data.port]));
   expect(sent()).toEqual([
+    ['egress-allowed', 'github.com', 443],
     ['egress-allowed', 'example.org', 443],
     ['egress-allowed', 'example.org', 80],
   ]);
   now += 1;
   reach('example.org');
   await audit.flush();
-  expect(sent()).toHaveLength(3);
+  expect(sent()).toHaveLength(4);
 });

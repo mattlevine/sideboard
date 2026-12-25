@@ -75,8 +75,6 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
       idleStopMs: int(v.idleStopMs, 60_000, 24 * 3_600_000) ?? 6 * 60_000,
       hostAddress: hostLinkAddress(stack),
       hostPort: ROUTER_PORT,
-      egressAllow: Array.isArray(v.egressAllow) ? v.egressAllow.filter((h): h is string => typeof h === 'string') : [],
-      egress: v.egress === undefined || v.egress === 'full' ? 'full' : 'allowlist',
       preview: true,
       channelKeys: true,
       // The gateway list per project, the stack-wide keys included (connectorsFor); `''` covers a project with none of its own.

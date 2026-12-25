@@ -3,14 +3,13 @@ import type { DnsDecision } from './stub-dns.js';
 
 type Event = { event: string; data: Record<string, unknown> };
 
-/** An open-egress destination is recorded once in this window, however often it is reached, to bound the log. */
+/** A destination is recorded once in this window, however often it is reached, so a package install does not flood the log. */
 const SEEN_MS = 10 * 60_000;
 const SEEN_MAX = 5000;
 
 /**
- * Keep refusals, and the hosts reached because egress is open, in memory until
- * the router acknowledges them. A lost reply
- * can mean a duplicate. Bound memory during an outage and report any loss
+ * Keep refusals and the hosts reached in memory until the router acknowledges
+ * them. A lost reply can mean a duplicate. Bound memory during an outage and report any loss
  * when delivery resumes. Never block a DNS answer on the audit link.
  */
 export class EgressAudit {
@@ -46,7 +45,6 @@ export class EgressAudit {
       this.record({ event: 'egress-refused', data: { host: d.host.slice(0, 200), port: d.port, reason: d.reason.slice(0, 300) } });
       return;
     }
-    if (!d.open) return; // listed hosts (model APIs, registries) are not recorded
     const key = `${d.port} ${d.host}`;
     const at = this.now();
     if (at - (this.seen.get(key) ?? -SEEN_MS) < SEEN_MS) return;

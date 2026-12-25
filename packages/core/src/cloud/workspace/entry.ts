@@ -122,11 +122,9 @@ export function startWorkspaceHostFromEnv(): WorkspaceHost {
   return host;
 }
 
-/** uid `egress`: the stub on 127.0.0.53:53 and the proxy on 127.10.0.1:80/443, refusals and open-egress hosts audited through 8791. */
+/** uid `egress`: the stub on 127.0.0.53:53 and the proxy on 127.10.0.1:80/443, hosts reached and refused audited through 8791. */
 export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> {
   const { boot, pin, token, bootKey } = readBoot();
-  const allow = boot.egressAllow;
-  const mode = boot.egress === 'full' ? 'full' : 'allowlist';
   const router = target(boot, pin, bootKey);
   const audit = new EgressAudit((batch) => postAudit(router, token, batch));
   const onDns = (d: DnsDecision) => {
@@ -138,13 +136,11 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
     audit.egress(d);
   };
   const resolvers = (process.env.SIDEBOARD_WS_RESOLVERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  const dns = await startStubDns({ host: STUB_V4, port: 53, allow: () => allow, mode, onQuery: onDns });
+  const dns = await startStubDns({ host: STUB_V4, port: 53, onQuery: onDns });
   const proxy = await startSniProxy({
     listenHost: SENTINEL_V4,
     tlsPort: 443,
     httpPort: 80,
-    allow: () => allow,
-    mode,
     resolve: flyResolver(resolvers.length > 0 ? resolvers : undefined),
     router,
     machineToken: token,

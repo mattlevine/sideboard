@@ -74,7 +74,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {
     const dir = join(root, workspaceId);
     mkdirSync(join(dir, 'checkout'), { recursive: true });
     // No repo: these hosts start with an empty checkout and never clone (the clone has its own test).
-    const boot: WorkspaceBoot = { workspaceId, project: opts.project, repo: '', branch: 'main', hostAddress: '127.0.0.1', hostPort: port, stackProtocol: STACK_PROTOCOL, egressAllow: [], harness: opts.agent ?? 'command', ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) };
+    const boot: WorkspaceBoot = { workspaceId, project: opts.project, repo: '', branch: 'main', hostAddress: '127.0.0.1', hostPort: port, stackProtocol: STACK_PROTOCOL, harness: opts.agent ?? 'command', ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) };
     const leases: string[] = [];
     const m: TestMachine = {
       workspaceId,

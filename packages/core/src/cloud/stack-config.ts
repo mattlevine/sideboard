@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { macCloudDir } from './mac-state.js';
-import { egressModeAllowed, type EgressMode } from './workspace/egress-policy.js';
 
 /**
  * `~/.sideboard/cloud/stack.toml` (docs/system/self-hosted-cloud.md §9.2).
@@ -10,8 +9,9 @@ import { egressModeAllowed, type EgressMode } from './workspace/egress-policy.js
  * the CLI nor Settings can write a stack the preview does not allow:
  * `egress = "none"` and `idle_mode = "suspend"` are refused until S4.
  *
- * `[workspaces] egress` is `"full"` (the public web, the default, also when the
- * key is absent) or `"allowlist"`. A file that says `"allowlist"` keeps it.
+ * `[workspaces] egress` is `"open"` (the public web, also when the key is
+ * absent). There is no allowlist: `"allowlist"` and `egress_allow`, which
+ * earlier releases wrote, are ignored with a notice.
  *
  * `[workspaces] provider` (§21.15): `"sprites"` is the default for a new stack;
  * a file without the key keeps `"machines"`, what it was deployed with, so an
@@ -32,8 +32,6 @@ export type StackConfig = {
     idleStop: string;
     idleMode: 'stop';
     archiveAfter: string;
-    egress: EgressMode;
-    egressAllow: string[];
   };
   /** Sprites (§21.3, §21.9): the Sprites org slug, the fork token's create budget, each workspace's spend limit. */
   sprites: { org: string; maxSprites: number; spendLimitCents: number };
@@ -46,6 +44,8 @@ export type StackConfig = {
     /** The monthly dollar budget on Sprites, in cents (pool-cost.ts). */
     maxMonthlyCents: number;
   };
+  /** Settings in the file that no longer do anything, for `plan` and `deploy` to say. */
+  notices: string[];
 };
 
 export const STACK_NAME_RE = /^[a-z][a-z0-9-]{1,20}[a-z0-9]$/;
@@ -65,9 +65,10 @@ export function defaultStackConfig(input: { name: string; release: string; org: 
     provider: 'fly',
     fly: { org: input.org, region: input.region ?? 'sjc', tokenExpiry: '2160h' },
     host: { size: 'xs' },
-    workspaces: { provider: input.provider ?? 'sprites', size: 'large', volumeGb: 10, idleStop: '15m', idleMode: 'stop', archiveAfter: '14d', egress: 'full', egressAllow: [] },
+    workspaces: { provider: input.provider ?? 'sprites', size: 'large', volumeGb: 10, idleStop: '15m', idleMode: 'stop', archiveAfter: '14d' },
     sprites: { org: input.spritesOrg ?? '', maxSprites: 50, spendLimitCents: 2000 },
     limits: { maxRunning: 3, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6, maxMonthlyCents: 3000 },
+    notices: [],
   };
 }
 
@@ -157,10 +158,13 @@ export function parseStackConfig(text: string, opts: StackConfigReadOptions = {}
   if (wsSize !== 'medium' && wsSize !== 'large') fail('[workspaces] size must be "medium" or "large"');
   const idleMode = str(ws, 'idle_mode', 'stop');
   if (idleMode !== 'stop') fail('[workspaces] idle_mode "suspend" is not available in the preview (it needs S4 and an untainted volume)');
-  const egress = str(ws, 'egress', 'full');
-  if (!egressModeAllowed(egress)) fail(`[workspaces] egress "${egress}" is not available in the preview; only "full" or "allowlist"`);
-  const allow = ws.egress_allow ?? [];
-  if (!Array.isArray(allow) || !allow.every((h) => typeof h === 'string' && /^[a-z0-9.-]+$/i.test(h))) fail('[workspaces] egress_allow must be a list of host names');
+  const egress = str(ws, 'egress', 'open');
+  if (egress !== 'open' && egress !== 'allowlist') fail(`[workspaces] egress "${egress}" is not available in the preview; only "open"`);
+  const notices: string[] = [];
+  const ignored = (what: string) => notices.push(`stack.toml: [workspaces] ${what} is ignored. There is no allowlist: cloud workspaces reach the public web.`);
+  if (egress === 'allowlist') ignored('egress = "allowlist"');
+  // Every file an earlier release wrote has `egress_allow = []`, which asked for nothing.
+  if (ws.egress_allow !== undefined && !(Array.isArray(ws.egress_allow) && ws.egress_allow.length === 0)) ignored('egress_allow');
   const sizes = limits.sizes ?? base.limits.sizes;
   if (!Array.isArray(sizes) || !sizes.every((s) => s === 'medium' || s === 'large')) fail('[limits] sizes may list only "medium" and "large"');
   return {
@@ -174,9 +178,8 @@ export function parseStackConfig(text: string, opts: StackConfigReadOptions = {}
       idleStop: opts.teardown ? str(ws, 'idle_stop', '15m') : checkedIdleStop(str(ws, 'idle_stop', '15m')),
       idleMode: 'stop',
       archiveAfter: str(ws, 'archive_after', '14d'),
-      egress,
-      egressAllow: allow as string[],
     },
+    notices,
     sprites: { org: spritesOrg, maxSprites: num(sprites, 'max_sprites', 50, 1, 10_000), spendLimitCents: num(sprites, 'spend_limit_cents', 2000, 100, 10_000_000) },
     limits: {
       maxRunning: num(limits, 'max_running', 3, 1, 20),
@@ -213,8 +216,7 @@ volume_gb     = ${c.workspaces.volumeGb}
 idle_stop     = ${JSON.stringify(c.workspaces.idleStop)}
 idle_mode     = "stop"
 archive_after = ${JSON.stringify(c.workspaces.archiveAfter)}
-egress        = ${JSON.stringify(c.workspaces.egress)}  # "full" (the public web) or "allowlist" (GitHub, registries, model APIs, egress_allow)
-egress_allow  = ${list(c.workspaces.egressAllow)}
+egress        = "open"  # public web; private and metadata addresses blocked (§2.5)
 
 [sprites]
 org               = ${JSON.stringify(c.sprites.org)}

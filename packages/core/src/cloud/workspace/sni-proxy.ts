@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { Resolver } from 'node:dns/promises';
 import { parseSni } from '../../edge/sni.js';
-import { allowed, FLY_RESOLVER, isForbiddenAddress, permits, type EgressMode } from './egress-policy.js';
+import { FLY_RESOLVER, isForbiddenAddress, publicName } from './egress-policy.js';
 import { pinnedSocket, type HostTarget } from './host-link.js';
 import { MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
 
@@ -28,16 +28,12 @@ import { MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
  *   check and connect cannot swap in a private one.
  */
 
-/** `open`: allowed only because egress is open, so it is one the audit log must show. */
-export type EgressDecision = { port: number; host: string; allowed: boolean; reason: string; address?: string; open?: boolean };
+export type EgressDecision = { port: number; host: string; allowed: boolean; reason: string; address?: string };
 
 export type SniProxyOptions = {
   listenHost: string;
   tlsPort: number;
   httpPort: number;
-  allow: () => readonly string[];
-  /** Default `allowlist`. */
-  mode?: EgressMode;
   /** Real addresses for a name; default: A and AAAA through Fly's resolver. */
   resolve?: (host: string) => Promise<string[]>;
   /** The pinned cloud host, and this machine's token, for `mcp.sideboard.internal`. */
@@ -108,9 +104,7 @@ export type SniProxy = { close(): Promise<void>; tlsPort: number; httpPort: numb
 export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
   const resolve = opts.resolve ?? flyResolver();
   const decide = (d: EgressDecision) => opts.onDecision?.(d);
-  const mode = opts.mode ?? 'allowlist';
-  const permitted = (host: string) => permits(mode, opts.allow(), host);
-  const notPermitted = mode === 'full' ? 'not a public host name' : 'not on the allowlist';
+  const notPublic = 'not a public host name';
   const live = new Set<net.Socket>();
   const track = (s: net.Socket) => {
     live.add(s);
@@ -125,8 +119,7 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       client.destroy();
       return;
     }
-    const open = !allowed(opts.allow(), host);
-    decide({ port, host, allowed: true, reason: open ? 'open egress' : 'allowlisted', address: target.address, open });
+    decide({ port, host, allowed: true, reason: 'public address', address: target.address });
     const upstream = track(net.connect({ host: target.address, port: upstreamPort }));
     upstream.once('connect', () => {
       upstream.write(first);
@@ -160,8 +153,8 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
         client.destroy();
         return;
       }
-      if (sni.host === MCP_HOSTNAME || !permitted(sni.host)) {
-        decide({ port: opts.tlsPort, host: sni.host, allowed: false, reason: sni.host === MCP_HOSTNAME ? 'MCP is plain HTTP to the proxy' : notPermitted });
+      if (sni.host === MCP_HOSTNAME || !publicName(sni.host)) {
+        decide({ port: opts.tlsPort, host: sni.host, allowed: false, reason: sni.host === MCP_HOSTNAME ? 'MCP is plain HTTP to the proxy' : notPublic });
         client.destroy();
         return;
       }
@@ -188,8 +181,8 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       const head = buf.subarray(0, end).toString('latin1');
       const rest = buf.subarray(end);
       const host = hostHeader(head);
-      if (!host || !permitted(host)) {
-        decide({ port: opts.httpPort, host: host ?? '', allowed: false, reason: host ? notPermitted : 'no Host header' });
+      if (!host || (host !== MCP_HOSTNAME && !publicName(host))) {
+        decide({ port: opts.httpPort, host: host ?? '', allowed: false, reason: host ? notPublic : 'no Host header' });
         client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
         return;
       }

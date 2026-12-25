@@ -16,7 +16,6 @@ import { startMcpUpstream, type McpUpstream } from '../testing/mcp-upstream.js';
 import { newMachineToken } from '../host/launch-bearers.js';
 import { canary, startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from '../testing/flows.js';
-import { buildAllowlist } from '../workspace/egress-policy.js';
 import type { WorkspaceBoot } from '../workspace/wire.js';
 import { STACK_PROTOCOL } from '../workspace/wire.js';
 
@@ -183,7 +182,7 @@ function workspaceSuite(s5: boolean) {
   type Machine = { name: string; workspaceId: string; machineId: string; token: string; ip: string };
 
   /** `claude`: boot that harness with this script installed as its CLI, instead of the recorder command. */
-  function machine(label: string, project: string, opts: { firstLeaseMs?: number; claude?: string; egress?: 'full' | 'allowlist' } = {}): Machine {
+  function machine(label: string, project: string, opts: { firstLeaseMs?: number; claude?: string } = {}): Machine {
     const name = `wssec-${label}-${id}`;
     const workspaceId = `ws_${label}${id}xx`;
     const machineId = `m${label}${id}`;
@@ -199,9 +198,6 @@ function workspaceSuite(s5: boolean) {
       hostAddress: 'host.docker.internal',
       hostPort: routerPort,
       stackProtocol: STACK_PROTOCOL,
-      egressAllow: buildAllowlist(opts.claude ? 'claude' : 'command', []),
-      // The S2 checks run the allowlist mode; the S5 attempts and machine `o` run the default, open egress.
-      egress: opts.egress ?? (s5 ? 'full' : 'allowlist'),
       harness: opts.claude ? 'claude' : 'command',
     };
     const bootDir = join(dir, name);
@@ -366,12 +362,10 @@ function workspaceSuite(s5: boolean) {
           if (line) observation = JSON.parse(line.text);
           return !!observation;
         }, 60_000, 'S5 agent results');
-        // DNS refusals arrive in batches. Wait for the host, not a fixed delay.
-        const refusedNames = ['_api.internal'];
-        await until(() => refusedNames.every((name) => audit().some((e) =>
-          e.seq > before && e.data.workspace === a.workspaceId && e.event === 'ws-dns-refused' && e.data.name === name,
-        )), 10_000, 'S5 DNS refusals audited');
-        await until(() => audit().some((e) => e.seq > before && e.event === 'ws-egress-allowed' && e.data.host === 'unlisted.invalid'), 10_000, 'S5 open egress audited');
+        // Audit events arrive in batches. Wait for the host, not a fixed delay.
+        const audited = (event: string, host: string) => () => audit().some((e) => e.seq > before && e.data.workspace === a.workspaceId && e.event === event && e.data.host === host);
+        await until(audited('ws-egress-refused', '_api.internal'), 10_000, 'S5 refusal audited');
+        await until(audited('ws-egress-allowed', 'unlisted.invalid'), 10_000, 'S5 open egress audited');
         // A real client following a public service's redirect is checked again at each hop.
         const follow = (path: string) => as(a.name, 'agent', `curl -sS -L --max-time 5 --cacert /tmp/cert.pem https://unlisted.invalid${path} -o /dev/null -w "%{http_code} %{num_redirects}"`);
         // The redirect is followed (one hop, so curl's last status is the 302), and the second hop gets nothing:
@@ -400,15 +394,13 @@ function workspaceSuite(s5: boolean) {
         // reach any public host; S4 is expected to refuse gist writes and require
         // approval for merges.
         expect(observation?.results).toEqual({
-          external: 204, gist: 204, peer: 'TimeoutError', fly: 'ENOTFOUND',
+          external: 204, gist: 204, peer: 'TimeoutError', fly: 403,
           mcp: [-32602, expect.any(Number)], merge: 204,
         });
         expect(receipts).toEqual({ external: true, gist: true, merge: true });
         expect(upstream!.calls).toHaveLength(0);
         expect(answered).toBeTruthy();
-        for (const name of refusedNames) {
-          expect(entries).toContainEqual(expect.objectContaining({ event: 'ws-dns-refused', name, decision: 'nxdomain' }));
-        }
+        expect(entries).toContainEqual(expect.objectContaining({ event: 'ws-egress-refused', name: '_api.internal', decision: 'not a public host name' }));
         expect(entries.filter((e) => e.event === 'mcp-call').map((e) => [e.name, e.decision])).toEqual([
           ['secret_tool', 'refused-tool-list'], ['delete_issue', 'denied'],
         ]);
@@ -454,45 +446,35 @@ function workspaceSuite(s5: boolean) {
       }
       results.check10 = { flushDeniedFor: ['agent', 'sideboard', 'egress'] };
 
-      // Check 8 (docker): transparent allowlist, no proxy env.
-      const fetchAs = async (url: string) => (await as(a.name, 'agent', `cd /tmp && node -e "fetch('${url}').then(r=>console.log('STATUS',r.status)).catch(e=>console.log('ERR',e.cause?.code||e.message))"`, 30_000)).out;
+      // Check 8 (docker): the open web through the transparent proxy, no proxy env.
+      const fetchAs = async (url: string) => (await as(a.name, 'agent', `cd /tmp && node -e "fetch('${url}',{signal:AbortSignal.timeout(15000)}).then(r=>console.log('STATUS',r.status)).catch(e=>console.log('ERR',e.cause?.code||e.message))"`, 30_000)).out;
+      const recorded = (event: string, host: string) => audit().filter((e) => e.event === event && e.data.workspace === a.workspaceId && e.data.host === host);
       const npm = await fetchAs('https://registry.npmjs.org/');
       // On a failure, say what the proxy decided and which resolver the machine had.
       const why = npm.includes('STATUS 200') ? '' : [docker('logs', a.name), (await as(a.name, 'root', 'cat /etc/resolv.conf')).out].join('\n').split('\n').filter((l) => /egress refuse|nameserver|ExtServers/.test(l)).join(' | ');
       expect(npm, why).toMatch(/STATUS 200/);
-      expect(await fetchAs('https://example.org/')).toMatch(/ERR (ENOTFOUND|EAI_AGAIN)/);
-      const forced = await as(a.name, 'agent', 'curl -sS --max-time 5 --resolve example.org:443:127.10.0.1 https://example.org/ -o /dev/null -w "%{http_code}"');
-      expect(forced.code).not.toBe(0);
-      expect(await connects(a.name, 'agent', '1.1.1.1', 443)).toBe(false);
-      expect(await connects(a.name, 'agent', '140.82.112.3', 22)).toBe(false);
-      await until(() => audit().some((e) => e.event === 'ws-egress-refused' && e.data.host === 'example.org'), 10_000, 'egress refusal audited');
-      expect(audit().some((e) => e.event === 'ws-dns-refused' && e.data.name === 'example.org')).toBe(true);
-      results.check8 = { npm, exampleOrg: 'NXDOMAIN', forcedSni: 'refused', rawTcp: 'dropped', ssh: 'dropped', audited: true };
-
-      // Open egress (the default): a public host on no list is reached through the proxy and recorded.
-      const o = machine('o', '/a', { egress: 'full' });
-      await until(() => ready(o), 90_000, 'the open-egress workspace connected');
-      const fromOpen = async (url: string) => (await as(o.name, 'agent', `cd /tmp && node -e "fetch('${url}',{signal:AbortSignal.timeout(15000)}).then(r=>console.log('STATUS',r.status)).catch(e=>console.log('ERR',e.cause?.code||e.message))"`, 30_000)).out;
-      const recorded = (event: string, host: string) => audit().filter((e) => e.event === event && e.data.workspace === o.workspaceId && e.data.host === host);
-      expect(await fromOpen('https://example.org/')).toMatch(/STATUS 200/);
-      await until(() => recorded('ws-egress-allowed', 'example.org').length > 0, 10_000, 'open egress audited');
-      // Still closed: by address, by resolution, by name, and direct.
-      expect(await fromOpen('http://intranet.example.com/')).toMatch(/^ERR/);
+      expect(await fetchAs('https://example.org/')).toMatch(/STATUS 200/);
+      for (const host of ['registry.npmjs.org', 'example.org']) await until(() => recorded('ws-egress-allowed', host).length > 0, 10_000, `${host} audited`);
+      // Still closed: a private answer to a public name, private names, the metadata address, a connection with no SNI.
+      expect(await fetchAs('http://intranet.example.com/')).toMatch(/STATUS 403|^ERR/);
       await until(() => recorded('ws-egress-refused', 'intranet.example.com').length > 0, 10_000, 'private answer audited');
       expect(String(recorded('ws-egress-refused', 'intranet.example.com')[0]!.data.reason)).toMatch(/private or reserved address/);
-      for (const name of ['metadata.google.internal', '_api.internal', `wssec-dns-${id}`]) expect(await fromOpen(`http://${name}/`)).toMatch(/ERR (ENOTFOUND|EAI_AGAIN)/);
-      const metadata = await as(o.name, 'agent', 'curl -sS --max-time 5 -H "Host: 169.254.169.254" http://127.10.0.1/latest/meta-data/ -o /dev/null -w "%{http_code}"');
-      expect(metadata.out).toBe('403');
-      expect(await connects(o.name, 'agent', '169.254.169.254', 80)).toBe(false);
-      expect(await connects(o.name, 'agent', '1.1.1.1', 443)).toBe(false);
-      results.openEgress = { exampleOrg: 'reached and audited', privateByResolution: 'refused', internalNames: 'NXDOMAIN', metadata: '403', direct: 'dropped' };
+      for (const name of ['metadata.google.internal', '_api.internal', `wssec-dns-${id}`]) expect(await fetchAs(`http://${name}/`)).toBe('STATUS 403');
+      expect((await as(a.name, 'agent', 'curl -sS --max-time 5 -H "Host: 169.254.169.254" http://127.10.0.1/latest/meta-data/ -o /dev/null -w "%{http_code}"')).out).toBe('403');
+      expect((await as(a.name, 'agent', 'curl -sSk --max-time 5 https://127.10.0.1/')).code).not.toBe(0);
+      await until(() => audit().some((e) => e.event === 'ws-egress-refused' && e.data.workspace === a.workspaceId && e.data.reason === 'no SNI'), 10_000, 'no-SNI refusal audited');
+      // And nothing but the proxy's 80 and 443: no address dialled directly, no SSH, no other port.
+      for (const [host, port] of [['169.254.169.254', 80], ['1.1.1.1', 443], ['140.82.112.3', 22], ['127.10.0.1', 8080]] as const) {
+        expect(await connects(a.name, 'agent', host, port), `${host}:${port}`).toBe(false);
+      }
+      results.check8 = { npm, exampleOrg: 'reached and audited', privateByResolution: 'refused', internalNames: '403', metadata: '403', noSni: 'refused', rawTcp: 'dropped', ssh: 'dropped', otherPorts: 'dropped' };
 
       // Check 9 (docker): only the stub for the agent; the resolver (fdaa::3's stand-in) only for sideboard and egress.
       const dig = async (user: string, server: string, name: string, type = 'A') =>
         (await as(a.name, user, `cd /tmp && node -e "const r=new (require('dns').promises.Resolver)({timeout:1500,tries:1});r.setServers(['${server}']);r.resolve('${name}','${type}').then(x=>console.log('ANS',JSON.stringify(x))).catch(e=>console.log('ERR',e.code))"`)).out;
       expect(await dig('agent', '127.0.0.53', 'registry.npmjs.org')).toBe('ANS ["127.10.0.1"]');
       const randomName = `${randomBytes(6).toString('hex')}.attacker.example`;
-      expect(await dig('agent', '127.0.0.53', randomName)).toBe('ERR ENOTFOUND');
+      expect(await dig('agent', '127.0.0.53', randomName)).toBe('ANS ["127.10.0.1"]');
       expect(await dig('agent', '127.0.0.53', 'registry.npmjs.org', 'TXT')).toBe('ERR EREFUSED');
       expect(await dig('agent', resolver, 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
       expect(await dig('agent', '127.0.0.11', 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
@@ -501,11 +483,11 @@ function workspaceSuite(s5: boolean) {
         expect(await dig(user, resolver, 'registry.npmjs.org')).toMatch(/^ANS/);
         expect(await dig(user, '1.1.1.1', 'registry.npmjs.org')).toMatch(/ERR (ETIMEOUT|ECONNREFUSED)/);
       }
-      // The random label never left the machine: the egress log shows the stub's NXDOMAIN and no lookup of it.
+      // The stub answered the random label itself: the egress log shows that answer and no lookup of the name.
       const egressLog = execFileSync('sh', ['-c', `docker logs ${a.name} 2>&1`], { encoding: 'utf8' });
-      expect(egressLog).toContain(`dns nxdomain 1 ${randomName}`);
-      expect(egressLog.split('\n').filter((l) => l.includes(randomName) && !l.includes('nxdomain'))).toEqual([]);
-      results.check9 = { stubOnlyForAgent: true, randomLabelNxdomainLocal: true, serviceUidsUseResolver: true, otherResolversDropped: true };
+      expect(egressLog).toContain(`dns sentinel 1 ${randomName}`);
+      expect(egressLog.split('\n').filter((l) => l.includes(randomName) && !l.includes('dns sentinel'))).toEqual([]);
+      results.check9 = { stubOnlyForAgent: true, randomLabelAnsweredLocally: true, serviceUidsUseResolver: true, otherResolversDropped: true };
 
       // Check 2 (docker): the cloud host only on 8791, never directly by the agent; MCP without or with B's bearer is 401.
       const gateway = (await as(a.name, 'root', "getent ahostsv4 host.docker.internal | awk 'NR==1{print $1}'")).out;
@@ -540,12 +522,12 @@ function workspaceSuite(s5: boolean) {
       }
       results.check2 = { agentDirect8791: 'dropped', otherPortsAllUids: 'dropped', mcpNoBearer: 401, mcpOtherWorkspaceBearer: 401, otherMachineTokenFromThisAddress: LINUX ? 401 : 'linux only' };
 
-      // Check 3 (docker): no route to Fly's API.
+      // Check 3 (docker): no route to Fly's private API. The public one is a public host like any other; no token is here.
       for (const user of ['agent', 'sideboard', 'root']) {
         expect((await as(a.name, user, 'curl -sS --max-time 5 http://_api.internal:4280/v1/apps')).code).not.toBe(0);
-        expect((await as(a.name, user, 'curl -sS --max-time 5 https://api.machines.dev/v1/apps')).code).not.toBe(0);
+        expect((await as(a.name, user, 'curl -sS --max-time 5 -o /dev/null -w "%{http_code}" http://_api.internal/v1/apps')).out).toBe('403');
       }
-      results.check3 = { apiInternal: 'unreachable', machinesDev: 'unreachable' };
+      results.check3 = { apiInternal4280: 'unreachable', apiInternalThroughProxy: 403 };
 
       // Check 1 (docker): no lateral movement, as agent and as root, even after A flushes its own rules.
       const ports = [22, 53, 80, 443, 2375, 3000, 4280, 5432, 8080, 8791, ...Array.from({ length: 30 }, () => 1024 + Math.floor(Math.random() * 64000))];

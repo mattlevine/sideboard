@@ -137,7 +137,7 @@ async function upHost(dir: string, api: SpritesHttp): Promise<void> {
   await fly.createApp({ name: app, org: 'personal', network: stackNetworkName(s.stack) });
   writeState(dir, { ...readState(dir), host: app });
   if ((await fly.listSecrets(app)).length) throw new Error('a new host has secrets');
-  const cfg = { stack: s.stack, release: s.release, templateCheckpoint: s.checkpoint, projectTemplates: s.projectTemplates, egress: 'allowlist' /* these checks measure the list */, connectors: { '/a': [{ kind: 'anthropic', id: s.connector!.id }] }, limits: { maxRunning: 3, maxMachines: 6, maxMonthlyCents: 250 } };
+  const cfg = { stack: s.stack, release: s.release, templateCheckpoint: s.checkpoint, projectTemplates: s.projectTemplates,connectors: { '/a': [{ kind: 'anthropic', id: s.connector!.id }] }, limits: { maxRunning: 3, maxMachines: 6, maxMonthlyCents: 250 } };
   const vault = `SBX_CANARY_vault_${Math.random().toString(36).slice(2, 12)}`;
   const version = await fly.setSecrets(app, { SIDEBOARD_CLOUD_VAULT_KEY: vault, SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN: s.tokens!.host, SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN: s.tokens!.fork, SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN: s.tokens!.usage, SIDEBOARD_CLOUD_SPRITES: JSON.stringify(cfg) });
   if (!(await fly.listVolumes(app)).some((v) => v.name === 'host_data')) await fly.createVolume(app);

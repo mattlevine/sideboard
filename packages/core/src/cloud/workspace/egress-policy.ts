@@ -1,70 +1,18 @@
 import { isIP } from 'node:net';
-import { MCP_HOSTNAME } from './wire.js';
 
 /**
- * What uid `agent` may reach (docs/system/self-hosted-cloud.md §2.5), enforced
- * by the stub resolver and the transparent proxy. By default (`full`) that is
- * any public host name, as on the Mac; with `allowlist`, only listed names.
- * Both modes refuse every private or reserved address the proxy resolves.
+ * What uid `agent` may reach (docs/system/self-hosted-cloud.md §2.5): the
+ * public web, by name, over HTTP and HTTPS on ports 80 and 443. There is no
+ * allowlist. The stub resolver answers every name with the proxy's address,
+ * and the proxy refuses anything that is not a public name, or resolves to a
+ * private or reserved address.
  */
 
-/** The stub resolver's one answer for a permitted name; the transparent proxy listens here. */
+/** The stub resolver's one answer to every A query; the transparent proxy listens here. */
 export const SENTINEL_V4 = '127.10.0.1';
 export const STUB_V4 = '127.0.0.53';
 /** Fly's internal resolver: the one private destination besides 8791, for uids `sideboard` and `egress` only. */
 export const FLY_RESOLVER = 'fdaa::3';
-
-/** Package registries and GitHub, before the harness API and the project's `egress_allow` are added. */
-export const DEFAULT_ALLOW = [
-  'registry.npmjs.org',
-  'registry.yarnpkg.com',
-  'pypi.org',
-  'files.pythonhosted.org',
-  'github.com',
-  'api.github.com',
-  'codeload.github.com',
-  'objects.githubusercontent.com',
-  'raw.githubusercontent.com',
-  'release-assets.githubusercontent.com',
-] as const;
-
-export const HARNESS_ALLOW: Record<string, string[]> = {
-  claude: ['api.anthropic.com'],
-  codex: ['api.openai.com'],
-  command: [],
-};
-
-export type EgressMode = 'full' | 'allowlist';
-
-/** `none` is S4's (§2.5): until then stack.toml refuses it, and so does this. */
-export function egressModeAllowed(mode: string): mode is EgressMode {
-  return mode === 'full' || mode === 'allowlist';
-}
-
-const NAME = /^(\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$/;
-
-export function normalizeAllow(names: readonly string[]): string[] {
-  const out = new Set<string>();
-  for (const raw of names) {
-    const n = raw.trim().toLowerCase().replace(/\.$/, '');
-    if (NAME.test(n) && n.length <= 253 && !isIP(n.replace(/^\*\./, ''))) out.add(n);
-  }
-  return [...out].sort();
-}
-
-export function buildAllowlist(harness: string, projectAllow: readonly string[] = []): string[] {
-  return normalizeAllow([...DEFAULT_ALLOW, ...(HARNESS_ALLOW[harness] ?? []), MCP_HOSTNAME, ...projectAllow]);
-}
-
-/** Exact names, plus `*.example.com` for subdomains (never the bare apex, never deeper than one wildcard). */
-export function allowed(list: readonly string[], name: string): boolean {
-  const n = name.toLowerCase().replace(/\.$/, '');
-  for (const entry of list) {
-    if (entry === n) return true;
-    if (entry.startsWith('*.') && n.endsWith(entry.slice(1)) && n.length > entry.length - 1) return true;
-  }
-  return false;
-}
 
 /** Name suffixes that only a local or private-network resolver answers. */
 export const PRIVATE_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa', '.lan'];
@@ -79,11 +27,6 @@ export function publicName(name: string): boolean {
   if (n.length > 253 || !/^([a-z0-9_-]+\.)+[a-z0-9-]+$/.test(n)) return false;
   if (/^(\d+|0x[0-9a-f]*)$/.test(n.slice(n.lastIndexOf('.') + 1))) return false; // 10.0.0.1, 127.1, 0x7f.0x1
   return !PRIVATE_SUFFIXES.some((s) => n.endsWith(s));
-}
-
-/** Whether uid `agent` may connect to this name. A listed name passes in either mode. */
-export function permits(mode: EgressMode, list: readonly string[], name: string): boolean {
-  return allowed(list, name) || (mode === 'full' && publicName(name));
 }
 
 // ── Private and reserved ranges (§2.5, S2 check 18) ─────────────────────────
