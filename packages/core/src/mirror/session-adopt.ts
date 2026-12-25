@@ -73,7 +73,12 @@ export interface PushResult {
   duplicate: number;
   /** Paths a chunk was written to (the receiver's file is new or longer). */
   written: string[];
-  refused: Array<{ path: string; reason: RefusalReason; detail?: string }>;
+  refused: Array<{ path: string; reason: RefusalReason; detail?: string; recordType?: string }>;
+  /**
+   * Chunks whose bytes were written while the receiver's own CLI was writing to the same file (`conflict` in
+   * `accept-chunk.ts`). Not refusals: the file holds both and nothing was undone. The push stops at the first.
+   */
+  conflicts: Array<{ path: string; detail: string }>;
 }
 
 /**
@@ -83,13 +88,19 @@ export interface PushResult {
  * transport, which sends the same chunks one at a time.
  */
 export async function pushSession(from: SessionSide, toRoot: string, opts: AcceptOptions): Promise<PushResult> {
-  const result: PushResult = { accepted: 0, duplicate: 0, written: [], refused: [] };
+  const result: PushResult = { accepted: 0, duplicate: 0, written: [], refused: [], conflicts: [] };
   const state = await receiverState(toRoot, from.files.map((f) => f.path));
   const plan = await planUpload(from.root, state, from.files);
   for (const path of plan.shrunk) result.refused.push({ path, reason: 'changed prefix', detail: 'shorter than the receiver\'s copy' });
   for (const chunk of plan.chunks) {
     const r = await acceptChunk(toRoot, chunk, opts);
-    if (r.status === 'refused') result.refused.push({ path: chunk.path, reason: r.reason, ...(r.detail ? { detail: r.detail } : {}) });
+    if (r.status === 'conflict') {
+      // Bytes are in the file, after or before the CLI's line. Nothing more is sent: the session is no longer one to add to.
+      result.written.push(chunk.path);
+      result.conflicts.push({ path: chunk.path, detail: r.detail });
+      break;
+    }
+    if (r.status === 'refused') result.refused.push({ path: chunk.path, reason: r.reason, ...(r.detail ? { detail: r.detail } : {}), ...(r.recordType ? { recordType: r.recordType } : {}) });
     else {
       result[r.status] += 1;
       if (r.status === 'accepted' && !result.written.includes(chunk.path)) result.written.push(chunk.path);
@@ -111,8 +122,16 @@ export type AdoptOutcome =
    * The receiver refused part of the incoming session (`refused` names which and why). The session is not
    * installed: a fresh install or a replacement is undone, and a fast-forward stops where it was refused.
    * The chat keeps the session it had, and the other side's turns go into the next prompt as text.
+   * `refused[].recordType` names the record type of an `unsafe record` refusal, for the host to log.
    */
-  | 'refused';
+  | 'refused'
+  /**
+   * The receiver's own CLI wrote to a session file while the incoming bytes were being appended to it, so the file
+   * holds both, in an order neither machine ran (`conflicts` says where). Nothing is undone: taking the incoming
+   * bytes back could take the CLI's line with them. The session has diverged: the caller must not resume it, and
+   * the chat goes on from text, as for `refused`.
+   */
+  | 'conflict';
 
 export interface AdoptResult {
   outcome: AdoptOutcome;
@@ -122,6 +141,8 @@ export interface AdoptResult {
   asideDir?: string;
   /** Anything the receiver refused. A refusal leaves that file as it was. */
   refused: PushResult['refused'];
+  /** Set only with outcome `conflict`. */
+  conflicts?: PushResult['conflicts'];
 }
 
 /**
@@ -150,8 +171,10 @@ export async function adoptSession(o: {
   const undo = async (written: string[]) => {
     for (const path of written) await rm(join(o.local.root, path), { force: true });
   };
+  const conflicted = (r: PushResult, order?: SessionOrder): AdoptResult => ({ outcome: 'conflict', ...(order ? { order } : {}), refused: r.refused, conflicts: r.conflicts });
   if (o.local.files.length === 0) {
     const r = await pushSession(o.incoming, o.local.root, o.accept);
+    if (r.conflicts.length > 0) return conflicted(r);
     if (r.refused.length > 0) {
       await undo(r.written);
       return { outcome: 'refused', refused: r.refused };
@@ -162,10 +185,12 @@ export async function adoptSession(o: {
   if (order === 'same' || order === 'b-ahead') return { outcome: 'unchanged', order: order === 'same' ? 'same' : 'b-ahead', refused: [] };
   if (order === 'a-ahead') {
     const r = await pushSession(o.incoming, o.local.root, o.accept);
+    if (r.conflicts.length > 0) return conflicted(r, order);
     return { outcome: r.refused.length > 0 ? 'refused' : 'fast-forwarded', order, refused: r.refused };
   }
   if (!o.incomingLeads) {
     const r = await pushSession(o.incoming, o.asideDir, o.accept);
+    if (r.conflicts.length > 0) return conflicted(r, order);
     return { outcome: r.refused.length > 0 ? 'refused' : 'kept-aside', order, asideDir: o.asideDir, refused: r.refused };
   }
   const moved: string[] = [];
@@ -176,6 +201,7 @@ export async function adoptSession(o: {
     moved.push(file.path);
   }
   const r = await pushSession(o.incoming, o.local.root, o.accept);
+  if (r.conflicts.length > 0) return conflicted(r, order); // not undone: the CLI's line is in the file
   if (r.refused.length > 0) {
     // Put this side's own session back where it was.
     await undo(r.written);

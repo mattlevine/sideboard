@@ -148,6 +148,16 @@ function endsWithToolResult(api: FakeApi, body: unknown): boolean {
   return typeof last?.type === 'string' && /_output$/.test(last.type);
 }
 
+/** What the fake model answers a session-title request with. */
+export const FAKE_TITLE = 'Fake mirror session';
+const FAKE_TITLE_REPLY = JSON.stringify({ title: FAKE_TITLE });
+
+/** Is this the CLI naming a session: a structured-output request for an object with a `title`? */
+function asksForTitle(body: unknown): boolean {
+  const schema = (body as { output_config?: { format?: { schema?: { properties?: Record<string, unknown> } } } })?.output_config?.format?.schema;
+  return Object.keys(schema?.properties ?? {}).join() === 'title';
+}
+
 const approxTokens = (s: string) => Math.max(1, Math.ceil(s.length / 4));
 
 function sse(res: ServerResponse, events: Array<[string, unknown]>): void {
@@ -275,6 +285,11 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
       if (path === '/v1/messages' && req.method === 'POST') {
         const turns = turnsFromAnthropic(body as { messages?: unknown });
         const inputTokens = approxTokens(raw);
+        if (asksForTitle(body)) {
+          // The CLI's session-title request: a JSON object with a `title` (what makes it write an `ai-title` record).
+          record('anthropic', body, turns, FAKE_TITLE_REPLY);
+          return (body as { stream?: boolean }).stream ? anthropicStream(res, model, FAKE_TITLE_REPLY, inputTokens) : json(res, 200, anthropicMessage(model, FAKE_TITLE_REPLY, inputTokens));
+        }
         const call = fakeToolCall(turns, endsWithToolResult('anthropic', body));
         if (call !== null) {
           record('anthropic', body, turns, `tool call: ${call.name}`);

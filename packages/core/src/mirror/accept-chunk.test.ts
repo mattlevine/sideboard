@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { acceptChunk, receiverState } from './accept-chunk.js';
@@ -133,14 +133,42 @@ describe('acceptChunk: never over a line the local CLI wrote', () => {
     expect(await readFile(join(root, 's.jsonl'), 'utf8')).toBe(`one\n${local}`);
   });
 
-  it('the local CLI appends after the size was read, before the write: the write cannot land on its line, and says so', async () => {
+  it('the local CLI appends after the size was read, before the write: its line is whole, and the result says bytes were written', async () => {
     const root = await tmp();
     await accept(root, chunkOf('s.jsonl', '', 'one\n'));
     const r = await acceptChunk(root, chunkOf('s.jsonl', 'one\n', 'two\n'), TAKES_ANYTHING, { beforeWrite: (full) => appendFile(full, local) });
-    expect(r).toMatchObject({ status: 'refused', reason: 'file changed' });
-    const text = await readFile(join(root, 's.jsonl'), 'utf8');
-    // Written without a position, so the chunk went after the CLI's line, not over it.
-    expect(text).toBe(`one\n${local}two\n`);
+    // Not `refused`: the chunk's bytes are in the file. Written without a position, they went after the CLI's line, not over it.
+    expect(r).toMatchObject({ status: 'conflict', size: Buffer.byteLength(`one\n${local}two\n`), detail: expect.stringContaining('came in first') });
+    expect(await readFile(join(root, 's.jsonl'), 'utf8')).toBe(`one\n${local}two\n`);
+  });
+
+  it('the local CLI appends right after the write: the chunk is where it belongs, the CLI line follows, and the result says so', async () => {
+    const root = await tmp();
+    await accept(root, chunkOf('s.jsonl', '', 'one\n'));
+    const r = await acceptChunk(root, chunkOf('s.jsonl', 'one\n', 'two\n'), TAKES_ANYTHING, { afterWrite: (full) => appendFile(full, local) });
+    expect(r).toMatchObject({ status: 'conflict', detail: expect.stringContaining('is where it belongs') });
+    expect(await readFile(join(root, 's.jsonl'), 'utf8')).toBe(`one\ntwo\n${local}`);
+  });
+
+  it('nothing is taken back, ever: the file after a conflict holds the CLI line whole and the chunk whole', async () => {
+    const root = await tmp();
+    await accept(root, chunkOf('s.jsonl', '', 'one\n'));
+    for (const hook of ['beforeWrite', 'afterWrite'] as const) {
+      const before = await readFile(join(root, 's.jsonl'), 'utf8');
+      const r = await acceptChunk(root, chunkOf('s.jsonl', before, 'chunk\n'), TAKES_ANYTHING, { [hook]: (full: string) => appendFile(full, local) });
+      expect(r.status, hook).toBe('conflict');
+      const text = await readFile(join(root, 's.jsonl'), 'utf8');
+      expect(text.startsWith(before), hook).toBe(true);
+      expect(text.split(local).length, `${hook}: the CLI line appears once, whole`).toBe(before.includes(local) ? 3 : 2);
+      expect(text.includes('chunk\n'), hook).toBe(true);
+    }
+  });
+
+  it('a file that was cut by another writer after the write is a conflict that says so, and nothing is restored', async () => {
+    const root = await tmp();
+    await accept(root, chunkOf('s.jsonl', '', 'one\n'));
+    const r = await acceptChunk(root, chunkOf('s.jsonl', 'one\n', 'two\n'), TAKES_ANYTHING, { afterWrite: (full) => truncate(full, 3) });
+    expect(r).toMatchObject({ status: 'conflict', size: 3, detail: expect.stringContaining('shorter') });
   });
 
   it('a long chunk and a long local line: neither is cut or overwritten', async () => {
@@ -149,7 +177,7 @@ describe('acceptChunk: never over a line the local CLI wrote', () => {
     const longLocal = `${'L'.repeat(300_000)}\n`;
     const longChunk = `${'C'.repeat(500_000)}\n`;
     const r = await acceptChunk(root, chunkOf('s.jsonl', 'one\n', longChunk), TAKES_ANYTHING, { beforeWrite: (full) => appendFile(full, longLocal) });
-    expect(r).toMatchObject({ reason: 'file changed' });
+    expect(r).toMatchObject({ status: 'conflict' });
     const text = await readFile(join(root, 's.jsonl'), 'utf8');
     expect(text.startsWith(`one\n${longLocal}`)).toBe(true);
     expect(text).toBe(`one\n${longLocal}${longChunk}`);
@@ -243,5 +271,42 @@ describe('receiverState', () => {
     await accept(root, chunkOf('a/s.jsonl', '', 'one\n'));
     await symlink(join(root, 'a/s.jsonl'), join(root, 'link.jsonl'));
     expect(await receiverState(root, ['a/s.jsonl', 'missing.jsonl', 'link.jsonl', 'a', '../x'])).toEqual({ 'a/s.jsonl': 4 });
+  });
+});
+
+describe('acceptChunk: a name that differs only by case from one held is not written', () => {
+  // Judged on the names in the folder, not on what the disk does: the same on APFS (where the disk would have
+  // found the existing file) and on a case-sensitive disk (where it would have made a second one).
+  it('refuses a path whose file name differs by case from an existing file, and leaves both as they were', async () => {
+    const root = await tmp();
+    await accept(root, chunkOf('Session.jsonl', '', 'one\n'));
+    const r = await accept(root, chunkOf('session.jsonl', '', 'forged\n'));
+    expect(r).toMatchObject({ status: 'refused', reason: 'case collision', detail: expect.stringContaining('Session.jsonl') });
+    expect(await accept(root, chunkOf('SESSION.JSONL', 'one\n', 'forged\n'))).toMatchObject({ reason: 'case collision' });
+    expect(await tree(root)).toEqual(['Session.jsonl']);
+    expect(await readFile(join(root, 'Session.jsonl'), 'utf8')).toBe('one\n');
+  });
+
+  it('refuses it for a folder on the way, too', async () => {
+    const root = await tmp();
+    await accept(root, chunkOf('id/subagents/a.jsonl', '', 'one\n'));
+    for (const path of ['id/Subagents/a.jsonl', 'ID/subagents/a.jsonl', 'id/subagents/A.jsonl']) {
+      expect(await accept(root, chunkOf(path, '', 'forged\n')), path).toMatchObject({ status: 'refused', reason: 'case collision' });
+    }
+    expect(await tree(root)).toEqual(['id/', 'id/subagents/', 'id/subagents/a.jsonl']);
+  });
+
+  it('refuses a name that is the same text in another Unicode form', async () => {
+    const root = await tmp();
+    await accept(root, chunkOf('caf\u00e9.jsonl', '', 'one\n'));
+    expect(await accept(root, chunkOf('cafe\u0301.jsonl', '', 'forged\n'))).toMatchObject({ reason: 'case collision' });
+  });
+
+  it('takes the exact name again, a different name, and the same name in another folder', async () => {
+    const root = await tmp();
+    await accept(root, chunkOf('a.jsonl', '', 'one\n'));
+    expect(await accept(root, chunkOf('a.jsonl', 'one\n', 'two\n'))).toMatchObject({ status: 'accepted' });
+    expect(await accept(root, chunkOf('b.jsonl', '', 'x\n'))).toMatchObject({ status: 'accepted' });
+    expect(await accept(root, chunkOf('d/a.jsonl', '', 'x\n'))).toMatchObject({ status: 'accepted' });
   });
 });

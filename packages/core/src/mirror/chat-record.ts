@@ -69,7 +69,8 @@ export interface LocalPaths {
   autonomy: Autonomy;
 }
 
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Lower-case, as `session-files.ts` takes it: an id with capitals names no session file.
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const WORKTREE = '{{sideboard:worktree}}';
 const REPO = '{{sideboard:repo}}';

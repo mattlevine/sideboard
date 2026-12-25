@@ -44,7 +44,7 @@ describe('session layout', () => {
 
   it('accepts only session ids', () => {
     expect(() => assertSessionId(ID)).not.toThrow();
-    for (const bad of ['', '../x', `${ID}/..`, 'abc', `${ID}*`]) expect(() => assertSessionId(bad)).toThrow(/not a session id/);
+    for (const bad of ['', '../x', `${ID}/..`, 'abc', `${ID}*`, ID.toUpperCase()]) expect(() => assertSessionId(bad)).toThrow(/not a session id/);
   });
 
   it('names the files of a session and nothing else', () => {
@@ -53,6 +53,11 @@ describe('session layout', () => {
     for (const p of yes) expect(isSessionPath('claude', ID, p), p).toBe(true);
     for (const p of no) expect(isSessionPath('claude', ID, p), p).toBe(false);
     const rollout = `2026/12/24/rollout-2026-12-24T20-57-53-${ID}.jsonl`;
+    // Exact names: on the Mac's disk a name that differs by case is the same file, so it is not one we take.
+    for (const p of [`${ID}.JSONL`, `${ID.toUpperCase()}.jsonl`, `${ID}/Subagents/a.jsonl`, `${ID}/SUBAGENTS/a.jsonl`, `${ID}/Tool-Results/a.txt`, `${ID}/TOOL-RESULTS/a.txt`]) {
+      expect(isSessionPath('claude', ID, p), p).toBe(false);
+    }
+    for (const p of [rollout.replace('rollout-', 'Rollout-'), rollout.replace('.jsonl', '.JSONL'), rollout.replace(ID, ID.toUpperCase())]) expect(isSessionPath('codex', ID, p), p).toBe(false);
     expect(isSessionPath('codex', ID, rollout)).toBe(true);
     for (const p of [`2026/12/24/rollout-x-${OTHER}.jsonl`, `rollout-x-${ID}.jsonl`, `2026/12/24/rollout-x-${ID}.sqlite`, `2026/12/24/${ID}.jsonl`, `../2026/12/24/rollout-x-${ID}.jsonl`]) {
       expect(isSessionPath('codex', ID, p), p).toBe(false);

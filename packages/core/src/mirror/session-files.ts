@@ -18,7 +18,13 @@ import type { SessionFile } from './append-only.js';
 
 export type MirrorHarness = 'claude' | 'codex';
 
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * Lower-case only, as both CLIs write ids. A name is one exact string on every
+ * machine: the Mac's disk (APFS) does not tell `<id>.jsonl` from `<ID>.JSONL`,
+ * so a name that differs only by case would be the same file there and a
+ * different one here, and a check that compares names exactly would skip it.
+ */
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** More than a real session has; stops a folder of millions of files from being walked. */
 export const MAX_SESSION_FILES = 5000;
 
@@ -54,8 +60,9 @@ export async function sessionRoot(harness: MirrorHarness, configHome: string, cw
   return join(configHome, 'projects', claudeProjectDirName(real));
 }
 
-const CLAUDE_FILE = (id: string) => new RegExp(`^${id}(\\.jsonl|/(subagents|tool-results)/[^/]+(/[^/]+)*)$`, 'i');
-const CODEX_FILE = (id: string) => new RegExp(`^\\d{4}/\\d{2}/\\d{2}/rollout-[^/]*-${id}\\.jsonl$`, 'i');
+// No `i` flag: only the exact names the CLIs write (see SESSION_ID).
+const CLAUDE_FILE = (id: string) => new RegExp(`^${id}(\\.jsonl|/(subagents|tool-results)/[^/]+(/[^/]+)*)$`);
+const CODEX_FILE = (id: string) => new RegExp(`^\\d{4}/\\d{2}/\\d{2}/rollout-[^/]*-${id}\\.jsonl$`);
 
 /**
  * May this relative path be part of session `id`? The receiver takes nothing

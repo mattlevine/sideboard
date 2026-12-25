@@ -45,15 +45,29 @@ export type RefusalReason =
   | 'unsafe record'
   /** The session already has a file here, and this is another one: a second rollout for one session id. */
   | 'second rollout'
-  /** The file grew while the chunk was being written (the local CLI appended): nothing of the local line was overwritten. */
-  | 'file changed';
+  /** The file was not the length that was checked when the receiver opened it (the local CLI appended): nothing was written. */
+  | 'file changed'
+  /** A name on the way differs only by case from one the receiver already holds there: on a case-insensitive disk it is the same file. */
+  | 'case collision';
 
 export type ChunkResult =
   | { status: 'accepted'; size: number }
   /** Identical bytes were already there (a retry). Nothing was written. */
   | { status: 'duplicate'; size: number }
-  /** Nothing was written. */
-  | { status: 'refused'; reason: RefusalReason; detail?: string };
+  /**
+   * Nothing was written.
+   * `recordType`: for an `unsafe record`, the `type` of the record that was refused (a name, never the line), so the host can log it.
+   */
+  | { status: 'refused'; reason: RefusalReason; detail?: string; recordType?: string }
+  /**
+   * **Not a refusal: bytes were written.** The receiver's own CLI appended to the file in the moment between the
+   * receiver's last length check and the write, so the file now holds the CLI's line and this chunk's bytes together,
+   * in an order neither machine ran (`detail` says which came first). The chunk cannot be taken back: nothing in
+   * POSIX truncates "only if the file is still this long", and cutting the end could cut the CLI's line. So the
+   * session is diverged here: a caller must not resume it, and carries the chat on as text.
+   * `size` is the file's length now.
+   */
+  | { status: 'conflict'; size: number; detail: string };
 
 export const EMPTY_SHA256 = createHash('sha256').digest('hex');
 

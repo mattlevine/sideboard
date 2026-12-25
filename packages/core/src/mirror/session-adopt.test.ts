@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { adoptSession, commonPrefixLength, compareSessions, pushSession, type SessionSide } from './session-adopt.js';
@@ -75,9 +75,9 @@ describe('pushSession', () => {
     const from = await side({ 's.jsonl': 'one\ntwo\nthree\n', 'id/tool-results/o.txt': 'out' });
     const to = await side({ 's.jsonl': 'one\n' });
     const r = await pushSession(from, to.root, TAKES_ANYTHING);
-    expect(r).toEqual({ accepted: 2, duplicate: 0, written: ['id/tool-results/o.txt', 's.jsonl'], refused: [] });
+    expect(r).toEqual({ accepted: 2, duplicate: 0, written: ['id/tool-results/o.txt', 's.jsonl'], refused: [], conflicts: [] });
     expect(await readFile(join(to.root, 's.jsonl'), 'utf8')).toBe('one\ntwo\nthree\n');
-    expect(await pushSession(from, to.root, TAKES_ANYTHING)).toEqual({ accepted: 0, duplicate: 0, written: [], refused: [] });
+    expect(await pushSession(from, to.root, TAKES_ANYTHING)).toEqual({ accepted: 0, duplicate: 0, written: [], refused: [], conflicts: [] });
   });
 
   it('reports a file the receiver holds more of, and one it holds differently, and writes neither', async () => {
@@ -211,5 +211,31 @@ describe('adoptSession: a refused file is not an install', () => {
     const incoming = await side({ [main]: turn('one') + turn('two') });
     const local = await side({ [main]: turn('one') });
     expect((await adoptSession({ incoming, local, incomingLeads: false, asideDir: await tmp(), accept })).outcome).toBe('fast-forwarded');
+  });
+});
+
+describe('adoptSession: the receiver\'s own CLI writes while the session is taken in', () => {
+  const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const turn = (text: string) => `${JSON.stringify({ type: 'user', message: text })}\n`;
+  const main = `${ID}.jsonl`;
+  const cliLine = turn('written by the CLI on this machine');
+  const racing = { ...sessionAcceptOptions('claude', ID), hooks: { beforeWrite: (full: string) => appendFile(full, cliLine) } };
+
+  it('fast-forward: outcome conflict, the CLI\'s line is whole, the incoming bytes are in, and nothing is taken back', async () => {
+    const incoming = await side({ [main]: turn('one') + turn('two') });
+    const local = await side({ [main]: turn('one') });
+    const r = await adoptSession({ incoming, local, incomingLeads: false, asideDir: await tmp(), accept: racing });
+    expect(r).toMatchObject({ outcome: 'conflict', order: 'a-ahead', refused: [], conflicts: [{ path: main, detail: expect.stringContaining('came in first') }] });
+    expect(await readFile(join(local.root, main), 'utf8')).toBe(turn('one') + cliLine + turn('two'));
+  });
+
+  it('a conflict is not a refusal: the push says which, and sends nothing after it', async () => {
+    const incoming = await side({ [main]: turn('one') + turn('two'), [`${ID}/subagents/agent-1.jsonl`]: turn('sub') });
+    const to = await side({ [main]: turn('one') });
+    const r = await pushSession(incoming, to.root, racing);
+    expect(r.conflicts).toMatchObject([{ path: main }]);
+    expect(r.refused).toEqual([]);
+    expect(r.written).toEqual([main]);
+    expect((await tree(to.root)).includes(`${ID}/subagents/agent-1.jsonl`)).toBe(false);
   });
 });
