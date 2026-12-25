@@ -26,7 +26,7 @@ import {
   resolvePrSelector,
   switchWorktreeBranch,
 } from '../git/worktree.js';
-import { applyWorktreeLeftovers, archiveClearingFollowUps, removeWorktreeDroppingLeftovers, removeWorktreeSavingLeftovers } from '../git/worktree-leftovers.js';
+import { applyWorktreeLeftovers, archiveClearingFollowUps, leftoversKept, removeWorktreeDroppingLeftovers, removeWorktreeSavingLeftovers } from '../git/worktree-leftovers.js';
 import { getPrStack as fetchPrStack } from '../git/stack.js';
 import { AGENT_GIT_ACTIONS, resolveSidebarGitPrompt, type AgentGitAction } from '../git/agent-git-actions.js';
 import {
@@ -3334,7 +3334,15 @@ export class Orchestrator {
       });
       const { ensureWorktreeSideboardIgnored } = await import('../git/worktree-exclude.js');
       await ensureWorktreeSideboardIgnored(dest);
-      await applyWorktreeLeftovers(thread.repoPath, dest, thread.branchName).catch(() => false);
+      const restoredWork = await applyWorktreeLeftovers(thread.repoPath, dest, thread.branchName).catch(() => false);
+      if (!restoredWork && leftoversKept(thread.repoPath, thread.branchName)) {
+        // The saved copy stays until it has gone back; say so instead of letting the person think it did.
+        this.emit({
+          type: 'turn_output',
+          threadId: thread.id,
+          event: { type: 'stdout', data: '[restore] Uncommitted work saved when this was archived could not be put back. It is kept, and is tried again the next time this workspace is restored.' },
+        });
+      }
     }
 
     // Conductor guard: unarchiving a merged-PR workspace must not immediately

@@ -495,3 +495,5 @@ export type {
   SlackRelayClientMessage,
   SlackRelayServerMessage,
 } from './slack/relay-protocol.js';
+/** F14: the file mirror (docs/system/self-hosted-cloud.md §25.1). Namespaced: its names are generic (`transfer`, `acknowledge`). */
+export * as fileMirror from './mirror/index.js';
