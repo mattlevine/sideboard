@@ -41,8 +41,12 @@ const FLY_VALUE = /\bFlyV1\s+[A-Za-z0-9_+/=.,-]{20,}|\bfm\d[a-z]?_[A-Za-z0-9_+/=
 export const carriesFlyToken = (text: string): boolean => FLY_VALUE.test(text);
 
 const GITHUB_ALL = new RegExp(TOKEN_VALUE.source, 'g');
-/** As `FLY_VALUE`, and also right after a JSON escape: `\nfm2_…` is a token at the start of a line, though `n` and `f` make no word boundary. */
-const FLY_ALL = /(?:(?<![A-Za-z0-9_])|(?<=\\[bfnrt]))(?:FlyV1\s+[A-Za-z0-9_+/=.,-]{20,}|(?:fm\d[a-z]?|fo1)_[A-Za-z0-9_+/=.-]{20,})/g;
+/**
+ * As `FLY_VALUE`, but wherever it starts: after a JSON escape, a terminal
+ * colour code (`\u001b[32m`) or a `%20`, the character before is a letter or a
+ * digit. `%` is taken too, so an encoded `/` or `=` does not end the stars.
+ */
+const FLY_ALL = /(?:FlyV1\s+[A-Za-z0-9_+/=.,%-]{20,}|(?:fm\d[a-z]?|fo1)_[A-Za-z0-9_+/=.%-]{20,})/g;
 
 /**
  * Every GitHub, Fly or Sprites token in `text`, starred out. As long as

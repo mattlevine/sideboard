@@ -26,19 +26,26 @@ export function mirrorMac(client: () => CloudClient, opts: { host?: () => string
   const projects = new Map<string, string>();
   const unreachable = new Set<string>();
   const sent: MirrorCommand[] = [];
+  /** For a test to act in the middle of a pass. */
+  const during: { reaching?: () => void; sent?: (command: MirrorCommand) => void } = {};
   if (opts.consent !== false) startMirroring(settingsDir, 'host-1');
   const mirror = new MacMirror({
     dir: () => settingsDir,
     host: opts.host ?? (() => 'host-1'),
     passBytes: opts.passBytes,
-    send: (command) => {
+    send: async (command, check) => {
       sent.push(command);
-      return sendMirrorCommand(client(), command);
+      const result = await sendMirrorCommand(client(), command, { check });
+      during.sent?.(command);
+      return result;
     },
     source: {
       threads: () => threads,
       projectName: (repo) => projects.get(repo) ?? repo,
-      reachable: async (repos) => new Set(repos.filter((r) => !unreachable.has(r))),
+      reachable: async (repos) => {
+        during.reaching?.();
+        return new Set(repos.filter((r) => !unreachable.has(r)));
+      },
       configHome: () => configHome,
     },
   });
@@ -53,6 +60,7 @@ export function mirrorMac(client: () => CloudClient, opts: { host?: () => string
     threads,
     unreachable,
     sent,
+    during,
     /** A project folder and its name. */
     project(name: string): string {
       const path = join(dir, 'repos', name);

@@ -143,8 +143,9 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       readError = 'This phone could not read its cloud settings. Close and reopen the app to try again.';
       return false;
     }
-    loaded = true;
+    // `loaded` lets `persist` write: not before the saved state is in `cache`, which follows with no more waiting.
     await mirror.load();
+    loaded = true;
     try {
       if (raw) cache = { ...emptyStored(), ...(JSON.parse(raw) as Partial<Stored>) };
     } catch {

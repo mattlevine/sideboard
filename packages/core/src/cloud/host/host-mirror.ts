@@ -31,6 +31,12 @@ const text = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max)
 const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const dirOf = (chatId: string) => `c/${hashName(chatId)}`;
 
+/** Every chat a list names, however long it is: what it leaves out is deleted even when the list is refused. */
+function namedChats(raw: unknown): Set<string> {
+  if (!Array.isArray(raw)) throw new MirrorRefusal('not a mirror list');
+  return new Set(raw.flatMap((w: Partial<MirrorWorkspace>) => (Array.isArray(w?.chats) ? w.chats.flatMap((c: Partial<MirrorChatEntry>) => (typeof c?.chatId === 'string' ? [c.chatId] : [])) : [])));
+}
+
 /** The Mac's list, clipped to what a row holds. */
 function readDirectory(raw: unknown): MirrorWorkspace[] {
   if (!Array.isArray(raw) || raw.length > MAX_WORKSPACES) throw new MirrorRefusal('not a mirror list');
@@ -82,16 +88,28 @@ export class HostMirror {
     return this.files.json<Record_>(`${dirOf(chatId)}/record`);
   }
 
-  private setDirectory(workspaces: MirrorWorkspace[]): void {
-    const directory = { workspaces, at: this.now() };
-    this.files.writeJson('directory', directory);
+  private writeDirectory(directory: Directory): void {
+    this.files.writeJson('directory', directory, true);
     this.known = directory;
-    const keep = new Set(workspaces.flatMap((w) => w.chats.map((c) => hashName(c.chatId))));
+  }
+
+  /** Delete every chat not in `named`: its files, and its row in the list held. */
+  private forget(named: Set<string>): void {
+    const keep = new Set([...named].map(hashName));
     for (const name of this.files.list('c')) {
       if (keep.has(name)) continue;
       this.sessions.drop(`c/${name}`);
       this.files.remove(`c/${name}`);
     }
+    const held = this.directory();
+    const workspaces = held.workspaces.map((w) => ({ ...w, chats: w.chats.filter((c) => named.has(c.chatId)) })).filter((w) => w.chats.length > 0);
+    if (JSON.stringify(workspaces) !== JSON.stringify(held.workspaces)) this.writeDirectory({ workspaces, at: held.at });
+  }
+
+  /** Removals first, whatever becomes of the new list: a full mirror, or a list over the limits, still lets go. */
+  private setDirectory(raw: unknown): void {
+    this.forget(namedChats(raw));
+    this.writeDirectory({ workspaces: readDirectory(raw), at: this.now() });
   }
 
   private have(chatId: string): MirrorHave {
@@ -107,7 +125,7 @@ export class HostMirror {
   /** One write from the Mac. Only a chat the list names is stored. */
   async apply(command: MirrorCommand): Promise<unknown> {
     if (command.cmd === 'directory') {
-      this.setDirectory(readDirectory(command.workspaces));
+      this.setDirectory(command.workspaces);
       return null;
     }
     const chatId = String(command.chatId);

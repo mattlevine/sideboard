@@ -20,7 +20,14 @@ const sent = new WeakMap<MirrorRequester, { start: number; chars: number }>();
 let counter = 0;
 const nextId = () => `m${Date.now().toString(36)}-${(counter += 1)}`;
 
-export async function sendMirrorCommand(client: MirrorRequester, command: MirrorCommand, opts: { now?: () => number; sleep?: (ms: number) => Promise<void> } = {}): Promise<unknown> {
+type SendOptions = {
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** Called right before each frame goes: it throws to send no more. */
+  check?: () => void;
+};
+
+export async function sendMirrorCommand(client: MirrorRequester, command: MirrorCommand, opts: SendOptions = {}): Promise<unknown> {
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
   const parts = mirrorParts(command);
@@ -35,8 +42,11 @@ export async function sendMirrorCommand(client: MirrorRequester, command: Mirror
     }
     window.chars += body.length;
     sent.set(client, window);
+    opts.check?.();
     const reply = await client.request({ type: 'mirror-part', id, part, last: part === parts.length - 1, text: body }, ['mirror-ok', 'held'], 30_000);
     if (reply.type === 'held') throw new MirrorHeld('your cloud host is waiting for one of your devices');
+    // A late answer to an earlier command must not count for this one.
+    if (reply.id !== id || reply.part !== part) throw new Error('an answer to another request');
     result = reply.result;
   }
   return result;

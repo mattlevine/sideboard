@@ -23,8 +23,8 @@ import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorHave, type MirrorWorkspa
 export type MirrorSource = {
   threads(): Thread[];
   projectName(repoPath: string): string;
-  /** Of these project folders, the ones the cloud host's GitHub App reaches. */
-  reachable(repoPaths: string[]): Promise<Set<string>>;
+  /** Of these project folders, the ones the cloud host's GitHub App reaches. `check` throws, before anything is asked, once the person changed their mind. */
+  reachable(repoPaths: string[], check: () => void): Promise<Set<string>>;
   /** The folder a chat's harness keeps sessions under (its account's). */
   configHome(thread: Thread): string;
 };
@@ -47,6 +47,9 @@ const maskedBytes = (bytes: Buffer): Buffer => Buffer.from(maskTokens(bytes.toSt
 
 type Sent = { signature: string; have: MirrorHave };
 
+/** What the person decided changed under a pass: it ends there, and the next one starts from the new choices. */
+class Changed extends Error {}
+
 export class MacMirror {
   private listHash = '';
   private listAt = 0;
@@ -58,11 +61,14 @@ export class MacMirror {
   private readonly failed = new Map<string, { signature: string; at: number; why: string }>();
   private running: Promise<void> | null = null;
   private progress: MirrorProgress = { chats: 0, syncedAt: null, error: null };
+  /** Of the pass that is running. */
+  private check: () => void = () => {};
 
   constructor(
     private readonly opts: {
       dir: () => string;
-      send: (command: MirrorCommand) => Promise<unknown>;
+      /** `check` is called before each frame of the command, and throws to stop it. */
+      send: (command: MirrorCommand, check: () => void) => Promise<unknown>;
       source: MirrorSource;
       /** Which cloud host is approved, or null: nothing goes anywhere else. */
       host: () => string | null;
@@ -79,6 +85,12 @@ export class MacMirror {
     this.failed.clear();
   }
 
+  /** The person changed their mind: a running pass ends at its next send, and one with the new choices follows. */
+  changed(): Promise<void> {
+    this.reset();
+    return (this.running ?? Promise.resolve()).then(() => this.pass());
+  }
+
   status(): MirrorProgress {
     return this.progress;
   }
@@ -88,6 +100,7 @@ export class MacMirror {
     this.running ??= this.run()
       .catch((err: unknown) => {
         this.reset();
+        if (err instanceof Changed) return;
         this.progress = { ...this.progress, error: err instanceof Error ? err.message : String(err) };
       })
       .finally(() => (this.running = null));
@@ -96,6 +109,11 @@ export class MacMirror {
 
   private now(): number {
     return (this.opts.now ?? Date.now)();
+  }
+
+  private async send(command: MirrorCommand): Promise<unknown> {
+    this.check();
+    return this.opts.send(command, this.check);
   }
 
   private async run(): Promise<void> {
@@ -108,16 +126,24 @@ export class MacMirror {
       return;
     }
     if (settings.off) {
-      await this.opts.send({ cmd: 'directory', workspaces: [] });
-      writeMirrorSettings(dir, { v: 1, keep: settings.keep });
+      this.check = () => {};
+      await this.send({ cmd: 'directory', workspaces: [] });
+      // Read again: Start or Keep may have been pressed while the delete was on its way.
+      const latest = readMirrorSettings(dir);
+      if (latest.off) writeMirrorSettings(dir, { v: 1, keep: latest.keep });
       this.reset();
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
     }
+    const chosen = JSON.stringify(settings);
+    // Before every send, each chunk included: Keep, Stop and another host end the pass at once.
+    this.check = () => {
+      if (this.opts.host() !== host || JSON.stringify(readMirrorSettings(dir)) !== chosen) throw new Changed();
+    };
     const open = this.opts.source
       .threads()
       .filter((t) => t.status !== 'archived' && t.repoPath && !isGlobalRepoPath(t.repoPath) && MIRROR_CHAT_ID.test(t.id) && !isKeptOnThisMac(settings, t.repoPath));
-    const reachable = await this.opts.source.reachable([...new Set(open.map((t) => t.repoPath))]);
+    const reachable = await this.opts.source.reachable([...new Set(open.map((t) => t.repoPath))], this.check);
     const threads = open.filter((t) => reachable.has(t.repoPath));
     await this.sendList(this.list(threads));
     // A chat that left the list was deleted on the host: if it comes back, ask again what is held.
@@ -135,14 +161,12 @@ export class MacMirror {
       if (this.chats.get(thread.id)?.signature === signature && thread.status !== 'running') continue;
       const failed = this.failed.get(thread.id);
       if (failed?.signature === signature && this.now() - failed.at < RETRY_FAILED_MS) continue;
-      // Kept or turned off while this pass ran: stop before the next chat goes.
-      const latest = readMirrorSettings(dir);
-      if (latest.off || isKeptOnThisMac(latest, thread.repoPath)) return;
       // One chat the host will not take does not hold back the others.
       try {
         budget = await this.sendChat(thread, signature, budget);
         this.failed.delete(thread.id);
       } catch (err) {
+        if (err instanceof Changed) throw err;
         failures += 1;
         this.chats.delete(thread.id);
         this.failed.set(thread.id, { signature, at: this.now(), why: err instanceof Error ? err.message : String(err) });
@@ -179,13 +203,13 @@ export class MacMirror {
     const clean = masked(workspaces);
     const hash = sha(JSON.stringify(clean));
     if (hash === this.listHash && this.now() - this.listAt < LIST_EVERY_MS) return;
-    await this.opts.send({ cmd: 'directory', workspaces: clean });
+    await this.send({ cmd: 'directory', workspaces: clean });
     this.listHash = hash;
     this.listAt = this.now();
   }
 
   private async sendChat(thread: Thread, signature: string, budget: number): Promise<number> {
-    const have = this.chats.get(thread.id)?.have ?? ((await this.opts.send({ cmd: 'have', chatId: thread.id })) as MirrorHave);
+    const have = this.chats.get(thread.id)?.have ?? ((await this.send({ cmd: 'have', chatId: thread.id })) as MirrorHave);
     const record = masked(exportChatRecord(thread));
     const hashes = record.messages.map((m) => sha(JSON.stringify(m)));
     let from = 0;
@@ -193,7 +217,7 @@ export class MacMirror {
     const fieldsHash = sha(JSON.stringify(record.fields));
     if (from < hashes.length || hashes.length !== have.messages.length || fieldsHash !== have.fieldsHash) {
       const messages = record.messages.slice(from);
-      await this.opts.send({ cmd: 'record', chatId: thread.id, fields: record.fields as Record<string, unknown>, from, messages });
+      await this.send({ cmd: 'record', chatId: thread.id, fields: record.fields as Record<string, unknown>, from, messages });
       budget -= JSON.stringify(messages).length;
       have.messages = hashes;
       have.fieldsHash = fieldsHash;
@@ -237,7 +261,7 @@ export class MacMirror {
           next = cut > offset ? cut : bytes.indexOf(0x0a, offset) + 1;
         }
         const data = bytes.subarray(offset, next);
-        const result = (await this.opts.send({
+        const result = (await this.send({
           cmd: 'chunk',
           chatId: thread.id,
           harness,

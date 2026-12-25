@@ -40,19 +40,23 @@ function reachFile(dir: () => string) {
   };
 }
 
-export function macMirrorSource(client: () => CloudClient | null, dir: () => string): MirrorSource {
+export function macMirrorSource(client: () => CloudClient | null, dir: () => string) {
   const known = new Map<string, { ok: boolean; at: number }>();
   const file = reachFile(dir);
   let loaded = false;
-  return {
+  const load = () => {
+    if (!loaded) for (const slug of file.load()) known.set(slug, { ok: true, at: 0 });
+    loaded = true;
+  };
+  const slugOf = (repoPath: string) => resolveGithubRepoSlug(repoPath).catch(() => null);
+  const source: MirrorSource = {
     threads: () => listThreads(),
     projectName: (repoPath) => listWorkspaces().find((w) => sameWorkspacePath(w.path, repoPath))?.name ?? basename(repoPath),
-    reachable: async (repoPaths) => {
-      if (!loaded) for (const slug of file.load()) known.set(slug, { ok: true, at: 0 });
-      loaded = true;
+    reachable: async (repoPaths, check) => {
+      load();
       const slugs = new Map<string, string>();
       for (const repoPath of repoPaths) {
-        const slug = await resolveGithubRepoSlug(repoPath).catch(() => null);
+        const slug = await slugOf(repoPath);
         if (slug) slugs.set(repoPath, slug);
       }
       const stale = [...new Set([...slugs.values()].map((s) => s.toLowerCase()))].filter((slug) => {
@@ -62,6 +66,8 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
       const c = client();
       for (let at = 0; c?.role && at < stale.length; at += 20) {
         const ask = stale.slice(at, at + 20);
+        // The names of these repos go up now: not after the person chose otherwise.
+        check();
         const view = (await c.request({ type: 'status', githubCheck: ask }, ['status'], 30_000)).github as GithubView | undefined;
         const installed = new Set((view?.checked ?? []).map((r) => r.toLowerCase()));
         const missing = new Set((view?.missing ?? []).map((gap) => gap.repo.toLowerCase()));
@@ -78,6 +84,15 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
       return process.env.CLAUDE_CONFIG_DIR?.trim() || systemConfigDir('claude');
     },
   };
+  return {
+    ...source,
+    /** For the card, asking nothing: has the project a GitHub remote, and has the host said its App reaches it. */
+    reach: async (repoPath: string): Promise<{ github: boolean; reached: boolean }> => {
+      load();
+      const slug = await slugOf(repoPath);
+      return { github: slug !== null, reached: slug !== null && known.get(slug.toLowerCase())?.ok === true };
+    },
+  };
 }
 
 export type CloudMirrorView = {
@@ -85,7 +100,8 @@ export type CloudMirrorView = {
   on: boolean;
   /** Turned off, and the host's copy not yet deleted. */
   stopping: boolean;
-  projects: { path: string; name: string; kept: boolean }[];
+  /** `github`: it has a GitHub remote, so it can be copied. `reached`: the host has said its GitHub App reaches it. */
+  projects: { path: string; name: string; kept: boolean; github: boolean; reached: boolean }[];
   chats: number;
   syncedAt: number | null;
   error: string | null;
@@ -93,20 +109,21 @@ export type CloudMirrorView = {
 
 export function macMirror(client: () => CloudClient | null, dir: () => string) {
   const host = () => readMacCloudState(dir()).ownerBound?.entryId ?? null;
+  const source = macMirrorSource(client, dir);
   const mirror = new MacMirror({
     dir,
     host,
-    source: macMirrorSource(client, dir),
-    send: (command) => {
+    source,
+    send: (command, check) => {
       const c = client();
       if (!c?.role) return Promise.reject(new Error('your cloud host is not connected'));
-      return sendMirrorCommand(c, command);
+      return sendMirrorCommand(c, command, { check });
     },
   });
   return {
     pass: () => mirror.pass(),
     reset: () => mirror.reset(),
-    view: (): CloudMirrorView | null => {
+    view: async (): Promise<CloudMirrorView | null> => {
       const approved = host();
       if (!approved) return null;
       const settings = readMirrorSettings(dir());
@@ -114,9 +131,11 @@ export function macMirror(client: () => CloudClient | null, dir: () => string) {
       return {
         on: on && !settings.off,
         stopping: on && settings.off === true,
-        projects: listWorkspaces()
-          .filter((w) => !isGlobalRepoPath(w.path))
-          .map((w) => ({ path: w.path, name: w.name, kept: isKeptOnThisMac(settings, w.path) })),
+        projects: await Promise.all(
+          listWorkspaces()
+            .filter((w) => !isGlobalRepoPath(w.path))
+            .map(async (w) => ({ path: w.path, name: w.name, kept: isKeptOnThisMac(settings, w.path), ...(await source.reach(w.path)) })),
+        ),
         ...mirror.status(),
       };
     },
@@ -126,8 +145,7 @@ export function macMirror(client: () => CloudClient | null, dir: () => string) {
       if (change.keep) setKeptOnThisMac(dir(), change.keep.path, change.keep.kept);
       if (change.start) startMirroring(dir(), approved);
       if (change.stop) stopMirroring(dir());
-      mirror.reset();
-      void mirror.pass();
+      void mirror.changed();
     },
   };
 }

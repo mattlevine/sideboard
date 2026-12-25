@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
-import { CACHED_CHATS, mirrorChatKey, phoneMirrorCache } from '../../../../apps/mobile/phone-cloud-mirror.ts';
+import { CACHED_CHATS, mirrorChatKey, phoneMirrorCache, withNewestPage, withOlderPage, type ShownChat } from '../../../../apps/mobile/phone-cloud-mirror.ts';
 import { phoneMirrorProjects } from '../../../../apps/mobile/phone-cloud-view.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { addClient, lockCloud, removeClient } from './client/client-flows.js';
@@ -10,6 +10,7 @@ import type { MirrorRow } from './mirror-wire.js';
 import { canary, openWs, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { agentMessage, mirrorMac, userMessage } from './testing/mirror-mac.js';
+import { transcriptPage } from './workspace/transcript-page.js';
 
 /**
  * F12 on the phone (docs/system/self-hosted-cloud.md §25.7): the phone's own
@@ -166,5 +167,80 @@ describe('F12: the phone’s cache bounds', () => {
     await cache.settled();
     expect([...storage.map.keys()]).toEqual([]);
     expect(cache.view().rows).toEqual([]);
+  });
+});
+
+describe('F12: a chat that moves on while it is open', () => {
+  const all = (count: number) => Array.from({ length: count }, (_, i) => agentMessage(`${i} ${'x'.repeat(10_000)}`));
+  const page = (count: number, before?: number): ShownChat => transcriptPage(all(count), { status: 'idle', lastError: null }, before);
+  /** The index each shown message says it has, against where the screen puts it. */
+  const whole = (shown: ShownChat, count: number) => {
+    expect(shown.messages.map((m) => Number(m.text.split(' ')[0]))).toEqual(Array.from({ length: count - shown.from }, (_, i) => shown.from + i));
+  };
+
+  it('keeps the older messages while the new page meets them', () => {
+    const first = page(42);
+    let shown = withNewestPage(null, first);
+    shown = withOlderPage(shown, page(42, shown.from));
+    const from = shown.from;
+    shown = withNewestPage(shown, page(47));
+    expect(shown.from).toBe(from);
+    whole(shown, 47);
+  });
+
+  it('starts again from the new page when messages would be missing between', () => {
+    let shown = withNewestPage(null, page(42));
+    shown = withOlderPage(shown, page(42, shown.from));
+    const next = page(80);
+    expect(next.from).toBeGreaterThan(42);
+    shown = withNewestPage(shown, next);
+    expect(shown.from).toBe(next.from);
+    whole(shown, 80);
+    // An older page asked for before that no longer meets what is shown.
+    expect(withOlderPage(shown, page(42, 24))).toBe(shown);
+    const older = withOlderPage(shown, page(80, shown.from));
+    expect(older.from).toBeLessThan(shown.from);
+    whole(older, 80);
+  });
+});
+
+describe('F12: the phone’s saved state', () => {
+  it('writes nothing over it while it is still being read', async () => {
+    const storage = memory();
+    const saved = JSON.stringify({ deviceId: 'd1', offerDismissed: 'kept' });
+    storage.map.set('sideboard.cloud-client', saved);
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const slow = { ...storage, getItem: async (k: string) => (k === 'sideboard.cloud-mirror' ? (await held, null) : storage.getItem(k)) };
+    const app = createPhoneCloud({ storage: slow, secure: memory(), randomBytes: (n) => new Uint8Array(randomBytes(n)), openSocket: openWs });
+    const loading = app.hydrate();
+    await settled();
+    app.dismissOffer('another');
+    await settled();
+    expect(storage.map.get('sideboard.cloud-client')).toBe(saved);
+    release();
+    await loading;
+    app.close();
+  });
+
+  it('removes an evicted page before the index stops naming it', async () => {
+    const storage = memory();
+    const ops: string[] = [];
+    const logged = {
+      getItem: storage.getItem,
+      setItem: async (k: string, v: string) => (ops.push(k === 'sideboard.cloud-mirror' ? `index ${(JSON.parse(v) as { chats: string[] }).chats.includes('c0')}` : 'page'), storage.setItem(k, v)),
+      removeItem: async (k: string) => (ops.push(`remove ${k}`), storage.removeItem(k)),
+    };
+    const client = {
+      async request(message: Record<string, unknown>) {
+        return { type: 'mirror-chat-page', rid: message.rid, page: { chatId: message.chatId, title: '', messages: [], more: false, from: 0, status: 'idle' } };
+      },
+    };
+    const cache = phoneMirrorCache(logged, () => {});
+    for (let i = 0; i <= CACHED_CHATS; i++) await cache.read(client, `c${i}`);
+    await cache.settled();
+    const removed = ops.indexOf(`remove ${mirrorChatKey('c0')}`);
+    expect(removed).toBeGreaterThan(-1);
+    expect(removed).toBeLessThan(ops.indexOf('index false'));
   });
 });

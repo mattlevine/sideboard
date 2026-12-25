@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { withoutMirrorPlaceholders, type MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
+import { withoutMirrorPlaceholders } from '../../packages/core/src/cloud/mirror-wire';
 import { MarkdownText } from './markdown';
 import { readCloudChat, savedCloudChat } from './phone-cloud';
+import { withNewestPage, withOlderPage, type ShownChat } from './phone-cloud-mirror';
 import { phoneMirrorProjects, type PhoneMirrorChatRow } from './phone-cloud-view';
 import type { PhoneCloudView } from './phone-cloud';
 import { palette, styles } from './styles';
@@ -47,9 +48,7 @@ export function PhoneCloudMirrorList({ relayUrl, sessionTokens, view }: { relayU
 }
 
 function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }: { chat: PhoneMirrorChatRow; relayUrl: string; sessionTokens: string[]; view: PhoneCloudView; onClose: () => void }) {
-  const [page, setPage] = useState<MirrorTranscript | null>(null);
-  const [older, setOlder] = useState<MirrorTranscript['messages']>([]);
-  const [from, setFrom] = useState<number | null>(null);
+  const [shown, setShown] = useState<ShownChat | null>(null);
   const [saved, setSaved] = useState(false);
   const [note, setNote] = useState('Loading…');
   const updatedAt = view.mirror.rows.flatMap((r) => r.chats).find((c) => c.chatId === chat.chatId)?.updatedAt;
@@ -59,12 +58,12 @@ function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }: { chat
   useEffect(() => {
     let live = true;
     void savedCloudChat(chat.chatId).then((kept) => {
-      if (live && kept) setPage((now) => now ?? (setSaved(true), kept));
+      if (live && kept) setShown((now) => now ?? (setSaved(true), withNewestPage(null, kept)));
     });
     void readCloudChat(relayUrl, sessionTokens, chat.chatId).then(
       (next) => {
         if (!live) return;
-        setPage(next);
+        setShown((now) => (next ? withNewestPage(now, next) : null));
         setSaved(false);
         setNote(next ? '' : 'This chat is no longer in your cloud.');
       },
@@ -85,17 +84,15 @@ function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }: { chat
     if (!listed) onClose();
   }, [listed, onClose]);
 
-  const start = from ?? page?.from ?? 0;
+  const start = shown?.from ?? 0;
   const loadOlder = () =>
     void readCloudChat(relayUrl, sessionTokens, chat.chatId, start).then(
       (next) => {
-        if (!next) return;
-        setOlder((now) => [...next.messages, ...now]);
-        setFrom(next.from);
+        if (next) setShown((now) => now && withOlderPage(now, next));
       },
       () => setNote('Your cloud host is not reachable.'),
     );
-  const messages = page ? [...older, ...page.messages] : [];
+  const messages = shown?.messages ?? [];
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
@@ -109,8 +106,8 @@ function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }: { chat
           </Text>
         </View>
         <ScrollView style={styles.transcript} contentContainerStyle={styles.listPad}>
-          {saved && page ? <Text style={styles.hint}>Saved on this phone.</Text> : null}
-          {page && (from === null ? page.more : start > 0) ? (
+          {saved && shown ? <Text style={styles.hint}>Saved on this phone.</Text> : null}
+          {start > 0 ? (
             <Pressable accessibilityRole="button" onPress={loadOlder}>
               <Text style={styles.hint}>Older messages</Text>
             </Pressable>

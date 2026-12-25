@@ -1,6 +1,6 @@
 import { createHash, type Hash } from 'node:crypto';
 import { join } from 'node:path';
-import type { AcceptOptions } from '../../mirror/accept-chunk.js';
+import { foldedName, type AcceptOptions } from '../../mirror/accept-chunk.js';
 import { EMPTY_SHA256, isSafeRelativePath, MAX_CHUNK_BYTES, type ChunkResult, type RefusalReason, type UploadChunk } from '../../mirror/append-only.js';
 import { sessionAcceptOptions, type RecordRefusal } from '../../mirror/session-accept.js';
 import { assertSessionId, type MirrorHarness } from '../../mirror/session-files.js';
@@ -30,6 +30,26 @@ const refuse = (reason: RefusalReason, detail?: string, recordType?: string): Ch
   ...(detail ? { detail } : {}),
   ...(recordType ? { recordType } : {}),
 });
+
+/**
+ * What `acceptChunk` refuses of a path on disk, judged on the names held: a
+ * folder or file that differs from one only by case or Unicode form, and a file
+ * where a folder is (or the other way round).
+ */
+function clash(path: string, held: string[]): ChunkResult | null {
+  const parts = path.split('/');
+  for (const other of held) {
+    const theirs = other.split('/');
+    for (let i = 0; i < Math.min(parts.length, theirs.length); i++) {
+      if (foldedName(parts[i]!) !== foldedName(theirs[i]!)) break;
+      const here = parts.slice(0, i + 1).join('/');
+      if (parts[i] !== theirs[i]) return refuse('case collision', `${here} is ${theirs[i]} here, but for case`);
+      const file = i === parts.length - 1;
+      if (file !== (i === theirs.length - 1)) return refuse('bad path', `${here} is not a ${file ? 'file' : 'folder'}`);
+    }
+  }
+  return null;
+}
 
 const indexName = (chat: string) => `${chat}/session`;
 const partName = (chat: string, path: string, n: number) => `${chat}/s/${hashName(path)}.${n}`;
@@ -89,8 +109,8 @@ export class SessionCopies {
     if (bad) return refuse(bad.reason, bad.detail, bad.recordType);
     const others = Object.keys(index.files).filter((p) => p !== chunk.path);
     if (harness === 'codex' && others.length > 0) return refuse('second rollout', `this session's rollout is ${others[0]}, not ${chunk.path}`);
-    const folded = chunk.path.normalize('NFD').toLowerCase();
-    if (others.some((p) => p.normalize('NFD').toLowerCase() === folded)) return refuse('case collision', chunk.path);
+    const clashes = clash(chunk.path, others);
+    if (clashes) return clashes;
 
     const held = index.files[chunk.path] ?? { size: 0, sha256: EMPTY_SHA256, parts: [] };
     const isNew = !(chunk.path in index.files);

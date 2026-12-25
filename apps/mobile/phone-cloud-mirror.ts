@@ -23,6 +23,25 @@ export const CACHED_CHATS = 12;
 const LIST_KEY = 'sideboard.cloud-mirror';
 export const mirrorChatKey = (chatId: string): string => `sideboard.cloud-chat.${chatId}`;
 
+/** What a chat's screen holds: its messages from index `from` on. */
+export type ShownChat = { from: number; messages: MirrorTranscript['messages'] };
+
+/**
+ * The newest page of a chat over what is shown. Older messages stay only while
+ * the two still meet: otherwise those between would be missing without a sign,
+ * so the screen starts again from the page.
+ */
+export function withNewestPage(shown: ShownChat | null, page: ShownChat): ShownChat {
+  if (!shown || page.from < shown.from || page.from > shown.from + shown.messages.length) return { from: page.from, messages: page.messages };
+  return { from: shown.from, messages: [...shown.messages.slice(0, page.from - shown.from), ...page.messages] };
+}
+
+/** An older page before what is shown; left out when the screen moved on and the two no longer meet. */
+export function withOlderPage(shown: ShownChat, page: ShownChat): ShownChat {
+  if (page.from >= shown.from || page.from + page.messages.length < shown.from) return shown;
+  return { from: page.from, messages: [...page.messages.slice(0, shown.from - page.from), ...shown.messages] };
+}
+
 type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[] };
 const empty = (): Saved => ({ rows: [], macOnline: false, chats: [] });
 
@@ -93,11 +112,12 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
       const chats = [chatId, ...saved.chats.filter((id) => id !== chatId)];
       const evicted = chats.splice(CACHED_CHATS);
       saved = { ...saved, chats };
-      // The index first: a chat written without being named there could not be deleted later.
+      // Evicted pages go before the index stops naming them, and this one is named before it is written:
+      // a page the index does not name could not be deleted later.
+      if (evicted.length) void drop(evicted);
       void saveList();
       const value = JSON.stringify(page);
       await write(() => storage.setItem(mirrorChatKey(chatId), value));
-      if (evicted.length) await drop(evicted);
       return page;
     },
 

@@ -39,7 +39,8 @@ export class MirrorFiles {
     return (this.used ??= sizeOf(this.root));
   }
 
-  write(name: string, data: Buffer): void {
+  /** `always`: past the cap too, for the list, which must be able to drop what it names. */
+  write(name: string, data: Buffer, always = false): void {
     if (this.stopped()) return;
     const path = join(this.root, name);
     const iv = randomBytes(IV);
@@ -49,7 +50,7 @@ export class MirrorFiles {
     const sealed = Buffer.concat([iv, cipher.getAuthTag(), body]);
     const before = sizeOf(path);
     const after = this.bytes() - before + sealed.length;
-    if (after > this.maxBytes && sealed.length > before) throw new Error('the mirror on your cloud host is full');
+    if (!always && after > this.maxBytes && sealed.length > before) throw new Error('the mirror on your cloud host is full');
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     writeAtomic(path, sealed);
     this.used = after;
@@ -70,8 +71,8 @@ export class MirrorFiles {
     return data ? (JSON.parse(data.toString('utf8')) as T) : null;
   }
 
-  writeJson(name: string, value: unknown): void {
-    this.write(name, Buffer.from(JSON.stringify(value)));
+  writeJson(name: string, value: unknown, always = false): void {
+    this.write(name, Buffer.from(JSON.stringify(value)), always);
   }
 
   /** Delete a file or a folder. */

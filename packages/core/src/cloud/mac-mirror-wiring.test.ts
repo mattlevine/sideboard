@@ -34,6 +34,8 @@ describe('the Mac’s mirror wiring', { timeout: 30_000 }, () => {
     return dir;
   };
 
+  const check = () => {};
+
   it('counts a project reachable only when the host’s GitHub App is installed on its origin', async () => {
     const yes = repo('https://github.com/Owner/Yes.git');
     const no = repo('https://github.com/owner/no.git');
@@ -43,34 +45,49 @@ describe('the Mac’s mirror wiring', { timeout: 30_000 }, () => {
     const client = () => ({ role: 'owner', request }) as unknown as CloudClient;
     const dir = temp();
     const source = macMirrorSource(client, () => dir);
-    expect([...(await source.reachable([yes, no, elsewhere]))]).toEqual([yes]);
+    expect([...(await source.reachable([yes, no, elsewhere], check))]).toEqual([yes]);
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith({ type: 'status', githubCheck: ['owner/yes', 'owner/no'] }, ['status'], 30_000);
     // Asked again only after a while.
-    await source.reachable([yes, no]);
+    await source.reachable([yes, no], check);
     expect(request).toHaveBeenCalledTimes(1);
 
     // After a restart with GitHub unreachable (nothing confirmed, nothing missing), what was confirmed stands.
     view = { apps: [], missing: [], checked: [] };
-    expect([...(await macMirrorSource(client, () => dir).reachable([yes, no]))]).toEqual([yes]);
+    expect([...(await macMirrorSource(client, () => dir).reachable([yes, no], check))]).toEqual([yes]);
     // Uninstalled is said, and then it goes.
     view = { apps: [], missing: [{ repo: 'owner/yes', owner: 'owner', reason: 'not-installed' }], checked: [] };
-    expect([...(await macMirrorSource(client, () => dir).reachable([yes]))]).toEqual([]);
+    expect([...(await macMirrorSource(client, () => dir).reachable([yes], check))]).toEqual([]);
+    // For the card: what could be copied, and what the host said it reaches.
+    expect(await source.reach(yes)).toEqual({ github: true, reached: true });
+    expect(await source.reach(no)).toEqual({ github: true, reached: false });
+    expect(await source.reach(elsewhere)).toEqual({ github: false, reached: false });
   });
 
-  it('shows nothing without an approved host, and keeps the person’s choices', () => {
+  it('asks the host about no project once the person chose otherwise', async () => {
+    const request = vi.fn();
+    const source = macMirrorSource(() => ({ role: 'owner', request }) as unknown as CloudClient, temp);
+    await expect(
+      source.reachable([repo('https://github.com/owner/yes.git')], () => {
+        throw new Error('changed');
+      }),
+    ).rejects.toThrow('changed');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('shows nothing without an approved host, and keeps the person’s choices', async () => {
     const dir = temp();
     const mirror = macMirror(() => null, () => dir);
-    expect(mirror.view()).toBeNull();
+    expect(await mirror.view()).toBeNull();
     mirror.change({ start: true });
     updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'e1', relayAckAt: 1 } }), dir);
-    expect(mirror.view()).toMatchObject({ on: false, stopping: false, chats: 0 });
+    expect(await mirror.view()).toMatchObject({ on: false, stopping: false, chats: 0 });
     mirror.change({ start: true });
-    expect(mirror.view()).toMatchObject({ on: true });
+    expect(await mirror.view()).toMatchObject({ on: true });
     mirror.change({ stop: true });
-    expect(mirror.view()).toMatchObject({ on: false, stopping: true });
+    expect(await mirror.view()).toMatchObject({ on: false, stopping: true });
     updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'another-host', relayAckAt: 2 } }), dir);
-    expect(mirror.view()).toMatchObject({ on: false, stopping: false });
+    expect(await mirror.view()).toMatchObject({ on: false, stopping: false });
   });
 
   it('is run by the desktop agent once the host is approved', async () => {

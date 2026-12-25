@@ -9,7 +9,12 @@ import { CloudMirror, MIRROR_NOTICE } from './CloudMirror';
 let container: HTMLElement;
 let root: Root;
 
-const off = { on: false, stopping: false, chats: 0, syncedAt: null, error: null, projects: [{ path: '/repos/app', name: 'app', kept: false }] };
+const off = { on: false, stopping: false, chats: 0, syncedAt: null, error: null, projects: [
+  { path: '/repos/app', name: 'app', kept: false, github: true, reached: true },
+  { path: '/repos/site', name: 'site', kept: false, github: true, reached: false },
+  { path: '/repos/notes', name: 'notes', kept: false, github: false, reached: false },
+  { path: '/repos/private', name: 'private', kept: true, github: true, reached: true },
+] };
 
 beforeEach(() => {
   container = document.body.appendChild(document.createElement('div'));
@@ -33,6 +38,8 @@ describe('Settings → Cloud → Your chats', () => {
     await act(async () => root.render(createElement(CloudMirror)));
     expect(container.textContent).toContain(MIRROR_NOTICE);
     expect(container.textContent).toContain('Nothing has been sent.');
+    // Every project that could go: the host has not been asked which it reaches.
+    expect(container.textContent).toContain('your GitHub App reaches: app, site.');
     expect(setCloudMirror).not.toHaveBeenCalled();
 
     const keep = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
@@ -43,6 +50,7 @@ describe('Settings → Cloud → Your chats', () => {
     await act(async () => start.click());
     expect(setCloudMirror).toHaveBeenLastCalledWith({ start: true });
     expect(container.textContent).toContain('2 chats');
+    expect(container.textContent).toContain('Copied to your cloud: app.');
     expect(container.textContent).toContain('Stop and delete the copy');
   });
 });
