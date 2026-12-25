@@ -112,6 +112,8 @@ New workspace → ⋯ → **Where: Cloud**. Pick a **branch** that is pushed to 
 
 It shows under **Cloud workspaces** in Needs you. Its questions and approvals wait there and on your phone. It stops when idle.
 
+**Your phone, with this Mac off.** Add it once: pair it (Settings → Remote), open this Mac on the phone, and tap **Add this phone**. It then lists your cloud workspaces with the Mac off, and keeps that list for when nothing answers. Reading a chat from the phone is not built yet.
+
 The Lead can create one too, with `create_workspace`, `host: "cloud"` and a branch.
 
 **MCP servers at `localhost` or on a private network stay on this Mac.** Only a server the internet can reach is offered for the cloud. If a server's name does not resolve, this Mac waits and sends it once it does.

@@ -4598,11 +4598,11 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 - **Not measured:** storage-write charges from continuous uploads (roughly $0.50 a month if each is one write), and the first upload's time.
 - **The relay carries it.** The Mac reaches the host through the relay, which Sideboard runs by default. Volume this size was not in §18.7's estimate (a few MB a day). **To decide:** accept it, or give the Mac a direct path to the host.
 
-### 25.7 The phone (decided 2026-12-24; design only)
+### 25.7 The phone (decided 2026-12-24; C8 built, the rest design only)
 
 The person said yes: the phone matches the desktop, and works while the Mac is off.
 
-**Today, read from `apps/mobile` and the client code, not run:**
+**Before C8, read from `apps/mobile` and the client code, not run:**
 
 | The phone can | Needs the Mac on? |
 |---|---|
@@ -4639,6 +4639,19 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 | C10 | The chat | Read, send, Stop and answer with the Mac off; opening wakes nothing; an offline message arrives once |
 | C11 | Create from the phone | With the Mac off, each shipped harness starts and gets the first message once; on return the Mac builds the worktree and sets the spend limit |
 | C12 | Questions in Needs you | Appear and count with the Mac off; an answer reaches the turn; a second device sees who answered |
+
+**As built (C8, "Ready to work alone").** The phone enrols once, then lists its cloud host's workspaces with the Mac off. The logic is in `apps/mobile/phone-cloud-core.ts`, with no React Native in it: storage, the keychain, random bytes and sockets are passed in by `phone-cloud.ts`, so `packages/core/src/cloud/phone-cloud-alone.test.ts` runs it against a real relay and cloud host, with the owner Mac signing over the real sealed channel and then stopped. No new protocol message, and nothing new is sent to the cloud.
+
+- **The offer** is made while a Mac is connected, at the top of Needs you, when the account has an approved cloud host this phone is not on: **Add this phone** asks that Mac at once; **Not now** is remembered for that host. **Choose a desktop** keeps its own Add this phone. On the Mac, Settings → Cloud gets a **Your phone** card once the host is approved. That is where setup ends today; §24.1's guided setup is not built, and ends with the same offer when it is.
+- **The pin** is still taken only from the Mac's sealed reply to this phone's own request. A reply that is not sealed pins nothing.
+- **A changed host key** is refused before the phone authenticates to it, and said on both screens with **Add this phone again**. The pin and the saved list stay. The notice goes when the pinned host answers again. Only a new sealed reply from a Mac replaces the pin, and a reply with another key or another host drops everything learned from the old one.
+- **The saved list** is the host's workspace rows (title, state, whether it waits on you), under the cloud host on Choose a desktop, refreshed every 15 s while a screen shows the cloud. Not connected, it says from when and marks each row **saved**. With the host offline it is shown at once, with no handshake to wait out. It holds only workspaces the host runs: **the Mac's mirrored workspaces and chats arrive with F12.**
+- **It is deleted** on Lock from this phone (whatever the answer; it says "locked" only if the relay or the host confirmed), when the relay no longer lists the host under any pairing (a Lock or removal made elsewhere), when the host removes or refuses this phone, and when the last paired Mac is forgotten. **Anything saying the phone is off the cloud deletes it, the relay's word included**, because deleting is safe to be wrong about; nothing on anyone's word changes the pin or the key. Kept: the key, the pin, the revocation log and the audit copy (evidence, §2.7). A removed key never counts again, so adding the phone again makes a new one.
+- **Where it sits.** The signing key is in the keychain. The rest, rows included, is in AsyncStorage, not encrypted by Sideboard, as the Mac pairings are; a device backup may carry it.
+- **Revoking a phone's Mac pairing from the Mac is not removal from the cloud.** The relay then answers nothing for that phone, which reads as unreachable, and the saved list stays. Remove the phone under Settings → Remote → Cloud, or forget the Mac on the phone.
+- **Not verified:** a real phone (AsyncStorage, the keychain, the screens, backgrounding, losing the network) and a real Fly host. The phone's whole saved state is one AsyncStorage value; Android refuses to read one past about 2 MB, which a long audit copy could reach (true since S1; F12's rows and pages must not go in it).
+
+**What F12 must add.** The host's copy of the Mac's workspaces and chats, in the same journal and snapshot, so they are rows here; on each row its project (to group under the Mac's projects, which `CloudRow` cannot say today), which side leads and whether that Mac is online; a way to read a chat's pages from the host's copy without waking a machine (C10); deletion on archive and Lock, and nothing from a project kept on this Mac. On the phone, cached pages are deleted where the rows are (`withoutCache`).
 
 ### 25.8 More than one Mac
 
@@ -4744,7 +4757,7 @@ Kept as they were:
 | C2 | The requests behind a live cloud turn: transcript page, send, stop (no separate view) | The Mac's chat pane shows a running cloud turn and can stop it; the signed operation records who asked, and an assistant-started chat is refused to the Lead |
 | C4 | Env files (§25.5), from the workspace | `../`, a symlink out and `settings.local.toml` refused; taint before delivery; never in a bundle; a GitHub token, and a Fly or Sprites token, in a file, a key or an MCP header is not in what is sent (the host refuses one that is); the person is told which names; a returned file keeps the Mac's lines |
 | C5, C6 | `scripts.setup`, and `scripts.run.*` on the cloud side (no port forwarding) | Runs once; a restart does not repeat it; no sign-in in its environment |
-| C8–C12 | The phone (§25.7) | §25.7 |
+| C8–C12 | The phone (§25.7) | §25.7. **C8 built** |
 | H0–H5 | Every other harness | §27.3 |
 | M2, SL2, SL3, S4 (GitHub), S5 | As designed. S5's review takes in §26.9 | Their own |
 

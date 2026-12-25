@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cloudHealth } from './CloudSettings';
+import { cloudHealth, cloudPhoneText } from './CloudSettings';
 
 // Settings → Cloud's Health row (review of #626, 7): after `init` alone nothing asks for an approval.
 describe('Settings → Cloud health', () => {
@@ -13,5 +13,15 @@ describe('Settings → Cloud health', () => {
     expect(cloudHealth({ approved: false, code: 'ABCD' }, st({ kind: 'mismatch' }))).toMatch(/did not match/);
     expect(cloudHealth({ approved: true, code: 'ABCD' }, st({ kind: 'none' }, true))).toBe('Online');
     expect(cloudHealth({ approved: true, code: 'ABCD' }, null)).toBe('Offline');
+  });
+});
+
+describe('Settings → Cloud phone (C8)', () => {
+  const mac = { owner: true, removed: false };
+
+  it('offers to add a phone until one is on the list, and again once it is removed', () => {
+    expect(cloudPhoneText([])).toMatch(/^Add your phone now, while this Mac is on\./);
+    expect(cloudPhoneText([mac, { owner: false, removed: true }])).toMatch(/^Add your phone now/);
+    expect(cloudPhoneText([mac, { owner: false, removed: false }])).toMatch(/^Your phone is added/);
   });
 });

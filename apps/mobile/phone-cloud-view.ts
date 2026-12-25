@@ -1,0 +1,77 @@
+import { visibleRows, type CloudRow } from '../../packages/core/src/cloud/workspace-rows';
+
+/**
+ * What the phone says about its cloud host (docs/system/self-hosted-cloud.md
+ * §25.7, C8): the saved list, the notices and the enrolment offer. No React
+ * Native here, so core's tests run it.
+ */
+
+/**
+ * Why the phone is not simply "on your cloud host". `key-changed` keeps the
+ * saved list and the pin. The other three delete the saved list.
+ */
+export type PhoneCloudNotice = 'key-changed' | 'removed' | 'locked' | 'gone';
+
+/** The notices after which this phone is no longer on the cloud host. */
+export function offCloud(notice: PhoneCloudNotice | null): boolean {
+  return notice === 'removed' || notice === 'locked' || notice === 'gone';
+}
+
+export const PHONE_CLOUD_NOTICE_TEXT: Record<PhoneCloudNotice, string> = {
+  'key-changed':
+    'Your cloud host’s key changed, so this phone did not connect. If you set your cloud up again, add this phone again. If you did not, check Settings → Cloud on your Mac first.',
+  removed: 'This phone was removed from your cloud host. Its saved list was deleted.',
+  locked: 'Your cloud was locked. This phone deleted its saved list.',
+  gone: 'Your cloud host is no longer on your account. This phone deleted its saved list.',
+};
+
+export type PhoneCloudWorkspace = { id: string; title: string; meta: string };
+
+function rowMeta(row: CloudRow): string {
+  const chats = Object.values(row.chats).filter((c) => !c.archived);
+  if (Object.values(row.asks).some((a) => !a.resolvedBy)) return 'Waiting on you';
+  if (chats.some((c) => c.turn?.state === 'running')) return 'Working';
+  if (row.lifecycle === 'archiving') return 'Archiving';
+  if (row.machine === 'failed' || chats.some((c) => c.turn?.state === 'failed')) return 'Failed';
+  return row.machine === 'started' ? 'Running' : 'Stopped';
+}
+
+/** The saved rows as the phone lists them, newest first. */
+export function phoneCloudWorkspaces(rows: Record<string, CloudRow>): PhoneCloudWorkspace[] {
+  return visibleRows(rows)
+    .sort((a, b) => b.updatedAt - a.updatedAt || a.workspaceId.localeCompare(b.workspaceId))
+    .map((row) => ({ id: row.workspaceId, title: row.title || row.workspaceId, meta: rowMeta(row) }));
+}
+
+/** Under the cloud host's name: connected, or how old the saved list is. */
+export function phoneCloudStatusText(view: { connected: boolean; syncedAt: number | null }, now = Date.now()): string {
+  if (view.connected) return 'Online';
+  if (view.syncedAt === null) return 'Not connected';
+  const at = new Date(view.syncedAt);
+  const sameDay = at.toDateString() === new Date(now).toDateString();
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `Not connected. Saved list from ${sameDay ? time : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`}.`;
+}
+
+export type PhoneCloudOffer = { text: string; action: string | null; dismissable: boolean };
+
+export const PHONE_CLOUD_OFFER_TEXT = 'Add this phone now, while your Mac is on. It can then list your cloud workspaces with the Mac off.';
+export const PHONE_CLOUD_PENDING_TEXT = 'Adding this phone. If nothing happens, open the Mac that set up your cloud.';
+
+/**
+ * The enrolment offer, on a screen where a Mac is connected (§25.7: "Enrolment
+ * ahead of time"). Null when there is nothing to offer or say.
+ */
+export function phoneCloudOffer(
+  hosts: { deviceId: string; ownerBound: boolean }[],
+  view: { deviceId: string | null; notice: PhoneCloudNotice | null; enrollPending: boolean; offerDismissed: string | null },
+): PhoneCloudOffer | null {
+  if (view.enrollPending) return { text: PHONE_CLOUD_PENDING_TEXT, action: null, dismissable: false };
+  if (view.notice === 'key-changed') return { text: PHONE_CLOUD_NOTICE_TEXT['key-changed'], action: 'Add this phone again', dismissable: false };
+  const ready = hosts.filter((h) => h.ownerBound);
+  if (!view.notice && view.deviceId && ready.some((h) => h.deviceId === view.deviceId)) return null;
+  const host = ready[0];
+  if (!host || view.offerDismissed === host.deviceId) return null;
+  if (view.notice) return { text: PHONE_CLOUD_NOTICE_TEXT[view.notice], action: 'Add this phone again', dismissable: true };
+  return { text: PHONE_CLOUD_OFFER_TEXT, action: 'Add this phone', dismissable: true };
+}

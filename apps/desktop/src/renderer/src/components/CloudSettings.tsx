@@ -67,6 +67,30 @@ function CloudSetup() {
   );
 }
 
+type CloudClientRow = { owner: boolean; removed: boolean };
+
+/** Whether a phone is on the cloud host, and how to add one (§25.7, C8). Every client but this Mac is a phone today. */
+export function cloudPhoneText(clients: CloudClientRow[]): string {
+  return clients.some((c) => !c.owner && !c.removed)
+    ? 'Your phone is added: it can list your cloud workspaces while this Mac is off. Remove it under Settings → Remote.'
+    : 'Add your phone now, while this Mac is on. Pair it under Settings → Remote, open this Mac on the phone, then tap Add this phone. It can then list your cloud workspaces with this Mac off.';
+}
+
+/** The last step of setup: the offer to add a phone, once the host is approved. */
+function CloudPhone({ changed }: { changed: unknown }) {
+  const [clients, setClients] = useState<CloudClientRow[] | null>(null);
+  useEffect(() => {
+    void window.sideboard.listCloudClients?.().then(setClients);
+  }, [changed]);
+  if (!clients) return null;
+  return (
+    <div className="settings-section settings-section-card">
+      <div className="settings-section-title">Your phone</div>
+      <p className="settings-hint">{cloudPhoneText(clients)}</p>
+    </div>
+  );
+}
+
 /**
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
  * With no cloud host it says how to set one up. Changes go
@@ -126,6 +150,7 @@ export function CloudSettings() {
           ))}
         </div>
       </div>
+      {stack.approved ? <CloudPhone changed={status} /> : null}
       {stack.approved ? <CloudGithubApp /> : null}
       {stack.approved ? <CloudMcpPolicy /> : null}
       {stack.approved ? <CloudAssistants /> : null}
