@@ -30,6 +30,8 @@ export interface RecordedRequest {
   api: FakeApi;
   method: string;
   path: string;
+  /** The request's headers, lower-cased, without the credential (`authorization`, `x-api-key`). */
+  headers: Record<string, string>;
   /** Parsed JSON body, or the raw text when it is not JSON. */
   body: unknown;
   /** The conversation the request carried, tool calls and context blocks left out. */
@@ -121,7 +123,9 @@ export interface FakeToolCall {
 /**
  * Asks for one tool, from the last user turn, so a test gets the CLI to write
  * the records a turn with tools leaves in its session file:
- * `FAKE-TOOL: <shell command>` (Bash), `FAKE-WRITE: <file path>` (Write) and
+ * `FAKE-TOOL: <shell command>` (Bash), `FAKE-WRITE: <file path>` (Write),
+ * `FAKE-EDIT: <file path>` (Edit: the file's `one` becomes `ONE`, so the file must hold that word),
+ * `FAKE-MCP: ping` (the `ping` tool of the `stub` MCP server, `mcp-stub.cjs`) and
  * `FAKE-AGENT: <prompt>` (a subagent). When the tool's result comes back the
  * model answers `tool done`, so `lastIsToolResult` means no call. Returns
  * null when the turn asks for none.
@@ -133,6 +137,9 @@ export function fakeToolCall(turns: FakeTurn[], lastIsToolResult: boolean): Fake
   if (command) return { name: 'Bash', input: { command, description: 'fake tool call' } };
   const file = /FAKE-WRITE:\s*(\S+)/.exec(last)?.[1];
   if (file) return { name: 'Write', input: { file_path: file, content: 'written by the fake model\n' } };
+  if (/FAKE-MCP:\s*ping/.test(last)) return { name: 'mcp__stub__ping', input: {} };
+  const edited = /FAKE-EDIT:\s*(\S+)/.exec(last)?.[1];
+  if (edited) return { name: 'Edit', input: { file_path: edited, old_string: 'one', new_string: 'ONE' } };
   const prompt = /FAKE-AGENT:\s*(.+)/.exec(last)?.[1]?.trim();
   if (prompt) return { name: 'Agent', input: { description: 'fake subagent', prompt, subagent_type: 'general-purpose' } };
   return null;
@@ -267,8 +274,10 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
     void (async () => {
       const raw = await readBody(req);
       const path = (req.url ?? '/').split('?')[0]!;
+      const headers: Record<string, string> = {};
+      for (const [name, value] of Object.entries(req.headers)) if (name !== 'authorization' && name !== 'x-api-key') headers[name] = Array.isArray(value) ? value.join(', ') : String(value ?? '');
       const record = (api: FakeApi, body: unknown, turns: FakeTurn[], reply: string | null) =>
-        requests.push({ api, method: req.method ?? 'GET', path, body, turns, raw, reply });
+        requests.push({ api, method: req.method ?? 'GET', path, headers, body, turns, raw, reply });
       let body: unknown = raw;
       try {
         body = raw ? JSON.parse(raw) : {};

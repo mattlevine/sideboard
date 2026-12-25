@@ -28,12 +28,22 @@ export interface SdkTurnOptions {
    * automatic naming a signed-in Mac gets did not fire there (it is gated by flags the account's server sends).
    */
   title?: string;
+  /** Let the CLI evaluate its feature gates (see `turnFor`'s `gates`). Default: no. */
+  gates?: boolean;
+  /** The SDK's `enableFileCheckpointing`: the CLI writes `file-history-*` records and keeps backups. Default: no. */
+  checkpoint?: boolean;
+  /** After the turn answered, ask the CLI to rewind the files to this user message (the SDK's `rewindFiles`). */
+  rewindTo?: string;
+  /** MCP servers for the query (`MCP_STUB_SERVERS`). */
+  mcpServers?: Record<string, unknown>;
 }
 
 export interface SdkTurnResult {
   sessionId: string | null;
   reply: string;
   messages: Array<Record<string, unknown>>;
+  /** What `rewindFiles` answered (`{error}` when it threw), when `rewindTo` was given. */
+  rewound?: unknown;
 }
 
 export async function sdkTurn(installs: Installs, harness: MirrorHarness, o: SdkTurnOptions): Promise<SdkTurnResult> {
@@ -54,9 +64,10 @@ export async function sdkTurn(installs: Installs, harness: MirrorHarness, o: Sdk
       chrome: false,
       mcpConfigFile: undefined,
     },
-    {},
+    o.mcpServers ?? {},
     abort,
   );
+  if (o.checkpoint) options.enableFileCheckpointing = true;
   options.env = {
     PATH: [...(o.pathPrepend ?? []), process.env.PATH ?? ''].join(':'),
     HTTPS_PROXY: 'http://127.0.0.1:9',
@@ -67,10 +78,11 @@ export async function sdkTurn(installs: Installs, harness: MirrorHarness, o: Sdk
     ...(o.apiKey === false ? {} : { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY }),
     ANTHROPIC_BASE_URL: o.serverUrl,
     DISABLE_AUTOUPDATER: '1',
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    ...(o.gates ? {} : { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' }),
     ...o.env,
   };
   const messages: Array<Record<string, unknown>> = [];
+  let rewound: unknown;
   try {
     // Held open past the answer, so a control request can still reach the CLI.
     let release!: () => void;
@@ -79,11 +91,15 @@ export async function sdkTurn(installs: Installs, harness: MirrorHarness, o: Sdk
       yield { type: 'user', message: { role: 'user', content: o.prompt }, parent_tool_use_id: null, session_id: o.sessionId ?? '' };
       await held;
     }
-    const query = sdk.query({ prompt: (o.title ? prompt() : o.prompt) as never, options });
+    const query = sdk.query({ prompt: (o.title || o.rewindTo ? prompt() : o.prompt) as never, options });
     for await (const message of query) {
       messages.push(message);
       if (message.type === 'result') {
         if (o.title) await (query as unknown as { generateSessionTitle: (d: string, o: { persist: boolean }) => Promise<unknown> }).generateSessionTitle(o.title, { persist: true });
+        if (o.rewindTo) {
+          // A rewind that cannot be done says so by throwing: that is an answer, not a failure of the turn.
+          rewound = await (query as unknown as { rewindFiles: (id: string) => Promise<unknown> }).rewindFiles(o.rewindTo).catch((e: Error) => ({ error: e.message }));
+        }
         release();
       }
     }
@@ -92,5 +108,5 @@ export async function sdkTurn(installs: Installs, harness: MirrorHarness, o: Sdk
   }
   const result = messages.find((m) => m.type === 'result');
   const first = messages.find((m) => typeof m.session_id === 'string');
-  return { sessionId: (first?.session_id as string | undefined) ?? null, reply: typeof result?.result === 'string' ? result.result : '', messages };
+  return { sessionId: (first?.session_id as string | undefined) ?? null, reply: typeof result?.result === 'string' ? result.result : '', messages, ...(o.rewindTo ? { rewound } : {}) };
 }

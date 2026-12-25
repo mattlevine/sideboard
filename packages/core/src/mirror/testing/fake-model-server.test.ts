@@ -41,10 +41,12 @@ describe('fakeReply', () => {
 describe('fakeToolCall', () => {
   const user = (text: string) => [{ role: 'user' as const, text }];
 
-  it('asks for one tool from a marker in the last user turn: a shell command, a file write, a subagent', () => {
+  it('asks for one tool from a marker in the last user turn: a shell command, a file write, a file edit, an MCP tool, a subagent', () => {
     expect(fakeToolCall(user('FAKE-TOOL: pwd > where.txt'), false)).toEqual({ name: 'Bash', input: { command: 'pwd > where.txt', description: 'fake tool call' } });
     expect(fakeToolCall(user('FAKE-WRITE: /tmp/x.txt'), false)).toMatchObject({ name: 'Write', input: { file_path: '/tmp/x.txt' } });
     expect(fakeToolCall(user('FAKE-AGENT: say hi'), false)).toMatchObject({ name: 'Agent', input: { prompt: 'say hi' } });
+    expect(fakeToolCall(user('FAKE-EDIT: out.txt'), false)).toEqual({ name: 'Edit', input: { file_path: 'out.txt', old_string: 'one', new_string: 'ONE' } });
+    expect(fakeToolCall(user('FAKE-MCP: ping'), false)).toEqual({ name: 'mcp__stub__ping', input: {} });
     expect(fakeToolCall(user('hello'), false)).toBeNull();
   });
 
@@ -151,6 +153,10 @@ describe('the server', () => {
     expect(r!.turns.map((t) => t.role)).toEqual(['user', 'assistant', 'user']);
     expect(r!.raw).toContain('pelican');
     expect(r!.reply).toBe('the secret word is pelican');
+    // The headers are kept, without the credential.
+    expect(r!.headers['content-type']).toBe('application/json');
+    expect(Object.keys(r!.headers)).not.toEqual(expect.arrayContaining(['x-api-key']));
+    expect(JSON.stringify(r!.headers)).not.toContain(FAKE_ANTHROPIC_KEY);
     server.reset();
     expect(server.requests).toEqual([]);
   });
