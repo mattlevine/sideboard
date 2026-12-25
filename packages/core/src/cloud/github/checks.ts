@@ -62,7 +62,9 @@ async function landing(at: RepoAccess, branch: string): Promise<string | null> {
   const from = await api<{ number?: number; auto_merge?: unknown }[]>(at, `/repos/${at.repo}/pulls?state=open&per_page=100&head=${encodeURIComponent(`${owner}:${branch}`)}`);
   const armed = from.find((p) => p.auto_merge);
   if (armed) return `auto-merge is on for #${armed.number}, so a push here would merge without approval. Turn it off first: gh pr merge ${armed.number} --disable-auto`;
-  if (from.length > 0 || branch === at.branch) return null;
+  // The workspace's own branch is the agent's to write. A PR of its own from any other branch
+  // does not make that branch writable while others merge into it.
+  if (branch === at.branch) return null;
   const into = await api<unknown[]>(at, `/repos/${at.repo}/pulls?state=open&per_page=1&base=${encodeURIComponent(branch)}`);
   return into.length > 0 ? `open pull requests merge into ${branch}: writing it directly would merge without approval` : null;
 }

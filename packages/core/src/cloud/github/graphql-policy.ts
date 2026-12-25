@@ -30,8 +30,6 @@ const PLAIN = new Set([
   'createIssue',
   'createPullRequest',
   'deleteIssueComment',
-  'deletePullRequestReview',
-  'deletePullRequestReviewComment',
   // These two only cancel a merge that would happen later (§2.5).
   'dequeuePullRequest',
   'disablePullRequestAutoMerge',
@@ -49,12 +47,12 @@ const PLAIN = new Set([
   'unresolveReviewThread',
   'updateIssue',
   'updateIssueComment',
-  'updatePullRequest',
   'updatePullRequestReview',
   'updatePullRequestReviewComment',
 ]);
 
-const MERGE_INPUT = new Set(['pullRequestId', 'expectedHeadOid', 'mergeMethod', 'commitHeadline', 'commitBody', 'clientMutationId', 'authorEmail']);
+/** No commit message or author: the card shows neither, so GitHub writes them. */
+const MERGE_INPUT = new Set(['pullRequestId', 'expectedHeadOid', 'mergeMethod', 'clientMutationId']);
 
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
@@ -143,15 +141,25 @@ export function graphqlVerdict(body: unknown): GraphqlVerdict {
   const used = usedFragments(op, fragments);
   const roots: FieldNode[] = [];
   if (!used || !rootFields(op.selectionSet, fragments, new Set(), roots)) return no('a GraphQL fragment is missing, circular or too large');
-  const variables = isObject(body.variables) ? body.variables : {};
+  // What is judged and what is forwarded are one object: the declared variables, by their own
+  // names. It has no prototype, so a key like `__proto__` is a key and cannot answer for another.
+  const sent = isObject(body.variables) ? body.variables : {};
+  const variables = Object.create(null) as Record<string, unknown>;
+  for (const v of op.variableDefinitions ?? []) {
+    const name = v.variable.name.value;
+    if (Object.hasOwn(sent, name)) variables[name] = sent[name];
+  }
   const forward = { query: print({ kind: Kind.DOCUMENT, definitions: [op, ...used] }), variables, ...(wanted ? { operationName: wanted } : {}) };
   const fields = roots.map((f) => f.name.value);
   if (op.operation === 'query') return { ok: true, body: forward, fields, needs: [] };
 
   // Variables the request does not set take the operation's defaults, as GitHub would apply them.
-  const effective: Record<string, unknown> = {};
-  for (const v of op.variableDefinitions ?? []) if (v.defaultValue) effective[v.variable.name.value] = valueFromASTUntyped(v.defaultValue);
-  Object.assign(effective, variables);
+  const effective = Object.create(null) as Record<string, unknown>;
+  for (const v of op.variableDefinitions ?? []) {
+    const name = v.variable.name.value;
+    if (name in variables) effective[name] = variables[name];
+    else if (v.defaultValue) effective[name] = valueFromASTUntyped(v.defaultValue);
+  }
   const inputOf = (field: FieldNode): Record<string, unknown> | null => {
     const args = field.arguments ?? [];
     if (args.length !== 1 || args[0]!.name.value !== 'input') return null;
@@ -172,8 +180,15 @@ export function graphqlVerdict(body: unknown): GraphqlVerdict {
       case 'submitPullRequestReview':
         if (input.event === 'APPROVE') return no('a cloud agent does not approve pull requests', fields);
         break;
+      // Each can clear what a pending auto-merge waits for (conversations to resolve).
       case 'resolveReviewThread':
+      case 'deletePullRequestReview':
+      case 'deletePullRequestReviewComment':
         needs.push({ kind: 'no-auto-merge' });
+        break;
+      case 'updatePullRequest':
+        // An approval names the base it was for, and GitHub's merge cannot be held to it.
+        if (input.baseRefName != null) return no('a cloud agent does not change a pull request’s base: close it and open one against the other branch', fields);
         break;
       case 'updatePullRequestBranch':
         if (typeof input.pullRequestId !== 'string') return no('updatePullRequestBranch needs pullRequestId', fields);
@@ -181,8 +196,8 @@ export function graphqlVerdict(body: unknown): GraphqlVerdict {
         break;
       case 'mergePullRequest': {
         if (roots.length !== 1) return no('a merge is sent on its own, one per request', fields);
-        const extra = Object.keys(input).find((k) => input[k] !== undefined && !MERGE_INPUT.has(k));
-        if (extra) return no(`a merge may not set ${extra}`, fields);
+        const extra = Object.keys(input).find((k) => input[k] != null && !MERGE_INPUT.has(k));
+        if (extra) return no(`a merge may not set ${extra}: GitHub writes the merge commit`, fields);
         const { pullRequestId, expectedHeadOid, mergeMethod = 'MERGE' } = input;
         if (typeof pullRequestId !== 'string') return no('mergePullRequest needs pullRequestId', fields);
         if (typeof expectedHeadOid !== 'string' || !SHA_RE.test(expectedHeadOid)) return no('a merge must say which commit it merges: set expectedHeadOid (gh pr merge --match-head-commit <sha>)', fields);

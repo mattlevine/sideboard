@@ -1838,7 +1838,7 @@ The person decided on 2026-12-24 to take this design for GitHub in place of rele
 
 **How a request travels.**
 
-- The launch env's `GH_TOKEN` and `GITHUB_TOKEN` are an `sbx_secret_…` placeholder, good for one launch on one machine. Any GitHub-named or GitHub-shaped value in the project's vault keys is withheld, and a GitHub MCP server is not accepted for the cloud.
+- The launch env's `GH_TOKEN` and `GITHUB_TOKEN` are an `sbx_secret_…` placeholder, good for one launch on one machine. Any GitHub-named or GitHub-shaped value in the project's vault keys is withheld, and a GitHub MCP server is not accepted for the cloud. The host does not store a pushed key whose value is GitHub-shaped.
 - The egress proxy ends TLS for **every GitHub host**: `github.com`, `githubusercontent.com`, `githubcopilot.com`, `github.ai`, `ghcr.io`, `ghe.com` and all their subdomains, however the name is spelled (case, trailing dots). None is ever passed through. It uses a CA made at each start in uid `egress`, name-constrained to those domains, and signs one certificate per name. Each request goes over the pinned 8791 as `/inject/<host>/<path>`. On Sprites it goes the same way. The Fly GitHub connector is not used (§21). Plain HTTP to a GitHub host gets 403.
 - **Only the App's credential gets through.** On `github.com` and `api.github.com` the host replaces the placeholder with an installation token for **that one repository** (one hour, cached, never sent to a workspace). A request with any other credential gets 401: another authorization value, any cookie, or a token-shaped string in the URL, a header or a Basic pair. This matters because workspaces are to receive the person's `.env` files whole (§25.5 in draft PR #678), so a personal token can be there; if it got through, an agent could merge without the approval. A token is revoked when an App is removed or the cloud is locked.
 - The other GitHub hosts are **downloads only** (GET and HEAD, anonymous), except that the workspace repository's files on `raw.githubusercontent.com` and `codeload.github.com` use the App's token.
@@ -1850,11 +1850,16 @@ The person decided on 2026-12-24 to take this design for GitHub in place of rele
 - A write to any repository but the workspace's.
 - **Any direct push or content write to the default branch**, not only a delete or a force push. A push there is a merge without an approval. This is stricter than §2.5.
 - Deleting or force-pushing the default branch, and every tag, note or other non-branch ref, over git and over the API.
-- A push to a branch whose pull request has auto-merge on, and a write to a branch that open pull requests merge into but that is no pull request's head. Both would merge or change what a person is about to merge.
-- Approving or dismissing a review.
+- A push to a branch whose pull request has auto-merge on, and a write to a branch that open pull requests merge into, unless it is the workspace's own branch. Both would merge or change what a person is about to merge. A pull request of the agent's own from that branch does not lift this.
+- In the contents and refs APIs, a branch spelled `heads/…` or `refs/…`, which GitHub might read as another branch.
+- Changing a pull request's base (`base`, `baseRefName`). GitHub's merge call can be held to a head commit but not to a base, so an approval for one branch could otherwise land on another.
+- Approving or dismissing a review. While any pull request has auto-merge on: resolving a review thread, and deleting a review or review comment.
+- A merge that names its own commit title, message or author email. The approval card shows none of them, so GitHub writes the merge commit.
 - Releases, `merges`, workflow dispatches, repository settings, and any REST write or GraphQL mutation not on the allowlist (default deny).
 - Every merge route but the two immediate ones, each of which must carry the approved head.
 - A compressed push or request body, a signed push, a batched GraphQL request, and a path that is not plain.
+
+A GraphQL request is judged and forwarded from the same values: the parsed operation printed again, and only its declared variables, held in an object with no prototype.
 
 **The merge approval.** A merge call the proxy would allow raises a Needs you card (desktop and phone) with the repo, PR, base and head, and waits up to 10 minutes. The answer is device-signed over `{repo, pr, base, headSha, method, workspace, boot, expiresAt, nonce}` and spent once. After the answer the proxy reads the pull request again, then forwards with GitHub's own head precondition. A branch that needs a merge queue is refused.
 
@@ -1862,6 +1867,10 @@ The person decided on 2026-12-24 to take this design for GitHub in place of rele
 
 - What GitHub runs on its own is outside the proxy: a CI job with a write `GITHUB_TOKEN` that runs on a pushed branch, or a bot that merges on a comment or a label. **Turn on branch protection that requires a review.**
 - An issue or comment on the workspace's repository is a place to write data out (T4b).
+- **The merge commit's text is still the agent's to shape.** GitHub builds it from the pull request's title and body and the branch's commit messages, which the agent writes and can edit after the approval. A `[skip ci]` there reaches the default branch unseen.
+- **A base can still move by GitHub's own doing.** Deleting a branch after its pull request merged can retarget the pull requests that merge into it. Only the workspace's own branch could be deleted that way, in the moment between the last check and the merge.
+- The workspace's own branch stays writable while other pull requests merge into it. The lower branches of a stack of pull requests, other than that one, cannot be pushed once something merges into them.
+- A key named like a GitHub token whose value is not shaped like one is still stored on the host. It is never given to a workspace.
 - **The proxy sees only requests to GitHub's own names.** It cannot stop a personal token from being sent in a request body to a model API that runs tools on its side (a remote MCP server pointed at GitHub), to another allowlisted service that calls GitHub, to a name outside GitHub's domains that reaches GitHub's servers if the allowlist has one, or by an agent that gained root and went round the egress proxy. Keeping such tokens out of the workspace's files is the person's part; branch protection is the backstop.
 - Private GitHub Packages that need a personal token do not install, GitHub downloads are carried through the cloud host, and a tool with its own certificate store (Java) fails on these hosts.
 - A repository's Git LFS objects are on hosts that are not on the egress list yet.

@@ -469,6 +469,21 @@ describe('S4 check 14: only the two immediate merges, each with its head', () =>
     expect(env.refusals().at(-1)).toContain('merge queue');
   }, 60_000);
 
+  it('refuses a merge that names its own commit message or author, which the card does not show (SP check S4-14, fake github)', async () => {
+    const { env, rest, gql, approveLate } = await setup();
+    const pr = env.fake.openPr({ head: 'one' });
+    const sha = env.fake.sha('owner/repo', 'one')!;
+    await approveLate(pr.number, sha);
+    for (const extra of [{ commit_title: 'x [skip ci]' }, { commit_message: 'x' }]) {
+      expect(await rest(pr.number, { sha, ...extra })).toMatchObject({ status: 403, body: { message: expect.stringContaining('GitHub writes the merge commit') } });
+    }
+    for (const extra of [{ commitHeadline: 'x [skip ci]' }, { commitBody: 'x' }, { authorEmail: 'someone@example.com' }]) {
+      const res = await gql('mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } }', { input: { pullRequestId: `PR_${pr.number}`, expectedHeadOid: sha, ...extra } });
+      expect(res, Object.keys(extra)[0]).toMatchObject({ status: 403, body: { message: expect.stringContaining('GitHub writes the merge commit') } });
+    }
+    expect(reached(env)).toEqual([]);
+  }, 60_000);
+
   it('refuses a push, or an unblocking action, while auto-merge is on (SP check S4-14, fake github)', async () => {
     const { env, m, launch, gql } = await setup();
     const pr = env.fake.openPr({ head: 'one', autoMerge: true });
@@ -479,9 +494,101 @@ describe('S4 check 14: only the two immediate merges, each with its head', () =>
     expect(push.out).toContain('auto-merge is on');
     expect(env.fake.sha('owner/repo', 'one')).toBe(before);
     expect((await gql('mutation { resolveReviewThread(input: { threadId: "T" }) { clientMutationId } }')).status).toBe(403);
+    // Deleting a review or its comment can clear an unresolved conversation too.
+    const unblock = [
+      () => gql('mutation { deletePullRequestReviewComment(input: { id: "C" }) { clientMutationId } }'),
+      () => gql('mutation { deletePullRequestReview(input: { pullRequestReviewId: "R" }) { clientMutationId } }'),
+      () => m.request('DELETE', '/repos/owner/repo/pulls/comments/7', { token: launch.token }),
+      () => m.request('DELETE', `/repos/owner/repo/pulls/${pr.number}/reviews/7`, { token: launch.token }),
+    ];
+    for (const attempt of unblock) expect(await attempt()).toMatchObject({ status: 403, body: { message: expect.stringContaining('auto-merge is on') } });
     expect((await m.request('PUT', `/repos/owner/repo/pulls/${pr.number}/update-branch`, { token: launch.token })).status).toBe(403);
     pr.autoMerge = false;
     expect((await m.run(launch.env, join(env.dir, 'co'), 'git', 'push', '-q', 'origin', 'one')).code).toBe(0);
+    for (const attempt of unblock) expect((await attempt()).status).toBeLessThan(300);
+  }, 60_000);
+});
+
+describe('S4: what the proxy judges is what GitHub receives', () => {
+  const MERGE = 'mutation($oid: GitObjectID, $input: MergePullRequestInput) { mergePullRequest(input: { pullRequestId: "PR_1", expectedHeadOid: $oid }) { clientMutationId } }';
+
+  it('a __proto__ variable cannot stand in for the head of an approved merge, or hide an approving review (SP check S4-13, fake github)', async () => {
+    const { env, gql, approveLate } = await setup();
+    const pr = env.fake.openPr({ head: 'one' });
+    const sha = env.fake.sha('owner/repo', 'one')!;
+    await approveLate(pr.number, sha);
+    // A commit after the approval, pushed by someone else: GitHub must be given the approved head to refuse it.
+    env.hooks.beforeForward = async () => void env.fake.commit('owner/repo', 'one');
+    // As JSON.parse reads it, `__proto__` is a key like any other: GitHub sees no `$oid`.
+    const variables = JSON.parse(`{"__proto__":{"oid":"${sha}"}}`) as Record<string, unknown>;
+    const merge = await gql(MERGE, variables);
+    expect(merge).toMatchObject({ status: 403, body: { message: expect.stringContaining('which commit') } });
+    for (const [query, sent] of [
+      ['mutation($__proto__: PullRequestReviewEvent) { addPullRequestReview(input: { pullRequestId: "PR_1", event: $__proto__ }) { clientMutationId } }', '{"__proto__":"APPROVE"}'],
+      ['mutation($__proto__: PullRequestReviewEvent = APPROVE) { submitPullRequestReview(input: { pullRequestReviewId: "R", event: $__proto__ }) { clientMutationId } }', '{}'],
+      ['mutation($__proto__: SubmitPullRequestReviewInput!) { submitPullRequestReview(input: $__proto__) { clientMutationId } }', '{"__proto__":{"event":"APPROVE"}}'],
+    ] as const) {
+      expect(await gql(query, JSON.parse(sent) as Record<string, unknown>), query).toMatchObject({ status: 403, body: { message: expect.stringContaining('does not approve') } });
+    }
+    expect(reached(env)).toEqual([]);
+    expect(env.fake.merges).toEqual([]);
+    expect(env.refusals()).toHaveLength(4);
+  }, 60_000);
+
+  it('a PR’s base cannot be changed, so an approval for one branch cannot land on another (SP check S4-11, fake github)', async () => {
+    const { env, m, launch, answer, rest, gql } = await setup();
+    env.fake.commit('owner/repo', 'scratch');
+    const pr = env.fake.openPr({ head: 'one', base: 'scratch' });
+    const sha = env.fake.sha('owner/repo', 'one')!;
+    const main = env.fake.sha('owner/repo', 'main');
+    const retarget = () => [
+      m.request('PATCH', `/repos/owner/repo/pulls/${pr.number}`, { token: launch.token, body: { base: 'main' } }),
+      gql('mutation($id: ID!) { updatePullRequest(input: { pullRequestId: $id, baseRefName: "main" }) { clientMutationId } }', { id: `PR_${pr.number}` }),
+      gql('mutation($input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { clientMutationId } }', { input: { pullRequestId: `PR_${pr.number}`, baseRefName: 'main' } }),
+    ];
+    // Between the proxy's last look at the PR and the merge it sends.
+    let between: number[] = [];
+    env.hooks.beforeForward = async () => void (between = (await Promise.all(retarget())).map((r) => r.status));
+    const held = rest(pr.number, { sha });
+    await answer(pr.number);
+    expect((await held).status).toBe(200);
+    expect(between).toEqual([403, 403, 403]);
+    expect(pr.base).toBe('scratch');
+    expect(env.fake.sha('owner/repo', 'main')).toBe(main);
+    // Anything else about the PR may still change.
+    expect((await m.request('PATCH', `/repos/owner/repo/pulls/${pr.number}`, { token: launch.token, body: { title: 'new' } })).status).toBeLessThan(300);
+    expect((await gql('mutation($input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { clientMutationId } }', { input: { pullRequestId: `PR_${pr.number}`, body: 'new' } })).status).toBe(200);
+  }, 60_000);
+
+  it('the contents API takes a branch by its name only, not another spelling of the default branch (SP check S4-4, fake github)', async () => {
+    const { env, m, launch } = await setup();
+    for (const branch of ['refs/heads/main', 'heads/main', 'Refs/Heads/main', 'refs/heads/feature', 'refs/tags/v1']) {
+      for (const method of ['PUT', 'DELETE']) {
+        const res = await m.request(method, '/repos/owner/repo/contents/a.txt', { token: launch.token, body: { message: 'm', content: 'aGk=', sha: 'x', branch } });
+        expect(res.status, `${method} ${branch}`).toBe(403);
+      }
+    }
+    expect((await m.request('DELETE', '/repos/owner/repo/git/refs/heads/refs/heads/main', { token: launch.token })).status).toBe(403);
+    expect((await m.request('POST', '/repos/owner/repo/git/refs', { token: launch.token, body: { ref: 'refs/heads/heads/main', sha: 'x' } })).status).toBe(403);
+    expect(env.fake.requests.filter((r) => r.method !== 'GET' && r.path.startsWith('/repos/'))).toEqual([]);
+  }, 60_000);
+
+  it('a branch other PRs merge into stays refused after the agent opens its own PR from it (SP check S4-4, fake github)', async () => {
+    const { env, m, launch } = await setup();
+    env.fake.commit('owner/repo', 'release');
+    env.fake.openPr({ head: 'fix', base: 'release' });
+    const before = env.fake.sha('owner/repo', 'release');
+    const opened = await m.request('POST', '/repos/owner/repo/pulls', { token: launch.token, body: { head: 'release', base: 'main', title: 'mine' } });
+    expect(opened.status).toBe(201);
+    expect((await m.run(launch.env, env.dir, 'git', 'clone', '-q', '-b', 'release', 'https://github.com/owner/repo.git', 'co')).code).toBe(0);
+    for (const command of ['git commit -q --allow-empty -m x && git push origin release', 'git push --force origin HEAD~2:release', 'git push origin :release']) {
+      const res = await m.run(launch.env, join(env.dir, 'co'), 'sh', '-c', command);
+      expect(res.code, command).not.toBe(0);
+      expect(res.out, command).toContain('pull requests merge into release');
+    }
+    const contents = await m.request('PUT', '/repos/owner/repo/contents/a.txt', { token: launch.token, body: { message: 'm', content: 'aGk=', branch: 'release' } });
+    expect(contents).toMatchObject({ status: 403, body: { message: expect.stringContaining('merge into release') } });
+    expect(env.fake.sha('owner/repo', 'release')).toBe(before);
   }, 60_000);
 });
 
@@ -498,7 +605,14 @@ describe('S4: no GitHub credential of the person’s reaches a workspace', () =>
     const tokens = [`ghp_${secret()}`, `github_pat_${secret()}`, `gho_${secret()}`];
     const item = (name: string, value: string): PushItem => ({ id: `env:/repo/a:${name}`, project: '/repo/a', name, kind: 'env', version: 1, value, cloudOnly: true, cloudOnlyConfirmed: true });
     const other = canary();
-    env = await startGithubEnv({ items: [item('GH_TOKEN', tokens[0]!), item('REGISTRY_AUTH', tokens[1]!), item('UPSTREAM', `https://x-access-token:${tokens[2]}@github.com/owner/repo.git`), item('OTHER_KEY', other)] });
+    const theirs = [item('GH_TOKEN', tokens[0]!), item('REGISTRY_AUTH', tokens[1]!), item('UPSTREAM', `https://x-access-token:${tokens[2]}@github.com/owner/repo.git`)];
+    env = await startGithubEnv({ items: [...theirs, item('OTHER_KEY', other)] });
+    // The host does not keep a GitHub token it is sent.
+    const vault = env.stack.host.store.vault();
+    expect(vault.items.map((i) => i.name)).toEqual(['OTHER_KEY']);
+    expect(env.audits('push-refused').map((a) => a.data.reason)).toEqual(theirs.map(() => expect.stringContaining('never sent to the cloud')));
+    // One already in the vault is withheld from every launch all the same.
+    env.stack.host.store.saveVault({ ...vault, items: [...vault.items, ...theirs] });
     const m = await env.machine({ clone: true, harness: (prompt) => ['/bin/sh', '-c', prompt] });
     m.machine.start();
     const checkout = join(m.machine.dir, 'checkout');

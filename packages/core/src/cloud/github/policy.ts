@@ -155,8 +155,9 @@ const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typ
 /** `PUT …/pulls/{n}/merge`: the immediate merge, which must carry GitHub's own head precondition. */
 function restMerge(pr: number, body: unknown): Verdict {
   if (!isObject(body)) return refuse('a merge must say which commit it merges: send {"sha": "<head commit>"}');
-  const extra = Object.keys(body).find((k) => !['sha', 'merge_method', 'commit_title', 'commit_message'].includes(k));
-  if (extra) return refuse(`a merge may not set ${extra}`);
+  // No commit message: the card does not show it, so GitHub writes it.
+  const extra = Object.keys(body).find((k) => k !== 'sha' && k !== 'merge_method');
+  if (extra) return refuse(`a merge may not set ${extra}: GitHub writes the merge commit`);
   const { sha, merge_method: method = 'merge' } = body;
   if (typeof sha !== 'string' || !SHA_RE.test(sha)) return refuse('a merge must say which commit it merges: send "sha" with the PR’s head commit (gh pr merge --match-head-commit <sha>)');
   if (method !== 'merge' && method !== 'squash' && method !== 'rebase') return refuse('unknown merge_method');
@@ -171,13 +172,21 @@ export function restWriteVerdict(method: string, tail: string[], body: unknown):
   const [a, b, c, d, e] = tail;
   const n = tail.length;
   const b2 = isObject(body) ? body : {};
-  const branchWrite = (branch: unknown) => (typeof branch === 'string' && branchOfRef(`refs/heads/${branch}`) ? needs({ kind: 'branch-write', branch }) : refuse('name a branch other than the default branch'));
+  const branchWrite = (branch: unknown) => {
+    if (typeof branch !== 'string' || !branchOfRef(`refs/heads/${branch}`)) return refuse('name a branch other than the default branch');
+    // GitHub may read `heads/main` or `refs/heads/main` as main itself, so only a branch's name is taken.
+    if (/^(refs|heads)\//i.test(branch)) return refuse(`name the branch without ${branch.slice(0, branch.indexOf('/') + 1)}`);
+    return needs({ kind: 'branch-write', branch });
+  };
 
   if (a === 'pulls') {
     if (n === 1 && method === 'POST') return ALLOW;
     const pr = num(b);
     if (pr !== null) {
-      if (n === 2 && method === 'PATCH') return ALLOW;
+      if (n === 2 && method === 'PATCH') {
+        // An approval names the base it was for, and GitHub's merge cannot be held to it.
+        return Object.hasOwn(b2, 'base') ? refuse('a cloud agent does not change a pull request’s base: close it and open one against the other branch') : ALLOW;
+      }
       if (c === 'merge' && n === 3 && method === 'PUT') return restMerge(pr, body);
       if (c === 'update-branch' && n === 3 && method === 'PUT') return needs({ kind: 'pr-head-write', pr, prNodeId: null });
       if (c === 'requested_reviewers' && n === 3 && (method === 'POST' || method === 'DELETE')) return ALLOW;
@@ -187,12 +196,15 @@ export function restWriteVerdict(method: string, tail: string[], body: unknown):
         // An approving review can be what a pending auto-merge waits for: a merge nobody signed.
         if (String(b2.event ?? '').toUpperCase() === 'APPROVE') return refuse('a cloud agent does not approve pull requests');
         if (n === 3 && method === 'POST') return ALLOW;
-        if (n === 4 && num(d) !== null && (method === 'PUT' || method === 'DELETE')) return ALLOW;
+        if (n === 4 && num(d) !== null && method === 'PUT') return ALLOW;
+        if (n === 4 && num(d) !== null && method === 'DELETE') return needs({ kind: 'no-auto-merge' });
         if (n === 5 && num(d) !== null && e === 'events' && method === 'POST') return ALLOW;
       }
     }
     if (b === 'comments' && num(c) !== null) {
-      if (n === 3 && (method === 'PATCH' || method === 'DELETE')) return ALLOW;
+      if (n === 3 && method === 'PATCH') return ALLOW;
+      // Deleting one can clear what a pending auto-merge waits for.
+      if (n === 3 && method === 'DELETE') return needs({ kind: 'no-auto-merge' });
       if (d === 'reactions' && ((n === 4 && method === 'POST') || (n === 5 && method === 'DELETE'))) return ALLOW;
     }
   }

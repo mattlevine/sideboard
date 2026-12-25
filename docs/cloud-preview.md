@@ -87,6 +87,9 @@ Each App's private key is made for your cloud host and stays there. A workspace 
 - Push to the default branch, delete or force-push it, or push a tag.
 - Merge without you. A merge shows in **Needs you** on this Mac and your phone, with the repo, PR and commit. **Approve merge** covers that PR at that commit, once. After 10 minutes, or a new commit, it asks again.
 - Turn on auto-merge or join a merge queue. Merge those yourself on GitHub.
+- Change which branch a pull request merges into. It closes the pull request and opens another.
+- Write the merge commit's title, message or author. GitHub writes them from the pull request and its commits.
+- Push to a branch that other pull requests merge into, unless it is the branch the workspace was made on.
 - Change `.github/workflows/`, approve a review, or publish a release.
 
 A public repo reads without the App. Cloning a private repo, and any push, needs it.

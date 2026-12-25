@@ -124,9 +124,10 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
 
   const view = (pr: FakePr) => ({ number: pr.number, title: pr.title, state: pr.state, merged: pr.merged, auto_merge: pr.autoMerge ? { merge_method: 'merge' } : null, base: { ref: pr.base }, head: { ref: pr.head, sha: sha(pr.repo, pr.head), repo: { full_name: pr.repo } } });
 
-  const merge = (pr: FakePr, expected: string, via: 'rest' | 'graphql'): boolean => {
+  /** As on GitHub, the head is checked only when the call names one. */
+  const merge = (pr: FakePr, expected: string | null | undefined, via: 'rest' | 'graphql'): boolean => {
     const head = sha(pr.repo, pr.head)!;
-    if (head !== expected) return false;
+    if (expected != null && head !== expected) return false;
     git(bare(pr.repo), 'update-ref', `refs/heads/${pr.base}`, head);
     pr.merged = true;
     pr.state = 'closed';
@@ -138,7 +139,14 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
     const doc = parse(payload.query);
     const op = doc.definitions.find((d): d is OperationDefinitionNode => d.kind === Kind.OPERATION_DEFINITION)!;
     const field = op.selectionSet.selections[0] as FieldNode;
-    const args = Object.fromEntries((field.arguments ?? []).map((a) => [a.name.value, valueFromASTUntyped(a.value, payload.variables)])) as Record<string, any>;
+    // As GitHub does: only declared variables, read by their own names, else their defaults.
+    const variables = Object.create(null) as Record<string, unknown>;
+    for (const v of op.variableDefinitions ?? []) {
+      const name = v.variable.name.value;
+      if (payload.variables && Object.hasOwn(payload.variables, name)) variables[name] = payload.variables[name];
+      else if (v.defaultValue) variables[name] = valueFromASTUntyped(v.defaultValue);
+    }
+    const args = Object.fromEntries((field.arguments ?? []).map((a) => [a.name.value, valueFromASTUntyped(a.value, variables)])) as Record<string, any>;
     const byNode = (id: unknown) => prs.find((p) => `PR_${p.number}` === id);
     if (field.name.value === 'node') {
       const pr = byNode(args.id);
@@ -151,6 +159,10 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
       const pr = byNode(args.input.pullRequestId);
       if (!pr || pr.repo !== repo || !merge(pr, args.input.expectedHeadOid, 'graphql')) return send(res, 200, { data: { mergePullRequest: null }, errors: [{ message: 'Head branch was modified. Review and try the merge again.' }] });
       return send(res, 200, { data: { mergePullRequest: { pullRequest: { number: pr.number, merged: true } } } });
+    }
+    if (field.name.value === 'updatePullRequest') {
+      const pr = byNode(args.input.pullRequestId);
+      if (pr && args.input.baseRefName) pr.base = args.input.baseRefName;
     }
     return send(res, 200, { data: { [field.name.value]: { ok: true } } });
   };
@@ -269,6 +281,10 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
         const pr = prs.find((x) => x.repo === repo && x.number === Number(p![1]));
         if (!pr) return send(res, 404, { message: 'Not Found' });
         if (!p[2] && req.method === 'GET') return send(res, 200, view(pr));
+        if (!p[2] && req.method === 'PATCH') {
+          if (json().base) pr.base = json().base;
+          return send(res, 200, view(pr));
+        }
         if (p[2] && req.method === 'PUT') {
           return merge(pr, json().sha, 'rest') ? send(res, 200, { merged: true, sha: sha(repo, pr.base) }) : send(res, 409, { message: 'Head branch was modified. Review and try the merge again.' });
         }
