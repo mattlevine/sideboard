@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import type { HostToWorkspace } from '../workspace/wire.js';
+import { deviceEntries } from '../workspace/device-trust.js';
 import { toB64url } from '../encoding.js';
 import { bootstrapKeyPair, type SigningKeyPair } from '../keys.js';
 import { CloudHostSession, type HostFeatures } from '../channel.js';
@@ -120,7 +122,7 @@ export class CloudHost implements HostOpContext {
     const store = opts.store;
     this.journalPageMs = opts.journalPageMs ?? 250;
     this.journal = new HostJournal(store.dir, this.now);
-    this.features = opts.features === undefined ? { proto: 1, journal: 1, logKinds: [...KNOWN_LOG_KINDS], connector: true } : opts.features;
+    this.features = opts.features === undefined ? { proto: 1, journal: 2, logKinds: [...KNOWN_LOG_KINDS], connector: true } : opts.features;
     this.identity = store.identity();
     this.locked = store.locked();
     this.machines = new MachineRegistry(store.dir);
@@ -339,6 +341,12 @@ export class CloudHost implements HostOpContext {
     if (forwardToRelay) this.link?.send({ type: 'cloud_log_append', entries: added });
     applyEffects(this, prior);
     return added.map((e) => e.id);
+  }
+
+  /** F2: what a workspace needs to check a signed answer itself (device-trust.ts). */
+  sendDevices(conn?: { send(msg: HostToWorkspace): void } | null): void {
+    const message: HostToWorkspace = { type: 'devices', bootstrap: [...this.bootstrap], entries: deviceEntries(this.logEntries, this.committed) };
+    for (const to of conn ? [conn] : this.router.connectedMachines().map((id) => this.router.control(id))) to?.send(message);
   }
 
   /** Recompute after the committed set changed (an owner-bound the host already stored became committed). */

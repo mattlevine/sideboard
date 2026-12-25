@@ -2,6 +2,7 @@ import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, 
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { sha256B64url, toB64url, utf8 } from '../encoding.js';
+import type { TurnAsk } from '../turn-ask.js';
 import type { ThreadMessage } from '../../types/thread.js';
 import type { WorkspaceEvent } from './wire.js';
 
@@ -40,8 +41,25 @@ export type Chat = {
   queue: QueuedSend[];
   createdAt: number;
 };
-/** A question this workspace waits on (§18.4): the first valid answer wins, committed with its receipt. */
-export type WorkspaceAsk = { askId: string; chatId: string; header: string; options: string[]; state: 'open' | 'answered'; answer?: string; by?: string; at: number; answeredAt?: number };
+/**
+ * A question this workspace waits on (§18.4): the first valid answer wins, committed with its receipt.
+ * `from`, `closes`: ask-desk.ts. `nonce`: the signed answer's. `withdrawn`: taken back, never answered.
+ */
+export type WorkspaceAsk = {
+  askId: string;
+  chatId: string;
+  header: string;
+  options: string[];
+  content: TurnAsk;
+  from: 'turn' | 'host';
+  closes: 'turn' | 'answer';
+  state: 'open' | 'answered' | 'withdrawn';
+  answer?: string;
+  by?: string;
+  nonce?: string;
+  at: number;
+  answeredAt?: number;
+};
 
 export type WsReceipt = { opId: string; fp: string; owner: string; state: 'accepted' | 'applied' | 'refused' | 'forwarded' | 'unknown'; outcome?: Record<string, unknown>; at: number };
 

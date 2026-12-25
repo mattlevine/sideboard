@@ -151,7 +151,7 @@ go();
 
 /** A stand-in process for the workspace host: the same output, on the same cue. `output` gives the nth turn's own lines. */
 function fakeSpawner(agent: Agent, hold: boolean, output: (n: number) => string[] = () => OUTPUT[agent].lines) {
-  const spawned: { argv: string[]; finish(): void; say(some: number): void }[] = [];
+  const spawned: { argv: string[]; prompt?: string; finish(): void; say(some: number): void }[] = [];
   const spawner: AgentSpawner = {
     spawn: (spec) => {
       const stdout = new PassThrough();
@@ -172,9 +172,12 @@ function fakeSpawner(agent: Agent, hold: boolean, output: (n: number) => string[
         stdout.write(`${lines.slice(said, some).join('\n')}\n`);
         said = some;
       };
-      spawned.push({ argv: spec.argv, finish, say });
+      const started: (typeof spawned)[number] = { argv: spec.argv, finish, say };
+      spawned.push(started);
       if (!hold) finish();
-      return { stdout, stderr, exit, kill: () => end('', null) };
+      // A cloud Claude turn gets its prompt as the first message on its permission channel, not on the command line.
+      const write = (text: string) => void (started.prompt ??= (JSON.parse(text) as { message: { content: string } }).message.content);
+      return { stdout, stderr, exit, kill: () => end('', null), ...(spec.duplex ? { write, endInput: () => {} } : {}) };
     },
     killAll: async () => {},
   };
@@ -196,7 +199,7 @@ async function cloudChat(agent: Agent, autonomy: Autonomy = 'default', hold = fa
 const recordPath = (m: TestMachine) => join(m.dir, 'store', 'app', 'threads', 'c.json');
 const record = (m: TestMachine) => JSON.parse(readFileSync(recordPath(m), 'utf8')) as Thread;
 
-function cloudDriver(client: CloudClient, m: TestMachine, spawned: { argv: string[]; finish(): void }[]): Chat {
+function cloudDriver(client: CloudClient, m: TestMachine, spawned: { argv: string[]; prompt?: string; finish(): void }[]): Chat {
   return {
     send: async (text) => {
       const sent = await workspaceOp(client, m.workspaceId, 'send', { chatId: 'c', text });
@@ -208,7 +211,8 @@ function cloudDriver(client: CloudClient, m: TestMachine, spawned: { argv: strin
       expect(stopped.view).toBe('applied');
     },
     finish: () => spawned.at(-1)!.finish(),
-    argv: () => spawned.map((s) => s.argv.slice(1)),
+    // In the Mac's shape: the prompt right after `-p`.
+    argv: () => spawned.map((s) => s.argv.slice(1)).map((argv, i) => (spawned[i]!.prompt === undefined ? argv : argv.toSpliced(argv.indexOf('-p') + 1, 0, spawned[i]!.prompt!))),
     thread: () => (existsSync(recordPath(m)) ? record(m) : ({ queue: [], messages: [], status: 'idle' } as unknown as Thread)),
   };
 }

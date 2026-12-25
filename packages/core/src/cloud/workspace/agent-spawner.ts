@@ -1,9 +1,18 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import type { Readable } from 'node:stream';
+import type { Readable, Writable } from 'node:stream';
 
-export type AgentProcess = { stdout: Readable; stderr: Readable; exit: Promise<number | null>; kill(signal?: NodeJS.Signals): void };
+export type AgentProcess = {
+  stdout: Readable;
+  stderr: Readable;
+  exit: Promise<number | null>;
+  kill(signal?: NodeJS.Signals): void;
+  /** `duplex` only: its stdin stays open. */
+  write?(text: string): void;
+  endInput?(): void;
+};
 
-export type AgentSpawnSpec = { argv: string[]; env: Record<string, string>; cwd: string; stdin?: string };
+/** `duplex`: stdin stays open for the process's permission channel (claude-control.ts), after any `stdin`. */
+export type AgentSpawnSpec = { argv: string[]; env: Record<string, string>; cwd: string; stdin?: string; duplex?: boolean };
 
 /** How the host starts processes as uid `agent`. The image uses sudo to a fixed helper; tests spawn directly. */
 export interface AgentSpawner {
@@ -15,15 +24,25 @@ export interface AgentSpawner {
 /** As on the Mac: a harness that ignores SIGTERM is killed this long after it. */
 export const KILL_ESCALATE_MS = 5_000;
 
+/** The open input of a `duplex` process. */
+export function inputOf(stdin: Writable): Required<Pick<AgentProcess, 'write' | 'endInput'>> {
+  return {
+    write: (text) => void (stdin.writableEnded || stdin.write(text)),
+    endInput: () => void (stdin.writableEnded || stdin.end()),
+  };
+}
+
 /** Spawn as the current user. Tests, and local development of the workspace host. */
 export class DirectSpawner implements AgentSpawner {
   private readonly live = new Set<ChildProcess>();
 
   spawn(spec: AgentSpawnSpec): AgentProcess {
-    const child = spawn(spec.argv[0]!, spec.argv.slice(1), { cwd: spec.cwd, env: spec.env, stdio: [spec.stdin != null ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached: true });
-    if (spec.stdin != null) {
+    const piped = spec.stdin != null || spec.duplex === true;
+    const child = spawn(spec.argv[0]!, spec.argv.slice(1), { cwd: spec.cwd, env: spec.env, stdio: [piped ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached: true });
+    if (piped) {
       child.stdin!.on('error', () => {});
-      child.stdin!.end(spec.stdin);
+      if (spec.duplex) child.stdin!.write(spec.stdin ?? '');
+      else child.stdin!.end(spec.stdin);
     }
     this.live.add(child);
     const exit = new Promise<number | null>((resolve) => {
@@ -47,6 +66,7 @@ export class DirectSpawner implements AgentSpawner {
       stdout: child.stdout!,
       stderr: child.stderr!,
       exit,
+      ...(spec.duplex ? inputOf(child.stdin!) : {}),
       kill: (signal = 'SIGTERM') => {
         signalGroup(signal);
         if (signal !== 'SIGTERM') return;

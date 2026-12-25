@@ -102,6 +102,10 @@ const ASKS: { [K in ApprovalKind]: { ask: ApprovalAsk<K>; alt: ApprovalFields[K]
     ask: { kind: 'mcp-write', askId: 'ask-6', serverId: 'github', tool: 'create_issue', argsSha256: h('{"title":"x"}'), workspace: 'ws-1', launch: 'launch-1' },
     alt: { serverId: 'linear', tool: 'delete_issue', argsSha256: h('{"title":"y"}'), workspace: 'ws-2', launch: 'launch-2' },
   },
+  'turn-ask': {
+    ask: { kind: 'turn-ask', askId: 'q_1', workspace: 'ws-1', chat: 'main', askSha256: h('ask'), answerSha256: h('answer') },
+    alt: { workspace: 'ws-2', chat: 'other', askSha256: h('another ask'), answerSha256: h('another answer') },
+  },
 };
 
 function answer(w: World, ask: ApprovalAsk, decision: ApprovalDecision = 'allow', secretKey = w.phone.secretKey): SignedApproval {

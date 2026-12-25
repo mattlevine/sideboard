@@ -33,6 +33,8 @@ export type ClientMode = 'enrolled' | 'owner';
  * by the signed transcript, so a relay that strips or edits them breaks the
  * signature. A host adds `features` only when the hello carried `caps`, so an
  * older client's transcript (and its signature check) is unchanged.
+ * Journal 2: a turn's entries carry the chat's Plan mode, and a `send` with
+ * `planMode` is honoured by the workspaces this host builds.
  */
 export type ClientCaps = { proto: number; ops: string[]; approvalKinds: string[]; logKinds: string[]; journal: number };
 export type HostFeatures = { proto: number; journal: number; logKinds: string[]; connector: boolean };

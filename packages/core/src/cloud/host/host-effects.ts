@@ -56,6 +56,8 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
     for (const c of goneConnectors) host.audit('secret-revoked', { id: c.id, name: c.name, project: c.project, version: 1 });
     if (goneConnectors.length > 0) host.workspaceHooks?.revoked(goneConnectors.map((c) => ({ project: c.project, name: c.name })));
   }
+  // F2: running workspaces learn of a device added or removed at once.
+  if (!host.locked && !opts.boot) host.sendDevices();
   // S3b (§17.5): every revoke-connector is marked in the connector's store and fsynced here, before
   // the log-ack that follows this merge is signed; in-flight calls of that grant answer 401.
   host.connector?.applyLog();

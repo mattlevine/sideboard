@@ -6,6 +6,8 @@ import { revokeState, type LockResult, type RevokeState } from './client-state.j
 import { CloudClient, CloudClientError } from './cloud-client.js';
 import { enqueue, MemorySecretSource, QueuedError, RestrictedError, sendOp, unsavedOp } from './client-outbox.js';
 import { makeApproval, signApproval, type ApprovalAsk, type ApprovalDecision } from '../approvals.js';
+import type { TurnAnswer } from '../turn-ask.js';
+import { signedAnswer } from './client-answer.js';
 import { parseCloudMcpPolicyChange, type CloudMcpPolicyChange } from '../mcp-item.js';
 import type { CloudHarnessId } from '../harnesses.js';
 import type { OpView, SecretRef } from './client-state.js';
@@ -429,7 +431,13 @@ export async function keepArchiveCopy(
   }
 }
 
-/** Answer a cloud workspace's question: the first valid answer wins at the workspace (§18.4). */
-export function answerWorkspaceAsk(client: CloudClient, workspaceId: string, chatId: string, askId: string, answer: string): ReturnType<typeof workspaceOp> {
-  return workspaceOp(client, workspaceId, 'answer', { chatId, askId, answer });
+/**
+ * Answer what a cloud turn asked (F2). The answer is signed here, by this
+ * device's key, over the ask as this device shows it and the answer itself:
+ * the workspace takes no other. `answer` is a tapped choice or typed text, or
+ * a whole answer for several questions or a note.
+ */
+export async function answerWorkspaceAsk(client: CloudClient, workspaceId: string, chatId: string, askId: string, answer: string | TurnAnswer): ReturnType<typeof workspaceOp> {
+  const payload = await signedAnswer(client, workspaceId, chatId, askId, answer);
+  return workspaceOp(client, workspaceId, 'answer', payload);
 }

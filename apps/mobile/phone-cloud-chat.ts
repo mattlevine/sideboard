@@ -2,6 +2,7 @@ import { OP_RETRY_MS, type CloudClientState } from '../../packages/core/src/clou
 import type { MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
 import { questionBinding, type QueuedItem, type QueuedState } from '../../packages/core/src/cloud/queued-wire';
 import type { CloudRow } from '../../packages/core/src/cloud/workspace-rows';
+import type { TurnAsk } from '../../packages/core/src/cloud/turn-ask';
 import { latestPendingPlanQuestions, type PendingPlanQuestions } from '../../packages/core/src/plan/ask-user';
 
 /**
@@ -123,13 +124,20 @@ export function phoneStopNote(reason: string | undefined): string {
   return /owner-offline|did not wake|disconnected/.test(reason ?? '') ? 'Nothing is running: the workspace is stopped.' : 'Stop was not confirmed. Tap it again if it is still working.';
 }
 
-export type PhoneCloudAsk = { askId: string; header: string; options: string[] };
+/** `content`: set when the header and the one-tap choices do not say all of it. */
+export type PhoneCloudAsk = { askId: string; header: string; options: string[]; content?: TurnAsk };
+
+function saysMore(ask: TurnAsk): boolean {
+  if (ask.kind !== 'question') return true;
+  const [q, ...rest] = ask.questions;
+  return rest.length > 0 || Boolean(q!.multiSelect) || q!.question.length > 200 || q!.options.some((o) => o.description);
+}
 
 export function phoneCloudAsks(row: CloudRow | undefined, chatId: string): PhoneCloudAsk[] {
   return Object.values(row?.asks ?? {})
     .filter((a) => a.chatId === chatId && !a.resolvedBy)
     .sort((a, b) => a.at - b.at)
-    .map(({ askId, header, options }) => ({ askId, header, options }));
+    .map(({ askId, header, options, content }) => ({ askId, header, options, ...(content && saysMore(content) ? { content } : {}) }));
 }
 
 /** The turn Stop would end, or null. */

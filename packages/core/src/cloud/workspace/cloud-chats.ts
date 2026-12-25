@@ -6,11 +6,13 @@ import { withAppDataDir } from '../../store/paths.js';
 import { appendMessage, createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
 import type { AgentEvent, MessagePart, OrchestratorEvent, Thread, ThreadMessage } from '../../types/thread.js';
 import { envPlacer } from '../env-files/place.js';
+import type { AskDesk } from './ask-desk.js';
 import { spawnCloudTurn, type CloudSpawnDeps } from './cloud-spawn.js';
 import { cloudAutonomy } from './harness-launch.js';
 import { CLOUD_HARNESSES, isCloudHarnessId } from '../harnesses.js';
 import { ReplyLog } from './reply-log.js';
 import { transcriptPage, type TranscriptPage } from './transcript-page.js';
+import { CloudTurnTools } from './turn-tools.js';
 
 /**
  * A cloud workspace's chats on core's thread runner
@@ -25,6 +27,8 @@ export type CloudChatsOptions = {
   /** The host's store folder; the thread records go in `app/` under it. */
   dir: string;
   spawn: CloudSpawnDeps;
+  /** F2: the asks a turn may raise (ask-desk.ts). */
+  desk: AskDesk;
   onTurnStarted(chatId: string, prompt: string): void;
   onTurnFinished(chatId: string, exitCode: number | null, stopped: boolean): void;
 };
@@ -45,12 +49,18 @@ export class CloudChats {
   private readonly live = new Map<string, MessagePart[]>();
   /** The same on the volume, for a machine that stops mid-turn. */
   private readonly replies: ReplyLog;
+  private readonly tools: CloudTurnTools;
 
   constructor(private readonly opts: CloudChatsOptions) {
     this.appData = join(opts.dir, 'app');
     this.replies = new ReplyLog(join(this.appData, 'replies'));
     // Set on the object, not a copy: its `harness` is read at each launch.
     opts.spawn.placeEnvFiles ??= envPlacer({ spawner: opts.spawn.spawner, checkoutDir: opts.spawn.checkoutDir, storeDir: opts.dir, path: opts.spawn.baseEnv.PATH ?? '/usr/local/bin:/usr/bin:/bin' });
+    this.tools = new CloudTurnTools({
+      desk: opts.desk,
+      thread: (chatId) => this.scope(() => readThread(chatId)),
+      leavePlanMode: (chatId) => this.setPlanMode(chatId, false),
+    });
     this.orchestrator = new Orchestrator({
       // A workspace holds one person's chats: a message waits for no other chat's turn, as theirs does on the Mac.
       maxConcurrent: Number.MAX_SAFE_INTEGER,
@@ -61,7 +71,7 @@ export class CloudChats {
             if (!opts.spawn.dead() && inReply(event)) this.replies.append(thread.id, event);
             onEvent(event);
           };
-          return spawnCloudTurn(opts.spawn, thread, input, logged, stopped);
+          return spawnCloudTurn(opts.spawn, thread, input, logged, stopped, this.tools);
         },
       },
     });
@@ -133,6 +143,23 @@ export class CloudChats {
   /** Once the cloud host answers: queues not parked by a stop start again, as after a restart of the Mac app. */
   resume(): void {
     this.scope(() => this.orchestrator.adoptPersistedQueues());
+  }
+
+  planMode(chatId: string): boolean {
+    return this.scope(() => Boolean(readThread(chatId)?.planMode));
+  }
+
+  /** The chat's Plan mode, as the composer's switch sets it on the Mac. */
+  setPlanMode(chatId: string, planMode: boolean, title = ''): void {
+    this.scope(() => {
+      if (planMode) this.ensure(chatId, title);
+      if (readThread(chatId) && Boolean(readThread(chatId)!.planMode) !== planMode) updateThread(chatId, { planMode });
+    });
+  }
+
+  /** Once, when the workspace host stops. */
+  async close(): Promise<void> {
+    await this.tools.stop();
   }
 
   /** Queue a message behind the running turn, or start one. */

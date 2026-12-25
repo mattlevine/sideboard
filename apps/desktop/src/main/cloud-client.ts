@@ -1,5 +1,5 @@
 import { ipcMain, Notification, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -96,13 +96,13 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('lockMyCloud', () => (agent ? agent.lockMyCloud() : null));
   ipcMain.handle('listCloudRows', () => agent?.cloudRows() ?? []);
   ipcMain.handle('answerCloudAsk', (_e, ws: unknown, chat: unknown, ask: unknown, answer: unknown) =>
-    agent ? agent.answerCloudAsk(String(ws), String(chat), String(ask), String(answer)) : { ok: false, reason: 'No cloud host on this Mac.' },
+    agent ? agent.answerCloudAsk(String(ws), String(chat), String(ask), answer && typeof answer === 'object' ? (answer as TurnAnswer) : String(answer)) : { ok: false, reason: 'No cloud host on this Mac.' },
   );
   ipcMain.handle('decideCloudQueued', (_e, id: unknown, send: unknown) =>
     agent ? agent.mirror.queue.decide(String(id), send === true) : { ok: false, message: 'No cloud host on this Mac.' },
   );
   ipcMain.handle('confirmCloudOnly', (_e, ids: unknown) => (agent ? agent.confirmCloudOnly(strings(ids)) : []));
-  ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown; prompt?: unknown; agent?: unknown; acpHarness?: unknown; attachments?: unknown; autonomy?: unknown }) => {
+  ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown; prompt?: unknown; agent?: unknown; acpHarness?: unknown; attachments?: unknown; autonomy?: unknown; planMode?: unknown }) => {
     const sourceType = input?.sourceType === 'pr' || input?.sourceType === 'ticket' ? input.sourceType : 'branch';
     return createCloudFromDraft(
       {
@@ -111,6 +111,7 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
         ...(typeof input?.acpHarness === 'string' ? { acpHarness: input.acpHarness } : {}),
         attachments: typeof input?.attachments === 'number' ? input.attachments : 0,
         ...(input?.autonomy === 'default' || input?.autonomy === 'full' ? { autonomy: input.autonomy } : {}),
+        ...(input?.planMode === true ? { planMode: true } : {}),
       },
       () =>
         cloudSpecFor({

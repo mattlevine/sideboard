@@ -1,4 +1,5 @@
 import { readAssistants, revokeConnector, type CloudAssistantsView } from '../../packages/core/src/cloud/client/assistants';
+import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import { answerWorkspaceAsk, revokeSecret, stopCloudTurn, workspaceOp } from '../../packages/core/src/cloud/client/client-flows';
 import { newOpId, replayOutbox } from '../../packages/core/src/cloud/client/client-outbox';
@@ -168,9 +169,10 @@ export function phoneChatActions(session: {
     /**
      * `ask`: the question a Mac chat's answer is for. With no session open the
      * message is saved and `queued` at once, not after a connection times out:
-     * opening the session then sends it, under the same id.
+     * opening the session then sends it, under the same id. `planMode`: a cloud
+     * chat's Plan switch, when the person set it for this message.
      */
-    async sendToChat(relayUrl: string, sessionTokens: string[], ref: PhoneChatRef, text: string, ask?: string): Promise<PhoneSent> {
+    async sendToChat(relayUrl: string, sessionTokens: string[], ref: PhoneChatRef, text: string, ask?: string, planMode?: boolean): Promise<PhoneSent> {
       await hydrate();
       const now = live();
       const client = now ?? clientFor(relayUrl, sessionTokens);
@@ -183,7 +185,7 @@ export function phoneChatActions(session: {
         result =
           ref.kind === 'mac'
             ? await queueForMac(client, { chatId: ref.chatId, text, ...(ask ? { ask } : {}) }, { id })
-            : await workspaceOp(client, ref.workspaceId, 'send', { chatId: ref.chatId, text }, { opId: id });
+            : await workspaceOp(client, ref.workspaceId, 'send', { chatId: ref.chatId, text, ...(planMode === undefined ? {} : { planMode }) }, { opId: id });
       } catch (err) {
         if (!client.state.ops.some((o) => o.op.opId === id)) forget();
         throw err;
@@ -209,7 +211,7 @@ export function phoneChatActions(session: {
       return { view: 'refused', reason: done.view === 'unreachable' ? phoneStopNote(done.reason) : `Not stopped: ${done.reason}.` };
     },
 
-    async answerChat(relayUrl: string, sessionTokens: string[], workspaceId: string, chatId: string, askId: string, answer: string): Promise<PhoneSent> {
+    async answerChat(relayUrl: string, sessionTokens: string[], workspaceId: string, chatId: string, askId: string, answer: string | TurnAnswer): Promise<PhoneSent> {
       const { client, open } = await reach(relayUrl, sessionTokens);
       if (!open) return { view: 'refused', reason: NOT_REACHABLE };
       return sent(await answerWorkspaceAsk(client, workspaceId, chatId, askId, answer));
