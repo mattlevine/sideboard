@@ -23,7 +23,7 @@ function hashOf(entry: Omit<AuditEntry, 'hash'>): string {
   return sha256B64url(utf8(canonicalJson({ seq: entry.seq, prev: entry.prev, time: entry.time, event: entry.event, data: entry.data })));
 }
 
-export function nextAuditEntry(last: AuditEntry | null, event: string, data: AuditEntry['data'], time: number): AuditEntry {
+export function nextAuditEntry(last: Pick<AuditEntry, 'seq' | 'hash'> | null, event: string, data: AuditEntry['data'], time: number): AuditEntry {
   const body = { seq: (last?.seq ?? 0) + 1, prev: last?.hash ?? AUDIT_GENESIS, time, event, data };
   return { ...body, hash: hashOf(body) };
 }

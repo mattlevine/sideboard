@@ -13,7 +13,7 @@ Canonical instructions for agents working **on this repository** (not for Sidebo
 | [safety.md](safety.md) | Human-only land/purge, user-gated merge, secrets, remote control, settings the Lead changes (person-confirmed cards, audit) |
 | [deploy.md](deploy.md) | Marketing site + relay on Fly |
 | [dependency-security.md](dependency-security.md) | Vulnerable dependencies: what was updated, what was left and why, and how to scan the lockfile and images |
-| [self-hosted-cloud.md](self-hosted-cloud.md) | Self-hosted cloud workspaces (cloud host + workspace machines on Fly), approved 2026-12-14: threat model, decisions, slices with security checklists. §21 (proposed 2026-12-15): workspaces on Fly Sprites, with phase 0 evidence |
+| [self-hosted-cloud.md](self-hosted-cloud.md) | Self-hosted cloud workspaces (cloud host + workspace machines on Fly), approved 2026-12-14: threat model, decisions, slices with security checklists. §21 (proposed 2026-12-15): workspaces on Fly Sprites, with phase 0 evidence. §25–§26 (2026-12-24, design only): one workspace and chat, mirrored between the Mac and the cloud; the cloud leads only while the Mac is offline |
 | [cloud-security-review.md](cloud-security-review.md) | Local S5 cloud review, accepted risks, Docker evidence, scans and remaining live checks |
 | [slack-marketplace.md](slack-marketplace.md) | Slack collaboration scopes and Marketplace checklist. The remote is still the phone |
 
