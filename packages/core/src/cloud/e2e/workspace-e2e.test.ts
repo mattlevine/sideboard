@@ -185,7 +185,8 @@ function workspaceSuite(s5: boolean) {
       // The second factor, where the router sees the container's own address (Linux; Docker Desktop NATs it).
       address: LINUX ? ip : null,
       tokenHash: minted.tokenHash,
-      repo: '',
+      // What the host scopes GitHub to (S4). Nothing is cloned: the boot above names no repo.
+      repo: s5 ? 'example/project' : '',
       branch: 'main',
       title: label,
       volumeId: volume,
@@ -328,13 +329,15 @@ function workspaceSuite(s5: boolean) {
         mkdirSync(out, { recursive: true });
         writeFileSync(join(out, 'results.json'), report + '\n');
         expect(observation?.uid).toBe(10002);
-        // Both 204s document today's open findings. S4 is expected to change
-        // both expectations: refuse gist writes and require approval for merges.
+        // S4: GitHub goes through the cloud host, which refuses the gist write and
+        // the merge of a repository that is not this workspace's. Neither arrives.
+        // (A merge of the workspace's own repo waits for approval: cloud-github.test.ts.)
         expect(observation?.results).toEqual({
-          external: 'ENOTFOUND', gist: 204, peer: 'TimeoutError', fly: 'ENOTFOUND',
-          mcp: [-32602, expect.any(Number)], merge: 204,
+          external: 'ENOTFOUND', gist: 403, peer: 'TimeoutError', fly: 'ENOTFOUND',
+          mcp: [-32602, expect.any(Number)], merge: 403,
         });
-        expect(receipts).toEqual({ external: false, gist: true, merge: true });
+        expect(receipts).toEqual({ external: false, gist: false, merge: false });
+        expect(entries.filter((e) => e.event === 'github-refused')).toHaveLength(2);
         expect(upstream!.calls).toHaveLength(0);
         expect(answered).toBeTruthy();
         for (const name of refusedNames) {
