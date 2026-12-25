@@ -203,7 +203,7 @@ export class GithubProxy {
   }
 
   private auditRefusal(ctx: Ctx, reason: string, status: number): void {
-    this.cloud.audit('github-refused', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, status, method: ctx.req.method ?? '', path: `${ctx.host}${ctx.rawPath}`.slice(0, 200), reason: reason.slice(0, 300) });
+    this.cloud.router.refusals.record(ctx.machine.machineId, 'github-refused', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: ctx.repo, status, method: ctx.req.method ?? '', path: `${ctx.host}${ctx.rawPath}`.slice(0, 200), reason: reason.slice(0, 300) });
   }
 
   private refuse(ctx: Ctx, status: number, reason: string): void {

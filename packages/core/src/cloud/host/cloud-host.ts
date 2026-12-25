@@ -13,6 +13,7 @@ import { applyEffects, lockNow } from './host-effects.js';
 import type { HostOpContext } from './host-ops.js';
 import { onChannel, type ChannelMessage } from './host-channel.js';
 import { HostJournal } from './host-journal.js';
+import { TokenBuckets } from '../../mcp/http/rate-limit.js';
 import { raiseBootCards, resolveCard } from './host-journal-ops.js';
 import { admission, type Admission, type HostState } from './host-admission.js';
 import { checkAuditAtBoot } from './host-audit-ops.js';
@@ -25,6 +26,9 @@ import { SharedMcpBroker } from './shared-broker.js';
 import { CloudConnector } from './connector.js';
 import { GithubProxy } from '../github/proxy.js';
 import type { CloudHostOptions, CrashPoint } from './host-options.js';
+
+const AUDIT_POINTER_BURST = 2000;
+const AUDIT_POINTERS_PER_MINUTE = 60;
 
 /**
  * The cloud host (docs/system/self-hosted-cloud.md §2.3, §2.7): a headless
@@ -64,7 +68,10 @@ export class CloudHost implements HostOpContext {
   ledgerDiverged = false;
   locked: boolean;
   readonly sessions = new Map<string, HostSessionRow>();
-  private lastAudit: AuditEntry | null;
+  private lastAudit: { seq: number; hash: string } | null;
+  /** Audit pointers the journal takes: a flood of records leaves it one a second, not one each. */
+  private readonly pointers = new TokenBuckets(AUDIT_POINTERS_PER_MINUTE, AUDIT_POINTER_BURST);
+  private pointerTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly bootstrap: Set<string>;
   /**
    * owner-bound entries known to be committed: they came from the relay (it
@@ -122,8 +129,7 @@ export class CloudHost implements HostOpContext {
     this.mcpBroker = new SharedMcpBroker(this, opts.mcpAskMs !== undefined ? { askMs: opts.mcpAskMs } : {});
     this.mcp = this.mcpBroker;
     this.github = new GithubProxy(this, opts.github); // mounts itself on the router
-    const audit = store.audit();
-    this.lastAudit = audit[audit.length - 1] ?? null;
+    this.lastAudit = store.auditLog.last();
     this.logEntries = store.log();
     this.ledger = store.ledger(this.identity.publicKey) ?? emptyLedger();
     this.bootstrap = new Set(store.bootstrapKeys());
@@ -143,7 +149,9 @@ export class CloudHost implements HostOpContext {
         this.state = this.compute();
       }
     }
-    this.audit('boot', { identity: this.identity.publicKey, locked: this.locked, hold: true });
+    // Dropped history is named at every boot, so no flood can push the fact of it out for good.
+    const dropped = store.auditLog.dropped();
+    this.audit('boot', { identity: this.identity.publicKey, locked: this.locked, hold: true, ...(dropped ? { auditRecordsDropped: dropped.records, auditDroppedFrom: dropped.fromTime, auditDroppedTo: dropped.toTime } : {}) });
     // Re-apply what the saved log says before anything else: a crash after saving the log
     // and before its effects must not leave a revoked secret or an unapplied lock.
     applyEffects(this, computeLogState([], { host: this.identity.publicKey, bootstrapKeys: new Set() }), { boot: true });
@@ -208,6 +216,8 @@ export class CloudHost implements HostOpContext {
   stop(mode: 'draining' | 'stopped' = 'stopped'): void {
     if (mode === 'draining') return void (this.ending ??= 'draining');
     this.ending = 'stopped';
+    this.router.refusals.close(); // while the store still writes
+    if (this.pointerTimer) clearTimeout(this.pointerTimer);
     this.mcpBroker.endAll('stopped');
     this.github.endAll();
     this.connector.close();
@@ -242,7 +252,22 @@ export class CloudHost implements HostOpContext {
 
   audit(event: string, data: AuditEntry['data']): void {
     this.lastAudit = this.store.appendAudit(this.lastAudit, event, data, this.now());
-    this.journal.append('audit', { seq: this.lastAudit.seq });
+    this.pointAudit();
+    // Retention ran: what it removed goes on the chain (audit-dropped.json already holds it).
+    const dropped = this.store.auditLog.takeDropNote();
+    if (dropped) this.audit('audit-records-dropped', dropped);
+  }
+
+  /** Journal where the audit log now ends; past the budget, once a second with the latest. */
+  private pointAudit(): void {
+    if (this.pointerTimer) return;
+    const wait = this.pointers.take('audit', this.now());
+    if (wait === 0) return void this.journal.append('audit', { seq: this.lastAudit!.seq });
+    this.pointerTimer = setTimeout(() => {
+      this.pointerTimer = null;
+      this.journal.append('audit', { seq: this.lastAudit!.seq });
+    }, wait * 1000);
+    this.pointerTimer.unref?.();
   }
 
   appendLedger(kind: LedgerKind, data: Record<string, string | number | boolean>): void {
