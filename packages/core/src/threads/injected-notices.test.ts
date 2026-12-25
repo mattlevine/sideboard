@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   formatInjectedNoticesForTurn,
   isInjectedNoticeText,
+  isNonTurnAgentText,
+  isResumeNote,
   isSlackExternalReplyText,
   lastAgentReply,
   pendingInjectedNotices,
@@ -79,5 +81,20 @@ describe('formatInjectedNoticesForTurn', () => {
     expect(block).toContain('information only');
     expect(block).toContain(slack);
     expect(formatInjectedNoticesForTurn([])).toBeNull();
+  });
+});
+
+describe('the note a failed resume leaves', () => {
+  const note = "Sideboard could not resume this chat's earlier session (No conversation found with session ID: x). It started a new session from the chat's history instead.";
+
+  it('is not a turn, and is not the last agent reply', () => {
+    expect(isResumeNote(note)).toBe(true);
+    expect(isNonTurnAgentText(note)).toBe(true);
+    const reply = { role: 'agent', text: 'done', ts: 't1' };
+    expect(lastAgentReply([reply, { role: 'user', text: 'go', ts: 't2' }, { role: 'agent', text: note, ts: 't3' }])).toBe(reply);
+  });
+
+  it('is not a pending notice for the next prompt (the CLI session is the new one)', () => {
+    expect(pendingInjectedNotices([{ role: 'agent', text: note }, { role: 'user', text: 'go' }])).toEqual([]);
   });
 });

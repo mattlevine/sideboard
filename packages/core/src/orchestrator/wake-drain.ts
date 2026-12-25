@@ -3,7 +3,7 @@ import { removeQueuedItem, shiftQueuedItem } from '../composer/consume-attachmen
 import { isDismissedAskUserBlock } from '../board/agent-block-view.js';
 import { isInternalAgentStatusText } from '../agents/message-parts.js';
 import { doneWhenNote, verdictKeyPrefix } from '../review/completion-check-news.js';
-import { isInjectedNoticeText } from '../threads/injected-notices.js';
+import { isInjectedNoticeText, isResumeNote } from '../threads/injected-notices.js';
 import type { MessagePart, OrchestratorEvent, Thread, ThreadAttachment } from '../types/thread.js';
 import { observeChild, readChildSince } from './child-turn-wake.js';
 import { askWakeKey, deliveredByDigest, isTurnEndKind, pruneQueuedWake, type QueuedWake } from './queued-wake.js';
@@ -79,7 +79,7 @@ export function recentTurnParts(thread: Thread, n = 2): MessagePart[] {
   const turns: MessagePart[][] = [];
   for (let i = thread.messages.length - 1; i >= 0 && turns.length < n; i--) {
     const m = thread.messages[i]!;
-    if (m.role !== 'agent' || m.origin === 'continue' || isInjectedNoticeText(m.text) || isInternalAgentStatusText(m.text)) continue;
+    if (m.role !== 'agent' || m.origin === 'continue' || isInjectedNoticeText(m.text) || isResumeNote(m.text) || isInternalAgentStatusText(m.text)) continue;
     turns.unshift(m.parts ?? []);
   }
   return turns.flat();
