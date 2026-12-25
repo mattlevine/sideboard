@@ -15,6 +15,7 @@ import { ensureWorktreeSideboardIgnored } from './worktree-exclude.js';
 import {
   applyGithubGitAuthEnv,
   githubAgentGitEnv,
+  gitWithGithubToken,
   resolveGithubAgentToken,
 } from './git-auth-mode.js';
 import { gh, git } from './run.js';
@@ -1169,12 +1170,7 @@ export async function fetchPrHead(
     opts?: { ghAuth?: boolean },
   ): Promise<boolean> => {
     const label = opts?.ghAuth ? `${remote} (gh auth)` : remote;
-    const gitOpts: {
-      reject: false;
-      env?: Record<string, string>;
-      config?: Record<string, string>;
-    } = { reject: false };
-
+    let result: { stdout: string; stderr: string; exitCode: number };
     if (opts?.ghAuth) {
       const token = await resolveGithubAgentToken(getGithubGitAuthMode(), repoPath);
       if (!token) {
@@ -1182,14 +1178,13 @@ export async function fetchPrHead(
         return false;
       }
       // Dock/Finder launches often lack SSH agent; gh keyring still works.
-      // AUTHORIZATION must be uppercase so git does not strip the header.
-      gitOpts.env = { GIT_TERMINAL_PROMPT: '0' };
-      gitOpts.config = {
-        'http.extraHeader': `AUTHORIZATION: bearer ${token}`,
-      };
+      result = await gitWithGithubToken(['fetch', remote, refspec], repoPath, token, {
+        env: { GIT_TERMINAL_PROMPT: '0' },
+      });
+    } else {
+      result = await git(['fetch', remote, refspec], repoPath, { reject: false });
     }
 
-    const result = await git(['fetch', remote, refspec], repoPath, gitOpts);
     if (result.exitCode === 0) return true;
     const detail = (result.stderr || result.stdout).trim();
     if (detail) errors.push(`${label}: ${detail}`);
@@ -1238,20 +1233,16 @@ export async function fetchPrHead(
         remote: string,
         opts?: { ghAuth?: boolean },
       ) => {
-        const gitOpts: {
-          reject: false;
-          env?: Record<string, string>;
-          config?: Record<string, string>;
-        } = { reject: false };
+        let got: { exitCode: number };
         if (opts?.ghAuth) {
           const token = await resolveGithubAgentToken(getGithubGitAuthMode(), repoPath);
           if (!token) return false;
-          gitOpts.env = { GIT_TERMINAL_PROMPT: '0' };
-          gitOpts.config = {
-            'http.extraHeader': `AUTHORIZATION: bearer ${token}`,
-          };
+          got = await gitWithGithubToken(['fetch', remote, oid], repoPath, token, {
+            env: { GIT_TERMINAL_PROMPT: '0' },
+          });
+        } else {
+          got = await git(['fetch', remote, oid], repoPath, { reject: false });
         }
-        const got = await git(['fetch', remote, oid], repoPath, gitOpts);
         return got.exitCode === 0;
       };
       let haveObject =
@@ -1382,22 +1373,11 @@ async function fetchOriginWithAuth(
   if (!token) return false;
 
   const remoteUrl = await originRemoteUrl(repoPath);
-  const tryHttps = async (header: string) =>
-    git(args, repoPath, {
-      reject: false,
-      timeoutMs,
-      env: githubHttpsRetryEnv(remoteUrl),
-      config: {
-        'http.extraHeader': header,
-      },
-    });
-
-  const bearer = await tryHttps(`AUTHORIZATION: bearer ${token}`);
-  if (bearer.exitCode === 0) return true;
-
-  const basic = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
-  const basicFetch = await tryHttps(`Authorization: Basic ${basic}`);
-  return basicFetch.exitCode === 0;
+  const https = await gitWithGithubToken(args, repoPath, token, {
+    env: githubHttpsRetryEnv(remoteUrl),
+    timeoutMs,
+  });
+  return https.exitCode === 0;
 }
 
 /**
@@ -1881,24 +1861,12 @@ export async function pushBranch(
   // Dock/Finder/agent shells often lack ssh-agent; gh keyring still works.
   // Keep stored remotes SSH; insteadOf is process-only so ask_git still works.
   const remoteUrl = await originRemoteUrl(worktreePath);
-  const tryHttps = async (header: string) =>
-    git(['push', '-u', 'origin', branchName], worktreePath, {
-      reject: false,
-      env: githubHttpsRetryEnv(remoteUrl),
-      config: {
-        'http.extraHeader': header,
-      },
-    });
+  const https = await gitWithGithubToken(['push', '-u', 'origin', branchName], worktreePath, token, {
+    env: githubHttpsRetryEnv(remoteUrl),
+  });
+  if (https.exitCode === 0) return;
 
-  const bearer = await tryHttps(`AUTHORIZATION: bearer ${token}`);
-  if (bearer.exitCode === 0) return;
-
-  const basic = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
-  const basicPush = await tryHttps(`Authorization: Basic ${basic}`);
-  if (basicPush.exitCode === 0) return;
-
-  const httpsErr = (basicPush.stderr || bearer.stderr || bearer.stdout).trim();
-  throw new Error(httpsErr || sshErr || `git push origin ${branchName} failed`);
+  throw new Error(https.stderr.trim() || sshErr || `git push origin ${branchName} failed`);
 }
 
 async function markCursorPrReady(
