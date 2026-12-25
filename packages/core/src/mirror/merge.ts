@@ -23,7 +23,7 @@ const ASIDE = /~[0-9a-f]{40}(?=\/|$)/;
  * receives and `theirs` when it sends. The caller keeps the other side's version
  * somewhere else. Paths held back are never taken from the other side. Renames
  * are not followed: a moved file is a delete and an add, so an edit cannot be
- * carried into a path the receiver moved it to.
+ * carried into a path the other side moved it to.
  */
 export async function mergeTrees(
   store: GitCtx,
@@ -37,7 +37,7 @@ export async function mergeTrees(
   const [b, o, t] = [await mk(base, 'base'), await mk(ours, 'ours'), await mk(theirs, 'theirs')];
   const r = await mgit(
     store,
-    ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', '-X', 'no-renames', `--merge-base=${b}`, o, t],
+    ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', `--merge-base=${b}`, o, t],
     { reject: false },
   );
   if (r.exitCode !== 0 && r.exitCode !== 1) throw new Error(`merge-tree failed: ${r.stderr.trim()}`);
@@ -48,13 +48,31 @@ export async function mergeTrees(
     if (p === '') break;
     conflicts.push(p.replace(ASIDE, ''));
   }
+  const oursChanges = await diffTrees(store, base, ours);
   const theirChanges = await diffTrees(store, base, theirs);
+  // `merge-tree` follows renames and has no switch to stop it: undo what it carried across one. An edit to a file
+  // the other side moved is a modify/delete conflict at the old path, and the new path stays as that side wrote it.
+  const removedBy = (cs: typeof oursChanges) => new Set(cs.filter((c) => c.status === 'D').map((c) => c.path));
+  const editedBy = (cs: typeof oursChanges) => new Set(cs.filter((c) => c.status === 'M' || c.status === 'T').map((c) => c.path));
+  const [delOurs, delTheirs, modOurs, modTheirs] = [removedBy(oursChanges), removedBy(theirChanges), editedBy(oursChanges), editedBy(theirChanges)];
+  for (const p of delOurs) if (modTheirs.has(p)) conflicts.push(p);
+  for (const p of delTheirs) if (modOurs.has(p)) conflicts.push(p);
+  const mergedEntries = new Map((await lsTree(store, merged)).map((e) => [e.path, e]));
+  const carried: { path: string; tree: string }[] = [];
+  for (const [cs, tree] of [[oursChanges, ours], [theirChanges, theirs]] as const) {
+    const side = new Map((await lsTree(store, tree)).map((e) => [e.path, e]));
+    for (const c of cs) {
+      const got = mergedEntries.get(c.path);
+      if (c.status === 'A' && got && got.sha !== side.get(c.path)?.sha) carried.push({ path: c.path, tree });
+    }
+  }
   const held = (await heldAmong(store, theirChanges, allowHeld)).map((h) => h.path);
   const winner = prefer === 'mine' ? ours : theirs;
   // A file moved aside for a directory is the merge's leftover, not content: drop it, the winner's entry stands.
   const aside = (await lsTree(store, merged)).map((e) => e.path).filter((p) => ASIDE.test(p));
   const keepWinner = [...new Set([...conflicts, ...aside])];
   let tree = await substitutePaths(store, merged, winner, keepWinner);
+  for (const c of carried) tree = await substitutePaths(store, tree, c.tree, [c.path]);
   tree = await substitutePaths(store, tree, ours, [...new Set(held)]);
   return { tree, conflicts: [...new Set(conflicts)].sort(), held: [...new Set(held)].sort() };
 }
