@@ -1,5 +1,5 @@
 import { ipcMain, Notification, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, type MacCloudStatus } from '@sideboard-ai/core';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -96,7 +96,7 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('lockMyCloud', () => (agent ? agent.lockMyCloud() : null));
   ipcMain.handle('listCloudRows', () => agent?.cloudRows() ?? []);
   ipcMain.handle('answerCloudAsk', (_e, ws: unknown, chat: unknown, ask: unknown, answer: unknown) =>
-    agent ? agent.answerCloudAsk(String(ws), String(chat), String(ask), String(answer)) : { ok: false, reason: 'No cloud host on this Mac.' },
+    agent ? agent.answerCloudAsk(String(ws), String(chat), String(ask), answer && typeof answer === 'object' ? (answer as TurnAnswer) : String(answer)) : { ok: false, reason: 'No cloud host on this Mac.' },
   );
   ipcMain.handle('decideCloudQueued', (_e, id: unknown, send: unknown) =>
     agent ? agent.mirror.queue.decide(String(id), send === true) : { ok: false, message: 'No cloud host on this Mac.' },

@@ -125,7 +125,8 @@ export interface FakeToolCall {
  * the records a turn with tools leaves in its session file:
  * `FAKE-TOOL: <shell command>` (Bash), `FAKE-WRITE: <file path>` (Write),
  * `FAKE-EDIT: <file path>` (Edit: the file's `one` becomes `ONE`, so the file must hold that word),
- * `FAKE-MCP: ping` (the `ping` tool of the `stub` MCP server, `mcp-stub.cjs`) and
+ * `FAKE-MCP: ping` (the `ping` tool of the `stub` MCP server, `mcp-stub.cjs`),
+ * `FAKE-CALL: <tool> <json input>` (any tool by the CLI's name for it) and
  * `FAKE-AGENT: <prompt>` (a subagent). When the tool's result comes back the
  * model answers `tool done`, so `lastIsToolResult` means no call. Returns
  * null when the turn asks for none.
@@ -138,6 +139,9 @@ export function fakeToolCall(turns: FakeTurn[], lastIsToolResult: boolean): Fake
   const file = /FAKE-WRITE:\s*(\S+)/.exec(last)?.[1];
   if (file) return { name: 'Write', input: { file_path: file, content: 'written by the fake model\n' } };
   if (/FAKE-MCP:\s*ping/.test(last)) return { name: 'mcp__stub__ping', input: {} };
+  // Any tool by name, with its input as one line of JSON: `FAKE-CALL: mcp__sideboard__ask_user {...}`.
+  const named = /FAKE-CALL:\s*([A-Za-z0-9_-]+)\s+(\{.*\})/.exec(last);
+  if (named) return { name: named[1]!, input: JSON.parse(named[2]!) as Record<string, unknown> };
   const edited = /FAKE-EDIT:\s*(\S+)/.exec(last)?.[1];
   if (edited) return { name: 'Edit', input: { file_path: edited, old_string: 'one', new_string: 'ONE' } };
   const prompt = /FAKE-AGENT:\s*(.+)/.exec(last)?.[1]?.trim();
@@ -148,8 +152,10 @@ export function fakeToolCall(turns: FakeTurn[], lastIsToolResult: boolean): Fake
 /** Did the conversation's last message carry a tool's result (rather than a person's text)? */
 function endsWithToolResult(api: FakeApi, body: unknown): boolean {
   if (api === 'anthropic') {
-    const last = ((body as { messages?: unknown[] }).messages ?? []).at(-1) as { role?: string; content?: unknown } | undefined;
-    return last?.role === 'user' && Array.isArray(last.content) && last.content.some((b) => (b as { type?: string })?.type === 'tool_result');
+    // Anything since the model last spoke: the CLI may add a note of its own after a tool's result (leaving plan mode).
+    const messages = ((body as { messages?: unknown[] }).messages ?? []) as { role?: string; content?: unknown }[];
+    const since = messages.slice(messages.map((m) => m.role).lastIndexOf('assistant') + 1);
+    return since.some((m) => m.role === 'user' && Array.isArray(m.content) && m.content.some((b) => (b as { type?: string })?.type === 'tool_result'));
   }
   const last = ((body as { input?: unknown[] }).input ?? []).at(-1) as { type?: string } | undefined;
   return typeof last?.type === 'string' && /_output$/.test(last.type);
@@ -211,10 +217,13 @@ function anthropicToolStream(res: ServerResponse, model: string, call: FakeToolC
   ]);
 }
 
-/** Codex runs shell commands through its `exec` custom tool, a JavaScript snippet that calls `tools.exec_command`. */
+/** Codex runs its tools through its `exec` custom tool, a JavaScript snippet that calls `tools.exec_command` or an MCP server's `tools.mcp__<server>__<tool>`. */
 function responsesToolStream(res: ServerResponse, model: string, call: FakeToolCall, inputTokens: number): void {
-  const command = String(call.input.command ?? '');
-  const item = { type: 'custom_tool_call', id: 'ctc_fake_01', call_id: 'call_fake_01', name: 'exec', input: `text(JSON.stringify(await tools.exec_command({ cmd: ${JSON.stringify(command)} })));`, status: 'completed' };
+  const invoke = call.name.startsWith('mcp__') ? `${call.name}(${JSON.stringify(call.input)})` : `exec_command({ cmd: ${JSON.stringify(String(call.input.command ?? ''))} })`;
+  // `exec` hands a script back to the model after 30 seconds unless the script asks for longer. A call that
+  // waits for a person asks for longer (Sideboard's cloud directive says so), and so does the fake model.
+  const patience = call.name.startsWith('mcp__') ? '// @exec: {"yield_time_ms": 3600000}\n' : '';
+  const item = { type: 'custom_tool_call', id: 'ctc_fake_01', call_id: 'call_fake_01', name: 'exec', input: `${patience}text(JSON.stringify(await tools.${invoke}));`, status: 'completed' };
   const response = (status: 'in_progress' | 'completed') => ({ ...responsesObject(model, '', inputTokens, status), ...(status === 'completed' ? { output: [item] } : {}) });
   sse(res, [
     ['response.created', { type: 'response.created', response: response('in_progress') }],
@@ -316,7 +325,7 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
         const turns = turnsFromResponses(body as { input?: unknown });
         const inputTokens = approxTokens(raw);
         const call = fakeToolCall(turns, endsWithToolResult('openai', body));
-        if (call?.name === 'Bash') {
+        if (call && (call.name === 'Bash' || call.name.startsWith('mcp__'))) {
           record('openai', body, turns, `tool call: ${call.name}`);
           return responsesToolStream(res, model, call, inputTokens);
         }

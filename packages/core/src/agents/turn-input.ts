@@ -47,6 +47,10 @@ export interface IsolatedLaunch {
   servers?: ResolvedMcpServer[];
   /** Where the image keeps core's runner scripts, if not where isolated-runner-turn.ts expects. */
   runnerDir?: string;
+  /** Said to the agent on every turn: what this launch can reach. */
+  directive?: string | undefined;
+  /** Claude: the prompt and its permission answers go over stdin (claude-control.ts). */
+  permissionChannel?: boolean | undefined;
 }
 
 export function normalizeTurnInput(

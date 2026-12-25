@@ -10,6 +10,7 @@ import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { cloudHarnessRefusal, type CloudHarnessId } from '../harnesses.js';
 import { harnessEnv, type HarnessCommand } from './harness-launch.js';
 import { harnessMcp } from './harness-mcp.js';
+import type { LaunchTools, TurnTools } from './turn-tools.js';
 import type { LaunchEnvResponse, WorkspaceBoot } from './wire.js';
 
 /**
@@ -56,10 +57,15 @@ export async function spawnCloudTurn(
   input: AgentTurnInput,
   onEvent: (event: AgentEvent) => void,
   stopped: () => boolean,
+  /** F2: how a launch reaches its person (Sideboard's tools and, for Claude, the permission channel). */
+  turnTools?: TurnTools,
 ): Promise<SpawnTurnHandle> {
   const { boot, checkoutDir } = deps;
   let launchId: string | null = null;
+  let tools: LaunchTools | null = null;
   const ended = () => {
+    tools?.close();
+    tools = null;
     if (launchId) deps.launchEnded(launchId);
     launchId = null;
   };
@@ -84,7 +90,8 @@ export async function spawnCloudTurn(
     // The router's launch bearer stays with this host (S4's tunnel); the agent gets only its MCP servers.
     const env = harnessEnv(boot.harness, { ...deps.baseEnv, ...launch.env, ...mcp.env, ...trust });
     const gitDir = join(checkoutDir, '.git');
-    let command: { argv: string[]; env: Record<string, string>; stdin?: string };
+    let command: { argv: string[]; env: Record<string, string>; stdin?: string; duplex?: boolean };
+    let channel: ((spawned: AgentProcess) => AgentProcess) | null = null;
     if (deps.harness) {
       command = { argv: deps.harness(input.prompt, { boot, env, checkoutDir, mcpArgs: mcp.args, mcpNames: mcp.names ?? [] }), env };
       parseLine = textLine;
@@ -93,16 +100,29 @@ export async function spawnCloudTurn(
       const refusal = cloudHarnessRefusal(boot.harness, deps.enabled);
       if (refusal) throw new Error(refusal);
       const adapter = getAdapter(thread.agent);
+      tools = (await turnTools?.open(thread)) ?? null;
+      const control = tools?.control;
       const turn = await adapter.buildTurn(thread, {
         ...input,
-        isolated: { mcpArgs: mcp.args, mcpNames: mcp.names ?? [], env, writableRoots: existsSync(gitDir) ? [gitDir] : [], servers: launch.mcpServers ?? [] },
+        isolated: {
+          mcpArgs: [...mcp.args, ...(tools?.mcpArgs ?? [])],
+          mcpNames: [...(mcp.names ?? []), ...(tools?.mcpNames ?? [])],
+          env,
+          writableRoots: existsSync(gitDir) ? [gitDir] : [],
+          servers: launch.mcpServers ?? [],
+          directive: tools?.directive,
+          permissionChannel: Boolean(control),
+        },
       });
-      const full = { ...env, ...turn.env };
+      const full = { ...env, ...tools?.env, ...turn.env };
       applyPromptCacheTtlEnv(thread.agent, full);
-      command = { argv: [turn.file, ...turn.args], env: full, ...(turn.stdin ? { stdin: turn.stdin } : {}) };
+      // Over the permission channel the prompt is a message on stdin, which then stays open.
+      if (control) channel = (spawned) => control(spawned, turn.stdin ?? '');
+      command = { argv: [turn.file, ...turn.args], env: full, ...(control ? { duplex: true } : turn.stdin ? { stdin: turn.stdin } : {}) };
       parseLine = (line) => adapter.parseEvent(line);
     }
     proc = deps.spawner.spawn({ ...command, cwd: existsSync(checkoutDir) ? checkoutDir : dirname(checkoutDir) });
+    if (channel) proc = channel(proc);
   } catch (err) {
     ended();
     if (deps.dead()) return settled(NEVER);

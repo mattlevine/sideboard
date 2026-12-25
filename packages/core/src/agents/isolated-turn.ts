@@ -21,13 +21,17 @@ export const ISOLATED_PROMPT_ARG_MAX_BYTES = 100_000;
 const tooLong = (prompt: string) => Buffer.byteLength(prompt) > ISOLATED_PROMPT_ARG_MAX_BYTES;
 
 export function isolatedClaudeTurn(thread: Thread, input: AgentTurnInput, launch: IsolatedLaunch): TurnCommand {
-  const { promptText, systemPrompt } = splitTurnInputForSystemPrompt(dropCachedPrefixOnResume(input, thread.sessionId));
-  const useStdin = tooLong(promptText);
+  const split = splitTurnInputForSystemPrompt(dropCachedPrefixOnResume(input, thread.sessionId));
+  const { promptText } = split;
+  const systemPrompt = [split.systemPrompt, launch.directive].filter(Boolean).join('\n\n') || undefined;
+  const channel = launch.permissionChannel === true;
+  const useStdin = !channel && tooLong(promptText);
   return {
     file: 'claude',
     args: claudeCliArgs({
       promptText,
       useStdin,
+      channel,
       mode: permissionMode(thread).claude,
       systemPrompt,
       // Strict, as on the Mac: the repo's own .mcp.json servers are not loaded.
@@ -39,7 +43,8 @@ export function isolatedClaudeTurn(thread: Thread, input: AgentTurnInput, launch
       sessionId: thread.sessionId,
     }),
     cwd: thread.worktreePath,
-    ...(useStdin ? { stdin: `${promptText}\n` } : {}),
+    // Over the channel the prompt is sent as it is; claude-control.ts wraps it.
+    ...(channel ? { stdin: promptText } : useStdin ? { stdin: `${promptText}\n` } : {}),
     env: {
       CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1',
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(CLAUDE_PRINT_BG_WAIT_CEILING_MS),
@@ -67,6 +72,7 @@ export function isolatedCodexTurn(thread: Thread, input: AgentTurnInput, launch:
         // Codex does not read OPENAI_BASE_URL. Only a Connector's route, which is no secret, goes on the command line.
         ...(baseUrl && isConnectorRoute('openai', baseUrl) ? ['-c', `openai_base_url=${JSON.stringify(baseUrl)}`] : []),
         ...launch.mcpArgs,
+        ...(launch.directive ? ['-c', `developer_instructions=${JSON.stringify(launch.directive)}`] : []),
       ],
       sessionId: thread.sessionId,
       promptArg: useStdin ? '-' : prompt,

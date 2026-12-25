@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { CloudRow, MacCloudStatus } from '@sideboard-ai/core';
+import { useEffect, useState } from 'react';
+import type { CloudRow, MacCloudStatus, TurnAnswer } from '@sideboard-ai/core';
+import { useCloudRowList, refreshCloudRows } from '../lib/cloud-status';
+import { NeedsYouCloudAsk } from './NeedsYouCloudAsk';
 import '../styles/connectors.css';
 
 type Row = CloudRow & { answered: Record<string, string> };
@@ -10,23 +12,18 @@ type Row = CloudRow & { answered: Record<string, string> };
  * an open question can be answered here, and one another device answered
  * says so ("Answered on your phone at 10:42"). Only with an approved cloud host.
  */
-/** The rows, polled every 5 s; the list owns them so its empty check counts open cloud questions. */
+/** The rows (cloud-status.ts polls them); read again when the cloud status changes. */
 export function useCloudRows(status: MacCloudStatus | null): { rows: Row[]; refresh: () => void } {
-  const [rows, setRows] = useState<Row[]>([]);
-  const refresh = useCallback(() => void window.sideboard.listCloudRows?.().then(setRows), []);
-  useEffect(refresh, [refresh, status]);
-  useEffect(() => {
-    const t = setInterval(refresh, 5000);
-    return () => clearInterval(t);
-  }, [refresh]);
-  return { rows, refresh };
+  const rows = useCloudRowList();
+  useEffect(refreshCloudRows, [status]);
+  return { rows, refresh: refreshCloudRows };
 }
 
 export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudStatus | null; rows: Row[]; refresh: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   if (!status || status.view.kind !== 'none' || rows.length === 0) return null;
-  const answer = (r: Row, chatId: string, askId: string, choice: string) => {
+  const answer = (r: Row, chatId: string, askId: string, choice: string | TurnAnswer) => {
     setBusy(askId);
     void window.sideboard
       .answerCloudAsk(r.workspaceId, chatId, askId, choice)
@@ -54,16 +51,7 @@ export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudS
                 </span>
               </div>
               {open.map((a) => (
-                <div key={a.askId} className="cloud-ask">
-                  <div className="settings-hint">{a.header}</div>
-                  <div className="connector-request-actions">
-                    {(a.options.length ? a.options : ['OK']).map((o) => (
-                      <button key={o} type="button" disabled={busy !== null} onClick={() => answer(r, a.chatId, a.askId, o)}>
-                        {o}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <NeedsYouCloudAsk key={a.askId} ask={a} busy={busy !== null} onAnswer={(choice) => answer(r, a.chatId, a.askId, choice)} />
               ))}
               {Object.values(r.answered).map((text) => (
                 <div key={text} className="settings-hint">

@@ -51,6 +51,8 @@ export type ApprovalFields = {
   upload: { draftId: string; repo: string; pr: number; captionSha256: string; imageSha256s: string[] };
   archive: { workspaceId: string; machineId: string; volumeId: string };
   'mcp-write': { serverId: string; tool: string; argsSha256: string; workspace: string; launch: string };
+  /** F2: an answer to what a cloud turn asked (turn-ask.ts). The workspace checks it, not the cloud host. */
+  'turn-ask': { workspace: string; chat: string; askSha256: string; answerSha256: string };
 };
 
 export type ApprovalKind = keyof ApprovalFields;
@@ -166,6 +168,7 @@ export const APPROVAL_SCHEMAS: { readonly [K in ApprovalKind]: Readonly<Record<k
   },
   archive: { workspaceId: id, machineId: id, volumeId: id },
   'mcp-write': { serverId: id, tool: matches(TOOL_RE), argsSha256: sha256, workspace: id, launch: id },
+  'turn-ask': { workspace: id, chat: id, askSha256: sha256, answerSha256: sha256 },
 };
 
 export const APPROVAL_KINDS = Object.keys(APPROVAL_SCHEMAS) as ApprovalKind[];

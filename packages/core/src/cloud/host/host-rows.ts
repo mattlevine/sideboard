@@ -1,3 +1,4 @@
+import { readTurnAsk } from '../turn-ask.js';
 import type { CloudAskView, CloudChatView, CloudRow } from '../workspace-rows.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -15,7 +16,14 @@ import type { WorkspaceRow } from './machine-registry.js';
  * later changes through a shared reference (S2d review 11).
  */
 
-export type LiveState = { chats: { chatId: string; title?: string; state?: string; owner?: string | null; turn?: { turnId: string; state: string } | null; queued?: number }[]; asks: { askId: string; chatId: string; header: string; options: string[]; state: string; answer?: string; by?: string; at: number; answeredAt?: number }[] };
+export type LiveState = { chats: { chatId: string; title?: string; state?: string; owner?: string | null; turn?: { turnId: string; state: string } | null; queued?: number }[]; asks: { askId: string; chatId: string; header: string; options: string[]; content?: unknown; state: string; answer?: string; by?: string; at: number; answeredAt?: number }[] };
+
+/** How a workspace's own ask record reads on a row. */
+function askView(a: LiveState['asks'][number]): CloudAskView {
+  const open = a.state === 'open';
+  const content = open ? readTurnAsk(a.content) : null;
+  return { askId: a.askId, chatId: a.chatId, header: a.header, options: a.options, ...(content ? { content } : {}), resolvedBy: open ? null : a.state === 'withdrawn' ? 'workspace' : (a.by ?? 'unknown'), answer: open ? null : (a.answer ?? null), ...(a.state === 'withdrawn' ? { withdrawn: true } : {}), at: a.at, resolvedAt: a.answeredAt ?? null };
+}
 
 const empty = (workspaceId: string, at: number): CloudRow => ({ workspaceId, title: '', machine: null, lifecycle: 'live', setup: null, chats: {}, asks: {}, sources: {}, outOfDate: false, updatedAt: at });
 
@@ -38,13 +46,14 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
     for (const a of state?.asks ?? []) {
       // The journal's word on a question wins (its answer is newer than this read); the read fills what retention dropped.
       const have = row.asks[a.askId];
-      if (have) {
+      const read = askView(a);
+      if (!have) row.asks[a.askId] = read;
+      else {
         if (!have.header) Object.assign(have, { header: a.header, options: a.options, chatId: have.chatId || a.chatId, at: a.at });
-        if (!have.resolvedBy && a.state === 'answered') Object.assign(have, { resolvedBy: a.by ?? 'unknown', answer: a.answer ?? null, resolvedAt: a.answeredAt ?? null });
-        continue;
+        if (!have.resolvedBy && read.resolvedBy) Object.assign(have, { resolvedBy: read.resolvedBy, answer: read.answer, resolvedAt: read.resolvedAt, ...(read.withdrawn ? { withdrawn: true } : {}) });
+        if (!have.resolvedBy && !have.content && read.content) have.content = read.content;
+        if (have.resolvedBy) delete have.content;
       }
-      const ask: CloudAskView = { askId: a.askId, chatId: a.chatId, header: a.header, options: a.options, resolvedBy: a.state === 'answered' ? (a.by ?? 'unknown') : null, answer: a.state === 'answered' ? (a.answer ?? null) : null, at: a.at, resolvedAt: a.answeredAt ?? null };
-      row.asks[a.askId] = ask;
     }
     out.set(reg.workspaceId, row);
   }

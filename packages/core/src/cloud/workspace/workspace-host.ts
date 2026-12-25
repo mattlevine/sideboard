@@ -1,11 +1,12 @@
-import { appendFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { join } from 'node:path';
 import { opFingerprint } from '../op-envelope.js';
 import type { AgentSpawner } from './agent-spawner.js';
+import { answered, listedQuestion, type AnsweredDeps } from './answered.js';
 import { archiveRead } from './archive-freeze.js';
-import { cloneArgv, needsClone } from './checkout.js';
+import { AskDesk } from './ask-desk.js';
+import { cloneCheckout } from './clone-checkout.js';
 import { CloudChats } from './cloud-chats.js';
+import { DeviceTrust } from './device-trust.js';
 import { waitForGithubTrust } from './github-ca.js';
 import type { CloudHarnessId } from '../harnesses.js';
 import type { HarnessCommand } from './harness-launch.js';
@@ -61,11 +62,17 @@ export type WorkspaceHostOptions = {
   gitBase?: string;
   now?: () => number;
   log?: (line: string) => void;
+  /** Tests: how long a turn holds for an answer (ask-desk.ts `ASK_HOLD_MS`). */
+  askHoldMs?: number;
 };
 
 export class WorkspaceHost {
   readonly store: WorkspaceStore;
   private readonly chats: CloudChats;
+  private readonly asks: AskDesk;
+  private readonly devices: DeviceTrust;
+  /** The cloud host's boot, from its welcome: a signed answer is for this one. */
+  private hostBoot: string | null = null;
   private channel: ControlChannel | null = null;
   private stopped = false;
   private readonly running = new Map<string, TurnSlot>();
@@ -88,8 +95,11 @@ export class WorkspaceHost {
     this.say = opts.log ?? (() => {});
     this.store = new WorkspaceStore(opts.storeDir, opts.boot.workspaceId, this.now);
     this.archiving = this.store.frozen() !== null;
+    this.devices = new DeviceTrust(opts.storeDir, opts.target.pin);
+    this.asks = new AskDesk({ store: this.store, trust: this.devices, workspaceId: opts.boot.workspaceId, hostKey: opts.target.pin, hostBoot: () => this.hostBoot, forward: (events) => this.forward(events), now: this.now, holdMs: opts.askHoldMs });
     this.chats = new CloudChats({
       dir: opts.storeDir,
+      desk: this.asks,
       spawn: {
         boot: opts.boot,
         checkoutDir: opts.checkoutDir,
@@ -119,6 +129,7 @@ export class WorkspaceHost {
     });
     this.store.messages = (chatId) => this.chats.messages(chatId);
     this.chats.recover();
+    this.asks.recover();
     this.idleSince = this.now();
   }
 
@@ -132,6 +143,7 @@ export class WorkspaceHost {
     this.stopped = true;
     if (this.idleTimer) clearInterval(this.idleTimer);
     this.channel?.close();
+    await this.chats.close();
     await this.opts.spawner.killAll();
   }
 
@@ -189,6 +201,7 @@ export class WorkspaceHost {
           if (journaled < g.lastSeq) this.forward(this.store.eventsAfter(g.wgen, journaled));
           else this.store.journaled(g.wgen, journaled);
         }
+        this.hostBoot = msg.boot;
         this.connected = true;
         this.send({ type: 'ready' });
         this.reportIdle();
@@ -219,6 +232,9 @@ export class WorkspaceHost {
           }),
         });
         return;
+      case 'devices':
+        this.inOrder(() => this.devices.merge(msg.bootstrap, msg.entries));
+        return;
       case 'kill-launches':
         void this.killLaunches(msg.reason);
         return;
@@ -233,7 +249,7 @@ export class WorkspaceHost {
   private onRead(msg: Extract<HostToWorkspace, { type: 'read' }>): void {
     const chat = msg.chatId ? this.store.chat(msg.chatId) : null;
     if (msg.what === 'row') {
-      this.send({ type: 'reply', id: msg.id, body: { chats: this.store.allChats().map((c) => this.row(c)), asks: this.store.allAsks() } });
+      this.send({ type: 'reply', id: msg.id, body: { chats: this.store.allChats().map((c) => this.row(c)), asks: this.asks.listed() } });
     } else if (msg.what === 'transcript' && chat) {
       this.send({ type: 'reply', id: msg.id, body: this.chats.page(chat.chatId, msg.before) as unknown as Record<string, unknown> });
     } else if (msg.what === 'freeze' || msg.what === 'archive-page') {
@@ -304,7 +320,12 @@ export class WorkspaceHost {
           this.store.upsertChat(chat);
           this.idleSince = null;
           const { title } = chat;
-          after = busy ? () => this.chats.send(chatId, title, text) : () => this.sendAndStart(chatId, title, text);
+          after = () => {
+            if (typeof p.planMode === 'boolean') this.chats.setPlanMode(chatId, p.planMode, title);
+            // Queued first, so a turn that stops waiting on a question finds the message next.
+            const sent = busy ? this.chats.send(chatId, title, text) : this.sendAndStart(chatId, title, text);
+            return sent.then(() => this.asks.release(chatId));
+          };
           return {
             events: [...(created ? ([['row', this.row(chat)]] as [WorkspaceEvent['kind'], Record<string, unknown>][]) : []), ['send', { chatId, opId, queued: busy }]],
             receipt: receipt('applied', { queued: busy }),
@@ -319,7 +340,10 @@ export class WorkspaceHost {
           const dropped = p.dropQueue === true ? chat.queue.splice(0) : [];
           this.store.upsertChat(chat);
           // The Mac's Stop: a turn still fetching its launch env never spawns, and the queue waits unless dropped.
-          after = () => this.chats.stop(chatId, { clearQueue: p.dropQueue === true });
+          after = () => {
+            this.asks.stopped(chatId);
+            this.chats.stop(chatId, { clearQueue: p.dropQueue === true });
+          };
           return { events: [['turn', { chatId, turnId: current.turnId, state: 'stopping', dropped: dropped.length }]], receipt: receipt('applied', { stopped: current.turnId, dropped: dropped.map((d) => d.opId) }) };
         }
         case 'archive': {
@@ -328,19 +352,17 @@ export class WorkspaceHost {
           chat.state = 'archived';
           const dropped = chat.queue.splice(0);
           this.store.upsertChat(chat);
-          after = () => this.chats.archive(chatId);
+          after = () => {
+            this.asks.stopped(chatId);
+            this.chats.archive(chatId);
+          };
           return { events: [['archived', { chatId, dropped: dropped.map((d) => d.opId) }]], receipt: receipt('applied', { dropped: dropped.map((d) => d.opId) }) };
         }
         case 'answer': {
-          // §18.4: the first valid answer commits, with its receipt; a later one gets what was recorded.
-          const ask = this.store.ask(typeof p.askId === 'string' ? p.askId : '');
-          if (!ask || ask.chatId !== chatId) return { events: [], receipt: receipt('refused', { reason: 'no such question' }) };
-          if (ask.state === 'answered') return { events: [], receipt: receipt('refused', { reason: 'already answered', by: ask.by ?? null, answer: ask.answer ?? null, at: ask.answeredAt ?? null }) };
-          const answer = typeof p.answer === 'string' ? p.answer.slice(0, 2000) : '';
-          if (!answer || (ask.options.length > 0 && !ask.options.includes(answer))) return { events: [], receipt: receipt('refused', { reason: 'not one of the choices' }) };
-          const by = String(op.principal ?? '').slice(0, 100);
-          this.store.putAsk({ ...ask, state: 'answered', answer, by, answeredAt: this.now() });
-          return { events: [['ask-resolved', { chatId, askId: ask.askId, by, answer: answer.slice(0, 200) }]], receipt: receipt('applied', { askId: ask.askId, answer }) };
+          // §18.4: the first valid answer commits, with its receipt. Only a person's signed one counts (ask-desk.ts).
+          const decision = this.asks.decide(chatId, p);
+          after = decision.taken && chat ? answered(this.answerDeps, chat, opId, decision.taken) : null;
+          return { events: decision.events, receipt: receipt(decision.state, decision.outcome) };
         }
         case 'adopt': {
           if (!chat) return { events: [], receipt: receipt('refused', { reason: 'no such chat' }) };
@@ -358,6 +380,10 @@ export class WorkspaceHost {
     // The receipt is committed. The answer follows the effect, so a sender that has it finds the turn there.
     await (after as (() => void | Promise<void>) | null)?.();
     reply(this.store.receipt(opId)!);
+  }
+
+  private get answerDeps(): AnsweredDeps {
+    return { store: this.store, asks: this.asks, chats: this.chats, now: this.now, send: (chatId, title, text) => (this.running.has(chatId) ? this.chats.send(chatId, title, text) : this.sendAndStart(chatId, title, text)) };
   }
 
   /** Send to an idle chat and wait for its turn to exist. */
@@ -398,6 +424,7 @@ export class WorkspaceHost {
     const slot = this.running.get(chatId);
     if (!slot) return;
     this.running.delete(chatId);
+    this.asks.turnEnded(chatId);
     const killed = this.killedTurns.delete(slot.turnId);
     const state = killed ? 'killed' : wasStopped || exitCode === null ? 'stopped' : exitCode === 0 ? 'done' : 'failed';
     this.forward(
@@ -417,57 +444,18 @@ export class WorkspaceHost {
     for (const chat of this.store.allChats()) this.chats.stop(chat.chatId, { clearQueue: false });
   }
 
-  /**
-   * A question for the person, raised by this workspace (the harness's ask
-   * reaches it through S3's tools; tests and the host's own setup raise one
-   * directly). Its header goes to every device through the journal; the
-   * answer is an `answer` operation decided here (§18.4).
-   */
+  /** A question the host's own setup (or a test) raises; a turn's asks come through its tools (turn-tools.ts). */
   raiseAsk(chatId: string, header: string, options: string[] = []): string {
-    const askId = newId('q_');
-    const ask = { askId, chatId, header: header.slice(0, 200), options: options.slice(0, 8).map((o) => o.slice(0, 60)), state: 'open' as const, at: this.now() };
-    this.forward(
-      this.store.commit(() => {
-        this.store.putAsk(ask);
-        return { events: [['ask', { chatId, askId, header: ask.header, options: ask.options }]] };
-      }),
-    );
-    return askId;
+    return this.asks.raise(chatId, listedQuestion(header, options), { from: 'host', closes: 'answer' });
   }
 
   /** Resolves once the checkout exists (cloned at the volume's first boot); turns wait on it. */
   checkoutReady: Promise<void> | null = null;
 
   private async ensureCheckout(): Promise<void> {
-    const { boot, checkoutDir } = this.opts;
-    if (!boot.repo || !needsClone(checkoutDir)) return;
-    let launchId: string | null = null;
-    let outcome = 'failed';
-    try {
-      const launch = await fetchLaunchEnv(this.opts.target, this.opts.machineToken, { workspaceId: boot.workspaceId, chatId: 'setup', harness: 'setup' });
-      launchId = launch.launchId;
-      const proc = this.opts.spawner.spawn({
-        argv: cloneArgv({ repo: boot.repo, branch: boot.branch, checkoutDir, ...(this.opts.gitBase ? { gitBase: this.opts.gitBase } : {}) }),
-        env: { ...(this.opts.baseEnv ?? {}), ...launch.env, ...(await waitForGithubTrust(this.opts.githubTrustDir, this.say)), GIT_TERMINAL_PROMPT: '0' },
-        // Not the store (0700 sideboard): the agent clones from the volume's root.
-        cwd: dirname(checkoutDir),
-      });
-      createInterface({ input: proc.stderr }).on('line', (line) => this.noteSetup(line));
-      proc.stdout.resume();
-      outcome = (await proc.exit) === 0 ? 'cloned' : 'failed';
-    } catch (err) {
-      this.noteSetup(`Could not clone: ${(err as Error).message}`);
-    } finally {
-      if (launchId) this.send({ type: 'launch-ended', launchId });
-    }
-    if (this.stopped) return;
-    this.forward(this.store.commit(() => ({ events: [['row', { setup: outcome, repo: boot.repo, branch: boot.branch || null }]] })));
-  }
-
-  /** The clone's own messages, kept on the volume beside the store. */
-  private noteSetup(line: string): void {
-    if (this.stopped) return;
-    appendFileSync(join(this.opts.storeDir, 'setup.log'), `${new Date(this.now()).toISOString()} ${line.slice(0, 2000)}\n`, { mode: 0o600 });
+    const { boot } = this.opts;
+    const outcome = await cloneCheckout({ ...this.opts, now: this.now, say: this.say, stopped: () => this.stopped, launchEnded: (launchId) => this.send({ type: 'launch-ended', launchId }) });
+    if (outcome) this.forward(this.store.commit(() => ({ events: [['row', { setup: outcome, repo: boot.repo, branch: boot.branch || null }]] })));
   }
 
   /** Revoke reached this machine (§6.3): end every agent process now; running turns end `killed`, queues wait. */

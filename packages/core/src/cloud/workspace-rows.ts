@@ -1,4 +1,5 @@
 import type { JournalEntry } from './op-envelope.js';
+import { readTurnAsk, type TurnAsk } from './turn-ask.js';
 
 /**
  * Cloud workspace rows from the cloud host's journal (docs/system/self-hosted-cloud.md
@@ -15,7 +16,8 @@ import type { JournalEntry } from './op-envelope.js';
  */
 
 export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number };
-export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; resolvedBy: string | null; answer: string | null; at: number; resolvedAt: number | null };
+/** `content`: what an open ask shows and what its answer signs (turn-ask.ts). `withdrawn`: taken back, never answered. */
+export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; content?: TurnAsk; resolvedBy: string | null; answer: string | null; withdrawn?: boolean; at: number; resolvedAt: number | null };
 export type CloudRow = {
   workspaceId: string;
   title: string;
@@ -118,7 +120,8 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
     case 'ask': {
       const askId = str(b.askId, 64);
       if (!askId) return null;
-      row.asks[askId] = { askId, chatId, header: str(b.header, 200), options: Array.isArray(b.options) ? (b.options as unknown[]).map((o) => str(o, 60)).slice(0, 8) : [], resolvedBy: null, answer: null, at: e.at, resolvedAt: null };
+      const content = readTurnAsk(b.content);
+      row.asks[askId] = { askId, chatId, header: str(b.header, 200), options: Array.isArray(b.options) ? (b.options as unknown[]).map((o) => str(o, 100)).slice(0, 8) : [], ...(content ? { content } : {}), resolvedBy: null, answer: null, at: e.at, resolvedAt: null };
       return { id: e.id, workspaceId, fact: 'waits on the person' };
     }
     case 'ask-resolved': {
@@ -126,7 +129,9 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (!askId) return null;
       // Kept even when the question's own entry is gone (journal retention): the answer must not be lost (S2d review 12).
       const ask = (row.asks[askId] ??= { askId, chatId, header: '', options: [], resolvedBy: null, answer: null, at: e.at, resolvedAt: null });
-      if (!ask.resolvedBy) Object.assign(ask, { resolvedBy: str(b.by, 100) || 'unknown', answer: str(b.answer, 200) || null, resolvedAt: e.at });
+      if (!ask.resolvedBy) Object.assign(ask, { resolvedBy: str(b.by, 100) || 'unknown', answer: str(b.answer, 200) || null, resolvedAt: e.at, ...(b.withdrawn === true ? { withdrawn: true } : {}) });
+      // Nothing left to sign: a row does not keep every question it ever showed.
+      delete ask.content;
       return null;
     }
     default:
@@ -141,7 +146,7 @@ export function visibleRows(rows: Record<string, CloudRow>): CloudRow[] {
 
 /** "Answered on your phone at 10:42", for an ask a device other than this one answered. */
 export function answeredText(ask: CloudAskView, labels: Record<string, string>, me: string, at: (ms: number) => string): string | null {
-  if (!ask.resolvedBy || ask.resolvedBy === me) return null;
+  if (!ask.resolvedBy || ask.resolvedBy === me || ask.withdrawn) return null;
   const label = labels[ask.resolvedBy];
   const where = label ? (/phone/i.test(label) ? 'on your phone' : `on ${label}`) : 'on another device';
   return `Answered ${where}${ask.resolvedAt ? ` at ${at(ask.resolvedAt)}` : ''}${ask.answer ? `: ${ask.answer}` : ''}`;

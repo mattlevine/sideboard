@@ -16,11 +16,18 @@ export function NeedsYouAsk({
   questions,
   busy,
   onSend,
+  onValues,
 }: {
   questions: PlanQuestion[];
   busy: boolean;
-  onSend: (text: string) => void;
+  onSend?: (text: string) => void;
+  /** A cloud ask takes one value per question instead of the message text. */
+  onValues?: (values: string[]) => void;
 }) {
+  const send = (answers: PlanQuestionAnswer[]) => {
+    if (onValues) onValues(questions.map((_, i) => answerValue(answers[i]!)));
+    else onSend?.(formatPlanQuestionAnswers(questions, answers));
+  };
   const singleTap =
     questions.length === 1 && !questions[0]?.multiSelect && (questions[0]?.options.length ?? 0) > 0;
   if (singleTap) {
@@ -33,7 +40,7 @@ export function NeedsYouAsk({
             type="button"
             className="needs-you-choice"
             disabled={busy}
-            onClick={() => onSend(formatAskAnswer(questions, [{ questionIndex: 0, selected: [option.label] }]))}
+            onClick={() => send([{ questionIndex: 0, selected: [option.label] }])}
           >
             <ChoiceText label={option.label} description={option.description} />
           </button>
@@ -41,7 +48,7 @@ export function NeedsYouAsk({
       </div>
     );
   }
-  return <NeedsYouAskForm questions={questions} busy={busy} onSend={onSend} />;
+  return <NeedsYouAskForm questions={questions} busy={busy} onAnswers={send} />;
 }
 
 /** An option's label and description. Links draw as text: the whole choice is one click target. */
@@ -57,11 +64,11 @@ function ChoiceText({ label, description }: { label: string; description?: strin
 function NeedsYouAskForm({
   questions,
   busy,
-  onSend,
+  onAnswers,
 }: {
   questions: PlanQuestion[];
   busy: boolean;
-  onSend: (text: string) => void;
+  onAnswers: (answers: PlanQuestionAnswer[]) => void;
 }) {
   const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
   const [notes, setNotes] = useState<string[]>(() => questions.map(() => ''));
@@ -95,7 +102,7 @@ function NeedsYouAskForm({
       selected: picked[index] ?? [],
       other: question.options.length === 0 ? notes[index]?.trim() || undefined : undefined,
     }));
-    onSend(formatAskAnswer(questions, answers));
+    onAnswers(answers);
   }
 
   return (
@@ -166,6 +173,6 @@ function NeedsYouAskForm({
   );
 }
 
-function formatAskAnswer(questions: PlanQuestion[], answers: PlanQuestionAnswer[]): string {
-  return formatPlanQuestionAnswers(questions, answers);
+function answerValue({ selected, other }: PlanQuestionAnswer): string {
+  return selected.join(', ') || (other ?? '');
 }

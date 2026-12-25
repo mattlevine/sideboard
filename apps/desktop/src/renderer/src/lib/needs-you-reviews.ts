@@ -4,7 +4,7 @@
  * stays right while the Board is closed.
  */
 import { useMemo, useSyncExternalStore } from 'react';
-import { cloudNeedsYou, useCloudStatus } from './cloud-status';
+import { cloudNeedsYou, openCloudQuestions, useCloudRowList, useCloudStatus } from './cloud-status';
 import type { Thread } from '@sideboard-ai/core';
 import {
   listNeedsYouChats,
@@ -72,9 +72,13 @@ export function useNeedsYouReviews(): NeedsYouReviewSnapshot {
   return useSyncExternalStore(subscribe, () => snapshot);
 }
 
-/** Rows above the Needs you inbox: assistant sign-ins, MCP server Reconnects, and automations that keep failing. */
+/** Rows above the Needs you inbox: assistant sign-ins, MCP server Reconnects, automations that keep failing, and cloud asks. */
 export function useNeedsYouSignInCount(): number {
-  return useConnectorPending().length + useMcpSignInsNeeded().length + useFailingAutomations().length + (cloudNeedsYou(useCloudStatus()) ? 1 : 0);
+  const cloud = useCloudStatus();
+  const cloudRows = useCloudRowList();
+  // Cloud questions are listed once the host is approved (NeedsYouCloudRows).
+  const cloudAsks = cloud?.view.kind === 'none' ? openCloudQuestions(cloudRows) : 0;
+  return useConnectorPending().length + useMcpSignInsNeeded().length + useFailingAutomations().length + (cloudNeedsYou(cloud) ? 1 : 0) + cloudAsks;
 }
 
 /** Chats waiting on you, pull requests waiting on your review, and the sign-in rows — the sidebar badge. */

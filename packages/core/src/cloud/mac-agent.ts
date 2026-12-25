@@ -265,7 +265,7 @@ export class MacCloudAgent {
   }
 
   /** Answer a cloud workspace's question from this Mac; "Already answered" comes back when another device was first. */
-  async answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: string): Promise<{ ok: boolean; reason?: string }> {
+  async answerCloudAsk(workspaceId: string, chatId: string, askId: string, answer: Parameters<typeof answerWorkspaceAsk>[4]): Promise<{ ok: boolean; reason?: string }> {
     if (!cloudHostApproved(this.dir)) return { ok: false, reason: NO_CLOUD_HOST };
     if (!this.client?.role) return { ok: false, reason: 'Your cloud host is not connected.' };
     const done = await answerWorkspaceAsk(this.client, workspaceId, chatId, askId, answer);

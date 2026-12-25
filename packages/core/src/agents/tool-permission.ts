@@ -91,16 +91,6 @@ function denied(message: string): ToolPermissionAnswer {
   return { behavior: 'deny', message, decisionClassification: 'user_reject' };
 }
 
-function sessionGrants(item: QueueItem): unknown[] | undefined {
-  if (item.mcpServerId) return [mcpServerPermissionUpdate(item.mcpServerId)];
-  if (Array.isArray(item.suggestions) && item.suggestions.length > 0) {
-    return item.suggestions;
-  }
-  const dir = directoryGrant(item);
-  if (!dir) return undefined;
-  return [{ type: 'addDirectories', directories: [dir], destination: 'session' }];
-}
-
 function directoryGrantPath(path: string): string {
   if (!path) return '';
   if (path.endsWith('/') || path.endsWith('\\')) return path;
@@ -108,8 +98,19 @@ function directoryGrantPath(path: string): string {
   return dir && dir !== '.' ? dir : path;
 }
 
-function directoryGrant(item: QueueItem): string {
-  return directoryGrantPath(item.prompt.path ?? '');
+/** What "allow for this session" grants: the MCP server, Claude's own suggestions, or the file's directory. */
+export function sessionPermissionUpdates(ask: { mcpServerId?: string | undefined; suggestions?: unknown; path?: string | undefined }): unknown[] | undefined {
+  if (ask.mcpServerId) return [mcpServerPermissionUpdate(ask.mcpServerId)];
+  if (Array.isArray(ask.suggestions) && ask.suggestions.length > 0) return ask.suggestions;
+  const dir = directoryGrantPath(ask.path ?? '');
+  if (!dir) return undefined;
+  return [{ type: 'addDirectories', directories: [dir], destination: 'session' }];
+}
+
+/** The prompt's note when a session grant is wider than the file asked about. */
+export function sessionGrantNote(path: string): string {
+  const dir = directoryGrantPath(path);
+  return dir && dir !== path ? `Allow for this session applies to ${dir}, not only this file.` : '';
 }
 
 function toAnswer(item: QueueItem, decision: ToolPermissionDecision): ToolPermissionAnswer {
@@ -119,7 +120,7 @@ function toAnswer(item: QueueItem, decision: ToolPermissionDecision): ToolPermis
   if (decision === 'allow_session' && item.prompt.allowSession) {
     return {
       behavior: 'allow',
-      updatedPermissions: sessionGrants(item),
+      updatedPermissions: sessionPermissionUpdates({ mcpServerId: item.mcpServerId, suggestions: item.suggestions, path: item.prompt.path }),
       decisionClassification: 'user_permanent',
     };
   }
@@ -165,11 +166,7 @@ export function askToolPermission(ask: ToolPermissionAsk, signal?: AbortSignal):
   if (!threadId || !toolName) return Promise.resolve(denied('Missing chat or tool.'));
   const described = describeToolPermission({ ...ask, threadId, toolName });
   const mcpServerId = mcpServerIdForPermission(toolName, ask.mcpServer) ?? undefined;
-  const grantDir = described.path ? directoryGrantPath(described.path) : '';
-  const sessionNote =
-    grantDir && described.path && grantDir !== described.path
-      ? `Allow for this session applies to ${grantDir}, not only this file.`
-      : '';
+  const sessionNote = sessionGrantNote(described.path);
   const prompt: AgentPermissionPrompt = {
     id: randomUUID(),
     title: described.title,

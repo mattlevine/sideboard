@@ -1301,7 +1301,7 @@ The interface S3's broker and S4's injection build on. Code: `cloud/workspace/wi
 
 A cloud chat is a core thread. The workspace host runs core's `Orchestrator` (`cloud/workspace/cloud-chats.ts`), so the record, queue, stop, retries, session resume and message parts are the Mac's. There is no second runner, and no separate transcript of text lines. A test plays the same Claude and Codex output to a Mac chat and a cloud chat and compares what each stores (`cloud/cloud-runner.test.ts`).
 
-This is slice F1 of the first-class design (#678, §26.1). Its open question, whether `runTurn` runs headless in the workspace image without a larger split, is answered: yes, behind the one launch seam below. Only turn composition moved out of `orchestrator.ts` (`orchestrator/turn-compose.ts`). A cloud agent still has no Sideboard tools (`ask_user`, plans, artifacts, files) and no permission prompts. Those are F2.
+This is slice F1 of the first-class design (#678, §26.1). Its open question, whether `runTurn` runs headless in the workspace image without a larger split, is answered: yes, behind the one launch seam below. Only turn composition moved out of `orchestrator.ts` (`orchestrator/turn-compose.ts`). Sideboard tools, questions, plans and permission prompts came later, with F2 (§26.1, "Asks and Sideboard tools").
 
 - **Records** are at `/work/.sideboard/host/app/threads/<chat>.json`, under the host's 0700 folder. The agent cannot read or write them. The host's store keeps ownership, receipts, turn ids, asks and the journal. It no longer keeps transcripts. A volume's older text-line transcripts are not migrated.
 - **One seam, the launch** (`orchestrator/turn-host.ts`, `cloud/workspace/cloud-spawn.ts`). The launch env is fetched from the cloud host, core's adapter builds `claude -p` or `codex exec` (`agents/isolated-turn.ts`), and the process runs as `agent`. Never the Agent SDK. Claude gets `--strict-mcp-config`, so only the launch's MCP servers load. Output is read by the same code as a local turn's (`agents/stream-turn.ts`).
@@ -4756,6 +4756,50 @@ A workspace machine runs core's thread record, adapters, message parts and queue
 - compact long chats as the Mac does (it does not today);
 - read the plan, task brief and `@file` references through a helper running as `agent` (the runner itself reads nothing in the checkout, on purpose).
 
+#### Asks and Sideboard tools in a cloud chat (F2, as built)
+
+A cloud turn can ask its person three things: a question, a permission prompt and a plan approval. Each raises **Needs you**, waits, and goes on with the answer in the same turn. One shape carries all three (`cloud/turn-ask.ts`), in the journal (`ask`, `ask-resolved`) and in the row a device reads, so they appear and count with the Mac off.
+
+**How the CLIs ask.**
+
+- **Claude** runs with `--input-format stream-json --permission-prompt-tool stdio`. The prompt goes on stdin, and the CLI sends each `can_use_tool` request back on the same pipe (`workspace/claude-control.ts`). The decision is the Mac's own (`claudePermissionResult`); only the prompt differs. The stdio channel was chosen over an MCP permission tool because only it says why the CLI asks, so a chat with full autonomy asks for the person's `permissions.ask` rules and nothing else. `AskUserQuestion` and `ExitPlanMode` arrive on the same channel.
+- **Codex** shows no permission prompts, as on the Mac. It asks through Sideboard's `ask_user` and `present_plan`. It calls them from `exec`, which yields after 30 seconds unless the script sets `yield_time_ms`; the launch says so in `developer_instructions`, and sets `tool_timeout_sec`.
+- **The launch's tool server** (`workspace/turn-tools.ts`) is a loopback HTTP MCP server named `sideboard`, in the workspace host, with a new bearer token for each launch that stops working when the launch ends. The token reaches the CLI in its environment, never on its command line. Codex's shell does not inherit it; Claude's can read it. It can raise asks and nothing else.
+
+**Which Sideboard tools work.**
+
+| Tool | In a cloud chat |
+|---|---|
+| `ask_user` | Works: 1 to 4 questions, waits for the answer |
+| `present_plan` | Works in Plan mode: waits for Approve or Keep planning |
+| Every other tool a Mac worktree chat has (`present_artifact`, `present_schema`, `present_files`, `show_plan`, `wait_for_job`, `stop_job`, the run-script tools, `get_run_log`, `notify_orchestrator`, `get_orchestrator`, `list_peers`, `send_to_peer`, `list_env`, `set_env`, `delete_env`, schedules, follow-ups and the rest of `WORKTREE_MCP_TOOLS`) | **Mac-only.** Listed, and refuses with "`<name>` is Mac-only: it does not run in a cloud chat" and what to do instead |
+| The orchestrator's GitHub, Linear and AbleTime tools | **Mac-only**, and not listed (worktree chats do not have them). The launch directive says to use `git`, `gh` or a connected MCP server |
+
+Nothing a cloud turn calls runs anything on the Mac: the tool server is in the workspace, and the Mac only reads rows and sends the person's answers.
+
+**Only a person's signed answer counts.** The answer is a `sideboard-approval/v1` object of kind `turn-ask`, signed by a device key over the workspace, the chat, the ask id and the hashes of the ask and the answer (`client/client-answer.ts`). The workspace checks it against its own record of the ask and its own view of which devices are the person's (`workspace/device-trust.ts`): the cloud host sends it the signed entries of the revocation log, and the workspace keeps only those that verify, grow-only, so the host can neither add a device nor bring a removed one back. An unsigned answer, one signed by any other key (the host's included), or one for another ask, chat or host boot is refused. The first valid answer wins, and the others see "Answered on your phone at 10:42". No agent has a tool that answers.
+
+**Waiting.**
+
+- A turn waits an hour (`ASK_HOLD_MS`). Then a question or a plan stays open, the agent is told to end its turn, and the answer arrives later as the chat's next message. A permission prompt is taken back and denied: it means nothing once its turn ends.
+- A message sent to the chat takes back open questions and plans (it is not an answer). It never answers or removes a permission prompt.
+- Stop, archive and a restart take asks back. Taken back is never allowed.
+
+**Where it shows.** The Mac's Needs you list shows the whole ask (every question, the command behind a permission prompt, the plan) and counts it in the badge. The phone does the same from the cloud host with the Mac off. **Not built:** a push notification with the Mac off (F9), a typed "Other" answer on either card (a message takes the question back and is read instead), and a cloud chat pane on the Mac (C2).
+
+**Plan mode.** A turn in Plan mode is read-only and `present_plan` and `ExitPlanMode` wait for the person. Claude implements an approved plan in the same turn; Codex's turn cannot change files, so it implements in the next one, which the workspace queues. The `send` operation takes `planMode`, for a chat that moves here in Plan mode (F11). **Creating** a cloud workspace in Plan mode is still refused (`CLOUD_NO_PLAN`).
+
+**Permission rules.** `.sideboard/settings.toml` holds no permission rules, on the Mac or here. The rules that apply are Claude's own `permissions.ask` and `permissions.deny` in the checkout's `.claude/settings.json`, which the CLI reads itself on both sides. A test runs both against the real CLI.
+
+**Limits.**
+
+- A signed answer lasts 10 minutes and names the host's boot, so one that reaches the workspace later, or after the host restarts, is refused and the person answers again.
+- The cloud host builds the workspace machines, so a compromised host could pin a different owner on a new volume. It can also forge a message (never an answer), which takes back a question.
+- An agent on the Mac with a shell can read the Mac's device key, as it can for every other signed approval.
+- The workspace protocol number did not change. A workspace with this code under an older host gets no device list and refuses every answer until the host is deployed again.
+
+**Checked by** `cloud/cloud-asks.test.ts` (stand-in harness: forged signatures, holds, Stop, restart, the second device) and `cloud/cloud-ask-cli.test.ts` (the pinned `claude` and `codex` against the fake model server; CI's `session-resume` job). **Not checked on a real Sprite or Fly machine.**
+
 ### 26.2 What must match
 
 "Today" is from reading the code, not from running it.
@@ -4766,9 +4810,9 @@ A workspace machine runs core's thread record, adapters, message parts and queue
 | Operating system | macOS | Linux, no screen, no `sudo` | Stays different. Setup scripts install the rest |
 | Harnesses | Seven | Claude and Codex, pinned (2.1.347, 0.177.4; this Mac has 2.1.358 and 0.180.0) | All seven (§27, H0 to H5). Keep the pins inside what the resume test passes (F15) |
 | Sign-in | The person's | API keys | Subscription for Claude and Codex, SL2 and SL3. The others, §27 |
-| Sideboard tools, questions, plans, permission prompts | Yes | None | F2 |
+| Sideboard tools, questions, plans, permission prompts | Yes | **Built (F2, §26.1):** asks, permission prompts and plan approval; the other Sideboard tools refuse as Mac-only | A side column, and files, for a cloud chat |
 | Composer: model, effort, Plan, attachments, `@` files | Yes | Text and a title | Settings travel with the record (F15); the phone's composer is F3 |
-| Attention, notifications, push with the Mac off | Yes | Asks only | F2, F9 |
+| Attention, notifications, push with the Mac off | Yes | Asks, in Needs you (F2); no push | F9 |
 | Compaction, playbook and reminders, task brief | Yes | None | F16 |
 | Completion check, Proof, review chats | Yes | None | F6, F4 |
 | Global instructions, memory, skills | `~/.claude`, `~/.codex`, `~/.sideboard` | Repo files only | F16 mirrors instructions, memory and skills. **Hooks and settings files are not sent:** they run Mac commands |
@@ -4810,7 +4854,7 @@ Kept as they were:
 | F14 | **File mirror** (§25.1), in core: side store, snapshot, bundle, apply, merge, held paths, undo, deletion, watcher | **Built (#703; see "As built" in §25.1).** With two directories and no cloud: HEAD, index and stash unchanged; no object or ref added to the repo by a snapshot, and `push --mirror` carries none; the store still works after the project prunes; no new commit or ref after an apply; archive, delete and `destroy` leave no copy; archive adds no ref to the repository; identical status after transfer, mid-merge and mid-rebase too; an `exec` step is not installed; only real conflicts raised and the Mac's lines kept; held paths not written; ignored files never in a bundle; oversized files, nested repos and dirty submodules named; undo restores |
 | F15 | **Session mirror** (§25.2) and the chat record: append-only upload, install, `--cd`, the fallback | With the fake model server, Claude and Codex (the others in H1 to H5): resume across paths and pinned versions both ways; a changed prefix is refused; diverged sessions are not merged; a failed resume seeds from history. Runs in CI |
 | F12 | **The mirror store on the host** and the one list (was: the offline directory) | With a fake host and the Mac stopped, the phone lists and reads every mirrored chat; a project kept on this Mac sends nothing (canary); nothing is readable on the host's disk; archive and Lock delete; with no host, nothing is sent |
-| F2 | Sideboard tools, asks, permission prompts, attention | As before: each raises Needs you and the answer continues the turn; the agent cannot answer them |
+| F2 | Sideboard tools, asks, permission prompts, attention | As before: each raises Needs you and the answer continues the turn; the agent cannot answer them. **Built** (§26.1) |
 | F11 | **Who leads**, per workspace, every chat (was: the Lead only): the watchdog, pause and resume, automatic takeover | With a fake host. A drop under 3 minutes moves nothing; at 3 the whole process tree is paused and at 5 the cloud continues; the Mac never resumes on an old number; a crashed app is still fenced; a host that was cut off itself takes nothing over; sleep and quit continue; an interrupted merge, send or post is not repeated; after a silent takeover a plain push and opening a PR go ahead, and a forced push, a merge, a comment and a close do not; histories join once; returning applies files and session before anything runs |
 | F18 | **A second Mac** (§25.8) | Added only with approval on an enrolled Mac; one leader per workspace; a stale snapshot never replaces the current one; an offline Mac's work is merged, not lost; a Mac-only tool names the Mac that has it; removal reaches every Mac; an idle second Mac never takes a workspace by itself |
 | F16 | Same agent both sides: instructions, memory, skills, compaction, playbook, brief | The same chat moved twice keeps its instructions and compacts; no hook or settings file is sent |
