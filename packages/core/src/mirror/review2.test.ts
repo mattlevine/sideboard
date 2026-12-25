@@ -122,8 +122,9 @@ describe('held names and places', () => {
     put(world.cloud, '.mcp.json', '{"v":"main"}\n');
     commitAll(world.cloud, 'main');
     expect(tryGit(world.cloud, 'merge', 'feature').ok).toBe(false);
-    const r = applied(await move(world, 'cloud', 'mac'));
-    expect(r.held.map((h) => h.path)).toContain('.mcp.json');
+    // The cloud's main changes the held file and the Mac does not have it yet: HEAD does not go there.
+    const r = await move(world, 'cloud', 'mac');
+    expect(r.status === 'held' ? r.paths.map((h) => h.path) : r).toContain('.mcp.json');
     expect(sh(world.mac, 'ls-files', '-u')).toBe('');
     expect(readFileSync(join(world.mac, '.mcp.json'), 'utf8')).toBe('{"v":0}\n');
   });
