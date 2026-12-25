@@ -1,4 +1,4 @@
-import { mkdir, rename } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { acceptChunk, receiverState, type AcceptOptions } from './accept-chunk.js';
 import type { RefusalReason, SessionFile } from './append-only.js';
@@ -71,6 +71,8 @@ export async function compareSessions(a: SessionSide, b: SessionSide): Promise<S
 export interface PushResult {
   accepted: number;
   duplicate: number;
+  /** Paths a chunk was written to (the receiver's file is new or longer). */
+  written: string[];
   refused: Array<{ path: string; reason: RefusalReason; detail?: string }>;
 }
 
@@ -80,15 +82,18 @@ export interface PushResult {
  * one machine (a test, a kept-aside copy) and as the model of the real
  * transport, which sends the same chunks one at a time.
  */
-export async function pushSession(from: SessionSide, toRoot: string, opts: AcceptOptions = {}): Promise<PushResult> {
-  const result: PushResult = { accepted: 0, duplicate: 0, refused: [] };
+export async function pushSession(from: SessionSide, toRoot: string, opts: AcceptOptions): Promise<PushResult> {
+  const result: PushResult = { accepted: 0, duplicate: 0, written: [], refused: [] };
   const state = await receiverState(toRoot, from.files.map((f) => f.path));
   const plan = await planUpload(from.root, state, from.files);
   for (const path of plan.shrunk) result.refused.push({ path, reason: 'changed prefix', detail: 'shorter than the receiver\'s copy' });
   for (const chunk of plan.chunks) {
     const r = await acceptChunk(toRoot, chunk, opts);
     if (r.status === 'refused') result.refused.push({ path: chunk.path, reason: r.reason, ...(r.detail ? { detail: r.detail } : {}) });
-    else result[r.status] += 1;
+    else {
+      result[r.status] += 1;
+      if (r.status === 'accepted' && !result.written.includes(chunk.path)) result.written.push(chunk.path);
+    }
   }
   return result;
 }
@@ -101,7 +106,13 @@ export type AdoptOutcome =
   /** Both sides ran turns from the same point and the receiver's copy stays: this one is kept apart, never installed. */
   | 'kept-aside'
   /** Nothing to do: the copies are the same, or the receiver is the one further on. */
-  | 'unchanged';
+  | 'unchanged'
+  /**
+   * The receiver refused part of the incoming session (`refused` names which and why). The session is not
+   * installed: a fresh install or a replacement is undone, and a fast-forward stops where it was refused.
+   * The chat keeps the session it had, and the other side's turns go into the next prompt as text.
+   */
+  | 'refused';
 
 export interface AdoptResult {
   outcome: AdoptOutcome;
@@ -124,6 +135,9 @@ export interface AdoptResult {
  *   Mac's (`incomingLeads` says whether that is the incoming one). When it
  *   is, this side's files are moved into `asideDir` and the incoming ones
  *   installed in their place.
+ * - **anything refused** (`accept` judges each chunk): `refused`, and an
+ *   install that was begun is undone, so the receiver holds the session it
+ *   had or none, never half of another.
  */
 export async function adoptSession(o: {
   incoming: SessionSide;
@@ -131,28 +145,42 @@ export async function adoptSession(o: {
   incomingLeads: boolean;
   /** A folder of this divergence's own, outside `local.root`. */
   asideDir: string;
-  allow?: AcceptOptions['allow'];
+  accept: AcceptOptions;
 }): Promise<AdoptResult> {
-  const opts: AcceptOptions = o.allow ? { allow: o.allow } : {};
+  const undo = async (written: string[]) => {
+    for (const path of written) await rm(join(o.local.root, path), { force: true });
+  };
   if (o.local.files.length === 0) {
-    const r = await pushSession(o.incoming, o.local.root, opts);
-    return { outcome: 'installed', refused: r.refused };
+    const r = await pushSession(o.incoming, o.local.root, o.accept);
+    if (r.refused.length > 0) {
+      await undo(r.written);
+      return { outcome: 'refused', refused: r.refused };
+    }
+    return { outcome: 'installed', refused: [] };
   }
   const order = await compareSessions(o.incoming, o.local);
   if (order === 'same' || order === 'b-ahead') return { outcome: 'unchanged', order: order === 'same' ? 'same' : 'b-ahead', refused: [] };
   if (order === 'a-ahead') {
-    const r = await pushSession(o.incoming, o.local.root, opts);
-    return { outcome: 'fast-forwarded', order, refused: r.refused };
+    const r = await pushSession(o.incoming, o.local.root, o.accept);
+    return { outcome: r.refused.length > 0 ? 'refused' : 'fast-forwarded', order, refused: r.refused };
   }
   if (!o.incomingLeads) {
-    const r = await pushSession(o.incoming, o.asideDir, opts);
-    return { outcome: 'kept-aside', order, asideDir: o.asideDir, refused: r.refused };
+    const r = await pushSession(o.incoming, o.asideDir, o.accept);
+    return { outcome: r.refused.length > 0 ? 'refused' : 'kept-aside', order, asideDir: o.asideDir, refused: r.refused };
   }
+  const moved: string[] = [];
   for (const file of o.local.files) {
     const to = join(o.asideDir, file.path);
     await mkdir(dirname(to), { recursive: true });
     await rename(join(o.local.root, file.path), to);
+    moved.push(file.path);
   }
-  const r = await pushSession(o.incoming, o.local.root, opts);
-  return { outcome: 'installed', order, asideDir: o.asideDir, refused: r.refused };
+  const r = await pushSession(o.incoming, o.local.root, o.accept);
+  if (r.refused.length > 0) {
+    // Put this side's own session back where it was.
+    await undo(r.written);
+    for (const path of moved) await rename(join(o.asideDir, path), join(o.local.root, path));
+    return { outcome: 'refused', order, refused: r.refused };
+  }
+  return { outcome: 'installed', order, asideDir: o.asideDir, refused: [] };
 }

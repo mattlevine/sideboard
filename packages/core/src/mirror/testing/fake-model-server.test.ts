@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FAKE_ANTHROPIC_KEY, FAKE_OPENAI_KEY, fakeReply, startFakeModelServer, turnsFromAnthropic, turnsFromResponses, type FakeModelServer } from './fake-model-server.js';
+import { FAKE_ANTHROPIC_KEY, FAKE_OPENAI_KEY, fakeReply, fakeToolCall, startFakeModelServer, turnsFromAnthropic, turnsFromResponses, type FakeModelServer } from './fake-model-server.js';
 
 let server: FakeModelServer;
 beforeEach(async () => {
@@ -35,6 +35,21 @@ describe('fakeReply', () => {
   it('a marker is answered as said, and anything else with how many user turns it saw', () => {
     expect(fakeReply([user('FAKE-SAY: hello there')])).toBe('hello there');
     expect(fakeReply([user('a'), agent('b'), user('c')])).toBe('FAKE-ACK (user turns: 2)');
+  });
+});
+
+describe('fakeToolCall', () => {
+  const user = (text: string) => [{ role: 'user' as const, text }];
+
+  it('asks for one tool from a marker in the last user turn: a shell command, a file write, a subagent', () => {
+    expect(fakeToolCall(user('FAKE-TOOL: pwd > where.txt'), false)).toEqual({ name: 'Bash', input: { command: 'pwd > where.txt', description: 'fake tool call' } });
+    expect(fakeToolCall(user('FAKE-WRITE: /tmp/x.txt'), false)).toMatchObject({ name: 'Write', input: { file_path: '/tmp/x.txt' } });
+    expect(fakeToolCall(user('FAKE-AGENT: say hi'), false)).toMatchObject({ name: 'Agent', input: { prompt: 'say hi' } });
+    expect(fakeToolCall(user('hello'), false)).toBeNull();
+  });
+
+  it('asks for nothing once the tool\'s result is back', () => {
+    expect(fakeToolCall(user('FAKE-TOOL: pwd'), true)).toBeNull();
   });
 });
 
@@ -78,6 +93,33 @@ describe('the server', () => {
     const plain = (await (await post('/v1/messages', { model: 'claude-x', messages: [{ role: 'user', content: 'FAKE-SAY: pong' }] })).json()) as { content: Array<{ text: string }>; stop_reason: string };
     expect(plain.content[0]!.text).toBe('pong');
     expect(plain.stop_reason).toBe('end_turn');
+  });
+
+  it('asks Claude for a tool, and says `tool done` once the result is back', async () => {
+    const asked = await post('/v1/messages', { model: 'm', stream: true, messages: [{ role: 'user', content: 'FAKE-TOOL: pwd' }] });
+    const start = events(await asked.text()).find((e) => e.event === 'content_block_start')!;
+    expect(start.data.content_block).toMatchObject({ type: 'tool_use', name: 'Bash' });
+    const back = await post('/v1/messages', {
+      model: 'm',
+      messages: [
+        { role: 'user', content: 'FAKE-TOOL: pwd' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_fake_01', name: 'Bash', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_fake_01', content: '/x' }] },
+      ],
+    });
+    expect(JSON.stringify(await back.json())).toContain('tool done');
+  });
+
+  it('asks Codex for its exec tool, and says `tool done` once the output is back', async () => {
+    const asked = await post('/v1/responses', { model: 'm', stream: true, input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'FAKE-TOOL: pwd' }] }] }, FAKE_OPENAI_KEY);
+    const done = events(await asked.text()).find((e) => e.event === 'response.output_item.done')!;
+    expect(done.data.item).toMatchObject({ type: 'custom_tool_call', name: 'exec' });
+    const back = await post(
+      '/v1/responses',
+      { model: 'm', stream: false, input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'FAKE-TOOL: pwd' }] }, { type: 'custom_tool_call_output', call_id: 'call_fake_01', output: '/x' }] },
+      FAKE_OPENAI_KEY,
+    );
+    expect(JSON.stringify(await back.json())).toContain('tool done');
   });
 
   it('answers token counting and a model list with something sane', async () => {

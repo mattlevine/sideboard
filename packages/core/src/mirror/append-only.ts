@@ -40,7 +40,13 @@ export type RefusalReason =
   | 'bad path'
   | 'symlink'
   | 'bad chunk'
-  | 'too large';
+  | 'too large'
+  /** A line of a session transcript the receiver will not take (not a JSON object, or a record that can change what a resume does). */
+  | 'unsafe record'
+  /** The session already has a file here, and this is another one: a second rollout for one session id. */
+  | 'second rollout'
+  /** The file grew while the chunk was being written (the local CLI appended): nothing of the local line was overwritten. */
+  | 'file changed';
 
 export type ChunkResult =
   | { status: 'accepted'; size: number }

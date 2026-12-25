@@ -2,6 +2,7 @@ import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach } from 'vitest';
+import type { AcceptOptions } from '../accept-chunk.js';
 import { sha256, type UploadChunk } from '../append-only.js';
 
 /** Scratch folders for a test file, removed after each test. */
@@ -37,3 +38,6 @@ export async function tree(dir: string): Promise<string[]> {
   await walk(dir, '');
   return out.sort();
 }
+
+/** A receiver that takes any path and any bytes: for the tests of the append rule itself, which are about nothing else. */
+export const TAKES_ANYTHING: AcceptOptions = { allow: () => true, check: async () => null };

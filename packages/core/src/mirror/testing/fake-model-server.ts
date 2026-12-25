@@ -112,6 +112,42 @@ export function fakeReply(turns: FakeTurn[]): string {
   return `FAKE-ACK (user turns: ${users.length})`;
 }
 
+/** A tool the fake model asks for: the CLI's own name for it and its input. */
+export interface FakeToolCall {
+  name: string;
+  input: Record<string, unknown>;
+}
+
+/**
+ * Asks for one tool, from the last user turn, so a test gets the CLI to write
+ * the records a turn with tools leaves in its session file:
+ * `FAKE-TOOL: <shell command>` (Bash), `FAKE-WRITE: <file path>` (Write) and
+ * `FAKE-AGENT: <prompt>` (a subagent). When the tool's result comes back the
+ * model answers `tool done`, so `lastIsToolResult` means no call. Returns
+ * null when the turn asks for none.
+ */
+export function fakeToolCall(turns: FakeTurn[], lastIsToolResult: boolean): FakeToolCall | null {
+  if (lastIsToolResult) return null;
+  const last = [...turns].reverse().find((t) => t.role === 'user')?.text ?? '';
+  const command = /FAKE-TOOL:\s*(.+)/.exec(last)?.[1]?.trim();
+  if (command) return { name: 'Bash', input: { command, description: 'fake tool call' } };
+  const file = /FAKE-WRITE:\s*(\S+)/.exec(last)?.[1];
+  if (file) return { name: 'Write', input: { file_path: file, content: 'written by the fake model\n' } };
+  const prompt = /FAKE-AGENT:\s*(.+)/.exec(last)?.[1]?.trim();
+  if (prompt) return { name: 'Agent', input: { description: 'fake subagent', prompt, subagent_type: 'general-purpose' } };
+  return null;
+}
+
+/** Did the conversation's last message carry a tool's result (rather than a person's text)? */
+function endsWithToolResult(api: FakeApi, body: unknown): boolean {
+  if (api === 'anthropic') {
+    const last = ((body as { messages?: unknown[] }).messages ?? []).at(-1) as { role?: string; content?: unknown } | undefined;
+    return last?.role === 'user' && Array.isArray(last.content) && last.content.some((b) => (b as { type?: string })?.type === 'tool_result');
+  }
+  const last = ((body as { input?: unknown[] }).input ?? []).at(-1) as { type?: string } | undefined;
+  return typeof last?.type === 'string' && /_output$/.test(last.type);
+}
+
 const approxTokens = (s: string) => Math.max(1, Math.ceil(s.length / 4));
 
 function sse(res: ServerResponse, events: Array<[string, unknown]>): void {
@@ -143,6 +179,31 @@ function anthropicStream(res: ServerResponse, model: string, text: string, input
     ['content_block_stop', { type: 'content_block_stop', index: 0 }],
     ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: approxTokens(text) } }],
     ['message_stop', { type: 'message_stop' }],
+  ]);
+}
+
+function anthropicToolStream(res: ServerResponse, model: string, call: FakeToolCall, inputTokens: number): void {
+  const input = JSON.stringify(call.input);
+  sse(res, [
+    ['message_start', { type: 'message_start', message: { id: 'msg_fake_tool', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: inputTokens, output_tokens: 1 } } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_fake_01', name: call.name, input: {} } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: input } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 20 } }],
+    ['message_stop', { type: 'message_stop' }],
+  ]);
+}
+
+/** Codex runs shell commands through its `exec` custom tool, a JavaScript snippet that calls `tools.exec_command`. */
+function responsesToolStream(res: ServerResponse, model: string, call: FakeToolCall, inputTokens: number): void {
+  const command = String(call.input.command ?? '');
+  const item = { type: 'custom_tool_call', id: 'ctc_fake_01', call_id: 'call_fake_01', name: 'exec', input: `text(JSON.stringify(await tools.exec_command({ cmd: ${JSON.stringify(command)} })));`, status: 'completed' };
+  const response = (status: 'in_progress' | 'completed') => ({ ...responsesObject(model, '', inputTokens, status), ...(status === 'completed' ? { output: [item] } : {}) });
+  sse(res, [
+    ['response.created', { type: 'response.created', response: response('in_progress') }],
+    ['response.output_item.added', { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', input: '' } }],
+    ['response.output_item.done', { type: 'response.output_item.done', output_index: 0, item }],
+    ['response.completed', { type: 'response.completed', response: response('completed') }],
   ]);
 }
 
@@ -213,9 +274,14 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
       }
       if (path === '/v1/messages' && req.method === 'POST') {
         const turns = turnsFromAnthropic(body as { messages?: unknown });
-        const reply = fakeReply(turns);
-        record('anthropic', body, turns, reply);
         const inputTokens = approxTokens(raw);
+        const call = fakeToolCall(turns, endsWithToolResult('anthropic', body));
+        if (call !== null) {
+          record('anthropic', body, turns, `tool call: ${call.name}`);
+          return anthropicToolStream(res, model, call, inputTokens);
+        }
+        const reply = endsWithToolResult('anthropic', body) ? 'tool done' : fakeReply(turns);
+        record('anthropic', body, turns, reply);
         return (body as { stream?: boolean }).stream ? anthropicStream(res, model, reply, inputTokens) : json(res, 200, anthropicMessage(model, reply, inputTokens));
       }
       if (path === '/v1/messages/count_tokens' && req.method === 'POST') {
@@ -224,9 +290,14 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
       }
       if (path === '/v1/responses' && req.method === 'POST') {
         const turns = turnsFromResponses(body as { input?: unknown });
-        const reply = fakeReply(turns);
-        record('openai', body, turns, reply);
         const inputTokens = approxTokens(raw);
+        const call = fakeToolCall(turns, endsWithToolResult('openai', body));
+        if (call?.name === 'Bash') {
+          record('openai', body, turns, `tool call: ${call.name}`);
+          return responsesToolStream(res, model, call, inputTokens);
+        }
+        const reply = endsWithToolResult('openai', body) ? 'tool done' : fakeReply(turns);
+        record('openai', body, turns, reply);
         return (body as { stream?: boolean }).stream === false ? json(res, 200, responsesObject(model, reply, inputTokens, 'completed')) : responsesStream(res, model, reply, inputTokens);
       }
       if (req.method === 'GET' && path === '/v1/responses') {

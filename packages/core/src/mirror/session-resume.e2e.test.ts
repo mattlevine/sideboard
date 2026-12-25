@@ -6,7 +6,8 @@ import type { ThreadMessage } from '../types/thread.js';
 import { resumeNoteMessage, runWithResumeFallback, sessionIdFromOutput } from './resume-fallback.js';
 import { CLAUDE_CODE_RESUME_PEER, CODEX_RESUME_PEER, RESUME_CLAUDE_VERSIONS, RESUME_CODEX_VERSIONS } from './resume-versions.js';
 import { adoptSession, compareSessions, pushSession } from './session-adopt.js';
-import { isSessionPath, type MirrorHarness } from './session-files.js';
+import { sessionAcceptOptions } from './session-accept.js';
+import { type MirrorHarness } from './session-files.js';
 import { startFakeModelServer, type FakeModelServer } from './testing/fake-model-server.js';
 import { cliRunner, locateInstalls, makeMachine, replyText, sideOf, turnFor, type Installs, type Machine } from './testing/resume-rig.js';
 
@@ -85,7 +86,7 @@ describe.skipIf(installs === null)('session resume across paths and versions (re
         expect(sideA.files.length).toBeGreaterThan(0);
         const bRoot = (await sideOf(harness, b, id)).root;
         if (harness === 'claude') expect(bRoot).not.toBe(sideA.root); // a different folder, so a different encoded name
-        const pushed = await pushSession(sideA, bRoot, { allow: (p) => isSessionPath(harness, id, p) });
+        const pushed = await pushSession(sideA, bRoot, sessionAcceptOptions(harness, id));
         expect(pushed.refused).toEqual([]);
         expect(await compareSessions(sideA, await sideOf(harness, b, id))).toBe('same');
 
@@ -105,14 +106,14 @@ describe.skipIf(installs === null)('session resume across paths and versions (re
         bytes[bytes.indexOf('pelican')] = 'P'.charCodeAt(0);
         await writeFile(join(forgedRoot, mainPath), Buffer.concat([bytes, Buffer.from('{"type":"user","message":"invented"}\n')]));
         const beforeB = await readFile(join(bRoot, mainPath));
-        const forged = await pushSession({ root: forgedRoot, files: [{ path: mainPath, size: bytes.length + 40 }] }, bRoot, { allow: (p) => isSessionPath(harness, id, p) });
+        const forged = await pushSession({ root: forgedRoot, files: [{ path: mainPath, size: bytes.length + 40 }] }, bRoot, sessionAcceptOptions(harness, id));
         expect(forged.refused.map((r) => r.reason)).toEqual(['changed prefix']);
         expect(await readFile(join(bRoot, mainPath))).toEqual(beforeB);
 
         // The cloud's turn goes back as an append, and resumes where it started.
         const sideB = await sideOf(harness, b, id);
         expect(await compareSessions(sideA, sideB)).toBe('b-ahead');
-        const adopted = await adoptSession({ incoming: sideB, local: sideA, incomingLeads: false, asideDir: `${a.home}/aside`, allow: (p) => isSessionPath(harness, id, p) });
+        const adopted = await adoptSession({ incoming: sideB, local: sideA, incomingLeads: false, asideDir: `${a.home}/aside`, accept: sessionAcceptOptions(harness, id) });
         expect(adopted).toMatchObject({ outcome: 'fast-forwarded', refused: [] });
         const third = await turn(harness, writer, a, 'What is the secret word, once more?', id);
         expect(third.sessionId).toBe(id);
@@ -125,8 +126,8 @@ describe.skipIf(installs === null)('session resume across paths and versions (re
       const a = await machine(`a-div-${harness}`);
       const b = await machine(`b-div-${harness}`);
       const { sessionId: id } = await turn(harness, pin, a, SECRET);
-      const allow = (p: string) => isSessionPath(harness, id, p);
-      await pushSession(await sideOf(harness, a, id), (await sideOf(harness, b, id)).root, { allow });
+      const accept = sessionAcceptOptions(harness, id);
+      await pushSession(await sideOf(harness, a, id), (await sideOf(harness, b, id)).root, accept);
 
       await turn(harness, pin, a, 'FAKE-SAY: said on the Mac', id);
       await turn(harness, peer, b, 'FAKE-SAY: said in the cloud', id);
@@ -136,7 +137,7 @@ describe.skipIf(installs === null)('session resume across paths and versions (re
       // The Mac leads and receives the cloud's copy: its own is untouched, the cloud's is kept aside.
       const before = await Promise.all(sideA.files.map((f) => readFile(`${sideA.root}/${f.path}`)));
       const aside = `${a.home}/aside-cloud`;
-      const kept = await adoptSession({ incoming: sideB, local: sideA, incomingLeads: false, asideDir: aside, allow });
+      const kept = await adoptSession({ incoming: sideB, local: sideA, incomingLeads: false, asideDir: aside, accept });
       expect(kept.outcome).toBe('kept-aside');
       const after = await Promise.all(sideA.files.map((f) => readFile(`${sideA.root}/${f.path}`)));
       expect(after.map(String)).toEqual(before.map(String));
@@ -146,7 +147,7 @@ describe.skipIf(installs === null)('session resume across paths and versions (re
 
       // The cloud receives the Mac's copy and the Mac leads: its own is moved aside, the Mac's installed.
       const bAside = `${b.home}/aside-cloud-own`;
-      const installed = await adoptSession({ incoming: sideA, local: sideB, incomingLeads: true, asideDir: bAside, allow });
+      const installed = await adoptSession({ incoming: sideA, local: sideB, incomingLeads: true, asideDir: bAside, accept });
       expect(installed.outcome).toBe('installed');
       const sideB2 = await sideOf(harness, b, id);
       expect(await compareSessions(sideA, sideB2)).toBe('same');

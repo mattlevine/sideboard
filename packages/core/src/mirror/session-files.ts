@@ -79,6 +79,29 @@ async function walk(dir: string, prefix: string, out: SessionFile[], depth: numb
   }
 }
 
+/**
+ * The rollout files of Codex session `id` under `sessionsRoot` (`<codexHome>/sessions`), as paths relative to it.
+ * Only the date folders are listed, and only this id's file is stat-ed: `sessions/` holds every session there is.
+ */
+export async function codexRollouts(sessionsRoot: string, id: string): Promise<SessionFile[]> {
+  assertSessionId(id);
+  const found: SessionFile[] = [];
+  const dirs = async (path: string, shape: RegExp) =>
+    (await readdir(path, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory() && shape.test(e.name)).map((e) => e.name);
+  for (const y of await dirs(sessionsRoot, /^\d{4}$/)) {
+    for (const m of await dirs(join(sessionsRoot, y), /^\d{2}$/)) {
+      for (const d of await dirs(join(sessionsRoot, y, m), /^\d{2}$/)) {
+        const day = join(sessionsRoot, y, m, d);
+        for (const entry of await readdir(day, { withFileTypes: true }).catch(() => [])) {
+          const path = `${y}/${m}/${d}/${entry.name}`;
+          if (entry.isFile() && isSessionPath('codex', id, path)) found.push({ path, size: (await lstat(join(day, entry.name))).size });
+        }
+      }
+    }
+  }
+  return found;
+}
+
 /** The files of session `id` under `configHome`, as the sender lists them. Links are not followed. Sorted by path. */
 export async function listSessionFiles(harness: MirrorHarness, configHome: string, cwd: string, id: string): Promise<SessionFile[]> {
   assertSessionId(id);
@@ -91,20 +114,7 @@ export async function listSessionFiles(harness: MirrorHarness, configHome: strin
       for (const sub of ['subagents', 'tool-results']) await walk(join(root, id, sub), `${id}/${sub}/`, found, 0);
     }
   } else {
-    // Only the date folders are listed, and only this id's file is stat-ed: `sessions/` holds every session there is.
-    const dirs = async (path: string, shape: RegExp) =>
-      (await readdir(path, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory() && shape.test(e.name)).map((e) => e.name);
-    for (const y of await dirs(root, /^\d{4}$/)) {
-      for (const m of await dirs(join(root, y), /^\d{2}$/)) {
-        for (const d of await dirs(join(root, y, m), /^\d{2}$/)) {
-          const day = join(root, y, m, d);
-          for (const entry of await readdir(day, { withFileTypes: true }).catch(() => [])) {
-            const path = `${y}/${m}/${d}/${entry.name}`;
-            if (entry.isFile() && isSessionPath('codex', id, path)) found.push({ path, size: (await lstat(join(day, entry.name))).size });
-          }
-        }
-      }
-    }
+    found.push(...(await codexRollouts(root, id)));
   }
   return found.filter((f) => isSessionPath(harness, id, f.path)).sort((a, b) => (a.path < b.path ? -1 : 1));
 }
