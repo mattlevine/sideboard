@@ -11,11 +11,11 @@ import { mergeTrees, type Prefer } from './merge.js';
 import { readSnapshot } from './read.js';
 import { receiveCommits } from './bundle.js';
 import { snapshotLocked, type TakeOptions } from './snapshot.js';
-import { diffTrees, lsTree, substitutePaths } from './tree-ops.js';
+import { diffTrees, EMPTY_TREE, lsTree, substitutePaths } from './tree-ops.js';
 import { dropRef, readRef, REFS, setRef, withStore } from './store.js';
 import {
   branchConflict, divergence, fallbackBase, isAncestor, isCleanAtHead, missingCommit, peerBranchFor, readHeldRecord, restoreTokens, sameState, saveCopy,
-  stateProblem, unchangedFrom, wholeTarget, withoutHeld, writeHeldRecord, type Snap,
+  stateProblem, unchangedFrom, forkTree, heldByHeadMove, treeOf, wholeTarget, withoutHeld, writeHeldRecord, type Snap,
   keptItems, partitionDismissed, readDismissed, readPeerKept, stillKept, withoutPeerKept, writeDismissed, writePeerKept, type KeptItem,
 } from './apply-parts.js';
 import type { MirrorLimits, NamedItem } from './types.js';
@@ -41,6 +41,11 @@ export type ApplyResult =
   | { status: 'deferred'; reason: 'turn-running' | 'index-locked'; detail?: string }
   | { status: 'needs-commits'; missing: string }
   | { status: 'diverged'; branch: string; peerBranch: string }
+  /**
+   * The other side's commits change files held here, so HEAD stays and they are on `peerBranch`. Nothing was written:
+   * releasing the paths (`allowHeld`) and applying again follows, as long as nothing was committed here since.
+   */
+  | { status: 'held'; branch: string; peerBranch: string; paths: HeldItem[] }
   | { status: 'failed'; reason: string; detail: string }
   | {
       status: 'applied';
@@ -197,6 +202,8 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
 
   const missing = restore ? null : await missingCommit(project, store, incoming);
   if (missing) return { status: 'needs-commits', missing };
+  // Read from the commit, not taken from the sender's word: it decides what is held.
+  const theirTree = !restore && incoming.manifest.head ? await treeOf(project, incoming.manifest.head) : null;
 
   // This side's own snapshot is taken by the rules the incoming one was: archive's save leaves `.context/` and env files out.
   // A restore has no limits either: the save had none, and a limit that left a file out would fail the check below.
@@ -253,15 +260,20 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
     const peer = (opts.peer ?? 'cloud').replace(/[^A-Za-z0-9._-]/g, '-');
     let mode: 'whole' | 'merged' = 'whole';
     let target: Target;
+    /** Lines both sides changed, where the merge of two changed sides kept one. */
+    let collided: string[] = [];
 
-    const keepTheirCommits = async (): Promise<ApplyResult> => {
-      const branch = incoming.manifest.branch ?? mine.manifest.branch;
+    const keepTheirCommits = async (blocked?: HeldItem[]): Promise<ApplyResult> => {
+      // Commits that change a held file are what keeps HEAD from going there: that is said by name, not as divergence.
+      const paths = blocked ?? (theirTree ? await heldByHeadMove(store, await forkTree(project, mine.manifest.head, incoming.manifest.head), theirTree, mine.workFull, [], allow, hooksDirs) : []);
+      const branch = incoming.manifest.branch ?? mine.manifest.branch ?? (paths.length ? 'refs/heads/detached' : null);
       if (!branch || !incoming.manifest.head) return { status: 'failed', reason: 'diverged', detail: 'the histories differ and no branch names them' };
       // Compare-and-swap: a name a local commit sits on is never taken, and an existing one only moves forward.
       const { name, old } = await peerBranchFor(project, branch, peer, incoming.manifest.head);
       if (old !== incoming.manifest.head) await updateRef(co, ['-m', 'sideboard mirror', name, incoming.manifest.head, old ?? ZERO]);
       await setRef(store, REFS.theirs, incoming.id);
-      return { status: 'diverged', branch: mine.manifest.branch ?? branch, peerBranch: name };
+      const ours = mine.manifest.branch ?? branch;
+      return paths.length ? { status: 'held', branch: ours, peerBranch: name, paths } : { status: 'diverged', branch: ours, peerBranch: name };
     };
 
     if (which === 'undo') {
@@ -297,9 +309,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
         const follow = await followsHead(project, shared, mine, incoming);
         // Moving HEAD, as `git checkout` does: a path this side has not changed from its own HEAD takes the new HEAD's version,
         // whatever the shared snapshot had there (an aborted merge here resets files an earlier apply brought).
-        const untouched = follow && mine.manifest.headTree && incoming.manifest.headTree
-          ? await unchangedFrom(store, mine.manifest.headTree, mine, incoming.manifest.headTree)
-          : [];
+        const untouched = follow && mine.manifest.headTree && theirTree ? await unchangedFrom(store, mine.manifest.headTree, mine, theirTree) : [];
         const baseWork = await substitutePaths(store, baseTrees.work, mineEff.work, untouched);
         const w = await mergeTrees(store, baseWork, mineEff.work, incoming.work, allow, prefer, hooksDirs);
         // What the shared snapshot had conflicted was not installed here: the index entry this side kept for it, with nothing of
@@ -314,10 +324,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
         const s = await mergeTrees(store, baseStaged, mineEff.staged, incoming.staged, allow, prefer, hooksDirs);
         const keepOwn = [...new Set([...w.held, ...s.held, ...stillHeld.map((h) => h.path)])];
         for (const p of keepOwn) if (!held.some((h) => h.path === p)) held.push({ path: p, reason: stillHeld.find((h) => h.path === p)?.reason ?? heldReason(p, hooksDirs) ?? 'link' });
-        for (const p of w.conflicts) {
-          const savedAs = prefer === 'mine' ? await saveCopy(co, store, incoming.work, p, peer) : await saveCopy(co, store, mine.work, p, 'local');
-          conflicts.push({ path: p, savedAs });
-        }
+        collided = w.conflicts;
         target = {
           work: await substitutePaths(store, w.tree, mine.work, keepOwn),
           staged: await substitutePaths(store, s.tree, mine.staged, keepOwn),
@@ -335,6 +342,26 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
         for (const c of clashes) if (!held.some((h) => h.path === c.path)) held.push(c);
       }
     }
+    if (which === 'incoming' && !restore) {
+      // HEAD never goes to a commit whose held file is not on disk: any commit here could then record the old one.
+      if (target.head !== 'keep' && theirTree) {
+        const blocked = await heldByHeadMove(store, mine.manifest.headTree ?? EMPTY_TREE, theirTree, mine.workFull, held, allow, hooksDirs);
+        if (blocked.length) return await keepTheirCommits(blocked);
+      }
+      // Finishing a stopped merge or rebase commits the index, so with a held file missing from it that records the old one.
+      if (target.state !== 'keep' && incoming.manifest.stateFiles.length > 0) {
+        const heldAt = new Set(held.map((h) => h.path));
+        const left = (await diffTrees(store, target.staged, incoming.staged)).map((c) => c.path).filter((p) => heldAt.has(p));
+        if (left.length) {
+          held.push({ path: 'git state', reason: 'git-state', detail: `finishing it here would commit the old version of ${left.join(', ')}` });
+          target = { ...target, state: 'keep', head: 'keep', unmerged: [] };
+        }
+      }
+    }
+    for (const p of collided) {
+      const savedAs = prefer === 'mine' ? await saveCopy(co, store, incoming.work, p, peer) : await saveCopy(co, store, mine.work, p, 'local');
+      conflicts.push({ path: p, savedAs });
+    }
     // A path held back stays as it is in the index too: a conflict of this side's own at it is not dropped with the other side's.
     if (which === 'incoming' && !restore) {
       const heldAt = new Set(held.map((h) => h.path));
@@ -346,12 +373,12 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
       // them: without this side's own entry, the next commit here would record their deletion.
       if (target.state === 'keep') target.staged = await substitutePaths(store, target.staged, mine.staged, incoming.manifest.unmerged.map((u) => u.path));
     }
-    // A held file stays old on disk, but where HEAD moves the index takes the new HEAD's entry, unless this side had staged
-    // something of its own there: the old entry would be a staged revert or deletion for the next commit here to record.
-    if (which === 'incoming' && !restore && target.head !== 'keep' && mine.manifest.headTree && incoming.manifest.headTree) {
+    // A held file that this side's disk already has as the new HEAD does (the other side has edited it further) lets HEAD
+    // move: its index entry takes the new HEAD's too, unless this side had staged something of its own there.
+    if (which === 'incoming' && !restore && target.head !== 'keep' && mine.manifest.headTree && theirTree) {
       const ownStaged = new Set((await diffTrees(store, mine.manifest.headTree, mine.stagedFull)).map((c) => c.path));
       const paths = held.filter((h) => h.reason !== 'git-state' && !ownStaged.has(h.path)).map((h) => h.path);
-      target.staged = await substitutePaths(store, target.staged, incoming.manifest.headTree, paths);
+      target.staged = await substitutePaths(store, target.staged, theirTree, paths);
     }
     // Held items the person has dismissed, and the other side has not changed since, stay this side's own without being listed.
     let kept: KeptItem[] = [];

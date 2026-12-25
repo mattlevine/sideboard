@@ -249,6 +249,38 @@ export async function unchangedFrom(store: GitCtx, headTree: string, mine: Snap,
   return (await diffTrees(store, headTree, otherHeadTree)).map((c) => c.path).filter((p) => !own.has(p));
 }
 
+/**
+ * Held files that moving HEAD from one tree to the other would leave behind: changed between the two, not on disk as
+ * the new one has them, and either held by this apply already or held by rule. With HEAD there and the old file on
+ * disk, `git add -A` would commit the old one over the other side's change.
+ */
+export async function heldByHeadMove(
+  store: GitCtx,
+  from: string,
+  to: string,
+  disk: string,
+  held: HeldItem[],
+  allow: ReadonlySet<string>,
+  hooksDirs: readonly string[],
+): Promise<HeldItem[]> {
+  const differs = new Set((await diffTrees(store, to, disk)).map((c) => c.path));
+  const unwritten = (await diffTrees(store, from, to)).filter((c) => differs.has(c.path));
+  const paths = new Set(unwritten.map((c) => c.path));
+  const out = new Map<string, HeldItem>();
+  for (const h of held) if (h.reason !== 'git-state' && paths.has(h.path)) out.set(h.path, h);
+  for (const h of await heldAmong(store, unwritten, allow, to, hooksDirs)) if (!out.has(h.path)) out.set(h.path, h);
+  return [...out.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** The tree the two histories part from: what the other side's commits are measured against. */
+export async function forkTree(project: GitCtx, mine: string | null, theirs: string | null): Promise<string> {
+  if (!mine || !theirs) return EMPTY_TREE;
+  const base = (await mgit(project, ['merge-base', mine, theirs], { reject: false })).stdout.trim();
+  return base ? treeOf(project, base) : EMPTY_TREE;
+}
+
+export const treeOf = async (project: GitCtx, commit: string): Promise<string> => (await mgit(project, ['rev-parse', `${commit}^{tree}`])).stdout.trim();
+
 /** Paths held back by an earlier apply that still differ from the shared snapshot: they stay this side's own. */
 export function readHeldRecord(storePath: string): HeldPath[] {
   try {
