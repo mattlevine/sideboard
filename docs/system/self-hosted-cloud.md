@@ -144,7 +144,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T12j | Archive deletes a transcript that no device kept | **S2** | The volume is deleted only after a device's durable receipt of the chat record |
 | T13 | The two copies of a branch overwrite each other's commits | **F14** | Neither side force-pushes. A pre-push check refuses a push whose remote head is not an ancestor of the pushed commit (§20.4). Diverged commits are kept on a second branch (§25.1) |
 | T13c | A PR's text, a repo file or a web page carries prompt injection from one side to the other | **Accepted**, as any repo content (adversary 1) | §26.9 |
-| T19–T19e | What mirroring adds: everything up to the cloud, and cloud-written code, files and sessions back to the Mac | **F12**, **F14**, **F15**, **F11** | §26.9 |
+| T19–T19g | What mirroring adds: everything up to the cloud, and cloud-written code, files and sessions back to the Mac | **F12**, **F14**, **F15**, **F11** | §26.9 |
 | T14 | Mirrored history and memory, which quote work and any printed secret, are read from the cloud host or the Fly account | **F12** | Encrypted like the vault; the person is told before the first upload; Lock and Remove delete the cloud copy. **Accepted:** whoever controls the Fly account or the host can read it (T19) |
 | T14a | The Mac and the cloud both act as the Lead | **F11** | One lease with a rising number; the host refuses an old one; actions recorded before Sideboard's tools act; with the Mac silent the cloud holds risky actions. **Accepted:** a shell command cut off by sleep, and what an offline Mac does with its own internet access |
 | T14b | Text planted in something the cloud side read reaches the Mac's Lead through the shared history or memory, and it acts with its shell and files | **F11** | The cloud side has no call into the Mac; cloud text is labeled; memory changes made there show with Undo. **Accepted** |
@@ -585,7 +585,7 @@ From **S3b**, the cloud host uses the edge exactly as a Mac does (§17.1):
 - it dials out to the tunnel, and needs no listener;
 - TLS ends on the host, with a certificate it gets itself through ACME DNS-01 (the relay writes only that host's `_acme-challenge` TXT).
 
-The relay change is that a `cloud` device may hold an `mcp_hosts` row. Dev previews or a workspace serving MCP over HTTP could later use the `ws.` zone, after a Public Suffix List entry. Until then, a workspace's Dev port reaches the desktop as a port forward over E2E.
+The relay change is that a `cloud` device may hold an `mcp_hosts` row. Dev previews or a workspace serving MCP over HTTP could later use the `ws.` zone, after a Public Suffix List entry. A port forward over E2E from a workspace's Dev port to the desktop was the earlier plan and is not built. A private preview link is open (§25.9).
 
 ## 6. Credentials
 
@@ -4289,8 +4289,8 @@ The agent never works around the run with flyctl, the CLI, a vendor dashboard or
 
 - **The cloud host holds the cloud's durable copy.** A workspace machine is built from it when the cloud has to run something, and can be destroyed after. Reasons: a write to a stopped Sprite wakes it and bills; a Mac can have many workspaces (135 on the one measured) against `max_machines` 10; the host is always on.
 - **The host runs no git and reads no repo.** It stores bundles, session bytes and records, encrypted like the vault (§6.1), and passes them on.
-- **What is mirrored:** every open chat and workspace of every project the cloud can reach (the GitHub App is installed on its repo), once there is a host. Each project has one switch, **Keep on this Mac**: a privacy setting, off by default. On-by-default is to confirm, because it sends all of it up. Archiving removes the cloud copy.
-- **Not mirrored:** a Cowboy chat's files (it works in the main checkout, which other workspaces branch from), and a project with no GitHub repo the cloud can clone. Their chats and names are mirrored; only the Mac runs them.
+- **What is mirrored:** every open chat and workspace of every project the cloud can reach (the GitHub App is installed on its repo), once there is a host. Each project has one switch, **Keep on this Mac**: a privacy setting, off by default. Mirroring by default was to confirm, because it sends all of it up, and is **decided** (2026-12-25, §25.9). Archiving removes the cloud copy.
+- **Not mirrored:** a Cowboy chat's files (it works in the main checkout, which other workspaces branch from). Its chats and name are mirrored; only the Mac runs it. A project with no GitHub repo the cloud can reach is as if kept on this Mac (§25.9).
 - **More than one Mac:** §25.8.
 
 ### 25.1 Files
@@ -4553,14 +4553,14 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 
 | Script | When | Rules |
 |---|---|---|
-| `scripts.setup` | After the machine is built, before its first turn; again when a lockfile changes | The turn waits. A failure or a 15-minute timeout shows in the log, and the turn runs anyway, as on the Mac. A marker records the run, so a stop and start does not repeat it. **Run setup again** repeats it by hand |
+| `scripts.setup`, or `scripts.setup_cloud` where the file has one (§25.9) | After the machine is built, before its first turn; again when a lockfile changes | The turn waits. A failure or a 15-minute timeout shows in the log, and the turn runs anyway, as on the Mac. A marker records the run, so a stop and start does not repeat it. **Run setup again** repeats it by hand |
 | `scripts.run.*` | When the cloud agent starts one, or **Run** from the phone | Those with no `available_in`, or one that includes `cloud`. The machine stays awake while one runs and bills for it, within the budget |
 
 - **`available_in`.** The parser takes a list (`["cloud"]`). A plain string (`"cloud"`) is dropped today, which leaves the script available everywhere. It will accept both.
 - **What a script sees:** `SIDEBOARD_WORKSPACE_PATH`, `SIDEBOARD_PORT` and `SIDEBOARD_PORT_<n>`, the project's released keys (§2.5), and the files of §25.5. `SIDEBOARD_ROOT_PATH` and `CONDUCTOR_ROOT_PATH` point at a directory holding those files, so `cp "$SIDEBOARD_ROOT_PATH/.env" .env` still works. No Claude or ChatGPT sign-in.
 - **Limits that differ from the Mac:** scripts run as `agent` with no `sudo`, with the open web and blocked private addresses of §2.5.
 - **`scripts.archive` runs on the Mac**, where archiving happens. Destroying a cloud copy runs no script.
-- **Port forwarding to the Mac is dropped:** while the Mac is online it runs the scripts itself. A preview for the phone is not designed.
+- **Port forwarding to the Mac is dropped:** while the Mac is online it runs the scripts itself. A private preview link for a web dev server in the cloud is open (§25.9). A preview for the phone is not designed.
 
 ### 25.5 Env files: all, except two kinds of token
 
@@ -4745,6 +4745,70 @@ The person wrote "macbooks". Any number of the person's Macs mirror through the 
 
 **Once only.** Schedules and wakes are mirrored; the host grants each firing to one leader, and a Mac that is offline does not fire for a mirrored chat. There is one mirrored Lead, led like any chat by where the person writes from. When a second Mac joins, its old Lead chats stay as ordinary chats. A workspace that goes away is removed from every Mac (§25.1, R2).
 
+### 25.9 The Mac leads, and work behind a company network (decided by the person 2026-12-25)
+
+**Status: design only.** A line marked **proposed** is this design's reading and is not decided.
+
+**Mac leads is the only behavior for now, with no setting in the UI.** The Mac runs agents while it is awake, and the cloud continues while the lid is closed (F11). Workspaces are mirrored by default.
+
+- **Why.** The person's most important flow is an agent making something, a video game for example, then installing and running it through `.sideboard/settings.toml` to test it. That needs the Mac's screen, GPU and macOS. And most of the time agents run on the Mac, where development inside a company VPN has its access: internal package registries, internal APIs, databases and staging, and services behind SSO.
+- **Keep on this Mac stays** as F12 built it. **Code that may not leave the device under company policy uses it.** It stops the cloud copy only: the agent still sends what it reads to its model's vendor, and a paired phone can still read the chat while the Mac is on.
+
+**What only the Mac's network reaches.** A project can list it, such as hosts and registries, in `.sideboard/settings.toml`.
+- When a turn runs in the cloud, the agent is told what it can't reach. It works on what it can and defers the rest to the Mac, as a note (§25.3), instead of failing or retrying.
+- **Proposed:** it is also told not to work around this, for example by fetching an internal package's name from a public registry.
+- The list only informs. It opens no route and grants nothing, and private addresses stay blocked (§2.5).
+- **Open:** the exact format. For example:
+
+```toml
+[network]
+mac_only = ["npm.corp.example", "api.corp.example", "db.staging.internal"]
+```
+
+**The Mac's VPN stays on the Mac.** A cloud that inherits a task needing the VPN is **not handed VPN credentials**. The Mac's VPN config and tokens are **never sent**, and the cloud has no tunnel or proxy through the Mac.
+- Sideboard reads no VPN client's settings or keychain items, and nothing outside the checkout is mirrored (§25.1). SSO sessions in a browser or a CLI's own files are outside it too.
+- **Proposed:** a VPN config inside the checkout or an env file (an `.ovpn` file, a WireGuard private key) is left out and named, as §25.5 does with GitHub and Fly tokens.
+- **Not covered:** a VPN secret with no recognizable shape that the person put in the checkout, an env file or a chat.
+
+**A company network for the cloud host** (Tailscale or WireGuard) is **out of scope**. Company policy often does not allow it, so it would be the person's choice.
+
+**GitHub organizations with SAML single sign-on** (GitHub's docs read 2026-12-25). The cloud host reaches a repo through the person's own GitHub App, with installation tokens only (§16, "S4, the GitHub half"). So SSO by itself is not a blocker: GitHub says ["Access tokens created by apps are automatically authorized for SAML SSO"](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api#authenticating-with-a-token-generated-by-an-app). That sentence does not name installation tokens, and no SSO organization was tried. Installing the App does take an active SSO session, or the organization may not be listed ([SAML and GitHub Apps](https://docs.github.com/en/enterprise-cloud@latest/apps/using-github-apps/saml-and-github-apps)).
+
+What can block it:
+- **The organization's say over apps.** An org owner has to take part. Sideboard's App is private, so it installs [only on the account that owns it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private): a company org needs an App of its own, [registered](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) by an org owner or someone allowed to manage all its apps, and installed by an owner or app manager.
+- **An IP allow list.** [It applies to installation tokens](https://docs.github.com/en/enterprise-cloud@latest/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/managing-allowed-ip-addresses-for-your-organization). The org has to allow the host's outbound addresses, or turn on adding the addresses a GitHub App declares. Sideboard's App declares none today. **Open:** whether the host (a Machine or a Sprite) has a fixed outbound address to give them.
+- **Enterprise Managed Users.** A managed user [can't install Apps on their own user account](https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/understanding-iam-for-enterprises/abilities-and-restrictions-of-managed-user-accounts) (privileged apps excepted), and can install on an org only as its owner, or on a repo they administer where the App asks for no organization permission.
+
+**When the cloud can't reach a repo,** that project behaves as if **Keep on this Mac** were on: nothing of it is copied, no turn of it runs in the cloud, and the phone can't read it with the Mac off. **The person is told why**, naming which of these it is where GitHub says.
+- As built, F12 copies only projects whose repo the App is installed on. Its card lists what is copied, not why a project is left out: saying why is not built.
+- An IP allow list can block a repo the App is installed on, and F12 would still copy it. **Proposed:** a repo counts as reached only when the host's installation token can read it. Not built.
+
+**Which side a script runs on.** Setup and run scripts in `.sideboard/settings.toml` say which side they run on. `local` is the Mac, the name the file already uses.
+
+| Script | Runs on the Mac | Runs in the cloud |
+|---|---|---|
+| `scripts.run.*` with `available_in = ["local"]`: a game, Electron, a simulator | Yes | No |
+| `scripts.run.*` with `available_in = ["cloud"]` | No | Yes |
+| `scripts.run.*` with no `available_in` | Yes | Yes |
+| `scripts.setup` | Yes | Yes, unless there is a `scripts.setup_cloud` |
+| `scripts.setup_cloud` (**proposed** name): Linux setup | No | Yes |
+
+- The cloud runs Linux setup and tests. A Mac-only script runs on the Mac.
+- With the Mac off, the cloud agent is told the app can't run there. It leaves "run and test" as a note for the Mac (§25.3), which waits in Needs you until the person taps **Run**.
+- **Open:** a private preview link for a web dev server in the cloud. There is no port forwarding today.
+
+**Recorded, not built.** Either may be exposed later if it is needed.
+
+- **Cloud leads.** Agents would run in the cloud even with the Mac awake. Files would still be mirrored, so the app or a Mac-only tool could be run on the Mac at any time. It would be a default for the leader F11 records per workspace, not a new mechanism, would hand over only between turns, and would send nothing more than mirroring does (T19). **What would justify it:** the Mac's CPU or battery limiting how many agents the person can run.
+- **Cloud may take over**, a switch per project, on by default. Off, closing the lid would pause the workspace until the Mac returns, and the phone would still read the mirror and queue messages (C10). **What would justify it:** VPN-bound projects where cloud takeover is useless, because the agent can only defer and the takeover still bills. Until then, **Keep on this Mac** is the only way to stop a takeover, and it also stops the phone reading with the Mac off.
+
+**Considered and rejected (2026-12-25): three file modes** (kept on the Mac, mirrored, and cloud only with files pulled to the Mac on request).
+- It makes the person think about where files live, and workspaces are neither local nor cloud.
+- It adds a second file model, and mode switching that could lose work.
+- It triples the test matrix.
+- It costs more to run: a cloud-only project bills compute for every turn, where a mirrored one bills only while the Mac is away (§25.6).
+- What it was for, agents running in the cloud, is Cloud leads above, on the record F11 already keeps.
+
 ## 26. The cloud side (2026-12-24)
 
 **Status: design only, except §26.1.** The person also said: "the cloud agents shoud be a first class citizen in the app". Under §25 there is no cloud agent as a separate thing: it is the same agent, running elsewhere for a while. So anything it can do on the Mac it can do on the cloud side, unless this document names why it can't (§26.4). A slice that leaves a difference says so here.
@@ -4797,7 +4861,7 @@ Kept as they were:
 | Local MCP servers and `localhost` (§23.4) | They are on the Mac |
 | claude.ai account connectors | A `setup-token` cannot "fetch claude.ai connectors" (§22) |
 | Cowboy, a project with no GitHub repo, and a harness whose slice has not shipped | §25, §27.3 |
-| The person's VPN and local network; SSH, database and other ports, UDP, and URLs with a bare IP address | The proxy carries HTTP and HTTPS by name, and private addresses are blocked (§2.5) |
+| The person's VPN and local network; SSH, database and other ports, UDP, and URLs with a bare IP address | The proxy carries HTTP and HTTPS by name, and private addresses are blocked (§2.5). The agent is told which hosts these are where the project lists them (§25.9) |
 | After a silent takeover, merging, deploying, deleting, spending and posting | §25.3 |
 
 **The agent is told, not left to fail.** A Mac-only tool is not offered on the cloud side; the first turn after the move names what is gone; the agent says what is waiting and can leave a note for the Mac (§25.3). Work the cloud machine attempts anyway fails as it would on any Linux box.
@@ -4819,7 +4883,7 @@ Kept as they were:
 | F5 | Diffs, files and PR, **for the phone** | The diff equals `git diff` of the mirrored tree; merge still needs the person |
 | C2 | The requests behind a live cloud turn: transcript page, send, stop (no separate view) | The Mac's chat pane shows a running cloud turn and can stop it; the signed operation records who asked, and an assistant-started chat is refused to the Lead |
 | C4 | Env files (§25.5), from the workspace | `../`, a symlink out and `settings.local.toml` refused; taint before delivery; never in a bundle; a GitHub token, and a Fly or Sprites token, in a file, a key or an MCP header is not in what is sent (the host refuses one that is); the person is told which names; a returned file keeps the Mac's lines |
-| C5, C6 | `scripts.setup`, and `scripts.run.*` on the cloud side (no port forwarding) | Runs once; a restart does not repeat it; no sign-in in its environment |
+| C5, C6 | `scripts.setup`, and `scripts.run.*` on the cloud side (no port forwarding), each with its side; the list of what only the Mac's network reaches (§25.9) | Runs once; a restart does not repeat it; no sign-in in its environment; a Mac-only script is neither offered nor run in the cloud; the cloud runs `setup_cloud` where there is one; a cloud turn is told the listed hosts; no VPN config or token is in what is sent (canary) |
 | C8–C12 | The phone (§25.7) | §25.7. **C8 built** |
 | H0–H5 | Every other harness | §27.3 |
 | M2, SL2, SL3, S4 (GitHub), S5 | As designed. S5's review takes in §26.9 | Their own |
@@ -4835,7 +4899,7 @@ Kept as they were:
 - **A file too large to snapshot at the same path** makes the release fail with git's "would be overwritten". Moving the file aside works.
 - **A cloud workspace takes a committed file at a path it ignores** (`hold: false`): what it ignores there is its own build output, nobody there could release it, and HEAD could not follow. The Mac's committed file replaces it. One the Mac has not committed is still held.
 
-**Order.** F14 and F15 first, side by side (with H0, §27.3): they need no cloud and prove the two hard mechanisms. Then **C8, F12, C9, C10**: the person can see everything from the phone with the Mac off. Then F2, C4, C5, then **F11**, which is the point of the model, with C2, C11, C12. Then the **stop/go checkpoint** below, and only on a go: F18 (F11 already records the leader per workspace), H1, H2, H4, H3, H5 (§27.3), F16, F9, F3, F4, F6, F5, F17, C6. Open web egress (§2.5) is a separate change, already under way. SL2, SL3, M2 and #688 go on alongside and must be in before F11. S5 before the person turns mirroring on for real work, with one real run in which the Mac sleeps partway through a turn and the work comes back.
+**Order.** F14 and F15 first, side by side (with H0, §27.3): they need no cloud and prove the two hard mechanisms. Then **C8, F12, C9, C10**: the person can see everything from the phone with the Mac off. Then F2, C4, C5, then **F11**, which is the point of the model, with C2, C11, C12. The per-side scripts and the list of what only the Mac's network reaches (§25.9) go with C5 and C6; §25.9 adds nothing to F11. Then the **stop/go checkpoint** below, and only on a go: F18 (F11 already records the leader per workspace), H1, H2, H4, H3, H5 (§27.3), F16, F9, F3, F4, F6, F5, F17, C6. Open web egress (§2.5) is a separate change, already under way. SL2, SL3, M2 and #688 go on alongside and must be in before F11. S5 before the person turns mirroring on for real work, with one real run in which the Mac sleeps partway through a turn and the work comes back.
 
 **Stop/go checkpoint after F11. Decided by the person (2026-12-24).** Right after F11, and before anything later in the order (F18, H1–H5, F16, F9, F3, F4, F6, F5, F17, C6), run one real test on the owner's Mac and their own Fly: start a task, close the lid mid-turn, and check that the cloud continues within the takeover time (§25.3) and that the work comes back to the Mac intact when it reopens: files and session, with no edit lost or duplicated.
 
@@ -4927,6 +4991,8 @@ Added to §2.2's table. **T12d ("local content never reaches the cloud") is reve
 | **T4** (§2.2) Planted text sends out what a cloud turn can read, mirrored files included | Private addresses blocked; every host audited; vendor revocation | **Accepted (decided 2026-12-24):** the web is open |
 | **T19d** Two sides write at once | The lease and the Mac's own pause (§25.3); divergence is kept and merged | What gets past the fence (§25.3); a silent Mac and the cloud can both act on what is not held, pushing and opening a PR included (decided) |
 | **T19e** Someone adds their own Mac to the stack, and gets the work and the sign-ins' use | Approval with a matching code on an enrolled Mac; listed with Remove; Lock | A Mac already in can add another |
+| **T19f** A cloud turn inherits a task that needs the VPN, and is given a way into the company network | The Mac's VPN config and tokens are never sent; no tunnel through the Mac; private addresses blocked | A secret for an internal service in an env file is sent like any other (§25.5), and works if that service is also reachable from the public web |
+| **T19g** In the cloud, where an internal registry can't be reached, a package of the same name is fetched from a public one and runs | The agent is told which registries are Mac-only and not to work around them (proposed, §25.9) | Telling is not enforcement, and a setup script can do it too. A changed lockfile comes back to the Mac (T19a) |
 
 ## 27. Every supported harness (2026-12-24)
 
