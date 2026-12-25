@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { injectedSideboardMcpEnv } from '../mcp/profile.js';
 import type { AgentEvent, MessagePart } from '../types/thread.js';
 import { parseBrightsyCliLine } from './brightsy.js';
-import { runBrightsyTurn, type BrightsyLine, type BrightsyTurnDeps, type BrightsyTurnRequest } from './brightsy-loop.js';
+import { BRIGHTSY_REQUEST_MAX_CHARS, runBrightsyTurn, type BrightsyLine, type BrightsyTurnDeps, type BrightsyTurnRequest } from './brightsy-loop.js';
 import { applyAgentEvent, normalizeParseResult, partsToAssistantText } from './message-parts.js';
 
 let cwd = '';
@@ -235,7 +235,7 @@ describe('runBrightsyTurn', () => {
     const api = fakeApi(calls(['a', 'Bash', { command: 'sleep 20; touch late.txt' }]));
     const started = Date.now();
     setTimeout(() => stop.abort(), 1_000);
-    const turn = await run({}, { fetch: api.fetch, signal: stop.signal });
+    const turn = await run({ permissionMode: 'bypassPermissions' }, { fetch: api.fetch, signal: stop.signal });
 
     expect(turn.exit).toBe(130);
     expect(Date.now() - started).toBeLessThan(10_000);
@@ -293,6 +293,28 @@ describe('runBrightsyTurn', () => {
     expect(turn.exit).toBe(1);
     expect(turn.text).toContain('HTTP 402');
     expect(turn.text).toContain('No credits');
+  });
+
+  it('keeps one long turn within the request budget, each call with its result', async () => {
+    writeFileSync(join(cwd, 'big.txt'), `${'y'.repeat(99)}\n`.repeat(1_000));
+    const reads = Array.from({ length: 30 }, (_, i) =>
+      calls([`c${i}`, 'Read', { file_path: 'big.txt', offset: i + 1 }]),
+    );
+    const api = fakeApi(...reads);
+    const turn = await run({ prompt: 'read it all' }, { fetch: api.fetch });
+
+    expect(turn.exit).toBe(0);
+    for (const body of api.bodies) {
+      expect(JSON.stringify(body.messages).length).toBeLessThan(BRIGHTSY_REQUEST_MAX_CHARS + 5_000);
+      const ids = body.messages.flatMap((m) =>
+        ((m.tool_calls ?? []) as Array<{ id: string }>).map((c) => c.id),
+      );
+      expect(toolResults(body).map((m) => (m.role === 'tool' ? m.tool_call_id : ''))).toEqual(ids);
+    }
+    const last = api.bodies.at(-1)!;
+    expect(JSON.stringify(last.messages)).toContain('read it all');
+    // The newest result is whole.
+    expect((toolResults(last).at(-1)!.content as string).length).toBeGreaterThan(20_000);
   });
 
   it('stops a model that repeats one call with one answer', async () => {

@@ -9,6 +9,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentRpcConnect } from '../agent-rpc/metadata.js';
+import { fitBrightsyMessages } from './brightsy-budget.js';
 import {
   BRIGHTSY_LOCAL_TOOL_NAMES,
   BRIGHTSY_READ_TOOLS,
@@ -64,6 +65,10 @@ const MAX_ROUNDS = 200;
 /** What the model sees of one result. The chat stores less (tool-result-clip). */
 const MODEL_RESULT_MAX_CHARS = 30_000;
 const PROJECT_DOC_MAX_CHARS = 24_000;
+/** The messages of one request, in characters of JSON: history plus this turn's steps. */
+export const BRIGHTSY_REQUEST_MAX_CHARS = 320_000;
+/** Image follow-ups kept; image data is not counted above. */
+const IMAGE_MESSAGES_KEPT = 2;
 
 const runFile = promisify(execFile);
 
@@ -95,6 +100,7 @@ export async function brightsyWorkspaceContext(req: Pick<BrightsyTurnRequest, 'c
   return [
     `You are a coding agent working in a local checkout on the person's Mac, through Sideboard.\nWorkspace: ${req.cwd}`,
     'Read, Write, Edit, Glob, Grep, Bash and the mcp__ tools act on this Mac. Your other tools run on Brightsy and cannot see these files.',
+    'A Bash command waits for the person unless it only reads the workspace, so search with Grep and Glob and read with Read.',
     req.planMode
       ? 'Plan mode is on: only reading tools run. Present the plan with mcp__sideboard__present_plan, not create_plan.'
       : '',
@@ -178,10 +184,9 @@ export async function runBrightsyTurn(
   try {
     const tools = await toolDefinitions(req, mcp);
     const context = [await brightsyWorkspaceContext(req), req.instructions].filter(Boolean).join('\n\n---\n\n');
-    const messages: BrightsyMessage[] = [
-      ...req.history,
-      { role: 'user', content: [{ type: 'text', text: req.prompt }] },
-    ];
+    const request: BrightsyMessage = { role: 'user', content: [{ type: 'text', text: req.prompt }] };
+    let messages: BrightsyMessage[] = [...req.history, request];
+    const imageMessages: BrightsyMessage[] = [];
     const isOurs = (name: string) => BRIGHTSY_LOCAL_TOOL_NAMES.has(name) || mcp.info(name) !== null;
 
     const post = async (): Promise<Response> => {
@@ -228,6 +233,10 @@ export async function runBrightsyTurn(
 
     for (let round = 0; round < MAX_ROUNDS; round++) {
       if (stopped()) return 130;
+      // Cut to three quarters, so the next rounds do not each rewrite the history.
+      if (fitBrightsyMessages(messages, BRIGHTSY_REQUEST_MAX_CHARS, new Set([request])) !== messages) {
+        messages = fitBrightsyMessages(messages, BRIGHTSY_REQUEST_MAX_CHARS * 0.75, new Set([request]));
+      }
       const res = await post();
       if (!res.ok || !res.body) {
         emit({ type: 'error', error: await errorMessage(res) });
@@ -388,13 +397,17 @@ export async function runBrightsyTurn(
         });
       }
       if (images.length > 0) {
-        messages.push({
+        const followUp: BrightsyMessage = {
           role: 'user',
           content: [
             { type: 'text', text: '[Images returned by the tool calls above]' },
-            ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } })),
+            ...images.slice(-4).map((url) => ({ type: 'image_url' as const, image_url: { url } })),
           ],
-        });
+        };
+        messages.push(followUp);
+        imageMessages.push(followUp);
+        const old = imageMessages.length > IMAGE_MESSAGES_KEPT ? imageMessages.shift() : undefined;
+        if (old) messages = messages.filter((m) => m !== old);
       }
     }
     emit({ type: 'error', error: `Stopped after ${MAX_ROUNDS} tool rounds.` });

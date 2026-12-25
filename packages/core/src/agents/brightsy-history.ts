@@ -4,6 +4,7 @@
  * resumed chat still knows what it read, ran, and changed.
  */
 import { findLastBrightsyContextSummary } from '../composer/context-compact.js';
+import { brightsyMessageSize, fitBrightsyMessages } from './brightsy-budget.js';
 import type { MessagePart, ThreadMessage } from '../types/thread.js';
 import type { BrightsyMessage, BrightsyToolCall } from './brightsy-protocol.js';
 
@@ -90,11 +91,13 @@ function agentMessages(
   return out;
 }
 
+const sizeOf = (rows: BrightsyMessage[]) => rows.reduce((n, row) => n + brightsyMessageSize(row), 0);
+
 /**
  * Prior turns for the next request. `messages` is the stored chat; a trailing
  * user message is the turn being sent now and is left out. History starts after
  * the last successful `summarize_context` (Brightsy's own compaction), and the
- * oldest messages are dropped past the budget.
+ * oldest messages are dropped past the budget. The newest is shortened to fit.
  */
 export function brightsyHistory(
   messages: readonly ThreadMessage[],
@@ -116,10 +119,17 @@ export function brightsyHistory(
         : message.text.trim()
           ? [userText(message.role === 'summary' ? `## Prior summary\n${message.text}` : message.text)]
           : [];
-    return { pinned: message.role === 'summary', rows, size: JSON.stringify(rows).length };
+    return { pinned: message.role === 'summary', rows, size: sizeOf(rows) };
   });
 
   const budget = opts?.maxChars ?? BRIGHTSY_HISTORY_MAX_CHARS;
+  // The newest message is always sent, so it must not be able to fill the budget
+  // alone; a quarter is left for the request it answered.
+  const newest = groups.at(-1);
+  if (newest && newest.rows[0]?.role === 'assistant' && newest.size > budget * 0.75) {
+    newest.rows = fitBrightsyMessages(newest.rows, Math.floor(budget * 0.75));
+    newest.size = sizeOf(newest.rows);
+  }
   let used = JSON.stringify(head).length;
   for (const group of groups) if (group.pinned) used += group.size;
   const keep = groups.map((g) => g.pinned);
@@ -134,5 +144,6 @@ export function brightsyHistory(
   if (dropped > 0) {
     head.push(userText(`(${dropped} older message${dropped === 1 ? '' : 's'} omitted for length)`));
   }
-  return [...head, ...groups.flatMap((g, i) => (keep[i] ? g.rows : []))];
+  // A summary or one long request can still be over.
+  return fitBrightsyMessages([...head, ...groups.flatMap((g, i) => (keep[i] ? g.rows : []))], budget);
 }

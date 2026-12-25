@@ -212,10 +212,8 @@ export function planJobContinue(opts: {
   continueCount: number;
   alreadyNudged: boolean;
   isOrchestrator: boolean;
-  agent?: string | null;
   watchedJob?: boolean;
 }): JobContinueDecision {
-  if (opts.agent === 'brightsy') return { action: 'none' };
   if (opts.queueLength > 0) return { action: 'none' };
   if (opts.continueCount >= MAX_JOB_CONTINUES) return { action: 'none' };
 

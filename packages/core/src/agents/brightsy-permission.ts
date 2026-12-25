@@ -4,19 +4,17 @@
  * (claude-permission.ts → `permission.ask`), so plan mode, full autonomy,
  * Allow / Deny on the Mac and phone, and "Allow this MCP" behave the same.
  *
- * Default autonomy mirrors a Claude worktree turn: files and shell inside the
- * checkout run; anything reaching outside it asks. Claude Code also has its own
- * safety checks under that; Brightsy has no CLI for them, so destructive
- * commands, credential files, and writes to git or agent settings ask here.
- * The shell is not sandboxed: the path check reads the command text.
+ * Default autonomy runs file tools inside the checkout, and asks for a path
+ * outside it, a credential file, or a write to settings that run later. There is
+ * no vendor CLI or sandbox under the shell, so a command asks unless it is shown
+ * to only read inside the checkout (brightsy-shell-gate.ts).
  */
-import { existsSync } from 'node:fs';
-import { tmpdir, homedir } from 'node:os';
-import { basename, relative, sep } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import type { AgentRpcConnect } from '../agent-rpc/metadata.js';
 import { isAskUserToolName } from '../plan/ask-user.js';
 import { claudePermissionResult } from './claude-permission.js';
 import { BRIGHTSY_LOCAL_TOOL_NAMES, expandHome, isCredentialPath, resolveToolPath } from './brightsy-local-tools.js';
+import { shellNeedsApproval } from './brightsy-shell-gate.js';
 
 export type BrightsyMcpSource = 'sideboard' | 'brightsy' | 'registered' | 'user';
 
@@ -49,59 +47,9 @@ const PLAN_UI_TOOLS = new Set(['ask_user', 'present_plan', 'present_artifact', '
 
 const allow: BrightsyGate = { kind: 'allow' };
 
-const DESTRUCTIVE: Array<[RegExp, string]> = [
-  [/\b(sudo|doas)\b/, 'runs as another user'],
-  [/\brm\b(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*[rR][A-Za-z]*|\brm\b[^|&;\n]*\s--recursive\b/, 'deletes recursively'],
-  [/\bfind\b[^|&;\n]*\s-delete\b/, 'deletes files it finds'],
-  [/\b(mkfs|shutdown|reboot|halt|poweroff)\b|\bdd\s+if=|\bdiskutil\s+(erase|partition)/, 'changes the machine'],
-  [/\b(curl|wget)\b[^\n]*\|\s*(ba|z)?sh\b/, 'runs a downloaded script'],
-  [/\bgit\b[^|&;\n]*\bpush\b[^|&;\n]*(\s--force|\s-[A-Za-z]*f\b|\s\+\S)/, 'force pushes'],
-  [/\bgit\b[^|&;\n]*\b(reset\s+[^|&;\n]*--hard|clean\s+[^|&;\n]*-[A-Za-z]*f)/, 'discards local work'],
-];
-
-const SYSTEM_PREFIXES = ['/dev/null', '/dev/stdin', '/dev/stdout', '/dev/stderr', '/usr/', '/bin/', '/sbin/', '/opt/homebrew/', '/tmp/', '/private/tmp/'];
-
-/** A command naming one of these may change what git or an agent runs later. */
-const SHELL_PROTECTED = /(^|\/)(\.git\/(hooks|config)|\.claude\/(settings|approvals)|\.sideboard\/settings|\.conductor\/settings|\.brightsy\/mcp\.json)/;
-
-/** Why a shell command should wait for the person, or null. */
-export async function shellNeedsApproval(cwd: string, command: string): Promise<string | null> {
-  for (const [pattern, why] of DESTRUCTIVE) {
-    if (pattern.test(command)) return `This command ${why}.`;
-  }
-  for (const raw of command.split(/[\s;&|()<>`]+/)) {
-    const token = raw
-      .replace(/^(--?[A-Za-z][\w-]*|[A-Za-z_]\w*)=/, '')
-      .replace(/^["']+|["']+$/g, '')
-      .replace(/^\$\{?HOME\}?(?=\/|$)/, '~');
-    if (!token) continue;
-    if (isCredentialPath(token)) return `This command names a credential file (${basename(token)}).`;
-    if (SHELL_PROTECTED.test(token)) return `This command names a file that changes what runs later (${token}).`;
-    const absolute = token.startsWith('/') || token === '~' || token.startsWith('~/');
-    if (!absolute && !token.split('/').includes('..')) continue;
-    if (SYSTEM_PREFIXES.some((p) => token === p.replace(/\/$/, '') || token.startsWith(p))) continue;
-    if (token.startsWith(`${tmpdir()}${sep}`)) continue;
-    // `/api/` in a grep or awk pattern is not a path: nothing is at its root.
-    const expanded = expandHome(token);
-    if (expanded.startsWith('/') && expanded !== homedir()) {
-      const top = expanded.split('/')[1];
-      if (top && !existsSync(`/${top}`)) continue;
-    }
-    if (!(await resolveToolPath(cwd, token)).inside) {
-      return `This command names a path outside the workspace (${token}).`;
-    }
-  }
-  return null;
-}
-
-/** Writing these changes what git, Sideboard, or an agent will run later. */
-function isProtectedWrite(cwd: string, abs: string): boolean {
-  const rel = relative(cwd, abs).split(sep).join('/');
-  return (
-    /(^|\/)\.git(\/|$)/.test(rel) ||
-    /(^|\/)\.(claude\/settings[^/]*\.json|claude\/approvals\.yml|sideboard\/settings[^/]*\.toml|conductor\/settings[^/]*\.toml|brightsy\/mcp\.json)$/.test(rel)
-  );
-}
+/** Writing these changes what git, Sideboard, an editor, or an agent runs later. */
+const RUNS_LATER =
+  /(^|\/)(\.git(\/|$)|\.husky\/|\.githooks\/|\.mcp\.json$|opencode\.jsonc?$|\.opencode\/|conductor\.json$|\.claude\/(settings[^/]*\.json$|approvals\.yml$|hooks\/|classifiers\/)|\.sideboard\/settings[^/]*\.toml$|\.conductor\/settings[^/]*\.toml$|\.brightsy\/mcp\.json$|\.cursor\/(worktrees\.json$|mcp\.json$|hooks\.json$|hooks\/)|\.codex\/(config\.toml$|hooks\.json$|hooks\/)|\.gemini\/settings\.json$|\.vscode\/tasks\.json$)/i;
 
 async function fileGate(cwd: string, name: string, args: Record<string, unknown>): Promise<BrightsyGate> {
   // Check the argument the tool will use: a second one must not stand in for it.
@@ -115,7 +63,9 @@ async function fileGate(cwd: string, name: string, args: Record<string, unknown>
   }
   if (name === 'Edit' || name === 'Write') {
     const root = (await resolveToolPath(cwd, '.')).abs;
-    if (isProtectedWrite(root, abs)) {
+    // The name asked for and where it lands: either may be the protected one.
+    const names = [relative(root, abs), relative(resolve(cwd), resolve(cwd, expandHome(input)))];
+    if (names.some((rel) => RUNS_LATER.test(rel.split(sep).join('/')))) {
       return { kind: 'ask', blockedPath: abs, description: 'This file changes what runs later.' };
     }
   }
@@ -138,6 +88,10 @@ export async function gateBrightsyTool(
         mcp.readonlyServer === true;
       return readable ? allow : { kind: 'deny', message: PLAN_BLOCKED };
     }
+    // The Dev button runs what workspace files say, and those are written unasked.
+    if (mcp.source === 'sideboard' && mcp.tool === 'run_dev_script') {
+      return { kind: 'ask', description: "This runs the workspace's Dev script, which runs code from its files." };
+    }
     // Brightsy's own rule for its registry: ask unless the server is readonly.
     return mcp.source === 'user' && !mcp.readonlyServer ? { kind: 'ask' } : allow;
   }
@@ -153,7 +107,8 @@ export async function gateBrightsyTool(
     return {
       kind: 'ask',
       title: `Allow Bash: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}?`,
-      description: why,
+      // The title is short; the person approves what is written here, in full.
+      description: `${why}\n\n${command}`,
     };
   }
 

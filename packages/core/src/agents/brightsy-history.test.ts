@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessagePart, ThreadMessage } from '../types/thread.js';
-import { brightsyHistory, NO_RESULT_RECORDED } from './brightsy-history.js';
+import { BRIGHTSY_HISTORY_MAX_CHARS, brightsyHistory, NO_RESULT_RECORDED } from './brightsy-history.js';
 
 const user = (text: string): ThreadMessage => ({ role: 'user', text }) as ThreadMessage;
 const agent = (parts: MessagePart[]): ThreadMessage => ({ role: 'agent', text: '', parts }) as ThreadMessage;
@@ -65,5 +65,35 @@ describe('brightsyHistory', () => {
     const calls = history.flatMap((m) => (m.role === 'assistant' ? (m.tool_calls ?? []) : []));
     const results = history.filter((m) => m.role === 'tool');
     expect(calls.map((c) => c.id)).toEqual(results.map((r) => (r.role === 'tool' ? r.tool_call_id : '')));
+  });
+
+  it('shortens the newest turn to fit, keeping the request it answered', () => {
+    const parts = Array.from({ length: 80 }, (_, i) =>
+      tool(`t${i}`, 'Read', { input: { file_path: `f${i}` }, result: 'x'.repeat(12_000) }),
+    );
+    const history = brightsyHistory([
+      user('do the big thing'),
+      agent([...parts, { type: 'text', text: 'All read.' }]),
+      user('now'),
+    ]);
+
+    expect(JSON.stringify(history).length).toBeLessThanOrEqual(BRIGHTSY_HISTORY_MAX_CHARS);
+    expect(JSON.stringify(history[0])).toContain('do the big thing');
+    expect(JSON.stringify(history.at(-1))).toContain('All read.');
+    const calls = history.flatMap((m) => (m.role === 'assistant' ? (m.tool_calls ?? []) : []));
+    const results = history.filter((m) => m.role === 'tool');
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.map((c) => c.id)).toEqual(results.map((r) => (r.role === 'tool' ? r.tool_call_id : '')));
+  });
+
+  it('cuts one oversized step rather than dropping it', () => {
+    const history = brightsyHistory(
+      [user('write it'), agent([tool('t', 'Write', { input: { file_path: 'a', content: 'z'.repeat(5_000) }, result: 'r'.repeat(5_000) })]), user('now')],
+      { maxChars: 2_000 },
+    );
+    expect(JSON.stringify(history).length).toBeLessThanOrEqual(2_000);
+    const call = history.find((m) => m.role === 'assistant')!;
+    expect(call.role === 'assistant' && JSON.parse(call.tool_calls![0]!.function.arguments)).toMatchObject({ file_path: 'a' });
+    expect(history.some((m) => m.role === 'tool')).toBe(true);
   });
 });

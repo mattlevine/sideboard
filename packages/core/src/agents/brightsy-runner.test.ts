@@ -100,7 +100,10 @@ describe.skipIf(process.platform === 'win32')('brightsy-runner process', () => {
     const pidFile = join(dir, 'shell.pid');
     await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'));
     const shell = Number(readFileSync(pidFile, 'utf8'));
-    expect(asked).toMatchObject([{ threadId: 't1', toolName: 'Bash' }]);
+    expect(asked).toMatchObject([
+      { threadId: 't1', toolName: 'Bash' },
+      { threadId: 't1', toolName: 'Bash' },
+    ]);
     expect(existsSync(join(dir, 'gone'))).toBe(false);
     expect(alive(shell)).toBe(true);
 

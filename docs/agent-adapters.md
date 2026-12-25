@@ -59,6 +59,7 @@ Brightsy's agent runs on its server, so Sideboard runs the tool loop itself. `br
 - **Tools.** `Read`, `Glob`, `Grep`, `Edit`, `Write`, `Bash` with Claude Code's argument names (`brightsy-local-tools.ts`), so cards and diffs are the shared ones. MCP tools are `mcp__<server>__<tool>`. A checkout's `.brightsy/mcp.json` is not loaded: repository content must not start a process.
 - **Permissions.** [safety.md](system/safety.md). Asks use `claudePermissionResult` → Agent RPC `permission.ask`.
 - **Stop.** SIGTERM aborts the request and kills the running command's process group.
+- **Size.** Every request carries the conversation, so `brightsy-budget.ts` bounds it: history is at most 160,000 characters of JSON and a request 320,000, image data aside (the latest two image messages are kept). Older tool output is cut first, then older steps are dropped, and a call is never separated from its result. The model sees up to 30,000 characters of one result, and a turn has up to 200 tool rounds.
 - **CLI.** `brightsy` is still the login, the target list, and the attach terminal.
 
 ## Checklist for a new agent

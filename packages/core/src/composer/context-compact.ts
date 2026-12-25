@@ -238,7 +238,7 @@ function budgetSeedBlocks(
  * continuity is not lost; older turns keep one-line tool labels; thinking is
  * never replayed. When the body still exceeds `maxChars`, the oldest
  * non-summary blocks are dropped and a marker notes how many.
- * Pass `tools: 'none'` for hosts that choke on tool-heavy seeds (e.g. Brightsy).
+ * Pass `tools: 'none'` for a host that chokes on tool-heavy seeds.
  */
 export function buildSessionSeed(
   messages: ThreadMessage[],
@@ -345,37 +345,6 @@ export function messagesSinceLastBrightsyContextSummary(
   const match = findLastBrightsyContextSummary(messages);
   if (!match) return messages;
   return messages.slice(match.index + 1);
-}
-
-/**
- * Brightsy `chat` is a stateless completion (one stdin blob, no --resume), so
- * this seed is paid on *every* turn. Seed the last `summarize_context` result
- * plus later turns, text-only so other tool dumps do not empty-complete.
- * No last-N cap, but the same {@link SEED_MAX_CHARS} budget as other agents:
- * once the tail outgrows it, the oldest turns after the summary are dropped.
- */
-export function buildBrightsySessionSeed(
-  messages: ThreadMessage[],
-  opts?: { maxChars?: number },
-): string | null {
-  const match = findLastBrightsyContextSummary(messages);
-  const tail = match ? messages.slice(match.index + 1) : messages;
-  const budget = Math.max(1_000, (opts?.maxChars ?? SEED_MAX_CHARS) - (match?.text.length ?? 0));
-  const tailBlocks = tail.map((m) => formatMessageBlock(m, { tools: 'none', thinking: false }));
-  const body = budgetSeedBlocks(tail, tailBlocks, budget);
-  if (!match && !body.trim()) return null;
-  const blocks = [
-    'Sideboard conversation context (restored after compaction or a new session):',
-    '',
-  ];
-  if (match) {
-    blocks.push(`## Prior summary\n${match.text}`, '');
-  }
-  if (body.trim()) {
-    blocks.push(body, '');
-  }
-  blocks.push('Continue from this context. Do not repeat the summary unless asked.');
-  return blocks.join('\n');
 }
 
 export function applyCompaction(

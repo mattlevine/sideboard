@@ -4,7 +4,6 @@ import {
   applyCompaction,
   applyForwardOccupancy,
   appendCompactedMessages,
-  buildBrightsySessionSeed,
   buildSessionSeed,
   compactArchiveProse,
   estimateOccupancyTokens,
@@ -159,104 +158,6 @@ describe('context compact', () => {
   it('messagesSinceLastBrightsyContextSummary returns the full thread when never summarized', () => {
     const messages = fatThread(20, 20);
     expect(messagesSinceLastBrightsyContextSummary(messages)).toEqual(messages);
-  });
-
-  it('buildBrightsySessionSeed includes every turn after summarize_context, not a last-N cap', () => {
-    const afterSummary = Array.from({ length: 10 }, (_, i) =>
-      msg(i % 2 === 0 ? 'user' : 'agent', `turn-${i}`),
-    );
-    const messages = [
-      msg('user', 'ancient'),
-      msg('agent', 'dropped after summarize_context', {
-        parts: [
-          {
-            type: 'tool',
-            id: 'c1',
-            name: 'summarize_context',
-            status: 'done',
-            result: JSON.stringify({ context_summary: 'Prior work on auth' }),
-          },
-        ],
-      }),
-      ...afterSummary,
-    ];
-    const seed = buildBrightsySessionSeed(messages);
-    expect(seed).toContain('Prior work on auth');
-    expect(seed).toContain('turn-0');
-    expect(seed).toContain('turn-9');
-    expect(seed).not.toContain('ancient');
-    expect(seed).not.toContain('dropped after summarize_context');
-    expect(seed).not.toContain('#### Tool:');
-  });
-
-  it('buildBrightsySessionSeed keeps the summary and drops the oldest tail turns past the char budget', () => {
-    const tail = fatThread(12, 1_000);
-    const messages = [
-      msg('agent', 'summarized', {
-        parts: [
-          {
-            type: 'tool',
-            id: 'c1',
-            name: 'summarize_context',
-            status: 'done',
-            result: JSON.stringify({ context_summary: 'Prior work on auth' }),
-          },
-        ],
-      }),
-      ...tail,
-    ];
-    const seed = buildBrightsySessionSeed(messages, { maxChars: 5_000 })!;
-    expect(seed).toContain('Prior work on auth');
-    expect(seed).toContain(tail[tail.length - 1]!.text);
-    expect(seed).not.toContain(tail[0]!.text);
-    expect(seed).toMatch(/older messages omitted for length/);
-    // Summary + kept tail stay near the budget (header/footer excluded).
-    expect(seed.length).toBeLessThan(5_000 + 1_000);
-  });
-
-  it('seed transcripts clip oversized tool input like results', () => {
-    const seed = buildSessionSeed([
-      msg('user', 'render'),
-      msg('agent', 'Done', {
-        parts: [
-          {
-            type: 'tool',
-            id: 't1',
-            name: 'present_artifact',
-            status: 'done',
-            input: { title: 'Report', content: 'h'.repeat(50_000) },
-            result: 'ok',
-          },
-        ],
-      }),
-    ])!;
-    expect(seed).toContain('present_artifact');
-    expect(seed).toMatch(/truncated \d+ chars/);
-    expect(seed.length).toBeLessThan(12_000);
-  });
-
-  it('buildBrightsySessionSeed omits non-summary tool bodies', () => {
-    const seed = buildBrightsySessionSeed([
-      msg('user', 'edit the file'),
-      msg('agent', 'Done', {
-        parts: [
-          {
-            type: 'tool',
-            id: 't1',
-            name: 'Edit',
-            status: 'done',
-            description: 'Edit auth.ts',
-            input: { file_path: 'src/auth.ts' },
-            result: 'ok',
-            filePath: 'src/auth.ts',
-          },
-        ],
-      }),
-    ]);
-    expect(seed).toContain('edit the file');
-    expect(seed).toContain('Done');
-    expect(seed).not.toContain('#### Tool:');
-    expect(seed).not.toContain('src/auth.ts');
   });
 
   it('includes full tool input and result in session seed', () => {

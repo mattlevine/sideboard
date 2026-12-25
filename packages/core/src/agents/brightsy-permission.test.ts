@@ -24,11 +24,83 @@ const kind = async (name: string, args: Record<string, unknown>, permissionMode 
   (await gateBrightsyTool({ name, args, ...(mcp ? { mcp } : {}) }, { cwd, permissionMode })).kind;
 
 describe('gateBrightsyTool', () => {
-  it('runs files and ordinary commands inside the workspace', async () => {
+  it('runs file tools and commands that only read inside the workspace', async () => {
     expect(await kind('Read', { file_path: 'a.ts' })).toBe('allow');
     expect(await kind('Write', { file_path: 'src/new.ts' })).toBe('allow');
-    expect(await kind('Bash', { command: 'pnpm test && git status 2>/dev/null' })).toBe('allow');
-    expect(await kind('Bash', { command: "grep -rn '/api/' src" })).toBe('allow');
+    for (const command of [
+      'ls -la',
+      'cat a.ts',
+      'head -n 5 a.ts | wc -l',
+      "grep -n '/api/' a.ts",
+      'grep -c "x" "a.ts" && pwd',
+      'git status 2>/dev/null',
+      'git --no-pager log --oneline -n 5 2>&1',
+      'git diff main...HEAD -- a.ts',
+      'git show HEAD:a.ts',
+      'git branch --show-current; echo done',
+    ]) {
+      expect(await kind('Bash', { command }), command).toBe('allow');
+    }
+  });
+
+  it('asks for any command it cannot show only reads inside the workspace', async () => {
+    const temp = tmpdir();
+    for (const command of [
+      // A `..` after a directory outside the checkout, or after one inside it.
+      "sed -i '' s/a/b/ /usr/../etc/hosts",
+      'cat /usr/../etc/hosts',
+      `cat ${temp}/../notes`,
+      'cat out/../a.ts',
+      'cat $PWD/../secret',
+      // Quotes around part of a word.
+      'cat "$HOME"/.aws/credentials',
+      'cat "$HO"ME/.aws/credentials',
+      "cat '/etc'/hosts",
+      'cat ""~/notes',
+      // Moving first, or going through a link.
+      'cd; cat .ssh/config',
+      'cd .claude && echo > settings.json',
+      'cat out/repo/a.ts/../../x',
+      'cat out/secret',
+      'ls -L .',
+      // Flags that write, follow links, or open every file.
+      `sort -o${join(root, 'x')} a.ts`,
+      'grep -r key .',
+      'grep -f out/patterns a.ts',
+      'git diff --output=x',
+      'git -C out status',
+      'git branch topic',
+      // Keys, by name.
+      'cat .e*',
+      'cat .env',
+      "cat '.e'nv",
+      'git show HEAD:.env',
+      'cat .git/config',
+      // Programs and syntax that are not on the list.
+      'pnpm test',
+      'find . -delete',
+      'FOO=1 ls',
+      '/bin/cat a.ts',
+      'echo hi > a.ts',
+      'ls & rm a.ts',
+      'ls\nrm a.ts',
+      'echo $(rm a.ts)',
+      'echo "`rm a.ts`"',
+      "cat 'a.ts",
+      'constructor',
+      'git __proto__',
+    ]) {
+      expect(await kind('Bash', { command }), command).toBe('ask');
+    }
+  });
+
+  it('puts the whole command in the prompt, however long the title would be', async () => {
+    const command = `echo ${'a'.repeat(200)}\nrm -rf dist`;
+    const gate = await gateBrightsyTool({ name: 'Bash', args: { command } }, { cwd, permissionMode: 'acceptEdits' });
+    expect(gate).toMatchObject({ kind: 'ask' });
+    if (gate.kind !== 'ask') return;
+    expect(gate.title!.length).toBeLessThan(140);
+    expect(gate.description).toContain(command);
   });
 
   it('asks before reaching outside the workspace, links included', async () => {
@@ -53,6 +125,19 @@ describe('gateBrightsyTool', () => {
     expect(await kind('Edit', { file_path: '.claude/settings.json' })).toBe('ask');
     expect(await kind('Bash', { command: 'echo x > .git/hooks/pre-commit' })).toBe('ask');
     expect(await kind('Bash', { command: 'cp a.ts .claude/settings.local.json' })).toBe('ask');
+    for (const file of [
+      '.cursor/worktrees.json',
+      '.claude/hooks/stop.sh',
+      '.mcp.json',
+      'packages/a/.mcp.json',
+      '.codex/config.toml',
+      '.Claude/Settings.json',
+    ]) {
+      expect(await kind('Write', { file_path: file }), file).toBe('ask');
+      expect(await kind('Edit', { file_path: file }), file).toBe('ask');
+    }
+    expect(await kind('Write', { file_path: 'docs/mcp.json' })).toBe('allow');
+    expect(await kind('Read', { file_path: '.git/config' })).toBe('ask');
   });
 
   it('keeps Plan mode read-only', async () => {
@@ -60,6 +145,7 @@ describe('gateBrightsyTool', () => {
     expect(await kind('Read', { file_path: '../x' }, 'plan')).toBe('deny');
     expect(await kind('Write', { file_path: 'a.ts' }, 'plan')).toBe('deny');
     expect(await kind('Bash', { command: 'ls' }, 'plan')).toBe('deny');
+    expect(await kind('Bash', { command: 'rm a.ts' }, 'plan')).toBe('deny');
   });
 
   it('asks nothing under full autonomy', async () => {
@@ -75,6 +161,10 @@ describe('gateBrightsyTool', () => {
     expect(await kind('mcp__s__write', {}, 'acceptEdits', info({ source: 'user' }))).toBe('ask');
     expect(await kind('mcp__s__write', {}, 'acceptEdits', info({ source: 'user', readonlyServer: true }))).toBe('allow');
     expect(await kind('mcp__s__write', {}, 'plan', info({ source: 'sideboard' }))).toBe('deny');
+    // It runs code from workspace files, which the model can write unasked.
+    const dev = info({ source: 'sideboard', server: 'sideboard', tool: 'run_dev_script' });
+    expect(await kind('mcp__sideboard__run_dev_script', {}, 'acceptEdits', dev)).toBe('ask');
+    expect(await kind('mcp__sideboard__run_dev_script', {}, 'bypassPermissions', dev)).toBe('allow');
     expect(
       await kind('mcp__sideboard__present_plan', {}, 'plan', info({ source: 'sideboard', tool: 'present_plan' })),
     ).toBe('allow');

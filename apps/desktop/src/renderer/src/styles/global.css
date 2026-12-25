@@ -7455,6 +7455,14 @@ button.chat-earlier-toggle:hover {
   font-weight: 500;
 }
 
+/* A shell command in full: keep its lines, and keep Allow / Deny on screen. */
+.permission-detail {
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .plan-question-options {
   display: flex;
   flex-direction: column;

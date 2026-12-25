@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { lstat, mkdir, readdir, readFile, readlink, realpath, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { BrightsyToolDefinition } from './brightsy-protocol.js';
 
 const READ_DEFAULT_LINES = 400;
@@ -127,6 +127,8 @@ const SENSITIVE_NAMES = new Set([
 
 /** Files that usually hold keys. Their contents would go to Brightsy's servers. */
 export function isCredentialPath(path: string): boolean {
+  // A remote URL in git's config can carry a token.
+  if (/(^|[\\/])\.git[\\/]config(\.worktree)?$/i.test(path)) return true;
   const name = basename(path).toLowerCase();
   if (/^\.env\.(example|sample|template)$/.test(name)) return false;
   return SENSITIVE_NAMES.has(name) || name.startsWith('.env.') || /\.(pem|p12|pfx|key)$/.test(name);
@@ -295,6 +297,17 @@ function joinOutput(head: string, tail: string, dropped: number): string {
   return dropped > 0 ? `${head}\n…[${dropped} characters omitted]…\n${tail}` : head + tail;
 }
 
+/** PATH without relative entries or ones inside the workspace. */
+function outsidePath(path: string, cwd: string): string {
+  const root = resolve(cwd);
+  const kept = path
+    .split(delimiter)
+    .filter((dir) => isAbsolute(dir) && !isWithin(root, resolve(dir)))
+    .join(delimiter);
+  // An empty PATH would search the current directory.
+  return kept || '/usr/bin:/bin';
+}
+
 export function runShellCommand(
   cwd: string,
   command: string,
@@ -306,6 +319,10 @@ export function runShellCommand(
     const env = { ...process.env };
     // The runner may be Electron running as Node; the command must not inherit that.
     delete env.ELECTRON_RUN_AS_NODE;
+    // A command that runs unasked (`ls`) must not resolve to a file the model wrote.
+    if (env.PATH) env.PATH = outsidePath(env.PATH, cwd);
+    // Nor should reading with git refresh the index, which runs its hook.
+    env.GIT_OPTIONAL_LOCKS = '0';
     const shell = existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
     // Own process group, so a timeout or Stop takes everything the command started.
     const child = spawn(shell, ['-c', command], { cwd, env, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
