@@ -5,8 +5,8 @@ import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
 import { forwardRefusal } from './forward-gate.js';
-import { sealAsks, withAskText } from './host-asks.js';
-import { noteChatEvent, serveChats } from './host-chats.js';
+import { journalSealed, withAskText } from './host-asks.js';
+import { serveChats } from './host-chats.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { ledgerTainted, writeLedgerTaint } from './host-taint.js';
 import { mergedRows, type LiveState } from './host-rows.js';
@@ -125,9 +125,7 @@ export class HostWorkspaces {
   /** A host-side fact about a workspace (machine state, title, archive), journaled like the workspace's own events. */
   journalRow(workspaceId: string, body: Record<string, unknown>, kind: 'row' | 'archived' = 'row'): void {
     if (kind === 'row' && Object.keys(body).length === 0) return;
-    const entry = this.host.journal.append(kind, { ...sealAsks(this, workspaceId, kind, body), workspace: workspaceId });
-    applyWorkspaceEntry(this.rows, entry);
-    noteChatEvent(this, workspaceId, kind, body); // an archived workspace keeps no chat copy
+    journalSealed(this, workspaceId, kind, body);
   }
 
   private releasable(row: WorkspaceRow, owner: string | null, asked: string): { env: Record<string, string>; withheld: string[] } {
@@ -342,9 +340,7 @@ export class HostWorkspaces {
         this.refuse(conn, 'event body too large', { id: e.id });
         continue;
       }
-      const entry = host.journal.append(e.kind, { ...sealAsks(this, ws, e.kind, body), workspace: ws }, e.id);
-      applyWorkspaceEntry(this.rows, entry);
-      noteChatEvent(this, ws, e.kind, body);
+      journalSealed(this, ws, e.kind, body, e.id);
       if (e.kind === 'row' && typeof body.title === 'string' && body.autoTitle !== true) host.machines.update(ws, { title: String(body.title).slice(0, 200) }); // never a chat's auto title (S3b, §17.2)
       host.machines.update(ws, { lastActivity: host.now() });
     }

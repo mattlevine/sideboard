@@ -1,5 +1,7 @@
 import { readTurnAsk } from '../turn-ask.js';
-import type { CloudRow } from '../workspace-rows.js';
+import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
+import { noteChatEvent } from './host-chats.js';
+import type { JournalKind } from './host-journal.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
 import type { HostWorkspaces } from './host-workspaces.js';
@@ -72,6 +74,16 @@ export function sealAsks(w: HostWorkspaces, workspaceId: string, kind: string, b
   const withdrawn = body.withdrawn === true;
   if (!withdrawn && typeof body.answer === 'string') remember(w, `${workspaceId}:${askId}`, body.answer.slice(0, 200));
   return { chatId, askId, by: str(body.by, 100), ...(withdrawn ? { withdrawn } : {}) };
+}
+
+/**
+ * One fact about a workspace into the journal (an ask as ids), then onto the
+ * host's rows and its copies of the chats. The one way such a fact is written.
+ */
+export function journalSealed(w: HostWorkspaces, workspaceId: string, kind: JournalKind, body: Record<string, unknown>, id?: string): void {
+  const entry = w.host.journal.append(kind, { ...sealAsks(w, workspaceId, kind, body), workspace: workspaceId }, id);
+  applyWorkspaceEntry(w.rows, entry);
+  noteChatEvent(w, workspaceId, kind, body); // an archived workspace keeps no chat copy
 }
 
 /** The rows devices read: each open ask with its text again, and the answers still in memory. `rows` are copies. */
