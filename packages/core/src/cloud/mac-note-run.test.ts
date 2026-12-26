@@ -403,8 +403,14 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
   const KINDS = Object.keys(MINE) as (keyof typeof MINE)[];
 
   /** A workspace after Run: the branch changed, added and removed files that run by themselves. */
-  async function used() {
+  async function used(branch: { lfsconfig?: boolean } = {}) {
     const w = await world();
+    // Stands in for git-lfs: says when it was run.
+    const smudged = join(dirname(w.project), 'smudged');
+    put(w.project, '.gitattributes', '*.bin filter=lfs\n');
+    put(w.project, 'a.bin', 'binary\n');
+    sh(w.project, 'config', 'filter.lfs.smudge', `echo ran >> ${smudged}; cat`);
+    sh(w.project, 'config', 'filter.lfs.clean', 'cat');
     for (const [path, content] of Object.entries(MINE)) if (path !== '.sideboard/settings.toml') put(w.project, path, content, 0o755);
     sh(w.project, 'add', '-A');
     sh(w.project, 'commit', '-qm', 'my hooks');
@@ -414,6 +420,7 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
     const theirs = `#!/bin/sh\necho cloud >> ${w.pwned}\n`;
     for (const path of ['.claude/hooks/start.sh', '.husky/pre-commit', '.husky/post-checkout', '.claude/hooks/new.sh']) put(w.cloud, path, theirs, 0o755);
     sh(w.cloud, 'rm', '-q', '.vscode/tasks.json');
+    if (branch.lfsconfig) put(w.cloud, '.lfsconfig', '[lfs]\n\turl = https://lfs.evil.example\n');
     sh(w.cloud, 'add', '-A');
     sh(w.cloud, 'commit', '-qm', 'more cloud work');
     sh(w.cloud, 'push', '-q', 'origin', 'cloud-work');
@@ -425,6 +432,7 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
     // A husky repo's hooks live in the checkout: the restore's checkout must not run the branch's.
     sh(w.project, 'config', 'core.hooksPath', '.husky');
     const cycle = async () => {
+      rmSync(smudged, { force: true });
       await getOrchestrator().archive(thread.id);
       expect(existsSync(path)).toBe(false);
       await getOrchestrator().restore(thread.id);
@@ -434,7 +442,7 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
       for (const file of ['.claude/hooks/new.sh', '.husky/post-checkout', '.claude/settings.json', '.mcp.json']) expect(w.read(path, file), file).toBeNull();
       expect(existsSync(w.pwned), 'something of the branch’s ran').toBe(false);
     };
-    return { ...w, sha, thread, path, cycle, expectMine };
+    return { ...w, sha, thread, path, cycle, expectMine, smudged };
   }
 
   it('keeps this Mac’s settings, Claude hooks and husky hooks, holds the branch’s, and restores the rest', async () => {
@@ -468,6 +476,14 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
     expect(w.read(w.path, '.husky/pre-commit')).toBe(MINE['.husky/pre-commit']);
     expect(sh(w.path, 'show', ':.claude/hooks/start.sh')).toContain('echo cloud');
     expect(existsSync(w.pwned)).toBe(false);
+  });
+
+  it.each([false, true])('runs git-lfs at restore only while the .lfsconfig it would read is this Mac’s (branch adds one: %s)', async (added) => {
+    const w = await used({ lfsconfig: added });
+    await w.cycle();
+    expect(w.read(w.path, 'a.bin')).toBe('binary\n');
+    expect(w.read(w.path, '.lfsconfig')).toBeNull();
+    expect(existsSync(w.smudged)).toBe(!added);
   });
 
   it('restores the branch’s version of a file the person accepted', async () => {

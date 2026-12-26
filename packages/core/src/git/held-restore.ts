@@ -106,6 +106,16 @@ async function applyHeld(worktree: string, files: SavedFile[], paths: string[], 
 }
 
 /**
+ * git-lfs reads the index's `.lfsconfig` where the folder has none, and that is
+ * the branch's. It stays on only where what it would read is this Mac's copy.
+ */
+async function lfsReadsMine(worktree: string, files: SavedFile[]): Promise<boolean> {
+  const theirs = await quietGit(worktree, ['cat-file', 'blob', ':.lfsconfig']);
+  const mine = files.find((f) => f.path === '.lfsconfig');
+  return !theirs.ok || (mine?.kind === 'file' && Buffer.from(mine.data, 'base64').toString() === theirs.out);
+}
+
+/**
  * `git worktree add` for a restore. Returns the files held back. Where the
  * workspace held any, the branch's versions of them are never written, and
  * nothing of the checkout runs while it is made.
@@ -118,9 +128,9 @@ export async function addRestoredWorktree(repoPath: string, dest: string, branch
   }
   await git(['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--no-checkout', dest, branch], repoPath);
   try {
-    // LFS is git-lfs, not a script in the checkout, and reads this Mac's `.lfsconfig`.
-    const env = await filtersOff(dest, ['lfs']);
     await git(['read-tree', 'HEAD'], dest);
+    // LFS is git-lfs, not a script in the checkout, so it may stay on.
+    const env = await filtersOff(dest, (await lfsReadsMine(dest, files)) ? ['lfs'] : []);
     const paths = [...new Set([...files.map((f) => f.path), ...(await heldInHead(dest))])];
     // This Mac's copies first: the other files are written by its `.gitattributes`.
     for (const file of files) write(dest, file);
