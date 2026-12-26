@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { heldFilesReminder } from '../git/held-files.js';
-import { commitAll } from '../git/worktree.js';
+import { heldFilesReminder, tidyHeld } from '../git/held-files.js';
+import { commitAll, removeWorktree } from '../git/worktree.js';
 import { createEmptyThread, listThreads, readThread, writeThread } from '../store/thread-store.js';
 import { ensureWorkspace } from '../store/workspaces.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -218,34 +218,95 @@ describe('Run on a cloud agent’s note', { timeout: 60_000 }, () => {
     expect(sh(path, 'diff', '--name-only', sha, 'HEAD', '--', '.claude', '.sideboard', '.mcp.json', '.husky', '.lfsconfig', '.vscode')).toBe('');
   });
 
-  it('ignores what the branch removed in that workspace alone, and keeps the person’s own ignores', async () => {
+  /** A workspace after Run on a branch that removed a file this Mac keeps. */
+  async function holdingDeleted() {
     const w = await world();
     put(w.project, '.vscode/tasks.json', '{}\n');
     sh(w.project, 'add', '-A');
     sh(w.project, 'commit', '-qm', 'tasks');
     sh(w.project, 'push', '-q', 'origin', 'HEAD:main');
-    put(dirname(w.project), 'my-ignores', '*.mine\n');
-    sh(w.project, 'config', 'core.excludesFile', join(dirname(w.project), 'my-ignores'));
     sh(w.cloud, 'fetch', '-q', 'origin');
     sh(w.cloud, 'merge', '-q', '--no-edit', 'origin/main');
     sh(w.cloud, 'rm', '-q', '.vscode/tasks.json');
     sh(w.cloud, 'commit', '-qm', 'drop tasks');
     sh(w.cloud, 'push', '-q', 'origin', 'cloud-work');
     w.set({ ...w.note, sha: sh(w.cloud, 'rev-parse', '--short=12', 'HEAD') });
+    put(w.project, '.git/info/exclude', '# mine\n*.mine\n');
     const { path } = await w.workspace('cloud-work');
-
     expect(await w.act('setup')).toMatchObject({ ok: true });
-    const untracked = (at: string) => sh(at, 'status', '--porcelain', '--untracked-files=all');
-    put(path, 'x.mine', 'mine\n');
-    expect(w.read(path, '.vscode/tasks.json')).toBe('{}\n');
-    expect(untracked(path)).not.toContain('tasks.json');
-    expect(untracked(path)).not.toContain('x.mine');
-    // Another worktree of the repo, and the project folder, are not told to ignore it.
-    const other = join(dirname(w.project), 'other');
-    sh(w.project, 'worktree', 'add', '-q', '--detach', other, 'origin/cloud-work');
-    put(other, '.vscode/tasks.json', 'new\n');
-    expect(untracked(other)).toContain('.vscode/tasks.json');
-    expect(readFileSync(join(w.project, '.git/info/exclude'), 'utf8')).not.toContain('tasks.json');
+    await until(() => w.read(path, 'mac-setup.txt') !== null, 'setup ran');
+    const shared = () => readFileSync(join(w.project, '.git/info/exclude'), 'utf8');
+    return { ...w, path, shared };
+  }
+  const flag = (repo: string) => readFileSync(join(repo, '.git/config'), 'utf8').toLowerCase().includes('worktreeconfig');
+
+  it('ignores a held file the branch removed only until that workspace is archived, and sets no extension', async () => {
+    const w = await holdingDeleted();
+    expect(w.read(w.path, '.vscode/tasks.json')).toBe('{}\n');
+    expect(sh(w.path, 'status', '--porcelain', '--untracked-files=all')).not.toContain('tasks.json');
+    expect(w.shared()).toContain('# mine\n*.mine\n');
+    expect(w.shared()).toContain('/.vscode/tasks.json');
+    // go-git 5.17 and later cannot open a repo that has it.
+    expect(flag(w.project)).toBe(false);
+
+    await removeWorktree(w.project, w.path);
+    expect(w.shared()).not.toContain('tasks.json');
+    expect(w.shared()).not.toContain('Sideboard held');
+    expect(w.shared()).toContain('# mine\n*.mine\n');
+  });
+
+  it('stops ignoring a held file once the hold ends there', async () => {
+    const w = await holdingDeleted();
+    rmSync(join(w.path, '.vscode/tasks.json'));
+    await tidyHeld(w.project);
+    expect(w.shared()).not.toContain('tasks.json');
+    // It stays ended: a new file there is not the held one.
+    put(w.path, '.vscode/tasks.json', 'new\n');
+    await tidyHeld(w.project);
+    expect(sh(w.path, 'status', '--porcelain', '--untracked-files=all')).toContain('tasks.json');
+  });
+
+  /** What v0.1.399 left behind in a workspace that held a deleted file. */
+  function asV0399(w: Awaited<ReturnType<typeof holdingDeleted>>) {
+    const gitDir = sh(w.path, 'rev-parse', '--absolute-git-dir');
+    writeFileSync(join(gitDir, 'sideboard-exclude'), '/.vscode/tasks.json\n');
+    sh(w.project, 'config', 'extensions.worktreeConfig', 'true');
+    sh(w.path, 'config', '--worktree', 'core.excludesFile', join(gitDir, 'sideboard-exclude'));
+    return gitDir;
+  }
+
+  it('turns off the per-worktree config v0.1.399 turned on', async () => {
+    const w = await holdingDeleted();
+    const gitDir = asV0399(w);
+    await tidyHeld(w.project);
+    expect(flag(w.project)).toBe(false);
+    expect(existsSync(join(gitDir, 'sideboard-exclude'))).toBe(false);
+    expect(sh(w.path, 'status', '--porcelain', '--untracked-files=all')).not.toContain('tasks.json');
+  });
+
+  it('does so before the workspace that shows it is removed, and moves the main checkout’s settings back', async () => {
+    const w = await holdingDeleted();
+    asV0399(w);
+    sh(w.project, 'config', '--unset', 'core.bare');
+    sh(w.project, 'config', '--file', '.git/config.worktree', 'core.worktree', w.project);
+    await removeWorktree(w.project, w.path);
+    expect(flag(w.project)).toBe(false);
+    expect(sh(w.project, 'config', '--file', '.git/config', '--get', 'core.worktree')).toBe(w.project);
+  });
+
+  it('leaves the extension on where something else uses it, or Sideboard never set it', async () => {
+    const w = await holdingDeleted();
+    // Set by the person: nothing of Sideboard's shows otherwise.
+    sh(w.project, 'config', 'extensions.worktreeConfig', 'true');
+    await tidyHeld(w.project);
+    expect(flag(w.project)).toBe(true);
+    // Sideboard's marker, but a setting of the person's lives per worktree now.
+    const gitDir = asV0399(w);
+    sh(w.project, 'config', '--worktree', 'core.sparseCheckout', 'false');
+    await tidyHeld(w.project);
+    expect(flag(w.project)).toBe(true);
+    expect(sh(w.project, 'config', '--worktree', '--get', 'core.sparseCheckout')).toBe('false');
+    expect(readFileSync(join(gitDir, 'config.worktree'), 'utf8')).not.toContain('sideboard-exclude');
   });
 
   it('tells the workspace’s agent why a merge of main is refused, naming no file the branch chose', async () => {

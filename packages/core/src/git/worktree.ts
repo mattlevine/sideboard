@@ -11,6 +11,7 @@ import type {
 import { worktreesRoot } from '../store/paths.js';
 import { normalizeWorktreePath } from './worktree-labels.js';
 import { formatMergePrError } from './gh-errors.js';
+import { tidyHeld } from './held-files.js';
 import { ensureWorktreeSideboardIgnored } from './worktree-exclude.js';
 import {
   applyGithubGitAuthEnv,
@@ -1722,9 +1723,13 @@ export async function removeWorktree(
   opts?: { deleteBranch?: string },
 ): Promise<void> {
   await withRepoGitLock(repoPath, async () => {
+    // Before: what an older build left in this worktree's git folder goes with the folder.
+    await tidyHeld(repoPath);
     await git(['worktree', 'remove', '--force', worktreePath], repoPath, {
       reject: false,
     });
+    // After: what only this workspace held is ignored no longer.
+    await tidyHeld(repoPath);
     if (opts?.deleteBranch) {
       await git(['branch', '-D', opts.deleteBranch], repoPath, { reject: false });
     }
