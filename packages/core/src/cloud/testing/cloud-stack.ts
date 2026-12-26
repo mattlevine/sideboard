@@ -56,7 +56,7 @@ export type CloudStack = {
   host: CloudHost;
   /** What `deploy` reads through Fly exec. */
   execKey(): string;
-  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void; journalPageMs?: number; now?: () => number; features?: HostFeatures | null; mcpAskMs?: number; connector?: import('../host/connector.js').CloudConnectorOptions; github?: import('../github/proxy.js').GithubProxyOptions; auditLimits?: import('../host/audit-store.js').AuditLimits }): Promise<CloudHost>;
+  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void; journalPageMs?: number; now?: () => number; features?: HostFeatures | null; mcpAskMs?: number; connector?: import('../host/connector.js').CloudConnectorOptions; github?: import('../github/proxy.js').GithubProxyOptions; auditLimits?: import('../host/audit-store.js').AuditLimits; lead?: Pick<import('../host/host-options.js').CloudHostOptions, 'leadTakeover' | 'leadTimes' | 'leadTickMs'> }): Promise<CloudHost>;
   stopHost(): void;
   snapshot(): string;
   restore(snapshotDir: string): void;
@@ -115,6 +115,7 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
         ...(o.mcpAskMs !== undefined ? { mcpAskMs: o.mcpAskMs } : {}),
         ...(o.connector ? { connector: o.connector } : {}),
         ...(o.github ? { github: o.github } : {}),
+        ...o.lead,
         exit: () => {
           host.stop();
           o.onCrash?.();

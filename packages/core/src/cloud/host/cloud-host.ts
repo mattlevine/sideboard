@@ -14,6 +14,7 @@ import type { HostStatement, LockConfirm } from '../statements.js';
 import { applyEffects, lockNow } from './host-effects.js';
 import type { HostOpContext } from './host-ops.js';
 import { onChannel, type ChannelMessage } from './host-channel.js';
+import { startLeadClock } from './host-lead-wiring.js';
 import { HostJournal } from './host-journal.js';
 import { TokenBuckets } from '../../mcp/http/rate-limit.js';
 import { raiseBootCards, resolveCard } from './host-journal-ops.js';
@@ -178,9 +179,7 @@ export class CloudHost implements HostOpContext {
     if (this.opts.crashAt === point) this.crash();
   }
 
-  get store(): CloudHostStore {
-    return this.opts.store;
-  }
+  get store(): CloudHostStore { return this.opts.store; } // prettier-ignore
 
   get binding(): Binding {
     if (this.state.owner) return 'bound';
@@ -188,9 +187,7 @@ export class CloudHost implements HostOpContext {
     return provisional.length > 0 ? 'provisional' : 'fresh';
   }
 
-  get ownerSecretKey(): string | null {
-    return this.opts.ownerSecret ? bootstrapKeyPair(this.opts.ownerSecret).publicKey : null;
-  }
+  get ownerSecretKey(): string | null { return this.opts.ownerSecret ? bootstrapKeyPair(this.opts.ownerSecret).publicKey : null; } // prettier-ignore
 
   start(): void {
     if (this.locked) {
@@ -212,7 +209,10 @@ export class CloudHost implements HostOpContext {
       this.say,
     );
     this.link.start();
+    startLeadClock(this);
   }
+
+  relayLive = (): boolean => this.registered && !this.frozen && (this.link?.live() ?? false);
 
   /** `drain` lets admitted work finish and admits nothing new; `stop` ends it. */
   stop(mode: 'draining' | 'stopped' = 'stopped'): void {

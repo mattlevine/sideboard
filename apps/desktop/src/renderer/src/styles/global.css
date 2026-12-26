@@ -7343,6 +7343,20 @@ button.chat-earlier-toggle:hover {
   overflow: auto;
 }
 
+.cloud-lead-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 12px 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--wash-1);
+  font-size: var(--text-sm);
+}
+
 .plan-ready-bar {
   display: flex;
   align-items: center;

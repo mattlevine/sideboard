@@ -18,6 +18,8 @@ export interface RemoteAccountIpc {
   listRemoteCloudHosts(): Promise<CloudHostRow[]>;
   /** This Mac's client role for its cloud host: the Needs you view, lock results. */
   getCloudStatus(): Promise<MacCloudStatus | null>;
+  /** F11: stop fencing a paused checkout; false when the cloud already leads it. */
+  keepWorkingHere(worktreePath: string): Promise<boolean>;
   onCloudChanged(listener: (status: MacCloudStatus) => void): () => void;
   /** Settings → Environment keys that can go to the cloud. Names only, never values. */
   listCloudCandidates(): Promise<CloudCandidate[]>;

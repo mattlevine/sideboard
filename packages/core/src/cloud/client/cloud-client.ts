@@ -130,8 +130,7 @@ export class CloudClient {
       });
       ws.addEventListener('error', () => void (this.ws === ws && !this.attached && (clearTimeout(timer), reject(new CloudClientError('relay unreachable'))))); // unlistened, ws throws it in main (relay down); 'close' ends the session
       ws.addEventListener('close', () => {
-        // A socket this client already replaced must not end the new session.
-        if (this.ws !== ws) return;
+        if (this.ws !== ws) return; // A socket this client already replaced must not end the new session.
         this.attached = false;
         this.endSession('relay connection closed');
       });
@@ -142,6 +141,7 @@ export class CloudClient {
   isOpen(): boolean {
     return Boolean(this.ws && this.ws.readyState === 1);
   }
+  isClosed(): boolean { return !this.ws || this.ws.readyState > 1; } // closed, or given up: not one still connecting
 
   close(): void {
     this.ws?.close();
@@ -241,9 +241,9 @@ export class CloudClient {
     return this.hostOnline;
   }
 
-  /** Attach again on the open relay socket after the relay closed this client's channel. */
-  async reattach(timeoutMs = 10_000): Promise<void> {
-    if (this.attached && this.isOpen()) return;
+  /** Attach again after the relay closed this client's channel; `again` asks anew, for whether the host is there now. */
+  async reattach(timeoutMs = 10_000, again = false): Promise<void> {
+    if (!again && this.attached && this.isOpen()) return;
     if (!this.ws || this.ws.readyState !== 1) {
       await this.connect(timeoutMs);
       return;

@@ -55,7 +55,7 @@ export type MacCloudStatus = {
   asks: CloudMcpAsk[];
   notices: CloudNotice[];
   signIns: ReturnType<typeof openCloudCards>['signIns']; // SL2: services the host asks the person to sign in to
-  queued: HeldMessage[]; // C10: messages the person left that wait for a yes here
+  queued: HeldMessage[]; lead: import('./lead/mac-lead.js').LeadView[]; // C10: messages that wait for a yes here; F11: who leads what
   mcpShare: McpShareView; // §23: each MCP server's row, and the one-time notice
 } & MacAssistantsStatus;
 
@@ -119,7 +119,7 @@ export class MacCloudAgent {
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
-      queued: this.mirror.queue.held(),
+      queued: this.mirror.queue.held(), lead: this.mirror.lead.views(),
       mcpShare: this.mcp.view(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };
@@ -165,8 +165,8 @@ export class MacCloudAgent {
       try {
         const notYet = this.error === 'cloud host not found' && !readMacCloudState(this.dir).ownerBound && Date.now() - this.startedAt >= NOT_FOUND_RETRY_MS;
         if (this.fingerprint() === this.seen && !notYet) {
-          // A handshake that timed out across a host restart: try again while the host is online (no new host-online will come).
-          if (this.client && !this.client.role && this.client.hostOnline && this.error) void this.reconnect();
+          // No new host-online will come for a handshake that timed out across a host restart, or for a socket that closed.
+          if (this.client && !this.client.role && ((this.client.hostOnline && this.error) || this.client.isClosed())) void this.reconnect();
           return;
         }
       } catch {
@@ -290,7 +290,7 @@ export class MacCloudAgent {
         await this.syncSecrets();
         await this.rows();
       } else {
-        await client.openSession();
+        await client.reattach().then(() => client.openSession());
         this.relayKey = client.hostKey;
       }
       this.error = null;

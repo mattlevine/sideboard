@@ -56,6 +56,12 @@ export function admission(state: HostState, kind: string, opts: { admitted?: boo
   }
 }
 
+/**
+ * The owner Mac's heartbeat counts as work already admitted: a draining host
+ * that refused it would pause a Mac that is online (§25.3).
+ */
+export const isHeartbeat = (type: string): boolean => type === 'lead-beat' || type === 'lead-stopped';
+
 /** What an E2E message asks admission for. Anything not listed is an unknown kind, and denied. */
 export function admissionKindOf(type: string): string {
   switch (type) {
@@ -88,6 +94,9 @@ export function admissionKindOf(type: string): string {
     case 'op':
     case 'mirror-part':
     case 'mirror-queue-set':
+    // F11: the owner Mac's heartbeat, and its word that it stopped.
+    case 'lead-beat':
+    case 'lead-stopped':
       return 'op';
     case 'op-status':
       return 'op-status';

@@ -13,6 +13,7 @@ import { maskTokens } from './github/credentials.js';
 import { listMac, listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
 import { MacMirrorEnv, writeEnvSent, type EnvTarget } from './mac-mirror-env.js';
 import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
+import type { MirroredWorkspace } from './lead/eligibility.js';
 import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorProject, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
 
 /**
@@ -61,6 +62,8 @@ class Changed extends Error {}
 
 export class MacMirror {
   private listHash = '';
+  /** What is mirrored and where its checkout is: what the cloud host could continue (F11). */
+  private checkouts: MirroredWorkspace[] | null = null;
   private listAt = 0;
   private readonly chats = new Map<string, Sent>();
   /** Session files the host turned away, by chat, session and path: not sent again in this run. */
@@ -120,6 +123,11 @@ export class MacMirror {
     void this.pass();
   }
 
+  /** Kept across a lost session: a cut-off Mac is when the fence needs them. */
+  workspaces(): MirroredWorkspace[] | null {
+    return this.checkouts;
+  }
+
   status(): MirrorProgress {
     return this.progress;
   }
@@ -155,10 +163,12 @@ export class MacMirror {
     // With no host, or before the person said yes to this one, nothing is sent.
     const host = this.opts.host();
     if (!host || !settings.toldAt || settings.host !== host) {
+      this.checkouts = [];
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
     }
     if (settings.off) {
+      this.checkouts = [];
       this.check = () => {};
       await this.send({ cmd: 'directory', workspaces: [] });
       // Read again: Start or Keep may have been pressed while the delete was on its way.
@@ -224,6 +234,7 @@ export class MacMirror {
     const repos = new Map<string, Thread[]>();
     for (const thread of threads) repos.set(thread.repoPath, [...(repos.get(thread.repoPath) ?? []), thread]);
     const mac = listMac();
+    const checkouts: MirroredWorkspace[] = (this.checkouts = []);
     return [...repos.entries()]
       .sort(([a], [b]) => listProjectName(a).localeCompare(listProjectName(b)))
       .flatMap(([repoPath, of]) => {
@@ -232,6 +243,7 @@ export class MacMirror {
           const id = listWorkspaceId(mac.id, repoPath, group[0]!.worktreePath);
           const title = workspaceRowLabel(group).label;
           const path = group[0]!.worktreePath;
+          if (path) checkouts.push({ id, path });
           targets.push({ workspaceId: id, project: listProjectName(repoPath), title, checkout: path && !sameWorkspacePath(path, repoPath) ? path : null, signature: group.map((t) => `${t.updatedAt}|${t.status}`).join() });
           return {
             id,

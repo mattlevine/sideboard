@@ -7,7 +7,10 @@ import { generateSigningKeyPair } from './keys.js';
 import { MemoryClientStore } from './client/client-state.js';
 import { MacCloudAgent } from './mac-agent.js';
 import { readMacCloudState, updateMacCloudState } from './mac-state.js';
-import { canary, startCloudStack, type CloudStack } from './testing/cloud-stack.js';
+import type { CloudClient } from './client/cloud-client.js';
+import { openNodeSocket } from './client/node-socket.js';
+import type { WebSocketLike } from './client/client-types.js';
+import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 
 describe('the desktop client role (MacCloudAgent)', () => {
   let stack: CloudStack | null = null;
@@ -20,7 +23,7 @@ describe('the desktop client role (MacCloudAgent)', () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
-  async function setup(execKey?: string) {
+  async function setup(execKey?: string, openSocket?: (url: string) => WebSocketLike) {
     dir = mkdtempSync(join(tmpdir(), 'mac-agent-'));
     stack = await startCloudStack();
     const s = stack;
@@ -34,10 +37,25 @@ describe('the desktop client role (MacCloudAgent)', () => {
       }),
       dir,
     );
-    agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir });
+    agent = new MacCloudAgent({ relayUrl: s.relayUrl, accountToken: s.macToken, dir, ...(openSocket ? { openSocket } : {}) });
     await agent.start();
     return s;
   }
+
+  it('attaches again after the relay socket drops, with nothing else to prompt it (F11)', { timeout: 30_000 }, async () => {
+    const sockets: WebSocketLike[] = [];
+    await setup(undefined, (url) => {
+      const ws = openNodeSocket(url);
+      sockets.push(ws);
+      return ws;
+    });
+    expect((await agent!.approve([])).ok).toBe(true);
+    const client = () => (agent as unknown as { client: CloudClient }).client;
+    await until(() => Boolean(client().role), 10_000, 'the first session');
+    const before = sockets.length;
+    sockets.at(-1)!.close();
+    await until(() => sockets.length > before && Boolean(client().role), 10_000, 'a session again');
+  });
 
   it('approves only on a key match, pushes once, syncs a changed value by version, enrolls a phone, and locks', async () => {
     const first = canary();

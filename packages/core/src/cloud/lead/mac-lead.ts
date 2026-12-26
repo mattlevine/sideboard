@@ -1,0 +1,498 @@
+import { randomBytes } from 'node:crypto';
+import { pidStartedAt } from '../../orchestrator/agent-pid.js';
+import { CUT_OFF_NOTE_PREFIX } from '../../threads/injected-notices.js';
+import type { OrchestratorEvent, Thread } from '../../types/thread.js';
+import { chatsIn, claimOf, isMacOnlyTool, servedByThisMac, type Claim } from './eligibility.js';
+import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
+import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
+import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
+import { Reach } from './reach.js';
+import type { LeadTurns, LeadView, MacLeadDeps } from './mac-lead-types.js';
+import type { Watchdog } from './watchdog-client.js';
+import { LEAD_TIMES, type LeadCommand, type LeadRow, type LeadStopReason, type LeadTimes } from './wire.js';
+
+/**
+ * The owner Mac's side of who leads (docs/system/self-hosted-cloud.md §25.3,
+ * F11). It tells the cloud host what runs here (a beat every 15 s and on any
+ * change), arms the watchdog for the workspaces the host could continue, and
+ * acts on the answer: resume on the same leader number, or end the turn and
+ * leave the work to the cloud.
+ *
+ * **A workspace is fenced before the host can take it over.** It is armed in
+ * the watchdog before the beat that lists it goes, and stays armed until a
+ * later beat without it has been answered.
+ */
+
+export type { LeadTurns, LeadView, MacLeadDeps };
+
+type Armed = Map<string, { id: string; epoch: number; path: string }>;
+
+const QUIT_WAIT_MS = 3000;
+/** A host from before F11 refuses every beat: ask it again this much later, not every 15 s. */
+const OLD_HOST_MS = 3_600_000;
+
+export class MacLead {
+  private readonly boot = randomBytes(12).toString('hex');
+  private readonly times: LeadTimes;
+  private readonly ops: ProcessOps;
+  private watchdog: Watchdog | null = null;
+  private launching: Promise<void> | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private seq = 0;
+  /** Answers to beats up to this one are from before a sleep or a quit: they move nothing. */
+  private staleThrough = 0;
+  private rows = new Map<string, LeadRow>();
+  /** Armed as the host last confirmed it, and as sent in beats not yet answered. */
+  private acked: Armed = new Map();
+  private readonly unanswered = new Map<number, Armed>();
+  private readonly macOnly = new Set<string>();
+  private readonly roots = new Map<string, ProcRef & { path: string }>();
+  private beating = false;
+  private lastBeat = 0;
+  private lastSignature = '';
+  private sentArm = '';
+  private lastPaused = '';
+  private asleep = false;
+  private stopping = false;
+  private quietUntil = 0;
+  private readonly reach: Reach;
+
+  constructor(private readonly deps: MacLeadDeps) {
+    this.times = deps.times ?? LEAD_TIMES;
+    this.ops = deps.ops ?? systemProcessOps;
+    this.reach = new Reach(() => this.now(), this.times.settleMs);
+  }
+
+  private now(): Stamp {
+    return this.deps.now?.() ?? { wall: Date.now(), mono: performance.now() };
+  }
+
+  start(tickMs = 1000): void {
+    this.recover();
+    if (tickMs > 0) {
+      this.timer = setInterval(() => void this.tick().catch(() => undefined), tickMs);
+      this.timer.unref?.();
+    }
+  }
+
+  /** Started once the host says it could continue something: with no takeover there is nothing to fence. */
+  private ensureWatchdog(): Promise<void> | null {
+    if (this.watchdog || this.stopping || ![...this.rows.values()].some((r) => r.armable)) return null;
+    this.launching ??= this.launch().finally(() => (this.launching = null));
+    return this.launching;
+  }
+
+  private async launch(): Promise<void> {
+    const state = (paused: Record<string, unknown>) => {
+      const signature = Object.keys(paused).join('\n');
+      if (signature === this.lastPaused) return;
+      this.lastPaused = signature;
+      this.deps.changed?.();
+    };
+    const watchdog = await this.deps.startWatchdog({ state, died: () => this.watchdogDied() });
+    this.watchdog = watchdog;
+    this.sentArm = '';
+    watchdog.send({ t: 'init', protect: [process.pid], pauseAfterMs: this.times.pauseAfterMs, file: pausedPath(this.deps.dir()) });
+    updateFence((file) => {
+      file.app = { pid: process.pid, started: pidStartedAt(process.pid) };
+      file.watchdog = watchdog.pid ? { pid: watchdog.pid, started: pidStartedAt(watchdog.pid) } : null;
+    }, this.deps.dir());
+  }
+
+  /**
+   * After a quit or a crash: the old watchdog and whatever it paused are ended
+   * (their output had nowhere to go), and every workspace that was fenced waits
+   * for the host to say who leads it.
+   */
+  private recover(): void {
+    const dir = this.deps.dir();
+    const file = readFence(dir);
+    if (file.app && alive(this.ops, file.app)) return; // another Sideboard runs, or this one already does
+    if (file.watchdog) kill(this.ops, [file.watchdog]);
+    const orphans = [
+      ...Object.values(pausedNow(dir)).flatMap((p) => p.procs),
+      ...Object.values(file.workspaces).flatMap((w) => (w.state === 'armed' ? w.roots.filter((r) => r.started !== null) : [])),
+    ];
+    if (orphans.length) kill(this.ops, orphans, new Set([process.pid]));
+    updateFence((f) => {
+      f.watchdog = null;
+      for (const [key, entry] of Object.entries(f.workspaces)) {
+        if (!this.deps.host()) delete f.workspaces[key];
+        else if (entry.state === 'armed') Object.assign(entry, { state: 'unconfirmed', roots: [] });
+      }
+    }, dir);
+  }
+
+  /** Watch the turns for tools only this Mac has. */
+  onEvent(event: OrchestratorEvent): void {
+    if (event.type === 'turn_started') this.macOnly.delete(event.threadId);
+    if (event.type === 'turn_output' && event.event.type === 'tool_use' && isMacOnlyTool(event.event.name)) this.macOnly.add(event.threadId);
+  }
+
+  /** Null until the mirror list is built: until then an empty one would not mean that nothing is here. */
+  private claims(threads: Thread[]): Claim[] | null {
+    const listed = this.deps.mirrored();
+    if (!listed) return null;
+    // An empty list disarms nothing: what is fenced is still claimed, and the host says whether it can continue it.
+    const mirrored = listed.length ? listed : Object.values(readFence(this.deps.dir()).workspaces).map(({ id, path }) => ({ id, path }));
+    const localModel = servedByThisMac();
+    return mirrored.map((w) => claimOf(w, threads, { ownTurn: this.deps.turns.own, usedMacOnly: (id) => this.macOnly.has(id), localModel }));
+  }
+
+  /** What the next beat would arm: the host could continue it and nothing here holds it back. */
+  private armable(claims: Claim[], fence: FenceFile): Armed {
+    const out: Armed = new Map();
+    for (const c of claims) {
+      const row = this.rows.get(c.id);
+      const key = fenceKey(c.path);
+      const state = fence.workspaces[key]?.state;
+      if (c.stays || !row?.armable || row.leader !== 'mac' || state === 'kept' || state === 'cloud') continue;
+      if (!this.watchdog?.alive()) continue;
+      out.set(key, { id: c.id, epoch: row.epoch, path: c.path });
+    }
+    return out;
+  }
+
+  /** Everything the host may believe armed, with its turns' processes. */
+  private armWatchdog(fence: FenceFile): void {
+    const all: Armed = new Map();
+    for (const set of [this.acked, ...this.unanswered.values()]) for (const [key, value] of set) all.set(key, value);
+    const workspaces: FenceWorkspace[] = [...all]
+      .filter(([key]) => fence.workspaces[key]?.state !== 'kept')
+      .map(([key, w]) => ({ key, epoch: w.epoch, path: w.path, roots: this.rootsOf(key) }));
+    const signature = JSON.stringify(workspaces);
+    if (signature === this.sentArm) return;
+    this.sentArm = signature;
+    this.watchdog?.send({ t: 'arm', workspaces });
+    updateFence((file) => {
+      for (const w of workspaces) {
+        const entry = file.workspaces[w.key];
+        const id = all.get(w.key)!.id;
+        if (!entry) file.workspaces[w.key] = { id, state: 'armed', epoch: w.epoch, path: w.path, roots: w.roots };
+        else if (entry.state === 'armed') Object.assign(entry, { id, epoch: w.epoch, roots: w.roots });
+      }
+      for (const [key, entry] of Object.entries(file.workspaces)) if (entry.state === 'armed' && !all.has(key)) delete file.workspaces[key];
+    }, this.deps.dir());
+  }
+
+  private rootsOf(key: string): ProcRef[] {
+    return [...this.roots.values()].filter((r) => fenceKey(r.path) === key).map(({ pid, started }) => ({ pid, started }));
+  }
+
+  private trackRoots(threads: Thread[]): void {
+    const paused = pausedNow(this.deps.dir());
+    for (const t of threads) {
+      const known = this.roots.get(t.id);
+      if (t.status === 'running' && t.agentPid && t.worktreePath) {
+        this.roots.set(t.id, { pid: t.agentPid, started: t.agentPidStartedAt ?? null, path: t.worktreePath });
+      } else if (known) {
+        // Stopped while paused: its commands in other process groups would stay frozen forever.
+        if (paused[fenceKey(known.path)]) this.watchdog?.send({ t: 'end', refs: [{ pid: known.pid, started: known.started }] });
+        this.roots.delete(t.id);
+      }
+    }
+  }
+
+  /** Once a second. */
+  async tick(): Promise<void> {
+    if (this.stopping) return;
+    this.reach.tick();
+    this.watchdog?.tick();
+    if (this.watchdog && !this.watchdog.alive()) return this.watchdogDied();
+    if (!this.deps.host()) return this.clearFence();
+    await this.ensureWatchdog()?.catch(() => undefined);
+    const threads = this.deps.threads();
+    this.trackRoots(threads);
+    const fence = readFence(this.deps.dir());
+    // The person kept working: the gate marked it, and the watchdog is told to let go.
+    const paused = pausedNow(this.deps.dir());
+    for (const [key, entry] of Object.entries(fence.workspaces)) if (entry.state === 'kept' && paused[key]) this.watchdog?.send({ t: 'keep', key });
+    this.armWatchdog(fence);
+    if (this.asleep) return;
+    const claims = this.claims(threads);
+    const signature = JSON.stringify(claims && [claims.map((c) => [c.id, c.stays, c.running.map((t) => t.id)]), [...this.armable(claims, fence)]]);
+    // With nothing mirrored and nothing held, there is nothing to say.
+    const idle = claims?.length === 0 && Object.keys(fence.workspaces).length === 0 && !this.fencing();
+    const due = !idle && this.now().mono - this.lastBeat >= this.times.beatMs;
+    if (due || signature !== this.lastSignature) {
+      this.lastSignature = signature;
+      await this.beat();
+    }
+  }
+
+  private command(claims: Claim[], armed: Armed, seq: number): { boot: string; seq: number; rid: string; workspaces: LeadCommand['workspaces'] } {
+    return {
+      boot: this.boot,
+      seq,
+      rid: `${this.boot}-${seq}`,
+      workspaces: claims.map((c) => {
+        const held = armed.get(fenceKey(c.path));
+        return { id: c.id, running: c.stays ? [] : c.running.map((t) => t.id), ...(held ? { armed: held.epoch } : {}) };
+      }),
+    };
+  }
+
+  /** One beat, and what its answer changes. */
+  async beat(): Promise<void> {
+    if (this.beating || this.stopping || this.asleep || this.now().mono < this.quietUntil) return;
+    this.beating = true;
+    this.lastBeat = this.now().mono;
+    const sent = this.now();
+    try {
+      if (!this.deps.connected()) {
+        // The relay says the host is not on it: it takes nothing over while cut off itself (§25.3).
+        if (await this.deps.hostAway()) this.answered(sent);
+        return this.reach.failed();
+      }
+      const claims = this.claims(this.deps.threads());
+      if (!claims) return;
+      const seq = ++this.seq;
+      const fence = readFence(this.deps.dir());
+      const armed = this.armable(claims, fence);
+      this.unanswered.set(seq, armed);
+      this.armWatchdog(fence); // before the host can hear of it
+      const reply = await this.deps.request({ type: 'lead-beat', ...this.command(claims, armed, seq) });
+      if (this.stopping || seq <= this.staleThrough) return;
+      if (reply === 'held') {
+        this.unanswered.delete(seq);
+        this.reach.answered();
+        return this.answered(sent);
+      }
+      if (reply.rid !== `${this.boot}-${seq}`) return;
+      this.reach.answered();
+      this.apply(seq, sent, claims, reply.workspaces);
+    } catch (err) {
+      // A host from before F11 takes nothing over: nothing is fenced for it.
+      if (err instanceof Error && err.message.includes('unknown:lead-')) {
+        this.quietUntil = this.now().mono + OLD_HOST_MS;
+        this.clearFence();
+      } else this.reach.failed();
+    } finally {
+      this.beating = false;
+    }
+  }
+
+  private answered(sent: Stamp): void {
+    this.watchdog?.send({ t: 'answered', sentWall: sent.wall, ageMs: elapsedSince(this.now(), sent) });
+    updateFence((file) => {
+      file.answeredAt = sent.wall;
+    }, this.deps.dir());
+  }
+
+  private apply(seq: number, sent: Stamp, claims: Claim[], rows: LeadRow[]): void {
+    this.rows = new Map(rows.map((r) => [r.id, r]));
+    this.acked = this.unanswered.get(seq) ?? this.acked;
+    for (const key of [...this.unanswered.keys()]) if (key <= seq) this.unanswered.delete(key);
+    this.answered(sent);
+    const dir = this.deps.dir();
+    const fence = readFence(dir);
+    const claimed = new Set(claims.map((c) => fenceKey(c.path)));
+    let unheld = false;
+    for (const claim of claims) {
+      const row = this.rows.get(claim.id);
+      const key = fenceKey(claim.path);
+      if (row?.leader === 'cloud') this.cloudLeads(key, claim.path, row, fence.workspaces[key]);
+      else if (row) unheld = this.macLeads(key, claim.path, row, fence.workspaces[key]) || unheld;
+    }
+    // Workspaces that left the mirror list: the host drops its claim with this beat, unless the cloud already has them.
+    for (const [key, entry] of Object.entries(fence.workspaces)) {
+      if (claimed.has(key)) continue;
+      const row = this.rows.get(entry.id);
+      if (row?.leader === 'cloud') this.cloudLeads(key, entry.path, row, entry);
+      else {
+        this.watchdog?.send({ t: 'keep', key });
+        updateFence((file) => void delete file.workspaces[key], dir);
+        unheld = true;
+      }
+    }
+    this.armWatchdog(readFence(dir));
+    if (unheld) this.deps.turns.adopt();
+    this.deps.changed?.();
+  }
+
+  private running(path: string): Thread[] {
+    return chatsIn(this.deps.threads(), path).filter((t) => t.status === 'running');
+  }
+
+  /** End this Mac's turns in a checkout, saying why in each chat. */
+  private cutOff(path: string, why: string): string[] {
+    const cut: string[] = [];
+    for (const t of this.running(path)) {
+      if (!this.deps.turns.own(t)) continue;
+      this.deps.turns.stop(t.id);
+      this.deps.turns.note(t.id, `${CUT_OFF_NOTE_PREFIX} at ${new Date(this.now().wall).toISOString()}: ${why}. A command it was running may or may not have finished; check before repeating anything that pushes, merges, sends or deploys.`);
+      cut.push(t.id);
+    }
+    return cut;
+  }
+
+  private cloudLeads(key: string, path: string, row: LeadRow, entry: FenceEntry | undefined): void {
+    // Kept working here while cut off: both ran, and both histories are kept.
+    if (entry?.state === 'kept') return;
+    if (entry?.state !== 'cloud') {
+      this.acked.delete(key);
+      // Held first, so nothing starts between the stop and the record.
+      updateFence((file) => void (file.workspaces[key] = { id: row.id, state: 'cloud', epoch: row.epoch, path, roots: [], since: this.now().wall }), this.deps.dir());
+      const threads = this.cutOff(path, 'your cloud took over while this Mac was out of reach');
+      this.watchdog?.send({ t: 'release', key });
+      updateFence((file) => void (file.workspaces[key] && (file.workspaces[key]!.threads = threads)), this.deps.dir());
+    } else if (entry.epoch !== row.epoch) {
+      updateFence((file) => void (file.workspaces[key] && (file.workspaces[key]!.epoch = row.epoch)), this.deps.dir());
+    }
+  }
+
+  /** The host says this Mac leads. True when something held may now start. */
+  private macLeads(key: string, path: string, row: LeadRow, entry: FenceEntry | undefined): boolean {
+    const paused = pausedNow(this.deps.dir())[key];
+    if (paused) {
+      // The same number: nobody led it in between. Any other means the cloud had it.
+      if (row.epoch === paused.epoch) this.watchdog?.send({ t: 'resume', key, epoch: row.epoch });
+      else {
+        this.cutOff(path, 'your cloud led this workspace in between');
+        this.watchdog?.send({ t: 'release', key });
+      }
+    }
+    if (!entry || entry.state === 'armed') return paused !== undefined;
+    updateFence((file) => void delete file.workspaces[key], this.deps.dir());
+    return true;
+  }
+
+  private clearFence(): void {
+    const dir = this.deps.dir();
+    const entries = Object.keys(readFence(dir).workspaces);
+    this.acked = new Map();
+    this.unanswered.clear();
+    this.rows.clear();
+    if (entries.length === 0) return;
+    for (const key of entries) this.watchdog?.send({ t: 'keep', key });
+    this.sentArm = '';
+    updateFence((file) => void (file.workspaces = {}), dir);
+    this.deps.turns.adopt();
+    this.deps.changed?.();
+  }
+
+  /** The watchdog is gone: without it nothing would pause these turns, so they end now. */
+  private watchdogDied(): void {
+    if (this.stopping || !this.watchdog) return;
+    this.watchdog.stop();
+    this.watchdog = null;
+    this.sentArm = '';
+    const dir = this.deps.dir();
+    const file = readFence(dir);
+    for (const entry of Object.values(file.workspaces)) if (entry.state === 'armed') this.cutOff(entry.path, 'the watchdog that fences this Mac stopped');
+    const paused = Object.values(pausedNow(dir)).flatMap((p) => p.procs);
+    if (paused.length) kill(this.ops, paused, new Set([process.pid]));
+    this.acked = new Map();
+    this.unanswered.clear();
+    updateFence((f) => {
+      for (const [key, entry] of Object.entries(f.workspaces)) if (entry.state === 'armed') delete f.workspaces[key];
+    }, dir);
+    void this.ensureWatchdog()?.catch(() => undefined);
+  }
+
+  /** Whether a quit or a sleep has something to do first. */
+  fencing(): boolean {
+    return this.acked.size > 0 || [...this.unanswered.values()].some((m) => m.size > 0);
+  }
+
+  private async tell(reason: LeadStopReason, claims: Claim[], armed: Armed): Promise<void> {
+    if (!this.deps.connected()) return;
+    const seq = ++this.seq;
+    this.staleThrough = seq;
+    await Promise.race([
+      this.deps.request({ type: 'lead-stopped', reason, ...this.command(claims, armed, seq) }).catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, QUIT_WAIT_MS).unref?.()),
+    ]);
+  }
+
+  /** The sleep notice: pause at once, then say so. */
+  async sleep(): Promise<void> {
+    this.asleep = true;
+    this.staleThrough = this.seq;
+    this.reach.restart();
+    if (!this.fencing()) return;
+    this.watchdog?.send({ t: 'sleep' });
+    const claims = this.claims(this.deps.threads());
+    if (claims) await this.tell('sleep', claims, this.armable(claims, readFence(this.deps.dir())));
+  }
+
+  /** Awake again: a heartbeat first, and only its answer resumes anything. */
+  async wake(): Promise<void> {
+    this.asleep = false;
+    this.reach.restart();
+    await this.beat();
+  }
+
+  /**
+   * The app is quitting. A quit ends the fenced turns, and the cloud continues
+   * them at once. A restart (an update) leaves them paused for the next app.
+   */
+  async quit(reason: 'quit' | 'restart'): Promise<void> {
+    if (this.stopping) return;
+    this.stopping = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (this.fencing()) {
+      const dir = this.deps.dir();
+      const claims = this.claims(this.deps.threads()) ?? []; // with what runs now, which the cloud continues
+      const armed = this.armable(claims, readFence(dir));
+      this.watchdog?.send({ t: 'sleep' });
+      if (reason === 'quit') {
+        for (const [key, w] of armed) {
+          this.cutOff(w.path, 'Sideboard quit, and your cloud continues it');
+          this.watchdog?.send({ t: 'release', key });
+        }
+      }
+      updateFence((file) => {
+        for (const entry of Object.values(file.workspaces)) if (entry.state === 'armed') entry.state = 'unconfirmed';
+      }, dir);
+      // Nothing of a quit runs any more before the host hears it may continue.
+      await this.watchdog?.bye();
+      await this.tell(reason, claims, armed);
+    }
+    // What it paused for a restart stays paused, recorded for the next app to end.
+    await this.watchdog?.bye();
+  }
+
+  /** A message typed here just now: with the cloud out of reach, that is keeping working here. */
+  typed(path: string): void {
+    const held = this.reach.outOfReach() ? leadHold(path, this.deps.dir()) : null;
+    if (held === 'paused' || held === 'unconfirmed') this.keep(path);
+  }
+
+  /** The person's choice on a cut-off Mac (§25.3, "Keep working here"). */
+  keep(path: string): boolean {
+    const key = fenceKey(path);
+    const entry = readFence(this.deps.dir()).workspaces[key];
+    if (!entry || entry.state === 'cloud') return false;
+    updateFence((file) => void (file.workspaces[key] && (file.workspaces[key]!.state = 'kept')), this.deps.dir());
+    this.watchdog?.send({ t: 'keep', key });
+    this.deps.turns.adopt();
+    this.deps.changed?.();
+    return true;
+  }
+
+  /** What is not simply running here, for the chat's banner. */
+  views(): LeadView[] {
+    const dir = this.deps.dir();
+    const file = readFence(dir);
+    const paused = pausedNow(dir);
+    return Object.entries(file.workspaces).flatMap(([key, e]): LeadView[] => {
+      if (e.state === 'armed' && !paused[key]) return [];
+      const state = e.state === 'armed' ? 'paused' : e.state;
+      const at = state === 'cloud' ? (e.since ?? null) : state === 'paused' && file.answeredAt ? file.answeredAt + this.times.takeoverAfterMs : null;
+      return [{ path: e.path, state, at }];
+    });
+  }
+
+  stop(): void {
+    this.stopping = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.watchdog?.stop();
+  }
+}
+
+function alive(ops: ProcessOps, ref: ProcRef): boolean {
+  return ops.list().some((p) => p.pid === ref.pid && (ref.started === null || p.started === ref.started));
+}

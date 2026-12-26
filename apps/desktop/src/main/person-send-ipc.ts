@@ -19,9 +19,11 @@ import {
  * `Orchestrator.askGit`, which agents also call, so the owning orchestrator
  * hears what the person (not another agent) said.
  */
-export function registerPersonSendIpc(orch: Orchestrator): void {
+export function registerPersonSendIpc(orch: Orchestrator, typed?: (worktreePath: string | null | undefined) => void): void {
   ipcMain.handle('sendToThread', (_e, ref: string, prompt: string) => {
-    recordPersonSend(orch.getThread(ref), prompt);
+    const thread = orch.getThread(ref);
+    recordPersonSend(thread, prompt);
+    typed?.(thread?.worktreePath);
     return asPerson(() => orch.send(ref, prompt, { followUp: followUpBehavior() }));
   });
   // An embedded MCP App's chat message is the card's, not the person's (`sendCardMessage`).

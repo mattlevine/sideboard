@@ -91,6 +91,13 @@ function assertIsolatedRunnerLoads() {
     if (!/empty stdin/i.test(claudeOut)) {
       throw new Error(`Isolated claude-runner unexpected output:\n${claudeOut}`);
     }
+    // F11's watchdog: with nothing on stdin it has nothing to fence, so it loads and leaves.
+    const watchdog = path.join(isolated, 'core-dist', 'cloud', 'lead', 'watchdog-runner.js');
+    const watchdogResult = spawnSync(process.execPath, [watchdog], { encoding: 'utf8', input: '', timeout: 20000, env: { ...process.env, NODE_PATH: '' } });
+    const watchdogOut = `${watchdogResult.stdout || ''}${watchdogResult.stderr || ''}`;
+    if (watchdogResult.status !== 0 || LOAD_FAILURE_RE.test(watchdogOut)) {
+      throw new Error(`Isolated watchdog-runner failed to load:\n${watchdogOut}`);
+    }
     const acpRunner = path.join(isolated, 'core-dist', 'agents', 'acp-runner.js');
     const acpResult = spawnSync(process.execPath, [acpRunner], {
       encoding: 'utf8',

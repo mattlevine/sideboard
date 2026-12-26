@@ -294,6 +294,16 @@ export class CloudHostStore {
     this.put(this.path('mac-defaults.json'), `${JSON.stringify(defaults)}\n`);
   }
 
+  /** Who leads each workspace (host/host-lead.ts): opaque ids and numbers, nothing secret. */
+  leadFile<T>(): T | null {
+    const file = this.path('lead.json');
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as T) : null;
+  }
+
+  saveLeadFile(value: unknown): void {
+    this.put(this.path('lead.json'), `${JSON.stringify(value)}\n`);
+  }
+
   receipts(): Record<string, Receipt> {
     const file = this.path('receipts.json');
     return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, Receipt>) : {};
@@ -354,7 +364,7 @@ export class CloudHostStore {
   /** Lock my cloud: the vault, every credential this host holds, and its copy of the Mac's chats are deleted. */
   wipeSecrets(): void {
     if (!this.closed) {
-      for (const name of ['vault.json', 'relay.key', 'relay-pending.key', 'mirror.key']) rmSync(this.path(name), { force: true });
+      for (const name of ['vault.json', 'relay.key', 'relay-pending.key', 'mirror.key', 'lead.json']) rmSync(this.path(name), { force: true });
       rmSync(this.path('mirror'), { recursive: true, force: true });
       this.vaultChanged();
     }
