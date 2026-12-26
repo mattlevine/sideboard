@@ -191,7 +191,7 @@ export function phoneChatActions(session: {
         result =
           ref.kind === 'mac'
             ? await queueForMac(client, { chatId: ref.chatId, text, ...(ask ? { ask } : {}) }, { id })
-            : await workspaceOp(client, ref.workspaceId, 'send', { chatId: ref.chatId, text, ...(planMode === undefined ? {} : { planMode }) }, { opId: id });
+            : await workspaceOp(client, ref.workspaceId, 'send', { chatId: ref.chatId, text, askedBy: 'person', ...(planMode === undefined ? {} : { planMode }) }, { opId: id });
       } catch (err) {
         if (!client.state.ops.some((o) => o.op.opId === id)) forget();
         throw err;

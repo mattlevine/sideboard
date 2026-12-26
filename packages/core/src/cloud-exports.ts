@@ -53,3 +53,5 @@ export type { SpritesApi } from './cloud/sprites/sprites-api.js';
 /** S3b: assistants on the cloud host (Settings → Cloud → Assistants, consent and write asks in Needs you). */
 export type { CloudAssistantsView, CloudConsentAsk, CloudWriteAsk } from './cloud/client/assistants.js';
 export { setCloudChatAdopter, setCloudChatLister } from './cloud/cloud-adopt.js';
+export { openCloudChat } from './cloud/cloud-led-worktree.js';
+export { cancelCloudSend, discardCloudSend, refusedInAgentShell, retryCloudSend } from './cloud/cloud-led.js';

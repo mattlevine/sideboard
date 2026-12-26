@@ -1,3 +1,4 @@
+import { cloudLink, refuseCloudAttachments } from '../cloud/cloud-led.js';
 import { expandCanonicalGitRequest } from '../git/agent-git-actions.js';
 import type { GitForge } from '../git/remote-forge.js';
 import {
@@ -244,7 +245,8 @@ export async function enqueueThreadSend(
     }
     const requested = opts?.followUp;
     const join = requested === 'join';
-    const followUp = resolveSendFollowUp(
+    // A cloud-run chat's message waits behind its turn there: joining or steering would send the open prompt twice.
+    const followUp = cloudLink(current.id) ? 'queue' : resolveSendFollowUp(
       current,
       join ? 'steer' : requested,
     );
@@ -254,6 +256,7 @@ export async function enqueueThreadSend(
       explicit !== undefined
         ? { attachments: current.attachments, consumed: explicit }
         : consumeComposerAttachments(current);
+    refuseCloudAttachments(current.id, consumed.consumed); // before anything is taken: the chips and the text stay
     const inFlightEarly =
       host.activeTurns.has(thread.id) ||
       host.startingTurns.has(thread.id) ||

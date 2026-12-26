@@ -183,6 +183,16 @@ export class CloudChats {
     return this.scope(() => [...(readThread(chatId)?.queue ?? [])]);
   }
 
+  /** Take these messages out of the chat's queue: a Stop that reached them before their turn. */
+  async unqueue(chatId: string, texts: string[]): Promise<void> {
+    await this.scope(async () => {
+      for (const text of texts) {
+        const at = readThread(chatId)?.queue.indexOf(text) ?? -1;
+        if (at >= 0) await this.orchestrator.removeQueuedMessage(chatId, at);
+      }
+    });
+  }
+
   /** Stopped with messages still queued: they wait for the next send, as on the Mac. */
   parked(chatId: string): boolean {
     return this.scope(() => readThread(chatId)?.status === 'stopped');

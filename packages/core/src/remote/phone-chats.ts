@@ -1,3 +1,4 @@
+import { cloudLink } from '../cloud/cloud-led.js';
 import { randomUUID } from 'node:crypto';
 import { defaultAcpHarness } from '../agents/acp-harness.js';
 import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, prNonOwnerIds, type Attention } from '../board/home-board.js';
@@ -613,7 +614,7 @@ export function listPhoneChats(threads: readonly Thread[] = listThreads({ includ
 /** Same two sections as the desktop sidebar. */
 export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar {
   const settings = loadAppSettings();
-  const everything = listThreads({ includeArchived: true });
+  const everything = listThreads({ includeArchived: true }).filter((t) => !cloudLink(t.id)); // the phone reads a cloud-run chat from the cloud
   const threads = everything.filter((t) => t.status !== 'archived');
   const nonOwners = prNonOwnerIds(threads);
   const byRepo = new Map<string, Thread[]>();

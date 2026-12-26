@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { AgentRpcClient } from '../agent-rpc/client.js';
 import { parseRemoteRepo } from '../git/remote-forge.js';
 import type { CloudCreateResult } from '../cloud/cloud-create.js';
+import type { CloudAsker } from '../cloud/cloud-asker.js';
 
 const run = promisify(execFile);
 
@@ -41,7 +42,8 @@ export async function cloudSpecFor(input: CloudSource): Promise<{ ok: true; spec
   return { ok: true, spec };
 }
 
-export async function createCloudWorkspaceFromTool(input: CloudSource): Promise<{ ok: boolean; text: string }> {
+/** `asker`: what the calling process is. The desktop decides who that makes it (§26.8). */
+export async function createCloudWorkspaceFromTool(input: CloudSource, asker: CloudAsker = {}): Promise<{ ok: boolean; text: string }> {
   const built = await cloudSpecFor(input);
   if (!built.ok) return built;
   const spec = built.spec;
@@ -52,7 +54,7 @@ export async function createCloudWorkspaceFromTool(input: CloudSource): Promise<
     return { ok: false, text: 'Sideboard desktop is not running; it holds the connection to your cloud host.' };
   }
   try {
-    const result = (await client.call('cloud.createWorkspace', spec)) as CloudCreateResult;
+    const result = (await client.call('cloud.createWorkspace', { ...spec, asker })) as CloudCreateResult;
     return result.ok ? { ok: true, text: JSON.stringify({ ok: true, host: 'cloud', workspaceId: result.workspaceId, ...(result.note ? { note: result.note } : {}) }) } : { ok: false, text: result.reason };
   } finally {
     client.close?.();

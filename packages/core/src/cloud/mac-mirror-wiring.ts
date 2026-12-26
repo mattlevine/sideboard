@@ -14,6 +14,8 @@ import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
+import { cloudLink } from './cloud-led.js';
+import { macCloudLed } from './cloud-led-mac.js';
 import { MacQueue } from './mac-queue.js';
 import { MacCloudRepo } from './mac-repo.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
@@ -61,7 +63,8 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
   const found = new Map<string, string>();
   const source: MirrorSource = {
     // A project removed from the sidebar is not on the live list either.
-    threads: () => listThreads().filter((t) => !isRemovedWorkspace(t.repoPath)),
+    // A chat the cloud runs is the cloud's to show (cloud-led.ts): a copy of it would list it twice.
+    threads: () => listThreads().filter((t) => !isRemovedWorkspace(t.repoPath) && !cloudLink(t.id)),
     repoSlug: (repoPath) => found.get(repoPath),
     projectName: (repoPath) => listWorkspaces().find((w) => sameWorkspacePath(w.path, repoPath))?.name ?? basename(repoPath),
     reachable: async (repoPaths, check) => {
@@ -161,6 +164,8 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
     },
   });
   let unwatch: (() => void) | null = null;
+  /** C2: the chats the cloud runs that this Mac shows. */
+  const led = macCloudLed({ client, changed });
   return {
     queue,
     /** C5: notes a cloud agent left for this Mac, and Run setup again (mac-repo.ts). */
@@ -169,9 +174,11 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
       unwatch ??= watchLeftChats(mirror);
       // C10: what the person left while this Mac was away. An older host refuses the question; the next pass asks again.
       void queue.drain().catch(() => undefined);
+      void led.pass().catch(() => undefined);
       return mirror.pass();
     },
     stop: () => {
+      led.stop();
       unwatch?.();
       unwatch = null;
     },

@@ -1,3 +1,4 @@
+import { awaitsWorktree } from '../cloud/cloud-led.js';
 import { normalizeWorktreePath } from '../git/worktree-labels.js';
 import type { Thread } from '../types/thread.js';
 
@@ -17,8 +18,9 @@ export function isPrimaryCheckoutThread(
 
 /**
  * Archive/purge must not `git worktree remove` the user's project folder.
- * Cowboy chats and adopted primary checkouts both live there.
+ * Cowboy chats and adopted primary checkouts both live there. A cloud chat
+ * whose worktree was never made has none to remove.
  */
 export function shouldRemoveWorktreeOnTeardown(thread: CowboyThreadFields): boolean {
-  return !isCowboyThread(thread) && !isPrimaryCheckoutThread(thread);
+  return !isCowboyThread(thread) && !isPrimaryCheckoutThread(thread) && !awaitsWorktree(thread.worktreePath);
 }
