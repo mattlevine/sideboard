@@ -26,6 +26,14 @@ export function phoneMcpShellSource(html: string): { html: string; baseUrl: stri
 }
 
 /**
+ * The WebView's navigation check: the shell page, and the card's own inline
+ * document, load. Nothing else does, in any frame.
+ */
+export function phoneMcpShellMayLoad(url: string): boolean {
+  return url === PHONE_MCP_SHELL_BASE_URL || url === 'about:srcdoc' || url === 'about:blank';
+}
+
+/**
  * JSON for a value inlined in the shell's `<script>`. The card's own HTML
  * carries `</script>` (Scholar's bundle has three); left raw, the first one
  * ends the shell script, the iframe never gets its `srcdoc`, and the card is
@@ -43,6 +51,11 @@ export function scriptJson(value: unknown): string {
  * `containerDimensions` sets no `maxHeight`, so the card lays out at its full
  * height and the chat scrolls it, as Claude's phone app does. A height cap made
  * a tall card (Scholar's plan) scroll inside itself.
+ *
+ * `frame-src 'none'` is the engine's own refusal to load another page in the
+ * card's frame, or a frame inside it. Android's WebView allows a load when the
+ * app has not answered `phoneMcpShellMayLoad` in 250 ms, so that check alone
+ * would not hold.
  */
 export function phoneMcpShellHtml(view: PhoneMcpView, key: string): string {
   const csp = view.csp.replace(/"/g, '');
@@ -58,7 +71,7 @@ export function phoneMcpShellHtml(view: PhoneMcpView, key: string): string {
   // these, and its head content stays in the head. A leading byte order mark
   // would end the head early, so it goes.
   const appHtml = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}">${tapScript}${view.html.replace(/^\uFEFF/, '')}`;
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="frame-src 'none'"></head>
 <body style="margin:0;background:#121212">
 <iframe id="app" sandbox="allow-scripts allow-forms" style="border:0;width:100%;height:100vh"></iframe>
 <script>
