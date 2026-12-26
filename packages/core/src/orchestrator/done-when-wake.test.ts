@@ -35,6 +35,14 @@ const EIGHT_LONG_MISSES = Array.from({ length: 8 }, (_, i) =>
 );
 
 /**
+ * A wake orders its notices by the millisecond each was reported, and a tie goes to whichever write the chat's lock
+ * let in first. A real verdict is a model call after the one before it; these fakes answer at once, so without this
+ * two verdicts can share a millisecond and the send-back's line replaces the misses.
+ */
+let lastTick = 0;
+const tick = () => (lastTick = Math.max(Date.now(), lastTick + 1));
+
+/**
  * The owning orchestrator hears the completion check, through the real store,
  * the real check (fake one-shot, diff and PR), the real wake queue and drain.
  */
@@ -108,6 +116,7 @@ describe('Done-when verdicts reach the owning orchestrator', () => {
       recordTurn: recordTurnSyncEvent,
       setTimer: (fn) => (timers.push(fn), fn),
       clearTimer: () => undefined,
+      now: tick,
     });
     let met = false;
     const sentBack: string[] = [];

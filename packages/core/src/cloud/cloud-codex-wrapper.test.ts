@@ -21,11 +21,20 @@ const alive = (pid: number) => {
   }
 };
 
+/** Ends a fake left running. It may end on its own at any moment (its group was just killed), so gone is fine. */
+const end = (pid: number) => {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err;
+  }
+};
+
 describe('a codex that is a wrapper around the real program', { timeout: 20_000 }, () => {
   let fake: FakeCodex;
   afterEach(() => {
     removeOpenCodexHomes();
-    if (fake.pid() && alive(fake.pid())) process.kill(fake.pid(), 'SIGKILL');
+    if (fake.pid()) end(fake.pid());
     fake.remove();
   });
 
