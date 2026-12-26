@@ -5,7 +5,7 @@ import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
 import { forwardRefusal } from './forward-gate.js';
-import { journalSealed, sealOldAsks, withAskText } from './host-asks.js';
+import { forgetAnswers, journalSealed, sealOldAsks, withAskText } from './host-asks.js';
 import { serveChats } from './host-chats.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { ledgerTainted, writeLedgerTaint } from './host-taint.js';
@@ -486,6 +486,7 @@ export class HostWorkspaces {
   /** Lock: end every launch, tell every machine to kill its agents, close every channel, then stop the machines. */
   onLock(): number {
     const host = this.host;
+    forgetAnswers(this);
     host.router.bearers.endAll('locked');
     for (const row of host.machines.all()) if (row.machineId) this.kills.owe(row, 'Lock my cloud');
     for (const id of host.router.connectedMachines()) host.router.control(id)?.close('locked');

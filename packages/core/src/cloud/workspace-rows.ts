@@ -21,7 +21,7 @@ export type CloudChatView = { chatId: string; title?: string; turn: { turnId: st
   /** What it presented and what it told its orchestrator, oldest first (cloud-docs.ts). */
   docs?: CloudRowDoc[]; notes?: CloudRowNote[] };
 /** `content`: what an open ask shows and what its answer signs (turn-ask.ts). `withdrawn`: taken back, never answered. */
-export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; content?: TurnAsk; resolvedBy: string | null; answer: string | null; withdrawn?: boolean; at: number; resolvedAt: number | null };
+export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; content?: TurnAsk; resolvedBy: string | null; answer: string | null; withdrawn?: boolean; answerDue?: boolean; at: number; resolvedAt: number | null };
 export type CloudRow = {
   workspaceId: string;
   title: string;
@@ -192,9 +192,17 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
   }
 }
 
-/** Rows to show: archived ones go, and asks already answered elsewhere leave Needs you (their note stays on the row). */
+/** An open ask a device holds only the ids of (§26.1) would be a blank card. */
+const hasText = (a: CloudAskView) => Boolean(a.resolvedBy || a.content || a.header || a.options.length);
+
+/**
+ * Rows to show: archived ones go, an ask waits for its text, and asks already
+ * answered elsewhere leave Needs you (their note stays on the row).
+ */
 export function visibleRows(rows: Record<string, CloudRow>): CloudRow[] {
-  return Object.values(rows).filter((r) => r.lifecycle !== 'archived');
+  return Object.values(rows)
+    .filter((r) => r.lifecycle !== 'archived')
+    .map((r) => (Object.values(r.asks).every(hasText) ? r : { ...r, asks: Object.fromEntries(Object.entries(r.asks).filter(([, a]) => hasText(a))) }));
 }
 
 /** "Answered on your phone at 10:42", for an ask a device other than this one answered. */

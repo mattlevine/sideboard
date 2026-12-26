@@ -23,6 +23,9 @@ type Chat = Record<string, Kept>;
 const ANSWERS = 200;
 const answers = new WeakMap<HostWorkspaces, Map<string, string>>();
 
+/** Lock: the answers still in memory go too. */
+export const forgetAnswers = (w: HostWorkspaces): boolean => answers.delete(w);
+
 const dirOf = (workspaceId: string) => `asks/${hashName(workspaceId)}`;
 const fileOf = (workspaceId: string, chatId: string) => `${dirOf(workspaceId)}/${hashName(chatId)}`;
 const filesOf = (w: HostWorkspaces) => mirrorState(w.host).mirror.files;
