@@ -5,7 +5,7 @@ import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
 import { forwardRefusal } from './forward-gate.js';
-import { forgetAnswers, journalSealed, sealOldAsks, withAskText } from './host-asks.js';
+import { forgetAnswers, journalSealed, sealOldAsks, withSealedText } from './host-asks.js';
 import { serveChats } from './host-chats.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { ledgerTainted, writeLedgerTaint } from './host-taint.js';
@@ -96,7 +96,7 @@ export class HostWorkspaces {
     // Rows from before they carried their repo get it now: a device that has caught up hears only of new entries.
     for (const w of host.machines.all()) if (w.repo && w.state !== 'archived' && this.rows[w.workspaceId]?.repo !== w.repo) this.journalRow(w.workspaceId, { repo: w.repo, backfill: true });
     host.workspace = {
-      rows: () => withAskText(this, mergedRows(this.rows, host.machines.all(), this.live, lostFirstMessages(host))),
+      rows: () => withSealedText(this, mergedRows(this.rows, host.machines.all(), this.live, lostFirstMessages(host))),
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
     };
     host.machines.onChange = (row, patch) =>

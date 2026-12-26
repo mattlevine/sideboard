@@ -4,6 +4,7 @@ import { opFingerprint, RECEIPT_TTL_MS } from '../op-envelope.js';
 import { checkApproval, parseSignedApproval, type ApprovalAsk } from '../approvals.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import type { Receipt, VaultItem } from './host-store.js';
+import { cardText } from './host-card-text.js';
 import { openCards, resolveCard } from './host-journal-ops.js';
 import { localMcpItemReason } from '../mcp-address.js';
 import { carriesGithubToken, isFlyCredential, WITHHELD_CREDENTIAL_REASON, withheldMcpReason } from '../github/credentials.js';
@@ -313,6 +314,8 @@ function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId:
     pending,
   });
   if (!checked.ok) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: checked.reason }, at });
+  // A sealed card's words travel beside the journal: without them the person would allow what they cannot see.
+  if (checked.decision === 'allow' && card.display?.sealed && !cardText(host, card.askId)) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: 'this request’s details could not be read' }, at });
   // S3b: an expired consent, or an assistant's card signed by anyone but a phone, is refused before any receipt applies.
   const gate = host.connector?.precommit(card, checked.signer);
   if (gate) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: gate }, at });

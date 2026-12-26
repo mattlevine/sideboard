@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ASKS_FROM_ROWS, type AppMessage } from '../channel.js';
+import { ASKS_FROM_ROWS, WORDS_BESIDE_JOURNAL, type AppMessage } from '../channel.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
-import { pageItems, type Cursor } from './host-journal.js';
+import { cardTexts, carriesWords, forgetCardText, sealCard, withCardWords, wordless } from './host-card-text.js';
+import { type JournalEntry, pageItems, type Cursor } from './host-journal.js';
 
 /**
  * Journal operations on the cloud host (docs/system/self-hosted-cloud.md
@@ -53,8 +54,9 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
     const since = message.cursor ? parseCursor(message.cursor) : null;
     const missed = since && journal.redactedFrom(since.gen) ? journal.all().filter((e) => e.seq > since.seq && typeof e.body.workspace === 'string') : [];
     // The stack's open cards, and S2's workspace rows, as of the boundary (same synchronous step), paged under the caps.
+    const words = cardTexts(host, openCards(host));
     const items = [
-      ...journal.openAsks().filter((ask) => typeof ask.body.workspace !== 'string').map((ask) => ({ t: 'ask' as const, ask })),
+      ...journal.openAsks().filter((ask) => typeof ask.body.workspace !== 'string').map((ask) => ({ t: 'ask' as const, ask: withCardWords(ask, words) })),
       // Copies as of the boundary: pages paced out later never carry a later change (S2d review 11).
       ...(host.workspace?.rows() ?? []).map((r) => ({ t: 'row' as const, row: structuredClone(r) })),
       ...missed.map((entry) => ({ t: 'missed' as const, entry })),
@@ -96,12 +98,18 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
   }
   journal.ack(row.client!, check.after);
   const session = row.session;
-  const readsRows = (session.caps?.journal ?? 0) >= ASKS_FROM_ROWS;
+  const level = session.caps?.journal ?? 0;
+  // What this app would show without its words: an ask or a note of a workspace, or an open sealed card.
+  const blank = (e: JournalEntry, cards: Record<string, CardSpec>) =>
+    typeof e.body.workspace === 'string'
+      ? (e.kind === 'ask' && level < ASKS_FROM_ROWS) || (e.kind === 'note' && level < WORDS_BESIDE_JOURNAL)
+      : e.kind === 'ask' && level < WORDS_BESIDE_JOURNAL && Boolean(cards[String(e.body.askId)]?.display?.sealed);
   let at = check.after;
   const next = () => {
     if (session.closed || !host.sessions.has(channel)) return;
-    // An older app would build a blank ask from the ids, one it cannot answer: it takes the rows, which carry the text.
-    if (!readsRows && journal.all().some((e) => e.seq > at && e.kind === 'ask' && typeof e.body.workspace === 'string')) {
+    const cards = openCards(host);
+    // An older app would build a blank ask, note or card from the ids: it takes a snapshot, which carries the text.
+    if (journal.all().some((e) => e.seq > at && blank(e, cards))) {
       host.reply(channel, { type: 'snapshot-required', reason: 'asks-in-rows' });
       return;
     }
@@ -110,7 +118,9 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
     const last = entries[entries.length - 1];
     at = last ? last.seq : at;
     const more = at < head;
-    host.reply(channel, { type: 'journal-page', gen: journal.gen, entries, more });
+    // The words of the cards this page carries, which its entries do not hold (host-card-text.ts).
+    const carried = entries.flatMap((e) => (e.kind === 'ask' && cards[String(e.body.askId)] ? [cards[String(e.body.askId)]!] : []));
+    host.reply(channel, { type: 'journal-page', gen: journal.gen, entries, more, cardText: cardTexts(host, Object.fromEntries(carried.map((c) => [c.askId, c]))) });
     if (more) setTimeout(next, host.journalPageMs).unref?.();
   };
   next();
@@ -123,7 +133,7 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
  * "Allow `<tool>` on `<server>`?" and the arguments summarized); it is never
  * signed, so nothing in it can change what an answer approves.
  */
-export type CardSpec = { askId: string; kind: string; fields: Record<string, unknown>; display?: { title: string; detail?: string; origin?: 'workspace'; consent?: ConsentDisplay } };
+export type CardSpec = { askId: string; kind: string; fields: Record<string, unknown>; display?: { title: string; detail?: string; origin?: 'workspace'; consent?: ConsentDisplay; sealed?: true } };
 
 /**
  * S3b: what a `connector-consent` card shows beside its signed fields (§17.4):
@@ -163,10 +173,11 @@ function saveCards(host: CloudHost, cards: Record<string, CardSpec>): void {
   writeFileSync(cardsPath(host), `${JSON.stringify(cards)}\n`, { mode: 0o600 });
 }
 
-/** Raise a card for this boot. */
+/** Raise a card for this boot. Its words are sealed first: neither file below holds them. */
 export function raiseCard(host: CloudHost, card: CardSpec): void {
-  saveCards(host, { ...openCards(host), [card.askId]: card });
-  host.journal.append('ask', askBody(host, card));
+  const kept = sealCard(host, card);
+  saveCards(host, { ...openCards(host), [kept.askId]: kept });
+  host.journal.append('ask', askBody(host, kept));
 }
 
 /** Resolve a card (answered, bound, or locked). The journal entry comes first: a receipt never claims an answer the journal lacks. */
@@ -176,6 +187,30 @@ export function resolveCard(host: CloudHost, askId: string, by: string, extra: R
   delete cards[askId];
   host.journal.append('ask-resolved', { askId, by, ...extra });
   saveCards(host, cards);
+  forgetCardText(host, askId);
+}
+
+/** A workspace being archived takes its MCP write, merge and archive cards with it. */
+export function resolveWorkspaceCards(host: CloudHost, workspaceId: string): void {
+  for (const card of Object.values(openCards(host))) {
+    if ((card.fields.workspace ?? card.fields.workspaceId) === workspaceId && card.kind !== 'notice') resolveCard(host, card.askId, 'archived');
+  }
+}
+
+/**
+ * Releases up to 0.1.399 journaled and saved what a card said. Once, at boot:
+ * the words of cards still open move to the encrypted files, and none stay in
+ * the journal or `cards.json`.
+ */
+function sealOldCards(host: CloudHost): void {
+  const cards = openCards(host);
+  const open = Object.values(cards).filter(carriesWords);
+  for (const card of open) cards[card.askId] = sealCard(host, card);
+  if (open.length) saveCards(host, cards);
+  const redacted = host.journal.redact((e) =>
+    e.kind === 'ask' && typeof e.body.workspace !== 'string' && carriesWords(e.body) ? { ...e.body, display: wordless(e.body.display as NonNullable<CardSpec['display']>) } : null,
+  );
+  if (redacted || open.length) host.audit('journal-cards-sealed', {});
 }
 
 export function resolveCards(host: CloudHost, by: string): void {
@@ -188,11 +223,16 @@ export function resolveCards(host: CloudHost, by: string): void {
  * An unbound host also raises "Approve your cloud host".
  */
 export function raiseBootCards(host: CloudHost): void {
+  sealOldCards(host);
   for (const ask of host.journal.openAsks()) {
     if (ask.body.boot !== host.boot) host.journal.append('ask-resolved', { askId: ask.body.askId, by: 'expired' });
   }
   const cards = openCards(host);
-  for (const [askId, card] of Object.entries(cards)) if (BOOT_ONLY_KINDS.has(card.kind) || card.display?.origin === 'workspace') delete cards[askId];
+  for (const [askId, card] of Object.entries(cards)) {
+    if (!BOOT_ONLY_KINDS.has(card.kind) && card.display?.origin !== 'workspace') continue;
+    delete cards[askId];
+    forgetCardText(host, askId);
+  }
   if (host.binding !== 'bound' && !host.locked) cards['approve-host'] = { askId: 'approve-host', kind: 'approve-host', fields: {} };
   saveCards(host, cards);
   if (host.locked) return;

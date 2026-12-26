@@ -40,7 +40,19 @@ function displayOf(raw: unknown): HostCard['display'] | null {
   const d = raw as Record<string, unknown>;
   if (typeof d.title !== 'string') return null;
   const consent = consentOf(d.consent);
-  return { title: d.title.slice(0, 200), ...(typeof d.detail === 'string' ? { detail: d.detail.slice(0, 400) } : {}), ...(consent ? { consent } : {}) };
+  // `origin` tells a workspace's own merge card from an assistant's (mcp-asks.ts).
+  return { title: d.title.slice(0, 200), ...(typeof d.detail === 'string' ? { detail: d.detail.slice(0, 400) } : {}), ...(d.origin === 'workspace' ? { origin: 'workspace' as const } : {}), ...(consent ? { consent } : {}) };
+}
+
+/** A card's words come beside its journal page: the journal holds none of them (§26.1). A snapshot's cards already have them. */
+function fillCards(state: CloudClientState, raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return;
+  const texts = raw as Record<string, unknown>;
+  state.cards = state.cards.map((c) => {
+    if (c.resolvedBy || !c.display || !Object.hasOwn(texts, c.askId)) return c;
+    const display = displayOf({ ...c.display, ...(texts[c.askId] as Record<string, unknown>) });
+    return display ? { ...c, display } : c;
+  });
 }
 
 /** S3b: a consent card's display (never signed): exactly three codes, the redirect host, how the app was identified, its own name. */
@@ -76,12 +88,16 @@ function card(e: JournalEntry): HostCard {
 const DIGEST_SEEN = 2000;
 
 /**
- * The journal carries an ask's ids only (F2, §26.1): what it asks, and what was
- * answered, come with the host's current row, which it keeps out of the journal.
- * The saved row says what is still missing, so a failed fetch is tried again.
+ * The journal carries an ask's ids only (F2, §26.1), and a note for the Mac
+ * without its words: what was asked, answered or written comes with the host's
+ * current row, which it keeps out of the journal. The saved row says what is
+ * still missing, so a failed fetch is tried again.
  */
-async function fillAsks(client: JournalClient, timeoutMs = 10_000): Promise<void> {
-  const wants = (r: CloudRow) => r.lifecycle === 'live' && Object.values(r.asks).some((a) => (a.resolvedBy ? a.answerDue : !a.content));
+async function fillText(client: JournalClient, timeoutMs = 10_000): Promise<void> {
+  const wants = (r: CloudRow) =>
+    r.lifecycle === 'live' &&
+    (Object.values(r.asks).some((a) => (a.resolvedBy ? a.answerDue : !a.content)) ||
+      Object.values(r.notes ?? {}).some((n) => !n.text && !r.chats[n.chatId]?.archived));
   let filled = false;
   const asked = new Set<string>();
   for (const { workspaceId } of Object.values(client.state.rows ?? {}).filter(wants)) {
@@ -92,6 +108,12 @@ async function fillAsks(client: JournalClient, timeoutMs = 10_000): Promise<void
     if (!row || (reply.workspaceId !== undefined && reply.workspaceId !== workspaceId)) continue;
     asked.add(workspaceId);
     if (fresh?.workspaceId !== workspaceId) continue;
+    for (const from of Object.values(fresh.notes ?? {})) {
+      const note = row.notes?.[from.noteId];
+      if (!note || note.text || !from.text) continue;
+      note.text = from.text;
+      filled = true;
+    }
     for (const from of Object.values(fresh.asks)) {
       const ask = row.asks[from.askId];
       if (!ask) continue; // not in this device's journal yet: its entry brings it
@@ -189,6 +211,7 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
         at = { gen: e.gen, seq: e.seq, hash: e.hash };
         seqs.push(e.seq);
       }
+      fillCards(client.state, msg.cardText);
       // The page and the cursor advance are one save.
       client.state.cursor = at;
       client.save();
@@ -202,7 +225,7 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
   if (pages.ok) {
     if (client.state.cursor) await client.request({ type: 'journal-ack', seq: client.state.cursor.seq }, ['journal-acked']);
     // Retried at the next catch-up: the cursor has moved, and the rows say which asks still lack their text.
-    await fillAsks(client).catch(() => {});
+    await fillText(client).catch(() => {});
     return { path: 'pages', applied };
   }
   // The snapshot: every page carries the same boundary; nothing applies until the last arrives.
