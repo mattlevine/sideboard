@@ -125,17 +125,25 @@ export function mergePhoneList<P extends ListProject>(input: {
   };
   const listed = new Set<string>();
   const unsent = new Set(mirror.notSent);
+  // A chat the cloud took over shows once, as the cloud has it: not the Mac's row for it, live or saved (F11).
+  const inCloud = new Set(input.cloud.flatMap((w) => input.places[w.id]?.chatIds ?? []));
+  const taken = new Set(mirror.rows.flatMap((r) => (r.leader === 'cloud' ? r.chats.flatMap((c) => (inCloud.has(c.chatId) ? [c.chatId] : [])) : [])));
   // With the link to the Mac lost, its rows are what it last said, not what is so now.
   const liveWhere = live?.staleSince === undefined ? live?.mac : `${live.mac} · not connected, as of ${phoneAsOf(live.staleSince, now)}`;
   for (const project of live?.projects ?? []) {
     for (const id of listedChatIds([project])) listed.add(id);
-    add({ ...project, worktrees: project.worktrees.map((w) => ({ ...w, where: liveWhere })) });
+    const worktrees = project.worktrees.flatMap((w) => {
+      const chats = w.chats.filter((c) => !taken.has(c.id));
+      return chats.length === 0 && w.chats.length > 0 ? [] : [{ ...w, chats, where: liveWhere }];
+    });
+    add({ ...project, worktrees });
   }
+  for (const id of taken) listed.delete(id);
 
   if (!live || !isMirrorSource(live, host, mirror.rows)) {
     for (const row of mirror.rows) {
       // Gone: the Mac's live list stopped naming it after this copy was made (archived, deleted).
-      const chats = row.chats.filter((c) => !listed.has(c.chatId) && !((mirror.gone?.[c.chatId] ?? -1) >= row.syncedAt));
+      const chats = row.chats.filter((c) => !listed.has(c.chatId) && !taken.has(c.chatId) && !((mirror.gone?.[c.chatId] ?? -1) >= row.syncedAt));
       if (chats.length === 0) continue;
       for (const c of chats) listed.add(c.chatId);
       const at = phoneAsOf(row.syncedAt, now);

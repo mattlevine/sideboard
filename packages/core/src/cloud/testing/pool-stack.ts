@@ -16,7 +16,7 @@ import type { CloudStack } from './cloud-stack.js';
  * Machines API `files` carried (the pin, the machine token, workspace.json).
  * A volume is a directory kept across stops, as a Fly volume is.
  */
-export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; now?: () => number; boot?: boolean; gitBase?: string } = {}) {
+export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; now?: () => number; boot?: boolean; gitBase?: string; handoffArgv?: string[] } = {}) {
   const app = workspacesAppName('test');
   const root = mkdtempSync(join(tmpdir(), 'cloud-pool-'));
   const hosts = new Map<string, WorkspaceHost>();
@@ -52,6 +52,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
         baseEnv: { PATH: process.env.PATH ?? '', HOME: join(volume, 'home') },
         idleReportMs: 100,
         ...(opts.gitBase ? { gitBase: opts.gitBase } : {}),
+        ...(opts.handoffArgv ? { handoffArgv: opts.handoffArgv } : {}),
       });
       hosts.set(machine.id, host);
       host.start();

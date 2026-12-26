@@ -40,7 +40,8 @@ export async function cloneCheckout(deps: CloneDeps): Promise<'cloned' | 'failed
     const launch = await fetchLaunchEnv(deps.target, deps.machineToken, { workspaceId: boot.workspaceId, chatId: 'setup', harness: 'setup' });
     launchId = launch.launchId;
     const proc = deps.spawner.spawn({
-      argv: cloneArgv({ repo: boot.repo, branch: boot.branch, checkoutDir, ...(deps.gitBase ? { gitBase: deps.gitBase } : {}) }),
+      // A takeover's branch may not be on GitHub yet: the default one, and the handoff moves to it.
+      argv: cloneArgv({ repo: boot.repo, branch: boot.handoff ? '' : boot.branch, checkoutDir, ...(deps.gitBase ? { gitBase: deps.gitBase } : {}) }),
       env: { ...(deps.baseEnv ?? {}), ...launch.env, ...(await waitForGithubTrust(deps.githubTrustDir, deps.say)), GIT_TERMINAL_PROMPT: '0' },
       // Not the store (0700 sideboard): the agent clones from the volume's root.
       cwd: dirname(checkoutDir),

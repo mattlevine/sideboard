@@ -1,4 +1,6 @@
 import { join } from 'node:path';
+import { CHAT_RECORD_VERSION, installChatRecord, type RecordMessage } from '../../mirror/chat-record.js';
+import type { HandoffChat } from '../handoff-wire.js';
 import { applyAgentEvent, partsToAssistantText } from '../../agents/message-parts.js';
 import { Orchestrator } from '../../orchestrator/orchestrator.js';
 import { PROCESS_DIED_NOTE, writeCrashStop } from '../../orchestrator/stop-reason.js';
@@ -126,6 +128,24 @@ export class CloudChats {
     };
     writeThread(thread);
     return thread;
+  }
+
+  /**
+   * F11: the chat as the Mac had it, made before its first turn here. What was
+   * queued or asked there stays there, so it is not run or asked twice.
+   */
+  install(chatId: string, title: string, record: HandoffChat['record']): void {
+    this.scope(() => {
+      const fresh = this.ensure(chatId, title);
+      if (!record) return;
+      const { boot, checkoutDir } = this.opts.spawn;
+      const carried = installChatRecord(
+        { version: CHAT_RECORD_VERSION, chatId, fields: record.fields, messages: record.messages as RecordMessage[] },
+        { worktreePath: checkoutDir, repoPath: checkoutDir, autonomy: cloudAutonomy(boot) },
+      );
+      const { queue: _queue, queueAttachments: _attached, queuePerson: _person, agentBlock: _block, autonomy: _autonomy, agent: _agent, acpHarness: _acp, ...kept } = carried;
+      writeThread({ ...fresh, ...kept, ...chatAgent(boot.harness), id: chatId, status: 'idle' });
+    });
   }
 
   /** A reply the machine stopped in the middle of goes into the record as far as it got. */

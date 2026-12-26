@@ -6,6 +6,7 @@ import type { FlyMachineState } from '../fly/fly-api.js';
 import { FlyHttpError } from '../fly/fly-http.js';
 import { FLY_EVENTS_LIMIT, isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
+import { attachTakeover } from './host-takeover.js';
 import { createOnce, UNKNOWN_PROJECT, withProject, type CreateResult, type KeptMode } from './pool-create.js';
 import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
@@ -58,7 +59,7 @@ export type PoolConfig = {
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
-export type CreateSpec = { project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy };
+export type CreateSpec = { project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; /** F11: the cloud took it from a silent Mac. */ takenOver?: boolean };
 
 /** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
 type Reservation = PersistedReservation;
@@ -72,7 +73,6 @@ export function monthStart(now: number): number {
 }
 
 export { startedMs };
-
 export class WorkspacePoolManager {
   readonly reservations = new Map<string, Reservation>();
   readonly states = new MachineStates();
@@ -114,6 +114,7 @@ export class WorkspacePoolManager {
     workspaces.deps.mayRenewLease = (machineId) => this.mayRenewLease(machineId);
     workspaces.deps.recordTaintMetadata = (row) => this.recordTaintMetadata(row);
     workspaces.hostOps = (kind, op, ctx) => this.hostOp(kind, op, ctx);
+    attachTakeover(this, workspaces);
     workspaces.deps.serveArchive = (id, offset) => serveArchive(this, id, offset);
     workspaces.deps.admitting = () => this.ready; // held pool: nothing but Stop reaches a machine (forward-gate.ts)
     // Sprites: the platform's hold lasts as long as the lease, so a host that stops renewing lets the Sprite sleep (§21.9).
@@ -496,5 +497,4 @@ export class WorkspacePoolManager {
   destroyWorkspace(workspaceId: string, reason: string): Promise<void> {
     return destroyWorkspaceOf(this, workspaceId, reason);
   }
-
 }

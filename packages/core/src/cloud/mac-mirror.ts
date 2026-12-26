@@ -5,13 +5,14 @@ import { exportChatRecord } from '../mirror/chat-record.js';
 import type { ChunkResult } from '../mirror/append-only.js';
 import { listSessionFiles, sessionRoot, type MirrorHarness } from '../mirror/session-files.js';
 import { groupHomeBoardWorktrees } from '../board/home-board.js';
-import { sameWorkspacePath } from '../store/workspaces.js';
+import { normalizeWorktreePath } from '../git/worktree-labels.js';
 import { workspaceRowLabel } from '../git/worktree-labels.js';
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import type { Thread } from '../types/thread.js';
 import { maskTokens } from './github/credentials.js';
 import { listMac, listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
 import { MacMirrorEnv, writeEnvSent, type EnvTarget } from './mac-mirror-env.js';
+import { MacMirrorFiles, type FilesTarget } from './mac-mirror-files.js';
 import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
 import type { MirroredWorkspace } from './lead/eligibility.js';
 import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorProject, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
@@ -77,6 +78,9 @@ export class MacMirror {
   /** A listed chat was archived or deleted: the running pass stops uploading and another starts. */
   private relist = false;
   private readonly env: MacMirrorEnv;
+  private readonly files: MacMirrorFiles;
+  /** Checkouts with a turn the cloud could continue, as of the last list. */
+  private busy: FilesTarget[] = [];
   private progress: MirrorProgress = { chats: 0, syncedAt: null, error: null };
   /** Of the pass that is running. */
   private check: () => void = () => {};
@@ -94,6 +98,7 @@ export class MacMirror {
     },
   ) {
     this.env = new MacMirrorEnv(opts.dir, () => this.now());
+    this.files = new MacMirrorFiles(() => join(opts.dir(), 'lead', 'files'));
   }
 
   /** A new session with the host: ask it again what it holds. */
@@ -103,6 +108,7 @@ export class MacMirror {
     this.sizes.clear();
     this.failed.clear();
     this.env.reset();
+    this.files.reset();
   }
 
   /** The person changed their mind: a running pass ends at its next send, and one with the new choices follows. */
@@ -176,6 +182,7 @@ export class MacMirror {
       if (latest.off) writeMirrorSettings(dir, { v: 1, keep: latest.keep });
       this.reset();
       writeEnvSent(dir, []);
+      this.files.keep(new Set());
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
     }
@@ -198,6 +205,9 @@ export class MacMirror {
     await this.sendList(this.list(threads, targets), this.offer(offered));
     // Before the chats: a cloud turn needs them from its start (§25.5). A failure holds back no chat.
     const envError = await this.env.send(targets, (command) => this.send(command), (err) => err instanceof Changed);
+    // F11: what a takeover continues from.
+    this.files.keep(new Set((this.checkouts ?? []).map((c) => c.id)));
+    const filesError = await this.files.send(this.busy, (command) => this.send(command), (err) => err instanceof Changed);
     // A chat that left the list was deleted on the host: if it comes back, ask again what is held.
     const listed = new Set(threads.map((t) => t.id));
     this.sent = listed;
@@ -226,7 +236,7 @@ export class MacMirror {
       }
     }
     const [first] = this.failed.values();
-    this.progress = { chats: threads.length, syncedAt: this.now(), error: first ? `${this.failed.size} could not be sent: ${first.why}` : envError ? `env files: ${envError}` : null };
+    this.progress = { chats: threads.length, syncedAt: this.now(), error: first ? `${this.failed.size} could not be sent: ${first.why}` : envError ? `env files: ${envError}` : filesError ? `files: ${filesError}` : null };
   }
 
   /** Grouped, ordered and named as the Mac's live sidebar is (`listPhoneSidebar`), so the list reads the same with the Mac off. */
@@ -235,6 +245,7 @@ export class MacMirror {
     for (const thread of threads) repos.set(thread.repoPath, [...(repos.get(thread.repoPath) ?? []), thread]);
     const mac = listMac();
     const checkouts: MirroredWorkspace[] = (this.checkouts = []);
+    this.busy = [];
     return [...repos.entries()]
       .sort(([a], [b]) => listProjectName(a).localeCompare(listProjectName(b)))
       .flatMap(([repoPath, of]) => {
@@ -244,7 +255,10 @@ export class MacMirror {
           const title = workspaceRowLabel(group).label;
           const path = group[0]!.worktreePath;
           if (path) checkouts.push({ id, path });
-          targets.push({ workspaceId: id, project: listProjectName(repoPath), title, checkout: path && !sameWorkspacePath(path, repoPath) ? path : null, signature: group.map((t) => `${t.updatedAt}|${t.status}`).join() });
+          // Its own checkout: a linked worktree is one, the project's main checkout is not.
+          const own = path && normalizeWorktreePath(path) !== normalizeWorktreePath(repoPath) ? path : null;
+          targets.push({ workspaceId: id, project: listProjectName(repoPath), title, checkout: own, signature: group.map((t) => `${t.updatedAt}|${t.status}`).join() });
+          if (own && group.some((t) => t.status === 'running' && (t.agent === 'claude' || t.agent === 'codex'))) this.busy.push({ workspaceId: id, checkout: own });
           return {
             id,
             mac: mac.name,
