@@ -51,6 +51,19 @@ export interface CreateBundleOptions {
   acked?: string | null;
   /** Send all unpushed history and no prerequisite commits: for a receiver that lacked one. */
   fullCommits?: boolean;
+  /**
+   * Count only each remote's default branch as already there: for a receiver
+   * that clones afresh (F11). Another branch's ref can outlive the branch, as
+   * after a squash merge that deleted it on GitHub.
+   */
+  lastingOnly?: boolean;
+}
+
+/** Each remote's default branch, and `main` or `master`: what a fresh clone can be counted on to have. */
+export async function lastingTips(project: GitCtx): Promise<string[]> {
+  const rows = (await mgit(project, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)', 'refs/remotes'])).stdout.split('\n').map((l) => l.trim().split(' '));
+  const defaults = new Set(rows.flatMap(([name, , symref]) => (name?.endsWith('/HEAD') && symref ? [symref] : [])));
+  return rows.flatMap(([name, sha]) => (name && sha && isSha(sha) && (defaults.has(name) || /^refs\/remotes\/[^/]+\/(main|master)$/.test(name)) ? [sha] : []));
 }
 
 export function createBundles(co: Checkout, snapshot: SnapshotInfo, opts: CreateBundleOptions): Promise<BundleFile> {
@@ -73,7 +86,7 @@ export function createBundles(co: Checkout, snapshot: SnapshotInfo, opts: Create
     } finally {
       await dropRef(store, REFS.send);
     }
-    const commitBundle = await createCommitBundle(co, snapshot, join(opts.outDir, `commits-${snapshot.id.slice(0, 12)}-${stamp}.bundle`), store, opts.fullCommits === true);
+    const commitBundle = await createCommitBundle(co, snapshot, join(opts.outDir, `commits-${snapshot.id.slice(0, 12)}-${stamp}.bundle`), store, opts);
     const header: BundleHeader = {
       v: 1,
       snapshotId: snapshot.id,
@@ -91,7 +104,8 @@ export function createBundles(co: Checkout, snapshot: SnapshotInfo, opts: Create
 /** Commits a stopped merge or rebase points at, so the other side can finish it. */
 const TIP_FILES = /^(MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|REBASE_HEAD|rebase-merge\/(onto|orig-head|stopped-sha))$/;
 
-async function createCommitBundle(co: Checkout, snapshot: SnapshotInfo, path: string, store: GitCtx, full: boolean): Promise<string | null> {
+async function createCommitBundle(co: Checkout, snapshot: SnapshotInfo, path: string, store: GitCtx, opts: CreateBundleOptions): Promise<string | null> {
+  const full = opts.fullCommits === true;
   const project: GitCtx = { gitDir: co.commonDir };
   const tipShas: string[] = [];
   for (const name of snapshot.manifest.stateFiles.filter((n) => TIP_FILES.test(n))) {
@@ -104,11 +118,8 @@ async function createCommitBundle(co: Checkout, snapshot: SnapshotInfo, path: st
   try {
     await mgit({ gitDir: '' }, ['init', '--bare', '-q', tmp], { cwd: store.gitDir });
     const ctx: GitCtx = { gitDir: tmp, borrow: [join(co.commonDir, 'objects')] };
-    const tips = (await mgit(project, ['for-each-ref', '--format=%(objectname)', 'refs/remotes'])).stdout
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(isSha)
-      .slice(0, 500);
+    const all = async () => (await mgit(project, ['for-each-ref', '--format=%(objectname)', 'refs/remotes'])).stdout.split('\n').map((l) => l.trim()).filter(isSha);
+    const tips = (opts.lastingOnly ? await lastingTips(project) : await all()).slice(0, 500);
     const refs: string[] = [];
     for (const sha of wanted) {
       // Already on a remote: GitHub has it and so does the other side's clone.

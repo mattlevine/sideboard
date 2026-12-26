@@ -203,7 +203,8 @@ export class HostMirror {
     this.files.remove(filesOf(workspaceId));
     const state: FilesState = files ? { snapshotId: files.header.snapshotId } : { snapshotId: null, why: text(why) };
     try {
-      if (files) this.files.writeJson(`${filesOf(workspaceId)}/set`, { header: files.header, snapshot: files.snapshot, commits: files.commits });
+      const left = Array.isArray(files?.left) ? files.left.filter((l): l is string => typeof l === 'string').slice(0, 40).map((l) => l.slice(0, 300)) : [];
+      if (files) this.files.writeJson(`${filesOf(workspaceId)}/set`, { header: files.header, snapshot: files.snapshot, commits: files.commits, ...(left.length ? { left } : {}) });
       this.files.writeJson(`${filesOf(workspaceId)}/state`, state);
     } catch (err) {
       this.files.remove(filesOf(workspaceId));

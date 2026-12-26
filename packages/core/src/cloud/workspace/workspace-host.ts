@@ -167,6 +167,7 @@ export class WorkspaceHost {
     this.store.messages = (chatId) => this.chats.messages(chatId);
     this.handoff = new Handoff({
       ...{ ...opts, needed: opts.boot.handoff === true, baseEnv: spawn.baseEnv, argv: opts.handoffArgv, store: this.store, chats: this.chats, now: this.now, say: this.say },
+      working: () => this.running.size > 0 || this.waitingToStart(),
       row: (chat) => this.row(chat),
       forward: (events) => this.forward(events),
       checkout: () => this.cloned(),

@@ -6,7 +6,9 @@ import { chatsIn, claimOf, isMacOnlyTool, servedByThisMac, type Claim } from './
 import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
 import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
 import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
+import { LeadNotes, leadViews } from './lead-views.js';
 import { Reach } from './reach.js';
+import { recoverFence } from './recover.js';
 import type { LeadTurns, LeadView, MacLeadDeps } from './mac-lead-types.js';
 import type { Watchdog } from './watchdog-client.js';
 import { LEAD_TIMES, type LeadCommand, type LeadRow, type LeadStopReason, type LeadTimes } from './wire.js';
@@ -46,6 +48,9 @@ export class MacLead {
   private acked: Armed = new Map();
   private readonly unanswered = new Map<number, Armed>();
   private readonly macOnly = new Set<string>();
+  /** When each chat's turn began, by this Mac's clock. */
+  private readonly began = new Map<string, number>();
+  private readonly notes = new LeadNotes(() => this.now().wall);
   private readonly roots = new Map<string, ProcRef & { path: string }>();
   private beating = false;
   private lastBeat = 0;
@@ -68,7 +73,7 @@ export class MacLead {
   }
 
   start(tickMs = 1000): void {
-    this.recover();
+    recoverFence(this.ops, this.deps.dir(), Boolean(this.deps.host()));
     if (tickMs > 0) {
       this.timer = setInterval(() => void this.tick().catch(() => undefined), tickMs);
       this.timer.unref?.();
@@ -99,33 +104,14 @@ export class MacLead {
     }, this.deps.dir());
   }
 
-  /**
-   * After a quit or a crash: the old watchdog and whatever it paused are ended
-   * (their output had nowhere to go), and every workspace that was fenced waits
-   * for the host to say who leads it.
-   */
-  private recover(): void {
-    const dir = this.deps.dir();
-    const file = readFence(dir);
-    if (file.app && alive(this.ops, file.app)) return; // another Sideboard runs, or this one already does
-    if (file.watchdog) kill(this.ops, [file.watchdog]);
-    const orphans = [
-      ...Object.values(pausedNow(dir)).flatMap((p) => p.procs),
-      ...Object.values(file.workspaces).flatMap((w) => (w.state === 'armed' ? w.roots.filter((r) => r.started !== null) : [])),
-    ];
-    if (orphans.length) kill(this.ops, orphans, new Set([process.pid]));
-    updateFence((f) => {
-      f.watchdog = null;
-      for (const [key, entry] of Object.entries(f.workspaces)) {
-        if (!this.deps.host()) delete f.workspaces[key];
-        else if (entry.state === 'armed') Object.assign(entry, { state: 'unconfirmed', roots: [] });
-      }
-    }, dir);
-  }
-
-  /** Watch the turns for tools only this Mac has. */
+  /** Watch the turns for tools only this Mac has, and for when each began. */
   onEvent(event: OrchestratorEvent): void {
-    if (event.type === 'turn_started') this.macOnly.delete(event.threadId);
+    if (event.type === 'turn_started') {
+      this.macOnly.delete(event.threadId);
+      this.began.set(event.threadId, this.now().wall);
+      const path = this.deps.threads().find((t) => t.id === event.threadId)?.worktreePath;
+      if (path) this.notes.started(path);
+    }
     if (event.type === 'turn_output' && event.event.type === 'tool_use' && isMacOnlyTool(event.event.name)) this.macOnly.add(event.threadId);
   }
 
@@ -147,10 +133,18 @@ export class MacLead {
       const key = fenceKey(c.path);
       const state = fence.workspaces[key]?.state;
       if (c.stays || !row?.armable || row.leader !== 'mac' || state === 'kept' || state === 'cloud') continue;
+      // Not while the cloud holds only an earlier turn's files.
+      if (!this.filesCurrent(c.id, c.running)) continue;
       if (!this.watchdog?.alive()) continue;
       out.set(key, { id: c.id, epoch: row.epoch, path: c.path });
     }
     return out;
+  }
+
+  private filesCurrent(id: string, running: Thread[]): boolean {
+    if (!this.deps.filesAt) return true;
+    const at = this.deps.filesAt(id) ?? -1;
+    return running.every((t) => at >= (this.began.get(t.id) ?? at));
   }
 
   /** Everything the host may believe armed, with its turns' processes. */
@@ -284,6 +278,7 @@ export class MacLead {
     this.acked = this.unanswered.get(seq) ?? this.acked;
     for (const key of [...this.unanswered.keys()]) if (key <= seq) this.unanswered.delete(key);
     this.answered(sent);
+    this.notes.heard(claims, this.rows, (id) => (this.filesCurrent(id, claims.find((c) => c.id === id)!.running) ? null : 'this turn’s files have not reached your cloud yet'));
     const dir = this.deps.dir();
     const fence = readFence(dir);
     const claimed = new Set(claims.map((c) => fenceKey(c.path)));
@@ -345,8 +340,8 @@ export class MacLead {
   private macLeads(key: string, path: string, row: LeadRow, entry: FenceEntry | undefined): boolean {
     const paused = pausedNow(this.deps.dir())[key];
     if (paused) {
-      // The same number: nobody led it in between. Any other means the cloud had it.
-      if (row.epoch === paused.epoch) this.watchdog?.send({ t: 'resume', key, epoch: row.epoch });
+      // The same number: nobody led it in between. Any other means the cloud had it, and may go on only if it ran nothing.
+      if (row.epoch === paused.epoch || row.resume === paused.epoch) this.watchdog?.send({ t: 'resume', key, epoch: paused.epoch });
       else {
         this.cutOff(path, 'your cloud led this workspace in between');
         this.watchdog?.send({ t: 'release', key });
@@ -363,6 +358,7 @@ export class MacLead {
     this.acked = new Map();
     this.unanswered.clear();
     this.rows.clear();
+    this.notes.clear();
     if (entries.length === 0) return;
     for (const key of entries) this.watchdog?.send({ t: 'keep', key });
     this.sentArm = '';
@@ -472,17 +468,9 @@ export class MacLead {
     return true;
   }
 
-  /** What is not simply running here, for the chat's banner. */
+  /** What is not simply running here, for the chat's banner and Needs you. */
   views(): LeadView[] {
-    const dir = this.deps.dir();
-    const file = readFence(dir);
-    const paused = pausedNow(dir);
-    return Object.entries(file.workspaces).flatMap(([key, e]): LeadView[] => {
-      if (e.state === 'armed' && !paused[key]) return [];
-      const state = e.state === 'armed' ? 'paused' : e.state;
-      const at = state === 'cloud' ? (e.since ?? null) : state === 'paused' && file.answeredAt ? file.answeredAt + this.times.takeoverAfterMs : null;
-      return [{ path: e.path, state, at }];
-    });
+    return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes);
   }
 
   stop(): void {
@@ -491,8 +479,4 @@ export class MacLead {
     this.timer = null;
     this.watchdog?.stop();
   }
-}
-
-function alive(ops: ProcessOps, ref: ProcRef): boolean {
-  return ops.list().some((p) => p.pid === ref.pid && (ref.started === null || p.started === ref.started));
 }

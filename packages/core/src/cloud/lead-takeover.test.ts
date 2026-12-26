@@ -27,6 +27,8 @@ const APPLY = [process.execPath, '--import', pathToFileURL(createRequire(import.
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
+const progress = (made: (target: string) => void = () => {}) => ({ made, sent: () => {} });
+
 describe('F11: a takeover', { timeout: 120_000 }, () => {
   let stack: CloudStack;
   const closers: (() => unknown)[] = [];
@@ -35,7 +37,7 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     await stack?.close();
   });
 
-  async function setup() {
+  async function setup(limits: { maxRunning?: number; maxMachines?: number } = {}) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-takeover-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     // GitHub: a bare repo with one commit on main.
@@ -76,21 +78,21 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     const session = `${JSON.stringify({ type: 'user', sessionId: SESSION, message: { role: 'user', content: 'fix the thing' } })}\n`;
     writeFileSync(join(sessionDir, `${SESSION}.jsonl`), session);
 
-    const pool = await startPool(stack, { gitBase: `file://${join(root, 'hub')}/`, handoffArgv: APPLY });
+    const pool = await startPool(stack, { limits, gitBase: `file://${join(root, 'hub')}/`, handoffArgv: APPLY });
     closers.push(() => pool.close());
     const takeover = hostTakeover(stack.host);
     const workspaceId = () => mirrorState(stack.host).mirror.directory().workspaces[0]!.id;
     const record = (): LeadRecord => ({ epoch: 2, leader: 'cloud', armed: false, running: [chat.id] });
-    return { mac, env, repo, checkout, chat, session, pool, takeover, workspaceId, record };
+    return { mac, env, repo, hub, checkout, chat, session, pool, takeover, workspaceId, record };
   }
 
   it('gives a new cloud workspace the unpushed commit, the files and the session, and goes on once', async () => {
     const t = await setup();
     await t.env.pass();
     expect(t.env.mirror.status().error).toBeNull();
-    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id])).toBeNull();
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBeNull();
 
-    await t.takeover.take(t.workspaceId(), t.record());
+    await t.takeover.take(t.workspaceId(), t.record(), progress());
     const [row] = stack.host.machines.all();
     expect(row).toMatchObject({ repo: 'owner/repo', branch: 'feature', takenOver: true, harness: 'claude' });
 
@@ -113,7 +115,7 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
 
     // Again, as after a lost answer or a restart of the cloud host: nothing is repeated.
     writeFileSync(join(cloud, 'kept.txt'), 'the cloud’s own work\n');
-    await t.takeover.take(t.workspaceId(), t.record());
+    await t.takeover.take(t.workspaceId(), t.record(), progress());
     expect(said()).toEqual(['fix the thing', CONTINUE_PROMPT]);
     expect(readFileSync(join(cloud, 'kept.txt'), 'utf8')).toBe('the cloud’s own work\n');
   });
@@ -123,9 +125,64 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     const token = `ghp_${'c4n4ry'.repeat(6)}`;
     writeFileSync(join(t.checkout, 'notes.txt'), `the token is ${token}\n`);
     await t.env.pass();
-    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id])).toBe('a changed file holds a GitHub, Fly or Sprites token');
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBe('a changed file holds a GitHub, Fly or Sprites token');
     expect(mirrorState(stack.host).mirror.filesSet(t.workspaceId())).toBeNull();
     expect(JSON.stringify(t.env.sent)).not.toContain(token);
     expect(existsSync(join(t.checkout, 'notes.txt'))).toBe(true);
+  });
+
+  it('says there is no room before the Mac is told the cloud could continue', async () => {
+    const t = await setup({ maxRunning: 1 });
+    await t.env.pass();
+    // Others that will want the room first count against it.
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 1)).toBe('1 cloud workspaces are already running');
+    const other = await t.pool.pool.create('other', { project: '/p/other', repo: 'owner/repo', branch: 'main', title: 'Other', harness: 'claude' });
+    expect(other.state).toBe('applied');
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBe('1 cloud workspaces are already running');
+    // Asking reserved nothing and made nothing.
+    expect(stack.host.machines.all()).toHaveLength(1);
+  });
+
+  it('carries the commits of a branch GitHub no longer has', async () => {
+    const t = await setup();
+    // Pushed, merged by squash and deleted there: the Mac still has refs/remotes/origin/feature.
+    git(t.checkout, 'push', '-q', 'origin', 'feature');
+    git(t.hub, 'update-ref', '-d', 'refs/heads/feature');
+    await t.env.pass();
+    await t.takeover.take(t.workspaceId(), t.record(), progress());
+    const [row] = stack.host.machines.all();
+    const cloud = join(t.pool.volumeFor(row!.workspaceId)!, 'checkout');
+    expect(git(cloud, 'rev-parse', 'HEAD')).toBe(git(t.checkout, 'rev-parse', 'HEAD'));
+    expect(git(cloud, 'status', '--porcelain')).toBe(git(t.checkout, 'status', '--porcelain'));
+  });
+
+  it('uses the workspace it made again once its work is back, and names what was not copied', async () => {
+    const t = await setup();
+    await t.env.pass();
+    let target = '';
+    await t.takeover.take(t.workspaceId(), t.record(), progress((id) => (target = id)));
+    const host = t.pool.hostFor(target)!;
+    const turns = () => host.store.chat(t.chat.id)?.turns.filter((turn) => turn.state === 'done').length ?? 0;
+    await until(() => turns() === 1, 20_000, 'the cloud turn');
+    const cloud = join(t.pool.volumeFor(target)!, 'checkout');
+    writeFileSync(join(cloud, 'cloud-only.txt'), 'left here\n');
+
+    t.takeover.release!(target);
+    await until(() => stack.host.machines.byWorkspace(target)?.state === 'stopped', 10_000, 'stopped');
+    // The Mac goes on, with a file too large to copy among its changes.
+    writeFileSync(join(t.checkout, 'kept.txt'), 'one\ntwo\nthree\n');
+    writeFileSync(join(t.checkout, 'huge.bin'), Buffer.alloc(11 * 1024 * 1024));
+    await t.env.pass();
+
+    await t.takeover.take(t.workspaceId(), { ...t.record(), epoch: 4 }, progress((id) => (target = id)));
+    expect(stack.host.machines.all().map((r) => r.workspaceId)).toEqual([target]);
+    expect(stack.host.machines.byWorkspace(target)!.returned).toBeUndefined();
+    expect(readFileSync(join(cloud, 'kept.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    // What was only here is set aside, not taken for the Mac's and not lost.
+    expect(existsSync(join(cloud, 'cloud-only.txt'))).toBe(false);
+    expect(git(cloud, 'show', 'stash@{0}^3:cloud-only.txt')).toBe('left here');
+    const again = () => t.pool.hostFor(target)!.store.messages(t.chat.id).filter((m) => m.role === 'user').map((m) => m.text);
+    await until(() => again().length === 2, 20_000, 'told to go on');
+    expect(again()).toEqual(['fix the thing', `${CONTINUE_PROMPT}\n\nNot copied from your Mac, so missing or out of date here: huge.bin (too large to copy).`]);
   });
 });

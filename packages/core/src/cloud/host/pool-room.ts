@@ -1,0 +1,57 @@
+import { ledgerFind } from '../host-ledger.js';
+import { isWorkspaceSize } from '../fly/fly-workspaces.js';
+import { monthStart, type WorkspacePoolManager } from './host-pool.js';
+import type { WorkspaceRow } from './machine-registry.js';
+
+/**
+ * Whether the pool has room for one more (docs/system/self-hosted-cloud.md §12):
+ * what an admission checks before it reserves, asked without reserving by a
+ * takeover before the Mac is told the cloud could continue (§25.3, F11).
+ * `ahead`: others that will want the room first. `cap`: null when the refusal
+ * is not one of the person's limits.
+ */
+
+export type Refusal = { cap: string | null; data: Record<string, string | number | boolean | null>; title: string };
+
+const HOUR = 60 * 60 * 1000;
+
+const no = (title: string): Refusal => ({ cap: null, data: {}, title });
+const cap = (name: string, title: string, data: Refusal['data'] = {}): Refusal => ({ cap: name, data, title });
+
+function held(pool: WorkspacePoolManager): Refusal | null {
+  if (pool.host.locked) return no('locked');
+  if (!pool.ready) return no('your cloud host is reconciling with Fly; try again in a moment');
+  return null;
+}
+
+const overBudget = (pool: WorkspacePoolManager) => pool.budgetStopped === monthStart(pool.now());
+
+function full(pool: WorkspacePoolManager, key: string | null, ahead: number): Refusal | null {
+  const running = pool.runningIds();
+  if (key !== null && running.has(key)) return null;
+  const max = pool.limits.maxRunning;
+  return running.size + ahead >= max ? cap('max_running', `${max} cloud workspaces are already running`, { running: running.size, max }) : null;
+}
+
+/** Starting a machine that exists. */
+export function startRefusal(pool: WorkspacePoolManager, machineId: string, ahead = 0): Refusal | null {
+  const wait = held(pool);
+  if (wait) return wait;
+  if (overBudget(pool)) return cap('max_machine_hours', 'Monthly machine-hour budget reached');
+  return full(pool, machineId, ahead);
+}
+
+/** Creating one. `spare`: workspaces that do not count, because they make way (or are the one being made). */
+export function createRefusal(pool: WorkspacePoolManager, size: string, key: string | null, spare: (row: WorkspaceRow) => boolean, ahead = 0): Refusal | null {
+  const wait = held(pool);
+  if (wait) return wait;
+  if (!pool.limits.sizes.includes(size) || !isWorkspaceSize(size)) return cap('sizes', `Size ${size} is not allowed (performance and GPU sizes never are)`, { size: size.slice(0, 40) });
+  const { maxMachines, maxCreatesPerHour } = pool.limits;
+  const live = pool.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed' && !spare(r)).length;
+  if (live + ahead >= maxMachines) return cap('max_machines', `${maxMachines} cloud workspaces exist already`, { machines: live, max: maxMachines });
+  const hourAgo = pool.now() - HOUR;
+  const recent = ledgerFind(pool.host.ledger, 'machine').filter((e) => e.data.op === 'create' && e.time > hourAgo).length;
+  if (recent + ahead >= maxCreatesPerHour) return cap('max_creates_per_hour', `${maxCreatesPerHour} cloud workspaces were created in the last hour`, { creates: recent, max: maxCreatesPerHour });
+  if (overBudget(pool)) return cap('max_machine_hours', 'Monthly machine-hour budget reached');
+  return full(pool, key, ahead);
+}

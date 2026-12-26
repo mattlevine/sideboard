@@ -23,6 +23,8 @@ export type ApplyJob = {
   home: string;
   files: MirrorFilesSet | null;
   sessions: HandoffSession[];
+  /** The checkout was used before: what is its own is set aside first. */
+  again?: boolean;
 };
 
 /** `sessions`: the ids installed. One left out makes its chat go on from its history. */
@@ -33,6 +35,12 @@ async function applyFiles(job: ApplyJob, files: MirrorFilesSet, tmp: string): Pr
   const storePath = join(job.home, '.sideboard', 'handoff.git');
   const snapshot = join(tmp, 'snapshot.bundle');
   writeFileSync(snapshot, Buffer.from(files.snapshot, 'base64'));
+  if (job.again) {
+    // Nothing of an earlier round is a base for this one, and nothing of it is lost: it stays in this checkout's stash.
+    rmSync(storePath, { recursive: true, force: true });
+    const who = ['-c', 'user.name=Sideboard', '-c', 'user.email=sideboard@localhost', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+    await mgit({ gitDir: '' }, [...who, 'stash', 'push', '-q', '--include-untracked', '-m', 'sideboard: here before your Mac handed this over again'], { cwd: job.checkoutDir, reject: false });
+  }
   if (files.commits) {
     const commits = join(tmp, 'commits.bundle');
     writeFileSync(commits, Buffer.from(files.commits, 'base64'));
@@ -67,6 +75,8 @@ async function installSession(job: ApplyJob, session: HandoffSession, staging: s
   }
   const root = await sessionRoot(harness, join(job.home, harness === 'claude' ? '.claude' : '.codex'), job.checkoutDir);
   mkdirSync(root, { recursive: true, mode: 0o700 });
+  // The Mac's copy replaces one an earlier round left here.
+  if (job.again) for (const file of files) rmSync(join(root, file.path), { force: true });
   const pushed = await pushSession({ root: staging, files }, root, sessionAcceptOptions(harness, sessionId));
   return pushed.refused.length === 0 && pushed.conflicts.length === 0;
 }

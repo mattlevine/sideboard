@@ -125,6 +125,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       createOpId: opId,
       ...(kept ?? newMode(pool, spec)),
       ...(spec.takenOver ? { takenOver: true } : {}),
+      ...(spec.takenFrom ? { takenFrom: spec.takenFrom } : {}),
       ...(spec.harness !== 'command' ? { harness: spec.harness } : {}),
       state: 'creating',
       taintMarker: null,

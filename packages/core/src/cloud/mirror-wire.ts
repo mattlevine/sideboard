@@ -48,13 +48,15 @@ export type MirrorProject = { id: string; name: string; repo: string };
 export type MirrorRow = MirrorWorkspace & {
   /** Which side leads. Only the Mac does until F11. */
   leader: 'mac' | 'cloud';
+  /** F11: why the cloud is not continuing it, for the person. */
+  why?: string;
   macOnline: boolean;
   /** When the Mac last sent its list. */
   syncedAt: number;
 };
 
 /** A mirror snapshot's bundles (§25.1), base64: what a takeover builds a checkout from (F11). */
-export type MirrorFilesSet = { header: BundleHeader; snapshot: string; commits: string | null };
+export type MirrorFilesSet = { header: BundleHeader; snapshot: string; commits: string | null; /** What the snapshot names and does not carry, a line each. */ left?: string[] };
 
 export type MirrorCommand =
   /** Everything that is mirrored: the host deletes its copy of any chat not named. */

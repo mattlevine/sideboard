@@ -17,7 +17,8 @@ export type HandoffChat = {
   session: HandoffSession | null;
 };
 
-export type HandoffPackage = { v: 1; files: MirrorFilesSet | null; chats: HandoffChat[] };
+/** `again`: for a workspace used before, whose own files and chats these replace. */
+export type HandoffPackage = { v: 1; files: MirrorFilesSet | null; chats: HandoffChat[]; again?: boolean };
 
 /** Characters of the package in one frame: doubled at worst by JSON escaping, and still under the channel's 1 MiB. */
 export const HANDOFF_PART_CHARS = 400_000;

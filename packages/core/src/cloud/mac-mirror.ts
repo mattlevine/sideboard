@@ -134,6 +134,11 @@ export class MacMirror {
     return this.checkouts;
   }
 
+  /** F11: when the host last held this workspace's files as they were here. */
+  filesAt(workspaceId: string): number | null {
+    return this.files.at(workspaceId);
+  }
+
   status(): MirrorProgress {
     return this.progress;
   }

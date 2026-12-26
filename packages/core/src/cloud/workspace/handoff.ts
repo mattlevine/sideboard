@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { HANDOFF_MAX_PARTS, type HandoffChat, type HandoffPackage } from '../handoff-wire.js';
 import type { AgentSpawner } from './agent-spawner.js';
@@ -35,6 +35,8 @@ export type HandoffDeps = {
   applied(): void;
   /** While it applies, the machine is not idle. */
   busy(on: boolean): void;
+  /** A turn is running, or a queued message is about to start one. */
+  working(): boolean;
   reply(id: string, body: Record<string, unknown>): void;
   now(): number;
   say(line: string): void;
@@ -52,7 +54,7 @@ export class Handoff {
     return join(this.deps.storeDir, 'handoff.json');
   }
 
-  /** The takeover already applied here: it is never applied again, over the cloud's own work. */
+  /** The takeover already applied here: it is never applied again over the cloud's own work. */
   private taken(): string | null {
     try {
       return (JSON.parse(readFileSync(this.marker, 'utf8')) as { takeover: string }).takeover;
@@ -79,8 +81,7 @@ export class Handoff {
     held.parts.push(msg.data);
     if (held.parts.length < msg.parts) return;
     this.collecting = null;
-    const prior = this.taken();
-    if (prior) return this.deps.reply(msg.id, prior === msg.takeover ? { ok: true } : { ok: false, error: 'this workspace already took over' });
+    if (this.taken() === msg.takeover) return this.deps.reply(msg.id, { ok: true });
     this.running ??= this.apply(msg.takeover, held.parts.join(''))
       .catch((err: unknown): Record<string, unknown> => ({ ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 500) }))
       .finally(() => (this.running = null));
@@ -93,17 +94,24 @@ export class Handoff {
   private async apply(takeover: string, text: string): Promise<Record<string, unknown>> {
     const pkg = JSON.parse(text) as HandoffPackage;
     if (pkg?.v !== 1 || !Array.isArray(pkg.chats)) return { ok: false, error: 'not a handoff' };
+    // Another takeover replaces what is here only when the host says the Mac has that back, and nothing runs.
+    const again = pkg.again === true;
+    if (this.taken() && !again) return { ok: false, error: 'this workspace already took over' };
+    if (again && this.deps.working()) return { ok: false, error: 'agents are still working in that cloud workspace' };
     this.deps.busy(true);
     try {
+      // No turn starts until the new copy is in.
+      if (again) rmSync(this.marker, { force: true });
       await this.deps.checkout();
       const answer = await this.write({
         checkoutDir: this.deps.checkoutDir,
         home: this.deps.baseEnv.HOME ?? dirname(this.deps.checkoutDir),
         files: pkg.files,
         sessions: pkg.chats.flatMap((c) => (c.session ? [c.session] : [])),
+        ...(again ? { again } : {}),
       });
       if (!answer.ok) return { ok: false, error: answer.error ?? 'the files could not be written' };
-      for (const chat of pkg.chats) this.install(chat);
+      for (const chat of pkg.chats) this.install(chat, again, answer.sessions);
       writeFileSync(this.marker, `${JSON.stringify({ takeover, at: this.deps.now() })}\n`, { mode: 0o600 });
       this.deps.applied();
       return { ok: true, sessions: answer.sessions.length };
@@ -127,13 +135,16 @@ export class Handoff {
   }
 
   /** The chat as the Mac had it, and its place in this workspace's list. */
-  private install(chat: HandoffChat): void {
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId) || this.deps.store.chat(chat.chatId)) return;
+  private install(chat: HandoffChat, again: boolean, sessions: string[]): void {
+    const known = this.deps.store.chat(chat.chatId);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId) || (known && !again)) return;
     const title = String(chat.title).slice(0, 200);
-    this.deps.chats.install(chat.chatId, title, chat.record);
+    // Used before, and the Mac's session did not arrive: the one here is behind, so the chat goes on from its history.
+    const behind = again && chat.record && !(chat.session && sessions.includes(chat.session.sessionId));
+    this.deps.chats.install(chat.chatId, title, behind ? { ...chat.record!, fields: { ...chat.record!.fields, sessionId: null } } : chat.record);
     this.deps.forward(
       this.deps.store.commit(() => {
-        const entry: Chat = { chatId: chat.chatId, title, state: 'open', owner: null, turns: [], queue: [], createdAt: this.deps.now() };
+        const entry: Chat = known ? { ...known, title, state: 'open', queue: [] } : { chatId: chat.chatId, title, state: 'open', owner: null, turns: [], queue: [], createdAt: this.deps.now() };
         this.deps.store.upsertChat(entry);
         return { events: [['row', this.deps.row(entry)]] };
       }),

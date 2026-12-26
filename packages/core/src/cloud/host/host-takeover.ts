@@ -3,10 +3,12 @@ import { opFingerprint } from '../op-envelope.js';
 import { SIGN_IN_LABELS } from '../sign-in.js';
 import type { MirrorChatEntry } from '../mirror-wire.js';
 import type { CloudHost } from './cloud-host.js';
-import type { LeadRecord, LeadTakeover } from './host-lead.js';
+import { TakeoverRefused, type LeadRecord, type LeadTakeover, type TakeoverProgress } from './host-lead.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
 import type { WorkspacePoolManager } from './host-pool.js';
+import { createRefusal, startRefusal } from './pool-room.js';
+import type { WorkspaceRow } from './machine-registry.js';
 import { usableSignIn } from './host-sign-in.js';
 import type { HostWorkspaces } from './host-workspaces.js';
 
@@ -36,18 +38,24 @@ export const CONTINUE_PROMPT =
   'Your Mac dropped mid-turn, so this chat is continuing in your cloud. The files and the session are from the last copy it sent, which may be a little behind. ' +
   'Before repeating anything that reaches outside this workspace (a push, a merge, a comment, a message, a post, a deploy), check whether it already happened. Then carry on with what you were doing.';
 
+/** With what the Mac could not copy named, so nothing is taken to be there that is not. */
+const continuePrompt = (left: string[] | undefined): string =>
+  left?.length ? `${CONTINUE_PROMPT}\n\nNot copied from your Mac, so missing or out of date here: ${left.join('; ')}.` : CONTINUE_PROMPT;
+
 const harnessOf = (chat: MirrorChatEntry) => (chat.agent === 'claude' || chat.agent === 'codex' ? chat.agent : null);
 
 export function hostTakeover(host: CloudHost): LeadTakeover {
   return {
-    blocker: (workspaceId, running) => blocker(host, workspaceId, running),
-    take: (workspaceId, record) => continueWorkspace(host, workspaceId, record),
+    blocker: (workspaceId, running, ahead = 0) => blocker(host, workspaceId, running, ahead),
+    take: (workspaceId, record, progress) => continueWorkspace(host, workspaceId, record, progress),
+    release: (target) => release(host, target),
   };
 }
 
 /** Said to the person, so each names what is missing. */
-function blocker(host: CloudHost, workspaceId: string, running: string[]): string | null {
-  if (!pools.has(host)) return 'your cloud host runs no workspaces';
+function blocker(host: CloudHost, workspaceId: string, running: string[], ahead: number): string | null {
+  const attached = pools.get(host);
+  if (!attached) return 'your cloud host runs no workspaces';
   const { mirror } = mirrorState(host);
   const workspace = mirror.workspace(workspaceId);
   if (!workspace) return 'it is not copied to your cloud';
@@ -62,12 +70,48 @@ function blocker(host: CloudHost, workspaceId: string, running: string[]): strin
   const files = mirror.filesState(workspaceId);
   if (!files?.snapshotId) return files?.why || 'its files have not reached your cloud yet';
   if (!chats.every((c) => mirror.hasRecord(c.chatId))) return 'its chat has not reached your cloud yet';
-  return null;
+  return noRoom(attached, workspaceId, service, ahead);
+}
+
+/** The cloud workspace an earlier takeover of this one made, free to take it again: what it ran is back on the Mac, or it ran nothing. */
+function earlier(host: CloudHost, workspaceId: string, harness: string): WorkspaceRow | undefined {
+  const from = hashName(workspaceId);
+  return host.machines.all().find((r) => r.takenFrom === from && r.returned && r.harness === harness && r.machineId && r.state !== 'archived' && r.state !== 'failed' && !r.archiving);
+}
+
+/** Asked before the Mac is told the cloud could continue: the pool's limits, without reserving (§12). */
+function noRoom({ pool }: Pool, workspaceId: string, harness: string, ahead: number): string | null {
+  const own = earlier(pool.host, workspaceId, harness);
+  // One whose work went back to the Mac makes way for a new one.
+  const refusal = own ? startRefusal(pool, own.machineId!, ahead) : createRefusal(pool, pool.config.size, null, (r) => Boolean(r.returned), ahead);
+  if (!refusal) return null;
+  return refusal.title === 'locked' ? 'your cloud is locked' : refusal.title;
+}
+
+/** Workspaces whose work went back to the Mac are kept until their place is wanted. */
+async function makeRoom({ pool, workspaces }: Pool): Promise<void> {
+  const live = () => pool.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed');
+  for (const row of live().filter((r) => r.returned)) {
+    if (live().length < pool.limits.maxMachines) return;
+    try {
+      await pool.destroyWorkspace(row.workspaceId, 'its work went back to the Mac, and another takeover needs the room');
+      workspaces.journalRow(row.workspaceId, { final: true }, 'archived');
+    } catch (err) {
+      // It stays counted; the create says so if there is then no room.
+      pool.host.say(`lead: an old cloud workspace could not be removed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+}
+
+function release(host: CloudHost, target: string): void {
+  if (!host.machines.byWorkspace(target)) return;
+  host.machines.update(target, { returned: host.now() });
+  void pools.get(host)?.pool.stop(target, 'your Mac leads this work').catch(() => false);
 }
 
 /** The package to the machine, in parts, once it is connected. */
 async function handOver({ pool, workspaces }: Pool, target: string, takeover: string, parts: string[]): Promise<Record<string, unknown>> {
-  if (parts.length > HANDOFF_MAX_PARTS) throw new Error('its chats and files are too large to hand over');
+  if (parts.length > HANDOFF_MAX_PARTS) throw new TakeoverRefused('its chats and files are too large to hand over');
   const { host } = pool;
   const machineId = host.machines.byWorkspace(target)?.machineId;
   if (!machineId) throw new Error('the cloud workspace could not be made');
@@ -92,7 +136,7 @@ function projectOf(host: CloudHost, projectId: string): string {
   return known.find((p) => p && hashName(p) === projectId) ?? projectId;
 }
 
-async function continueWorkspace(host: CloudHost, workspaceId: string, record: LeadRecord): Promise<void> {
+async function continueWorkspace(host: CloudHost, workspaceId: string, record: LeadRecord, progress?: TakeoverProgress): Promise<void> {
   const attached = pools.get(host);
   if (!attached) throw new Error('your cloud host runs no workspaces');
   const { pool, workspaces } = attached;
@@ -103,23 +147,36 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
   if (!workspace?.repo || !harness) throw new Error('it is not copied to your cloud');
 
   const key = `${hashName(workspaceId).slice(0, 20)}-${record.epoch}`;
-  const created = await pool.create(`lead-${key}`, {
-    project: projectOf(host, workspace.projectId),
-    repo: workspace.repo,
-    branch: workspace.branch,
-    title: workspace.title,
-    harness,
-    autonomy: mirror.handoff(running[0]!.chatId).record?.fields.autonomy === 'full' ? 'full' : 'default',
-    // Before anything runs there: the Mac may only be cut off, so what writes outside is narrowed.
-    takenOver: true,
-  });
-  if (created.state !== 'applied') throw new Error(String(created.outcome.reason ?? 'the cloud workspace could not be made'));
-  const target = String(created.outcome.workspaceId);
+  // The one it has: from an earlier try on this number, or from an earlier takeover of this workspace.
+  const made = record.target ? host.machines.byWorkspace(record.target) : earlier(host, workspaceId, harness);
+  const again = made?.takenFrom !== undefined && made.machineId !== '';
+  let target = made?.state !== 'archived' ? made?.workspaceId : undefined;
+  if (!target) {
+    await makeRoom(attached);
+    const created = await pool.create(`lead-${key}`, {
+      project: projectOf(host, workspace.projectId),
+      repo: workspace.repo,
+      branch: workspace.branch,
+      title: workspace.title,
+      harness,
+      autonomy: mirror.handoff(running[0]!.chatId).record?.fields.autonomy === 'full' ? 'full' : 'default',
+      // Before anything runs there: the Mac may only be cut off, so what writes outside is narrowed.
+      takenOver: true,
+      takenFrom: hashName(workspaceId),
+    });
+    if (created.state === 'refused') throw new TakeoverRefused(String(created.outcome.reason ?? 'the cloud workspace could not be made'));
+    if (created.state !== 'applied') throw new Error(String(created.outcome.reason ?? 'the cloud workspace could not be made'));
+    target = String(created.outcome.workspaceId);
+  } else host.machines.update(target, { returned: undefined, takenOver: true });
+  progress?.made(target);
 
   // A workspace runs one harness, so the chats of the other stay in the mirror.
+  const files = mirror.filesSet(workspaceId);
   const pkg: HandoffPackage = {
     v: 1,
-    files: mirror.filesSet(workspaceId),
+    // A workspace used before has its own files and chats: the Mac's are newer, and replace them.
+    ...(again ? { again: true } : {}),
+    files,
     chats: workspace.chats
       .filter((c) => harnessOf(c) === harness)
       .map((c) => {
@@ -128,13 +185,20 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
       }),
   };
   const answer = await handOver(attached, target, key, handoffParts(pkg));
-  if (answer.ok !== true) throw new Error(typeof answer.error === 'string' ? answer.error : 'the cloud workspace did not answer');
+  if (answer.ok === false) throw new TakeoverRefused(typeof answer.error === 'string' ? answer.error : 'the cloud workspace could not take it');
+  if (answer.ok !== true) throw new Error('the cloud workspace did not answer');
 
   const owner = `workspace:${target}`;
+  let told = record.sent === true;
   for (const chat of running) {
-    const payload = { chatId: chat.chatId, title: chat.title, text: CONTINUE_PROMPT };
+    const payload = { chatId: chat.chatId, title: chat.title, text: continuePrompt(files?.left) };
     const op = { opId: `lead-send-${key}-${hashName(chat.chatId).slice(0, 12)}`, kind: 'send', target: owner, principal: PRINCIPAL, payload };
+    progress?.sent(true);
     const sent = await workspaces.forward(target, { ...op, fp: opFingerprint(op), createdAt: host.now() }, { wake: true });
+    // Turned away, or never reached: nothing was told to run.
+    if (!told && (sent.state === 'refused' || sent.state === 'owner-offline')) progress?.sent(false);
+    if (!told && sent.state === 'refused') throw new TakeoverRefused(String((sent.outcome as { reason?: unknown } | undefined)?.reason ?? 'the cloud workspace did not take the message to go on'));
     if (sent.state !== 'applied') throw new Error('the cloud workspace did not take the message to go on');
+    told = true;
   }
 }
