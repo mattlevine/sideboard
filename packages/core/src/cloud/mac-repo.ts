@@ -79,8 +79,8 @@ export class MacCloudRepo {
   async previewNote(workspaceId: string, noteId: string): Promise<NotePreview | null> {
     const plan = await this.plan(workspaceId, noteId);
     if (!plan) return null;
-    const { script, command, setup, commit, target, held, problem, seen } = plan;
-    return { script, command, setup, commit, target, held, problem, seen };
+    const { script, command, setup, commit, target, held, lfs, problem, seen } = plan;
+    return { script, command, setup, commit, target, held, lfs, problem, seen };
   }
 
   /**

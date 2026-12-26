@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { execa } from 'execa';
+import { existsSync, lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { holdFiles, quietGit as git } from '../git/held-files.js';
 import { fetchOriginForWorktree, resolveDefaultBranch, resolveGithubRepoSlug } from '../git/worktree.js';
 import { loadRepoSettings, runsOn, type RunScript } from '../hook/settings.js';
 import { heldAmong } from '../mirror/held.js';
 import { hookGuardPaths } from '../mirror/hook-guard.js';
 import { inspectCheckout } from '../mirror/inspect.js';
+import { lfsAmong } from '../mirror/lfs.js';
 import { diffTrees } from '../mirror/tree-ops.js';
 import { isGlobalRepoPath } from '../store/global-workspace.js';
 import { getDefaultAgent } from '../store/thread-option-defaults.js';
@@ -33,12 +34,6 @@ import { noteText, visibleText, type CloudNote, type NotePreview } from './mac-n
  */
 
 export type NotePlan = NotePreview & { repoPath: string | null; sha: string; script: string; pinned: RunScript | null };
-
-/** Git with no hooks and no file monitor: nothing of a checkout's runs here. */
-async function git(cwd: string, args: string[], input?: string, env?: Record<string, string>): Promise<{ ok: boolean; out: string }> {
-  const r = await execa('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { cwd, reject: false, stripFinalNewline: false, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}) });
-  return { ok: r.exitCode === 0, out: String(r.stdout ?? '') };
-}
 
 /**
  * Every filter the person has configured (LFS included) switched off, for the
@@ -67,7 +62,7 @@ async function heldBetween(checkout: string, from: string, to: string) {
   const store = { gitDir: co.commonDir };
   const changes = await diffTrees(store, from, to);
   const held = await heldAmong(store, changes, new Set(), to, await hookGuardPaths(co));
-  return { changes, held: new Set(held.map((h) => h.path)) };
+  return { store, changes, held: new Set(held.map((h) => h.path)) };
 }
 
 /** `origin/<default>` where there is one, else the local default branch. */
@@ -105,20 +100,6 @@ async function bringPlan(worktree: string, sha: string, defaultRef: string): Pro
   return { write, keep: [...held] };
 }
 
-/** A gitignore line for exactly this path. */
-const excludeLine = (path: string) => `/${path.replace(/[*?[\]\\]/g, '\\$&').replace(/ $/, '\\ ')}`;
-
-/** A file the branch removed and this Mac keeps is untracked now: keep it out of `git add -A` too. */
-async function excludeKept(worktree: string, paths: string[]): Promise<void> {
-  if (!paths.length) return;
-  const file = resolve(worktree, await line(worktree, ['rev-parse', '--git-path', 'info/exclude']));
-  const have = existsSync(file) ? readFileSync(file, 'utf8') : '';
-  const add = paths.map(excludeLine).filter((l) => !have.split('\n').includes(l));
-  if (!add.length) return;
-  mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, `${have && !have.endsWith('\n') ? '\n' : ''}# Sideboard kept these as this Mac has them (Run on a cloud note)\n${add.join('\n')}\n`);
-}
-
 /**
  * Move `worktree` to `sha`. Files that run by themselves are never written, and
  * are left out of commits there (`skip-worktree`), so committing everything
@@ -140,10 +121,7 @@ export async function bringCommit(worktree: string, sha: string, defaultRef: str
   if (!(await git(worktree, ['reset', '--soft', sha], undefined, env)).ok) return 'Git could not move that workspace to the note’s commit.';
   if (!(await run([...restore, '--staged', '--worktree'], plan.write.map((w) => w.path)))) return 'Git could not write the branch’s files.';
   if (!(await run([...restore, '--staged'], plan.keep))) return 'Git could not record the files left as they are.';
-  const tracked = new Set((await listed()).map((l) => l.slice(2)));
-  if (!(await run(['update-index', '--skip-worktree', '-z', '--stdin'], plan.keep.filter((path) => tracked.has(path))))) return 'Git could not keep the held files out of commits.';
-  await excludeKept(worktree, plan.keep.filter((path) => !tracked.has(path) && existsSync(join(worktree, path))));
-  return null;
+  return (await holdFiles(worktree, plan.keep, env)) ? null : 'Git could not keep the held files out of commits.';
 }
 
 /** The workspace a note's script runs in: the one made for it before, else the newest on its branch. Never the project folder. */
@@ -162,7 +140,7 @@ async function targetFor(repo: string, branch: string, remembered: string | unde
 }
 
 export async function planNote(row: { repo?: string; title: string }, note: CloudNote, remembered?: string): Promise<NotePlan> {
-  const plan: NotePlan = { script: note.script, pinned: null, command: null, setup: null, sha: '', commit: note.sha, repoPath: null, target: { threadId: null, title: `a new workspace from ${note.branch}` }, held: [], problem: null, seen: '' };
+  const plan: NotePlan = { script: note.script, pinned: null, command: null, setup: null, sha: '', commit: note.sha, repoPath: null, target: { threadId: null, title: `a new workspace from ${note.branch}` }, held: [], lfs: [], problem: null, seen: '' };
   const stop = (problem: string): NotePlan => ({ ...plan, problem });
   if (!row.repo || !note.branch || !note.sha) return stop('Sideboard does not know which commit this note is about.');
   const { thread, repoPath } = await targetFor(row.repo, note.branch, remembered);
@@ -196,6 +174,15 @@ export async function planNote(row: { repo?: string; title: string }, note: Clou
 
   const base = await line(repoPath, ['merge-base', defaultRef, plan.sha]);
   if (base) plan.held = [...(await heldBetween(repoPath, base, plan.sha)).held].map((p) => visibleText(p, 120));
+  // LFS files the branch changes, or that moving this checkout would write: they arrive as pointers.
+  const from = thread ? await line(thread.worktreePath, ['rev-parse', 'HEAD']) : await line(repoPath, ['rev-parse', defaultRef]);
+  const lfs = new Set<string>();
+  for (const start of [base, (await isAncestor(repoPath, plan.sha, from)) ? '' : from]) {
+    if (!start) continue;
+    const between = await heldBetween(repoPath, start, plan.sha);
+    for (const path of await lfsAmong(between.store, between.changes)) lfs.add(visibleText(path, 120));
+  }
+  plan.lfs = [...lfs];
   if (thread) {
     const bring = await bringPlan(thread.worktreePath, plan.sha, defaultRef);
     if ('problem' in bring) return stop(bring.problem);

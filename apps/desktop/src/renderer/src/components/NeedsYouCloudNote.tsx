@@ -85,7 +85,16 @@ export function NoteDetails({ note, preview }: { note: CloudNote; preview: NoteP
             </>
           ) : null}
           {preview.held.length ? (
-            <div className="settings-hint">The branch also changes {preview.held.join(', ')}. Those are not brought into the checkout, and commits there leave the branch’s versions alone.</div>
+            <div className="settings-hint">
+              The branch also changes {preview.held.join(', ')}. Those are not brought into the checkout, and commits there leave the branch’s versions alone. If main changes one of them too, merging main there is refused while{' '}
+              <code>git status</code> looks clean; an agent in that workspace is told how to finish it.
+            </div>
+          ) : null}
+          {preview.lfs.length ? (
+            <div className="settings-hint">
+              Git LFS files here arrive as pointers, not their contents: {preview.lfs.slice(0, 5).join(', ')}
+              {preview.lfs.length > 5 ? ` and ${preview.lfs.length - 5} more` : ''}. If the script needs them, run <code>git lfs pull</code> in that workspace.
+            </div>
           ) : null}
           {preview.problem ? <div className="settings-hint">{preview.problem}</div> : null}
         </>

@@ -31,6 +31,8 @@ export type NotePreview = {
   target: { threadId: string | null; title: string };
   /** Files the branch changes that run by themselves: not brought into the checkout. */
   held: string[];
+  /** Git LFS files in the commit: they arrive as pointers, not their contents. */
+  lfs: string[];
   /** Why nothing can run here, or null. */
   problem: string | null;
   /** What was shown, so a tap acts on exactly that or not at all. */

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { heldFilesReminder } from '../git/held-files.js';
 import { commitAll } from '../git/worktree.js';
 import { createEmptyThread, listThreads, readThread, writeThread } from '../store/thread-store.js';
 import { ensureWorkspace } from '../store/workspaces.js';
@@ -217,6 +218,73 @@ describe('Run on a cloud agent’s note', { timeout: 60_000 }, () => {
     expect(sh(path, 'diff', '--name-only', sha, 'HEAD', '--', '.claude', '.sideboard', '.mcp.json', '.husky', '.lfsconfig', '.vscode')).toBe('');
   });
 
+  it('ignores what the branch removed in that workspace alone, and keeps the person’s own ignores', async () => {
+    const w = await world();
+    put(w.project, '.vscode/tasks.json', '{}\n');
+    sh(w.project, 'add', '-A');
+    sh(w.project, 'commit', '-qm', 'tasks');
+    sh(w.project, 'push', '-q', 'origin', 'HEAD:main');
+    put(dirname(w.project), 'my-ignores', '*.mine\n');
+    sh(w.project, 'config', 'core.excludesFile', join(dirname(w.project), 'my-ignores'));
+    sh(w.cloud, 'fetch', '-q', 'origin');
+    sh(w.cloud, 'merge', '-q', '--no-edit', 'origin/main');
+    sh(w.cloud, 'rm', '-q', '.vscode/tasks.json');
+    sh(w.cloud, 'commit', '-qm', 'drop tasks');
+    sh(w.cloud, 'push', '-q', 'origin', 'cloud-work');
+    w.set({ ...w.note, sha: sh(w.cloud, 'rev-parse', '--short=12', 'HEAD') });
+    const { path } = await w.workspace('cloud-work');
+
+    expect(await w.act('setup')).toMatchObject({ ok: true });
+    const untracked = (at: string) => sh(at, 'status', '--porcelain', '--untracked-files=all');
+    put(path, 'x.mine', 'mine\n');
+    expect(w.read(path, '.vscode/tasks.json')).toBe('{}\n');
+    expect(untracked(path)).not.toContain('tasks.json');
+    expect(untracked(path)).not.toContain('x.mine');
+    // Another worktree of the repo, and the project folder, are not told to ignore it.
+    const other = join(dirname(w.project), 'other');
+    sh(w.project, 'worktree', 'add', '-q', '--detach', other, 'origin/cloud-work');
+    put(other, '.vscode/tasks.json', 'new\n');
+    expect(untracked(other)).toContain('.vscode/tasks.json');
+    expect(readFileSync(join(w.project, '.git/info/exclude'), 'utf8')).not.toContain('tasks.json');
+  });
+
+  it('tells the workspace’s agent why a merge of main is refused, naming no file the branch chose', async () => {
+    const w = await world();
+    const { path } = await w.workspace('cloud-work');
+    expect(await heldFilesReminder(path)).toBeNull();
+    expect(await w.act('setup')).toMatchObject({ ok: true });
+    await until(() => w.read(path, 'mac-setup.txt') !== null, 'setup ran');
+    const reminder = await heldFilesReminder(path);
+    expect(reminder).toContain('git update-index --no-skip-worktree');
+    expect(reminder).not.toContain('settings.toml');
+    expect(reminder).not.toContain('.claude');
+
+    // main changes a held file the branch changed too.
+    put(w.project, '.sideboard/settings.toml', toml('true', 'echo newer'));
+    sh(w.project, 'commit', '-qam', 'newer scripts');
+    expect(sh(path, 'status', '--porcelain', '--', '.sideboard')).toBe('');
+    expect(() => sh(path, 'merge', '-q', '--no-edit', 'main')).toThrow(/would be overwritten by merge|not uptodate/);
+    // What the reminder says to do.
+    const held = sh(path, 'ls-files', '-v').split('\n').filter((l) => l.startsWith('S ')).map((l) => l.slice(2));
+    for (const file of held) {
+      sh(path, 'update-index', '--no-skip-worktree', file);
+      sh(path, 'restore', file);
+    }
+    expect(() => sh(path, 'merge', '-q', '--no-edit', 'main')).toThrow(/CONFLICT|failed/);
+    expect(await heldFilesReminder(path)).toBeNull();
+  });
+
+  it('says which of the branch’s files are Git LFS pointers', async () => {
+    const w = await world();
+    expect((await w.repo.previewNote('ws_1', 'n_1'))!.lfs).toEqual([]);
+    put(w.cloud, 'art/hero.png', `version https://git-lfs.github.com/spec/v1\noid sha256:${'a'.repeat(64)}\nsize 12345\n`);
+    sh(w.cloud, 'add', '-A');
+    sh(w.cloud, 'commit', '-qm', 'art');
+    sh(w.cloud, 'push', '-q', 'origin', 'cloud-work');
+    w.set({ ...w.note, sha: sh(w.cloud, 'rev-parse', '--short=12', 'HEAD') });
+    expect((await w.repo.previewNote('ws_1', 'n_1'))!.lfs).toEqual(['art/hero.png']);
+  });
+
   it('turns filters off while it writes the branch’s files', async () => {
     const w = await world();
     // The person's filter is a script in the checkout: by the time git writes a filtered file, it would be the branch's.
@@ -237,7 +305,7 @@ describe('Run on a cloud agent’s note', { timeout: 60_000 }, () => {
     w.set({ ...w.note, sha: sh(w.cloud, 'rev-parse', '--short=12', 'HEAD') });
     const { path } = await w.workspace('cloud-work');
 
-    expect(await w.act('setup')).toMatchObject({ ok: true });
+    expect(await w.act('setup')).toEqual({ ok: true, message: 'Setup started in “Level two”.' });
     expect(w.read(path, 'z.lvl')).toBe('level 3\n');
     expect(existsSync(w.pwned)).toBe(false);
   });

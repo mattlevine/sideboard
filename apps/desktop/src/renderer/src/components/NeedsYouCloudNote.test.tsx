@@ -6,13 +6,19 @@ import { NeedsYouCloudNote, NoteDetails } from './NeedsYouCloudNote';
 import { NeedsYouCloudSetup } from './NeedsYouCloudSetup';
 
 const NOTE = { noteId: 'n_1', chatId: 'c1', script: 'game', text: 'Check level 2.', branch: 'fix-game', sha: 'abc1234', at: 0 };
-const PREVIEW = { script: 'game', command: 'electron ./game', setup: 'pnpm install', commit: 'abc1234', target: { threadId: 't1', title: 'Level two' }, held: ['.claude/settings.json'], problem: null, seen: 's' };
+const PREVIEW = { script: 'game', command: 'electron ./game', setup: 'pnpm install', commit: 'abc1234', target: { threadId: 't1', title: 'Level two' }, held: ['.claude/settings.json'], lfs: [] as string[], problem: null, seen: 's' };
 const setup = (state: string | null, machine = 'started') => renderToStaticMarkup(createElement(NeedsYouCloudSetup, { workspaceId: 'ws_1', setup: state, machine, onDone: () => {} }));
 
 describe('a note for this Mac (C5)', () => {
   it('shows the Mac’s command, the chat, the commit and what stays out before a tap', () => {
     const html = renderToStaticMarkup(createElement(NoteDetails, { note: NOTE, preview: PREVIEW }));
     for (const part of ['game', 'Check level 2.', 'electron ./game', 'Level two', 'fix-game', 'abc1234', 'pnpm install', '.claude/settings.json', 'not brought into the checkout']) expect(html).toContain(part);
+  });
+
+  it('says when files will arrive as LFS pointers, and why a later merge can be refused', () => {
+    const html = renderToStaticMarkup(createElement(NoteDetails, { note: NOTE, preview: { ...PREVIEW, lfs: ['art/hero.png'] } }));
+    for (const part of ['art/hero.png', 'arrive as pointers', 'git lfs pull', 'merging main there is refused']) expect(html).toContain(part);
+    expect(renderToStaticMarkup(createElement(NoteDetails, { note: NOTE, preview: PREVIEW }))).not.toContain('pointers');
   });
 
   it('cannot run before it knows what it would run, and counts as something that needs you', () => {
