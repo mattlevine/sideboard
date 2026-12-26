@@ -15,7 +15,7 @@ import { snapshotLocked, type TakeOptions } from './snapshot.js';
 import { diffTrees, EMPTY_TREE, lsTree, substitutePaths } from './tree-ops.js';
 import { dropRef, readRef, REFS, setRef, withStore } from './store.js';
 import {
-  branchConflict, divergence, fallbackBase, isAncestor, isCleanAtHead, missingCommit, peerBranchFor, readHeldRecord, restoreTokens, sameState, saveCopy,
+  branchConflict, divergence, fallbackBase, isAncestor, isCleanAtHead, keepUndoFull, missingCommit, peerBranchFor, readHeldRecord, restoreKept, restoreTokens, sameState, saveCopy,
   stateProblem, unchangedFrom, forkTree, heldByHeadMove, treeOf, wholeTarget, withoutHeld, writeHeldRecord, type Snap,
   keptItems, partitionDismissed, readDismissed, readPeerKept, stillKept, withoutPeerKept, writeDismissed, writePeerKept, type KeptItem,
 } from './apply-parts.js';
@@ -402,6 +402,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
       writeDismissed(opts.storePath, out.stillDismissed);
     }
     const restored = await restoreTokens(store, mine, target);
+    if (which === 'undo') await restoreKept(store, incoming, target);
     for (const p of restored.conflicts) conflicts.push({ path: p, savedAs: await saveCopy(co, store, restored.theirs, p, peer) });
 
     // The previous undo copy is kept until this apply is through, so a failed one does not cost it. The same snapshot
@@ -415,7 +416,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
       const last = post ? await readSnapshot(store, post).catch(() => null) : null;
       workSince = !last || !sameState(last, mine);
     }
-    if (which === 'incoming' && !repeat) await setRef(store, REFS.undo, mine.id);
+    if (which === 'incoming' && !repeat) await keepUndoFull(store, mine, before).then(() => setRef(store, REFS.undo, mine.id));
     const done: InstallResult = await install({
       co,
       store,
