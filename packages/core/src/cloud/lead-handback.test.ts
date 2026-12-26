@@ -152,6 +152,31 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     expect(readThread(t.chat.id)!.messages).toHaveLength(messages);
   });
 
+  it('takes it again, after it came back, in the same cloud workspace with what the Mac has now', async () => {
+    const t = await takenOver();
+    appendFileSync(t.cloudSession, line('a cloud turn'));
+    writeFileSync(join(t.cloud, 'new-there.txt'), 'by the cloud\n');
+    await t.back.offer(t.job);
+    expect(t.lead.record(t.workspaceId)).toMatchObject({ leader: 'mac', epoch: 3 });
+
+    // The Mac works on, and drops with a turn running.
+    writeFileSync(join(t.checkout, 'new-there.txt'), 'by the cloud\nthen the Mac\n');
+    appendFileSync(t.macSession, line('a Mac turn'));
+    updateThread(t.chat.id, { status: 'running' });
+    await t.env.pass();
+    t.lead.hear({ type: 'lead-beat', boot: 'b', seq: 2, workspaces: [{ id: t.workspaceId, running: [t.chat.id], armed: 3 }] });
+    t.lead.tick(6 * 60_000, true);
+    await until(() => t.lead.record(t.workspaceId)?.continued === true, 60_000, 'the second takeover');
+
+    expect(t.lead.record(t.workspaceId)!.target).toBe(t.target);
+    expect(stack.host.machines.all()).toHaveLength(1);
+    expect(stack.host.machines.byWorkspace(t.target)!.returned).toBeUndefined();
+    expect(readFileSync(join(t.cloud, 'new-there.txt'), 'utf8')).toBe('by the cloud\nthen the Mac\n');
+    expect(readFileSync(t.cloudSession, 'utf8')).toContain('a Mac turn');
+    const told = () => t.pool.hostFor(t.target)!.store.messages(t.chat.id).filter((m) => m.text === CONTINUE_PROMPT).length;
+    await until(() => told() === 2, 20_000, 'told to go on again');
+  });
+
   it('moves nothing while the cloud is working, unless the person asks; then queued messages come along', async () => {
     const t = await takenOver();
     const send = (opId: string, text: string) => {
