@@ -29,7 +29,7 @@ describe('ensureWorktreeSideboardIgnored', () => {
     ).stdout.trim();
     const exclude = readFileSync(join(gitDir, 'info', 'exclude'), 'utf8');
     expect(exclude.match(/^\.sideboard\/$/gm)?.length).toBe(1);
-    expect(exclude.match(/^\.context\/$/gm)?.length).toBe(1);
+    expect(exclude.match(/^\/\.context\/$/gm)?.length).toBe(1);
 
     writeFileSync(join(dir, '.sideboard', 'settings.toml'), 'setup = "changed"\n');
     writeFileSync(join(dir, '.sideboard', 'plan.md'), '# local\n');
@@ -64,7 +64,11 @@ describe('ensureWorktreeSideboardIgnored', () => {
     }
 
     const shared = readFileSync(join(dir, '.git', 'info', 'exclude'), 'utf8');
-    expect(shared.match(/^\.context\/$/gm)?.length).toBe(1);
+    expect(shared.match(/^\/\.context\/$/gm)?.length).toBe(1);
+    // A nested folder of that name is the repo's own.
+    mkdirSync(join(two, 'docs', '.context'), { recursive: true });
+    writeFileSync(join(two, 'docs', '.context', 'note.md'), 'theirs\n');
+    expect((await execa('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: two })).stdout).toContain('docs/.context/note.md');
     // A new settings file in the project folder is still the person's to commit.
     expect(shared).not.toContain('.sideboard/');
   });
@@ -84,6 +88,6 @@ describe('ensureWorktreeSideboardIgnored', () => {
     await ensureWorktreeSideboardIgnored(dir);
     const exclude = readFileSync(excludePath, 'utf8');
     expect(exclude.match(/^\.sideboard\/$/gm)?.length).toBe(1);
-    expect(exclude.match(/^\.context\/$/gm)?.length).toBe(1);
+    expect(exclude.match(/^\/\.context\/$/gm)?.length).toBe(1);
   });
 });

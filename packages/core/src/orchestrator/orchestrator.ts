@@ -69,7 +69,7 @@ import {
 } from '../store/run-log.js';
 import {
   cleanupOrphanWorktrees,
-  findOrphanWorktrees,
+  findOrphanWorktrees, tidyHeldRepos,
   shouldRunWorktreeCleanup,
 } from '../git/orphan-cleanup.js';
 import {
@@ -573,7 +573,7 @@ export class Orchestrator {
   /** Surface (and, when enabled, clean up) worktrees git knows about but no thread owns. */
   private async reconcileOrphans(repoPaths: string[]): Promise<void> {
     try {
-      const orphans = await findOrphanWorktrees(repoPaths);
+      const [orphans] = await Promise.all([findOrphanWorktrees(repoPaths), tidyHeldRepos(repoPaths)]);
       if (orphans.length) {
         this.emit({
           type: 'orphan_worktrees',

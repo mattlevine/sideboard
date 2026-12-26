@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { tidyHeld } from './held-files.js';
 import { listWorktrees, removeWorktree } from './worktree.js';
 import { listThreads } from '../store/thread-store.js';
 import { sideboardWorkspacesDir, worktreesRoot } from '../store/paths.js';
@@ -20,6 +21,11 @@ function isSideboardWorktreePath(path: string): boolean {
     path.includes('/.sideboard/worktrees/') ||
     path.includes('/sideboard/workspaces/')
   );
+}
+
+/** At startup, for repos that may get no turn: drop stale held-file ignores, and undo v0.1.399's per-worktree config. */
+export async function tidyHeldRepos(repoPaths: string[]): Promise<void> {
+  for (const path of repoPaths) await tidyHeld(path);
 }
 
 /** Discover Sideboard worktrees on disk with no matching thread record. */

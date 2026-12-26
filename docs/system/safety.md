@@ -20,7 +20,7 @@ What stays:
 - **Land and purge stay person-only** (Human-only, above).
 - **Pull requests target origin, never upstream.**
 - **No secrets in commands or files** (Secrets, below).
-- **Sideboard's scratch stays out of commits.** `.context/` (attachments, CLI dumps, job logs, caches) goes in the repo's shared `info/exclude`, the only one git reads, so it holds in every worktree (`git/worktree-exclude.ts`). `.sideboard/` is not ignored there: it would hide a new `settings.toml` in the project folder.
+- **Sideboard's scratch stays out of commits.** The root `/.context/` (attachments, CLI dumps, job logs, caches) goes in the repo's shared `info/exclude`, the only one git reads, so it holds in every worktree (`git/worktree-exclude.ts`, at create, setup, commit and turn start). `.sideboard/` has no such guarantee: it is added only when Sideboard commits, sets up or adopts the project folder itself, and from then on the shared file ignores it in every worktree. Until then a new file under `.sideboard/` shows as untracked and a commit of everything takes it.
 - **Needs you still shows real questions:** an agent's `ask_user` and plan approval.
 
 ## Agents and remotes
