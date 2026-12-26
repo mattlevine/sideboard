@@ -1,4 +1,4 @@
-import { cloudLink } from '../cloud/cloud-led.js';
+import { cloudLink, refuseCloudAttachments } from '../cloud/cloud-led.js';
 import { expandCanonicalGitRequest } from '../git/agent-git-actions.js';
 import type { GitForge } from '../git/remote-forge.js';
 import {
@@ -256,6 +256,7 @@ export async function enqueueThreadSend(
       explicit !== undefined
         ? { attachments: current.attachments, consumed: explicit }
         : consumeComposerAttachments(current);
+    refuseCloudAttachments(current.id, consumed.consumed); // before anything is taken: the chips and the text stay
     const inFlightEarly =
       host.activeTurns.has(thread.id) ||
       host.startingTurns.has(thread.id) ||

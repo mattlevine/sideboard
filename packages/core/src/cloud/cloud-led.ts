@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readThread, updateThread } from '../store/thread-store.js';
 import { agentMayRead, type AskedBy } from './asked-by.js';
@@ -22,6 +22,10 @@ export type CloudLink = {
   nextBy?: AskedBy;
   /** Stop was pressed and the workspace has not taken it. */
   stopAsked?: boolean;
+  /** Plan mode as the cloud last said it: the composer follows a change there, and a send carries the composer's. */
+  plan?: boolean;
+  /** This Mac has not made the chat's worktree yet: where it goes, and the cloud's branch (cloud-led-worktree.ts). */
+  pending?: { worktreePath: string; branch: string };
 };
 
 const file = () => join(macCloudDir(), 'led-chats.json');
@@ -67,6 +71,16 @@ export function unlinkCloudChat(threadId: string): void {
   save(links);
 }
 
+/** A cloud chat's worktree that is made only when it is needed: not there yet is not missing. */
+export function awaitsWorktree(worktreePath: string): boolean {
+  return Object.values(cloudLinks()).some((link) => link.pending?.worktreePath === worktreePath);
+}
+
+/** The chat's folder is gone, rather than never made. */
+export function missingWorktree(thread: { worktreePath: string }): boolean {
+  return !existsSync(thread.worktreePath) && !awaitsWorktree(thread.worktreePath);
+}
+
 /** An outside assistant's cloud chat (or one of unknown origin): no agent reads it, writes to it or stops it. */
 export function hiddenFromAgents(threadId: string): boolean {
   const link = cloudLink(threadId);
@@ -74,6 +88,14 @@ export function hiddenFromAgents(threadId: string): boolean {
 }
 
 export const HIDDEN_FROM_AGENTS = 'An outside assistant started that chat in your cloud, or who did is unknown, so agents cannot read it, write to it or stop it. The person can, on this Mac.';
+
+/** A file on this Mac never reaches a cloud turn, so adding one is refused rather than left out of the send. */
+export function refuseCloudAttachments<T extends readonly unknown[] | undefined>(threadId: string, attachments: T): T {
+  if (attachments?.length && cloudLink(threadId)) {
+    throw new Error('This chat runs in your cloud, which cannot take attachments yet. Put the text in the message, or commit and push the file.');
+  }
+  return attachments;
+}
 
 export type CloudTurnRunner = {
   send(threadId: string, link: CloudLink, text: string, askedBy: AskedBy): Promise<void>;

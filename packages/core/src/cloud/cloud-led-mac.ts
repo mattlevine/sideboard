@@ -8,6 +8,7 @@ import { replayOutbox } from './client/client-outbox.js';
 import { readWorkspacePage } from './client/queue-client.js';
 import { adoptCloudWorkspaces, type AdoptDeps } from './cloud-led-adopt.js';
 import { cloudLinks, patchCloudLink, setCloudTurnRunner, unlinkCloudChat, type CloudLink } from './cloud-led.js';
+import { buildCloudWorktree } from './cloud-led-worktree.js';
 
 /**
  * The owner Mac's half of a cloud-run chat (docs/system/self-hosted-cloud.md
@@ -47,6 +48,12 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
     }
     const latest = readThread(threadId);
     if (!latest) return false;
+    const plan = rowChat(client, link)?.planMode;
+    if (typeof plan === 'boolean' && plan !== link.plan) {
+      patchCloudLink(threadId, { plan });
+      updateThread(threadId, { planMode: plan });
+      latest.planMode = plan;
+    }
     let next: ThreadMessage[] = [...latest.messages.slice(0, from), ...messages];
     // What the person sent that the cloud still has queued is not in its transcript yet.
     if (rowChat(client, link)?.queued) next = [...next, ...latest.messages.slice(next.length).filter((m) => m.role === 'user')];
@@ -72,7 +79,9 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
           return;
         }
       }
-      const done = await workspaceOp(client, link.workspaceId, 'send', { chatId: link.chatId, text, askedBy });
+      // The composer's Plan mode goes with the person's own message: a plan asked for here is not acted on there.
+      const planMode = askedBy === 'person' ? readThread(threadId)?.planMode : undefined;
+      const done = await workspaceOp(client, link.workspaceId, 'send', { chatId: link.chatId, text, askedBy, ...(planMode === undefined ? {} : { planMode }) });
       seen.delete(threadId);
       if (done.view === 'applied') return void updateThread(threadId, { status: 'running', lastError: null });
       if (done.view === 'queued' || done.view === 'sending') return void updateThread(threadId, { status: 'idle', lastError: 'Not delivered yet. It goes when your cloud is reachable.' });
@@ -107,7 +116,12 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
       const row = client.state.rows?.[link.workspaceId];
       if (!row) continue;
       if (row.lifecycle === 'archived') {
-        // The cloud's copy is gone: what is here goes on as a chat of this Mac.
+        // The cloud's copy is gone: this Mac leads it now, so it needs the worktree. Not made: tried again later.
+        if (Date.now() - (failed.get(threadId) ?? 0) < RESEND_AFTER_MS) continue;
+        if (!(await buildCloudWorktree(threadId).then(() => true, () => false))) {
+          failed.set(threadId, Date.now());
+          continue;
+        }
         unlinkCloudChat(threadId);
         updateThread(threadId, { status: 'idle' });
         continue;

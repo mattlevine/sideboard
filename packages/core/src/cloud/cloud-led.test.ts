@@ -6,7 +6,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { asPerson } from '../store/person-turn.js';
-import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
+import { createEmptyThread, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { askedByAgent } from './cloud-asker.js';
 import { askedCreate, chatStartedBy } from './asked-by.js';
@@ -61,17 +61,20 @@ describe('C2: a cloud turn in the Mac’s chat', { timeout: 120_000 }, () => {
     await until(() => m.host.connected, 5000, 'connected');
 
     const made: string[] = [];
-    const record = (title: string): Thread => {
+    /** Chats made with no worktree (the workspace was there before this Mac first looked). */
+    const waiting = new Set<string>();
+    const record = (title: string, later = false): Thread => {
       const worktreePath = join(dir, 'worktrees', String(made.length));
-      mkdirSync(worktreePath, { recursive: true });
+      if (!later) mkdirSync(worktreePath, { recursive: true });
       const thread = createEmptyThread({ title, sourceType: 'branch', sourceRef: 'main', branchName: `cloud/${made.length}`, worktreePath, repoPath: join(dir, 'repo'), agent: 'claude' });
       writeThread(thread);
       made.push(thread.id);
+      if (later) waiting.add(thread.id);
       return thread;
     };
     const adopt: AdoptDeps = {
       projects: async () => [{ repoPath: join(dir, 'repo'), repo: 'Owner/App' }],
-      create: async ({ title }) => record(title),
+      create: async ({ title, later }) => record(title, later),
       tab: ({ title }) => record(title),
     };
     const led = macCloudLed({ client: () => mac, adopt });
@@ -90,7 +93,7 @@ describe('C2: a cloud turn in the Mac’s chat', { timeout: 120_000 }, () => {
     const chat = (id: string) => readThread(id)!;
     const said = (id: string) => chat(id).messages.filter((msg) => msg.role === 'user').map((msg) => msg.text);
     const sends = () => stack!.host.journal.all().filter((e) => e.kind === 'send').map((e) => e.body.askedBy);
-    return { mac, m, started, led, made, pass, start, chat, said, sends };
+    return { mac, m, ws, spawner, started, led, made, waiting, pass, start, chat, said, sends };
   }
 
   it('shows the running turn in the chat, takes a message, and stops it', async () => {
@@ -113,6 +116,42 @@ describe('C2: a cloud turn in the Mac’s chat', { timeout: 120_000 }, () => {
     expect(t.said(id)).toEqual(['build it', 'now the tests']);
     t.started[1]!.finish();
     await eventually(async () => (await t.pass(), t.chat(id).status === 'idle'), 'finished');
+  });
+
+  it('makes only the chat for a workspace that was there first, and the worktree too for a later one', async () => {
+    const t = await setup();
+    const old = await t.start('c', 'from before', 'person');
+    expect(t.waiting.has(old)).toBe(true);
+    expect(cloudLink(old)!.pending).toEqual({ worktreePath: t.chat(old).worktreePath, branch: expect.any(String) });
+    // A second chat there waits for the same folder.
+    const tab = await t.start('d', 'another', 'person');
+    expect(cloudLink(tab)!.pending).toEqual(cloudLink(old)!.pending);
+
+    const next = await t.ws.machine({ project: '/app', repo: 'owner/app', agent: 'claude', spawner: t.spawner });
+    next.start();
+    await until(() => next.host.connected, 5000, 'connected');
+    expect((await workspaceOp(t.mac, next.workspaceId, 'send', { chatId: 'later', text: 'new work', askedBy: 'person' })).view).toBe('applied');
+    let added = '';
+    await eventually(async () => (await t.pass(), Boolean((added = t.made.find((id) => cloudLink(id)?.chatId === 'later') ?? ''))), 'the later chat');
+    expect(t.waiting.has(added)).toBe(false);
+    expect(cloudLink(added)!.pending).toBeUndefined();
+  });
+
+  it('keeps Plan mode the same on both sides', async () => {
+    const t = await setup();
+    const id = await t.start('c', 'build it', 'person');
+    await until(() => t.started.length === 1, 15_000, 'turn');
+    t.started[0]!.finish();
+    await eventually(async () => (await t.pass(), t.chat(id).status === 'idle'), 'finished');
+    const planned = () => t.mac.state.rows![t.m.workspaceId]!.chats.c!.planMode;
+
+    updateThread(id, { planMode: true });
+    await asPerson(() => getOrchestrator().send(id, 'how would you test it?'));
+    await eventually(async () => (await t.pass(), planned() === true), 'planning there');
+    expect(t.chat(id).planMode).toBe(true);
+    // Turned off from another device: the composer follows, and does not turn it back on.
+    await workspaceOp(t.mac, t.m.workspaceId, 'send', { chatId: 'c', text: 'go', askedBy: 'person', planMode: false });
+    await eventually(async () => (await t.pass(), planned() === false && t.chat(id).planMode === false), 'acting');
   });
 
   it('answers the turn’s question from the chat instead of taking it back', async () => {

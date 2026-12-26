@@ -1459,7 +1459,7 @@ export function App() {
                     ];
                     await window.sideboard.setAttachments(selected.id, next);
                     void refresh();
-                  })();
+                  })().catch((err) => window.alert(err instanceof Error ? err.message : String(err)));
                 }}
                 onOpenPr={openPrPage} wakeOnGithubEdgesAllowed={wakeOnGithubEdgesAllowed}
               />

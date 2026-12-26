@@ -3,7 +3,6 @@ import { lastAgentReply } from '../threads/injected-notices.js';
 import { threadTaskState, type TurnResult } from './task-state.js';
 import { lastActivityAtForWait } from '../mcp/wait-for-turn.js';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { pushTurnStderr, summarizeTurnStderr, formatTurnExitError, fallbackTurnFailDetail, formatAgentErrorContinuePrompt, looksLikeAgentFailureMessage, nextCrashContinueCount, shouldFeedErrorBackToAgent, turnFailChatText } from '../agents/error-detail.js';
 import { spawnAgentTurn, type SpawnTurnHandle } from '../agents/spawn.js';
 import type { AgentTurnInput } from '../agents/turn-input.js';
@@ -115,7 +114,7 @@ import {
 } from '../store/thread-store.js';
 import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
 import { personQueued, takePersonSend } from '../store/person-turn.js';
-import { cloudLink, sendToCloud, stopInCloud } from '../cloud/cloud-led.js';
+import { cloudLink, missingWorktree, refuseCloudAttachments, sendToCloud, stopInCloud } from '../cloud/cloud-led.js';
 
 import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock } from './agent-block.js';
 import {
@@ -491,7 +490,7 @@ export class Orchestrator {
       this.lightReconcileAt.set(repoPath, Date.now());
       for (const thread of listThreads()) {
         if (isGlobalThread(thread) || thread.repoPath !== repoPath) continue;
-        if (!existsSync(thread.worktreePath)) {
+        if (missingWorktree(thread)) {
           setStatus(thread.id, 'broken', 'Worktree missing on disk');
           this.emit({ type: 'status_changed', threadId: thread.id, status: 'broken' });
         }
@@ -526,7 +525,7 @@ export class Orchestrator {
         }
         continue;
       }
-      if (!existsSync(thread.worktreePath)) {
+      if (missingWorktree(thread)) {
         setStatus(thread.id, 'broken', 'Worktree missing on disk');
         this.emit({ type: 'status_changed', threadId: thread.id, status: 'broken' });
         continue;
@@ -3184,11 +3183,9 @@ export class Orchestrator {
     return this.requireThread(thread.id);
   }
 
-  setAttachments(
-    threadRef: string,
-    attachments: Thread['attachments'],
-  ): Thread {
-    return updateThread(this.requireThread(threadRef).id, { attachments });
+  setAttachments(threadRef: string, attachments: Thread['attachments']): Thread {
+    const { id } = this.requireThread(threadRef);
+    return updateThread(id, { attachments: refuseCloudAttachments(id, attachments) });
   }
 
   /**
@@ -3204,6 +3201,7 @@ export class Orchestrator {
     },
   ): ThreadAttachment[] {
     const thread = this.requireThread(threadRef);
+    refuseCloudAttachments(thread.id, [opts]); // before a file is copied anywhere
     const fromAbs = stageAbsolutePathsAsAttachments(
       thread.worktreePath,
       opts.absolutePaths ?? [],
@@ -3322,7 +3320,7 @@ export class Orchestrator {
       this.emit({ type: 'status_changed', threadId: restored.id, status: restored.status });
       return restored;
     }
-    if (!existsSync(thread.worktreePath)) {
+    if (missingWorktree(thread)) {
       if (isCowboyThread(thread) || isPrimaryCheckoutThread(thread)) {
         throw new Error(
           `Cowboy checkout missing: ${thread.worktreePath}. Re-add the project folder, then restore.`,

@@ -66,6 +66,8 @@ export interface RemoteAccountIpc {
   getCloudMirror(): Promise<import('../cloud/mac-mirror-wiring.js').CloudMirrorView | null>;
   /** Start copying (after the notice), stop and delete the copy, or keep a project on this Mac. */
   setCloudMirror(change: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }): Promise<import('../cloud/mac-mirror-wiring.js').CloudMirrorView | null>;
+  /** C2: the person has this chat open. Null for a chat of this Mac; for a cloud chat, its worktree is started if it waits. */
+  openCloudChat(threadId: string): Promise<import('../cloud/cloud-led-worktree.js').CloudChatOpen>;
   /** Where: Cloud (§9.4): a workspace on the cloud host from a pushed branch. Only the project, repo, branch and title leave this Mac. */
   createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string; prompt?: string; agent?: string; acpHarness?: string | null; attachments?: number; autonomy?: 'default' | 'full'; planMode?: boolean }): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }>;
   /** The titles, documents and notes a cloud chat showed, read from the chat (§26.1). */

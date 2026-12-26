@@ -158,6 +158,7 @@ import {
   EMPTY_THREAD_MESSAGES,
 } from '../lib/chat-search';
 import { largePasteBufferFromEvent } from '../lib/paste-attachment';
+import { CLOUD_NO_ATTACHMENTS, CloudChatStatus, useCloudChat } from './CloudChatStatus';
 import { isGlobalThread, isOrchestratorThread } from '../lib/global-workspace';
 import { workspaceChromeLabels } from '../lib/workspace-chrome';
 import {
@@ -1145,6 +1146,7 @@ export function ThreadPanel({
   // A pending send or a queued follow-up is not the agent thinking. An empty
   // row after Stop stays hidden, but live text and tool parts stay until the
   // stopped turn commits them.
+  const cloud = useCloudChat(thread.id, thread.updatedAt, thread.status);
   const showStreaming = shouldShowStreamingTurn({
     status: thread.status,
     liveOutput,
@@ -1653,7 +1655,12 @@ export function ThreadPanel({
     if (extra.length === 0) return;
     const latest = await window.sideboard.getThread(thread.id);
     const next = [...(latest?.attachments ?? thread.attachments ?? []), ...extra];
-    await window.sideboard.setAttachments(thread.id, next);
+    try {
+      await window.sideboard.setAttachments(thread.id, next);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : String(err)); // a cloud chat takes none
+      return;
+    }
     onRefresh();
     setComposerFocused(true);
   }
@@ -1666,6 +1673,7 @@ export function ThreadPanel({
 
   async function addAttachmentsFromPicker() {
     setPlusOpen(false);
+    if (cloud) return window.alert(CLOUD_NO_ATTACHMENTS);
     const files = await window.sideboard.pickFiles(thread.id);
     await appendAttachments(files);
   }
@@ -2521,6 +2529,7 @@ export function ThreadPanel({
             liveHasPresentPlan={liveHasPresentPlan}
             handlersRef={chatHandlersRef}
           />
+          <CloudChatStatus cloud={cloud} status={thread.status} />
           {showPlanCard && presentedPlan && (
             <div className="msg agent plan-at-end">
               <PlanApprovalCard
@@ -2830,6 +2839,8 @@ export function ThreadPanel({
                 }, 150);
               }}
               onPaste={(e) => {
+                // A cloud chat takes no files: long text stays in the box, and an image is refused, not dropped.
+                if (cloud && e.clipboardData.getData('text/plain')) return;
                 const buf = largePasteBufferFromEvent(e, attachments);
                 if (!buf) return;
                 void (async () => {
