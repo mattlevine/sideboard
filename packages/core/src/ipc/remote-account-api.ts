@@ -44,6 +44,10 @@ export interface RemoteAccountIpc {
   revokeCloudSignIn(service: SignInService, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
   /** S3, preview only: Settings → Cloud's MCP policy (servers, tool lists, marks, project modes), and one change to it. */
   getCloudMcpPolicy(): Promise<CloudMcpPolicyView | null>;
+  /** §23: share one server (its cloud sign-in if it has one), stop waiting for that sign-in, or dismiss the one-time notice. */
+  shareCloudMcp(serverId: string): Promise<void>;
+  skipCloudMcpSignIn(serverId: string): Promise<void>;
+  ackCloudMcpNotice(): Promise<void>;
   /** Applied only when `confirmed` names exactly what the change widens against the host's current policy version (checked in main). */
   setCloudMcpPolicy(change: CloudMcpPolicyChange, confirmed: PolicyConfirmation): Promise<{ ok: boolean; message: string; review?: true }>;
   /** Phones and Macs on the cloud host's client list, with Remove for a lost one. */

@@ -1,5 +1,5 @@
 import { app, ipcMain, Notification, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, isSignInService, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -22,6 +22,10 @@ function start(getWindow: () => BrowserWindow | null): void {
     openUrl: (url: string) => shell.openExternal(url),
     onChange: (status: MacCloudStatus) => {
       getWindow()?.webContents.send('cloud:changed', status);
+      // §23: told once, even if Needs you is never opened.
+      if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
+        new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();
+      }
       if (status.view.kind === 'approve' && !notified && Notification.isSupported()) {
         notified = true;
         new Notification({ title: 'Approve your cloud host', body: `Code ${status.view.code}. Approve it in Needs you if it matches deploy.` }).show();
@@ -37,6 +41,22 @@ function start(getWindow: () => BrowserWindow | null): void {
   setCloudChatAdopter((input) => agent!.assistants.adoptChat(input));
   setCloudChatLister(() => agent!.assistants.chats());
   void agent.start();
+}
+
+/** §23: the Mac's own Connect succeeded, so the cloud's sign-in starts at once. */
+export function shareConnectedMcpServer(id: string): void {
+  void agent?.mcp.connected(id).catch(() => undefined);
+}
+
+/** §23: a server turned back on signs in again for the cloud where it must. */
+export function shareEnabledMcpServer(id: string): void {
+  void agent?.mcp.turnedOn(id).catch(() => undefined);
+}
+
+/** §23: the This Mac only switch. On is stored before this returns; off first counts removals made elsewhere. */
+export function setCloudMcpMacOnly(id: string, macOnly: boolean): void {
+  if (agent) void agent.mcp.setMacOnly(id, macOnly).catch(() => undefined);
+  else setMcpServerMacOnly(id, macOnly);
 }
 
 export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): void {
@@ -79,6 +99,9 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('getCloudGithubApp', () => (agent ? agent.github.read().catch(() => null) : null));
   ipcMain.handle('createCloudGithubApp', (_e, owner: unknown) => (agent ? agent.github.create(typeof owner === 'string' ? owner : undefined) : none));
   ipcMain.handle('removeCloudGithubApp', (_e, owner: unknown) => (agent && typeof owner === 'string' ? agent.github.remove(owner) : none));
+  ipcMain.handle('shareCloudMcp', (_e, id: unknown) => void agent?.mcp.share(String(id)).catch(() => undefined));
+  ipcMain.handle('skipCloudMcpSignIn', (_e, id: unknown) => agent?.mcp.skip(String(id)));
+  ipcMain.handle('ackCloudMcpNotice', () => agent?.mcp.ackNotice());
   ipcMain.handle('getCloudMcpPolicy', () => (agent ? agent.mcpPolicy().catch(() => null) : null));
   // The agent checks `confirmed` against the host's current policy; a call without it is refused, never applied.
   ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown, confirmed: unknown) =>

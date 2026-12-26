@@ -5,6 +5,8 @@ export interface McpServersIpc {
   listMcpServers(): Promise<McpServerRecord[]>;
   saveMcpServer(input: McpServerInput): Promise<McpServerRecord[]>;
   setMcpServerEnabled(id: string, enabled: boolean): Promise<McpServerRecord[]>;
+  /** This Mac only: on keeps the server out of the person's cloud, and takes it back (self-hosted-cloud.md §23). */
+  setMcpServerMacOnly(id: string, macOnly: boolean): Promise<McpServerRecord[]>;
   removeMcpServer(id: string): Promise<McpServerRecord[]>;
   /** Start or connect, run `tools/list`, store the result. */
   testMcpServer(id: string): Promise<McpServerRecord[]>;
