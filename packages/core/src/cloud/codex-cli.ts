@@ -32,17 +32,32 @@ const homesDir = (): string => (existsSync('/dev/shm') ? '/dev/shm' : tmpdir());
 /** The homes this process has open, and what runs in them. */
 const open = new Map<string, Set<ChildProcess>>();
 
-/** The app is quitting: no job gets to remove its own home, so it happens here, now. */
+/**
+ * In a sign-in's home while no one else can hold its login: gone once the login
+ * is handed on. A login in a home without it may be the cloud host's, so it is
+ * never signed out from here.
+ */
+export const UNHELD_MARKER = 'unheld';
+const savedUnheld = (home: string): boolean => existsSync(join(home, UNHELD_MARKER)) && existsSync(join(home, 'auth.json'));
+
+/**
+ * The app is quitting: no job gets to remove its own home, so it happens here,
+ * now. A saved login nobody holds stays for the next start to sign out.
+ */
 export function removeOpenCodexHomes(): void {
   for (const [home, children] of open) {
     for (const child of children) killTree(child);
-    rmSync(home, { recursive: true, force: true });
+    if (!savedUnheld(home)) rmSync(home, { recursive: true, force: true });
   }
   open.clear();
 }
 
-/** Removes the homes of processes that are gone: one killed in the middle of a sign-in left its login there. */
-export function sweepCodexHomes(dir: string = homesDir()): void {
+/**
+ * Removes the homes of processes that are gone: one that quit or was killed in
+ * the middle of a sign-in left its login there. A login nobody holds is signed
+ * out first; the home goes whether or not that reached OpenAI.
+ */
+export async function sweepCodexHomes(cli: () => CodexCli, dir: string = homesDir()): Promise<void> {
   let names: string[] = [];
   try {
     names = readdirSync(dir);
@@ -54,10 +69,29 @@ export function sweepCodexHomes(dir: string = homesDir()): void {
     if (!pid) continue;
     try {
       process.kill(pid, 0);
+      continue;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ESRCH') rmSync(join(dir, name), { recursive: true, force: true });
+      if ((err as NodeJS.ErrnoException).code !== 'ESRCH') continue;
     }
+    const home = join(dir, name);
+    if (savedUnheld(home)) {
+      open.set(home, new Set()); // a quit now ends the sign-out, and keeps the home for next time
+      try {
+        const codex = cli();
+        await signOutAt(codex, home, jobEnv(codex, home), 60_000);
+      } catch {
+        // Removed all the same.
+      }
+      open.delete(home);
+    }
+    rmSync(home, { recursive: true, force: true });
   }
+}
+
+function jobEnv(cli: CodexCli, home: string): Record<string, string> {
+  const env: Record<string, string> = { HOME: home };
+  for (const name of INHERITED) if (process.env[name] !== undefined) env[name] = process.env[name]!;
+  return Object.assign(env, cli.env, { CODEX_HOME: home });
 }
 
 function withHome<T>(cli: CodexCli, auth: CodexAuth | null, job: (home: string, env: Record<string, string>) => Promise<T>): Promise<T> {
@@ -65,10 +99,7 @@ function withHome<T>(cli: CodexCli, auth: CodexAuth | null, job: (home: string, 
   open.set(home, new Set());
   writeFileSync(join(home, 'config.toml'), `cli_auth_credentials_store = "file"\n${cli.config ?? ''}`, { mode: 0o600 });
   if (auth) writeFileSync(join(home, 'auth.json'), JSON.stringify(auth), { mode: 0o600 });
-  const env: Record<string, string> = { HOME: home };
-  for (const name of INHERITED) if (process.env[name] !== undefined) env[name] = process.env[name]!;
-  Object.assign(env, cli.env, { CODEX_HOME: home });
-  return job(home, env).finally(() => {
+  return job(home, jobEnv(cli, home)).finally(() => {
     open.delete(home);
     rmSync(home, { recursive: true, force: true });
   });
@@ -208,6 +239,8 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 export function loginCodex(cli: CodexCli, login: CodexLogin): Promise<CodexLoginResult> {
   return withHome(cli, null, async (home, env) => {
     if (login.signal?.aborted) return { ok: false, reason: 'cancelled' };
+    const marker = join(home, UNHELD_MARKER);
+    writeFileSync(marker, '');
     const child = start(cli, login.mode === 'device' ? ['login', '--device-auth'] : ['login'], env, home);
     child.stdin!.end();
     let missing = false;
@@ -237,7 +270,9 @@ export function loginCodex(cli: CodexCli, login: CodexLogin): Promise<CodexLogin
       // The browser's approval may have saved a login before the kill: nobody will hold it.
       return auth ? { ok: false, reason, signedOut: await signOut() } : { ok: false, reason };
     }
+    rmSync(marker, { force: true }); // from here it may be held
     if (await login.use(auth).catch(() => false)) return { ok: true };
+    writeFileSync(marker, '');
     return { ok: false, reason: 'not-kept', signedOut: await signOut() };
   });
 }

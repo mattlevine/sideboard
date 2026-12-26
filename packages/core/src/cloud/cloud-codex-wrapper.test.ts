@@ -1,8 +1,10 @@
-import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseCodexAuth } from './codex-auth.js';
-import { loginCodex, logoutCodex, refreshCodexLogin, removeOpenCodexHomes, type CodexLogin } from './codex-cli.js';
+import { loginCodex, logoutCodex, refreshCodexLogin, removeOpenCodexHomes, sweepCodexHomes, UNHELD_MARKER, type CodexLogin } from './codex-cli.js';
 import { until } from './testing/cloud-stack.js';
 import { fakeCodex, fakeCodexAuth, type FakeCodex } from './testing/fake-codex.js';
 
@@ -72,6 +74,51 @@ describe('a codex that is a wrapper around the real program', { timeout: 20_000 
     const late = await signingIn('linger', { timeoutMs: 1000 });
     fake.set('logout', 'fail');
     expect(await late.running).toEqual({ ok: false, reason: 'failed', signedOut: false });
+  });
+
+  it('a saved login survives a quit, and the next start signs it out and removes it', async () => {
+    const { running } = await signingIn('linger');
+    const home = fake.home();
+    removeOpenCodexHomes();
+    expect([existsSync(join(home, 'auth.json')), existsSync(join(home, UNHELD_MARKER))]).toEqual([true, true]);
+    await running;
+  });
+
+  it('the sweep signs out a login nobody holds, removes it either way, and leaves one handed on signed in', async () => {
+    fake = fakeCodex({ wrapped: true });
+    const base = mkdtempSync(join(tmpdir(), 'cloud-sweep-'));
+    const gone = spawnSync(process.execPath, ['-e', '']).pid!;
+    /** What an app that quit or was killed left behind. */
+    const left = (name: string, n: number, unheld: boolean) => {
+      const home = join(base, `sb-codex-${gone}-${name}`);
+      mkdirSync(home);
+      writeFileSync(join(home, 'auth.json'), fakeCodexAuth(n));
+      if (unheld) writeFileSync(join(home, UNHELD_MARKER), '');
+      return home;
+    };
+    try {
+      const signedOut = left('unheld', 1, true);
+      const held = left('handed-on', 2, false);
+      await sweepCodexHomes(() => fake.cli, base);
+      expect(fake.calls()).toEqual(['logout fake-refresh-not-real-1']);
+      expect([existsSync(signedOut), existsSync(held)]).toEqual([false, false]);
+
+      fake.set('logout', 'fail');
+      const unreached = left('unreached', 3, true);
+      await sweepCodexHomes(() => fake.cli, base);
+      expect(fake.calls().at(-1)).toBe('logout fake-refresh-not-real-3');
+      expect(existsSync(unreached)).toBe(false);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('a login being handed on is not marked as nobody’s', async () => {
+    fake = fakeCodex({ wrapped: true });
+    let marked: boolean | null = null;
+    const use = async () => ((marked = existsSync(join(fake.home(), UNHELD_MARKER))), true);
+    expect(await loginCodex(fake.cli, { mode: 'browser', use })).toEqual({ ok: true });
+    expect(marked).toBe(false);
   });
 
   it('a refresh and a sign-out answer, and leave no process behind', async () => {

@@ -25,8 +25,8 @@ const STILL_LIVE = 'Signing the new sign-in out did not reach OpenAI: remove it 
  */
 export function macSignIns(client: () => CloudClient | null, changed: () => void, codex: () => CodexCli = () => ({ bin: resolveAgentExecutable('codex'), env: { HOME: homedir() } })) {
   let login: AbortController | null = null;
-  // A login left by a Sideboard that was killed in the middle of one.
-  sweepCodexHomes();
+  // A login left by a Sideboard that quit or was killed in the middle of one: signed out, then removed.
+  void sweepCodexHomes(codex).catch(() => {});
   const after = async (result: Promise<Answer>): Promise<Answer> => {
     const answer = await result;
     changed();
@@ -69,7 +69,7 @@ export function macSignIns(client: () => CloudClient | null, changed: () => void
       return { ok: false, message: result.signedOut === false ? `${said} ${STILL_LIVE}` : said };
     },
     cancelCodex: (): void => login?.abort(),
-    /** The app is quitting: a sign-in in progress leaves no file behind. */
+    /** The app is quitting: a sign-in in progress is ended. A login it already saved is signed out at the next start. */
     quit: (): void => {
       login?.abort();
       removeOpenCodexHomes();

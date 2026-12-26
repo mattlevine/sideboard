@@ -304,12 +304,12 @@ describe('cloud Codex runs on the ChatGPT sign-in', { timeout: 60_000 }, () => {
     expect(held()).toBeNull();
   });
 
-  it('only the homes of processes that are gone are swept', () => {
+  it('only the homes of processes that are gone are swept', async () => {
     const base = mkdtempSync(join(tmpdir(), 'cloud-sweep-'));
     dirs.push(base);
     const dead = spawnSync(process.execPath, ['-e', '']).pid!;
     for (const name of [`sb-codex-${dead}-gone`, `sb-codex-${process.pid}-mine`, `sb-codex-${process.ppid}-running`, 'sb-codex-other']) mkdirSync(join(base, name));
-    sweepCodexHomes(base);
+    await sweepCodexHomes(() => ({}), base);
     expect(readdirSync(base).sort()).toEqual([`sb-codex-${process.pid}-mine`, `sb-codex-${process.ppid}-running`, 'sb-codex-other'].sort());
   });
 
