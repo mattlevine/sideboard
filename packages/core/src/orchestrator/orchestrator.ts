@@ -1799,11 +1799,11 @@ export class Orchestrator {
 
   async startDev(
     threadRef: string,
-    scriptName?: string,
+    scriptName?: string, pinned?: RunScript, // `pinned` runs as given, not the worktree's (C5, cloud/mac-note-run.ts)
   ): Promise<{ port: number; scriptName: string; ports: number[] }> {
     const thread = this.requireThread(threadRef);
     this.assertNotGlobal(thread, 'Run script');
-    const scripts = listRunScripts(thread.worktreePath, thread.repoPath);
+    const scripts = pinned ? [pinned] : listRunScripts(thread.worktreePath, thread.repoPath);
     const resolvedName =
       scriptName ??
       scripts.find((s) => s.default === true)?.name ??
@@ -1816,7 +1816,7 @@ export class Orchestrator {
       );
     }
 
-    if (!this.shouldOwnRunScripts()) {
+    if (!pinned && !this.shouldOwnRunScripts()) {
       const result = await this.requestDesktopRunScript(thread, 'start', resolvedName);
       if (!result) {
         throw new Error('Desktop did not return a run script port.');
@@ -1913,7 +1913,7 @@ export class Orchestrator {
         thread.repoPath,
         thread.worktreePath,
         runOutput.push,
-        { scriptName: resolvedName, preferredPorts },
+        { scriptName: resolvedName, preferredPorts, pinned: scripts.find((s) => s.pinned) },
       );
     } catch (err) {
       runOutput.flush();
@@ -2318,7 +2318,7 @@ export class Orchestrator {
 
   async runSetup(
     threadRef: string,
-    opts?: { stampLastError?: boolean },
+    opts?: { stampLastError?: boolean; command?: string },
   ): Promise<{ exitCode: number | null; source?: string | null }> {
     const thread = this.requireThread(threadRef);
     this.assertNotGlobal(thread, 'Setup');
@@ -2361,7 +2361,7 @@ export class Orchestrator {
         thread.repoPath,
         thread.worktreePath,
         output.push,
-        { signal: abort.signal },
+        { signal: abort.signal, command: opts?.command },
       );
 
       if (!setup.ran) {

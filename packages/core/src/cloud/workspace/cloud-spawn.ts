@@ -5,8 +5,10 @@ import { getAdapter } from '../../agents/index.js';
 import { applyPromptCacheTtlEnv } from '../../agents/spawn.js';
 import { collectAgentTurn, type AgentTurnOutcome, type SpawnTurnHandle } from '../../agents/stream-turn.js';
 import type { AgentTurnInput } from '../../agents/turn-input.js';
-import type { AgentEvent, Thread } from '../../types/thread.js';
+import type { AgentEvent, MessagePart, Thread } from '../../types/thread.js';
 import type { PlaceEnvFiles } from '../env-files/place.js';
+import type { SetupRun } from './setup.js';
+import { setupCard } from './setup-card.js';
 import { normalizeParseResult } from '../../agents/message-parts.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { continuedProcess, laterToolIds } from './continued-process.js';
@@ -42,6 +44,8 @@ export type CloudSpawnDeps = {
   launched(chatId: string, launchId: string): void;
   /** C4: writes the launch's env files before the harness starts (env-files/place.ts). */
   placeEnvFiles?: PlaceEnvFiles | undefined;
+  /** C5: waits for the repo's setup; resolves with a failure this chat has not been shown (setup.ts). */
+  setup?: ((chatId: string, stopped: () => boolean) => Promise<SetupRun | null>) | undefined;
   launchEnded(launchId: string): void;
   /** The workspace host is stopping: nothing this turn does is written any more. */
   dead(): boolean;
@@ -78,10 +82,16 @@ export async function spawnCloudTurn(
   const settled = (done: Promise<AgentTurnOutcome>): SpawnTurnHandle => ({ pid: undefined, kill: () => {}, done });
   const nothing = (exitCode: number | null) => settled(Promise.resolve({ exitCode, sessionId: thread.sessionId, assistantText: '', parts: [], usage: null }));
   let proc: AgentProcess;
+  let card: MessagePart[] = [];
   let parseLine: (line: string) => AgentEvent | AgentEvent[] | null;
   try {
     // The first turn on a new volume waits for its clone.
     await deps.checkoutReady();
+    // C5: before the first turn, and again after a lockfile changed. A failure shows, and the turn runs anyway.
+    const failed = await deps.setup?.(thread.id, stopped);
+    if (deps.dead()) return settled(NEVER);
+    if (stopped()) return nothing(null);
+    if (failed) card = setupCard(failed, onEvent);
     const launch = await deps.launchEnv(thread.id);
     launchId = launch.launchId;
     deps.launched(thread.id, launch.launchId);
@@ -174,7 +184,8 @@ export async function spawnCloudTurn(
     clearTimeout(timer);
     if (deps.dead()) return NEVER;
     ended();
-    return finish(exitCode);
+    const outcome = await finish(exitCode);
+    return card.length ? { ...outcome, parts: [...card, ...outcome.parts] } : outcome;
   });
   return { pid: undefined, kill: () => proc.kill('SIGTERM'), done };
 }

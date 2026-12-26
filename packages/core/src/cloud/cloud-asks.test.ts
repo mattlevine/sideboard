@@ -300,11 +300,12 @@ describe('when nobody is there to answer', { timeout: 60_000 }, () => {
 });
 
 describe('Sideboard’s tools in a cloud turn', { timeout: 60_000 }, () => {
-  it('lists every one of the Mac’s, and the Mac-only ones say so', async () => {
+  it('lists every one of the Mac’s and the cloud’s note tool, and the Mac-only ones say so', async () => {
     const { m, send, turn } = await setup();
     await send('go');
     const agent = await turn(1);
-    expect((await agent.tools()).sort()).toEqual([...WORKTREE_MCP_TOOLS].sort());
+    // The Mac's, plus the one only a cloud turn has (C5): a note that waits for Run on the Mac.
+    expect((await agent.tools()).sort()).toEqual([...WORKTREE_MCP_TOOLS, 'leave_note_for_mac'].sort());
     for (const name of ['present_artifact', 'run_dev_script', 'notify_orchestrator', 'set_env', 'computer_use']) {
       expect(await agent.tool(name)).toMatchObject({ isError: true, text: expect.stringContaining(`${name} is Mac-only`) });
     }

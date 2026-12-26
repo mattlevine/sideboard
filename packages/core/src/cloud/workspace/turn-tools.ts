@@ -10,6 +10,7 @@ import type { AskDesk } from './ask-desk.js';
 import { ASK_HOLD_MS } from './ask-desk.js';
 import { withClaudeControl } from './claude-control.js';
 import { cloudDirective, cloudToolServer, type CloudToolsContext } from './cloud-tools.js';
+import type { CloudScripts } from './script-sides.js';
 import { cloudCanUseTool } from './turn-asks.js';
 
 /**
@@ -43,6 +44,10 @@ export type TurnToolsDeps = {
   /** The chat's record as it stands now. */
   thread(chatId: string): Thread | null;
   leavePlanMode(chatId: string): void;
+  /** C5: the run scripts by side, what a turn is told of them, and a note left for the Mac. */
+  scripts(): Promise<CloudScripts>;
+  briefing(): Promise<string>;
+  leaveNote(chatId: string, script: string, reason: string): Promise<string>;
 };
 
 async function body(req: IncomingMessage): Promise<unknown> {
@@ -118,9 +123,11 @@ export class CloudTurnTools implements TurnTools {
         this.deps.leavePlanMode(chatId);
       },
       buildsInThisTurn: !codex,
+      scripts: () => this.deps.scripts(),
+      leaveNote: (script, reason) => this.deps.leaveNote(chatId, script, reason),
     };
     this.launches.set(bearer, ctx);
-    const directive = cloudDirective(thread.agent);
+    const directive = [cloudDirective(thread.agent), await this.deps.briefing()].filter(Boolean).join('\n');
     const shared = { directive, close: () => void this.launches.delete(bearer) };
     if (codex) {
       const at = 'mcp_servers.sideboard';
