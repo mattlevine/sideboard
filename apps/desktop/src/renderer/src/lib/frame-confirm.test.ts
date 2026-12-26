@@ -113,8 +113,12 @@ describe('a card\u2019s chat message', () => {
     expect(shownMessageText('x'.repeat(9000))).toHaveLength(8000);
     expect(shownMessageText(7)).toBe('');
     // Lines of characters that draw as nothing are blank lines.
-    const blanks = ['\u3164', '\u2800', '\u115f', '\uffa0', '\ufe0f', '\u034f', '\u180e'];
+    const blanks = ['\u3164', '\u2800', '\u115f', '\uffa0', '\ufe0f', '\ufe0e', '\u200d', ' \u200d \ufe0f', '\u034f', '\u180e'];
     expect(shownMessageText(`a\n${blanks.join('\n').repeat(20)}\nb`)).toBe('a\n\nb');
+    expect(shownMessageText('\u200d\n\ufe0f')).toBe('');
+    // A family, a flag, and both ways of drawing a heart.
+    const emoji = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467} \u{1F3F3}\ufe0f\u200d\u{1F308} \u2764\ufe0f \u2764\ufe0e';
+    expect(shownMessageText(emoji)).toBe(emoji);
   });
 
   it('is dropped when its card goes away, sending nothing', async () => {
