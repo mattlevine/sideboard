@@ -18,6 +18,7 @@ import { releasableItems, slotOwnerOf } from './launch-release.js';
 import { signInRejected, withSignIn } from './host-sign-in.js';
 import { EVENT_KINDS, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
+import { killRan, oweKill, sendOwedKill } from './owed-kill.js';
 
 /**
  * The cloud host's side of workspace machines (docs/system/self-hosted-cloud.md
@@ -223,6 +224,7 @@ export class HostWorkspaces {
     const m = conn.machine;
     switch (msg.type) {
       case 'hello': {
+        sendOwedKill(host, conn); // before anything else, even a refusal: its agents may hold what was revoked
         if (msg.stackProtocol !== STACK_PROTOCOL) {
           this.refuse(conn, 'stack protocol mismatch', { theirs: Number(msg.stackProtocol) || 0 });
           conn.send({ type: 'error', message: 'stack protocol mismatch; upgrade' });
@@ -283,6 +285,8 @@ export class HostWorkspaces {
         p.resolve(msg as unknown as Record<string, unknown>);
         return;
       }
+      case 'launches-killed':
+        return killRan(host, m.workspaceId, msg.id);
       case 'sign-in-rejected':
         return signInRejected(host, m, msg.launchId);
       case 'launch-ended': {
@@ -467,11 +471,7 @@ export class HostWorkspaces {
     for (const row of this.host.machines.all()) {
       if (!row.machineId || !hit(row)) continue;
       this.host.router.bearers.endMachine(row.machineId, 'project keys revoked');
-      const conn = this.host.router.control(row.machineId);
-      if (conn) {
-        conn.send({ type: 'kill-launches', reason: 'a key this project uses was revoked' });
-        this.host.audit('launches-killed', { machine: row.machineId, workspace: row.workspaceId, reason: 'revoke' });
-      }
+      if (oweKill(this.host, row, 'a key this project uses was revoked')) this.host.audit('launches-killed', { machine: row.machineId, workspace: row.workspaceId, reason: 'revoke' });
     }
   }
 
@@ -479,11 +479,8 @@ export class HostWorkspaces {
   onLock(): number {
     const host = this.host;
     host.router.bearers.endAll('locked');
-    for (const id of host.router.connectedMachines()) {
-      const conn = host.router.control(id);
-      conn?.send({ type: 'kill-launches', reason: 'Lock my cloud' });
-      conn?.close('locked');
-    }
+    for (const row of host.machines.all()) if (row.machineId) oweKill(host, row, 'Lock my cloud');
+    for (const id of host.router.connectedMachines()) host.router.control(id)?.close('locked');
     const running = host.machines.all().filter((r) => r.state === 'started' || r.state === 'starting').length;
     void this.deps.stopAll?.('Lock my cloud').catch(() => 0);
     return running;

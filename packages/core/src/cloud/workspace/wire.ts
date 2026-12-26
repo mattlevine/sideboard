@@ -189,6 +189,7 @@ export type WorkspaceToHost =
   | { type: 'launch-ended'; launchId: string }
   /** SL2 (§22.3): the vendor refused the sign-in this launch carried. The host asks the person to sign in again. */
   | { type: 'sign-in-rejected'; launchId: string }
+  | { type: 'launches-killed'; id: string }
   | { type: 'reply'; id: string; body: Record<string, unknown> };
 
 /** Cloud host → workspace. */
@@ -202,7 +203,8 @@ export type HostToWorkspace =
   /** F2: the person's devices, as signed log entries. The workspace checks them itself (device-trust.ts). */
   | { type: 'devices'; bootstrap: string[]; entries: LogEntry[] }
   /** Revoke reached this machine: end every agent process now (§6.3, S2 check 14). */
-  | { type: 'kill-launches'; reason: string }
+  /** `id`: the workspace answers `launches-killed` with it, so the host knows the kill ran. */
+  | { type: 'kill-launches'; reason: string; id?: string }
   | { type: 'read'; id: string; what: 'row' | 'transcript' | 'freeze' | 'archive-page'; chatId?: string; before?: number; offset?: number }
   | { type: 'error'; message: string };
 

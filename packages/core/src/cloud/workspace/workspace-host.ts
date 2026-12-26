@@ -88,6 +88,8 @@ export class WorkspaceHost {
   /** Operations, and the runner calls they make, happen in the order they arrived. */
   private opChain: Promise<void> = Promise.resolve();
   private resumed = false;
+  /** The host's last kill order, while it runs: nothing new starts under it. */
+  private killing: Promise<void> = Promise.resolve();
   private readonly starting = new Map<string, () => void>();
   /** Set by archive's freeze, and at boot when the volume holds a frozen copy. */
   private archiving = false;
@@ -115,7 +117,10 @@ export class WorkspaceHost {
       get harness() {
         return opts.harness;
       },
-      checkoutReady: async () => void (await this.checkoutReady),
+      checkoutReady: async () => {
+        await this.killing;
+        await this.checkoutReady;
+      },
       githubTrust: () => waitForGithubTrust(opts.githubTrustDir, this.say),
       launchEnv: (chatId) => {
         // Archive froze this workspace: nothing more starts here.
@@ -235,7 +240,8 @@ export class WorkspaceHost {
         this.send({ type: 'ready' });
         this.reportIdle();
         if (!this.checkoutReady) {
-          this.checkoutReady = this.ensureCheckout();
+          // A kill owed from before this connection comes first: it would take the clone with it.
+          this.checkoutReady = this.killing.then(() => this.ensureCheckout());
           // C5: once the machine is built, before its first turn (a turn waits for it: cloud-spawn.ts).
           void this.checkoutReady.then(() => (this.archiving ? undefined : this.repo.setup.ensure()));
         }
@@ -268,9 +274,14 @@ export class WorkspaceHost {
       case 'devices':
         this.inOrder(() => this.devices.merge(msg.bootstrap, msg.entries));
         return;
-      case 'kill-launches':
-        void this.killLaunches(msg.reason);
+      case 'kill-launches': {
+        const { id } = msg;
+        this.killing = this.killLaunches(msg.reason).then(
+          () => void (id && this.send({ type: 'launches-killed', id })),
+          (err: Error) => this.say(`kill-launches: ${err.message}`), // unanswered: the host sends it again
+        );
         return;
+      }
       case 'read':
         this.onRead(msg);
         return;

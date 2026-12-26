@@ -199,6 +199,47 @@ describe('cloud Claude runs on the subscription sign-in', { timeout: 30_000 }, (
     expect(await asks(mac)).toMatchObject([{ reason: 'missing' }]);
   });
 
+  it('Revoke reaches a workspace that is away at that moment, at its next hello, even after a host restart', async () => {
+    const key = { id: 'env:/b:CODEX_API_KEY', project: '/b', name: 'CODEX_API_KEY', kind: 'env' as const, version: 1, value: 'sk-fake-not-real', cloudOnly: true, cloudOnlyConfirmed: true };
+    const mac = await start({ signIn: true, items: [key] });
+    const onClaude: Spawned[] = [];
+    const onCodex: Spawned[] = [];
+    const a = await machine(onClaude, { behavior: () => ({ hold: true }) });
+    const b = await machine(onCodex, { project: '/b', agent: 'codex', behavior: () => ({ hold: true }) });
+    await send(mac, a, onClaude, { running: true });
+    await send(mac, b, onCodex, { running: true });
+
+    const away = async (m: TestMachine) => {
+      stack.host.router.control(m.machineId)!.close('test');
+      await until(() => !stack.host.router.control(m.machineId), 5000, 'away');
+    };
+    await away(a);
+    await away(b);
+    const { version } = await state(mac);
+    expect((await revokeSecret(mac, signInItemId('claude'), version!)).state).toBe('revoked-on-host');
+    expect((await revokeSecret(mac, key.id, key.version)).state).toBe('revoked-on-host');
+    expect([onClaude[0]!.killed, onCodex[0]!.killed]).toEqual([false, false]);
+
+    const owed = () => [a, b].map((m) => stack.host.machines.byWorkspace(m.workspaceId)!.killOwed ?? null);
+    await until(() => onClaude[0]!.killed && onCodex[0]!.killed, 10_000, 'both launches ended on reconnect');
+    await until(() => owed().every((k) => k === null), 5000, 'kills answered');
+  });
+
+  it('a kill still owed is on disk, so a restarted host sends it', async () => {
+    const mac = await start({ signIn: true });
+    const spawned: Spawned[] = [];
+    const a = await machine(spawned, { behavior: () => ({ hold: true }) });
+    await send(mac, a, spawned, { running: true });
+    await a.host.stop();
+    const { version } = await state(mac);
+    await revokeSecret(mac, signInItemId('claude'), version!);
+    const owed = stack.host.machines.byWorkspace(a.workspaceId)!.killOwed;
+    expect(owed).toMatchObject({ reason: expect.stringContaining('revoked') });
+    mac.close();
+    await stack.startHost();
+    expect(stack.host.machines.byWorkspace(a.workspaceId)!.killOwed).toEqual(owed);
+  });
+
   it('a host restart keeps the sign-in, and Lock deletes it', async () => {
     const mac = await start({ signIn: true });
     mac.close();
