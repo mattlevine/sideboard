@@ -21,6 +21,8 @@ import { buildCloudWorktree } from './cloud-led-worktree.js';
 const RUNNING = new Set(['running', 'stopping']);
 /** A message the workspace has not taken is sent again, under the same id, this long after the last try. */
 const RESEND_AFTER_MS = 60_000;
+/** On a message taken back with "Don't send". */
+const CANCELLED = 'You chose not to send it.';
 
 export function macCloudLed(deps: { client: () => CloudClient | null; changed?: (() => void) | undefined; adopt?: AdoptDeps }) {
   /** What each chat's record was last brought up to date with. */
@@ -29,6 +31,7 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
   /** Messages being sent, and chats being stopped, right now. */
   const sending = new Set<string>();
   const stopping = new Set<string>();
+  const withdrawing = new Set<string>();
   let busy: Promise<void> | null = null;
 
   const open = (): CloudClient => {
@@ -105,8 +108,9 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
       setOutgoing(threadId, opId, { opId: again, answer: false });
       opId = again;
     }
-    // Stopped before it left: it never does.
+    // Stopped or taken back before it left: it never does.
     if (cloudLink(threadId)?.stop?.cancel.includes(opId)) return fail(threadId, opId, 'Stopped before it was delivered');
+    if (cloudLink(threadId)?.drop?.includes(opId)) return fail(threadId, opId, CANCELLED);
     // The composer's Plan mode goes with the person's own message: a plan asked for here is not acted on there.
     const planMode = person ? readThread(threadId)?.planMode : undefined;
     const done = await workspaceOp(client, link.workspaceId, 'send', { chatId: link.chatId, text: entry.text, askedBy: entry.askedBy, ...(planMode === undefined ? {} : { planMode }) }, { opId });
@@ -115,6 +119,8 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
       setOutgoing(threadId, opId, { state: 'sent' });
       return void updateThread(threadId, { status: 'running', lastError: null });
     }
+    // Cancelled while it was on its way, and reported: the send's own reply does not relabel it.
+    if (cloudLink(threadId)?.outgoing?.some((e) => e.opId === opId && e.state === 'failed')) return;
     if (done.view === 'queued' || done.view === 'sending') return wait(threadId, opId);
     throw new Error(done.reason ?? done.view);
   }
@@ -122,6 +128,43 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
   function wait(threadId: string, opId: string): void {
     setOutgoing(threadId, opId, { state: 'waiting' });
     updateThread(threadId, { status: 'idle', lastError: null });
+  }
+
+  /** Drop what has not left this Mac, saying `why`. Returns the ids the workspace must be asked about. */
+  function takeBack(client: CloudClient, threadId: string, ids: string[], why: string): string[] {
+    return ids.filter((opId) => {
+      const op = client.state.ops.find((o) => o.op.opId === opId);
+      if (!op) return true;
+      client.state.ops = client.state.ops.filter((o) => o !== op);
+      client.save();
+      if (op.transmitted || sending.has(opId)) return true;
+      fail(threadId, opId, why);
+      return false;
+    });
+  }
+
+  /**
+   * One pass at "Don't send". Only those messages: no turn is named, so the
+   * workspace takes them from its queue, or refuses them when they arrive.
+   */
+  async function withdraw(client: CloudClient, threadId: string, link: CloudLink): Promise<void> {
+    const asked = cloudLink(threadId)?.drop;
+    if (!asked?.length) return;
+    const remote = takeBack(client, threadId, asked, CANCELLED);
+    if (remote.length > 0) {
+      const done = await stopCloudTurn(client, link.workspaceId, link.chatId, '', { about: { sends: [], cancel: remote } });
+      if (done.view === 'unreachable') return;
+      seen.delete(threadId);
+      if (done.view === 'refused') updateThread(threadId, { lastError: `Your cloud did not cancel the message: ${done.reason}.` });
+      else {
+        const cancelled = new Set(Array.isArray(done.outcome?.cancelled) ? (done.outcome.cancelled as string[]) : []);
+        // Not cancelled: its turn took it first.
+        for (const opId of remote) if (cancelled.has(opId)) fail(threadId, opId, CANCELLED);
+        else setOutgoing(threadId, opId, { state: 'sent' });
+      }
+    }
+    const left = cloudLink(threadId)?.drop?.filter((id) => !asked.includes(id));
+    patchCloudLink(threadId, { drop: left?.length ? left : undefined });
   }
 
   /**
@@ -132,15 +175,7 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
     const asked = cloudLink(threadId)?.stop;
     if (!asked) return;
     // First, and before anything can reconnect and send it.
-    const remote = asked.cancel.filter((opId) => {
-      const op = client.state.ops.find((o) => o.op.opId === opId);
-      if (!op) return true;
-      client.state.ops = client.state.ops.filter((o) => o !== op);
-      client.save();
-      if (op.transmitted || sending.has(opId)) return true;
-      fail(threadId, opId, 'Stopped before it was delivered');
-      return false;
-    });
+    const remote = takeBack(client, threadId, asked.cancel, 'Stopped before it was delivered');
     await client.catchUp();
     const there = rowChat(client, link);
     const running = there?.turn && RUNNING.has(there.turn.state) ? there.turn.turnId : undefined;
@@ -197,6 +232,16 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
         stopping.delete(threadId);
       }
     },
+
+    async withdraw(threadId: string, link: CloudLink): Promise<void> {
+      if (withdrawing.has(threadId)) return;
+      withdrawing.add(threadId);
+      try {
+        await withdraw(open(), threadId, link);
+      } finally {
+        withdrawing.delete(threadId);
+      }
+    },
   };
   setCloudTurnRunner(runner);
 
@@ -204,8 +249,8 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
   function settle(client: CloudClient, threadId: string): void {
     for (const entry of cloudLink(threadId)?.outgoing ?? []) {
       if ((entry.state !== 'waiting' && entry.state !== 'sending') || sending.has(entry.opId)) continue;
-      // A cancelled one is the Stop's to report.
-      if (cloudLink(threadId)?.stop?.cancel.includes(entry.opId)) continue;
+      // A cancelled one is the Stop's, or "Don't send"'s, to report.
+      if (cloudLink(threadId)?.stop?.cancel.includes(entry.opId) || cloudLink(threadId)?.drop?.includes(entry.opId)) continue;
       const view = outboxStatus(client.state, entry.opId, client.now(), client.hostKey ?? client.state.pinnedHostKey);
       if (view === 'applied') setOutgoing(threadId, entry.opId, { state: 'sent' });
       else if (view === 'queued' || view === 'sending') {
@@ -221,8 +266,11 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
     const client = deps.client();
     if (!client?.role || client.hold) return;
     setCloudTurnRunner(runner);
-    // Stops first: what they cancel must not be among what is sent again.
-    for (const [threadId, link] of Object.entries(cloudLinks())) if (link.stop) await runner.stop(threadId, link).catch(() => undefined);
+    // Stops and cancels first: what they cancel must not be among what is sent again.
+    for (const [threadId, link] of Object.entries(cloudLinks())) {
+      if (link.drop) await runner.withdraw(threadId, link).catch(() => undefined);
+      if (link.stop) await runner.stop(threadId, link).catch(() => undefined);
+    }
     const due = (o: { op: { kind: string }; lastSentAt: number | null }) => (o.op.kind === 'send' || o.op.kind === 'answer') && client.now() - (o.lastSentAt ?? 0) >= RESEND_AFTER_MS;
     if (client.state.ops.some(due)) await replayOutbox(client).catch(() => undefined);
     for (const [threadId, link] of Object.entries(cloudLinks())) {

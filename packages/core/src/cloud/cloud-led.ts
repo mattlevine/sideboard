@@ -24,6 +24,8 @@ export type CloudLink = {
   nextBy?: AskedBy;
   /** Stop was pressed and the workspace has not taken it. */
   stop?: CloudStop | undefined;
+  /** "Don't send" was pressed on these messages and the workspace has not taken it. Apart from `stop`: no turn is named. */
+  drop?: string[] | undefined;
   /** What was typed here and the cloud's transcript does not hold yet (cloud-led-outgoing.ts). */
   outgoing?: CloudOutgoing[] | undefined;
   /** Plan mode as the cloud last said it: the composer follows a change there, and a send carries the composer's. */
@@ -117,6 +119,8 @@ export function refuseCloudAttachments<T extends readonly unknown[] | undefined>
 export type CloudTurnRunner = {
   send(threadId: string, link: CloudLink, entry: CloudOutgoing): Promise<void>;
   stop(threadId: string, link: CloudLink): Promise<void>;
+  /** Take back the messages in `drop`, leaving every other turn as it is. */
+  withdraw(threadId: string, link: CloudLink): Promise<void>;
 };
 
 let runner: CloudTurnRunner | null = null;
@@ -190,6 +194,16 @@ export async function retryCloudSend(threadId: string, opId: string): Promise<vo
 }
 
 const both = (a: string[] | undefined, b: string[]) => [...new Set([...(a ?? []), ...b])];
+
+/** "Don't send": one message that has not been delivered, never the chat's turn. Kept until the workspace takes it. */
+export function cancelCloudSend(threadId: string, opId: string): void {
+  const link = cloudLink(threadId);
+  if (!link?.outgoing?.some((e) => e.opId === opId && (e.state === 'sending' || e.state === 'waiting'))) return;
+  const drop = both(link.drop, [opId]);
+  patchCloudLink(threadId, { drop });
+  if (readThread(threadId)) updateThread(threadId, {});
+  void runner?.withdraw(threadId, { ...link, drop }).catch(() => undefined);
+}
 
 /** Stop on a cloud-run chat. Kept until the workspace takes it. */
 export function stopInCloud(threadId: string): void {

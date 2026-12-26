@@ -45,17 +45,18 @@ function PendingSend({ threadId, send }: { threadId: string; send: Pending }) {
     setBusy(true);
     void what().finally(() => setBusy(false));
   };
-  const settle = (how: 'retry' | 'discard') => act(() => window.sideboard.settleCloudSend(threadId, send.opId, how));
+  const settle = (how: 'retry' | 'discard' | 'cancel') => act(() => window.sideboard.settleCloudSend(threadId, send.opId, how));
   const short = send.text.length > 80 ? `${send.text.slice(0, 80)}…` : send.text;
   return (
     <div className={`cloud-chat-status send ${send.state}`} role="status">
       <span className="cloud-chat-status-text">
         {send.state === 'waiting' && `Not delivered yet: “${short}”. It goes when your cloud is reachable.`}
         {send.state === 'stopping' && `Stopping: “${short}”. Waiting for your cloud to confirm.`}
+        {send.state === 'cancelling' && `Cancelling: “${short}”. Waiting for your cloud to confirm.`}
         {send.state === 'failed' && `Not sent: “${short}”. ${send.why ?? ''}`}
       </span>
       {send.state === 'waiting' && (
-        <button type="button" disabled={busy} onClick={act(() => window.sideboard.stopThread(threadId))}>
+        <button type="button" disabled={busy} onClick={settle('cancel')}>
           Don’t send
         </button>
       )}

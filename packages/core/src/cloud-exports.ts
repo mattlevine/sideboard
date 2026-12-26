@@ -54,4 +54,4 @@ export type { SpritesApi } from './cloud/sprites/sprites-api.js';
 export type { CloudAssistantsView, CloudConsentAsk, CloudWriteAsk } from './cloud/client/assistants.js';
 export { setCloudChatAdopter, setCloudChatLister } from './cloud/cloud-adopt.js';
 export { openCloudChat } from './cloud/cloud-led-worktree.js';
-export { discardCloudSend, refusedInAgentShell, retryCloudSend } from './cloud/cloud-led.js';
+export { cancelCloudSend, discardCloudSend, refusedInAgentShell, retryCloudSend } from './cloud/cloud-led.js';

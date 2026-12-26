@@ -12,7 +12,8 @@ import type { Thread } from '../types/thread.js';
 import { askedByAgent } from './cloud-asker.js';
 import { askedCreate, chatStartedBy } from './asked-by.js';
 import { workspaceOp } from './client/client-flows.js';
-import { cloudLink, discardCloudSend, hiddenFromAgents, refusedInAgentShell, retryCloudSend } from './cloud-led.js';
+import { openCloudChat } from './cloud-led-worktree.js';
+import { cancelCloudSend, cloudLink, discardCloudSend, hiddenFromAgents, refusedInAgentShell, retryCloudSend } from './cloud-led.js';
 import type { AdoptDeps } from './cloud-led-adopt.js';
 import { macCloudLed } from './cloud-led-mac.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -216,6 +217,81 @@ describe('C2: a cloud turn in the Mac’s chat', { timeout: 120_000 }, () => {
     await eventually(async () => (await t.pass(), out(id).length === 0), 'in the transcript');
     expect(t.said(id)).toEqual(['build it', 'ship it']);
     t.started[1]!.finish();
+  });
+
+  /** A turn running in the cloud, and the chat showing it. */
+  async function running(t: Awaited<ReturnType<typeof setup>>) {
+    const id = await t.start('c', 'build it', 'person');
+    await until(() => t.started.length === 1, 15_000, 'turn');
+    await eventually(async () => (await t.pass(), t.chat(id).status === 'running'), 'shown running');
+    return id;
+  }
+
+  /** The turn is as it was, and nothing says the person stopped it. */
+  async function stillRunning(t: Awaited<ReturnType<typeof setup>>, id: string) {
+    await t.pass();
+    expect(t.m.host.runningTurns()).toBe(1);
+    expect(t.chat(id)).toMatchObject({ status: 'running' });
+    expect(t.chat(id).lastError ?? null).toBeNull();
+    expect(cloudLink(id)?.stop).toBeUndefined();
+  }
+
+  it('cancels an undelivered message with "Don\'t send" and leaves the running turn alone', async () => {
+    const t = await setup();
+    const id = await running(t);
+    t.mac.close();
+    await asPerson(() => getOrchestrator().send(id, 'and then this'));
+    await eventually(() => out(id)[0] === 'waiting', 'not delivered');
+
+    cancelCloudSend(id, cloudLink(id)!.outgoing![0]!.opId);
+    await eventually(() => out(id)[0] === 'failed', 'cancelled');
+    expect(openCloudChat(id)?.pending).toMatchObject([{ text: 'and then this', state: 'failed', why: 'You chose not to send it.' }]);
+    expect(t.mac.state.ops.filter((o) => o.op.kind === 'send')).toEqual([]);
+    await t.mac.connect();
+    await t.mac.resume();
+    await eventually(async () => (await t.pass(), cloudLink(id)?.drop === undefined), 'nothing left to cancel');
+    await stillRunning(t, id);
+    t.started[0]!.finish();
+    await eventually(async () => (await t.pass(), t.chat(id).status === 'idle'), 'finished');
+    expect(t.started).toHaveLength(1);
+    // Kept to retry or discard.
+    expect(t.said(id)).toEqual(['build it', 'and then this']);
+  });
+
+  it('takes a message that is still on its way out of the queue, not the turn before it', async () => {
+    const t = await setup();
+    const id = await running(t);
+    void asPerson(() => getOrchestrator().send(id, 'a follow-up'));
+    // Caught while it is being sent, before the workspace answers.
+    while (out(id)[0] !== 'sending') await new Promise((r) => setImmediate(r));
+    cancelCloudSend(id, cloudLink(id)!.outgoing![0]!.opId);
+    await eventually(async () => (await t.pass(), cloudLink(id)?.drop === undefined && out(id)[0] === 'failed'), 'cancelled');
+    await stillRunning(t, id);
+    expect(cloudLink(id)!.outgoing![0]!.why).toBe('You chose not to send it.');
+    t.started[0]!.finish();
+    await eventually(async () => (await t.pass(), t.chat(id).status === 'idle'), 'finished');
+    expect(t.started).toHaveLength(1);
+  });
+
+  it('cancels an answer typed offline and leaves the turn waiting for one', async () => {
+    const t = await setup();
+    const id = await running(t);
+    void t.started[0]!.tool('ask_user', QUESTION);
+    await eventually(async () => (await t.pass(), Object.values(t.mac.state.rows![t.m.workspaceId]!.asks).length === 1), 'asked');
+    t.mac.close();
+    await asPerson(() => getOrchestrator().send(id, 'Banana'));
+    await eventually(() => out(id)[0] === 'waiting', 'saved for later');
+
+    cancelCloudSend(id, cloudLink(id)!.outgoing![0]!.opId);
+    await eventually(() => out(id)[0] === 'failed', 'cancelled');
+    expect(t.mac.state.ops).toEqual([]);
+    await t.mac.connect();
+    await t.mac.resume();
+    await eventually(async () => (await t.pass(), cloudLink(id)?.drop === undefined), 'nothing left to cancel');
+    expect(t.m.host.runningTurns()).toBe(1);
+    expect(t.chat(id).lastError ?? null).toBeNull();
+    expect(Object.values(t.mac.state.rows![t.m.workspaceId]!.asks).filter((a) => !a.resolvedBy)).toHaveLength(1);
+    expect(t.sends()).toEqual(['person']);
   });
 
   it('keeps a message that could not be sent until the person discards it', async () => {

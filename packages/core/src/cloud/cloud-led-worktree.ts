@@ -84,7 +84,7 @@ export type CloudChatOpen = {
   worktree: 'ready' | 'making' | 'failed';
   why?: string;
   /** Messages typed here that the cloud does not have. */
-  pending?: { opId: string; text: string; state: 'waiting' | 'stopping' | 'failed'; why?: string | undefined }[];
+  pending?: { opId: string; text: string; state: 'waiting' | 'stopping' | 'cancelling' | 'failed'; why?: string | undefined }[];
 } | null;
 
 /** The person has this chat open: what the pane says about it, and its worktree started if it waits. Null for a chat of this Mac. */
@@ -93,8 +93,8 @@ export function openCloudChat(threadId: string): CloudChatOpen {
   if (!thread) return null;
   const link = cloudLink(threadId);
   const pending = (link?.outgoing ?? []).flatMap((e): NonNullable<NonNullable<CloudChatOpen>['pending']> => {
-    const state = e.state !== 'failed' && link?.stop?.cancel.includes(e.opId) ? 'stopping' : e.state;
-    return state === 'waiting' || state === 'stopping' || state === 'failed' ? [{ opId: e.opId, text: e.text, state, why: e.why }] : [];
+    const state = e.state === 'failed' ? e.state : link?.drop?.includes(e.opId) ? 'cancelling' : link?.stop?.cancel.includes(e.opId) ? 'stopping' : e.state;
+    return state === 'waiting' || state === 'stopping' || state === 'cancelling' || state === 'failed' ? [{ opId: e.opId, text: e.text, state, why: e.why }] : [];
   });
   const open = (found: NonNullable<CloudChatOpen>): CloudChatOpen => (pending.length > 0 ? { ...found, pending } : found);
   if (!awaitsWorktree(thread.worktreePath)) return cloudLink(threadId) ? open({ worktree: 'ready' }) : null;
