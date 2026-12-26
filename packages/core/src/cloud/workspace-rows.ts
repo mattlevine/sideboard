@@ -34,6 +34,8 @@ export type CloudRow = {
   /** Who asked for the workspace (§26.3). */
   startedBy?: AskedBy;
   machine: string | null;
+  /** The machine's id, when the registry has one. On Sprites it is the Sprite's name. */
+  machineId?: string;
   /** `archiving`: waiting for a device to keep the chat record; `archived`: the machine and volume are gone. */
   lifecycle: 'live' | 'archiving' | 'archived';
   setup: string | null;
@@ -129,6 +131,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       // A Stop took messages out of the queue.
       if (chatId && typeof b.queued === 'number') chatFor(row, chatId).queued = b.queued;
       if (typeof b.machine === 'string') row.machine = str(b.machine, 40);
+      if (typeof b.machineId === 'string' && b.machineId) row.machineId = str(b.machineId, 80);
       if (typeof b.repo === 'string' && b.repo) row.repo = str(b.repo);
       if (typeof b.branch === 'string' && b.branch) row.branch = str(b.branch);
       if (typeof b.harness === 'string' && b.harness) row.harness = str(b.harness, 40);

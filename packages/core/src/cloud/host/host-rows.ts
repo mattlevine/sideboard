@@ -40,6 +40,7 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
     if (reg.harness) row.harness = reg.harness;
     if (reg.askedBy) row.startedBy = reg.askedBy;
     row.machine = reg.state;
+    if (reg.machineId) row.machineId = reg.machineId;
     if (reg.state === 'archived') row.lifecycle = 'archived';
     else if (reg.archiving && row.lifecycle === 'live') row.lifecycle = 'archiving';
     const state = live.get(reg.workspaceId);

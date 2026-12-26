@@ -18,7 +18,9 @@ export function PhoneCloudNew({ relayUrl, sessionTokens, view }: { relayUrl: str
   const [text, setText] = useState('');
   const projects = view.mirror.projects ?? [];
   const starting = view.mirror.starting ?? [];
-  if (!view.deviceId || (!projects.length && !starting.length)) return null;
+  // A host from before C11 lists no projects: say what to do rather than show nothing.
+  const oldHost = view.mirror.oldHost === true;
+  if (!view.deviceId || (!projects.length && !starting.length && !oldHost)) return null;
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const chip = (key: string, label: string, on: boolean, pick: () => void) => (
     <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: on }} style={[local.chip, on && local.chipOn]} onPress={pick}>
@@ -41,6 +43,14 @@ export function PhoneCloudNew({ relayUrl, sessionTokens, view }: { relayUrl: str
             <Text style={styles.hint}>Works with your Mac off.</Text>
           </View>
         </Pressable>
+      ) : null}
+      {oldHost && !projects.length ? (
+        <View style={styles.row}>
+          <View style={styles.rowMain}>
+            <Text style={styles.rowTitle}>Update your cloud host</Text>
+            <Text style={styles.hint}>To start chats here, run sideboard cloud deploy on your Mac.</Text>
+          </View>
+        </View>
       ) : null}
       {starting.map((chat) => (
         <View key={chat.chatId} style={styles.row}>

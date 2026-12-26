@@ -9,6 +9,7 @@ import { listProjectId } from './list-ids.js';
 import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
+import { readMirrorList } from './client/mirror-client.js';
 import { addClient, pushSecrets, resumeSession, workspaceOp } from './client/client-flows.js';
 import { cloudLink } from './cloud-led.js';
 import type { AdoptDeps } from './cloud-led-adopt.js';
@@ -160,6 +161,32 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     expect(stack!.host.machines.all()[0]!.project).toBe(early.repo);
   });
 
+  it('has the host send the first message when the app is closed before the create returns', async () => {
+    const t = await setup();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const make = t.pool.fly.createWorkspaceMachine.bind(t.pool.fly);
+    t.pool.fly.createWorkspaceMachine = async (app, spec) => (await held, make(app, spec));
+
+    const { chatId } = await t.start(t.app, 'claude', 'sent from my pocket');
+    await eventually(() => stack!.host.machines.all().length === 1, 'the create admitted');
+    t.app.close(); // the phone has had no answer, and never sends the message itself
+    release();
+    await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn');
+
+    // Opened again: it asks under the same ids, and nothing runs twice.
+    const again = t.launch();
+    await t.started(again);
+    expect(t.got(chatId).map((g) => g.turns)).toEqual([1]);
+    expect(stack!.host.journal.all().filter((e) => e.kind === 'send')).toHaveLength(1);
+  });
+
+  it('tells a host that lists no projects from one that has none', async () => {
+    const reply = (projects?: unknown[]) => ({ request: async (m: Record<string, unknown>) => ({ type: 'mirror-list-page', rid: m.rid, rows: [], macOnline: false, ...(projects ? { projects } : {}) }) });
+    expect((await readMirrorList(reply([]))).oldHost).toBeUndefined();
+    expect((await readMirrorList(reply())).oldHost).toBe(true);
+  });
+
   it('keeps what was asked for with no network, through a restart of the app, and does it once', async () => {
     const t = await setup();
     t.net.down = true;
@@ -209,8 +236,8 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
         throw new Error('one chat');
       },
     };
-    const limited: string[][] = [];
-    const led = macCloudLed({ client: () => t.mac, adopt, limit: async (ids) => void limited.push(ids) });
+    const limited: { workspaceId: string; machineId?: string | undefined }[][] = [];
+    const led = macCloudLed({ client: () => t.mac, adopt, limit: async (seen) => (limited.push(seen), {}) });
     closers.push(() => led.stop());
     // The Mac looked before it was closed: what the phone starts after that is new to it.
     await t.mac.catchUp();
@@ -230,7 +257,8 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     expect(made[0]!.later).toBe(false); // its worktree, not only the chat
     expect(cloudLink(made[0]!.thread.id)).toMatchObject({ chatId, startedBy: 'person' });
     expect(readThread(made[0]!.thread.id)!.messages.filter((m) => m.role === 'user').map((m) => m.text)).toEqual(['build it']);
-    expect(limited[0]).toEqual([stack!.host.machines.all()[0]!.workspaceId]);
+    const [machine] = stack!.host.machines.all();
+    expect(limited[0]).toMatchObject([{ workspaceId: machine!.workspaceId, machineId: machine!.machineId }]);
   });
 
 });

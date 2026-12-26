@@ -69,21 +69,26 @@ export function readMirrorReply(client: MirrorRequester, message: Record<string,
 }
 
 /** Everything mirrored, every page of it. */
-export async function readMirrorList(client: MirrorRequester): Promise<{ rows: MirrorRow[]; macOnline: boolean; now?: number; projects: MirrorProject[] }> {
+export async function readMirrorList(client: MirrorRequester): Promise<{ rows: MirrorRow[]; macOnline: boolean; now?: number; projects: MirrorProject[]; oldHost?: true }> {
   const rows: MirrorRow[] = [];
   let offset: number | null = 0;
   let macOnline = false;
   let now: number | undefined;
   let projects: MirrorProject[] = [];
+  let listsProjects = false;
   while (offset !== null) {
     const reply = (await readMirrorReply(client, { type: 'mirror-list', offset }, 'mirror-list-page')) as unknown as MirrorListPage;
     rows.push(...(Array.isArray(reply.rows) ? reply.rows : []));
     macOnline = reply.macOnline === true;
     if (typeof reply.now === 'number') now = reply.now;
-    if (Array.isArray(reply.projects)) projects = reply.projects;
+    if (Array.isArray(reply.projects)) {
+      projects = reply.projects;
+      listsProjects = true;
+    }
     offset = typeof reply.next === 'number' && reply.next > offset ? reply.next : null;
   }
-  return { rows, macOnline, projects, ...(now === undefined ? {} : { now }) };
+  // A host from before C11 names no projects at all: its phone says to update it.
+  return { rows, macOnline, projects, ...(listsProjects ? {} : { oldHost: true as const }), ...(now === undefined ? {} : { now }) };
 }
 
 /** One page of a chat from the host's copy (no machine is woken); null when it is not mirrored any more. */

@@ -78,6 +78,11 @@ export function CloudChatStatus({ threadId, cloud, status }: { threadId: string;
   if (!cloud) return null;
   return (
     <>
+      {cloud.limit && (
+        <div className="cloud-chat-status" role="status">
+          <span className="cloud-chat-status-text">This workspace’s spend limit is not set yet: {cloud.limit}. It is tried again every few minutes.</span>
+        </div>
+      )}
       {cloud.pending?.map((send) => <PendingSend key={send.opId} threadId={threadId} send={send} />)}
       {status === 'running' && (
         <div className="cloud-chat-status running" role="status">

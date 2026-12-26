@@ -8,7 +8,7 @@ import { resolveNewThreadOptions } from '../store/thread-option-defaults.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import { ensureWorkspace } from '../store/workspaces.js';
 import type { AgentKind, Thread } from '../types/thread.js';
-import { awaitsWorktree, cloudLink, cloudLinks, patchCloudLink, type CloudLink } from './cloud-led.js';
+import { awaitsWorktree, cloudLink, cloudLinks, patchCloudLink, type CloudLink, spendNote } from './cloud-led.js';
 
 /**
  * A cloud chat whose worktree waits (docs/system/self-hosted-cloud.md §26.5,
@@ -83,6 +83,8 @@ const failed = new Map<string, { at: number; why: string }>();
 export type CloudChatOpen = {
   worktree: 'ready' | 'making' | 'failed';
   why?: string;
+  /** Why the workspace's spend limit is not set yet (C11). */
+  limit?: string | undefined;
   /** Messages typed here that the cloud does not have. */
   pending?: { opId: string; text: string; state: 'waiting' | 'stopping' | 'cancelling' | 'failed'; why?: string | undefined }[];
 } | null;
@@ -96,7 +98,8 @@ export function openCloudChat(threadId: string): CloudChatOpen {
     const state = e.state === 'failed' ? e.state : link?.drop?.includes(e.opId) ? 'cancelling' : link?.stop?.cancel.includes(e.opId) ? 'stopping' : e.state;
     return state === 'waiting' || state === 'stopping' || state === 'cancelling' || state === 'failed' ? [{ opId: e.opId, text: e.text, state, why: e.why }] : [];
   });
-  const open = (found: NonNullable<CloudChatOpen>): CloudChatOpen => (pending.length > 0 ? { ...found, pending } : found);
+  const limit = link && spendNote(link.workspaceId);
+  const open = (found: NonNullable<CloudChatOpen>): CloudChatOpen => ({ ...found, ...(pending.length > 0 ? { pending } : {}), ...(limit ? { limit } : {}) });
   if (!awaitsWorktree(thread.worktreePath)) return cloudLink(threadId) ? open({ worktree: 'ready' }) : null;
   const last = failed.get(thread.worktreePath);
   if (last && Date.now() - last.at < RETRY_MS) return open({ worktree: 'failed', why: last.why });

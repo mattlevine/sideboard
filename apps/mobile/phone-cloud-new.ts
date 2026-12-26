@@ -6,9 +6,11 @@ import type { PhoneMirrorCache } from './phone-cloud-mirror';
 
 /**
  * A new chat from the phone, with the Mac off (docs/system/self-hosted-cloud.md
- * §25.7, C11): a cloud workspace, then the person's first message. Both ids are
- * made and saved before anything is sent, so every retry, after the app was
- * closed too, is the same two operations and the cloud does each once.
+ * §25.7, C11): a cloud workspace, then the person's first message. The create
+ * carries the message, for the host to send; the phone sends it too, once the
+ * create returns. Every id is made and saved before anything is sent, so both
+ * sends, and every retry after the app was closed, are one operation the
+ * workspace takes once.
  */
 
 export type PhoneNewChat = {
@@ -43,7 +45,8 @@ async function drive(client: CloudClient, mirror: PhoneMirrorCache): Promise<voi
     const { chatId, createOpId, sendOpId, projectId, repo, branch, harness, text } = entry;
     try {
       if (!answered(createOpId) && !queued(createOpId))
-        await createCloudWorkspace(client, { project: '', projectId, repo, branch, harness, title: titleOf(text), askedBy: 'person' }, { opId: createOpId });
+        // The message goes with it, so the host has it even if the app closes before the create returns.
+        await createCloudWorkspace(client, { project: '', projectId, repo, branch, harness, title: titleOf(text), askedBy: 'person', first: { chatId, opId: sendOpId, text, title: titleOf(text) } }, { opId: createOpId });
       const made = answered(createOpId);
       if (!made) continue;
       const workspaceId = made.outcome?.workspaceId;

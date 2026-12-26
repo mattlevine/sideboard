@@ -122,14 +122,19 @@ function applyStackLimits(dir: string, deps: SpritesMacDeps, config: StackConfig
 const LIMIT_RETRY_MS = 10 * 60_000;
 const limitFailed = new Map<string, number>();
 
+/** A live workspace as this Mac sees it: `machineId` is its Sprite's name, once the host's registry has one. */
+export type SeenWorkspace = { workspaceId: string; machineId?: string | undefined; creating?: boolean };
+
 /**
  * A workspace the phone made while this Mac was away has no spend limit until this Mac
- * sees it (§25.7, C11). `workspaceIds`: the live ones. Those already covered are saved and
- * not asked about again; after a failure it waits before trying again.
+ * sees it (§25.7, C11). One is covered only when its Sprite was among those limited;
+ * covered ones are saved and not asked about again, and the rest are tried again later.
+ * Returns why for each not covered, `{}` when none is left, or null when it did not look
+ * (waiting to try again, or nothing to limit on this stack).
  */
-export async function limitSeenWorkspaces(dir: string, deps: SpritesMacDeps, workspaceIds: string[], now = Date.now()): Promise<void> {
+export async function limitSeenWorkspaces(dir: string, deps: SpritesMacDeps, seen: SeenWorkspace[], now = Date.now()): Promise<Record<string, string> | null> {
   const config = readStackConfig(dir);
-  if (!config || config.workspaces.provider !== 'sprites' || !config.sprites.org || spritesState(dir).lockedAt) return;
+  if (!config || config.workspaces.provider !== 'sprites' || !config.sprites.org || spritesState(dir).lockedAt) return null;
   const file = join(dir, 'spend-limited.json');
   let done: string[] = [];
   try {
@@ -137,11 +142,24 @@ export async function limitSeenWorkspaces(dir: string, deps: SpritesMacDeps, wor
   } catch {
     // None yet.
   }
-  if (workspaceIds.every((id) => done.includes(id)) || now - (limitFailed.get(dir) ?? 0) < LIMIT_RETRY_MS) return;
+  const waiting = seen.filter((w) => !done.includes(w.workspaceId));
+  if (waiting.length === 0) return {};
+  if (now - (limitFailed.get(dir) ?? 0) < LIMIT_RETRY_MS) return null;
   limitFailed.set(dir, now);
-  await applyStackLimits(dir, deps, config);
-  limitFailed.delete(dir);
-  writeFileSync(file, JSON.stringify(workspaceIds), { mode: 0o600 });
+  const left: Record<string, string> = {};
+  try {
+    const limited = await applyStackLimits(dir, deps, config);
+    const covered = new Set([...limited.set, ...limited.ok]);
+    for (const w of waiting) {
+      // A host from before `machineId` names none: the whole stack was limited, so it counts.
+      if (w.machineId ? !covered.has(w.machineId) : w.creating) left[w.workspaceId] = w.machineId ? `Sprites did not list ${w.machineId} yet` : 'its Sprite is still being made';
+    }
+  } catch (err) {
+    for (const w of waiting) left[w.workspaceId] = String(err instanceof Error ? err.message : err).replace(/\.$/, '');
+  }
+  writeFileSync(file, JSON.stringify(seen.map((w) => w.workspaceId).filter((id) => !(id in left))), { mode: 0o600 });
+  if (Object.keys(left).length === 0) limitFailed.delete(dir);
+  return left;
 }
 
 /** Move the live root into `pendingRevoke` first, so a crash mid-way still leaves it recorded for the retry. */

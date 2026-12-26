@@ -13,7 +13,7 @@ import { askedByAgent } from './cloud-asker.js';
 import { askedCreate, chatStartedBy } from './asked-by.js';
 import { workspaceOp } from './client/client-flows.js';
 import { openCloudChat } from './cloud-led-worktree.js';
-import { cancelCloudSend, cloudLink, discardCloudSend, hiddenFromAgents, refusedInAgentShell, retryCloudSend } from './cloud-led.js';
+import { cancelCloudSend, cloudLink, noteSpendLimits, discardCloudSend, hiddenFromAgents, refusedInAgentShell, retryCloudSend } from './cloud-led.js';
 import type { AdoptDeps } from './cloud-led-adopt.js';
 import { macCloudLed } from './cloud-led-mac.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -137,6 +137,11 @@ describe('C2: a cloud turn in the Mac’s chat', { timeout: 120_000 }, () => {
     await eventually(async () => (await t.pass(), Boolean((added = t.made.find((id) => cloudLink(id)?.chatId === 'later') ?? ''))), 'the later chat');
     expect(t.waiting.has(added)).toBe(false);
     expect(cloudLink(added)!.pending).toBeUndefined();
+    // C11: a spend limit that could not be set shows on the workspace's chat, until it is.
+    noteSpendLimits({ [next.workspaceId]: 'no login' });
+    expect(openCloudChat(added)).toEqual({ worktree: 'ready', limit: 'no login' });
+    noteSpendLimits({});
+    expect(openCloudChat(added)).toEqual({ worktree: 'ready' });
   });
 
   it('keeps Plan mode the same on both sides', async () => {

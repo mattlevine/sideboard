@@ -19,7 +19,7 @@ export type PhoneMirrorStorage = {
 };
 
 /** `gone`: by chat id, the host time the Mac's live list was found without it. `notSent`: chats with a message that was not. */
-export type PhoneMirrorView = { rows: MirrorRow[]; macOnline: boolean; gone?: Record<string, number>; notSent?: string[]; projects?: MirrorProject[]; starting?: PhoneNewChat[] };
+export type PhoneMirrorView = { rows: MirrorRow[]; macOnline: boolean; gone?: Record<string, number>; notSent?: string[]; projects?: MirrorProject[]; starting?: PhoneNewChat[]; oldHost?: true };
 
 /** How many chats' newest pages are kept: a page is at most 180 KB. */
 export const CACHED_CHATS = 12;
@@ -52,7 +52,7 @@ export function withOlderPage(shown: ShownChat, page: ShownChat): ShownChat {
 }
 
 /** `clock`: the host's time less this phone's. */
-type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[]; gone?: Record<string, number>; clock?: number; projects?: MirrorProject[] };
+type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[]; gone?: Record<string, number>; clock?: number; projects?: MirrorProject[]; oldHost?: true };
 const empty = (): Saved => ({ rows: [], macOnline: false, chats: [] });
 
 export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => void) {
@@ -84,10 +84,10 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
   });
 
   /** A list from the host: cached chats it no longer names are deleted. */
-  function setList(rows: MirrorRow[], macOnline: boolean, projects: MirrorProject[], hostNow?: number): void {
+  function setList(rows: MirrorRow[], macOnline: boolean, projects: MirrorProject[], hostNow?: number, oldHost?: true): void {
     const listed = new Set(rows.flatMap((r) => r.chats.map((c) => c.chatId)));
     const gone = saved.chats.filter((id) => !listed.has(id));
-    saved = { ...saved, rows, macOnline, projects, chats: saved.chats.filter((id) => listed.has(id)), ...(hostNow === undefined ? {} : { clock: hostNow - Date.now() }) };
+    saved = { ...saved, rows, macOnline, projects, oldHost, chats: saved.chats.filter((id) => listed.has(id)), ...(hostNow === undefined ? {} : { clock: hostNow - Date.now() }) };
     if (gone.length) void drop(gone);
     void saveList();
     changed();
@@ -96,7 +96,7 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
   return {
     view: (): PhoneMirrorView => {
       const notSent = [...new Set(sends.filter((s) => !s.dismissed && (s.state === 'refused' || s.state === 'dropped' || s.state === 'lost')).map((s) => s.chatId))];
-      return { rows: saved.rows, macOnline: saved.macOnline, gone: saved.gone, ...(notSent.length ? { notSent } : {}), ...(saved.projects?.length ? { projects: saved.projects } : {}), ...(starting.length ? { starting } : {}) };
+      return { rows: saved.rows, macOnline: saved.macOnline, gone: saved.gone, ...(notSent.length ? { notSent } : {}), ...(saved.projects?.length ? { projects: saved.projects } : {}), ...(starting.length ? { starting } : {}), ...(saved.oldHost ? { oldHost: true as const } : {}) };
     },
 
     sends: (): PhoneSend[] => sends,
@@ -179,7 +179,7 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
     async sync(client: MirrorRequester): Promise<void> {
       const made = generation;
       const list = await readMirrorList(client).catch(() => null);
-      if (list && made === generation) setList(list.rows, list.macOnline, list.projects, list.now);
+      if (list && made === generation) setList(list.rows, list.macOnline, list.projects, list.now, list.oldHost);
     },
 
     /** One page from the host; the newest page is kept for reading offline. */

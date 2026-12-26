@@ -108,6 +108,18 @@ export function refusedInAgentShell(ref: string, env: NodeJS.ProcessEnv = proces
   return thread && hiddenFromAgents(thread.id) ? HIDDEN_FROM_AGENTS : null;
 }
 
+/** Why a workspace's spend limit is not set yet (C11), as the last try left it. */
+let spendNotes: Record<string, string> = {};
+
+export const spendNote = (workspaceId: string): string | undefined => spendNotes[workspaceId];
+
+/** The chats of a workspace whose note changed are touched, so an open pane asks again. */
+export function noteSpendLimits(notes: Record<string, string>): void {
+  const was = spendNotes;
+  spendNotes = notes;
+  for (const [id, link] of Object.entries(cloudLinks())) if (was[link.workspaceId] !== notes[link.workspaceId] && readThread(id)) updateThread(id, {});
+}
+
 /** A file on this Mac never reaches a cloud turn, so adding one is refused rather than left out of the send. */
 export function refuseCloudAttachments<T extends readonly unknown[] | undefined>(threadId: string, attachments: T): T {
   if (attachments?.length && cloudLink(threadId)) {
