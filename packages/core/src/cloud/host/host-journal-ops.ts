@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASKS_FROM_ROWS, WORDS_BESIDE_JOURNAL, type AppMessage } from '../channel.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
-import { cardTexts, carriesWords, forgetCardText, sealCard, wordless } from './host-card-text.js';
+import { cardTexts, carriesWords, forgetCardText, sealCard, withCardWords, wordless } from './host-card-text.js';
 import { type JournalEntry, pageItems, type Cursor } from './host-journal.js';
 
 /**
@@ -54,8 +54,9 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
     const since = message.cursor ? parseCursor(message.cursor) : null;
     const missed = since && journal.redactedFrom(since.gen) ? journal.all().filter((e) => e.seq > since.seq && typeof e.body.workspace === 'string') : [];
     // The stack's open cards, and S2's workspace rows, as of the boundary (same synchronous step), paged under the caps.
+    const words = cardTexts(host, openCards(host));
     const items = [
-      ...journal.openAsks().filter((ask) => typeof ask.body.workspace !== 'string').map((ask) => ({ t: 'ask' as const, ask })),
+      ...journal.openAsks().filter((ask) => typeof ask.body.workspace !== 'string').map((ask) => ({ t: 'ask' as const, ask: withCardWords(ask, words) })),
       // Copies as of the boundary: pages paced out later never carry a later change (S2d review 11).
       ...(host.workspace?.rows() ?? []).map((r) => ({ t: 'row' as const, row: structuredClone(r) })),
       ...missed.map((entry) => ({ t: 'missed' as const, entry })),
@@ -69,8 +70,6 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
       rows: page.flatMap((p) => (p.t === 'row' ? [p.row] : [])),
       openAsks: page.flatMap((p) => (p.t === 'ask' ? [p.ask] : [])),
       missed: page.flatMap((p) => (p.t === 'missed' ? [p.entry] : [])),
-      // The words of the open cards, which the entries do not hold (host-card-text.ts).
-      ...(part === 0 ? { cardText: cardTexts(host, openCards(host)) } : {}),
     }));
     paced(host, channel, row, frames);
     return;
@@ -100,13 +99,17 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
   journal.ack(row.client!, check.after);
   const session = row.session;
   const level = session.caps?.journal ?? 0;
-  const blank = (e: JournalEntry) =>
-    typeof e.body.workspace === 'string' && ((e.kind === 'ask' && level < ASKS_FROM_ROWS) || (e.kind === 'note' && level < WORDS_BESIDE_JOURNAL));
+  // What this app would show without its words: an ask or a note of a workspace, or an open sealed card.
+  const blank = (e: JournalEntry, cards: Record<string, CardSpec>) =>
+    typeof e.body.workspace === 'string'
+      ? (e.kind === 'ask' && level < ASKS_FROM_ROWS) || (e.kind === 'note' && level < WORDS_BESIDE_JOURNAL)
+      : e.kind === 'ask' && level < WORDS_BESIDE_JOURNAL && Boolean(cards[String(e.body.askId)]?.display?.sealed);
   let at = check.after;
   const next = () => {
     if (session.closed || !host.sessions.has(channel)) return;
-    // An older app would build a blank ask (one it cannot answer) or note from the ids: it takes the rows, which carry the text.
-    if (journal.all().some((e) => e.seq > at && blank(e))) {
+    const cards = openCards(host);
+    // An older app would build a blank ask, note or card from the ids: it takes a snapshot, which carries the text.
+    if (journal.all().some((e) => e.seq > at && blank(e, cards))) {
       host.reply(channel, { type: 'snapshot-required', reason: 'asks-in-rows' });
       return;
     }
@@ -115,8 +118,9 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
     const last = entries[entries.length - 1];
     at = last ? last.seq : at;
     const more = at < head;
-    // With the last page: the words of every open card, so one a device already held is filled too.
-    host.reply(channel, { type: 'journal-page', gen: journal.gen, entries, more, ...(more ? {} : { cardText: cardTexts(host, openCards(host)) }) });
+    // The words of the cards this page carries, which its entries do not hold (host-card-text.ts).
+    const carried = entries.flatMap((e) => (e.kind === 'ask' && cards[String(e.body.askId)] ? [cards[String(e.body.askId)]!] : []));
+    host.reply(channel, { type: 'journal-page', gen: journal.gen, entries, more, cardText: cardTexts(host, Object.fromEntries(carried.map((c) => [c.askId, c]))) });
     if (more) setTimeout(next, host.journalPageMs).unref?.();
   };
   next();

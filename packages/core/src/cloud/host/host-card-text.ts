@@ -1,4 +1,5 @@
 import type { CloudHost } from './cloud-host.js';
+import type { JournalEntry } from './host-journal.js';
 import type { CardSpec } from './host-journal-ops.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
@@ -9,10 +10,11 @@ import { hashName } from './host-mirror-store.js';
  * the card's ids, what a device signs and a placeholder. The words are in one
  * encrypted file per card, under the mirror key, so Lock deletes them; they
  * also go when the card is answered, expires, is withdrawn, or its workspace
- * is archived. Devices get them beside a journal page or a snapshot.
+ * is archived. Devices get them beside the journal page that carries the card,
+ * and in a snapshot's open cards.
  */
 
-/** What a device from before card words travelled apart shows instead. */
+/** What the journal and `cards.json` say in place of a card's words. */
 export const SEALED_CARD_TITLE = 'Update Sideboard on this device to read this request';
 /** MCP writes, merges (a workspace's and an assistant's) and an assistant's archive. A consent card is shown in full. */
 const SEALED_KINDS = new Set(['mcp-write', 'merge', 'archive']);
@@ -50,7 +52,7 @@ export function cardText(host: CloudHost, askId: string): CardText | null {
 
 export const forgetCardText = (host: CloudHost, askId: string): void => filesOf(host).remove(fileOf(askId));
 
-/** The words of every open sealed card, by ask id. */
+/** The words of each sealed card given, by ask id. */
 export function cardTexts(host: CloudHost, cards: Record<string, CardSpec>): Record<string, CardText> {
   return Object.fromEntries(
     Object.values(cards).flatMap((c) => {
@@ -58,4 +60,10 @@ export function cardTexts(host: CloudHost, cards: Record<string, CardSpec>): Rec
       return text ? [[c.askId, text]] : [];
     }),
   );
+}
+
+/** A snapshot's open card with its words again. Its entry is not chain-checked, and an older app reads them nowhere else. */
+export function withCardWords(entry: JournalEntry, words: Record<string, CardText>): JournalEntry {
+  const text = words[String(entry.body.askId)];
+  return text ? { ...entry, body: { ...entry.body, display: { ...(entry.body.display as object), ...text } } } : entry;
 }

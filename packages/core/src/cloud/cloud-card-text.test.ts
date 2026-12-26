@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { addClient, answerCard, lockCloud, workspaceOp } from './client/client-flows.js';
-import { CLIENT_CAPS, type CloudClient } from './client/cloud-client.js';
+import { CLIENT_CAPS, type CloudClient, type CloudClientOptions } from './client/cloud-client.js';
 import { MemoryClientStore } from './client/client-state.js';
 import { openMcpAsks } from './client/mcp-asks.js';
 import { openWriteAsks } from './client/assistants.js';
@@ -78,6 +78,17 @@ async function host() {
   return { mac, raise: (workspace = 'ws_a') => cards(workspace).forEach((c) => raiseCard(stack!.host, c)) };
 }
 
+/** A phone with an open session: `journal` 1 is the app as released, which reads words from journal entries and snapshots only. */
+async function enroll(mac: CloudClient, journal: number, onEvent?: CloudClientOptions['onEvent']) {
+  const store = new MemoryClientStore({ pinnedHostKey: stack!.execKey(), bootstrapKey: mac.state.bootstrapKey });
+  const device = stack!.client({ store, credentials: { sessionTokens: [stack!.phoneSession] }, caps: { ...CLIENT_CAPS, journal }, ...(onEvent ? { onEvent } : {}) });
+  await addClient(mac, device.device.publicKey, 'Phone');
+  await device.connect();
+  await device.openSession();
+  await device.catchUp();
+  return device;
+}
+
 describe('an approval card’s words on the cloud host', { timeout: 60_000 }, () => {
   it('are in no file, reach a device through a page or a snapshot, and go with each answer', async () => {
     const { mac, raise } = await host();
@@ -108,19 +119,39 @@ describe('an approval card’s words on the cloud host', { timeout: 60_000 }, ()
     expect(existsSync(sealedCard(askId!))).toBe(false);
   });
 
-  it('cannot be allowed by a device that does not read them; it may still deny', async () => {
+  it('reach an app from before this in a snapshot, which can approve them', async () => {
     const { mac, raise } = await host();
-    const store = new MemoryClientStore({ pinnedHostKey: stack!.execKey(), bootstrapKey: mac.state.bootstrapKey });
-    const old = stack!.client({ store, credentials: { sessionTokens: [stack!.phoneSession] }, caps: { ...CLIENT_CAPS, journal: 2 } }); // reads asks from rows, not card words
-    await addClient(mac, old.device.publicKey, 'Old phone');
-    await old.connect();
-    await old.openSession();
+    const old = await enroll(mac, 1);
     raise();
-    await old.catchUp();
-    const allowed = await answerCard(old, 'w-1', 'allow');
-    expect(allowed).toMatchObject({ view: 'refused', outcome: { reason: expect.stringContaining('update Sideboard') } });
+    expect(await old.catchUp()).toMatchObject({ path: 'snapshot', snapshotReason: 'asks-in-rows' });
+    for (const word of WORDS) expect(shown(old)).toContain(word);
+    expect(shown(old)).not.toContain(SEALED_CARD_TITLE);
+    for (const c of cards('ws_a')) expect((await answerCard(old, c.askId, 'allow')).view).toBe('applied');
+    expect(await old.catchUp()).toMatchObject({ path: 'pages' }); // nothing left to read: pages as before
+  });
+
+  it('cannot be allowed when they cannot be read; they can still be denied', async () => {
+    const { mac, raise } = await host();
+    raise();
+    rmSync(sealedCard('w-1'));
+    await mac.catchUp();
+    expect(await answerCard(mac, 'w-1', 'allow')).toMatchObject({ view: 'refused', outcome: { reason: 'this request’s details could not be read' } });
     expect(openCards(stack!.host)['w-1']).toBeDefined();
-    expect((await answerCard(old, 'w-1', 'deny')).view).toBe('applied');
+    expect((await answerCard(mac, 'w-1', 'deny')).view).toBe('applied');
+  });
+
+  it('come with the journal page that carries the card', async () => {
+    const { mac, raise } = await host();
+    let first: string | null = null;
+    let watching = false;
+    const phone: CloudClient = await enroll(mac, CLIENT_CAPS.journal, (event) => {
+      if (event.kind === 'journal' && watching && first === null) first = shown(phone);
+    });
+    raise();
+    for (let i = 0; i < 600; i++) stack!.host.journal.append('row', { workspace: 'ws_a', title: `t${i}` }); // a second page
+    watching = true;
+    expect(await phone.catchUp()).toMatchObject({ path: 'pages' });
+    for (const word of WORDS) expect(first).toContain(word);
   });
 
   it('go with their workspace, as soon as archiving starts', async () => {
@@ -264,8 +295,14 @@ describe('the words of a note left for the Mac, on the cloud host', { timeout: 9
     expect((await workspaceOp(mac, m.workspaceId, 'archive', { chatId: 'c' })).view).toBe('applied');
     await until(() => journal().includes('"kind":"archived"'), 10_000, 'the archive');
     const phone = await addPhone(stack!, mac);
-    expect(await notes(phone)).toEqual(['game: ', 'test: Canary-note-other']); // only that chat's
+    expect(await notes(phone)).toEqual(['test: Canary-note-other']); // that chat's note left the row, never blank
     expect(holding(stack!.dataDir)).toEqual([]);
+    // The workspace still has its own copy, and tells the host of it when it reconnects.
+    await m.stop();
+    m.start();
+    const live = (ws!.workspaces as unknown as { live: Map<string, unknown> }).live;
+    await until(() => JSON.stringify([...live.values()]).includes('Canary-note-c'), 10_000, 'the row read');
+    expect(await notes(await addPhone(stack!, mac, 'Phone 2'))).toEqual(['test: Canary-note-other']);
 
     ws!.workspaces.journalRow(m.workspaceId, {}, 'archived');
     expect(existsSync(sealedNotes(m.workspaceId))).toBe(false);
@@ -299,6 +336,6 @@ describe('the words of a note left for the Mac, on the cloud host', { timeout: 9
     await mac.catchUp();
     const kept = mac.state.rows![workspace]!.notes!;
     expect(kept.n_live!.text).toBe('Canary-old-note');
-    expect(kept.n_gone!.text).toBe('');
+    expect(kept.n_gone).toBeUndefined();
   });
 });

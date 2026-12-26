@@ -44,7 +44,7 @@ function displayOf(raw: unknown): HostCard['display'] | null {
   return { title: d.title.slice(0, 200), ...(typeof d.detail === 'string' ? { detail: d.detail.slice(0, 400) } : {}), ...(d.origin === 'workspace' ? { origin: 'workspace' as const } : {}), ...(consent ? { consent } : {}) };
 }
 
-/** A card's words come beside a page or a snapshot: the journal holds none of them (§26.1). */
+/** A card's words come beside its journal page: the journal holds none of them (§26.1). A snapshot's cards already have them. */
 function fillCards(state: CloudClientState, raw: unknown): void {
   if (!raw || typeof raw !== 'object') return;
   const texts = raw as Record<string, unknown>;
@@ -233,7 +233,6 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
   const open: HostCard[] = [];
   const rows: Record<string, CloudRow> = {};
   const missed: JournalEntry[] = [];
-  const texts: Record<string, unknown> = {};
   const got = await stream<'done' | 'held'>(
     client,
     // The cursor, so a host that chained its journal again can say what this device had not read.
@@ -249,7 +248,6 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
       boundary = b;
       for (const e of (msg.openAsks as JournalEntry[]) ?? []) open.push(card(e));
       for (const e of (msg.missed as JournalEntry[]) ?? []) if (typeof e?.body?.workspace === 'string') missed.push(e);
-      Object.assign(texts, msg.cardText);
       for (const r of (Array.isArray(msg.rows) ? msg.rows : []) as CloudRow[]) if (r && typeof r.workspaceId === 'string') rows[r.workspaceId] = r;
       return msg.last === true ? 'done' : undefined;
     },
@@ -260,7 +258,6 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
   client.state.cards = [...client.state.cards.filter((c) => !ids.has(c.askId)).map((c) => (c.resolvedBy ? c : { ...c, resolvedBy: 'unknown' })), ...open];
   // Onto the rows as they stood at the cursor, for the Lead's facts only: the snapshot's rows replace them next.
   for (const e of missed) apply(client.state, e);
-  fillCards(client.state, texts);
   // The snapshot's rows replace this device's, as of its boundary: a row it held that the host no longer has is gone.
   client.state.rows = rows;
   client.state.cursor = boundary!;

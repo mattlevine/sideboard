@@ -50,12 +50,21 @@ export function forgetNotes(w: HostWorkspaces, workspaceId: string, chatId: stri
   save(w, workspaceId, Object.fromEntries(Object.entries(kept(w, workspaceId)).filter(([, n]) => n.chatId !== chatId)));
 }
 
-/** The rows devices read: each note with its words again. `rows` are copies. */
+/**
+ * The rows devices read: each note with its words again. One whose words are
+ * deleted, with its chat or otherwise, is no longer the row's note: a device
+ * would show it blank. `rows` are copies.
+ */
 export function fillNotes(w: HostWorkspaces, rows: CloudRow[]): void {
   for (const row of rows) {
-    const missing = Object.values(row.notes ?? {}).filter((n) => !n.text);
-    if (!missing.length) continue;
-    const notes = kept(w, row.workspaceId);
-    for (const note of missing) note.text = notes[note.noteId]?.text ?? '';
+    const all = Object.values(row.notes ?? {});
+    if (!all.length) continue;
+    const notes = all.some((n) => !n.text) ? kept(w, row.workspaceId) : {};
+    row.notes = Object.fromEntries(
+      all.flatMap((n) => {
+        const text = n.text || notes[n.noteId]?.text;
+        return text && !row.chats[n.chatId]?.archived ? [[n.noteId, { ...n, text }]] : [];
+      }),
+    );
   }
 }

@@ -2,7 +2,6 @@ import { slotAccepts, type CloudHarnessId } from '../harnesses.js';
 import type { AppMessage } from '../channel.js';
 import { opFingerprint, RECEIPT_TTL_MS } from '../op-envelope.js';
 import { checkApproval, parseSignedApproval, type ApprovalAsk } from '../approvals.js';
-import { WORDS_BESIDE_JOURNAL } from '../channel.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import type { Receipt, VaultItem } from './host-store.js';
 import { cardText } from './host-card-text.js';
@@ -315,11 +314,8 @@ function answerCard(host: CloudHost, channel: string, row: HostSessionRow, opId:
     pending,
   });
   if (!checked.ok) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: checked.reason }, at });
-  // A sealed card's words travel beside the journal: a device that does not read them would allow what it cannot see.
-  if (checked.decision === 'allow' && card.display?.sealed) {
-    const unread = (row.session.caps?.journal ?? 0) < WORDS_BESIDE_JOURNAL ? 'update Sideboard on this device to read this request before you allow it' : cardText(host, card.askId) ? null : 'this request’s details could not be read';
-    if (unread) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: unread }, at });
-  }
+  // A sealed card's words travel beside the journal: without them the person would allow what they cannot see.
+  if (checked.decision === 'allow' && card.display?.sealed && !cardText(host, card.askId)) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: 'this request’s details could not be read' }, at });
   // S3b: an expired consent, or an assistant's card signed by anyone but a phone, is refused before any receipt applies.
   const gate = host.connector?.precommit(card, checked.signer);
   if (gate) return save({ opId, fp, owner: 'host', state: 'refused', outcome: { reason: gate }, at });
