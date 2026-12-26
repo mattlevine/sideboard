@@ -115,6 +115,7 @@ import {
 } from '../store/thread-store.js';
 import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
 import { personQueued, takePersonSend } from '../store/person-turn.js';
+import { cloudLink, sendToCloud, stopInCloud } from '../cloud/cloud-led.js';
 
 import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock } from './agent-block.js';
 import {
@@ -407,7 +408,7 @@ export class Orchestrator {
    * while the desktop still owns a live agent child. Never reclaim those.
    */
   private shouldReclaimRunningThread(thread: Thread): boolean {
-    if (!this.isStaleRunningThread(thread.id, thread.status)) return false;
+    if (!this.isStaleRunningThread(thread.id, thread.status) || cloudLink(thread.id)) return false; // a cloud-run turn has no process here
     const pid = thread.agentPid;
     if (typeof pid === 'number' && pid > 0 && isPidAlive(pid)) return false;
     return true;
@@ -424,7 +425,7 @@ export class Orchestrator {
       return thread.queue.length > 0;
     }
     if (thread.status !== 'running') return false;
-    if (this.activeTurns.has(thread.id) || this.startingTurns.has(thread.id)) return true;
+    if (this.activeTurns.has(thread.id) || this.startingTurns.has(thread.id) || cloudLink(thread.id)) return true;
     const pid = thread.agentPid;
     if (typeof pid === 'number' && pid > 0 && isPidAlive(pid)) return true;
     const updated = Date.parse(thread.updatedAt ?? '');
@@ -1238,7 +1239,7 @@ export class Orchestrator {
           break;
         }
         // Slots are for agent work: orchestrators hold none, and a message the person sent waits for none.
-        if (this.runningCount - this.orchestratorTurns.size >= this.maxConcurrent && !personQueued(thread)) {
+        if (this.runningCount - this.orchestratorTurns.size >= this.maxConcurrent && !personQueued(thread) && !cloudLink(threadId)) {
           await new Promise((r) => setTimeout(r, 250));
           continue;
         }
@@ -1280,7 +1281,7 @@ export class Orchestrator {
         if (!taken) break;
         // Everything in the wake was already known: no turn for it.
         if (taken.prompt === null) continue;
-        await this.runTurn(threadId, taken.prompt);
+        await (cloudLink(threadId) ? sendToCloud(threadId, taken.prompt, Boolean(thread.queuePerson?.[0])) : this.runTurn(threadId, taken.prompt)); // C2
       }
     } finally {
       this.draining.delete(threadId);
@@ -1551,10 +1552,9 @@ export class Orchestrator {
           ts: new Date().toISOString(),
         });
       }
-      // Claude may call ExitPlanMode after drafting a plan. Sideboard plan mode
-      // is sticky until the user turns it off — drop the session so the next
-      // turn re-enters plan mode with --permission-mode plan instead of resuming
-      // an exited-plan Claude session.
+      // Claude may call ExitPlanMode after drafting a plan. Sideboard plan mode is sticky until the
+      // user turns it off — drop the session so the next turn re-enters plan mode with
+      // --permission-mode plan instead of resuming an exited-plan Claude session.
       const afterTurn = readThread(threadId);
       if (!this.isolated && afterTurn && afterTurn.status !== 'archived' && afterTurn.planMode && afterTurn.worktreePath?.trim()) {
         const presented = extractPresentedPlan(parts);
@@ -1747,6 +1747,7 @@ export class Orchestrator {
     const clearQueue = opts?.clearQueue !== false;
     const continueQueue = opts?.continueQueue === true;
     const thread = this.requireThread(threadRef);
+    stopInCloud(thread.id);
     const inFlight =
       this.activeTurns.has(thread.id) || this.startingTurns.has(thread.id);
     // Only sticky-mark when a turn is in flight — otherwise a later send/runTurn
@@ -1787,9 +1788,8 @@ export class Orchestrator {
     stopped = readThread(thread.id) ?? stopped;
     if (stopped.status === 'stopped') {
       this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
-      // Idle stop is not a mid-turn death. A new message is not a halt either.
-      // Human Stop (desktop, phone, Slack, cloud) and MCP force_stop / stop_chat pass
-      // notifyParent: false — the person or caller already knows.
+      // Idle stop is not a mid-turn death, nor is a new message a halt. Human Stop (desktop, phone,
+      // Slack, cloud) and MCP force_stop / stop_chat pass notifyParent: false: the caller already knows.
       if (inFlight && opts?.notifyParent !== false && !continueQueue) {
         notifyParentOfChildHalt(stopped, 'stopped', (id, prompt) => this.childWakes.childHalted(stopped, id, prompt, { immediate: true }));
       }

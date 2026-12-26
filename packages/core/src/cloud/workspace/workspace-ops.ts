@@ -1,9 +1,13 @@
+import { readAskedBy, type AskedBy } from '../asked-by.js';
 import { opFingerprint } from '../op-envelope.js';
 import { answered, type AnsweredDeps } from './answered.js';
 import type { AskDesk } from './ask-desk.js';
 import type { CloudChats } from './cloud-chats.js';
 import type { Chat, WorkspaceStore, WsReceipt } from './workspace-store.js';
 import type { WorkspaceEvent, WorkspaceToHost } from './wire.js';
+
+/** A send through the cloud connector is the assistant's, whatever it says (§26.8). */
+const askedByOf = (principal: unknown, said: unknown): AskedBy => (String(principal ?? '').startsWith('connector:') ? 'assistant' : readAskedBy(said));
 
 /**
  * A workspace's operations (docs/system/self-hosted-cloud.md §18.3, §18.4):
@@ -63,7 +67,7 @@ export async function applyOp(ctx: OpContext, op: Record<string, unknown>): Prom
         const text = typeof p.text === 'string' ? p.text.slice(0, 100_000) : '';
         if (!text) return { events: [], receipt: receipt('refused', { reason: 'empty' }) };
         const created = !chat;
-        chat ??= { chatId, title: typeof p.title === 'string' ? p.title.slice(0, 200) : text.slice(0, 60), ...(typeof p.title === 'string' ? {} : { autoTitle: true }), state: 'open', owner: null, turns: [], queue: [], createdAt: ctx.now() };
+        chat ??= { chatId, title: typeof p.title === 'string' ? p.title.slice(0, 200) : text.slice(0, 60), ...(typeof p.title === 'string' ? {} : { autoTitle: true }), state: 'open', owner: null, startedBy: askedByOf(op.principal, p.askedBy), turns: [], queue: [], createdAt: ctx.now() };
         if (chat.state === 'archived') return { events: [], receipt: receipt('refused', { reason: 'archived' }) };
         const busy = ctx.running.has(chatId) || chat.queue.length > 0;
         chat.queue.push({ opId, text, at: ctx.now() });
@@ -77,7 +81,7 @@ export async function applyOp(ctx: OpContext, op: Record<string, unknown>): Prom
           return sent.then(() => ctx.asks.release(chatId));
         };
         return {
-          events: [...(created ? ([['row', ctx.row(chat)]] as [WorkspaceEvent['kind'], Record<string, unknown>][]) : []), ['send', { chatId, opId, queued: busy, ...(typeof p.planMode === 'boolean' ? { planMode: p.planMode } : {}) }]],
+          events: [...(created ? ([['row', ctx.row(chat)]] as [WorkspaceEvent['kind'], Record<string, unknown>][]) : []), ['send', { chatId, opId, queued: busy, askedBy: askedByOf(op.principal, p.askedBy), ...(typeof p.planMode === 'boolean' ? { planMode: p.planMode } : {}) }]],
           receipt: receipt('applied', { queued: busy }),
         };
       }

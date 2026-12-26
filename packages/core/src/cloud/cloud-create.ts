@@ -1,3 +1,4 @@
+import type { AskedBy } from './asked-by.js';
 import { resolveNewThreadOptions } from '../store/app-settings.js';
 import { cloudHarnessRefusal, CLOUD_HARNESSES, type CloudHarnessId } from './harnesses.js';
 import type { Autonomy } from '../types/thread.js';
@@ -18,7 +19,7 @@ export const NO_CLOUD_HOST = 'No approved cloud host on this Mac. Settings → C
 const PLAN_NEEDS_PROMPT = 'Plan mode goes with the first message. Add a prompt, or turn Plan off.';
 
 export type CloudCreateResult = { ok: true; workspaceId: string; note?: string } | { ok: false; reason: string };
-type CreateOptions = { prompt?: string; autonomy?: Autonomy; planMode?: boolean };
+type CreateOptions = { prompt?: string; autonomy?: Autonomy; planMode?: boolean; askedBy?: AskedBy };
 type Creator = (spec: CloudWorkspaceSpec, opts: CreateOptions) => Promise<CloudCreateResult>;
 
 let creator: Creator | null = null;
@@ -57,7 +58,7 @@ export async function createWorkspaceInCloud(raw: unknown, opts: CreateOptions =
   const prompt = opts.prompt?.trim();
   // The mode this Mac would give the same new chat: the draft's, else the person's default. Never from `raw` (an agent's).
   const { autonomy } = resolveNewThreadOptions({ agent: CLOUD_HARNESSES[spec.harness].agent, autonomy: opts.autonomy });
-  return creator(spec, { ...(prompt ? { prompt } : {}), autonomy, ...(opts.planMode ? { planMode: true } : {}) });
+  return creator(spec, { ...(prompt ? { prompt } : {}), autonomy, ...(opts.planMode ? { planMode: true } : {}), askedBy: opts.askedBy ?? 'unknown' });
 }
 
 /**
@@ -82,5 +83,5 @@ export async function createCloudFromDraft(
   }
   const built = await build();
   if (!built.ok) return { ok: false, reason: built.text };
-  return createWorkspaceInCloud({ ...built.spec, ...(harness ? { harness } : {}) }, { ...(draft.prompt ? { prompt: draft.prompt } : {}), ...(draft.autonomy ? { autonomy: draft.autonomy } : {}), ...(draft.planMode ? { planMode: true } : {}) });
+  return createWorkspaceInCloud({ ...built.spec, ...(harness ? { harness } : {}) }, { ...(draft.prompt ? { prompt: draft.prompt } : {}), ...(draft.autonomy ? { autonomy: draft.autonomy } : {}), ...(draft.planMode ? { planMode: true } : {}), askedBy: 'person' }); // the person's dialog or sheet
 }

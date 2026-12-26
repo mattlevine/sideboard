@@ -1,3 +1,4 @@
+import type { AskedBy } from '../asked-by.js';
 import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -37,6 +38,8 @@ export type Chat = {
   autoTitle?: boolean;
   state: 'open' | 'archived';
   owner: string | null;
+  /** Who sent its first message (§26.3); absent on a chat from before it was kept. */
+  startedBy?: AskedBy;
   turns: Turn[];
   /** Sends whose turn has not started, by operation: the messages themselves are queued on the thread record. */
   queue: QueuedSend[];

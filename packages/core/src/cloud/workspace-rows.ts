@@ -1,3 +1,4 @@
+import { readAskedBy, type AskedBy } from './asked-by.js';
 import type { CloudDocKind, CloudRowDoc, CloudRowNote } from './cloud-docs.js';
 import { keepNotes, parseNote, type CloudNote } from './mac-note-wire.js';
 import type { JournalEntry } from './op-envelope.js';
@@ -17,7 +18,7 @@ import { readTurnAsk, type TurnAsk } from './turn-ask.js';
  *   ask's text. Each fact carries its source id, so a digest takes it once.
  */
 
-export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number; planMode?: boolean;
+export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number; planMode?: boolean; startedBy?: AskedBy;
   /** What it presented and what it told its orchestrator, oldest first (cloud-docs.ts). */
   docs?: CloudRowDoc[]; notes?: CloudRowNote[] };
 /** `content`: what an open ask shows and what its answer signs (turn-ask.ts). `withdrawn`: taken back, never answered. */
@@ -27,6 +28,11 @@ export type CloudRow = {
   title: string;
   /** GitHub `owner/name`, when the host's machine registry has one. */
   repo?: string;
+  /** The branch its checkout started from, and the harness its chats run. */
+  branch?: string;
+  harness?: string;
+  /** Who asked for the workspace (§26.3). */
+  startedBy?: AskedBy;
   machine: string | null;
   /** `archiving`: waiting for a device to keep the chat record; `archived`: the machine and volume are gone. */
   lifecycle: 'live' | 'archiving' | 'archived';
@@ -122,6 +128,11 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (chatId && typeof b.title === 'string') chatFor(row, chatId).title = str(b.title);
       if (typeof b.machine === 'string') row.machine = str(b.machine, 40);
       if (typeof b.repo === 'string' && b.repo) row.repo = str(b.repo);
+      if (typeof b.branch === 'string' && b.branch) row.branch = str(b.branch);
+      if (typeof b.harness === 'string' && b.harness) row.harness = str(b.harness, 40);
+      if (typeof b.askedBy === 'string') row.startedBy ??= readAskedBy(b.askedBy);
+      // Set once, by the chat's first message (§26.3): nothing later changes who started it.
+      if (chatId && typeof b.startedBy === 'string') chatFor(row, chatId).startedBy ??= readAskedBy(b.startedBy);
       if (typeof b.setup === 'string') row.setup = str(b.setup, 40);
       if (typeof b.upgrade === 'boolean') row.upgrade = b.upgrade;
       if (b.archiving === true && row.lifecycle === 'live') row.lifecycle = 'archiving';

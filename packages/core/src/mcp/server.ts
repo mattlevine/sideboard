@@ -122,6 +122,8 @@ import {
 import { getGitHubStatus } from '../integrations/github.js';
 import { createCloudWorkspaceFromTool } from './create-cloud-workspace.js';
 import { registerAdoptChatTool } from './adopt-chat-tool.js';
+import { cloudChatGuard } from './cloud-chat-guard.js';
+import { hiddenFromAgents } from '../cloud/cloud-led.js';
 import { ACP_HARNESS_ID_VALUES, type ThreadAttachment } from '../types/thread.js';
 
 function previewHint(preview: DevPreview): string {
@@ -203,7 +205,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
       externalGates?.setOrchestrator(Boolean(outsideOrch?.currentId()));
       return outsideOrch ? outsideOrch.takeInbox() : null;
     },
-    { instructions: externalProfile ? EXTERNAL_MCP_INSTRUCTIONS : undefined },
+    { instructions: externalProfile ? EXTERNAL_MCP_INSTRUCTIONS : undefined, refuse: cloudChatGuard({ external: externalProfile, orchestratorId: () => callerOrchestratorId() }) },
   );
   if (outside) registerSideboardCardResources(server);
   /** The orchestrator this caller acts as: its Sideboard chat's env id, or the one an outside chat runs. */
@@ -287,7 +289,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
             : basename(t.repoPath) || t.repoPath;
         const live = orch.threadLooksLive(t) ? readTurnLive(t.id) : null;
         const parent = t.parentThreadId ? `  parent:${t.parentThreadId.slice(0, 8)}` : '';
-        const preview = lastMessagePreview(t.messages, 80);
+        const preview = !externalProfile && hiddenFromAgents(t.id) ? '' : lastMessagePreview(t.messages, 80); // §26.3
         const previewBit = preview ? `  ${preview}` : '';
         const err = t.lastError ? `  error:${t.lastError.replace(/\s+/g, ' ').slice(0, 60)}` : '';
         const progress =
@@ -931,7 +933,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
       const checked = await checkRepoPath(args.repoPath, { registered: true });
       if (!checked.ok) return checked.result;
       if (args.host === 'cloud') {
-        const text = await createCloudWorkspaceFromTool({ repoPath: checked.root, sourceType: args.sourceType, sourceRef: args.sourceRef, title: args.title });
+        const text = await createCloudWorkspaceFromTool({ repoPath: checked.root, sourceType: args.sourceType, sourceRef: args.sourceRef, title: args.title }, { outside, lead: callerOrchestratorId() ?? null });
         return { content: [{ type: 'text', text: text.text }], ...(text.ok ? {} : { isError: true }) };
       }
       const result = await createOrchChildThread(

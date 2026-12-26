@@ -29,9 +29,14 @@ async function withAppended(result: ToolResult, append?: AppendToResults): Promi
   return { ...result, content: [...(result.content ?? []), { type: 'text', text: extra }] };
 }
 
-function wrapToolCallback(fn: ToolFn, cwd: () => string | undefined, append?: AppendToResults): ToolFn {
+/** Why this call is refused before the tool runs, or null. */
+export type RefuseCall = (tool: string, args: unknown) => string | null;
+
+function wrapToolCallback(fn: ToolFn, cwd: () => string | undefined, append?: AppendToResults, refuse?: (args: unknown) => string | null): ToolFn {
   return async (...args: unknown[]) => {
     try {
+      const refused = refuse?.(args[0]);
+      if (refused) return { isError: true, content: [{ type: 'text', text: refused }] };
       const result = await fn(...args);
       return withAppended(clipMcpToolResult(result as ToolResult, cwd()), append);
     } catch (err) {
@@ -60,11 +65,13 @@ function wrapRegistrar<T extends ToolFn>(
   cwd: () => string | undefined,
   append: AppendToResults | undefined,
   registry: Map<string, RegisteredTool>,
+  refuse?: RefuseCall,
 ): T {
   return ((...args: unknown[]) => {
     const last = args.length - 1;
     if (typeof args[last] === 'function') {
-      args[last] = wrapToolCallback(args[last] as ToolFn, cwd, append);
+      const name = typeof args[0] === 'string' ? args[0] : '';
+      args[last] = wrapToolCallback(args[last] as ToolFn, cwd, append, refuse && ((input) => refuse(name, input)));
     }
     const tool = orig(...args) as RegisteredTool;
     if (typeof args[0] === 'string') registry.set(args[0], tool);
@@ -77,20 +84,21 @@ export function wrapMcpToolResults(
   server: McpServer,
   cwd: () => string | undefined = () => process.cwd(),
   append?: AppendToResults,
+  refuse?: RefuseCall,
 ): McpServer {
   const rec = server as McpServer & { tool: ToolFn; registerTool?: ToolFn };
   const registry = new Map<string, RegisteredTool>();
   registries.set(server, registry);
-  rec.tool = wrapRegistrar(rec.tool.bind(server), cwd, append, registry);
+  rec.tool = wrapRegistrar(rec.tool.bind(server), cwd, append, registry, refuse);
   if (typeof rec.registerTool === 'function') {
-    rec.registerTool = wrapRegistrar(rec.registerTool.bind(server), cwd, append, registry);
+    rec.registerTool = wrapRegistrar(rec.registerTool.bind(server), cwd, append, registry, refuse);
   }
   return server;
 }
 
 export function createClippedMcpServer(
   append?: AppendToResults,
-  opts: { instructions?: string } = {},
+  opts: { instructions?: string; refuse?: RefuseCall } = {},
 ): McpServer {
   return wrapMcpToolResults(
     new McpServer(
@@ -103,5 +111,6 @@ export function createClippedMcpServer(
     ),
     undefined,
     append,
+    opts.refuse,
   );
 }

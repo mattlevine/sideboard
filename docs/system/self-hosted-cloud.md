@@ -5059,12 +5059,25 @@ Kept as they were:
 | F17 | Schedules and follow-ups with the Mac off | Each fires once, on one side |
 | F3, F4, F6, F9 | The phone's composer; the cloud Lead's send, stop, wait and review; Proof and Done-when; push | As their §26.2 rows |
 | F5 | Diffs, files and PR, **for the phone** | The diff equals `git diff` of the mirrored tree; merge still needs the person |
-| C2 | The requests behind a live cloud turn: transcript page, send, stop (no separate view) | The Mac's chat pane shows a running cloud turn and can stop it; the signed operation records who asked, and an assistant-started chat is refused to the Lead |
+| C2 | The requests behind a live cloud turn: transcript page, send, stop (no separate view) | The Mac's chat pane shows a running cloud turn and can stop it; the signed operation records who asked, and an assistant-started chat is refused to the Lead. **Built** (below the table) |
 | C4 | Env files (§25.5), from the workspace. **Built** | `../`, a symlink out and `settings.local.toml` refused; taint before delivery; never in a bundle; a GitHub token, and a Fly or Sprites token, in a file, a key or an MCP header is not in what is sent (the host refuses one that is); the person is told which names; a returned file keeps the Mac's lines |
 | C5, C6 | `scripts.setup`, and `scripts.run.*` on the cloud side (no port forwarding), each with its side; the list of what only the Mac's network reaches (§25.9) | Runs once; a restart does not repeat it; no sign-in in its environment; a Mac-only script is neither offered nor run in the cloud; the cloud runs `setup_cloud` where there is one; a cloud turn is told the listed hosts; no VPN config or token is in what is sent (canary) |
 | C8–C12 | The phone (§25.7) | §25.7. **C8 built** |
 | H0–H5 | Every other harness | §27.3 |
 | M2, SL2, SL3, S4 (GitHub), S5 | As designed. S5's review takes in §26.9 | Their own |
+
+**As built (C2, a cloud turn in the Mac's chat, 2026-12-26).**
+
+- **One chat, not a view.** A cloud workspace with a chat this Mac has no record of gets one: a new worktree of the project (matched by GitHub `owner/name`) from the workspace's branch, or from the default branch if GitHub does not have it, and a local chat linked to the cloud chat (`cloud/cloud-led-adopt.ts`). The link is `led-chats.json` beside the Mac's cloud state (`cloud/cloud-led.ts`), so MCP processes see it too. **No setup script runs**, so nothing from that branch runs on the Mac by itself. A later chat of the same workspace is a tab in the same worktree.
+- **Its turns never run here.** A queued message goes to the cloud at the point a local turn would start; Stop stops the turn the workspace's row names; neither takes a turn slot. The transcript comes back a page at a time into the chat's record, every few seconds while a turn runs (`cloud/cloud-led-mac.ts`). Restart, reconcile and update leave it alone: it has no process here.
+- **Sends** wait behind a running turn (no join or steer: the cloud has the open prompt already); **Send now** stops the turn first. A message the workspace has not taken is sent again under the same id. **An answer typed or tapped in the chat** to the turn's question is signed and answers it; permission prompts and plans are answered from Needs you. Files attached on the Mac do not go with a message.
+- **Listed once.** The mirror does not copy a linked chat up, and the Mac's live list for the phone leaves it out: the phone reads it from the cloud.
+- **Who asked** travels in the create and send operations, over the sending device's authenticated session, and is covered by the operation's fingerprint: `person`, `lead`, `assistant` or `unknown` (`cloud/asked-by.ts`). It is not a separate signature. Anything through the cloud connector is `assistant`, whatever it says. From this Mac's agents the desktop decides: an outside app is `assistant`, the verified Lead is `lead`, anything else `unknown`. The workspace keeps it on the chat from its first message, the host on the workspace, and the journal on each send.
+- **Refused to agents.** A chat is Lead-readable only when both the workspace and the chat were asked for by the person or the verified Lead. Otherwise every Sideboard tool that names it refuses the Lead and other agents (`mcp/cloud-chat-guard.ts`, and agent RPC `turn.wait`), its list line has no preview, and its local title is not its first message. **Chats and workspaces from before this, or from a device on an older build, count as unknown** and are refused.
+- **What this does not stop:** an agent with a shell on the Mac can read the chat's record file under `~/.sideboard`, as it could the archive copy before.
+- **For F11.** A takeover links the Mac's own chat the same way; the cloud chat must hold the Mac's transcript first, because pages replace by position.
+
+**Not verified:** the chat pane in the running app, a real Fly or Sprites host, and a real model's turn. The pane does not yet say **Running in your cloud** (§25.6), and it shows the reply when the workspace's page has it, not token by token.
 
 **Preconditions for F11 or F12 to call the file mirror** (§25.1, "As built"): HEAD never goes to a commit whose held file is not on disk, so `git add -A` there cannot commit the old one; a `held` result reaches the person as Needs you, naming the paths, with a release; and each acknowledgement carries `headKept`.
 
@@ -5129,7 +5142,7 @@ There are two connector addresses, one per host, and that does not change (§17.
 
 - **The mirror must not widen what a cloud grant sees.** §17.2 was written when the host held only work started in the cloud. A grant keeps covering that, and nothing that came up from the Mac or that the person started. **To confirm.**
 - **Assistants may write to the Lead (decided 2026-12-24).** The person: "I think outside assistant should be able to write to lead". The accepted risk: an assistant's text reaches a Lead that can act on the Mac. Its message is marked, never counts as the person's, cannot answer a question or approval, and is never queued for the Mac as their own. `send_to_lead` on the cloud connector is this design's reading of that decision, to confirm.
-- **A hole in the code, closed in the design.** A workspace made through the Mac connector goes to the host as the Mac's own (`mcp/create-cloud-workspace.ts` sends no caller), so it would not count as assistant-started. The desktop records who asked, in the signed operation: an outside assistant, the verified Lead, the person, or unknown. Unknown is treated as an assistant.
+- **A hole in the code, closed in the design.** A workspace made through the Mac connector goes to the host as the Mac's own (`mcp/create-cloud-workspace.ts` sends no caller), so it would not count as assistant-started. The desktop records who asked, in the signed operation: an outside assistant, the verified Lead, the person, or unknown. Unknown is treated as an assistant. **Closed by C2** (§26.5).
 
 #### Shared connectors
 

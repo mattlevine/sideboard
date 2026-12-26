@@ -1,3 +1,4 @@
+import type { AskedBy } from '../asked-by.js';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { Autonomy } from '../../types/thread.js';
 import { join } from 'node:path';
@@ -25,6 +26,8 @@ export type WorkspaceRow = MachineRecord & {
   autonomy?: Autonomy;
   /** The harness its chats run (H0); a row from before it is read as unknown, never as Claude. */
   harness?: CloudHarnessId;
+  /** Who asked for the workspace (§26.3); absent on one from before it was kept. */
+  askedBy?: AskedBy;
   state: 'creating' | 'stopped' | 'starting' | 'started' | 'stopping' | 'archived' | 'quarantined' | 'failed';
   /** Root's marker at the last boot of this volume (§7). */
   taintMarker: 'present' | 'absent' | 'unreadable' | null;

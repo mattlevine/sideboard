@@ -1,3 +1,4 @@
+import type { AskedBy } from '../asked-by.js';
 import { signOwnerBound, type LogEntry } from '../revocation-log.js';
 import type { Autonomy } from '../../types/thread.js';
 import { sha256B64url, utf8 } from '../encoding.js';
@@ -336,7 +337,7 @@ export async function stopCloudTurn(
 }
 
 /** What a cloud workspace starts from (§7). S2c's fork adds `pr`; the shape takes it already. */
-export type CloudWorkspaceSpec = { project: string; repo: string; branch: string; title: string; harness: CloudHarnessId; size?: 'medium' | 'large'; pr?: number; autonomy?: Autonomy };
+export type CloudWorkspaceSpec = { project: string; repo: string; branch: string; title: string; harness: CloudHarnessId; size?: 'medium' | 'large'; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy };
 
 /**
  * Create a cloud workspace (§18.3: the cloud host owns `create`). Made

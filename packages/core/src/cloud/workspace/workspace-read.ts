@@ -20,7 +20,7 @@ export type ReadDeps = {
 export function chatRow(deps: Pick<ReadDeps, 'chats' | 'running'>, c: Chat): Record<string, unknown> {
   const last = c.turns[c.turns.length - 1];
   const parked = c.queue.length > 0 && !deps.running.has(c.chatId) && deps.chats.parked(c.chatId);
-  return { chatId: c.chatId, title: c.title, ...(c.autoTitle ? { autoTitle: true } : {}), state: c.state, owner: c.owner, turn: last ? { turnId: last.turnId, state: last.state } : null, queued: c.queue.length, ...(parked ? { parked: true } : {}) };
+  return { chatId: c.chatId, title: c.title, ...(c.autoTitle ? { autoTitle: true } : {}), state: c.state, owner: c.owner, ...(c.startedBy ? { startedBy: c.startedBy } : {}), turn: last ? { turnId: last.turnId, state: last.state } : null, queued: c.queue.length, ...(parked ? { parked: true } : {}) };
 }
 
 export function answerRead(deps: ReadDeps, msg: Extract<HostToWorkspace, { type: 'read' }>): void {
