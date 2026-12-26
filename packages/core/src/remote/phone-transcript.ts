@@ -91,7 +91,11 @@ export function listPhoneMessages(thread: Thread): PhoneTranscriptMessage[] {
       continue;
     }
     const names = (message.attachments ?? []).map((item) => item.name.trim()).filter(Boolean);
-    const visible = [phoneVisibleText(message.role, message.text), names.length ? names.join(', ') : '']
+    const visible = [
+      phoneVisibleText(message.role, message.text),
+      names.length ? names.join(', ') : '',
+      message.cardContext ? '_App card added context_' : '',
+    ]
       .filter(Boolean)
       .join('\n');
     const text =

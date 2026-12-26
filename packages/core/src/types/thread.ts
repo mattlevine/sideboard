@@ -75,7 +75,7 @@ export interface ThreadMessage {
    * Snapshot of composer attachments sent with this user turn (chips stay visible
    * in chat history after pending thread.attachments are cleared).
    */
-  attachments?: ThreadAttachment[];
+  attachments?: ThreadAttachment[]; cardContext?: true; // an app card's data went with this message (mcp-ui/model-context.ts)
   /** Host-queued keep-alive (job still running / crash recover). Shown as a system note — not a user bubble. */
   origin?: 'continue';
   ts: string;
