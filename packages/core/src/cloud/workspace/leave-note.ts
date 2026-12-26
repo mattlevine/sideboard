@@ -26,6 +26,7 @@ export async function leaveNote(deps: NoteDeps, chatId: string, scriptName: stri
       : 'This repository has no run script, and the Mac runs only a script by name. Say what your person should do in your reply.';
   }
   const text = noteText(reason);
+  if (!text) return 'Say why in a few words your person can read.';
   const git = (args: string[]) => agentOutput(deps.as, ['git', '-c', 'core.fsmonitor=false', ...args]).then((s) => s.trim(), () => '');
   const branch = noteBranch(await git(['rev-parse', '--abbrev-ref', 'HEAD'])) || noteBranch(deps.branch);
   const sha = await git(['rev-parse', '--short=12', 'HEAD']);

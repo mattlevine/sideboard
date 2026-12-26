@@ -222,17 +222,22 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
   }
 }
 
-/** An open ask a device holds only the ids of (§26.1) would be a blank card. */
+/** An open ask, or a note, that a device holds only the ids of (§26.1) would be a blank card. */
 export const askHasText = (a: CloudAskView) => Boolean(a.resolvedBy || a.content || a.header || a.options.length);
 
 /**
- * Rows to show: archived ones go, an ask waits for its text, and asks already
- * answered elsewhere leave Needs you (their note stays on the row).
+ * Rows to show: archived ones go, an ask or a note waits for its text, and asks
+ * already answered elsewhere leave Needs you (their note stays on the row).
  */
 export function visibleRows(rows: Record<string, CloudRow>): CloudRow[] {
   return Object.values(rows)
     .filter((r) => r.lifecycle !== 'archived')
-    .map((r) => (Object.values(r.asks).every(askHasText) ? r : { ...r, asks: Object.fromEntries(Object.entries(r.asks).filter(([, a]) => askHasText(a))) }));
+    .map((r) => {
+      const notes = Object.entries(r.notes ?? {});
+      if (Object.values(r.asks).every(askHasText) && notes.every(([, n]) => n.text)) return r;
+      const asks = Object.fromEntries(Object.entries(r.asks).filter(([, a]) => askHasText(a)));
+      return { ...r, asks, ...(r.notes ? { notes: Object.fromEntries(notes.filter(([, n]) => n.text)) } : {}) };
+    });
 }
 
 /** "Answered on your phone at 10:42", for an ask a device other than this one answered. */
