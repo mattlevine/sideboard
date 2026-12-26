@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,7 +7,7 @@ import { approveCloudHost, resumeSession, revokeSecret, workspaceOp } from './cl
 import type { CloudClient } from './client/cloud-client.js';
 import { askForDeviceCode, openSignInAsks, readCloudSignIns, sendCodexSignIn } from './client/sign-in.js';
 import { parseCodexAuth, sandboxCodexAuth, tokenExpiry } from './codex-auth.js';
-import { loginCodex } from './codex-cli.js';
+import { loginCodex, removeOpenCodexHomes, sweepCodexHomes } from './codex-cli.js';
 import { codexSignIns } from './host/codex-sign-in.js';
 import { MacClientStore } from './mac-state.js';
 import { macSignIns } from './mac-sign-in.js';
@@ -200,7 +201,7 @@ describe('cloud Codex runs on the ChatGPT sign-in', { timeout: 60_000 }, () => {
     mac.close();
     await stack!.startHost();
     await until(() => stack!.host.relayMerged, 5000, 'restarted');
-    ws = await startWorkspaces(stack, { signIn: false, codex: fake.cli });
+    ws = await startWorkspaces(stack!, { signIn: false, codex: fake.cli });
     await resumeSession(mac);
     expect(held()).toEqual(stored);
     expect((await state(mac)).state).toBe('signed-in');
@@ -232,6 +233,84 @@ describe('cloud Codex runs on the ChatGPT sign-in', { timeout: 60_000 }, () => {
     await send(mac, b, two);
     expect([one.length, two.length]).toEqual([1, 1]);
     expect(await asks(mac)).toMatchObject([{ service: 'codex', reason: 'missing' }]);
+  });
+
+  it('Revoke reaches a workspace that is away at that moment: its Codex agent is killed and its file removed', async () => {
+    const mac = await start({ signIn: true });
+    const spawned: Spawned[] = [];
+    const m = await machine(spawned, { behavior: () => ({ hold: true }) });
+    await send(mac, m, spawned, { running: true });
+    stack!.host.router.control(m.machineId)!.close('test');
+    await until(() => !stack!.host.router.control(m.machineId), 5000, 'away');
+    const { version } = await state(mac);
+    expect((await revokeSecret(mac, signInItemId('codex'), version!)).state).toBe('revoked-on-host');
+    expect([spawned[0]!.killed, onSprite(m) === null]).toEqual([false, false]);
+    await until(() => spawned[0]!.killed && onSprite(m) === null, 10_000, 'ended and removed on reconnect');
+  });
+
+  it('a sign-out that did not reach OpenAI is not recorded as signed out', async () => {
+    const mac = await start({ signIn: true });
+    fake.set('logout', 'fail');
+    const { version } = await state(mac);
+    await revokeSecret(mac, signInItemId('codex'), version!);
+    await codexSignIns(stack!.host).settled();
+    const events = JSON.stringify(stack!.host.store.audit());
+    expect(events).toContain('sign-in-sign-out-failed');
+    expect(events).not.toContain('sign-in-signed-out');
+    expect(await loginCodex(fake.cli, { mode: 'browser', use: async () => false })).toEqual({ ok: false, reason: 'not-kept', signedOut: false });
+  });
+
+  /** The Mac's flow against a host whose answers can be lost. */
+  async function lossy(lose: (message: { type: string; kind?: string }) => 'answer' | 'request' | null) {
+    const mac = await start();
+    const real = mac.request.bind(mac);
+    mac.request = (async (message: { type: string; kind?: string }, ...rest: unknown[]) => {
+      const lost = lose(message);
+      if (lost === 'request') throw new Error('lost on the way');
+      const reply = await (real as (...args: unknown[]) => Promise<unknown>)(message, ...rest);
+      if (lost === 'answer') throw new Error('lost on the way back');
+      return reply;
+    }) as typeof mac.request;
+    return { mac, signIns: macSignIns(() => mac, () => {}, () => fake.cli) };
+  }
+
+  it('a lost answer for a sign-in the host took does not sign the Mac’s login out', async () => {
+    const { signIns } = await lossy((m) => (m.type === 'op' && m.kind === 'sign-in' ? 'answer' : null));
+    expect(await signIns.addCodex()).toMatchObject({ ok: true });
+    expect(held()!.tokens.refresh_token).toBe(`${REFRESH}-login`);
+    expect(fake.calls()).toEqual(['login-browser']);
+  });
+
+  it('a sign-in that never reached the host is signed out again', async () => {
+    const { signIns } = await lossy((m) => (m.type === 'op' && m.kind === 'sign-in' ? 'request' : null));
+    expect(await signIns.addCodex()).toEqual({ ok: false, message: expect.stringContaining('did not get the sign-in') });
+    expect(fake.calls()).toEqual(['login-browser', `logout ${REFRESH}-login`]);
+  });
+
+  it('a host that cannot be asked keeps the login and says what to check', async () => {
+    const { signIns } = await lossy((m) => (m.type === 'op' && m.kind === 'sign-in' ? 'answer' : m.type === 'op-status' ? 'request' : null));
+    expect(await signIns.addCodex()).toEqual({ ok: false, message: expect.stringContaining('was not signed out') });
+    expect(fake.calls()).toEqual(['login-browser']);
+  });
+
+  it('only the homes of processes that are gone are swept', () => {
+    const base = mkdtempSync(join(tmpdir(), 'cloud-sweep-'));
+    dirs.push(base);
+    const dead = spawnSync(process.execPath, ['-e', '']).pid!;
+    for (const name of [`sb-codex-${dead}-gone`, `sb-codex-${process.pid}-mine`, `sb-codex-${process.ppid}-running`, 'sb-codex-other']) mkdirSync(join(base, name));
+    sweepCodexHomes(base);
+    expect(readdirSync(base).sort()).toEqual([`sb-codex-${process.pid}-mine`, `sb-codex-${process.ppid}-running`, 'sb-codex-other'].sort());
+  });
+
+  it('quitting mid sign-in leaves no login folder behind', async () => {
+    fake = fakeCodex();
+    const homes = () => readdirSync(existsSync('/dev/shm') ? '/dev/shm' : tmpdir()).filter((n) => n.startsWith(`sb-codex-${process.pid}-`));
+    // A device login waits for the person, and nobody approves this one.
+    const login = loginCodex(fake.cli, { mode: 'device', use: async () => true });
+    await eventually(async () => homes().length === 1, 'a login home');
+    removeOpenCodexHomes();
+    expect(homes()).toEqual([]);
+    expect(await login).toMatchObject({ ok: false });
   });
 
   it('a workspace that was away gets the current file, or none, when it connects again', async () => {
@@ -321,7 +400,7 @@ describe('cloud Codex runs on the ChatGPT sign-in', { timeout: 60_000 }, () => {
 
   it('a browser login the host does not take is signed out again; a cancelled one says so', async () => {
     fake = fakeCodex();
-    expect(await loginCodex(fake.cli, { mode: 'browser', use: async () => false })).toEqual({ ok: false, reason: 'not-kept' });
+    expect(await loginCodex(fake.cli, { mode: 'browser', use: async () => false })).toEqual({ ok: false, reason: 'not-kept', signedOut: true });
     expect(fake.calls()).toEqual(['login-browser', `logout ${REFRESH}-login`]);
     fake.set('login', '');
     const abort = new AbortController();
@@ -332,9 +411,12 @@ describe('cloud Codex runs on the ChatGPT sign-in', { timeout: 60_000 }, () => {
 });
 
 describe('the ChatGPT login’s shapes', () => {
-  it('a workspace’s copy keeps every field but the refresh token and any API key', () => {
-    const full = parseCodexAuth(JSON.stringify({ ...JSON.parse(fakeCodexAuth(3)), OPENAI_API_KEY: 'sk-fake-not-real' }))!;
+  it('a workspace’s copy keeps only the fields Codex reads, with no refresh token or API key', () => {
+    const login = JSON.parse(fakeCodexAuth(3));
+    const full = parseCodexAuth(JSON.stringify({ ...login, OPENAI_API_KEY: 'sk-fake-not-real', later_secret: 'fake-extra-not-real', tokens: { ...login.tokens, device_secret: 'fake-extra-not-real' } }))!;
     const copy = JSON.parse(sandboxCodexAuth(full));
+    expect(Object.keys(copy).sort()).toEqual(['OPENAI_API_KEY', 'auth_mode', 'last_refresh', 'tokens']);
+    expect(Object.keys(copy.tokens).sort()).toEqual(['access_token', 'account_id', 'id_token', 'refresh_token']);
     expect(copy).toMatchObject({ OPENAI_API_KEY: null, auth_mode: 'chatgpt', tokens: { access_token: full.tokens.access_token, refresh_token: '', account_id: 'fake-account' } });
     expect(tokenExpiry(full.tokens.access_token)).toBeGreaterThan(Date.now() + 239 * 3600_000);
     for (const bad of ['', '{}', 'not json', JSON.stringify({ tokens: { id_token: 'a', access_token: 'b', refresh_token: '' } }), 7]) expect(parseCodexAuth(bad)).toBeNull();

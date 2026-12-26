@@ -104,7 +104,7 @@ function ChatGpt({ state, version, busy, run, device }: Props & { device: { url?
       </p>
       <div className="settings-mac-row">
         <span>{chatGptSignInText(state, version)}</span>
-        {state !== 'none' && version ? <Revoke service="codex" version={version} busy={busy} run={run} after="You can also sign it out at chatgpt.com → Settings → Security." /> : null}
+        {state !== 'none' && version ? <Revoke service="codex" version={version} busy={busy} run={run} after="Check at chatgpt.com → Settings → Security that it is signed out, and sign it out there if not: your host’s sign-out may not reach OpenAI." /> : null}
       </div>
       <div className="settings-mac-row">
         <button type="button" className={state === 'signed-in' ? undefined : 'primary'} disabled={busy} onClick={browser}>

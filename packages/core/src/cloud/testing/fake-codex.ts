@@ -64,6 +64,14 @@ if (args[0] === 'app-server') {
     while ((end = buffer.indexOf('\\n')) >= 0) {
       const message = JSON.parse(buffer.slice(0, end));
       buffer = buffer.slice(end + 1);
+      if (message.method === 'account/logout') {
+        note('logout ' + auth().tokens.refresh_token);
+        // As the real one: it answers success either way, and only its log says the revoke failed.
+        if (read('logout', 'ok') === 'fail') process.stderr.write('WARN codex_login::auth::manager: failed to revoke auth tokens during logout: fake outage\\n');
+        fs.unlinkSync(path.join(home, 'auth.json'));
+        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n');
+        continue;
+      }
       if (message.method !== 'account/read') continue;
       const before = auth();
       note('refresh ' + before.tokens.refresh_token);
@@ -80,8 +88,6 @@ if (args[0] === 'app-server') {
       }, Number(read('delay', '0')));
     }
   });
-} else if (args[0] === 'logout') {
-  note('logout ' + auth().tokens.refresh_token);
 } else if (args[0] === 'login') {
   const device = args.includes('--device-auth');
   note(device ? 'login-device' : 'login-browser');
@@ -105,8 +111,8 @@ export type FakeCodex = {
   calls(): string[];
   /** The arguments the last `app-server` run was started with. */
   appServerArgs(): string;
-  /** `refresh`: ok | rejected | fail. `delay`: ms before a refresh answers. `login`: approve | deny. */
-  set(what: 'refresh' | 'delay' | 'login', value: string): void;
+  /** `refresh`: ok | rejected | fail. `delay`: ms before a refresh answers. `login`: approve | deny. `logout`: ok | fail. */
+  set(what: 'refresh' | 'delay' | 'login' | 'logout', value: string): void;
   remove(): void;
 };
 

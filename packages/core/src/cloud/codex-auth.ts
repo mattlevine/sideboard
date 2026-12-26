@@ -30,9 +30,16 @@ export function parseCodexAuth(raw: unknown): CodexAuth | null {
   return { ...auth, OPENAI_API_KEY: null, tokens: { ...tokens } };
 }
 
-/** The copy a workspace gets. The field stays, empty: without it Codex cannot read the file. */
+const text = <K extends string>(key: K, value: unknown): { [name in K]?: string } => (typeof value === 'string' ? ({ [key]: value } as { [name in K]?: string }) : {});
+
+/**
+ * The copy a workspace gets: the fields Codex reads for a ChatGPT login and no
+ * others, so nothing a later CLI adds to the file goes with it. The refresh
+ * token's field stays, empty: without it Codex cannot read the file.
+ */
 export function sandboxCodexAuth(auth: CodexAuth): string {
-  return JSON.stringify({ ...auth, OPENAI_API_KEY: null, tokens: { ...auth.tokens, refresh_token: '' } });
+  const { id_token, access_token, account_id } = auth.tokens;
+  return JSON.stringify({ OPENAI_API_KEY: null, ...text('auth_mode', auth.auth_mode), tokens: { id_token, access_token, refresh_token: '', ...text('account_id', account_id) }, ...text('last_refresh', auth.last_refresh) });
 }
 
 /** When an access token (a JWT) ends, in ms; null when it does not say. */

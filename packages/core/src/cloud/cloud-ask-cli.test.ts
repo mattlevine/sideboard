@@ -10,13 +10,14 @@ import { RESUME_CLAUDE_VERSIONS, RESUME_CODEX_VERSIONS } from '../mirror/resume-
 import type { CloudClient } from './client/cloud-client.js';
 import { answerWorkspaceAsk, workspaceOp } from './client/client-flows.js';
 import { openSignInAsks } from './client/sign-in.js';
-import type { CodexCli } from './codex-cli.js';
+import { parseCodexAuth } from './codex-auth.js';
+import { logoutCodex, type CodexCli } from './codex-cli.js';
 import { codexSignIns } from './host/codex-sign-in.js';
 import { readWorkspacePage } from './client/queue-client.js';
 import { cloudDocsIn, rowDocId } from './cloud-docs.js';
 import { macCloudDocs } from './mac-docs.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
-import { fakeJwt, offlineCodexConfig } from './testing/fake-codex.js';
+import { fakeCodexAuth, fakeJwt, offlineCodexConfig } from './testing/fake-codex.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 import { filesHolding } from './testing/sign-in.js';
 import { startWorkspaces, type TestMachine } from './testing/workspace-stack.js';
@@ -45,6 +46,10 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
 
   let tokenServer: Server;
   let tokenUrl: string;
+  let revokeUrl: string;
+  /** What OpenAI's stand-in answers a sign-out with, and how many it got. */
+  let revokeStatus = 200;
+  let revokes = 0;
   const scratch = mkdtempSync(join(tmpdir(), 'cloud-cli-'));
 
   /** The cloud host's `codex`, for its refreshes. Where macOS can, it also runs with no network but this computer. */
@@ -64,6 +69,11 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
       let body = '';
       req.on('data', (chunk) => (body += chunk));
       req.on('end', () => {
+        if (req.url === '/oauth/revoke') {
+          revokes++;
+          res.writeHead(revokeStatus, { 'content-type': 'application/json' });
+          return void res.end(revokeStatus === 200 ? '{}' : '{"error":{"message":"made-up failure"}}');
+        }
         const known = body.includes('fake-refresh-not-real');
         res.writeHead(known ? 200 : 401, { 'content-type': 'application/json' });
         res.end(JSON.stringify(known ? { id_token: fakeJwt('id-new'), access_token: fakeJwt('access-new'), refresh_token: 'fake-refresh-not-real-new' } : { error: 'invalid_grant' }));
@@ -71,6 +81,7 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     });
     await new Promise<void>((resolve) => tokenServer.listen(0, '127.0.0.1', resolve));
     tokenUrl = `http://127.0.0.1:${(tokenServer.address() as AddressInfo).port}/oauth/token`;
+    revokeUrl = tokenUrl.replace('/oauth/token', '/oauth/revoke');
     stack = await startCloudStack();
     ({ mac } = await approveAsOwner(stack));
     phone = await addPhone(stack, mac);
@@ -376,6 +387,17 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     await waitFor(() => model.modelRequests().length > 0 && m.host.runningTurns() === 0, 'a turn on the new token');
     expect(model.modelRequests().at(-1)!.turns.at(-1)).toMatchObject({ role: 'user', text: 'once more' });
     expect(transcript(m, 's')).toContain('FAKE-ACK');
+  });
+
+  it('codex: the real CLI’s sign-out is told apart when the revoke request fails', async () => {
+    const real = hostCodex();
+    const cli: CodexCli = { ...real, env: { ...real.env, CODEX_REVOKE_TOKEN_URL_OVERRIDE: revokeUrl } };
+    const auth = parseCodexAuth(fakeCodexAuth(7))!;
+    revokeStatus = 500;
+    expect(await logoutCodex(cli, auth)).toBe(false);
+    revokeStatus = 200;
+    expect(await logoutCodex(cli, auth)).toBe(true);
+    expect(revokes).toBe(2);
   });
 
   // Last: it leaves the host’s sign-in marked as rejected.

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toCodexUnattendedAppsArgs } from '../agents/orch-mcp-isolation.js';
@@ -28,18 +28,57 @@ export type RefreshResult = { kind: 'refreshed'; auth: CodexAuth } | { kind: 're
 /** All a job takes from this process: the cloud host's own environment holds its tokens. */
 const INHERITED = ['PATH', 'LANG', 'TMPDIR', 'USER', 'LOGNAME', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy'];
 
+const homesDir = (): string => (existsSync('/dev/shm') ? '/dev/shm' : tmpdir());
+/** The homes this process has open, and what runs in them. */
+const open = new Map<string, Set<ChildProcess>>();
+
+/** The app is quitting: no job gets to remove its own home, so it happens here, now. */
+export function removeOpenCodexHomes(): void {
+  for (const [home, children] of open) {
+    for (const child of children) child.kill('SIGKILL');
+    rmSync(home, { recursive: true, force: true });
+  }
+  open.clear();
+}
+
+/** Removes the homes of processes that are gone: one killed in the middle of a sign-in left its login there. */
+export function sweepCodexHomes(dir: string = homesDir()): void {
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const pid = Number(/^sb-codex-(\d+)-/.exec(name)?.[1]);
+    if (!pid) continue;
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ESRCH') rmSync(join(dir, name), { recursive: true, force: true });
+    }
+  }
+}
+
 function withHome<T>(cli: CodexCli, auth: CodexAuth | null, job: (home: string, env: Record<string, string>) => Promise<T>): Promise<T> {
-  const home = mkdtempSync(join(existsSync('/dev/shm') ? '/dev/shm' : tmpdir(), 'sb-codex-'));
+  const home = mkdtempSync(join(homesDir(), `sb-codex-${process.pid}-`));
+  open.set(home, new Set());
   writeFileSync(join(home, 'config.toml'), `cli_auth_credentials_store = "file"\n${cli.config ?? ''}`, { mode: 0o600 });
   if (auth) writeFileSync(join(home, 'auth.json'), JSON.stringify(auth), { mode: 0o600 });
   const env: Record<string, string> = { HOME: home };
   for (const name of INHERITED) if (process.env[name] !== undefined) env[name] = process.env[name]!;
   Object.assign(env, cli.env, { CODEX_HOME: home });
-  return job(home, env).finally(() => rmSync(home, { recursive: true, force: true }));
+  return job(home, env).finally(() => {
+    open.delete(home);
+    rmSync(home, { recursive: true, force: true });
+  });
 }
 
-const start = (cli: CodexCli, args: string[], env: Record<string, string>, cwd: string) =>
-  spawn(cli.bin ?? 'codex', args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+function start(cli: CodexCli, args: string[], env: Record<string, string>, home: string): ChildProcess {
+  const child = spawn(cli.bin ?? 'codex', args, { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  open.get(home)?.add(child);
+  return child;
+}
 
 /** Resolves with the exit code; null when it could not start, was killed or ran over `timeoutMs`. */
 function ended(child: ChildProcess, timeoutMs: number): Promise<number | null> {
@@ -62,56 +101,74 @@ const read = (home: string): CodexAuth | null => {
   }
 };
 
+type Answer = { result?: { requiresOpenaiAuth?: unknown; account?: unknown }; error?: unknown };
+
 /**
- * `codex app-server`'s `account/read` with `refreshToken: true`. Success is a
- * new access token in the file, whatever the answer says: Codex saves it before
- * the account lookup that follows, which can fail on its own. `requiresOpenaiAuth`
- * means the login is over; anything else is tried again later.
+ * One request to `codex app-server`, which is ended `linger` ms after its answer.
+ * The account's apps and installed plugins stay out of this process: it only
+ * touches the login. What it printed is searched, never kept or logged.
+ */
+async function askAppServer(cli: CodexCli, home: string, env: Record<string, string>, request: { method: string; params?: unknown }, timeoutMs: number, linger = 0): Promise<{ answer: Answer | null; printed: string }> {
+  const child = start(cli, ['app-server', ...toCodexUnattendedAppsArgs()], env, home);
+  child.stdin!.on('error', () => {});
+  let printed = '';
+  child.stderr!.on('data', (chunk) => (printed = (printed + String(chunk)).slice(-32_000)));
+  let buffer = '';
+  let answer: Answer | null = null;
+  child.stdout!.on('data', (chunk) => {
+    buffer += String(chunk);
+    for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      let message: Answer & { id?: unknown };
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (message.id !== 2) continue;
+      answer = message;
+      if (linger) setTimeout(() => child.kill('SIGKILL'), linger);
+      else child.kill('SIGKILL');
+    }
+  });
+  const send = (message: unknown) => child.stdin!.write(`${JSON.stringify(message)}\n`);
+  send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'sideboard', version: '1' } } });
+  send({ method: 'initialized' });
+  send({ id: 2, ...request });
+  await ended(child, timeoutMs);
+  return { answer, printed };
+}
+
+/**
+ * `account/read` with `refreshToken: true`. Success is a new access token in the
+ * file, whatever the answer says: Codex saves it before the account lookup that
+ * follows, which can fail on its own. `requiresOpenaiAuth` means the login is
+ * over; anything else is tried again later.
  */
 export function refreshCodexLogin(cli: CodexCli, auth: CodexAuth, timeoutMs = 60_000): Promise<RefreshResult> {
   return withHome(cli, auth, async (home, env) => {
-    // The account's apps and installed plugins stay out of this process: it only renews the login.
-    const child = start(cli, ['app-server', ...toCodexUnattendedAppsArgs()], env, home);
-    child.stdin!.on('error', () => {});
-    child.stderr!.resume();
-    let buffer = '';
-    let over = false;
-    child.stdout!.on('data', (chunk) => {
-      buffer += String(chunk);
-      for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
-        const line = buffer.slice(0, end);
-        buffer = buffer.slice(end + 1);
-        let message: { id?: unknown; result?: { requiresOpenaiAuth?: unknown; account?: unknown } };
-        try {
-          message = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (message.id !== 2) continue;
-        over = message.result?.requiresOpenaiAuth === true && !message.result.account;
-        child.kill('SIGKILL');
-      }
-    });
-    const send = (message: unknown) => child.stdin!.write(`${JSON.stringify(message)}\n`);
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'sideboard', version: '1' } } });
-    send({ method: 'initialized' });
-    send({ id: 2, method: 'account/read', params: { refreshToken: true } });
-    await ended(child, timeoutMs);
+    const { answer } = await askAppServer(cli, home, env, { method: 'account/read', params: { refreshToken: true } }, timeoutMs);
     const now = read(home);
     if (now && now.tokens.access_token !== auth.tokens.access_token) return { kind: 'refreshed', auth: now };
+    const over = answer?.result?.requiresOpenaiAuth === true && !answer.result.account;
     return { kind: over ? 'rejected' : 'failed' };
   });
 }
 
-/** `codex logout`: ends the login at OpenAI. False when it did not report success. */
+/**
+ * Ends the login in `home` at OpenAI. `codex logout` says it succeeded even when
+ * its revoke request failed, and prints nothing about it; `app-server`'s
+ * `account/logout` logs that failure (measured with 0.177.4). False unless it
+ * answered, removed the login and logged no failure.
+ */
+async function signOutAt(cli: CodexCli, home: string, env: Record<string, string>, timeoutMs: number): Promise<boolean> {
+  const { answer, printed } = await askAppServer(cli, home, { ...env, RUST_LOG: 'warn' }, { method: 'account/logout' }, timeoutMs, 500);
+  return Boolean(answer?.result) && !printed.includes('failed to revoke') && !existsSync(join(home, 'auth.json'));
+}
+
 export function logoutCodex(cli: CodexCli, auth: CodexAuth, timeoutMs = 60_000): Promise<boolean> {
-  return withHome(cli, auth, async (home, env) => {
-    const child = start(cli, ['logout'], env, home);
-    child.stdin!.end();
-    child.stdout!.resume();
-    child.stderr!.resume();
-    return (await ended(child, timeoutMs)) === 0;
-  });
+  return withHome(cli, auth, (home, env) => signOutAt(cli, home, env, timeoutMs));
 }
 
 export type CodexLogin = {
@@ -124,7 +181,8 @@ export type CodexLogin = {
   use: (auth: CodexAuth) => Promise<boolean>;
 };
 
-export type CodexLoginResult = { ok: true } | { ok: false; reason: 'not-installed' | 'cancelled' | 'failed' | 'not-kept' };
+/** `signedOut`: false when a login nobody kept may still be live at OpenAI. */
+export type CodexLoginResult = { ok: true } | { ok: false; reason: 'not-installed' | 'cancelled' | 'failed' } | { ok: false; reason: 'not-kept'; signedOut: boolean };
 
 const ANSI = /\x1b\[[0-9;]*m/g;
 
@@ -162,11 +220,6 @@ export function loginCodex(cli: CodexCli, login: CodexLogin): Promise<CodexLogin
     const auth = code === 0 ? read(home) : null;
     if (!auth) return { ok: false, reason: 'failed' };
     if (await login.use(auth).catch(() => false)) return { ok: true };
-    const out = start(cli, ['logout'], env, home);
-    out.stdin!.end();
-    out.stdout!.resume();
-    out.stderr!.resume();
-    await ended(out, 60_000);
-    return { ok: false, reason: 'not-kept' };
+    return { ok: false, reason: 'not-kept', signedOut: await signOutAt(cli, home, env, 60_000) };
   });
 }

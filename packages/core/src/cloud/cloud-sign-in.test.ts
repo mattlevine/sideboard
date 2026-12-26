@@ -177,6 +177,7 @@ describe('cloud Claude runs on the subscription sign-in', { timeout: 30_000 }, (
   it('Revoke reaches a workspace that is away at that moment, at its next hello, even after a host restart', async () => {
     const key = { id: 'env:/b:CODEX_API_KEY', project: '/b', name: 'CODEX_API_KEY', kind: 'env' as const, version: 1, value: 'sk-fake-not-real', cloudOnly: true, cloudOnlyConfirmed: true };
     const mac = await start({ signIn: true, items: [key] });
+    seedSignIn(stack.host, ['codex']);
     const onClaude: Spawned[] = [];
     const onCodex: Spawned[] = [];
     const a = await machine(onClaude, { behavior: () => ({ hold: true }) });

@@ -1,4 +1,4 @@
-import { ipcMain, Notification, shell, type BrowserWindow } from 'electron';
+import { app, ipcMain, Notification, shell, type BrowserWindow } from 'electron';
 import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, isSignInService, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 
 /**
@@ -41,6 +41,7 @@ function start(getWindow: () => BrowserWindow | null): void {
 
 export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): void {
   windowGetter = getWindow;
+  app.on('will-quit', () => agent?.signIn.quit());
   ipcMain.handle('getCloudStatus', () => agent?.status() ?? null);
   ipcMain.handle('listCloudCandidates', () => agent?.candidates() ?? []);
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string') : []);

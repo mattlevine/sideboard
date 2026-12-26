@@ -84,7 +84,7 @@ Your cloud host keeps the login in its encrypted vault and renews it. A workspac
 
 **Without it, no Codex turn starts,** and **Needs you** asks for it. An API key does not stand in. If OpenAI ends the sign-in, Needs you asks for a new one.
 
-**Revoke** (the same card) removes it from your cloud host and its workspaces, ends running Codex agents and signs the login out at OpenAI. **Lock** deletes it from the host but does not sign it out: revoke first, or sign out at chatgpt.com.
+**Revoke** (the same card) removes it from your cloud host and its workspaces, ends running Codex agents and signs the login out at OpenAI. If the sign-out cannot reach OpenAI, the login stays live: check chatgpt.com after a revoke. **Lock** deletes it from the host but does not sign it out: revoke first, or sign out at chatgpt.com.
 
 **What to weigh.** An agent in a cloud workspace can read the access token, as it can read your sign-in on your Mac. With [the web open](#open-web-access), a planted instruction could send it anywhere, to be used until it expires (about ten days) or you revoke. Several agents running unattended may not count as ordinary use of your plan.
 

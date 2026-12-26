@@ -30,7 +30,7 @@ export function signInBlocker(client: CloudClient | null): string | null {
  * One sign-in operation, sent once and never saved: a credential is on this
  * device's disk at no point, and with no answer the person does it again.
  */
-async function sendSignIn(client: CloudClient | null, kind: 'sign-in' | 'sign-in-device', payload: { service: SignInService } & Record<string, string>, done: string, timeoutMs = 15_000): Promise<{ ok: boolean; message: string }> {
+async function sendSignIn(client: CloudClient | null, kind: 'sign-in' | 'sign-in-device', payload: { service: SignInService } & Record<string, string>, done: string, timeoutMs = 15_000): Promise<SentSignIn> {
   const blocker = signInBlocker(client);
   if (blocker) return { ok: false, message: blocker };
   const { op } = unsavedOp(client!, kind, payload);
@@ -43,9 +43,32 @@ async function sendSignIn(client: CloudClient | null, kind: 'sign-in' | 'sign-in
     if (reason.startsWith('unknown operation kind') || reason === 'invalid sign-in') return { ok: false, message: 'Your cloud host is from an earlier release. Deploy it again, then add the sign-in.' };
     return { ok: false, message: `Your cloud host refused: ${reason}` };
   } catch {
-    return { ok: false, message: 'No answer from your cloud host. Check the state here before you try again.' };
+    // The answer was lost, which says nothing about the sign-in: the host's receipt does.
+    const taken = await hostTook(client!, op.opId, timeoutMs);
+    if (taken) return { ok: true, message: done };
+    if (taken === false) return { ok: false, message: 'Your cloud host did not get the sign-in. Try again.' };
+    return { ok: false, unconfirmed: true, message: 'No answer from your cloud host. Check the state here before you try again.' };
   }
 }
+
+/** True: the host applied that operation. False: it did not. Null: it could not be asked. */
+async function hostTook(client: CloudClient, opId: string, timeoutMs: number): Promise<boolean | null> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, Math.min(2_000, timeoutMs)));
+    try {
+      const reply = await client.request({ type: 'op-status', ops: [{ opId, owner: 'host' }] }, ['op-status', 'held'], timeoutMs);
+      const state = reply.type === 'held' ? undefined : (reply.results as { state?: string }[] | undefined)?.[0]?.state;
+      if (state === 'applied') return true;
+      if (state === 'none' || state === 'refused') return false;
+    } catch {
+      // Ask again: the channel may be coming back.
+    }
+  }
+  return null;
+}
+
+/** `unconfirmed`: the host may or may not hold it. */
+export type SentSignIn = { ok: boolean; message: string; unconfirmed?: boolean };
 
 const signedIn = (service: SignInService) => `Signed in. Cloud turns now run on your ${SIGN_IN_LABELS[service]} subscription.`;
 
@@ -57,7 +80,7 @@ export async function sendClaudeSignIn(client: CloudClient | null, raw: string, 
 }
 
 /** Hand the host the `auth.json` of a ChatGPT login made for it (§24.2). */
-export function sendCodexSignIn(client: CloudClient | null, auth: string, opts: { timeoutMs?: number } = {}): Promise<{ ok: boolean; message: string }> {
+export function sendCodexSignIn(client: CloudClient | null, auth: string, opts: { timeoutMs?: number } = {}): Promise<SentSignIn> {
   return sendSignIn(client, 'sign-in', { service: 'codex', auth }, signedIn('codex'), opts.timeoutMs);
 }
 
