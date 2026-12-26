@@ -1,4 +1,5 @@
 import { readAssistants, revokeConnector, type CloudAssistantsView } from '../../packages/core/src/cloud/client/assistants';
+import { dismissCloudUnsent, dropGivenUpSends } from '../../packages/core/src/cloud/client/unsent';
 import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import { answerWorkspaceAsk, revokeKills, revokeSecret, stopCloudTurn, workspaceOp } from '../../packages/core/src/cloud/client/client-flows';
@@ -115,6 +116,7 @@ async function settleSends(client: CloudClient | null, saved: () => CloudClientS
 
 /** After a catch-up: send what is due under the same ids, and hear what became of each send. */
 export async function afterRefresh(client: CloudClient, mirror: PhoneMirrorCache): Promise<void> {
+  dropGivenUpSends(client);
   if (phoneReplayDue(client.state)) await replayOutbox(client);
   // Not waited for: making a workspace takes longer than a catch-up.
   if (mirror.starting().length) void driveNewChats(client, mirror);
@@ -220,6 +222,12 @@ export function phoneChatActions(session: {
       const done = await stopCloudTurn(client, workspaceId, chatId, turnId);
       if (done.view === 'applied') return { view: 'sent' };
       return { view: 'refused', reason: done.view === 'unreachable' ? phoneStopNote(done.reason) : `Not stopped: ${done.reason}.` };
+    },
+
+    /** The person has read that a first message was not delivered (C11): cleared on every device. */
+    async dismissUnsent(relayUrl: string, sessionTokens: string[], workspaceId: string): Promise<void> {
+      const { client } = await reach(relayUrl, sessionTokens);
+      await dismissCloudUnsent(client, workspaceId);
     },
 
     async answerChat(relayUrl: string, sessionTokens: string[], workspaceId: string, chatId: string, askId: string, answer: string | TurnAnswer): Promise<PhoneSent> {

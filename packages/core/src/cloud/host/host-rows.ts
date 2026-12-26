@@ -1,7 +1,7 @@
 import { readAskedBy } from '../asked-by.js';
 import { keepNotes, type CloudNote } from '../mac-note-wire.js';
 import { readTurnAsk } from '../turn-ask.js';
-import type { CloudAskView, CloudChatView, CloudRow } from '../workspace-rows.js';
+import type { CloudAskView, CloudChatView, CloudRow, CloudUnsent } from '../workspace-rows.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /**
@@ -29,7 +29,7 @@ function askView(a: LiveState['asks'][number]): CloudAskView {
 
 const empty = (workspaceId: string, at: number): CloudRow => ({ workspaceId, title: '', machine: null, lifecycle: 'live', setup: null, chats: {}, asks: {}, sources: {}, outOfDate: false, updatedAt: at });
 
-export function mergedRows(journal: Record<string, CloudRow>, registry: WorkspaceRow[], live: ReadonlyMap<string, LiveState>): CloudRow[] {
+export function mergedRows(journal: Record<string, CloudRow>, registry: WorkspaceRow[], live: ReadonlyMap<string, LiveState>, unsent: Record<string, CloudUnsent> = {}): CloudRow[] {
   const out = new Map<string, CloudRow>();
   for (const [id, row] of Object.entries(journal)) out.set(id, structuredClone(row));
   for (const reg of registry) {
@@ -43,6 +43,10 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
     if (reg.machineId) row.machineId = reg.machineId;
     if (reg.state === 'archived') row.lifecycle = 'archived';
     else if (reg.archiving && row.lifecycle === 'live') row.lifecycle = 'archiving';
+    // The host's own record, which journal retention does not take.
+    const lost = unsent[reg.workspaceId];
+    delete row.unsent;
+    if (lost) row.unsent = { [lost.chatId]: lost };
     const state = live.get(reg.workspaceId);
     for (const c of state?.chats ?? []) {
       if (row.chats[c.chatId]) continue;

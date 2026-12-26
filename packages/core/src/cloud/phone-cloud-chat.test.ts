@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, phoneReplayDue, phoneSends, type PhoneChatRef } from '../../../../apps/mobile/phone-cloud-chat.ts';
+import { phoneAnswerWaiting, phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, phoneReplayDue, phoneSends, type PhoneChatRef } from '../../../../apps/mobile/phone-cloud-chat.ts';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
 import { mergePhoneList, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
 import { formatPlanQuestionAnswers } from '../plan/ask-user.js';
@@ -40,6 +40,16 @@ async function eventually(check: () => Promise<boolean>, ms: number, label: stri
     await new Promise((r) => setTimeout(r, 50));
   }
 }
+
+describe('an answer the workspace has not taken', () => {
+  it('holds the buttons of that ask only, until it leaves the outbox', () => {
+    const ops = [{ op: { kind: 'answer', target: 'workspace:w', payload: { askId: 'a' } } }] as unknown as Parameters<typeof phoneAnswerWaiting>[0];
+    expect(phoneAnswerWaiting(ops, 'w', 'a')).toBe(true);
+    expect(phoneAnswerWaiting(ops, 'w', 'b')).toBe(false);
+    expect(phoneAnswerWaiting(ops, 'x', 'a')).toBe(false);
+    expect(phoneAnswerWaiting([], 'w', 'a')).toBe(false);
+  });
+});
 
 describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
   let stack: CloudStack | undefined;

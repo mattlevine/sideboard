@@ -15,6 +15,7 @@ import { CLAUDE_TOKEN_ENV, cleanClaudeToken, CODEX_AUTH_ENV, isSignInService, NO
 import { parseCodexAuth } from '../codex-auth.js';
 import { codexSignIns } from './codex-sign-in.js';
 import { keepFirstMessage } from './first-message.js';
+import { dismissUnsent } from './host-chats.js';
 
 export const NO_WORKSPACES_REASON = 'Your cloud host has no workspaces yet. Run sideboard cloud deploy --workspaces on the Mac that deployed it.';
 
@@ -232,6 +233,15 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     });
     host.reply(channel, result(receipt));
     return;
+  }
+  if (kind === 'unsent-dismiss') {
+    // C11: from any of the person's devices; it clears the notice on all of them.
+    const workspaceId = (payload as { workspaceId?: unknown } | null)?.workspaceId;
+    if (typeof workspaceId !== 'string') return refuse('invalid unsent-dismiss');
+    dismissUnsent(host, workspaceId);
+    const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: {}, at };
+    host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
+    return host.reply(channel, result(receipt));
   }
   if (kind === 'assistants') {
     // S3b: Settings → Cloud → Assistants, from any of the person's enrolled devices (never an assistant).

@@ -5,6 +5,7 @@ import { agentMayRead, type AskedBy } from './asked-by.js';
 import { newOpId } from './client/client-outbox.js';
 import type { CloudOutgoing } from './cloud-led-outgoing.js';
 import { macCloudDir } from './mac-state.js';
+import type { CloudUnsent } from './workspace-rows.js';
 
 /**
  * Chats the cloud runs that this Mac shows as ordinary chats
@@ -28,6 +29,8 @@ export type CloudLink = {
   drop?: string[] | undefined;
   /** What was typed here and the cloud's transcript does not hold yet (cloud-led-outgoing.ts). */
   outgoing?: CloudOutgoing[] | undefined;
+  /** The host's notice of a first message never delivered that is already in the chat (C11): its id. */
+  lost?: string;
   /** Plan mode as the cloud last said it: the composer follows a change there, and a send carries the composer's. */
   plan?: boolean;
   /** This Mac has not made the chat's worktree yet: where it goes, and the cloud's branch (cloud-led-worktree.ts). */
@@ -133,6 +136,8 @@ export type CloudTurnRunner = {
   stop(threadId: string, link: CloudLink): Promise<void>;
   /** Take back the messages in `drop`, leaving every other turn as it is. */
   withdraw(threadId: string, link: CloudLink): Promise<void>;
+  /** The person has read that a first message was not delivered. */
+  dismiss(workspaceId: string): Promise<void>;
 };
 
 let runner: CloudTurnRunner | null = null;
@@ -188,8 +193,31 @@ export async function sendToCloud(threadId: string, text: string, fromPerson: bo
   if (entry) await deliver(threadId, entry);
 }
 
-/** Take a message that was not sent out of the chat. */
-export function discardCloudSend(threadId: string, opId: string): CloudOutgoing | null {
+/**
+ * A first message the cloud never delivered (C11): into the chat, once, as one
+ * that was not sent. `has`: the cloud has the chat after all.
+ */
+export function noteUnsent(threadId: string, lost: CloudUnsent | undefined, has: boolean): void {
+  const link = cloudLink(threadId);
+  const thread = readThread(threadId);
+  if (!link || !thread) return;
+  if (!lost) {
+    if (!link.lost) return;
+    // Sent again from another device: the transcript shows it, so the unsent one goes.
+    if (has) takeUnsent(threadId, link.lost);
+    // Dismissed there: it no longer needs the person here.
+    else if (thread.status === 'error') updateThread(threadId, { status: 'idle', lastError: null });
+    return;
+  }
+  if (link.lost === lost.opId) return;
+  const ts = new Date(lost.at).toISOString();
+  const why = 'Your cloud could not deliver it for 7 days, so it has not run.';
+  const entry: CloudOutgoing = { opId: lost.opId, text: lost.text, ts, askedBy: lost.startedBy ?? 'unknown', state: 'failed', why, after: 0 };
+  linkCloudChat(threadId, { ...link, lost: lost.opId, outgoing: [...(link.outgoing ?? []), entry] });
+  updateThread(threadId, { messages: [...thread.messages, { role: 'user', text: lost.text, ts }], status: 'error', lastError: `Your first message was not sent. ${why}` });
+}
+
+function takeUnsent(threadId: string, opId: string): CloudOutgoing | null {
   const entry = cloudLink(threadId)?.outgoing?.find((e) => e.opId === opId && e.state === 'failed');
   const thread = readThread(threadId);
   if (!entry || !thread) return null;
@@ -198,9 +226,20 @@ export function discardCloudSend(threadId: string, opId: string): CloudOutgoing 
   return entry;
 }
 
+/** Take a message that was not sent out of the chat. */
+export function discardCloudSend(threadId: string, opId: string): CloudOutgoing | null {
+  const entry = takeUnsent(threadId, opId);
+  const link = cloudLink(threadId);
+  if (entry && link && link.lost === opId) {
+    updateThread(threadId, { status: 'idle', lastError: null });
+    void runner?.dismiss(link.workspaceId).catch(() => undefined);
+  }
+  return entry;
+}
+
 /** The person's retry of one that was not sent. */
 export async function retryCloudSend(threadId: string, opId: string): Promise<void> {
-  const entry = discardCloudSend(threadId, opId);
+  const entry = takeUnsent(threadId, opId);
   const next = entry && writeOutgoing(threadId, entry.text, entry.askedBy);
   if (next) await deliver(threadId, next);
 }

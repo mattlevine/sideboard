@@ -19,7 +19,7 @@ import { releasableItems, slotOwnerOf } from './launch-release.js';
 import { signInRejected, withSignIn } from './host-sign-in.js';
 import { codexSignIns } from './codex-sign-in.js';
 import type { WorkspaceHooks } from './workspace-hooks.js';
-import { sendFirstMessage } from './first-message.js';
+import { lostFirstMessages, sendFirstMessage, sweepFirstMessages } from './first-message.js';
 import type { CodexCli } from '../codex-cli.js';
 import { EVENT_KINDS, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -96,7 +96,7 @@ export class HostWorkspaces {
     // Rows from before they carried their repo get it now: a device that has caught up hears only of new entries.
     for (const w of host.machines.all()) if (w.repo && w.state !== 'archived' && this.rows[w.workspaceId]?.repo !== w.repo) this.journalRow(w.workspaceId, { repo: w.repo, backfill: true });
     host.workspace = {
-      rows: () => withAskText(this, mergedRows(this.rows, host.machines.all(), this.live)),
+      rows: () => withAskText(this, mergedRows(this.rows, host.machines.all(), this.live, lostFirstMessages(host))),
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
     };
     host.machines.onChange = (row, patch) =>
@@ -110,7 +110,7 @@ export class HostWorkspaces {
       hostOp: (kind, op, ctx) => this.hostOp(kind, op, ctx),
     };
     this.kills = new OwedKills(host, this.deps);
-    this.renewTimer = setInterval(() => this.renewLeases(), LEASE_RENEW_MS);
+    this.renewTimer = setInterval(() => (this.renewLeases(), sweepFirstMessages(host, (id, body) => this.journalRow(id, body))), LEASE_RENEW_MS);
     this.renewTimer.unref?.();
   }
 

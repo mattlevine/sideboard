@@ -11,7 +11,11 @@ import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { readMirrorList } from './client/mirror-client.js';
 import { addClient, pushSecrets, resumeSession, workspaceOp } from './client/client-flows.js';
-import { cloudLink } from './cloud-led.js';
+import { PhoneAskFeed } from '../../../../apps/mobile/phone-cloud-asks.ts';
+import { driveNewChats, type PhoneNewChat } from '../../../../apps/mobile/phone-cloud-new.ts';
+import { openCloudChat } from './cloud-led-worktree.js';
+import { cloudLink, discardCloudSend } from './cloud-led.js';
+import { sweepFirstMessages } from './host/first-message.js';
 import type { AdoptDeps } from './cloud-led-adopt.js';
 import { macCloudLed } from './cloud-led-mac.js';
 import { SHIPPED_HARNESSES, type CloudHarnessId } from './harnesses.js';
@@ -179,6 +183,162 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     await t.started(again);
     expect(t.got(chatId).map((g) => g.turns)).toEqual([1]);
     expect(stack!.host.journal.all().filter((e) => e.kind === 'send')).toHaveLength(1);
+  });
+
+  /** A workspace that does not take sends, so the host is left holding the first message. */
+  function deaf(t: Awaited<ReturnType<typeof setup>>) {
+    const net = { deaf: true, tried: 0, lost: false };
+    const forward = t.pool.workspaces.forward.bind(t.pool.workspaces);
+    t.pool.workspaces.forward = async (id, op, opts) => {
+      if (op.kind !== 'send') return forward(id, op, opts);
+      net.tried += 1;
+      if (net.lost) return (await forward(id, op, opts), { state: 'unknown' });
+      return net.deaf ? { state: 'owner-offline' } : forward(id, op, opts);
+    };
+    return net;
+  }
+
+  /** The host's timer, eight days on. */
+  function eightDaysLater(t: Awaited<ReturnType<typeof setup>>) {
+    const host = stack!.host as unknown as { now: () => number };
+    const now = host.now;
+    host.now = () => now() + 8 * 24 * 60 * 60 * 1000;
+    sweepFirstMessages(stack!.host, (id, body) => t.pool.workspaces.journalRow(id, body));
+    host.now = now;
+  }
+
+  const expired = () => stack!.host.store.audit().filter((e) => e.event === 'first-message-expired').length;
+
+  /** A chat started, its app closed with the message still only on the host, and the host giving up. */
+  async function givenUp(t: Awaited<ReturnType<typeof setup>>, net: ReturnType<typeof deaf>, text: string) {
+    const before = net.tried;
+    t.app.close();
+    const app = t.launch();
+    await t.refresh(app);
+    const { chatId } = await t.start(app, 'claude', text);
+    await eventually(() => net.tried > before, 'the host holding it');
+    app.close();
+    eightDaysLater(t);
+    return chatId;
+  }
+
+  /** The phone opened again, with its Needs you. */
+  async function phone(t: Awaited<ReturnType<typeof setup>>) {
+    const app = t.launch();
+    await t.refresh(app);
+    const feed = new PhoneAskFeed(() => app.openSession(stack!.relayUrl, [stack!.phoneSession]), 100);
+    closers.push(() => feed.stop());
+    await feed.start();
+    const see = async () => (await t.refresh(app), await feed.refreshNow(), feed.unsent());
+    return { app, feed, see };
+  }
+
+  /** The Mac, back: its pass and the chats it made. */
+  async function macBack(t: Awaited<ReturnType<typeof setup>>) {
+    await resumeSession(t.mac);
+    const made: { id: string; later: boolean }[] = [];
+    const record = (title: string, later: boolean) => {
+      const worktreePath = join(t.dir, 'worktrees', String(made.length));
+      mkdirSync(worktreePath, { recursive: true });
+      const thread = createEmptyThread({ title, sourceType: 'branch', sourceRef: 'main', branchName: `cloud/${made.length}`, worktreePath, repoPath: t.repo, agent: 'claude' });
+      writeThread(thread);
+      made.push({ id: thread.id, later });
+      return thread;
+    };
+    const led = macCloudLed({ client: () => t.mac, adopt: { projects: async () => [{ repoPath: t.repo, repo: 'owner/app' }], create: async ({ title, later }) => record(title, later), tab: ({ title }) => record(title, false) } });
+    closers.push(() => led.stop());
+    const pass = async () => (await t.mac.catchUp(), await led.pass());
+    return { made, pass };
+  }
+
+  const userText = (threadId: string) => readThread(threadId)!.messages.filter((m) => m.role === 'user').map((m) => m.text);
+
+  it('tells of a first message it gave up on, in the chat and Needs you, until it is sent again', async () => {
+    const t = await setup();
+    const home = await macBack(t);
+    await home.pass(); // the Mac has looked before, with nothing there
+    const net = deaf(t);
+    const chatId = await givenUp(t, net, 'never got there');
+    expect(expired()).toBe(1);
+    eightDaysLater(t);
+    expect(expired()).toBe(1); // said once
+
+    const p = await phone(t);
+    const workspaceId = stack!.host.machines.all()[0]!.workspaceId;
+    expect(await p.see()).toMatchObject([{ workspaceId, chatId, text: 'never got there', title: 'never got there', waiting: false }]);
+    expect(p.app.view().places[workspaceId]?.chats).toMatchObject([{ id: chatId, preview: 'Not sent' }]);
+    // The notice replaces the phone's own "Starting…".
+    await eventually(async () => (await t.refresh(p.app), !p.app.view().mirror.starting), 'no longer starting');
+    // A fresh read of the host's rows has it too, whatever the journal still holds.
+    expect(stack!.host.workspace!.rows().find((r) => r.workspaceId === workspaceId)?.unsent?.[chatId]?.text).toBe('never got there');
+
+    await home.pass();
+    expect(home.made.map((m) => m.later)).toEqual([true]); // the chat only: nothing has run there
+    const mine = home.made[0]!.id;
+    expect(userText(mine)).toEqual(['never got there']);
+    expect(readThread(mine)).toMatchObject({ status: 'error', lastError: expect.stringContaining('was not sent') });
+    expect(openCloudChat(mine)?.pending).toMatchObject([{ text: 'never got there', state: 'failed' }]);
+
+    net.deaf = false;
+    expect((await p.app.sendToChat(stack!.relayUrl, [stack!.phoneSession], { kind: 'cloud', workspaceId, chatId, title: 'never got there' }, 'never got there')).view).not.toBe('refused');
+    await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn');
+    await eventually(async () => (await p.see()).length === 0, 'cleared on the phone');
+    await eventually(async () => (await home.pass(), readThread(mine)!.status === 'idle' && openCloudChat(mine)?.pending === undefined), 'cleared on the Mac');
+    expect(userText(mine)).toEqual(['never got there']);
+    expect(t.got(chatId).map((g) => g.turns)).toEqual([1]);
+  });
+
+  it('clears it everywhere once one device dismisses it', async () => {
+    const t = await setup();
+    const home = await macBack(t);
+    await home.pass();
+    const net = deaf(t);
+    await givenUp(t, net, 'read on the Mac');
+    const p = await phone(t);
+    expect(await p.see()).toHaveLength(1);
+    await home.pass();
+    const mine = home.made[0]!.id;
+    discardCloudSend(mine, cloudLink(mine)!.outgoing![0]!.opId);
+    await eventually(async () => (await p.see()).length === 0, 'gone from the phone');
+    expect(userText(mine)).toEqual([]);
+
+    await givenUp(t, net, 'read on the phone');
+    await eventually(async () => (await p.see()).length === 1, 'the second');
+    await home.pass();
+    const other = home.made[1]!.id;
+    await p.app.dismissUnsent(stack!.relayUrl, [stack!.phoneSession], p.feed.unsent()[0]!.workspaceId);
+    await eventually(async () => (await p.see()).length === 0, 'dismissed');
+    await eventually(async () => (await home.pass(), readThread(other)!.status === 'idle'), 'not waiting on the Mac');
+    expect(stack!.host.workspace!.rows().flatMap((r) => Object.keys(r.unsent ?? {}))).toEqual([]);
+  });
+
+  it('says nothing of one the workspace took without the host hearing back', async () => {
+    const t = await setup();
+    const net = deaf(t);
+    net.lost = true;
+    const { chatId } = await t.start(t.app, 'claude', 'it did arrive');
+    await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn');
+    t.app.close();
+    eightDaysLater(t);
+    expect(expired()).toBe(0);
+  });
+
+  it('gives up with the host on a chat left unsent for 7 days, and leaves a noticed one to the notice', async () => {
+    const at = Date.now() - 8 * 24 * 60 * 60 * 1000;
+    const entry: PhoneNewChat = { chatId: 'c', createOpId: 'op-create', sendOpId: 'op-send', projectId: 'p', project: 'app', repo: 'owner/app', branch: '', harness: 'claude', text: 'old', at };
+    let saved = [entry];
+    const mirror = { starting: () => saved, updateStarting: async (change: (now: PhoneNewChat[]) => PhoneNewChat[]) => void (saved = change(saved)) };
+    const state = { ops: [] as unknown[], opsDone: [], rows: {} as Record<string, unknown> };
+    const client = { state, save: () => undefined } as unknown as CloudClient;
+    await driveNewChats(client, mirror as never);
+    expect(saved).toMatchObject([{ failed: 'it waited more than 7 days' }]);
+    expect(state.ops).toEqual([]);
+
+    saved = [{ ...entry, at: Date.now() }];
+    state.rows = { w: { unsent: { c: { chatId: 'c' } } } };
+    await driveNewChats(client, mirror as never);
+    expect(saved).toEqual([]);
+    expect(state.ops).toEqual([]);
   });
 
   it('tells a host that lists no projects from one that has none', async () => {

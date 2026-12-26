@@ -1,6 +1,7 @@
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import { createCloudWorkspace, workspaceOp } from '../../packages/core/src/cloud/client/client-flows';
 import { newOpId } from '../../packages/core/src/cloud/client/client-outbox';
+import { OP_RETRY_MS } from '../../packages/core/src/cloud/client/client-state';
 import type { CloudHarnessId } from '../../packages/core/src/cloud/harnesses';
 import type { PhoneMirrorCache } from './phone-cloud-mirror';
 
@@ -44,6 +45,18 @@ async function drive(client: CloudClient, mirror: PhoneMirrorCache): Promise<voi
     if (entry.failed) continue;
     const { chatId, createOpId, sendOpId, projectId, repo, branch, harness, text } = entry;
     try {
+      // The host gave up on the message and says so in Needs you and the chat: that notice is the one.
+      if (Object.values(client.state.rows ?? {}).some((r) => r.unsent?.[chatId])) {
+        await without(chatId);
+        continue;
+      }
+      // Too old to send, as the host holds it too: never run late without the person asking.
+      if (Date.now() - entry.at >= OP_RETRY_MS && answered(sendOpId)?.view !== 'applied') {
+        client.state.ops = client.state.ops.filter((o) => o.op.opId !== createOpId && o.op.opId !== sendOpId);
+        client.save();
+        await fail(chatId, 'it waited more than 7 days');
+        continue;
+      }
       if (!answered(createOpId) && !queued(createOpId))
         // The message goes with it, so the host has it even if the app closes before the create returns.
         await createCloudWorkspace(client, { project: '', projectId, repo, branch, harness, title: titleOf(text), askedBy: 'person', first: { chatId, opId: sendOpId, text, title: titleOf(text) } }, { opId: createOpId });

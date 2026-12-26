@@ -23,6 +23,8 @@ export type CloudChatView = { chatId: string; title?: string; turn: { turnId: st
   docs?: CloudRowDoc[]; notes?: CloudRowNote[] };
 /** `content`: what an open ask shows and what its answer signs (turn-ask.ts). `withdrawn`: taken back, never answered. */
 export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; content?: TurnAsk; resolvedBy: string | null; answer: string | null; withdrawn?: boolean; answerDue?: boolean; at: number; resolvedAt: number | null };
+/** A new chat's first message that was never delivered and will not be sent (§25.7, C11). */
+export type CloudUnsent = { chatId: string; opId: string; title: string; text: string; startedBy?: AskedBy; at: number };
 export type CloudRow = {
   workspaceId: string;
   title: string;
@@ -43,6 +45,8 @@ export type CloudRow = {
   asks: Record<string, CloudAskView>;
   /** The cloud host turned this workspace away: the two are on different stack protocols. */
   upgrade?: boolean;
+  /** By chat id. The chat is not among `chats`: the workspace never had it. */
+  unsent?: Record<string, CloudUnsent>;
   /** C5: notes this workspace's turns left for the Mac. */
   notes?: Record<string, CloudNote>;
   /** The newest source seq seen per workspace generation. */
@@ -99,6 +103,15 @@ function applyShown(c: CloudChatView, b: Record<string, unknown>, id: string, wo
   return c.owner?.startsWith('connector:') ? null : { id, workspaceId, fact: 'sent you a note', chatId: c.chatId, noteId };
 }
 
+/** The host's notice of an undelivered first message, or its end. */
+function applyUnsent(row: CloudRow, value: unknown): void {
+  const u = obj(value);
+  const chatId = str(u?.chatId, 128);
+  if (!u || !chatId) return;
+  if (u.gone === true) delete row.unsent?.[chatId];
+  else (row.unsent ??= {})[chatId] = { chatId, opId: str(u.opId, 128), title: str(u.title), text: str(u.text, 200_000), ...(typeof u.startedBy === 'string' ? { startedBy: readAskedBy(u.startedBy) } : {}), at: typeof u.at === 'number' ? u.at : 0 };
+}
+
 /** An archived chat lists nothing: what it showed went with it. */
 function forget(c: CloudChatView): void {
   delete c.docs;
@@ -141,6 +154,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (typeof b.setup === 'string') row.setup = str(b.setup, 40);
       if (typeof b.upgrade === 'boolean') row.upgrade = b.upgrade;
       if (b.archiving === true && row.lifecycle === 'live') row.lifecycle = 'archiving';
+      applyUnsent(row, b.unsent);
       return chatId ? applyShown(chatFor(row, chatId), b, e.id, workspaceId) : null;
     case 'send': {
       if (!chatId) return null;

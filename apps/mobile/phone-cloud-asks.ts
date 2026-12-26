@@ -5,6 +5,7 @@ import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from '../.
 import { openSignInAsks } from '../../packages/core/src/cloud/client/sign-in';
 import { answerWorkspaceAsk } from '../../packages/core/src/cloud/client/client-flows';
 import { cloudTurnAsks, type CloudTurnAsk } from '../../packages/core/src/cloud/client/turn-asks';
+import { cloudUnsent, dropGivenUpSends, type CloudUnsentItem } from '../../packages/core/src/cloud/client/unsent';
 import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import type { CloudSignInAsk } from '../../packages/core/src/cloud/sign-in';
 import { answerConsent, answerWriteAsk, openConsentAsks, openWriteAsks, type CloudConsentAsk, type CloudWriteAsk } from '../../packages/core/src/cloud/client/assistants';
@@ -59,6 +60,7 @@ export class PhoneAskFeed {
   private assistantAsks: PhoneAssistantAsks = { consents: [], writes: [] };
   private signInAsks: CloudSignInAsk[] = [];
   private turnAsks: CloudTurnAsk[] = [];
+  private unsentItems: CloudUnsentItem[] = [];
   private readonly listeners = new Set<(asks: CloudMcpAsk[]) => void>();
   private readonly watcher: McpAskWatcher;
   private running = false;
@@ -173,6 +175,11 @@ export class PhoneAskFeed {
     return this.turnAsks;
   }
 
+  /** C11: first messages that were never delivered. */
+  unsent(): CloudUnsentItem[] {
+    return this.unsentItems;
+  }
+
   /** The person's answer to a turn, signed with this phone's key. It wakes a stopped workspace. */
   async answerTurn(ask: CloudTurnAsk, answer: string | TurnAnswer): Promise<{ ok: boolean; message: string }> {
     const client = this.client;
@@ -193,7 +200,8 @@ export class PhoneAskFeed {
   /** A card with its buttons off must not wait for the app to be reopened: what is due is sent again. */
   private async resend(): Promise<void> {
     const client = this.client;
-    if (!client?.role || client.hold || !this.turnAsks.some((t) => t.waiting) || !phoneReplayDue(client.state)) return;
+    if (!client?.role || client.hold || ![...this.turnAsks, ...this.unsentItems].some((t) => t.waiting) || !phoneReplayDue(client.state)) return;
+    dropGivenUpSends(client);
     await replayOutbox(client).catch(() => undefined);
     await this.refreshNow();
   }
@@ -223,17 +231,21 @@ export class PhoneAskFeed {
     const assistants = this.running ? { consents: openConsentAsks(this.client), writes: openWriteAsks(this.client) } : { consents: [], writes: [] };
     const signIns = this.running ? openSignInAsks(this.client) : [];
     const turns = this.running ? cloudTurnAsks(this.client) : [];
+    const unsent = this.running ? cloudUnsent(this.client) : [];
+    const unsentKey = (a: CloudUnsentItem[]) => a.map((u) => `${u.opId}:${u.waiting}`).join(',');
     const turnKey = (a: CloudTurnAsk[]) => a.map((t) => `${t.ask.askId}:${t.ask.content ? 1 : 0}:${t.answered ?? ''}:${t.waiting}`).join(',');
     const ids = (a: { askId: string }[]) => a.map((x) => x.askId).join(',');
     const need = (a: CloudSignInAsk[]) => a.map((x) => `${x.askId}:${x.reason}:${x.code ?? ''}`).join(',');
     const same =
       turnKey(turns) === turnKey(this.turnAsks) &&
+      unsentKey(unsent) === unsentKey(this.unsentItems) &&
       need(signIns) === need(this.signInAsks) &&
       ids(next) === ids(this.asks) && ids(assistants.consents) === ids(this.assistantAsks.consents) && ids(assistants.writes) === ids(this.assistantAsks.writes);
     this.asks = next;
     this.assistantAsks = assistants;
     this.signInAsks = signIns;
     this.turnAsks = turns;
+    this.unsentItems = unsent;
     if (!same) for (const listener of this.listeners) listener(next);
   }
 }

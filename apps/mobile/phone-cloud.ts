@@ -52,6 +52,7 @@ export const sendToCloudChat = cloud.sendToChat;
 export const stopCloudChat = cloud.stopChat;
 export const answerCloudChat = cloud.answerChat;
 export const dismissCloudSend = cloud.dismissSend;
+export const dismissCloudUnsentMessage = cloud.dismissUnsent;
 export const startCloudChat = cloud.startChat;
 export const dismissCloudNewChat = cloud.dismissNewChat;
 export const sawPhoneCloudLive = cloud.sawLive;
