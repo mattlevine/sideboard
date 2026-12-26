@@ -116,7 +116,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Navigation guard, external links, phone diagram view, document images
         run: >-
-          xvfb-run -a pnpm --filter @sideboard-ai/desktop exec vitest run navigation-guard external-links
+          xvfb-run -a pnpm --filter @sideboard-ai/desktop exec vitest run --no-file-parallelism
+          navigation-guard external-links
+          external-link-confirm artifact-nav-guard McpAppFrameLinks frame-focus
           ArtifactPaneLinks EmbeddedTerminalLinks PhoneMermaidView DocumentRemoteImages
 
   # F15 (docs/system/self-hosted-cloud.md §25.2): the real Claude Code and Codex CLIs, each at its cloud pin
