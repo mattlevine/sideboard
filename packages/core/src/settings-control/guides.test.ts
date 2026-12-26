@@ -1,15 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const REPO = join(import.meta.dirname, '../../../..');
-import { updateMacCloudState } from '../cloud/mac-state.js';
-import { defaultStackConfig, writeStackConfig } from '../cloud/stack-config.js';
 import { agentUnavailableMessage } from '../detect/detect.js';
 import type { AppSettings } from '../store/app-settings.js';
 import { setupGuideForAgent } from './agent-api.js';
-import { checkSetupGuide, cloudSnapshot, findSetupGuide, localModelKeyHint, sameResource, SETUP_GUIDES, type CloudSnapshot, type GuideContext } from './guides.js';
+import { checkSetupGuide, cloudSnapshot, findSetupGuide, sameResource, SETUP_GUIDES, type CloudSnapshot, type GuideContext } from './guides.js';
 import { findSetting } from './registry.js';
 
 function settings(patch: { advanced?: AppSettings['advanced']; integrations?: AppSettings['integrations']; defaults?: AppSettings['defaults'] } = {}): AppSettings {
@@ -44,8 +41,6 @@ const cloud = (patch: Partial<CloudSnapshot> = {}): CloudSnapshot => ({
   deployed: true,
   approved: true,
   locked: false,
-  modelKeys: [],
-  pendingConnectors: [],
   workspaces: 0,
   ...patch,
 });
@@ -67,7 +62,7 @@ describe('setup guides', () => {
   it('cloud preview: the commands are the CLI’s, and the person runs them', () => {
     const guide = findSetupGuide('cloud-preview')!;
     expect(guide.source).toBe('docs/cloud-preview.md');
-    expect(guide.steps.map((s) => s.id)).toEqual(['keys', 'init', 'deploy', 'approve', 'key', 'workspace', 'local-copies']);
+    expect(guide.steps.map((s) => s.id)).toEqual(['init', 'deploy', 'approve', 'workspace']);
     const commands = [...new Set(guide.steps.flatMap((s) => (s.action.kind === 'person' && s.action.command ? [s.action.command] : [])))];
     expect(commands).toEqual(['sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>', 'sideboard cloud deploy --workspaces']);
     // The init line is the doc's, and every flag in it is one the CLI takes.
@@ -75,98 +70,19 @@ describe('setup guides', () => {
     const cli = readFileSync(join(REPO, 'packages/cli/src/cloud-command.ts'), 'utf8');
     for (const flag of commands.join(' ').match(/--[a-z-]+/g) ?? []) expect(cli, flag).toMatch(new RegExp(`'${flag}[ ']`));
     expect(guide.steps.find((s) => s.id === 'deploy')?.how).toMatch(/human-only; agents cannot run it/);
-    expect(guide.steps.find((s) => s.id === 'local-copies')?.optional).toBe(true);
+    // Both agents run on the person's sign-in: the guide never asks for a model key (§22.8 D4).
+    expect(guide.steps.map((s) => s.how).join(' ')).not.toMatch(/API_KEY/);
   });
 
-  it('cloud preview: keys before deploy, then each step from the real state', async () => {
+  it('cloud preview: each step from the real state', async () => {
     const guide = findSetupGuide('cloud-preview')!;
     const fresh = await checkSetupGuide(guide, ctx());
-    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo', 'todo', 'done']);
-    expect(fresh).toMatchObject({ next: 'keys', done: 0, total: 6 });
-    const withKey = { ...settings(), environment: { ANTHROPIC_API_KEY: 'sk-ant-SECRET', GH_TOKEN: 'ghp_SECRET' } };
-    const keysDone = await checkSetupGuide(guide, ctx({ settings: () => withKey }));
-    expect(keysDone.steps[0]).toMatchObject({ status: 'done', detail: 'In Settings → Environment for all projects: ANTHROPIC_API_KEY, GH_TOKEN (values not shown).' });
-    expect(keysDone.next).toBe('init');
-    expect(JSON.stringify(keysDone)).not.toMatch(/SECRET/);
-    expect((await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ deployed: false }) }))).next).toBe('deploy');
-    expect((await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ approved: false }) }))).next).toBe('approve');
-    // Approved, but the Connector is newer than the host's last deploy: not ready, deploy again.
-    const pending = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ pendingConnectors: ['ANTHROPIC_API_KEY'] }) }));
-    expect(pending.next).toBe('key');
-    expect(pending.steps.find((s) => s.id === 'key')?.detail).toMatch(/host does not know yet: run sideboard cloud deploy --workspaces again/);
-    const keyed = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }));
-    expect(keyed.steps.find((s) => s.id === 'key')).toMatchObject({ status: 'done', detail: 'ANTHROPIC_API_KEY (Sprites Connector). Values not shown.' });
-    expect(keyed.next).toBe('workspace');
-    expect(keyed.steps.find((s) => s.id === 'local-copies')?.detail).toMatch(/^Kept here: ANTHROPIC_API_KEY, GH_TOKEN/);
-    const locked = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ locked: true }) }));
-    expect(locked.steps.find((s) => s.id === 'key')?.detail).toMatch(/locked/);
-    // After deploy the person may delete the local copies: the keys step stays done from the cloud's copy.
-    const deletedHere = await checkSetupGuide(
-      guide,
-      ctx({ settings: () => settings(), cloud: () => cloud({ workspaces: 1, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
-    );
-    expect(deletedHere).toMatchObject({ next: null, done: 6 });
-    expect(deletedHere.steps.find((s) => s.id === 'local-copies')?.detail).toMatch(/^Not kept here/);
-  });
-
-  it('the key step says where the person is, by key name and scope only', () => {
-    const withEnv = (environment: Record<string, string>, owners?: AppSettings['environmentOwners']) => ({
-      ...settings(),
-      environment,
-      ...(owners ? { environmentOwners: owners } : {}),
-    });
-    const secret = 'sk-ant-SECRET';
-    expect(localModelKeyHint(withEnv({}))).toMatch(/^No cloud key yet/);
-    const account = localModelKeyHint(withEnv({ ANTHROPIC_API_KEY: secret }));
-    expect(account).toMatch(/^ANTHROPIC_API_KEY is in Settings → Environment for all projects/);
-    expect(localModelKeyHint(withEnv({ SIDEBOARD_ANTHROPIC_API_KEY: secret }))).toMatch(/project-scoped key \(SIDEBOARD_ANTHROPIC_API_KEY\)/);
-    expect(localModelKeyHint(withEnv({ ANTHROPIC_API_KEY: secret }, { ANTHROPIC_API_KEY: '/repo' as never }))).toMatch(/project-scoped/);
-    for (const text of [account]) expect(text).not.toContain(secret);
-  });
-
-  describe('which cloud keys count', () => {
-    let dir: string;
-    beforeEach(() => {
-      dir = mkdtempSync(join(tmpdir(), 'sb-guide-cloud-'));
-    });
-    afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-    it('Machines stack: only a cloud-only model key whose pushed version was not revoked', () => {
-      writeStackConfig(defaultStackConfig({ name: 'demo', release: '0.1.0', org: 'acme', provider: 'machines' }), dir);
-      updateMacCloudState(
-        (s) => ({
-          ...s,
-          stack: {
-            pushed: {
-              'env::GITHUB_TOKEN': { version: 1, revision: 'r', cloudOnly: true },
-              'env::OPENAI_API_KEY': { version: 2, revision: 'r', cloudOnly: false },
-              'env::ANTHROPIC_API_KEY': { version: 3, revision: 'r', cloudOnly: true },
-            },
-          },
-        }),
-        dir,
-      );
-      expect(cloudSnapshot(dir)?.modelKeys).toEqual([{ key: 'ANTHROPIC_API_KEY', where: 'vault' }]);
-      updateMacCloudState(
-        (s) => ({ ...s, client: { ...s.client, log: [{ kind: 'revoke-secret', target: { secret: 'env::ANTHROPIC_API_KEY', version: 3 } }] as never } }),
-        dir,
-      );
-      expect(cloudSnapshot(dir)?.modelKeys).toEqual([]);
-    });
-
-    it('Sprites stack: a recorded model Connector, until Lock', () => {
-      writeStackConfig(defaultStackConfig({ name: 'demo', release: '0.1.0', org: 'acme', provider: 'sprites', spritesOrg: 'acme' }), dir);
-      updateMacCloudState(
-        (s) => ({ ...s, stack: { sprites: { connectors: { '': [{ kind: 'anthropic', id: 'c1', key: 'ANTHROPIC_API_KEY', revision: 'r' }] } } } }),
-        dir,
-      );
-      expect(cloudSnapshot(dir)).toMatchObject({ locked: false, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }], pendingConnectors: [] });
-      updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), sprites: { ...(s.stack?.sprites as object), needsDeploy: true } } }), dir);
-      expect(cloudSnapshot(dir)).toMatchObject({ modelKeys: [], pendingConnectors: ['ANTHROPIC_API_KEY'] });
-      updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), sprites: { ...(s.stack?.sprites as object), needsDeploy: false } } }), dir);
-      updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), sprites: { ...(s.stack?.sprites as object), lockedAt: 1 } } }), dir);
-      expect(cloudSnapshot(dir)).toMatchObject({ locked: true, modelKeys: [] });
-    });
+    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo']);
+    expect(fresh).toMatchObject({ next: 'init', done: 0, total: 4 });
+    expect((await checkSetupGuide(guide, ctx({ cloud: () => cloud({ deployed: false }) }))).next).toBe('deploy');
+    expect((await checkSetupGuide(guide, ctx({ cloud: () => cloud({ approved: false }) }))).next).toBe('approve');
+    expect((await checkSetupGuide(guide, ctx({ cloud: () => cloud() }))).next).toBe('workspace');
+    expect(await checkSetupGuide(guide, ctx({ cloud: () => cloud({ workspaces: 1 }) }))).toMatchObject({ next: null, done: 4 });
   });
 
   it('assistant connector: reachability is probed, and only a grant for this address counts', async () => {

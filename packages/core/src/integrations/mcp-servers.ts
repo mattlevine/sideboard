@@ -13,6 +13,7 @@ export {
   removeMcpServer,
   saveMcpServer,
   setMcpServerEnabled,
+  setMcpServerMacOnly,
   type McpServerInput,
   type McpServerOAuthState,
   type McpServerRecord,

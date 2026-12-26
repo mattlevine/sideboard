@@ -39,18 +39,11 @@ export type ConnectorStatusSnapshot = {
   edge: { state: string; url: string | null };
 };
 
-/** A model key the cloud can use: never its value, only where it is and that it is usable. */
-export type CloudModelCredential = { key: string; where: 'connector' | 'vault' };
-
 export type CloudSnapshot = {
   configured: boolean;
   deployed: boolean;
   approved: boolean;
   locked: boolean;
-  /** Eligible, active, cloud-only model keys (Anthropic / OpenAI) the host can use now. */
-  modelKeys: CloudModelCredential[];
-  /** Model keys at a Sprites Connector the host does not know yet (`needsDeploy`): not ready. */
-  pendingConnectors: string[];
   workspaces: number;
 };
 

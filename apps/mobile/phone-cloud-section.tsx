@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, Text, View } from 'react-native';
 import { WAITING_FOR_APPROVAL_TEXT } from '../../packages/core/src/cloud/client/approval-view';
-import { cancelCloudEnroll, listPhoneCloudSecrets, lockFromPhone, phoneAssistants, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeAssistantFromPhone, revokeFromPhone } from './phone-cloud';
+import { cancelCloudEnroll, listPhoneCloudSecrets, lockFromPhone, phoneAssistants, phoneCloudEnrolledFor, phoneCloudReadError, requestCloudEnroll, revokeAssistantFromPhone, revokeFromPhone, revokeNoteFromPhone } from './phone-cloud';
 import { PhoneCloudAsks } from './phone-cloud-asks-view';
 import { usePhoneCloud } from './phone-cloud-offer';
 import { offCloud, phoneCloudNoticeText, phoneCloudSectionRows, phoneCloudStatusText } from './phone-cloud-view';
@@ -48,7 +48,7 @@ export function PhoneCloudSection({ relayUrl, sessionTokens, onOpenList }: { rel
   function confirmLock() {
     Alert.alert(
       'Lock my cloud?',
-      'Your cloud host stops every workspace, deletes its vault and stops answering. The relay forgets it, and this phone deletes its saved list. This is final.',
+      'Your cloud host stops every workspace, deletes its vault and stops answering. The relay forgets it, and this phone deletes its saved list. This is final. Lock does not end your subscription sign-ins: also sign out at chatgpt.com and claude.ai.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -122,7 +122,12 @@ export function PhoneCloudSection({ relayUrl, sessionTokens, onOpenList }: { rel
                   {
                     text: 'Revoke',
                     style: 'destructive',
-                    onPress: () => void revokeFromPhone(relayUrl, sessionTokens, s.id, s.version).then((text) => setRevokes((prev) => ({ ...prev, [s.id]: text }))),
+                    onPress: () =>
+                      void revokeFromPhone(relayUrl, sessionTokens, s.id, s.version).then((text) => {
+                        setRevokes((prev) => ({ ...prev, [s.id]: text }));
+                        // A workspace that does not answer is stopped after half a minute: the row says so when it is known.
+                        void revokeNoteFromPhone(relayUrl, sessionTokens, s.id, s.version).then((note) => note && setRevokes((prev) => ({ ...prev, [s.id]: `${text}. ${note}` })), () => undefined);
+                      }),
                   },
                 ])
               }

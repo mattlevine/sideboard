@@ -34,12 +34,14 @@ export function refreshCloudRows(): void {
   void readRows()?.then(rowStore.apply).catch(() => undefined);
 }
 
-/** True when the cloud host needs this person: an Approve, a key mismatch, an `mcp-write` ask, a message from the phone that waits for a yes, or an assistant's consent, merge or archive (S3b, answered on the phone). */
+/** True when the cloud host needs this person: an Approve, a key mismatch, an MCP sign-in that stopped working there, an `mcp-write` ask, a sign-in it asks for, a message from the phone that waits for a yes, or an assistant's consent, merge or archive (S3b, answered on the phone). */
 export function cloudNeedsYou(status: MacCloudStatus | null): boolean {
   return (
     status?.view.kind === 'approve' ||
     status?.view.kind === 'mismatch' ||
+    Object.values(status?.mcpShare?.servers ?? {}).some((s) => s.state === 'needs-sign-in') ||
     (status?.asks?.length ?? 0) > 0 ||
+    (status?.signIns?.length ?? 0) > 0 ||
     (status?.queued?.length ?? 0) > 0 ||
     (status?.consents?.length ?? 0) > 0 ||
     (status?.writeAsks?.length ?? 0) > 0
@@ -86,7 +88,9 @@ export function visibleNotices(notices: readonly CloudNotice[], hidden: readonly
  * by every cloud card kind, so none hides behind "Nothing needs you".
  */
 export function cloudHasRows(status: MacCloudStatus | null, hidden: readonly string[] = []): boolean {
-  return cloudNeedsYou(status) || visibleNotices(status?.notices ?? [], hidden).length > 0;
+  const mcp = status?.mcpShare;
+  const sharing = Boolean(mcp?.notice) || Object.values(mcp?.servers ?? {}).some((s) => s.state === 'signing-in');
+  return cloudNeedsYou(status) || sharing || visibleNotices(status?.notices ?? [], hidden).length > 0;
 }
 
 type CloudBoardRow = { asks: Record<string, { resolvedBy: string | null }>; waitingNotes?: readonly unknown[]; upgrade?: boolean };

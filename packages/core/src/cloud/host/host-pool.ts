@@ -13,6 +13,7 @@ import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStat
 import { raiseCard } from './host-journal-ops.js';
 import { closeCapNotices, closeLastMonthNotices, liftBudgetIfUnder, meterCost, raiseCapNotice } from './pool-cost.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
+import { stopUnanswered } from './owed-kill.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /**
@@ -107,6 +108,7 @@ export class WorkspacePoolManager {
     for (const r of saved.reservations) this.reservations.set(r.key, { ...r, unknown: true });
     workspaces.deps.wake = (id) => this.wake(id);
     workspaces.deps.stopAll = (reason) => this.stopAll(reason);
+    workspaces.deps.stopUnanswered = (id) => stopUnanswered(this, id);
     workspaces.deps.revoked = (projects) => projects.forEach((p) => this.revokes.set(p, (this.revokes.get(p) ?? 0) + 1));
     workspaces.deps.mayRenewLease = (machineId) => this.mayRenewLease(machineId);
     workspaces.deps.recordTaintMetadata = (row) => this.recordTaintMetadata(row);

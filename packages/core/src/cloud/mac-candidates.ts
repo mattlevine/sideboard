@@ -2,7 +2,8 @@ import { loadAppSettings } from '../store/app-settings.js';
 import { listEnvKeys } from '../store/env-vars.js';
 import { connectorKindFor } from './cli/sprites-connectors.js';
 import { isWithheldFromCloud } from './github/credentials.js';
-import { cloudMcpServers, mcpLeftOutReason, needsCloudGrant } from './mac-mcp.js';
+import { cloudMcpServers, mcpLeftOutReason } from './mac-mcp.js';
+import { needsHostSignIn } from './mac-mcp-share.js';
 import { readMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
 import type { Pushed } from './mac-pushed.js';
@@ -34,10 +35,10 @@ export function cloudCandidates(dir: string): CloudCandidate[] {
       id,
       key: s.name,
       project: s.scope.kind === 'project' ? s.scope.repo : '',
-      pushed: id in pushed,
+      pushed: id in pushed && !pushed[id]!.unshared,
       cloudOnly: false,
       kind: 'mcp',
-      signIn: needsCloudGrant(s, dir, id in pushed),
+      signIn: needsHostSignIn(s, dir),
       ...(mcpLeftOutReason(s) ? { leftOut: true } : {}),
     };
   });

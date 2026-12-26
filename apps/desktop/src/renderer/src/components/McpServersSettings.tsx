@@ -4,6 +4,8 @@ import { errorText } from '../lib/ipc-error';
 import { mcpSignInLabel, mcpStatusLabel, repoKey } from '../lib/mcp-server-args';
 import { applyMcpServers, useMcpServers } from '../lib/mcp-servers-status';
 import { McpServerEditor } from './McpServerEditor';
+import { useCloudStatus } from '../lib/cloud-status';
+import { CloudMcpShareLine, ONE_SIGN_IN_HINT } from './CloudMcpShare';
 import '../styles/connectors.css';
 
 /**
@@ -36,6 +38,7 @@ function useMcpConnect(setError: (error: string | null) => void) {
 export function NeedsYouMcpSignIns({ servers }: { servers: McpServerRecord[] }) {
   const [error, setError] = useState<string | null>(null);
   const { connecting, connect, cancel } = useMcpConnect(setError);
+  const cloud = useCloudStatus();
   if (servers.length === 0) return null;
   return (
     <section className="needs-you-connectors" aria-label="MCP servers that need sign-in">
@@ -48,6 +51,7 @@ export function NeedsYouMcpSignIns({ servers }: { servers: McpServerRecord[] }) 
             <div className="settings-hint">
               Agents cannot use this MCP server until you reconnect.
               {s.oauth?.error ? ` ${s.oauth.error}` : ''}
+              {cloud?.mcpShare?.servers[s.id]?.oneSignIn ? ` ${ONE_SIGN_IN_HINT}` : ''}
             </div>
             {error ? <div className="settings-error">{error}</div> : null}
           </div>
@@ -73,6 +77,7 @@ export function NeedsYouMcpSignIns({ servers }: { servers: McpServerRecord[] }) 
  */
 export function McpServersSettings({ setError }: { setError: (error: string | null) => void }) {
   const servers = useMcpServers();
+  const cloud = useCloudStatus();
   const { connecting, connect, cancel } = useMcpConnect(setError);
   const [projects, setProjects] = useState<Workspace[]>([]);
   const [editing, setEditing] = useState<McpServerRecord | 'new' | null>(null);
@@ -155,6 +160,7 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
           server={editing === 'new' ? null : editing}
           projects={projects}
           busy={busy}
+          cloud={Boolean(cloud?.configured)}
           onSave={(input) => void save(input)}
           onCancel={() => setEditing(null)}
         />
@@ -204,6 +210,7 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
                     {isConnecting ? 'Waiting for the browser…' : mcpSignInLabel(s.oauth)}
                   </p>
                 ) : null}
+                {cloud?.mcpShare?.servers[s.id] || s.macOnly ? <CloudMcpShareLine server={s} share={cloud?.mcpShare?.servers[s.id]} /> : null}
               </div>
               <div className="row" style={{ gap: 8, margin: 0, flexShrink: 0 }}>
                 {remote && isConnecting ? (

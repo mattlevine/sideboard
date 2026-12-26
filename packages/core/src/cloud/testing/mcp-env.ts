@@ -66,7 +66,7 @@ export function serverItem(serverId: string, project: string, url: string, key: 
 
 /** S2's router and workspace manager for the current host, with S3's broker as `host.mcp`, and a proxy per machine. */
 export async function wireWorkspaces(stack: CloudStack, ids: { workspaceId: string; machineId: string; token: string; project: string }[] = []) {
-  const workspaces = await startWorkspaces(stack);
+  const workspaces = await startWorkspaces(stack, { signIn: false });
   // startWorkspaces plays S3 with S2's test broker; the real one is the host's own.
   stack.host.mcp = stack.host.mcpBroker;
   const proxies: { close(): Promise<void> | void }[] = [];
@@ -93,7 +93,8 @@ export async function wireWorkspaces(stack: CloudStack, ids: { workspaceId: stri
 
 /** A launch for this machine through the router's launch-env route (S2's real path). */
 export async function launchOn(e: Pick<Env, 'workspaces' | 'stack'>, m: EnvMachine, chatId = 'c'): Promise<EnvLaunch> {
-  const out = await fetchLaunchEnv(e.workspaces.target, m.machine.token, { workspaceId: m.machine.workspaceId, chatId, harness: 'claude' });
+  // Not as Claude: no workspace host is connected here to report the taint marker, which the sign-in needs.
+  const out = await fetchLaunchEnv(e.workspaces.target, m.machine.token, { workspaceId: m.machine.workspaceId, chatId, harness: 'command' });
   const auth = out.mcpServers[0]?.headers?.Authorization ?? null;
   return {
     servers: out.mcpServers,

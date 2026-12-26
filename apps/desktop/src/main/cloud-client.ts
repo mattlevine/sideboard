@@ -1,5 +1,5 @@
-import { ipcMain, Notification, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
+import { app, ipcMain, Notification, shell, type BrowserWindow } from 'electron';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -22,6 +22,10 @@ function start(getWindow: () => BrowserWindow | null): void {
     openUrl: (url: string) => shell.openExternal(url),
     onChange: (status: MacCloudStatus) => {
       getWindow()?.webContents.send('cloud:changed', status);
+      // §23: told once, even if Needs you is never opened.
+      if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
+        new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();
+      }
       if (status.view.kind === 'approve' && !notified && Notification.isSupported()) {
         notified = true;
         new Notification({ title: 'Approve your cloud host', body: `Code ${status.view.code}. Approve it in Needs you if it matches deploy.` }).show();
@@ -39,8 +43,25 @@ function start(getWindow: () => BrowserWindow | null): void {
   void agent.start();
 }
 
+/** §23: the Mac's own Connect succeeded, so the cloud's sign-in starts at once. */
+export function shareConnectedMcpServer(id: string): void {
+  void agent?.mcp.connected(id).catch(() => undefined);
+}
+
+/** §23: a server turned back on signs in again for the cloud where it must. */
+export function shareEnabledMcpServer(id: string): void {
+  void agent?.mcp.turnedOn(id).catch(() => undefined);
+}
+
+/** §23: the This Mac only switch. On is stored before this returns; off first counts removals made elsewhere. */
+export function setCloudMcpMacOnly(id: string, macOnly: boolean): void {
+  if (agent) void agent.mcp.setMacOnly(id, macOnly).catch(() => undefined);
+  else setMcpServerMacOnly(id, macOnly);
+}
+
 export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): void {
   windowGetter = getWindow;
+  app.on('will-quit', () => agent?.signIn.quit());
   ipcMain.handle('getCloudStatus', () => agent?.status() ?? null);
   ipcMain.handle('listCloudCandidates', () => agent?.candidates() ?? []);
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string') : []);
@@ -65,10 +86,22 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
     return agent ? agent.assistants.set(clean) : none;
   });
   ipcMain.handle('revokeCloudAssistant', (_e, grantId: unknown) => (agent ? agent.assistants.revoke(String(grantId)) : 'not-recorded'));
+  // SL2: Settings → Cloud → your subscriptions. The token is passed to the cloud host and kept nowhere here.
+  ipcMain.handle('getCloudSignIns', () => (agent ? agent.signIn.view().catch(() => null) : null));
+  ipcMain.handle('addCloudClaudeSignIn', (_e, token: unknown) => (agent && typeof token === 'string' ? agent.signIn.addClaude(token) : none));
+  ipcMain.handle('addCloudCodexSignIn', () => (agent ? agent.signIn.addCodex() : none));
+  ipcMain.handle('cancelCloudCodexSignIn', () => agent?.signIn.cancelCodex());
+  ipcMain.handle('addCloudCodexDeviceCode', () => (agent ? agent.signIn.deviceCode() : none));
+  ipcMain.handle('revokeCloudSignIn', (_e, service: unknown, version: unknown) =>
+    agent && isSignInService(service) ? agent.revoke(signInItemId(service), Number(version)) : 'not-recorded',
+  );
   // S4: Settings → Cloud → GitHub. GitHub's pages open in the browser; the app's key is made for the cloud host and stays there.
   ipcMain.handle('getCloudGithubApp', () => (agent ? agent.github.read().catch(() => null) : null));
   ipcMain.handle('createCloudGithubApp', (_e, owner: unknown) => (agent ? agent.github.create(typeof owner === 'string' ? owner : undefined) : none));
   ipcMain.handle('removeCloudGithubApp', (_e, owner: unknown) => (agent && typeof owner === 'string' ? agent.github.remove(owner) : none));
+  ipcMain.handle('shareCloudMcp', (_e, id: unknown) => void agent?.mcp.share(String(id)).catch(() => undefined));
+  ipcMain.handle('skipCloudMcpSignIn', (_e, id: unknown) => agent?.mcp.skip(String(id)));
+  ipcMain.handle('ackCloudMcpNotice', () => agent?.mcp.ackNotice());
   ipcMain.handle('getCloudMcpPolicy', () => (agent ? agent.mcpPolicy().catch(() => null) : null));
   // The agent checks `confirmed` against the host's current policy; a call without it is refused, never applied.
   ipcMain.handle('setCloudMcpPolicy', (_e, change: unknown, confirmed: unknown) =>
@@ -79,6 +112,8 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('listCloudClients', () => agent?.clients() ?? []);
   ipcMain.handle('removeCloudClient', (_e, publicKey: string) => agent?.removeClient(String(publicKey)));
   ipcMain.handle('listCloudSecrets', () => agent?.cloudSecrets() ?? []);
+  // Asked after a Revoke: it resolves once every workspace has answered, or been stopped for not answering.
+  ipcMain.handle('getCloudRevokeNote', (_e, id: unknown, version: unknown) => agent?.signIn.revokeNote(String(id), Number(version)).catch(() => '') ?? '');
   ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
   // F12: nothing is copied to the cloud host until the person starts it here, after reading what goes.
   ipcMain.handle('getCloudMirror', () => agent?.mirror.view() ?? null);
@@ -98,6 +133,10 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('answerCloudAsk', (_e, ws: unknown, chat: unknown, ask: unknown, answer: unknown) =>
     agent ? agent.answerCloudAsk(String(ws), String(chat), String(ask), answer && typeof answer === 'object' ? (answer as TurnAnswer) : String(answer)) : { ok: false, reason: 'No cloud host on this Mac.' },
   );
+  ipcMain.handle('readCloudShown', (_e, ws: unknown, chat: unknown, want: unknown) => {
+    const ids = (want ?? {}) as { docs?: unknown; notes?: unknown };
+    return agent ? agent.docs.shown(String(ws), String(chat), { docs: strings(ids.docs), notes: strings(ids.notes) }) : { ok: false, reason: 'No cloud host on this Mac.' };
+  });
   ipcMain.handle('decideCloudQueued', (_e, id: unknown, send: unknown) =>
     agent ? agent.mirror.queue.decide(String(id), send === true) : { ok: false, message: 'No cloud host on this Mac.' },
   );

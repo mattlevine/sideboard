@@ -23,6 +23,11 @@ import { placePeerNotes } from '../lib/peer-note-lines';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { PeerNoteLine } from './PeerNoteLine';
 
+/** Under the person's message when an app card's data went with it. */
+function CardContextNote() {
+  return <p className="msg-card-context">App card added context</p>;
+}
+
 function looksLikeAutoContinuePrompt(text: string): boolean {
   const t = text.trim();
   return (
@@ -209,6 +214,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                         onArtifactLinkClick={openArtifactLink}
                       />
                     ) : null}
+                    {m.cardContext ? <CardContextNote /> : null}
                   </div>
                 ) : (
                   <div className="msg-body msg-body-md" data-chat-text="">
@@ -331,6 +337,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                     onArtifactLinkClick={openArtifactLink}
                   />
                 ) : null}
+                {m.cardContext ? <CardContextNote /> : null}
               </div>
             )}
           </div>

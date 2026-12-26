@@ -3935,6 +3935,12 @@ mark.chat-search-hit.chat-search-current {
   background: var(--bg);
 }
 
+/* Under a card whose message the chat could not take. */
+.mcp-app-not-sent {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
 .turn-tool-tail {
   margin: 0;
   width: 100%;
@@ -6092,6 +6098,12 @@ button.chat-earlier-toggle:hover {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+
+.msg-card-context {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 .msg.user .msg-body-md {
@@ -11025,6 +11037,20 @@ button.linkish:hover {
   color: var(--muted);
   font-size: var(--text-md);
   word-break: break-all;
+  user-select: text;
+}
+
+/* A card's chat message, as it will be sent. */
+.frame-confirm-message {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 

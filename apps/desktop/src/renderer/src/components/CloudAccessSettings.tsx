@@ -34,6 +34,8 @@ export function CloudAccessSettings() {
   const [clients, setClients] = useState<Client[]>([]);
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  /** After a revoke: the workspaces stopped for not answering it. */
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const refresh = useCallback(() => {
     void window.sideboard.listCloudClients?.().then(setClients);
     void window.sideboard.listCloudSecrets?.().then(setSecrets);
@@ -58,7 +60,12 @@ export function CloudAccessSettings() {
   };
   const revoke = (s: Secret) => {
     if (!window.confirm(`Revoke ${s.key} on your cloud host? Revoke it at the vendor too.`)) return;
-    run(s.id, () => window.sideboard.revokeCloudSecret(s.id, s.version));
+    run(s.id, () =>
+      window.sideboard.revokeCloudSecret(s.id, s.version).then((state) => {
+        if (state !== 'revoked-on-host') return;
+        void window.sideboard.getCloudRevokeNote?.(s.id, s.version).then((note) => note && setNotes((n) => ({ ...n, [s.id]: note })));
+      }),
+    );
   };
   return (
     <>
@@ -84,6 +91,7 @@ export function CloudAccessSettings() {
               {s.key}
               <span className="settings-hint">
                 {secretRowView(s).hint}
+                {notes[s.id] ? `. ${notes[s.id]}` : ''}
               </span>
             </span>
             {secretRowView(s).markable ? (

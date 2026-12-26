@@ -149,7 +149,7 @@ export function RemoteSettings({
 
   async function lockCloud() {
     const ok = window.confirm(
-      'Lock my cloud? Your cloud host stops every workspace, deletes its vault, and stops answering. The relay forgets it. This is final: recovery is destroy and a new deploy.',
+      'Lock my cloud? Your cloud host stops every workspace, deletes its vault, and stops answering. The relay forgets it. This is final: recovery is destroy and a new deploy. Lock does not end your subscription sign-ins: also sign out at chatgpt.com and claude.ai.',
     );
     if (!ok) return;
     setLocking(true);

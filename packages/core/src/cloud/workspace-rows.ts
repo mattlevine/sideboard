@@ -1,3 +1,4 @@
+import type { CloudDocKind, CloudRowDoc, CloudRowNote } from './cloud-docs.js';
 import { keepNotes, parseNote, type CloudNote } from './mac-note-wire.js';
 import type { JournalEntry } from './op-envelope.js';
 import { readTurnAsk, type TurnAsk } from './turn-ask.js';
@@ -16,7 +17,9 @@ import { readTurnAsk, type TurnAsk } from './turn-ask.js';
  *   ask's text. Each fact carries its source id, so a digest takes it once.
  */
 
-export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number; planMode?: boolean };
+export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number; planMode?: boolean;
+  /** What it presented and what it told its orchestrator, oldest first (cloud-docs.ts). */
+  docs?: CloudRowDoc[]; notes?: CloudRowNote[] };
 /** `content`: what an open ask shows and what its answer signs (turn-ask.ts). `withdrawn`: taken back, never answered. */
 export type CloudAskView = { askId: string; chatId: string; header: string; options: string[]; content?: TurnAsk; resolvedBy: string | null; answer: string | null; withdrawn?: boolean; at: number; resolvedAt: number | null };
 export type CloudRow = {
@@ -44,8 +47,12 @@ export type CloudDigestFact = {
   id: string;
   workspaceId: string;
   /** S3b: 'started by an assistant' when a chat's owner becomes a connector grant (§17.3 "created while you were away"). */
-  fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' | 'started by an assistant';
+  fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' | 'started by an assistant' | 'sent you a note';
+  /** With a note only: what a cloud agent wrote with `notify_orchestrator`. Untrusted text. */
+  noteId?: string; chatId?: string; note?: string;
 };
+
+const DOC_KINDS = new Set(['artifact', 'schema']);
 
 const SOURCE_ID = /^(ws_[A-Za-z0-9_-]+):([A-Za-z0-9_-]+):(\d+)$/;
 
@@ -60,6 +67,35 @@ function chatFor(row: CloudRow, chatId: string): CloudChatView {
 }
 
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null);
+
+/** Newest last, one per id, so many at most. */
+const upsert = <T extends { id: string }>(list: T[] | undefined, item: T, max: number): T[] => [...(list ?? []).filter((x) => x.id !== item.id), item].slice(-max);
+
+/**
+ * A presented document or a note for the orchestrator: ids only, never a title
+ * or text, which stay in the chat (cloud-docs.ts). A note is the Lead's to
+ * hear; a document is not.
+ */
+function applyShown(c: CloudChatView, b: Record<string, unknown>, id: string, workspaceId: string): CloudDigestFact | null {
+  const doc = obj(b.presented);
+  if (doc && typeof doc.id === 'string' && DOC_KINDS.has(String(doc.kind))) {
+    c.docs = upsert(c.docs, { id: str(doc.id, 100), kind: doc.kind as CloudDocKind }, 10);
+  }
+  const note = obj(b.note);
+  if (!note || typeof note.id !== 'string') return null;
+  const noteId = str(note.id, 100);
+  c.notes = upsert(c.notes, { id: noteId, reason: note.reason === 'input-required' ? 'input-required' : 'blocked' }, 3);
+  // Never from a chat an outside assistant started (§26.3).
+  return c.owner?.startsWith('connector:') ? null : { id, workspaceId, fact: 'sent you a note', chatId: c.chatId, noteId };
+}
+
+/** An archived chat lists nothing: what it showed went with it. */
+function forget(c: CloudChatView): void {
+  delete c.docs;
+  delete c.notes;
+}
 
 /** Apply one journal entry. Returns the Lead's fact for it, if it has one. Applying an entry twice is harmless. */
 export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEntry): CloudDigestFact | null {
@@ -89,8 +125,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (typeof b.setup === 'string') row.setup = str(b.setup, 40);
       if (typeof b.upgrade === 'boolean') row.upgrade = b.upgrade;
       if (b.archiving === true && row.lifecycle === 'live') row.lifecycle = 'archiving';
-      if (chatId) chatFor(row, chatId);
-      return null;
+      return chatId ? applyShown(chatFor(row, chatId), b, e.id, workspaceId) : null;
     case 'send': {
       if (!chatId) return null;
       const c = chatFor(row, chatId);
@@ -111,10 +146,13 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
     }
     case 'archived':
       if (chatId) {
-        chatFor(row, chatId).archived = true;
+        const chat = chatFor(row, chatId);
+        chat.archived = true;
+        forget(chat);
         return null;
       }
       if (b.final === true) {
+        Object.values(row.chats).forEach(forget);
         row.lifecycle = 'archived';
         return { id: e.id, workspaceId, fact: 'archived' };
       }

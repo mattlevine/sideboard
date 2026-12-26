@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { CloudNote, CloudRow, MacCloudStatus, TurnAnswer } from '@sideboard-ai/core';
 import { useCloudRowList, refreshCloudRows } from '../lib/cloud-status';
 import { NeedsYouCloudAsk } from './NeedsYouCloudAsk';
+import { NeedsYouCloudShown } from './NeedsYouCloudShown';
 import { NeedsYouCloudNote } from './NeedsYouCloudNote';
 import { NeedsYouCloudSetup } from './NeedsYouCloudSetup';
 import '../styles/connectors.css';
@@ -63,6 +64,9 @@ export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudS
               ))}
               {(r.waitingNotes ?? []).map((n) => (
                 <NeedsYouCloudNote key={n.noteId} workspaceId={r.workspaceId} note={n} onDone={refresh} />
+              ))}
+              {chats.map((c) => (
+                <NeedsYouCloudShown key={c.chatId} workspaceId={r.workspaceId} chat={c} />
               ))}
               {Object.values(r.answered).map((text) => (
                 <div key={text} className="settings-hint">

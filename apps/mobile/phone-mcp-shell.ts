@@ -26,6 +26,14 @@ export function phoneMcpShellSource(html: string): { html: string; baseUrl: stri
 }
 
 /**
+ * The WebView's navigation check: the shell page, and the card's own inline
+ * document, load. Nothing else does, in any frame.
+ */
+export function phoneMcpShellMayLoad(url: string): boolean {
+  return url === PHONE_MCP_SHELL_BASE_URL || url === 'about:srcdoc' || url === 'about:blank';
+}
+
+/**
  * JSON for a value inlined in the shell's `<script>`. The card's own HTML
  * carries `</script>` (Scholar's bundle has three); left raw, the first one
  * ends the shell script, the iframe never gets its `srcdoc`, and the card is
@@ -38,20 +46,36 @@ export function scriptJson(value: unknown): string {
 
 /**
  * The WebView page: a sandboxed iframe for the card plus the MCP Apps bridge.
+ * A card's own frame can reach React Native's message handler, so the app only
+ * hears messages carrying `key`, which the sandbox cannot read from this page.
  * `containerDimensions` sets no `maxHeight`, so the card lays out at its full
  * height and the chat scrolls it, as Claude's phone app does. A height cap made
  * a tall card (Scholar's plan) scroll inside itself.
+ *
+ * `frame-src 'none'` is the engine's own refusal to load another page in the
+ * card's frame, or a frame inside it. Android's WebView allows a load when the
+ * app has not answered `phoneMcpShellMayLoad` in 250 ms, so that check alone
+ * would not hold.
  */
-export function phoneMcpShellHtml(view: PhoneMcpView): string {
+export function phoneMcpShellHtml(view: PhoneMcpView, key: string): string {
   const csp = view.csp.replace(/"/g, '');
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
-  const appHtml = /<head[^>]*>/i.test(view.html)
-    ? view.html.replace(/<head[^>]*>/i, (tag) => `${tag}${meta}`)
-    : `<!DOCTYPE html><html><head>${meta}</head><body>${view.html}</body></html>`;
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+  // What the card's frame says after a real tap. Only the shell and the script
+  // below know it: the script takes itself out of the document before any of the
+  // card runs.
+  const tap = `sb-tap:${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  // A script cannot make an event with `isTrusted`.
+  const tapScript = `<script>(function(){var up=window.parent;document.currentScript.remove();addEventListener('click',function(e){if(e.isTrusted)up.postMessage('${tap}','*')},true)})();</script>`;
+  // The shell writes the head: the policy first, so all else comes after it, then
+  // the tap script, so nothing of the card's can get at what it holds, then the
+  // card. The parser folds the card's own doctype, `<html>` and `<head>` tags into
+  // these, and its head content stays in the head. A leading byte order mark
+  // would end the head early, so it goes.
+  const appHtml = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}">${tapScript}${view.html.replace(/^\uFEFF/, '')}`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="frame-src 'none'"></head>
 <body style="margin:0;background:#121212">
 <iframe id="app" sandbox="allow-scripts allow-forms" style="border:0;width:100%;height:100vh"></iframe>
 <script>
+const KEY = ${scriptJson(key)};
 const APP_HTML = ${scriptJson(appHtml)};
 const INPUT = ${scriptJson(view.input ?? {})};
 const RESULT_TEXT = ${scriptJson(view.resultText ?? '')};
@@ -64,7 +88,16 @@ function reply(id, result, error) {
     : { jsonrpc: '2.0', id: id, result: result === undefined ? {} : result });
 }
 function send(payload) {
-  if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+  if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, payload, { key: KEY })));
+}
+const TAP = ${scriptJson(tap)};
+let tappedAt = 0;
+// One message for each tap. \`navigator.userActivation\` will not do: on iOS the
+// app's own replies arrive as scripts, which WebKit counts as a gesture.
+function tapped() {
+  var fresh = Date.now() - tappedAt < 5000;
+  tappedAt = 0;
+  return fresh;
 }
 let ready = false;
 window.addEventListener('message', function (event) {
@@ -72,6 +105,7 @@ window.addEventListener('message', function (event) {
     if (typeof event.data === 'string') fromHost(event.data);
     return;
   }
+  if (event.data === TAP) { tappedAt = Date.now(); return; }
   const msg = event.data || {};
   const id = msg.id;
   const params = msg.params || {};
@@ -116,7 +150,7 @@ window.addEventListener('message', function (event) {
     return;
   }
   if (msg.method === 'ui/message' && id != null) {
-    send({ kind: 'chat', id: id, text: (params.content && params.content.text) || params.text || '' });
+    send({ kind: 'chat', id: id, tapped: tapped(), text: (params.content && params.content.text) || params.text || '' });
     return;
   }
   if (msg.method === 'ping' && id != null) { reply(id, {}); return; }

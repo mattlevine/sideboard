@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isolatedStore } from '../agents/registered-mcp-fixtures.js';
 import { saveEnvironmentPatch } from '../store/env-vars.js';
-import { listMcpServers, saveMcpServer } from '../store/mcp-servers.js';
+import { listMcpServers, saveMcpServer, setMcpServerMacOnly } from '../store/mcp-servers.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { MacCloudAgent } from './mac-agent.js';
 import { updateMacCloudState } from './mac-state.js';
@@ -71,8 +71,12 @@ describe('M1: a queued push', { timeout: 60_000 }, () => {
     const s = stack;
     updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: s.relayUrl, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
     const mac = await agent();
+    const id = listMcpServers()[0]!.id;
+    // Kept here through the approval (servers are shared by default, §23), so the push below is its first.
+    setMcpServerMacOnly(id, true);
     expect((await mac.approve([])).ok).toBe(true);
-    const ids = [`mcp:${listMcpServers()[0]!.id}`, ...(withKey ? [mac.candidates().find((c) => c.key === 'REGISTRY_API_KEY')!.id] : [])];
+    setMcpServerMacOnly(id, false);
+    const ids = [`mcp:${id}`, ...(withKey ? [mac.candidates().find((c) => c.key === 'REGISTRY_API_KEY')!.id] : [])];
     clientOf(mac).onTransmit = (_id, phase) => {
       if (phase === 'saved') throw new Error('lost before the write');
     };

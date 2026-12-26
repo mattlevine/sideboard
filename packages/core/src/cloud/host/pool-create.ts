@@ -7,6 +7,7 @@ import { isWorkspaceId, STACK_PROTOCOL, WORKSPACE_PATHS, type WorkspaceBoot } fr
 import { newMachineToken } from './launch-bearers.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import type { CreateSpec, WorkspacePoolManager } from './host-pool.js';
+import { isSignInService } from '../sign-in.js';
 
 /**
  * A cloud workspace create, idempotent by `opId` (docs/system/self-hosted-cloud.md
@@ -135,7 +136,8 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       hostAddress: pool.config.hostAddress,
       hostPort: pool.config.hostPort,
       // A project with no connector of its own still reaches the stack-wide ones (`''`, SP-d).
-      ...((pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
+      // §22.5: Claude and Codex workspaces run on the sign-in, so their gateway route allows no API-key connector.
+      ...(!isSignInService(spec.harness) && (pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
       stackProtocol: STACK_PROTOCOL,
       harness: spec.harness,
     };

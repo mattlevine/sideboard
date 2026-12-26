@@ -13,7 +13,8 @@ import { normalizeParseResult } from '../../agents/message-parts.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { continuedProcess, laterToolIds } from './continued-process.js';
 import { cloudHarnessRefusal, type CloudHarnessId } from '../harnesses.js';
-import { harnessEnv, type HarnessCommand } from './harness-launch.js';
+import { claudeSignInRejected, codexSignInRejected, harnessEnv, type HarnessCommand } from './harness-launch.js';
+import { CLAUDE_TOKEN_ENV, CODEX_AUTH_ENV, isSignInService, signInRefusal } from '../sign-in.js';
 import { harnessMcp } from './harness-mcp.js';
 import { cloudRepoRules } from './repo-rules.js';
 import type { LaunchTools, TurnTools } from './turn-tools.js';
@@ -47,6 +48,10 @@ export type CloudSpawnDeps = {
   /** C5: waits for the repo's setup; resolves with a failure this chat has not been shown (setup.ts). */
   setup?: ((chatId: string, stopped: () => boolean) => Promise<SetupRun | null>) | undefined;
   launchEnded(launchId: string): void;
+  /** SL2: the vendor refused the sign-in this launch carried. */
+  signInRejected(launchId: string): void;
+  /** SL3: put Codex's `auth.json` where the agent reads it. */
+  writeSignInFile(auth: string): Promise<void>;
   /** The workspace host is stopping: nothing this turn does is written any more. */
   dead(): boolean;
 };
@@ -112,6 +117,18 @@ export async function spawnCloudTurn(
     const mcp = harnessMcp(boot.harness, launch.mcpServers ?? []);
     // The router's launch bearer stays with this host (S4's tunnel); the agent gets only its MCP servers.
     const env = harnessEnv(boot.harness, { ...deps.baseEnv, ...launch.env, ...mcp.env, ...trust });
+    const codexAuth = boot.harness === 'codex' ? launch.env[CODEX_AUTH_ENV] : undefined;
+    if (codexAuth) {
+      // A revoke's kill can take the write with it; the turn is over then, so nothing is said.
+      await deps.writeSignInFile(codexAuth).catch((err: Error) => {
+        if (!stopped()) throw err;
+      });
+      if (deps.dead()) return settled(NEVER);
+      if (stopped()) {
+        ended();
+        return nothing(null);
+      }
+    }
     const gitDir = join(checkoutDir, '.git');
     const start = (command: { argv: string[]; env: Record<string, string>; stdin?: string; duplex?: boolean }) =>
       deps.spawner.spawn({ ...command, cwd: existsSync(checkoutDir) ? checkoutDir : dirname(checkoutDir) });
@@ -148,7 +165,17 @@ export async function spawnCloudTurn(
       };
       let session = thread.sessionId;
       let continued = false;
+      // SL2: only a launch that carried the sign-in can say the sign-in was refused.
+      const service = isSignInService(thread.agent) ? thread.agent : null;
+      let signedIn = service === 'claude' ? Boolean(env[CLAUDE_TOKEN_ENV]) : service === 'codex' && Boolean(codexAuth);
+      const refused = service === 'codex' ? codexSignInRejected : claudeSignInRejected;
       parseLine = (line) => {
+        if (signedIn && service && launchId && refused(line)) {
+          signedIn = false;
+          deps.signInRejected(launchId);
+          // ChatGPT's token the host can renew; only it knows whether the person has to sign in again.
+          onEvent({ type: 'stderr', data: service === 'claude' ? `${signInRefusal('claude', 'rejected')}\n` : 'ChatGPT refused the token. Send again; if it repeats, sign in under Settings → Cloud on your Mac.\n' });
+        }
         const events = normalizeParseResult(adapter.parseEvent(line));
         for (const event of events) if (event.type === 'session_id') session = event.data;
         return continued ? events.map(laterToolIds) : events;

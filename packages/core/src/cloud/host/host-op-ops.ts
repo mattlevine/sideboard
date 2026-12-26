@@ -10,6 +10,10 @@ import { carriesGithubToken, isFlyCredential, WITHHELD_CREDENTIAL_REASON, withhe
 import { applyCloudMcpPolicyChange, parseCloudMcpPolicyChange, parseCloudMcpServerValue } from '../mcp-item.js';
 import { adoptPushedMcpGrants } from './mcp-vault.js';
 import { holdForMac } from './host-queue.js';
+import { storeSignIn } from './host-sign-in.js';
+import { CLAUDE_TOKEN_ENV, cleanClaudeToken, CODEX_AUTH_ENV, isSignInService, NOT_A_CLAUDE_TOKEN } from '../sign-in.js';
+import { parseCodexAuth } from '../codex-auth.js';
+import { codexSignIns } from './codex-sign-in.js';
 
 export const NO_WORKSPACES_REASON = 'Your cloud host has no workspaces yet. Run sideboard cloud deploy --workspaces on the Mac that deployed it.';
 
@@ -106,6 +110,8 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
       const value = item.kind === 'mcp' ? parseCloudMcpServerValue(item.value) : null;
       const local = value ? (localMcpItemReason(value) ?? withheldMcpReason(value)) : null;
       if (revoked.has(`${item.id}@${item.version}`)) refused.push({ id: item.id, reason: 'that version is revoked' });
+      // §22: the subscription sign-in has its own operation and one place in the vault.
+      else if (item.name === CLAUDE_TOKEN_ENV || item.name === CODEX_AUTH_ENV || item.id.startsWith('signin:')) refused.push({ id: item.id, reason: 'Add a subscription sign-in in Settings → Cloud, not as a key' });
       // M1 (§23.4): from this host, a local or private address is this host's own network, whichever Mac sent it.
       // S4 (§2.5): and a GitHub server would act with the person's own sign-in.
       else if (local) refused.push({ id: item.id, reason: local });
@@ -153,6 +159,27 @@ export function handleOp(host: CloudHost, channel: string, row: HostSessionRow, 
     if (!((host.store.macDefaults().at ?? 0) > set)) host.store.saveMacDefaults({ autonomy, at: set });
     const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: {}, at };
     host.store.saveReceipts({ ...fresh(host, host.store.receipts()), [opId]: receipt });
+    host.reply(channel, result(receipt));
+    return;
+  }
+  if (kind === 'sign-in' || kind === 'sign-in-device') {
+    // §22.3: the owner Mac hands over the person's sign-in, or asks for a device code. It goes into the vault and nowhere else.
+    if (row.client !== host.state.owner) return refuse('only the owner Mac adds a sign-in');
+    const { service, token, auth } = (payload ?? {}) as { service?: unknown; token?: unknown; auth?: unknown };
+    if (!isSignInService(service) || (kind === 'sign-in-device' && service !== 'codex')) return refuse('invalid sign-in');
+    const receipt: Receipt = { opId, fp, owner: 'host', state: 'applied', outcome: {}, at };
+    const vault = host.store.vault();
+    const receipts = { ...fresh(host, vault.receipts), [opId]: receipt };
+    if (kind === 'sign-in-device') {
+      host.store.saveVault({ ...vault, receipts });
+      codexSignIns(host).startDeviceLogin();
+    } else {
+      const login = service === 'codex' ? parseCodexAuth(auth) : null;
+      const value = service === 'codex' ? login && JSON.stringify(login) : cleanClaudeToken(token);
+      if (!value) return refuse(service === 'codex' ? 'that is not a ChatGPT sign-in from the Codex CLI' : NOT_A_CLAUDE_TOKEN);
+      // The effect and its receipt are one sealed write.
+      storeSignIn(host, service, value, receipts);
+    }
     host.reply(channel, result(receipt));
     return;
   }

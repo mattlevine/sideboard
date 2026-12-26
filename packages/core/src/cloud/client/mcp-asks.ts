@@ -1,4 +1,8 @@
 import { answerCard } from './client-flows.js';
+import { refreshRows } from './client-journal.js';
+import { openSignInAsks } from './sign-in.js';
+import { cloudTurnAsks } from './turn-asks.js';
+import type { CloudSignInAsk } from '../sign-in.js';
 import type { CloudClient } from './cloud-client.js';
 
 /**
@@ -57,8 +61,8 @@ export function openNotices(client: CloudClient | null): CloudNotice[] {
 }
 
 /** What Needs you shows from the host's cards: the asks to answer and the notices to read. */
-export function openCloudCards(client: CloudClient | null): { asks: CloudMcpAsk[]; notices: CloudNotice[] } {
-  return { asks: openMcpAsks(client), notices: openNotices(client) };
+export function openCloudCards(client: CloudClient | null): { asks: CloudMcpAsk[]; notices: CloudNotice[]; signIns: CloudSignInAsk[] } {
+  return { asks: openMcpAsks(client), notices: openNotices(client), signIns: openSignInAsks(client) };
 }
 
 /** Sign and send the person's answer. */
@@ -75,11 +79,15 @@ export async function answerMcpAsk(client: CloudClient | null, askId: string, de
   }
 }
 
-/** Every open card of this boot a person answers here (S3's mcp-write, S3b's consent, merge and archive). */
+/**
+ * Every open card of this boot a person answers here (S3's mcp-write, S3b's consent, merge and archive),
+ * the sign-ins asked for, and what cloud turns ask (C12): open, or answered on another device.
+ */
 const key = (client: CloudClient) =>
   client.state.cards
-    .filter((c) => !c.resolvedBy && c.boot === client.boot && ['mcp-write', 'connector-consent', 'merge', 'archive'].includes(c.kind))
+    .filter((c) => !c.resolvedBy && c.boot === client.boot && ['mcp-write', 'connector-consent', 'merge', 'archive', 'sign-in'].includes(c.kind))
     .map((c) => c.askId)
+    .concat(cloudTurnAsks(client).map((t) => `${t.ask.askId}:${t.ask.content ? 1 : 0}:${t.answered ?? ''}`))
     .join(',');
 
 /** Catches up on the journal while a session is open, and reports when the open asks change. */
@@ -111,6 +119,7 @@ export class McpAskWatcher {
     this.busy = true;
     try {
       await client.catchUp();
+      await refreshRows(client);
     } catch {
       // The session ended or the host is busy: the next tick (or the reconnect) tries again.
     } finally {

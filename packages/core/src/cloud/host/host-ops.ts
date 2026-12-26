@@ -4,7 +4,8 @@ import { ledgerHasHead, ledgerTailFrom, type Ledger } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
 import type { CloudMcpPolicyView } from '../mcp-item.js';
 import { signHostStatement, verifyAttestation, type LockConfirm } from '../statements.js';
-import type { CloudHostStore } from './host-store.js';
+import type { CloudHostStore, VaultItem } from './host-store.js';
+import { signInViews } from './host-sign-in.js';
 import type { Binding, HostSessionRow } from './cloud-host.js';
 
 /**
@@ -44,8 +45,10 @@ export type HostOpContext = {
   recordOwnerFinal(): void;
   leaveHold(client: string): void;
   lockNow(): Omit<LockConfirm, 'sig'>;
+  /** §6.3: how each revoke's kills went. */
+  readonly workspaceHooks?: { kills(): Record<string, import('../client/client-state.js').KillCount> } | null;
   /** S3: the MCP broker, for Settings → Cloud's policy view in `status`. */
-  readonly mcpBroker?: { policyView(): CloudMcpPolicyView };
+  readonly mcpBroker?: { policyView(): CloudMcpPolicyView; needsSignIn(): string[] };
   /** Sprites: the stack's connector keys, by item id (`sprites:<connection id>`); names only, the values live at the gateway (§21.23). */
   readonly connectorItems?: { id: string; name: string; project: string }[];
   /** S3b: Settings → Cloud → Assistants (connector.ts). */
@@ -69,11 +72,15 @@ function statusOf(ctx: HostOpContext): Record<string, unknown> {
     ledgerDiverged: ctx.ledgerDiverged,
     ownerConflict: ctx.state.ownerConflict,
     // S3: the broker's policy and the tools each server last listed; names only.
-    ...(!ctx.locked && ctx.mcpBroker ? { mcp: ctx.mcpBroker.policyView() } : {}),
+    ...(!ctx.locked && ctx.mcpBroker ? { mcp: ctx.mcpBroker.policyView(), mcpNeedsSignIn: ctx.mcpBroker.needsSignIn() } : {}),
     // S3b: Assistants on or off, the projects a consent proposes, and the grants (names and hosts, never tokens).
     ...(!ctx.locked && ctx.connector ? { assistants: ctx.connector.view() } : {}),
+    // §6.3: per revoked secret, workspaces yet to answer their kill and ones stopped for not answering.
+    ...(!ctx.locked && ctx.workspaceHooks ? { kills: ctx.workspaceHooks.kills() } : {}),
     // S4: the GitHub App's name and install link, or null when there is none. Never its key.
     ...(!ctx.locked && ctx.github ? { github: ctx.github.view() } : {}),
+    // §22: whether each service is signed in. Never the credential.
+    ...(!ctx.locked ? { signIns: signInViews(vault.items as VaultItem[], new Set(ctx.state.revoked)) } : {}),
     // Names, projects and versions only. Values never leave the vault in a status.
     secrets: [
       ...vault.items.map((item) => ({ id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version })),

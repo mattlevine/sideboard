@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentKind, MessagePart } from '@sideboard-ai/core';
 import { resolvedTheme, useResolvedTheme } from '../lib/app-theme';
-import { linkAsker, requestExternalLink } from '../lib/external-link-confirm';
+import { cardWasClicked, dropFrameAsk, requestChatMessage, requestExternalLink } from '../lib/frame-confirm';
 import { isVisibleMcpAppPart } from '../lib/turn-phases';
 import {
   agentTextToCallToolResult,
+  CARD_MESSAGE_NOT_SENT,
+  frameAsker,
   embeddedMcpUiFromText,
   fitMcpAppHeight,
   guestBridgeEffects,
@@ -119,6 +121,7 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [height, setHeight] = useState(280);
+  const [notSent, setNotSent] = useState(false);
   const viewRef = useRef<McpUiView | null>(null);
 
   const resultRef = useRef(result);
@@ -153,8 +156,21 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
     const post = (message: Record<string, unknown>) => {
       iframe.contentWindow?.postMessage(message, '*');
     };
-    // A card may ask for a link with no click, so the person confirms every one.
-    const openLink = (url: string) => requestExternalLink(url, linkAsker('app card', iframe.title), iframe);
+    // A card may ask with no click, so the person confirms every link and message.
+    const openLink = (url: string) => requestExternalLink(url, frameAsker('app card', iframe.title), iframe);
+    // A message can drive an agent, so it also needs a click in the card.
+    const sendChat = (text: string, event: MessageEvent) =>
+      threadId && cardWasClicked(event, iframe)
+        ? requestChatMessage(text, frameAsker('app card', iframe.title), iframe, (shown) =>
+            window.sideboard.sendMcpAppMessage(threadId, shown).then(
+              () => setNotSent(false),
+              (err: unknown) => {
+                setNotSent(true);
+                throw err;
+              },
+            ),
+          )
+        : Promise.resolve(false);
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframe.contentWindow) return;
       const effects = guestBridgeEffects(event.data, hostContext(iframe));
@@ -172,13 +188,8 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
             post(opened ? rpcResult(effect.id, {}) : rpcError(effect.id, 'Link opening denied')),
           );
         } else if (effect.type === 'chat') {
-          if (!threadId) {
-            post(rpcError(effect.id, 'Message sending denied'));
-            continue;
-          }
-          void window.sideboard.sendMcpAppMessage(threadId, effect.text).then(
-            () => post(rpcResult(effect.id, {})),
-            () => post(rpcError(effect.id, 'Message sending denied')),
+          void sendChat(effect.text, event).then((sent) =>
+            post(sent ? rpcResult(effect.id, {}) : rpcError(effect.id, 'Message sending denied')),
           );
         } else if (effect.type === 'update-context') {
           if (!threadId) {
@@ -220,8 +231,8 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
               }
             },
           );
-        } else if (effect.type === 'legacy-chat' && threadId) {
-          void window.sideboard.sendMcpAppMessage(threadId, effect.text);
+        } else if (effect.type === 'legacy-chat') {
+          void sendChat(effect.text, event);
         } else if (effect.type === 'legacy-link') {
           void openLink(effect.url);
         }
@@ -230,6 +241,12 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [url, input, result, isError, threadId]);
+
+  // A question this card asked goes with it: its Send must not reach a chat later.
+  useEffect(() => {
+    const iframe = iframeRef.current;
+    return iframe ? () => dropFrameAsk(iframe) : undefined;
+  }, [url, toolCallId, threadId]);
 
   // A running app hears Light / Dark flips (MCP Apps host-context-changed).
   const theme = useResolvedTheme();
@@ -245,14 +262,21 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
 
   if (!url) return null;
   return (
-    <iframe
-      ref={iframeRef}
-      className="mcp-app-frame"
-      title={toolName}
-      sandbox="allow-scripts allow-forms allow-same-origin"
-      style={{ height: height + FRAME_BORDER_Y }}
-      src={url}
-    />
+    <>
+      <iframe
+        ref={iframeRef}
+        className="mcp-app-frame"
+        title={toolName}
+        sandbox="allow-scripts allow-forms allow-same-origin"
+        style={{ height: height + FRAME_BORDER_Y }}
+        src={url}
+      />
+      {notSent ? (
+        <div className="mcp-app-not-sent" role="status">
+          {CARD_MESSAGE_NOT_SENT}
+        </div>
+      ) : null}
+    </>
   );
 }
 

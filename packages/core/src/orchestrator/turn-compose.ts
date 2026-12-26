@@ -10,7 +10,7 @@ import { listRunScripts } from '../hook/conductor.js';
 import { annotateDevAccessRuns } from '../hook/dev-preview.js';
 import type { OrchestratorEvent, Thread, ThreadAttachment } from '../types/thread.js';
 import { readThread, updateThread } from '../store/thread-store.js';
-import { takeMcpAppModelContext } from '../mcp-ui/model-context.js';
+import { cardContextForTurn } from '../mcp-ui/model-context.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { mergeWorktreeActiveRuns } from '../threads/worktree-runtime.js';
 import { expandComposerPrompt } from '../composer/expand.js';
@@ -190,7 +190,7 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
       turnOpening(thread), // meter + plan mode, for every harness
       orchestrationReminder,
       prGateDirective,
-      injectedNoticeContext, takeMcpAppModelContext(threadId),
+      injectedNoticeContext, cardContextForTurn(threadId),
       expandedPrompt,
     ]
       .filter(Boolean)
