@@ -4,8 +4,9 @@ import { CUT_OFF_NOTE_PREFIX } from '../../threads/injected-notices.js';
 import type { OrchestratorEvent, Thread } from '../../types/thread.js';
 import { chatsIn, claimOf, isMacOnlyTool, servedByThisMac, type Claim } from './eligibility.js';
 import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
-import { fenceKey, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
+import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
 import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
+import { Reach } from './reach.js';
 import type { LeadTurns, LeadView, MacLeadDeps } from './mac-lead-types.js';
 import type { Watchdog } from './watchdog-client.js';
 import { LEAD_TIMES, type LeadCommand, type LeadRow, type LeadStopReason, type LeadTimes } from './wire.js';
@@ -54,10 +55,12 @@ export class MacLead {
   private asleep = false;
   private stopping = false;
   private quietUntil = 0;
+  private readonly reach: Reach;
 
   constructor(private readonly deps: MacLeadDeps) {
     this.times = deps.times ?? LEAD_TIMES;
     this.ops = deps.ops ?? systemProcessOps;
+    this.reach = new Reach(() => this.now(), this.times.settleMs);
   }
 
   private now(): Stamp {
@@ -126,9 +129,14 @@ export class MacLead {
     if (event.type === 'turn_output' && event.event.type === 'tool_use' && isMacOnlyTool(event.event.name)) this.macOnly.add(event.threadId);
   }
 
-  private claims(threads: Thread[]): Claim[] {
+  /** Null until the mirror list is built: until then an empty one would not mean that nothing is here. */
+  private claims(threads: Thread[]): Claim[] | null {
+    const listed = this.deps.mirrored();
+    if (!listed) return null;
+    // An empty list disarms nothing: what is fenced is still claimed, and the host says whether it can continue it.
+    const mirrored = listed.length ? listed : Object.values(readFence(this.deps.dir()).workspaces).map(({ id, path }) => ({ id, path }));
     const localModel = servedByThisMac();
-    return this.deps.mirrored().map((w) => claimOf(w, threads, { ownTurn: this.deps.turns.own, usedMacOnly: (id) => this.macOnly.has(id), localModel }));
+    return mirrored.map((w) => claimOf(w, threads, { ownTurn: this.deps.turns.own, usedMacOnly: (id) => this.macOnly.has(id), localModel }));
   }
 
   /** What the next beat would arm: the host could continue it and nothing here holds it back. */
@@ -188,6 +196,7 @@ export class MacLead {
   /** Once a second. */
   async tick(): Promise<void> {
     if (this.stopping) return;
+    this.reach.tick();
     this.watchdog?.tick();
     if (this.watchdog && !this.watchdog.alive()) return this.watchdogDied();
     if (!this.deps.host()) return this.clearFence();
@@ -201,9 +210,9 @@ export class MacLead {
     this.armWatchdog(fence);
     if (this.asleep) return;
     const claims = this.claims(threads);
-    const signature = JSON.stringify([claims.map((c) => [c.id, c.stays, c.running.map((t) => t.id)]), [...this.armable(claims, fence)]]);
+    const signature = JSON.stringify(claims && [claims.map((c) => [c.id, c.stays, c.running.map((t) => t.id)]), [...this.armable(claims, fence)]]);
     // With nothing mirrored and nothing held, there is nothing to say.
-    const idle = claims.length === 0 && Object.keys(fence.workspaces).length === 0 && !this.fencing();
+    const idle = claims?.length === 0 && Object.keys(fence.workspaces).length === 0 && !this.fencing();
     const due = !idle && this.now().mono - this.lastBeat >= this.times.beatMs;
     if (due || signature !== this.lastSignature) {
       this.lastSignature = signature;
@@ -233,10 +242,11 @@ export class MacLead {
       if (!this.deps.connected()) {
         // The relay says the host is not on it: it takes nothing over while cut off itself (§25.3).
         if (await this.deps.hostAway()) this.answered(sent);
-        return;
+        return this.reach.failed();
       }
-      const seq = ++this.seq;
       const claims = this.claims(this.deps.threads());
+      if (!claims) return;
+      const seq = ++this.seq;
       const fence = readFence(this.deps.dir());
       const armed = this.armable(claims, fence);
       this.unanswered.set(seq, armed);
@@ -245,16 +255,18 @@ export class MacLead {
       if (this.stopping || seq <= this.staleThrough) return;
       if (reply === 'held') {
         this.unanswered.delete(seq);
+        this.reach.answered();
         return this.answered(sent);
       }
       if (reply.rid !== `${this.boot}-${seq}`) return;
+      this.reach.answered();
       this.apply(seq, sent, claims, reply.workspaces);
     } catch (err) {
       // A host from before F11 takes nothing over: nothing is fenced for it.
       if (err instanceof Error && err.message.includes('unknown:lead-')) {
         this.quietUntil = this.now().mono + OLD_HOST_MS;
         this.clearFence();
-      }
+      } else this.reach.failed();
     } finally {
       this.beating = false;
     }
@@ -397,15 +409,17 @@ export class MacLead {
   async sleep(): Promise<void> {
     this.asleep = true;
     this.staleThrough = this.seq;
+    this.reach.restart();
     if (!this.fencing()) return;
     this.watchdog?.send({ t: 'sleep' });
     const claims = this.claims(this.deps.threads());
-    await this.tell('sleep', claims, this.armable(claims, readFence(this.deps.dir())));
+    if (claims) await this.tell('sleep', claims, this.armable(claims, readFence(this.deps.dir())));
   }
 
   /** Awake again: a heartbeat first, and only its answer resumes anything. */
   async wake(): Promise<void> {
     this.asleep = false;
+    this.reach.restart();
     await this.beat();
   }
 
@@ -420,7 +434,7 @@ export class MacLead {
     this.timer = null;
     if (this.fencing()) {
       const dir = this.deps.dir();
-      const claims = this.claims(this.deps.threads()); // with what runs now, which the cloud continues
+      const claims = this.claims(this.deps.threads()) ?? []; // with what runs now, which the cloud continues
       const armed = this.armable(claims, readFence(dir));
       this.watchdog?.send({ t: 'sleep' });
       if (reason === 'quit') {
@@ -438,6 +452,12 @@ export class MacLead {
     }
     // What it paused for a restart stays paused, recorded for the next app to end.
     await this.watchdog?.bye();
+  }
+
+  /** A message typed here just now: with the cloud out of reach, that is keeping working here. */
+  typed(path: string): void {
+    const held = this.reach.outOfReach() ? leadHold(path, this.deps.dir()) : null;
+    if (held === 'paused' || held === 'unconfirmed') this.keep(path);
   }
 
   /** The person's choice on a cut-off Mac (§25.3, "Keep working here"). */

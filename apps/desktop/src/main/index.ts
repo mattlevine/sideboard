@@ -76,7 +76,7 @@ import {
   startRemoteHost,
 } from './remote-host-daemon';
 import { registerConnectorIpc, stopConnectorHost, syncConnectorHost } from './connector-host';
-import { registerCloudClientIpc } from './cloud-client';
+import { registerCloudClientIpc, typedInCheckout } from './cloud-client';
 import { initDesktopSecretVault } from './secret-vault';
 import {
   caffeinateIndicatorReasons,
@@ -1440,7 +1440,7 @@ function registerIpc(): void {
   ipcMain.handle('adopt', (_e, input: AdoptInput) => orch.adopt(input));
   ipcMain.handle('listConductor', () => orch.listConductor());
   ipcMain.handle('adoptFromConductor', (_e, id: string) => orch.adoptFromConductor(id));
-  registerPersonSendIpc(orch);
+  registerPersonSendIpc(orch, typedInCheckout);
   registerLeadSettings({ setMaxConcurrent: (n) => orch.setMaxConcurrent(n), syncCaffeinate });
   ipcMain.handle('answerToolPermission', (_e, id: string, decision: 'allow' | 'deny' | 'allow_session') => answerToolPermission(id, decision));
   ipcMain.handle('removeQueuedMessage', (_e, ref: string, index: number) =>

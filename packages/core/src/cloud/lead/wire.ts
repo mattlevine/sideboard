@@ -17,6 +17,8 @@ export type LeadTimes = {
   /** After a sleep notice or a restart, the host takes over after this long instead. */
   stoppedTakeoverMs: number;
   beatMs: number;
+  /** A failure to reach the host this soon after a launch or a wake does not count (`reach.ts`). */
+  settleMs?: number;
 };
 
 export const LEAD_TIMES: LeadTimes = {

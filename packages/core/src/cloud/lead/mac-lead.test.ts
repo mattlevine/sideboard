@@ -4,12 +4,13 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../../types/thread.js';
+import { createEmptyThread, writeThread } from '../../store/thread-store.js';
 import { leadOf } from '../host/host-lead-wiring.js';
 import { startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { approveAsOwner } from '../testing/flows.js';
-import { fenceKey, leadHold, readFence } from './fence-file.js';
+import { fenceKey, leadBlocks, leadHold, readFence, updateFence } from './fence-file.js';
 import { MacLead } from './mac-lead.js';
 import { leadLink } from './mac-lead-wiring.js';
 import { kill, systemProcessOps, treeOf } from './process-tree.js';
@@ -21,12 +22,13 @@ import { startWatchdog, watchdogRunnerPath } from './watchdog-client.js';
  * are seconds here.
  */
 
-const TIMES = { pauseAfterMs: 2000, takeoverAfterMs: 5000, stoppedTakeoverMs: 1000, beatMs: 200 };
+const TIMES = { pauseAfterMs: 2000, takeoverAfterMs: 5000, stoppedTakeoverMs: 1000, beatMs: 200, settleMs: 300 };
 const WS = 'a'.repeat(32);
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.unstubAllEnvs();
 });
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -62,16 +64,25 @@ async function mac(opts: { canContinue?: boolean } = {}) {
   const notes: string[] = [];
   let adopted = 0;
   let offline = false;
+  /** Set: the relay is there, and the cloud's answer is on its way. */
+  let silent = false;
+  const waiting: Array<() => void> = [];
+  let sent = 0;
+  let list: Array<{ id: string; path: string }> | null = [{ id: WS, path: checkout }];
   const link = leadLink(() => client);
   const tsx = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
-  const lead = new MacLead({
+  const app = () => new MacLead({
     dir: () => dir,
     host: () => 'host-entry',
     connected: () => !offline && link.connected(),
-    request: (command) => (offline ? Promise.reject(new Error('offline')) : link.request(command)),
+    request: (command) => {
+      sent += 1;
+      if (silent) return new Promise<never>((_, reject) => waiting.push(() => reject(new Error('timed out'))));
+      return offline ? Promise.reject(new Error('offline')) : link.request(command);
+    },
     // Offline, this Mac reaches no relay, so it hears nothing about the host either.
     hostAway: async () => (offline ? false : link.hostAway()),
-    mirrored: () => [{ id: WS, path: checkout }],
+    mirrored: () => list,
     threads: () => [thread],
     turns: {
       own: () => true,
@@ -85,14 +96,40 @@ async function mac(opts: { canContinue?: boolean } = {}) {
     startWatchdog: (events) => startWatchdog(events, watchdogRunnerPath(dirname(fileURLToPath(import.meta.url))), tsx),
     times: TIMES,
   });
+  let lead = app();
   lead.start(50);
   cleanups.push(() => lead.stop());
+  /** A follow-up in this chat's queue, flagged as the person's, as the desktop, phone, Slack and cloud all write it. */
+  const followUp = () => {
+    vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'app'));
+    const chat = createEmptyThread({ title: 'follow', sourceType: 'branch', sourceRef: 'main', branchName: 'thread/follow', worktreePath: checkout, repoPath: join(dir, 'repo'), agent: 'claude' });
+    writeThread({ ...chat, queue: ['and then this'], queuePerson: [true] });
+    return chat.id;
+  };
   const entry = () => readFence(dir).workspaces[fenceKey(checkout)];
   return {
     dir,
     checkout,
     turn,
-    lead,
+    get lead() {
+      return lead;
+    },
+    followUp,
+    thread,
+    sent: () => sent,
+    silent: (value: boolean) => {
+      silent = value;
+      if (!value) for (const giveUp of waiting.splice(0)) giveUp();
+    },
+    listed: (value: typeof list) => void (list = value),
+    drain: () => stack.host.stop('draining'),
+    /** The app is gone, and the next one starts on the same data. */
+    relaunch: () => {
+      lead.stop();
+      updateFence((file) => void (file.app = null), dir);
+      lead = app();
+      lead.start(50);
+    },
     taken,
     stops,
     notes,
@@ -119,10 +156,10 @@ describe('F11: losing the cloud and coming back', () => {
     t.offline(true);
     await until(() => allStopped(t.turn) && t.lead.views().length === 1, 10_000, 'paused and recorded');
     expect(t.lead.views()).toMatchObject([{ path: t.checkout, state: 'paused' }]);
-    expect(leadHold(t.checkout, false, t.dir)).toBe('paused');
+    expect(leadHold(t.checkout, t.dir)).toBe('paused');
     t.offline(false);
     await until(() => noneStopped(t.turn), 10_000, 'resumed');
-    await until(() => leadHold(t.checkout, false, t.dir) === null, 5000, 'nothing held');
+    await until(() => leadHold(t.checkout, t.dir) === null, 5000, 'nothing held');
     expect(t.taken).toEqual([]);
     expect(t.stops).toEqual([]);
   }, 60_000);
@@ -141,7 +178,9 @@ describe('F11: losing the cloud and coming back', () => {
     await until(() => members(t.turn).length === 0, 10_000, 'the paused turn is ended, never resumed');
     expect(t.stops).toEqual(['chat1']);
     expect(t.notes[0]).toContain('your cloud took over');
-    expect(leadHold(t.checkout, true, t.dir)).toBe('cloud');
+    expect(leadHold(t.checkout, t.dir)).toBe('cloud');
+    t.lead.typed(t.checkout);
+    expect(t.entry()?.state).toBe('cloud');
     expect(t.lead.keep(t.checkout)).toBe(false);
   }, 60_000);
 
@@ -185,6 +224,96 @@ describe('F11: losing the cloud and coming back', () => {
     t.offline(true);
     await wait(3000);
     expect(noneStopped(t.turn)).toBe(true);
-    expect(leadHold(t.checkout, false, t.dir)).toBeNull();
+    expect(leadHold(t.checkout, t.dir)).toBeNull();
+  }, 60_000);
+});
+
+describe('F11: only something the person does now lifts the fence', () => {
+  it('does not for a follow-up queued while online, through a drop and a takeover', async () => {
+    const t = await mac();
+    await t.armed();
+    const chat = t.followUp();
+    t.offline(true);
+    await until(() => allStopped(t.turn) && t.lead.views().length === 1, 10_000, 'paused and recorded');
+    expect(leadBlocks(chat, t.dir)).toBe(true);
+    expect(t.entry()?.state).toBe('armed');
+    await until(() => t.taken.length === 1, 20_000, 'taken over');
+    t.offline(false);
+    await t.cloud();
+    expect(leadBlocks(chat, t.dir)).toBe(true);
+    expect(members(t.turn).length === 0 || allStopped(t.turn)).toBe(true);
+  }, 60_000);
+
+  it('does not for a message typed right after the lid opens, before the cloud answers', async () => {
+    const t = await mac();
+    await t.armed();
+    await t.lead.sleep();
+    await until(() => t.taken.length === 1, 10_000, 'taken over');
+    // The network is not up yet.
+    t.offline(true);
+    await t.lead.wake();
+    t.lead.typed(t.checkout);
+    expect(t.entry()?.state).toBe('armed');
+    expect(allStopped(t.turn)).toBe(true);
+    // The network is up and the answer is on its way.
+    t.offline(false);
+    t.silent(true);
+    void t.lead.wake();
+    await wait(600);
+    t.lead.typed(t.checkout);
+    expect(t.entry()?.state).toBe('armed');
+    t.silent(false);
+    await t.cloud();
+    expect(t.stops).toEqual(['chat1']);
+  }, 60_000);
+
+  it('does for a message typed after an attempt to reach the cloud has failed', async () => {
+    const t = await mac();
+    await t.armed();
+    t.offline(true);
+    await until(() => allStopped(t.turn) && t.lead.views().length === 1, 10_000, 'paused and recorded');
+    t.lead.typed(t.checkout);
+    await until(() => noneStopped(t.turn), 5000, 'resumed');
+    expect(t.entry()?.state).toBe('kept');
+  }, 60_000);
+
+  it('does not for a follow-up already queued at a relaunch, and says nothing to the host until the list is built', async () => {
+    const t = await mac();
+    await t.armed();
+    const chat = t.followUp();
+    await t.lead.quit('restart');
+    t.listed(null);
+    t.thread.status = 'stopped';
+    const sent = t.sent();
+    t.relaunch();
+    expect(t.entry()?.state).toBe('unconfirmed');
+    await wait(400);
+    expect(t.sent()).toBe(sent);
+    expect(t.record()).toMatchObject({ armed: true, running: ['chat1'] });
+    expect(leadBlocks(chat, t.dir)).toBe(true);
+    await until(() => t.taken.length === 1, 10_000, 'taken over');
+    t.listed([{ id: WS, path: t.checkout }]);
+    await t.cloud();
+    expect(leadBlocks(chat, t.dir)).toBe(true);
+  }, 60_000);
+
+  it('asks the host about what is fenced when the list comes up empty, and disarms nothing by it', async () => {
+    const t = await mac();
+    await t.armed();
+    t.listed([]);
+    const sent = t.sent();
+    await until(() => t.sent() > sent + 2, 5000, 'beats with the list empty');
+    expect(t.record()).toMatchObject({ armed: true, running: ['chat1'] });
+    expect(t.entry()?.state).toBe('armed');
+  }, 60_000);
+
+  it('keeps hearing an online Mac while the host drains, so nothing is paused or taken', async () => {
+    const t = await mac();
+    await t.armed();
+    t.drain();
+    await wait(3500);
+    expect(noneStopped(t.turn)).toBe(true);
+    expect(t.lead.views()).toEqual([]);
+    expect(t.taken).toEqual([]);
   }, 60_000);
 });

@@ -61,7 +61,7 @@ class Changed extends Error {}
 export class MacMirror {
   private listHash = '';
   /** What is mirrored and where its checkout is: what the cloud host could continue (F11). */
-  private checkouts: MirroredWorkspace[] = [];
+  private checkouts: MirroredWorkspace[] | null = null;
   private listAt = 0;
   private readonly chats = new Map<string, Sent>();
   /** Session files the host turned away, by chat, session and path: not sent again in this run. */
@@ -122,7 +122,7 @@ export class MacMirror {
   }
 
   /** Kept across a lost session: a cut-off Mac is when the fence needs them. */
-  workspaces(): MirroredWorkspace[] {
+  workspaces(): MirroredWorkspace[] | null {
     return this.checkouts;
   }
 
@@ -230,7 +230,7 @@ export class MacMirror {
     const repos = new Map<string, Thread[]>();
     for (const thread of threads) repos.set(thread.repoPath, [...(repos.get(thread.repoPath) ?? []), thread]);
     const mac = listMac();
-    this.checkouts = [];
+    const checkouts: MirroredWorkspace[] = (this.checkouts = []);
     return [...repos.entries()]
       .sort(([a], [b]) => listProjectName(a).localeCompare(listProjectName(b)))
       .flatMap(([repoPath, of]) => {
@@ -239,7 +239,7 @@ export class MacMirror {
           const id = listWorkspaceId(mac.id, repoPath, group[0]!.worktreePath);
           const title = workspaceRowLabel(group).label;
           const path = group[0]!.worktreePath;
-          if (path) this.checkouts.push({ id, path });
+          if (path) checkouts.push({ id, path });
           targets.push({ workspaceId: id, project: listProjectName(repoPath), title, checkout: path && !sameWorkspacePath(path, repoPath) ? path : null, signature: group.map((t) => `${t.updatedAt}|${t.status}`).join() });
           return {
             id,

@@ -1,7 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeWorktreePath } from '../../git/worktree-labels.js';
-import { personQueued } from '../../store/person-turn.js';
 import { readThread } from '../../store/thread-store.js';
 import { macCloudDir } from '../mac-state.js';
 import type { Paused } from './fence.js';
@@ -81,25 +80,17 @@ export const pausedNow = (dir?: string): Record<string, Paused> => readPaused(pa
 
 export type LeadHold = 'cloud' | 'paused' | 'unconfirmed' | 'other-process';
 
-/**
- * Why nothing of this checkout starts in this process now, or null.
- * `person`: the person typed what would start, which on a cut-off Mac is
- * choosing to keep working here. The cloud leading is not theirs to override
- * by typing: the message waits for the work to come back.
- */
-export function leadHold(worktreePath: string, person: boolean, dir?: string): LeadHold | null {
+/** Why nothing of this checkout starts in this process now, or null. */
+export function leadHold(worktreePath: string, dir?: string): LeadHold | null {
   const file = readFence(dir);
   const key = fenceKey(worktreePath);
   const entry = file.workspaces[key];
   if (!entry || entry.state === 'kept') return null;
   if (entry.state === 'cloud') return 'cloud';
-  const why: LeadHold | null =
-    entry.state === 'unconfirmed' ? 'unconfirmed'
-    : pausedNow(dir)[key] ? 'paused'
-    // Turns there are only fenced in the app that armed it.
-    : file.app && file.app.pid !== process.pid ? 'other-process'
-    : null;
-  return why && person ? null : why;
+  if (entry.state === 'unconfirmed') return 'unconfirmed';
+  if (pausedNow(dir)[key]) return 'paused';
+  // Turns there are only fenced in the app that armed it.
+  return file.app && file.app.pid !== process.pid ? 'other-process' : null;
 }
 
 /** Stop fencing a checkout: the person keeps working here. The app resumes what is paused. */
@@ -119,18 +110,11 @@ export function keepWorkingHere(worktreePath: string, dir?: string): boolean {
 
 /**
  * The orchestrator's gate: whether this chat's next turn must not start here.
- * A turn a person typed on a cut-off Mac also takes the fence down.
+ * It never takes a fence down, whoever queued the message: that is only done
+ * by something the person does now ({@link keepWorkingHere}).
  */
 export function leadBlocks(threadId: string, dir?: string): boolean {
-  const file = readFence(dir);
-  if (Object.keys(file.workspaces).length === 0) return false;
+  if (Object.keys(readFence(dir).workspaces).length === 0) return false;
   const thread = readThread(threadId);
-  if (!thread?.worktreePath) return false;
-  const entry = file.workspaces[fenceKey(thread.worktreePath)];
-  if (!entry || entry.state === 'kept') return false;
-  const person = personQueued(thread);
-  if (leadHold(thread.worktreePath, person, dir) !== null) return true;
-  // Past the hold on the person's word alone: that is keeping working here.
-  if (person && leadHold(thread.worktreePath, false, dir) !== null) keepWorkingHere(thread.worktreePath, dir);
-  return false;
+  return Boolean(thread?.worktreePath) && leadHold(thread!.worktreePath, dir) !== null;
 }

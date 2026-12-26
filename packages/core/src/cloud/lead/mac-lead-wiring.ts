@@ -98,6 +98,8 @@ export type MacLeadHandle = {
   start: () => Promise<void>;
   views: () => LeadView[];
   keep: (path: string) => boolean;
+  /** A message the person typed on this desktop, before it is sent. */
+  typed: (path: string) => void;
   sleep: () => Promise<void>;
   wake: () => Promise<void>;
   /** Whether a quit or a restart must wait for {@link quit}. */
@@ -108,7 +110,7 @@ export type MacLeadHandle = {
 type Input = {
   client: () => CloudClient | null;
   dir: () => string;
-  workspaces: () => MirroredWorkspace[];
+  workspaces: () => MirroredWorkspace[] | null;
   changed?: () => void;
 };
 
@@ -150,6 +152,7 @@ function slotFor(input: Input): Slot {
     start: () => (starting ??= start()),
     views: () => lead?.views() ?? [],
     keep: (path) => lead?.keep(path) ?? false,
+    typed: (path) => lead?.typed(path),
     sleep: async () => lead?.sleep(),
     wake: async () => lead?.wake(),
     fencing: () => lead?.fencing() ?? false,
@@ -170,6 +173,7 @@ export function macLead(input: Input): MacLeadHandle {
     start: () => at().start(),
     views: () => at().views(),
     keep: (path) => at().keep(path),
+    typed: (path) => at().typed(path),
     sleep: () => at().sleep(),
     wake: () => at().wake(),
     fencing: () => at().fencing(),

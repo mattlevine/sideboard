@@ -26,7 +26,8 @@ export type MacLeadDeps = {
   request: (command: LeadCommand & { rid: string }) => Promise<{ rid: string; workspaces: LeadRow[] } | 'held'>;
   /** A round trip to the relay: true when it says the host is not connected to it now. */
   hostAway: () => Promise<boolean>;
-  mirrored: () => MirroredWorkspace[];
+  /** Null until the list is built (`mac-mirror.ts`). */
+  mirrored: () => MirroredWorkspace[] | null;
   threads: () => Thread[];
   turns: LeadTurns;
   startWatchdog: (events: WatchdogEvents) => Promise<Watchdog>;

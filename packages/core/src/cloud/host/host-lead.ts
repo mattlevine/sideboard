@@ -23,7 +23,14 @@ export type LeadRecord = {
   since?: number;
 };
 
-export type LeadFile = { v: 1; boot: string; seq: number; workspaces: Record<string, LeadRecord> };
+export type LeadFile = {
+  v: 1;
+  boot: string;
+  seq: number;
+  workspaces: Record<string, LeadRecord>;
+  /** The number of a workspace that has since left the Mac's list, so it does not start over. */
+  numbers?: Record<string, number>;
+};
 
 export type LeadTakeover = {
   /** Null when this host could continue the workspace now; else why not, for the person. */
@@ -81,12 +88,17 @@ export class HostLead {
     const claimed = new Set<string>();
     for (const claim of claims) {
       claimed.add(claim.id);
-      const record = (this.file.workspaces[claim.id] ??= { epoch: 1, leader: 'mac', armed: false, running: [] });
+      const record = (this.file.workspaces[claim.id] ??= { epoch: this.file.numbers?.[claim.id] ?? 1, leader: 'mac', armed: false, running: [] });
       if (record.leader === 'cloud') continue;
       record.armed = claim.armed === record.epoch && this.blocker(claim.id) === null;
       record.running = claim.running;
     }
-    for (const [id, record] of Object.entries(this.file.workspaces)) if (!claimed.has(id) && record.leader === 'mac') delete this.file.workspaces[id];
+    // An empty list says nothing about any one workspace: it disarms none.
+    for (const [id, record] of claims.length ? Object.entries(this.file.workspaces) : []) {
+      if (claimed.has(id) || record.leader !== 'mac') continue;
+      if (record.epoch > 1) (this.file.numbers ??= {})[id] = record.epoch;
+      delete this.file.workspaces[id];
+    }
     this.opts.save(this.file);
     return this.rows(claims.map((c) => c.id));
   }

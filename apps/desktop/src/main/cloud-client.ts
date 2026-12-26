@@ -21,6 +21,11 @@ function leadBeforeQuit(reason: 'quit' | 'restart'): Promise<void> | null {
   return lead.quit(reason);
 }
 
+/** F11: the person typed a message here, which on a Mac cut off from its cloud means keep working here. */
+export function typedInCheckout(worktreePath: string | null | undefined): void {
+  if (worktreePath) agent?.mirror.lead.typed(worktreePath);
+}
+
 /** F11 (docs/system/self-hosted-cloud.md §25.3): sleep, wake, quit, restart, and "Keep working here". */
 function registerLead(): void {
   powerMonitor.on('suspend', () => void agent?.mirror.lead.sleep());

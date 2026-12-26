@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentTurnInput } from '../agents/turn-input.js';
-import { fenceKey, readFence, updateFence, type FenceState } from '../cloud/lead/fence-file.js';
+import { fenceKey, keepWorkingHere, readFence, updateFence, type FenceState } from '../cloud/lead/fence-file.js';
 import { recordPersonSend } from '../store/person-send.js';
 import { asPerson } from '../store/person-turn.js';
 import { createEmptyThread, listThreads, readThread, writeThread } from '../store/thread-store.js';
@@ -81,17 +81,21 @@ describe('who leads, at the start of a turn', () => {
     await starts('PERSON for held');
   });
 
-  it('holds an agent’s message on a cut-off Mac, and takes the person’s as keeping working here', async () => {
+  it('holds everything queued on a cut-off Mac, the person’s too, until something done now keeps working here', async () => {
     const t = chat('cut');
     fence(t, 'unconfirmed');
     await orch.send(t.id, 'AGENT follow-up');
-    await quiet();
-    expect(prompts).toEqual([]);
-
     const mine = chat('mine');
     fence(mine, 'unconfirmed');
-    await personSends(mine, 'PERSON types here');
-    await starts('PERSON types here');
-    expect(readFence().workspaces[fenceKey(mine.worktreePath)]?.state).toBe('kept');
+    // Queued as the person's: from the desktop, the phone, Slack or the cloud alike, that lifts nothing.
+    await personSends(mine, 'PERSON queued');
+    await quiet();
+    expect(prompts).toEqual([]);
+    expect(readFence().workspaces[fenceKey(mine.worktreePath)]?.state).toBe('unconfirmed');
+
+    expect(keepWorkingHere(mine.worktreePath)).toBe(true);
+    orch.adoptPersistedQueues();
+    await starts('PERSON queued');
+    expect(ran('AGENT follow-up')).toBe(false);
   });
 });

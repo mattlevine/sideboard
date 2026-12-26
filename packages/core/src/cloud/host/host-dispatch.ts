@@ -1,6 +1,6 @@
 import type { AppMessage } from '../channel.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
-import { admission, admissionKindOf } from './host-admission.js';
+import { admission, admissionKindOf, isHeartbeat } from './host-admission.js';
 import { handleAuditOp } from './host-audit-ops.js';
 import { handleWorkspacePage } from './host-chats.js';
 import { handleJournalOp } from './host-journal-ops.js';
@@ -18,7 +18,7 @@ import { handleClientOp } from './host-ops.js';
  */
 export function dispatch(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
   const kind = admissionKindOf(message.type);
-  const decision = admission(host.hostState, kind);
+  const decision = admission(host.hostState, kind, { admitted: isHeartbeat(message.type) });
   if (!decision.allow) {
     if (host.hostState === 'hold' && (kind === 'resume' || kind === 'op' || kind === 'op-status')) {
       host.reply(channel, { type: 'held', op: message.type, ...(message.opId ? { opId: message.opId } : {}), retryAfter: decision.retryAfter ?? 30 });

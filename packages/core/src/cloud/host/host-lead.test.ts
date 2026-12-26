@@ -127,4 +127,19 @@ describe('F11: the cloud host’s side of who leads', () => {
     expect(t.taken).toEqual([]);
     expect(t.heard({ type: 'lead-beat', boot: 'b1', seq: 101, workspaces: [{ id: 'nope', running: [] }] })).toBeNull();
   });
+
+  it('never starts a workspace’s number over, and an empty list disarms nothing', () => {
+    const file: LeadFile = { v: 1, boot: '', seq: 0, workspaces: { [WS]: { epoch: 4, leader: 'mac', armed: false, running: [] } } };
+    const t = lease({ file });
+    expect(t.say()[0]).toMatchObject({ epoch: 4 });
+    t.heard({ type: 'lead-beat', boot: 'b1', seq: 100, workspaces: [{ id: OTHER, running: [] }] });
+    t.restart();
+    expect(t.say({}, undefined, 101)[0]).toMatchObject({ epoch: 4 });
+
+    t.say({ armed: 4 }, undefined, 102);
+    t.heard({ type: 'lead-beat', boot: 'b1', seq: 103, workspaces: [] });
+    t.tick(5 * MIN);
+    expect(t.taken).toHaveLength(1);
+    expect(t.taken[0]!.record).toMatchObject({ epoch: 5 });
+  });
 });
