@@ -1,14 +1,17 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FAKE_ANTHROPIC_KEY, FAKE_OPENAI_KEY, startFakeModelServer, type FakeModelServer } from '../mirror/testing/fake-model-server.js';
+import { FAKE_ANTHROPIC_KEY, FAKE_OPENAI_KEY, FAKE_SETUP_TOKEN, startFakeModelServer, type FakeModelServer } from '../mirror/testing/fake-model-server.js';
 import { locateInstalls, makeMachine, type Machine } from '../mirror/testing/resume-rig.js';
 import { RESUME_CLAUDE_VERSIONS, RESUME_CODEX_VERSIONS } from '../mirror/resume-versions.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { answerWorkspaceAsk, workspaceOp } from './client/client-flows.js';
+import { openSignInAsks } from './client/sign-in.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
+import { filesHolding } from './testing/sign-in.js';
 import { startWorkspaces, type TestMachine } from './testing/workspace-stack.js';
+import { DirectSpawner, type AgentSpawner } from './workspace/agent-spawner.js';
 import type { CloudAskView } from './workspace-rows.js';
 
 /**
@@ -45,6 +48,16 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     await model?.close();
   });
 
+  /**
+   * Claude runs on the subscription sign-in (§22), and such a launch drops any base URL, so the stand-in API is named
+   * after it. Everything else goes to a closed port: the made-up token never leaves this computer.
+   */
+  const toModel = (): AgentSpawner => {
+    const direct = new DirectSpawner();
+    const offline = { HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost' };
+    return { spawn: (spec) => direct.spawn({ ...spec, env: { ...spec.env, ...offline, ANTHROPIC_BASE_URL: model.url } }), killAll: () => direct.killAll() };
+  };
+
   async function cloudMachine(agent: 'claude' | 'codex', autonomy: 'default' | 'full' = 'default'): Promise<{ m: TestMachine; home: Machine }> {
     const installs = located.installs!;
     const version = agent === 'claude' ? RESUME_CLAUDE_VERSIONS[0]! : RESUME_CODEX_VERSIONS[0]!;
@@ -54,13 +67,13 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
       project: '/a',
       agent,
       autonomy,
+      spawner: toModel(),
       baseEnv: {
         PATH: `${dirname(installs.bin(agent, version))}:${process.env.PATH}`,
         HOME: home.home,
         CLAUDE_CONFIG_DIR: home.claudeHome,
         CODEX_HOME: home.codexHome,
         ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY,
-        ANTHROPIC_BASE_URL: model.url,
         CODEX_API_KEY: FAKE_OPENAI_KEY,
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         DISABLE_AUTOUPDATER: '1',
@@ -267,5 +280,23 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     await done(m, 'q');
     expect(turns(m, 'q')).toHaveLength(1);
     expect(transcript(m, 'q')).toContain('Which one? → Banana');
+  });
+
+  // Last: it leaves the host’s sign-in marked as rejected.
+  it('claude: writes the sign-in to no file, and a rejected one fails the turn and asks for another', async () => {
+    const { m, home } = await cloudMachine('claude');
+    await send(m, 'k', 'hello');
+    await done(m, 'k');
+    for (const dir of [m.dir, home.home, home.claudeHome, stack.dir]) expect(filesHolding(dir, FAKE_SETUP_TOKEN)).toEqual([]);
+    const asked = async () => (await mac.catchUp(), openSignInAsks(mac));
+    expect(await asked()).toEqual([]);
+
+    model.rejected.add(FAKE_SETUP_TOKEN);
+    await send(m, 'k', 'again');
+    await waitFor(async () => (await asked()).length > 0, `the sign-in ask\n${transcript(m, 'k').slice(-3000)}`);
+    expect(await asked()).toMatchObject([{ service: 'claude', reason: 'rejected' }]);
+    await waitFor(() => m.host.runningTurns() === 0, 'the turn ended');
+    expect(transcript(m, 'k')).toContain('rejected the sign-in');
+    for (const dir of [m.dir, home.home, home.claudeHome]) expect(filesHolding(dir, FAKE_SETUP_TOKEN)).toEqual([]);
   });
 });

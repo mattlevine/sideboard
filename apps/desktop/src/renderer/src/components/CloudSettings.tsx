@@ -5,6 +5,7 @@ import { CloudMcpPolicy } from './CloudMcpPolicy';
 import { CloudAssistants } from './CloudAssistants';
 import { CloudMirror } from './CloudMirror';
 import { CloudGithubApp } from './CloudGithubApp';
+import { CloudSignIns } from './CloudSignIns';
 
 /** The "Try the cloud preview" guide: prerequisites, commands, Lock and destroy, limits. */
 export const CLOUD_PREVIEW_DOCS = 'https://github.com/mattlevine/sideboard/blob/main/docs/cloud-preview.md';
@@ -42,7 +43,7 @@ function CloudSetup() {
           <li>A Fly account with Sprites, logged in with <code>fly auth login</code></li>
           <li>Sideboard signed in under Settings → Remote</li>
           <li>
-            A separate, spend-capped <code>ANTHROPIC_API_KEY</code> for all projects in Settings → Environment
+            A Claude subscription, for <code>claude setup-token</code>. Codex needs an <code>OPENAI_API_KEY</code> in Settings → Environment
           </li>
           <li>Docker, and a Sideboard checkout at this app’s version to build the cloud bundles and run the CLI</li>
         </ul>
@@ -56,8 +57,8 @@ function CloudSetup() {
             <code>sideboard cloud deploy --workspaces</code>
           </li>
           <li>
-            Approve it in Needs you, and check <code>ANTHROPIC_API_KEY</code> on the approval sheet: every key starts unchecked. New workspace then offers Cloud
-            under ···.
+            Approve it in Needs you; for Codex, check <code>OPENAI_API_KEY</code> on the approval sheet, as every key starts unchecked. Then paste your{' '}
+            <code>claude setup-token</code> under Claude, which appears here. New workspace then offers Cloud under ···.
           </li>
         </ol>
         <p className="settings-hint">
@@ -96,7 +97,7 @@ function CloudPhone({ changed }: { changed: unknown }) {
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
  * With no cloud host it says how to set one up. Changes go
  * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
- * Below it, the person's GitHub App (CloudGithubApp, S4), what is copied to the cloud (CloudMirror, F12), the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
+ * Below it, the Claude sign-in (CloudSignIns, SL2), the person's GitHub App (CloudGithubApp, S4), what is copied to the cloud (CloudMirror, F12), the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
  * Assistants (CloudAssistants, S3b).
  */
 /**
@@ -152,6 +153,7 @@ export function CloudSettings() {
         </div>
       </div>
       {stack.approved ? <CloudPhone changed={status} /> : null}
+      {stack.approved ? <CloudSignIns /> : null}
       {stack.approved ? <CloudGithubApp /> : null}
       {stack.approved ? <CloudMirror /> : null}
       {stack.approved ? <CloudMcpPolicy /> : null}

@@ -4,7 +4,8 @@ import { ledgerHasHead, ledgerTailFrom, type Ledger } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
 import type { CloudMcpPolicyView } from '../mcp-item.js';
 import { signHostStatement, verifyAttestation, type LockConfirm } from '../statements.js';
-import type { CloudHostStore } from './host-store.js';
+import type { CloudHostStore, VaultItem } from './host-store.js';
+import { signInViews } from './host-sign-in.js';
 import type { Binding, HostSessionRow } from './cloud-host.js';
 
 /**
@@ -74,6 +75,8 @@ function statusOf(ctx: HostOpContext): Record<string, unknown> {
     ...(!ctx.locked && ctx.connector ? { assistants: ctx.connector.view() } : {}),
     // S4: the GitHub App's name and install link, or null when there is none. Never its key.
     ...(!ctx.locked && ctx.github ? { github: ctx.github.view() } : {}),
+    // §22: whether each service is signed in. Never the credential.
+    ...(!ctx.locked ? { signIns: signInViews(vault.items as VaultItem[], new Set(ctx.state.revoked)) } : {}),
     // Names, projects and versions only. Values never leave the vault in a status.
     secrets: [
       ...vault.items.map((item) => ({ id: item.id, name: item.name, project: item.project, kind: item.kind, version: item.version })),

@@ -66,8 +66,12 @@ import type { CloudHarnessId } from '../harnesses.js';
  *
  * 6 (C5, §25.9): a workspace journals a `note` for the Mac and takes a `setup`
  * operation. An older host refuses the event and asks for it again for ever.
+ *
+ * 7 (SL2, §22): a Claude launch needs the person's subscription sign-in, and the
+ * workspace reports one the vendor refused. An older host would release an API
+ * key in its place and drop the report.
  */
-export const STACK_PROTOCOL = 6;
+export const STACK_PROTOCOL = 7;
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
 export const GITHUB_HOSTS = ['github.com', 'api.github.com'] as const;
 /**
@@ -183,6 +187,8 @@ export type WorkspaceToHost =
   | { type: 'op-result'; opId: string; state: string; outcome?: Record<string, unknown> }
   | { type: 'op-status'; id: string; results: { opId: string; owner: string; state: string; outcome?: Record<string, unknown> }[] }
   | { type: 'launch-ended'; launchId: string }
+  /** SL2 (§22.3): the vendor refused the sign-in this launch carried. The host asks the person to sign in again. */
+  | { type: 'sign-in-rejected'; launchId: string }
   | { type: 'reply'; id: string; body: Record<string, unknown> };
 
 /** Cloud host → workspace. */

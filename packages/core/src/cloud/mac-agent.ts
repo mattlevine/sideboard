@@ -23,6 +23,7 @@ import { cloudCandidates, type CloudCandidate } from './mac-candidates.js';
 import type { PolicyConfirmation } from './mcp-policy-widen.js';
 import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-pushed.js';
 import { answerMcpAsk, McpAskWatcher, openCloudCards, type CloudMcpAsk, type CloudNotice } from './client/mcp-asks.js';
+import { macSignIns } from './mac-sign-in.js';
 
 /**
  * The desktop's client role for the cloud host (docs/system/self-hosted-cloud.md
@@ -51,6 +52,7 @@ export type MacCloudStatus = {
   /** For Needs you: open `mcp-write` asks from cloud workspaces (S3), and the host's notices (budgets, caps). */
   asks: CloudMcpAsk[];
   notices: CloudNotice[];
+  signIns: ReturnType<typeof openCloudCards>['signIns']; // SL2: services the host asks the person to sign in to
   queued: HeldMessage[]; // C10: messages the person left that wait for a yes here
 } & MacAssistantsStatus;
 
@@ -70,6 +72,7 @@ export class MacCloudAgent {
   private readonly pushes = new MacPushes({ client: () => this.client, dir: () => this.dir, candidates: () => this.candidates(), timeoutMs: () => this.opts.opTimeoutMs });
   /** F12: what this Mac mirrors to the cloud host, and its Settings. */
   readonly mirror = macMirror(() => this.client, () => this.dir, () => this.changed());
+  readonly signIn = macSignIns(() => this.client, () => this.changed());
   /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
   readonly github = macGithubApp(() => this.client, () => this.opts.openUrl);
 
@@ -94,9 +97,7 @@ export class MacCloudAgent {
     return this.opts.dir ?? macCloudDir();
   }
 
-  get cloudDir(): string {
-    return this.dir;
-  }
+  get cloudDir(): string { return this.dir; } // prettier-ignore
 
   status(): MacCloudStatus {
     const state = readMacCloudState(this.dir);

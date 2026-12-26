@@ -18,6 +18,8 @@ import type { AddressInfo } from 'node:net';
 
 export const FAKE_ANTHROPIC_KEY = 'sk-ant-fake-not-real';
 export const FAKE_OPENAI_KEY = 'sk-fake-not-real';
+/** A `claude setup-token`'s shape, made up (docs/system/self-hosted-cloud.md §22). */
+export const FAKE_SETUP_TOKEN = 'sk-ant-oat01-fake-not-real-0000000000';
 
 export type FakeApi = 'anthropic' | 'openai';
 
@@ -46,6 +48,8 @@ export interface FakeModelServer {
   /** `http://127.0.0.1:<port>` */
   url: string;
   requests: RecordedRequest[];
+  /** Keys or tokens answered 401 from now on, as after a revoke at the vendor. */
+  rejected: Set<string>;
   /** Only the requests that ask a model for a reply (not token counts or model lists). */
   modelRequests(): RecordedRequest[];
   /** Forget the recorded requests. */
@@ -281,6 +285,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
 
 export async function startFakeModelServer(): Promise<FakeModelServer> {
   const requests: RecordedRequest[] = [];
+  const rejected = new Set<string>();
   const server: Server = createServer((req, res) => {
     void (async () => {
       const raw = await readBody(req);
@@ -297,7 +302,8 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
       }
       const model = String((body as { model?: unknown }).model ?? 'fake-model');
       const key = keyOf(req);
-      const fakeKey = key.startsWith('sk-ant-fake') || key.startsWith('sk-fake');
+      if (rejected.has(key)) return json(res, 401, { type: 'error', error: { type: 'authentication_error', message: 'OAuth token is invalid' } });
+      const fakeKey = key.startsWith('sk-ant-fake') || key.startsWith('sk-fake') || /^sk-ant-oat\d\d-fake/.test(key);
       if (key && !fakeKey) {
         // Never let a real credential reach (or be recorded by) a test double.
         return json(res, 401, { type: 'error', error: { type: 'authentication_error', message: 'only the fake keys are accepted here' } });
@@ -353,6 +359,7 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
+    rejected,
     modelRequests: () => requests.filter((r) => r.reply !== null),
     reset: () => void (requests.length = 0),
     close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),

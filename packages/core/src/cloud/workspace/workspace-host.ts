@@ -127,6 +127,7 @@ export class WorkspaceHost {
         if (slot) slot.launchId = launchId;
       },
       launchEnded: (launchId) => this.send({ type: 'launch-ended', launchId }),
+      signInRejected: (launchId) => this.send({ type: 'sign-in-rejected', launchId }),
       dead: () => this.stopped,
       setup: (chatId, stopped) => this.repo.setup.forTurn(chatId, stopped),
     };

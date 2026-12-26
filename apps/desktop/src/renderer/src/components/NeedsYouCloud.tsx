@@ -4,6 +4,7 @@ import '../styles/connectors.css';
 import { NeedsYouCloudAsks } from './NeedsYouCloudAsks';
 import { NeedsYouCloudNotices } from './NeedsYouCloudNotices';
 import { NeedsYouCloudQueued } from './NeedsYouCloudQueued';
+import { NeedsYouCloudSignIns } from './NeedsYouCloudSignIns';
 import { NeedsYouCloudAssistants } from './NeedsYouCloudAssistants';
 
 /**
@@ -15,7 +16,7 @@ import { NeedsYouCloudAssistants } from './NeedsYouCloudAssistants';
  * Each chosen key is shared with this Mac unless the person marks it
  * cloud-only (a separate key used only in the cloud); while cloud workspaces
  * are in preview, only cloud-only keys reach a workspace (§2.5). The plan-terms
- * note is T7 (§8): API keys only in the cloud, and separate spend-capped ones.
+ * note is T7 (§8): Claude on the subscription sign-in, Codex on a separate spend-capped key.
  * An MCP server (S3) has no cloud-only mark: its credentials stay on the cloud
  * host and never reach a workspace. Nor does a key that a Sprites stack keeps
  * as a Connector (Anthropic, OpenAI; §21.23): it never reaches a workspace either. Above it, any `mcp-write` asks from cloud
@@ -25,6 +26,7 @@ export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
   return (
     <>
       <NeedsYouCloudAsks asks={status?.asks ?? []} />
+      <NeedsYouCloudSignIns signIns={status?.signIns ?? []} />
       <NeedsYouCloudQueued queued={status?.queued ?? []} />
       <NeedsYouCloudNotices notices={status?.notices ?? []} />
       <NeedsYouCloudAssistants consents={status?.consents ?? []} writeAsks={status?.writeAsks ?? []} />
@@ -122,9 +124,9 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
             </div>
           ) : null}
           <div className="settings-hint cloud-approve-terms">
-            Cloud workspaces use API keys only: Anthropic (or Bedrock, Vertex) and OpenAI. Signing in with a Claude or ChatGPT plan in a cloud workspace comes later,
-            and several unattended agents may not count as ordinary use of a plan. Use separate, spend-capped keys for the cloud: an Anthropic Console workspace
-            key with a monthly limit, an OpenAI project key with a hard limit. No GitHub, Fly or Sprites token goes to the cloud: after approving, create your GitHub App in Settings → Cloud.
+            Claude runs in the cloud on your subscription: after approving, sign in under Settings → Cloud. No Anthropic key stands in for it. Codex uses an OpenAI
+            API key for now: use a separate project key with a hard limit. Several unattended agents may not count as ordinary use of a plan. No GitHub, Fly or
+            Sprites token goes to the cloud: after approving, create your GitHub App in Settings → Cloud.
           </div>
           {message ? <div className="settings-hint">{message}</div> : null}
         </div>

@@ -734,10 +734,9 @@ The same page says this does not "prevent an end user from signing in to the unm
 
 This doc does not settle which reading applies. **Decided 2026-12-14 (§15): the conservative choice.** Claude in the cloud uses Anthropic API keys, Bedrock or Vertex only for the preview. The next step is in-machine sign-in to the unmodified binary. A `setup-token` in the vault is not supported.
 
-**T7, accepted, non-security.** With API keys only, the plan-terms risk applies only to the next step (in-machine sign-in), and to a `setup-token` if a later decision allowed one. In either case the risk is action on the person's subscription. Plan limits "assume ordinary, individual usage", and several parallel unattended agents may not count as ordinary. Mitigations:
-- off by default;
-- the risk is stated on the approval sheet;
-- API keys recommended for fleets;
+**T7, accepted, non-security.** Since SL2 (§22.10) Claude runs on the person's `setup-token`, so the plan-terms risk applies now: it is action on the person's subscription. Plan limits "assume ordinary, individual usage", and several parallel unattended agents may not count as ordinary. Mitigations:
+- nothing runs on it until the person adds it;
+- the risk is stated where they add it (Settings → Cloud);
 - the hosted rule (per-machine sign-in) as the fallback, which needs no design change.
 
 ### 8.1 Harness launches (as built, slices SL0 and SL1, approved 2026-12-24)
@@ -3710,7 +3709,7 @@ The Docker e2e keeps the fail-closed case (a mount the launcher cannot make read
 
 ## 22. Subscription sign-in for Claude and Codex (proposed 2026-12-24)
 
-**Status: the person decided D1 to D5 on 2026-12-24 (§22.8). Nothing here is built.** Cloud workspaces run Claude Code and Codex on the person's own subscription, the AI they use locally.
+**Status: the person decided D1 to D5 on 2026-12-24 (§22.8). The Claude half is built (SL2, §22.10); the ChatGPT half (SL3) is not.** Cloud workspaces run Claude Code and Codex on the person's own subscription, the AI they use locally.
 
 **Set by the person (2026-12-24).** There is **one sign-in per service**. The cloud host holds it and passes it to each Sprite. The host and the workspaces are one application, the person's own stack in their own account, so a workspace is not a new machine to sign in. **Signing in on each workspace is not the design.** This reverses §15.1 (a) of 2026-12-14 for a `setup-token`.
 
@@ -3837,7 +3836,7 @@ So the host can stay the only refresher, using the vendor's binary. It should re
 | 1 | **Egress.** The preview allowed `api.anthropic.com` or `api.openai.com` only | Measured for sign-in: `auth.openai.com` refused under that list | **Gone with the allowlist** (§2.5) |
 | 2 | **Connector and vault variables override the subscription.** With `ANTHROPIC_API_KEY` set, `-p` sends the key. With only `ANTHROPIC_BASE_URL`, it sends the **subscription bearer** to that URL; through Fly's gateway that header is stripped and the API key injected (§21.6). `CODEX_API_KEY` overrides a ChatGPT login; `-c openai_base_url` receives the ChatGPT token | Measured with made-up credentials and a local listener | **Claude side built (§8.1).** A subscription launch carries no other `ANTHROPIC_*`, `OPENAI_*` or `CODEX_API_KEY`, and its gateway route allows no connection |
 | 3 | **A ChatGPT login may bring the account's connectors.** Codex started a `codex_apps` MCP server with a made-up login | The server name measured; the effect needs a real login | Turn it off. The flag is unverified |
-| 4 | **The host cannot do this yet.** It has the pinned `codex` since #685, but Settings → Cloud has no sign-in or token field | code read | SL2, SL3 |
+| 4 | **The host cannot do this yet.** It has the pinned `codex` since #685, but Settings → Cloud has no sign-in or token field | code read | Claude built (SL2, §22.10); ChatGPT is SL3 |
 | 5 | **Commercial Terms.** The release publishes `sideboard-workspace` with `claude` preinstalled, which the page ties to agreeing to them. This applies today, with API keys | §22.1, `apps/workspace/Dockerfile` | D3 |
 | 6 | **Plan terms.** Several unattended agents may not be "ordinary, individual usage" | §22.1 | State it where the person turns it on (T7) |
 
@@ -3861,7 +3860,7 @@ The check is the slice's security acceptance.
 |---|---|---|---|
 | SL0 (built, #685; the Connector check is not run) | Codex Connector wiring; pinned CLIs in the Sprites template and the host; the launch passes the chat's permission mode | On a real Sprite, `codex exec` answers through a Connector; `--version`s equal the pins; a full-autonomy turn edits a file and runs a command without asking | Nothing |
 | SL1 (built, #685) | `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, and no competing variables (blocker 2) | A repo settings file that points elsewhere receives nothing; a subscription launch carries no API key or base URL | Nothing |
-| SL2 | Claude: the token field, vault, per-launch release, Needs you on rejection, Revoke | The token is on no disk; revoking at claude.ai makes the next turn fail; a turn with no sign-in does not start, even with an API key present | SL1 |
+| SL2 (built, §22.10; no real sign-in yet) | Claude: the token field, vault, per-launch release, Needs you on rejection, Revoke | The token is on no disk; revoking at claude.ai makes the next turn fail; a turn with no sign-in does not start, even with an API key present | SL1 |
 | SL3 | ChatGPT: the sign-in handed over from the Mac (§24.2), vault persistence, the single refresher, per-launch `auth.json`, replacement in running Sprites, Revoke | No Sprite holds a refresh token; two workspaces run across a refresh; a restart keeps the sign-in; Revoke stops both; a turn with no sign-in does not start, even with an API key present | SL1 |
 
 SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
@@ -3874,7 +3873,7 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
 **D3. The Commercial Terms condition: decided, agree as the publisher of the images.** It also covers today's API-key preview. Accepting [the terms](https://www.anthropic.com/legal/commercial-terms) is the person's own act and has not been recorded as done.
 
-**D4. Which credential a cloud turn uses: decided, the subscription, which must be signed in.** A Claude or Codex turn that is not signed in does not start, and **Needs you** asks for the sign-in. No API key stands in for it, and there is no setting to choose one. This replaces the API-key path of §15.1 for Claude and Codex once SL2 and SL3 ship; the preview uses keys until then.
+**D4. Which credential a cloud turn uses: decided, the subscription, which must be signed in.** A Claude or Codex turn that is not signed in does not start, and **Needs you** asks for the sign-in. No API key stands in for it, and there is no setting to choose one. This replaces the API-key path of §15.1 for Claude and Codex once SL2 and SL3 ship. SL2 has: Claude uses the sign-in only. Codex uses a key until SL3.
 
 **D5. Which workspaces get the subscription, given T16: decided, every cloud workspace.** The person's ground: an agent can already read these logins on their Mac. Checked on that Mac on 2026-12-24, secrets discarded: an agent's shell could read `~/.codex/auth.json` and the Claude Code Keychain item. A Sprite gets less than the Mac holds: an inference-only `setup-token`, or an access token with no refresh token. Two differences remain. Cloud turns run unattended, and public repos are included, where OpenAI's CI guide says not to use its `auth.json` workflow.
 
@@ -3896,6 +3895,18 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 - What `codex_apps` loads with a real login.
 - Whether subagents and plugins honor `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`; whether a repo's `.codex` config loads in a cloud checkout as it does on the Mac (no sign-in needed).
 - Team or Enterprise accounts, SSO and admin restrictions.
+
+### 22.10 As built, SL2 (Claude)
+
+- **Adding it.** Settings → Cloud → Claude takes the output of `claude setup-token`, with line breaks removed; anything that is not `sk-ant-oat…` is refused on the Mac and again on the host. It goes to the host as its own `sign-in` op, owner devices only, inside the end-to-end channel. That op is **never written to the outbox** or anywhere else on the Mac, so it needs the host to be online. An older host answers "unknown operation kind" and the card says to deploy again.
+- **On the host.** One vault item, `signin:claude`, kind `sign-in`, account-wide, sealed with the rest of the vault. A restart keeps it; Lock wipes it. A push of anything named `CLAUDE_CODE_OAUTH_TOKEN` is refused, and one already in a vault is never released, so a project key cannot stand in for it or replace it.
+- **Release.** Only a launch that runs Claude gets `CLAUDE_CODE_OAUTH_TOKEN`, so no other harness holds it. SL1 then strips every competing variable, API keys included. It is a raw credential, so the §7 taint is written before it is delivered. A new Claude workspace's gateway gets no route to Anthropic (§22.5 row 2).
+- **No sign-in, no turn (D4).** The host refuses the launch, audits `launch-withheld`, and raises one `sign-in` card. It shows in Needs you on the Mac, counted in the badge, and on the phone, which has no button: signing in is on the Mac.
+- **Rejected.** The workspace host reads Claude's own `result` event: an error with `api_error_status` 401, or `api_error` `token_revoked` (measured with `claude` 2.1.347 against a fake API). It tells the host the launch id only. The host marks the token rejected if it is still the one that launch got, asks again, and starts no further Claude turn on it. A workspace agent could forge that line; the worst result is a false "Claude rejected the sign-in", which adding a token again clears.
+- **Revoke** is the existing signed `revoke-secret` for `signin:claude` and its version: the vault drops it, running **Claude** launches end (Codex keeps running), and the card says to sign out at claude.ai too.
+- **On disk.** Tests look for the token in every file of the Mac's cloud folder, the workspace's volume, the harness's `HOME` and config folder (with the real `claude`), the host's folder, the relay log and the audit log, and find it in none. The host's vault holds it encrypted. **Not covered:** an agent that prints its environment puts the token into the chat transcript, which is stored and mirrored (T16; nothing redacts it).
+- **Wire.** Stack protocol 7 (`sign-in-rejected`): the host and workspaces must be from the same release.
+- **Not measured, needing a real sign-in:** a turn on a real Sprite with a real token; what a real revoke at claude.ai does to a copy already sent, and so whether the rejection is recognized for it; an expired token; the plan's usage-limit errors. The person's check is still to come (§22.7).
 
 ## 23. MCP servers are shared with the cloud (proposed 2026-12-24)
 

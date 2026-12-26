@@ -15,6 +15,7 @@ import type { ControlConnection, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
+import { signInRejected, withSignIn } from './host-sign-in.js';
 import { isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
@@ -66,7 +67,7 @@ export class HostWorkspaces {
     deps: WorkspaceDeps = {},
   ) {
     this.deps = { preview: true, ...deps };
-    host.launchEnvProvider = (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId);
+    host.launchEnvProvider = withSignIn(host, (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId));
     // An MCP launch ends with its router binding: launch-ended, a dropped connection, revoke, Lock.
     host.router.bearers.onEnd((ended) => {
       for (const b of ended) {
@@ -105,10 +106,8 @@ export class HostWorkspaces {
   close(): void { if (this.renewTimer) clearInterval(this.renewTimer); }
 
   // ── Launch env (§2.5, §6.3, §7) ──────────────────────────────────────────
-
   /** What one launch on this machine may have. Write-before-deliver for the taint; then the project's cloud-only keys. */
   private readonly mcpEnds = new Map<string, () => void>();
-
   private readonly live = new Map<string, LiveState>(); // each workspace's chats and asks, read when it connects (host-rows.ts)
 
   /** The host's view of every workspace row (workspace-rows.ts), the same reducer clients run. */
@@ -121,8 +120,8 @@ export class HostWorkspaces {
     applyWorkspaceEntry(this.rows, entry);
   }
 
-  private releasable(row: WorkspaceRow, owner: string | null): { env: Record<string, string>; withheld: string[] } {
-    return releasableItems(this.host.store.vault().items as VaultItem[], row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview));
+  private releasable(row: WorkspaceRow, owner: string | null, asked: string): { env: Record<string, string>; withheld: string[] } {
+    return releasableItems(this.host.store.vault().items as VaultItem[], row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked);
   }
 
   /** Bumped by every revoke: a launch that began before it is cancelled, whatever it awaited meanwhile. */
@@ -143,7 +142,7 @@ export class HostWorkspaces {
     }
     const slotOwner = slot.owner;
     const epoch = this.revokeEpoch;
-    const planned = this.releasable(row, slotOwner);
+    const planned = this.releasable(row, slotOwner, req.harness);
     // C4: the env files are raw credentials too (§25.5), and go only once the taint is written.
     const files = () => mirrorState(host).mirror.envFor(row);
     const plannedFiles = files()?.files.length ?? 0;
@@ -177,7 +176,7 @@ export class HostWorkspaces {
       return { refused: reason };
     }
     // Only names the taint was written for, and only those still releasable now.
-    const now = this.releasable(row, slotOwner);
+    const now = this.releasable(row, slotOwner, req.harness);
     const env: Record<string, string> = {};
     for (const name of Object.keys(planned.env)) if (name in now.env) env[name] = now.env[name]!;
     const names = addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
@@ -284,6 +283,8 @@ export class HostWorkspaces {
         p.resolve(msg as unknown as Record<string, unknown>);
         return;
       }
+      case 'sign-in-rejected':
+        return signInRejected(host, m, msg.launchId);
       case 'launch-ended': {
         const binding = host.router.bearers.active().find((b) => b.launchId === msg.launchId);
         if (binding && binding.machineId !== m.machineId) return this.refuse(conn, 'ended another machine’s launch');
@@ -451,7 +452,6 @@ export class HostWorkspaces {
 
   /** S2b replaces this with the pool's create and wake; S2a owns no host-side workspace operation. */
   hostOps: WorkspaceHooks['hostOp'] | null = null;
-
   private hostOp(...args: Parameters<WorkspaceHooks['hostOp']>): ReturnType<WorkspaceHooks['hostOp']> {
     return this.hostOps ? this.hostOps(...args) : Promise.resolve(null);
   }
@@ -459,13 +459,13 @@ export class HostWorkspaces {
   // ── Revoke and Lock reach running machines (§6.3, §2.7) ──────────────────
 
   /** A revoked env value: its project's launches end and their processes are killed; the next launch lacks it (and a pending wake does not start). */
-  onRevoked(items: { project: string; name: string }[]): void {
+  onRevoked(items: { project: string; name: string; harness?: string }[]): void {
     this.revokeEpoch++;
     const projects = new Set(items.map((i) => i.project));
     this.deps.revoked?.([...projects]);
-    const all = projects.has('');
+    const hit = (row: WorkspaceRow) => items.some((i) => (!i.project || i.project === row.project) && (!i.harness || !row.harness || i.harness === row.harness));
     for (const row of this.host.machines.all()) {
-      if (!row.machineId || (!all && !projects.has(row.project))) continue;
+      if (!row.machineId || !hit(row)) continue;
       this.host.router.bearers.endMachine(row.machineId, 'project keys revoked');
       const conn = this.host.router.control(row.machineId);
       if (conn) {
@@ -491,7 +491,7 @@ export class HostWorkspaces {
 }
 
 export type WorkspaceHooks = {
-  revoked(items: { project: string; name: string }[]): void;
+  revoked(items: { project: string; name: string; harness?: string }[]): void;
   lock(): number;
   forward(workspaceId: string, op: Record<string, unknown>, wake: boolean): Promise<Record<string, unknown>>;
   opStatus(workspaceId: string, ops: { opId: string; owner: string }[], wake: boolean): Promise<Record<string, unknown>[]>;

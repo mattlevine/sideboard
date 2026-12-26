@@ -84,8 +84,9 @@ describe('Settings → Cloud', () => {
     expect(text).toContain('your own Fly account');
     expect(text).toContain('sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>');
     expect(text).toContain('sideboard cloud deploy --workspaces');
-    // Every key starts unchecked on the approval sheet, so the steps name the model key.
-    expect(text).toContain('check ANTHROPIC_API_KEY on the approval sheet');
+    // Claude runs on the subscription sign-in (§22.8 D4). Every key starts unchecked, so the steps still name Codex’s.
+    expect(text).toContain('claude setup-token');
+    expect(text).toContain('check OPENAI_API_KEY on the approval sheet');
   });
 
   const stack = {

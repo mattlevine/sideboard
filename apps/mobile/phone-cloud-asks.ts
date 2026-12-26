@@ -1,5 +1,7 @@
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
+import { openSignInAsks } from '../../packages/core/src/cloud/client/sign-in';
+import type { CloudSignInAsk } from '../../packages/core/src/cloud/sign-in';
 import { answerConsent, answerWriteAsk, openConsentAsks, openWriteAsks, type CloudConsentAsk, type CloudWriteAsk } from '../../packages/core/src/cloud/client/assistants';
 
 /**
@@ -47,6 +49,7 @@ export class PhoneAskFeed {
   private client: CloudClient | null = null;
   private asks: CloudMcpAsk[] = [];
   private assistantAsks: PhoneAssistantAsks = { consents: [], writes: [] };
+  private signInAsks: CloudSignInAsk[] = [];
   private readonly listeners = new Set<(asks: CloudMcpAsk[]) => void>();
   private readonly watcher: McpAskWatcher;
   private running = false;
@@ -147,6 +150,11 @@ export class PhoneAskFeed {
     return this.assistantAsks;
   }
 
+  /** SL2: the sign-ins the cloud host asks for. The person signs in on the Mac; this phone only says so. */
+  signIns(): CloudSignInAsk[] {
+    return this.signInAsks;
+  }
+
   /** Allow needs the code the person picked to be the browser's; a wrong pick signs nothing. */
   async answerConsent(askId: string, decision: 'allow' | 'deny', code: string | null): Promise<{ ok: boolean; message: string }> {
     const result = await answerConsent(this.client, askId, decision, code);
@@ -170,11 +178,15 @@ export class PhoneAskFeed {
   private refresh(): void {
     const next = this.running ? openMcpAsks(this.client) : [];
     const assistants = this.running ? { consents: openConsentAsks(this.client), writes: openWriteAsks(this.client) } : { consents: [], writes: [] };
+    const signIns = this.running ? openSignInAsks(this.client) : [];
     const ids = (a: { askId: string }[]) => a.map((x) => x.askId).join(',');
+    const need = (a: CloudSignInAsk[]) => a.map((x) => `${x.askId}:${x.reason}`).join(',');
     const same =
+      need(signIns) === need(this.signInAsks) &&
       ids(next) === ids(this.asks) && ids(assistants.consents) === ids(this.assistantAsks.consents) && ids(assistants.writes) === ids(this.assistantAsks.writes);
     this.asks = next;
     this.assistantAsks = assistants;
+    this.signInAsks = signIns;
     if (!same) for (const listener of this.listeners) listener(next);
   }
 }

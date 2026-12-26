@@ -2,8 +2,9 @@ import { isRevocation, logHash, type LogState } from '../revocation-log.js';
 import { ledgerFind } from '../host-ledger.js';
 import { signHostStatement } from '../statements.js';
 import type { CloudHost } from './cloud-host.js';
-import { resolveCards } from './host-journal-ops.js';
+import { resolveCard, resolveCards } from './host-journal-ops.js';
 import { effectiveMcpGrants, pruneMcpGrants } from './mcp-vault.js';
+import { isSignInService, signInAskId } from '../sign-in.js';
 
 /**
  * What the merged revocation log means for the host, applied at once and again
@@ -38,6 +39,8 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
     if (keep.length !== vault.items.length) {
       const gone = vault.items.filter((item) => !keep.includes(item));
       for (const item of gone) host.audit('secret-revoked', { id: item.id, name: item.name, project: item.project, version: item.version });
+      // A revoked sign-in is not asked about until a turn needs one.
+      for (const item of gone) if (item.kind === 'sign-in' && isSignInService(item.harness)) resolveCard(host, signInAskId(item.harness), 'revoked');
       // Receipts and the broker's state stay; a revoked MCP server's own grant goes with it (S3).
       const { next, dropped } = pruneMcpGrants(vault, keep);
       host.store.saveVault(next);
@@ -45,7 +48,8 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
       // §6.3: revoke reaches running machines; their launches end and the next launch lacks the key.
       // An MCP server never reaches a machine: the broker refuses it on the next request and aborts its streams (S3).
       const onMachines = gone.filter((i) => i.kind !== 'mcp');
-      if (onMachines.length > 0) host.workspaceHooks?.revoked(onMachines.map((i) => ({ project: i.project, name: i.name })));
+      // A sign-in ends only its own harness's launches.
+      if (onMachines.length > 0) host.workspaceHooks?.revoked(onMachines.map((i) => ({ project: i.project, name: i.name, ...(i.kind === 'sign-in' && i.harness ? { harness: i.harness } : {}) })));
     }
   }
   // Sprites connector keys (§21.23): not in the vault, so a newly revoked one ends its project's running launches here,
