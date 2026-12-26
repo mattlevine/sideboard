@@ -6094,6 +6094,12 @@ button.chat-earlier-toggle:hover {
   min-width: 0;
 }
 
+.msg-card-context {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
 .msg.user .msg-body-md {
   white-space: normal;
 }
@@ -11025,6 +11031,20 @@ button.linkish:hover {
   color: var(--muted);
   font-size: var(--text-md);
   word-break: break-all;
+  user-select: text;
+}
+
+/* A card's chat message, as it will be sent. */
+.frame-confirm-message {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 

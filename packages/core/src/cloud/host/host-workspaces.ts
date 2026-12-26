@@ -16,7 +16,7 @@ import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
 import { signInRejected, withSignIn } from './host-sign-in.js';
-import { isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
+import { EVENT_KINDS, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /**
@@ -48,7 +48,6 @@ export type WorkspaceDeps = {
   leaseIssued?: (machineId: string, untilMs: number) => void; // Sprites (§21.9): renew the platform's hold with each lease, never a withheld one
 };
 
-const EVENT_KINDS = new Set<WorkspaceEvent['kind']>(['row', 'turn', 'ask', 'ask-resolved', 'pr', 'plan', 'owner', 'send', 'archived', 'note']);
 const MAX_EVENT_BODY = 4096;
 
 type Pending = { machineId: string; resolve: (msg: Record<string, unknown>) => void; timer: NodeJS.Timeout };
@@ -118,6 +117,7 @@ export class HostWorkspaces {
     if (kind === 'row' && Object.keys(body).length === 0) return;
     const entry = this.host.journal.append(kind, { ...body, workspace: workspaceId });
     applyWorkspaceEntry(this.rows, entry);
+    noteChatEvent(this, workspaceId, kind, body); // an archived workspace keeps no chat copy
   }
 
   private releasable(row: WorkspaceRow, owner: string | null, asked: string): { env: Record<string, string>; withheld: string[] } {

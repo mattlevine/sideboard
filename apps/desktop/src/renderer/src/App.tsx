@@ -21,7 +21,7 @@ import type { BoardOwnershipFilter, WorktreeSortMode } from '@sideboard/home-boa
 import { lookupSoccerTeam } from '@sideboard/teams';
 import { LivePaintProvider } from './lib/live-paint-context';
 import { createLivePaintStore } from './lib/live-paint-store';
-import { usePendingExternalLink } from './lib/external-link-confirm';
+import { usePendingFrameAsk } from './lib/frame-confirm';
 import type { LivePaintOp } from './lib/live-paint';
 import {
   applyThreadToLists,
@@ -332,7 +332,7 @@ export function App() {
   }
   const [settingsOpen, setSettingsOpen] = useState(false);
   settingsOpenRef.current = settingsOpen;
-  const linkAsked = usePendingExternalLink() !== null;
+  const frameAsking = usePendingFrameAsk() !== null;
   const [settingsInitialNav, setSettingsInitialNav] = useState<SettingsNavId>('agents');
   const [settingsInitialProject, setSettingsInitialProject] = useState<string | null>(null);
   /** Every Settings entry point. A no-op while open: the modal reads its start page once. */
@@ -1358,7 +1358,7 @@ export function App() {
                 setChangesOpen(false);
                 setPrPageOpen(false);
               },
-              urlPreviewSuspended: settingsOpen || linkAsked, // a native view would cover the dialog
+              urlPreviewSuspended: settingsOpen || frameAsking, // a native view would cover the dialog
               prPageOpen,
               onSelectPrPage: openPrPage,
               onClosePrPage: closePrPage,

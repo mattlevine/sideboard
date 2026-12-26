@@ -24,6 +24,7 @@ import type { PolicyConfirmation } from './mcp-policy-widen.js';
 import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-pushed.js';
 import { answerMcpAsk, McpAskWatcher, openCloudCards, type CloudMcpAsk, type CloudNotice } from './client/mcp-asks.js';
 import { macSignIns } from './mac-sign-in.js';
+import { macCloudDocs } from './mac-docs.js';
 
 /**
  * The desktop's client role for the cloud host (docs/system/self-hosted-cloud.md
@@ -75,6 +76,7 @@ export class MacCloudAgent {
   readonly signIn = macSignIns(() => this.client, () => this.changed());
   /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
   readonly github = macGithubApp(() => this.client, () => this.opts.openUrl);
+  readonly docs = macCloudDocs(() => this.client);
 
   constructor(
     private readonly opts: {
@@ -120,10 +122,8 @@ export class MacCloudAgent {
   /** Settings → Cloud (S3): the MCP policy, and one change to it. */
   mcpPolicy = () => readCloudMcpPolicy(this.client);
   setMcpPolicy = (change: CloudMcpPolicyChange, confirmed?: PolicyConfirmation | null) => changeCloudMcpPolicy(this.client, change, confirmed);
-
   /** S3b: Settings → Cloud → Assistants, Needs you's info-only rows, and the Lead's adopt_chat (mac-assistants.ts). */
   readonly assistants = macAssistantsApi(() => this.client, () => this.changed());
-
   /** The person's Allow or Deny for an `mcp-write` ask, signed with this Mac's key (§4). */
   async answerAsk(askId: string, decision: 'allow' | 'deny'): Promise<{ ok: boolean; message: string }> {
     const result = await answerMcpAsk(this.client, askId, decision);

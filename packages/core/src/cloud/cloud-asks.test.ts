@@ -1,6 +1,3 @@
-import { PassThrough } from 'node:stream';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WORKTREE_MCP_TOOLS } from '../mcp/profile.js';
 import { makeApproval, signApproval } from './approvals.js';
@@ -12,7 +9,7 @@ import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.j
 import { addPhone, approveAsOwner } from './testing/flows.js';
 import { startWorkspaces, type TestMachine } from './testing/workspace-stack.js';
 import { answeredText, type CloudAskView } from './workspace-rows.js';
-import type { AgentSpawner, AgentSpawnSpec } from './workspace/workspace-host.js';
+import { standInSpawner } from './testing/stand-in-claude.js';
 
 /**
  * F2 (docs/system/self-hosted-cloud.md §26.1): what a cloud turn asks, and who
@@ -20,87 +17,6 @@ import type { AgentSpawner, AgentSpawnSpec } from './workspace/workspace-host.js
  * stand-in that calls the turn's MCP server and speaks Claude's permission
  * channel as the CLI does. cloud-ask-cli.test.ts runs the real CLIs.
  */
-
-type Line = Record<string, unknown>;
-
-/** One started "claude": what it was told, what it was answered, and its tools. */
-type Stand = {
-  spec: AgentSpawnSpec;
-  wrote: Line[];
-  /** Ask permission as the CLI does; resolves with the control response. */
-  canUseTool(request: Line): Promise<Line>;
-  tool(name: string, args?: Record<string, unknown>): Promise<{ text: string; isError: boolean }>;
-  tools(): Promise<string[]>;
-  finish(): void;
-};
-
-function standInSpawner() {
-  const started: Stand[] = [];
-  const spawner: AgentSpawner = {
-    spawn: (spec) => {
-      const stdout = new PassThrough();
-      const stderr = new PassThrough();
-      let done!: (code: number | null) => void;
-      const exit = new Promise<number | null>((resolve) => (done = resolve));
-      const end = (code: number | null) => {
-        if (stdout.writableEnded) return;
-        stdout.end();
-        stderr.end();
-        done(code);
-      };
-      const wrote: Line[] = [];
-      const waiting = new Map<string, (response: Line) => void>();
-      const say = (line: Line) => void stdout.write(`${JSON.stringify(line)}\n`);
-      const connect = async () => {
-        const config = JSON.parse(spec.argv[spec.argv.lastIndexOf('--mcp-config') + 1]!) as { mcpServers: { sideboard: { url: string } } };
-        const client = new Client({ name: 'stand-in', version: '1' });
-        await client.connect(new StreamableHTTPClientTransport(new URL(config.mcpServers.sideboard.url), { requestInit: { headers: { Authorization: spec.env.SIDEBOARD_CLOUD_TOOLS_BEARER! } } }));
-        return client;
-      };
-      let ids = 0;
-      started.push({
-        spec,
-        wrote,
-        canUseTool: (request) => {
-          const requestId = `r${++ids}`;
-          const answered = new Promise<Line>((resolve) => waiting.set(requestId, resolve));
-          say({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', ...request } });
-          return answered;
-        },
-        tool: async (name, args = {}) => {
-          const client = await connect();
-          const result = (await client.callTool({ name, arguments: args }, undefined, { timeout: 30_000 })) as { content: { text: string }[]; isError?: boolean };
-          await client.close();
-          return { text: result.content[0]!.text, isError: result.isError === true };
-        },
-        tools: async () => {
-          const client = await connect();
-          const names = (await client.listTools()).tools.map((t) => t.name);
-          await client.close();
-          return names;
-        },
-        finish: () => {
-          say({ type: 'result', subtype: 'success', result: 'ok', session_id: 's1' });
-          end(0);
-        },
-      });
-      return {
-        stdout,
-        stderr,
-        exit,
-        kill: () => end(null),
-        write: (text: string) => {
-          const line = JSON.parse(text) as Line & { response?: { request_id: string; response: Line } };
-          wrote.push(line);
-          if (line.response) waiting.get(line.response.request_id)?.(line.response.response);
-        },
-        endInput: () => {},
-      };
-    },
-    killAll: async () => {},
-  };
-  return { spawner, started };
-}
 
 let stack: CloudStack | undefined;
 let ws: Awaited<ReturnType<typeof startWorkspaces>> | undefined;
@@ -306,7 +222,7 @@ describe('Sideboard’s tools in a cloud turn', { timeout: 60_000 }, () => {
     const agent = await turn(1);
     // The Mac's, plus the one only a cloud turn has (C5): a note that waits for Run on the Mac.
     expect((await agent.tools()).sort()).toEqual([...WORKTREE_MCP_TOOLS, 'leave_note_for_mac'].sort());
-    for (const name of ['present_artifact', 'run_dev_script', 'notify_orchestrator', 'set_env', 'computer_use']) {
+    for (const name of ['run_dev_script', 'get_orchestrator', 'show_plan', 'set_env', 'computer_use', 'present_files']) {
       expect(await agent.tool(name)).toMatchObject({ isError: true, text: expect.stringContaining(`${name} is Mac-only`) });
     }
     expect(await agent.tool('present_plan', { content: 'x' })).toMatchObject({ isError: true, text: expect.stringContaining('Plan mode is off') });

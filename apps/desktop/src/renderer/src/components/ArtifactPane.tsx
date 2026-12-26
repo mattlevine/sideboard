@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { artifactSvgPage } from '@sideboard/artifact-theme';
 import { wrapReactArtifactHtml, type ChatArtifact } from '../lib/artifacts';
-import { requestArtifactLink } from '../lib/external-link-confirm';
+import { requestArtifactLink } from '../lib/frame-confirm';
 import { refreshLiveWaterfall, type LiveWaterfall } from '../lib/live-waterfall';
 import { PLAN_PANE_ID } from '../lib/right-pane';
 import { useDetachedJobLog } from '../lib/job-log-follow';
@@ -161,7 +161,7 @@ export function ArtifactPane({
 
   // Links inside the sandboxed iframe would navigate it away (relative → 404).
   // Main injects a guard that postMessages http(s)/mailto here; nothing opens
-  // until the person says so (`ExternalLinkDialog`).
+  // until the person says so (`FrameConfirmDialog`).
   // Ready/missing pings keep the pane on a loader until a real document paints.
   useEffect(() => {
     function onMessage(event: MessageEvent) {

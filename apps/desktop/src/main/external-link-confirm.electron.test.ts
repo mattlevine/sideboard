@@ -5,9 +5,8 @@
  */
 import { copyFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { build, type Rollup } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { appCsp, canRunElectron, compiled, harnessDir, runElectron } from './testing/run-electron';
+import { appCsp, canRunElectron, compiled, harnessDir, pageScript, runElectron } from './testing/run-electron';
 
 const URL_ = 'https://example.com/a?b=1';
 /** Fills the frame, so a click in the middle of it lands. */
@@ -35,22 +34,6 @@ interface Results {
   oneClick: { first: State; reused: State; afterOpen: State };
   keystroke: { stolen: string; asked: State; afterEnter: State };
   open: { early: State; live: boolean; after: State };
-}
-
-async function pageScript(): Promise<string> {
-  const out = (await build({
-    configFile: false,
-    logLevel: 'silent',
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    mode: 'production',
-    esbuild: { jsx: 'automatic', jsxDev: false },
-    build: {
-      write: false,
-      minify: false,
-      lib: { entry: join(__dirname, '../renderer/src/testing/external-link-page.tsx'), formats: ['iife'], name: 'page' },
-    },
-  })) as Rollup.RollupOutput[];
-  return out[0]!.output[0].code;
 }
 
 describe.skipIf(!canRunElectron)('an artifact asking to open a link', () => {

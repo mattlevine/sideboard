@@ -39,7 +39,8 @@ export async function cloudChatPage(workspaces: HostWorkspaces, workspaceId: str
   if (body && Array.isArray(body.messages)) {
     const page = body as unknown as TranscriptPage;
     const at = host.now();
-    if (before === undefined) files.writeJson(fileOf(workspaceId, chatId), { page, at });
+    // An archived chat's copy went with it: reading it again keeps no new one.
+    if (before === undefined && !workspaces.rows[workspaceId]?.chats[chatId]?.archived) files.writeJson(fileOf(workspaceId, chatId), { page, at });
     return { page, live: true, at };
   }
   // Only the newest page is kept: an older one needs the machine running.
@@ -50,6 +51,7 @@ export async function cloudChatPage(workspaces: HostWorkspaces, workspaceId: str
 /** A workspace said something: keep the page of a turn that ended, drop that of a chat that went. */
 export function noteChatEvent(workspaces: HostWorkspaces, workspaceId: string, kind: string, body: Record<string, unknown>): void {
   const chatId = typeof body.chatId === 'string' ? body.chatId : '';
+  if (kind === 'archived' && !chatId && body.final === true) mirrorState(workspaces.host).mirror.files.remove(dirOf(workspaceId));
   if (!chatId) return;
   if (kind === 'archived') mirrorState(workspaces.host).mirror.files.remove(fileOf(workspaceId, chatId));
   else if (kind === 'turn' && body.state !== 'running' && body.state !== 'stopping') {

@@ -7,6 +7,9 @@ import { RESUME_CLAUDE_VERSIONS, RESUME_CODEX_VERSIONS } from '../mirror/resume-
 import type { CloudClient } from './client/cloud-client.js';
 import { answerWorkspaceAsk, workspaceOp } from './client/client-flows.js';
 import { openSignInAsks } from './client/sign-in.js';
+import { readWorkspacePage } from './client/queue-client.js';
+import { cloudDocsIn, rowDocId } from './cloud-docs.js';
+import { macCloudDocs } from './mac-docs.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 import { filesHolding } from './testing/sign-in.js';
@@ -240,9 +243,9 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
 
   it('claude: a Mac-only tool says so, and Stop takes an open question back', async () => {
     const { m } = await cloudMachine('claude');
-    await send(m, 't', call('mcp__sideboard__present_artifact', { title: 'x', type: 'markdown', content: 'y' }));
+    await send(m, 't', call('mcp__sideboard__run_dev_script', {}));
     await done(m, 't');
-    expect(transcript(m, 't')).toContain('present_artifact is Mac-only');
+    expect(transcript(m, 't')).toContain('run_dev_script is Mac-only');
 
     await send(m, 's', call('mcp__sideboard__ask_user', QUESTION));
     const ask = await openAsk(m, 's');
@@ -271,6 +274,30 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     expect(turns(m, 'p')).toHaveLength(1);
     expect(m.host.store.chat('p')!.queue).toEqual([]);
   });
+
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`${agent}: a presented artifact is read from the chat on another device, while the agent waits and after`, async () => {
+      const { m } = await cloudMachine(agent, 'full');
+      const artifact = { title: 'Report', type: 'html', content: '<h1>Done</h1>', artifact_id: 'r1', needs_decision: true };
+      await send(m, 'r', call('mcp__sideboard__present_artifact', artifact));
+      const ask = await openAsk(m, 'r');
+      const docs = async () => cloudDocsIn((await readWorkspacePage(phone, m.workspaceId, 'r'))?.page.messages ?? []);
+      const expected = [{ id: 'artifact:r1', kind: 'artifact', title: 'Report', type: 'html', content: '<h1>Done</h1>' }];
+      expect(await docs()).toEqual(expected);
+      await mac.catchUp();
+      expect(mac.state.rows![m.workspaceId]!.chats.r!.docs).toEqual([{ id: rowDocId('artifact:r1'), kind: 'artifact' }]);
+      expect((await answerWorkspaceAsk(mac, m.workspaceId, 'r', ask.askId, 'Acknowledge')).view).toBe('applied');
+      await done(m, 'r');
+      expect(await docs()).toEqual(expected);
+      await send(m, 'n', call('mcp__sideboard__notify_orchestrator', { message: 'No bucket access' }));
+      await done(m, 'n');
+      await mac.catchUp();
+      const [noted] = mac.state.rows![m.workspaceId]!.chats.n!.notes!;
+      expect(await macCloudDocs(() => mac).shown(m.workspaceId, 'n', { notes: [noted!.id] })).toMatchObject({ ok: true, notes: [{ id: noted!.id, message: 'No bucket access' }] });
+      // The Mac's own reader, which its window asks.
+      expect(await macCloudDocs(() => mac).shown(m.workspaceId, 'r', { docs: [rowDocId('artifact:r1')] })).toEqual({ ok: true, docs: expected, notes: [] });
+    });
+  }
 
   it('codex: ask_user waits, and a signed answer continues the same turn', async () => {
     const { m } = await cloudMachine('codex');

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { cloudDocsIn, cloudNotesIn, type CloudDoc } from '../../packages/core/src/cloud/cloud-docs';
 import { withoutMirrorPlaceholders } from '../../packages/core/src/cloud/mirror-wire';
 import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import { formatPlanQuestionAnswers } from '../../packages/core/src/plan/ask-user';
 import { MarkdownText } from './markdown';
 import { CloudAskCard, QuestionPicker } from './phone-cloud-ask-card';
+import { CloudDocSheet } from './phone-cloud-doc';
 import { answerCloudChat, dismissCloudSend, readCloudChatExtras, readCloudChatPage, refreshPhoneCloud, savedCloudChat, sendToCloudChat, stopCloudChat } from './phone-cloud';
 import type { PhoneChatExtras, PhoneChatPage, PhoneSent } from './phone-cloud-actions';
 import { phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk, type PhoneMacAsk } from './phone-cloud-chat';
@@ -31,6 +33,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   const [busy, setBusy] = useState(false);
   const [sendNote, setSendNote] = useState('');
   const [planPick, setPlanPick] = useState<boolean | null>(null);
+  const [doc, setDoc] = useState<CloudDoc | null>(null);
   const open = useRef(true);
   const refreshing = useRef(false);
   // The app hands a new array on every render: the timer and the reads follow what is in it.
@@ -102,6 +105,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
       () => setNote('Your cloud host is not reachable.'),
     );
   const messages = shown?.messages ?? [];
+  const docs = cloudDocsIn(messages);
+  const notes = chat.kind === 'cloud' ? cloudNotesIn(messages).slice(-3) : [];
   const outgoing = phoneOutgoing(chat, extras.state, extras.queue, messages, extras.sends);
   const macAsk = chat.kind === 'mac' && page ? phoneMacAsk({ messages, status: page.status }, entry?.waits ?? false, outgoing) : null;
   const cloudAsks = chat.kind === 'cloud' ? phoneCloudAsks(extras.row, chat.chatId) : [];
@@ -171,6 +176,12 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
           {messages.map((m, i) => (
             <View key={start + i} style={[styles.bubble, m.role === 'user' ? styles.user : null]}>
               <MarkdownText text={withoutMirrorPlaceholders(m.text)} tone={m.role === 'user' ? 'user' : 'agent'} />
+              {cloudDocsIn([m]).map((d) => (
+                // The newest version, with every earlier piece of a log.
+                <Pressable key={d.id} accessibilityRole="button" hitSlop={8} onPress={() => setDoc(docs.find((x) => x.id === d.id) ?? d)}>
+                  <Text style={styles.link}>{d.title}</Text>
+                </Pressable>
+              ))}
             </View>
           ))}
           {outgoing.map((o) => (
@@ -189,6 +200,11 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
           ) : null}
           {cloudAsks.map((ask) => (
             <CloudAskCard key={ask.askId} ask={ask} busy={busy} onAnswer={(answer) => answerCloud(ask, answer)} />
+          ))}
+          {notes.map((n) => (
+            <Text key={n.id} style={styles.hint}>
+              {n.reason === 'input-required' ? 'Waits on you' : 'For your orchestrator'}: {n.message}
+            </Text>
           ))}
           {macNote ? <Text style={styles.hint}>{macNote}</Text> : null}
           {note ? <Text style={styles.hint}>{note}</Text> : null}
@@ -217,6 +233,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
           </View>
         </View>
       </KeyboardAvoidingView>
+      {doc ? <CloudDocSheet doc={doc} onClose={() => setDoc(null)} /> : null}
     </Modal>
   );
 }

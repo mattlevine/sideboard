@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { transformWithEsbuild } from 'vite';
+import { build, transformWithEsbuild, type Rollup } from 'vite';
 
 export const require = createRequire(import.meta.url);
 const run = promisify(execFile);
@@ -30,6 +30,25 @@ export async function compiled(path: string, format: 'esm' | 'cjs' | 'iife', glo
     ...(globalName ? { globalName } : {}),
   });
   return code;
+}
+
+/** `renderer/src/testing/external-link-page.tsx` and what it imports, as one script. */
+export async function pageScript(): Promise<string> {
+  const src = join(__dirname, '../..');
+  const out = (await build({
+    configFile: false,
+    logLevel: 'silent',
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+    mode: 'production',
+    esbuild: { jsx: 'automatic', jsxDev: false },
+    resolve: { alias: { '@sideboard/mcp-ui': join(src, '../../../packages/core/src/mcp-ui/client.ts') } },
+    build: {
+      write: false,
+      minify: false,
+      lib: { entry: join(src, 'renderer/src/testing/external-link-page.tsx'), formats: ['iife'], name: 'page' },
+    },
+  })) as Rollup.RollupOutput[];
+  return out[0]!.output[0].code;
 }
 
 /** The app's own CSP, so a test cannot pass on a stricter page than ships. */

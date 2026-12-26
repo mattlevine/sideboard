@@ -13,16 +13,19 @@ const card = `<!doctype html><html><head><title>Card</title></head><body>
 </body></html>`;
 
 function shell(overrides: Partial<Parameters<typeof phoneMcpShellHtml>[0]> = {}) {
-  return phoneMcpShellHtml({
-    server: 'claude_ai_Scholar_MCP',
-    tool: 'show_study_plan',
-    html: card,
-    csp: "default-src 'none'",
-    input: { topic: '</script><b>x</b>' },
-    resultText: '{"note":"</script>"}',
-    isError: false,
-    ...overrides,
-  });
+  return phoneMcpShellHtml(
+    {
+      server: 'claude_ai_Scholar_MCP',
+      tool: 'show_study_plan',
+      html: card,
+      csp: "default-src 'none'",
+      input: { topic: '</script><b>x</b>' },
+      resultText: '{"note":"</script>"}',
+      isError: false,
+      ...overrides,
+    },
+    'card-key',
+  );
 }
 
 describe('phoneMcpShellHtml', () => {
@@ -46,6 +49,16 @@ describe('phoneMcpShellHtml', () => {
     expect(appHtml).toContain(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'">`);
     expect(literal('INPUT')).toEqual({ topic: '</script><b>x</b>' });
     expect(literal('RESULT_TEXT')).toBe('{"note":"</script>"}');
+  });
+
+  it('writes the head itself, with the policy first, however the card is written', () => {
+    const start = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'">`;
+    for (const html of [card, '<header>x</header>', '<!-- <head> --><p>x</p>', '<p>x</p>']) {
+      const appHtml = JSON.parse(shell({ html }).match(/const APP_HTML = (.*);\n/)![1]!) as string;
+      // The shell's tap script sits between the two.
+      expect(appHtml.startsWith(start)).toBe(true);
+      expect(appHtml.endsWith(html)).toBe(true);
+    }
   });
 
   it('gives the card no maxHeight, so a tall card grows and the chat scrolls it', () => {

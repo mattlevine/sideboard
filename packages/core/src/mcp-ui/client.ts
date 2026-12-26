@@ -18,3 +18,13 @@ export {
   toolResultNotification,
 } from './bridge.js';
 export { fitMcpAppHeight } from './app-height.js';
+export {
+  ARM_MS,
+  QUIET_AFTER_CANCEL_MS,
+  createFrameConfirm,
+  externalLinkHref,
+  externalLinkParts,
+  frameAsker,
+  shownMessageText,
+  type FrameAsk,
+} from './frame-confirm.js';
