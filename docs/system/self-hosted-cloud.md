@@ -4791,7 +4791,7 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 
 - **What shows.** Every open question, permission prompt and plan from every cloud workspace's row is a card at the top of the phone's Needs you, with the chat's name (tap it to open the chat) and the repo (`cloud/client/turn-asks.ts`, `apps/mobile/phone-cloud-turn-asks-view.tsx`). It reads the saved rows from the cloud host, so it does not need the Mac. Archived chats and workspaces are left out. The Mac's own chats' questions are not: they are the Mac's, and show while it is on.
 - **Counted.** Open cards count toward Needs you, so it never reads "Nothing needs you" while one waits.
-- **Answering** is the chat screen's: signed with this phone's key, and sent to the workspace, which it wakes if stopped. A question with nothing to tap, or a change to a plan, is typed in the chat.
+- **Answering** is the chat screen's: signed with this phone's key, and sent to the workspace, which it wakes if stopped. A question with nothing to tap, or a change to a plan, is typed in the chat. While an answer is saved and not yet taken, the card says **Not sent yet**, its buttons are off, and the open app sends it again on its own.
 - **A second device sees who answered.** For 10 minutes a card another device answered stays, not counted, with nothing to tap: "Answered on your Mac at 10:42: Banana". The device that answered shows nothing. A phone added after this one connected reads "on another device" until this one reconnects.
 - **Freshness** is the asks feed's: it catches up every 5 s while the app is in the foreground, and fetches any row marked out of date. No push notification is sent for a turn's question.
 

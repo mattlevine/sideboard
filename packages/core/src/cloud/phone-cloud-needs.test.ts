@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PhoneAskFeed } from '../../../../apps/mobile/phone-cloud-asks.ts';
+import { ANSWER_WAITING, PhoneAskFeed } from '../../../../apps/mobile/phone-cloud-asks.ts';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { addClient, answerWorkspaceAsk, resumeSession, workspaceOp } from './client/client-flows.js';
@@ -63,7 +63,7 @@ describe('C12: questions in Needs you', { timeout: 120_000 }, () => {
       return { agent, result };
     };
     const shown = () => feed.turns().map((t) => ({ place: t.place, header: t.ask.header, options: t.ask.options, answered: t.answered }));
-    return { mac, second, m, feed, ask, shown };
+    return { mac, second, app, m, feed, ask, shown };
   }
 
   async function enrol(app: PhoneCloud, mac: CloudClient) {
@@ -95,6 +95,26 @@ describe('C12: questions in Needs you', { timeout: 120_000 }, () => {
     expect(cloudTurnAsks(t.second).map((a) => a.answered)).toEqual([expect.stringMatching(/^Answered on your phone at .+: Apple$/)]);
     expect(openTurnAsks(cloudTurnAsks(t.second))).toEqual([]);
     agent.finish();
+  });
+
+  it('keeps the card’s buttons off while an answer waits, and sends it again by itself', async () => {
+    const t = await setup();
+    const { agent } = await t.ask();
+    await t.feed.start();
+    await until(() => t.feed.turns().length === 1, 10_000, 'in Needs you');
+    expect(t.feed.turns()[0]!.waiting).toBe(false);
+    agent.finish();
+    await t.m.stop();
+    await until(() => stack!.host.router.connectedMachines().length === 0, 5000, 'stopped');
+
+    expect(await t.feed.answerTurn(t.feed.turns()[0]!, 'Apple')).toEqual({ ok: false, message: ANSWER_WAITING });
+    await until(() => t.feed.turns()[0]?.waiting === true, 10_000, 'waiting');
+
+    t.m.start();
+    await until(() => t.m.host.connected, 5000, 'back');
+    const phone = (await t.app.openSession(stack!.relayUrl, [stack!.phoneSession]))!;
+    for (const item of phone.state.ops) item.lastSentAt = 0; // due, as a minute later
+    await until(() => phone.state.ops.length === 0 && !t.feed.turns().some((ask) => ask.waiting), 15_000, 'sent again');
   });
 
   it('says a question was answered on the Mac, without counting it, for a while', async () => {

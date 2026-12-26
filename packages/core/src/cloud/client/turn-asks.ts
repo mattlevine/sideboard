@@ -19,6 +19,8 @@ export type CloudTurnAsk = {
   ask: CloudAskView;
   /** "Answered on your Mac at 10:42: yes": another device answered it. Nothing left to tap. */
   answered: string | null;
+  /** This device's answer is saved and the workspace has not taken it: nothing to tap until it does. */
+  waiting: boolean;
 };
 
 /** How long an ask another device answered stays, saying so. */
@@ -52,7 +54,8 @@ export function cloudTurnAsks(client: CloudClient | null, now = client?.now() ??
         if (!answered) continue;
       }
       const title = chat?.title || row.title || 'Chat';
-      out.push({ workspaceId: row.workspaceId, chatId: ask.chatId, chat: title, place: row.repo || row.title || 'Cloud workspace', ask, answered });
+      const waiting = client.state.ops.some((o) => o.op.kind === 'answer' && o.op.target === `workspace:${row.workspaceId}` && o.op.payload.askId === ask.askId);
+      out.push({ workspaceId: row.workspaceId, chatId: ask.chatId, chat: title, place: row.repo || row.title || 'Cloud workspace', ask, answered, waiting });
     }
   }
   return out.sort((a, b) => Number(Boolean(a.answered)) - Number(Boolean(b.answered)) || a.ask.at - b.ask.at);

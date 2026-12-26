@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import type { CloudTurnAsk } from '../../packages/core/src/cloud/client/turn-asks';
 import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import { CloudAskCard } from './phone-cloud-ask-card';
-import type { PhoneAskFeed } from './phone-cloud-asks';
+import { ANSWER_WAITING, type PhoneAskFeed } from './phone-cloud-asks';
 import { phoneCloudAsk } from './phone-cloud-chat';
 import { styles } from './styles';
 
@@ -44,9 +44,10 @@ export function PhoneCloudTurnAsks({ feed, onOpen }: { feed: PhoneAskFeed | null
                 <Text style={styles.hint}>{item.answered}</Text>
               </>
             ) : (
-              <CloudAskCard ask={phoneCloudAsk(item.ask)} busy={busy === item.ask.askId} away onAnswer={(value) => answer(item, value)} />
+              <CloudAskCard ask={phoneCloudAsk(item.ask)} busy={item.waiting || busy === item.ask.askId} away onAnswer={(value) => answer(item, value)} />
             )}
-            {notes[item.ask.askId] && !item.answered ? <Text style={styles.error}>{notes[item.ask.askId]}</Text> : null}
+            {item.waiting && !item.answered ? <Text style={styles.hint}>{ANSWER_WAITING}</Text> : null}
+            {notes[item.ask.askId] && !item.waiting && !item.answered ? <Text style={styles.error}>{notes[item.ask.askId]}</Text> : null}
           </View>
         </View>
       ))}
