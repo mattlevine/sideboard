@@ -241,7 +241,7 @@ describe('F11: only something the person does now lifts the fence', () => {
     t.offline(false);
     await t.cloud();
     expect(leadBlocks(chat, t.dir)).toBe(true);
-    expect(members(t.turn).length === 0 || allStopped(t.turn)).toBe(true);
+    await until(() => members(t.turn).length === 0, 10_000, 'the paused turn is ended, never resumed');
   }, 60_000);
 
   it('does not for a message typed right after the lid opens, before the cloud answers', async () => {
