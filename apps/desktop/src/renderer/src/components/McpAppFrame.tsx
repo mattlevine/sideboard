@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentKind, MessagePart } from '@sideboard-ai/core';
 import { resolvedTheme, useResolvedTheme } from '../lib/app-theme';
-import { cardWasClicked, requestChatMessage, requestExternalLink } from '../lib/frame-confirm';
+import { cardWasClicked, dropFrameAsk, requestChatMessage, requestExternalLink } from '../lib/frame-confirm';
 import { isVisibleMcpAppPart } from '../lib/turn-phases';
 import {
   agentTextToCallToolResult,
@@ -233,6 +233,12 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [url, input, result, isError, threadId]);
+
+  // A question this card asked goes with it: its Send must not reach a chat later.
+  useEffect(() => {
+    const iframe = iframeRef.current;
+    return iframe ? () => dropFrameAsk(iframe) : undefined;
+  }, [url, toolCallId, threadId]);
 
   // A running app hears Light / Dark flips (MCP Apps host-context-changed).
   const theme = useResolvedTheme();

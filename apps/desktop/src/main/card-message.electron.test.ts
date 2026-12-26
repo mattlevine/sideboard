@@ -22,6 +22,8 @@ const CARDS = {
   }, 700)</script>`,
   // An ordinary card: it says nothing about the click.
   onClick: `<button ${fill} onclick="parent.postMessage(${say('clicked')}, '*')">x</button>`,
+  // More lines than the dialog shows at once.
+  long: `<button ${fill} onclick="parent.postMessage({ type: 'card-message', text: 'line\\n'.repeat(200) }, '*')">x</button>`,
 };
 
 const rpc = (id: number, text: string) =>
@@ -34,7 +36,9 @@ const PHONE_CARD = `<button ${fill} onclick="${rpc(2, 'clicked').replace(/"/g, '
 }, 1000)</script>`;
 
 interface Results {
-  mac: Record<'onItsOwn' | 'asked' | 'sent', { asked: string[]; sent: string[]; shown: string | null }>;
+  mac: Record<'onItsOwn' | 'asked' | 'sent', { asked: string[]; sent: string[]; shown: string | null }> & {
+    long: { before: boolean; after: boolean };
+  };
   phone: { kind: string; id: number; text: string; tapped: boolean; key: string }[];
 }
 
@@ -72,6 +76,10 @@ describe.skipIf(!canRunElectron)('an MCP app card asking to send a chat message'
   it('is shown after a click, and sent only on Send', () => {
     expect(results.mac.asked).toEqual({ asked: ['clicked'], sent: [], shown: 'clicked' });
     expect(results.mac.sent).toMatchObject({ sent: ['clicked'], shown: null });
+  });
+
+  it('keeps Send disabled until a long message is scrolled to its end', () => {
+    expect(results.mac.long).toEqual({ before: true, after: false });
   });
 
   it('on the phone, is marked tapped only after a tap, and signed with a key the card cannot read', () => {

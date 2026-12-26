@@ -135,6 +135,13 @@ describe('an MCP app card asking to open a link', () => {
     await act(async () => void vi.advanceTimersByTime(ARM_MS));
     await act(async () => button('Send').click());
     expect(sendMcpAppMessage.mock.calls).toEqual([['chat-1', 'and this']]);
+
+    // The card goes (the person opened another chat) with its question on screen.
+    await post({ type: 'prompt', payload: { prompt: 'left behind' } }, true);
+    expect(dialog()).not.toBeNull();
+    await act(async () => root!.render(createElement(Fragment, null, null, createElement(FrameConfirmDialog))));
+    expect(dialog()).toBeNull();
+    expect(sendMcpAppMessage).toHaveBeenCalledTimes(1);
     delete (document as { activeElement?: unknown }).activeElement;
   });
 });

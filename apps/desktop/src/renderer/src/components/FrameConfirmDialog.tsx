@@ -14,11 +14,13 @@ export function FrameConfirmDialog() {
 
 /**
  * The accept button is disabled until `ARM_MS` pass with no click or key press,
- * so one already on its way, or one of a rapid series, cannot accept.
+ * so one already on its way, or one of a rapid series, cannot accept. A message
+ * also has to have had its end on screen.
  */
 function Confirm({ ask }: { ask: FrameAsk }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [armed, setArmed] = useState(false);
+  const [seenEnd, setSeenEnd] = useState(ask.kind !== 'message');
 
   useEffect(() => {
     // Cancel takes the focus, also back from a frame: Enter and Space refuse.
@@ -65,12 +67,12 @@ function Confirm({ ask }: { ask: FrameAsk }) {
         <p className="external-link-from">
           {ask.from} {link ? 'wants to open a link.' : 'wants to send this to the chat, as you.'}
         </p>
-        {ask.kind === 'link' ? <LinkBody url={ask.url} /> : <MessageBody text={ask.text} />}
+        {ask.kind === 'link' ? <LinkBody url={ask.url} /> : <MessageBody text={ask.text} onEnd={() => setSeenEnd(true)} />}
         <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 0 }}>
           <button ref={cancelRef} type="button" onClick={() => answerFrameAsk(ask.id, false)}>
             Cancel
           </button>
-          <button type="button" className="primary" disabled={!armed} onClick={() => answerFrameAsk(ask.id, true)}>
+          <button type="button" className="primary" disabled={!armed || !seenEnd} onClick={() => answerFrameAsk(ask.id, true)}>
             {link ? 'Open' : 'Send'}
           </button>
         </div>
@@ -101,13 +103,39 @@ function LinkBody({ url }: { url: string }): ReactNode {
   );
 }
 
-function MessageBody({ text }: { text: string }) {
+/** Calls `onEnd` once the message's last line has been on screen. */
+function MessageBody({ text, onEnd }: { text: string; onEnd: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+
+  useEffect(() => {
+    const check = () => {
+      const el = box.current;
+      if (!el) return;
+      const hidden = el.scrollHeight - el.clientHeight;
+      if (hidden > 2) setLong(true);
+      // In a very short window the dialog scrolls too.
+      const dialog = el.closest('.modal')?.getBoundingClientRect().bottom ?? window.innerHeight;
+      const edge = Math.min(window.innerHeight, dialog);
+      if (hidden - el.scrollTop <= 2 && el.getBoundingClientRect().bottom <= edge + 1) onEnd();
+    };
+    check();
+    window.addEventListener('scroll', check, true);
+    window.addEventListener('resize', check);
+    return () => {
+      window.removeEventListener('scroll', check, true);
+      window.removeEventListener('resize', check);
+    };
+  }, []);
+
   return (
     <>
-      <div className="frame-confirm-message">{text}</div>
+      <div ref={box} className="frame-confirm-message" tabIndex={0}>
+        {text}
+      </div>
       {/* macOS hides scrollbars, so say there is more. */}
-      {text.length > 400 || text.split('\n').length > 8 ? (
-        <p className="external-link-from">{text.length} characters. Scroll to read all of it.</p>
+      {long ? (
+        <p className="external-link-from">{text.length} characters. Scroll to the end to send it.</p>
       ) : null}
     </>
   );

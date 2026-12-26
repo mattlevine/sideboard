@@ -47,9 +47,16 @@ export function scriptJson(value: unknown): string {
 export function phoneMcpShellHtml(view: PhoneMcpView, key: string): string {
   const csp = view.csp.replace(/"/g, '');
   const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
-  const appHtml = /<head[^>]*>/i.test(view.html)
+  const cardHtml = /<head[^>]*>/i.test(view.html)
     ? view.html.replace(/<head[^>]*>/i, (tag) => `${tag}${meta}`)
     : `<!DOCTYPE html><html><head>${meta}</head><body>${view.html}</body></html>`;
+  // What the card's frame says after a real tap. Only the shell and the script
+  // below know it: the script takes itself out of the document before any of the
+  // card runs.
+  const tap = `sb-tap:${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  // First in the card, so nothing of the card's can get at what it holds. A
+  // script cannot make an event with `isTrusted`.
+  const appHtml = `<script>(function(){var up=window.parent;document.currentScript.remove();addEventListener('click',function(e){if(e.isTrusted)up.postMessage('${tap}','*')},true)})();</script>${cardHtml}`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
 <body style="margin:0;background:#121212">
 <iframe id="app" sandbox="allow-scripts allow-forms" style="border:0;width:100%;height:100vh"></iframe>
@@ -69,14 +76,22 @@ function reply(id, result, error) {
 function send(payload) {
   if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, payload, { key: KEY })));
 }
-// A tap in the card also activates this page, and nothing else here can be tapped.
-function tapped() { return !!(navigator.userActivation && navigator.userActivation.isActive); }
+const TAP = ${scriptJson(tap)};
+let tappedAt = 0;
+// One message for each tap. \`navigator.userActivation\` will not do: on iOS the
+// app's own replies arrive as scripts, which WebKit counts as a gesture.
+function tapped() {
+  var fresh = Date.now() - tappedAt < 5000;
+  tappedAt = 0;
+  return fresh;
+}
 let ready = false;
 window.addEventListener('message', function (event) {
   if (event.source !== frame.contentWindow) {
     if (typeof event.data === 'string') fromHost(event.data);
     return;
   }
+  if (event.data === TAP) { tappedAt = Date.now(); return; }
   const msg = event.data || {};
   const id = msg.id;
   const params = msg.params || {};

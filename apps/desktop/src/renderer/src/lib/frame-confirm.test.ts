@@ -112,6 +112,9 @@ describe('a card\u2019s chat message', () => {
     expect(shownMessageText(`  Say${tags} hi\u200b\u202e\u0000\r\n\n\n\n\nbye   \n `)).toBe('Say hi\n\nbye');
     expect(shownMessageText('x'.repeat(9000))).toHaveLength(8000);
     expect(shownMessageText(7)).toBe('');
+    // Lines of characters that draw as nothing are blank lines.
+    const blanks = ['\u3164', '\u2800', '\u115f', '\uffa0', '\ufe0f', '\u034f', '\u180e'];
+    expect(shownMessageText(`a\n${blanks.join('\n').repeat(20)}\nb`)).toBe('a\n\nb');
   });
 
   it('is dropped when its card goes away, sending nothing', async () => {

@@ -10,6 +10,8 @@ import { createFrameConfirm, externalLinkHref, frameAsker, shownMessageText, typ
 const asks = createFrameConfirm();
 
 export const answerFrameAsk = asks.answer;
+/** Refuse what `source` is asking, when it leaves the screen. */
+export const dropFrameAsk = asks.drop;
 
 export function usePendingFrameAsk(): FrameAsk | null {
   return useSyncExternalStore(asks.subscribe, asks.pending);

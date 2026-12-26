@@ -72,7 +72,17 @@ async function mac() {
   const { x, y } = await js(`(() => { const r = [...document.querySelectorAll('[role=dialog] button')].at(-1).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   await click(x, y);
   await sleep(300);
-  const results = { onItsOwn, asked, sent: await state() };
+  const sent = await state();
+
+  await load('long');
+  await clickUntil(200, 300, 'asked', 1);
+  await sleep(900);
+  const send = `[...document.querySelectorAll('[role=dialog] button')].at(-1).disabled`;
+  const before = await js(send);
+  await js(`const box = document.querySelector('.frame-confirm-message'); box.scrollTop = box.scrollHeight; 1`);
+  await sleep(300);
+  const long = { before, after: await js(send) };
+  const results = { onItsOwn, asked, sent, long };
   win.destroy();
   return results;
 }

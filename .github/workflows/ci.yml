@@ -121,6 +121,26 @@ jobs:
           external-link-confirm artifact-nav-guard McpAppFrameLinks frame-focus frame-confirm card-message PhoneMcpAsk
           ArtifactPaneLinks EmbeddedTerminalLinks PhoneMermaidView DocumentRemoteImages
 
+  # The iPhone's engine (docs/system/safety.md): a card's chat message counts as tapped only after a real
+  # tap. Real WKWebView, so it needs macOS.
+  webkit-card-shell:
+    runs-on: macos-latest
+    env:
+      # A missing Swift compiler fails the job instead of skipping the test.
+      REQUIRE_WEBKIT_TEST: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.12.3
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @sideboard-ai/desktop...
+      - name: Phone card shell in WebKit
+        run: pnpm --filter @sideboard-ai/desktop exec vitest run phone-shell-webkit
+
   # F15 (docs/system/self-hosted-cloud.md §25.2): the real Claude Code and Codex CLIs, each at its cloud pin
   # and at the newer version the Mac runs, resume a session across folders and versions and back, against a
   # fake model server on loopback. No account, no key, no model quota. A separate job so the main one is

@@ -52,14 +52,15 @@ export function frameAsker(kind: 'artifact' | 'app card', name: string): string 
 }
 
 /**
- * A card's message without what cannot be seen (control, format and tag
- * characters, runs of blank lines). This is both what is shown and what is sent.
+ * A card's message without what cannot be seen: control, format and ignorable
+ * characters, the two letters that draw as blanks (braille blank and Hangul
+ * filler), runs of blank lines. This is both what is shown and what is sent.
  */
 export function shownMessageText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return raw
     .replace(/\r\n?|[\u2028\u2029]/g, '\n')
-    .replace(/[\p{Cf}\u{E0000}-\u{E0FFF}]|(?![\n\t])\p{Cc}/gu, '')
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\u3164]|(?![\n\t])\p{Cc}/gu, '')
     .replace(/[^\S\n]+(?=\n)/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()

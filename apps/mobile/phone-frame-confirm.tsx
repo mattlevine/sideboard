@@ -23,10 +23,21 @@ const plain = (text: string) => text.replace(/[^\x20-\x7e]+/g, (run) => encodeUR
 
 /**
  * The accept button is disabled until `ARM_MS` pass with no touch, so a tap
- * already on its way, or one of a rapid series, cannot accept.
+ * already on its way, or one of a rapid series, cannot accept. A message also
+ * has to have had its end on screen.
  */
 function Sheet({ ask }: { ask: FrameAsk }) {
   const [armed, setArmed] = useState(false);
+  const [seenEnd, setSeenEnd] = useState(ask.kind !== 'message');
+  const [long, setLong] = useState(false);
+  /** How much of the box shows, how tall its text is, and how far it is scrolled. */
+  const size = useRef({ shown: 0, content: 0, offset: 0 });
+  const measure = (next: Partial<{ shown: number; content: number; offset: number }>) => {
+    const { shown, content, offset } = Object.assign(size.current, next);
+    if (!shown || !content) return;
+    if (content - shown > 2) setLong(true);
+    if (content - shown - offset <= 2) setSeenEnd(true);
+  };
   const live = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const wait = () => {
@@ -44,6 +55,7 @@ function Sheet({ ask }: { ask: FrameAsk }) {
 
   const cancel = () => phoneAsks.answer(ask.id, false);
   const link = ask.kind === 'link' ? externalLinkParts(ask.url) : null;
+  const ready = armed && seenEnd;
   return (
     <Modal visible transparent animationType="fade" onRequestClose={cancel}>
       <View style={sheet.backdrop} onTouchStart={wait}>
@@ -57,21 +69,30 @@ function Sheet({ ask }: { ask: FrameAsk }) {
               Goes to <Text style={sheet.strong}>{plain(link.host)}</Text>
             </Text>
           ) : null}
-          <ScrollView style={sheet.box} persistentScrollbar>
-            <Text style={link ? sheet.url : sheet.message} selectable>
-              {ask.kind === 'message' ? (
-                ask.text
-              ) : link ? (
-                <>
-                  {plain(link.before)}
-                  <Text style={sheet.strong}>{plain(link.host)}</Text>
-                  {plain(link.after)}
-                </>
-              ) : null}
-            </Text>
-          </ScrollView>
-          {ask.kind === 'message' && ask.text.length > 200 ? (
-            <Text style={sheet.from}>{ask.text.length} characters. Scroll to read all of it.</Text>
+          <View style={sheet.box}>
+            <ScrollView
+              contentContainerStyle={sheet.inBox}
+              persistentScrollbar
+              scrollEventThrottle={16}
+              onLayout={(e) => measure({ shown: e.nativeEvent.layout.height })}
+              onContentSizeChange={(_width, height) => measure({ content: height })}
+              onScroll={(e) => measure({ offset: e.nativeEvent.contentOffset.y })}
+            >
+              <Text style={link ? sheet.url : sheet.message} selectable>
+                {ask.kind === 'message' ? (
+                  ask.text
+                ) : link ? (
+                  <>
+                    {plain(link.before)}
+                    <Text style={sheet.strong}>{plain(link.host)}</Text>
+                    {plain(link.after)}
+                  </>
+                ) : null}
+              </Text>
+            </ScrollView>
+          </View>
+          {ask.kind === 'message' && long ? (
+            <Text style={sheet.from}>{ask.text.length} characters. Scroll to the end to send it.</Text>
           ) : null}
           <View style={sheet.row}>
             <Pressable accessibilityRole="button" style={sheet.button} onPress={cancel}>
@@ -79,9 +100,9 @@ function Sheet({ ask }: { ask: FrameAsk }) {
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ disabled: !armed }}
-              disabled={!armed}
-              style={[sheet.button, sheet.primary, armed ? null : sheet.off]}
+              accessibilityState={{ disabled: !ready }}
+              disabled={!ready}
+              style={[sheet.button, sheet.primary, ready ? null : sheet.off]}
               onPress={() => phoneAsks.answer(ask.id, true)}
             >
               <Text style={sheet.strong}>{link ? 'Open' : 'Send'}</Text>
@@ -100,7 +121,8 @@ const sheet = StyleSheet.create({
   from: { color: palette.muted, fontSize: 13 },
   host: { color: palette.text, fontSize: 15 },
   strong: { color: palette.text, fontWeight: '700' },
-  box: { flexGrow: 0, maxHeight: 260, borderWidth: 1, borderColor: palette.border, borderRadius: 8, padding: 10 },
+  box: { flexShrink: 1, maxHeight: 260, borderWidth: 1, borderColor: palette.border, borderRadius: 8 },
+  inBox: { padding: 10 },
   url: { color: palette.muted, fontSize: 14 },
   message: { color: palette.text, fontSize: 14 },
   row: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },

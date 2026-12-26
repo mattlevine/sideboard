@@ -9,19 +9,37 @@ import { PhoneFrameConfirm } from '../../../../../mobile/phone-frame-confirm';
 // The phone app has no test runner of its own, so this lives beside the other phone tests.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const seen = vi.hoisted(() => ({ openURL: vi.fn(async (_url: string) => {}) }));
+const seen = vi.hoisted(() => ({
+  openURL: vi.fn(async (_url: string) => {}),
+  /** The dialog's ScrollView, and the height of the text in it (the box shows 260). */
+  scroll: null as null | { onScroll: (e: object) => void },
+  contentHeight: 100,
+}));
 
 // The phone pins its own React; its hooks must use the copy react-dom renders with.
 vi.mock('../../../../../mobile/node_modules/react', () => vi.importActual('react'));
 vi.mock('../../../../../mobile/node_modules/react-native', async () => {
-  const { createElement: el } = await import('react');
+  const { createElement: el, useEffect } = await import('react');
   type Props = { children?: unknown; disabled?: boolean; onPress?: () => void; onTouchStart?: () => void };
   const box = (tag: string) => (props: Props) =>
     el(tag, { onTouchStart: props.onTouchStart }, props.children as never);
   return {
     View: box('div'),
     Text: box('span'),
-    ScrollView: box('section'),
+    // Reports its sizes on mount, as React Native does.
+    ScrollView: (props: {
+      children?: unknown;
+      onLayout: (e: object) => void;
+      onContentSizeChange: (width: number, height: number) => void;
+      onScroll: (e: object) => void;
+    }) => {
+      seen.scroll = props;
+      useEffect(() => {
+        props.onLayout({ nativeEvent: { layout: { height: Math.min(260, seen.contentHeight) } } });
+        props.onContentSizeChange(300, seen.contentHeight);
+      }, []);
+      return el('section', null, props.children as never);
+    },
     Modal: box('dialog'),
     Pressable: (props: Props) => el('button', { disabled: props.disabled, onClick: props.onPress }, props.children as never),
     StyleSheet: { create: <T,>(styles: T) => styles },
@@ -36,6 +54,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   document.body.replaceChildren();
   seen.openURL.mockClear();
+  seen.contentHeight = 100;
   vi.useRealTimers();
 });
 
@@ -98,6 +117,25 @@ describe('an MCP app card on the phone', () => {
     await wait(ARM_MS);
     await act(async () => button('Send').click());
     expect(send.mock.calls).toEqual([[{ op: 'prompt', chatId: 'chat-1', text: 'run this' }]]);
+  });
+
+  it('keeps Send disabled until the end of a long message has been on screen', async () => {
+    seen.contentHeight = 900;
+    const { guest, wait, send } = await card();
+    await guest({ kind: 'chat', id: 1, text: `top${'\n\u2800\n\u3164'.repeat(40)}\nend`, tapped: true, key: 'secret' });
+    // Lines that draw as blank are blank lines, and collapse.
+    expect(document.querySelector('section')?.textContent).toBe('top\n\nend');
+    await wait(ARM_MS);
+    expect(button('Send').disabled).toBe(true);
+    const scrollTo = (y: number) =>
+      act(async () => seen.scroll!.onScroll({ nativeEvent: { contentOffset: { y } } }));
+    await scrollTo(600);
+    expect(button('Send').disabled).toBe(true);
+    await scrollTo(640);
+    expect(button('Send').disabled).toBe(false);
+    await scrollTo(0);
+    await act(async () => button('Send').click());
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it('ignores what the card posts to the app itself, past the shell', async () => {
