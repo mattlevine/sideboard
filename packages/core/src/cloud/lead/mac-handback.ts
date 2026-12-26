@@ -8,6 +8,7 @@ import type { HandbackCommand } from '../handback-wire.js';
 import { fenceKey, leadDir } from './fence-file.js';
 import { wakeReturnedChat } from '../lead-wake.js';
 import { applyReturnedChats, unparkCut } from './handback-chats.js';
+import { dropEnv, releaseEnv, stageEnv } from './handback-env.js';
 import { applyReturnedFiles, readApplied, type ReturnedFiles } from './handback-files.js';
 
 /**
@@ -58,6 +59,10 @@ export type ReturnedCard = {
   pending: boolean;
   kept: boolean;
   since: number | null;
+  /** Of `paths`, env files the cloud changed, held by handback-env.ts. */
+  env?: string[];
+  /** With `env`: what the card said without it, and whether its other paths can be released. */
+  files?: { note: string; release: boolean };
 };
 
 const ASK_MS = 30_000;
@@ -173,6 +178,9 @@ export class MacHandback {
     // Now, not after the cloud's yes: the chats are readable here, and a second pass finds nothing new to say.
     for (const one of ran) await wakeReturnedChat(one.chatId, one.outcome);
 
+    // Env files are written only on the person's yes: held before the cloud is told, so none is lost.
+    const env = stageEnv(this.io.dir(), job.path, job.workspaceId, pkg.env ?? []);
+
     // What can only be finished in the cloud keeps the cloud workspace open for it.
     const keepCloud = files.status === 'diverged' || files.gitState;
     const done = await this.ask({ type: 'lead-done', workspaceId: job.workspaceId, package: name, ...(keepCloud ? { keepCloud: true } : {}) } as HandbackCommand, 'lead-handback-done', TAKE_MS);
@@ -180,7 +188,7 @@ export class MacHandback {
     this.waiting.delete(key);
     unparkCut(job.cut ?? []);
     this.io.returned?.(pkg.chats.map((c) => c.chatId));
-    this.card(key, cardFor(base, files, pkg.lost));
+    this.card(key, withEnv(cardFor(base, files, pkg.lost), base, env));
   }
 
   /** The person releases held paths into their checkout. */
@@ -189,11 +197,28 @@ export class MacHandback {
     const card = this.cards()[key];
     if (!card?.release) return;
     if (card.pending) return this.offer({ ...card, path: card.path, allowHeld: card.paths });
+    let rest: ReturnedCard | null = card;
+    let unwritten = '';
+    if (card.env) {
+      if (this.io.turnRunning(card.path)) {
+        this.card(key, { ...card, note: 'Not released: a turn is running here.' });
+        return this.io.changed();
+      }
+      const refused = await releaseEnv(this.io.dir(), card.path, card.workspaceId);
+      unwritten = refused.length ? `Not written, yours were kept: ${refused.join(', ')}.` : '';
+      rest = withoutEnv(card, unwritten);
+      this.card(key, rest);
+    }
+    if (rest?.release) await this.releaseFiles(key, rest, unwritten);
+    this.io.changed();
+  }
+
+  private async releaseFiles(key: string, card: ReturnedCard, unwritten: string): Promise<void> {
     const applied = readApplied(await applyIncoming(card.path, { storePath: this.storePath(card.workspaceId), peer: 'cloud', allowHeld: card.paths, turnRunning: () => this.io.turnRunning(card.path) }));
     if (applied.status === 'wait') this.card(key, { ...card, note: `Not released: ${applied.why}` });
-    else if (applied.status === 'ok') this.card(key, applied.held.length ? { ...card, paths: applied.held } : null);
-    else this.card(key, { ...card, note: 'The two histories differ now, so these cannot be released. They are still in your cloud’s copy.', release: false });
-    this.io.changed();
+    else if (applied.status !== 'ok') this.card(key, { ...card, note: 'The two histories differ now, so these cannot be released. They are still in your cloud’s copy.', release: false });
+    else if (applied.held.length) this.card(key, { ...card, paths: applied.held });
+    else this.card(key, unwritten ? { ...card, note: unwritten, paths: [], release: false } : null);
   }
 
   /** The person has seen it, or keeps their own version. */
@@ -202,10 +227,28 @@ export class MacHandback {
     const card = this.cards()[key];
     // One that holds the whole return back cannot be dismissed: it goes when the work comes back.
     if (!card || card.pending) return;
-    if (card.release) await dismissHeld(this.storePath(card.workspaceId), card.paths);
+    const held = card.paths.filter((p) => !card.env?.includes(p));
+    if (card.env ? card.files?.release : card.release) await dismissHeld(this.storePath(card.workspaceId), held);
+    if (card.env) dropEnv(this.io.dir(), card.workspaceId);
     this.card(key, null);
     this.io.changed();
   }
+}
+
+const ENV_NOTE = 'Your cloud changed these env files. Release writes them here and keeps the lines that never left this Mac.';
+
+/** The card with the held env files on it. */
+function withEnv(card: ReturnedCard | null, base: Pick<ReturnedCard, 'path' | 'workspaceId' | 'epoch' | 'kept' | 'since'>, env: string[]): ReturnedCard | null {
+  if (env.length === 0) return card;
+  if (!card) return { ...base, note: ENV_NOTE, paths: env, release: true, pending: false, env };
+  return { ...card, note: `${card.note} It also changed env files; Release writes those here.`, paths: [...card.paths, ...env], release: true, env, files: { note: card.note, release: card.release } };
+}
+
+/** Once the env files are written: what is left to look at. */
+function withoutEnv({ env, files, ...card }: ReturnedCard, unwritten: string): ReturnedCard | null {
+  const paths = card.paths.filter((p) => !env?.includes(p));
+  const note = [files?.note, unwritten].filter(Boolean).join(' ');
+  return note ? { ...card, paths, release: files?.release === true, note } : null;
 }
 
 function cardFor(base: Pick<ReturnedCard, 'path' | 'workspaceId' | 'epoch' | 'kept' | 'since'>, files: Extract<ReturnedFiles, { status: 'ok' | 'diverged' }>, lost?: string): ReturnedCard | null {
