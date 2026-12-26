@@ -82,13 +82,17 @@ export async function deleteWorktreeLeftovers(repoPath: string, branch: string):
   await git(['update-ref', '-d', legacyLeftoverRefName(branch)], repoPath, { reject: false });
 }
 
+/** Does another chat, archived or not, use this chat's branch? */
+function branchInUse(chat: Pick<Thread, 'id' | 'repoPath' | 'branchName'>): boolean {
+  return listThreads({ includeArchived: true }).some((t) => t.id !== chat.id && t.repoPath === chat.repoPath && t.branchName === chat.branchName);
+}
+
 /**
  * A chat is going, by History Delete or cleanup. What was saved for its branch
- * goes with it, unless another chat, archived or not, still uses that branch.
+ * goes with it, unless another chat still uses that branch.
  */
 export async function dropSavedCopies(chat: Pick<Thread, 'id' | 'repoPath' | 'branchName'>): Promise<void> {
-  const used = listThreads({ includeArchived: true }).some((t) => t.id !== chat.id && t.repoPath === chat.repoPath && t.branchName === chat.branchName);
-  if (!used) await deleteWorktreeLeftovers(chat.repoPath, chat.branchName);
+  if (!branchInUse(chat)) await deleteWorktreeLeftovers(chat.repoPath, chat.branchName);
 }
 
 /** Archive the thread and drop follow-ups so a later poll cannot send them. */
@@ -108,11 +112,12 @@ export async function removeWorktreeSavingLeftovers(
   await removeWorktree(thread.repoPath, thread.worktreePath);
 }
 
-/** Delete the checkout, and the saved copies when this is the last chat on the branch. */
+/** Delete the checkout. The branch and the saved copies go only when this is the last chat on the branch. */
 export async function removeWorktreeDroppingLeftovers(
   thread: Pick<Thread, 'id' | 'repoPath' | 'worktreePath' | 'branchName'>,
   deleteBranch?: string,
 ): Promise<void> {
-  await removeWorktree(thread.repoPath, thread.worktreePath, { deleteBranch });
+  // A branch another chat needs is kept, and its unpushed commits with it.
+  await removeWorktree(thread.repoPath, thread.worktreePath, { deleteBranch: branchInUse(thread) ? undefined : deleteBranch });
   await dropSavedCopies(thread).catch(() => undefined);
 }

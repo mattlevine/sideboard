@@ -536,7 +536,7 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
     expect(said.includes('1 file stored with Git LFS came back as pointers')).toBe(lfsOff);
   });
 
-  const forget = (w: { project: string; path: string }) => rmSync(`${workspaceSavePath(w.project, 'cloud-work', w.path)}.json`);
+  const forget = (w: { project: string; path: string }, branch = 'cloud-work') => rmSync(`${workspaceSavePath(w.project, branch, w.path)}.json`);
   const saves = (project: string) => {
     const dir = dirname(workspaceSavePath(project, 'cloud-work', 'x'));
     const prefix = basename(workspaceSavePath(project, 'cloud-work', 'x')).split('-')[0]!;
@@ -605,6 +605,119 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
     await removeWorktreeSavingLeftovers({ repoPath: w.project, worktreePath: other, branchName: 'cloud-work' });
     await getOrchestrator().restore(w.thread.id);
     w.expectMine();
+  });
+
+  /** `git branch -D`: the branch is left only on the remote, where the cloud’s commits are. */
+  const deleteLocal = (project: string, branch = 'cloud-work') => sh(project, 'branch', '-qD', branch);
+  const notWritten = (at: string, w: { pwned: string; read: (at: string, path: string) => string | null }) => {
+    for (const file of ['.claude/settings.json', '.mcp.json', '.husky/post-checkout']) expect(w.read(at, file), file).toBeNull();
+    expect(w.read(at, '.sideboard/settings.toml')).toContain('echo mac-run');
+    expect(existsSync(w.pwned)).toBe(false);
+  };
+
+  it('writes none of the remote’s held files where the local branch is gone and there is no record', async () => {
+    const w = await used();
+    await getOrchestrator().archive(w.thread.id);
+    forget(w);
+    deleteLocal(w.project);
+    await getOrchestrator().restore(w.thread.id);
+    w.expectMine();
+    expect(sh(w.path, 'rev-parse', '--abbrev-ref', 'HEAD', 'HEAD@{upstream}')).toBe('cloud-work\norigin/cloud-work');
+    expect(notes(w.thread.id).join('\n')).toContain('`.claude/hooks/start.sh`');
+  });
+
+  it('nor where the record says nothing was held', async () => {
+    const w = await world();
+    const { thread, path } = await w.workspace('cloud-work');
+    await getOrchestrator().archive(thread.id);
+    sh(w.project, 'fetch', '-q', 'origin');
+    deleteLocal(w.project);
+    await getOrchestrator().restore(thread.id);
+    expect(w.read(path, 'game.txt')).toBe('level 2\n');
+    notWritten(path, w);
+    expect(notes(thread.id).join('\n')).toContain('`.mcp.json`');
+  });
+
+  it('nor files that run by themselves added to the remote after the archive', async () => {
+    const w = await used();
+    await getOrchestrator().archive(w.thread.id);
+    put(w.cloud, '.claude/hooks/later.sh', 'echo later\n', 0o755);
+    put(w.cloud, '.claude/hooks/start.sh', 'echo later\n', 0o755);
+    sh(w.cloud, 'add', '-A');
+    sh(w.cloud, 'commit', '-qm', 'later cloud work');
+    sh(w.cloud, 'push', '-q', 'origin', 'cloud-work');
+    sh(w.project, 'fetch', '-q', 'origin');
+    deleteLocal(w.project);
+    await getOrchestrator().restore(w.thread.id);
+    w.expectMine();
+    expect(w.read(w.path, '.claude/hooks/later.sh')).toBeNull();
+    expect(sh(w.path, 'show', ':.claude/hooks/later.sh')).toBe('echo later');
+  });
+
+  it('makes the branch again from the remote it was on, and refuses where no remote has it', async () => {
+    const w = await world();
+    const { thread, path } = await w.workspace('cloud-work');
+    sh(w.project, 'fetch', '-q', 'origin');
+    sh(w.project, 'remote', 'add', 'fork', sh(w.project, 'remote', 'get-url', 'origin'));
+    sh(w.project, 'update-ref', 'refs/remotes/fork/cloud-work', 'origin/main');
+    sh(w.project, 'config', 'branch.cloud-work.remote', 'fork');
+    sh(w.project, 'config', 'branch.cloud-work.merge', 'refs/heads/cloud-work');
+    await getOrchestrator().archive(thread.id);
+    deleteLocal(w.project);
+    sh(w.project, 'update-ref', '-d', 'refs/remotes/fork/cloud-work');
+    await expect(getOrchestrator().restore(thread.id)).rejects.toThrow('no copy of it from its remote, fork');
+    expect(existsSync(path)).toBe(false);
+    sh(w.project, 'update-ref', 'refs/remotes/fork/cloud-work', 'origin/main');
+    await getOrchestrator().restore(thread.id);
+    expect(w.read(path, 'game.txt')).toBe('level 1\n');
+
+    const only = await w.workspace('never-pushed');
+    await getOrchestrator().archive(only.thread.id);
+    deleteLocal(w.project, 'never-pushed');
+    await expect(getOrchestrator().restore(only.thread.id)).rejects.toThrow('no remote has a copy of it here');
+    expect(existsSync(only.path)).toBe(false);
+  });
+
+  it('writes, and does not hold, what a branch is only behind the default branch on', async () => {
+    const w = await world();
+    const { thread, path } = await w.workspace('behind');
+    put(path, 'mine.txt', 'mine\n');
+    sh(path, 'add', '-A');
+    sh(path, 'commit', '-qm', 'my work');
+    const before = w.read(path, '.sideboard/settings.toml');
+    await getOrchestrator().archive(thread.id);
+    put(w.project, '.sideboard/settings.toml', toml('echo newer', 'echo newer'));
+    put(w.project, '.husky/pre-commit', '#!/bin/sh\n', 0o755);
+    sh(w.project, 'add', '-A');
+    sh(w.project, 'commit', '-qm', 'main moves on');
+    sh(w.project, 'push', '-q', 'origin', 'HEAD:main');
+    forget({ project: w.project, path }, 'behind');
+    await getOrchestrator().restore(thread.id);
+    expect(w.read(path, '.sideboard/settings.toml')).toBe(before);
+    expect(w.read(path, '.husky/pre-commit')).toBeNull();
+    expect(notes(thread.id)).toEqual([]);
+    expect(await heldFilesReminder(path)).toBeFalsy();
+    sh(path, 'merge', '-q', '--no-edit', 'origin/main');
+    expect(w.read(path, '.husky/pre-commit')).toBe('#!/bin/sh\n');
+  });
+
+  it('keeps a branch another chat needs when one is deleted with “delete branch” on', async () => {
+    const w = await world();
+    const { thread, path } = await w.workspace('cloud-work');
+    const second = chatOn({ project: w.project, path });
+    put(path, 'mine.txt', 'not pushed\n');
+    sh(path, 'add', '-A');
+    sh(path, 'commit', '-qm', 'unpushed');
+    const tip = sh(path, 'rev-parse', 'HEAD');
+    await getOrchestrator().archive(second.id);
+    await getOrchestrator().archive(thread.id);
+    await getOrchestrator().purge(second.id, { deleteBranch: true });
+    expect(sh(w.project, 'rev-parse', 'refs/heads/cloud-work')).toBe(tip);
+    await getOrchestrator().restore(thread.id);
+    expect(w.read(path, 'mine.txt')).toBe('not pushed\n');
+    await getOrchestrator().archive(thread.id);
+    await getOrchestrator().purge(thread.id, { deleteBranch: true });
+    expect(sh(w.project, 'branch', '--list', 'cloud-work')).toBe('');
   });
 
   it.each(['Restore', 'the next start'])('makes a half-made folder again on %s', async (how) => {

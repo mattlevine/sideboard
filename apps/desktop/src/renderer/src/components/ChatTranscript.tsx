@@ -22,6 +22,7 @@ import { openWorktreePathLink } from '../lib/reveal-worktree-path';
 import { placePeerNotes } from '../lib/peer-note-lines';
 import { useChatPreview } from '../lib/chat-preview-context';
 import { PeerNoteLine } from './PeerNoteLine';
+import { RestoreNoteLine } from './RestoreNoteLine';
 
 /** Under the person's message when an app card's data went with it. */
 function CardContextNote() {
@@ -139,11 +140,11 @@ export const ChatTranscript = memo(function ChatTranscript({
       panes.push(...extractRightPaneContents(text, parts, prefix));
     };
     (compactedMessages ?? []).forEach((m, i) => {
-      if (m.origin === 'continue') return;
+      if (m.origin) return;
       push(m.text, m.parts, `earlier-${i}`, m.role);
     });
     messages.forEach((m, i) => {
-      if (m.origin === 'continue') return;
+      if (m.origin) return;
       push(m.text, m.parts, `msg-${i}`, m.role);
     });
     if (showStreaming) push(liveOutput, liveParts, 'live', 'agent');
@@ -194,7 +195,7 @@ export const ChatTranscript = memo(function ChatTranscript({
             </button>
           )}
           {revealEarlier &&
-            earlier.map((m, i) => (
+            earlier.map((m, i) => (m.origin === 'restore' ? <RestoreNoteLine key={`earlier-${m.ts}-${i}`} text={m.text} /> : (
               <div
                 key={`earlier-${m.ts}-${i}`}
                 className={`msg ${m.role === 'user' ? 'user' : 'agent'} earlier`}
@@ -230,7 +231,7 @@ export const ChatTranscript = memo(function ChatTranscript({
                   </div>
                 )}
               </div>
-            ))}
+            )))}
         </div>
       )}
       {messages.map((m, i) => {
@@ -238,6 +239,16 @@ export const ChatTranscript = memo(function ChatTranscript({
           <PeerNoteLine key={`note-${n.id}`} note={n} {...peerNoteProps} />
         ));
         if (m.origin === 'continue') return notesAbove ? <Fragment key={`continue-${i}`}>{notesAbove}</Fragment> : null;
+        if (m.origin === 'restore') {
+          return (
+            <Fragment key={`restore-${m.ts}-${i}`}>
+              {notesAbove}
+              <div data-chat-search-key={`msg-${i}`}>
+                <RestoreNoteLine text={m.text} />
+              </div>
+            </Fragment>
+          );
+        }
         const fallbackDuration = fallbackDurations[i];
         const hidePlanProse =
           showPlanCard &&

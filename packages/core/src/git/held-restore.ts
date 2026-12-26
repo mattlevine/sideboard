@@ -23,8 +23,8 @@ import { resolveDefaultBranch } from './worktree.js';
  */
 
 type SavedFile = { path: string } & ({ kind: 'file'; mode: number; data: string } | { kind: 'link'; target: string } | { kind: 'absent' });
-/** `files` is empty when the workspace held nothing; `head` is the commit it was on. */
-type SavedRecord = { head: string; files: SavedFile[] };
+/** `files` is empty when the workspace held nothing; `head` is the commit it was on, `remote` where its branch is. */
+type SavedRecord = { head: string; files: SavedFile[]; remote?: string };
 
 /** Outside the repo and the worktree. */
 const heldDir = () => join(mirrorRoot(), 'held');
@@ -94,6 +94,48 @@ async function readAt(checkout: string, commit: string, paths: string[]): Promis
   );
 }
 
+/** The remote holding this branch's own copy, where git's config still says. It goes when the branch is deleted. */
+async function ownRemote(cwd: string, branch: string): Promise<string | undefined> {
+  const get = async (key: string) => (await quietGit(cwd, ['config', '--get', `branch.${branch}.${key}`])).out.trim();
+  const remote = (await get('pushRemote')) || ((await get('merge')) === `refs/heads/${branch}` ? await get('remote') : '');
+  return remote && remote !== '.' ? remote : undefined;
+}
+
+/**
+ * The branch's commit. A deleted local branch is made again from its remote
+ * copy first: `git worktree add` would do that unasked, and write the copy's
+ * files with nothing held.
+ */
+async function localTip(repoPath: string, branch: string, recorded: string | undefined): Promise<string> {
+  const local = `refs/heads/${branch}`;
+  const there = await commitAt(repoPath, local);
+  if (there) return there;
+  const refuse = (why: string) => new Error(`Not restored: the branch ${branch} is no longer in this repository, and ${why}. Create the branch again, then Restore.`);
+  const having: string[] = [];
+  for (const name of (await git(['remote'], repoPath)).stdout.split('\n').filter(Boolean)) {
+    if (await commitAt(repoPath, `refs/remotes/${name}/${branch}`)) having.push(name);
+  }
+  const wanted = (await ownRemote(repoPath, branch)) ?? recorded;
+  const remote = wanted ? having.find((name) => name === wanted) : having.length === 1 ? having[0] : undefined;
+  if (!remote) {
+    if (wanted) throw refuse(`there is no copy of it from its remote, ${wanted}, here`);
+    throw refuse(having.length ? `more than one remote has it (${having.join(', ')})` : 'no remote has a copy of it here');
+  }
+  await quietGit(repoPath, ['branch', '--track', branch, `refs/remotes/${remote}/${branch}`]);
+  const made = await commitAt(repoPath, local);
+  if (!made) throw refuse(`git could not make it again from the copy on ${remote}`);
+  return made;
+}
+
+/** Of `paths`, those the branch changed itself. The rest are only behind the default branch, as they were where it forked. */
+async function changedByBranch(repoPath: string, base: string, tip: string, paths: string[]): Promise<string[]> {
+  const fork = base === EMPTY_TREE ? { ok: false, out: '' } : await quietGit(repoPath, ['merge-base', base, tip]);
+  if (!fork.ok) return paths;
+  const store = { gitDir: (await inspectCheckout(repoPath)).commonDir };
+  const changed = new Set((await diffTrees(store, fork.out.trim(), tip)).map((c) => c.path));
+  return paths.filter((p) => changed.has(p));
+}
+
 /** The default branch's commit, origin's first. An empty tree where there is none to trust. */
 async function defaultCommit(repoPath: string): Promise<string> {
   const main = await resolveDefaultBranch(repoPath, { network: false });
@@ -106,7 +148,7 @@ export async function saveHeld(repoPath: string, worktree: string, branch: strin
   const held = await heldNow(worktree);
   // With something held, every such file in the commit is saved too: they are this Mac's as they stand.
   const paths = held.length ? [...new Set([...held, ...(await heldBetween(worktree, EMPTY_TREE, head))])] : [];
-  const record: SavedRecord = { head, files: paths.map((path) => read(worktree, path)) };
+  const record: SavedRecord = { head, files: paths.map((path) => read(worktree, path)), remote: await ownRemote(worktree, branch) };
   const saved = `${workspaceSavePath(repoPath, branch, worktree)}.json`;
   mkdirSync(dirname(saved), { recursive: true, mode: 0o700 });
   writeFileSync(`${saved}.tmp`, JSON.stringify(record), { mode: 0o600 });
@@ -190,13 +232,14 @@ export type Restored = {
  */
 export async function addRestoredWorktree(repoPath: string, dest: string, branch: string): Promise<Restored> {
   const record = load(repoPath, branch, dest);
+  const tip = await localTip(repoPath, branch, record?.remote);
   const known = record && (await commitAt(repoPath, record.head));
   const base = known ?? (await defaultCommit(repoPath));
-  const tip = await commitAt(repoPath, `refs/heads/${branch}`);
-  // This Mac's copies, plus, for what has changed since the record (or differs from the default branch), the file as it was there.
+  // This Mac's copies, plus, for what has changed since the record (or what the branch changed, against the default branch), the file as it was there.
   const saved = record?.files ?? [];
   const have = new Set(saved.map((f) => f.path));
-  const changed = tip ? (await heldBetween(repoPath, base, tip)).filter((p) => !have.has(p)) : [];
+  const differ = (await heldBetween(repoPath, base, tip)).filter((p) => !have.has(p));
+  const changed = known ? differ : await changedByBranch(repoPath, base, tip, differ);
   const files = [...saved, ...(await readAt(repoPath, base, changed))];
   const restored: Restored = { held: [], fromDefault: !known, asStored: {} };
   if (!files.length) {

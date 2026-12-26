@@ -41,7 +41,7 @@ export function isPlanAwaitingApproval(opts: {
 
   for (let i = opts.messages.length - 1; i >= 0; i--) {
     const m = opts.messages[i]!;
-    if (m.role !== 'agent') continue;
+    if (m.role !== 'agent' || m.origin) continue;
     if (partsIncludePresentPlan(m.parts)) return true;
     if (partsIncludeExitPlanMode(m.parts)) return true;
     // Fallback: long agent reply after planning often is the plan itself.
@@ -61,14 +61,14 @@ export function latestPlanText(
 ): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (m.role !== 'agent') continue;
+    if (m.role !== 'agent' || m.origin) continue;
     const fromTool = extractPresentedPlan(m.parts);
     if (fromTool?.content) return fromTool.content;
   }
   if (fileContent?.trim()) return fileContent.trim();
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (m.role === 'agent' && m.text?.trim()) return m.text.trim();
+    if (m.role === 'agent' && !m.origin && m.text?.trim()) return m.text.trim();
   }
   return '';
 }
@@ -79,7 +79,7 @@ export function latestPresentedPlan(
 ): PresentedPlan | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (m.role !== 'agent') continue;
+    if (m.role !== 'agent' || m.origin) continue;
     const resolved = resolvePlanMarkdown({
       parts: m.parts,
       text: m.text,
