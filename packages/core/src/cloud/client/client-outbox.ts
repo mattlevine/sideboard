@@ -173,7 +173,7 @@ export async function sendOp(client: OutboxClient, item: OutboxOp, timeoutMs = 1
   // A push the host may already have applied is unknown, not stale, until the host says (third review of #600).
   if (!payload && item.op.kind === 'push' && item.transmitted) throw new QueuedError(item.op.opId, PUSH_UNSETTLED);
   if (!payload) return finish(client, item, 'stale', 'changed since you approved');
-  if (held.size > 0 && (payload.items as unknown[]).length === 0) return finish(client, item, 'stale', 'it stays on this Mac (private address, or its name did not resolve)');
+  if (held.size > 0 && (payload.items as unknown[]).length === 0) return finish(client, item, 'stale', 'it stays on this Mac');
   const fp = opFingerprint({ kind: item.op.kind, target: item.op.target, principal: item.op.principal, payload });
   item.transmitted = true;
   item.firstSentAt ??= client.now();

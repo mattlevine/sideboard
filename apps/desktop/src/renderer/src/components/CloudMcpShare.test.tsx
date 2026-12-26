@@ -1,0 +1,92 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { MacCloudStatus, McpServerRecord, McpShare } from '@sideboard-ai/core';
+import { CloudMcpShareLine, NeedsYouCloudMcp } from './CloudMcpShare';
+
+// MCP servers are shared with the cloud unless marked This Mac only (self-hosted-cloud.md §23, M2).
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const server = (id: string, extra: Partial<McpServerRecord> = {}) =>
+  ({ id, name: id, enabled: true, transport: 'http', ...extra }) as McpServerRecord;
+
+const servers = vi.hoisted(() => ({ list: [] as unknown[] }));
+vi.mock('../lib/mcp-servers-status', () => ({ useMcpServers: () => servers.list }));
+
+const status = (notice: boolean, shares: Record<string, McpShare>): MacCloudStatus =>
+  ({ view: { kind: 'none' }, mcpShare: { notice, servers: shares } }) as unknown as MacCloudStatus;
+
+let container: HTMLElement;
+let root: Root;
+const calls = {
+  setMcpServerMacOnly: vi.fn(async () => undefined),
+  shareCloudMcp: vi.fn(async () => undefined),
+  skipCloudMcpSignIn: vi.fn(async () => undefined),
+  ackCloudMcpNotice: vi.fn(async () => undefined),
+};
+beforeEach(() => {
+  for (const call of Object.values(calls)) call.mockClear();
+  (window as unknown as { sideboard: unknown }).sideboard = calls;
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+const click = (label: string) => {
+  const button = [...container.querySelectorAll('button')].find((b) => b.textContent === label);
+  act(() => button?.click());
+};
+
+describe('CloudMcpShareLine', () => {
+  it('marks a server This Mac only, and unmarks it', () => {
+    act(() => root.render(createElement(CloudMcpShareLine, { server: server('a'), share: { state: 'shared' } })));
+    expect(container.textContent).toContain('Shared with your cloud');
+    expect(container.textContent).toContain('This Mac only');
+    act(() => container.querySelector('input')?.click());
+    expect(calls.setMcpServerMacOnly).toHaveBeenLastCalledWith('a', true);
+
+    act(() => root.render(createElement(CloudMcpShareLine, { server: server('a', { macOnly: true }), share: { state: 'mac-only' } })));
+    act(() => container.querySelector('input')?.click());
+    expect(calls.setMcpServerMacOnly).toHaveBeenLastCalledWith('a', false);
+  });
+
+  it('offers no switch for a server that cannot move, and says why', () => {
+    const share: McpShare = { state: 'mac-only', fixed: true, reason: 'it runs on this Mac' };
+    act(() => root.render(createElement(CloudMcpShareLine, { server: server('a'), share })));
+    expect(container.textContent).toContain('This Mac only · it runs on this Mac');
+    expect(container.querySelector('input')).toBeNull();
+  });
+
+  it('offers Share for one not sent, and Skip while the browser is waited on', () => {
+    act(() => root.render(createElement(CloudMcpShareLine, { server: server('a'), share: { state: 'not-shared' } })));
+    click('Share');
+    expect(calls.shareCloudMcp).toHaveBeenCalledWith('a');
+    act(() => root.render(createElement(CloudMcpShareLine, { server: server('a'), share: { state: 'signing-in' } })));
+    click('Skip');
+    expect(calls.skipCloudMcpSignIn).toHaveBeenCalledWith('a');
+  });
+});
+
+describe('NeedsYouCloudMcp', () => {
+  it('tells the person once that servers are shared, until Got it', () => {
+    servers.list = [server('a'), server('b', { enabled: false })];
+    act(() => root.render(createElement(NeedsYouCloudMcp, { status: status(true, { a: { state: 'shared' } }) })));
+    expect(container.textContent).toContain('Your MCP servers are shared with your cloud');
+    expect(container.querySelectorAll('code')).toHaveLength(1);
+    click('Got it');
+    expect(calls.ackCloudMcpNotice).toHaveBeenCalled();
+    act(() => root.render(createElement(NeedsYouCloudMcp, { status: status(false, { a: { state: 'shared' } }) })));
+    expect(container.textContent).toBe('');
+  });
+
+  it('shows a sign-in that is waiting on the browser', () => {
+    servers.list = [server('a'), server('b')];
+    act(() => root.render(createElement(NeedsYouCloudMcp, { status: status(false, { a: { state: 'signing-in' }, b: { state: 'shared' } }) })));
+    expect(container.textContent).toContain('Signing in for your cloud');
+    expect([...container.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['a']);
+  });
+});

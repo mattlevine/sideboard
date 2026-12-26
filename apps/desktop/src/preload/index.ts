@@ -147,6 +147,7 @@ const api: IpcApi = {
   listMcpServers: () => ipcRenderer.invoke('listMcpServers'),
   saveMcpServer: (input) => ipcRenderer.invoke('saveMcpServer', input),
   setMcpServerEnabled: (id, enabled) => ipcRenderer.invoke('setMcpServerEnabled', id, enabled),
+  setMcpServerMacOnly: (id, macOnly) => ipcRenderer.invoke('setMcpServerMacOnly', id, macOnly),
   removeMcpServer: (id) => ipcRenderer.invoke('removeMcpServer', id),
   testMcpServer: (id) => ipcRenderer.invoke('testMcpServer', id),
   connectMcpServer: (id) => ipcRenderer.invoke('connectMcpServer', id),

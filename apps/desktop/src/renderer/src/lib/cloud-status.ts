@@ -86,7 +86,9 @@ export function visibleNotices(notices: readonly CloudNotice[], hidden: readonly
  * by every cloud card kind, so none hides behind "Nothing needs you".
  */
 export function cloudHasRows(status: MacCloudStatus | null, hidden: readonly string[] = []): boolean {
-  return cloudNeedsYou(status) || visibleNotices(status?.notices ?? [], hidden).length > 0;
+  const mcp = status?.mcpShare;
+  const sharing = Boolean(mcp?.notice) || Object.values(mcp?.servers ?? {}).some((s) => s.state === 'signing-in');
+  return cloudNeedsYou(status) || sharing || visibleNotices(status?.notices ?? [], hidden).length > 0;
 }
 
 type CloudBoardRow = { asks: Record<string, { resolvedBy: string | null }>; waitingNotes?: readonly unknown[]; upgrade?: boolean };

@@ -5,18 +5,20 @@ import { NeedsYouCloudAsks } from './NeedsYouCloudAsks';
 import { NeedsYouCloudNotices } from './NeedsYouCloudNotices';
 import { NeedsYouCloudQueued } from './NeedsYouCloudQueued';
 import { NeedsYouCloudAssistants } from './NeedsYouCloudAssistants';
+import { CloudMcpApprovalList, NeedsYouCloudMcp } from './CloudMcpShare';
 
 /**
  * "Approve your cloud host" above the Needs you inbox
  * (docs/system/self-hosted-cloud.md §2.3, §6.2). Approve exists only when the
  * key that came through the relay equals, byte for byte, the key `deploy` read
  * through Fly exec; the codes are shown so a person can see a substitution.
- * The sheet lists Settings → Environment keys by project, all off by default.
+ * The sheet lists Settings → Environment keys by project, all off by default,
+ * and MCP servers, shared unless marked This Mac only (§23, CloudMcpShare).
  * Each chosen key is shared with this Mac unless the person marks it
  * cloud-only (a separate key used only in the cloud); while cloud workspaces
  * are in preview, only cloud-only keys reach a workspace (§2.5). The plan-terms
  * note is T7 (§8): API keys only in the cloud, and separate spend-capped ones.
- * An MCP server (S3) has no cloud-only mark: its credentials stay on the cloud
+ * An MCP server has no cloud-only mark: its credentials stay on the cloud
  * host and never reach a workspace. Nor does a key that a Sprites stack keeps
  * as a Connector (Anthropic, OpenAI; §21.23): it never reaches a workspace either. Above it, any `mcp-write` asks from cloud
  * workspaces (NeedsYouCloudAsks).
@@ -28,6 +30,7 @@ export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
       <NeedsYouCloudQueued queued={status?.queued ?? []} />
       <NeedsYouCloudNotices notices={status?.notices ?? []} />
       <NeedsYouCloudAssistants consents={status?.consents ?? []} writeAsks={status?.writeAsks ?? []} />
+      <NeedsYouCloudMcp status={status} />
       <CloudApproval status={status} />
     </>
   );
@@ -44,7 +47,7 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
     if (view?.kind !== 'approve') return;
     void window.sideboard.listCloudCandidates?.().then(setCandidates);
   }, [view?.kind]);
-  if (!view || (view.kind !== 'approve' && view.kind !== 'mismatch')) return null;
+  if (!status || !view || (view.kind !== 'approve' && view.kind !== 'mismatch')) return null;
   if (view.kind === 'mismatch') {
     return (
       <section className="needs-you-connectors" aria-label="Your cloud host">
@@ -90,22 +93,20 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
             Code <span className="connector-code">{view.code}</span> · deploy printed{' '}
             <span className="connector-code">{view.execCode}</span>
           </div>
-          {candidates.length > 0 ? (
+          <CloudMcpApprovalList status={status} />
+          {candidates.some((c) => c.kind !== 'mcp') ? (
             <div className="cloud-approve-items">
               <div className="settings-hint">Also in my cloud (off until you check it):</div>
-              {candidates.filter((c) => !c.leftOut).map((c) => (
+              {candidates.filter((c) => !c.leftOut && c.kind !== 'mcp').map((c) => (
                 <div key={c.id} className="cloud-approve-row">
                   <label className="cloud-approve-item">
                     <input type="checkbox" checked={chosen.has(c.id)} disabled={busy} onChange={() => toggle(c.id)} />
-                    <span>{c.kind === 'mcp' ? `${c.key} (MCP server)` : c.key}</span>
-                    <span className="settings-hint">
-                      {c.project ? c.project.split('/').pop() : 'All projects'}
-                      {c.signIn ? ' · signs in again for your cloud' : ''}
-                    </span>
+                    <span>{c.key}</span>
+                    <span className="settings-hint">{c.project ? c.project.split('/').pop() : 'All projects'}</span>
                   </label>
                   {chosen.has(c.id) && c.connector ? (
                     <div className="cloud-approve-item cloud-approve-only settings-hint">Kept by Sprites as a Connector: a workspace gets a placeholder, never the key</div>
-                  ) : chosen.has(c.id) && c.kind !== 'mcp' ? (
+                  ) : chosen.has(c.id) ? (
                     <label className="cloud-approve-item cloud-approve-only">
                       <input type="checkbox" checked={cloudOnly.has(c.id)} disabled={busy} onChange={() => flip(setCloudOnly, c.id)} />
                       <span>Cloud-only key</span>
@@ -114,9 +115,9 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
                   ) : null}
                 </div>
               ))}
-              {candidates.some((c) => c.leftOut) ? (
+              {candidates.some((c) => c.leftOut && c.kind !== 'mcp') ? (
                 <div className="settings-hint">
-                  Left out, because GitHub, Fly and Sprites tokens never go to the cloud: {candidates.filter((c) => c.leftOut).map((c) => c.key).join(', ')}
+                  Left out, because GitHub, Fly and Sprites tokens never go to the cloud: {candidates.filter((c) => c.leftOut && c.kind !== 'mcp').map((c) => c.key).join(', ')}
                 </div>
               ) : null}
             </div>

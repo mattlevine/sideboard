@@ -61,6 +61,8 @@ export interface McpServerRecord {
   status?: McpServerTestStatus;
   /** Remote only: Connect's sign-in. */
   oauth?: McpServerOAuthState;
+  /** "This Mac only": never taken to the person's cloud (self-hosted-cloud.md §23.1). Absent: shared. */
+  macOnly?: boolean;
 }
 
 /** A server ready to launch: values filled from the vault. */
@@ -176,6 +178,7 @@ function normalizeRecord(raw: unknown): McpServerRecord | null {
     name: r.name,
     enabled: r.enabled !== false,
     scope,
+    ...(r.macOnly === true ? { macOnly: true } : {}),
     ...(typeof r.secretsVersion === 'string' && /^[a-f0-9]{1,32}$/.test(r.secretsVersion)
       ? { secretsVersion: r.secretsVersion }
       : {}),
@@ -338,7 +341,7 @@ export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
   const vault = readVault();
   const stored = previous ? vault[vaultKey(previous)] : undefined;
   // An edit that does not name `enabled` keeps the persisted switch.
-  const base = { id, name, enabled: input.enabled ?? previous?.enabled ?? true, scope };
+  const base = { id, name, enabled: input.enabled ?? previous?.enabled ?? true, scope, ...(previous?.macOnly ? { macOnly: true } : {}) };
   let record: McpServerRecord;
   let secrets: VaultEntry;
   if (input.transport === 'stdio') {
@@ -381,7 +384,7 @@ export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
   }
   // Keep the last test result only when nothing that changes the launch moved.
   const launch = (r: McpServerRecord) =>
-    JSON.stringify({ ...r, status: undefined, enabled: true, secretsVersion: undefined, oauth: undefined });
+    JSON.stringify({ ...r, status: undefined, enabled: true, secretsVersion: undefined, oauth: undefined, macOnly: undefined });
   if (previous?.status && sameSecrets && launch(previous) === launch(record)) {
     record.status = previous.status;
   }
@@ -396,13 +399,17 @@ export function setMcpServerEnabled(id: string, enabled: boolean): McpServerReco
   return writeMcpServers(listMcpServers().map((s) => (s.id === id ? { ...s, enabled } : s)));
 }
 
+export function setMcpServerMacOnly(id: string, macOnly: boolean): McpServerRecord[] {
+  return writeMcpServers(listMcpServers().map((s) => (s.id === id ? { ...s, macOnly: macOnly || undefined } : s)));
+}
+
 /**
  * What a Test exercised: every launch field and vault value, not `enabled` or
  * the last status. A hash, so the vault values never leave this function.
  */
 export function mcpServerFingerprint(server: McpServerRecord, vault?: Vault): string {
   // A token refresh during a Test does not make its result stale.
-  const { status: _status, enabled: _enabled, oauth: _oauth, ...launch } = server;
+  const { status: _status, enabled: _enabled, oauth: _oauth, macOnly: _macOnly, ...launch } = server;
   const secrets = hasKeys(server) ? (vault ?? readVault())[vaultKey(server)] ?? {} : {};
   return createHash('sha256').update(JSON.stringify([launch, secrets])).digest('hex');
 }

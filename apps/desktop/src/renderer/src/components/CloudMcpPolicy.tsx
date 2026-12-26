@@ -183,7 +183,7 @@ export function CloudMcpPolicyPanel({
       <p className="settings-hint">
         What cloud workspaces may call. A tool that changes data waits for your Allow in Needs you, unless its project allows it.
       </p>
-      {view.servers.length === 0 ? <p className="settings-hint">None yet. Add one with Also in my cloud.</p> : null}
+      {view.servers.length === 0 ? <p className="settings-hint">None yet. Servers under Connectors are shared unless marked This Mac only.</p> : null}
       {view.servers.map((server) => (
         <div key={server.id} className="cloud-mcp-server">
           <div className="settings-toggle-row">

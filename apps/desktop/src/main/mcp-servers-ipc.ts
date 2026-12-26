@@ -12,6 +12,7 @@ import {
   testMcpServer,
   type McpServerInput,
 } from '@sideboard-ai/core';
+import { setCloudMcpMacOnly, shareConnectedMcpServer, shareEnabledMcpServer } from './cloud-client';
 
 /**
  * Settings → Connectors → MCP servers. Replies never carry env / header values
@@ -22,9 +23,15 @@ import {
 export function registerMcpServersIpc(): void {
   ipcMain.handle('listMcpServers', () => listMcpServers());
   ipcMain.handle('saveMcpServer', (_e, input: McpServerInput) => saveMcpServer(input));
-  ipcMain.handle('setMcpServerEnabled', (_e, id: string, enabled: boolean) =>
-    setMcpServerEnabled(id, enabled === true),
-  );
+  ipcMain.handle('setMcpServerEnabled', (_e, id: string, enabled: boolean) => {
+    const servers = setMcpServerEnabled(id, enabled === true);
+    if (enabled === true) shareEnabledMcpServer(id);
+    return servers;
+  });
+  ipcMain.handle('setMcpServerMacOnly', (_e, id: string, macOnly: boolean) => {
+    setCloudMcpMacOnly(id, macOnly === true);
+    return listMcpServers();
+  });
   ipcMain.handle('removeMcpServer', (_e, id: string) => removeMcpServer(id));
   ipcMain.handle('testMcpServer', (_e, id: string) => testMcpServer(id));
 
@@ -34,7 +41,9 @@ export function registerMcpServersIpc(): void {
     const ac = new AbortController();
     signIns.set(id, ac);
     try {
-      return await connectMcpServer(id, { openUrl: (url) => shell.openExternal(url), signal: ac.signal });
+      const servers = await connectMcpServer(id, { openUrl: (url) => shell.openExternal(url), signal: ac.signal });
+      shareConnectedMcpServer(id);
+      return servers;
     } catch (err) {
       if (err instanceof McpOAuthCancelledError) throw new Error('Sign-in cancelled');
       throw err;

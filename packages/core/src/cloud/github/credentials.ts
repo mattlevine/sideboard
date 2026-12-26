@@ -79,27 +79,31 @@ export const WITHHELD_CREDENTIAL_REASON = 'GitHub, Fly and Sprites tokens are ne
  * would reach every repo, and merge without asking: the cloud does not use it
  * (agents use `git` and `gh` through the host's proxy instead).
  */
-export function githubMcpReason(value: { url: string; headers?: Record<string, string> }): string | null {
+type McpCarried = { url: string; headers?: Record<string, string>; grant?: { accessToken: string; refreshToken?: string } };
+/** Everything of a server that would be sent: its URL, header values and the cloud's own sign-in. */
+const carried = (v: McpCarried): string[] => [v.url, ...Object.values(v.headers ?? {}), v.grant?.accessToken ?? '', v.grant?.refreshToken ?? ''];
+
+export function githubMcpReason(value: McpCarried): string | null {
   let host = '';
   try {
     host = new URL(value.url).hostname.toLowerCase();
   } catch {
     return null;
   }
-  const github = isGithubHost(host) || [value.url, ...Object.values(value.headers ?? {})].some(carriesGithubToken);
+  const github = isGithubHost(host) || carried(value).some(carriesGithubToken);
   return github ? 'it acts on GitHub with your own sign-in, which the cloud does not use: agents reach GitHub through your GitHub App' : null;
 }
 
 /**
- * A Fly or Sprites token in a remote MCP server's URL or headers: the server
+ * A Fly or Sprites token in a remote MCP server's URL, headers or sign-in: the server
  * would be reached with a token for the stack's own org, so it is not taken to the cloud.
  */
-export function flyMcpReason(value: { url: string; headers?: Record<string, string> }): string | null {
-  return [value.url, ...Object.values(value.headers ?? {})].some(carriesFlyToken) ? 'it carries a Fly or Sprites token, which never goes to the cloud' : null;
+export function flyMcpReason(value: McpCarried): string | null {
+  return carried(value).some(carriesFlyToken) ? 'it carries a Fly or Sprites token, which never goes to the cloud' : null;
 }
 
 /** Why a remote MCP server stays out of the cloud for what it carries: a GitHub, Fly or Sprites token. */
-export const withheldMcpReason = (value: { url: string; headers?: Record<string, string> }): string | null => githubMcpReason(value) ?? flyMcpReason(value);
+export const withheldMcpReason = (value: McpCarried): string | null => githubMcpReason(value) ?? flyMcpReason(value);
 
 /** Every launch gets its placeholder under the names `gh`, git's helper and most tools read. */
 const LAUNCH_NAMES = ['GH_TOKEN', 'GITHUB_TOKEN'];
