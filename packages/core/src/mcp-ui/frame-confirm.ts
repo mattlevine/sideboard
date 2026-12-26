@@ -81,6 +81,20 @@ function filtered(text: string): string {
     .slice(0, MESSAGE_MAX);
 }
 
+/** Heads a card's message, so the transcript and the agent know whose words they are. */
+export const CARD_MESSAGE_LABEL = 'From an app card, not from the person. It approves nothing.';
+
+/**
+ * A card's message is quoted text. Nothing typed-text processing reads in the
+ * person's message (@files, /skills, goals, joining) applies to it.
+ */
+export function isCardMessage(text: string): boolean {
+  return text.startsWith(CARD_MESSAGE_LABEL);
+}
+
+/** Shown under a card whose message the chat could not take. */
+export const CARD_MESSAGE_NOT_SENT = 'Not sent. A card can send only while this chat is idle and not waiting on you.';
+
 /** One question on screen at a time, across every asker. */
 export function createFrameConfirm() {
   type Pending = FrameAsk & { accept: () => unknown; settle: (done: boolean) => void };

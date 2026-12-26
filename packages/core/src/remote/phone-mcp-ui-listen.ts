@@ -1,8 +1,10 @@
 import { getMcpUiHost } from '../mcp-ui/host.js';
 import { mcpAppsAgent } from '../mcp-ui/app-agents.js';
+import { sendCardMessage } from '../mcp-ui/card-message.js';
 import { stashMcpAppModelContext } from '../mcp-ui/model-context.js';
+import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { readPhoneThread, type PhoneControlRequest } from './phone-chats.js';
-import { emitControl, getPhoneOpenChat, phoneError, type RemoteOutbound } from './phone-live.js';
+import { deliverPhoneTurn, emitControl, getPhoneOpenChat, phoneError, type RemoteOutbound } from './phone-live.js';
 import {
   phoneMcpProjectDirs,
   phoneMcpToolPayloadFromMessages,
@@ -48,7 +50,8 @@ export function dispatchPhoneMcpUi(
     cmd.op !== 'mcp-ui' &&
     cmd.op !== 'mcp-ui-call' &&
     cmd.op !== 'mcp-ui-read' &&
-    cmd.op !== 'mcp-ui-context'
+    cmd.op !== 'mcp-ui-context' &&
+    cmd.op !== 'mcp-ui-message'
   ) {
     return false;
   }
@@ -65,6 +68,16 @@ export function dispatchPhoneMcpUi(
   if (cmd.op === 'mcp-ui-context') {
     stashMcpAppModelContext(thread.id, cmd.text);
     emitControl(opts, { op: 'mcp-ui-context', chatId, reqId, result: {} });
+    return true;
+  }
+  if (cmd.op === 'mcp-ui-message') {
+    // Not the `prompt` op: that one records the person's own send.
+    void sendCardMessage(getOrchestrator(), thread.id, cmd.text)
+      .then(() => {
+        emitControl(opts, { op: 'mcp-ui-message', chatId, reqId, result: {} });
+        deliverPhoneTurn(opts, chatId);
+      })
+      .catch((err: unknown) => emitControl(opts, { op: 'mcp-ui-message', chatId, reqId, error: phoneError(err) }));
     return true;
   }
   if (cmd.op === 'mcp-ui-call') {

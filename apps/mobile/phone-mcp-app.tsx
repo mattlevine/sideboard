@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Dimensions, Linking, View } from 'react-native';
+import { Dimensions, Linking, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
 import {
   askPhoneMcp,
@@ -19,7 +19,8 @@ export type PhoneMcpUiControl =
   | { op: 'mcp-ui'; chatId: string; reqId: string; view?: unknown }
   | { op: 'mcp-ui-call'; chatId: string; reqId: string; result?: unknown; error?: string }
   | { op: 'mcp-ui-read'; chatId: string; reqId: string; result?: unknown; error?: string }
-  | { op: 'mcp-ui-context'; chatId: string; reqId: string; result?: unknown; error?: string };
+  | { op: 'mcp-ui-context'; chatId: string; reqId: string; result?: unknown; error?: string }
+  | { op: 'mcp-ui-message'; chatId: string; reqId: string; result?: unknown; error?: string };
 
 type Reply = {
   op?: string;
@@ -91,6 +92,7 @@ function PhoneMcpApp({
   const webRef = useRef<WebView>(null);
   const [html, setHtml] = useState<string | null>(null);
   const [height, setHeight] = useState(280);
+  const [notice, setNotice] = useState('');
   const serverRef = useRef('');
   // Signs this card's shell messages, and names it to the confirm sheet.
   const [owner] = useState(() => ({ key: Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) }));
@@ -128,30 +130,34 @@ function PhoneMcpApp({
   const source = useMemo(() => (html ? phoneMcpShellSource(html) : null), [html]);
   if (!source) return null;
   return (
-    <View style={[styles.mcpCard, { height }]}>
-      <WebView
-        ref={webRef}
-        // '*' so every URL reaches the check below; an unlisted one would be opened for us.
-        originWhitelist={['*']}
-        onShouldStartLoadWithRequest={({ url }) => phoneMcpShellMayLoad(url)}
-        // Android: a new window then goes through the same check.
-        setSupportMultipleWindows={false}
-        source={source}
-        scrollEnabled={false}
-        onMessage={(event) => {
-          void onPhoneMcpGuest(event.nativeEvent.data, {
-            owner,
-            tool: app.tool,
-            chatId,
-            send,
-            server: serverRef.current,
-            webRef,
-            setHeight,
-          });
-        }}
-      />
-      <PhoneFrameConfirm source={owner} />
-    </View>
+    <>
+      <View style={[styles.mcpCard, { height }]}>
+        <WebView
+          ref={webRef}
+          // '*' so every URL reaches the check below; an unlisted one would be opened for us.
+          originWhitelist={['*']}
+          onShouldStartLoadWithRequest={({ url }) => phoneMcpShellMayLoad(url)}
+          // Android: a new window then goes through the same check.
+          setSupportMultipleWindows={false}
+          source={source}
+          scrollEnabled={false}
+          onMessage={(event) => {
+            void onPhoneMcpGuest(event.nativeEvent.data, {
+              owner,
+              tool: app.tool,
+              chatId,
+              send,
+              server: serverRef.current,
+              webRef,
+              setHeight,
+              setNotice,
+            });
+          }}
+        />
+        <PhoneFrameConfirm source={owner} />
+      </View>
+      {notice ? <Text style={styles.hint}>{notice}</Text> : null}
+    </>
   );
 }
 
@@ -166,6 +172,8 @@ export async function onPhoneMcpGuest(
     server: string;
     webRef: { current: WebView | null };
     setHeight: (next: (current: number) => number) => void;
+    /** Why the card's last message did not go, or '' once one has. */
+    setNotice: (text: string) => void;
   },
 ) {
   let msg: {
@@ -209,9 +217,14 @@ export async function onPhoneMcpGuest(
     const text = shownMessageText(msg.text);
     if (!text || msg.tapped !== true) return answer(false, 'Message sending denied');
     const from = frameAsker('app card', ctx.tool);
-    const sent = await phoneAsks.ask({ kind: 'message', text }, from, ctx.owner, () =>
-      ctx.send({ op: 'prompt', chatId: ctx.chatId, text }),
-    );
+    // Its own op: the Mac records `prompt` as the person's send.
+    const sent = await phoneAsks.ask({ kind: 'message', text }, from, ctx.owner, async () => {
+      const reqId = nextPhoneMcpReqId();
+      const reply = await ask(ctx.send, { op: 'mcp-ui-message', chatId: ctx.chatId, reqId, text });
+      const { error } = rpcAnswer(reply);
+      ctx.setNotice(error ?? '');
+      if (error) throw new Error(error);
+    });
     return answer(sent, 'Message sending denied');
   }
   if (msg.kind === 'context' && msg.id != null) {
