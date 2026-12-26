@@ -49,7 +49,7 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
       // An MCP server never reaches a machine: the broker refuses it on the next request and aborts its streams (S3).
       const onMachines = gone.filter((i) => i.kind !== 'mcp');
       // A sign-in ends only its own harness's launches.
-      if (onMachines.length > 0) host.workspaceHooks?.revoked(onMachines.map((i) => ({ project: i.project, name: i.name, ...(i.kind === 'sign-in' && i.harness ? { harness: i.harness } : {}) })));
+      if (onMachines.length > 0) host.workspaceHooks?.revoked(onMachines.map((i) => ({ project: i.project, name: i.name, secret: `${i.id}@${i.version}`, ...(i.kind === 'sign-in' && i.harness ? { harness: i.harness } : {}) })));
     }
   }
   // Sprites connector keys (§21.23): not in the vault, so a newly revoked one ends its project's running launches here,
@@ -58,7 +58,7 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
     const before = new Set(prior.revoked);
     const goneConnectors = host.connectorItems.filter((c) => revoked.has(`${c.id}@1`) && !before.has(`${c.id}@1`));
     for (const c of goneConnectors) host.audit('secret-revoked', { id: c.id, name: c.name, project: c.project, version: 1 });
-    if (goneConnectors.length > 0) host.workspaceHooks?.revoked(goneConnectors.map((c) => ({ project: c.project, name: c.name })));
+    if (goneConnectors.length > 0) host.workspaceHooks?.revoked(goneConnectors.map((c) => ({ project: c.project, name: c.name, secret: `${c.id}@1` })));
   }
   // F2: running workspaces learn of a device added or removed at once.
   if (!host.locked && !opts.boot) host.sendDevices();

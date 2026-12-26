@@ -77,7 +77,7 @@ The token goes to your cloud host, which keeps it in its encrypted vault and giv
 
 **Without it, no Claude turn starts,** and **Needs you** asks for it. An API key does not stand in. If Claude rejects the token, the turn fails and Needs you asks for a new one.
 
-**Revoke** (the same card) removes it from your cloud host and ends running Claude agents. Then also sign it out at claude.ai → Settings → Account. Whether that stops a copy already sent has not been tested.
+**Revoke** (the same card) removes it from your cloud host and ends running Claude agents. A workspace that does not confirm within 30 seconds is stopped, and the result says so. Then also sign it out at claude.ai → Settings → Account. Whether that stops a copy already sent has not been tested.
 
 **What to weigh.** An agent in a cloud workspace can read this token, as it can read your sign-in on your Mac. With [the web open](#open-web-access), a planted instruction could send it anywhere. It can only run models on your plan, and it lasts a year. Several agents running unattended may not count as ordinary use of your plan.
 

@@ -42,6 +42,7 @@ export const closePhoneCloud = cloud.close;
 export const forgetPhoneCloud = cloud.forgetPairings;
 export const listPhoneCloudSecrets = cloud.secrets;
 export const revokeFromPhone = cloud.revoke;
+export const revokeNoteFromPhone = cloud.revokeNote;
 export const lockFromPhone = cloud.lock;
 export const savedCloudChat = cloud.savedChat;
 export const readCloudChat = cloud.readChat;

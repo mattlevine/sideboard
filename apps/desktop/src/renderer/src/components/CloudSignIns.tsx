@@ -58,11 +58,13 @@ export function CloudSignIns() {
     setBusy(true);
     void window.sideboard
       .revokeCloudSignIn('claude', claude.version!)
-      .then((state) =>
-        setMessage(
-          `${state === 'revoked-on-host' ? 'Removed from your cloud host.' : 'Recorded. Your cloud host removes it when it is back.'} Also sign it out at claude.ai → Settings → Account.`,
-        ),
-      )
+      .then((state) => {
+        const done = state === 'revoked-on-host' ? 'Removed from your cloud host.' : 'Recorded. Your cloud host removes it when it is back.';
+        const after = 'Also sign it out at claude.ai → Settings → Account.';
+        setMessage(`${done} ${after}`);
+        // A workspace that does not answer is stopped after half a minute: the result says so when it is known.
+        if (state === 'revoked-on-host') void window.sideboard.getCloudRevokeNote?.('signin:claude', claude.version!).then((note) => note && setMessage(`${done} ${note} ${after}`));
+      })
       .finally(() => {
         setBusy(false);
         reload();

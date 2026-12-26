@@ -49,6 +49,8 @@ export interface RemoteAccountIpc {
   /** Confirm pushed keys are cloud-only (§2.5): until then preview withholds them from workspace launches. */
   confirmCloudOnly(ids: string[]): Promise<string[]>;
   revokeCloudSecret(id: string, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
+  /** After a revoke the host has: what to add about workspaces stopped for not answering; '' when all answered. */
+  getCloudRevokeNote(id: string, version: number): Promise<string>;
   /** Settings → Cloud (read-only). Null when there is no stack.toml. */
   getCloudStack(): Promise<CloudStackView | null>;
   /** F12: Settings → Cloud → Your chats. Null with no approved cloud host. */

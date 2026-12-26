@@ -32,7 +32,7 @@ export type WorkspaceRow = MachineRecord & {
   bootKey?: string | null;
   lastActivity: number | null;
   /** A revoke or Lock whose kill this machine has not said it ran (owed-kill.ts). */
-  killOwed?: { id: string; reason: string } | null;
+  killOwed?: { id: string; reason: string; secrets: string[] } | null;
   /** S2d: archive requested; the hash of the chat record last served to a device (pool-archive.ts). */
   archiving?: { at: number; servedHash: string | null };
 };
