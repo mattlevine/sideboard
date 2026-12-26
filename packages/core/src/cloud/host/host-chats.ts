@@ -2,6 +2,7 @@ import type { AppMessage } from '../channel.js';
 import type { CloudChatPage } from '../queued-wire.js';
 import type { TranscriptPage } from '../workspace/transcript-page.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { dropFirstMessage } from './first-message.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
 import type { HostWorkspaces } from './host-workspaces.js';
@@ -18,6 +19,12 @@ const served = new WeakMap<CloudHost, HostWorkspaces>();
 
 export function serveChats(workspaces: HostWorkspaces): void {
   served.set(workspaces.host, workspaces);
+}
+
+/** The person has read that a first message was not delivered (C11). */
+export function dismissUnsent(host: CloudHost, workspaceId: string): void {
+  const workspaces = served.get(host);
+  if (workspaces) dropFirstMessage(host, workspaceId, (id, body) => workspaces.journalRow(id, body));
 }
 
 const dirOf = (workspaceId: string) => `w/${hashName(workspaceId)}`;
@@ -53,6 +60,8 @@ export function noteChatEvent(workspaces: HostWorkspaces, workspaceId: string, k
   const chatId = typeof body.chatId === 'string' ? body.chatId : '';
   if (kind === 'archived' && !chatId && body.final === true) mirrorState(workspaces.host).mirror.files.remove(dirOf(workspaceId));
   if (!chatId) return;
+  // The workspace took a message for this chat: the first one is not waiting, or lost, any more.
+  if (kind === 'send') dropFirstMessage(workspaces.host, workspaceId, (id, row) => workspaces.journalRow(id, row), chatId);
   if (kind === 'archived') mirrorState(workspaces.host).mirror.files.remove(fileOf(workspaceId, chatId));
   else if (kind === 'turn' && body.state !== 'running' && body.state !== 'stopping') {
     void cloudChatPage(workspaces, workspaceId, chatId).catch((err) => workspaces.host.say(`chat copy failed: ${err instanceof Error ? err.name : 'error'}`));

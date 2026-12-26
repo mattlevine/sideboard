@@ -6,6 +6,7 @@ import { closePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, openPhoneCl
 import { openTurnAsks } from '../../packages/core/src/cloud/client/turn-asks';
 import { PhoneAskFeed, phoneAskRows } from './phone-cloud-asks';
 import { PhoneCloudTurnAsks } from './phone-cloud-turn-asks-view';
+import { PhoneCloudUnsent } from './phone-cloud-unsent-view';
 import { styles } from './styles';
 
 /**
@@ -26,7 +27,7 @@ const counters = new Set<(count: number) => void>();
 function waiting(f: PhoneAskFeed | null): number {
   if (!f) return 0;
   const a = f.assistants();
-  return f.current().length + openTurnAsks(f.turns()).length + f.signIns().length + a.consents.length + a.writes.length;
+  return f.current().length + openTurnAsks(f.turns()).length + f.unsent().length + f.signIns().length + a.consents.length + a.writes.length;
 }
 
 function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
@@ -103,7 +104,8 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens, onOpen }: { relayUrl: 
   const assistants = current?.assistants() ?? { consents: [], writes: [] };
   const signIns = current?.signIns() ?? [];
   const turns = current?.turns() ?? [];
-  if (asks.length === 0 && turns.length === 0 && signIns.length === 0 && assistants.consents.length === 0 && assistants.writes.length === 0) return null;
+  const unsent = current?.unsent() ?? [];
+  if (asks.length === 0 && turns.length === 0 && unsent.length === 0 && signIns.length === 0 && assistants.consents.length === 0 && assistants.writes.length === 0) return null;
   const run = (askId: string, p: Promise<{ ok: boolean; message: string }>) => {
     setBusy(askId);
     void p
@@ -125,6 +127,13 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens, onOpen }: { relayUrl: 
   return (
     <View>
       <PhoneCloudTurnAsks feed={current} {...(onOpen ? { onOpen } : {})} />
+      {unsent.map((item) => (
+        <View key={item.opId} style={styles.row}>
+          <View style={styles.rowMain}>
+            <PhoneCloudUnsent item={item} relayUrl={relayUrl} sessionTokens={sessionTokens} onDone={() => void current?.refreshNow()} {...(onOpen ? { onOpen } : {})} />
+          </View>
+        </View>
+      ))}
       {signIns.map((ask) => (
         <View key={ask.askId} style={styles.row}>
           <View style={styles.rowMain}>

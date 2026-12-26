@@ -8,6 +8,8 @@ import { newMachineToken } from './launch-bearers.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import type { CreateSpec, WorkspacePoolManager } from './host-pool.js';
 import { isSignInService } from '../sign-in.js';
+import { mirrorState } from './host-mirror-ops.js';
+import { heldProjectPath } from './project-ids.js';
 
 /**
  * A cloud workspace create, idempotent by `opId` (docs/system/self-hosted-cloud.md
@@ -42,6 +44,20 @@ function newMode(pool: WorkspacePoolManager, spec: CreateSpec): KeptMode {
   if (spec.autonomy === 'full' || spec.autonomy === 'default') return { autonomy: spec.autonomy };
   // Never another create's choice: the Mac's own default, and the narrow one until it has said.
   return { autonomy: pool.host.store.macDefaults().autonomy ?? 'default' };
+}
+
+export const UNKNOWN_PROJECT = 'Your cloud does not have this project. Open Sideboard on your Mac, then try again.';
+
+/**
+ * A phone has no Mac paths: its create names the project by the mirror's id.
+ * The repo comes from what the Mac mirrored, and the folder from what this host
+ * already holds for that id, else the id stands in (project-ids.ts). One the
+ * Mac has not mirrored stays without a project, and is refused.
+ */
+export function withProject(pool: WorkspacePoolManager, spec: CreateSpec): CreateSpec {
+  if (!spec || spec.project || typeof spec.projectId !== 'string') return spec;
+  const known = mirrorState(pool.host).mirror.project(spec.projectId);
+  return known ? { ...spec, project: heldProjectPath(pool.host, known.id) ?? known.id, repo: known.repo } : spec;
 }
 
 export async function createOnce(pool: WorkspacePoolManager, opId: string, spec: CreateSpec, kept?: KeptMode): Promise<CreateResult> {

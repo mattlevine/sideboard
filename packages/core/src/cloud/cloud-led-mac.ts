@@ -6,10 +6,13 @@ import { answerWorkspaceAsk, stopCloudTurn, workspaceOp } from './client/client-
 import { newOpId, replayOutbox } from './client/client-outbox.js';
 import { OUTBOX_TEXT, outboxStatus } from './client/client-state.js';
 import { readWorkspacePage } from './client/queue-client.js';
+import { dismissCloudUnsent } from './client/unsent.js';
 import { adoptCloudWorkspaces, type AdoptDeps } from './cloud-led-adopt.js';
 import { withOutgoing, type CloudOutgoing } from './cloud-led-outgoing.js';
-import { cloudLink, cloudLinks, patchCloudLink, setCloudTurnRunner, setOutgoing, unlinkCloudChat, type CloudLink } from './cloud-led.js';
+import { cloudLink, cloudLinks, noteSpendLimits, noteUnsent, patchCloudLink, setCloudTurnRunner, setOutgoing, unlinkCloudChat, type CloudLink } from './cloud-led.js';
 import { buildCloudWorktree } from './cloud-led-worktree.js';
+import { visibleRows } from './workspace-rows.js';
+import type { SeenWorkspace } from './cli/sprites-mac.js';
 
 /**
  * The owner Mac's half of a cloud-run chat (docs/system/self-hosted-cloud.md
@@ -24,7 +27,13 @@ const RESEND_AFTER_MS = 60_000;
 /** On a message taken back with "Don't send". */
 const CANCELLED = 'You chose not to send it.';
 
-export function macCloudLed(deps: { client: () => CloudClient | null; changed?: (() => void) | undefined; adopt?: AdoptDeps }) {
+export function macCloudLed(deps: {
+  client: () => CloudClient | null;
+  changed?: (() => void) | undefined;
+  adopt?: AdoptDeps;
+  /** C11: the spend limit for workspaces made while this Mac was away; what it returns is why some are not set. */
+  limit?: ((workspaces: SeenWorkspace[]) => Promise<Record<string, string> | null>) | undefined;
+}) {
   /** What each chat's record was last brought up to date with. */
   const seen = new Map<string, string>();
   const failed = new Map<string, number>();
@@ -213,6 +222,8 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
   }
 
   const runner = {
+    dismiss: (workspaceId: string): Promise<void> => dismissCloudUnsent(open(), workspaceId),
+
     async send(threadId: string, link: CloudLink, entry: CloudOutgoing): Promise<void> {
       sending.add(entry.opId);
       try {
@@ -271,7 +282,7 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
       if (link.drop) await runner.withdraw(threadId, link).catch(() => undefined);
       if (link.stop) await runner.stop(threadId, link).catch(() => undefined);
     }
-    const due = (o: { op: { kind: string }; lastSentAt: number | null }) => (o.op.kind === 'send' || o.op.kind === 'answer') && client.now() - (o.lastSentAt ?? 0) >= RESEND_AFTER_MS;
+    const due = (o: { op: { kind: string }; lastSentAt: number | null }) => (o.op.kind === 'send' || o.op.kind === 'answer' || o.op.kind === 'unsent-dismiss') && client.now() - (o.lastSentAt ?? 0) >= RESEND_AFTER_MS;
     if (client.state.ops.some(due)) await replayOutbox(client).catch(() => undefined);
     for (const [threadId, link] of Object.entries(cloudLinks())) {
       settle(client, threadId);
@@ -279,6 +290,8 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
       if (!thread || thread.status === 'archived') continue;
       const row = client.state.rows?.[link.workspaceId];
       if (!row) continue;
+      const lost = row.unsent?.[link.chatId];
+      noteUnsent(threadId, lost, Boolean(row.chats[link.chatId]));
       if (row.lifecycle === 'archived') {
         // The cloud's copy is gone: this Mac leads it now, so it needs the worktree. Not made: tried again later.
         if (Date.now() - (failed.get(threadId) ?? 0) < RESEND_AFTER_MS) continue;
@@ -291,11 +304,19 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
         continue;
       }
       const chat = row.chats[link.chatId];
+      // The workspace never had this chat: there is no page to read.
+      if (lost && !chat) continue;
       const mine = cloudLink(threadId)?.outgoing?.map((e) => `${e.opId}=${e.state}`).join() ?? '';
       const sign = `${row.updatedAt}:${chat?.turn?.turnId}:${chat?.turn?.state}:${chat?.queued}:${mine}`;
       if (!RUNNING.has(chat?.turn?.state ?? '') && seen.get(threadId) === sign) continue;
       if (await sync(client, threadId, link).catch(() => false)) seen.set(threadId, sign);
     }
+    const live = visibleRows(client.state.rows ?? {})
+      .filter((r) => r.lifecycle === 'live')
+      .map((r) => ({ workspaceId: r.workspaceId, machineId: r.machineId, creating: r.machine === 'creating' }));
+    // The spend limit first: it must not wait on a worktree. A failure is shown, and tried again on a later pass.
+    const notes = live.length ? await deps.limit?.(live) : null;
+    if (notes) noteSpendLimits(notes);
     await adoptCloudWorkspaces(client, failed, deps.adopt);
   }
 

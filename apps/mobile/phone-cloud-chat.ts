@@ -144,6 +144,11 @@ export function phoneCloudAsks(row: CloudRow | undefined, chatId: string): Phone
     .map(phoneCloudAsk);
 }
 
+/** This phone's answer to the ask is saved and the workspace has not taken it: nothing to tap until it does. */
+export function phoneAnswerWaiting(ops: CloudClientState['ops'], workspaceId: string, askId: string): boolean {
+  return ops.some((o) => o.op.kind === 'answer' && o.op.target === `workspace:${workspaceId}` && o.op.payload.askId === askId);
+}
+
 /** The turn Stop would end, or null. */
 export function phoneCloudTurn(row: CloudRow | undefined, chatId: string): string | null {
   const turn = row?.chats[chatId]?.turn;

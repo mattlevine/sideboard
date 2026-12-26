@@ -9,10 +9,10 @@ import { readThread } from '../store/thread-store.js';
 import type { AgentKind, Thread } from '../types/thread.js';
 import { agentMayRead, chatStartedBy } from './asked-by.js';
 import type { CloudClient } from './client/cloud-client.js';
-import { cloudLink, cloudLinks, linkCloudChat } from './cloud-led.js';
+import { cloudLink, cloudLinks, linkCloudChat, noteUnsent } from './cloud-led.js';
 import { recordCloudChat } from './cloud-led-worktree.js';
 import { macCloudDir } from './mac-state.js';
-import { visibleRows, type CloudRow } from './workspace-rows.js';
+import { visibleRows, type CloudChatView, type CloudRow } from './workspace-rows.js';
 
 /**
  * A cloud workspace this Mac has no chat for gets one (docs/system/self-hosted-cloud.md
@@ -71,6 +71,12 @@ async function foundAtFirst(client: CloudClient): Promise<Set<string> | null> {
   }
 }
 
+/** The row's chats, and those whose first message never reached the workspace (C11): the person is told in them. */
+function chatsOf(row: CloudRow): CloudChatView[] {
+  const never = Object.values(row.unsent ?? {}).filter((u) => !row.chats[u.chatId]);
+  return [...Object.values(row.chats), ...never.map((u) => ({ chatId: u.chatId, title: u.title, turn: null, archived: false, owner: null, queued: 0, ...(u.startedBy ? { startedBy: u.startedBy } : {}) }))];
+}
+
 const agentOf = (row: CloudRow): AgentKind => (row.harness === 'codex' ? 'codex' : 'claude');
 
 export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<string, number>, deps: AdoptDeps = localAdoptDeps): Promise<void> {
@@ -80,7 +86,7 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
   const linked = new Set(links.map(([, l]) => `${l.workspaceId}/${l.chatId}`));
   const wanted = visibleRows(client.state.rows ?? {})
     .filter((row) => row.lifecycle === 'live' && row.repo)
-    .flatMap((row) => Object.values(row.chats).filter((c) => !c.archived && !linked.has(`${row.workspaceId}/${c.chatId}`)).map((chat) => ({ row, chat })))
+    .flatMap((row) => chatsOf(row).filter((c) => !c.archived && !linked.has(`${row.workspaceId}/${c.chatId}`)).map((chat) => ({ row, chat })))
     .filter(({ row, chat }) => Date.now() - (failed.get(`${row.workspaceId}/${chat.chatId}`) ?? 0) >= RETRY_MS);
   if (wanted.length === 0) return;
   const projects = await deps.projects();
@@ -97,10 +103,13 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
     const title = agentMayRead(startedBy) ? chat.title || row.title || 'Cloud chat' : `Cloud chat (assistant) · ${row.repo}`;
     try {
       const from = holder.get(row.workspaceId);
-      const later = !from && before.has(row.workspaceId);
+      // Nothing has run for a chat the workspace never had: no folder until it is opened.
+      const later = !from && (before.has(row.workspaceId) || !row.chats[chat.chatId]);
       const thread = from ? deps.tab({ from, title, agent: agentOf(row) }) : await deps.create({ repoPath: project.repoPath, branch: row.branch ?? '', title, agent: agentOf(row), later });
       const pending = from ? cloudLink(from)?.pending : later ? { worktreePath: thread.worktreePath, branch: row.branch ?? '' } : undefined;
       linkCloudChat(thread.id, { workspaceId: row.workspaceId, chatId: chat.chatId, startedBy, ...(pending ? { pending } : {}) });
+      // Told at once, not at the next pass.
+      noteUnsent(thread.id, row.unsent?.[chat.chatId], Boolean(row.chats[chat.chatId]));
       holder.set(row.workspaceId, thread.id);
     } catch {
       failed.set(`${row.workspaceId}/${chat.chatId}`, Date.now());

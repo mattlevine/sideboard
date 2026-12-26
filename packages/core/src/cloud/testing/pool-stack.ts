@@ -43,11 +43,13 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
         machineToken: file(WORKSPACE_PATHS.machineToken).trim(),
         storeDir: join(volume, 'store'),
         checkoutDir: join(volume, 'checkout'),
+        // Stands in for the creds tmpfs: a Codex turn writes its ChatGPT sign-in there (SL3).
+        credsDir: join(volume, 'creds'),
         spawner: new DirectSpawner(),
         taintMarker: 'present',
         release: 'test',
         harness: opts.harness ?? ((p) => [process.execPath, '-e', `console.log(JSON.stringify({ env: process.env })); setTimeout(() => {}, ${p.includes('hold') ? 120_000 : 0});`]),
-        baseEnv: { PATH: process.env.PATH ?? '' },
+        baseEnv: { PATH: process.env.PATH ?? '', HOME: join(volume, 'home') },
         idleReportMs: 100,
         ...(opts.gitBase ? { gitBase: opts.gitBase } : {}),
       });

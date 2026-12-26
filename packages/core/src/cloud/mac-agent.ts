@@ -74,7 +74,7 @@ export class MacCloudAgent {
   private unwatchMcp: (() => void) | null = null;
   private readonly pushes = new MacPushes({ client: () => this.client, dir: () => this.dir, candidates: () => this.candidates(), timeoutMs: () => this.opts.opTimeoutMs });
   /** F12: what this Mac mirrors to the cloud host, and its Settings. */
-  readonly mirror = macMirror(() => this.client, () => this.dir, () => this.changed());
+  readonly mirror = macMirror(() => this.client, () => this.dir, () => this.changed(), () => this.mac);
   /** §23: MCP servers are shared with the cloud by default. */
   readonly mcp = new MacMcpShare({ client: () => this.client, dir: () => this.dir, pushes: this.pushes, signIn: () => this.opts.openUrl && { openUrl: this.opts.openUrl, ...this.opts.mcpSignIn }, changed: () => this.changed() });
   readonly signIn = macSignIns(() => this.client, () => this.changed());

@@ -75,7 +75,11 @@ export function phoneCloudPlaces(rows: Record<string, CloudRow>): Record<string,
         const preview = waits ? 'Waiting on you' : running ? 'Working' : c.turn?.state === 'failed' ? 'Failed' : 'Tap to open';
         return { id: c.chatId, title: c.title || row.title || 'Chat', preview, running, updatedAt: row.updatedAt };
       });
-      return [row.workspaceId, { ...(row.repo ? { repo: row.repo } : {}), chatIds: open.map((c) => c.chatId), chats }];
+      // A chat whose first message never reached the workspace (C11) is listed, so it can be opened and told.
+      for (const u of Object.values(row.unsent ?? {})) {
+        if (!row.chats[u.chatId]) chats.push({ id: u.chatId, title: u.title || 'Chat', preview: 'Not sent', running: false, updatedAt: row.updatedAt });
+      }
+      return [row.workspaceId, { ...(row.repo ? { repo: row.repo } : {}), chatIds: chats.map((c) => c.id), chats }];
     }),
   );
 }

@@ -6,7 +6,7 @@ import type { FlyMachineState } from '../fly/fly-api.js';
 import { FlyHttpError } from '../fly/fly-http.js';
 import { FLY_EVENTS_LIMIT, isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
-import { createOnce, type CreateResult, type KeptMode } from './pool-create.js';
+import { createOnce, UNKNOWN_PROJECT, withProject, type CreateResult, type KeptMode } from './pool-create.js';
 import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
@@ -58,7 +58,7 @@ export type PoolConfig = {
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
-export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy };
+export type CreateSpec = { project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy };
 
 /** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
 type Reservation = PersistedReservation;
@@ -457,7 +457,7 @@ export class WorkspacePoolManager {
   // ── Create (§7, §18.3) ───────────────────────────────────────────────────
 
   private hostOp(kind: string, op: { opId: string; payload: unknown; principal?: string }, _ctx: { at: number }): ReturnType<WorkspaceHooks['hostOp']> {
-    if (kind === 'create') return this.create(op.opId, askedCreate(op.payload as CreateSpec, op.principal));
+    if (kind === 'create') return this.create(op.opId, withProject(this, askedCreate(op.payload as CreateSpec, op.principal)));
     const target = String((op.payload as { workspaceId?: unknown })?.workspaceId ?? '');
     if (kind === 'archive-workspace') return Promise.resolve(requestArchive(this, target));
     if (kind === 'archive-ack') return acknowledgeArchive(this, target, String((op.payload as { hash?: unknown })?.hash ?? ''), String((op as { principal?: unknown }).principal ?? ''));
@@ -476,7 +476,7 @@ export class WorkspacePoolManager {
 
   async create(opId: string, spec: CreateSpec, kept?: KeptMode): Promise<CreateResult> {
     if (!spec || typeof spec.project !== 'string' || !spec.project || typeof spec.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$|^$/.test(spec.repo)) {
-      return { state: 'refused', outcome: { reason: 'malformed create' } };
+      return { state: 'refused', outcome: { reason: spec?.projectId ? UNKNOWN_PROJECT : 'malformed create' } };
     }
     if (spec.pr !== undefined) return { state: 'refused', outcome: { reason: 'Starting a cloud workspace from a PR comes with Fork to cloud (S2c). Use its branch.' } }; // the shape takes one; that is S2c's (§20)
     // Two requests with one opId share one attempt (pool-create.ts keeps the durable half).
