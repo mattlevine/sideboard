@@ -3975,7 +3975,10 @@ A dead grant on the host shows **Needs sign-in** on the Mac. Only the Mac can re
 - **Tokens.** A second sign-in that returns a GitHub, Fly or Sprites token is revoked at its server and not sent, and the host refuses one too (`withheldMcpReason` now reads the grant).
 - **Destructive calls** still ask (S3, unchanged).
 
-**Not built.** A dead grant on the host does not yet show **Needs sign-in** on the Mac (§23.2); Reconnect on the Mac signs both in again. A server switched off in Settings → Cloud stays off on the host, and its Mac row still says Shared with your cloud.
+- **What the host says.** The Mac asks the host's `status` about every 30 s while it holds a server, and each time Settings → Cloud reads the policy. Two states come from it, kept in the Mac's cloud state (`stack.mcpOff`, `stack.mcpNeedsSignIn`; ids only) and worded the same on Settings → Connectors and Settings → Cloud (`CloudMcpShare.tsx`):
+  - **Off in your cloud:** switched off in Settings → Cloud. The host keeps that switch when the server is unshared, so the Mac keeps it too, and a server shared again does not read Shared first.
+  - **Needs sign-in for your cloud:** the host's grant stopped working (`status.mcpNeedsSignIn`, the ids its broker marked `needs-auth`). The row and a Needs you card offer **Sign in**, which runs the second sign-in and pushes the new grant. It counts in the Needs you badge. The host learns a grant is dead when a call or a refresh fails, so the state shows after a cloud agent has tried the server. A host from before this reports the switch but not dead sign-ins.
+- **The Mac's own removal** is marked in its record before the revoke is signed (`revoking`), so it never reads as **You removed it from your cloud**, and is signed again if the app stopped in between.
 
 **Checked by** `cloud/cloud-mcp-share.test.ts` (a real relay and host, fake MCP and OAuth servers). Not run against a real host, a real server or a browser.
 

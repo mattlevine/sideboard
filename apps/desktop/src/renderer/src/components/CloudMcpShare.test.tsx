@@ -2,8 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { MacCloudStatus, McpServerRecord, McpShare } from '@sideboard-ai/core';
-import { CloudMcpShareLine, NeedsYouCloudMcp } from './CloudMcpShare';
+import type { CloudMcpPolicyView, MacCloudStatus, McpServerRecord, McpShare } from '@sideboard-ai/core';
+import { cloudHasRows, cloudNeedsYou } from '../lib/cloud-status';
+import { CloudMcpPolicyPanel } from './CloudMcpPolicy';
+import { CLOUD_OFF_LABEL, CLOUD_SIGN_IN_LABEL, CloudMcpShareLine, NeedsYouCloudMcp } from './CloudMcpShare';
 
 // MCP servers are shared with the cloud unless marked This Mac only (self-hosted-cloud.md §23, M2).
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -88,5 +90,44 @@ describe('NeedsYouCloudMcp', () => {
     act(() => root.render(createElement(NeedsYouCloudMcp, { status: status(false, { a: { state: 'signing-in' }, b: { state: 'shared' } }) })));
     expect(container.textContent).toContain('Signing in for your cloud');
     expect([...container.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['a']);
+  });
+});
+
+describe('what the cloud host says about a server', () => {
+  const view: CloudMcpPolicyView = {
+    version: 'v1',
+    projects: {},
+    servers: [
+      { id: 'a', name: 'a', project: '', enabled: false, tools: { mode: 'all' }, marks: {}, listed: [] },
+      { id: 'b', name: 'b', project: '', enabled: true, tools: { mode: 'all' }, marks: {}, listed: [] },
+    ],
+  };
+  const panel = (needsSignIn: string[]) =>
+    createElement(CloudMcpPolicyPanel, { view, needsSignIn, busy: false, message: null, prompt: null, onRequest: () => undefined, onConfirm: () => undefined, onCancel: () => undefined });
+
+  it('has one label for off and one for sign-in, the same on Connectors and Settings → Cloud', () => {
+    act(() => root.render(createElement(CloudMcpShareLine, { server: server('a'), share: { state: 'off-in-cloud' } })));
+    expect(container.textContent).toContain(CLOUD_OFF_LABEL);
+    expect(container.textContent).not.toContain('Shared');
+    act(() => root.render(createElement(CloudMcpShareLine, { server: server('b'), share: { state: 'needs-sign-in' } })));
+    expect(container.textContent).toContain(CLOUD_SIGN_IN_LABEL);
+    click('Sign in');
+    expect(calls.shareCloudMcp).toHaveBeenCalledWith('b');
+
+    act(() => root.render(panel(['b'])));
+    const hints = [...container.querySelectorAll('.cloud-mcp-server .settings-toggle-row p')].map((p) => p.textContent);
+    expect(hints).toEqual([`All projects · ${CLOUD_OFF_LABEL}`, `All projects · ${CLOUD_SIGN_IN_LABEL}`]);
+  });
+
+  it('puts a Needs you card up for a dead sign-in, which counts as needing the person', () => {
+    servers.list = [server('a'), server('b')];
+    const dead = status(false, { a: { state: 'shared' }, b: { state: 'needs-sign-in', reason: 'Your cloud’s sign-in stopped working.' } });
+    act(() => root.render(createElement(NeedsYouCloudMcp, { status: dead })));
+    expect(container.textContent).toContain('b needs sign-in for your cloud');
+    expect(container.textContent).not.toContain('a needs sign-in');
+    click('Sign in');
+    expect(calls.shareCloudMcp).toHaveBeenCalledWith('b');
+    expect([cloudNeedsYou(dead), cloudHasRows(dead)]).toEqual([true, true]);
+    expect(cloudNeedsYou(status(false, { a: { state: 'off-in-cloud' } }))).toBe(false);
   });
 });

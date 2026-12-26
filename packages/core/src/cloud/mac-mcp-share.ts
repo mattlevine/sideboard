@@ -3,11 +3,11 @@ import { testMcpServer } from '../integrations/mcp-server-test.js';
 import { listMcpServers, setMcpServerMacOnly, type McpServerRecord } from '../store/mcp-servers.js';
 import { readMcpServerOAuth } from '../store/mcp-servers-oauth.js';
 import type { CloudClient } from './client/cloud-client.js';
-import { cloudMcpServers, configRevision, hasPendingCloudGrant, mcpCannotMoveReason, prepareCloudMcpGrant } from './mac-mcp.js';
+import { cloudMcpServers, configRevision, hasPendingCloudGrant, mcpCannotMoveReason, prepareCloudMcpGrant, readCloudMcpStatus } from './mac-mcp.js';
 import type { MacPushes } from './mac-pushed.js';
-import { mcpUrlMark, readPushed, revokedPushes, setPushed, type PushedEntry } from './mac-pushed-state.js';
+import { mcpUrlMark, readHostMcp, readPushed, revokedPushes, setHostMcp, setPushed, type HostMcpState, type PushedEntry } from './mac-pushed-state.js';
 import { cloudHostApproved, cloudHostDeployed, readMacCloudState, updateMacCloudState } from './mac-state.js';
-import { mcpItemId } from './mcp-item.js';
+import { mcpItemId, type CloudMcpPolicyView } from './mcp-item.js';
 
 /**
  * Sharing the person's MCP servers with their cloud, on the owner Mac
@@ -22,13 +22,17 @@ import { mcpItemId } from './mcp-item.js';
  * - `signing-in`: the cloud's own sign-in is waiting for the browser.
  * - `not-shared`: needs Share. `mac-only`: never sent; `fixed` when it cannot move at all.
  * - `off`: the server is turned off.
+ * - `off-in-cloud`: the host has it, switched off in Settings → Cloud. `needs-sign-in`: the host's sign-in stopped working.
  * `oneSignIn`: the server ends one sign-in when another is made, so only one side has it.
  */
-export type McpShare = { state: 'shared' | 'pending' | 'signing-in' | 'not-shared' | 'mac-only' | 'off'; reason?: string; fixed?: boolean; oneSignIn?: boolean };
+export type McpShare = { state: 'shared' | 'pending' | 'signing-in' | 'needs-sign-in' | 'not-shared' | 'mac-only' | 'off' | 'off-in-cloud'; reason?: string; fixed?: boolean; oneSignIn?: boolean };
 /** `notice`: the person has not yet been told that servers are shared by default. */
 export type McpShareView = { servers: Record<string, McpShare>; notice: boolean };
 
 export const ONE_SIGN_IN = 'This server allows one sign-in at a time.';
+export const SIGN_IN_STOPPED = 'Your cloud’s sign-in stopped working.';
+/** How often the host is asked what it says about each server. */
+const HOST_CHECK_MS = 30_000;
 
 const sentence = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}.`;
 const find = (id: string) => listMcpServers().find((s) => s.id === id);
@@ -98,8 +102,43 @@ export class MacMcpShare {
       const reason = this.errors.get(s.id) ?? (oneSignIn ? ONE_SIGN_IN : 'Your cloud needs its own sign-in.');
       return { state: 'not-shared', reason, ...flags };
     }
-    const current = entry && !entry.unshared && entry.revision === `${configRevision(s)}|`;
+    const host = entry && !entry.unshared ? readHostMcp(this.ctx.dir()) : null;
+    if (host?.off.includes(id)) return { state: 'off-in-cloud', ...flags };
+    // A new sign-in made here and not yet stored there is on its way: nothing more to do.
+    if (host?.signIn.includes(id) && !hasPendingCloudGrant(s, this.ctx.dir())) return { state: 'needs-sign-in', reason: this.errors.get(s.id) ?? SIGN_IN_STOPPED, ...flags };
+    const current = entry && !entry.unshared && !hasPendingCloudGrant(s, this.ctx.dir()) && entry.revision === `${configRevision(s)}|`;
     return { state: current ? 'shared' : 'pending', ...flags };
+  }
+
+  /** The host's policy view, noting which servers it says are off or need a new sign-in. */
+  async policy(): Promise<CloudMcpPolicyView | null> {
+    const dir = this.ctx.dir();
+    const { view, needsSignIn } = await readCloudMcpStatus(this.ctx.client());
+    if (view) this.note(dir, view, needsSignIn);
+    return view;
+  }
+
+  private checkedAt = 0;
+
+  /** Ask the host now and then, while it holds any server. */
+  async checkHost(everyMs = HOST_CHECK_MS): Promise<void> {
+    const client = this.ctx.client();
+    const dir = this.ctx.dir();
+    if (!client?.role || client.hold || !cloudHostApproved(dir) || Date.now() - this.checkedAt < everyMs) return;
+    if (!Object.entries(readPushed(dir)).some(([id, e]) => id.startsWith('mcp:') && !e.unshared)) return;
+    this.checkedAt = Date.now();
+    await this.policy().catch(() => undefined); // not answered: the next check asks again
+  }
+
+  /** A switch stays noted for a server the host no longer lists: its policy outlives an unshare. A sign-in does not. */
+  private note(dir: string, view: CloudMcpPolicyView, needsSignIn: string[]): void {
+    const listed = new Set(view.servers.map((s) => mcpItemId(s.id)));
+    const off = view.servers.filter((s) => !s.enabled).map((s) => mcpItemId(s.id));
+    const next = (was: HostMcpState): HostMcpState => ({ off: [...was.off.filter((id) => !listed.has(id)), ...off].sort(), signIn: needsSignIn.map(mcpItemId).sort() });
+    const was = readHostMcp(dir);
+    if (JSON.stringify(next(was)) === JSON.stringify(was)) return;
+    setHostMcp(dir, next);
+    this.ctx.changed();
   }
 
   /** Run the cloud's own sign-in and send the server. Resolves true once signed in; a skipped or failed one leaves Share. */
@@ -167,7 +206,7 @@ export class MacMcpShare {
     this.ctx.changed();
   }
 
-  /** "Share": for one that was skipped, failed, or that the person removed from the cloud. */
+  /** "Share" and "Sign in": one that was skipped, failed, removed from the cloud, or whose sign-in there stopped working. */
   async share(serverId: string): Promise<void> {
     const dir = this.ctx.dir();
     const record = find(serverId);
@@ -175,7 +214,7 @@ export class MacMcpShare {
     const id = mcpItemId(serverId);
     const entry = readPushed(dir)[id];
     if (entry && revokedPushes(this.ctx.client(), readPushed(dir)).has(id)) setPushed(id, { ...entry, signedIn: '', unshared: 'again' }, dir);
-    if (needsHostSignIn(record, dir)) await this.signIn(serverId);
+    if (needsHostSignIn(record, dir) || readHostMcp(dir).signIn.includes(id)) await this.signIn(serverId);
     else await this.ctx.pushes.add([id]);
     this.ctx.changed();
   }

@@ -5,7 +5,7 @@ import { browserApproves, isolatedStore, patchSignIn, startOAuthUpstream } from 
 import { connectMcpServer, disconnectMcpServer, mcpServerAccessToken } from '../integrations/mcp-server-oauth.js';
 import type { McpHttpHandle } from '../mcp/http/http-server.js';
 import { listMcpServers, mcpServersPath, removeMcpServer, saveMcpServer, setMcpServerEnabled, setMcpServerMacOnly, type McpServerRecord } from '../store/mcp-servers.js';
-import { revokeSecret } from './client/client-flows.js';
+import { revokeSecret, setMcpPolicy } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { withheldMcpReason } from './github/credentials.js';
 import { MacCloudAgent } from './mac-agent.js';
@@ -353,6 +353,79 @@ describe('M2: MCP servers are shared with the cloud', { timeout: 60_000 }, () =>
     await stack.startHost();
     await new Promise((r) => setTimeout(r, 1000));
     expect(onHost('docs')).toBeUndefined();
+  });
+
+  it('reads Off in your cloud for a server switched off in Settings → Cloud, from this Mac or the phone', async () => {
+    const { up, key } = await upstream();
+    add('issues', up.url, key);
+    const mac = await approved();
+    const phone = await addPhone(stack, clientOf(mac));
+    const id = server('issues').id;
+    expect(row(mac, 'issues')).toEqual({ state: 'shared' });
+
+    const view = (await mac.mcpPolicy())!;
+    expect((await mac.setMcpPolicy({ serverId: id, enabled: false }, { base: view.version, widens: [] })).ok).toBe(true);
+    await mac.mcpPolicy(); // what Settings → Cloud does after a change
+    expect(row(mac, 'issues')).toEqual({ state: 'off-in-cloud' });
+    // The host keeps the switch across This Mac only and back, so the row never reads Shared in between.
+    await mac.mcp.setMacOnly(id, true);
+    await until(() => !onHost('issues'), 10_000, 'removed');
+    await mac.mcp.setMacOnly(id, false);
+    await until(() => row(mac, 'issues')!.state !== 'pending', 10_000, 'shared again');
+    expect(row(mac, 'issues')).toEqual({ state: 'off-in-cloud' });
+
+    await setMcpPolicy(phone, { serverId: id, enabled: true });
+    await mac.mcp.checkHost(0);
+    expect(row(mac, 'issues')).toEqual({ state: 'shared' });
+  });
+
+  it('says Needs sign-in when the host’s sign-in stops working, and Sign in puts it right', async () => {
+    await oauthServer('docs');
+    const mac = await approved();
+    const id = server('docs').id;
+    const ws = await workspace();
+    const run = await ws.launch();
+    expect((await agentRpc(ws.origin, id, run.bearer, 'initialize', initialize)).status).toBe(200);
+
+    // The server ends the host's grant: neither of its tokens works any more.
+    const vault = stack.host.store.vault();
+    const grant = vault.mcp!.grants![id]!;
+    stack.host.store.saveVault({ ...vault, mcp: { ...vault.mcp, grants: { [id]: { ...grant, version: 'ended', secrets: { ...grant.secrets, accessToken: canary(), refreshToken: canary() } } } } });
+    const next = await ws.launch();
+    expect((await agentRpc(ws.origin, id, next.bearer, 'initialize', initialize)).status).not.toBe(200);
+    await mac.mcp.checkHost(0);
+    expect(row(mac, 'docs')).toEqual({ state: 'needs-sign-in', reason: 'Your cloud’s sign-in stopped working.' });
+    expect(server('docs').oauth?.state).toBe('connected'); // the Mac's own sign-in is another one
+
+    await mac.mcp.share(id);
+    expect(opened).toHaveLength(2);
+    expect(row(mac, 'docs')).toEqual({ state: 'shared' });
+    await mac.mcp.checkHost(0);
+    expect(row(mac, 'docs')).toEqual({ state: 'shared' });
+    const after = await ws.launch();
+    expect((await agentRpc(ws.origin, id, after.bearer, 'initialize', initialize)).status).toBe(200);
+  });
+
+  it('never reads this Mac’s own removal as the person’s, and signs it again if the app stopped part-way', async () => {
+    const { up, key } = await upstream();
+    add('issues', up.url, key);
+    const mac = await approved();
+    const id = server('issues').id;
+
+    const reasons = new Set<string | undefined>();
+    await mac.mcp.setMacOnly(id, true);
+    await until(() => !onHost('issues'), 10_000, 'removed');
+    await mac.mcp.setMacOnly(id, false); // back at once, while the removal may still be on its way
+    await until(() => (reasons.add(row(mac, 'issues')!.reason), (onHost('issues')?.version ?? 0) === 2), 10_000, 'shared again');
+    await until(() => (reasons.add(row(mac, 'issues')!.reason), row(mac, 'issues')!.state === 'shared'), 10_000, 'row');
+    expect([...reasons]).toEqual([undefined]);
+
+    // As a stop between marking it and signing the removal leaves this Mac.
+    updateMacCloudState((s) => ({ ...s, stack: { ...s.stack, pushed: { ...(s.stack?.pushed as object), [mcpItemId(id)]: { version: 2, revision: '', signedIn: '', unshared: 'mac-only', revoking: 2 } } } }), macDir);
+    await mac.syncSecrets();
+    await until(() => (onHost('issues')?.version ?? 0) === 3, 10_000, 'removed, then sent again');
+    await until(() => row(mac, 'issues')!.state === 'shared', 10_000, 'row');
+    expect(mac.cloudSecrets().find((r) => r.id === mcpItemId(id))).toMatchObject({ version: 3 });
   });
 
   it('never takes a sign-in that is a GitHub, Fly or Sprites token', () => {

@@ -266,9 +266,15 @@ export function watchCloudMcpServers(sync: () => void, debounceMs = 300): () => 
 
 /** Settings → Cloud: the broker's policy and the tools each server last listed, from the host's status. Null with the preview off or no session. */
 export async function readCloudMcpPolicy(client: CloudClient | null): Promise<CloudMcpPolicyView | null> {
-  if (!client?.role) return null;
+  return (await readCloudMcpStatus(client)).view;
+}
+
+/** The same status, with the servers whose sign-in on the host stopped working (none from a host that does not say). */
+export async function readCloudMcpStatus(client: CloudClient | null): Promise<{ view: CloudMcpPolicyView | null; needsSignIn: string[] }> {
+  if (!client?.role) return { view: null, needsSignIn: [] };
   const status = await client.request({ type: 'status' }, ['status']);
-  return (status.mcp as CloudMcpPolicyView | undefined) ?? null;
+  const needsSignIn = Array.isArray(status.mcpNeedsSignIn) ? status.mcpNeedsSignIn.filter((id): id is string => typeof id === 'string') : [];
+  return { view: (status.mcp as CloudMcpPolicyView | undefined) ?? null, needsSignIn };
 }
 
 /** What Settings → Cloud shows when a change was reviewed against a policy that has moved since. */

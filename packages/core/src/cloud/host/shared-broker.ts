@@ -310,6 +310,11 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
     return [...seen.tools.entries()].map(([name, a]) => ({ name, destructiveHint: a?.destructiveHint === true, readOnlyHint: a?.readOnlyHint === true }));
   }
 
+  /** Servers whose sign-in on this host stopped working (a `status` field): ids only. */
+  needsSignIn(): string[] {
+    return this.backend.list().filter((s) => s.oauth?.state === 'needs-auth').map((s) => s.id);
+  }
+
   /** Settings → Cloud's view of the broker's policy (a `status` field). */
   policyView(): CloudMcpPolicyView {
     const policy = this.backend.policy();

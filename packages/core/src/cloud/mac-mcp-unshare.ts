@@ -58,11 +58,15 @@ export async function unshareMcp(client: CloudClient, dir: string, id: string, r
   if (reason !== 'moved') await dropCloudMcpGrant(id.replace(/^mcp:/, ''), dir);
   if (readWaiting(dir).includes(id)) setWaiting(dir, (ids) => ids.filter((x) => x !== id));
   const entry = readPushed(dir)[id];
-  const held = entry && !entry.unshared ? entry.version : 0;
+  // `revoking` outlives a stop between the mark and the signature, so it is signed again.
+  const held = !entry ? 0 : entry.unshared ? (entry.revoking ?? 0) : entry.version;
   if (!held && !inFlight) return;
   const next = inFlight ? (entry?.version ?? 0) + 1 : 0;
+  const gone = { version: Math.max(entry?.version ?? 0, next), revision: '', signedIn: '', unshared: reason };
+  // Marked before it is signed: nothing may read this Mac's own removal as the person's.
+  setPushed(id, { ...gone, revoking: Math.max(held, next) }, dir);
   for (const version of [held, next]) if (version) await revokeSecret(client, id, version, { hostTimeoutMs: 3000 });
-  setPushed(id, { version: Math.max(entry?.version ?? 0, next), revision: '', signedIn: '', unshared: reason }, dir);
+  setPushed(id, gone, dir);
 }
 
 /** Every server the host holds, or is being sent, that may no longer be there. */
@@ -76,7 +80,7 @@ export async function unshareStaleMcp(client: CloudClient | null, dir: string): 
     if (!id.startsWith('mcp:')) continue;
     const record = servers.get(id);
     const entry = pushed[id];
-    const reason = unshareReason(record, entry);
+    const reason = unshareReason(record, entry) ?? (entry?.revoking ? entry.unshared : null);
     if (reason) await unshareMcp(client, dir, id, reason);
     // Recorded before §23: a server that signs in was pushed with a sign-in, so a later Disconnect is seen.
     else if (entry && !entry.unshared && entry.signedIn === undefined && record?.oauth) setPushed(id, { ...entry, signedIn: mcpUrlMark(record.url!) }, dir);

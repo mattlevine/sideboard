@@ -17,7 +17,7 @@ import { cloudHostApproved, MacClientStore, macCloudDir, readMacCloudState, reco
 import { defaultSpritesMacDeps, followForgottenDevice, limitNewWorkspaces, lockSpritesText, type SpritesMacDeps } from './cli/sprites-mac.js';
 import { connectionOfItem, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
-import { changeCloudMcpPolicy, readCloudMcpPolicy, checkCloudMcpAddresses, cloudMcpServers, mcpLeftOutReason } from './mac-mcp.js';
+import { changeCloudMcpPolicy, checkCloudMcpAddresses, cloudMcpServers, mcpLeftOutReason } from './mac-mcp.js';
 import { MacMcpShare, type McpShareView } from './mac-mcp-share.js';
 import { mcpItemId } from './mcp-item.js';
 import type { CloudMcpPolicyChange } from './mcp-item.js';
@@ -124,7 +124,7 @@ export class MacCloudAgent {
   }
 
   /** Settings → Cloud (S3): the MCP policy, and one change to it. */
-  mcpPolicy = () => readCloudMcpPolicy(this.client);
+  mcpPolicy = () => this.mcp.policy();
   setMcpPolicy = (change: CloudMcpPolicyChange, confirmed?: PolicyConfirmation | null) => changeCloudMcpPolicy(this.client, change, confirmed);
 
   /** S3b: Settings → Cloud → Assistants, Needs you's info-only rows, and the Lead's adopt_chat (mac-assistants.ts). */
@@ -258,6 +258,7 @@ export class MacCloudAgent {
       await c.catchUp().catch(() => undefined);
       await processCloudRows(c, { dir: this.dir }).catch(() => undefined);
       void this.mirror.pass(); // on its own: a long upload does not hold the catch-up
+      void this.mcp.checkHost(); // §23: a server switched off there, or a sign-in that stopped working
     } finally {
       this.rowsBusy = false;
     }

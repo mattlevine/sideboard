@@ -13,7 +13,7 @@ import { cloudMcpRef, checkCloudMcpAddresses, cloudMcpConfirmed, cloudMcpServers
 import { cloudHostApproved, updateMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
 import { unshareMcp, unshareStaleMcp } from './mac-mcp-unshare.js';
-import { mcpUrlMark, readPushed, readWaiting, revokedPushes, setWaiting, type Pushed, type PushedEntry, type UnshareReason } from './mac-pushed-state.js';
+import { mcpUrlMark, readHostMcp, readPushed, readWaiting, revokedPushes, setHostMcp, setWaiting, type Pushed, type PushedEntry, type UnshareReason } from './mac-pushed-state.js';
 import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
 
 export { readPushed, readWaiting, revokedPushes, type Pushed };
@@ -45,6 +45,8 @@ export function recordPushed(refs: SecretRef[], stored: string[], dir: string, o
     return { ...s, stack: { ...(s.stack ?? {}), pushed } };
   }, dir);
   for (const ref of refs) if (ref.itemId.startsWith('mcp:') && stored.includes(ref.itemId)) forgetCloudMcpGrant(ref, dir);
+  const signedInAgain = refs.filter((r) => r.itemId.startsWith('mcp:') && stored.includes(r.itemId) && r.localRevision.split('|')[1]).map((r) => r.itemId);
+  if (readHostMcp(dir).signIn.some((id) => signedInAgain.includes(id))) setHostMcp(dir, (s) => ({ ...s, signIn: s.signIn.filter((id) => !signedInAgain.includes(id)) }));
   if (readWaiting(dir).some((id) => stored.includes(id))) setWaiting(dir, (ids) => ids.filter((id) => !stored.includes(id)));
 }
 

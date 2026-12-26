@@ -34,11 +34,12 @@ export function refreshCloudRows(): void {
   void readRows()?.then(rowStore.apply).catch(() => undefined);
 }
 
-/** True when the cloud host needs this person: an Approve, a key mismatch, an `mcp-write` ask, a message from the phone that waits for a yes, or an assistant's consent, merge or archive (S3b, answered on the phone). */
+/** True when the cloud host needs this person: an Approve, a key mismatch, an MCP sign-in that stopped working there, an `mcp-write` ask, a message from the phone that waits for a yes, or an assistant's consent, merge or archive (S3b, answered on the phone). */
 export function cloudNeedsYou(status: MacCloudStatus | null): boolean {
   return (
     status?.view.kind === 'approve' ||
     status?.view.kind === 'mismatch' ||
+    Object.values(status?.mcpShare?.servers ?? {}).some((s) => s.state === 'needs-sign-in') ||
     (status?.asks?.length ?? 0) > 0 ||
     (status?.queued?.length ?? 0) > 0 ||
     (status?.consents?.length ?? 0) > 0 ||

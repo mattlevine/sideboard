@@ -20,8 +20,9 @@ export type UnshareReason = 'mac-only' | 'off' | 'removed' | 'cannot-move' | 'di
  * one-off grant part), so the reply and the outbox event record it once.
  * MCP only: `signedIn` names the URL the host's own sign-in is for ('' none;
  * absent: recorded before §23), and `unshared` says this Mac revoked it.
+ * `revoking`: the version whose removal is being signed; kept until it is.
  */
-export type PushedEntry = { version: number; revision: string; localRevision?: string; cloudOnly?: boolean; signedIn?: string; unshared?: UnshareReason };
+export type PushedEntry = { version: number; revision: string; localRevision?: string; cloudOnly?: boolean; signedIn?: string; unshared?: UnshareReason; revoking?: number };
 export type Pushed = Record<string, PushedEntry>;
 
 /** A URL's short name, for {@link PushedEntry.signedIn}: URLs stay in the MCP server list only. */
@@ -33,6 +34,24 @@ export function readPushed(dir?: string): Pushed {
 
 export function setPushed(id: string, entry: PushedEntry, dir: string): void {
   updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), pushed: { ...((s.stack?.pushed ?? {}) as Pushed), [id]: entry } } }), dir);
+}
+
+/**
+ * What the host last said about the MCP servers it holds (§23.1), by item id:
+ * `off`, switched off in Settings → Cloud; `signIn`, its sign-in there stopped working.
+ */
+export type HostMcpState = { off: string[]; signIn: string[] };
+
+export function readHostMcp(dir?: string): HostMcpState {
+  const stack = readMacCloudState(dir).stack;
+  return { off: (stack?.mcpOff ?? []) as string[], signIn: (stack?.mcpNeedsSignIn ?? []) as string[] };
+}
+
+export function setHostMcp(dir: string, next: (state: HostMcpState) => HostMcpState): void {
+  updateMacCloudState((s) => {
+    const { off, signIn } = next({ off: (s.stack?.mcpOff ?? []) as string[], signIn: (s.stack?.mcpNeedsSignIn ?? []) as string[] });
+    return { ...s, stack: { ...(s.stack ?? {}), mcpOff: off, mcpNeedsSignIn: signIn } };
+  }, dir);
 }
 
 /** MCP servers whose push is waiting for a public lookup. Ids only, kept across restarts. */

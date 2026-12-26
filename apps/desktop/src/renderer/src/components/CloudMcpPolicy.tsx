@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CloudMcpPolicyChange, CloudMcpPolicyView, McpToolList, McpToolMark, McpWriteMode, PolicyConfirmation } from '@sideboard-ai/core';
 import { cloudMcpPolicyWidens } from '@sideboard/mcp-policy-widen';
 import { useCloudStatus } from '../lib/cloud-status';
+import { CLOUD_OFF_LABEL, CLOUD_SIGN_IN_LABEL } from './CloudMcpShare';
 
 /**
  * Settings → Cloud → MCP servers (docs/system/self-hosted-cloud.md §2.6, S3),
@@ -161,6 +162,7 @@ export function CloudMcpPolicyPanel({
   busy,
   message,
   prompt,
+  needsSignIn = [],
   onRequest,
   onConfirm,
   onCancel,
@@ -170,6 +172,8 @@ export function CloudMcpPolicyPanel({
   message: string | null;
   /** A widening waiting for the person's Allow; every control is locked while it is open. */
   prompt: PolicyPrompt | null;
+  /** Ids of servers whose sign-in on the host stopped working. */
+  needsSignIn?: string[];
   onRequest: (change: CloudMcpPolicyChange) => void;
   onConfirm: () => void;
   onCancel: () => void;
@@ -189,7 +193,11 @@ export function CloudMcpPolicyPanel({
           <div className="settings-toggle-row">
             <div>
               <div className="settings-label">{server.name}</div>
-              <p className="settings-hint">{projectName(server.project)}</p>
+              <p className="settings-hint">
+                {[projectName(server.project), server.enabled ? null : CLOUD_OFF_LABEL, server.enabled && needsSignIn.includes(server.id) ? CLOUD_SIGN_IN_LABEL : null]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
             </div>
             <button
               type="button"
@@ -300,9 +308,13 @@ export function CloudMcpPolicy() {
     const next = await window.sideboard.getCloudMcpPolicy?.();
     if (next !== undefined) setView(next);
   }, []);
+  // Reloaded when the Mac learns of a switch or a dead sign-in, so this panel and Connectors agree.
+  const shares = Object.entries(status?.mcpShare?.servers ?? {});
+  const needsSignIn = shares.filter(([, s]) => s.state === 'needs-sign-in').map(([id]) => id);
+  const reported = shares.filter(([, s]) => s.state === 'off-in-cloud' || s.state === 'needs-sign-in').map(([id, s]) => `${id}:${s.state}`).join(',');
   useEffect(() => {
     if (status?.online && !status.hold) void load();
-  }, [status?.online, status?.hold, load]);
+  }, [status?.online, status?.hold, reported, load]);
   // Whenever the policy changes, an open confirmation is recomputed against it, or closed.
   useEffect(() => {
     if (!view || !prompt) return;
@@ -320,6 +332,7 @@ export function CloudMcpPolicy() {
       busy={busy}
       message={message}
       prompt={prompt}
+      needsSignIn={needsSignIn}
       onRequest={(change) => requestPolicyChange(view, change, { openPrompt: setPrompt, apply })}
       onConfirm={() => {
         if (prompt) apply(prompt);

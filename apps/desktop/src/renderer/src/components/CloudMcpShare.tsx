@@ -11,6 +11,10 @@ import '../styles/connectors.css';
 /** A server that ends one sign-in when another is made (§23.2): Reconnect keeps it on this Mac. */
 export const ONE_SIGN_IN_HINT = 'This server allows one sign-in at a time, and your cloud has it now. Reconnect brings it back to this Mac and takes it out of your cloud.';
 
+/** One label per state the host reports, the same on Settings → Connectors and Settings → Cloud. */
+export const CLOUD_OFF_LABEL = 'Off in your cloud';
+export const CLOUD_SIGN_IN_LABEL = 'Needs sign-in for your cloud';
+
 /** What a server's row says about the cloud. */
 export function cloudShareText(share: McpShare | undefined): string {
   if (!share) return '';
@@ -28,6 +32,10 @@ export function cloudShareText(share: McpShare | undefined): string {
       return `This Mac only${because}`;
     case 'off':
       return 'Off: not in your cloud';
+    case 'off-in-cloud':
+      return `${CLOUD_OFF_LABEL} · switched in Settings → Cloud`;
+    case 'needs-sign-in':
+      return `${CLOUD_SIGN_IN_LABEL}${because}${share.oneSignIn ? ' Signing in ends this Mac’s sign-in.' : ''}`;
   }
 }
 
@@ -50,6 +58,11 @@ export function CloudMcpShareLine({ server, share }: { server: McpServerRecord; 
         {share?.state === 'not-shared' ? (
           <button type="button" onClick={() => void window.sideboard.shareCloudMcp(server.id)}>
             Share
+          </button>
+        ) : null}
+        {share?.state === 'needs-sign-in' ? (
+          <button type="button" className="primary" onClick={() => void window.sideboard.shareCloudMcp(server.id)}>
+            Sign in
           </button>
         ) : null}
         {share?.state === 'signing-in' ? (
@@ -96,7 +109,41 @@ export function CloudMcpApprovalList({ status }: { status: MacCloudStatus }) {
 export function NeedsYouCloudMcp({ status }: { status: MacCloudStatus | null }) {
   const share = status?.mcpShare;
   if (!status || !share || status.view.kind === 'approve') return null;
-  return <CloudMcpCard status={status} />;
+  return (
+    <>
+      <CloudMcpSignInCards status={status} />
+      <CloudMcpCard status={status} />
+    </>
+  );
+}
+
+/** A server whose sign-in on the cloud host stopped working: one card each, with Sign in. */
+function CloudMcpSignInCards({ status }: { status: MacCloudStatus }) {
+  const shares = status.mcpShare.servers;
+  const servers = useMcpServers().filter((s) => shares[s.id]?.state === 'needs-sign-in');
+  if (servers.length === 0) return null;
+  return (
+    <section className="needs-you-connectors" aria-label="MCP servers that need sign-in for your cloud">
+      {servers.map((s) => (
+        <div key={s.id} className="connector-request">
+          <div className="connector-request-text">
+            <div>
+              <strong>{s.name}</strong> needs sign-in for your cloud
+            </div>
+            <div className="settings-hint">
+              Cloud agents cannot use this MCP server until you sign in again. {shares[s.id]?.reason}
+              {shares[s.id]?.oneSignIn ? ' This server allows one sign-in at a time, so this ends this Mac’s sign-in.' : ''}
+            </div>
+          </div>
+          <div className="connector-request-actions">
+            <button type="button" className="primary" onClick={() => void window.sideboard.shareCloudMcp(s.id)}>
+              Sign in
+            </button>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
 }
 
 /** Split out so the server list is only read once there is a cloud to show it for. */
