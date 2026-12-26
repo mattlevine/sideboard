@@ -1,0 +1,79 @@
+import { fenceKey, pausedNow, readFence } from './fence-file.js';
+import type { LeadView } from './mac-lead-types.js';
+import type { LeadRow } from './wire.js';
+
+/** What is not simply running here, one line per checkout, for the chat's banner and Needs you. */
+
+/** A reason has to stay this long before it is said: at a turn's start the copy is still on its way. */
+export const UNCOVERED_AFTER_MS = 60_000;
+
+type Reason = { path: string; why: string; since: number };
+
+/** Why the cloud did not, or would not, continue a checkout's turn. In memory: the host says it again. */
+export class LeadNotes {
+  /** A takeover that was given back, until a new turn starts there. */
+  private readonly failed = new Map<string, Reason>();
+  private readonly told = new Set<string>();
+  /** A turn runs here that the cloud could not take. */
+  private readonly uncovered = new Map<string, Reason>();
+  /** The host's word on a checkout the cloud leads, or one that is paused. */
+  private readonly said = new Map<string, string>();
+
+  constructor(private readonly now: () => number) {}
+
+  /** One answered beat. `waiting`: why the Mac itself has not armed it. */
+  heard(claims: { id: string; path: string; running: unknown[] }[], rows: Map<string, LeadRow>, waiting: (id: string) => string | null): void {
+    for (const claim of claims) {
+      const key = fenceKey(claim.path);
+      const row = rows.get(claim.id);
+      if (row?.why) this.said.set(key, row.why);
+      else this.said.delete(key);
+      if (row?.failed && !this.told.has(`${claim.id}:${row.epoch}`)) {
+        this.told.add(`${claim.id}:${row.epoch}`);
+        this.failed.set(key, { path: claim.path, why: row.failed.why, since: this.now() });
+      }
+      const why = row?.leader === 'mac' && claim.running.length ? (row.armable ? waiting(claim.id) : (row.why ?? null)) : null;
+      const prior = this.uncovered.get(key);
+      if (!why) this.uncovered.delete(key);
+      else if (prior?.why !== why) this.uncovered.set(key, { path: claim.path, why, since: this.now() });
+    }
+  }
+
+  /** A new turn there: what became of the last takeover is history. */
+  started(path: string): void {
+    this.failed.delete(fenceKey(path));
+  }
+
+  clear(): void {
+    this.failed.clear();
+    this.uncovered.clear();
+    this.said.clear();
+  }
+
+  why(key: string): string | undefined {
+    return this.said.get(key);
+  }
+
+  /** Checkouts that run here normally and still have something to say. */
+  others(listed: ReadonlySet<string>): LeadView[] {
+    const out: LeadView[] = [];
+    for (const [key, r] of this.failed) if (!listed.has(key)) out.push({ path: r.path, state: 'uncovered', at: null, why: r.why, failed: true });
+    for (const [key, r] of this.uncovered) {
+      if (!listed.has(key) && !this.failed.has(key) && this.now() - r.since >= UNCOVERED_AFTER_MS) out.push({ path: r.path, state: 'uncovered', at: null, why: r.why });
+    }
+    return out;
+  }
+}
+
+export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes): LeadView[] {
+  const file = readFence(dir);
+  const paused = pausedNow(dir);
+  const views = Object.entries(file.workspaces).flatMap(([key, e]): LeadView[] => {
+    if (e.state === 'armed' && !paused[key]) return [];
+    const state = e.state === 'armed' ? 'paused' : e.state;
+    const at = state === 'cloud' ? (e.since ?? null) : state === 'paused' && file.answeredAt ? file.answeredAt + takeoverAfterMs : null;
+    const why = state === 'cloud' || state === 'paused' ? notes.why(key) : undefined;
+    return [{ path: e.path, state, at, ...(why ? { why } : {}) }];
+  });
+  return [...views, ...notes.others(new Set(views.map((v) => fenceKey(v.path))))];
+}

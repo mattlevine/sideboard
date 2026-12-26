@@ -30,6 +30,7 @@ import { startMcpOAuthRefresher } from '../integrations/mcp-server-oauth.js';
 import { macVaultBackend, type VaultBackend } from '../integrations/mcp-vault-backend.js';
 import type { McpServerRecord } from '../store/mcp-servers.js';
 import { editSseStream, editToolsListResults, type McpToolEntry } from './mcp-jsonrpc.js';
+import { MCP_HTTP_METHODS, strictlyRefusedMethod } from './mcp-strict.js';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 /** A JSON response the policy edits is read whole; past this it is refused. */
@@ -111,6 +112,8 @@ export interface McpProxyPolicy {
   request?(info: McpRequestInfo): void;
   /** Decide a `tools/call` before it is forwarded. May hold it (the `mcp-write` Ask). */
   toolCall(call: McpToolCall, signal: AbortSignal): Promise<McpToolDecision>;
+  /** Held to MCP's reads and judged calls, and sent only what was parsed (a taken-over workspace). */
+  strict?(launch: McpLaunch): boolean;
   /** The tools this launch may see from this server's `tools/list` result. */
   tools(server: McpServerRecord, launch: McpLaunch, tools: McpToolEntry[]): McpToolEntry[];
 }
@@ -324,7 +327,8 @@ export class McpProxy {
       this.active.delete(entry);
       if (!res.writableFinished) abort.abort();
     });
-    const body = await readBody(req);
+    if (this.policy && !MCP_HTTP_METHODS.has(req.method ?? 'GET')) return refuseHere({ status: 405, reason: 'method', serverId, launch }, 'Method not allowed.');
+    let body = await readBody(req);
     if (!body) return refuseHere({ status: 413, reason: 'too-large', serverId, launch }, 'Request too large.');
     if (abort.signal.aborted) return refuseHere({ status: 403, reason: 'withdrawn', serverId, launch }, 'Access to this MCP server was withdrawn.');
 
@@ -339,6 +343,12 @@ export class McpProxy {
         return refuseHere({ status: 400, reason: 'not-json-rpc', serverId, launch }, 'The request is not JSON-RPC.');
       }
       rpcMethods = rpcMethodsOf(parsed);
+      if (this.policy.strict?.(launch)) {
+        const method = strictlyRefusedMethod(parsed);
+        if (method !== null) return refuseHere({ status: 403, reason: 'taken-over', serverId, launch }, `${method} waits for your Mac.`);
+        // Written out again: a server that reads a repeated key differently gets what was judged.
+        body = Buffer.from(JSON.stringify(parsed));
+      }
       const found = toolCallOf(parsed);
       if ('refuse' in found) return refuseHere({ status: 400, reason: found.refuse, serverId, launch }, found.refuse);
       if (found.call) {
@@ -368,7 +378,8 @@ export class McpProxy {
         {
           method: req.method ?? 'GET',
           headers: forwardHeaders(req),
-          ...(body.length > 0 && req.method !== 'GET' && req.method !== 'HEAD' ? { body } : {}),
+          // Under a policy only a POST body was judged, so only that one goes on.
+          ...(body.length > 0 && req.method !== 'GET' && req.method !== 'HEAD' && (!this.policy || req.method === 'POST') ? { body } : {}),
           redirect: 'manual',
           signal: abort.signal,
         },

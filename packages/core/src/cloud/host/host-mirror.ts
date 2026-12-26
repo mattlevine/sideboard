@@ -5,7 +5,7 @@ import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { CHAT_RECORD_FIELDS } from '../../mirror/chat-record.js';
 import type { ThreadMessage, ThreadStatus } from '../../types/thread.js';
 import { isProjectId } from './project-ids.js';
-import { MIRROR_CHAT_ID, type MirrorChatEntry, type MirrorCommand, type MirrorHave, type MirrorListPage, type MirrorProject, type MirrorTranscript, type MirrorWorkspace } from '../mirror-wire.js';
+import { MIRROR_CHAT_ID, type MirrorChatEntry, type MirrorCommand, type MirrorHave, type MirrorListPage, type MirrorFilesSet, type MirrorProject, type MirrorTranscript, type MirrorWorkspace } from '../mirror-wire.js';
 import { transcriptPage } from '../workspace/transcript-page.js';
 import { pageItems } from './host-journal.js';
 import { SessionCopies } from './host-mirror-session.js';
@@ -36,6 +36,11 @@ const dirOf = (chatId: string) => `c/${hashName(chatId)}`;
 
 /** A workspace's env files (§25.5), sealed like the rest and deleted when the list no longer names it. */
 const envOf = (workspaceId: string) => `e/${hashName(workspaceId)}`;
+/** F11: the workspace's files (`set`), and apart from them what is read at every beat (`state`). */
+const filesOf = (workspaceId: string) => `f/${hashName(workspaceId)}`;
+
+/** Whether there are files, or why the Mac could not send them. */
+export type FilesState = { snapshotId: string | null; why?: string };
 
 /** Every chat a list names, however long it is: what it leaves out is deleted even when the list is refused. */
 function namedChats(raw: unknown): Set<string> {
@@ -118,8 +123,8 @@ export class HostMirror {
 
   /** Delete every chat, workspace and project not named: its files, and its row in the list held. */
   private forget(named: Set<string>, workspaceIds: Set<string>, projectIds: Set<string>): void {
-    const envKeep = new Set([...workspaceIds].map(hashName));
-    for (const name of this.files.list('e')) if (!envKeep.has(name)) this.files.remove(`e/${name}`);
+    const listed = new Set([...workspaceIds].map(hashName));
+    for (const kind of ['e', 'f']) for (const name of this.files.list(kind)) if (!listed.has(name)) this.files.remove(`${kind}/${name}`);
     const keep = new Set([...named].map(hashName));
     for (const name of this.files.list('c')) {
       if (keep.has(name)) continue;
@@ -158,6 +163,7 @@ export class HostMirror {
       return null;
     }
     if (command.cmd === 'env') return this.setEnv(String(command.workspaceId), command.files, command.left);
+    if (command.cmd === 'files') return this.setFiles(String(command.workspaceId), command.files, command.why);
     const chatId = String(command.chatId);
     if (!this.chat(chatId)) throw new MirrorRefusal('that chat is not in the mirror list');
     if (command.cmd === 'have') return this.have(chatId);
@@ -181,12 +187,55 @@ export class HostMirror {
 
   /** C4: the whole set each time. What the filter here would still change is not stored, and is said back. */
   private setEnv(workspaceId: string, files: unknown, left: unknown): { refused: LeftOut[] } {
-    if (!this.directory().workspaces.some((w) => w.id === workspaceId)) throw new MirrorRefusal('that workspace is not in the mirror list');
+    if (!this.workspace(workspaceId)) throw new MirrorRefusal('that workspace is not in the mirror list');
     const { delivery, refused } = acceptEnvFiles(files, left);
     this.files.writeJson(envOf(workspaceId), delivery);
     // Counts only: the audit log is not encrypted, and file names say something about the work.
     if (refused.length) this.audit('env-file-refused', { files: refused.length, why: refused[0]!.why });
     return { refused };
+  }
+
+  private setFiles(workspaceId: string, files: MirrorFilesSet | null, why: unknown): null {
+    if (!this.workspace(workspaceId)) throw new MirrorRefusal('that workspace is not in the mirror list');
+    const ok = files === null || (typeof files?.snapshot === 'string' && typeof files.header?.snapshotId === 'string' && (files.commits === null || typeof files.commits === 'string'));
+    if (!ok) throw new MirrorRefusal('not a set of files');
+    // A set that does not fit leaves none: older files are not passed off as current.
+    this.files.remove(filesOf(workspaceId));
+    const state: FilesState = files ? { snapshotId: files.header.snapshotId } : { snapshotId: null, why: text(why) };
+    try {
+      const left = Array.isArray(files?.left) ? files.left.filter((l): l is string => typeof l === 'string').slice(0, 40).map((l) => l.slice(0, 300)) : [];
+      if (files) this.files.writeJson(`${filesOf(workspaceId)}/set`, { header: files.header, snapshot: files.snapshot, commits: files.commits, ...(left.length ? { left } : {}) });
+      this.files.writeJson(`${filesOf(workspaceId)}/state`, state);
+    } catch (err) {
+      this.files.remove(filesOf(workspaceId));
+      throw new MirrorRefusal(err instanceof Error ? err.message : String(err));
+    }
+    return null;
+  }
+
+  workspace(workspaceId: string): MirrorWorkspace | null {
+    return this.directory().workspaces.find((w) => w.id === workspaceId) ?? null;
+  }
+
+  filesState(workspaceId: string): FilesState | null {
+    return this.files.json<FilesState>(`${filesOf(workspaceId)}/state`);
+  }
+
+  filesSet(workspaceId: string): MirrorFilesSet | null {
+    return this.files.json<MirrorFilesSet>(`${filesOf(workspaceId)}/set`);
+  }
+
+  hasRecord(chatId: string): boolean {
+    return this.files.list(dirOf(chatId)).includes('record');
+  }
+
+  /** What another machine needs to carry a chat on: its record, and its session files whole. */
+  handoff(chatId: string): { record: Record_ | null; session: { harness: 'claude' | 'codex'; sessionId: string; files: { path: string; data: string }[] } | null } {
+    const record = this.record(chatId);
+    const index = this.sessions.index(dirOf(chatId));
+    if (!index || (index.harness !== 'claude' && index.harness !== 'codex') || record?.fields.sessionId !== index.sessionId) return { record, session: null };
+    const files = Object.entries(index.files).map(([path, held]) => ({ path, data: this.sessions.content(dirOf(chatId), path, held).toString('base64') }));
+    return { record, session: { harness: index.harness, sessionId: index.sessionId, files } };
   }
 
   /**
@@ -195,7 +244,8 @@ export class HostMirror {
    * so nothing on the machine is written or removed.
    */
   envFor(machine: { project: string; repo: string; branch: string }): EnvDelivery | null {
-    const projectId = isProjectId(machine.project) ? machine.project : hashName(machine.project); // the Mac's `listProjectId`
+    // The Mac's `listProjectId`; a workspace from the phone (C11) or a takeover (host-takeover.ts) may be named by it already.
+    const projectId = isProjectId(machine.project) ? machine.project : hashName(machine.project);
     for (const w of this.directory().workspaces) {
       if (w.projectId !== projectId || w.branch !== machine.branch || w.repo?.toLowerCase() !== machine.repo.toLowerCase()) continue;
       const held = this.files.json<EnvDelivery>(envOf(w.id));

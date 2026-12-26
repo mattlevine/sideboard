@@ -124,6 +124,8 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       createdAt: pool.now(),
       createOpId: opId,
       ...(kept ?? newMode(pool, spec)),
+      ...(spec.takenOver ? { takenOver: true } : {}),
+      ...(spec.takenFrom ? { takenFrom: spec.takenFrom } : {}),
       ...(spec.harness !== 'command' ? { harness: spec.harness } : {}),
       state: 'creating',
       taintMarker: null,
@@ -157,6 +159,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       ...(!isSignInService(spec.harness) && (pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
       stackProtocol: STACK_PROTOCOL,
       harness: spec.harness,
+      ...(row.takenOver ? { handoff: true } : {}),
     };
     const guest = WORKSPACE_SIZES[size as WorkspaceSize];
     const machine = await pool.fly.createWorkspaceMachine(pool.config.app, {

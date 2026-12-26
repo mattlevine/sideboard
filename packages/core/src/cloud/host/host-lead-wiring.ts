@@ -2,6 +2,7 @@ import type { AppMessage } from '../channel.js';
 import { LEAD_TIMES, type LeadCommand } from '../lead/wire.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { HostLead, type LeadFile } from './host-lead.js';
+import { hostTakeover } from './host-takeover.js';
 
 /** The lease's place in the cloud host: its store, its clock and its messages (§25.3, F11). */
 
@@ -13,7 +14,7 @@ export function leadOf(host: CloudHost): HostLead {
     lead = new HostLead({
       load: () => host.store.leadFile<LeadFile>(),
       save: (file) => host.store.saveLeadFile(file),
-      takeover: host.opts.leadTakeover ?? null,
+      takeover: host.opts.leadTakeover ?? hostTakeover(host),
       times: host.opts.leadTimes ?? LEAD_TIMES,
       now: host.now,
       audit: (event, data) => host.audit(event, data),

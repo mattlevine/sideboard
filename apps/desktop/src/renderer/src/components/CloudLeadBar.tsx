@@ -10,14 +10,19 @@ export function CloudLeadBar({ worktreePath }: { worktreePath: string | null | u
   const strip = (p: string) => p.replace(/\/+$/, '');
   const view = useCloudStatus()?.lead?.find((v) => worktreePath && strip(v.path) === strip(worktreePath));
   if (!view) return null;
+  const why = view.why ? view.why.replace(/\.+$/, '') : null;
   const text =
     view.state === 'paused'
-      ? `Paused: this Mac can’t reach your cloud.${view.at ? ` From ${clock(view.at)} your cloud may continue it.` : ''}`
+      ? `Paused: this Mac can’t reach your cloud.${why ? ` Your cloud can’t continue it yet: ${why}.` : view.at ? ` From ${clock(view.at)} your cloud may continue it.` : ''}`
       : view.state === 'cloud'
-        ? `Your cloud took this over${view.at ? ` at ${clock(view.at)}` : ''}. Nothing of it runs on this Mac.`
+        ? `Your cloud took this over${view.at ? ` at ${clock(view.at)}` : ''}. Nothing of it runs on this Mac.${why ? ` It isn’t running there yet: ${why}.` : ''}`
         : view.state === 'unconfirmed'
           ? 'Waiting to hear from your cloud before anything runs here.'
-          : 'Working here without your cloud. If it continued this, both histories are kept.';
+          : view.state === 'uncovered'
+            ? view.failed
+              ? `Your cloud couldn’t continue this: ${why}. It is still with this Mac.`
+              : `If this Mac drops now, your cloud won’t continue this: ${why}.`
+            : 'Working here without your cloud. If it continued this, both histories are kept.';
   return (
     <div className="cloud-lead-bar" role="status">
       <span>{text}</span>

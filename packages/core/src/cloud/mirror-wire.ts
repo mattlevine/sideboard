@@ -1,3 +1,4 @@
+import type { BundleHeader } from '../mirror/bundle.js';
 import type { AgentKind, ThreadMessage, ThreadStatus } from '../types/thread.js';
 import type { EnvFile, LeftOut } from './env-files/wire.js';
 
@@ -47,16 +48,23 @@ export type MirrorProject = { id: string; name: string; repo: string };
 export type MirrorRow = MirrorWorkspace & {
   /** Which side leads. Only the Mac does until F11. */
   leader: 'mac' | 'cloud';
+  /** F11: why the cloud is not continuing it, for the person. */
+  why?: string;
   macOnline: boolean;
   /** When the Mac last sent its list. */
   syncedAt: number;
 };
+
+/** A mirror snapshot's bundles (§25.1), base64: what a takeover builds a checkout from (F11). */
+export type MirrorFilesSet = { header: BundleHeader; snapshot: string; commits: string | null; /** What the snapshot names and does not carry, a line each. */ left?: string[] };
 
 export type MirrorCommand =
   /** Everything that is mirrored: the host deletes its copy of any chat not named. */
   | { cmd: 'directory'; workspaces: MirrorWorkspace[]; projects?: MirrorProject[] }
   /** C4: all of one listed workspace's env files, and what was left out of them (§25.5). */
   | { cmd: 'env'; workspaceId: string; files: EnvFile[]; left: LeftOut[] }
+  /** F11: the files of a listed workspace with a turn running; null, with why, when they cannot be sent. */
+  | { cmd: 'files'; workspaceId: string; files: MirrorFilesSet | null; why?: string }
   | { cmd: 'have'; chatId: string }
   /** Replace the stored messages from `from` on with `messages`. */
   | { cmd: 'record'; chatId: string; fields: Record<string, unknown>; from: number; messages: ThreadMessage[] }

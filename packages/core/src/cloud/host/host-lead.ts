@@ -21,6 +21,18 @@ export type LeadRecord = {
   /** Chats the Mac last said were running: what a takeover continues. */
   running: string[];
   since?: number;
+  /** Led by the cloud: the chats that were running are going again there. */
+  continued?: boolean;
+  /** Why they are not yet, for the person. */
+  problem?: string;
+  /** The cloud workspace that continues it, once made. */
+  target?: string;
+  /** Something may have been told to run there: it is never handed back on the host's own word. */
+  sent?: boolean;
+  /** The number the Mac's paused turns are fenced on, while nothing has run here since: they may go on. */
+  resume?: number;
+  /** A takeover that was given back, until the Mac has the new number. */
+  failed?: { why: string; chats: string[] };
 };
 
 export type LeadFile = {
@@ -33,11 +45,27 @@ export type LeadFile = {
 };
 
 export type LeadTakeover = {
-  /** Null when this host could continue the workspace now; else why not, for the person. */
-  blocker(workspaceId: string): string | null;
-  /** The cloud leads it now: continue the chats that were running. */
-  take(workspaceId: string, record: LeadRecord): Promise<void> | void;
+  /**
+   * Null when this host could continue the workspace now, with these chats
+   * running; else why not, for the person. `ahead`: other workspaces that will
+   * want the pool's room first.
+   */
+  blocker(workspaceId: string, running: string[], ahead: number): string | null;
+  /** The cloud leads it now: continue the chats that were running. A rejection is tried again. */
+  take(workspaceId: string, record: LeadRecord, progress: TakeoverProgress): Promise<void> | void;
+  /** Given back to the Mac: the cloud workspace made for it takes nothing until another takeover. */
+  release?(target: string): void;
 };
+
+export type TakeoverProgress = {
+  /** The cloud workspace that continues it. */
+  made(target: string): void;
+  /** A message to go on is about to be sent; `false`: it was turned away, and nothing was told. */
+  sent(may: boolean): void;
+};
+
+/** A takeover this host cannot finish: waiting and trying again would end the same way. */
+export class TakeoverRefused extends Error {}
 
 export type HostLeadOptions = {
   load: () => LeadFile | null;
@@ -49,7 +77,18 @@ export type HostLeadOptions = {
   audit: (event: string, data: Record<string, string | number | boolean>) => void;
 };
 
+/**
+ * A takeover that failed is tried again after this long, a little longer each
+ * time. After this many tries with nothing told to run, the Mac gets it back.
+ */
+const RETRY_AFTER_MS = 30_000;
+const MAX_RETRY_AFTER_MS = 5 * 60_000;
+const MAX_ATTEMPTS = 5;
+
 export class HostLead {
+  /** Takeovers in flight, and failed ones with how long until the next try. In memory: a restart tries again at once. */
+  private readonly taking = new Set<string>();
+  private readonly tries = new Map<string, { count: number; wait: number }>();
   private file: LeadFile;
   private silence = 0;
   /** Shorter after the Mac said it stopped, until it is heard again. */
@@ -68,8 +107,13 @@ export class HostLead {
     return this.file.workspaces[workspaceId];
   }
 
-  private blocker(workspaceId: string): string | null {
-    return this.opts.takeover ? this.opts.takeover.blocker(workspaceId) : 'your cloud host cannot continue a workspace yet';
+  /** `armedToo`: count those the Mac fences now, not only those the cloud is already starting. */
+  private blocker(workspaceId: string, running: string[], armedToo = true): string | null {
+    if (!this.opts.takeover) return 'your cloud host cannot continue a workspace yet';
+    const ahead = Object.entries(this.file.workspaces).filter(
+      ([id, r]) => id !== workspaceId && r.running.length > 0 && (r.leader === 'cloud' ? r.continued === false && !r.target : armedToo && r.armed),
+    ).length;
+    return this.opts.takeover.blocker(workspaceId, running, ahead);
   }
 
   /** A beat, or the word that the Mac stopped. Null: not a message this host reads. */
@@ -90,7 +134,12 @@ export class HostLead {
       claimed.add(claim.id);
       const record = (this.file.workspaces[claim.id] ??= { epoch: this.file.numbers?.[claim.id] ?? 1, leader: 'mac', armed: false, running: [] });
       if (record.leader === 'cloud') continue;
-      record.armed = claim.armed === record.epoch && this.blocker(claim.id) === null;
+      // It fences on the new number, so it has heard what came of the takeover.
+      if (claim.armed === record.epoch) {
+        delete record.resume;
+        delete record.failed;
+      }
+      record.armed = claim.armed === record.epoch && this.blocker(claim.id, claim.running) === null;
       record.running = claim.running;
     }
     // An empty list says nothing about any one workspace: it disarms none.
@@ -109,9 +158,18 @@ export class HostLead {
     return [...ids].flatMap((id): LeadRow[] => {
       const record = this.file.workspaces[id];
       if (!record) return [];
-      const why = record.leader === 'mac' ? this.blocker(id) : null;
-      return [{ id, epoch: record.epoch, leader: record.leader, armable: record.leader === 'mac' && why === null, ...(why ? { why } : {}), ...(record.since ? { since: record.since } : {}) }];
+      const why = record.leader === 'mac' ? this.blocker(id, record.running) : (record.problem ?? null);
+      const row: LeadRow = { id, epoch: record.epoch, leader: record.leader, armable: record.leader === 'mac' && why === null };
+      return [{ ...row, ...(why ? { why } : {}), ...(record.since ? { since: record.since } : {}), ...(record.leader === 'mac' && record.resume ? { resume: record.resume } : {}), ...(record.failed ? { failed: record.failed } : {}) }];
     });
+  }
+
+  /** Why the cloud is not continuing a workspace with a turn going, for whoever reads the list. */
+  whyOf(workspaceId: string): string | null {
+    const record = this.file.workspaces[workspaceId];
+    if (!record) return null;
+    if (record.leader === 'cloud') return record.problem ?? null;
+    return record.failed?.why ?? (record.running.length ? this.blocker(workspaceId, record.running) : null);
   }
 
   /**
@@ -123,29 +181,110 @@ export class HostLead {
       this.silence = 0;
       return;
     }
+    // What the cloud already leads is tried again whether or not the Mac is back: it stays paused.
+    this.retry(elapsed);
     this.silence += elapsed;
     if (this.silence < this.limit || !this.opts.takeover) return;
     for (const [id, record] of Object.entries(this.file.workspaces)) {
       // Nothing running: nothing to continue. It moves when something asks.
       if (record.leader !== 'mac' || !record.armed || record.running.length === 0) continue;
-      if (this.blocker(id) !== null) continue;
+      // No room, or no sign-in: it waits in line, fenced, until there is.
+      if (this.blocker(id, record.running, false) !== null) continue;
       this.take(id, record);
     }
   }
 
+  /** Cloud-led workspaces whose chats are not going yet: after a failure, or a restart of this host. */
+  private retry(elapsed: number): void {
+    for (const [id, record] of Object.entries(this.file.workspaces)) {
+      if (record.leader !== 'cloud' || record.continued !== false || this.taking.has(id)) continue;
+      const tried = this.tries.get(id);
+      if (tried) {
+        tried.wait -= elapsed;
+        if (tried.wait > 0) continue;
+      }
+      this.continueChats(id, record);
+    }
+  }
+
   private take(id: string, record: LeadRecord): void {
+    record.resume ??= record.epoch;
+    delete record.failed;
+    delete record.problem;
+    delete record.target;
+    delete record.sent;
     record.epoch += 1;
     record.leader = 'cloud';
     record.armed = false;
     record.since = this.opts.now();
+    record.continued = false;
     // The new number is on disk before anything runs on it: a Mac that returns never shares it.
     this.opts.save(this.file);
     this.opts.audit('lead-taken', { chats: record.running.length });
-    const failed = () => this.opts.audit('lead-continue-failed', { chats: record.running.length });
+    this.continueChats(id, record);
+  }
+
+  private continueChats(id: string, record: LeadRecord): void {
+    if (!this.opts.takeover) return;
+    this.taking.add(id);
+    const epoch = record.epoch;
+    const current = () => {
+      const now = this.file.workspaces[id];
+      return now?.leader === 'cloud' && now.epoch === epoch ? now : null;
+    };
+    const settle = (problem: string | null, refused = false) => {
+      this.taking.delete(id);
+      const now = current();
+      if (!now) return;
+      if (problem === null) {
+        this.tries.delete(id);
+        now.continued = true;
+        delete now.problem;
+        delete now.resume;
+      } else {
+        const count = (this.tries.get(id)?.count ?? 0) + 1;
+        this.opts.audit('lead-continue-failed', { chats: now.running.length });
+        // With nothing told to run there, the Mac has it back rather than a takeover that runs nowhere.
+        if (!now.sent && (refused || count >= MAX_ATTEMPTS)) return this.giveBack(id, now, problem.slice(0, 300));
+        this.tries.set(id, { count, wait: Math.min(RETRY_AFTER_MS * count, MAX_RETRY_AFTER_MS) });
+        now.problem = problem.slice(0, 300);
+      }
+      this.opts.save(this.file);
+    };
+    const failed = (err: unknown) => settle(err instanceof Error ? err.message : String(err), err instanceof TakeoverRefused);
+    const progress: TakeoverProgress = {
+      made: (target) => {
+        const now = current();
+        if (!now) return;
+        now.target = target;
+        this.opts.save(this.file);
+      },
+      sent: (may) => {
+        const now = current();
+        if (!now) return;
+        // On disk before the message goes: after a restart it is not taken back on a guess.
+        if (may) now.sent = true;
+        else delete now.sent;
+        this.opts.save(this.file);
+      },
+    };
     try {
-      void Promise.resolve(this.opts.takeover!.take(id, structuredClone(record))).catch(failed);
-    } catch {
-      failed();
+      void Promise.resolve(this.opts.takeover.take(id, structuredClone(record), progress)).then(() => settle(null), failed);
+    } catch (err) {
+      failed(err);
     }
+  }
+
+  /** The Mac leads again, on a new number. */
+  private giveBack(id: string, record: LeadRecord, why: string): void {
+    const { epoch, running, target, resume } = record;
+    const next: LeadRecord = { epoch: epoch + 1, leader: 'mac', armed: false, running, failed: { why, chats: running }, ...(resume ? { resume } : {}) };
+    this.file.workspaces[id] = next;
+    this.tries.delete(id);
+    // Something the host can see is in the way: it stays in line, and goes when that clears. Else it is not tried again unasked.
+    next.armed = this.blocker(id, running, false) !== null;
+    this.opts.save(this.file);
+    this.opts.audit('lead-given-back', { chats: running.length });
+    if (target) this.opts.takeover?.release?.(target);
   }
 }

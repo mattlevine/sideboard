@@ -5,12 +5,14 @@ import { raiseCard, resolveCard } from '../host/host-journal-ops.js';
 import type { ApprovalPayload } from '../approvals.js';
 import type { LaunchBinding } from '../workspace/wire.js';
 import { appView, convertManifest, GITHUB_UPSTREAM, InstallationTokens, ownerOf, Unavailable, type GithubApp, type GithubAppView, type GithubGap, type GithubUpstream, type GithubView } from './app.js';
-import { hasMergeQueue, readPull, unmetNeed, type PullRequest, type RepoAccess } from './checks.js';
+import { hasMergeQueue, isAncestor, readPull, unmetNeed, type PullRequest, type RepoAccess } from './checks.js';
 import { graphqlVerdict } from './graphql-policy.js';
-import { json, MAX_API_BODY, MAX_COMMANDS, MAX_GRAPHQL_BODY, onlyRepo, openUpstream, otherCredential, outgoingHeaders, presented, readBody, Refused, responseHeaders } from './http.js';
+import { json, MAX_API_BODY, MAX_GRAPHQL_BODY, onlyRepo, openUpstream, otherCredential, outgoingHeaders, presented, readBody, Refused, responseHeaders } from './http.js';
 import { isGithubHost } from '../workspace/wire.js';
 import { MergeGate } from './merge-gate.js';
-import { gitRequest, parsePushCommands, pathSegments, pushRejection, pushVerdict, REPO_RE, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
+import { gitRequest, pathSegments, REPO_RE, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
+import { readPush } from './push.js';
+import { TAKEOVER_WAITS, takeoverGraphqlRefusal, takeoverLfsBody, takeoverPullRefusal, takeoverRefusal } from './takeover.js';
 
 /**
  * The cloud host's GitHub proxy (docs/system/self-hosted-cloud.md §2.5, §16
@@ -173,6 +175,11 @@ export class GithubProxy {
         if (!ctx.binding) throw new Refused(401, 'that is not a credential of this launch. Cloud agents reach GitHub with $GH_TOKEN, which the host swaps (an env file that sets GH_TOKEN or GITHUB_TOKEN overrides it)');
         this.track(ctx.binding.launchId, abort, res);
       }
+      const held = this.takenOver(ctx) ? takeoverRefusal({ method: req.method ?? 'GET', host, segments, git: gitRequest(req.method ?? 'GET', segments, url.searchParams), repo: row.repo }) : null;
+      if (held) {
+        ctx.write = Boolean(ctx.binding);
+        throw new Refused(403, held);
+      }
       if (host === 'github.com') await this.gitHost(ctx, segments, url.searchParams);
       else if (host === 'api.github.com') await this.apiHost(ctx, segments);
       else await this.otherHost(ctx, segments);
@@ -183,6 +190,11 @@ export class GithubProxy {
       this.cloud.audit('github-failed', { machine: input.machine.machineId, workspace: input.machine.workspaceId, path: rawPath.slice(0, 200), error: (err as Error).message.slice(0, 200) });
       this.reply(ctx, 502, `GitHub could not be reached: ${(err as Error).message}`);
     }
+  }
+
+  /** Read from the row each time: it can change while a request is open. */
+  private takenOver(ctx: Ctx): boolean {
+    return this.cloud.machines.byWorkspace(ctx.machine.workspaceId)?.takenOver === true;
   }
 
   private track(launchId: string, abort: AbortController, res: ServerResponse): void {
@@ -243,6 +255,7 @@ export class GithubProxy {
     const token = await this.token(ctx, writes);
     const authorization = token ? `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}` : undefined;
     if (git.service === 'receive-pack' && git.phase === 'rpc') return this.push(ctx, git, authorization!);
+    if (git.service === 'lfs' && !read && this.takenOver(ctx)) return this.forward(ctx, { origin: this.upstream.git, authorization, body: await takeoverLfsBody(ctx.req, segments) });
     return this.forward(ctx, { origin: this.upstream.git, authorization, anonymousOwn: !token });
   }
 
@@ -262,45 +275,18 @@ export class GithubProxy {
 
   /** `git-receive-pack`: every ref is judged before a byte reaches GitHub. */
   private async push(ctx: Ctx, git: GitRequest, authorization: string): Promise<void> {
-    if (ctx.req.headers['content-encoding']) throw new Refused(415, 'a compressed push cannot be checked');
-    let head = Buffer.alloc(0);
-    const chunks = ctx.req[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
-    let parsed = parsePushCommands(head);
-    let ended = false;
-    while (parsed.status === 'need-more') {
-      const next = await chunks.next();
-      if (next.done) {
-        ended = true;
-        break;
-      }
-      head = Buffer.concat([head, next.value]);
-      if (head.length > MAX_COMMANDS) throw new Refused(413, 'too many ref updates in one push');
-      parsed = parsePushCommands(head);
+    const read = await readPush(ctx.req, {
+      judge: (verdict) => this.judge(ctx, verdict),
+      takenOver: () => this.takenOver(ctx),
+      isAncestor: async (base, head) => isAncestor(this.access(ctx, (await this.token(ctx, true))!), base, head),
+    });
+    if (read.reason !== null) {
+      this.auditRefusal(ctx, read.reason, 200);
+      ctx.res.writeHead(200, { 'content-type': 'application/x-git-receive-pack-result', 'content-length': read.answer.length, 'cache-control': 'no-cache' });
+      return void ctx.res.end(read.answer);
     }
-    if (parsed.status !== 'ok') throw new Refused(400, `the push could not be read: ${parsed.status === 'bad' ? parsed.reason : 'it ended early'}`);
-    const rest = async function* () {
-      yield head;
-      while (!ended) {
-        const next = await chunks.next();
-        if (next.done) return;
-        yield next.value;
-      }
-    };
-    // git's probe before a large push is a lone flush packet: no refs, nothing to judge.
-    const reason = parsed.updates.length === 0 ? null : await this.judge(ctx, pushVerdict(parsed.updates));
-    if (reason) {
-      this.auditRefusal(ctx, reason, 200);
-      // Taken in full, then each ref is reported rejected, so git says why beside it.
-      for (;;) {
-        const next = ended ? { done: true as const } : await chunks.next();
-        if (next.done) break;
-      }
-      const body = pushRejection(parsed.updates, parsed.capabilities, `Sideboard: ${reason}`);
-      ctx.res.writeHead(200, { 'content-type': 'application/x-git-receive-pack-result', 'content-length': body.length, 'cache-control': 'no-cache' });
-      return void ctx.res.end(body);
-    }
-    if (parsed.updates.length > 0) this.cloud.audit('github-push', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: git.repo, refs: parsed.updates.map((u) => u.ref).slice(0, 20) });
-    return this.forward(ctx, { origin: this.upstream.git, authorization, stream: rest() });
+    if (read.updates.length > 0) this.cloud.audit('github-push', { machine: ctx.machine.machineId, workspace: ctx.machine.workspaceId, repo: git.repo, refs: read.updates.map((u) => u.ref).slice(0, 20) });
+    return this.forward(ctx, { origin: this.upstream.git, authorization, body: read.body, stream: read.stream });
   }
 
   // ── GitHub's other hosts ─────────────────────────────────────────────────
@@ -331,6 +317,8 @@ export class GithubProxy {
     if (!ctx.binding) throw new Refused(401, 'a write needs this launch’s $GH_TOKEN');
     if (ctx.req.headers['content-encoding']) throw new Refused(415, 'a compressed request cannot be checked');
     const body = json(await readBody(ctx.req, MAX_API_BODY));
+    const held = this.takenOver(ctx) ? takeoverPullRefusal(body) : null;
+    if (held) throw new Refused(403, held);
     const verdict = restWriteVerdict(method, segments.slice(3), body);
     const reason = await this.judge(ctx, verdict);
     if (reason) throw new Refused(403, reason);
@@ -353,6 +341,8 @@ export class GithubProxy {
     ctx.write = typeof text === 'string' && /^\s*mutation\b/.test(text);
     const verdict = graphqlVerdict(body);
     if (!verdict.ok) throw new Refused(403, verdict.reason);
+    const held = this.takenOver(ctx) ? takeoverGraphqlRefusal(verdict) : null;
+    if (held) throw new Refused(403, held);
     const reason = await this.judge(ctx, verdict);
     if (reason) throw new Refused(403, reason);
     const token = (await this.token(ctx, true))!;
@@ -418,6 +408,8 @@ export class GithubProxy {
     }
     this.checkHead(now, call);
     await this.beforeForward?.();
+    // A merge asked for before the cloud took over does not go out after it.
+    if (this.takenOver(ctx)) throw new Refused(403, TAKEOVER_WAITS);
     // GitHub holds the merge to the same commit (`sha`, `expectedHeadOid`), so a later push cannot slip in.
     const { status, headers, body } = await this.fetchUpstream(ctx, out);
     let failed = status < 200 || status >= 300;

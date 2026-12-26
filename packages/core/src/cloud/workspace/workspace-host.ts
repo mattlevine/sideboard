@@ -9,6 +9,7 @@ import { DeviceTrust } from './device-trust.js';
 import { waitForGithubTrust } from './github-ca.js';
 import type { CloudHarnessId } from '../harnesses.js';
 import type { HarnessCommand } from './harness-launch.js';
+import { Handoff } from './handoff.js';
 import { fetchLaunchEnv, openControl, postAudit, type ControlChannel, type HostTarget } from './host-link.js';
 import { applyOp } from './workspace-ops.js';
 import { answerRead, chatRow } from './workspace-read.js';
@@ -65,6 +66,8 @@ export type WorkspaceHostOptions = {
   credsDir?: string;
   /** Where repos are cloned from (tests point it at local bare repos). */
   gitBase?: string;
+  /** Tests: the program that writes a takeover's files (handoff.ts). */
+  handoffArgv?: string[];
   now?: () => number;
   log?: (line: string) => void;
   /** Tests: how long a turn holds for an answer (ask-desk.ts `ASK_HOLD_MS`). */
@@ -78,6 +81,7 @@ export class WorkspaceHost {
   private readonly chats: CloudChats;
   private readonly asks: AskDesk;
   private readonly devices: DeviceTrust;
+  private readonly handoff: Handoff;
   /** C5: setup, run-script sides and notes for the Mac. */
   readonly repo: WorkspaceRepo;
   /** The cloud host's boot, from its welcome: a signed answer is for this one. */
@@ -120,10 +124,7 @@ export class WorkspaceHost {
       get harness() {
         return opts.harness;
       },
-      checkoutReady: async () => {
-        await this.killing;
-        await this.checkoutReady;
-      },
+      checkoutReady: () => this.cloned().then(() => this.handoff.require()),
       githubTrust: () => waitForGithubTrust(opts.githubTrustDir, this.say),
       launchEnv: (chatId) => {
         // Archive froze this workspace: nothing more starts here.
@@ -164,6 +165,16 @@ export class WorkspaceHost {
       onTurnFinished: (chatId, exitCode, wasStopped) => this.onTurnFinished(chatId, exitCode, wasStopped),
     });
     this.store.messages = (chatId) => this.chats.messages(chatId);
+    this.handoff = new Handoff({
+      ...{ ...opts, needed: opts.boot.handoff === true, baseEnv: spawn.baseEnv, argv: opts.handoffArgv, store: this.store, chats: this.chats, now: this.now, say: this.say },
+      working: () => this.running.size > 0 || this.waitingToStart(),
+      row: (chat) => this.row(chat),
+      forward: (events) => this.forward(events),
+      checkout: () => this.cloned(),
+      applied: () => void this.repo.setup.ensure(),
+      busy: (on) => void (this.idleSince = on || this.running.size > 0 ? null : this.now()),
+      reply: (id, body) => this.send({ type: 'reply', id, body }),
+    });
     this.chats.recover();
     this.asks.recover();
     this.idleSince = this.now();
@@ -256,7 +267,7 @@ export class WorkspaceHost {
           // A kill owed from before this connection comes first: it would take the clone with it.
           this.checkoutReady = this.killing.then(() => this.ensureCheckout());
           // C5: once the machine is built, before its first turn (a turn waits for it: cloud-spawn.ts).
-          void this.checkoutReady.then(() => (this.archiving ? undefined : this.repo.setup.ensure()));
+          void this.checkoutReady.then(() => (this.archiving || !this.handoff.done() ? undefined : this.repo.setup.ensure()));
         }
         if (!this.resumed && !this.archiving) {
           this.resumed = true;
@@ -274,6 +285,8 @@ export class WorkspaceHost {
       case 'op':
         this.inOrder(() => this.onOp(msg.op));
         return;
+      case 'handoff':
+        return this.handoff.receive(msg);
       case 'op-status':
         this.send({
           type: 'op-status',
@@ -437,6 +450,12 @@ export class WorkspaceHost {
   /** A question the host's own setup (or a test) raises; a turn's asks come through its tools (turn-tools.ts). */
   raiseAsk(chatId: string, header: string, options: string[] = []): string {
     return this.asks.raise(chatId, listedQuestion(header, options), { from: 'host', closes: 'answer' });
+  }
+
+  /** After any kill owed, and the clone. */
+  private async cloned(): Promise<void> {
+    await this.killing;
+    await this.checkoutReady;
   }
 
   /** Resolves once the checkout exists (cloned at the volume's first boot); turns wait on it. */
