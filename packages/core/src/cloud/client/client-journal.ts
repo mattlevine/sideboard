@@ -88,16 +88,17 @@ function card(e: JournalEntry): HostCard {
 const DIGEST_SEEN = 2000;
 
 /**
- * The journal carries an ask's ids only (F2, §26.1), and a note for the Mac
- * without its words: what was asked, answered or written comes with the host's
- * current row, which it keeps out of the journal. The saved row says what is
- * still missing, so a failed fetch is tried again.
+ * The journal carries an ask's ids only (F2, §26.1), and a note for the Mac or
+ * an unsent first message without its words: what was asked, answered or
+ * written comes with the host's current row, which it keeps out of the journal.
+ * The saved row says what is still missing, so a failed fetch is tried again.
  */
 async function fillText(client: JournalClient, timeoutMs = 10_000): Promise<void> {
   const wants = (r: CloudRow) =>
     r.lifecycle === 'live' &&
     (Object.values(r.asks).some((a) => (a.resolvedBy ? a.answerDue : !a.content)) ||
-      Object.values(r.notes ?? {}).some((n) => !n.text && !r.chats[n.chatId]?.archived));
+      Object.values(r.notes ?? {}).some((n) => !n.text && !r.chats[n.chatId]?.archived) ||
+      Object.values(r.unsent ?? {}).some((u) => !u.text));
   let filled = false;
   const asked = new Set<string>();
   for (const { workspaceId } of Object.values(client.state.rows ?? {}).filter(wants)) {
@@ -112,6 +113,13 @@ async function fillText(client: JournalClient, timeoutMs = 10_000): Promise<void
       const note = row.notes?.[from.noteId];
       if (!note || note.text || !from.text) continue;
       note.text = from.text;
+      filled = true;
+    }
+    for (const from of Object.values(fresh.unsent ?? {})) {
+      const lost = row.unsent?.[from.chatId];
+      if (!lost || lost.text || lost.opId !== from.opId || !from.text) continue;
+      lost.title = from.title;
+      lost.text = from.text;
       filled = true;
     }
     for (const from of Object.values(fresh.asks)) {

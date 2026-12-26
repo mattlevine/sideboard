@@ -24,7 +24,8 @@ export function unsentIn(row: CloudRow, ops: CloudClient['state']['ops']): Cloud
   if (ops.some((o) => o.op.kind === 'unsent-dismiss' && o.op.payload.workspaceId === row.workspaceId)) return [];
   const sends = ops.filter((o) => o.op.target === `workspace:${row.workspaceId}` && o.op.kind === 'send');
   const place = row.repo || row.title || 'Cloud workspace';
-  return Object.values(row.unsent ?? {}).map((u) => ({ ...u, workspaceId: row.workspaceId, place, waiting: sends.some((o) => o.op.payload.chatId === u.chatId && o.op.opId !== u.opId) }));
+  // One whose words have not come from the row yet waits for them.
+  return Object.values(row.unsent ?? {}).filter((u) => u.text).map((u) => ({ ...u, workspaceId: row.workspaceId, place, waiting: sends.some((o) => o.op.payload.chatId === u.chatId && o.op.opId !== u.opId) }));
 }
 
 /** Every workspace's, oldest first. */
