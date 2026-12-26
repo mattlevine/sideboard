@@ -76,8 +76,8 @@ export interface ThreadMessage {
    * in chat history after pending thread.attachments are cleared).
    */
   attachments?: ThreadAttachment[];
-  /** Host-queued keep-alive (job still running / crash recover). Shown as a system note — not a user bubble. */
-  origin?: 'continue';
+  /** `continue`: host keep-alive, a system note. `restore`: names the branch's files, so no agent is sent it. */
+  origin?: 'continue' | 'restore';
   ts: string;
 }
 

@@ -39,7 +39,7 @@ export function chatPreviewFields(thread: Thread): ChatPreviewFields {
   let replyAt: string | null = null;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m?.role !== 'agent') continue;
+    if (m?.role !== 'agent' || m.origin) continue;
     const text = replyText(m);
     if (!text) continue;
     reply = text;

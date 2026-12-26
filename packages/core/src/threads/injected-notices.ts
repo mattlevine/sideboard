@@ -44,7 +44,7 @@ export function isResumeNote(text: string): boolean {
  * not treat them as a missing `costUsd`.
  */
 export function isNonTurnAgentText(text: string | undefined, origin?: string): boolean {
-  if (origin === 'continue') return true;
+  if (origin === 'continue' || origin === 'restore') return true;
   const t = text?.trim() ?? '';
   if (!t) return false;
   return isInjectedNoticeText(t) || isInternalAgentStatusText(t) || isQuotaFailoverNote(t) || isResumeNote(t);
@@ -79,7 +79,7 @@ export function lastAgentReply<T extends { role: string; text: string; origin?: 
     const m = messages[i]!;
     if (m.role !== 'agent') continue;
     if (isInjectedNoticeText(m.text)) continue;
-    if (m.origin === 'continue') continue;
+    if (m.origin) continue;
     if (isInternalAgentStatusText(m.text)) continue;
     if (isResumeNote(m.text)) continue;
     return m;

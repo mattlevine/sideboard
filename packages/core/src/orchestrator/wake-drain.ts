@@ -79,7 +79,7 @@ export function recentTurnParts(thread: Thread, n = 2): MessagePart[] {
   const turns: MessagePart[][] = [];
   for (let i = thread.messages.length - 1; i >= 0 && turns.length < n; i--) {
     const m = thread.messages[i]!;
-    if (m.role !== 'agent' || m.origin === 'continue' || isInjectedNoticeText(m.text) || isResumeNote(m.text) || isInternalAgentStatusText(m.text)) continue;
+    if (m.role !== 'agent' || m.origin || isInjectedNoticeText(m.text) || isResumeNote(m.text) || isInternalAgentStatusText(m.text)) continue;
     turns.unshift(m.parts ?? []);
   }
   return turns.flat();

@@ -4,9 +4,13 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { heldFilesReminder, tidyHeld } from '../git/held-files.js';
-import { restoreHeldNotes } from '../git/worktree-leftovers.js';
+import { workspaceSavePath } from '../git/held-restore.js';
+import { removeWorktreeSavingLeftovers } from '../git/worktree-leftovers.js';
+import { restoreNotes } from '../git/workspace-restore.js';
 import { commitAll, removeWorktree } from '../git/worktree.js';
+import { buildSessionSeed, formatMessagesAsTranscript } from '../composer/context-compact.js';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
+import { cleanupArchivedHistory } from '../store/history-cleanup.js';
 import { createEmptyThread, listThreads, readThread, writeThread } from '../store/thread-store.js';
 import { ensureWorkspace } from '../store/workspaces.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -411,7 +415,9 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
     const w = await world();
     // Stands in for git-lfs: says when it was run.
     const smudged = join(dirname(w.project), 'smudged');
-    put(w.project, '.gitattributes', '*.bin filter=lfs\n');
+    put(w.project, '.gitattributes', '*.bin filter=lfs\n*.secret filter=git-crypt\n');
+    put(w.project, 'key.secret', 'sealed\n');
+    sh(w.project, 'config', 'filter.git-crypt.smudge', 'cat');
     put(w.project, 'a.bin', 'binary\n');
     // Not the machine's own git-lfs, where it has one.
     vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
@@ -505,9 +511,114 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
     expect(w.read(w.path, '.sideboard/settings.toml')).toBe(MINE['.sideboard/settings.toml']);
   });
 
+  const none = { held: [], fromDefault: false, asStored: {} };
+
   it('says what it held, with names a person can see', () => {
-    expect(restoreHeldNotes([])).toEqual([]);
-    expect(restoreHeldNotes(['.claude/a\u200b.sh'])[0]).toContain('.claude/a.sh. The branch’s changes to them are held');
+    expect(restoreNotes(none)).toEqual([]);
+    expect(restoreNotes({ ...none, held: ['.claude/a\u200b.sh'] })[0]).toContain('`.claude/a.sh`. The branch’s changes to them are held');
+  });
+
+  const notes = (id: string) => readThread(id)!.messages.filter((m) => m.origin === 'restore').map((m) => m.text);
+
+  it('saves what it held in the chat, and sends it to no agent', async () => {
+    const w = await used();
+    await w.cycle();
+    const messages = readThread(w.thread.id)!.messages;
+    expect(notes(w.thread.id).join('\n')).toContain('`.claude/hooks/start.sh`');
+    for (const sent of [buildSessionSeed([...messages, { role: 'user', text: 'hello', ts: '' }]), formatMessagesAsTranscript(messages)]) expect(sent).not.toContain('start.sh');
+  });
+
+  it.each([false, true])('says which files a switched-off filter left as git stores them (LFS off: %s)', async (lfsOff) => {
+    const w = await used({ lfsconfig: lfsOff });
+    await w.cycle();
+    const said = notes(w.thread.id).join('\n');
+    expect(said).toContain('The git-crypt filter was left off, so 1 file');
+    expect(said.includes('1 file stored with Git LFS came back as pointers')).toBe(lfsOff);
+  });
+
+  const forget = (w: { project: string; path: string }) => rmSync(`${workspaceSavePath(w.project, 'cloud-work', w.path)}.json`);
+  const saves = (project: string) => {
+    const dir = dirname(workspaceSavePath(project, 'cloud-work', 'x'));
+    const prefix = basename(workspaceSavePath(project, 'cloud-work', 'x')).split('-')[0]!;
+    return existsSync(dir) ? readdirSync(dir).filter((name) => name.startsWith(prefix)) : [];
+  };
+
+  it('with no record, as after an archive by v0.1.399, puts the default branch’s files and holds the branch’s', async () => {
+    const w = await used();
+    put(w.path, 'game.txt', 'my own level\n');
+    await getOrchestrator().archive(w.thread.id);
+    forget(w);
+    await getOrchestrator().restore(w.thread.id);
+    w.expectMine();
+    expect(w.read(w.path, 'game.txt')).toBe('my own level\n');
+    expect(sh(w.path, 'show', ':.claude/hooks/start.sh')).toContain('echo cloud');
+    expect(sh(w.path, 'status', '--porcelain', '--', '.claude', '.sideboard', '.husky', '.vscode', '.mcp.json')).toBe('');
+    expect(notes(w.thread.id).join('\n')).toContain('No copies of this Mac’s files were saved');
+  });
+
+  it('records an archive that holds nothing, and holds what reaches the branch while archived', async () => {
+    const w = await world();
+    const { thread, path } = await w.workspace('cloud-work');
+    await getOrchestrator().archive(thread.id);
+    const record = JSON.parse(readFileSync(`${workspaceSavePath(w.project, 'cloud-work', path)}.json`, 'utf8')) as { files: unknown[] };
+    expect(record.files).toEqual([]);
+    // The cloud’s commits reach the branch while it is archived.
+    sh(w.project, 'fetch', '-q', 'origin', 'cloud-work:cloud-work');
+    await getOrchestrator().restore(thread.id);
+    expect(w.read(path, 'game.txt')).toBe('level 2\n');
+    expect(w.read(path, '.sideboard/settings.toml')).toContain('echo mac-run');
+    for (const file of ['.claude/settings.json', '.mcp.json', '.husky/post-checkout']) expect(w.read(path, file), file).toBeNull();
+    expect(sh(path, 'show', ':.husky/post-checkout')).toContain('echo husky');
+    expect(await heldFilesReminder(path)).toContain('ask first');
+    expect(existsSync(w.pwned)).toBe(false);
+  });
+
+  /** A second chat on the same workspace. */
+  const chatOn = (w: { project: string; path: string }) => {
+    const chat = createEmptyThread({ title: 'Second', sourceType: 'branch', sourceRef: 'cloud-work', branchName: 'cloud-work', worktreePath: w.path, repoPath: w.project, agent: 'claude', autonomy: 'default', status: 'idle' });
+    writeThread(chat);
+    return chat;
+  };
+
+  it.each(['History Delete', 'History cleanup'])('keeps the saved copies while any chat uses the branch (%s)', async (how) => {
+    const w = await used();
+    const second = chatOn(w);
+    await getOrchestrator().archive(second.id);
+    await getOrchestrator().archive(w.thread.id);
+    expect(existsSync(w.path)).toBe(false);
+    await getOrchestrator().purge(second.id);
+    expect(saves(w.project)).toHaveLength(1);
+    await getOrchestrator().restore(w.thread.id);
+    w.expectMine();
+    await getOrchestrator().archive(w.thread.id);
+    if (how === 'History Delete') await getOrchestrator().purge(w.thread.id);
+    else cleanupArchivedHistory({ purgeOlderThanDays: 1, nowMs: Date.now() + 3 * 86_400_000 });
+    expect(readThread(w.thread.id)).toBeNull();
+    expect(saves(w.project)).toEqual([]);
+  });
+
+  it('keeps them when another workspace on the branch is archived holding nothing', async () => {
+    const w = await used();
+    await getOrchestrator().archive(w.thread.id);
+    const other = join(dirname(w.path), 'other-workspace');
+    sh(w.project, '-c', 'core.hooksPath=/dev/null', '-c', 'filter.lfs.smudge=cat', 'worktree', 'add', '-q', other, 'cloud-work');
+    await removeWorktreeSavingLeftovers({ repoPath: w.project, worktreePath: other, branchName: 'cloud-work' });
+    await getOrchestrator().restore(w.thread.id);
+    w.expectMine();
+  });
+
+  it.each(['Restore', 'the next start'])('makes a half-made folder again on %s', async (how) => {
+    const w = await used();
+    await getOrchestrator().archive(w.thread.id);
+    // A quit part way through: git holds its lock on the folder, the branch’s files are in it, and the mark is left.
+    sh(w.project, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '--lock', w.path, 'cloud-work');
+    const mark = `${workspaceSavePath(w.project, 'cloud-work', w.path)}.restoring`;
+    writeFileSync(mark, JSON.stringify({ pid: 0, threadId: w.thread.id, phase: 'checkout' }));
+    if (how === 'Restore') await getOrchestrator().restore(w.thread.id);
+    else await getOrchestrator().reconcile(undefined, { reclaimStaleTurns: true, drainQueues: false });
+    w.expectMine();
+    expect(readThread(w.thread.id)!.status).toBe('idle');
+    expect(existsSync(mark)).toBe(false);
   });
 
   it('leaves no half-made workspace when the saved copies cannot be read', async () => {

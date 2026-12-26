@@ -1,10 +1,9 @@
-import { readThread, updateThread } from '../store/thread-store.js';
+import { listThreads, readThread, updateThread } from '../store/thread-store.js';
 import { lastErrorOnArchive } from '../orchestrator/stop-reason.js';
 import type { Thread } from '../types/thread.js';
 import { existsSync } from 'node:fs';
-import { visibleText } from '../cloud/mac-note-wire.js';
 import { deleteLeftoversStore, leftoverStorePath, saveLeftoversToStore, restoreLeftoversFromStore, type LeftoverSave } from '../mirror/leftovers.js';
-import { addRestoredWorktree, deleteSavedHeld, saveHeld } from './held-restore.js';
+import { deleteSavedHeld, saveHeld } from './held-restore.js';
 import { git } from './run.js';
 import { removeWorktree } from './worktree.js';
 
@@ -63,15 +62,6 @@ export async function applyWorktreeLeftovers(
   return applyLegacyLeftovers(repoPath, worktreePath, branch);
 }
 
-export { addRestoredWorktree };
-
-/** What a restore says when it held files back. The names are the branch's, so they are shown, never sent to an agent. */
-export function restoreHeldNotes(held: string[]): string[] {
-  if (!held.length) return [];
-  const names = held.map((p) => visibleText(p, 120)).join(', ');
-  return [`[restore] Kept this Mac’s versions of files that run by themselves: ${names}. The branch’s changes to them are held, not applied. Ask an agent here to show them before you accept any.`];
-}
-
 async function applyLegacyLeftovers(repoPath: string, worktreePath: string, branch: string): Promise<boolean> {
   const ref = legacyLeftoverRefName(branch);
   const shown = await git(['rev-parse', '--verify', '--quiet', ref], repoPath, { reject: false });
@@ -85,11 +75,20 @@ async function applyLegacyLeftovers(repoPath: string, worktreePath: string, bran
   return true;
 }
 
-/** Drop a leftover copy. History Delete uses this so a removed chat cannot come back. */
+/** Drop every saved copy of a branch: uncommitted work, an older version's ref, and this Mac's held files. */
 export async function deleteWorktreeLeftovers(repoPath: string, branch: string): Promise<void> {
+  deleteSavedHeld(repoPath, branch);
   await deleteLeftoversStore(repoPath, branch);
   await git(['update-ref', '-d', legacyLeftoverRefName(branch)], repoPath, { reject: false });
-  deleteSavedHeld(repoPath, branch);
+}
+
+/**
+ * A chat is going, by History Delete or cleanup. What was saved for its branch
+ * goes with it, unless another chat, archived or not, still uses that branch.
+ */
+export async function dropSavedCopies(chat: Pick<Thread, 'id' | 'repoPath' | 'branchName'>): Promise<void> {
+  const used = listThreads({ includeArchived: true }).some((t) => t.id !== chat.id && t.repoPath === chat.repoPath && t.branchName === chat.branchName);
+  if (!used) await deleteWorktreeLeftovers(chat.repoPath, chat.branchName);
 }
 
 /** Archive the thread and drop follow-ups so a later poll cannot send them. */
@@ -109,11 +108,11 @@ export async function removeWorktreeSavingLeftovers(
   await removeWorktree(thread.repoPath, thread.worktreePath);
 }
 
-/** Delete the checkout and any leftover ref. History Delete does not keep the snapshot. */
+/** Delete the checkout, and the saved copies when this is the last chat on the branch. */
 export async function removeWorktreeDroppingLeftovers(
-  thread: Pick<Thread, 'repoPath' | 'worktreePath' | 'branchName'>,
+  thread: Pick<Thread, 'id' | 'repoPath' | 'worktreePath' | 'branchName'>,
   deleteBranch?: string,
 ): Promise<void> {
   await removeWorktree(thread.repoPath, thread.worktreePath, { deleteBranch });
-  await deleteWorktreeLeftovers(thread.repoPath, thread.branchName).catch(() => undefined);
+  await dropSavedCopies(thread).catch(() => undefined);
 }

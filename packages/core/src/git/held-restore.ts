@@ -1,27 +1,37 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { mgitBytes } from '../mirror/git.js';
 import { heldAmong } from '../mirror/held.js';
 import { hookGuardPaths } from '../mirror/hook-guard.js';
 import { inspectCheckout } from '../mirror/inspect.js';
 import { leftoverKey } from '../mirror/leftovers.js';
 import { safeRel, safeWrite } from '../mirror/safe-write.js';
 import { mirrorRoot } from '../mirror/store.js';
-import { diffTrees, EMPTY_TREE } from '../mirror/tree-ops.js';
-import { filtersOff, heldNow, holdFiles, quietGit } from './held-files.js';
+import { diffTrees, EMPTY_TREE, lsTree } from '../mirror/tree-ops.js';
+import { filterNames, filtersOff, heldNow, holdFiles, quietGit } from './held-files.js';
 import { git } from './run.js';
+import { resolveDefaultBranch } from './worktree.js';
 
 /**
- * Archive and restore of a workspace that holds files back after Run on a
- * cloud note (docs/system/self-hosted-cloud.md §25.9, C5). Restoring is a
- * checkout of the branch, which would write the cloud's versions of files that
- * run by themselves. So archive saves this Mac's copies, and restore puts
- * those on disk and leaves the branch's versions held, as they were.
+ * Archive and restore of a workspace, for the files that run by themselves
+ * (docs/system/self-hosted-cloud.md §25.9, C5). Restoring is a checkout of the
+ * branch, which would write whatever the branch has now, a cloud's commits
+ * included. So archive records this Mac's copies and the commit it was on, and
+ * restore puts this Mac's on disk and leaves the branch's versions held. With
+ * no record to go by, the default branch's versions stand in for this Mac's.
  */
 
 type SavedFile = { path: string } & ({ kind: 'file'; mode: number; data: string } | { kind: 'link'; target: string } | { kind: 'absent' });
+/** `files` is empty when the workspace held nothing; `head` is the commit it was on. */
+type SavedRecord = { head: string; files: SavedFile[] };
 
-/** Outside the repo and the worktree: both a restore's own, and kept until the chat is deleted. */
-const savedAt = (repoPath: string, branch: string) => join(mirrorRoot(), 'held', `${leftoverKey(repoPath, branch)}.json`);
+/** Outside the repo and the worktree. */
+const heldDir = () => join(mirrorRoot(), 'held');
+
+/** What Sideboard keeps about one workspace's restore, without its extension. Another workspace on the branch has its own. */
+export const workspaceSavePath = (repoPath: string, branch: string, worktree: string): string =>
+  join(heldDir(), `${leftoverKey(repoPath, branch)}-${createHash('sha256').update(worktree).digest('hex').slice(0, 16)}`);
 
 /** Every parent of `rel` is a real folder, or not there yet: nothing is reached through a link. */
 function realParents(root: string, rel: string): boolean {
@@ -55,35 +65,68 @@ function write(root: string, file: SavedFile): void {
   symlinkSync(file.target, at);
 }
 
-/** The files of the checkout's commit that run by themselves on this Mac. */
-async function heldInHead(worktree: string): Promise<string[]> {
-  const co = await inspectCheckout(worktree);
+/** The files that run by themselves on this Mac and differ between two commits of the checkout's repository. */
+async function heldBetween(checkout: string, from: string, to: string): Promise<string[]> {
+  const co = await inspectCheckout(checkout);
   const store = { gitDir: co.commonDir };
-  const head = (await git(['rev-parse', 'HEAD'], worktree)).stdout.trim();
-  const held = await heldAmong(store, await diffTrees(store, EMPTY_TREE, head), new Set(), head, await hookGuardPaths(co));
+  const held = await heldAmong(store, await diffTrees(store, from, to), new Set(), to, await hookGuardPaths(co));
   return held.map((h) => h.path);
 }
 
-/** Before a workspace is removed for archive. Throws rather than lose this Mac's copies. */
+const commitAt = async (cwd: string, rev: string): Promise<string | null> => {
+  const r = await quietGit(cwd, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
+  return r.ok ? r.out.trim() : null;
+};
+
+/** Each path as a commit has it. */
+async function readAt(checkout: string, commit: string, paths: string[]): Promise<SavedFile[]> {
+  if (!paths.length) return [];
+  const store = { gitDir: (await inspectCheckout(checkout)).commonDir };
+  const tree = new Map((commit === EMPTY_TREE ? [] : await lsTree(store, commit)).map((e) => [e.path, e]));
+  return Promise.all(
+    paths.map(async (path): Promise<SavedFile> => {
+      const entry = tree.get(path);
+      if (!entry || entry.mode === '160000') return { path, kind: 'absent' };
+      const blob = await mgitBytes(store, ['cat-file', 'blob', entry.sha]);
+      if (entry.mode === '120000') return { path, kind: 'link', target: blob.toString() };
+      return { path, kind: 'file', mode: entry.mode === '100755' ? 0o755 : 0o644, data: blob.toString('base64') };
+    }),
+  );
+}
+
+/** The default branch's commit, origin's first. An empty tree where there is none to trust. */
+async function defaultCommit(repoPath: string): Promise<string> {
+  const main = await resolveDefaultBranch(repoPath, { network: false });
+  return (await commitAt(repoPath, `refs/remotes/origin/${main}`)) ?? (await commitAt(repoPath, `refs/heads/${main}`)) ?? EMPTY_TREE;
+}
+
+/** Before a workspace is removed for archive. Always records, so a restore can tell nothing held from nothing saved. */
 export async function saveHeld(repoPath: string, worktree: string, branch: string): Promise<void> {
-  const saved = savedAt(repoPath, branch);
+  const head = (await commitAt(worktree, 'HEAD')) ?? '';
   const held = await heldNow(worktree);
-  // Nothing held, or all of it since accepted: this restores like any workspace.
-  if (!held.length) return rmSync(saved, { force: true });
-  const files = [...new Set([...held, ...(await heldInHead(worktree))])].map((path) => read(worktree, path));
+  // With something held, every such file in the commit is saved too: they are this Mac's as they stand.
+  const paths = held.length ? [...new Set([...held, ...(await heldBetween(worktree, EMPTY_TREE, head))])] : [];
+  const record: SavedRecord = { head, files: paths.map((path) => read(worktree, path)) };
+  const saved = `${workspaceSavePath(repoPath, branch, worktree)}.json`;
   mkdirSync(dirname(saved), { recursive: true, mode: 0o700 });
-  writeFileSync(`${saved}.tmp`, JSON.stringify({ files }), { mode: 0o600 });
+  writeFileSync(`${saved}.tmp`, JSON.stringify(record), { mode: 0o600 });
   renameSync(`${saved}.tmp`, saved);
 }
 
 /** Null when nothing was saved. A saved file that cannot be read stops the restore. */
-function load(repoPath: string, branch: string): SavedFile[] | null {
-  const saved = savedAt(repoPath, branch);
-  return existsSync(saved) ? (JSON.parse(readFileSync(saved, 'utf8')) as { files: SavedFile[] }).files : null;
+function load(repoPath: string, branch: string, worktree: string): SavedRecord | null {
+  const saved = `${workspaceSavePath(repoPath, branch, worktree)}.json`;
+  if (!existsSync(saved)) return null;
+  const record = JSON.parse(readFileSync(saved, 'utf8')) as SavedRecord;
+  if (typeof record.head !== 'string' || !Array.isArray(record.files)) throw new Error('The saved copies of this Mac’s files cannot be read');
+  return record;
 }
 
+/** Everything kept for the restores of a branch's workspaces. */
 export function deleteSavedHeld(repoPath: string, branch: string): void {
-  rmSync(savedAt(repoPath, branch), { force: true });
+  const dir = heldDir();
+  const prefix = `${leftoverKey(repoPath, branch)}-`;
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) if (name.startsWith(prefix)) rmSync(join(dir, name), { force: true });
 }
 
 const listed = async (worktree: string, args: string[]) => (await quietGit(worktree, args)).out.split('\0').filter(Boolean);
@@ -91,11 +134,11 @@ const literal = (paths: string[]) => paths.map((p) => `${p}\0`).join('');
 
 /**
  * With this Mac's copies on disk, hold each file where the branch's version
- * differs. `paths` are every file in question, saved or in the commit.
+ * differs from the copy.
  */
-async function applyHeld(worktree: string, files: SavedFile[], paths: string[], env: Record<string, string>): Promise<string[]> {
+async function applyHeld(worktree: string, files: SavedFile[], env: Record<string, string>): Promise<string[]> {
   const index = new Set(await listed(worktree, ['ls-files', '-z']));
-  const tracked = paths.filter((p) => index.has(p));
+  const tracked = files.map((f) => f.path).filter((p) => index.has(p));
   await quietGit(worktree, ['update-index', '-q', '--refresh'], undefined, env);
   const differing = tracked.length ? await listed(worktree, ['--literal-pathspecs', 'diff-files', '--name-only', '-z', '--', ...tracked]) : [];
   // A file the branch removed and this Mac keeps is untracked here.
@@ -107,40 +150,76 @@ async function applyHeld(worktree: string, files: SavedFile[], paths: string[], 
 
 /**
  * git-lfs reads the index's `.lfsconfig` where the folder has none, and that is
- * the branch's. It stays on only where what it would read is this Mac's copy.
+ * the branch's. It stays on only where what it would read is what this Mac
+ * trusts: its own copy, or one that has not changed since.
  */
 async function lfsReadsMine(worktree: string, files: SavedFile[]): Promise<boolean> {
-  const theirs = await quietGit(worktree, ['cat-file', 'blob', ':.lfsconfig']);
   const mine = files.find((f) => f.path === '.lfsconfig');
-  return !theirs.ok || (mine?.kind === 'file' && Buffer.from(mine.data, 'base64').toString() === theirs.out);
+  if (!mine) return true;
+  const theirs = await quietGit(worktree, ['cat-file', 'blob', ':.lfsconfig']);
+  return !theirs.ok || (mine.kind === 'file' && Buffer.from(mine.data, 'base64').toString() === theirs.out);
 }
 
+/** How many of the files written each switched-off filter would have rewritten. */
+async function writtenAsStored(worktree: string, paths: string[], keep: string[]): Promise<Record<string, number>> {
+  const off = new Set((await filterNames(worktree, '^filter\\..*\\.(smudge|process)$')).filter((name) => !keep.includes(name)));
+  const counts: Record<string, number> = {};
+  if (!off.size || !paths.length) return counts;
+  const out = (await quietGit(worktree, ['check-attr', '-z', '--stdin', 'filter'], literal(paths))).out.split('\0');
+  for (let i = 0; i + 2 < out.length; i += 3) {
+    const name = out[i + 2]!;
+    if (off.has(name)) counts[name] = (counts[name] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/** What a restore did that the person should hear about. */
+export type Restored = {
+  /** Files whose version on the branch is held back. */
+  held: string[];
+  /** No record of this Mac's copies, so the default branch's stand in for them. */
+  fromDefault: boolean;
+  /** Files each switched-off filter left as git stores them. */
+  asStored: Record<string, number>;
+};
+
 /**
- * `git worktree add` for a restore. Returns the files held back. Where the
- * workspace held any, the branch's versions of them are never written, and
+ * `git worktree add` for a restore. Where a file that runs by itself on the
+ * branch is not the one this Mac had, the branch's is never written, and
  * nothing of the checkout runs while it is made.
  */
-export async function addRestoredWorktree(repoPath: string, dest: string, branch: string): Promise<string[]> {
-  const files = load(repoPath, branch);
-  if (!files) {
+export async function addRestoredWorktree(repoPath: string, dest: string, branch: string): Promise<Restored> {
+  const record = load(repoPath, branch, dest);
+  const known = record && (await commitAt(repoPath, record.head));
+  const base = known ?? (await defaultCommit(repoPath));
+  const tip = await commitAt(repoPath, `refs/heads/${branch}`);
+  // This Mac's copies, plus, for what has changed since the record (or differs from the default branch), the file as it was there.
+  const saved = record?.files ?? [];
+  const have = new Set(saved.map((f) => f.path));
+  const changed = tip ? (await heldBetween(repoPath, base, tip)).filter((p) => !have.has(p)) : [];
+  const files = [...saved, ...(await readAt(repoPath, base, changed))];
+  const restored: Restored = { held: [], fromDefault: !known, asStored: {} };
+  if (!files.length) {
     await git(['worktree', 'add', dest, branch], repoPath);
-    return [];
+    return restored;
   }
   await git(['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--no-checkout', dest, branch], repoPath);
   try {
     await git(['read-tree', 'HEAD'], dest);
     // LFS is git-lfs, not a script in the checkout, so it may stay on.
-    const env = await filtersOff(dest, (await lfsReadsMine(dest, files)) ? ['lfs'] : []);
-    const paths = [...new Set([...files.map((f) => f.path), ...(await heldInHead(dest))])];
+    const keep = (await lfsReadsMine(dest, files)) ? ['lfs'] : [];
+    const env = await filtersOff(dest, keep);
     // This Mac's copies first: the other files are written by its `.gitattributes`.
     for (const file of files) write(dest, file);
-    const aside = new Set(paths);
+    const aside = new Set(files.map((f) => f.path));
     const rest = (await listed(dest, ['ls-files', '-z'])).filter((p) => !aside.has(p));
     const restore = ['--literal-pathspecs', 'restore', '--worktree', '--source=HEAD', '--pathspec-from-file=-', '--pathspec-file-nul'];
     if (rest.length && !(await quietGit(dest, restore, literal(rest), env)).ok) throw new Error('Git could not write the workspace’s files');
     // Once more: git-lfs writes hooks as it runs, which may be into a folder of the checkout.
     for (const file of files) write(dest, file);
-    return await applyHeld(dest, files, paths, env);
+    restored.held = await applyHeld(dest, files, env);
+    restored.asStored = await writtenAsStored(dest, rest, keep);
+    return restored;
   } catch (err) {
     await quietGit(repoPath, ['worktree', 'remove', '--force', dest]);
     throw err;

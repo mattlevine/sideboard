@@ -24,6 +24,12 @@ export async function quietGit(cwd: string, args: string[], input?: string, env?
 
 const nulEnded = (paths: string[]) => paths.map((p) => `${p}\0`).join('');
 
+/** The configured filters that have a setting whose key matches. */
+export async function filterNames(cwd: string, pattern = '^filter\\.'): Promise<string[]> {
+  const keys = (await quietGit(cwd, ['config', '--name-only', '-z', '--get-regexp', pattern])).out.split('\0');
+  return [...new Set(keys.flatMap((k) => (k.lastIndexOf('.') > 6 ? [k.slice(7, k.lastIndexOf('.'))] : [])))];
+}
+
 /**
  * Every filter the person has configured (LFS included) switched off, for the
  * commands that write the branch's files: a smudge command can be a script in
@@ -31,8 +37,7 @@ const nulEnded = (paths: string[]) => paths.map((p) => `${p}\0`).join('');
  * `keep` names filters left on.
  */
 export async function filtersOff(cwd: string, keep: string[] = []): Promise<Record<string, string>> {
-  const keys = (await quietGit(cwd, ['config', '--name-only', '-z', '--get-regexp', '^filter\\.'])).out.split('\0');
-  const names = [...new Set(keys.flatMap((k) => (k.lastIndexOf('.') > 6 ? [k.slice(7, k.lastIndexOf('.'))] : [])))];
+  const names = await filterNames(cwd);
   // Through the environment, not `-c`: a driver's name may hold any character.
   const env: Record<string, string> = {};
   let n = Number(process.env.GIT_CONFIG_COUNT) || 0;
