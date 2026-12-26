@@ -137,7 +137,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @sideboard-ai/desktop...
+      - run: pnpm install --frozen-lockfile
       - name: Phone card shell in WebKit
         run: pnpm --filter @sideboard-ai/desktop exec vitest run phone-shell-webkit
 
