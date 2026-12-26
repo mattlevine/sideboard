@@ -221,8 +221,13 @@ export class WorkspaceHost {
     }
   }
 
+  /** One change of the sign-in file at a time, in the order asked: a push and a launch share its temporary file and link. */
+  private signInWrites: Promise<void> = Promise.resolve();
+
   private signInFile(auth: string | null): Promise<void> {
-    return setCodexAuthFile({ spawner: this.opts.spawner, env: this.opts.baseEnv ?? {}, credsDir: this.opts.credsDir ?? WORKSPACE_PATHS.creds }, auth);
+    const done = this.signInWrites.then(() => setCodexAuthFile({ spawner: this.opts.spawner, env: this.opts.baseEnv ?? {}, credsDir: this.opts.credsDir ?? WORKSPACE_PATHS.creds }, auth));
+    this.signInWrites = done.catch(() => {});
+    return done;
   }
 
   private send(msg: Parameters<ControlChannel['send']>[0]): void {

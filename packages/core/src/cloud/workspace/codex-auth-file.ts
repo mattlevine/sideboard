@@ -12,6 +12,9 @@ import type { AgentSpawner } from './agent-spawner.js';
 const WRITE = 'umask 077; home="${CODEX_HOME:-$HOME/.codex}"; mkdir -p "$1" "$home" && cat > "$1/auth.json.new" && mv -f "$1/auth.json.new" "$1/auth.json" && ln -sfn "$1/auth.json" "$home/auth.json"';
 const REMOVE = 'rm -f "$1/auth.json" "$1/auth.json.new"';
 
+/** Writes queue behind each other, so one that hangs is ended rather than holding the rest. */
+const TIMEOUT_MS = 15_000;
+
 export async function setCodexAuthFile(as: { spawner: AgentSpawner; env: Record<string, string>; credsDir: string }, auth: string | null): Promise<void> {
   const proc = as.spawner.spawn({
     argv: ['/bin/sh', '-c', auth === null ? REMOVE : WRITE, 'sh', join(as.credsDir, 'codex')],
@@ -21,6 +24,10 @@ export async function setCodexAuthFile(as: { spawner: AgentSpawner; env: Record<
   });
   proc.stdout.resume();
   proc.stderr.resume();
-  const code = await proc.exit;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), TIMEOUT_MS)));
+  const code = await Promise.race([proc.exit, late]);
+  clearTimeout(timer);
+  if (code === null) proc.kill();
   if (code !== 0) throw new Error(`could not ${auth === null ? 'remove' : 'write'} the ChatGPT sign-in in this workspace`);
 }

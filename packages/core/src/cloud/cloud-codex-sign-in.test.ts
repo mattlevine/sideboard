@@ -179,6 +179,20 @@ describe('cloud Codex runs on the ChatGPT sign-in', { timeout: 60_000 }, () => {
     for (const run of [one[0]!, two[0]!]) run.killed = true;
   });
 
+  it('writes of the sign-in file that arrive together all succeed, and the last one stays', async () => {
+    await start({ signIn: true });
+    const m = await machine([]);
+    const host = m.host as unknown as { signInFile(auth: string | null): Promise<void> };
+    const copy = (n: number) => sandboxCodexAuth(parseCodexAuth(fakeCodexAuth(n))!);
+    const copies = Array.from({ length: 31 }, (_, n) => copy(n));
+    const writes = copies.slice(0, 30).map((c) => host.signInFile(c));
+    expect((await Promise.allSettled(writes)).filter((w) => w.status === 'rejected')).toEqual([]);
+    expect(readFileSync(authFile(m), 'utf8')).toBe(copies[29]);
+    // A removal asked after a write is not undone by it.
+    await Promise.all([host.signInFile(copies[30]!), host.signInFile(null)]);
+    expect(existsSync(authFile(m))).toBe(false);
+  });
+
   it('a host restart keeps the sign-in', async () => {
     const mac = await start({ signIn: true });
     const stored = held();
