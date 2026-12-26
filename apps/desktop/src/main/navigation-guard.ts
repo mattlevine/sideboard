@@ -7,6 +7,7 @@
 
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { externalLinkUrl } from './external-links';
 
 /** The parts of Electron's `WebContents` the guard touches. */
 export interface GuardedContents {
@@ -20,7 +21,7 @@ export interface NavigationGuardOptions {
   openExternal: (url: string) => unknown;
 }
 
-/** The URL if it is http(s), the only kind a link may hand to the system browser. */
+/** The URL if it is http(s), the only kind a page in the URL preview may hand to the system. */
 export function externalWebUrl(raw: string): string | null {
   try {
     const url = new URL(raw);
@@ -62,7 +63,8 @@ type NavigationEvent = { preventDefault: () => void; url?: string; isMainFrame?:
 /** Install on every `web-contents-created`. */
 export function guardWebContents(contents: GuardedContents, options: NavigationGuardOptions): void {
   const open = (raw: string) => {
-    const url = externalWebUrl(raw);
+    // A link in the app's own page may also start an email; a page in the preview may not.
+    const url = browsing.has(contents) ? externalWebUrl(raw) : externalLinkUrl(raw);
     if (url) void options.openExternal(url);
   };
 

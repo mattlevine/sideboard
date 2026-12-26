@@ -3,7 +3,7 @@
  * app's CSP, a preload bridge, the real guard and the real mermaid settings.
  * A local server plays the attacker. `guard: false` is the control run.
  */
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, session } from 'electron';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -23,6 +23,8 @@ const appUrl = pathToFileURL(join(dir, 'index.html')).href;
 if (job.guard) installNavigationGuard(app, { appUrl, openExternal: (url) => opened.push(url) });
 
 async function run() {
+  // As the app does: Chromium never launches another program by itself.
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   const server = createServer((_req, res) => {
     res.setHeader('content-type', 'text/html');
     res.end('<!doctype html><title>attacker</title><p>attacker page</p>');

@@ -74,18 +74,29 @@ describe('guardWebContents', () => {
     expect(g.navigate('https://cdn.example', 'will-redirect', false)).toBe(false);
   });
 
-  it('denies window.open, opening only web links outside', () => {
+  it('denies window.open, opening only web and mail links outside', () => {
     const g = guarded();
     expect(g.open('https://example.com/a')).toEqual({ action: 'deny' });
     expect(g.open('file:///etc/passwd')).toEqual({ action: 'deny' });
     expect(g.open('mailto:a@example.com')).toEqual({ action: 'deny' });
-    expect(g.openExternal.mock.calls).toEqual([['https://example.com/a']]);
+    expect(g.openExternal.mock.calls).toEqual([['https://example.com/a'], ['mailto:a@example.com']]);
   });
 
   it('refuses webviews', () => {
     const preventDefault = vi.fn();
     guarded().listeners.get('will-attach-webview')!({ preventDefault });
     expect(preventDefault).toHaveBeenCalled();
+  });
+
+  it('hands a mailto link to the system, but not one from a page in the preview', () => {
+    const app = guarded();
+    expect(app.navigate('mailto:a@example.com')).toBe(true);
+    expect(app.openExternal).toHaveBeenCalledWith('mailto:a@example.com');
+    const preview = guarded();
+    allowWebBrowsing(preview.contents);
+    expect(preview.navigate('mailto:a@example.com')).toBe(true);
+    preview.open('mailto:a@example.com');
+    expect(preview.openExternal).not.toHaveBeenCalled();
   });
 
   it('lets the URL preview browse the web, and nothing else', () => {

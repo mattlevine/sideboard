@@ -10990,6 +10990,52 @@ button.linkish:hover {
   margin-bottom: 12px;
 }
 
+/* Above every portal and picker: it must be seen before anything opens. */
+.modal-backdrop.external-link-backdrop {
+  z-index: 20000;
+}
+
+.external-link-modal {
+  width: min(520px, 92vw);
+}
+
+.external-link-from,
+.external-link-host {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.external-link-from {
+  overflow: hidden; /* stacked accents in a title stay in their line */
+  color: var(--muted);
+}
+
+.external-link-host {
+  max-height: 22vh;
+  overflow: auto;
+}
+
+.external-link-url {
+  max-height: 30vh;
+  overflow: auto;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: var(--text-md);
+  word-break: break-all;
+  user-select: text;
+}
+
+.external-link-url strong {
+  color: var(--text);
+}
+
+.external-link-modal button:disabled {
+  opacity: 0.5;
+}
+
 .read-aloud-modal {
   width: min(480px, 92vw);
 }
