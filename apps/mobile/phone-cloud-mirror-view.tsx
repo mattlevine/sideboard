@@ -3,13 +3,16 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleShee
 import { cloudDocsIn, cloudNotesIn, type CloudDoc } from '../../packages/core/src/cloud/cloud-docs';
 import { withoutMirrorPlaceholders } from '../../packages/core/src/cloud/mirror-wire';
 import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
+import { unsentIn } from '../../packages/core/src/cloud/client/unsent';
 import { formatPlanQuestionAnswers } from '../../packages/core/src/plan/ask-user';
 import { MarkdownText } from './markdown';
 import { CloudAskCard, QuestionPicker } from './phone-cloud-ask-card';
 import { CloudDocSheet } from './phone-cloud-doc';
+import { ANSWER_WAITING } from './phone-cloud-asks';
+import { PhoneCloudUnsent } from './phone-cloud-unsent-view';
 import { answerCloudChat, dismissCloudSend, readCloudChatExtras, readCloudChatPage, refreshPhoneCloud, savedCloudChat, sendToCloudChat, stopCloudChat } from './phone-cloud';
 import type { PhoneChatExtras, PhoneChatPage, PhoneSent } from './phone-cloud-actions';
-import { phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk, type PhoneMacAsk } from './phone-cloud-chat';
+import { phoneAnswerWaiting, phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk, type PhoneMacAsk } from './phone-cloud-chat';
 import { withNewestPage, withOlderPage, type ShownChat } from './phone-cloud-mirror';
 import { phoneAsOf } from './phone-cloud-view';
 import type { PhoneCloudView } from './phone-cloud';
@@ -111,6 +114,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   const macAsk = chat.kind === 'mac' && page ? phoneMacAsk({ messages, status: page.status }, entry?.waits ?? false, outgoing) : null;
   const cloudAsks = chat.kind === 'cloud' ? phoneCloudAsks(extras.row, chat.chatId) : [];
   const turnId = chat.kind === 'cloud' ? phoneCloudTurn(extras.row, chat.chatId) : null;
+  const waits = (askId: string) => chat.kind === 'cloud' && phoneAnswerWaiting(extras.state.ops, chat.workspaceId, askId);
+  const unsent = chat.kind === 'cloud' && extras.row ? unsentIn(extras.row, extras.state.ops).find((u) => u.chatId === chat.chatId) : undefined;
   // Only a workspace that honours Plan mode reports it: an older one gets no switch, so it is never sent one.
   const rowPlan = chat.kind === 'cloud' ? extras.row?.chats[chat.chatId]?.planMode : undefined;
   const planOn = planPick ?? rowPlan ?? false;
@@ -118,6 +123,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   useEffect(() => setPlanPick(null), [rowPlan]);
   /** A question with nothing to tap is answered by what is typed. */
   const typedAsk = cloudAsks.find((a) => !a.content && a.options.length === 0);
+  // Its answer is on the way: typing another would answer it twice.
+  const held = typedAsk !== undefined && waits(typedAsk.askId);
   const macNote = chat.kind === 'mac' ? phoneMacNote(page?.status, macRow?.macOnline ?? false) : null;
 
   /** `say`: what to show for a result that is not plainly done. */
@@ -144,7 +151,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
     );
   const send = () => {
     const text = draft.trim();
-    if (!text) return;
+    if (!text || held) return;
     if (typedAsk) return void answerCloud(typedAsk, text, () => setDraft(''));
     void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, undefined, planPick ?? undefined), () => setDraft(''));
   };
@@ -199,18 +206,22 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
             <MacQuestion key={macAsk.binding} ask={macAsk} busy={busy} onAnswer={(text) => void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, macAsk.binding))} />
           ) : null}
           {cloudAsks.map((ask) => (
-            <CloudAskCard key={ask.askId} ask={ask} busy={busy} onAnswer={(answer) => answerCloud(ask, answer)} />
+            <View key={ask.askId}>
+              <CloudAskCard ask={ask} busy={busy || waits(ask.askId)} onAnswer={(answer) => answerCloud(ask, answer)} />
+              {waits(ask.askId) ? <Text style={styles.hint}>{ANSWER_WAITING}</Text> : null}
+            </View>
           ))}
+          {unsent ? <PhoneCloudUnsent item={unsent} relayUrl={relayUrl} sessionTokens={sessionTokens} onDone={() => void read()} inChat /> : null}
           {notes.map((n) => (
             <Text key={n.id} style={styles.hint}>
               {n.reason === 'input-required' ? 'Waits on you' : 'For your orchestrator'}: {n.message}
             </Text>
           ))}
           {macNote ? <Text style={styles.hint}>{macNote}</Text> : null}
-          {note ? <Text style={styles.hint}>{note}</Text> : null}
+          {note && !(unsent && !saved) ? <Text style={styles.hint}>{note}</Text> : null}
         </ScrollView>
         <View style={styles.composerShell}>
-          {sendNote ? <Text style={styles.error}>{sendNote}</Text> : null}
+          {sendNote && !(sendNote.startsWith('Not sent yet') && cloudAsks.some((a) => waits(a.askId))) ? <Text style={styles.error}>{sendNote}</Text> : null}
           <View style={styles.composerBox}>
             <TextInput
               style={styles.composerInput}
@@ -226,7 +237,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
                   <Text style={local.chipText}>Plan</Text>
                 </Pressable>
               ) : null}
-              <Pressable accessibilityRole="button" accessibilityLabel="Send" style={[styles.send, busy || !draft.trim() ? styles.sendDisabled : null]} disabled={busy || !draft.trim()} onPress={send}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Send" style={[styles.send, busy || held || !draft.trim() ? styles.sendDisabled : null]} disabled={busy || held || !draft.trim()} onPress={send}>
                 <Text style={styles.sendText}>↑</Text>
               </Pressable>
             </View>

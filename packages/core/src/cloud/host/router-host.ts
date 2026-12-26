@@ -1,4 +1,5 @@
 import type { CloudHost } from './cloud-host.js';
+import { learnProject } from './project-ids.js';
 import { WorkspaceRouter, type MachineRecord } from './router.js';
 
 /**
@@ -15,8 +16,9 @@ export function createHostRouter(host: CloudHost): WorkspaceRouter {
     audit: (event, data) => host.audit(event, data),
     admission: (kind) => host.admission(kind),
     machineByTokenHash: (h): MachineRecord | null => {
-      const row = host.machines.byTokenHash(h);
-      if (!row || !row.machineId) return null;
+      const found = host.machines.byTokenHash(h);
+      if (!found || !found.machineId) return null;
+      const row = learnProject(host, found); // C11: a phone's create named its project by id
       const rec: MachineRecord = { machineId: row.machineId, workspaceId: row.workspaceId, project: row.project, address: row.address ?? null };
       // A Sprites row carries `bootKey` from its create on (null until the first rekey): the router then demands that key (§21.3).
       if (row.bootKey !== undefined) rec.bootKey = row.bootKey;

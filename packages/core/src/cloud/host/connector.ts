@@ -12,6 +12,7 @@ import type { CloudHost } from './cloud-host.js';
 import { deniedResponse, featureAllowed } from './host-admission.js';
 import { raiseCard, resolveCard, type CardSpec } from './host-journal-ops.js';
 import { ConnectorAccess, type AskOrigin } from './connector-access.js';
+import { isProjectId } from './project-ids.js';
 
 /**
  * The cloud host's assistant connector, trusted half (docs/system/self-hosted-cloud.md
@@ -159,7 +160,7 @@ export class CloudConnector {
   /** Every project this host knows: its workspaces' and its pushed items' (by ref). */
   knownProjects(): Map<string, string> {
     const out = new Map<string, string>();
-    for (const m of this.host.machines.all()) if (m.project) out.set(projectRef(m.project), m.project);
+    for (const m of this.host.machines.all()) if (m.project && !isProjectId(m.project)) out.set(projectRef(m.project), m.project); // an id has no name to show
     if (!this.host.locked) for (const item of this.host.store.vault().items) if (item.project) out.set(projectRef(item.project), item.project);
     return out;
   }

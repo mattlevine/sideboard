@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { limitNewWorkspaces, type SpritesMacDeps } from '../cli/sprites-mac.js';
+import { limitNewWorkspaces, limitSeenWorkspaces, type SpritesMacDeps } from '../cli/sprites-mac.js';
 import { updateMacCloudState } from '../mac-state.js';
 import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
@@ -66,5 +66,35 @@ describe('the spend limit on a workspace made from this Mac', () => {
     expect(await limitNewWorkspaces(dir, macDeps(server), CREATED)).toBe(`Its spend limit is not set yet (Sprites did not list ${CREATED} yet). Run sideboard cloud status to set it.`);
     // No name from the host at all.
     expect(await limitNewWorkspaces(dir, macDeps(server), undefined)).toMatch(/did not name the new Sprite/);
+  });
+});
+
+describe('the spend limit on a workspace the phone made (C11)', () => {
+  const a = { workspaceId: 'ws_a', machineId: CREATED };
+
+  it('is set when this Mac first sees it, once; a failure is reported and tried again later', async () => {
+    const { server, dir } = await stack();
+    const noLogin = { ...macDeps(server), flyLoginToken: async () => { throw new Error('no login.'); } };
+    const at = 1_000_000;
+    expect(await limitSeenWorkspaces(dir, noLogin, [a], at)).toEqual({ ws_a: 'no login' });
+    // Not again at once.
+    expect(await limitSeenWorkspaces(dir, macDeps(server), [a], at + 60_000)).toBeNull();
+    expect(server.fake.sprites.get(CREATED)!.spendLimitCents).toBeNull();
+    expect(await limitSeenWorkspaces(dir, macDeps(server), [a], at + 11 * 60_000)).toEqual({});
+    expect(server.fake.sprites.get(CREATED)!.spendLimitCents).toBe(2000);
+    // Saved: a workspace already covered asks Fly for nothing.
+    expect(await limitSeenWorkspaces(dir, noLogin, [a], at + 12 * 60_000)).toEqual({});
+  });
+
+  it('does not count a workspace whose Sprite was not listed, or is still being made', async () => {
+    const { server, dir } = await stack(false);
+    const at = 1_000_000;
+    const making = { workspaceId: 'ws_b', creating: true };
+    expect(await limitSeenWorkspaces(dir, macDeps(server), [a, making], at)).toEqual({ ws_a: `Sprites did not list ${CREATED} yet`, ws_b: 'its Sprite is still being made' });
+    // The Sprite appears: it is limited on the next try.
+    const admin = new SpritesHttp(await mintOrgToken(server.fake.flyLogin, ORG, 'later', server.url), server.url);
+    await admin.createSprite({ name: CREATED });
+    expect(await limitSeenWorkspaces(dir, macDeps(server), [a], at + 11 * 60_000)).toEqual({});
+    expect(server.fake.sprites.get(CREATED)!.spendLimitCents).toBe(2000);
   });
 });

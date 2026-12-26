@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { deleteStackConnectors } from '../sprites/connectors.js';
@@ -100,16 +102,64 @@ export async function limitNewWorkspaces(dir: string, deps: SpritesMacDeps, spri
   const notSet = (why: string) => `Its spend limit is not set yet (${why.replace(/\.$/, '')}). Run sideboard cloud status to set it.`;
   if (!sprite) return notSet('your cloud host did not name the new Sprite');
   try {
-    const done = await withOrgToken(deps, config, 'spend limit', async (admin) => {
-      // Ownership first (third review; fifth review: the one decision, keyed by stack and org).
-      const own = await mayChangeCaps(admin, dir, config);
-      if (!own.completed) throw new Error(own.may ? `${config.name}'s workspaces are not deployed from this Mac yet` : `${hostSpriteName(config.name)} is not the host this Mac created`);
-      return applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
-    });
+    const done = await applyStackLimits(dir, deps, config);
     return done.set.includes(sprite) || done.ok.includes(sprite) ? null : notSet(`Sprites did not list ${sprite} yet`);
   } catch (err) {
     return notSet(String(err instanceof Error ? err.message : err));
   }
+}
+
+/** The stack's spend limit on every workspace Sprite, on a stack this Mac may change. */
+function applyStackLimits(dir: string, deps: SpritesMacDeps, config: StackConfig): Promise<{ set: string[]; ok: string[] }> {
+  return withOrgToken(deps, config, 'spend limit', async (admin) => {
+    // Ownership first (third review; fifth review: the one decision, keyed by stack and org).
+    const own = await mayChangeCaps(admin, dir, config);
+    if (!own.completed) throw new Error(own.may ? `${config.name}'s workspaces are not deployed from this Mac yet` : `${hostSpriteName(config.name)} is not the host this Mac created`);
+    return applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
+  });
+}
+
+const LIMIT_RETRY_MS = 10 * 60_000;
+const limitFailed = new Map<string, number>();
+
+/** A live workspace as this Mac sees it: `machineId` is its Sprite's name, once the host's registry has one. */
+export type SeenWorkspace = { workspaceId: string; machineId?: string | undefined; creating?: boolean };
+
+/**
+ * A workspace the phone made while this Mac was away has no spend limit until this Mac
+ * sees it (§25.7, C11). One is covered only when its Sprite was among those limited;
+ * covered ones are saved and not asked about again, and the rest are tried again later.
+ * Returns why for each not covered, `{}` when none is left, or null when it did not look
+ * (waiting to try again, or nothing to limit on this stack).
+ */
+export async function limitSeenWorkspaces(dir: string, deps: SpritesMacDeps, seen: SeenWorkspace[], now = Date.now()): Promise<Record<string, string> | null> {
+  const config = readStackConfig(dir);
+  if (!config || config.workspaces.provider !== 'sprites' || !config.sprites.org || spritesState(dir).lockedAt) return null;
+  const file = join(dir, 'spend-limited.json');
+  let done: string[] = [];
+  try {
+    done = JSON.parse(readFileSync(file, 'utf8')) as string[];
+  } catch {
+    // None yet.
+  }
+  const waiting = seen.filter((w) => !done.includes(w.workspaceId));
+  if (waiting.length === 0) return {};
+  if (now - (limitFailed.get(dir) ?? 0) < LIMIT_RETRY_MS) return null;
+  limitFailed.set(dir, now);
+  const left: Record<string, string> = {};
+  try {
+    const limited = await applyStackLimits(dir, deps, config);
+    const covered = new Set([...limited.set, ...limited.ok]);
+    for (const w of waiting) {
+      // A host from before `machineId` names none: the whole stack was limited, so it counts.
+      if (w.machineId ? !covered.has(w.machineId) : w.creating) left[w.workspaceId] = w.machineId ? `Sprites did not list ${w.machineId} yet` : 'its Sprite is still being made';
+    }
+  } catch (err) {
+    for (const w of waiting) left[w.workspaceId] = String(err instanceof Error ? err.message : err).replace(/\.$/, '');
+  }
+  writeFileSync(file, JSON.stringify(seen.map((w) => w.workspaceId).filter((id) => !(id in left))), { mode: 0o600 });
+  if (Object.keys(left).length === 0) limitFailed.delete(dir);
+  return left;
 }
 
 /** Move the live root into `pendingRevoke` first, so a crash mid-way still leaves it recorded for the retry. */

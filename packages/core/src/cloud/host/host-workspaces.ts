@@ -19,6 +19,7 @@ import { releasableItems, slotOwnerOf } from './launch-release.js';
 import { signInRejected, withSignIn } from './host-sign-in.js';
 import { codexSignIns } from './codex-sign-in.js';
 import type { WorkspaceHooks } from './workspace-hooks.js';
+import { lostFirstMessages, sendFirstMessage, sweepFirstMessages } from './first-message.js';
 import type { CodexCli } from '../codex-cli.js';
 import { EVENT_KINDS, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -95,11 +96,11 @@ export class HostWorkspaces {
     // Rows from before they carried their repo get it now: a device that has caught up hears only of new entries.
     for (const w of host.machines.all()) if (w.repo && w.state !== 'archived' && this.rows[w.workspaceId]?.repo !== w.repo) this.journalRow(w.workspaceId, { repo: w.repo, backfill: true });
     host.workspace = {
-      rows: () => withAskText(this, mergedRows(this.rows, host.machines.all(), this.live)),
+      rows: () => withAskText(this, mergedRows(this.rows, host.machines.all(), this.live, lostFirstMessages(host))),
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
     };
     host.machines.onChange = (row, patch) =>
-      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state, repo: row.repo, branch: row.branch, harness: row.harness, askedBy: row.askedBy } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
+      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state, machineId: row.machineId, repo: row.repo, branch: row.branch, harness: row.harness, askedBy: row.askedBy } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
     host.workspaceHooks = {
       revoked: (items) => this.onRevoked(items),
       lock: () => this.onLock(),
@@ -109,7 +110,7 @@ export class HostWorkspaces {
       hostOp: (kind, op, ctx) => this.hostOp(kind, op, ctx),
     };
     this.kills = new OwedKills(host, this.deps);
-    this.renewTimer = setInterval(() => this.renewLeases(), LEASE_RENEW_MS);
+    this.renewTimer = setInterval(() => (this.renewLeases(), sweepFirstMessages(host, (id, body) => this.journalRow(id, body))), LEASE_RENEW_MS);
     this.renewTimer.unref?.();
   }
 
@@ -267,6 +268,7 @@ export class HostWorkspaces {
         host.machines.update(m.workspaceId, { state: 'started', lastActivity: host.now() });
         void this.read(m.workspaceId, 'row').then((body) => body && !host.locked && Array.isArray(body.chats) && this.live.set(m.workspaceId, { chats: body.chats, asks: Array.isArray(body.asks) ? body.asks : [], notes: Array.isArray(body.notes) ? body.notes : [] } as LiveState));
         for (const fn of this.ready.get(m.workspaceId)?.splice(0) ?? []) fn();
+        void sendFirstMessage(host, m.workspaceId); // C11
         return;
       }
       case 'idle': {
@@ -346,7 +348,6 @@ export class HostWorkspaces {
       host.machines.update(ws, { lastActivity: host.now() });
     }
   }
-
   // ── Leases (§2.4) ────────────────────────────────────────────────────────
 
   private issueLease(conn: ControlConnection): void {
@@ -466,7 +467,6 @@ export class HostWorkspaces {
   private hostOp(...args: Parameters<WorkspaceHooks['hostOp']>): ReturnType<WorkspaceHooks['hostOp']> {
     return this.hostOps ? this.hostOps(...args) : Promise.resolve(null);
   }
-
   // ── Revoke and Lock reach running machines (§6.3, §2.7) ──────────────────
 
   /** A revoked env value: its project's launches end and their processes are killed; the next launch lacks it (and a pending wake does not start). */

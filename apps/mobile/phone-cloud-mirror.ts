@@ -1,6 +1,7 @@
 import { readMirrorList, readMirrorPage, type MirrorRequester } from '../../packages/core/src/cloud/client/mirror-client';
-import type { MirrorRow, MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
+import type { MirrorProject, MirrorRow, MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
 import type { PhoneSend } from './phone-cloud-chat';
+import type { PhoneNewChat } from './phone-cloud-new';
 
 /**
  * The phone's saved copy of the Mac's mirrored workspaces and chats
@@ -18,7 +19,7 @@ export type PhoneMirrorStorage = {
 };
 
 /** `gone`: by chat id, the host time the Mac's live list was found without it. `notSent`: chats with a message that was not. */
-export type PhoneMirrorView = { rows: MirrorRow[]; macOnline: boolean; gone?: Record<string, number>; notSent?: string[] };
+export type PhoneMirrorView = { rows: MirrorRow[]; macOnline: boolean; gone?: Record<string, number>; notSent?: string[]; projects?: MirrorProject[]; starting?: PhoneNewChat[]; oldHost?: true };
 
 /** How many chats' newest pages are kept: a page is at most 180 KB. */
 export const CACHED_CHATS = 12;
@@ -27,6 +28,8 @@ const LIST_KEY = 'sideboard.cloud-mirror';
 /** The person's own sends (C10), apart from the list: deleted with it. */
 const SENDS_KEY = 'sideboard.cloud-sends';
 const SENDS_KEPT = 50;
+/** New chats asked for and not yet started (C11): deleted with the list too. */
+const NEW_KEY = 'sideboard.cloud-new-chats';
 export const mirrorChatKey = (chatId: string): string => `sideboard.cloud-chat.${chatId}`;
 
 /** What a chat's screen holds: its messages from index `from` on. */
@@ -49,7 +52,7 @@ export function withOlderPage(shown: ShownChat, page: ShownChat): ShownChat {
 }
 
 /** `clock`: the host's time less this phone's. */
-type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[]; gone?: Record<string, number>; clock?: number };
+type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[]; gone?: Record<string, number>; clock?: number; projects?: MirrorProject[]; oldHost?: true };
 const empty = (): Saved => ({ rows: [], macOnline: false, chats: [] });
 
 export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => void) {
@@ -62,6 +65,7 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
   let seen = new Set<string>();
   const macOnly = new Set<string>();
   let sends: PhoneSend[] = [];
+  let starting: PhoneNewChat[] = [];
 
   /** One storage write at a time, in order. A failed write loses only the cache. */
   function write(task: () => Promise<void>): Promise<void> {
@@ -80,10 +84,10 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
   });
 
   /** A list from the host: cached chats it no longer names are deleted. */
-  function setList(rows: MirrorRow[], macOnline: boolean, hostNow?: number): void {
+  function setList(rows: MirrorRow[], macOnline: boolean, projects: MirrorProject[], hostNow?: number, oldHost?: true): void {
     const listed = new Set(rows.flatMap((r) => r.chats.map((c) => c.chatId)));
     const gone = saved.chats.filter((id) => !listed.has(id));
-    saved = { ...saved, rows, macOnline, chats: saved.chats.filter((id) => listed.has(id)), ...(hostNow === undefined ? {} : { clock: hostNow - Date.now() }) };
+    saved = { ...saved, rows, macOnline, projects, oldHost, chats: saved.chats.filter((id) => listed.has(id)), ...(hostNow === undefined ? {} : { clock: hostNow - Date.now() }) };
     if (gone.length) void drop(gone);
     void saveList();
     changed();
@@ -92,10 +96,20 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
   return {
     view: (): PhoneMirrorView => {
       const notSent = [...new Set(sends.filter((s) => !s.dismissed && (s.state === 'refused' || s.state === 'dropped' || s.state === 'lost')).map((s) => s.chatId))];
-      return { rows: saved.rows, macOnline: saved.macOnline, gone: saved.gone, ...(notSent.length ? { notSent } : {}) };
+      return { rows: saved.rows, macOnline: saved.macOnline, gone: saved.gone, ...(notSent.length ? { notSent } : {}), ...(saved.projects?.length ? { projects: saved.projects } : {}), ...(starting.length ? { starting } : {}), ...(saved.oldHost ? { oldHost: true as const } : {}) };
     },
 
     sends: (): PhoneSend[] => sends,
+
+    starting: (): PhoneNewChat[] => starting,
+
+    /** Change the saved new chats. Resolves once they are on disk. */
+    updateStarting(change: (now: PhoneNewChat[]) => PhoneNewChat[]): Promise<void> {
+      starting = change(starting);
+      const value = JSON.stringify(starting);
+      changed();
+      return write(() => storage.setItem(NEW_KEY, value));
+    },
 
     /** Change the saved sends; dismissed and delivered ones go first when there are too many. */
     updateSends(change: (now: PhoneSend[]) => PhoneSend[]): void {
@@ -144,10 +158,12 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
       const made = generation;
       const raw = await storage.getItem(LIST_KEY).catch(() => null);
       const kept = await storage.getItem(SENDS_KEY).catch(() => null);
+      const asked = await storage.getItem(NEW_KEY).catch(() => null);
       loaded = true;
       if (made !== generation) return;
       try {
         if (kept) sends = JSON.parse(kept) as PhoneSend[];
+        if (asked) starting = JSON.parse(asked) as PhoneNewChat[];
       } catch {
         // Unreadable: what is sent next replaces it.
       }
@@ -163,7 +179,7 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
     async sync(client: MirrorRequester): Promise<void> {
       const made = generation;
       const list = await readMirrorList(client).catch(() => null);
-      if (list && made === generation) setList(list.rows, list.macOnline, list.now);
+      if (list && made === generation) setList(list.rows, list.macOnline, list.projects, list.now, list.oldHost);
     },
 
     /** One page from the host; the newest page is kept for reading offline. */
@@ -206,6 +222,7 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
       const chats = saved.chats;
       saved = empty();
       sends = [];
+      starting = [];
       seen = new Set();
       macOnly.clear();
       changed();
@@ -221,6 +238,7 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
         for (const id of new Set([...chats, ...stored])) await storage.removeItem(mirrorChatKey(id));
         await storage.removeItem(LIST_KEY);
         await storage.removeItem(SENDS_KEY);
+        await storage.removeItem(NEW_KEY);
       });
     },
 

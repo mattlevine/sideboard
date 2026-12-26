@@ -12,6 +12,7 @@ import { isThreadRecordFile, listThreads, readThread } from '../store/thread-sto
 import { isRemovedWorkspace, listWorkspaces, sameWorkspacePath } from '../store/workspaces.js';
 import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
+import { limitSeenWorkspaces, type SpritesMacDeps } from './cli/sprites-mac.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { cloudLink } from './cloud-led.js';
@@ -66,6 +67,7 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
     // A chat the cloud runs is the cloud's to show (cloud-led.ts): a copy of it would list it twice.
     threads: () => listThreads().filter((t) => !isRemovedWorkspace(t.repoPath) && !cloudLink(t.id)),
     repoSlug: (repoPath) => found.get(repoPath),
+    projects: () => listWorkspaces().filter((w) => !isGlobalRepoPath(w.path) && !isRemovedWorkspace(w.path)).map((w) => w.path),
     projectName: (repoPath) => listWorkspaces().find((w) => sameWorkspacePath(w.path, repoPath))?.name ?? basename(repoPath),
     reachable: async (repoPaths, check) => {
       load();
@@ -149,7 +151,7 @@ async function sendAsPerson(thread: Thread, text: string): Promise<void> {
   await asPerson(() => getOrchestrator().send(thread.id, formatRemotePrompt(text), { followUp: 'queue', attachments: [] }));
 }
 
-export function macMirror(client: () => CloudClient | null, dir: () => string, changed?: () => void) {
+export function macMirror(client: () => CloudClient | null, dir: () => string, changed?: () => void, sprites?: () => SpritesMacDeps) {
   const queue = new MacQueue({ dir, client, send: sendAsPerson, changed });
   const host = () => readMacCloudState(dir()).ownerBound?.entryId ?? null;
   const source = macMirrorSource(client, dir);
@@ -165,7 +167,7 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
   });
   let unwatch: (() => void) | null = null;
   /** C2: the chats the cloud runs that this Mac shows. */
-  const led = macCloudLed({ client, changed });
+  const led = macCloudLed({ client, changed, limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
   return {
     queue,
     /** C5: notes a cloud agent left for this Mac, and Run setup again (mac-repo.ts). */
