@@ -103,7 +103,7 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     expect(git(cloud, 'status', '--porcelain')).toBe(git(t.checkout, 'status', '--porcelain'));
     expect(readFileSync(join(cloud, 'kept.txt'), 'utf8')).toBe('one\ntwo\n');
     expect(readFileSync(join(cloud, 'new.txt'), 'utf8')).toBe('untracked\n');
-    const sessions = join(volume, '.claude', 'projects', claudeProjectDirName(realpathSync(cloud)));
+    const sessions = join(volume, 'home', '.claude', 'projects', claudeProjectDirName(realpathSync(cloud)));
     expect(readFileSync(join(sessions, `${SESSION}.jsonl`), 'utf8')).toBe(t.session);
 
     const host = t.pool.hostFor(row!.workspaceId)!;
