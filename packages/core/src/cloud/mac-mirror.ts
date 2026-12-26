@@ -13,7 +13,7 @@ import { maskTokens } from './github/credentials.js';
 import { listMac, listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
 import { MacMirrorEnv, writeEnvSent, type EnvTarget } from './mac-mirror-env.js';
 import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
-import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
+import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorProject, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
 
 /**
  * The owner Mac's half of the mirror (docs/system/self-hosted-cloud.md §25.7,
@@ -30,6 +30,8 @@ export type MirrorSource = {
   projectName(repoPath: string): string;
   /** `owner/name` of a project `reachable` looked at: what the phone matches a cloud workspace to it by. */
   repoSlug?(repoPath: string): string | undefined;
+  /** This Mac's project folders: each the cloud reaches is offered for a new chat from the phone (C11). */
+  projects?(): string[];
   /** Of these project folders, the ones the cloud host's GitHub App reaches. `check` throws, before anything is asked, once the person changed their mind. */
   reachable(repoPaths: string[], check: () => void): Promise<Set<string>>;
   /** The folder a chat's harness keeps sessions under (its account's). */
@@ -175,13 +177,15 @@ export class MacMirror {
     const open = this.opts.source
       .threads()
       .filter((t) => t.status !== 'archived' && t.repoPath && !isGlobalRepoPath(t.repoPath) && MIRROR_CHAT_ID.test(t.id) && !isKeptOnThisMac(settings, t.repoPath));
-    const reachable = await this.opts.source.reachable([...new Set(open.map((t) => t.repoPath))], this.check);
+    const registered = (this.opts.source.projects?.() ?? []).filter((p) => !isKeptOnThisMac(settings, p));
+    const reachable = await this.opts.source.reachable([...new Set([...open.map((t) => t.repoPath), ...registered])], this.check);
     const threads = open.filter((t) => reachable.has(t.repoPath));
     // Noted before the names go, so a host that refuses the list cannot keep one from being said.
     this.check();
-    noteProjectsSent(dir, [...new Set(threads.map((t) => t.repoPath))]);
+    const offered = [...new Set([...threads.map((t) => t.repoPath), ...registered.filter((p) => reachable.has(p))])];
+    noteProjectsSent(dir, offered);
     const targets: EnvTarget[] = [];
-    await this.sendList(this.list(threads, targets));
+    await this.sendList(this.list(threads, targets), this.offer(offered));
     // Before the chats: a cloud turn needs them from its start (§25.5). A failure holds back no chat.
     const envError = await this.env.send(targets, (command) => this.send(command), (err) => err instanceof Changed);
     // A chat that left the list was deleted on the host: if it comes back, ask again what is held.
@@ -243,11 +247,20 @@ export class MacMirror {
       });
   }
 
-  private async sendList(workspaces: MirrorWorkspace[]): Promise<void> {
+  /** C11: the projects a new cloud chat can be started in. */
+  private offer(repoPaths: string[]): MirrorProject[] {
+    return repoPaths.flatMap((path) => {
+      const repo = this.opts.source.repoSlug?.(path);
+      return repo ? [{ id: listProjectId(path), name: listProjectName(path), repo, path }] : [];
+    });
+  }
+
+  private async sendList(workspaces: MirrorWorkspace[], projects: MirrorProject[]): Promise<void> {
     const clean = masked(workspaces);
-    const hash = sha(JSON.stringify(clean));
+    const offer = masked(projects);
+    const hash = sha(JSON.stringify([clean, offer]));
     if (hash === this.listHash && this.now() - this.listAt < LIST_EVERY_MS) return;
-    await this.send({ cmd: 'directory', workspaces: clean });
+    await this.send({ cmd: 'directory', workspaces: clean, projects: offer });
     this.listHash = hash;
     this.listAt = this.now();
   }

@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { deleteStackConnectors } from '../sprites/connectors.js';
@@ -100,16 +102,46 @@ export async function limitNewWorkspaces(dir: string, deps: SpritesMacDeps, spri
   const notSet = (why: string) => `Its spend limit is not set yet (${why.replace(/\.$/, '')}). Run sideboard cloud status to set it.`;
   if (!sprite) return notSet('your cloud host did not name the new Sprite');
   try {
-    const done = await withOrgToken(deps, config, 'spend limit', async (admin) => {
-      // Ownership first (third review; fifth review: the one decision, keyed by stack and org).
-      const own = await mayChangeCaps(admin, dir, config);
-      if (!own.completed) throw new Error(own.may ? `${config.name}'s workspaces are not deployed from this Mac yet` : `${hostSpriteName(config.name)} is not the host this Mac created`);
-      return applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
-    });
+    const done = await applyStackLimits(dir, deps, config);
     return done.set.includes(sprite) || done.ok.includes(sprite) ? null : notSet(`Sprites did not list ${sprite} yet`);
   } catch (err) {
     return notSet(String(err instanceof Error ? err.message : err));
   }
+}
+
+/** The stack's spend limit on every workspace Sprite, on a stack this Mac may change. */
+function applyStackLimits(dir: string, deps: SpritesMacDeps, config: StackConfig): Promise<{ set: string[]; ok: string[] }> {
+  return withOrgToken(deps, config, 'spend limit', async (admin) => {
+    // Ownership first (third review; fifth review: the one decision, keyed by stack and org).
+    const own = await mayChangeCaps(admin, dir, config);
+    if (!own.completed) throw new Error(own.may ? `${config.name}'s workspaces are not deployed from this Mac yet` : `${hostSpriteName(config.name)} is not the host this Mac created`);
+    return applySpendLimits(admin, config.name, config.sprites.spendLimitCents);
+  });
+}
+
+const LIMIT_RETRY_MS = 10 * 60_000;
+const limitFailed = new Map<string, number>();
+
+/**
+ * A workspace the phone made while this Mac was away has no spend limit until this Mac
+ * sees it (§25.7, C11). `workspaceIds`: the live ones. Those already covered are saved and
+ * not asked about again; after a failure it waits before trying again.
+ */
+export async function limitSeenWorkspaces(dir: string, deps: SpritesMacDeps, workspaceIds: string[], now = Date.now()): Promise<void> {
+  const config = readStackConfig(dir);
+  if (!config || config.workspaces.provider !== 'sprites' || !config.sprites.org || spritesState(dir).lockedAt) return;
+  const file = join(dir, 'spend-limited.json');
+  let done: string[] = [];
+  try {
+    done = JSON.parse(readFileSync(file, 'utf8')) as string[];
+  } catch {
+    // None yet.
+  }
+  if (workspaceIds.every((id) => done.includes(id)) || now - (limitFailed.get(dir) ?? 0) < LIMIT_RETRY_MS) return;
+  limitFailed.set(dir, now);
+  await applyStackLimits(dir, deps, config);
+  limitFailed.delete(dir);
+  writeFileSync(file, JSON.stringify(workspaceIds), { mode: 0o600 });
 }
 
 /** Move the live root into `pendingRevoke` first, so a crash mid-way still leaves it recorded for the retry. */

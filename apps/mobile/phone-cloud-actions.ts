@@ -11,6 +11,7 @@ import type { CloudRow } from '../../packages/core/src/cloud/workspace-rows';
 import type { CloudClientState } from '../../packages/core/src/cloud/client/client-state';
 import { phoneReplayDue, phoneSends, phoneSendsShown, phoneStopNote, type PhoneChatRef, type PhoneSend } from './phone-cloud-chat';
 import type { PhoneMirrorCache } from './phone-cloud-mirror';
+import { driveNewChats, phoneNewActions } from './phone-cloud-new';
 
 /** What the phone asks its cloud host for on a tap, on top of the session phone-cloud-core.ts keeps. */
 export function phoneCloudActions(session: {
@@ -115,6 +116,8 @@ async function settleSends(client: CloudClient | null, saved: () => CloudClientS
 /** After a catch-up: send what is due under the same ids, and hear what became of each send. */
 export async function afterRefresh(client: CloudClient, mirror: PhoneMirrorCache): Promise<void> {
   if (phoneReplayDue(client.state)) await replayOutbox(client);
+  // Not waited for: making a workspace takes longer than a catch-up.
+  if (mirror.starting().length) void driveNewChats(client, mirror);
   // A dropped one too: the Mac may yet say it went.
   const unsettled = (s: PhoneSend) => s.state === 'unsent' || s.state === 'waiting' || s.state === 'held' || (s.state === 'dropped' && !s.dismissed);
   if (mirror.sends().some(unsettled)) await settleSends(client, () => client.state, mirror);
@@ -143,6 +146,8 @@ export function phoneChatActions(session: {
     done.view === 'applied' || done.view === 'sent' ? { view: 'sent' } : done.view === 'queued' || done.view === 'sending' ? { view: 'queued' } : { view: 'refused', reason: done.reason ?? done.view };
 
   return {
+    ...phoneNewActions({ hydrate, openSession, clientFor, live, mirror }),
+
     /** Null when the chat is no longer there. Wakes nothing. Rejects when the host is not reachable. */
     async chatPage(relayUrl: string, sessionTokens: string[], ref: PhoneChatRef, before?: number): Promise<PhoneChatPage | null> {
       const { client, open } = await reach(relayUrl, sessionTokens);

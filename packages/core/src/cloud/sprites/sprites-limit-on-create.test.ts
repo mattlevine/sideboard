@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { limitNewWorkspaces, type SpritesMacDeps } from '../cli/sprites-mac.js';
+import { limitNewWorkspaces, limitSeenWorkspaces, type SpritesMacDeps } from '../cli/sprites-mac.js';
 import { updateMacCloudState } from '../mac-state.js';
 import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
@@ -66,5 +66,22 @@ describe('the spend limit on a workspace made from this Mac', () => {
     expect(await limitNewWorkspaces(dir, macDeps(server), CREATED)).toBe(`Its spend limit is not set yet (Sprites did not list ${CREATED} yet). Run sideboard cloud status to set it.`);
     // No name from the host at all.
     expect(await limitNewWorkspaces(dir, macDeps(server), undefined)).toMatch(/did not name the new Sprite/);
+  });
+});
+
+describe('the spend limit on a workspace the phone made (C11)', () => {
+  it('is set when this Mac first sees it, once, and tried again later after a failure', async () => {
+    const { server, dir } = await stack();
+    const noLogin = { ...macDeps(server), flyLoginToken: async () => { throw new Error('no login'); } };
+    const at = 1_000_000;
+    await expect(limitSeenWorkspaces(dir, noLogin, ['ws_a'], at)).rejects.toThrow('no login');
+    // Not again at once.
+    await limitSeenWorkspaces(dir, macDeps(server), ['ws_a'], at + 60_000);
+    expect(server.fake.sprites.get(CREATED)!.spendLimitCents).toBeNull();
+    await limitSeenWorkspaces(dir, macDeps(server), ['ws_a'], at + 11 * 60_000);
+    expect(server.fake.sprites.get(CREATED)!.spendLimitCents).toBe(2000);
+    // Saved: a workspace already covered asks Fly for nothing.
+    await limitSeenWorkspaces(dir, noLogin, ['ws_a'], at + 12 * 60_000);
+    await expect(limitSeenWorkspaces(dir, noLogin, ['ws_a', 'ws_b'], at + 13 * 60_000)).rejects.toThrow('no login');
   });
 });

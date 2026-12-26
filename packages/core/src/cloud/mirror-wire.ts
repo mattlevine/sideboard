@@ -37,6 +37,14 @@ export type MirrorWorkspace = {
   chats: MirrorChatEntry[];
 };
 
+/**
+ * A project the Mac mirrors, for a new cloud chat from the phone (§25.7, C11).
+ * `path` is what a create and the project's secrets already send the host; the
+ * list never carries it back.
+ */
+export type MirrorProject = { id: string; name: string; repo: string; path: string };
+export type MirrorProjectRow = Omit<MirrorProject, 'path'>;
+
 /** A workspace as the host lists it. */
 export type MirrorRow = MirrorWorkspace & {
   /** Which side leads. Only the Mac does until F11. */
@@ -48,7 +56,7 @@ export type MirrorRow = MirrorWorkspace & {
 
 export type MirrorCommand =
   /** Everything that is mirrored: the host deletes its copy of any chat not named. */
-  | { cmd: 'directory'; workspaces: MirrorWorkspace[] }
+  | { cmd: 'directory'; workspaces: MirrorWorkspace[]; projects?: MirrorProject[] }
   /** C4: all of one listed workspace's env files, and what was left out of them (§25.5). */
   | { cmd: 'env'; workspaceId: string; files: EnvFile[]; left: LeftOut[] }
   | { cmd: 'have'; chatId: string }
@@ -66,7 +74,7 @@ export type MirrorHave = {
 };
 
 /** `now`: the host's clock, which `syncedAt` is in. */
-export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean; now?: number };
+export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean; now?: number; projects?: MirrorProjectRow[] };
 
 export type MirrorTranscript = {
   chatId: string;

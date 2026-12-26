@@ -19,7 +19,7 @@ export const userMessage = (text: string): ThreadMessage => ({ role: 'user', tex
 export const agentMessage = (text: string): ThreadMessage => ({ role: 'agent', text, ts: '2026-12-25T10:01:00.000Z' });
 
 /** `stored` and `repoSlug`: the chats of a real store, and each project's GitHub repo, in place of the ones made here. */
-export function mirrorMac(client: () => CloudClient, opts: { host?: () => string | null; consent?: boolean; passBytes?: number; stored?: () => Thread[]; repoSlug?: (repoPath: string) => string | undefined } = {}) {
+export function mirrorMac(client: () => CloudClient, opts: { host?: () => string | null; consent?: boolean; passBytes?: number; stored?: () => Thread[]; repoSlug?: (repoPath: string) => string | undefined; projects?: () => string[] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'mirror-mac-'));
   const settingsDir = join(dir, 'cloud');
   const configHome = join(dir, 'claude');
@@ -44,6 +44,7 @@ export function mirrorMac(client: () => CloudClient, opts: { host?: () => string
       threads: opts.stored ?? (() => threads),
       projectName: (repo) => projects.get(repo) ?? repo,
       repoSlug: opts.repoSlug,
+      projects: opts.projects,
       reachable: async (repos) => {
         during.reaching?.();
         return new Set(repos.filter((r) => !unreachable.has(r)));

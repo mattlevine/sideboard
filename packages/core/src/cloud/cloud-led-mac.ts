@@ -10,6 +10,7 @@ import { adoptCloudWorkspaces, type AdoptDeps } from './cloud-led-adopt.js';
 import { withOutgoing, type CloudOutgoing } from './cloud-led-outgoing.js';
 import { cloudLink, cloudLinks, patchCloudLink, setCloudTurnRunner, setOutgoing, unlinkCloudChat, type CloudLink } from './cloud-led.js';
 import { buildCloudWorktree } from './cloud-led-worktree.js';
+import { visibleRows } from './workspace-rows.js';
 
 /**
  * The owner Mac's half of a cloud-run chat (docs/system/self-hosted-cloud.md
@@ -24,7 +25,13 @@ const RESEND_AFTER_MS = 60_000;
 /** On a message taken back with "Don't send". */
 const CANCELLED = 'You chose not to send it.';
 
-export function macCloudLed(deps: { client: () => CloudClient | null; changed?: (() => void) | undefined; adopt?: AdoptDeps }) {
+export function macCloudLed(deps: {
+  client: () => CloudClient | null;
+  changed?: (() => void) | undefined;
+  adopt?: AdoptDeps;
+  /** C11: the spend limit for workspaces made while this Mac was away. */
+  limit?: ((workspaceIds: string[]) => Promise<void>) | undefined;
+}) {
   /** What each chat's record was last brought up to date with. */
   const seen = new Map<string, string>();
   const failed = new Map<string, number>();
@@ -296,6 +303,9 @@ export function macCloudLed(deps: { client: () => CloudClient | null; changed?: 
       if (!RUNNING.has(chat?.turn?.state ?? '') && seen.get(threadId) === sign) continue;
       if (await sync(client, threadId, link).catch(() => false)) seen.set(threadId, sign);
     }
+    const live = visibleRows(client.state.rows ?? {}).filter((r) => r.lifecycle === 'live').map((r) => r.workspaceId);
+    // The spend limit first: it must not wait on a worktree. A failure is tried again on a later pass.
+    if (live.length) await deps.limit?.(live).catch(() => undefined);
     await adoptCloudWorkspaces(client, failed, deps.adopt);
   }
 

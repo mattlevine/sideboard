@@ -1348,9 +1348,9 @@ This is slice F1 of the first-class design (#678, §26.1). Its open question, wh
 - **Where: Cloud.** One path on the Mac: `cloud/cloud-create.ts`.
   - The New workspace dialog gets "Where: This Mac / Cloud" in its More menu, shown only while `advanced.cloudWorkspacesPreview` is on. (To be removed: §26.5.)
   - The Lead's `create_workspace host: "cloud"` goes through agent RPC `cloud.createWorkspace`, the desktop's method, rather than a new MCP capability.
-  - The phone's New workspace offers a Cloud chip once the phone is on a cloud host. It sends `host: "cloud"` with its create command to the Mac.
+  - The phone's New workspace offered a Cloud chip, sending `host: "cloud"` to the Mac. C11 (§25.7) replaced it with the phone's own create; the Mac still takes the command from an older app.
   - All three build the spec from the project's GitHub `origin`, and the payload may hold only `{project, repo, branch, title, harness, size?, pr?}`: anything else is refused.
-  - **Not built:** a create from the phone with the Mac off. The phone does not yet know each project's GitHub repo without the Mac.
+  - A create from the phone with the Mac off is C11 (§25.7).
 - **The approval sheet, and a fix to S1.** S1 pushed every Settings → Environment key as `cloudOnly: true`, but those keys are shared with the Mac. The sheet now has a "Cloud-only key" mark under each chosen key, off by default; an unmarked key is pushed as shared and is never released to a launch in preview. The sheet also carries T7's plan-terms note: API keys only in the cloud, and separate spend-capped keys.
 - **Measured cold starts** (§7's table), measured 2026-12-14 in the S2 Docker e2e on Docker Desktop for Mac, with the test image (no harness CLIs, no clone). The Sideboard part of each figure, not Fly's:
 
@@ -4672,7 +4672,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 - **Not measured:** storage-write charges from continuous uploads (roughly $0.50 a month if each is one write), and the first upload's time.
 - **The relay carries it.** The Mac reaches the host through the relay, which Sideboard runs by default. Volume this size was not in §18.7's estimate (a few MB a day). **To decide:** accept it, or give the Mac a direct path to the host.
 
-### 25.7 The phone (decided 2026-12-24; C8, F12, C9, C10 and C12 built, the rest design only)
+### 25.7 The phone (decided 2026-12-24; C8, F12, C9, C10, C11 and C12 built, the rest design only)
 
 The person said yes: the phone matches the desktop, and works while the Mac is off.
 
@@ -4761,7 +4761,7 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 **Not in C9:**
 
 - **For F11:** the merge ignores a mirrored row's `leader` and names the Mac. F11 must read `leader` again, or a workspace the cloud leads will say it is the Mac's.
-- Reading a cloud workspace's chats, sending, Stop and answering (C10); the **Cloud** chip stays until C11.
+- Reading a cloud workspace's chats, sending, Stop and answering (C10); the **Cloud** chip stayed until C11 took it out.
 - A project with no open chat, or one the cloud cannot reach, is listed only while the Mac is on: the copy has nothing of it. Badges, tags and pull request state are not copied, so an offline row has none, and a tag filter hides it.
 - A chat archived while the Mac was out of the phone's sight and off before it mirrored again stays listed, as of the old time, until the Mac returns. So does one archived from a Mac older than C9 once no chat of that Mac is in both lists.
 
@@ -4796,6 +4796,23 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 - **Freshness** is the asks feed's: it catches up every 5 s while the app is in the foreground, and fetches any row marked out of date. No push notification is sent for a turn's question.
 
 **Not verified:** a real phone (the cards, their length with a long plan, tapping through to the chat) and a real Fly or Sprites host.
+
+**As built (C11, a new chat from the phone).** With the Mac off, **New chat in your cloud** at the top of the list starts a workspace from a project's default branch or a typed one, with Claude or Codex and a first message. The **Cloud** chip is gone. Code: `apps/mobile/phone-cloud-new.ts` (no React Native) and `phone-cloud-new-view.tsx`, `host/pool-create.ts` (`withProject`), `cloud-led-mac.ts` and `cli/sprites-mac.ts` (`limitSeenWorkspaces`). `phone-cloud-new.test.ts` runs the phone's modules against a real relay, cloud host and pool, with real workspace hosts on a fake Fly and the Mac closed.
+
+- **The projects offered** come from the Mac. With its mirror list it now sends every project it has that the cloud reaches and that is not **Keep on this Mac**, with or without an open chat: an id, name, repo and folder. The host keeps them sealed with the mirror, and its list gives the phone everything but the folder. **This is more than the mirror sent before**: those projects' names and repos now reach the cloud host even with no chat open.
+- **The create** is the phone's own operation and names the project by that id; the host fills in the folder and the repo from what the Mac sent, never from the phone. A project it does not have is refused. So a kept project cannot be started from the phone, though a phone that already cached it can still offer it until it next reads the list.
+- **Once.** The chat id and both operation ids are made and saved on the phone before anything is sent. Each later pass (and a reopened app) asks under the same ids, so the host makes one machine and the workspace takes one message. It stays listed as **Starting in your cloud** until the message is taken, and says why if it was refused, until dismissed. Lock and removal delete it with the saved list.
+- **When the Mac is back** C2's adoption gives it a worktree and a chat. Before that it sets the stack's spend limit on the workspace Sprites (§21.9), once per new workspace, trying again after ten minutes when it cannot. On Fly machines there is nothing to set.
+- **Redeploy the host** for it: an older one keeps no projects, so the phone offers none.
+
+**Limits of C11:**
+
+- No PR, issue or attachment from the phone, and no list of branches: a branch is typed.
+- A project the Mac has not mirrored since this update is not offered. So is every project if mirroring was never started.
+- A new branch has no env files until the Mac returns: they are copied per mirrored workspace (§25.5).
+- With the app closed, a create that was still queued goes at the next open.
+
+**Not verified:** a real phone (the sheet and the rows), a real Fly or Sprites host, a real model's first turn, and a real clone of the default branch.
 
 ### 25.8 More than one Mac
 
