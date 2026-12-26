@@ -7,17 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+## [0.1.399] - 2026-12-25
 
-- **A permission request shows the whole command.** Needs you keeps its line breaks, and the phone no longer cuts it to three lines.
+### Security
+
+- **Update to this version: a link in a diagram could take over the app window.** A link in a Mermaid diagram could load a web page in the Sideboard window, with access to the app. Windows now stay on Sideboard's own pages, only web and mail links open outside, diagrams are strict, and Markdown documents no longer fetch remote images. The phone's diagram fix comes with the next iOS build (#723).
+- **Electron 45 and patched dependencies** replace versions with known vulnerabilities. This needs macOS 13 or later; older Macs stay on their current build (#689).
+- **Every agent asks before it sets or deletes an environment variable** (full autonomy does not ask), and the value is masked in the chat (#699).
+- **Codex's agent shell no longer sees your MCP server secrets** (#697).
+
+### Added
+
+Cloud workspaces are still early and run in your own Fly account. Redeploy an existing cloud host to get the new behavior. The phone parts come with the next iOS build.
+
+- **Settings → Cloud shows for everyone.** The preview switch is gone (#687).
+- **Your chats on the phone with the Mac off.** After you choose **Start copying**, the phone lists and reads your Mac's chats from your cloud host, and can send, Stop and answer. Messages for a Mac chat run when the Mac is back. **Keep on this Mac** leaves a project out (#709, #712, #714, #715).
+- **Cloud chats ask you.** Questions, permission prompts and plan approval show in **Needs you** (#719).
+- **Your own GitHub App for cloud workspaces.** A workspace reaches one repo, holds no GitHub credential, and needs your signed approval to merge (#688).
+- **Env files and setup in the cloud copy.** Uncommitted env files go to the workspace, without GitHub, Fly or Sprites tokens, VPN configs or private keys. The repo's setup script runs there, run scripts marked local stay on the Mac, and the agent can leave a note for you to run one (#700, #720, #724).
 
 ### Changed
 
+- **Restart to Update carries on working agents.** Chats that were mid-turn continue after the restart (#717).
+- **Cloud workspaces can reach any public host**, as agents on your Mac do. The allowlist is gone; private addresses stay refused and hosts are recorded in the audit log (#694).
 - **Brightsy chats can work in the workspace.** They read, search, edit, and run commands, use Sideboard's tools and your MCP servers, show tool cards and diffs, and ask before reaching outside the checkout or running a shell command that does more than read it (builds, tests, commits; full autonomy does not ask). Plan mode and full autonomy apply, Stop stops a running command, and a resumed chat keeps its tool history. These tools run on your Mac, and what the model reads is sent to Brightsy. A model target now runs in Brightsy's agent mode, not ask mode, and a turn no longer changes which team `brightsy` is logged into.
 
 ### Removed
 
 - **Gemini CLI is no longer a supported agent.** A chat or default saved with it now uses the default ACP CLI (Copilot CLI unless you set another). Copilot CLI, Antigravity CLI, and Gemini models in other agents are unchanged.
+
+### Fixed
+
+- **A permission request shows the whole command.** Needs you keeps its line breaks, and the phone no longer cuts it to three lines.
+- **A revoked GitHub token no longer sticks.** Sideboard follows your current `gh` login and asks you to sign in when GitHub rejects it (#705).
+- **A lost session is said in the chat.** When a resume fails and the turn starts fresh, the chat says so, and Codex's missing-session error is now retried (#702, #707).
+- **Cloud replies and records survive trouble.** A stopped cloud machine keeps the partial reply, and a flood of audit records no longer stops the cloud host from starting (#691, #693, #698).
 
 ## [0.1.398] - 2026-12-24
 
