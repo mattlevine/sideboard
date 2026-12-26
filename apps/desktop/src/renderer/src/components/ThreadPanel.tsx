@@ -101,6 +101,7 @@ import { PlanQuestionsPanel } from './PlanQuestionsPanel';
 import { ToolPermissionBar, toolPermissionFromThread } from './ToolPermissionBar';
 import { PlanApprovalCard } from './PlanApprovalCard';
 import { PlanReadyBar } from './PlanReadyBar';
+import { CloudLeadBar } from './CloudLeadBar';
 import {
   isPlanAwaitingApproval,
   latestPlanText,
@@ -2768,6 +2769,7 @@ export function ThreadPanel({
             />
           )}
           {toolPermission ? <ToolPermissionBar prompt={toolPermission} /> : null}
+          <CloudLeadBar worktreePath={thread.worktreePath} />
           {showPlanQuestions && pendingPlanQuestions ? (
             <PlanQuestionsPanel
               pending={pendingPlanQuestions}

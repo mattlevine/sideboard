@@ -115,6 +115,7 @@ import {
 } from '../store/thread-store.js';
 import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
 import { personQueued, takePersonSend } from '../store/person-turn.js';
+import { leadBlocks } from '../cloud/lead/fence-file.js';
 
 import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock } from './agent-block.js';
 import {
@@ -1201,7 +1202,7 @@ export class Orchestrator {
     const inFlight = () => this.activeTurns.has(threadId) || this.startingTurns.has(threadId);
     const verdict = wakeSteerGate(threadId, inFlight(), fromRequest);
     claimSteerRequest(threadId);
-    if (verdict === 'lapsed') return this.requireThread(threadId);
+    if (verdict === 'lapsed' || leadBlocks(threadId)) return this.requireThread(threadId); // F11: held, so it runs after
     if (verdict === 'after-turn') return this.armDrain(threadId), this.requireThread(threadId);
     this.haltDrain.delete(threadId);
     const pid = this.requireThread(threadId).agentPid;
@@ -1224,8 +1225,8 @@ export class Orchestrator {
     this.draining.add(threadId);
     try {
       while (true) {
-        if (this.haltDrain.has(threadId)) {
-          // Stop preserved the queue — leave it parked until the user resumes.
+        if (this.haltDrain.has(threadId) || leadBlocks(threadId)) {
+          // Stop preserved the queue (or F11 holds it) — leave it parked until the user resumes.
           break;
         }
         const thread = readThread(threadId);
@@ -1246,8 +1247,7 @@ export class Orchestrator {
           await new Promise((r) => setTimeout(r, 100));
           continue;
         }
-        // Cross-process / Cursor cloud: don't overlap an agent child this process lost
-        // the handle of. Cap the wait: a wedged Cursor runner used to pin Send now.
+        // Cross-process: don't overlap an agent child this process lost (capped wait: a wedged runner pinned Send now).
         const livePid = thread.agentPid;
         if (typeof livePid === 'number' && livePid > 0 && isPidAlive(livePid)) {
           if (!isSameAgentProcess(livePid, thread.agentPidStartedAt, true)) {

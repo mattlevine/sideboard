@@ -54,7 +54,7 @@ export type MacCloudStatus = {
   asks: CloudMcpAsk[];
   notices: CloudNotice[];
   signIns: ReturnType<typeof openCloudCards>['signIns']; // SL2: services the host asks the person to sign in to
-  queued: HeldMessage[]; // C10: messages the person left that wait for a yes here
+  queued: HeldMessage[]; lead: import('./lead/mac-lead.js').LeadView[]; // C10: messages that wait for a yes here; F11: who leads what
 } & MacAssistantsStatus;
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
@@ -114,7 +114,7 @@ export class MacCloudAgent {
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
-      queued: this.mirror.queue.held(),
+      queued: this.mirror.queue.held(), lead: this.mirror.lead.views(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };
   }

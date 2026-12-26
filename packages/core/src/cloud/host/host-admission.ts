@@ -88,6 +88,9 @@ export function admissionKindOf(type: string): string {
     case 'op':
     case 'mirror-part':
     case 'mirror-queue-set':
+    // F11: the owner Mac's heartbeat, and its word that it stopped.
+    case 'lead-beat':
+    case 'lead-stopped':
       return 'op';
     case 'op-status':
       return 'op-status';

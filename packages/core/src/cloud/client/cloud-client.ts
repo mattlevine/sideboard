@@ -241,9 +241,9 @@ export class CloudClient {
     return this.hostOnline;
   }
 
-  /** Attach again on the open relay socket after the relay closed this client's channel. */
-  async reattach(timeoutMs = 10_000): Promise<void> {
-    if (this.attached && this.isOpen()) return;
+  /** Attach again after the relay closed this client's channel; `again` asks anew, for whether the host is there now. */
+  async reattach(timeoutMs = 10_000, again = false): Promise<void> {
+    if (!again && this.attached && this.isOpen()) return;
     if (!this.ws || this.ws.readyState !== 1) {
       await this.connect(timeoutMs);
       return;

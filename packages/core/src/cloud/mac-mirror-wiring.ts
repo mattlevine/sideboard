@@ -12,6 +12,7 @@ import { isThreadRecordFile, listThreads, readThread } from '../store/thread-sto
 import { isRemovedWorkspace, listWorkspaces, sameWorkspacePath } from '../store/workspaces.js';
 import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
+import { macLead } from './lead/mac-lead-wiring.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { MacQueue } from './mac-queue.js';
@@ -163,6 +164,8 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
   let unwatch: (() => void) | null = null;
   return {
     queue,
+    /** F11: who leads each mirrored workspace. */
+    lead: macLead({ client, dir, workspaces: () => mirror.workspaces(), changed }),
     /** C5: notes a cloud agent left for this Mac, and Run setup again (mac-repo.ts). */
     repo: new MacCloudRepo({ dir, client, changed }),
     pass: () => {

@@ -1,6 +1,10 @@
 import { WebSocket } from 'ws';
 import { parseCloudRelayMessage, type CloudHostMessage, type CloudRelayMessage } from '../../relay/cloud-protocol.js';
 
+const PING_MS = 10_000;
+const LIVE_MS = 25_000;
+const DEAD_MS = 40_000;
+
 /**
  * The cloud host's one outbound connection: WSS to the relay (§2.7, "outbound
  * only"). Reconnects with backoff. The host has no listener on the internet.
@@ -12,6 +16,7 @@ export class RelayLink {
   private ping: NodeJS.Timeout | null = null;
   private retry: NodeJS.Timeout | null = null;
   connected = false;
+  private heard = 0;
 
   constructor(
     private readonly url: string,
@@ -22,6 +27,11 @@ export class RelayLink {
     },
     private readonly log: (line: string) => void = () => {},
   ) {}
+
+  /** The relay has answered within the last few pings: an open socket alone can be half of one. */
+  live(): boolean {
+    return this.connected && performance.now() - this.heard < LIVE_MS;
+  }
 
   start(): void {
     this.stopped = false;
@@ -50,12 +60,18 @@ export class RelayLink {
     ws.on('open', () => {
       this.connected = true;
       this.backoffMs = 1000;
+      this.heard = performance.now();
       this.ping = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) ws.ping();
-      }, 20_000);
+        if (ws.readyState !== WebSocket.OPEN) return;
+        // Silent through several pings: the path is gone, whatever the socket says.
+        if (performance.now() - this.heard > DEAD_MS) ws.terminate();
+        else ws.ping();
+      }, PING_MS);
       this.handlers.onOpen();
     });
+    ws.on('pong', () => (this.heard = performance.now()));
     ws.on('message', (data) => {
+      this.heard = performance.now();
       const msg = parseCloudRelayMessage(String(data));
       if (msg) this.handlers.onMessage(msg);
     });

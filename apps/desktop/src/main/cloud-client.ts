@@ -1,5 +1,6 @@
-import { app, ipcMain, Notification, shell, type BrowserWindow } from 'electron';
+import { app, ipcMain, Notification, powerMonitor, shell, type BrowserWindow } from 'electron';
 import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setPhoneCloudEnroller, isSignInService, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
+import { holdRestartFor } from './app-menu';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -10,6 +11,29 @@ import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, Ma
 let agent: MacCloudAgent | null = null;
 let notified = false;
 let windowGetter: () => BrowserWindow | null = () => null;
+let leadLeft = false;
+
+/** F11: a quit or a restart first stops what the watchdog fences and tells the cloud host. Null: nothing to wait for. */
+function leadBeforeQuit(reason: 'quit' | 'restart'): Promise<void> | null {
+  const lead = agent?.mirror.lead;
+  if (leadLeft || !lead?.fencing()) return null;
+  leadLeft = true;
+  return lead.quit(reason);
+}
+
+/** F11 (docs/system/self-hosted-cloud.md §25.3): sleep, wake, quit, restart, and "Keep working here". */
+function registerLead(): void {
+  powerMonitor.on('suspend', () => void agent?.mirror.lead.sleep());
+  powerMonitor.on('resume', () => void agent?.mirror.lead.wake());
+  app.on('before-quit', (event) => {
+    const left = leadBeforeQuit('quit');
+    if (!left) return;
+    event.preventDefault();
+    void left.finally(() => app.quit());
+  });
+  holdRestartFor(() => leadBeforeQuit('restart'));
+  ipcMain.handle('keepWorkingHere', (_e, path: unknown) => agent?.mirror.lead.keep(String(path)) ?? false);
+}
 
 function start(getWindow: () => BrowserWindow | null): void {
   agent?.stop();
@@ -37,6 +61,7 @@ function start(getWindow: () => BrowserWindow | null): void {
   setCloudChatAdopter((input) => agent!.assistants.adoptChat(input));
   setCloudChatLister(() => agent!.assistants.chats());
   void agent.start();
+  void agent.mirror.lead.start();
 }
 
 export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): void {
@@ -145,6 +170,7 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
         }),
     );
   });
+  registerLead();
   start(getWindow);
 }
 

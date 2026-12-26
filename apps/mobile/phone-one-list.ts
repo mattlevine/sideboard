@@ -140,7 +140,9 @@ export function mergePhoneList<P extends ListProject>(input: {
       for (const c of chats) listed.add(c.chatId);
       const at = phoneAsOf(row.syncedAt, now);
       const mac = row.mac || 'Your Mac';
-      const where = !connected ? `${mac} · saved, as of ${at}` : row.macOnline ? `${mac} · as of ${at}` : `${mac} · offline, as of ${at}`;
+      const macWhere = !connected ? `${mac} · saved, as of ${at}` : row.macOnline ? `${mac} · as of ${at}` : `${mac} · offline, as of ${at}`;
+      // A workspace the cloud took over is not the Mac's, whatever the copy's chats say of the Mac.
+      const where = row.leader === 'cloud' ? `Your cloud · ${connected ? '' : 'saved, '}as of ${at}` : macWhere;
       const project = byId.get(row.projectId) ?? add({ id: row.projectId, name: row.project, path: '', ...(row.repo ? { repo: row.repo } : {}), worktrees: [] });
       project.worktrees.push({ id: row.id, label: row.title || 'Untitled', where, readOnly: true, chats: chats.map((c) => mirrorChat(c, connected && row.macOnline, unsent.has(c.chatId))) });
     }

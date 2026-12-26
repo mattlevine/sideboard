@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { AppMessage } from '../channel.js';
 import { MIRROR_COMMAND_CHARS, type MirrorCommand } from '../mirror-wire.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { leadOf } from './host-lead-wiring.js';
 import { HostMirror, MirrorRefusal } from './host-mirror.js';
 import { MirrorFiles } from './host-mirror-store.js';
 import { handleQueueRead } from './host-queue.js';
@@ -53,7 +54,9 @@ export function handleMirrorOp(host: CloudHost, channel: string, row: HostSessio
   if (message.type === 'mirror-list' || message.type === 'mirror-page') {
     try {
       if (message.type === 'mirror-list') {
-        host.reply(channel, { type: 'mirror-list-page', rid, ...state.mirror.list(Number(message.offset ?? 0), macOnline(host, state)), now: host.now() });
+        const page = state.mirror.list(Number(message.offset ?? 0), macOnline(host, state));
+        const rows = page.rows.map((w) => ({ ...w, leader: leadOf(host).leaderOf(w.id) }));
+        host.reply(channel, { type: 'mirror-list-page', rid, ...page, rows, now: host.now() });
       } else {
         const before = typeof message.before === 'number' ? message.before : undefined;
         host.reply(channel, { type: 'mirror-chat-page', rid, page: state.mirror.page(String(message.chatId ?? ''), before) });

@@ -4,6 +4,7 @@ import { admission, admissionKindOf } from './host-admission.js';
 import { handleAuditOp } from './host-audit-ops.js';
 import { handleWorkspacePage } from './host-chats.js';
 import { handleJournalOp } from './host-journal-ops.js';
+import { handleLeadOp } from './host-lead-wiring.js';
 import { handleMirrorOp, noteOwnerHeard } from './host-mirror-ops.js';
 import { handleOp, handleOpStatus } from './host-op-ops.js';
 import { handleClientOp } from './host-ops.js';
@@ -40,6 +41,7 @@ export function dispatch(host: CloudHost, channel: string, row: HostSessionRow, 
   const run = () => {
     if (message.type.startsWith('mirror-')) return handleMirrorOp(host, channel, row, message);
     if (message.type === 'workspace-page') return handleWorkspacePage(host, channel, row, message);
+    if (message.type.startsWith('lead-')) return handleLeadOp(host, channel, row, message);
     switch (kind) {
       case 'audit':
         return handleAuditOp(host, channel, row, message);
