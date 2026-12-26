@@ -4,6 +4,7 @@ import type { EnvDelivery, LeftOut } from '../env-files/wire.js';
 import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { CHAT_RECORD_FIELDS } from '../../mirror/chat-record.js';
 import type { ThreadMessage, ThreadStatus } from '../../types/thread.js';
+import { isProjectId } from './project-ids.js';
 import { MIRROR_CHAT_ID, type MirrorChatEntry, type MirrorCommand, type MirrorHave, type MirrorListPage, type MirrorProject, type MirrorTranscript, type MirrorWorkspace } from '../mirror-wire.js';
 import { transcriptPage } from '../workspace/transcript-page.js';
 import { pageItems } from './host-journal.js';
@@ -67,12 +68,12 @@ function readDirectory(raw: unknown): MirrorWorkspace[] {
   });
 }
 
-/** The Mac's projects, clipped; one with no repo or path is left out. */
+/** The Mac's projects, clipped; one with no repo is left out. */
 function readProjects(raw: unknown): MirrorProject[] {
   if (!Array.isArray(raw)) return [];
   return raw.slice(0, MAX_WORKSPACES).flatMap((p: Partial<MirrorProject>) =>
-    typeof p?.id === 'string' && typeof p.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(p.repo) && typeof p.path === 'string' && p.path && p.path.length <= 1024
-      ? [{ id: text(p.id, 64), name: text(p.name), repo: p.repo, path: p.path }]
+    typeof p?.id === 'string' && typeof p.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(p.repo)
+      ? [{ id: text(p.id, 64), name: text(p.name), repo: p.repo }]
       : [],
   );
 }
@@ -194,7 +195,7 @@ export class HostMirror {
    * so nothing on the machine is written or removed.
    */
   envFor(machine: { project: string; repo: string; branch: string }): EnvDelivery | null {
-    const projectId = hashName(machine.project); // the Mac's `listProjectId`
+    const projectId = isProjectId(machine.project) ? machine.project : hashName(machine.project); // the Mac's `listProjectId`
     for (const w of this.directory().workspaces) {
       if (w.projectId !== projectId || w.branch !== machine.branch || w.repo?.toLowerCase() !== machine.repo.toLowerCase()) continue;
       const held = this.files.json<EnvDelivery>(envOf(w.id));
@@ -209,7 +210,7 @@ export class HostMirror {
     const rows = workspaces.map((w) => ({ ...w, leader: 'mac' as const, macOnline, syncedAt: at }));
     const start = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
     const page = pageItems(rows.slice(start))[0] ?? [];
-    const first = start === 0 ? { projects: (projects ?? []).map(({ path: _path, ...p }) => p) } : {};
+    const first = start === 0 ? { projects: projects ?? [] } : {};
     return { rows: page, next: start + page.length < rows.length ? start + page.length : null, macOnline, ...first };
   }
 

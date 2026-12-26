@@ -9,7 +9,7 @@ import { listProjectId } from './list-ids.js';
 import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
-import { addClient, resumeSession } from './client/client-flows.js';
+import { addClient, pushSecrets, resumeSession, workspaceOp } from './client/client-flows.js';
 import { cloudLink } from './cloud-led.js';
 import type { AdoptDeps } from './cloud-led-adopt.js';
 import { macCloudLed } from './cloud-led-mac.js';
@@ -52,7 +52,9 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     vi.unstubAllEnvs();
   });
 
-  async function setup() {
+  const released = () => stack!.host.store.audit().filter((e) => e.event === 'launch-released').map((e) => e.data.names as string[]);
+
+  async function setup(opts: { key?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'phone-new-'));
     closers.push(() => rmSync(dir, { recursive: true, force: true }));
     vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'data'));
@@ -73,6 +75,7 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     // The Mac: two projects with no open chat, one of them kept on it.
     const repo = join(dir, 'repos', 'app');
     const kept = join(dir, 'repos', 'secret');
+    if (opts.key) await pushSecrets(mac, [{ id: 'env:app:APP_KEY', project: repo, name: 'APP_KEY', kind: 'env', version: 1, value: 'not-a-real-key', cloudOnly: true, cloudOnlyConfirmed: true }]);
     const env = mirrorMac(() => mac, { projects: () => [repo, kept], repoSlug: (path) => (path === repo ? 'owner/app' : 'owner/secret') });
     closers.push(() => env.close());
     setKeptOnThisMac(env.settingsDir, kept, true);
@@ -107,7 +110,7 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
       });
       return found;
     };
-    return { dir, mac, app, net, launch, refresh, start, started, got, repo, pool };
+    return { dir, mac, app, net, launch, refresh, start, started, got, repo, pool, sent: env.sent };
   }
 
   async function enrol(app: PhoneCloud, mac: CloudClient) {
@@ -132,10 +135,29 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
       expect(t.got(chatId)[0]!.turns).toBe(1);
       const [made, ...rest] = t.got(chatId);
       expect(rest).toEqual([]);
-      expect(made!.row).toMatchObject({ harness, project: t.repo, repo: 'owner/app', askedBy: 'person', title: `build it with ${harness}` });
+      expect(made!.row).toMatchObject({ harness, project: listProjectId(t.repo), repo: 'owner/app', askedBy: 'person', title: `build it with ${harness}` });
     }
     expect(stack!.host.machines.all()).toHaveLength([...SHIPPED_HARNESSES].length);
     expect(stack!.host.journal.all().filter((e) => e.kind === 'send')).toHaveLength([...SHIPPED_HARNESSES].length);
+    // The Mac's folders never left it.
+    expect(JSON.stringify([stack!.host.machines.all(), t.sent])).not.toContain(t.repo);
+  });
+
+  it('gives a project its keys by folder, whether the cloud had them before the chat or gets them after', async () => {
+    const early = await setup({ key: true });
+    await early.start(early.app, 'claude', 'with the key');
+    await early.started(early.app);
+    // The host already held the folder with the key, so the workspace has it from the create.
+    expect(stack!.host.machines.all()[0]!.project).toBe(early.repo);
+    await eventually(() => released().at(-1)?.includes('APP_KEY') === true, 'the key');
+
+    const late = stack!.host.machines.all()[0]!;
+    stack!.host.machines.update(late.workspaceId, { project: listProjectId(early.repo) }); // as one made before the key arrived
+    await resumeSession(early.mac);
+    await workspaceOp(early.mac, late.workspaceId, 'send', { chatId: 'second', text: 'again', askedBy: 'person' });
+    await eventually(() => released().length === 2, 'the next launch');
+    expect(released().at(-1)).toContain('APP_KEY');
+    expect(stack!.host.machines.all()[0]!.project).toBe(early.repo);
   });
 
   it('keeps what was asked for with no network, through a restart of the app, and does it once', async () => {
@@ -170,19 +192,17 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
 
   it('gets its worktree and its spend limit when the Mac is back', async () => {
     const t = await setup();
-    const { chatId } = await t.start(t.app, 'claude', 'build it');
-    await t.started(t.app);
     await resumeSession(t.mac);
+    const made: { thread: Thread; branch: string; later: boolean }[] = [];
 
-    const made: { thread: Thread; branch: string }[] = [];
     const adopt: AdoptDeps = {
       projects: async () => [{ repoPath: t.repo, repo: 'owner/app' }],
-      create: async ({ title, branch }) => {
+      create: async ({ title, branch, later }) => {
         const worktreePath = join(t.dir, 'worktrees', String(made.length));
         mkdirSync(worktreePath, { recursive: true });
         const thread = createEmptyThread({ title, sourceType: 'branch', sourceRef: 'main', branchName: 'cloud/new', worktreePath, repoPath: t.repo, agent: 'claude' });
         writeThread(thread);
-        made.push({ thread, branch });
+        made.push({ thread, branch, later });
         return thread;
       },
       tab: () => {
@@ -192,6 +212,14 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     const limited: string[][] = [];
     const led = macCloudLed({ client: () => t.mac, adopt, limit: async (ids) => void limited.push(ids) });
     closers.push(() => led.stop());
+    // The Mac looked before it was closed: what the phone starts after that is new to it.
+    await t.mac.catchUp();
+    await led.pass();
+    t.mac.close();
+
+    const { chatId } = await t.start(t.app, 'claude', 'build it');
+    await t.started(t.app);
+    await resumeSession(t.mac);
     await eventually(async () => {
       await t.mac.catchUp();
       await led.pass();
@@ -199,6 +227,7 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     }, 'the chat here');
     expect(made).toHaveLength(1);
     expect(made[0]!.branch).toBe('');
+    expect(made[0]!.later).toBe(false); // its worktree, not only the chat
     expect(cloudLink(made[0]!.thread.id)).toMatchObject({ chatId, startedBy: 'person' });
     expect(readThread(made[0]!.thread.id)!.messages.filter((m) => m.role === 'user').map((m) => m.text)).toEqual(['build it']);
     expect(limited[0]).toEqual([stack!.host.machines.all()[0]!.workspaceId]);

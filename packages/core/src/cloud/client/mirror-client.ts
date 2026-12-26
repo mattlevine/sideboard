@@ -1,5 +1,5 @@
 import type { AppMessage } from '../channel.js';
-import { mirrorParts, type MirrorCommand, type MirrorListPage, type MirrorProjectRow, type MirrorRow, type MirrorTranscript } from '../mirror-wire.js';
+import { mirrorParts, type MirrorCommand, type MirrorListPage, type MirrorProject, type MirrorRow, type MirrorTranscript } from '../mirror-wire.js';
 
 /**
  * A device's side of the mirror (docs/system/self-hosted-cloud.md §25.7, F12):
@@ -69,12 +69,12 @@ export function readMirrorReply(client: MirrorRequester, message: Record<string,
 }
 
 /** Everything mirrored, every page of it. */
-export async function readMirrorList(client: MirrorRequester): Promise<{ rows: MirrorRow[]; macOnline: boolean; now?: number; projects: MirrorProjectRow[] }> {
+export async function readMirrorList(client: MirrorRequester): Promise<{ rows: MirrorRow[]; macOnline: boolean; now?: number; projects: MirrorProject[] }> {
   const rows: MirrorRow[] = [];
   let offset: number | null = 0;
   let macOnline = false;
   let now: number | undefined;
-  let projects: MirrorProjectRow[] = [];
+  let projects: MirrorProject[] = [];
   while (offset !== null) {
     const reply = (await readMirrorReply(client, { type: 'mirror-list', offset }, 'mirror-list-page')) as unknown as MirrorListPage;
     rows.push(...(Array.isArray(reply.rows) ? reply.rows : []));

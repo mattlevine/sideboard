@@ -251,7 +251,7 @@ export class MacMirror {
   private offer(repoPaths: string[]): MirrorProject[] {
     return repoPaths.flatMap((path) => {
       const repo = this.opts.source.repoSlug?.(path);
-      return repo ? [{ id: listProjectId(path), name: listProjectName(path), repo, path }] : [];
+      return repo ? [{ id: listProjectId(path), name: listProjectName(path), repo }] : [];
     });
   }
 
