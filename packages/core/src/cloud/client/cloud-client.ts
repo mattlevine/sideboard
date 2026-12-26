@@ -1,5 +1,5 @@
 import { generateSigningKeyPair, isPublicKey, pairingCode, type SigningKeyPair } from '../keys.js';
-import { WORDS_BESIDE_JOURNAL, CloudClientSession, type AppMessage, type ClientCaps, type ClientMode, type HostFeatures } from '../channel.js';
+import { UNSENT_BESIDE_JOURNAL, CloudClientSession, type AppMessage, type ClientCaps, type ClientMode, type HostFeatures } from '../channel.js';
 import { KNOWN_LOG_KINDS, mergeLogs, parseLogEntry, signLogEntry, type LogEntry, type LogTarget } from '../revocation-log.js';
 import { APPROVAL_KINDS } from '../approvals.js';
 import { advanceLedger, attestHost, effectiveHashOf, syncLog, takeSynced } from './client-ledger.js';
@@ -27,7 +27,7 @@ export class CloudClientError extends Error {}
 export const BUSY_PAUSE_MS = 1000; // after a "busy" refusal, before resuming
 
 /** §19.1 R6: what this client library speaks. */
-export const CLIENT_CAPS: ClientCaps = { proto: 1, ops: ['push', 'approval', 'mcp-policy', 'mac-defaults'], approvalKinds: [...APPROVAL_KINDS], logKinds: [...KNOWN_LOG_KINDS], journal: WORDS_BESIDE_JOURNAL };
+export const CLIENT_CAPS: ClientCaps = { proto: 1, ops: ['push', 'approval', 'mcp-policy', 'mac-defaults'], approvalKinds: [...APPROVAL_KINDS], logKinds: [...KNOWN_LOG_KINDS], journal: UNSENT_BESIDE_JOURNAL };
 
 export class CloudClient {
   private ws: WebSocketLike | null = null;

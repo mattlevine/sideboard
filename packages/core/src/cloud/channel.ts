@@ -42,6 +42,8 @@ export type HostFeatures = { proto: number; journal: number; logKinds: string[];
 export const ASKS_FROM_ROWS = 2;
 /** From here on it also reads card words sent beside the journal, and note words from the row. */
 export const WORDS_BESIDE_JOURNAL = 3;
+/** From here on an undelivered first message's words come from the row too (§25.7, C11). */
+export const UNSENT_BESIDE_JOURNAL = 4;
 
 export type Hello = { t: 'hello'; v: 1; client: string; mode: ClientMode; eph: string; nonce: string; caps?: ClientCaps };
 export type Ready = { t: 'ready'; v: 1; host: string; boot: string; eph: string; nonce: string; sig: string; features?: HostFeatures };

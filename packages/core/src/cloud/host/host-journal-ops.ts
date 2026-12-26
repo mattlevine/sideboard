@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ASKS_FROM_ROWS, WORDS_BESIDE_JOURNAL, type AppMessage } from '../channel.js';
+import { ASKS_FROM_ROWS, UNSENT_BESIDE_JOURNAL, WORDS_BESIDE_JOURNAL, type AppMessage } from '../channel.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { cardTexts, carriesWords, forgetCardText, sealCard, withCardWords, wordless } from './host-card-text.js';
 import { type JournalEntry, pageItems, type Cursor } from './host-journal.js';
@@ -99,16 +99,18 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
   journal.ack(row.client!, check.after);
   const session = row.session;
   const level = session.caps?.journal ?? 0;
-  // What this app would show without its words: an ask or a note of a workspace, or an open sealed card.
+  // An undelivered first message's notice, not its end.
+  const notice = (body: JournalEntry['body']) => Boolean(body.unsent) && !(body.unsent as { gone?: unknown }).gone;
+  // What this app would show without its words: an ask, a note or an unsent notice of a workspace, or an open sealed card.
   const blank = (e: JournalEntry, cards: Record<string, CardSpec>) =>
     typeof e.body.workspace === 'string'
-      ? (e.kind === 'ask' && level < ASKS_FROM_ROWS) || (e.kind === 'note' && level < WORDS_BESIDE_JOURNAL)
+      ? (e.kind === 'ask' && level < ASKS_FROM_ROWS) || (e.kind === 'note' && level < WORDS_BESIDE_JOURNAL) || (level < UNSENT_BESIDE_JOURNAL && notice(e.body))
       : e.kind === 'ask' && level < WORDS_BESIDE_JOURNAL && Boolean(cards[String(e.body.askId)]?.display?.sealed);
   let at = check.after;
   const next = () => {
     if (session.closed || !host.sessions.has(channel)) return;
     const cards = openCards(host);
-    // An older app would build a blank ask, note or card from the ids: it takes a snapshot, which carries the text.
+    // An older app would build a blank ask, note, card or notice from the ids: it takes a snapshot, which carries the text.
     if (journal.all().some((e) => e.seq > at && blank(e, cards))) {
       host.reply(channel, { type: 'snapshot-required', reason: 'asks-in-rows' });
       return;

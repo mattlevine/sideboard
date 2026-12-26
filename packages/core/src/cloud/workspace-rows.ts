@@ -108,8 +108,11 @@ function applyUnsent(row: CloudRow, value: unknown): void {
   const u = obj(value);
   const chatId = str(u?.chatId, 128);
   if (!u || !chatId) return;
-  if (u.gone === true) delete row.unsent?.[chatId];
-  else (row.unsent ??= {})[chatId] = { chatId, opId: str(u.opId, 128), title: str(u.title), text: str(u.text, 200_000), ...(typeof u.startedBy === 'string' ? { startedBy: readAskedBy(u.startedBy) } : {}), at: typeof u.at === 'number' ? u.at : 0 };
+  if (u.gone === true) return void delete row.unsent?.[chatId];
+  const opId = str(u.opId, 128);
+  // The journal says which message, not its words (§26.1): a row that already has them keeps them.
+  const had = row.unsent?.[chatId]?.opId === opId ? row.unsent[chatId] : undefined;
+  (row.unsent ??= {})[chatId] = { chatId, opId, title: str(u.title) || had?.title || '', text: str(u.text, 200_000) || had?.text || '', ...(typeof u.startedBy === 'string' ? { startedBy: readAskedBy(u.startedBy) } : {}), at: typeof u.at === 'number' ? u.at : 0 };
 }
 
 /** An archived chat lists nothing: what it showed went with it. */
@@ -222,21 +225,23 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
   }
 }
 
-/** An open ask, or a note, that a device holds only the ids of (§26.1) would be a blank card. */
+/** An open ask, a note or an unsent notice that a device holds only the ids of (§26.1) would be a blank card. */
 export const askHasText = (a: CloudAskView) => Boolean(a.resolvedBy || a.content || a.header || a.options.length);
 
 /**
- * Rows to show: archived ones go, an ask or a note waits for its text, and asks
- * already answered elsewhere leave Needs you (their note stays on the row).
+ * Rows to show: archived ones go, an ask, a note or an unsent notice waits for
+ * its text, and asks already answered elsewhere leave Needs you (their note
+ * stays on the row).
  */
 export function visibleRows(rows: Record<string, CloudRow>): CloudRow[] {
   return Object.values(rows)
     .filter((r) => r.lifecycle !== 'archived')
     .map((r) => {
       const notes = Object.entries(r.notes ?? {});
-      if (Object.values(r.asks).every(askHasText) && notes.every(([, n]) => n.text)) return r;
+      const unsent = Object.entries(r.unsent ?? {});
+      if (Object.values(r.asks).every(askHasText) && notes.every(([, n]) => n.text) && unsent.every(([, u]) => u.text)) return r;
       const asks = Object.fromEntries(Object.entries(r.asks).filter(([, a]) => askHasText(a)));
-      return { ...r, asks, ...(r.notes ? { notes: Object.fromEntries(notes.filter(([, n]) => n.text)) } : {}) };
+      return { ...r, asks, ...(r.notes ? { notes: Object.fromEntries(notes.filter(([, n]) => n.text)) } : {}), ...(r.unsent ? { unsent: Object.fromEntries(unsent.filter(([, u]) => u.text)) } : {}) };
     });
 }
 

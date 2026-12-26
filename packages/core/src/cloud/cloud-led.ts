@@ -200,7 +200,8 @@ export async function sendToCloud(threadId: string, text: string, fromPerson: bo
 export function noteUnsent(threadId: string, lost: CloudUnsent | undefined, has: boolean): void {
   const link = cloudLink(threadId);
   const thread = readThread(threadId);
-  if (!link || !thread) return;
+  // A notice whose words have not come from the row yet changes nothing.
+  if (!link || !thread || (lost && !lost.text)) return;
   if (!lost) {
     if (!link.lost) return;
     // Sent again from another device: the transcript shows it, so the unsent one goes.
