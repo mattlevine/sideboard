@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { withheldMcpReason } from './github/credentials.js';
 import { cloudSignInAddresses, localMcpItemReason, localMcpUrlReason, mcpAddressVerdict, publicOnlyFetch, type AddressVerdict } from './mcp-address.js';
 import { revokeMcpGrantUpstream, signInMcpServerForCloud, type ConnectMcpServerOptions } from '../integrations/mcp-server-oauth.js';
+import { mcpRemovedFromCloud, readMcpCloudChoices } from '../store/mcp-cloud-choices.js';
 import { listMcpServers, onMcpServersChanged, resolveMcpServer, type McpServerRecord } from '../store/mcp-servers.js';
 import { readSecureJson, writeSecureJson } from '../store/secure-file.js';
 import type { PushItem } from './client/client-flows.js';
@@ -75,7 +76,9 @@ export const mcpFoundPrivate = (url: string): boolean => privateHere.has(url);
  */
 export function cloudMcpServers(dir = macCloudDir()): McpServerRecord[] {
   if (!cloudHostDeployed(dir)) return [];
-  return listMcpServers().filter((s) => s.enabled && !s.macOnly && s.transport === 'http' && s.url && !localMcpUrlReason(s.url) && !privateHere.has(s.url));
+  const removed = readMcpCloudChoices()?.removed;
+  // Removed by the person: in no list that shares or signs in, until Share (§23.1).
+  return listMcpServers().filter((s) => s.enabled && !s.macOnly && removed?.includes(s.id) === false && s.transport === 'http' && s.url && !localMcpUrlReason(s.url) && !privateHere.has(s.url));
 }
 
 const LOCAL_WHY = 'it is at a local or private address, which only this Mac can reach';
@@ -117,7 +120,7 @@ export async function checkCloudMcpAddresses(resolve: (url: string) => Promise<A
  */
 export async function cloudMcpStaysHere(itemId: string): Promise<false | 'off' | 'address'> {
   const record = listMcpServers().find((s) => mcpItemId(s.id) === itemId);
-  if (!record?.url || !record.enabled || record.macOnly) return 'off';
+  if (!record?.url || !record.enabled || record.macOnly || mcpRemovedFromCloud(record.id)) return 'off';
   if (localMcpUrlReason(record.url)) return 'address';
   noteVerdict(record.url, await mcpAddressVerdict(record.url));
   return publicHere.has(record.url) ? false : 'address';
@@ -134,7 +137,7 @@ export async function prepareCloudMcpGrant(serverId: string, opts: ConnectMcpSer
   if (!cloudHostDeployed(dir)) throw new Error('No cloud host on this Mac.');
   // Before the browser opens: nothing is signed in for a server that does not move.
   const record = listMcpServers().find((s) => s.id === serverId);
-  const chosen = record?.macOnly ? 'you chose This Mac only' : record && !record.enabled ? 'it is turned off' : null;
+  const chosen = record && mcpRemovedFromCloud(record.id) ? 'you removed it from your cloud' : record?.macOnly ? 'you chose This Mac only' : record && !record.enabled ? 'it is turned off' : null;
   const stays = chosen ?? (record ? mcpCannotMoveReason(record) : null);
   if (record && stays) throw new Error(`${record.name} stays on this Mac: ${stays}.`);
   if (record?.url) {

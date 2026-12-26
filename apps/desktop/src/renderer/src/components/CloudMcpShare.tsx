@@ -23,7 +23,7 @@ export function cloudShareText(share: McpShare | undefined): string {
     case 'shared':
       return `Shared with your cloud${share.oneSignIn ? ' · it allows one sign-in at a time' : ''}`;
     case 'pending':
-      return 'Not sent to your cloud yet';
+      return `Not sent to your cloud yet${because}`;
     case 'signing-in':
       return 'Waiting for the browser: your cloud’s own sign-in';
     case 'not-shared':
@@ -94,6 +94,8 @@ function ShareList({ servers, status, sheet }: { servers: McpServerRecord[]; sta
 
 export const SHARED_BY_DEFAULT = 'MCP servers are shared with your cloud, including ones you connect later. Its agents use them without the keys or sign-ins reaching a workspace, and ask before a destructive call. Check This Mac only to keep one here.';
 
+const HELD_UNTIL_GOT_IT = 'Servers you already had are not sent until you press Got it.';
+
 /** The approval sheet's list: what goes with Approve, and the switches. */
 export function CloudMcpApprovalList({ status }: { status: MacCloudStatus }) {
   const servers = useMcpServers().filter((s) => s.enabled);
@@ -159,7 +161,7 @@ function CloudMcpCard({ status }: { status: MacCloudStatus }) {
           <div>
             <strong>{share.notice ? 'Your MCP servers are shared with your cloud' : 'Signing in for your cloud'}</strong>
           </div>
-          {share.notice ? <div className="settings-hint">{SHARED_BY_DEFAULT}</div> : null}
+          {share.notice ? <div className="settings-hint">{SHARED_BY_DEFAULT} {HELD_UNTIL_GOT_IT}</div> : null}
           <ShareList servers={listed} status={status} />
         </div>
         {share.notice ? (

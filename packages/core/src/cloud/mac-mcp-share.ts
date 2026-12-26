@@ -1,11 +1,12 @@
 import { mcpServerAccessToken, McpOAuthCancelledError, type ConnectMcpServerOptions } from '../integrations/mcp-server-oauth.js';
 import { testMcpServer } from '../integrations/mcp-server-test.js';
+import { mcpRemovedFromCloud, setMcpRemovedFromCloud } from '../store/mcp-cloud-choices.js';
 import { listMcpServers, setMcpServerMacOnly, type McpServerRecord } from '../store/mcp-servers.js';
 import { readMcpServerOAuth } from '../store/mcp-servers-oauth.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { cloudMcpServers, configRevision, hasPendingCloudGrant, mcpCannotMoveReason, prepareCloudMcpGrant, readCloudMcpStatus } from './mac-mcp.js';
 import type { MacPushes } from './mac-pushed.js';
-import { mcpUrlMark, readHostMcp, readPushed, revokedPushes, setHostMcp, setPushed, type HostMcpState, type PushedEntry } from './mac-pushed-state.js';
+import { mcpUrlMark, readHostMcp, readPushed, revokedPushes, releaseUpload, setHostMcp, setPushed, uploadHeld, type HostMcpState, type PushedEntry } from './mac-pushed-state.js';
 import { cloudHostApproved, cloudHostDeployed, readMacCloudState, updateMacCloudState } from './mac-state.js';
 import { mcpItemId, type CloudMcpPolicyView } from './mcp-item.js';
 
@@ -30,6 +31,7 @@ export type McpShare = { state: 'shared' | 'pending' | 'signing-in' | 'needs-sig
 export type McpShareView = { servers: Record<string, McpShare>; notice: boolean };
 
 export const ONE_SIGN_IN = 'This server allows one sign-in at a time.';
+export const HELD_FOR_NOTICE = 'Waiting for Got it in Needs you.';
 export const SIGN_IN_STOPPED = 'Your cloud’s sign-in stopped working.';
 /** How often the host is asked what it says about each server. */
 const HOST_CHECK_MS = 30_000;
@@ -97,7 +99,8 @@ export class MacMcpShare {
     const id = mcpItemId(s.id);
     const entry = pushed[id];
     const flags = oneSignIn ? { oneSignIn: true } : {};
-    if (removed.has(id)) return { state: 'not-shared', reason: 'You removed it from your cloud.', ...flags };
+    if (removed.has(id) || mcpRemovedFromCloud(s.id)) return { state: 'not-shared', reason: 'You removed it from your cloud.', ...flags };
+    if (uploadHeld(s.id, this.ctx.dir())) return { state: 'pending', reason: HELD_FOR_NOTICE, ...flags };
     if (needsHostSignIn(s, this.ctx.dir())) {
       const reason = this.errors.get(s.id) ?? (oneSignIn ? ONE_SIGN_IN : 'Your cloud needs its own sign-in.');
       return { state: 'not-shared', reason, ...flags };
@@ -180,7 +183,9 @@ export class MacMcpShare {
   async prepare(itemIds: string[]): Promise<void> {
     const dir = this.ctx.dir();
     for (const s of cloudMcpServers(dir)) {
-      if (!itemIds.includes(mcpItemId(s.id)) || !needsHostSignIn(s, dir)) continue;
+      if (!itemIds.includes(mcpItemId(s.id))) continue;
+      releaseUpload(s.id, dir);
+      if (!needsHostSignIn(s, dir)) continue;
       const opts = this.ctx.signIn();
       if (!opts) throw new Error(`${s.name} signs in with OAuth; sign in for your cloud from the desktop app.`);
       await prepareCloudMcpGrant(s.id, opts, dir);
@@ -198,8 +203,9 @@ export class MacMcpShare {
   /** The Mac's own Connect (or turning a server back on) succeeded: the cloud signs in at once, with no button. */
   async connected(serverId: string): Promise<void> {
     const dir = this.ctx.dir();
+    await this.ctx.pushes.removals(); // Connect is not Share: one removed on the phone stays out
     const record = cloudHostApproved(dir) ? cloudMcpServers(dir).find((s) => s.id === serverId) : undefined;
-    if (!record?.oauth || mcpCannotMoveReason(record)) return this.ctx.changed();
+    if (!record?.oauth || mcpCannotMoveReason(record) || uploadHeld(serverId, dir)) return this.ctx.changed();
     // A second sign-in would end the Mac's again: connecting here is the person choosing this Mac.
     if (oneSignInIds(dir).includes(serverId)) await this.ctx.pushes.unshare(mcpItemId(serverId), 'one-sign-in');
     else await this.signIn(serverId);
@@ -212,6 +218,9 @@ export class MacMcpShare {
     const record = find(serverId);
     if (!record || !cloudHostApproved(dir)) return;
     const id = mcpItemId(serverId);
+    await this.ctx.pushes.removals(); // counted first, so this Share is what clears them
+    setMcpRemovedFromCloud(serverId, false);
+    releaseUpload(serverId, dir);
     const entry = readPushed(dir)[id];
     if (entry && revokedPushes(this.ctx.client(), readPushed(dir)).has(id)) setPushed(id, { ...entry, signedIn: '', unshared: 'again' }, dir);
     if (needsHostSignIn(record, dir) || readHostMcp(dir).signIn.includes(id)) await this.signIn(serverId);
@@ -222,7 +231,9 @@ export class MacMcpShare {
   /** The This Mac only switch. Stored on this Mac; on removes it from the host and the outbox. */
   async setMacOnly(serverId: string, macOnly: boolean): Promise<void> {
     if (macOnly) this.skip(serverId);
+    else await this.ctx.pushes.removals(); // off clears a removal: count the ones already made first
     setMcpServerMacOnly(serverId, macOnly);
+    if (!macOnly) releaseUpload(serverId, this.ctx.dir());
     this.ctx.changed();
     // On: the server list's change listener unshares it. Off: a server that signs in needs its sign-in.
     const record = find(serverId);
@@ -234,9 +245,24 @@ export class MacMcpShare {
     if (readPushed(this.ctx.dir())[mcpItemId(serverId)]?.unshared) await this.connected(serverId);
   }
 
+  /** Got it, on the notice. */
   ackNotice(): void {
     ackMcpNotice(this.ctx.dir());
+    this.ctx.pushes.resync(); // what waited for the notice goes now
     this.ctx.changed();
+  }
+
+  /** True once, across launches: the desktop's one notification about the default. */
+  claimNotification(): boolean {
+    const dir = this.ctx.dir();
+    if (readMacCloudState(dir).stack?.mcpNotifiedAt || !this.view().notice) return false;
+    updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), mcpNotifiedAt: Date.now() } }), dir);
+    return true;
+  }
+
+  /** Settings → Cloud on this Mac removed an item: an MCP server stays out until Share. */
+  removedByPerson(itemId: string): void {
+    if (itemId.startsWith('mcp:')) setMcpRemovedFromCloud(itemId.slice(4), true);
   }
 
   /** §23.2: a server may end the first grant when the second is made. Find out now, and say so. */

@@ -18,7 +18,7 @@ import { defaultSpritesMacDeps, followForgottenDevice, limitNewWorkspaces, lockS
 import { connectionOfItem, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, checkCloudMcpAddresses, cloudMcpServers, mcpLeftOutReason } from './mac-mcp.js';
-import { MacMcpShare, type McpShareView } from './mac-mcp-share.js';
+import { ackMcpNotice, MacMcpShare, type McpShareView } from './mac-mcp-share.js';
 import { mcpItemId } from './mcp-item.js';
 import type { CloudMcpPolicyChange } from './mcp-item.js';
 import { cloudCandidates, type CloudCandidate } from './mac-candidates.js';
@@ -372,7 +372,7 @@ export class MacCloudAgent {
       return { ok: false, message: result.message };
     }
     await this.pushes.approved(refs, result.stored);
-    this.mcp.ackNotice(); // the sheet said servers are shared
+    ackMcpNotice(this.dir); // the sheet said servers are shared, and approval pushed them
     updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir), connectorNote && void this.rows(); // a connector key: follow revokes now
     this.changed(); // approved: `deploy` goes on now, not after the sign-ins
     const signedIn = await this.mcp.signInAll(pushIds); // one browser round trip after another; each can be skipped
@@ -440,7 +440,7 @@ export class MacCloudAgent {
         const signed = this.client?.state.log.some((e) => e.kind === 'revoke-secret' && (e.target as { secret: string }).secret === id);
         return { id, key, project, version, revoke: signed ? this.revokeState(id, version) : null, cloudOnly: pushed[id]!.cloudOnly === true };
       })
-      .filter((r) => !(pushed[r.id]!.unshared && r.revoke === 'revoked-on-host')) // taken back by this Mac, and gone (§23)
+      .filter((r) => !(pushed[r.id]!.unshared && (r.revoke === 'revoked-on-host' || r.revoke === 'not-recorded'))) // gone: taken back here, or removed on the phone (§23)
       .concat(connectorSecretRows(this.dir).map((r) => ({ ...r, revoke: null, cloudOnly: true }))); // connector keys, each revocable (§21.23)
   }
 
@@ -465,6 +465,7 @@ export class MacCloudAgent {
   async revoke(secret: string, version: number): Promise<RevokeState> {
     if (!this.client) throw new Error('No cloud host on this Mac.');
     if (!this.client.attached) await this.client.reattach().catch(() => undefined);
+    this.mcp.removedByPerson(secret); // marked first, so no push goes in between
     const result = await revokeSecret(this.client, secret, version, { hostTimeoutMs: 3000 });
     const connection = connectionOfItem(secret); // a connector key: the host withholds it now; its connection goes here (§21.23)
     if (connection) await deleteConnectorKey(this.dir, this.mac, connection);

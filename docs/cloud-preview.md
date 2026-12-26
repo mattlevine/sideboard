@@ -118,7 +118,9 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 
 **Your MCP servers are shared with your cloud.** The servers under Settings → Connectors → MCP servers, those you add later included, can be called from cloud workspaces, so a cloud agent can read whatever they read. It asks before a destructive call. Keys and sign-ins stay on the cloud host and never reach a workspace. A server that signs in opens the browser a second time, for the cloud's own sign-in; Skip it and Share later if you like.
 
-- **This Mac only**, on a server's row, keeps it here and takes back the cloud's copy.
+- **This Mac only**, on a server's row or when you add it, keeps it here and takes back the cloud's copy.
+- **A server you remove from the cloud**, on your phone or in Settings → Cloud, stays out until you press **Share** on its row (or check and uncheck **This Mac only**).
+- **If your cloud host was approved before servers were shared**, the servers you already had are not sent until you press **Got it** on the notice in Needs you.
 - **Needs sign-in for your cloud** means the cloud's sign-in stopped working. **Sign in**, on the row or in Needs you, opens the browser again. It shows once a cloud agent has tried the server.
 - **Off in your cloud** means you switched it off in Settings → Cloud. Turn it back on there.
 - **MCP servers at `localhost` or on a private network stay on this Mac**, as do local (stdio) servers and GitHub's. If a server's name does not resolve, this Mac waits and sends it once it does.

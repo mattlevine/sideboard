@@ -16,6 +16,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isInjectedOrchMcpName } from '../agents/orch-mcp-isolation.js';
+import { readMcpCloudChoices, toggled, updateMcpCloudChoices } from './mcp-cloud-choices.js';
 import { profileRepoKey as repoKey } from './project-profile.js';
 import { appDataDir } from './paths.js';
 import { writePrivateFile } from './private-file.js';
@@ -61,7 +62,7 @@ export interface McpServerRecord {
   status?: McpServerTestStatus;
   /** Remote only: Connect's sign-in. */
   oauth?: McpServerOAuthState;
-  /** "This Mac only": never taken to the person's cloud (self-hosted-cloud.md §23.1). Absent: shared. */
+  /** "This Mac only": never taken to the person's cloud (self-hosted-cloud.md §23.1). Absent: shared. Kept in mcp-cloud-choices.ts, not in the list file. */
   macOnly?: boolean;
 }
 
@@ -94,6 +95,8 @@ export interface McpServerInput {
   url?: string;
   env?: McpServerSecretInput[];
   headers?: McpServerSecretInput[];
+  /** Keep the server off the person's cloud from the start (the add form's This Mac only). */
+  macOnly?: boolean;
 }
 
 type VaultEntry = {
@@ -178,7 +181,6 @@ function normalizeRecord(raw: unknown): McpServerRecord | null {
     name: r.name,
     enabled: r.enabled !== false,
     scope,
-    ...(r.macOnly === true ? { macOnly: true } : {}),
     ...(typeof r.secretsVersion === 'string' && /^[a-f0-9]{1,32}$/.test(r.secretsVersion)
       ? { secretsVersion: r.secretsVersion }
       : {}),
@@ -220,9 +222,11 @@ export function listMcpServers(): McpServerRecord[] {
     return [];
   }
   const out: McpServerRecord[] = [];
+  const choices = readMcpCloudChoices();
   for (const entry of raw?.servers ?? []) {
     const rec = normalizeRecord(entry);
-    if (rec) out.push(rec);
+    // Unreadable choices: every server stays on this Mac until they can be read.
+    if (rec) out.push(!choices || choices.macOnly.includes(rec.id) ? { ...rec, macOnly: true } : rec);
   }
   return out;
 }
@@ -237,8 +241,13 @@ export function onMcpServersChanged(listener: (servers: McpServerRecord[]) => vo
 
 /** @internal The one list writer (also mcp-servers-oauth.ts). */
 export function writeMcpServers(servers: McpServerRecord[]): McpServerRecord[] {
-  writePrivateFile(mcpServersPath(), `${JSON.stringify({ servers }, null, 2)}\n`);
-  // A listener never fails a write.
+  const stored = servers.map(({ macOnly: _choice, ...s }) => s);
+  writePrivateFile(mcpServersPath(), `${JSON.stringify({ servers: stored }, null, 2)}\n`);
+  return tell(servers);
+}
+
+/** A listener never fails a write. */
+function tell(servers: McpServerRecord[]): McpServerRecord[] {
   for (const listener of changeListeners) Promise.resolve(servers).then(listener).catch(() => {});
   return servers;
 }
@@ -341,7 +350,7 @@ export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
   const vault = readVault();
   const stored = previous ? vault[vaultKey(previous)] : undefined;
   // An edit that does not name `enabled` keeps the persisted switch.
-  const base = { id, name, enabled: input.enabled ?? previous?.enabled ?? true, scope, ...(previous?.macOnly ? { macOnly: true } : {}) };
+  const base = { id, name, enabled: input.enabled ?? previous?.enabled ?? true, scope, ...(input.macOnly || previous?.macOnly ? { macOnly: true } : {}) };
   let record: McpServerRecord;
   let secrets: VaultEntry;
   if (input.transport === 'stdio') {
@@ -388,6 +397,8 @@ export function saveMcpServer(input: McpServerInput): McpServerRecord[] {
   if (previous?.status && sameSecrets && launch(previous) === launch(record)) {
     record.status = previous.status;
   }
+  // Marked before the list names it, so nothing shares it in between.
+  if (input.macOnly === true) updateMcpCloudChoices((c) => ({ ...c, macOnly: toggled(c.macOnly, [id], true) }));
   const next = writeMcpServers(
     previous ? servers.map((s) => (s.id === id ? record : s)) : [...servers, record],
   );
@@ -399,8 +410,10 @@ export function setMcpServerEnabled(id: string, enabled: boolean): McpServerReco
   return writeMcpServers(listMcpServers().map((s) => (s.id === id ? { ...s, enabled } : s)));
 }
 
+/** The This Mac only switch. Off also clears an earlier removal from the cloud: the person wants it there. */
 export function setMcpServerMacOnly(id: string, macOnly: boolean): McpServerRecord[] {
-  return writeMcpServers(listMcpServers().map((s) => (s.id === id ? { ...s, macOnly: macOnly || undefined } : s)));
+  updateMcpCloudChoices((c) => ({ ...c, macOnly: toggled(c.macOnly, [id], macOnly), removed: macOnly ? c.removed : toggled(c.removed, [id], false) }));
+  return tell(listMcpServers());
 }
 
 /**

@@ -12,8 +12,8 @@ import type { CloudCandidate } from './mac-agent.js';
 import { cloudMcpRef, checkCloudMcpAddresses, cloudMcpConfirmed, cloudMcpServers, cloudMcpStaysHere, forgetCloudMcpGrant, resolveCloudMcpRef, staysHereNote, steadyMcpRevision, watchCloudMcpServers } from './mac-mcp.js';
 import { cloudHostApproved, updateMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
-import { unshareMcp, unshareStaleMcp } from './mac-mcp-unshare.js';
-import { mcpUrlMark, readHostMcp, readPushed, readWaiting, revokedPushes, setHostMcp, setWaiting, type Pushed, type PushedEntry, type UnshareReason } from './mac-pushed-state.js';
+import { noteRemovals, unshareMcp, unshareStaleMcp } from './mac-mcp-unshare.js';
+import { mcpUrlMark, readHostMcp, readPushed, readWaiting, revokedPushes, setHostMcp, setWaiting, uploadHeld, type Pushed, type PushedEntry, type UnshareReason } from './mac-pushed-state.js';
 import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
 
 export { readPushed, readWaiting, revokedPushes, type Pushed };
@@ -101,7 +101,8 @@ export class MacPushes {
       if (!ids.includes(c.id)) continue;
       if (c.kind === 'mcp') {
         if (c.leftOut) continue; // a GitHub, Fly or Sprites token in its URL or headers
-        const record = cloudMcpServers(this.ctx.dir()).find((s) => mcpItemId(s.id) === c.id);
+        const record = cloudMcpServers(this.ctx.dir()).find((s) => mcpItemId(s.id) === c.id); // never one the person removed
+        if (record && uploadHeld(record.id, this.ctx.dir())) continue;
         // One this Mac unshared is new to the host again: a server that signs in needs a new sign-in.
         const ref = record ? cloudMcpRef(record, this.ctx.dir(), pushed[c.id]?.unshared ? undefined : pushed[c.id]?.revision) : null;
         // Only a public answer sends it: with a private one or none, it waits.
@@ -208,6 +209,30 @@ export class MacPushes {
       if (client) await unshareMcp(client, this.ctx.dir(), id, reason);
     });
 
+  /**
+   * Read the relay's copy of the signed log first, so a server removed on the
+   * phone is known before anything is sent or signed in for it. The relay, not
+   * the host: it has a removal first, and the host's session is left alone.
+   */
+  removals = async (): Promise<void> => {
+    const client = this.ctx.client();
+    if (!client || listMcpServers().length === 0) return;
+    if (client.isOpen() && client.sendRelay({ type: 'cloud_log_fetch' })) {
+      const reply = await client.waitRelay('cloud_log', 3000);
+      if (Array.isArray(reply?.entries)) {
+        client.mergeLog(reply.entries); // each entry's signature is checked
+        client.save();
+      }
+    }
+    noteRemovals(client, this.ctx.dir());
+  };
+
+  /** As a queued push is about to go: the reconnect synced the log on the way here. */
+  noteRemovals = () => {
+    const client = this.ctx.client();
+    if (client) noteRemovals(client, this.ctx.dir());
+  };
+
   private async once(): Promise<string[]> {
     const client = this.ctx.client();
     // First, and even while the host is away: the relay takes the revoke.
@@ -227,6 +252,7 @@ export class MacPushes {
   private async pushRefs(read: () => SecretRef[], opts: { force?: boolean } = {}): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
     const client = this.ctx.client()!;
     const timeoutMs = this.ctx.timeoutMs();
+    await this.removals();
     const settled = await settlePushes(client, timeoutMs);
     await checkCloudMcpAddresses(undefined, this.ctx.dir()); // M1: a server that is private here is never referred to
     const pending = client.state.ops.find((o) => o.op.kind === 'push')?.op.opId;
@@ -250,6 +276,7 @@ export class MacPushes {
 export class MacSecretSource implements SecretSource {
   constructor(private readonly pushes: MacPushes, private readonly ctx: { dir: () => string; candidates: () => CloudCandidate[] }) {}
   async withheld(ref: SecretRef): Promise<boolean> {
+    if (ref.itemId.startsWith('mcp:')) this.pushes.noteRemovals();
     const held = ref.itemId.startsWith('mcp:') && (await cloudMcpStaysHere(ref.itemId));
     if (held === 'address') this.pushes.hold(ref.itemId); // looked up again later
     return Boolean(held);

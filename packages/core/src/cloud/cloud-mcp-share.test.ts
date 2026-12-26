@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { browserApproves, isolatedStore, patchSignIn, startOAuthUpstream } from '../agents/registered-mcp-fixtures.js';
 import { connectMcpServer, disconnectMcpServer, mcpServerAccessToken } from '../integrations/mcp-server-oauth.js';
 import type { McpHttpHandle } from '../mcp/http/http-server.js';
+import { mcpCloudChoicesPath } from '../store/mcp-cloud-choices.js';
 import { listMcpServers, mcpServersPath, removeMcpServer, saveMcpServer, setMcpServerEnabled, setMcpServerMacOnly, type McpServerRecord } from '../store/mcp-servers.js';
 import { revokeSecret, setMcpPolicy } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -327,11 +328,164 @@ describe('M2: MCP servers are shared with the cloud', { timeout: 60_000 }, () =>
     const { up, key } = await upstream();
     add('issues', up.url, key);
     const next = await startAgent();
-    await until(() => Boolean(onHost('issues')), 10_000, 'shared after the update');
+    await until(() => next.status().online, 10_000, 'back');
     expect(next.status().mcpShare.notice).toBe(true);
+    // The desktop's notification: once, however often the app starts.
+    expect([next.mcp.claimNotification(), next.mcp.claimNotification()]).toEqual([true, false]);
+    // Nothing already registered goes before the person has seen the notice.
+    await next.syncSecrets();
+    expect(onHost('issues')).toBeUndefined();
+    expect(row(next, 'issues')).toEqual({ state: 'pending', reason: 'Waiting for Got it in Needs you.' });
     next.mcp.ackNotice();
+    await until(() => Boolean(onHost('issues')), 10_000, 'shared after Got it');
     expect(next.status().mcpShare.notice).toBe(false);
+    expect(next.mcp.claimNotification()).toBe(false);
     expect(readMacCloudState(macDir).stack?.mcpNoticeAt).toBeTruthy();
+  });
+
+  it('holds an existing server’s second sign-in until the notice is read, and lets the person choose it sooner', async () => {
+    const mac = await approved();
+    updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), mcpNoticeAt: undefined } }), macDir);
+    mac.stop();
+    await oauthServer('docs');
+    const next = await startAgent();
+    await until(() => next.status().online, 10_000, 'back');
+    await next.mcp.connected(server('docs').id); // Reconnect on the Mac
+    expect([opened, onHost('docs')]).toEqual([[], undefined]);
+    await next.mcp.share(server('docs').id);
+    expect(opened).toHaveLength(1);
+    expect(onHost('docs')).toBeTruthy();
+  });
+
+  /** A server the person then removed on their phone. The Mac is told nothing until it looks. */
+  async function removedOnPhone(name: string, mac: MacCloudAgent) {
+    const phone = await addPhone(stack, clientOf(mac));
+    await revokeSecret(phone, mcpItemId(server(name).id), 1);
+    await until(() => !onHost(name), 5000, 'removed on the phone');
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 800));
+  const stillRemoved = async (mac: MacCloudAgent, name: string) => {
+    await settle(); // past the server list's change listener
+    await mac.syncSecrets();
+    expect(onHost(name)).toBeUndefined();
+    expect(row(mac, name)).toMatchObject({ state: 'not-shared', reason: 'You removed it from your cloud.' });
+    expect(mac.cloudSecrets().map((r) => r.id)).not.toContain(mcpItemId(server(name).id)); // not listed as in the cloud
+  };
+
+  it('stays removed when turned off and on again', async () => {
+    const { up, key } = await upstream();
+    add('issues', up.url, key);
+    const mac = await approved();
+    await removedOnPhone('issues', mac);
+    setMcpServerEnabled(server('issues').id, false);
+    await settle();
+    setMcpServerEnabled(server('issues').id, true);
+    await mac.mcp.turnedOn(server('issues').id);
+    await stillRemoved(mac, 'issues');
+    // "Also in my cloud" does not bring it back either.
+    expect((await mac.addToCloud([mcpItemId(server('issues').id)])).stored).toEqual([]);
+    expect(onHost('issues')).toBeUndefined();
+  });
+
+  it('stays removed after Reconnect: no second browser, nothing pushed, until Share', async () => {
+    const h = await oauthServer('docs');
+    const mac = await approved();
+    expect(opened).toHaveLength(1);
+    await removedOnPhone('docs', mac);
+    await connectMcpServer(server('docs').id, { clientMetadataUrl: null, callbackPort: 0, openUrl: (url) => browserApproves(h, url) });
+    await mac.mcp.connected(server('docs').id);
+    await stillRemoved(mac, 'docs');
+    expect(opened).toHaveLength(1);
+    await mac.mcp.share(server('docs').id);
+    expect(opened).toHaveLength(2);
+    expect(onHost('docs')).toBeTruthy();
+    // And Share sticks: the old removal is not counted again.
+    await mac.syncSecrets();
+    expect(row(mac, 'docs')).toEqual({ state: 'shared' });
+  });
+
+  it('stays removed when edited to a local address and back, until This Mac only is switched off', async () => {
+    const { up, key } = await upstream();
+    add('issues', up.url, key);
+    const mac = await approved();
+    await removedOnPhone('issues', mac);
+    edit('issues', 'http://localhost:9/mcp');
+    await settle();
+    await mac.syncSecrets();
+    edit('issues', up.url, canary());
+    await stillRemoved(mac, 'issues');
+
+    await mac.mcp.setMacOnly(server('issues').id, true);
+    await mac.mcp.setMacOnly(server('issues').id, false);
+    await until(() => Boolean(onHost('issues')), 10_000, 'shared again');
+    await until(() => row(mac, 'issues')!.state === 'shared', 5000, 'row');
+  });
+
+  it('stays removed when removed in Settings → Cloud on this Mac, and after a restart', async () => {
+    const { up, key } = await upstream();
+    add('issues', up.url, key);
+    const mac = await approved();
+    await mac.revoke(mcpItemId(server('issues').id), 1);
+    await until(() => !onHost('issues'), 5000, 'removed');
+    mac.stop();
+    const next = await startAgent();
+    await until(() => next.status().online, 10_000, 'back');
+    edit('issues', up.url, canary());
+    await stillRemoved(next, 'issues');
+  });
+
+  it('counts a removal made in Settings → Cloud before there was a mark for it', async () => {
+    const { up, key } = await upstream();
+    add('issues', up.url, key);
+    const mac = await approved();
+    await revokeSecret(clientOf(mac), mcpItemId(server('issues').id), 1); // what that build signed, with nothing else kept
+    await until(() => !onHost('issues'), 5000, 'removed');
+    setMcpServerEnabled(server('issues').id, false);
+    await settle();
+    setMcpServerEnabled(server('issues').id, true);
+    await stillRemoved(mac, 'issues');
+  });
+
+  it('keeps This Mac only and a removal through an older build rewriting the server list', async () => {
+    const a = await upstream('a');
+    const b = await upstream('b');
+    add('kept', a.up.url, a.key);
+    add('issues', b.up.url, b.key);
+    setMcpServerMacOnly(server('kept').id, true);
+    const mac = await approved();
+    await removedOnPhone('issues', mac);
+    await mac.syncSecrets(); // the Mac has seen the removal
+    // An older build writes back only the fields it knows.
+    const list = JSON.parse(readFileSync(mcpServersPath(), 'utf8')) as { servers: Record<string, unknown>[] };
+    expect(JSON.stringify(list)).not.toContain('macOnly');
+    const known = ['id', 'name', 'enabled', 'scope', 'transport', 'url', 'headerKeys', 'secretsVersion'];
+    writeFileSync(mcpServersPath(), JSON.stringify({ servers: list.servers.map((s) => Object.fromEntries(Object.entries(s).filter(([k]) => known.includes(k)))) }));
+    expect(server('kept').macOnly).toBe(true);
+    edit('issues', b.up.url, canary());
+    await stillRemoved(mac, 'issues');
+    expect(onHost('kept')).toBeUndefined();
+  });
+
+  it('never sends a server added with This Mac only, and shares nothing while the choices cannot be read', async () => {
+    const mac = await approved();
+    const { up, key } = await upstream();
+    saveMcpServer({ name: 'kept', scope: { kind: 'all' }, transport: 'http', url: up.url, headers: [{ key: 'x-api-key', value: key }], macOnly: true });
+    await settle();
+    await mac.syncSecrets();
+    expect([stack.host.store.vault().items, inOutbox(mac, 'kept')]).toEqual([[], false]);
+
+    const other = await upstream('other');
+    add('issues', other.up.url, other.key);
+    await until(() => Boolean(onHost('issues')), 10_000, 'shared');
+    const choices = readFileSync(mcpCloudChoicesPath(), 'utf8');
+    writeFileSync(mcpCloudChoicesPath(), '{ half');
+    edit('issues', other.up.url, canary());
+    await settle();
+    await mac.syncSecrets();
+    expect(listMcpServers().map((s) => s.macOnly)).toEqual([true, true]);
+    expect(onHost('issues')?.version).toBe(1); // nothing new sent, and nothing taken back
+    expect(() => setMcpServerMacOnly(server('issues').id, true)).toThrow(/cannot read/);
+    writeFileSync(mcpCloudChoicesPath(), choices);
   });
 
   it('leaves no unsent sign-in behind for a server then marked This Mac only', async () => {

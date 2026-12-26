@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { CloudMcpPolicyView, MacCloudStatus, McpServerRecord, McpShare } from '@sideboard-ai/core';
 import { cloudHasRows, cloudNeedsYou } from '../lib/cloud-status';
 import { CloudMcpPolicyPanel } from './CloudMcpPolicy';
+import { McpServerEditor } from './McpServerEditor';
 import { CLOUD_OFF_LABEL, CLOUD_SIGN_IN_LABEL, CloudMcpShareLine, NeedsYouCloudMcp } from './CloudMcpShare';
 
 // MCP servers are shared with the cloud unless marked This Mac only (self-hosted-cloud.md §23, M2).
@@ -129,5 +130,39 @@ describe('what the cloud host says about a server', () => {
     expect(calls.shareCloudMcp).toHaveBeenCalledWith('b');
     expect([cloudNeedsYou(dead), cloudHasRows(dead)]).toEqual([true, true]);
     expect(cloudNeedsYou(status(false, { a: { state: 'off-in-cloud' } }))).toBe(false);
+  });
+});
+
+describe('the add form', () => {
+  const type = (placeholder: string, value: string) => {
+    const input = container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const form = (onSave: () => void, extra: { cloud?: boolean; server?: McpServerRecord } = {}) =>
+    createElement(McpServerEditor, { server: extra.server ?? null, cloud: extra.cloud, projects: [], busy: false, onSave, onCancel: () => undefined });
+  const fill = () => {
+    type('everything', 'tools');
+    type('npx', 'npx');
+  };
+
+  it('keeps a new server off the cloud from the start when This Mac only is checked', () => {
+    const onSave = vi.fn();
+    act(() => root.render(form(onSave, { cloud: true })));
+    fill();
+    click('Add server');
+    expect(onSave.mock.lastCall![0]).not.toHaveProperty('macOnly');
+    act(() => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    click('Add server');
+    expect(onSave.mock.lastCall![0]).toMatchObject({ macOnly: true });
+  });
+
+  it('has no box without a cloud, or when editing (the server’s row has the switch)', () => {
+    act(() => root.render(form(vi.fn())));
+    expect(container.textContent).not.toContain('This Mac only');
+    act(() => root.render(form(vi.fn(), { cloud: true, server: server('a') })));
+    expect(container.textContent).not.toContain('This Mac only');
   });
 });

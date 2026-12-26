@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { listMcpServers, mcpServersPath } from '../store/mcp-servers.js';
 import type { CloudClient } from './client/cloud-client.js';
-import { readMacCloudState, updateMacCloudState } from './mac-state.js';
+import { cloudHostApproved, readMacCloudState, updateMacCloudState } from './mac-state.js';
+import { mcpItemId } from './mcp-item.js';
 
 /**
  * What this Mac's `state.json` records about what it pushed to the cloud host
@@ -13,7 +16,7 @@ import { readMacCloudState, updateMacCloudState } from './mac-state.js';
  * revoke, so sharing it again pushes a newer version; `again`: the person
  * asked to share one they had removed.
  */
-export type UnshareReason = 'mac-only' | 'off' | 'removed' | 'cannot-move' | 'disconnected' | 'moved' | 'one-sign-in' | 'again';
+export type UnshareReason = 'mac-only' | 'off' | 'removed' | 'removed-by-person' | 'cannot-move' | 'disconnected' | 'moved' | 'one-sign-in' | 'again';
 
 /**
  * `localRevision` is the exact reference recorded (an MCP push's includes its
@@ -34,6 +37,34 @@ export function readPushed(dir?: string): Pushed {
 
 export function setPushed(id: string, entry: PushedEntry, dir: string): void {
   updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), pushed: { ...((s.stack?.pushed ?? {}) as Pushed), [id]: entry } } }), dir);
+}
+
+/**
+ * On a host approved before servers were shared by default, a server already
+ * registered then is not sent until the person has read the notice (§23.3).
+ * One the host already has keeps its updates.
+ */
+export function uploadHeld(serverId: string, dir: string): boolean {
+  const stack = readMacCloudState(dir).stack;
+  if (!cloudHostApproved(dir) || stack?.mcpNoticeAt) return false;
+  const entry = readPushed(dir)[mcpItemId(serverId)];
+  if (entry && !entry.unshared) return false;
+  let held = stack?.mcpHeld as string[] | undefined;
+  if (!held) {
+    held = listMcpServers().map((s) => s.id);
+    // A list that reads as empty may only be unreadable just now: look again next time.
+    if (held.length > 0 || !existsSync(mcpServersPath())) setHeld(dir, held);
+  }
+  return held.includes(serverId);
+}
+
+/** The person chose this one themselves (Share, This Mac only off): it need not wait. */
+export function releaseUpload(serverId: string, dir: string): void {
+  if (uploadHeld(serverId, dir)) setHeld(dir, ((readMacCloudState(dir).stack?.mcpHeld ?? []) as string[]).filter((id) => id !== serverId));
+}
+
+function setHeld(dir: string, ids: string[]): void {
+  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), mcpHeld: ids } }), dir);
 }
 
 /**

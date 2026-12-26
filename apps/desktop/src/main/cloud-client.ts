@@ -9,7 +9,6 @@ import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, Ma
  */
 let agent: MacCloudAgent | null = null;
 let notified = false;
-let noticed = false;
 let windowGetter: () => BrowserWindow | null = () => null;
 
 function start(getWindow: () => BrowserWindow | null): void {
@@ -24,8 +23,7 @@ function start(getWindow: () => BrowserWindow | null): void {
     onChange: (status: MacCloudStatus) => {
       getWindow()?.webContents.send('cloud:changed', status);
       // §23: told once, even if Needs you is never opened.
-      if (status.mcpShare.notice && !noticed && Notification.isSupported()) {
-        noticed = true;
+      if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
         new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();
       }
       if (status.view.kind === 'approve' && !notified && Notification.isSupported()) {
@@ -55,7 +53,7 @@ export function shareEnabledMcpServer(id: string): void {
   void agent?.mcp.turnedOn(id).catch(() => undefined);
 }
 
-/** §23: the This Mac only switch. Stored before this returns; the host's copy is taken back after. */
+/** §23: the This Mac only switch. On is stored before this returns; off first counts removals made elsewhere. */
 export function setCloudMcpMacOnly(id: string, macOnly: boolean): void {
   if (agent) void agent.mcp.setMacOnly(id, macOnly).catch(() => undefined);
   else setMcpServerMacOnly(id, macOnly);

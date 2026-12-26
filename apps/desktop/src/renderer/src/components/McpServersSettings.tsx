@@ -160,6 +160,7 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
           server={editing === 'new' ? null : editing}
           projects={projects}
           busy={busy}
+          cloud={Boolean(cloud?.configured)}
           onSave={(input) => void save(input)}
           onCancel={() => setEditing(null)}
         />
