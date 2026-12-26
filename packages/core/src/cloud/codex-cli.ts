@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { toCodexUnattendedAppsArgs } from '../agents/orch-mcp-isolation.js';
 import { parseCodexAuth, type CodexAuth } from './codex-auth.js';
 import { isDeviceSignInCode, isDeviceSignInUrl } from './sign-in.js';
 
@@ -69,7 +70,8 @@ const read = (home: string): CodexAuth | null => {
  */
 export function refreshCodexLogin(cli: CodexCli, auth: CodexAuth, timeoutMs = 60_000): Promise<RefreshResult> {
   return withHome(cli, auth, async (home, env) => {
-    const child = start(cli, ['app-server'], env, home);
+    // The account's apps and installed plugins stay out of this process: it only renews the login.
+    const child = start(cli, ['app-server', ...toCodexUnattendedAppsArgs()], env, home);
     child.stdin!.on('error', () => {});
     child.stderr!.resume();
     let buffer = '';

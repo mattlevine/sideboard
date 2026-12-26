@@ -50,7 +50,7 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
   /** The cloud host's `codex`, for its refreshes. Where macOS can, it also runs with no network but this computer. */
   const hostCodex = (): CodexCli => {
     const real = located.installs!.bin('codex', RESUME_CODEX_VERSIONS[0]!);
-    const offline = '(version 1)(allow default)(deny network*)(allow network* (local ip "localhost:*"))(allow network* (remote ip "localhost:*"))';
+    const offline = '(version 1)(allow default)(deny network*)(allow network-bind (local ip "localhost:*"))(allow network-inbound (local ip "localhost:*"))(allow network-outbound (remote ip "localhost:*"))';
     const bin = join(scratch, 'codex');
     writeFileSync(bin, `#!/bin/sh\nexec /usr/bin/sandbox-exec -p '${offline}' '${real}' "$@"\n`);
     chmodSync(bin, 0o755);
@@ -354,6 +354,9 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     await done(m, 's');
     // ChatGPT's own header: the CLI used the login, not the API key in its environment.
     expect(model.modelRequests().at(-1)!.headers['chatgpt-account-id']).toBe('fake-account');
+    // The config here leaves account plugins on: neither the turn nor the host's refresh may ask for them.
+    const pluginRequests = () => model.requests.map((r) => r.path).filter((path) => path.includes('/plugins'));
+    expect(pluginRequests()).toEqual([]);
     const first = tokens().access_token;
     expect(tokens().refresh_token).toBe('');
 
@@ -361,6 +364,7 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     await send(m, 's', 'again');
     await waitFor(() => tokens().access_token !== first, `a renewed file\n${transcript(m, 's').slice(-3000)}`);
     await codexSignIns(stack.host).settled();
+    expect(pluginRequests()).toEqual([]);
     await waitFor(() => m.host.runningTurns() === 0, 'the turn ended');
     await mac.catchUp();
     expect(openSignInAsks(mac).filter((a) => a.service === 'codex')).toEqual([]);

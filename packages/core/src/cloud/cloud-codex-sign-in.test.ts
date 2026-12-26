@@ -147,6 +147,8 @@ describe('cloud Codex runs on the ChatGPT sign-in', { timeout: 60_000 }, () => {
     await Promise.all([send(mac, a, spawned), send(mac, b, spawned)]);
     expect(refreshes()).toBe(1);
     expect(held()!.tokens.refresh_token).toBe(`${REFRESH}-r1`);
+    // The host's refresh process loads none of the account's apps or plugins.
+    expect(fake.appServerArgs()).toContain('features.plugins=false');
     for (const m of [a, b]) expect(onSprite(m)!.access_token).toBe(held()!.tokens.access_token);
     expect(held()!.tokens.access_token).not.toBe(first);
     expect((await state(mac)).state).toBe('signed-in');

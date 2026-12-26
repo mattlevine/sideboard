@@ -100,8 +100,8 @@ describe('cloud harness launches', { timeout: 30_000 }, () => {
     const run = await launch({ agent: 'codex', items: [env('/a', 'CODEX_API_KEY', raw), env('/a', 'OPENAI_API_KEY', 'sk-made-up')], connectors: { '/a': [{ kind: 'openai', id: 'connO1', key: 'OPENAI_API_KEY' }] } });
     expect(Object.keys(run.env).filter((k) => /^(OPENAI_|CODEX_API_KEY|SIDEBOARD_CODEX_AUTH)/.test(k))).toEqual([]);
     expect(after(run.argv, '-c').some((c) => c.startsWith('openai_base_url'))).toBe(false);
-    // ChatGPT’s own connected apps stay off in a cloud turn.
-    expect(after(run.argv, '-c')).toContain('features.apps=false');
+    // The account’s connected apps and installed plugins stay off in a cloud turn.
+    expect(after(run.argv, '-c')).toEqual(expect.arrayContaining(['features.apps=false', 'features.plugins=false']));
     expect(JSON.stringify(run)).not.toContain(raw);
     expect(JSON.stringify(run)).not.toContain('fake-refresh-not-real');
   });

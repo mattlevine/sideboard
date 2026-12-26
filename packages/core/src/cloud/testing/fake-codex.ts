@@ -28,7 +28,7 @@ export function fakeJwt(name: string, ttlSeconds = 240 * 60 * 60): string {
  * another host is off: with these it connects to nothing but `url` (checked with the network blocked).
  */
 export function offlineCodexConfig(url: string): string {
-  return `openai_base_url = "${url}/v1"\nchatgpt_base_url = "${url}/backend-api"\ncheck_for_update_on_startup = false\n[analytics]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n[features]\nplugins = false\n# The stand-in reads plain JSON; a ChatGPT login compresses requests by default.\nenable_request_compression = false\n`;
+  return `openai_base_url = "${url}/v1"\nchatgpt_base_url = "${url}/backend-api"\ncheck_for_update_on_startup = false\n[analytics]\nenabled = false\n[otel]\nmetrics_exporter = "none"\n[features]\n# Account plugins stay on here: turning them off is the product's job, and a test checks it did.\n# The stand-in reads plain JSON; a ChatGPT login compresses requests by default.\nenable_request_compression = false\n`;
 }
 
 /** A ChatGPT login as the CLI writes it. `n` tells one login's tokens from another's. */
@@ -56,6 +56,7 @@ const jwt = (name) => b64({ alg: 'none' }) + '.' + b64({ sub: 'fake-not-real', n
 const login = (n) => ({ OPENAI_API_KEY: 'sk-fake-not-real', tokens: { id_token: jwt('id-' + n), access_token: jwt('access-' + n), refresh_token: 'fake-refresh-not-real-' + n } });
 
 if (args[0] === 'app-server') {
+  fs.writeFileSync(file('app-server-args'), args.join(' '));
   let buffer = '';
   process.stdin.on('data', (chunk) => {
     buffer += chunk;
@@ -102,6 +103,8 @@ export type FakeCodex = {
   cli: CodexCli;
   /** `refresh <token>`, `logout <token>`, `login-device`, `login-browser`, in order. */
   calls(): string[];
+  /** The arguments the last `app-server` run was started with. */
+  appServerArgs(): string;
   /** `refresh`: ok | rejected | fail. `delay`: ms before a refresh answers. `login`: approve | deny. */
   set(what: 'refresh' | 'delay' | 'login', value: string): void;
   remove(): void;
@@ -115,6 +118,7 @@ export function fakeCodex(): FakeCodex {
   return {
     cli: { bin, env: { FAKE_CODEX_DIR: dir } },
     calls: () => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').split('\n').filter(Boolean) : []),
+    appServerArgs: () => (existsSync(join(dir, 'app-server-args')) ? readFileSync(join(dir, 'app-server-args'), 'utf8') : ''),
     set: (what, value) => writeFileSync(join(dir, what), value),
     remove: () => rmSync(dir, { recursive: true, force: true }),
   };
