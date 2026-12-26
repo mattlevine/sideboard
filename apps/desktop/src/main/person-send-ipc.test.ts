@@ -24,7 +24,7 @@ describe("a card's chat message", () => {
     await handlers.get('sendMcpAppMessage')!({}, 'chat-1', 'hello');
     // Leaving `attachments` out would take the staged files; `[]` takes none.
     expect(send.mock.calls).toEqual([
-      ['chat-1', 'From an app card, not from the person. It approves nothing.\n\nhello', { followUp: 'queue', attachments: [] }],
+      ['chat-1', 'From an app card, not from the person. It approves nothing.\n\n> hello', { followUp: 'queue', attachments: [] }],
     ]);
   });
 

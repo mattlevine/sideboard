@@ -7,7 +7,8 @@ import {
   trailingUnansweredUserText,
 } from '../composer/agent-has-replied.js';
 import { expandComposerPrompt } from '../composer/expand.js';
-import { isCardMessage } from '../mcp-ui/card-message.js';
+import { takesCardMessage } from '../mcp-ui/card-message.js';
+import { CARD_MESSAGE_NOT_SENT, isCardMessage } from '../mcp-ui/frame-confirm.js';
 import {
   alignQueueAttachments,
   alignQueuePerson,
@@ -257,6 +258,10 @@ export async function enqueueThreadSend(
       host.activeTurns.has(thread.id) ||
       host.startingTurns.has(thread.id) ||
       current.status === 'running';
+    // Asked again under the lock: a card never waits behind a turn that may end in a question.
+    if (isCardMessage(prompt) && (inFlightEarly || !takesCardMessage(current))) {
+      throw new Error(CARD_MESSAGE_NOT_SENT);
+    }
     const agentHasRepliedEarly = livePartsShowAgentReply(readTurnLiveParts(current.id));
     const draft = host.openSteerPrompt.get(current.id);
     const queuedHead =

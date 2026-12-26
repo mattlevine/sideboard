@@ -1,23 +1,18 @@
 import { personNeedsYouBlock } from '../board/agent-block-view.js';
+import { unmetDoneWhen } from '../board/attention.js';
 import type { Orchestrator } from '../orchestrator/orchestrator.js';
 import { latestPendingPlanQuestions } from '../plan/ask-user.js';
 import type { Thread } from '../types/thread.js';
-import { CARD_MESSAGE_NOT_SENT, shownMessageText } from './frame-confirm.js';
-
-/** Heads a card's message, so the transcript and the agent know whose words they are. */
-export const CARD_MESSAGE_LABEL = 'From an app card, not from the person. It approves nothing.';
-
-export function isCardMessage(text: string): boolean {
-  return text.startsWith(CARD_MESSAGE_LABEL);
-}
+import { CARD_MESSAGE_LABEL, CARD_MESSAGE_NOT_SENT, shownMessageText } from './frame-confirm.js';
 
 /**
  * Whether a card may start a turn here: nothing running or queued, and nothing
  * waiting on the person. Its message is then nobody's answer, and joins nobody's.
+ * `enqueueThreadSend` asks again under the thread lock.
  */
-function takesCardMessage(thread: Thread): boolean {
+export function takesCardMessage(thread: Thread): boolean {
   if (thread.status === 'running' || thread.status === 'queued' || thread.queue.length > 0) return false;
-  if (personNeedsYouBlock(thread)) return false;
+  if (personNeedsYouBlock(thread) || unmetDoneWhen(thread)) return false;
   return !latestPendingPlanQuestions({
     messages: thread.messages,
     agentBlock: thread.agentBlock,
@@ -41,5 +36,7 @@ export async function sendCardMessage(
   const thread = orch.getThread(ref);
   const text = shownMessageText(raw);
   if (!thread || !text || !takesCardMessage(thread)) throw new Error(CARD_MESSAGE_NOT_SENT);
-  return orch.send(thread.id, `${CARD_MESSAGE_LABEL}\n\n${text}`, { followUp: 'queue', attachments: [] });
+  // Every line is quoted, so none of the card's text can pose as the end of it.
+  const quoted = text.split('\n').map((line) => `> ${line}`).join('\n');
+  return orch.send(thread.id, `${CARD_MESSAGE_LABEL}\n\n${quoted}`, { followUp: 'queue', attachments: [] });
 }

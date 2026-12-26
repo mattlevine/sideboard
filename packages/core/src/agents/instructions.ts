@@ -21,6 +21,7 @@ import {
 import { formatComputerUseHint } from '../computer-use/computer-use.js';
 import type { DevPreview } from '../hook/dev-preview.js';
 import type { ActiveRun, Thread } from '../types/thread.js';
+import { isCardMessage } from '../mcp-ui/frame-confirm.js';
 
 export { formatCursorGitDirective, formatEntireGitDirective };
 
@@ -277,7 +278,7 @@ const PR_GOAL_RE =
 
 /** True when a request states a PR goal that needs the watch-fix-push playbook. */
 export function mentionsPrGoal(prompt: string): boolean {
-  return PR_GOAL_RE.test(prompt);
+  return !isCardMessage(prompt) && PR_GOAL_RE.test(prompt);
 }
 
 const GITHUB_TICKET_REF = /^(?:#?\d+|gh-\d+)$/i;
