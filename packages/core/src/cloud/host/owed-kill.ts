@@ -45,14 +45,17 @@ export class OwedKills {
 
   send(conn: ControlConnection): void {
     const owed = this.host.machines.byWorkspace(conn.machine.workspaceId)?.killOwed;
-    if (owed) conn.send({ type: 'kill-launches', id: owed.id, reason: owed.reason });
+    if (!owed) return;
+    conn.send({ type: 'kill-launches', id: owed.id, reason: owed.reason });
+    this.watch(conn.machine.workspaceId); // again, when an earlier deadline found the machine stopped
   }
 
   /** Only the latest kill counts: an answer to an earlier one leaves a later one owed. */
-  ran(workspaceId: string, id: unknown): void {
-    if (this.host.machines.byWorkspace(workspaceId)?.killOwed?.id !== id) return;
+  ran(workspaceId: string, id: unknown): boolean {
+    if (this.host.machines.byWorkspace(workspaceId)?.killOwed?.id !== id) return false;
     this.host.machines.update(workspaceId, { killOwed: null });
     this.forget(workspaceId);
+    return true;
   }
 
   counts(): Record<string, KillCount> {
@@ -110,7 +113,8 @@ export class OwedKills {
 export async function stopUnanswered(pool: WorkspacePoolManager, workspaceId: string): Promise<boolean> {
   const row = pool.host.machines.byWorkspace(workspaceId);
   const machine = row?.machineId ? await pool.fly.getMachine(pool.config.app, row.machineId) : null;
-  // A suspended machine keeps its memory; a stopped one (a warm or cold Sprite) has no processes left (§21.3, measured).
-  if (!machine || ['created', 'stopped', 'destroying', 'destroyed'].includes(machine.state)) return false;
+  // A suspended machine keeps its memory; a stopped one (a warm or cold Sprite) has no processes left (§21.3,
+  // measured), unless its control channel says otherwise.
+  if (!machine || (!pool.host.router.control(row!.machineId!) && ['created', 'stopped', 'destroying', 'destroyed'].includes(machine.state))) return false;
   return pool.stop(workspaceId, 'did not answer a revoke or Lock');
 }

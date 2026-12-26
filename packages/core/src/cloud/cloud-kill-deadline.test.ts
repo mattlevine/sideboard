@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCloudWorkspace, lockCloud, revokeKills, revokeSecret, workspaceOp } from './client/client-flows.js';
 import { revokeKillsText } from './client/client-state.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -84,6 +84,28 @@ describe('a kill nobody answers stops the machine', { timeout: 60_000 }, () => {
     expect(audits('unanswered-stop-failed')).toHaveLength(1);
     expect(audits('unanswered-machine-stopped').map((e) => e.data.workspace)).toEqual([away.id]);
     expect(stack!.host.machines.byWorkspace(away.id)!.killOwed).toBeNull();
+  });
+
+  it('Revoke: a connected workspace that never runs the kill gets no lease and is stopped; one that confirms keeps its lease', async () => {
+    const mac = await setup(1_500);
+    const here = await running(mac, 'here');
+    const deaf = await running(mac, 'deaf');
+    const lease = (id: string) => p!.hostFor(id)!.lastLease!.until;
+    vi.spyOn(p!.hostFor(deaf.id)!, 'killLaunches').mockReturnValue(new Promise<void>(() => {}));
+    const [hereBefore, deafBefore] = [lease(here.id), lease(deaf.id)];
+    const deafHost = p!.hostFor(deaf.id)!;
+
+    await revokeSecret(mac, SIGN_IN, 1);
+    await until(() => lease(here.id) > hereBefore, 1_000, 'a lease as soon as it confirms');
+    p!.workspaces.renewLeases();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(stack!.host.router.control(deaf.machine())).toBeTruthy();
+    expect([deafHost.lastLease!.until, alive(deaf.pid)]).toEqual([deafBefore, true]);
+
+    expect(await revokeKills(mac, SIGN_IN, 1, { pollMs: 100 })).toEqual({ waiting: 0, stopped: 1 });
+    expect([await deaf.state(), await here.state()]).toEqual(['stopped', 'started']);
+    await until(() => !alive(deaf.pid), 5000, 'its agent ended with the machine');
+    expect(deafHost.lastLease!.until).toBe(deafBefore);
   });
 
   it('a machine already stopped is not counted', async () => {
