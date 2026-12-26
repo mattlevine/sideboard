@@ -1,7 +1,7 @@
 import { OP_RETRY_MS, type CloudClientState } from '../../packages/core/src/cloud/client/client-state';
 import type { MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
 import { questionBinding, type QueuedItem, type QueuedState } from '../../packages/core/src/cloud/queued-wire';
-import type { CloudAskView, CloudRow } from '../../packages/core/src/cloud/workspace-rows';
+import { askHasText, type CloudAskView, type CloudRow } from '../../packages/core/src/cloud/workspace-rows';
 import type { TurnAsk } from '../../packages/core/src/cloud/turn-ask';
 import { latestPendingPlanQuestions, type PendingPlanQuestions } from '../../packages/core/src/plan/ask-user';
 
@@ -139,7 +139,7 @@ export function phoneCloudAsk({ askId, header, options, content }: CloudAskView)
 
 export function phoneCloudAsks(row: CloudRow | undefined, chatId: string): PhoneCloudAsk[] {
   return Object.values(row?.asks ?? {})
-    .filter((a) => a.chatId === chatId && !a.resolvedBy)
+    .filter((a) => a.chatId === chatId && !a.resolvedBy && askHasText(a))
     .sort((a, b) => a.at - b.at)
     .map(phoneCloudAsk);
 }

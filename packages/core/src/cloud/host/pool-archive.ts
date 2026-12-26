@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
+import { sealAsks } from './host-asks.js';
 import { raiseCard, resolveCard } from './host-journal-ops.js';
 import type { WorkspacePoolManager } from './host-pool.js';
 
@@ -106,6 +107,7 @@ export async function recreateWorkspaceOf(pool: WorkspacePoolManager, workspaceI
   }
   if (row.volumeId) await pool.fly.destroyVolume(pool.config.app, row.volumeId).catch(() => {});
   pool.host.machines.remove(workspaceId);
+  sealAsks(pool.workspaces, workspaceId, 'archived', {}); // the replacement cannot be answered for the old one's questions
   pool.host.audit('workspace-recreating', { workspace: workspaceId, oldMachine: row.machineId, oldVolume: row.volumeId });
   const done = await pool.create(`re_${toB64url(randomBytes(16))}`.slice(0, 22), { project: row.project, repo: row.repo, branch: row.branch, title: row.title, harness: row.harness }, {
     // The mode it ran with (a row from before modes were stored ran with the default), not one chosen again.

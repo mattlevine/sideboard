@@ -48,7 +48,7 @@ const FILE = 'journal.jsonl';
 const META = 'journal-meta.json';
 
 type Acks = Record<string, { seq: number; time: number }>;
-type Meta = { gen: string; head: Cursor | null; acks: Acks; sources?: Record<string, Record<string, number>> };
+type Meta = { gen: string; head: Cursor | null; acks: Acks; sources?: Record<string, Record<string, number>>; redactedGens?: string[] };
 
 export { journalHash };
 
@@ -107,7 +107,7 @@ export class HostJournal {
     // The head survives a retention that dropped every entry, so `seq` never repeats in a generation.
     const last = this.entries[this.entries.length - 1];
     const head = last ? { gen, seq: last.seq, hash: last.hash } : (saved?.head ?? null);
-    this.meta = { gen, head, acks: saved?.acks ?? {}, ...(saved?.sources ? { sources: saved.sources } : {}) };
+    this.meta = { gen, head, acks: saved?.acks ?? {}, ...(saved?.sources ? { sources: saved.sources } : {}), ...(saved?.redactedGens ? { redactedGens: saved.redactedGens } : {}) };
     if (!saved) this.saveMeta();
     // A journal from before the caps: what was not held in memory leaves the file too.
     if (released) this.dropBefore(this.entries[0]!.seq);
@@ -244,6 +244,11 @@ export class HostJournal {
   dropBefore(seq: number): void {
     const first = this.entries.findIndex((e) => e.seq >= seq);
     this.release(first < 0 ? this.entries.length : first);
+    this.writeAll();
+  }
+
+  /** Replace the file with what is held. */
+  private writeAll(): void {
     if (this.closed) return;
     const path = join(this.dir, FILE);
     const tmp = `${path}.tmp-${process.pid}`;
@@ -255,6 +260,42 @@ export class HostJournal {
       closeSync(fd);
     }
     renameSync(tmp, path);
+  }
+
+  /**
+   * Take out of retained bodies what an earlier release should not have
+   * written; `rewrite` answers null to keep one, and sees every entry in
+   * order. The chain cannot be edited in place, so a changed journal is chained
+   * again under a new generation and every device takes a snapshot.
+   */
+  redact(rewrite: (e: JournalEntry) => Record<string, unknown> | null): boolean {
+    const bodies = this.entries.map(rewrite);
+    if (bodies.every((b) => b === null)) return false;
+    const gen = toB64url(cloudRandomBytes(16));
+    let prevHash = '';
+    for (const [i, e] of this.entries.entries()) {
+      const id = e.id === `host:${e.gen}:${e.seq}` ? `host:${gen}:${e.seq}` : e.id;
+      const draft = { gen, seq: e.seq, id, kind: e.kind, at: e.at, body: bodies[i] ?? e.body, prevHash };
+      const entry: JournalEntry = { ...draft, hash: journalHash(draft) };
+      const size = Buffer.byteLength(`${JSON.stringify(entry)}\n`);
+      this.bytes += size - this.sizes[i]!;
+      this.sizes[i] = size;
+      this.entries[i] = entry;
+      prevHash = entry.hash;
+    }
+    const last = this.entries[this.entries.length - 1]!;
+    this.meta.redactedGens = [...(this.meta.redactedGens ?? []), this.meta.gen].slice(-8);
+    this.meta.gen = gen;
+    this.meta.head = { gen, seq: last.seq, hash: last.hash };
+    // The meta first: a crash between the two leaves the old entries, which are redacted again.
+    this.saveMeta();
+    this.writeAll();
+    return true;
+  }
+
+  /** Was `gen` this journal before `redact` chained it again? Its `seq`s still name the same entries. */
+  redactedFrom(gen: string): boolean {
+    return this.meta.redactedGens?.includes(gen) ?? false;
   }
 
   /** R1's resume rule. */

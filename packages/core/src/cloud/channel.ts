@@ -38,6 +38,8 @@ export type ClientMode = 'enrolled' | 'owner';
  */
 export type ClientCaps = { proto: number; ops: string[]; approvalKinds: string[]; logKinds: string[]; journal: number };
 export type HostFeatures = { proto: number; journal: number; logKinds: string[]; connector: boolean };
+/** `ClientCaps.journal` from here on: this app reads what a turn asks from the workspace's row, not the journal (§26.1). */
+export const ASKS_FROM_ROWS = 2;
 
 export type Hello = { t: 'hello'; v: 1; client: string; mode: ClientMode; eph: string; nonce: string; caps?: ClientCaps };
 export type Ready = { t: 'ready'; v: 1; host: string; boot: string; eph: string; nonce: string; sig: string; features?: HostFeatures };
