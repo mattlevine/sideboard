@@ -63,7 +63,7 @@ export function CloudSignIns() {
         const after = 'Also sign it out at claude.ai → Settings → Account.';
         setMessage(`${done} ${after}`);
         // A workspace that does not answer is stopped after half a minute: the result says so when it is known.
-        if (state === 'revoked-on-host') void window.sideboard.getCloudRevokeNote?.('signin:claude', claude.version!).then((note) => note && setMessage(`${done} ${note} ${after}`));
+        if (state === 'revoked-on-host') void window.sideboard.getCloudRevokeNote?.('signin:claude', claude.version!).then((note) => note && setMessage((now) => (now === `${done} ${after}` ? `${done} ${note} ${after}` : now)));
       })
       .finally(() => {
         setBusy(false);
