@@ -93,7 +93,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     await until(() => host.store.chat(chat.id)?.turns.some((t) => t.state === 'done') === true, 20_000, 'the cloud turn');
     const volume = pool.volumeFor(target)!;
     const cloud = join(volume, 'checkout');
-    const cloudSession = join(volume, '.claude', 'projects', claudeProjectDirName(realpathSync(cloud)), `${SESSION}.jsonl`);
+    const cloudSession = join(volume, 'home', '.claude', 'projects', claudeProjectDirName(realpathSync(cloud)), `${SESSION}.jsonl`);
 
     // What the Mac does when it hears the cloud leads: its turn ended.
     updateThread(chat.id, { status: 'stopped' });
