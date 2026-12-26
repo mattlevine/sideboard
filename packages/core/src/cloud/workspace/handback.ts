@@ -106,7 +106,10 @@ export class Handback {
       v: 1,
       from: taken.from,
       files: answer.files,
-      chats: chats.map((c) => ({ chatId: c.chatId, title: c.title, record: c.record, queued: c.queued, session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null })),
+      chats: chats.map((c) => {
+        const last = this.deps.store.chat(c.chatId)?.turns.at(-1)?.state;
+        return { chatId: c.chatId, title: c.title, record: c.record, queued: c.queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
+      }),
     };
   }
 

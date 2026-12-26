@@ -41,6 +41,7 @@ export { runHandoffApply } from './cloud/workspace/handoff-apply.js';
 export { runHandbackExport } from './cloud/workspace/handback-export.js';
 export { runSupervisor, supervisorOptionsFromEnv } from './cloud/workspace/supervisor.js';
 export { createCloudFromDraft, createWorkspaceInCloud, setCloudWorkspaceCreator } from './cloud/cloud-create.js';
+export { setCloudLeadSend } from './cloud/lead-wake.js';
 export { setCloudGithubSetup, type GithubSetup } from './cloud/cloud-github-setup.js';
 export type { CloudWorkspaceSpec } from './cloud/client/client-flows.js';
 export { cloudSpecFor } from './mcp/create-cloud-workspace.js';

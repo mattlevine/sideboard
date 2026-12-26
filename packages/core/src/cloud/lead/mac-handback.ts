@@ -6,6 +6,7 @@ import type { Thread } from '../../types/thread.js';
 import type { HandbackPackage } from '../handoff-wire.js';
 import type { HandbackCommand } from '../handback-wire.js';
 import { fenceKey, leadDir } from './fence-file.js';
+import { wakeReturnedChat } from '../lead-wake.js';
 import { applyReturnedChats, unparkCut } from './handback-chats.js';
 import { applyReturnedFiles, readApplied, type ReturnedFiles } from './handback-files.js';
 
@@ -168,7 +169,9 @@ export class MacHandback {
       return this.card(key, { ...base, note: 'Your cloud committed changes to files that run by themselves on this Mac, so nothing has come back yet. Release them to take the work back.', paths: files.paths, release: true, pending: true });
     }
 
-    await applyReturnedChats({ path: job.path, chats: pkg.chats, kept: job.kept, since: job.since, asideDir: join(leadDir(this.io.dir()), 'aside', String(job.epoch)), configHome: this.io.configHome, audit: this.io.audit });
+    const ran = await applyReturnedChats({ path: job.path, chats: pkg.chats, kept: job.kept, since: job.since, asideDir: join(leadDir(this.io.dir()), 'aside', String(job.epoch)), configHome: this.io.configHome, audit: this.io.audit });
+    // Now, not after the cloud's yes: the chats are readable here, and a second pass finds nothing new to say.
+    for (const one of ran) await wakeReturnedChat(one.chatId, one.outcome);
 
     // What can only be finished in the cloud keeps the cloud workspace open for it.
     const keepCloud = files.status === 'diverged' || files.gitState;

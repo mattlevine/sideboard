@@ -159,7 +159,7 @@ describe('what a cloud chat shows', { timeout: 60_000 }, () => {
     const { mac, turn, row } = await setup();
     const agent = await turn('c');
     for (let i = 1; i <= 5; i++) await agent.call('notify_orchestrator', { message: `${NOTE} ${i}` });
-    expect(await agent.call('notify_orchestrator', { message: 'x'.repeat(1500), reason: 'input-required' })).toMatchObject({ isError: false, text: expect.stringContaining('is not woken') });
+    expect(await agent.call('notify_orchestrator', { message: 'x'.repeat(1500), reason: 'input-required' })).toMatchObject({ isError: false, text: expect.stringContaining('your orchestrator is told when their Mac is connected') });
     expect((await row('c')).notes!.map((n) => n.reason)).toEqual(['blocked', 'blocked', 'input-required']);
 
     await processCloudRows(mac, { dir: mkdtempSync(join(tmpdir(), 'lead-')), leadId: () => 'lead_notes' });

@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
+import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import { listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import { CLOUD_HEADING_PREFIX } from '../threads/injected-notices.js';
 import { leadOf } from './host/host-lead-wiring.js';
 import { mirrorState } from './host/host-mirror-ops.js';
+import { setCloudLeadSend } from './lead-wake.js';
 import { CONTINUE_PROMPT } from './host/host-takeover.js';
 import { MacHandback, type HandbackJob } from './lead/mac-handback.js';
 import { handbackRequest } from './lead/mac-lead-wiring.js';
@@ -111,6 +113,13 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
 
   it('brings the cloud’s commit, files, session and messages, and only then gives the Mac the lead', async () => {
     const t = await takenOver();
+    // It is a worker: its Lead hears how the cloud turn went, as after a turn here.
+    const boss = t.env.chat(join(t.env.dir, 'lead'), { title: 'Lead', sourceType: 'orchestration', repoPath: GLOBAL_WORKSPACE_ID });
+    writeThread(boss);
+    updateThread(t.chat.id, { parentThreadId: boss.id });
+    const woke: [string, string[]][] = [];
+    setCloudLeadSend(async (to, _text, opts) => void woke.push([to, (opts.wake ?? []).map((w) => w.kind)]));
+    closers.push(() => setCloudLeadSend(null));
     writeFileSync(join(t.cloud, 'committed-there.txt'), 'by the cloud\n');
     git(t.cloud, 'add', 'committed-there.txt');
     git(t.cloud, 'commit', '-q', '-m', 'cloud work');
@@ -128,7 +137,10 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     expect(readFileSync(join(t.checkout, 'new-there.txt'), 'utf8')).toBe('untracked\n');
     // The cloud's turns are in the session, and the stars did not go over the Mac's own line.
     expect(readFileSync(t.macSession, 'utf8')).toBe(line(`fix the thing, the token is ${TOKEN}`) + line('a cloud turn'));
+    expect(woke).toEqual([[boss.id, ['completed']]]);
     const thread = readThread(t.chat.id)!;
+    // Cut off here, finished there: it no longer reads stopped.
+    expect(thread.status).toBe('idle');
     expect(thread.sessionId).toBe(SESSION);
     expect(thread.messages.map((m) => m.text).filter((text) => text === 'fix the thing')).toHaveLength(1);
     expect(thread.messages.some((m) => m.text.startsWith(CLOUD_HEADING_PREFIX))).toBe(true);
@@ -150,6 +162,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     const messages = readThread(t.chat.id)!.messages.length;
     await t.back.offer(t.job);
     expect(readThread(t.chat.id)!.messages).toHaveLength(messages);
+    expect(woke).toHaveLength(1);
   });
 
   it('takes it again, after it came back, in the same cloud workspace with what the Mac has now', async () => {

@@ -1,5 +1,5 @@
 import { app, ipcMain, Notification, powerMonitor, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudLeadSend, getOrchestrator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 import { holdRestartFor } from './app-menu';
 
 /**
@@ -67,6 +67,8 @@ function start(getWindow: () => BrowserWindow | null): void {
   setPhoneCloudEnroller((publicKey, label) => agent!.enrollPhone(publicKey, label));
   // Where: Cloud and the Lead's create_workspace host:"cloud" both end here (§9.4).
   setCloudWorkspaceCreator((spec, opts) => agent!.createWorkspace(spec, opts));
+  // F11: a cloud worker wakes its Lead as a Mac worker does.
+  setCloudLeadSend((threadId, prompt, opts) => getOrchestrator().send(threadId, prompt, opts));
   // S4: the Lead's get_cloud_github and set_up_cloud_github; the person approves in the browser.
   setCloudGithubSetup({ status: (input) => agent!.github.status(input), setUp: (input) => agent!.github.setUp(input) });
   // S3b (§17.3): the Lead's adopt_chat ends here too.

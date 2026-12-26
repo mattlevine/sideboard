@@ -98,16 +98,25 @@ function chatFor(input: ReturnedChatsInput, chat: HandoffChat): Thread | null {
 
 const clock = (at: number) => new Date(at).toISOString();
 
-async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<void> {
+/** A chat whose turns in the cloud are now here, and how the last one ended. */
+export type CloudRan = { chatId: string; outcome: 'completed' | 'failed' | 'canceled' };
+
+/** A turn this Mac cut off ran to its end in the cloud, so the chat no longer reads stopped here. */
+function endedAs(last: HandoffChat['last'], queued: boolean): Partial<Thread> {
+  if (last === 'failed' || last === 'killed') return { status: 'error', lastError: 'The turn failed in your cloud.' };
+  return last === 'done' ? { status: queued ? 'queued' : 'idle' } : {};
+}
+
+async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<CloudRan | null> {
   const found = chatFor(input, chat);
-  if (!found || !chat.record) return;
+  if (!found || !chat.record) return null;
   if (found.status === 'running') throw new Error('a turn is running here');
   const sameAgent = chat.session?.harness === found.agent;
   // The session comes first, and a failure to read it costs only the resume.
   const usable = chat.session && sameAgent ? await takeSession(input, found, chat.session).catch(() => false) : false;
   // Read after the wait: a message queued here meanwhile is not written over.
   const thread = readThread(found.id);
-  if (!thread) return;
+  if (!thread) return null;
   if (thread.status === 'running') throw new Error('a turn is running here');
   const record = chat.record.messages as RecordMessage[];
   const patch = installChatRecord(
@@ -119,7 +128,7 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<v
   const ran = added.filter((m) => m.role === 'agent');
 
   const waiting = (patch.queue ?? chat.queued ?? []).filter((text) => !thread.queue.includes(text));
-  if (added.length === 0 && waiting.length === 0) return;
+  if (added.length === 0 && waiting.length === 0) return null;
 
   const at = clock(input.since ?? Date.now());
   const messages: ThreadMessage[] = [...thread.messages];
@@ -146,11 +155,19 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<v
           ...(thread.status === 'idle' ? { status: 'queued' as const } : {}),
         }
       : {}),
+    ...(ran.length && (thread.status === 'stopped' || thread.status === 'error') ? endedAs(chat.last, queue.length > 0) : {}),
   });
+  if (!ran.length) return null;
+  return { chatId: thread.id, outcome: chat.last === 'failed' || chat.last === 'killed' ? 'failed' : chat.last === 'stopped' ? 'canceled' : 'completed' };
 }
 
-export async function applyReturnedChats(input: ReturnedChatsInput): Promise<void> {
-  for (const chat of input.chats) await takeChat(input, chat);
+export async function applyReturnedChats(input: ReturnedChatsInput): Promise<CloudRan[]> {
+  const ran: CloudRan[] = [];
+  for (const chat of input.chats) {
+    const one = await takeChat(input, chat);
+    if (one) ran.push(one);
+  }
+  return ran;
 }
 
 /**
