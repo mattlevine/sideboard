@@ -1,3 +1,4 @@
+import { readAskedBy } from '../asked-by.js';
 import { keepNotes, type CloudNote } from '../mac-note-wire.js';
 import { readTurnAsk } from '../turn-ask.js';
 import type { CloudAskView, CloudChatView, CloudRow } from '../workspace-rows.js';
@@ -17,7 +18,7 @@ import type { WorkspaceRow } from './machine-registry.js';
  * later changes through a shared reference (S2d review 11).
  */
 
-export type LiveState = { chats: { chatId: string; title?: string; state?: string; owner?: string | null; turn?: { turnId: string; state: string } | null; queued?: number }[]; asks: { askId: string; chatId: string; header: string; options: string[]; content?: unknown; state: string; answer?: string; by?: string; at: number; answeredAt?: number }[]; notes?: CloudNote[] };
+export type LiveState = { chats: { chatId: string; title?: string; state?: string; owner?: string | null; startedBy?: string; turn?: { turnId: string; state: string } | null; queued?: number }[]; asks: { askId: string; chatId: string; header: string; options: string[]; content?: unknown; state: string; answer?: string; by?: string; at: number; answeredAt?: number }[]; notes?: CloudNote[] };
 
 /** How a workspace's own ask record reads on a row. */
 function askView(a: LiveState['asks'][number]): CloudAskView {
@@ -35,13 +36,16 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
     const row = out.get(reg.workspaceId) ?? empty(reg.workspaceId, reg.createdAt);
     row.title = reg.title || row.title;
     if (reg.repo) row.repo = reg.repo;
+    if (reg.branch) row.branch = reg.branch;
+    if (reg.harness) row.harness = reg.harness;
+    if (reg.askedBy) row.startedBy = reg.askedBy;
     row.machine = reg.state;
     if (reg.state === 'archived') row.lifecycle = 'archived';
     else if (reg.archiving && row.lifecycle === 'live') row.lifecycle = 'archiving';
     const state = live.get(reg.workspaceId);
     for (const c of state?.chats ?? []) {
       if (row.chats[c.chatId]) continue;
-      const chat: CloudChatView = { chatId: c.chatId, ...(c.title ? { title: c.title } : {}), turn: c.turn ?? null, archived: c.state === 'archived', owner: c.owner ?? null, queued: c.queued ?? 0 };
+      const chat: CloudChatView = { chatId: c.chatId, ...(c.title ? { title: c.title } : {}), turn: c.turn ?? null, archived: c.state === 'archived', owner: c.owner ?? null, queued: c.queued ?? 0, ...(c.startedBy ? { startedBy: readAskedBy(c.startedBy) } : {}) };
       row.chats[c.chatId] = chat;
     }
     for (const a of state?.asks ?? []) {

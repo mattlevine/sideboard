@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AppMessage } from '../channel.js';
+import { ASKS_FROM_ROWS, type AppMessage } from '../channel.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { pageItems, type Cursor } from './host-journal.js';
 
@@ -49,11 +49,15 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
   if (message.type === 'snapshot') {
     // One synchronous read: no append can land between the boundary and the rows it describes.
     const boundary = journal.head ?? { gen: journal.gen, seq: 0, hash: '' };
+    // What a device had not read when `redact` chained the journal again: its entries still say what happened, for the Lead's digest.
+    const since = message.cursor ? parseCursor(message.cursor) : null;
+    const missed = since && journal.redactedFrom(since.gen) ? journal.all().filter((e) => e.seq > since.seq && typeof e.body.workspace === 'string') : [];
     // The stack's open cards, and S2's workspace rows, as of the boundary (same synchronous step), paged under the caps.
     const items = [
       ...journal.openAsks().filter((ask) => typeof ask.body.workspace !== 'string').map((ask) => ({ t: 'ask' as const, ask })),
       // Copies as of the boundary: pages paced out later never carry a later change (S2d review 11).
       ...(host.workspace?.rows() ?? []).map((r) => ({ t: 'row' as const, row: structuredClone(r) })),
+      ...missed.map((entry) => ({ t: 'missed' as const, entry })),
     ];
     const pages = pageItems(items);
     const frames = (pages.length ? pages : [[]]).map((page, part, all) => ({
@@ -63,6 +67,7 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
       last: part === all.length - 1,
       rows: page.flatMap((p) => (p.t === 'row' ? [p.row] : [])),
       openAsks: page.flatMap((p) => (p.t === 'ask' ? [p.ask] : [])),
+      missed: page.flatMap((p) => (p.t === 'missed' ? [p.entry] : [])),
     }));
     paced(host, channel, row, frames);
     return;
@@ -91,9 +96,15 @@ export function handleJournalOp(host: CloudHost, channel: string, row: HostSessi
   }
   journal.ack(row.client!, check.after);
   const session = row.session;
+  const readsRows = (session.caps?.journal ?? 0) >= ASKS_FROM_ROWS;
   let at = check.after;
   const next = () => {
     if (session.closed || !host.sessions.has(channel)) return;
+    // An older app would build a blank ask from the ids, one it cannot answer: it takes the rows, which carry the text.
+    if (!readsRows && journal.all().some((e) => e.seq > at && e.kind === 'ask' && typeof e.body.workspace === 'string')) {
+      host.reply(channel, { type: 'snapshot-required', reason: 'asks-in-rows' });
+      return;
+    }
     const entries = journal.after(at);
     const head = journal.head?.seq ?? 0;
     const last = entries[entries.length - 1];

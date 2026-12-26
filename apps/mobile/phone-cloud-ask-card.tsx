@@ -53,8 +53,8 @@ function Choices({ options, busy, onPick }: { options: string[]; busy: boolean; 
   );
 }
 
-/** One ask of a cloud chat: its questions, its permission prompt or its plan. */
-export function CloudAskCard({ ask, busy, onAnswer }: { ask: PhoneCloudAsk; busy: boolean; onAnswer: (answer: string | TurnAnswer) => void }) {
+/** One ask of a cloud chat: its questions, its permission prompt or its plan. `away`: shown outside its chat, so there is nothing below to type in. */
+export function CloudAskCard({ ask, busy, onAnswer, away = false }: { ask: PhoneCloudAsk; busy: boolean; onAnswer: (answer: string | TurnAnswer) => void; away?: boolean }) {
   const content = ask.content;
   if (content?.kind === 'question') {
     return (
@@ -74,8 +74,8 @@ export function CloudAskCard({ ask, busy, onAnswer }: { ask: PhoneCloudAsk; busy
       ) : null}
       {content?.kind === 'plan' ? <MarkdownText text={content.plan} tone="agent" /> : null}
       <Choices options={ask.options} busy={busy} onPick={onAnswer} />
-      {content?.kind === 'plan' ? <Text style={styles.hint}>To change the plan, send a message below.</Text> : null}
-      {!content && ask.options.length === 0 ? <Text style={styles.hint}>Type your answer below.</Text> : null}
+      {content?.kind === 'plan' ? <Text style={styles.hint}>{away ? 'To change the plan, open the chat.' : 'To change the plan, send a message below.'}</Text> : null}
+      {!content && ask.options.length === 0 ? <Text style={styles.hint}>{away ? 'Open the chat to type your answer.' : 'Type your answer below.'}</Text> : null}
     </View>
   );
 }

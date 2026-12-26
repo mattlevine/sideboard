@@ -3,7 +3,6 @@ import { lastAgentReply } from '../threads/injected-notices.js';
 import { threadTaskState, type TurnResult } from './task-state.js';
 import { lastActivityAtForWait } from '../mcp/wait-for-turn.js';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { pushTurnStderr, summarizeTurnStderr, formatTurnExitError, fallbackTurnFailDetail, formatAgentErrorContinuePrompt, looksLikeAgentFailureMessage, nextCrashContinueCount, shouldFeedErrorBackToAgent, turnFailChatText } from '../agents/error-detail.js';
 import { spawnAgentTurn, type SpawnTurnHandle } from '../agents/spawn.js';
 import type { AgentTurnInput } from '../agents/turn-input.js';
@@ -26,7 +25,8 @@ import {
   resolvePrSelector,
   switchWorktreeBranch,
 } from '../git/worktree.js';
-import { applyWorktreeLeftovers, archiveClearingFollowUps, leftoversKept, removeWorktreeDroppingLeftovers, removeWorktreeSavingLeftovers } from '../git/worktree-leftovers.js';
+import { archiveClearingFollowUps, removeWorktreeDroppingLeftovers, removeWorktreeSavingLeftovers } from '../git/worktree-leftovers.js';
+import { finishInterruptedRestores, restoreNeeded, restoreWorkspaceFolder } from '../git/workspace-restore.js';
 import { getPrStack as fetchPrStack } from '../git/stack.js';
 import { AGENT_GIT_ACTIONS, resolveSidebarGitPrompt, type AgentGitAction } from '../git/agent-git-actions.js';
 import {
@@ -115,6 +115,7 @@ import {
 } from '../store/thread-store.js';
 import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
 import { personQueued, takePersonSend } from '../store/person-turn.js';
+import { awaitsWorktree, cloudLink, missingWorktree, refuseCloudAttachments, sendToCloud, stopInCloud } from '../cloud/cloud-led.js';
 import { leadBlocks } from '../cloud/lead/fence-file.js';
 
 import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock } from './agent-block.js';
@@ -153,8 +154,6 @@ import {
 import { enqueueByKey } from '../util/enqueue-by-key.js';
 import { archiveWorkspaceAgents, restoreWorkspaceAgents } from './workspace-archive.js';
 import { createLineCoalescer } from '../util/line-coalescer.js';
-import { git } from '../git/run.js';
-import { withRepoGitLock } from '../git/repo-git-lock.js';
 import { clearTurnLive, noteTurnLiveEvent, readTurnLive } from '../store/turn-live.js';
 import { shouldReadThreadToHealReconcile } from './reconcile-heal.js';
 import {
@@ -408,7 +407,7 @@ export class Orchestrator {
    * while the desktop still owns a live agent child. Never reclaim those.
    */
   private shouldReclaimRunningThread(thread: Thread): boolean {
-    if (!this.isStaleRunningThread(thread.id, thread.status)) return false;
+    if (!this.isStaleRunningThread(thread.id, thread.status) || cloudLink(thread.id)) return false; // a cloud-run turn has no process here
     const pid = thread.agentPid;
     if (typeof pid === 'number' && pid > 0 && isPidAlive(pid)) return false;
     return true;
@@ -425,7 +424,7 @@ export class Orchestrator {
       return thread.queue.length > 0;
     }
     if (thread.status !== 'running') return false;
-    if (this.activeTurns.has(thread.id) || this.startingTurns.has(thread.id)) return true;
+    if (this.activeTurns.has(thread.id) || this.startingTurns.has(thread.id) || cloudLink(thread.id)) return true;
     const pid = thread.agentPid;
     if (typeof pid === 'number' && pid > 0 && isPidAlive(pid)) return true;
     const updated = Date.parse(thread.updatedAt ?? '');
@@ -491,7 +490,7 @@ export class Orchestrator {
       this.lightReconcileAt.set(repoPath, Date.now());
       for (const thread of listThreads()) {
         if (isGlobalThread(thread) || thread.repoPath !== repoPath) continue;
-        if (!existsSync(thread.worktreePath)) {
+        if (missingWorktree(thread)) {
           setStatus(thread.id, 'broken', 'Worktree missing on disk');
           this.emit({ type: 'status_changed', threadId: thread.id, status: 'broken' });
         }
@@ -526,7 +525,7 @@ export class Orchestrator {
         }
         continue;
       }
-      if (!existsSync(thread.worktreePath)) {
+      if (missingWorktree(thread)) {
         setStatus(thread.id, 'broken', 'Worktree missing on disk');
         this.emit({ type: 'status_changed', threadId: thread.id, status: 'broken' });
         continue;
@@ -542,6 +541,7 @@ export class Orchestrator {
     // so Start / Stop work without a manual kill.
     if (reclaimStaleTurns) {
       this.reapOrphanedRunScripts();
+      await finishInterruptedRestores((id) => this.restore(id));
     }
 
     const repoPaths = (
@@ -1239,7 +1239,7 @@ export class Orchestrator {
           break;
         }
         // Slots are for agent work: orchestrators hold none, and a message the person sent waits for none.
-        if (this.runningCount - this.orchestratorTurns.size >= this.maxConcurrent && !personQueued(thread)) {
+        if (this.runningCount - this.orchestratorTurns.size >= this.maxConcurrent && !personQueued(thread) && !cloudLink(threadId)) {
           await new Promise((r) => setTimeout(r, 250));
           continue;
         }
@@ -1280,7 +1280,7 @@ export class Orchestrator {
         if (!taken) break;
         // Everything in the wake was already known: no turn for it.
         if (taken.prompt === null) continue;
-        await this.runTurn(threadId, taken.prompt);
+        await (cloudLink(threadId) ? sendToCloud(threadId, taken.prompt, Boolean(thread.queuePerson?.[0])) : this.runTurn(threadId, taken.prompt)); // C2
       }
     } finally {
       this.draining.delete(threadId);
@@ -1551,10 +1551,9 @@ export class Orchestrator {
           ts: new Date().toISOString(),
         });
       }
-      // Claude may call ExitPlanMode after drafting a plan. Sideboard plan mode
-      // is sticky until the user turns it off — drop the session so the next
-      // turn re-enters plan mode with --permission-mode plan instead of resuming
-      // an exited-plan Claude session.
+      // Claude may call ExitPlanMode after drafting a plan. Sideboard plan mode is sticky until the
+      // user turns it off — drop the session so the next turn re-enters plan mode with
+      // --permission-mode plan instead of resuming an exited-plan Claude session.
       const afterTurn = readThread(threadId);
       if (!this.isolated && afterTurn && afterTurn.status !== 'archived' && afterTurn.planMode && afterTurn.worktreePath?.trim()) {
         const presented = extractPresentedPlan(parts);
@@ -1747,6 +1746,7 @@ export class Orchestrator {
     const clearQueue = opts?.clearQueue !== false;
     const continueQueue = opts?.continueQueue === true;
     const thread = this.requireThread(threadRef);
+    stopInCloud(thread.id);
     const inFlight =
       this.activeTurns.has(thread.id) || this.startingTurns.has(thread.id);
     // Only sticky-mark when a turn is in flight — otherwise a later send/runTurn
@@ -1787,9 +1787,8 @@ export class Orchestrator {
     stopped = readThread(thread.id) ?? stopped;
     if (stopped.status === 'stopped') {
       this.emit({ type: 'status_changed', threadId: thread.id, status: 'stopped' });
-      // Idle stop is not a mid-turn death. A new message is not a halt either.
-      // Human Stop (desktop, phone, Slack, cloud) and MCP force_stop / stop_chat pass
-      // notifyParent: false — the person or caller already knows.
+      // Idle stop is not a mid-turn death, nor is a new message a halt. Human Stop (desktop, phone,
+      // Slack, cloud) and MCP force_stop / stop_chat pass notifyParent: false: the caller already knows.
       if (inFlight && opts?.notifyParent !== false && !continueQueue) {
         notifyParentOfChildHalt(stopped, 'stopped', (id, prompt) => this.childWakes.childHalted(stopped, id, prompt, { immediate: true }));
       }
@@ -3184,11 +3183,9 @@ export class Orchestrator {
     return this.requireThread(thread.id);
   }
 
-  setAttachments(
-    threadRef: string,
-    attachments: Thread['attachments'],
-  ): Thread {
-    return updateThread(this.requireThread(threadRef).id, { attachments });
+  setAttachments(threadRef: string, attachments: Thread['attachments']): Thread {
+    const { id } = this.requireThread(threadRef);
+    return updateThread(id, { attachments: refuseCloudAttachments(id, attachments) });
   }
 
   /**
@@ -3204,6 +3201,7 @@ export class Orchestrator {
     },
   ): ThreadAttachment[] {
     const thread = this.requireThread(threadRef);
+    refuseCloudAttachments(thread.id, [opts]); // before a file is copied anywhere
     const fromAbs = stageAbsolutePathsAsAttachments(
       thread.worktreePath,
       opts.absolutePaths ?? [],
@@ -3322,27 +3320,13 @@ export class Orchestrator {
       this.emit({ type: 'status_changed', threadId: restored.id, status: restored.status });
       return restored;
     }
-    if (!existsSync(thread.worktreePath)) {
+    if (restoreNeeded(thread) && !awaitsWorktree(thread.worktreePath)) {
       if (isCowboyThread(thread) || isPrimaryCheckoutThread(thread)) {
         throw new Error(
           `Cowboy checkout missing: ${thread.worktreePath}. Re-add the project folder, then restore.`,
         );
       }
-      const dest = thread.worktreePath;
-      await withRepoGitLock(thread.repoPath, async () => {
-        await git(['worktree', 'add', dest, thread.branchName], thread.repoPath);
-      });
-      const { ensureWorktreeSideboardIgnored } = await import('../git/worktree-exclude.js');
-      await ensureWorktreeSideboardIgnored(dest);
-      const restoredWork = await applyWorktreeLeftovers(thread.repoPath, dest, thread.branchName).catch(() => false);
-      if (!restoredWork && leftoversKept(thread.repoPath, thread.branchName)) {
-        // The saved copy stays until it has gone back; say so instead of letting the person think it did.
-        this.emit({
-          type: 'turn_output',
-          threadId: thread.id,
-          event: { type: 'stdout', data: '[restore] Uncommitted work saved when this was archived could not be put back. It is kept, and is tried again the next time this workspace is restored.' },
-        });
-      }
+      await restoreWorkspaceFolder(thread);
     }
 
     // Conductor guard: unarchiving a merged-PR workspace must not immediately

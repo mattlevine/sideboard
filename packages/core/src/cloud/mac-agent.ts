@@ -380,15 +380,15 @@ export class MacCloudAgent {
   }
 
   /** Where: Cloud (§9.4). The cloud host owns the create; a lost answer is retried by the outbox under the same opId. */
-  async createWorkspace(spec: CloudWorkspaceSpec, opts: { prompt?: string; autonomy?: CloudWorkspaceSpec['autonomy']; planMode?: boolean } = {}): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }> {
+  async createWorkspace(spec: CloudWorkspaceSpec, opts: { prompt?: string; autonomy?: CloudWorkspaceSpec['autonomy']; planMode?: boolean; askedBy?: CloudWorkspaceSpec['askedBy'] } = {}): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }> {
     if (!this.client?.role) return { ok: false, reason: 'Your cloud host is not connected.' };
     if (this.client.hold) return { ok: false, reason: 'Your cloud host is waiting for one of your devices.' };
     if (opts.planMode && (this.client.features?.journal ?? 0) < 2) return { ok: false, reason: 'Update Sideboard on this device and your cloud host to create in Plan mode.' }; // an older one drops it and acts
-    const done = await createCloudWorkspace(this.client, { ...spec, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
+    const done = await createCloudWorkspace(this.client, { ...spec, askedBy: opts.askedBy ?? 'unknown', ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) });
     if (done.view === 'applied' && done.workspaceId) {
       const limit = await limitNewWorkspaces(this.dir, this.mac, done.machineId); // its spend limit before its first turn: the host cannot set one (§21.9)
       const note = [limit, await githubGapNote(this.client, spec.repo)].filter(Boolean).join(' '); // said before the agent finds out
-      if (opts.prompt) await workspaceOp(this.client, done.workspaceId, 'send', { chatId: 'main', text: opts.prompt, title: spec.title, ...(opts.planMode ? { planMode: true } : {}) }); // the first send, through the outbox
+      if (opts.prompt) await workspaceOp(this.client, done.workspaceId, 'send', { chatId: 'main', text: opts.prompt, title: spec.title, askedBy: opts.askedBy ?? 'unknown', ...(opts.planMode ? { planMode: true } : {}) }); // the first send, through the outbox
       return { ok: true, workspaceId: done.workspaceId, ...(note ? { note } : {}) };
     }
     return { ok: false, reason: done.reason ?? (done.view === 'queued' ? 'Queued; it goes when your cloud host answers.' : 'Refused') };

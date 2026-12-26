@@ -1,3 +1,4 @@
+import { askedCreate, type AskedBy } from '../asked-by.js';
 import type { CloudHarnessId } from '../harnesses.js';
 import { ledgerFind } from '../host-ledger.js';
 import type { Autonomy } from '../../types/thread.js';
@@ -57,7 +58,7 @@ export type PoolConfig = {
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
-export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy };
+export type CreateSpec = { project: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy };
 
 /** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
 type Reservation = PersistedReservation;
@@ -456,7 +457,7 @@ export class WorkspacePoolManager {
   // ── Create (§7, §18.3) ───────────────────────────────────────────────────
 
   private hostOp(kind: string, op: { opId: string; payload: unknown; principal?: string }, _ctx: { at: number }): ReturnType<WorkspaceHooks['hostOp']> {
-    if (kind === 'create') return this.create(op.opId, op.payload as CreateSpec);
+    if (kind === 'create') return this.create(op.opId, askedCreate(op.payload as CreateSpec, op.principal));
     const target = String((op.payload as { workspaceId?: unknown })?.workspaceId ?? '');
     if (kind === 'archive-workspace') return Promise.resolve(requestArchive(this, target));
     if (kind === 'archive-ack') return acknowledgeArchive(this, target, String((op.payload as { hash?: unknown })?.hash ?? ''), String((op as { principal?: unknown }).principal ?? ''));
@@ -477,8 +478,7 @@ export class WorkspacePoolManager {
     if (!spec || typeof spec.project !== 'string' || !spec.project || typeof spec.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$|^$/.test(spec.repo)) {
       return { state: 'refused', outcome: { reason: 'malformed create' } };
     }
-    // The shape takes a PR already; starting from one is S2c's fork (§20), with its own checks.
-    if (spec.pr !== undefined) return { state: 'refused', outcome: { reason: 'Starting a cloud workspace from a PR comes with Fork to cloud (S2c). Use its branch.' } };
+    if (spec.pr !== undefined) return { state: 'refused', outcome: { reason: 'Starting a cloud workspace from a PR comes with Fork to cloud (S2c). Use its branch.' } }; // the shape takes one; that is S2c's (§20)
     // Two requests with one opId share one attempt (pool-create.ts keeps the durable half).
     const inflight = this.inflightCreates.get(opId);
     if (inflight) return inflight;

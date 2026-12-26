@@ -1,6 +1,7 @@
 import { appendMessage, listThreads } from '../../store/thread-store.js';
 import type { Thread } from '../../types/thread.js';
 import type { CloudClient } from '../client/cloud-client.js';
+import { cloudLink } from '../cloud-led.js';
 import { macCloudDir, readMacCloudState } from '../mac-state.js';
 import type { MirroredWorkspace } from './eligibility.js';
 import { MacLead, type LeadTurns, type LeadView, type MacLeadDeps } from './mac-lead.js';
@@ -118,6 +119,9 @@ type Input = {
   changed?: () => void;
 };
 
+/** The chats whose turns run here: one the cloud runs (C2) is not this Mac's to fence or hand over. */
+export const macThreads = () => listThreads().filter((t) => !cloudLink(t.id));
+
 type Slot = { input: Input; handle: MacLeadHandle };
 
 /** One lead per process and cloud directory: a reconnect of the cloud client must not end what is fenced. */
@@ -144,7 +148,7 @@ function slotFor(input: Input): Slot {
       dir: () => slot.input.dir(),
       host: () => readMacCloudState(slot.input.dir()).ownerBound?.entryId ?? null,
       mirrored: () => slot.input.workspaces(),
-      threads: () => listThreads(),
+      threads: () => macThreads(),
       turns,
       startWatchdog: (events) => startWatchdog(events),
       changed: () => slot.input.changed?.(),

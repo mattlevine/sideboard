@@ -1,6 +1,11 @@
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
+import { replayOutbox } from '../../packages/core/src/cloud/client/client-outbox';
+import { phoneReplayDue } from './phone-cloud-chat';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
 import { openSignInAsks } from '../../packages/core/src/cloud/client/sign-in';
+import { answerWorkspaceAsk } from '../../packages/core/src/cloud/client/client-flows';
+import { cloudTurnAsks, type CloudTurnAsk } from '../../packages/core/src/cloud/client/turn-asks';
+import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import type { CloudSignInAsk } from '../../packages/core/src/cloud/sign-in';
 import { answerConsent, answerWriteAsk, openConsentAsks, openWriteAsks, type CloudConsentAsk, type CloudWriteAsk } from '../../packages/core/src/cloud/client/assistants';
 
@@ -31,6 +36,9 @@ export function phoneAskRows(asks: CloudMcpAsk[]): PhoneAskRow[] {
   }));
 }
 
+/** Under the Needs you card of an answer the workspace has not taken. */
+export const ANSWER_WAITING = 'Not sent yet. It goes when the workspace is reachable.';
+
 /** How often the open app catches up on the journal (an Ask waits 10 minutes). */
 export const PHONE_ASK_REFRESH_MS = 5000;
 
@@ -50,17 +58,19 @@ export class PhoneAskFeed {
   private asks: CloudMcpAsk[] = [];
   private assistantAsks: PhoneAssistantAsks = { consents: [], writes: [] };
   private signInAsks: CloudSignInAsk[] = [];
+  private turnAsks: CloudTurnAsk[] = [];
   private readonly listeners = new Set<(asks: CloudMcpAsk[]) => void>();
   private readonly watcher: McpAskWatcher;
   private running = false;
   private connecting: Promise<void> | null = null;
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private resendTimer: ReturnType<typeof setInterval> | null = null;
 
   /** `open` connects this phone's session and resumes it (which catches up), or gives null when the phone is not on a cloud host. */
   constructor(
     private readonly open: () => Promise<CloudClient | null>,
-    everyMs = PHONE_ASK_REFRESH_MS,
+    private readonly everyMs = PHONE_ASK_REFRESH_MS,
     private readonly retry = PHONE_ASK_RETRY,
   ) {
     this.watcher = new McpAskWatcher(() => this.client, () => this.refresh(), everyMs);
@@ -121,6 +131,7 @@ export class PhoneAskFeed {
       }
       this.attempt = 0;
       this.watcher.start();
+      this.resendTimer ??= setInterval(() => void this.resend(), this.everyMs);
     })();
     return this.connecting;
   }
@@ -130,6 +141,8 @@ export class PhoneAskFeed {
     this.running = false;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    if (this.resendTimer) clearInterval(this.resendTimer);
+    this.resendTimer = null;
     this.watcher.stop();
     this.client = null;
   }
@@ -153,6 +166,36 @@ export class PhoneAskFeed {
   /** SL2: the sign-ins the cloud host asks for. The person signs in on the Mac; this phone only says so. */
   signIns(): CloudSignInAsk[] {
     return this.signInAsks;
+  }
+
+  /** C12: what cloud turns ask, and what another device just answered. */
+  turns(): CloudTurnAsk[] {
+    return this.turnAsks;
+  }
+
+  /** The person's answer to a turn, signed with this phone's key. It wakes a stopped workspace. */
+  async answerTurn(ask: CloudTurnAsk, answer: string | TurnAnswer): Promise<{ ok: boolean; message: string }> {
+    const client = this.client;
+    if (!client?.role) return { ok: false, message: 'Your cloud host is not connected.' };
+    try {
+      const done = await answerWorkspaceAsk(client, ask.workspaceId, ask.chatId, ask.ask.askId, answer);
+      if (done.view === 'applied') return { ok: true, message: 'Sent.' };
+      if (done.view === 'queued' || done.view === 'sending') return { ok: false, message: ANSWER_WAITING };
+      return { ok: false, message: `Not sent: ${done.reason ?? done.view}.` };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    } finally {
+      // The row says so only once the journal is caught up.
+      void this.refreshNow();
+    }
+  }
+
+  /** A card with its buttons off must not wait for the app to be reopened: what is due is sent again. */
+  private async resend(): Promise<void> {
+    const client = this.client;
+    if (!client?.role || client.hold || !this.turnAsks.some((t) => t.waiting) || !phoneReplayDue(client.state)) return;
+    await replayOutbox(client).catch(() => undefined);
+    await this.refreshNow();
   }
 
   /** Allow needs the code the person picked to be the browser's; a wrong pick signs nothing. */
@@ -179,14 +222,18 @@ export class PhoneAskFeed {
     const next = this.running ? openMcpAsks(this.client) : [];
     const assistants = this.running ? { consents: openConsentAsks(this.client), writes: openWriteAsks(this.client) } : { consents: [], writes: [] };
     const signIns = this.running ? openSignInAsks(this.client) : [];
+    const turns = this.running ? cloudTurnAsks(this.client) : [];
+    const turnKey = (a: CloudTurnAsk[]) => a.map((t) => `${t.ask.askId}:${t.ask.content ? 1 : 0}:${t.answered ?? ''}:${t.waiting}`).join(',');
     const ids = (a: { askId: string }[]) => a.map((x) => x.askId).join(',');
     const need = (a: CloudSignInAsk[]) => a.map((x) => `${x.askId}:${x.reason}:${x.code ?? ''}`).join(',');
     const same =
+      turnKey(turns) === turnKey(this.turnAsks) &&
       need(signIns) === need(this.signInAsks) &&
       ids(next) === ids(this.asks) && ids(assistants.consents) === ids(this.assistantAsks.consents) && ids(assistants.writes) === ids(this.assistantAsks.writes);
     this.asks = next;
     this.assistantAsks = assistants;
     this.signInAsks = signIns;
+    this.turnAsks = turns;
     if (!same) for (const listener of this.listeners) listener(next);
   }
 }

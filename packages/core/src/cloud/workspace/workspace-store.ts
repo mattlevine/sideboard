@@ -1,3 +1,4 @@
+import type { AskedBy } from '../asked-by.js';
 import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -28,7 +29,7 @@ import type { WorkspaceEvent } from './wire.js';
  * applies the rest. No reader ever sees an answered ask without its receipt.
  */
 
-export type Turn = { turnId: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'killed'; startedAt: number; endedAt?: number; launchId?: string; exitCode?: number | null };
+export type Turn = { turnId: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'killed'; startedAt: number; endedAt?: number; launchId?: string; exitCode?: number | null; sendOpId?: string };
 export type QueuedSend = { opId: string; text: string; at: number };
 export type Chat = {
   chatId: string;
@@ -37,6 +38,8 @@ export type Chat = {
   autoTitle?: boolean;
   state: 'open' | 'archived';
   owner: string | null;
+  /** Who sent its first message (§26.3); absent on a chat from before it was kept. */
+  startedBy?: AskedBy;
   turns: Turn[];
   /** Sends whose turn has not started, by operation: the messages themselves are queued on the thread record. */
   queue: QueuedSend[];
@@ -209,6 +212,11 @@ export class WorkspaceStore {
     writeAtomic(join(this.dir, 'commit.wal'), JSON.stringify(record));
     this.apply(record);
     return out;
+  }
+
+  /** A receipt saved with the next commit, beside the committing operation's own. */
+  putReceipt(receipt: WsReceipt): void {
+    this.receipts[receipt.opId] = receipt;
   }
 
   ask(askId: string): WorkspaceAsk | null {

@@ -24,6 +24,32 @@ export async function quietGit(cwd: string, args: string[], input?: string, env?
 
 const nulEnded = (paths: string[]) => paths.map((p) => `${p}\0`).join('');
 
+/** The configured filters that have a setting whose key matches. */
+export async function filterNames(cwd: string, pattern = '^filter\\.'): Promise<string[]> {
+  const keys = (await quietGit(cwd, ['config', '--name-only', '-z', '--get-regexp', pattern])).out.split('\0');
+  return [...new Set(keys.flatMap((k) => (k.lastIndexOf('.') > 6 ? [k.slice(7, k.lastIndexOf('.'))] : [])))];
+}
+
+/**
+ * Every filter the person has configured (LFS included) switched off, for the
+ * commands that write the branch's files: a smudge command can be a script in
+ * the checkout, which by then is the branch's. An LFS file arrives as its pointer.
+ * `keep` names filters left on.
+ */
+export async function filtersOff(cwd: string, keep: string[] = []): Promise<Record<string, string>> {
+  const names = await filterNames(cwd);
+  // Through the environment, not `-c`: a driver's name may hold any character.
+  const env: Record<string, string> = {};
+  let n = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  for (const name of names.filter((name) => !keep.includes(name))) {
+    for (const [key, value] of [['smudge', ''], ['clean', ''], ['process', ''], ['required', 'false']] as const) {
+      env[`GIT_CONFIG_KEY_${n}`] = `filter.${name}.${key}`;
+      env[`GIT_CONFIG_VALUE_${n++}`] = value;
+    }
+  }
+  return Object.keys(env).length ? { ...env, GIT_CONFIG_COUNT: String(n) } : {};
+}
+
 /** A linked worktree's own git folder, read without running git; null for a main checkout. */
 function linkedGitDir(worktree: string): string | null {
   try {
@@ -82,6 +108,22 @@ async function stillHeld(gitDir: string, removed: string[]): Promise<string[] | 
   if (!listed.ok) return null;
   const tracked = new Set(listed.out.split('\0'));
   return removed.filter((p) => !tracked.has(p) && lstatSync(join(worktree, p), { throwIfNoEntry: false }) !== undefined);
+}
+
+/** The files a workspace holds now: still marked, or deleted by the branch and still here. */
+export async function heldNow(worktree: string): Promise<string[]> {
+  const gitDir = linkedGitDir(worktree);
+  if (!gitDir) return [];
+  const { kept, removed } = readRecord(gitDir);
+  let marked: string[] = [];
+  if (kept.length) {
+    const listed = await quietGit(worktree, ['--literal-pathspecs', 'ls-files', '-v', '-z', '--', ...kept]);
+    if (!listed.ok) throw new Error('Git could not list the files this workspace holds');
+    marked = listed.out.split('\0').filter((l) => l.startsWith('S ')).map((l) => l.slice(2));
+  }
+  const untracked = removed.length ? await stillHeld(gitDir, removed) : [];
+  if (!untracked) throw new Error('Git could not list the files this workspace holds');
+  return [...marked, ...untracked];
 }
 
 /** Replace Sideboard's lines in the shared `info/exclude` with `paths`. */

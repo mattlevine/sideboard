@@ -4370,6 +4370,37 @@ mark.chat-search-hit.chat-search-current {
   object-fit: contain;
 }
 
+/* A chat the cloud runs: where its turn is, and this Mac's copy of the workspace. */
+.cloud-chat-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.cloud-chat-status.send.failed {
+  color: var(--text-secondary);
+}
+
+.cloud-chat-status-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cloud-chat-status.running {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.cloud-chat-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: activity-breathe 1.6s ease-in-out infinite;
+}
+
 /* Last agent error: a tinted note in normal text, not a block of red. */
 .chat-error {
   display: flex;

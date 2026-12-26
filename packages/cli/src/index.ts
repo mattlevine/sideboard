@@ -38,6 +38,7 @@ import {
   type AcpHarnessId,
   type AgentKind,
 } from '@sideboard-ai/core';
+import { refuseInAgentShell } from './agent-shell-guard.js';
 import { registerHistoryCommand } from './history-command.js';
 import { registerReplayCommand } from './replay-command.js';
 import { registerCloudCommand } from './cloud-command.js';
@@ -119,7 +120,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const program = new Command();
+  const program = new Command().hook('preAction', refuseInAgentShell);
   program
     .name('sideboard')
     .description("Your agent threads aren't trapped anywhere.")

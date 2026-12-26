@@ -159,6 +159,7 @@ import {
   EMPTY_THREAD_MESSAGES,
 } from '../lib/chat-search';
 import { largePasteBufferFromEvent } from '../lib/paste-attachment';
+import { CLOUD_NO_ATTACHMENTS, CloudChatStatus, useCloudChat } from './CloudChatStatus';
 import { isGlobalThread, isOrchestratorThread } from '../lib/global-workspace';
 import { workspaceChromeLabels } from '../lib/workspace-chrome';
 import {
@@ -212,7 +213,7 @@ function isRedundantLastError(thread: Thread): boolean {
   if (thread.status === 'running' || thread.status === 'queued') return true;
   // Auto setup after create belongs in the Setup panel, not a red empty tab.
   if (isSetupLastError(err) && thread.messages.length === 0) return true;
-  const lastAgent = [...thread.messages].reverse().find((m) => m.role === 'agent');
+  const lastAgent = [...thread.messages].reverse().find((m) => m.role === 'agent' && !m.origin);
   const body = lastAgent?.text?.trim() ?? '';
   if (!body) return false;
   const lower = body.toLowerCase();
@@ -1146,6 +1147,7 @@ export function ThreadPanel({
   // A pending send or a queued follow-up is not the agent thinking. An empty
   // row after Stop stays hidden, but live text and tool parts stay until the
   // stopped turn commits them.
+  const cloud = useCloudChat(thread.id, thread.updatedAt, thread.status);
   const showStreaming = shouldShowStreamingTurn({
     status: thread.status,
     liveOutput,
@@ -1193,7 +1195,7 @@ export function ThreadPanel({
 
   const lastAgentMessageIndex = useMemo(() => {
     for (let i = thread.messages.length - 1; i >= 0; i--) {
-      if (thread.messages[i]!.role === 'agent') return i;
+      if (thread.messages[i]!.role === 'agent' && !thread.messages[i]!.origin) return i;
     }
     return -1;
   }, [thread.messages]);
@@ -1654,7 +1656,12 @@ export function ThreadPanel({
     if (extra.length === 0) return;
     const latest = await window.sideboard.getThread(thread.id);
     const next = [...(latest?.attachments ?? thread.attachments ?? []), ...extra];
-    await window.sideboard.setAttachments(thread.id, next);
+    try {
+      await window.sideboard.setAttachments(thread.id, next);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : String(err)); // a cloud chat takes none
+      return;
+    }
     onRefresh();
     setComposerFocused(true);
   }
@@ -1667,6 +1674,7 @@ export function ThreadPanel({
 
   async function addAttachmentsFromPicker() {
     setPlusOpen(false);
+    if (cloud) return window.alert(CLOUD_NO_ATTACHMENTS);
     const files = await window.sideboard.pickFiles(thread.id);
     await appendAttachments(files);
   }
@@ -2059,7 +2067,7 @@ export function ThreadPanel({
     let freshSig = '';
     for (let i = thread.messages.length - 1; i >= 0; i--) {
       const m = thread.messages[i];
-      if (m?.role !== 'agent') continue;
+      if (m?.role !== 'agent' || m.origin) continue;
       const sig = showPlanOpenSignature(m.parts);
       if (sig && sig !== showPlanSigRef.current) {
         freshOpening = turnOpeningPanes(m, i).filter(allowed);
@@ -2083,7 +2091,7 @@ export function ThreadPanel({
       if (!next || next.tabs.length === 0) return next;
       for (let i = thread.messages.length - 1; i >= 0; i--) {
         const m = thread.messages[i];
-        if (m?.role !== 'agent') continue;
+        if (m?.role !== 'agent' || m.origin) continue;
         const candidate = latestRightPaneContent(m.text, m.parts, `msg-${i}`);
         if (!candidate) {
           return next !== prev ? rememberRightPaneSession(thread.id, next) : next;
@@ -2522,6 +2530,7 @@ export function ThreadPanel({
             liveHasPresentPlan={liveHasPresentPlan}
             handlersRef={chatHandlersRef}
           />
+          <CloudChatStatus threadId={thread.id} cloud={cloud} status={thread.status} />
           {showPlanCard && presentedPlan && (
             <div className="msg agent plan-at-end">
               <PlanApprovalCard
@@ -2832,6 +2841,8 @@ export function ThreadPanel({
                 }, 150);
               }}
               onPaste={(e) => {
+                // A cloud chat takes no files: long text stays in the box, and an image is refused, not dropped.
+                if (cloud && e.clipboardData.getData('text/plain')) return;
                 const buf = largePasteBufferFromEvent(e, attachments);
                 if (!buf) return;
                 void (async () => {

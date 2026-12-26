@@ -1,3 +1,4 @@
+import type { AskedBy } from '../asked-by.js';
 import { signOwnerBound, type LogEntry } from '../revocation-log.js';
 import type { Autonomy } from '../../types/thread.js';
 import { sha256B64url, utf8 } from '../encoding.js';
@@ -313,22 +314,23 @@ export async function workspaceOp(
 }
 
 /**
- * Stop a cloud turn from the phone (§25.7). Not saved: a Stop the machine
- * never got is dropped, since a stopped machine has nothing running and one
- * arriving later would be for another turn. `unreachable` carries why.
+ * Stop a cloud turn from the phone or the Mac (§25.7, §26.5). Not saved: the
+ * caller decides whether to ask again. `unreachable` carries why. `about`: the
+ * person's messages this Stop is also about (workspace/stop-op.ts).
  */
 export async function stopCloudTurn(
   client: CloudClient,
   workspaceId: string,
   chatId: string,
   turnId: string,
-  opts: { timeoutMs?: number } = {},
-): Promise<{ view: 'applied' | 'refused' | 'unreachable'; reason?: string }> {
+  opts: { timeoutMs?: number; about?: { sends: string[]; cancel: string[] } } = {},
+): Promise<{ view: 'applied' | 'refused' | 'unreachable'; reason?: string; outcome?: Record<string, unknown> }> {
   if (client.restricted) throw new RestrictedError();
-  const item = unsavedOp(client, 'stop', { chatId, turnId, wake: false }, { target: `workspace:${workspaceId}` });
+  // A stopped machine is not woken for a Stop, except for a message that may be on its way to it.
+  const item = unsavedOp(client, 'stop', { chatId, turnId, ...(opts.about ?? {}), ...(opts.about?.cancel.length ? {} : { wake: false }) }, { target: `workspace:${workspaceId}` });
   try {
     const done = await sendOp(client, item, opts.timeoutMs ?? 40_000);
-    return done.view === 'applied' ? { view: 'applied' } : { view: 'refused', reason: done.note ?? done.view };
+    return done.view === 'applied' ? { view: 'applied', ...(done.outcome ? { outcome: done.outcome } : {}) } : { view: 'refused', reason: done.note ?? done.view };
   } catch (err) {
     if (err instanceof QueuedError) return { view: 'unreachable', reason: err.reason };
     throw err;
@@ -336,7 +338,7 @@ export async function stopCloudTurn(
 }
 
 /** What a cloud workspace starts from (§7). S2c's fork adds `pr`; the shape takes it already. */
-export type CloudWorkspaceSpec = { project: string; repo: string; branch: string; title: string; harness: CloudHarnessId; size?: 'medium' | 'large'; pr?: number; autonomy?: Autonomy };
+export type CloudWorkspaceSpec = { project: string; repo: string; branch: string; title: string; harness: CloudHarnessId; size?: 'medium' | 'large'; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy };
 
 /**
  * Create a cloud workspace (§18.3: the cloud host owns `create`). Made
@@ -458,7 +460,7 @@ export async function keepArchiveCopy(
  * the workspace takes no other. `answer` is a tapped choice or typed text, or
  * a whole answer for several questions or a note.
  */
-export async function answerWorkspaceAsk(client: CloudClient, workspaceId: string, chatId: string, askId: string, answer: string | TurnAnswer): ReturnType<typeof workspaceOp> {
+export async function answerWorkspaceAsk(client: CloudClient, workspaceId: string, chatId: string, askId: string, answer: string | TurnAnswer, opts: { opId?: string } = {}): ReturnType<typeof workspaceOp> {
   const payload = await signedAnswer(client, workspaceId, chatId, askId, answer);
-  return workspaceOp(client, workspaceId, 'answer', payload);
+  return workspaceOp(client, workspaceId, 'answer', payload, opts);
 }

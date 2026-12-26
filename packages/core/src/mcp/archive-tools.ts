@@ -6,6 +6,8 @@ import { searchChats } from '../store/search-chats.js';
 import { threadsSharingWorktree } from '../threads/chat-tabs.js';
 import { mcpArchiveBlockedReason } from './archive-guard.js';
 import { mcpJson } from './issue-list.js';
+import { hiddenFromAgents } from '../cloud/cloud-led.js';
+import { sideboardMcpProfile } from './profile.js';
 
 /** Settings → History tools: list, search transcripts, archive, and restore. */
 export function registerArchiveTools(server: McpServer, orch: Orchestrator): void {
@@ -48,7 +50,8 @@ export function registerArchiveTools(server: McpServer, orch: Orchestrator): voi
         .optional()
         .describe('Default 20, max 50'),
     },
-    async ({ query, limit }) => mcpJson(searchChats(orch.getThreads(true), { query, limit })),
+    // A snippet is the chat's text: an agent gets none from one it may not read (§26.3).
+    async ({ query, limit }) => mcpJson(searchChats(orch.getThreads(true).filter((t) => sideboardMcpProfile() === 'external' || !hiddenFromAgents(t.id)), { query, limit })),
   );
 
   server.tool(

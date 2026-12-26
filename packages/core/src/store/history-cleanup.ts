@@ -1,3 +1,4 @@
+import { dropSavedCopies } from '../git/worktree-leftovers.js';
 import type { Thread } from '../types/thread.js';
 import {
   autoCleanupHistoryEnabled,
@@ -92,6 +93,7 @@ export function cleanupArchivedHistory(
     try {
       deleteThreadRecord(id);
       purged.push(id);
+      void dropSavedCopies(thread).catch(() => undefined);
     } catch {
       // Leave the row for the next pass.
     }

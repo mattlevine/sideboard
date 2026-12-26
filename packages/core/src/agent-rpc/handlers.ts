@@ -1,3 +1,5 @@
+import { HIDDEN_FROM_AGENTS, hiddenFromAgents } from '../cloud/cloud-led.js';
+import { findThreadByRef } from '../store/thread-store.js';
 import { adoptCloudChat, listCloudChats } from '../cloud/cloud-adopt.js';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
@@ -15,6 +17,7 @@ import { waitInboxReady, type WaitReports } from '../orchestrator/wait-inbox.js'
 import { resolveFileRefContent } from '../util/file-ref-node.js';
 import { handlePermissionAsk } from './permission-handler.js';
 import { createWorkspaceInCloud } from '../cloud/cloud-create.js';
+import { askedByAgent } from '../cloud/cloud-asker.js';
 import { cloudGithubSetup } from '../cloud/cloud-github-setup.js';
 import {
   holdElapsedJobResult,
@@ -165,7 +168,8 @@ export async function handlePresentArtifact(
   if (rec.needs_decision === true) {
     const threadId =
       str(rec.threadId).trim() || _ctx.threadId?.trim() || undefined;
-    stampPresentedDecision(threadId, 'artifact', {
+    // Never written onto a chat agents may not touch (§26.3).
+    stampPresentedDecision(threadId && hiddenFromAgents(threadId) ? undefined : threadId, 'artifact', {
       needs_decision: true,
       title,
       type,
@@ -265,6 +269,9 @@ export async function handleTurnWait(
   const rec = asRecord(params);
   const ref = str(rec.ref).trim();
   if (!ref) throw invalidParams('ref is required');
+  const named = findThreadByRef(ref);
+  // §26.3: agent RPC callers are agents.
+  if (named && hiddenFromAgents(named.id)) throw invalidParams(HIDDEN_FROM_AGENTS);
   const requested =
     typeof rec.timeoutMs === 'number' && Number.isFinite(rec.timeoutMs)
       ? rec.timeoutMs
@@ -309,7 +316,10 @@ export function createAgentRpcDispatcher(): Record<string, AgentRpcHandler> {
     'turn.wait': handleTurnWait,
     'permission.ask': handlePermissionAsk,
     // §9.4: the Lead's create_workspace host:"cloud"; the desktop's cloud client does it, once a host is approved.
-    'cloud.createWorkspace': (params) => createWorkspaceInCloud(params),
+    'cloud.createWorkspace': (params) => {
+      const { asker, ...spec } = asRecord(params);
+      return createWorkspaceInCloud(spec, { askedBy: askedByAgent(asker) });
+    },
     // S3b (§17.3): the Lead's adopt_chat, a compare-and-set on the cloud workspace host.
     'cloud.adoptChat': (params) => adoptCloudChat(params),
     'cloud.chats': async () => listCloudChats(),
