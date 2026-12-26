@@ -2,7 +2,6 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { execa } from 'execa';
 import { ensureAgentPath } from '../agents/path.js';
-import { HELD_EXCLUDE } from '../git/held-files.js';
 import { mgit, isSha, type GitCtx } from './git.js';
 import { copiedCoreKeys, type StoreInit } from './store.js';
 import { CARRIED_STATE_FILES, UNSUPPORTED_STATE } from './state-files.js';
@@ -70,10 +69,7 @@ export async function storeInitFor(co: Checkout, extraExclude = ''): Promise<Sto
   }
   // The person's own global ignore file is data too: read it, never run its config.
   const global = await globalExcludes(co.path);
-  // What this worktree alone ignores (files kept back from a cloud branch).
-  const own = join(co.gitDir, HELD_EXCLUDE);
-  const worktreeExclude = existsSync(own) ? readFileSync(own, 'utf8') : '';
-  return { exclude: [localExclude, global, worktreeExclude, extraExclude].filter(Boolean).join('\n') + '\n', core };
+  return { exclude: [localExclude, global, extraExclude].filter(Boolean).join('\n') + '\n', core };
 }
 
 async function globalExcludes(cwd: string): Promise<string> {
