@@ -15,6 +15,7 @@ import type { CloudClient } from './client/cloud-client.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { MacQueue } from './mac-queue.js';
+import { MacCloudRepo } from './mac-repo.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
 import { leftOutLine } from './env-files/wire.js';
 import { readEnvSent } from './mac-mirror-env.js';
@@ -162,6 +163,8 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
   let unwatch: (() => void) | null = null;
   return {
     queue,
+    /** C5: notes a cloud agent left for this Mac, and Run setup again (mac-repo.ts). */
+    repo: new MacCloudRepo({ dir, client, changed }),
     pass: () => {
       unwatch ??= watchLeftChats(mirror);
       // C10: what the person left while this Mac was away. An older host refuses the question; the next pass asks again.

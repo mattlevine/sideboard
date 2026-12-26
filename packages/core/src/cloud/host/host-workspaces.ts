@@ -47,7 +47,7 @@ export type WorkspaceDeps = {
   leaseIssued?: (machineId: string, untilMs: number) => void; // Sprites (§21.9): renew the platform's hold with each lease, never a withheld one
 };
 
-const EVENT_KINDS = new Set<WorkspaceEvent['kind']>(['row', 'turn', 'ask', 'ask-resolved', 'pr', 'plan', 'owner', 'send', 'archived']);
+const EVENT_KINDS = new Set<WorkspaceEvent['kind']>(['row', 'turn', 'ask', 'ask-resolved', 'pr', 'plan', 'owner', 'send', 'archived', 'note']);
 const MAX_EVENT_BODY = 4096;
 
 type Pending = { machineId: string; resolve: (msg: Record<string, unknown>) => void; timer: NodeJS.Timeout };
@@ -227,12 +227,14 @@ export class HostWorkspaces {
         if (msg.stackProtocol !== STACK_PROTOCOL) {
           this.refuse(conn, 'stack protocol mismatch', { theirs: Number(msg.stackProtocol) || 0 });
           conn.send({ type: 'error', message: 'stack protocol mismatch; upgrade' });
+          if (!this.rows[m.workspaceId]?.upgrade) this.journalRow(m.workspaceId, { upgrade: true });
           conn.close('protocol');
           return;
         }
         if (msg.workspaceId !== m.workspaceId) this.refuse(conn, 'hello names another workspace', { asked: String(msg.workspaceId).slice(0, 80) });
         const marker = msg.taintMarker === 'present' || msg.taintMarker === 'absent' ? msg.taintMarker : 'unreadable';
         this.markers.set(m.machineId, marker);
+        if (this.rows[m.workspaceId]?.upgrade) this.journalRow(m.workspaceId, { upgrade: false });
         host.machines.update(m.workspaceId, { taintMarker: marker, state: 'started' });
         // A volume once tainted stays tainted: a later boot that reports no marker is audited and treated as tainted (§7).
         if (marker !== 'present' && ledgerTainted(host, host.machines.byWorkspace(m.workspaceId)!)) {
@@ -253,7 +255,7 @@ export class HostWorkspaces {
       }
       case 'ready': {
         host.machines.update(m.workspaceId, { state: 'started', lastActivity: host.now() });
-        void this.read(m.workspaceId, 'row').then((body) => body && Array.isArray(body.chats) && this.live.set(m.workspaceId, { chats: body.chats, asks: Array.isArray(body.asks) ? body.asks : [] } as LiveState));
+        void this.read(m.workspaceId, 'row').then((body) => body && Array.isArray(body.chats) && this.live.set(m.workspaceId, { chats: body.chats, asks: Array.isArray(body.asks) ? body.asks : [], notes: Array.isArray(body.notes) ? body.notes : [] } as LiveState));
         for (const fn of this.ready.get(m.workspaceId)?.splice(0) ?? []) fn();
         return;
       }
@@ -420,7 +422,8 @@ export class HostWorkspaces {
   async confirmIdle(workspaceId: string): Promise<boolean> {
     const body = await this.read(workspaceId, 'row');
     const chats = Array.isArray(body?.chats) ? (body!.chats as { turn: { state: string } | null; queued: number; parked?: boolean }[]) : null;
-    if (!chats) return false;
+    // C5: setup runs outside any turn.
+    if (!chats || body!.setupRunning === true) return false;
     // A queue parked by a Stop waits for the next send, on the volume: it does not keep the machine up.
     return chats.every((c) => c.turn?.state !== 'running' && !(c.queued > 0 && !c.parked));
   }

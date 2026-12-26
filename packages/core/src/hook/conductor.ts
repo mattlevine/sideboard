@@ -19,6 +19,7 @@ import {
   loadConductorSettings,
   loadRepoSettings,
   loadWorkspaceSettings,
+  runsOn,
   settingsSourceLabel,
   workspaceSettingsSourceLabel,
   type RepoSettings,
@@ -455,9 +456,10 @@ export async function runSetupScript(
   repoPath: string,
   worktreePath: string,
   onLine?: (line: string) => void,
-  opts?: { signal?: AbortSignal; defaultBranch?: string },
+  opts?: { signal?: AbortSignal; defaultBranch?: string; command?: string },
 ): Promise<SetupRunResult> {
-  const settings = loadWorkspaceSettings(worktreePath, repoPath);
+  // `command`: run exactly this, whatever the worktree's settings say.
+  const settings = opts?.command ? { setup: opts.command } : loadWorkspaceSettings(worktreePath, repoPath);
   if (!settings?.setup) return { ran: false, exitCode: null, source: null };
 
   const source = workspaceSettingsSourceLabel(worktreePath, repoPath);
@@ -515,7 +517,7 @@ export async function runWorkspaceSetup(
   repoPath: string,
   worktreePath: string,
   onLine?: (line: string) => void,
-  opts?: { signal?: AbortSignal; defaultBranch?: string },
+  opts?: { signal?: AbortSignal; defaultBranch?: string; command?: string },
 ): Promise<SetupRunResult> {
   await ensureWorktreeSideboardIgnored(worktreePath);
   const review = ensureReviewGuidelinesFile(worktreePath, repoPath);
@@ -555,10 +557,7 @@ export function listRunScripts(
 ): RunScript[] {
   const settings = loadWorkspaceSettings(worktreePath, repoPath);
   if (!settings?.runScripts.length) return [];
-  return settings.runScripts.filter((s) => {
-    if (!s.availableIn?.length) return true;
-    return s.availableIn.includes('local');
-  });
+  return settings.runScripts.filter((s) => runsOn(s, 'local'));
 }
 
 export function getDefaultRunScript(
@@ -610,9 +609,9 @@ export async function startDevServer(
   repoPath: string,
   worktreePath: string,
   onLine?: (line: string) => void,
-  opts?: { scriptName?: string; defaultBranch?: string; preferredPorts?: number[] },
+  opts?: { scriptName?: string; defaultBranch?: string; preferredPorts?: number[]; pinned?: RunScript },
 ): Promise<DevServerHandle | null> {
-  const script = getRunScript(worktreePath, repoPath, opts?.scriptName);
+  const script = opts?.pinned ?? getRunScript(worktreePath, repoPath, opts?.scriptName);
   if (!script) return null;
 
   // Reuse this worktree's last SIDEBOARD_PORT range so Stop / Start stays put.

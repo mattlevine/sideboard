@@ -1,210 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { parse as parseToml } from 'smol-toml';
 import { findConventionSetup } from './convention-setup.js';
 import { hasCursorWorktreeSetup } from './cursor-worktrees.js';
-import { parseDevPreview, type DevPreview } from './dev-preview.js';
+import { parseSettingsText, type ParsedSettings, type RepoSettings, type RunScript } from './settings-parse.js';
 
-export type RunMode = 'concurrent' | 'nonconcurrent';
-
-export interface RunScript {
-  name: string;
-  command: string;
-  default?: boolean;
-  /** Lucide-style icon name (Conductor-compatible). */
-  icon?: string;
-  /** Where the script is available: local, cloud, or both. */
-  availableIn?: Array<'local' | 'cloud'>;
-  /**
-   * How agents should use the allocated port. `window` = Electron (native
-   * window is the app). Omit to infer from the command / package.json.
-   */
-  preview?: DevPreview;
-}
-
-export interface RepoSettings {
-  /** Which file family was loaded */
-  source: 'sideboard' | 'conductor';
-  setup?: string;
-  /** Script run before archive/purge tears down the worktree. */
-  archive?: string;
-  /** concurrent = multiple workspaces may run scripts; nonconcurrent = one at a time. */
-  runMode: RunMode;
-  filesToCopy?: string[];
-  /** Glob patterns from settings (Conductor file_include_globs). */
-  fileIncludeGlobs?: string[];
-  runScripts: RunScript[];
-  /** Optional override for worktree root (supports ~) */
-  worktreesRoot?: string;
-  /**
-   * Gitignored directories symlinked from the primary checkout into each
-   * new worktree (for example `node_modules`). Off unless a repo opts in.
-   */
-  sharedDirectories?: string[];
-  editor?: string;
-  /** Conductor-compatible agent prompt overrides from `[prompts]`. */
-  prompts?: {
-    renameBranch?: string;
-    createPr?: string;
-    general?: string;
-    resolveMergeConflicts?: string;
-  };
-}
-
-/** Parsed file before defaults / merge finalization. */
-interface ParsedSettings {
-  source: 'sideboard' | 'conductor';
-  setup?: string;
-  archive?: string;
-  /** Only set when `scripts.run_mode` is present in the file. */
-  runMode?: RunMode;
-  filesToCopy?: string[];
-  fileIncludeGlobs?: string[];
-  runScripts: RunScript[];
-  worktreesRoot?: string;
-  sharedDirectories?: string[];
-  editor?: string;
-  prompts?: RepoSettings['prompts'];
-}
-
-function expandHome(path: string): string {
-  if (path.startsWith('~/') || path === '~') {
-    return join(homedir(), path.slice(2));
-  }
-  return path;
-}
-
-function parseAvailableIn(raw: unknown): Array<'local' | 'cloud'> | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const out: Array<'local' | 'cloud'> = [];
-  for (const item of raw) {
-    if (item === 'local' || item === 'cloud') out.push(item);
-  }
-  return out.length ? out : undefined;
-}
+export { runsOn, type RepoSettings, type RunMode, type RunScript, type RunSide } from './settings-parse.js';
 
 function parseSettingsFile(
   path: string,
   source: 'sideboard' | 'conductor',
 ): ParsedSettings | null {
   if (!existsSync(path)) return null;
-  const raw = readFileSync(path, 'utf8');
-  const data = parseToml(raw) as Record<string, unknown>;
-
-  const scripts = (data.scripts ?? {}) as Record<string, unknown>;
-  const setup = typeof scripts.setup === 'string' ? scripts.setup : undefined;
-  const archive = typeof scripts.archive === 'string' ? scripts.archive : undefined;
-  const runMode: RunMode | undefined =
-    'run_mode' in scripts
-      ? scripts.run_mode === 'nonconcurrent'
-        ? 'nonconcurrent'
-        : 'concurrent'
-      : undefined;
-
-  const filesToCopy: string[] = [];
-  const files = data.files as { copy?: string[] } | undefined;
-  if (Array.isArray(files?.copy)) {
-    filesToCopy.push(...files.copy.map(String));
-  }
-  const copySection = data['files-to-copy'] as { paths?: string[] } | undefined;
-  if (Array.isArray(copySection?.paths)) {
-    filesToCopy.push(...copySection.paths.map(String));
-  }
-
-  const worktree = data.worktree as { shared_directories?: unknown } | undefined;
-  const sharedDirectories = Array.isArray(worktree?.shared_directories)
-    ? worktree.shared_directories.map(String).map((item) => item.trim()).filter(Boolean)
-    : [];
-
-  const fileIncludeGlobs: string[] = [];
-  if (Array.isArray(data.file_include_globs)) {
-    fileIncludeGlobs.push(...data.file_include_globs.map(String));
-  }
-  const filesGlobs = files as { include?: string[]; include_globs?: string[] } | undefined;
-  if (Array.isArray(filesGlobs?.include)) {
-    fileIncludeGlobs.push(...filesGlobs.include.map(String));
-  }
-  if (Array.isArray(filesGlobs?.include_globs)) {
-    fileIncludeGlobs.push(...filesGlobs.include_globs.map(String));
-  }
-
-  const runScripts: RunScript[] = [];
-  const run = scripts.run as
-    | string
-    | Record<
-        string,
-        {
-          command?: string;
-          default?: boolean;
-          icon?: string;
-          available_in?: unknown;
-          preview?: unknown;
-        }
-      >
-    | undefined;
-
-  // Legacy single-string scripts.run
-  if (typeof run === 'string' && run.trim()) {
-    runScripts.push({ name: 'dev', command: run, default: true });
-  } else if (run && typeof run === 'object') {
-    for (const [name, value] of Object.entries(run)) {
-      if (value && typeof value.command === 'string') {
-        runScripts.push({
-          name,
-          command: value.command,
-          default: Boolean(value.default),
-          icon: typeof value.icon === 'string' ? value.icon : undefined,
-          availableIn: parseAvailableIn(value.available_in),
-          preview: parseDevPreview(value.preview),
-        });
-      }
-    }
-  }
-
-  const worktrees = data.worktrees as { root?: string } | undefined;
-  const worktreesRoot =
-    typeof worktrees?.root === 'string' ? expandHome(worktrees.root) : undefined;
-
-  const editor =
-    typeof (data as { editor?: string }).editor === 'string'
-      ? String((data as { editor: string }).editor)
-      : undefined;
-
-  const promptsRaw = (data.prompts ?? {}) as Record<string, unknown>;
-  const prompts = {
-    renameBranch:
-      typeof promptsRaw.rename_branch === 'string'
-        ? promptsRaw.rename_branch
-        : undefined,
-    createPr:
-      typeof promptsRaw.create_pr === 'string' ? promptsRaw.create_pr : undefined,
-    general: typeof promptsRaw.general === 'string' ? promptsRaw.general : undefined,
-    resolveMergeConflicts:
-      typeof promptsRaw.resolve_merge_conflicts === 'string'
-        ? promptsRaw.resolve_merge_conflicts
-        : undefined,
-  };
-  const hasPrompts = Boolean(
-    prompts.renameBranch ||
-      prompts.createPr ||
-      prompts.general ||
-      prompts.resolveMergeConflicts,
-  );
-
-  return {
-    source,
-    setup,
-    archive,
-    runMode,
-    filesToCopy: filesToCopy.length ? filesToCopy : undefined,
-    fileIncludeGlobs: fileIncludeGlobs.length ? fileIncludeGlobs : undefined,
-    runScripts,
-    worktreesRoot,
-    sharedDirectories: sharedDirectories.length ? sharedDirectories : undefined,
-    editor,
-    prompts: hasPrompts ? prompts : undefined,
-  };
+  return parseSettingsText(readFileSync(path, 'utf8'), source);
 }
 
 function mergeRunScripts(base: RunScript[], overlay: RunScript[]): RunScript[] {
@@ -242,6 +49,8 @@ function mergeSettings(
   return {
     source: overlay.source,
     setup: overlay.setup ?? base.setup,
+    setupCloud: overlay.setupCloud ?? base.setupCloud,
+    macOnly: overlay.macOnly ?? base.macOnly,
     archive: overlay.archive ?? base.archive,
     runMode: overlay.runMode ?? base.runMode,
     filesToCopy: overlay.filesToCopy ?? base.filesToCopy,

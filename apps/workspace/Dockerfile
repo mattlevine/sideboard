@@ -57,6 +57,8 @@ RUN npm install -g "npm@${NPM_VERSION}" \
  && rm "tar-${NPM_TAR_VERSION}.tgz" && npm cache clean --force
 RUN if [ "$HARNESSES" = "1" ]; then npm install -g --omit=dev "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" "opencode-ai@${OPENCODE_VERSION}" "@github/copilot@${COPILOT_VERSION}" "@brightsy/cli@${BRIGHTSY_VERSION}" "@cursor/sdk@${CURSOR_SDK_VERSION}" && npm cache clean --force; fi
 COPY --from=build /out /app
+# A repo's setup script runs here, and many call pnpm or yarn: corepack's shims fetch the version the repo pins.
+RUN corepack enable
 WORKDIR /app
 VOLUME ["/work"]
 # tini is PID 1 and reaps orphans (a killed harness's children); the supervisor runs as root on purpose:
