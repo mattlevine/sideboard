@@ -11042,6 +11042,16 @@ button.linkish:hover {
   user-select: text;
 }
 
+.mcp-context-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 4px;
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
 .external-link-url strong {
   color: var(--text);
 }

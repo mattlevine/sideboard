@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { AgentKind, MessagePart } from '@sideboard-ai/core';
 import { resolvedTheme, useResolvedTheme } from '../lib/app-theme';
 import { cardWasClicked, requestChatMessage, requestExternalLink } from '../lib/frame-confirm';
+import { CardContextOffer, type CardContext } from './CardContextOffer';
 import { isVisibleMcpAppPart } from '../lib/turn-phases';
 import {
   agentTextToCallToolResult,
   frameAsker,
+  shownMessageText,
   embeddedMcpUiFromText,
   fitMcpAppHeight,
   guestBridgeEffects,
@@ -120,6 +122,7 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [height, setHeight] = useState(280);
+  const [context, setContext] = useState<CardContext | null>(null);
   const viewRef = useRef<McpUiView | null>(null);
 
   const resultRef = useRef(result);
@@ -184,14 +187,14 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
             post(sent ? rpcResult(effect.id, {}) : rpcError(effect.id, 'Message sending denied')),
           );
         } else if (effect.type === 'update-context') {
-          if (!threadId) {
+          const text = shownMessageText(effect.text);
+          if (!threadId || !text) {
             post(rpcError(effect.id, 'Context update denied'));
             continue;
           }
-          void window.sideboard.mcpUiUpdateModelContext(threadId, effect.text).then(
-            () => post(rpcResult(effect.id, {})),
-            () => post(rpcError(effect.id, 'Context update denied')),
-          );
+          // Only held here: the person adds it, or it goes nowhere. A card cannot wait on that.
+          setContext((prev) => ({ text, revision: (prev?.revision ?? 0) + 1 }));
+          post(rpcResult(effect.id, {}));
         } else if (effect.type === 'call-tool' || effect.type === 'read-resource') {
           const server = viewRef.current?.server;
           if (!server) {
@@ -248,14 +251,22 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
 
   if (!url) return null;
   return (
-    <iframe
-      ref={iframeRef}
-      className="mcp-app-frame"
-      title={toolName}
-      sandbox="allow-scripts allow-forms allow-same-origin"
-      style={{ height: height + FRAME_BORDER_Y }}
-      src={url}
-    />
+    <>
+      {/* Above the card, where the card's own height cannot move it. */}
+      <CardContextOffer
+        from={frameAsker('app card', toolName)}
+        context={context}
+        add={(text) => window.sideboard.mcpUiUpdateModelContext(threadId!, text)}
+      />
+      <iframe
+        ref={iframeRef}
+        className="mcp-app-frame"
+        title={toolName}
+        sandbox="allow-scripts allow-forms allow-same-origin"
+        style={{ height: height + FRAME_BORDER_Y }}
+        src={url}
+      />
+    </>
   );
 }
 

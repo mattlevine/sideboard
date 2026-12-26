@@ -35,6 +35,19 @@ export function requestChatMessage(
 }
 
 /**
+ * The person pressed Review on a card's context: show it, and `add` it only if
+ * they accept. `text` is already `shownMessageText`.
+ */
+export function reviewCardContext(
+  text: string,
+  from: string,
+  source: object,
+  add: (text: string) => unknown,
+): Promise<boolean> {
+  return asks.ask({ kind: 'context', text }, from, source, () => add(text));
+}
+
+/**
  * Whether the person just clicked or typed in `frame`. A card need not say so
  * itself: its click activates the app's page too, and focus shows which frame it
  * was (a frame cannot take the focus unclicked, `main/frame-focus.ts`).

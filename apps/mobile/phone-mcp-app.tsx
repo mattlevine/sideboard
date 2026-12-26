@@ -10,7 +10,7 @@ import {
 import { fitMcpAppHeight } from '../../packages/core/src/mcp-ui/app-height';
 import { styles } from './styles';
 import { externalLinkHref, frameAsker, shownMessageText } from '../../packages/core/src/mcp-ui/frame-confirm';
-import { PhoneFrameConfirm, phoneAsks } from './phone-frame-confirm';
+import { PhoneCardContextOffer, PhoneFrameConfirm, phoneAsks, type CardContext } from './phone-frame-confirm';
 import { phoneMcpShellHtml, phoneMcpShellSource, type PhoneMcpView } from './phone-mcp-shell';
 
 export type PhoneMcpAppRef = { id: string; tool: string };
@@ -91,6 +91,7 @@ function PhoneMcpApp({
   const webRef = useRef<WebView>(null);
   const [html, setHtml] = useState<string | null>(null);
   const [height, setHeight] = useState(280);
+  const [context, setContext] = useState<CardContext | null>(null);
   const serverRef = useRef('');
   // Signs this card's shell messages, and names it to the confirm sheet.
   const [owner] = useState(() => ({ key: Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) }));
@@ -128,24 +129,38 @@ function PhoneMcpApp({
   const source = useMemo(() => (html ? phoneMcpShellSource(html) : null), [html]);
   if (!source) return null;
   return (
-    <View style={[styles.mcpCard, { height }]}>
-      <WebView
-        ref={webRef}
-        originWhitelist={['*']}
-        source={source}
-        scrollEnabled={false}
-        onMessage={(event) => {
-          void onPhoneMcpGuest(event.nativeEvent.data, {
-            owner,
-            tool: app.tool,
-            chatId,
-            send,
-            server: serverRef.current,
-            webRef,
-            setHeight,
-          });
+    <View>
+      {/* Above the card, where the card's own height cannot move it. */}
+      <PhoneCardContextOffer
+        source={owner}
+        from={frameAsker('app card', app.tool)}
+        context={context}
+        add={async (text) => {
+          const reqId = nextPhoneMcpReqId();
+          const reply = await ask(send, { op: 'mcp-ui-context', chatId, reqId, text });
+          if (!reply || reply.error) throw new Error(reply?.error ?? 'No answer from the Mac');
         }}
       />
+      <View style={[styles.mcpCard, { height }]}>
+        <WebView
+          ref={webRef}
+          originWhitelist={['*']}
+          source={source}
+          scrollEnabled={false}
+          onMessage={(event) => {
+            void onPhoneMcpGuest(event.nativeEvent.data, {
+              owner,
+              tool: app.tool,
+              chatId,
+              send,
+              server: serverRef.current,
+              webRef,
+              setHeight,
+              offerContext: (text) => setContext((prev) => ({ text, revision: (prev?.revision ?? 0) + 1 })),
+            });
+          }}
+        />
+      </View>
       <PhoneFrameConfirm source={owner} />
     </View>
   );
@@ -162,6 +177,7 @@ export async function onPhoneMcpGuest(
     server: string;
     webRef: { current: WebView | null };
     setHeight: (next: (current: number) => number) => void;
+    offerContext: (text: string) => void;
   },
 ) {
   let msg: {
@@ -210,21 +226,12 @@ export async function onPhoneMcpGuest(
     );
     return answer(sent, 'Message sending denied');
   }
-  if (msg.kind === 'context' && msg.id != null) {
-    const text = msg.text?.trim() ?? '';
-    if (!text) {
-      post({ kind: 'rpc', id: msg.id, error: 'Invalid content format' });
-      return;
-    }
-    const reqId = nextPhoneMcpReqId();
-    const reply = await ask(ctx.send, {
-      op: 'mcp-ui-context',
-      chatId: ctx.chatId,
-      reqId,
-      text: text.slice(0, 8000),
-    });
-    post({ kind: 'rpc', id: msg.id, ...rpcAnswer(reply) });
-    return;
+  if (msg.kind === 'context') {
+    // Only held here: the person adds it, or it goes nowhere. A card cannot wait on that.
+    const text = shownMessageText(msg.text);
+    if (!text) return answer(false, 'Invalid content format');
+    ctx.offerContext(text);
+    return answer(true, '');
   }
   if (!ctx.server) return;
   if (msg.kind === 'call' && msg.name && msg.id != null) {

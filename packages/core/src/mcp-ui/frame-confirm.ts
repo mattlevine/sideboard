@@ -1,7 +1,7 @@
 /**
  * Asking the person before agent-written content (an artifact, an MCP app card)
- * opens a link or sends a chat message. Shared by the Mac and the phone, so
- * keep it free of Node, the DOM and React.
+ * opens a link, sends a chat message, or adds context to a turn. Shared by the
+ * Mac and the phone, so keep it free of Node, the DOM and React.
  */
 
 /** The accept button stays disabled until this long passes with no click or key press. */
@@ -11,7 +11,8 @@ export const QUIET_AFTER_CANCEL_MS = 2000;
 const NAME_MAX = 60;
 const MESSAGE_MAX = 8000;
 
-export type FrameAskRequest = { kind: 'link'; url: string } | { kind: 'message'; text: string };
+/** `context` is only ever asked from the app's own Review button, never by a frame. */
+export type FrameAskRequest = { kind: 'link'; url: string } | { kind: 'message' | 'context'; text: string };
 
 export type FrameAsk = FrameAskRequest & {
   id: number;
@@ -83,7 +84,8 @@ export function createFrameConfirm() {
     if (!asked || asked.id !== id) return;
     set(null);
     if (!yes) {
-      quietUntil.set(asked.source, Date.now() + QUIET_AFTER_CANCEL_MS);
+      // The person opened a context review, so there is no frame to hold back.
+      if (asked.kind !== 'context') quietUntil.set(asked.source, Date.now() + QUIET_AFTER_CANCEL_MS);
       asked.settle(false);
       return;
     }
@@ -111,7 +113,8 @@ export function createFrameConfirm() {
      * question is on screen others are refused: it never changes under a finger.
      */
     ask(request: FrameAskRequest, from: string, source: object, accept: () => unknown): Promise<boolean> {
-      if (pending || Date.now() < (quietUntil.get(source) ?? 0)) return Promise.resolve(false);
+      const quiet = request.kind !== 'context' && Date.now() < (quietUntil.get(source) ?? 0);
+      if (pending || quiet) return Promise.resolve(false);
       return new Promise((settle) => {
         set({ ...request, id: ++lastId, from, source, accept, settle });
       });

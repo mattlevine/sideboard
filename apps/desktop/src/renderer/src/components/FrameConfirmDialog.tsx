@@ -5,7 +5,7 @@ import { answerFrameAsk, mailRecipients, usePendingFrameAsk } from '../lib/frame
 
 /**
  * Mount once. Shows what an artifact or MCP app card asked for: a link to open,
- * or a chat message to send.
+ * a chat message to send, or context for the next turn.
  */
 export function FrameConfirmDialog() {
   const ask = usePendingFrameAsk();
@@ -51,7 +51,11 @@ function Confirm({ ask }: { ask: FrameAsk }) {
     };
   }, [ask.id]);
 
-  const link = ask.kind === 'link';
+  const words = {
+    link: { title: 'Open this link?', wants: 'wants to open a link.', accept: 'Open' },
+    message: { title: 'Send this message?', wants: 'wants to send this to the chat, as you.', accept: 'Send' },
+    context: { title: 'Add this context?', wants: 'offers this. The agent reads it with the next turn.', accept: 'Add' },
+  }[ask.kind];
   return (
     <div className="modal-backdrop external-link-backdrop" onClick={() => answerFrameAsk(ask.id, false)}>
       <div
@@ -61,9 +65,9 @@ function Confirm({ ask }: { ask: FrameAsk }) {
         aria-labelledby="frame-confirm-title"
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 id="frame-confirm-title">{link ? 'Open this link?' : 'Send this message?'}</h3>
+        <h3 id="frame-confirm-title">{words.title}</h3>
         <p className="external-link-from">
-          {ask.from} {link ? 'wants to open a link.' : 'wants to send this to the chat, as you.'}
+          {ask.from} {words.wants}
         </p>
         {ask.kind === 'link' ? <LinkBody url={ask.url} /> : <MessageBody text={ask.text} />}
         <div className="row" style={{ justifyContent: 'flex-end', marginBottom: 0 }}>
@@ -71,7 +75,7 @@ function Confirm({ ask }: { ask: FrameAsk }) {
             Cancel
           </button>
           <button type="button" className="primary" disabled={!armed} onClick={() => answerFrameAsk(ask.id, true)}>
-            {link ? 'Open' : 'Send'}
+            {words.accept}
           </button>
         </div>
       </div>

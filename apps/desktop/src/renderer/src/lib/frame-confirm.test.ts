@@ -127,3 +127,20 @@ describe('a card\u2019s chat message', () => {
     expect(asks.pending()).toBeNull();
   });
 });
+
+describe('a context review the person opened', () => {
+  it('is not held back after Cancel, unlike what a frame asks', async () => {
+    const asks = createFrameConfirm();
+    const source = {};
+    const add = vi.fn();
+    const review = () => asks.ask({ kind: 'context', text: 'x' }, 'x', source, add);
+    const first = review();
+    asks.answer(asks.pending()!.id, false);
+    await expect(first).resolves.toBe(false);
+    const again = review();
+    expect(asks.pending()?.kind).toBe('context');
+    asks.answer(asks.pending()!.id, true);
+    await expect(again).resolves.toBe(true);
+    expect(add).toHaveBeenCalledTimes(1);
+  });
+});
