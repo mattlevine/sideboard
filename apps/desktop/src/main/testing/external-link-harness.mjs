@@ -113,7 +113,12 @@ async function run() {
 
   await load('onLoad');
   await until(`!!${button('Open')}`);
-  await pressButton('Open'); // at once: not live yet
+  // Someone clicking fast where Open is: a press every 150 ms, well past the first 600.
+  const at = await js(`(() => { const r = ${button('Open')}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  for (let i = 0; i < 12; i++) {
+    await click(at.x, at.y);
+    await sleep(150);
+  }
   const early = await state();
   await sleep(700);
   await pressButton('Open');

@@ -101,7 +101,7 @@ describe.skipIf(!canRunElectron)('an artifact asking to open a link', () => {
     expect(afterEnter).toMatchObject({ shown: null, opened: [] });
   });
 
-  it('opens exactly the URL shown, on Open only once it is live', () => {
+  it('ignores a rapid series of clicks, then opens exactly the URL shown', () => {
     const { early, after } = results.open;
     expect(early).toMatchObject({ shown: URL_, opened: [] });
     expect(after.opened).toEqual([early.shown]);

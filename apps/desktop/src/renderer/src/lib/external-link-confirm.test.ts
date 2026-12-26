@@ -3,6 +3,8 @@ import {
   answerExternalLink,
   externalLinkHref,
   externalLinkParts,
+  linkAsker,
+  mailRecipients,
   QUIET_AFTER_CANCEL_MS,
   requestExternalLink,
 } from './external-link-confirm';
@@ -70,5 +72,36 @@ describe('a link asked for by a frame', () => {
     const parts = externalLinkParts(href);
     expect(parts.host).toBe(host);
     expect(parts.before + parts.host + parts.after).toBe(href);
+  });
+});
+
+describe('the name of who is asking', () => {
+  it('is capped at 60 characters, without splitting one or keeping control characters', () => {
+    expect(linkAsker('artifact', 'Report')).toBe('The artifact “Report”');
+    const long = linkAsker('app card', '😀'.repeat(500));
+    expect(long).toBe(`The app card “${'😀'.repeat(59)}…”`);
+    expect(linkAsker('artifact', 'a\n\n\u202Eb')).toBe('The artifact “a b”');
+  });
+});
+
+describe('the recipients of a mailto link', () => {
+  const of = (raw: string) => mailRecipients(externalLinkHref(raw)!);
+
+  it('includes to, cc and bcc, however they are written', () => {
+    expect(of('mailto:a@x.com,b@x.com?to=c@x.com&CC=d@x.com&Bcc=e@x.com%2Cf@x.com&subject=hi&body=to=no@x.com')).toEqual({
+      to: ['a@x.com', 'b@x.com', 'c@x.com'],
+      cc: ['d@x.com'],
+      bcc: ['e@x.com', 'f@x.com'],
+    });
+    expect(of('mailto:a%40x.com%2Cb+tag%40x.com?%62cc=c%40x.com#&bcc=d@x.com')).toEqual({
+      to: ['a@x.com', 'b+tag@x.com'],
+      cc: [],
+      bcc: ['c@x.com', 'd@x.com'],
+    });
+    expect(of('mailto:?bcc=only@x.com')).toEqual({ to: [], cc: [], bcc: ['only@x.com'] });
+  });
+
+  it('leaves what is not ASCII encoded', () => {
+    expect(of('mailto:a@ex\u0430mple.com').to).toEqual(['a@ex%D0%B0mple.com']);
   });
 });

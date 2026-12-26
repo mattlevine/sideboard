@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentKind, MessagePart } from '@sideboard-ai/core';
 import { resolvedTheme, useResolvedTheme } from '../lib/app-theme';
-import { requestExternalLink } from '../lib/external-link-confirm';
+import { linkAsker, requestExternalLink } from '../lib/external-link-confirm';
 import { isVisibleMcpAppPart } from '../lib/turn-phases';
 import {
   agentTextToCallToolResult,
@@ -154,7 +154,7 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
       iframe.contentWindow?.postMessage(message, '*');
     };
     // A card may ask for a link with no click, so the person confirms every one.
-    const openLink = (url: string) => requestExternalLink(url, `The app card “${iframe.title}”`, iframe);
+    const openLink = (url: string) => requestExternalLink(url, linkAsker('app card', iframe.title), iframe);
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframe.contentWindow) return;
       const effects = guestBridgeEffects(event.data, hostContext(iframe));

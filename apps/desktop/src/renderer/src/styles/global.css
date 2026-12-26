@@ -11006,7 +11006,13 @@ button.linkish:hover {
 }
 
 .external-link-from {
+  overflow: hidden; /* stacked accents in a title stay in their line */
   color: var(--muted);
+}
+
+.external-link-host {
+  max-height: 22vh;
+  overflow: auto;
 }
 
 .external-link-url {

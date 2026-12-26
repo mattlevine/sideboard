@@ -4,6 +4,7 @@ import { act, createElement, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ArtifactPane } from './ArtifactPane';
 import { ExternalLinkDialog, OPEN_ARM_MS } from './ExternalLinkDialog';
+import { requestExternalLink } from '../lib/external-link-confirm';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,5 +68,27 @@ describe('a message asking the artifact pane to open a link', () => {
     await act(async () => void vi.advanceTimersByTime(OPEN_ARM_MS));
     await act(async () => button('Open').click());
     expect(openExternal.mock.calls).toEqual([[URL_]]);
+  });
+
+  it('starts the wait for Open again on each press, and lists every mail recipient', async () => {
+    const openExternal = vi.fn(async (_url: string) => {});
+    (window as unknown as { sideboard: object }).sideboard = { openExternal };
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root!.render(createElement(ExternalLinkDialog)));
+    vi.useFakeTimers();
+    const url = 'mailto:a@x.com?cc=b@x.com&bcc=c@x.com';
+    await act(async () => void requestExternalLink(url, 'x', {}));
+    expect(document.querySelector('.external-link-host')?.textContent).toBe(
+      'Email to 3 recipients: to a@x.com · cc b@x.com · bcc c@x.com',
+    );
+    for (const type of ['pointerdown', 'keydown', 'pointerdown', 'keydown']) {
+      await act(async () => void vi.advanceTimersByTime(OPEN_ARM_MS - 100));
+      await act(async () => void window.dispatchEvent(new Event(type)));
+      expect(button('Open').disabled).toBe(true);
+    }
+    await act(async () => void vi.advanceTimersByTime(OPEN_ARM_MS));
+    expect(button('Open').disabled).toBe(false);
+    await act(async () => button('Cancel').click());
+    expect(openExternal).not.toHaveBeenCalled();
   });
 });

@@ -75,8 +75,10 @@ Every cloud behavior hangs off this Mac having a host (`packages/core/src/cloud/
 - A packaged app ignores `ELECTRON_RENDERER_URL`.
 - A link an artifact or MCP app card asks for opens only when the person presses Open in an app dialog that shows the whole URL with its host emphasised (`lib/external-link-confirm.ts`, `components/ExternalLinkDialog.tsx`). Open passes on exactly that string. A click or key press in the frame is not evidence of anything: one click lasts several seconds, and a frame can take the focus so that a key meant for the app lands in it.
   - The pane and the card listen only to their own iframes.
-  - While a link is on screen, other requests are dropped. After Cancel, that frame is ignored for 2 s. Cancel has the focus, and Open is disabled for the first 0.6 s.
-  - What this does not cover: a frame that takes the focus can still read what is typed into it, and an artifact's CSP lets it send that over the network itself (`main/artifact-preview.ts`). The phone's MCP app cards open web links with no dialog (`apps/mobile/phone-mcp-app.tsx`).
+  - While a link is on screen, other requests are dropped. After Cancel, that frame is ignored for 2 s. Cancel has the focus. Open stays disabled until 0.6 s pass with no click or key press.
+  - The asker's title is cut to 60 characters. A `mailto:` link lists every to, cc and bcc recipient.
+  - What this does not cover: an artifact's CSP lets it send what is typed into it over the network itself (`main/artifact-preview.ts`). The phone's MCP app cards open web links with no dialog (`apps/mobile/phone-mcp-app.tsx`).
+- A frame cannot take keyboard focus until someone clicks or presses a key in it (`main/frame-focus.ts`). For about 5 s afterwards it can take the focus back. The Blink feature is experimental, so `frame-focus.electron.test.ts` holds it.
 - Mermaid runs with `securityLevel: 'strict'` on the desktop and the phone, at the same version (`apps/mobile/mermaid-view.tsx` names it). The phone diagram view refuses navigation itself.
 - Markdown documents (file and artifact previews) do not fetch remote images. Images in diagram labels still load, as do images in chat and PR descriptions.
 

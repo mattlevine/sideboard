@@ -3,11 +3,15 @@ import { createPortal } from 'react-dom';
 import {
   answerExternalLink,
   externalLinkParts,
+  mailRecipients,
   usePendingExternalLink,
   type ExternalLinkAsk,
 } from '../lib/external-link-confirm';
 
-/** Open starts disabled, so a click or key press already on its way cannot accept. */
+/**
+ * Open is disabled until this long has passed with no click or key press, so one
+ * already on its way, or one of a rapid series, cannot accept.
+ */
 export const OPEN_ARM_MS = 600;
 
 /** Mount once. Shows the link an artifact or MCP app card asked to open. */
@@ -23,16 +27,30 @@ function LinkConfirm({ ask }: { ask: ExternalLinkAsk }) {
   useEffect(() => {
     // Cancel takes the focus, also back from a frame: Enter and Space refuse.
     cancelRef.current?.focus();
-    const timer = window.setTimeout(() => setArmed(true), OPEN_ARM_MS);
+    let live = false;
+    let timer = 0;
+    const wait = () => {
+      if (live) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        live = true;
+        setArmed(true);
+      }, OPEN_ARM_MS);
+    };
+    wait();
     const onKey = (event: KeyboardEvent) => {
+      wait();
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
       answerExternalLink(ask.id, false);
     };
     window.addEventListener('keydown', onKey, true);
+    // A disabled button gets no click, but its press is still seen here.
+    window.addEventListener('pointerdown', wait, true);
     return () => {
       window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', wait, true);
       window.removeEventListener('keydown', onKey, true);
     };
   }, [ask.id]);
@@ -51,8 +69,13 @@ function LinkConfirm({ ask }: { ask: ExternalLinkAsk }) {
         <h3 id="external-link-title">Open this link?</h3>
         <p className="external-link-from">{ask.from} wants to open a link.</p>
         <p className="external-link-host">
-          {mail ? 'Email to ' : 'Goes to '}
-          <strong>{host || 'the address in the link'}</strong>
+          {mail ? (
+            <MailTo href={ask.url} />
+          ) : (
+            <>
+              Goes to <strong>{host}</strong>
+            </>
+          )}
         </p>
         <div className="external-link-url">
           {before}
@@ -69,5 +92,24 @@ function LinkConfirm({ ask }: { ask: ExternalLinkAsk }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Every recipient, not just those before the `?`. */
+function MailTo({ href }: { href: string }) {
+  const found = mailRecipients(href);
+  const groups = (['to', 'cc', 'bcc'] as const).filter((field) => found[field].length);
+  const count = groups.reduce((sum, field) => sum + found[field].length, 0);
+  if (!count) return <>Email with no recipient yet</>;
+  return (
+    <>
+      {count > 1 ? `Email to ${count} recipients: ` : 'Email '}
+      {groups.map((field, i) => (
+        <span key={field}>
+          {i ? ' · ' : ''}
+          {field} <strong>{found[field].join(', ')}</strong>
+        </span>
+      ))}
+    </>
   );
 }
