@@ -23,9 +23,10 @@ export function registerPersonSendIpc(orch: Orchestrator): void {
     recordPersonSend(orch.getThread(ref), prompt);
     return asPerson(() => orch.send(ref, prompt, { followUp: followUpBehavior() }));
   });
-  // An embedded MCP App's chat message is not the person: it records nothing.
+  // An embedded MCP App's chat message is not the person: it records nothing. Its
+  // confirm shows the text only, so none of the composer's staged files go with it.
   ipcMain.handle('sendMcpAppMessage', (_e, ref: string, prompt: string) =>
-    orch.send(ref, prompt, { followUp: followUpBehavior() }),
+    orch.send(ref, prompt, { followUp: followUpBehavior(), attachments: [] }),
   );
   // A Done-when row's two buttons. A send-back is queued with none of the composer's staged files.
   ipcMain.handle('answerDoneWhen', (_e, answer: DoneWhenAnswer) =>

@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ArtifactPane } from './ArtifactPane';
-import { ExternalLinkDialog, OPEN_ARM_MS } from './ExternalLinkDialog';
-import { requestExternalLink } from '../lib/external-link-confirm';
+import { ARM_MS } from '@sideboard/mcp-ui';
+import { FrameConfirmDialog } from './FrameConfirmDialog';
+import { requestExternalLink } from '../lib/frame-confirm';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -34,7 +35,7 @@ describe('a message asking the artifact pane to open a link', () => {
     const artifact = { id: 'a', kind: 'html', title: 'A', content: '<p>x</p>' } as never;
     await act(async () =>
       root!.render(
-        createElement(Fragment, null, createElement(ArtifactPane, { artifact, onClose: () => {} }), createElement(ExternalLinkDialog)),
+        createElement(Fragment, null, createElement(ArtifactPane, { artifact, onClose: () => {} }), createElement(FrameConfirmDialog)),
       ),
     );
     await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
@@ -65,7 +66,7 @@ describe('a message asking the artifact pane to open a link', () => {
 
     await act(async () => void vi.advanceTimersByTime(5000));
     await post(URL_);
-    await act(async () => void vi.advanceTimersByTime(OPEN_ARM_MS));
+    await act(async () => void vi.advanceTimersByTime(ARM_MS));
     await act(async () => button('Open').click());
     expect(openExternal.mock.calls).toEqual([[URL_]]);
   });
@@ -74,7 +75,7 @@ describe('a message asking the artifact pane to open a link', () => {
     const openExternal = vi.fn(async (_url: string) => {});
     (window as unknown as { sideboard: object }).sideboard = { openExternal };
     root = createRoot(document.body.appendChild(document.createElement('div')));
-    await act(async () => root!.render(createElement(ExternalLinkDialog)));
+    await act(async () => root!.render(createElement(FrameConfirmDialog)));
     vi.useFakeTimers();
     const url = 'mailto:a@x.com?cc=b@x.com&bcc=c@x.com';
     await act(async () => void requestExternalLink(url, 'x', {}));
@@ -82,11 +83,11 @@ describe('a message asking the artifact pane to open a link', () => {
       'Email to 3 recipients: to a@x.com · cc b@x.com · bcc c@x.com',
     );
     for (const type of ['pointerdown', 'keydown', 'pointerdown', 'keydown']) {
-      await act(async () => void vi.advanceTimersByTime(OPEN_ARM_MS - 100));
+      await act(async () => void vi.advanceTimersByTime(ARM_MS - 100));
       await act(async () => void window.dispatchEvent(new Event(type)));
       expect(button('Open').disabled).toBe(true);
     }
-    await act(async () => void vi.advanceTimersByTime(OPEN_ARM_MS));
+    await act(async () => void vi.advanceTimersByTime(ARM_MS));
     expect(button('Open').disabled).toBe(false);
     await act(async () => button('Cancel').click());
     expect(openExternal).not.toHaveBeenCalled();

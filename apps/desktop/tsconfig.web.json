@@ -37,6 +37,7 @@
       "@sideboard/review-request-template": ["../../packages/core/src/review/review-request-template.ts"],
       "@sideboard/issue-source-labels": ["../../packages/core/src/store/issue-source-labels.ts"],
       "@sideboard/home-board": ["../../packages/core/src/board/home-board.ts"],
+      "@sideboard/cloud-docs": ["../../packages/core/src/cloud/cloud-docs.ts"],
       "@sideboard/mcp-app-agents": ["../../packages/core/src/mcp-ui/app-agents.ts"],
       "@sideboard/org-tree": ["../../packages/core/src/orchestrator/org-tree.ts"],
       "@sideboard/order-view": ["../../packages/core/src/order/order-view.ts"],

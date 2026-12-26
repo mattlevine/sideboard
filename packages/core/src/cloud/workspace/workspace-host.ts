@@ -146,6 +146,8 @@ export class WorkspaceHost {
     this.chats = new CloudChats({
       dir: opts.storeDir,
       desk: this.asks,
+      // A `row` entry: every cloud host journals it, and an older reader ignores what it does not know.
+      show: (chatId, shown) => this.forward(this.store.commit(() => ({ events: [['row', { chatId, ...shown }]] }))),
       repo: this.repo,
       spawn,
       onTurnStarted: (chatId, prompt) => this.onTurnStarted(chatId, prompt),

@@ -53,6 +53,7 @@ export default defineConfig({
       '@sideboard/schedule-health': core('store/schedule-health.ts'),
       '@sideboard/orchestrator-ancestor': core('orchestrator/orchestrator-ancestor.ts'),
       '@sideboard/tool-images': core('agents/tool-images.ts'),
+      '@sideboard/cloud-docs': core('cloud/cloud-docs.ts'),
       '@sideboard/mcp-policy-widen': core('cloud/mcp-policy-widen.ts'),
     },
   },
