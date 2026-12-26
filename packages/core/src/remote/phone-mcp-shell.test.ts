@@ -13,16 +13,19 @@ const card = `<!doctype html><html><head><title>Card</title></head><body>
 </body></html>`;
 
 function shell(overrides: Partial<Parameters<typeof phoneMcpShellHtml>[0]> = {}) {
-  return phoneMcpShellHtml({
-    server: 'claude_ai_Scholar_MCP',
-    tool: 'show_study_plan',
-    html: card,
-    csp: "default-src 'none'",
-    input: { topic: '</script><b>x</b>' },
-    resultText: '{"note":"</script>"}',
-    isError: false,
-    ...overrides,
-  });
+  return phoneMcpShellHtml(
+    {
+      server: 'claude_ai_Scholar_MCP',
+      tool: 'show_study_plan',
+      html: card,
+      csp: "default-src 'none'",
+      input: { topic: '</script><b>x</b>' },
+      resultText: '{"note":"</script>"}',
+      isError: false,
+      ...overrides,
+    },
+    'card-key',
+  );
 }
 
 describe('phoneMcpShellHtml', () => {

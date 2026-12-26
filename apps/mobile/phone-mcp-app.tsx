@@ -9,6 +9,8 @@ import {
 } from './phone-mcp-waiters';
 import { fitMcpAppHeight } from '../../packages/core/src/mcp-ui/app-height';
 import { styles } from './styles';
+import { externalLinkHref, frameAsker, shownMessageText } from '../../packages/core/src/mcp-ui/frame-confirm';
+import { PhoneFrameConfirm, phoneAsks } from './phone-frame-confirm';
 import { phoneMcpShellHtml, phoneMcpShellSource, type PhoneMcpView } from './phone-mcp-shell';
 
 export type PhoneMcpAppRef = { id: string; tool: string };
@@ -90,6 +92,8 @@ function PhoneMcpApp({
   const [html, setHtml] = useState<string | null>(null);
   const [height, setHeight] = useState(280);
   const serverRef = useRef('');
+  // Signs this card's shell messages, and names it to the confirm sheet.
+  const [owner] = useState(() => ({ key: Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) }));
   const sendRef = useRef(send);
   sendRef.current = send;
 
@@ -111,7 +115,7 @@ function PhoneMcpApp({
     }).then((reply) => {
       if (cancel || !reply?.view) return;
       serverRef.current = reply.view.server;
-      setHtml(phoneMcpShellHtml(reply.view));
+      setHtml(phoneMcpShellHtml(reply.view, owner.key));
     });
     return () => {
       cancel = true;
@@ -119,7 +123,7 @@ function PhoneMcpApp({
         JSON.stringify({ kind: 'teardown', id: `td-${app.id}`, reason: 'unmount' }),
       );
     };
-  }, [app.id, app.tool, chatId, tearingDown]);
+  }, [app.id, app.tool, chatId, tearingDown, owner]);
 
   const source = useMemo(() => (html ? phoneMcpShellSource(html) : null), [html]);
   if (!source) return null;
@@ -131,7 +135,9 @@ function PhoneMcpApp({
         source={source}
         scrollEnabled={false}
         onMessage={(event) => {
-          void onGuest(event.nativeEvent.data, {
+          void onPhoneMcpGuest(event.nativeEvent.data, {
+            owner,
+            tool: app.tool,
             chatId,
             send,
             server: serverRef.current,
@@ -140,13 +146,17 @@ function PhoneMcpApp({
           });
         }}
       />
+      <PhoneFrameConfirm source={owner} />
     </View>
   );
 }
 
-async function onGuest(
+/** A message from a card's shell. Exported for tests. */
+export async function onPhoneMcpGuest(
   raw: string,
   ctx: {
+    owner: { key: string };
+    tool: string;
     chatId: string;
     send: (payload: object) => void;
     server: string;
@@ -164,27 +174,41 @@ async function onGuest(
     text?: string;
     height?: number;
     messageId?: string;
+    key?: string;
+    tapped?: boolean;
   };
   try {
     msg = JSON.parse(raw) as typeof msg;
   } catch {
     return;
   }
+  // Not from the shell: the card's frame posted to the app itself.
+  if (msg?.key !== ctx.owner.key) return;
   const post = (body: object) => ctx.webRef.current?.postMessage(JSON.stringify(body));
+  const answer = (done: boolean, denied: string) => {
+    if (msg.id != null) post(done ? { kind: 'rpc', id: msg.id, result: {} } : { kind: 'rpc', id: msg.id, error: denied });
+  };
   if (msg.kind === 'height' && typeof msg.height === 'number') {
     const reported = msg.height;
     ctx.setHeight((current) => fitMcpAppHeight(reported, Dimensions.get('window').height, current));
     return;
   }
-  if (msg.kind === 'link' && msg.url && /^https?:\/\//.test(msg.url)) {
-    await Linking.openURL(msg.url).catch(() => undefined);
-    if (msg.id != null) post({ kind: 'rpc', id: msg.id, result: {} });
-    return;
+  if (msg.kind === 'link') {
+    const url = externalLinkHref(msg.url);
+    if (!url || !/^https?:/.test(url)) return answer(false, 'Invalid URL');
+    const from = frameAsker('app card', ctx.tool);
+    const opened = await phoneAsks.ask({ kind: 'link', url }, from, ctx.owner, () => Linking.openURL(url));
+    return answer(opened, 'Link opening denied');
   }
-  if (msg.kind === 'chat' && msg.text?.trim()) {
-    ctx.send({ op: 'prompt', chatId: ctx.chatId, text: msg.text.trim().slice(0, 8000) });
-    if (msg.id != null) post({ kind: 'rpc', id: msg.id, result: {} });
-    return;
+  if (msg.kind === 'chat') {
+    // A message can drive an agent: it needs a tap in the card, then the person's yes.
+    const text = shownMessageText(msg.text);
+    if (!text || msg.tapped !== true) return answer(false, 'Message sending denied');
+    const from = frameAsker('app card', ctx.tool);
+    const sent = await phoneAsks.ask({ kind: 'message', text }, from, ctx.owner, () =>
+      ctx.send({ op: 'prompt', chatId: ctx.chatId, text }),
+    );
+    return answer(sent, 'Message sending denied');
   }
   if (msg.kind === 'context' && msg.id != null) {
     const text = msg.text?.trim() ?? '';

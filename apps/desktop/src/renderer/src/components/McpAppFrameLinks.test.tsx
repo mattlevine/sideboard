@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { ExternalLinkDialog, OPEN_ARM_MS } from './ExternalLinkDialog';
+import { ARM_MS } from '@sideboard/mcp-ui';
+import { FrameConfirmDialog } from './FrameConfirmDialog';
 import { McpAppFrame } from './McpAppFrame';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -32,7 +33,7 @@ describe('an MCP app card asking to open a link', () => {
           Fragment,
           null,
           createElement(McpAppFrame, { toolCallId: 'c1', toolName: 'mcp__s__t', isError: false }),
-          createElement(ExternalLinkDialog),
+          createElement(FrameConfirmDialog),
         ),
       ),
     );
@@ -58,15 +59,82 @@ describe('an MCP app card asking to open a link', () => {
 
     await act(async () => void vi.advanceTimersByTime(5000));
     await openLink(2);
-    await act(async () => void vi.advanceTimersByTime(OPEN_ARM_MS));
+    await act(async () => void vi.advanceTimersByTime(ARM_MS));
     await act(async () => button('Open').click());
     expect(replies).toContainEqual(expect.objectContaining({ id: 2, result: {} }));
 
     // The older `link` message.
     await post({ type: 'link', payload: { url: 'https://example.com/legacy' } });
     expect(openExternal).toHaveBeenCalledTimes(1);
-    await act(async () => void vi.advanceTimersByTime(OPEN_ARM_MS));
+    await act(async () => void vi.advanceTimersByTime(ARM_MS));
     await act(async () => button('Open').click());
     expect(openExternal.mock.calls).toEqual([['https://example.com/2'], ['https://example.com/legacy']]);
+  });
+
+  it('sends a chat message only after a click in the card and Send, exactly as shown', async () => {
+    const sendMcpAppMessage = vi.fn(async (_threadId: string, _text: string) => {});
+    (window as unknown as { sideboard: object }).sideboard = {
+      sendMcpAppMessage,
+      mcpUiLookup: async () => ({ server: 's', tool: 't', uri: 'ui://t', mimeType: 'text/html', html: '<p>x</p>', csp: '' }),
+      publishMcpUiPreview: async () => ({ url: 'sideboard-mcp-ui://t/1' }),
+      clearMcpUiPreview: async () => {},
+    };
+    let pageActivated = false;
+    Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { get isActive() { return pageActivated; } } });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () =>
+      root!.render(
+        createElement(
+          Fragment,
+          null,
+          createElement(McpAppFrame, { toolCallId: 'c2', toolName: 'mcp__s__t', isError: false, threadId: 'chat-1' }),
+          createElement(FrameConfirmDialog),
+        ),
+      ),
+    );
+    await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
+    const iframe = document.querySelector('iframe')!;
+    const replies: unknown[] = [];
+    const frame = { postMessage: (message: unknown) => replies.push(message) };
+    Object.defineProperty(iframe, 'contentWindow', { value: frame });
+    let focused: Element = document.body;
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: () => focused });
+
+    vi.useFakeTimers();
+    const post = async (data: object, clicked = false) => {
+      const event = new MessageEvent('message', { data });
+      Object.defineProperty(event, 'source', { value: frame });
+      Object.defineProperty(event, 'userActivation', { value: clicked ? { isActive: true } : null });
+      await act(async () => void window.dispatchEvent(event));
+    };
+    const message = (id: number, text: string) => ({ jsonrpc: '2.0', id, method: 'ui/message', params: { content: { text } } });
+    const dialog = () => document.querySelector('[role="dialog"]');
+
+    // No click: not on load, not after a click elsewhere in the app, not with focus alone.
+    await post(message(1, 'unasked'));
+    pageActivated = true;
+    await post(message(2, 'unasked'));
+    pageActivated = false;
+    focused = iframe;
+    await post(message(3, 'unasked'));
+    await post({ type: 'prompt', payload: { prompt: 'unasked' } });
+    expect(dialog()).toBeNull();
+    for (const id of [1, 2, 3]) expect(replies).toContainEqual(expect.objectContaining({ id, error: expect.anything() }));
+
+    // A click in the card, seen by the app's page.
+    pageActivated = true;
+    await post(message(4, 'do\u200b this'));
+    expect(document.querySelector('.frame-confirm-message')?.textContent).toBe('do this');
+    await act(async () => button('Cancel').click());
+    expect(sendMcpAppMessage).not.toHaveBeenCalled();
+    await act(async () => void vi.advanceTimersByTime(5000));
+
+    // A click the card vouches for, and the older `prompt` message.
+    await post({ type: 'prompt', payload: { prompt: 'and this' } }, true);
+    expect(sendMcpAppMessage).not.toHaveBeenCalled();
+    await act(async () => void vi.advanceTimersByTime(ARM_MS));
+    await act(async () => button('Send').click());
+    expect(sendMcpAppMessage.mock.calls).toEqual([['chat-1', 'and this']]);
+    delete (document as { activeElement?: unknown }).activeElement;
   });
 });

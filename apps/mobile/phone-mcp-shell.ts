@@ -38,11 +38,13 @@ export function scriptJson(value: unknown): string {
 
 /**
  * The WebView page: a sandboxed iframe for the card plus the MCP Apps bridge.
+ * A card's own frame can reach React Native's message handler, so the app only
+ * hears messages carrying `key`, which the sandbox cannot read from this page.
  * `containerDimensions` sets no `maxHeight`, so the card lays out at its full
  * height and the chat scrolls it, as Claude's phone app does. A height cap made
  * a tall card (Scholar's plan) scroll inside itself.
  */
-export function phoneMcpShellHtml(view: PhoneMcpView): string {
+export function phoneMcpShellHtml(view: PhoneMcpView, key: string): string {
   const csp = view.csp.replace(/"/g, '');
   const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
   const appHtml = /<head[^>]*>/i.test(view.html)
@@ -52,6 +54,7 @@ export function phoneMcpShellHtml(view: PhoneMcpView): string {
 <body style="margin:0;background:#121212">
 <iframe id="app" sandbox="allow-scripts allow-forms" style="border:0;width:100%;height:100vh"></iframe>
 <script>
+const KEY = ${scriptJson(key)};
 const APP_HTML = ${scriptJson(appHtml)};
 const INPUT = ${scriptJson(view.input ?? {})};
 const RESULT_TEXT = ${scriptJson(view.resultText ?? '')};
@@ -64,8 +67,10 @@ function reply(id, result, error) {
     : { jsonrpc: '2.0', id: id, result: result === undefined ? {} : result });
 }
 function send(payload) {
-  if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+  if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, payload, { key: KEY })));
 }
+// A tap in the card also activates this page, and nothing else here can be tapped.
+function tapped() { return !!(navigator.userActivation && navigator.userActivation.isActive); }
 let ready = false;
 window.addEventListener('message', function (event) {
   if (event.source !== frame.contentWindow) {
@@ -116,7 +121,7 @@ window.addEventListener('message', function (event) {
     return;
   }
   if (msg.method === 'ui/message' && id != null) {
-    send({ kind: 'chat', id: id, text: (params.content && params.content.text) || params.text || '' });
+    send({ kind: 'chat', id: id, tapped: tapped(), text: (params.content && params.content.text) || params.text || '' });
     return;
   }
   if (msg.method === 'ping' && id != null) { reply(id, {}); return; }
