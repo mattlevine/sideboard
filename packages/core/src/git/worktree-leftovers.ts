@@ -1,8 +1,9 @@
-import { readThread, updateThread } from '../store/thread-store.js';
+import { listThreads, readThread, updateThread } from '../store/thread-store.js';
 import { lastErrorOnArchive } from '../orchestrator/stop-reason.js';
 import type { Thread } from '../types/thread.js';
 import { existsSync } from 'node:fs';
 import { deleteLeftoversStore, leftoverStorePath, saveLeftoversToStore, restoreLeftoversFromStore, type LeftoverSave } from '../mirror/leftovers.js';
+import { deleteSavedHeld, saveHeld } from './held-restore.js';
 import { git } from './run.js';
 import { removeWorktree } from './worktree.js';
 
@@ -74,10 +75,24 @@ async function applyLegacyLeftovers(repoPath: string, worktreePath: string, bran
   return true;
 }
 
-/** Drop a leftover copy. History Delete uses this so a removed chat cannot come back. */
+/** Drop every saved copy of a branch: uncommitted work, an older version's ref, and this Mac's held files. */
 export async function deleteWorktreeLeftovers(repoPath: string, branch: string): Promise<void> {
+  deleteSavedHeld(repoPath, branch);
   await deleteLeftoversStore(repoPath, branch);
   await git(['update-ref', '-d', legacyLeftoverRefName(branch)], repoPath, { reject: false });
+}
+
+/** Does another chat, archived or not, use this chat's branch? */
+function branchInUse(chat: Pick<Thread, 'id' | 'repoPath' | 'branchName'>): boolean {
+  return listThreads({ includeArchived: true }).some((t) => t.id !== chat.id && t.repoPath === chat.repoPath && t.branchName === chat.branchName);
+}
+
+/**
+ * A chat is going, by History Delete or cleanup. What was saved for its branch
+ * goes with it, unless another chat still uses that branch.
+ */
+export async function dropSavedCopies(chat: Pick<Thread, 'id' | 'repoPath' | 'branchName'>): Promise<void> {
+  if (!branchInUse(chat)) await deleteWorktreeLeftovers(chat.repoPath, chat.branchName);
 }
 
 /** Archive the thread and drop follow-ups so a later poll cannot send them. */
@@ -93,14 +108,16 @@ export async function removeWorktreeSavingLeftovers(
 ): Promise<void> {
   const saved = await saveWorktreeLeftovers(thread.repoPath, thread.worktreePath, thread.branchName);
   if (!saved.ok) throw new Error(`Could not save uncommitted files: ${saved.error}`);
+  await saveHeld(thread.repoPath, thread.worktreePath, thread.branchName);
   await removeWorktree(thread.repoPath, thread.worktreePath);
 }
 
-/** Delete the checkout and any leftover ref. History Delete does not keep the snapshot. */
+/** Delete the checkout. The branch and the saved copies go only when this is the last chat on the branch. */
 export async function removeWorktreeDroppingLeftovers(
-  thread: Pick<Thread, 'repoPath' | 'worktreePath' | 'branchName'>,
+  thread: Pick<Thread, 'id' | 'repoPath' | 'worktreePath' | 'branchName'>,
   deleteBranch?: string,
 ): Promise<void> {
-  await removeWorktree(thread.repoPath, thread.worktreePath, { deleteBranch });
-  await deleteWorktreeLeftovers(thread.repoPath, thread.branchName).catch(() => undefined);
+  // A branch another chat needs is kept, and its unpushed commits with it.
+  await removeWorktree(thread.repoPath, thread.worktreePath, { deleteBranch: branchInUse(thread) ? undefined : deleteBranch });
+  await dropSavedCopies(thread).catch(() => undefined);
 }

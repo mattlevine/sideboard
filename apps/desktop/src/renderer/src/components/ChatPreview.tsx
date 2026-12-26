@@ -102,7 +102,7 @@ function CardTranscript({ thread, status, onOpenThread }: { thread: Thread; stat
     turnStartedAt: live.startedAt,
   });
   const lastAgentMessageIndex = useMemo(() => {
-    for (let i = thread.messages.length - 1; i >= 0; i--) if (thread.messages[i]!.role === 'agent') return i;
+    for (let i = thread.messages.length - 1; i >= 0; i--) if (thread.messages[i]!.role === 'agent' && !thread.messages[i]!.origin) return i;
     return -1;
   }, [thread.messages]);
   const fallbackDurations = useMemo(() => {

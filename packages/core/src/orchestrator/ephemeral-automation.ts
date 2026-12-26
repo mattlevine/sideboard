@@ -1,3 +1,4 @@
+import { dropSavedCopies } from '../git/worktree-leftovers.js';
 import type { Thread } from '../types/thread.js';
 import { archivedUpdatedMs } from '../store/history-retention.js';
 import {
@@ -119,6 +120,7 @@ export function forgetOlderEphemeralRuns(automationId: string, keepId: string): 
     try {
       deleteThreadRecord(thread.id);
       removed.push(thread.id);
+      void dropSavedCopies(thread).catch(() => undefined);
     } catch {
       // Next archive retries.
     }
