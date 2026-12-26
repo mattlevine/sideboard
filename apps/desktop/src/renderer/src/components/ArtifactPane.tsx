@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { artifactSvgPage } from '@sideboard/artifact-theme';
 import { wrapReactArtifactHtml, type ChatArtifact } from '../lib/artifacts';
+import { requestArtifactLink } from '../lib/external-link-confirm';
 import { refreshLiveWaterfall, type LiveWaterfall } from '../lib/live-waterfall';
 import { PLAN_PANE_ID } from '../lib/right-pane';
 import { useDetachedJobLog } from '../lib/job-log-follow';
@@ -156,18 +157,18 @@ export function ArtifactPane({
     };
   }, []);
 
+  const stackRef = useRef<HTMLDivElement | null>(null);
+
   // Links inside the sandboxed iframe would navigate it away (relative → 404).
-  // Main injects a guard that postMessages http(s)/mailto here for openExternal.
+  // Main injects a guard that postMessages http(s)/mailto here; nothing opens
+  // until the person says so (`ExternalLinkDialog`).
   // Ready/missing pings keep the pane on a loader until a real document paints.
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       const data = event.data as { type?: unknown; url?: unknown } | null;
       if (!data || typeof data.type !== 'string') return;
       if (data.type === ARTIFACT_OPEN_EXTERNAL_MSG) {
-        // The artifact's own script can post this, without a click.
-        const url = typeof data.url === 'string' ? data.url.trim() : '';
-        if (!/^(https?|mailto):/i.test(url)) return;
-        void window.sideboard.openExternal(url);
+        requestArtifactLink(event.source, data.url, stackRef.current);
         return;
       }
       if (data.type === ARTIFACT_READY_MSG) {
@@ -407,7 +408,7 @@ export function ArtifactPane({
             <PanePreloader label="Loading preview" />
           )
         ) : isHtmlPreview ? (
-          <div className="artifact-pane-preview-stack">
+          <div ref={stackRef} className="artifact-pane-preview-stack">
             {/* Keep iframes mounted across Code/Preview so we don't re-fetch.
                 Hide until `ready`; keep the last ready frame while the next rev loads. */}
             {effectiveMode === 'preview' && !shownFrameUrl ? (

@@ -31,6 +31,7 @@ import {
   registerArtifactPreviewScheme,
 } from './artifact-preview';
 import { appPageUrl, installNavigationGuard } from './navigation-guard';
+import { blockFrameFocusWithoutClick } from './frame-focus';
 import { registerExternalLinkIpc } from './external-links';
 import {
   bindUpdaterEvents,
@@ -102,6 +103,7 @@ registerArtifactPreviewScheme();
 // Before the first window: none of them may leave the app's page with the bridge.
 // Read once, before Settings → Environment can set anything.
 const APP_PAGE_URL = appPageUrl(__dirname, app.isPackaged);
+blockFrameFocusWithoutClick(app);
 installNavigationGuard(app, { appUrl: APP_PAGE_URL, openExternal: (url) => shell.openExternal(url) });
 
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
