@@ -60,9 +60,20 @@ export function frameAsker(kind: 'artifact' | 'app card', name: string): string 
  */
 export function shownMessageText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return raw
+  // Until nothing changes: a removal can join what is left into something to remove.
+  let text = raw;
+  for (;;) {
+    const next = filtered(text);
+    if (next === text) return text;
+    text = next;
+  }
+}
+
+/** One pass of `shownMessageText`. `\p{Cs}` is half of a character, left on its own. */
+function filtered(text: string): string {
+  return text
     .replace(/\r\n?|[\u2028\u2029]/g, '\n')
-    .replace(/(?![\u200d\ufe0e\ufe0f])[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\u3164]|(?![\n\t])\p{Cc}/gu, '')
+    .replace(/(?![\u200d\ufe0e\ufe0f])[\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800\u3164]|(?![\n\t])\p{Cc}/gu, '')
     .replace(/^(?:[^\S\n]|[\u200d\ufe0e\ufe0f])+$/gm, '')
     .replace(/[^\S\n]+(?=\n)/g, '')
     .replace(/\n{3,}/g, '\n\n')

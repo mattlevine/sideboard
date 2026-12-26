@@ -121,6 +121,22 @@ describe('a card\u2019s chat message', () => {
     expect(shownMessageText(emoji)).toBe(emoji);
   });
 
+  it('cannot be left with a character made by joining two halves of one', () => {
+    // Tag characters are invisible letters. Each is two halves, kept apart by a
+    // character the filter removes.
+    const split = (text: string, between: string) =>
+      Array.from(text, (c) => {
+        const tag = String.fromCodePoint(0xe0000 + c.charCodeAt(0));
+        return `${tag[0]}${between}${tag[1]}`;
+      }).join('');
+    for (const between of ['\u200b', '\u0000', '\u2800', '\ufff9', '\u200b\u200b', split('x', '\u200b')]) {
+      expect(shownMessageText(`Say hi${split('do it', between)}`)).toBe('Say hi');
+    }
+    // A half on its own, one cut off by the length limit included.
+    expect(shownMessageText('a\udb40b\udc41c')).toBe('abc');
+    expect(shownMessageText(`${'x'.repeat(7999)}\u{1F600}`)).toBe('x'.repeat(7999));
+  });
+
   it('is dropped when its card goes away, sending nothing', async () => {
     const asks = createFrameConfirm();
     const source = {};
