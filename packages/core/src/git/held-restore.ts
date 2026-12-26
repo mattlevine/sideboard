@@ -138,6 +138,8 @@ export async function addRestoredWorktree(repoPath: string, dest: string, branch
     const rest = (await listed(dest, ['ls-files', '-z'])).filter((p) => !aside.has(p));
     const restore = ['--literal-pathspecs', 'restore', '--worktree', '--source=HEAD', '--pathspec-from-file=-', '--pathspec-file-nul'];
     if (rest.length && !(await quietGit(dest, restore, literal(rest), env)).ok) throw new Error('Git could not write the workspace’s files');
+    // Once more: git-lfs writes hooks as it runs, which may be into a folder of the checkout.
+    for (const file of files) write(dest, file);
     return await applyHeld(dest, files, paths, env);
   } catch (err) {
     await quietGit(repoPath, ['worktree', 'remove', '--force', dest]);

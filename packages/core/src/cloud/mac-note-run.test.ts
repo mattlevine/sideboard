@@ -394,6 +394,10 @@ describe('Run on a cloud agent’s note', { timeout: 60_000 }, () => {
 });
 
 describe('archive and restore of a workspace Run used', { timeout: 120_000 }, () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   const MINE = {
     '.sideboard/settings.toml': toml('echo mac-setup >> mac-setup.txt', 'echo mac-run >> mac-run.txt'),
     '.claude/hooks/start.sh': '#!/bin/sh\necho mac claude hook\n',
@@ -409,7 +413,10 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
     const smudged = join(dirname(w.project), 'smudged');
     put(w.project, '.gitattributes', '*.bin filter=lfs\n');
     put(w.project, 'a.bin', 'binary\n');
-    sh(w.project, 'config', 'filter.lfs.smudge', `echo ran >> ${smudged}; cat`);
+    // Not the machine's own git-lfs, where it has one.
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    // git-lfs writes its hooks into `core.hooksPath` as it runs, here a folder of the checkout.
+    sh(w.project, 'config', 'filter.lfs.smudge', `echo ran >> ${smudged}; mkdir -p .husky; echo lfs > .husky/post-checkout; cat`);
     sh(w.project, 'config', 'filter.lfs.clean', 'cat');
     for (const [path, content] of Object.entries(MINE)) if (path !== '.sideboard/settings.toml') put(w.project, path, content, 0o755);
     sh(w.project, 'add', '-A');
@@ -427,6 +434,8 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
     const sha = sh(w.cloud, 'rev-parse', '--short=12', 'HEAD');
     w.set({ ...w.note, sha });
     const { thread, path } = await w.workspace('cloud-work');
+    // Making the workspace ran the stand-in too: start from a Mac that has no such hook.
+    rmSync(join(path, '.husky', 'post-checkout'), { force: true });
     expect(await w.act('setup')).toMatchObject({ ok: true });
     await until(() => w.read(path, 'mac-setup.txt') !== null, 'setup ran');
     // A husky repo's hooks live in the checkout: the restore's checkout must not run the branch's.
