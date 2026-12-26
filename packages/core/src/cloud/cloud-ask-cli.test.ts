@@ -7,7 +7,7 @@ import { RESUME_CLAUDE_VERSIONS, RESUME_CODEX_VERSIONS } from '../mirror/resume-
 import type { CloudClient } from './client/cloud-client.js';
 import { answerWorkspaceAsk, workspaceOp } from './client/client-flows.js';
 import { readWorkspacePage } from './client/queue-client.js';
-import { cloudDocsIn } from './cloud-docs.js';
+import { cloudDocsIn, rowDocId } from './cloud-docs.js';
 import { macCloudDocs } from './mac-docs.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
@@ -272,7 +272,7 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
       const expected = [{ id: 'artifact:r1', kind: 'artifact', title: 'Report', type: 'html', content: '<h1>Done</h1>' }];
       expect(await docs()).toEqual(expected);
       await mac.catchUp();
-      expect(mac.state.rows![m.workspaceId]!.chats.r!.docs).toEqual([{ id: 'artifact:r1', kind: 'artifact' }]);
+      expect(mac.state.rows![m.workspaceId]!.chats.r!.docs).toEqual([{ id: rowDocId('artifact:r1'), kind: 'artifact' }]);
       expect((await answerWorkspaceAsk(mac, m.workspaceId, 'r', ask.askId, 'Acknowledge')).view).toBe('applied');
       await done(m, 'r');
       expect(await docs()).toEqual(expected);
@@ -282,7 +282,7 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
       const [noted] = mac.state.rows![m.workspaceId]!.chats.n!.notes!;
       expect(await macCloudDocs(() => mac).shown(m.workspaceId, 'n', { notes: [noted!.id] })).toMatchObject({ ok: true, notes: [{ id: noted!.id, message: 'No bucket access' }] });
       // The Mac's own reader, which its window asks.
-      expect(await macCloudDocs(() => mac).shown(m.workspaceId, 'r', { docs: ['artifact:r1'] })).toEqual({ ok: true, docs: expected, notes: [] });
+      expect(await macCloudDocs(() => mac).shown(m.workspaceId, 'r', { docs: [rowDocId('artifact:r1')] })).toEqual({ ok: true, docs: expected, notes: [] });
     });
   }
 
