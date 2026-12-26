@@ -243,6 +243,8 @@ function markdownRules(
   onArtifact: (artifact: ArtifactLink) => void,
   onLongPress: () => void,
   findPaint: FindPaint,
+  remoteImages: boolean,
+  diagrams: boolean,
 ): RenderRules {
   return {
     ...markdownBlockRules(),
@@ -268,7 +270,7 @@ function markdownRules(
           </FileChip>
         );
       }
-      if (language === 'mermaid') {
+      if (language === 'mermaid' && diagrams) {
         if (streaming) {
           const preview = content.length > 100 ? `${content.slice(0, 100)}…` : content;
           return (
@@ -359,6 +361,13 @@ function markdownRules(
       const src = typeof node.attributes?.src === 'string' ? node.attributes.src : '';
       const alt = typeof node.attributes?.alt === 'string' ? node.attributes.alt : '';
       if (!src) return null;
+      if (!remoteImages && /^\s*(https?:)?\/\//i.test(src)) {
+        return (
+          <Text key={node.key} style={imageWait}>
+            [Remote image not loaded{alt ? `: ${alt}` : ''}]
+          </Text>
+        );
+      }
       return (
         <ChatImage
           key={node.key}
@@ -378,6 +387,8 @@ export function MarkdownText({
   tone = 'agent',
   streaming = false,
   chatId = '',
+  remoteImages = true,
+  diagrams = true,
   onChatLink,
   onFileLink,
   onLocalImage,
@@ -392,6 +403,10 @@ export function MarkdownText({
   streaming?: boolean;
   /** Worktree images are cached per chat, not by path alone. */
   chatId?: string;
+  /** A cloud document passes false: fetching an image tells its host who opened it. */
+  remoteImages?: boolean;
+  /** A cloud document passes false: a diagram can load what it names, so it is shown as source. */
+  diagrams?: boolean;
   onChatLink?: (chatId: string) => void;
   /** Backtick paths and workspace images open on this phone. */
   onFileLink?: (link: FilePathLink) => void;
@@ -455,8 +470,10 @@ export function MarkdownText({
         (artifact) => onArtifactRef.current?.(artifact),
         longPress,
         { query: findQuery, currentLocal: findLocal, occur: findOccur.current },
+        remoteImages,
+        diagrams,
       ),
-    [streaming, chatId, findQuery, findLocal, longPress],
+    [streaming, chatId, remoteImages, diagrams, findQuery, findLocal, longPress],
   );
   const body = preparePhoneMarkdown(source);
   if (!body.trim()) return null;

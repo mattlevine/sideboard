@@ -211,6 +211,9 @@ export type SignedLease = Lease & { sig: string };
 export const LEASE_MS = 5 * 60_000;
 /** A journaled `ask` is larger than other events: the whole question goes to every device (turn-ask.ts). */
 export const MAX_ASK_EVENT_BODY = 64 * 1024;
+
+/** The event kinds a cloud host takes from a workspace. */
+export const EVENT_KINDS = new Set<WorkspaceEvent['kind']>(['row', 'turn', 'ask', 'ask-resolved', 'pr', 'plan', 'owner', 'send', 'archived', 'note']);
 export const LEASE_RENEW_MS = 60_000;
 
 // ── Launch env (POST /v1/launch-env) ────────────────────────────────────────

@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { WORKTREE_MCP_TOOLS } from '../../mcp/profile.js';
 import { PRESENT_PLAN_REQUIRES_PLAN_MODE, PRESENT_PLAN_TOOL_DESCRIPTION } from '../../plan/plan-present.js';
+import { registerCloudShowTools, type CloudShowContext, type CloudShown } from './show-tools.js';
 import { NOTE_MAX, SCRIPT_NAME_MAX } from '../mac-note-wire.js';
 import { scriptList, type CloudScripts } from './script-sides.js';
 import { askPlan, askQuestions, questionAsk, type TurnAskContext } from './turn-asks.js';
@@ -10,27 +11,26 @@ import { askPlan, askQuestions, questionAsk, type TurnAskContext } from './turn-
  * Sideboard's own tools as a cloud agent has them
  * (docs/system/self-hosted-cloud.md §26.1, F2), under the same server and tool
  * names as on the Mac, so a chat that moves here finds them. The ones that ask
- * the person wait for a signed answer; every other one is Mac-only and says so.
- * Nothing here reaches the Mac.
+ * the person wait for a signed answer; the ones that show them something are
+ * journaled for their devices (show-tools.ts); every other one is Mac-only and
+ * says so. Nothing here runs anything on the Mac.
  */
 
 /** The tools that work in the cloud. */
-export const CLOUD_TOOLS = ['ask_user', 'present_plan', 'list_run_scripts'] as const;
+export const CLOUD_TOOLS = ['ask_user', 'present_plan', 'present_artifact', 'present_schema', 'notify_orchestrator', 'list_run_scripts'] as const;
 
 /** Only here: the Mac has no need to leave itself a note. */
 export const LEAVE_NOTE_TOOL = 'leave_note_for_mac';
 
 export const MAC_ONLY_TOOLS: string[] = WORKTREE_MCP_TOOLS.filter((name) => !(CLOUD_TOOLS as readonly string[]).includes(name));
 
-const IN_REPLY = 'A cloud chat has no side column: put the content in your reply as markdown.';
+const IN_REPLY = 'A cloud chat has no side column: put the content in your reply, or use present_artifact.';
 const IN_SHELL = 'Run the command in your own shell, in this checkout.';
-const NO_OTHER_CHATS = 'A cloud chat cannot reach the Mac’s other chats. Say what you need in your reply.';
+const NO_OTHER_CHATS = 'A cloud chat cannot reach the Mac’s other chats. Use notify_orchestrator, or say what you need in your reply.';
 
 /** What to do instead, for the Mac-only tools that have an answer. */
 const INSTEAD: Record<string, string> = {
-  present_artifact: `${IN_REPLY} To ask for a decision, use ask_user.`,
-  present_schema: IN_REPLY,
-  present_files: 'A cloud chat cannot send files: name them and put what matters in your reply.',
+  present_files: 'It opens the Files pane on the person’s account storage, which only their Mac reads, so nothing was shown. Name the folder or files in your reply, or present the content itself with present_artifact.',
   show_plan: IN_REPLY,
   wait_for_job: IN_SHELL,
   stop_job: IN_SHELL,
@@ -38,7 +38,6 @@ const INSTEAD: Record<string, string> = {
   stop_dev_script: IN_SHELL,
   get_run_log: IN_SHELL,
   get_orchestrator: NO_OTHER_CHATS,
-  notify_orchestrator: NO_OTHER_CHATS,
   list_peers: NO_OTHER_CHATS,
   send_to_peer: NO_OTHER_CHATS,
   list_env: 'The keys this workspace has are already in your environment. Keys are changed on the Mac.',
@@ -55,6 +54,10 @@ export type CloudToolsContext = TurnAskContext & {
   approvedPlan(): void;
   /** Whether approving a plan lets this same turn carry it out. */
   buildsInThisTurn: boolean;
+  /** Journal what the person is shown, for the Mac and the phone. */
+  show(shown: CloudShown): void;
+  /** This turn's share of a page for documents and notes (show-tools.ts). */
+  budget: CloudShowContext['budget'];
   /** C5: the repo's run scripts by side, as the checkout has them now. */
   scripts(): Promise<CloudScripts>;
   /** C5: leave a run script for the Mac; resolves with what to tell the agent. */
@@ -110,6 +113,7 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
       );
     },
   );
+  registerCloudShowTools(server, ctx);
   server.registerTool('list_run_scripts', { description: 'The repo’s run scripts: which run here, and which only on your person’s Mac.' }, async () => text(scriptList(await ctx.scripts())));
   server.registerTool(
     LEAVE_NOTE_TOOL,
@@ -133,8 +137,8 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
 export function cloudDirective(harness: string): string {
   return [
     'This chat is running in your person’s cloud workspace, not on their Mac.',
-    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac), in Plan mode present_plan (waits for their approval), list_run_scripts, and leave_note_for_mac (names a run script for them to run on their Mac).',
-    'Every other Sideboard tool is Mac-only and refuses: artifacts, schema panes, files, starting and stopping run scripts, background jobs, other chats, schedules, follow-ups and keys. Put content they should read in your reply.',
+    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (shown on their Mac and phone; put content in the call itself, never a $file: path or a Brightsy resource); notify_orchestrator (read with the orchestrator’s next turn); list_run_scripts; and leave_note_for_mac (names a run script for them to run on their Mac).',
+    'Every other Sideboard tool is Mac-only and refuses: the Files pane, starting and stopping run scripts, background jobs, other chats, schedules, follow-ups and keys.',
     'Sideboard’s GitHub, Linear and AbleTime tools are Mac-only too: use git and gh, or a connected MCP server.',
     ...(harness === 'codex'
       ? ['When you call ask_user or present_plan from exec, start the script with `// @exec: {"yield_time_ms": 3600000}` so it can wait for the person.']

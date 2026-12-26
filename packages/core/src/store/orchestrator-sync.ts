@@ -3,7 +3,7 @@ import { personNeedsYouBlock } from '../board/agent-block-view.js';
 import { reportTargetOf } from '../orchestrator/report-target.js';
 import { clipOneLine } from '../threads/clip-text.js';
 import { isOrchestratorThread } from './orchestrator-thread.js';
-import { MAX_SYNC_EVENTS, updateOrchestratorSync, type SyncTurnOutcome } from './orchestrator-sync-file.js';
+import { CLOUD_NOTES, MAX_SYNC_EVENTS, updateOrchestratorSync, type SyncTurnOutcome } from './orchestrator-sync-file.js';
 import { readThread } from './thread-store.js';
 import type { Thread } from '../types/thread.js';
 
@@ -120,7 +120,7 @@ export function dropSyncEvents(orchestratorId: string, ids: readonly string[]): 
  */
 export function recordCloudSyncEvents(
   orchestratorId: string,
-  facts: { id: string; workspaceId: string; fact: Extract<import('./orchestrator-sync-file.js').SyncEvent, { kind: 'cloud' }>['fact'] }[],
+  facts: ({ workspaceId: string } & Pick<Extract<import('./orchestrator-sync-file.js').SyncEvent, { kind: 'cloud' }>, 'id' | 'fact' | 'note'>)[],
   now: () => string = () => new Date().toISOString(),
 ): string[] {
   let held: string[] = [];
@@ -128,9 +128,17 @@ export function recordCloudSyncEvents(
     updateOrchestratorSync(orchestratorId, (s) => {
       const have = new Set(s.events.map((e) => e.id));
       const room = Math.max(0, MAX_SYNC_EVENTS - s.events.filter((e) => e.kind === 'cloud').length);
-      const fresh = facts.filter((f) => !have.has(f.id)).slice(0, room).map((f) => ({ id: f.id, at: now(), chatId: f.workspaceId, kind: 'cloud' as const, fact: f.fact }));
+      const fresh = facts.filter((f) => !have.has(f.id)).slice(0, room).map((f) => ({ id: f.id, at: now(), chatId: f.workspaceId, kind: 'cloud' as const, fact: f.fact, ...(f.note ? { note: f.note } : {}) }));
       held = facts.filter((f) => have.has(f.id) || fresh.some((x) => x.id === f.id)).map((f) => f.id);
-      return { ...s, events: [...s.events, ...fresh] };
+      // The Lead is told each workspace's newest few notes, however many it sends.
+      const events = [...s.events, ...fresh];
+      const notes = new Map<string, number>();
+      const kept = [...events].reverse().filter((e) => {
+        if (e.kind !== 'cloud' || e.fact !== 'sent you a note') return true;
+        notes.set(e.chatId, (notes.get(e.chatId) ?? 0) + 1);
+        return notes.get(e.chatId)! <= CLOUD_NOTES;
+      });
+      return { ...s, events: kept.reverse() };
     });
   } catch (err) {
     console.warn('[sideboard] could not record cloud facts for the Lead', err);
