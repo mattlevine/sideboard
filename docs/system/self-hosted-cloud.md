@@ -135,7 +135,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
 | T12b | The relay drops, delays or reorders catch-up pages | **S1** | Pages travel inside E2E with per-frame counters, so a gap closes the session. Resume continues from the `(gen, seq, hash)` cursor. **Accepted:** delay, shown as "Last synced" |
 | T12c | An approval made while offline is delivered late, after a host restart, or twice | **S1** | Approvals are bound to the boot and expire after 10 minutes. Only the same signature is retried, and the receipt returns the recorded outcome without running it again (§18.3) |
 | T12d | Mac workspace content reaches the cloud host | **F12** (reversed) | **Reversed by the mirror (§26.9, T19):** mirrored projects send chats, files, sessions and env. A project kept on this Mac, and a stack before F12, send nothing (S2 check 38) |
-| T12e | The journal exposes titles, previews and ask headers on the cloud host | **Accepted** | The same trust as the cloud host, which already holds the vault. Transcripts are never in the journal |
+| T12e | The journal exposes titles and previews on the cloud host | **Accepted** | The same trust as the cloud host, which already holds the vault. Transcripts are never in the journal, and neither is what a cloud turn asks its person (§26.1) |
 | T12f | A restored host reuses journal sequence numbers, so a client skips or misapplies events | **S1** (R1) | A cursor is `(gen, seq, hash)` over a hash-chained journal. A mismatch means a snapshot. Source event ids are deduplicated and their gaps reconciled (§18.2) |
 | T12g | A lost acknowledgement leads to a duplicate effect, or a false "didn't reach" | **S1** (R2); **S2** | Durable receipts at the effect owner, `op-status` reconciliation, `forwarded` and `unknown` states for external effects, idempotent creates through a Fly label |
 | T12h | Security state depends on the application feed: missed audit entries, or attestation blocked by the journal | **S1** (R1) | Log merge, attestation and audit run before the journal, independently, with an explicit `audit-gap` |
@@ -1504,7 +1504,7 @@ What the S2 stack review of S2d changed. Each change has a regression test that 
 - **Unreadable evidence is not "no copy".** An old host volume that exists but cannot be read (its machine stopped; exec failed) sets `volumeUnreadable`. The result is then `unavailable`, and only adoption by hand applies.
 - **The bundle is checked on every use.** Its hash must equal the one step 3 recorded, or recovery stops.
 - **A torn event append is cut** back to its last complete line before the commit record is replayed.
-- **A question's answer survives retention.** The reducer keeps an `ask-resolved` even when the question's own entry was dropped. The host row takes the answer from the journal and the header from the workspace's state.
+- **A question's answer survives retention.** The reducer keeps an `ask-resolved` even when the question's own entry was dropped. The host row takes the header from the workspace's state. (The answer’s words are no longer in the journal: §26.1.)
 - **The Mac's cloud-row poll is installed whatever the preview switch says.** Each pass checks the switch, so turning it on starts polling.
 
 **Third pass (2026-12-15).**
@@ -4927,7 +4927,15 @@ A workspace machine runs core's thread record, adapters, message parts and queue
 
 #### Asks and Sideboard tools in a cloud chat (F2, as built)
 
-A cloud turn can ask its person three things: a question, a permission prompt and a plan approval. Each raises **Needs you**, waits, and goes on with the answer in the same turn. One shape carries all three (`cloud/turn-ask.ts`), in the journal (`ask`, `ask-resolved`) and in the row a device reads, so they appear and count with the Mac off.
+A cloud turn can ask its person three things: a question, a permission prompt and a plan approval. Each raises **Needs you**, waits, and goes on with the answer in the same turn. One shape carries all three (`cloud/turn-ask.ts`): the journal says that one was asked and resolved (`ask`, `ask-resolved`, ids only), and the row a device reads carries what it says, so they appear and count with the Mac off.
+
+**What the cloud host keeps of an ask** (2026-12-25, `host/host-asks.ts`; F2 as first built journaled the text, which Lock did not wipe).
+
+- **The journal holds ids only:** the chat, the ask, who resolved it and whether it was taken back. No header, choice, question, command, plan or answer.
+- **The text is encrypted,** one file per chat under the mirror key (`mirror/asks/`). It is deleted when the ask is answered or taken back (a hold that expires included), when its chat is archived, as soon as its workspace starts archiving, and by Lock, which removes the key too.
+- **An answer’s words stay in the host’s memory only.** After a host restart, a device that had not read them says who answered but not what.
+- **A journal page carries ids,** so a client that gets a new ask then reads the row (`workspace-row`). A snapshot’s rows already carry the text.
+- **Limits.** The key is on the same disk as the files: this is about what survives, not about hiding a running host from whoever holds it. After Lock, a question still open reads without its text until its workspace connects again. The workspace keeps its own record, which a signature is checked against. S1’s own cards (an MCP write’s arguments, a connector’s merge) are a separate path and are still journaled.
 
 **How the CLIs ask.**
 

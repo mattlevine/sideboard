@@ -1,6 +1,7 @@
 import type { AppMessage } from '../channel.js';
 import { journalHash, journalIdValid, type JournalEntry } from '../op-envelope.js';
 import type { CloudClientState, HostCard } from './client-state.js';
+import { readTurnAsk } from '../turn-ask.js';
 import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 
 /**
@@ -74,11 +75,46 @@ function card(e: JournalEntry): HostCard {
 
 const DIGEST_SEEN = 2000;
 
-function apply(state: CloudClientState, e: JournalEntry): void {
+/** `<workspaceId>:<askId>`. */
+type AskIds = Set<string>;
+
+/**
+ * The journal carries an ask's ids only (F2, §26.1): what it asks, and what was
+ * answered, come with the host's current row, which it keeps out of the journal.
+ */
+async function fillAsks(client: JournalClient, answered: AskIds, timeoutMs = 10_000): Promise<void> {
+  const wants = (r: CloudRow) =>
+    r.lifecycle === 'live' && Object.values(r.asks).some((a) => (a.resolvedBy ? answered.has(`${r.workspaceId}:${a.askId}`) : !a.content));
+  let filled = false;
+  for (const { workspaceId } of Object.values(client.state.rows ?? {}).filter(wants)) {
+    const reply = await client.request({ type: 'workspace-row', workspaceId }, ['workspace-row'], timeoutMs);
+    const fresh = reply.row as CloudRow | null;
+    const row = client.state.rows?.[workspaceId];
+    if (!row || fresh?.workspaceId !== workspaceId) continue;
+    for (const from of Object.values(fresh.asks)) {
+      const ask = row.asks[from.askId];
+      if (!ask) continue; // not in this device's journal yet: its entry brings it
+      if (ask.resolvedBy) ask.answer ??= from.answer;
+      else if (!from.resolvedBy) {
+        ask.header ||= from.header;
+        if (ask.options.length === 0) ask.options = from.options;
+        const content = readTurnAsk(from.content);
+        if (content) ask.content = content;
+      }
+      filled = true;
+    }
+  }
+  if (!filled) return;
+  client.save();
+  client.emit({ kind: 'journal', seqs: [], head: null });
+}
+
+function apply(state: CloudClientState, e: JournalEntry, answered: AskIds): void {
   // S2: a workspace's entries build its row, and the Lead's facts queue with the same save as the cursor.
   if (typeof e.body?.workspace === 'string') {
     state.rows ??= {};
     const fact = applyWorkspaceEntry(state.rows, e);
+    if (e.kind === 'ask-resolved' && e.body.withdrawn !== true) answered.add(`${e.body.workspace}:${e.body.askId}`);
     const seen = new Set(state.digestSeen ?? []);
     if (fact && !seen.has(fact.id)) {
       state.digestQueue = [...(state.digestQueue ?? []), fact];
@@ -123,6 +159,7 @@ function stream<T>(client: JournalClient, start: Record<string, unknown>, onFram
 export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promise<CatchUpResult | { path: 'held' }> {
   const cursor = client.state.cursor;
   let applied = 0;
+  const answered: AskIds = new Set();
   const pages = await stream<{ ok: true } | { ok: false; reason: string } | { held: true }>(
     client,
     { type: 'resume', cursor },
@@ -139,7 +176,7 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
           client.abandon('a journal entry does not chain from this device’s cursor');
           throw new Error('a journal entry does not chain from this device’s cursor');
         }
-        apply(client.state, e);
+        apply(client.state, e, answered);
         at = { gen: e.gen, seq: e.seq, hash: e.hash };
         seqs.push(e.seq);
       }
@@ -155,6 +192,8 @@ export async function catchUp(client: JournalClient, timeoutMs = 30_000): Promis
   if ('held' in pages) return { path: 'held' };
   if (pages.ok) {
     if (client.state.cursor) await client.request({ type: 'journal-ack', seq: client.state.cursor.seq }, ['journal-acked']);
+    // Retried at the next catch-up: the cursor has moved, and the rows say which asks still lack their text.
+    await fillAsks(client, answered).catch(() => {});
     return { path: 'pages', applied };
   }
   // The snapshot: every page carries the same boundary; nothing applies until the last arrives.
@@ -196,6 +235,8 @@ export async function refreshRows(client: JournalClient, timeoutMs = 10_000): Pr
   const stale = Object.values(client.state.rows ?? {}).filter((r) => r.outOfDate);
   for (const r of stale) {
     const reply = await client.request({ type: 'workspace-row', workspaceId: r.workspaceId }, ['workspace-row'], timeoutMs);
+    // Replies match by type only: another workspace's row is left for the next pass.
+    if (reply.workspaceId !== undefined && reply.workspaceId !== r.workspaceId) continue;
     const fresh = reply.row as CloudRow | null;
     client.state.rows ??= {};
     if (fresh) client.state.rows[r.workspaceId] = { ...fresh, outOfDate: false };
