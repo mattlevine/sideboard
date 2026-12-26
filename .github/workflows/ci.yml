@@ -118,7 +118,7 @@ jobs:
         run: >-
           xvfb-run -a pnpm --filter @sideboard-ai/desktop exec vitest run --no-file-parallelism
           navigation-guard external-links
-          external-link-confirm artifact-nav-guard McpAppFrameLinks frame-focus frame-confirm card-message PhoneMcpAsk
+          external-link-confirm artifact-nav-guard McpAppFrameLinks frame-focus frame-confirm card-message PhoneMcpAsk card-csp
           ArtifactPaneLinks EmbeddedTerminalLinks PhoneMermaidView DocumentRemoteImages
 
   # The iPhone's engine (docs/system/safety.md): a card's chat message counts as tapped only after a real

@@ -46,17 +46,18 @@ export function scriptJson(value: unknown): string {
  */
 export function phoneMcpShellHtml(view: PhoneMcpView, key: string): string {
   const csp = view.csp.replace(/"/g, '');
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
-  const cardHtml = /<head[^>]*>/i.test(view.html)
-    ? view.html.replace(/<head[^>]*>/i, (tag) => `${tag}${meta}`)
-    : `<!DOCTYPE html><html><head>${meta}</head><body>${view.html}</body></html>`;
   // What the card's frame says after a real tap. Only the shell and the script
   // below know it: the script takes itself out of the document before any of the
   // card runs.
   const tap = `sb-tap:${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
-  // First in the card, so nothing of the card's can get at what it holds. A
-  // script cannot make an event with `isTrusted`.
-  const appHtml = `<script>(function(){var up=window.parent;document.currentScript.remove();addEventListener('click',function(e){if(e.isTrusted)up.postMessage('${tap}','*')},true)})();</script>${cardHtml}`;
+  // A script cannot make an event with `isTrusted`.
+  const tapScript = `<script>(function(){var up=window.parent;document.currentScript.remove();addEventListener('click',function(e){if(e.isTrusted)up.postMessage('${tap}','*')},true)})();</script>`;
+  // The shell writes the head: the policy first, so all else comes after it, then
+  // the tap script, so nothing of the card's can get at what it holds, then the
+  // card. The parser folds the card's own doctype, `<html>` and `<head>` tags into
+  // these, and its head content stays in the head. A leading byte order mark
+  // would end the head early, so it goes.
+  const appHtml = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}">${tapScript}${view.html.replace(/^\uFEFF/, '')}`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
 <body style="margin:0;background:#121212">
 <iframe id="app" sandbox="allow-scripts allow-forms" style="border:0;width:100%;height:100vh"></iframe>
