@@ -35,6 +35,8 @@ async function run() {
   };
   /** Click the app's input, give the frame time to grab, and see who has the focus. */
   const backToApp = async () => {
+    // A frame only takes the focus in a window that has it.
+    if (show) win.focus();
     await click(50, 12);
     await sleep(400);
     return js(`document.activeElement.id || document.activeElement.tagName`);
@@ -45,6 +47,7 @@ async function run() {
   for (const [name, page] of Object.entries(job.pages)) {
     await sleep(5500); // past the few seconds a click in the last frame counts for
     html = page;
+    if (show) win.focus();
     await js(`document.getElementById('composer').focus(); new Promise((done) => {
       const frame = document.querySelector('iframe');
       frame.onload = () => done(1);

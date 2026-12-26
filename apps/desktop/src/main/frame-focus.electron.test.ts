@@ -39,8 +39,10 @@ describe.skipIf(!canRunElectron)('a frame trying to take the keyboard', () => {
   let open: Results;
 
   beforeAll(async () => {
-    [blocked, open] = await Promise.all([focusRun(true), focusRun(false)]);
-  }, 150_000);
+    // One at a time: on a shared display, two windows take the focus from each other.
+    blocked = await focusRun(true);
+    open = await focusRun(false);
+  }, 200_000);
 
   it('is turned on by the app', () => {
     expect(readFileSync(join(__dirname, 'index.ts'), 'utf8')).toMatch(/^blockFrameFocusWithoutClick\(app\);$/m);
