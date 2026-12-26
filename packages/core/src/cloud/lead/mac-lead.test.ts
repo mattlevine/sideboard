@@ -12,6 +12,7 @@ import { leadOf } from '../host/host-lead-wiring.js';
 import { startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { approveAsOwner } from '../testing/flows.js';
 import { fenceKey, leadBlocks, leadHold, readFence, updateFence } from './fence-file.js';
+import type { MacHandback } from './mac-handback.js';
 import { MacLead } from './mac-lead.js';
 import { leadLink } from './mac-lead-wiring.js';
 import { kill, systemProcessOps, treeOf } from './process-tree.js';
@@ -23,7 +24,7 @@ import { startWatchdog, watchdogRunnerPath } from './watchdog-client.js';
  * are seconds here.
  */
 
-const TIMES = { pauseAfterMs: 2000, takeoverAfterMs: 5000, stoppedTakeoverMs: 1000, beatMs: 200, settleMs: 300 };
+const TIMES = { pauseAfterMs: 2000, takeoverAfterMs: 5000, stoppedTakeoverMs: 1000, beatMs: 200, settleMs: 300, returnAfterMs: 800 };
 const WS = 'a'.repeat(32);
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -38,6 +39,8 @@ const allStopped = (pid: number) => members(pid).length >= 3 && members(pid).eve
 const noneStopped = (pid: number) => members(pid).length >= 3 && members(pid).every((p) => !p.stat.startsWith('T'));
 
 async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: () => number | null } = {}) {
+  const offers: Array<{ workspaceId: string; epoch: number; kept: boolean; now?: boolean }> = [];
+  const handback = { offer: async (job: (typeof offers)[number]) => void offers.push(job), cards: () => ({}), why: () => undefined } as unknown as MacHandback;
   const dir = mkdtempSync(join(tmpdir(), 'mac-lead-'));
   const checkout = join(dir, 'checkout');
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -103,6 +106,7 @@ async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: ()
     startWatchdog: (events) => startWatchdog(events, watchdogRunnerPath(dirname(fileURLToPath(import.meta.url))), tsx),
     ...(opts.filesAt ? { filesAt: opts.filesAt } : {}),
     times: TIMES,
+    handback,
   });
   let lead = app();
   lead.start(50);
@@ -138,6 +142,9 @@ async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: ()
       lead = app();
       lead.start(50);
     },
+    offers,
+    /** The work reached the Mac: the host gives it the lead back. */
+    handBack: () => leadOf(stack.host).handBack(WS, 2),
     taken,
     stops,
     notes,
@@ -313,6 +320,27 @@ describe('F11: only something the person does now lifts the fence', () => {
     await until(() => t.sent() > sent + 2, 5000, 'beats with the list empty');
     expect(t.record()).toMatchObject({ armed: true, running: ['chat1'] });
     expect(t.entry()?.state).toBe('armed');
+  }, 60_000);
+
+  it('takes work back once the cloud has been heard a while, or at once when asked', async () => {
+    const t = await mac();
+    await until(() => readFence(t.dir).workspaces[fenceKey(t.checkout)] !== undefined && t.sent() > 2, 8000, 'armed');
+    t.offline(true);
+    await until(() => t.taken.length === 1, 10_000, 'the takeover');
+    t.offline(false);
+    await until(() => t.entry()?.state === 'cloud', 5000, 'hearing the cloud');
+    // Not at the first word: the connection has to hold.
+    expect(t.offers).toEqual([]);
+    await t.lead.takeBack(t.checkout);
+    expect(t.offers[0]).toMatchObject({ workspaceId: WS, epoch: 2, kept: false, now: true });
+    await until(() => t.offers.length > 1, 5000, 'the offer on its own');
+    expect(t.offers.at(-1)).not.toHaveProperty('now');
+
+    // Still fenced until the host says this Mac leads again; then what waited may start.
+    const adopted = t.adopted();
+    expect(t.handBack()).toBe(true);
+    await until(() => t.entry() === undefined, 5000, 'the fence coming down');
+    expect(t.adopted()).toBeGreaterThan(adopted);
   }, 60_000);
 
   it('keeps hearing an online Mac while the host drains, so nothing is paused or taken', async () => {

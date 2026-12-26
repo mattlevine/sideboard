@@ -84,6 +84,8 @@ export type HostLeadOptions = {
 const RETRY_AFTER_MS = 30_000;
 const MAX_RETRY_AFTER_MS = 5 * 60_000;
 const MAX_ATTEMPTS = 5;
+/** A handback holds a failed takeover's next try off this long: it must not start work that is being taken away. */
+const HANDBACK_HOLD_MS = 10 * 60_000;
 
 export class HostLead {
   /** Takeovers in flight, and failed ones with how long until the next try. In memory: a restart tries again at once. */
@@ -105,6 +107,30 @@ export class HostLead {
 
   record(workspaceId: string): LeadRecord | undefined {
     return this.file.workspaces[workspaceId];
+  }
+
+  /** A takeover is under way: nothing comes back until it has ended. */
+  busy(workspaceId: string): boolean {
+    return this.taking.has(workspaceId);
+  }
+
+  defer(workspaceId: string): void {
+    this.tries.set(workspaceId, { count: this.tries.get(workspaceId)?.count ?? 0, wait: HANDBACK_HOLD_MS });
+  }
+
+  /**
+   * The Mac has the cloud's files and sessions: it leads again, on a new
+   * number. False when the cloud no longer leads it under `epoch`.
+   */
+  handBack(workspaceId: string, epoch: number): boolean {
+    const record = this.file.workspaces[workspaceId];
+    if (!record || record.leader !== 'cloud' || record.epoch !== epoch) return false;
+    this.file.workspaces[workspaceId] = { epoch: epoch + 1, leader: 'mac', armed: false, running: [] };
+    this.tries.delete(workspaceId);
+    // On disk before the Mac hears it: what the cloud still held on the old number is over.
+    this.opts.save(this.file);
+    this.opts.audit('lead-returned', {});
+    return true;
   }
 
   /** `armedToo`: count those the Mac fences now, not only those the cloud is already starting. */

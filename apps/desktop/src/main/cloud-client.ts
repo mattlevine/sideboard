@@ -38,6 +38,9 @@ function registerLead(): void {
   });
   holdRestartFor(() => leadBeforeQuit('restart'));
   ipcMain.handle('keepWorkingHere', (_e, path: unknown) => agent?.mirror.lead.keep(String(path)) ?? false);
+  ipcMain.handle('moveHereNow', (_e, path: unknown) => agent?.mirror.lead.takeBack(String(path)));
+  ipcMain.handle('releaseReturned', (_e, path: unknown) => agent?.mirror.lead.release(String(path)));
+  ipcMain.handle('dismissReturned', (_e, path: unknown) => agent?.mirror.lead.dismiss(String(path)));
 }
 
 function start(getWindow: () => BrowserWindow | null): void {

@@ -69,6 +69,8 @@ export class MacMirror {
   private readonly chats = new Map<string, Sent>();
   /** Session files the host turned away, by chat, session and path: not sent again in this run. */
   private readonly refused = new Set<string>();
+  /** Chats back from the cloud, whose host copy of the session starts over (F11). */
+  private readonly returned = new Set<string>();
   private readonly sizes = new Map<string, number>();
   /** Chats the host would not take, tried again when they change or a minute later. */
   private readonly failed = new Map<string, { signature: string; at: number; why: string }>();
@@ -115,6 +117,15 @@ export class MacMirror {
   changed(): Promise<void> {
     this.reset();
     return (this.running ?? Promise.resolve()).then(() => this.pass());
+  }
+
+  /** These chats came back from the cloud: their sessions may no longer extend what the host holds. */
+  resend(chatIds: readonly string[]): void {
+    for (const id of chatIds) {
+      this.returned.add(id);
+      this.chats.delete(id);
+      for (const key of [...this.refused, ...this.sizes.keys()]) if (key.startsWith(`${id}/`)) void (this.refused.delete(key), this.sizes.delete(key));
+    }
   }
 
   /** Whether the list on the host names this chat. */
@@ -297,6 +308,10 @@ export class MacMirror {
   }
 
   private async sendChat(thread: Thread, signature: string, budget: number): Promise<number> {
+    if (this.returned.has(thread.id)) {
+      await this.send({ cmd: 'reset-session', chatId: thread.id });
+      this.returned.delete(thread.id);
+    }
     const have = this.chats.get(thread.id)?.have ?? ((await this.send({ cmd: 'have', chatId: thread.id })) as MirrorHave);
     const record = masked(exportChatRecord(thread));
     const hashes = record.messages.map((m) => sha(JSON.stringify(m)));

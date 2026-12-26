@@ -109,19 +109,29 @@ function release(host: CloudHost, target: string): void {
   void pools.get(host)?.pool.stop(target, 'your Mac leads this work').catch(() => false);
 }
 
-/** The package to the machine, in parts, once it is connected. */
-async function handOver({ pool, workspaces }: Pool, target: string, takeover: string, parts: string[]): Promise<Record<string, unknown>> {
-  if (parts.length > HANDOFF_MAX_PARTS) throw new TakeoverRefused('its chats and files are too large to hand over');
+export const poolOf = (host: CloudHost): Pool | undefined => pools.get(host);
+
+/** A workspace's machine, woken if it sleeps, once it is connected. Null when there is none or it does not start. */
+export async function reachWorkspace({ pool, workspaces }: Pool, target: string) {
   const { host } = pool;
   const machineId = host.machines.byWorkspace(target)?.machineId;
-  if (!machineId) throw new Error('the cloud workspace could not be made');
+  if (!machineId) return null;
   if (!host.router.control(machineId)) {
     const ready = workspaces.waitReady(target, READY_TIMEOUT_MS);
     if (host.machines.byWorkspace(target)?.state === 'stopped') await workspaces.deps.wake?.(target);
-    if (!(await ready)) throw new Error('the cloud workspace did not start');
+    if (!(await ready)) return null;
   }
   const conn = host.router.control(machineId);
-  if (!conn) throw new Error('the cloud workspace did not start');
+  return conn ? { conn, machineId } : null;
+}
+
+/** The package to the machine, in parts. */
+async function handOver(attached: Pool, target: string, takeover: string, parts: string[]): Promise<Record<string, unknown>> {
+  if (parts.length > HANDOFF_MAX_PARTS) throw new TakeoverRefused('its chats and files are too large to hand over');
+  const reached = await reachWorkspace(attached, target);
+  if (!reached) throw new Error('the cloud workspace did not start');
+  const { workspaces } = attached;
+  const { conn, machineId } = reached;
   const reply = await workspaces.ask(machineId, (id) => parts.forEach((data, part) => conn.send({ type: 'handoff', id, takeover, part, parts: parts.length, data })), HANDOFF_TIMEOUT_MS);
   return (reply.body as Record<string, unknown>) ?? {};
 }

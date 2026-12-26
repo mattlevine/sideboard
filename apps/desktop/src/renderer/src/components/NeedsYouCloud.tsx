@@ -4,6 +4,7 @@ import '../styles/connectors.css';
 import { NeedsYouCloudAsks } from './NeedsYouCloudAsks';
 import { NeedsYouCloudNotices } from './NeedsYouCloudNotices';
 import { NeedsYouCloudQueued } from './NeedsYouCloudQueued';
+import { NeedsYouCloudReturns } from './NeedsYouCloudReturns';
 import { NeedsYouCloudSignIns } from './NeedsYouCloudSignIns';
 import { NeedsYouCloudAssistants } from './NeedsYouCloudAssistants';
 import { CloudMcpApprovalList, NeedsYouCloudMcp } from './CloudMcpShare';
@@ -27,6 +28,7 @@ import { CloudMcpApprovalList, NeedsYouCloudMcp } from './CloudMcpShare';
 export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
   return (
     <>
+      <NeedsYouCloudReturns status={status} />
       <NeedsYouCloudAsks asks={status?.asks ?? []} />
       <NeedsYouCloudSignIns signIns={status?.signIns ?? []} />
       <NeedsYouCloudQueued queued={status?.queued ?? []} />

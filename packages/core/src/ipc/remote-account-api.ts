@@ -20,6 +20,11 @@ export interface RemoteAccountIpc {
   getCloudStatus(): Promise<MacCloudStatus | null>;
   /** F11: stop fencing a paused checkout; false when the cloud already leads it. */
   keepWorkingHere(worktreePath: string): Promise<boolean>;
+  /** F11: stop the cloud's turns in a checkout and bring its work back now. */
+  moveHereNow(worktreePath: string): Promise<void>;
+  /** F11: paths a return held back: release them into the checkout, or keep this Mac's versions and hide the card. */
+  releaseReturned(worktreePath: string): Promise<void>;
+  dismissReturned(worktreePath: string): Promise<void>;
   onCloudChanged(listener: (status: MacCloudStatus) => void): () => void;
   /** Settings → Environment keys that can go to the cloud. Names only, never values. */
   listCloudCandidates(): Promise<CloudCandidate[]>;

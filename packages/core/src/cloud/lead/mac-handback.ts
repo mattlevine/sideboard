@@ -1,0 +1,217 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { dismissHeld, applyIncoming } from '../../mirror/apply.js';
+import type { AuditFn } from '../../mirror/refusal-audit.js';
+import type { Thread } from '../../types/thread.js';
+import type { HandbackPackage } from '../handoff-wire.js';
+import type { HandbackCommand } from '../handback-wire.js';
+import { fenceKey, leadDir } from './fence-file.js';
+import { applyReturnedChats, unparkCut } from './handback-chats.js';
+import { applyReturnedFiles, readApplied, type ReturnedFiles } from './handback-files.js';
+
+/**
+ * The Mac taking a workspace back from its cloud
+ * (docs/system/self-hosted-cloud.md §25.3, F11). Fetch, apply the files, then
+ * the sessions and chats, and only then say so: the host gives the lead back
+ * with that word, so nothing runs here before it is all in. Any step that fails
+ * leaves the cloud leading, to be tried again.
+ */
+
+export type HandbackIO = {
+  dir: () => string;
+  /** Send inside the owner session and wait for an answer of one of `types`. */
+  request: (command: HandbackCommand, types: string[], timeoutMs: number) => Promise<Record<string, unknown>>;
+  configHome: (thread: Thread) => string;
+  /** A chat of this checkout has a turn running here. */
+  turnRunning: (path: string) => boolean;
+  audit: AuditFn;
+  changed: () => void;
+  /** These chats came back: their copies on the host start over (mac-mirror.ts). */
+  returned?: (chatIds: string[]) => void;
+};
+
+export type HandbackJob = {
+  path: string;
+  workspaceId: string;
+  epoch: number;
+  /** The person kept working here while the cloud also did. */
+  kept: boolean;
+  since: number | null;
+  /** The chats this Mac cut off when the cloud took over. */
+  cut?: string[];
+  /** The person asked: turns running in the cloud are stopped. */
+  now?: boolean;
+  allowHeld?: string[];
+};
+
+/** Something of a return the person has to look at, per checkout. */
+export type ReturnedCard = {
+  path: string;
+  workspaceId: string;
+  epoch: number;
+  note: string;
+  paths: string[];
+  /** The paths can be released into this checkout. */
+  release: boolean;
+  /** Nothing has come back yet: it waits for the release. */
+  pending: boolean;
+  kept: boolean;
+  since: number | null;
+};
+
+const ASK_MS = 30_000;
+/** The cloud workspace may have to wake, and then read a large checkout. */
+const TAKE_MS = 11 * 60_000;
+
+export class MacHandback {
+  private readonly running = new Map<string, Promise<void>>();
+  private readonly waiting = new Map<string, string>();
+  private seq = 0;
+  /** One at a time: the session's answers are matched by their kind, not by which question they answer. */
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly io: HandbackIO) {}
+
+  private get file(): string {
+    return join(leadDir(this.io.dir()), 'returned.json');
+  }
+
+  cards(): Record<string, ReturnedCard> {
+    try {
+      return JSON.parse(readFileSync(this.file, 'utf8')) as Record<string, ReturnedCard>;
+    } catch {
+      return {};
+    }
+  }
+
+  private card(key: string, card: ReturnedCard | null): void {
+    const all = this.cards();
+    if (card) all[key] = card;
+    else if (all[key]) delete all[key];
+    else return;
+    mkdirSync(leadDir(this.io.dir()), { recursive: true, mode: 0o700 });
+    writeFileSync(`${this.file}.tmp`, `${JSON.stringify(all)}\n`, { mode: 0o600 });
+    renameSync(`${this.file}.tmp`, this.file);
+  }
+
+  /** Why a workspace has not come back yet, for its banner. */
+  why(path: string): string | undefined {
+    return this.waiting.get(fenceKey(path));
+  }
+
+  private storePath(workspaceId: string): string {
+    return join(leadDir(this.io.dir()), 'files', `${workspaceId}.git`);
+  }
+
+  /** One return of a checkout at a time. Never rejects. */
+  offer(job: HandbackJob): Promise<void> {
+    const key = fenceKey(job.path);
+    const prior = this.running.get(key);
+    if (prior) return prior;
+    const card = this.cards()[key];
+    // It waits for the person: fetching it again would change nothing.
+    if (card?.pending && card.epoch === job.epoch && !job.now && !job.allowHeld) return Promise.resolve();
+    const run: Promise<void> = this.chain
+      .then(() => this.take(key, job))
+      .catch((err: unknown) => void this.waiting.set(key, err instanceof Error ? err.message : String(err)))
+      .finally(() => {
+        this.running.delete(key);
+        this.io.changed();
+      });
+    this.chain = run;
+    this.running.set(key, run);
+    return run;
+  }
+
+  /** The answer to this very question: one that arrived late for an earlier one is not taken for it. */
+  private async ask(command: Omit<HandbackCommand, 'rid'>, type: string, timeoutMs: number): Promise<Record<string, unknown>> {
+    const rid = `handback-${process.pid}-${++this.seq}`;
+    const reply = await this.io.request({ ...command, rid } as HandbackCommand, [type, 'held'], timeoutMs);
+    if (reply.rid !== rid) throw new Error('your cloud’s answer was for an earlier question; trying again');
+    return reply;
+  }
+
+  private async fetch(job: HandbackJob): Promise<{ name: string; pkg: HandbackPackage } | null> {
+    const key = fenceKey(job.path);
+    const got = await this.ask({ type: 'lead-take', workspaceId: job.workspaceId, epoch: job.epoch, ...(job.now ? { now: true } : {}) } as HandbackCommand, 'lead-handback', TAKE_MS);
+    if (got.state === 'waiting') this.waiting.set(key, String(got.why));
+    if (got.state !== 'ready') return null;
+    const name = String(got.package);
+    let text = '';
+    for (let part = 0; part < Number(got.parts); part++) {
+      const reply = await this.ask({ type: 'lead-part', workspaceId: job.workspaceId, package: name, part } as HandbackCommand, 'lead-handback-part', ASK_MS);
+      if (typeof reply.data !== 'string') throw new Error('part of the work did not arrive; trying again');
+      text += reply.data;
+    }
+    const pkg = JSON.parse(text) as HandbackPackage;
+    if (pkg?.v !== 1 || !Array.isArray(pkg.chats)) throw new Error('your cloud sent something this Sideboard cannot read');
+    return { name, pkg };
+  }
+
+  private async take(key: string, job: HandbackJob): Promise<void> {
+    this.waiting.set(key, 'bringing the work back');
+    this.io.changed();
+    const fetched = await this.fetch(job);
+    if (!fetched) return;
+    const { name, pkg } = fetched;
+    const turnRunning = () => this.io.turnRunning(job.path);
+    if (turnRunning()) return void this.waiting.set(key, 'a turn is running here');
+
+    const files: ReturnedFiles = pkg.files
+      ? await applyReturnedFiles({ path: job.path, storePath: this.storePath(job.workspaceId), files: pkg.files, from: pkg.from, turnRunning, ...(job.allowHeld ? { allowHeld: job.allowHeld } : {}) })
+      : { status: 'ok', held: [], gitState: false, conflicts: [] };
+    const base = { path: job.path, workspaceId: job.workspaceId, epoch: job.epoch, kept: job.kept, since: job.since };
+    if (files.status === 'wait') return void this.waiting.set(key, files.why);
+    if (files.status === 'held') {
+      // Nothing was written, so nothing moves until the person releases them, all together.
+      this.waiting.set(key, 'it waits for you in Needs you');
+      return this.card(key, { ...base, note: 'Your cloud committed changes to files that run by themselves on this Mac, so nothing has come back yet. Release them to take the work back.', paths: files.paths, release: true, pending: true });
+    }
+
+    await applyReturnedChats({ path: job.path, chats: pkg.chats, kept: job.kept, since: job.since, asideDir: join(leadDir(this.io.dir()), 'aside', String(job.epoch)), configHome: this.io.configHome, audit: this.io.audit });
+
+    // What can only be finished in the cloud keeps the cloud workspace open for it.
+    const keepCloud = files.status === 'diverged' || files.gitState;
+    const done = await this.ask({ type: 'lead-done', workspaceId: job.workspaceId, package: name, ...(keepCloud ? { keepCloud: true } : {}) } as HandbackCommand, 'lead-handback-done', TAKE_MS);
+    if (done.ok !== true) return void this.waiting.set(key, 'something moved in your cloud meanwhile; trying again');
+    this.waiting.delete(key);
+    unparkCut(job.cut ?? []);
+    this.io.returned?.(pkg.chats.map((c) => c.chatId));
+    this.card(key, cardFor(base, files, pkg.lost));
+  }
+
+  /** The person releases held paths into their checkout. */
+  async release(path: string): Promise<void> {
+    const key = fenceKey(path);
+    const card = this.cards()[key];
+    if (!card?.release) return;
+    if (card.pending) return this.offer({ ...card, path: card.path, allowHeld: card.paths });
+    const applied = readApplied(await applyIncoming(card.path, { storePath: this.storePath(card.workspaceId), peer: 'cloud', allowHeld: card.paths, turnRunning: () => this.io.turnRunning(card.path) }));
+    if (applied.status === 'wait') this.card(key, { ...card, note: `Not released: ${applied.why}` });
+    else if (applied.status === 'ok') this.card(key, applied.held.length ? { ...card, paths: applied.held } : null);
+    else this.card(key, { ...card, note: 'The two histories differ now, so these cannot be released. They are still in your cloud’s copy.', release: false });
+    this.io.changed();
+  }
+
+  /** The person has seen it, or keeps their own version. */
+  async dismiss(path: string): Promise<void> {
+    const key = fenceKey(path);
+    const card = this.cards()[key];
+    // One that holds the whole return back cannot be dismissed: it goes when the work comes back.
+    if (!card || card.pending) return;
+    if (card.release) await dismissHeld(this.storePath(card.workspaceId), card.paths);
+    this.card(key, null);
+    this.io.changed();
+  }
+}
+
+function cardFor(base: Pick<ReturnedCard, 'path' | 'workspaceId' | 'epoch' | 'kept' | 'since'>, files: Extract<ReturnedFiles, { status: 'ok' | 'diverged' }>, lost?: string): ReturnedCard | null {
+  const card = (note: string, paths: string[] = [], release = false): ReturnedCard => ({ ...base, note, paths, release, pending: false });
+  if (lost) return card(`This Mac leads again, but ${lost}, so its work did not come back.`);
+  if (files.status === 'diverged') return card(`Both committed. Your cloud’s commits are on ${files.peerBranch}; what it had not committed stays in the cloud workspace.`);
+  // The Mac has the conflict markers with no merge in progress, so committing here would commit them.
+  if (files.gitState) return card('A merge or rebase stopped in your cloud. Finish it there: do not commit the conflict markers here.', files.held, files.held.length > 0);
+  if (files.held.length) return card('Changed in your cloud and held back, because they run by themselves on this Mac.', files.held, true);
+  if (files.conflicts.length) return card('Both changed these. Yours stayed; your cloud’s versions are saved under .context/mirror/cloud/.', files.conflicts);
+  return null;
+}

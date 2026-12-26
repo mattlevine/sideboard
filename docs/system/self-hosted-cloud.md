@@ -4631,7 +4631,7 @@ Wall-clock differences between the machines do not matter. A pause counts agains
   - **A change from the list above:** merge, comments, closes and reviews are **refused**, saying they wait for the Mac. They are not held as a card on the phone.
   - **Still open:** a fast-forward of a branch that deploys (`production`) is a plain push, so it goes ahead, and any push can start CI. A shell with raw keys can post or deploy. `gh pr create --reviewer` or `--label` would open the PR and be refused the follow-up (not tried).
   - **For every cloud workspace:** the MCP proxy now refuses `PUT` and `PATCH` and sends a `DELETE` without a body, which before reached servers unjudged.
-  - The mark is not cleared yet: part 3's handback does that.
+  - The mark is never cleared: a workspace whose work went back takes nothing more (part 3).
 - **No second chat on the Mac.** A taken-over workspace runs the Mac's chats under their own ids, so C2 makes no chat for a cloud workspace that has one of them, a chat opened there since included.
 - **A session that cannot be installed** leaves its chat to go on from its history, by the runner's resume fallback.
 - **Queued messages and open questions stay on the Mac**, so they are not run or asked twice. Chats of the other harness stay in the mirror: a workspace runs one.
@@ -4640,6 +4640,25 @@ Wall-clock differences between the machines do not matter. A pause counts agains
 - **Stack protocol 9** (`handoff` boot flag and messages).
 - **Tests:** `lead-takeover.test.ts` (real git, relay, host and workspace host; a fake Fly and a stand-in agent), `host/host-lead.test.ts`.
 - **Not verified:** a real Fly or Sprites machine, so the apply program under `sudo` as `agent`, its `/work/home` paths, and a real CLI resuming a handed-over session (F14 and F15 test the apply and resume by themselves).
+
+**As built (F11, part 3: the return).** The work now comes back.
+
+- **When.** The Mac asks once the host has answered it for 30 s without a break (`lead/reach.ts`), for each workspace the cloud leads, and again every beat until it succeeds. **Move here now**, on the chat's banner, asks at once and stops the cloud's turns.
+- **One package, between turns** (`cloud/handback-wire.ts`, `host/host-handback.ts`, `workspace/handback.ts`). A running or queued turn answers "not yet". The cloud workspace reads its files and sessions as `agent` (`workspace/handback-export.ts`): the same snapshot and bundles as on the way up, with the commits counted from the Mac's own commit, not from GitHub, since the cloud may have pushed what the Mac never fetched.
+- **Order on the Mac** (`lead/mac-handback.ts`): files, then sessions, then messages and what was still queued, then `lead-done`. The host gives the lead back, on a new number, only with that word, and only if the workspace says nothing moved since it read the package. Until then the fence stays: nothing of the checkout starts.
+- **Files** (`lead/handback-files.ts`) apply with the Mac's rules, from the snapshot the cloud started from. Where both changed the same lines the Mac's stay and the cloud's are saved under `.context/mirror/cloud/`.
+  - **Held files** are a card in Needs you and on the chat: **Release**, or **Keep mine**.
+  - **A cloud commit that changes a held file** brings nothing back until it is released; releases go together.
+  - **Both committed:** the cloud's commits are on `<branch>-cloud`, and its uncommitted changes stay in the cloud workspace. No release is offered.
+  - **A stopped merge or rebase** is finished on the cloud; the card says not to commit the markers.
+- **Sessions** (`lead/handback-chats.ts`) are adopted with F15's rules, the cloud's leading. Stars never go over the Mac's copy: wherever the two agree once starred, the Mac's own bytes are kept. A session that is refused leaves the chat to go on from its history.
+- **Messages** are added once, by id, under a line saying they ran in your cloud. After **Keep working here** the Mac keeps its own session, both histories are kept one after the other, and the next turn is told the cloud also ran.
+- **Queued messages** from the cloud go ahead of those typed here meanwhile. What was queued behind a turn the Mac cut off now runs.
+- **The cloud copy is kept, not deleted.** It is stopped and takes nothing more (`returned` on its row). It is removed only when a later takeover needs the room.
+- **No record of each outside action.** §25.3 asks for Sideboard's tools to record a send, merge or post before doing it. That is not built. What stands instead: a cut-off turn is never re-run on the side that returns, the continued turn is told to check first, and a taken-over workspace is refused merges, comments, closes, reviews and connector writes.
+- **Still to come:** env files a cloud workspace changed do not come back yet (they stay in the kept copy), a cloud worker does not yet wake its Lead, and the phone does not yet send to whichever side leads.
+- **Tests:** `lead-handback.test.ts` (real git, relay, host and workspace host), `lead/mac-lead.test.ts`.
+- **Not verified:** a real Fly or Sprites machine (the export program under `sudo` as `agent`), a real CLI resuming a returned session, the desktop banner and card by hand, and the lid-close test.
 
 ### 25.4 Repo settings in a cloud workspace
 

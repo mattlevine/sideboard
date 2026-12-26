@@ -35,3 +35,11 @@ export function answerRead(deps: ReadDeps, msg: Extract<HostToWorkspace, { type:
     deps.reply(msg.id, { error: 'not found' });
   }
 }
+
+/** `op-status`: what the store's receipts say of each, `none` for one never taken. */
+export function receiptsFor(store: WorkspaceStore, ops: { opId: string; owner: string }[]) {
+  return ops.map((q) => {
+    const r = store.receipt(q.opId);
+    return r ? { opId: q.opId, owner: q.owner, state: r.state, ...(r.outcome ? { outcome: r.outcome } : {}) } : { opId: q.opId, owner: q.owner, state: 'none' };
+  });
+}

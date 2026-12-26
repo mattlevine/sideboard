@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { CHAT_RECORD_VERSION, installChatRecord, type RecordMessage } from '../../mirror/chat-record.js';
+import { CHAT_RECORD_VERSION, exportChatRecord, installChatRecord, type RecordMessage } from '../../mirror/chat-record.js';
 import type { HandoffChat } from '../handoff-wire.js';
 import { applyAgentEvent, partsToAssistantText } from '../../agents/message-parts.js';
 import { Orchestrator } from '../../orchestrator/orchestrator.js';
@@ -145,6 +145,17 @@ export class CloudChats {
       );
       const { queue: _queue, queueAttachments: _attached, queuePerson: _person, agentBlock: _block, autonomy: _autonomy, agent: _agent, acpHarness: _acp, ...kept } = carried;
       writeThread({ ...fresh, ...kept, ...chatAgent(boot.harness), id: chatId, status: 'idle' });
+    });
+  }
+
+  /** F11: the chat as it goes back to the Mac, with what still waits in its queue. */
+  exportChat(chatId: string) {
+    return this.scope(() => {
+      const thread = readThread(chatId);
+      if (!thread) return null;
+      const { fields, messages } = exportChatRecord(thread);
+      const harness = thread.agent === 'claude' || thread.agent === 'codex' ? thread.agent : null;
+      return { chatId, title: thread.title, record: { fields, messages }, queued: [...(thread.queue ?? [])], harness, sessionId: thread.sessionId ?? null };
     });
   }
 
