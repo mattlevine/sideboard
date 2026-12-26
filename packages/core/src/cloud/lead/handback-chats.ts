@@ -126,6 +126,9 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<C
   const mine = new Set(messageIds(thread.messages));
   const added = (patch.messages ?? []).filter((_, i) => !mine.has(record[i]!.id));
   const ran = added.filter((m) => m.role === 'agent');
+  // A turn that failed may have said nothing. It still ran there, and its Lead is told.
+  const failed = chat.last === 'failed' || chat.last === 'killed';
+  const ended = ran.length > 0 || (failed && added.length > 0);
 
   const waiting = (patch.queue ?? chat.queued ?? []).filter((text) => !thread.queue.includes(text));
   if (added.length === 0 && waiting.length === 0) return null;
@@ -155,10 +158,10 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<C
           ...(thread.status === 'idle' ? { status: 'queued' as const } : {}),
         }
       : {}),
-    ...(ran.length && (thread.status === 'stopped' || thread.status === 'error') ? endedAs(chat.last, queue.length > 0) : {}),
+    ...(ended && (thread.status === 'stopped' || thread.status === 'error') ? endedAs(chat.last, queue.length > 0) : {}),
   });
-  if (!ran.length) return null;
-  return { chatId: thread.id, outcome: chat.last === 'failed' || chat.last === 'killed' ? 'failed' : chat.last === 'stopped' ? 'canceled' : 'completed' };
+  if (!ended) return null;
+  return { chatId: thread.id, outcome: failed ? 'failed' : chat.last === 'stopped' ? 'canceled' : 'completed' };
 }
 
 export async function applyReturnedChats(input: ReturnedChatsInput): Promise<CloudRan[]> {
