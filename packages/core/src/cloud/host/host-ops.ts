@@ -48,7 +48,7 @@ export type HostOpContext = {
   /** §6.3: how each revoke's kills went. */
   readonly workspaceHooks?: { kills(): Record<string, import('../client/client-state.js').KillCount> } | null;
   /** S3: the MCP broker, for Settings → Cloud's policy view in `status`. */
-  readonly mcpBroker?: { policyView(): CloudMcpPolicyView };
+  readonly mcpBroker?: { policyView(): CloudMcpPolicyView; needsSignIn(): string[] };
   /** Sprites: the stack's connector keys, by item id (`sprites:<connection id>`); names only, the values live at the gateway (§21.23). */
   readonly connectorItems?: { id: string; name: string; project: string }[];
   /** S3b: Settings → Cloud → Assistants (connector.ts). */
@@ -72,7 +72,7 @@ function statusOf(ctx: HostOpContext): Record<string, unknown> {
     ledgerDiverged: ctx.ledgerDiverged,
     ownerConflict: ctx.state.ownerConflict,
     // S3: the broker's policy and the tools each server last listed; names only.
-    ...(!ctx.locked && ctx.mcpBroker ? { mcp: ctx.mcpBroker.policyView() } : {}),
+    ...(!ctx.locked && ctx.mcpBroker ? { mcp: ctx.mcpBroker.policyView(), mcpNeedsSignIn: ctx.mcpBroker.needsSignIn() } : {}),
     // S3b: Assistants on or off, the projects a consent proposes, and the grants (names and hosts, never tokens).
     ...(!ctx.locked && ctx.connector ? { assistants: ctx.connector.view() } : {}),
     // §6.3: per revoked secret, workspaces yet to answer their kill and ones stopped for not answering.

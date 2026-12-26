@@ -271,7 +271,7 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     await agent.start();
     expect((await agent.approve([])).ok).toBe(true);
     const id = `mcp:${server('keyed').id}`;
-    expect((await agent.addToCloud([id])).stored).toEqual([id]);
+    expect(s.host.store.vault().items.map((i) => i.id)).toContain(id); // §23: shared at approval, with no choice made
     const project = () => s.host.store.vault().items.find((i) => i.id === id)?.project;
     expect(project()).toBe(store.repoA);
     // Moved to project B in Settings; nothing calls sync.
@@ -303,7 +303,7 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     await agent.start();
     expect((await agent.approve([])).ok).toBe(true);
     const id = `mcp:${server('keyed').id}`;
-    expect((await agent.addToCloud([id])).stored).toEqual([id]);
+    expect(s.host.store.vault().items.map((i) => i.id)).toContain(id); // §23: shared at approval, with no choice made
     const onHost = () => s.host.store.vault().items.find((i) => i.id === id);
 
     slow = true;
@@ -342,7 +342,7 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     await first.start();
     expect((await first.approve([])).ok).toBe(true);
     const id = `mcp:${server('keyed').id}`;
-    expect((await first.addToCloud([id])).stored).toEqual([id]);
+    expect(s.host.store.vault().items.map((i) => i.id)).toContain(id); // §23: shared at approval, with no choice made
     const onHost = () => s.host.store.vault().items.find((i) => i.id === id);
     const edit = (scope: { kind: 'all' } | { kind: 'project'; repo: string }) =>
       saveMcpServer({ id: server('keyed').id, name: 'keyed', scope, transport: 'http', url: up.url, headers: [{ key: 'x-api-key' }] });
@@ -548,7 +548,7 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     await agent.start();
     expect((await agent.approve([])).ok).toBe(true);
     const id = `mcp:${server('keyed').id}`;
-    expect((await agent.addToCloud([id])).stored).toEqual([id]);
+    expect(s.host.store.vault().items.map((i) => i.id)).toContain(id); // §23: shared at approval, with no choice made
     const onHost = () => s.host.store.vault().items.find((i) => i.id === id);
     expect(onHost()).toMatchObject({ project: store.repoA, version: 1 });
 

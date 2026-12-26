@@ -612,7 +612,7 @@ The relay change is that a `cloud` device may hold an `mcp_hosts` row. Dev previ
 - **Sync.** Items carry versions (like the registered-MCP store's `secretsVersion`). When the Mac is online it sends changes for marked items, and Settings → Cloud shows "in sync" or "N changes waiting".
 - **OAuth grants are separate per host.** #579 relies on a rotating refresh token being used once, so a shared grant would sign one host out. "Also in my cloud" runs the sign-in a second time on the Mac and sends that grant to the cloud host only.
 - **Codex ChatGPT sign-in is per machine and never pushed** (§8).
-- **§23 (proposed 2026-12-24) replaces "defaults to off" for registered MCP servers:** they are shared with the cloud unless turned off.
+- **§23 replaces "defaults to off" for registered MCP servers (built, M2):** they are shared with the cloud unless marked This Mac only.
 
 **Local servers stay on the Mac (as built, slice M1, approved 2026-12-24).** A server at `localhost` or on a private network is reachable only from the Mac; on the cloud host the same address would name the host's own loopback or network (`cloud/mcp-address.ts`).
 - The Mac does not offer, sign in for or push one. That covers a private IP literal, a single-label name, `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan`, a name that resolves to a private address on the Mac, and a sign-in endpoint at any of these.
@@ -620,7 +620,7 @@ The relay change is that a `cloud` device may hold an `mcp_hosts` row. Dev previ
 - The second (cloud) sign-in applies the same policy before it starts and at discovery: the server, the authorization server, every endpoint its metadata names, and the page the browser opens must resolve publicly, and each request, redirects included, connects only to a checked address. Where the browser is redirected after that is outside Sideboard's control. A local sign-in on this Mac is unchanged.
 - The host refuses one at push and again when it reads its vault (audit `mcp-server-refused`), so an item stored before M1 reaches no launch.
 - The host's requests to a server and its authorization server connect only to public addresses, checked on the address the socket connects to, and follow no redirect.
-- A server already pushed and then moved to a local address keeps its old public copy on the host until it is revoked.
+- A server already pushed and then edited to a local address is revoked on the host (M2, §23.7).
 - Known gap: when the host reads its vault it judges an address by its text. A stored server whose name now resolves privately is still listed in launches, and its connection is refused.
 
 ### 6.3 Revoke and rotation
@@ -3930,7 +3930,7 @@ SL2 and SL3 end with a real sign-in by the person, listed in §22.9.
 
 ## 23. MCP servers are shared with the cloud (proposed 2026-12-24)
 
-**Status: the direction and D6 are the person's (2026-12-24). Nothing here is built.** The person's direction: "if you have a cloud host they should just be shared". It covers the servers registered in Sideboard (Settings → Connectors → MCP servers), not servers configured inside a harness's own files, which Sideboard does not read.
+**Status: the direction and D6 are the person's (2026-12-24). Built: M1 (#685) and M2 (§23.7).** The person's direction: "if you have a cloud host they should just be shared". It covers the servers registered in Sideboard (Settings → Connectors → MCP servers), not servers configured inside a harness's own files, which Sideboard does not read.
 
 ### 23.1 The rule
 
@@ -3982,13 +3982,36 @@ A dead grant on the host shows **Needs sign-in** on the Mac. Only the Mac can re
 | Slice | What | Check |
 |---|---|---|
 | M1 (built, #685) | Refuse local and private addresses, on the Mac and the host | A `localhost` server is never pushed, and the host refuses one already in its vault |
-| M2 | Shared by default, the opt-out stored on the Mac, the second sign-in at connect and at approval, the notice, the **This Mac only** label | A newly connected server is callable from a cloud workspace with no setting changed; an opted-out one is in neither the vault nor the outbox; the Mac's sign-in still works; a destructive tool still asks |
+| M2 (built, §23.7) | Shared by default, the opt-out stored on the Mac, the second sign-in at connect and at approval, the notice, the **This Mac only** label | A newly connected server is callable from a cloud workspace with no setting changed; an opted-out one is in neither the vault nor the outbox; the Mac's sign-in still works; a destructive tool still asks |
 
 ### 23.6 Decision
 
 **D6. OAuth servers: decided (2026-12-24), a second sign-in run automatically at connect** (§23.2, B). Not chosen: the host holding the one login, with the Mac depending on it.
 
-**Not measured.** Nothing in this section was run. Whether a real server shows consent again, or ends the first grant, needs real accounts.
+**Not measured.** Whether a real server shows consent again, or ends the first grant, needs real accounts. M2 was tested against fake servers only.
+
+### 23.7 As built (M2)
+
+**Where it lives.** `cloud/mac-mcp.ts` (what may go, the second sign-in), `cloud/mac-pushed.ts` (what is pushed and when), `cloud/mac-mcp-unshare.ts` (taking one back), `cloud/mac-mcp-share.ts` (sign-ins at connect and approval, each row's state, the notice), and in the desktop `CloudMcpShare.tsx`.
+
+- **Shared by default.** Once the host is approved, every enabled remote server that can move is pushed at approval, when it is added, and at each sync. No setting is involved. Settings → Environment and Connector keys are still off until chosen.
+- **This Mac only.** A checkbox on the server’s row, on the approval sheet, on the notice and on the add form (when this Mac has a cloud). It and **removed by the person** are kept by server id in `mcp-cloud-choices.json`, not `mcp-servers.json`: an older build rewrites that list and drops fields it does not know. So both hold with no host, a rebuilt host, an edit and a downgrade. A choices file that cannot be read keeps every server on the Mac and revokes nothing. Such a server is never a candidate, signed in for, or resolved from the outbox.
+- **Taking one back.** This Mac only, turning a server off, removing it, disconnecting it, editing it to a local address or a GitHub, Fly or Sprites token, or (for a server that signs in) changing its URL: the Mac strips it from unsent pushes, drops a sign-in it had not sent, and signs a `revoke-secret` entry for the version the host holds. The host removes the item and ends its own grant. The entry goes through the relay, so this also works while the host is off. A push already sent and not yet answered is revoked at the next version too, and is never sent again with that server. Sharing it again pushes a newer version, recorded as a new push even when nothing about the server changed, so every way of taking it back works again.
+- **A private answer alone revokes nothing.** A VPN or split-horizon name can answer privately for a while. The host keeps what it has, and only an edit to such an address takes it back.
+- **An unreadable `mcp-servers.json` revokes nothing**, so a half-written file is not read as every server removed.
+- **Removed from the cloud.** A server the person removes from a phone or Settings → Cloud gets its own mark that only **Share** on its row, or switching This Mac only off, clears. Turning it off and on, Connect or Reconnect, an edit and **Also in my cloud** do not. The mark is checked where the shareable list is built, so it covers every push and sign-in. The Mac reads the relay’s copy of the signed log before each push and Connect, so a removal made on the phone counts before anything is sent; each signed removal counts once. A removal of an older version does not count against a server an older build pushed again since.
+- **The second sign-in** starts after the Mac's Connect or Reconnect succeeds, and after Approve (one after another, each with **Skip**). Approve no longer fails when one fails: the row says **Not shared yet** with **Share**. A server that signs in is never first pushed without its own grant. A host approved before M2 gets the other servers at the next sync, and each one that signs in waits for **Share** (no browser opens unprompted).
+- **One sign-in at a time.** After the second sign-in the Mac refreshes its own token (or runs Test, where there is no refresh token). If the server ended it, the Mac's Reconnect card says so. Reconnect keeps the server on this Mac and takes it out of the cloud, with no further second sign-in; **Share** moves it back.
+- **The notice.** The approval sheet states the default and lists the servers. A host approved before M2 gets one Needs you card, and one desktop notification ever (`stack.mcpNotifiedAt`). Until **Got it** (`stack.mcpNoticeAt`), no server that was already registered and is not yet on the host is sent or signed in for (`stack.mcpHeld`); its row says it is waiting. **Share** on a row sends that one sooner. A new approval marks the notice read at its commit, so no card or notification follows it.
+- **Tokens.** A second sign-in that returns a GitHub, Fly or Sprites token is revoked at its server and not sent, and the host refuses one too (`withheldMcpReason` now reads the grant).
+- **Destructive calls** still ask (S3, unchanged).
+
+- **What the host says.** The Mac asks the host's `status` about every 30 s while it holds a server, and each time Settings → Cloud reads the policy. Two states come from it, kept in the Mac's cloud state (`stack.mcpOff`, `stack.mcpNeedsSignIn`; ids only) and worded the same on Settings → Connectors and Settings → Cloud (`CloudMcpShare.tsx`):
+  - **Off in your cloud:** switched off in Settings → Cloud. The host keeps that switch when the server is unshared, so the Mac keeps it too, and a server shared again does not read Shared first.
+  - **Needs sign-in for your cloud:** the host's grant stopped working (`status.mcpNeedsSignIn`, the ids its broker marked `needs-auth`). The row and a Needs you card offer **Sign in**, which runs the second sign-in and pushes the new grant. It counts in the Needs you badge. The host learns a grant is dead when a call or a refresh fails, so the state shows after a cloud agent has tried the server. A host from before this reports the switch but not dead sign-ins.
+- **The Mac's own removal** is marked in its record before the revoke is signed (`revoking`), so it never reads as **You removed it from your cloud**, and is signed again if the app stopped in between.
+
+**Checked by** `cloud/cloud-mcp-share.test.ts` (a real relay and host, fake MCP and OAuth servers). Not run against a real host, a real server or a browser.
 
 ## 24. Deploy from the app into the person's own Fly account (proposed 2026-12-24)
 
@@ -4993,7 +5016,7 @@ A local chat and a cloud chat read the file in their own checkout (`agents/repo-
 | Compaction, playbook and reminders, task brief | Yes | None | F16 |
 | Completion check, Proof, review chats | Yes | None | F6, F4 |
 | Global instructions, memory, skills | `~/.claude`, `~/.codex`, `~/.sideboard` | Repo files only | F16 mirrors instructions, memory and skills. **Hooks and settings files are not sent:** they run Mac commands |
-| MCP servers | Registered, the harness's own, claude.ai | Registered ones, being built (M2) | M2. Brightsy through its hosted server (§26.8) |
+| MCP servers | Registered, the harness's own, claude.ai | Registered ones, shared by default (M2 built, §23.7) | Brightsy through its hosted server (§26.8) |
 | GitHub: clone, push, PR, checks, issues | The Mac's `gh` | **The person's own GitHub App, built (#688, §16):** clone, fetch, push to the workspace's own branch, open PRs and comment, through `git` and the API with a per-repo token that never reaches the machine. A merge needs the person's signature; a push to the default branch is refused; there is no `gh` in the images | Set up in Settings → Cloud, or by an agent; a repo with no App installed is named. Checks and issue reads are as the API allows (not re-verified). What a silent takeover adds is in §25.3 (F11) |
 | Linear and AbleTime | The Mac's sign-ins | None | **Gap:** host sign-ins not designed |
 | CLIs such as `vercel` and `supabase`, and their tokens | In the environment | Env files, and keys marked cloud-only | The images carry them, or setup installs them. A token shared with the Mac does not reach (§2.5) |

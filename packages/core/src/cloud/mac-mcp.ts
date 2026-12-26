@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { withheldMcpReason } from './github/credentials.js';
-import { cloudSignInAddresses, localMcpItemReason, localMcpUrlReason, mcpAddressVerdict, type AddressVerdict } from './mcp-address.js';
-import { signInMcpServerForCloud, type ConnectMcpServerOptions } from '../integrations/mcp-server-oauth.js';
+import { cloudSignInAddresses, localMcpItemReason, localMcpUrlReason, mcpAddressVerdict, publicOnlyFetch, type AddressVerdict } from './mcp-address.js';
+import { revokeMcpGrantUpstream, signInMcpServerForCloud, type ConnectMcpServerOptions } from '../integrations/mcp-server-oauth.js';
+import { mcpRemovedFromCloud, readMcpCloudChoices } from '../store/mcp-cloud-choices.js';
 import { listMcpServers, onMcpServersChanged, resolveMcpServer, type McpServerRecord } from '../store/mcp-servers.js';
 import { readSecureJson, writeSecureJson } from '../store/secure-file.js';
 import type { PushItem } from './client/client-flows.js';
@@ -14,8 +15,9 @@ import type { CloudClient } from './client/cloud-client.js';
 import { cloudHostDeployed, macCloudDir } from './mac-state.js';
 
 /**
- * "Also in my cloud" for a registered remote MCP server, on the owner Mac
- * (docs/system/self-hosted-cloud.md §6.2, S3).
+ * A registered remote MCP server in the person's cloud, on the owner Mac
+ * (docs/system/self-hosted-cloud.md §6.2, S3, §23 M2). Servers are shared by
+ * default; "This Mac only" (`macOnly`) keeps one here.
  *
  * - A server signed in with OAuth gets a **second, separate sign-in** for the
  *   cloud host ({@link prepareCloudMcpGrant}). That grant is kept on this Mac
@@ -63,15 +65,29 @@ function noteVerdict(url: string, verdict: AddressVerdict): void {
 
 export const cloudMcpConfirmed = (url: string): boolean => publicHere.has(url);
 
+/** A lookup answered this URL with a private address. */
+export const mcpFoundPrivate = (url: string): boolean => privateHere.has(url);
+
 /**
- * Remote servers this Mac can take to the cloud: none without a cloud host, so
- * none is offered, signed in for, pushed or resolved from the outbox; and none
- * at a local or private address (M1, §23.4). Those are reachable only from this
- * Mac, so they are never signed in for or pushed.
+ * Remote servers this Mac takes to the cloud: none without a cloud host, so
+ * none is offered, signed in for, pushed or resolved from the outbox; none that
+ * is off or marked This Mac only; and none at a local or private address (M1,
+ * §23.4). Those are reachable only from this Mac.
  */
 export function cloudMcpServers(dir = macCloudDir()): McpServerRecord[] {
   if (!cloudHostDeployed(dir)) return [];
-  return listMcpServers().filter((s) => s.transport === 'http' && s.url && !localMcpUrlReason(s.url) && !privateHere.has(s.url));
+  const removed = readMcpCloudChoices()?.removed;
+  // Removed by the person: in no list that shares or signs in, until Share (§23.1).
+  return listMcpServers().filter((s) => s.enabled && !s.macOnly && removed?.includes(s.id) === false && s.transport === 'http' && s.url && !localMcpUrlReason(s.url) && !privateHere.has(s.url));
+}
+
+const LOCAL_WHY = 'it is at a local or private address, which only this Mac can reach';
+
+/** Why this server cannot move, whatever the person chose: the reason, or null. */
+export function mcpCannotMoveReason(record: McpServerRecord): string | null {
+  if (record.transport !== 'http' || !record.url) return 'it runs a program on this Mac';
+  if (localMcpUrlReason(record.url) || privateHere.has(record.url)) return LOCAL_WHY;
+  return mcpLeftOutReason(record);
 }
 
 /** A server whose URL or header values hold a GitHub, Fly or Sprites token is never sent: the reason, or null. */
@@ -96,16 +112,18 @@ export async function checkCloudMcpAddresses(resolve: (url: string) => Promise<A
 }
 
 /**
- * As a queued push is about to be sent: does this server stay here now? Its
- * name is resolved again, since it may answer differently than when queued.
- * A server goes only on a public answer: private and no answer both hold it.
+ * As a queued push is about to be sent: does this server stay here now?
+ * `off`: removed, turned off or marked This Mac only since it was queued.
+ * `address`: its name is resolved again, since it may answer differently than
+ * when queued. A server goes only on a public answer: private and no answer
+ * both hold it.
  */
-export async function cloudMcpStaysHere(itemId: string): Promise<boolean> {
-  const url = listMcpServers().find((s) => mcpItemId(s.id) === itemId)?.url;
-  if (!url) return false; // gone: the reference no longer resolves
-  if (localMcpUrlReason(url)) return true;
-  noteVerdict(url, await mcpAddressVerdict(url));
-  return !publicHere.has(url);
+export async function cloudMcpStaysHere(itemId: string): Promise<false | 'off' | 'address'> {
+  const record = listMcpServers().find((s) => mcpItemId(s.id) === itemId);
+  if (!record?.url || !record.enabled || record.macOnly || mcpRemovedFromCloud(record.id)) return 'off';
+  if (localMcpUrlReason(record.url)) return 'address';
+  noteVerdict(record.url, await mcpAddressVerdict(record.url));
+  return publicHere.has(record.url) ? false : 'address';
 }
 
 /** What approval says about servers the address check kept here, and about chosen ones still waiting for a lookup. */
@@ -117,28 +135,48 @@ export function staysHereNote(privateNames: string[], waitingIds: string[] = [])
 /** Run the second sign-in for the cloud host and keep its grant sealed until pushed. */
 export async function prepareCloudMcpGrant(serverId: string, opts: ConnectMcpServerOptions, dir: string): Promise<void> {
   if (!cloudHostDeployed(dir)) throw new Error('No cloud host on this Mac.');
-  const local = 'it is at a local or private address, which only this Mac can reach';
-  // Before the browser opens: nothing is signed in for a server that cannot move.
+  // Before the browser opens: nothing is signed in for a server that does not move.
   const record = listMcpServers().find((s) => s.id === serverId);
-  if (record && !cloudMcpServers(dir).some((s) => s.id === serverId)) throw new Error(`${record.name} stays on this Mac: ${local}.`);
+  const chosen = record && mcpRemovedFromCloud(record.id) ? 'you removed it from your cloud' : record?.macOnly ? 'you chose This Mac only' : record && !record.enabled ? 'it is turned off' : null;
+  const stays = chosen ?? (record ? mcpCannotMoveReason(record) : null);
+  if (record && stays) throw new Error(`${record.name} stays on this Mac: ${stays}.`);
   if (record?.url) {
     const verdict = await mcpAddressVerdict(record.url);
     noteVerdict(record.url, verdict);
-    if (verdict !== 'public') throw new Error(`${record.name} stays on this Mac: ${verdict === 'private' ? local : 'its name did not resolve, so try again'}.`);
+    if (verdict !== 'public') throw new Error(`${record.name} stays on this Mac: ${verdict === 'private' ? LOCAL_WHY : 'its name did not resolve, so try again'}.`);
   }
   const { url, secrets } = await signInMcpServerForCloud(serverId, opts, cloudSignInAddresses);
-  const why = localMcpItemReason({ v: 1, serverId, name: record?.name ?? serverId, url, grant: secrets as McpGrantSecrets });
-  if (why) throw new Error(`${record?.name ?? serverId} stays on this Mac: ${why}.`);
+  const value = { v: 1 as const, serverId, name: record?.name ?? serverId, url, grant: secrets as McpGrantSecrets };
+  // Turned off, removed or moved while the browser was open: the new sign-in is ended, not kept.
+  const gone = !cloudMcpServers(dir).some((s) => s.id === serverId && s.url === url) ? 'it changed while signing in' : null;
+  const why = gone ?? localMcpItemReason(value) ?? withheldMcpReason(value);
+  if (why) {
+    await revokeMcpGrantUpstream(secrets);
+    throw new Error(`${value.name} stays on this Mac: ${why}.`);
+  }
   writeGrants(dir, { ...readGrants(dir), [serverId]: { revision: randomBytes(8).toString('hex'), url, secrets: secrets as McpGrantSecrets } });
 }
 
-/** Does this server need a cloud sign-in before it can be pushed? */
-export function needsCloudGrant(record: McpServerRecord, dir: string, alreadyPushed: boolean): boolean {
-  return Boolean(record.oauth) && !alreadyPushed && !readGrants(dir)[record.id];
+/** Is a sign-in for the cloud waiting here to be pushed, for the server's current URL? */
+export function hasPendingCloudGrant(record: McpServerRecord, dir: string): boolean {
+  return readGrants(dir)[record.id]?.url === record.url;
+}
+
+/** Item ids with a sign-in still waiting here. */
+export const pendingCloudGrantIds = (dir: string): string[] => Object.keys(readGrants(dir)).map(mcpItemId);
+
+/** Drop a sign-in made for the cloud that never got there, and end it at its server. */
+export async function dropCloudMcpGrant(serverId: string, dir: string): Promise<void> {
+  const grants = readGrants(dir);
+  const grant = grants[serverId];
+  if (!grant) return;
+  delete grants[serverId];
+  writeGrants(dir, grants);
+  await revokeMcpGrantUpstream(grant.secrets, (url, init) => publicOnlyFetch(url as string | URL, init));
 }
 
 /** What the cloud host gets for this server besides the grant, as a short name (see above). */
-function configRevision(record: McpServerRecord): string {
+export function configRevision(record: McpServerRecord): string {
   const config = {
     scope: record.scope.kind === 'project' ? record.scope.repo : '',
     url: record.url ?? '',
@@ -231,9 +269,15 @@ export function watchCloudMcpServers(sync: () => void, debounceMs = 300): () => 
 
 /** Settings → Cloud: the broker's policy and the tools each server last listed, from the host's status. Null with the preview off or no session. */
 export async function readCloudMcpPolicy(client: CloudClient | null): Promise<CloudMcpPolicyView | null> {
-  if (!client?.role) return null;
+  return (await readCloudMcpStatus(client)).view;
+}
+
+/** The same status, with the servers whose sign-in on the host stopped working (none from a host that does not say). */
+export async function readCloudMcpStatus(client: CloudClient | null): Promise<{ view: CloudMcpPolicyView | null; needsSignIn: string[] }> {
+  if (!client?.role) return { view: null, needsSignIn: [] };
   const status = await client.request({ type: 'status' }, ['status']);
-  return (status.mcp as CloudMcpPolicyView | undefined) ?? null;
+  const needsSignIn = Array.isArray(status.mcpNeedsSignIn) ? status.mcpNeedsSignIn.filter((id): id is string => typeof id === 'string') : [];
+  return { view: (status.mcp as CloudMcpPolicyView | undefined) ?? null, needsSignIn };
 }
 
 /** What Settings → Cloud shows when a change was reviewed against a policy that has moved since. */

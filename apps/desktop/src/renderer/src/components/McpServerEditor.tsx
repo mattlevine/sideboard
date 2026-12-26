@@ -19,12 +19,15 @@ export function McpServerEditor({
   server,
   projects,
   busy,
+  cloud,
   onSave,
   onCancel,
 }: {
   server: McpServerRecord | null;
   projects: Workspace[];
   busy: boolean;
+  /** This Mac has a cloud host: a new server can be kept off it from the start. */
+  cloud?: boolean;
   onSave: (input: McpServerInput) => void;
   onCancel: () => void;
 }) {
@@ -38,6 +41,7 @@ export function McpServerEditor({
   const [scope, setScope] = useState<McpServerScope>(server?.scope ?? { kind: 'all' });
   const [env, setEnv] = useState<Row[]>(rowsFor(server?.envKeys));
   const [headers, setHeaders] = useState<Row[]>(rowsFor(server?.headerKeys));
+  const [macOnly, setMacOnly] = useState(false);
 
   const rows = transport === 'stdio' ? env : headers;
   const setRows = transport === 'stdio' ? setEnv : setHeaders;
@@ -53,6 +57,7 @@ export function McpServerEditor({
       ...(server ? { id: server.id } : {}),
       name: name.trim(),
       // No `enabled`: the store keeps the persisted switch (a new server starts on).
+      ...(macOnly ? { macOnly } : {}),
       scope,
       transport,
       ...(transport === 'stdio'
@@ -205,6 +210,15 @@ export function McpServerEditor({
           </optgroup>
         </select>
       </label>
+      {cloud && !server ? (
+        <div>
+          <label className="cloud-approve-item">
+            <input type="checkbox" checked={macOnly} onChange={() => setMacOnly(!macOnly)} />
+            <span>This Mac only</span>
+          </label>
+          <p className="settings-hint">Unchecked, your cloud workspaces can call it too.</p>
+        </div>
+      ) : null}
       <div className="settings-actions">
         <button type="button" className="primary" disabled={busy || !ready} onClick={submit}>
           {server ? 'Save' : 'Add server'}
