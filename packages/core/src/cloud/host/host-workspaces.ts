@@ -265,7 +265,7 @@ export class HostWorkspaces {
       }
       case 'ready': {
         host.machines.update(m.workspaceId, { state: 'started', lastActivity: host.now() });
-        void this.read(m.workspaceId, 'row').then((body) => body && Array.isArray(body.chats) && this.live.set(m.workspaceId, { chats: body.chats, asks: Array.isArray(body.asks) ? body.asks : [], notes: Array.isArray(body.notes) ? body.notes : [] } as LiveState));
+        void this.read(m.workspaceId, 'row').then((body) => body && !host.locked && Array.isArray(body.chats) && this.live.set(m.workspaceId, { chats: body.chats, asks: Array.isArray(body.asks) ? body.asks : [], notes: Array.isArray(body.notes) ? body.notes : [] } as LiveState));
         for (const fn of this.ready.get(m.workspaceId)?.splice(0) ?? []) fn();
         return;
       }
@@ -487,6 +487,7 @@ export class HostWorkspaces {
   onLock(): number {
     const host = this.host;
     forgetAnswers(this);
+    this.live.clear(); // what each workspace said of its asks
     host.router.bearers.endAll('locked');
     for (const row of host.machines.all()) if (row.machineId) this.kills.owe(row, 'Lock my cloud');
     for (const id of host.router.connectedMachines()) host.router.control(id)?.close('locked');

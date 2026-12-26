@@ -193,7 +193,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
 }
 
 /** An open ask a device holds only the ids of (§26.1) would be a blank card. */
-const hasText = (a: CloudAskView) => Boolean(a.resolvedBy || a.content || a.header || a.options.length);
+export const askHasText = (a: CloudAskView) => Boolean(a.resolvedBy || a.content || a.header || a.options.length);
 
 /**
  * Rows to show: archived ones go, an ask waits for its text, and asks already
@@ -202,7 +202,7 @@ const hasText = (a: CloudAskView) => Boolean(a.resolvedBy || a.content || a.head
 export function visibleRows(rows: Record<string, CloudRow>): CloudRow[] {
   return Object.values(rows)
     .filter((r) => r.lifecycle !== 'archived')
-    .map((r) => (Object.values(r.asks).every(hasText) ? r : { ...r, asks: Object.fromEntries(Object.entries(r.asks).filter(([, a]) => hasText(a))) }));
+    .map((r) => (Object.values(r.asks).every(askHasText) ? r : { ...r, asks: Object.fromEntries(Object.entries(r.asks).filter(([, a]) => askHasText(a))) }));
 }
 
 /** "Answered on your phone at 10:42", for an ask a device other than this one answered. */

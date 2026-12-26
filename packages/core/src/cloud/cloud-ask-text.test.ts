@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { phoneCloudAsks } from '../../../../apps/mobile/phone-cloud-chat.ts';
 import { addClient, answerWorkspaceAsk, lockCloud, workspaceOp } from './client/client-flows.js';
 import { MemoryClientStore } from './client/client-state.js';
 import { CLIENT_CAPS, type CloudClient, type CloudClientOptions } from './client/cloud-client.js';
@@ -159,9 +160,11 @@ describe('an ask’s text a device has not fetched', { timeout: 60_000 }, () => 
     await phone.catchUp();
     expect(Object.keys(phone.state.rows![m.workspaceId]!.asks).sort()).toEqual([...askIds].sort());
     expect(cloudTurnAsks(phone)).toEqual([]);
+    expect(phoneCloudAsks(phone.state.rows![m.workspaceId], 'c')).toEqual([]); // the chat screen's cards
     expect(boardRows(phone.state.rows!, {}, phone.device.publicKey, stack!.dir).flatMap((r) => Object.keys(r.asks))).toEqual([]);
     await phone.catchUp();
     expect(cloudTurnAsks(phone).map((a) => a.ask.header)).toContain('Canary-question-4c1?');
+    expect(phoneCloudAsks(phone.state.rows![m.workspaceId], 'c').map((a) => a.askId).sort()).toEqual([...askIds].sort());
   });
 
   it('includes an answer given elsewhere: a fetch that failed is made again', async () => {
@@ -310,6 +313,21 @@ describe('an ask’s text on the cloud host', { timeout: 60_000 }, () => {
     expect(answer()).toBe(WRITTEN);
     await lockCloud(mac);
     expect(answer()).toBeNull();
+  });
+
+  it('keeps nothing a workspace said of its asks after Lock', async () => {
+    const { mac, m, askBoth } = await setup();
+    const { question, askIds } = await askBoth();
+    expect((await answerWorkspaceAsk(mac, m.workspaceId, 'c', askIds[0], WRITTEN)).view).toBe('applied');
+    await question;
+    await resolved();
+    // A workspace that reconnects is read again: the host then holds its asks and answers as it tells them.
+    const live = (ws!.workspaces as unknown as { live: Map<string, unknown> }).live;
+    await m.stop();
+    m.start();
+    await until(() => JSON.stringify([...live.values()]).includes(WRITTEN), 10_000, 'the row read');
+    await lockCloud(mac);
+    expect(JSON.stringify(stack!.host.workspace!.rows())).not.toMatch(/canary-/i);
   });
 
   it('goes at Lock', async () => {
