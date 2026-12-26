@@ -130,8 +130,7 @@ export class CloudClient {
       });
       ws.addEventListener('error', () => void (this.ws === ws && !this.attached && (clearTimeout(timer), reject(new CloudClientError('relay unreachable'))))); // unlistened, ws throws it in main (relay down); 'close' ends the session
       ws.addEventListener('close', () => {
-        // A socket this client already replaced must not end the new session.
-        if (this.ws !== ws) return;
+        if (this.ws !== ws) return; // A socket this client already replaced must not end the new session.
         this.attached = false;
         this.endSession('relay connection closed');
       });
@@ -142,6 +141,7 @@ export class CloudClient {
   isOpen(): boolean {
     return Boolean(this.ws && this.ws.readyState === 1);
   }
+  isClosed(): boolean { return !this.ws || this.ws.readyState > 1; } // closed, or given up: not one still connecting
 
   close(): void {
     this.ws?.close();

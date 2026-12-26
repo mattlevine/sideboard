@@ -20,7 +20,11 @@ export function leadLink(client: () => CloudClient | null): Pick<MacLeadDeps, 'c
     request: async (command) => {
       const c = client();
       if (!c?.role) throw new Error('your cloud host is not connected');
-      const reply = await c.request(command, ['lead-state', 'held'], REQUEST_MS);
+      const reply = await c.request(command, ['lead-state', 'held'], REQUEST_MS).catch((err: unknown) => {
+        // A half-open connection answers nothing and never says it closed: give it up, and the agent attaches again.
+        if (err instanceof Error && err.message.endsWith('timed out')) c.close();
+        throw err;
+      });
       if (reply.type === 'held') return 'held';
       return { rid: String(reply.rid ?? ''), workspaces: parseLeadState(reply) };
     },
