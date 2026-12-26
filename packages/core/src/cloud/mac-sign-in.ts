@@ -65,8 +65,8 @@ export function macSignIns(client: () => CloudClient | null, changed: () => void
       changed();
       if (sent.unconfirmed) return { ok: false, message: UNCONFIRMED };
       if (result.ok) return { ok: true, message: sent.message };
-      if (result.reason !== 'not-kept') return { ok: false, message: NOT_DONE[result.reason] };
-      return { ok: false, message: result.signedOut ? sent.message : `${sent.message} ${STILL_LIVE}` };
+      const said = result.reason === 'not-kept' ? sent.message : NOT_DONE[result.reason];
+      return { ok: false, message: result.signedOut === false ? `${said} ${STILL_LIVE}` : said };
     },
     cancelCodex: (): void => login?.abort(),
     /** The app is quitting: a sign-in in progress leaves no file behind. */

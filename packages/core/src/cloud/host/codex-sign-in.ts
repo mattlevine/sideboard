@@ -213,7 +213,7 @@ export class CodexSignIns {
         this.device = null;
         if (this.host.locked) return;
         resolveCard(this.host, DEVICE_SIGN_IN_ASK, result.ok ? 'signed-in' : 'failed');
-        if (!result.ok) this.host.audit('sign-in-device-failed', { service: 'codex', reason: result.reason });
+        if (!result.ok) this.host.audit('sign-in-device-failed', { service: 'codex', reason: result.reason, ...('signedOut' in result ? { signedOut: result.signedOut } : {}) });
       }),
     );
   }

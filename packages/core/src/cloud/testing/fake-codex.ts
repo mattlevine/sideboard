@@ -57,6 +57,7 @@ const login = (n) => ({ OPENAI_API_KEY: 'sk-fake-not-real', tokens: { id_token: 
 
 if (args[0] === 'app-server') {
   fs.writeFileSync(file('app-server-args'), args.join(' '));
+  fs.writeFileSync(file('pid'), String(process.pid));
   let buffer = '';
   process.stdin.on('data', (chunk) => {
     buffer += chunk;
@@ -92,10 +93,18 @@ if (args[0] === 'app-server') {
   const device = args.includes('--device-auth');
   note(device ? 'login-device' : 'login-browser');
   if (device) process.stdout.write('\\u001b[94m${FAKE_DEVICE_URL}\\u001b[0m\\nEnter this code: \\u001b[1m${FAKE_DEVICE_CODE}\\u001b[0m\\n');
+  fs.writeFileSync(file('home'), home);
+  fs.writeFileSync(file('pid'), String(process.pid));
   const wait = () => {
     const say = read('login', device ? '' : 'approve');
     if (!say) return setTimeout(wait, 20);
+    // Approved, and the login saved, but the process has not ended yet.
+    if (say === 'linger') {
+      fs.writeFileSync(path.join(home, 'auth.json'), JSON.stringify(login('login')));
+      return setInterval(() => {}, 1000);
+    }
     if (say !== 'approve') process.exit(1);
+    fs.mkdirSync(home, { recursive: true }); // as the real one, which makes its home again if it was removed
     fs.writeFileSync(path.join(home, 'auth.json'), JSON.stringify(login('login')));
     process.exit(0);
   };
@@ -111,20 +120,34 @@ export type FakeCodex = {
   calls(): string[];
   /** The arguments the last `app-server` run was started with. */
   appServerArgs(): string;
-  /** `refresh`: ok | rejected | fail. `delay`: ms before a refresh answers. `login`: approve | deny. `logout`: ok | fail. */
+  /** The process doing the last job (the inner one when wrapped), and the home of the last sign-in. */
+  pid(): number;
+  home(): string;
+  /** `refresh`: ok | rejected | fail. `delay`: ms before a refresh answers. `login`: approve | deny | linger | '' (waits). `logout`: ok | fail. */
   set(what: 'refresh' | 'delay' | 'login' | 'logout', value: string): void;
   remove(): void;
 };
 
-export function fakeCodex(): FakeCodex {
+/** As npm installs it: a Node script that runs the real program as its child and passes its exit on. */
+const WRAPPER = (inner: string) => `
+const child = require('node:child_process').spawn(process.execPath, [${JSON.stringify(inner)}, ...process.argv.slice(2)], { stdio: 'inherit' });
+child.on('exit', (code) => process.exit(code ?? 1));
+`;
+
+export function fakeCodex(opts: { wrapped?: boolean } = {}): FakeCodex {
   const dir = mkdtempSync(join(tmpdir(), 'fake-codex-'));
   const bin = join(dir, 'codex');
-  writeFileSync(bin, `#!${process.execPath}\n${SCRIPT}`);
+  const inner = join(dir, 'codex-inner.cjs');
+  if (opts.wrapped) writeFileSync(inner, SCRIPT);
+  writeFileSync(bin, `#!${process.execPath}\n${opts.wrapped ? WRAPPER(inner) : SCRIPT}`);
   chmodSync(bin, 0o755);
+  const text = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8') : '');
   return {
     cli: { bin, env: { FAKE_CODEX_DIR: dir } },
     calls: () => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').split('\n').filter(Boolean) : []),
-    appServerArgs: () => (existsSync(join(dir, 'app-server-args')) ? readFileSync(join(dir, 'app-server-args'), 'utf8') : ''),
+    appServerArgs: () => text('app-server-args'),
+    pid: () => Number(text('pid')),
+    home: () => text('home'),
     set: (what, value) => writeFileSync(join(dir, what), value),
     remove: () => rmSync(dir, { recursive: true, force: true }),
   };

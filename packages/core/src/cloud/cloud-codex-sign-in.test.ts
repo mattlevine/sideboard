@@ -293,6 +293,17 @@ describe('cloud Codex runs on the ChatGPT sign-in', { timeout: 60_000 }, () => {
     expect(fake.calls()).toEqual(['login-browser']);
   });
 
+  it('a Cancel the sign-out could not follow says to check chatgpt.com', async () => {
+    const { signIns } = await lossy(() => null);
+    fake.set('login', 'linger');
+    fake.set('logout', 'fail');
+    const adding = signIns.addCodex();
+    await until(() => fake.home() !== '' && existsSync(join(fake.home(), 'auth.json')), 5000, 'saved');
+    signIns.cancelCodex();
+    expect(await adding).toEqual({ ok: false, message: expect.stringMatching(/cancelled.*chatgpt\.com/) });
+    expect(held()).toBeNull();
+  });
+
   it('only the homes of processes that are gone are swept', () => {
     const base = mkdtempSync(join(tmpdir(), 'cloud-sweep-'));
     dirs.push(base);

@@ -35,7 +35,7 @@ const open = new Map<string, Set<ChildProcess>>();
 /** The app is quitting: no job gets to remove its own home, so it happens here, now. */
 export function removeOpenCodexHomes(): void {
   for (const [home, children] of open) {
-    for (const child of children) child.kill('SIGKILL');
+    for (const child of children) killTree(child);
     rmSync(home, { recursive: true, force: true });
   }
   open.clear();
@@ -74,8 +74,22 @@ function withHome<T>(cli: CodexCli, auth: CodexAuth | null, job: (home: string, 
   });
 }
 
+/**
+ * npm's `codex` is a Node script that runs the real binary: killing only that
+ * leaves the binary running, still able to finish a sign-in and write its login.
+ * Each job is its own process group, and the group is what gets killed.
+ */
+function killTree(child: ChildProcess): void {
+  try {
+    if (child.pid) return void process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    // No such group: it has ended, or this is Windows.
+  }
+  child.kill('SIGKILL');
+}
+
 function start(cli: CodexCli, args: string[], env: Record<string, string>, home: string): ChildProcess {
-  const child = spawn(cli.bin ?? 'codex', args, { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(cli.bin ?? 'codex', args, { cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   open.get(home)?.add(child);
   return child;
 }
@@ -83,7 +97,7 @@ function start(cli: CodexCli, args: string[], env: Record<string, string>, home:
 /** Resolves with the exit code; null when it could not start, was killed or ran over `timeoutMs`. */
 function ended(child: ChildProcess, timeoutMs: number): Promise<number | null> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    const timer = setTimeout(() => killTree(child), timeoutMs);
     const done = (code: number | null) => {
       clearTimeout(timer);
       resolve(code);
@@ -128,8 +142,8 @@ async function askAppServer(cli: CodexCli, home: string, env: Record<string, str
       }
       if (message.id !== 2) continue;
       answer = message;
-      if (linger) setTimeout(() => child.kill('SIGKILL'), linger);
-      else child.kill('SIGKILL');
+      if (linger) setTimeout(() => killTree(child), linger);
+      else killTree(child);
     }
   });
   const send = (message: unknown) => child.stdin!.write(`${JSON.stringify(message)}\n`);
@@ -181,8 +195,8 @@ export type CodexLogin = {
   use: (auth: CodexAuth) => Promise<boolean>;
 };
 
-/** `signedOut`: false when a login nobody kept may still be live at OpenAI. */
-export type CodexLoginResult = { ok: true } | { ok: false; reason: 'not-installed' | 'cancelled' | 'failed' } | { ok: false; reason: 'not-kept'; signedOut: boolean };
+/** `signedOut`: false when a login nobody kept may still be live at OpenAI; absent when none was saved. */
+export type CodexLoginResult = { ok: true } | { ok: false; reason: 'not-installed' | 'cancelled' | 'failed'; signedOut?: boolean } | { ok: false; reason: 'not-kept'; signedOut: boolean };
 
 const ANSI = /\x1b\[[0-9;]*m/g;
 
@@ -211,15 +225,19 @@ export function loginCodex(cli: CodexCli, login: CodexLogin): Promise<CodexLogin
     };
     child.stdout!.on('data', look);
     child.stderr!.on('data', look);
-    const cancel = () => child.kill('SIGKILL');
+    const cancel = () => killTree(child);
     login.signal?.addEventListener('abort', cancel);
     const code = await ended(child, login.timeoutMs ?? 15 * 60_000);
     login.signal?.removeEventListener('abort', cancel);
     if (missing) return { ok: false, reason: 'not-installed' };
-    if (login.signal?.aborted) return { ok: false, reason: 'cancelled' };
-    const auth = code === 0 ? read(home) : null;
-    if (!auth) return { ok: false, reason: 'failed' };
+    const auth = read(home);
+    const signOut = () => signOutAt(cli, home, env, 60_000);
+    if (login.signal?.aborted || code !== 0 || !auth) {
+      const reason = login.signal?.aborted ? 'cancelled' : 'failed';
+      // The browser's approval may have saved a login before the kill: nobody will hold it.
+      return auth ? { ok: false, reason, signedOut: await signOut() } : { ok: false, reason };
+    }
     if (await login.use(auth).catch(() => false)) return { ok: true };
-    return { ok: false, reason: 'not-kept', signedOut: await signOutAt(cli, home, env, 60_000) };
+    return { ok: false, reason: 'not-kept', signedOut: await signOut() };
   });
 }
