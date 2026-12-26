@@ -4,6 +4,7 @@ import { refreshRows } from './client/client-journal.js';
 import { keepArchiveCopy } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { resolveLeadAgent } from '../store/lead-agent.js';
+import { wakeCloudLeads } from './lead-wake.js';
 import type { CloudNote } from './mac-note-wire.js';
 import { openNotes } from './mac-repo.js';
 import { recordCloudSyncEvents } from '../store/orchestrator-sync.js';
@@ -15,8 +16,9 @@ import { answeredText, visibleRows, type CloudDigestFact, type CloudRow } from '
  * What the owner Mac does with cloud workspace rows after each catch-up
  * (docs/system/self-hosted-cloud.md §18.3):
  * - rows marked out of date are fetched again;
- * - the Lead's facts go to its digest, each once by source event id, and
- *   leave the queue in the same save (structured facts only, §17.3);
+ * - a cloud worker's news wakes its Lead (lead-wake.ts); the other facts go to
+ *   the Lead's digest. Each once by source event id, and they leave the queue
+ *   in the same save (structured facts only, §17.3);
  * - an archiving workspace's chat record is written durably here
  *   (`~/.sideboard/cloud/archive/<workspace>.json`, 0600, fsynced) and only
  *   then acknowledged, so the host may delete its volume (T12j).
@@ -77,13 +79,15 @@ export async function processCloudRows(client: CloudClient, opts: { dir: string;
   let digested = 0;
   const queue = client.state.digestQueue ?? [];
   const lead = (opts.leadId ?? (() => resolveLeadAgent()?.id ?? null))();
-  if (queue.length > 0 && lead) {
-    // Only what the Lead's sidecar now holds leaves the queue; a failed write or the cap keeps the rest (§18.3).
+  if (queue.length > 0) {
+    // Only what was delivered leaves the queue; a failed write or the cap keeps the rest (§18.3).
     const { ready, spent } = await withNotes(client, queue);
-    const held = new Set(recordCloudSyncEvents(lead, ready));
+    // A worker's news wakes its own Lead; the rest waits in the digest of the person's Lead.
+    const woken = await wakeCloudLeads(ready, client.state.rows ?? {}, client.device?.publicKey ?? '');
+    const held = new Set(lead ? recordCloudSyncEvents(lead, ready.filter((f) => !woken.has(f.id))) : []);
     digested = held.size;
     // Read again: facts may have queued while a note was fetched.
-    client.state.digestQueue = (client.state.digestQueue ?? []).filter((f) => !held.has(f.id) && !spent.includes(f.id));
+    client.state.digestQueue = (client.state.digestQueue ?? []).filter((f) => !held.has(f.id) && !woken.has(f.id) && !spent.includes(f.id));
     client.save();
   }
   const archived: string[] = [];

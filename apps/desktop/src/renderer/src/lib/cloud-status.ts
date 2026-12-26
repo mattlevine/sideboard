@@ -44,8 +44,14 @@ export function cloudNeedsYou(status: MacCloudStatus | null): boolean {
     (status?.signIns?.length ?? 0) > 0 ||
     (status?.queued?.length ?? 0) > 0 ||
     (status?.consents?.length ?? 0) > 0 ||
-    (status?.writeAsks?.length ?? 0) > 0
+    (status?.writeAsks?.length ?? 0) > 0 ||
+    returnsToLookAt(status).length > 0
   );
+}
+
+/** F11: work that came back from the cloud, or could not yet, with something for this person to do or read. */
+export function returnsToLookAt(status: MacCloudStatus | null) {
+  return (status?.lead ?? []).filter((v) => v.state === 'returned' || v.pending);
 }
 
 /** Notices this Mac dismissed (the host keeps them): one store, so Needs you and the notices row agree. */

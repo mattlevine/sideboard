@@ -1,0 +1,185 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { alignQueuePerson, packQueuePerson } from '../../composer/consume-attachments.js';
+import { isSafeRelativePath } from '../../mirror/append-only.js';
+import { CHAT_RECORD_VERSION, installChatRecord, messageIds, type RecordMessage } from '../../mirror/chat-record.js';
+import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
+import { sessionAcceptOptions } from '../../mirror/session-accept.js';
+import { adoptSession } from '../../mirror/session-adopt.js';
+import { isSessionPath, listSessionFiles, sessionRoot } from '../../mirror/session-files.js';
+import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX } from '../../threads/injected-notices.js';
+import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
+import type { Thread, ThreadMessage } from '../../types/thread.js';
+import { maskTokens } from '../github/credentials.js';
+import type { HandoffChat, HandoffSession } from '../handoff-wire.js';
+import { chatsIn } from './eligibility.js';
+
+/**
+ * The cloud's chats into the Mac's (docs/system/self-hosted-cloud.md §25.2,
+ * §25.3): the session first, then the messages and what was still queued.
+ * Doing it twice changes nothing.
+ */
+
+export type ReturnedChatsInput = {
+  path: string;
+  chats: HandoffChat[];
+  /** The person kept working here: both ran, and this Mac's session stays. */
+  kept: boolean;
+  /** When the cloud took over. */
+  since: number | null;
+  /** A folder for session copies that lost. */
+  asideDir: string;
+  configHome: (thread: Thread) => string;
+  audit: AuditFn;
+};
+
+const CLIP = 4000;
+
+/** As the upload starred them: a token is ASCII, and the stars are as long. */
+const masked = (bytes: Buffer): Buffer => Buffer.from(maskTokens(bytes.toString('latin1')), 'latin1');
+
+/**
+ * The cloud's copy of a session file with this Mac's own bytes back wherever
+ * the two agree once starred: stars never go over a token the Mac has.
+ */
+export function unstar(mine: Buffer, theirs: Buffer, lines: boolean): Buffer {
+  const starred = masked(mine);
+  const most = Math.min(starred.length, theirs.length);
+  let same = 0;
+  while (same < most && starred[same] === theirs[same]) same += 1;
+  if (lines && same < mine.length) same = mine.lastIndexOf(0x0a, same - 1) + 1;
+  return Buffer.concat([mine.subarray(0, same), theirs.subarray(same)]);
+}
+
+/** Whether this Mac's session is now the cloud's, or further on than it. */
+async function takeSession(input: ReturnedChatsInput, thread: Thread, session: HandoffSession): Promise<boolean> {
+  const { harness, sessionId } = session;
+  const home = input.configHome(thread);
+  const root = await sessionRoot(harness, home, thread.worktreePath);
+  const local = await listSessionFiles(harness, home, thread.worktreePath, sessionId);
+  const staging = mkdtempSync(join(tmpdir(), 'sb-handback-session-'));
+  try {
+    const files: { path: string; size: number }[] = [];
+    for (const file of session.files) {
+      if (!isSafeRelativePath(file.path) || !isSessionPath(harness, sessionId, file.path)) return false;
+      const theirs = Buffer.from(file.data, 'base64');
+      const bytes = local.some((f) => f.path === file.path) ? unstar(readFileSync(join(root, file.path)), theirs, file.path.endsWith('.jsonl')) : theirs;
+      mkdirSync(dirname(join(staging, file.path)), { recursive: true });
+      writeFileSync(join(staging, file.path), bytes);
+      files.push({ path: file.path, size: bytes.length });
+    }
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    mkdirSync(input.asideDir, { recursive: true, mode: 0o700 });
+    const adopted = await adoptSession({
+      incoming: { root: staging, files },
+      local: { root, files: local },
+      incomingLeads: !input.kept,
+      asideDir: join(input.asideDir, thread.id),
+      accept: sessionAcceptOptions(harness, sessionId, refusalAudit(input.audit)),
+    });
+    return adopted.outcome === 'installed' || adopted.outcome === 'fast-forwarded' || adopted.outcome === 'unchanged';
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+/** A chat started in the cloud on this checkout: made here beside the others. */
+function chatFor(input: ReturnedChatsInput, chat: HandoffChat): Thread | null {
+  const prior = readThread(chat.chatId);
+  if (prior) return prior;
+  const sibling = chatsIn(listThreads(), input.path)[0];
+  if (!sibling || !/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId)) return null;
+  const { title, sourceType, sourceRef, branchName, worktreePath, repoPath, agent, autonomy } = { ...sibling, title: chat.title.slice(0, 200) };
+  const thread: Thread = { ...createEmptyThread({ title, sourceType, sourceRef, branchName, worktreePath, repoPath, agent, autonomy }), id: chat.chatId };
+  writeThread(thread);
+  return thread;
+}
+
+const clock = (at: number) => new Date(at).toISOString();
+
+/** A chat whose turns in the cloud are now here, and how the last one ended. */
+export type CloudRan = { chatId: string; outcome: 'completed' | 'failed' | 'canceled' };
+
+/** A turn this Mac cut off ran to its end in the cloud, so the chat no longer reads stopped here. */
+function endedAs(last: HandoffChat['last'], queued: boolean): Partial<Thread> {
+  if (last === 'failed' || last === 'killed') return { status: 'error', lastError: 'The turn failed in your cloud.' };
+  return last === 'done' ? { status: queued ? 'queued' : 'idle' } : {};
+}
+
+async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<CloudRan | null> {
+  const found = chatFor(input, chat);
+  if (!found || !chat.record) return null;
+  if (found.status === 'running') throw new Error('a turn is running here');
+  const sameAgent = chat.session?.harness === found.agent;
+  // The session comes first, and a failure to read it costs only the resume.
+  const usable = chat.session && sameAgent ? await takeSession(input, found, chat.session).catch(() => false) : false;
+  // Read after the wait: a message queued here meanwhile is not written over.
+  const thread = readThread(found.id);
+  if (!thread) return null;
+  if (thread.status === 'running') throw new Error('a turn is running here');
+  const record = chat.record.messages as RecordMessage[];
+  const patch = installChatRecord(
+    { version: CHAT_RECORD_VERSION, chatId: chat.chatId, fields: chat.record.fields, messages: record },
+    { worktreePath: thread.worktreePath, repoPath: thread.repoPath, autonomy: thread.autonomy },
+  );
+  const mine = new Set(messageIds(thread.messages));
+  const added = (patch.messages ?? []).filter((_, i) => !mine.has(record[i]!.id));
+  const ran = added.filter((m) => m.role === 'agent');
+  // A turn that failed may have said nothing. It still ran there, and its Lead is told.
+  const failed = chat.last === 'failed' || chat.last === 'killed';
+  const ended = ran.length > 0 || (failed && added.length > 0);
+
+  const waiting = (patch.queue ?? chat.queued ?? []).filter((text) => !thread.queue.includes(text));
+  if (added.length === 0 && waiting.length === 0) return null;
+
+  const at = clock(input.since ?? Date.now());
+  const messages: ThreadMessage[] = [...thread.messages];
+  if (added.length) {
+    const what = input.kept ? 'This Mac kept working too, so both histories are here: above is what ran on this Mac, below is what ran in your cloud.' : 'What follows ran in your cloud.';
+    messages.push({ role: 'agent', text: `${CLOUD_HEADING_PREFIX}, from ${at}. ${what}`, ts: added[0]!.ts }, ...added);
+  }
+  if (input.kept && ran.length) {
+    // The Mac's session never saw the cloud's turns: its next one is told of them.
+    const last = ran.at(-1)!.text.slice(-CLIP);
+    messages.push({ role: 'agent', text: `${CLOUD_ALSO_PREFIX} from ${at}, on its own copy of the files. Its last reply was:\n\n${last}\n\nCheck what it already did before repeating anything that pushes, merges, sends or deploys.`, ts: new Date().toISOString() });
+  }
+  const queue = [...waiting, ...thread.queue];
+  const flags = alignQueuePerson(thread.queue.length, thread.queuePerson);
+  updateThread(thread.id, {
+    messages,
+    ...(input.kept ? {} : { sessionId: usable ? chat.session!.sessionId : ran.length ? null : thread.sessionId }),
+    ...(!input.kept && typeof patch.planMode === 'boolean' ? { planMode: patch.planMode } : {}),
+    ...(waiting.length
+      ? {
+          queue,
+          queueAttachments: [...waiting.map(() => []), ...thread.queue.map((_, i) => thread.queueAttachments?.[i] ?? [])],
+          queuePerson: packQueuePerson([...waiting.map(() => true), ...flags]),
+          ...(thread.status === 'idle' ? { status: 'queued' as const } : {}),
+        }
+      : {}),
+    ...(ended && (thread.status === 'stopped' || thread.status === 'error') ? endedAs(chat.last, queue.length > 0) : {}),
+  });
+  if (!ended) return null;
+  return { chatId: thread.id, outcome: failed ? 'failed' : chat.last === 'stopped' ? 'canceled' : 'completed' };
+}
+
+export async function applyReturnedChats(input: ReturnedChatsInput): Promise<CloudRan[]> {
+  const ran: CloudRan[] = [];
+  for (const chat of input.chats) {
+    const one = await takeChat(input, chat);
+    if (one) ran.push(one);
+  }
+  return ran;
+}
+
+/**
+ * The turns this Mac cut off are over once the work is back: what was queued
+ * behind them runs, where a plain stop would hold it for the next send.
+ */
+export function unparkCut(cut: string[]): void {
+  for (const id of cut) {
+    const thread = readThread(id);
+    if (thread?.status === 'stopped' && thread.queue.length) updateThread(id, { status: 'queued' });
+  }
+}

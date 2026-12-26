@@ -137,7 +137,7 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
 export function cloudDirective(harness: string): string {
   return [
     'This chat is running in your person’s cloud workspace, not on their Mac.',
-    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (shown on their Mac and phone; put content in the call itself, never a $file: path or a Brightsy resource); notify_orchestrator (read with the orchestrator’s next turn); list_run_scripts; and leave_note_for_mac (names a run script for them to run on their Mac).',
+    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (shown on their Mac and phone; put content in the call itself, never a $file: path or a Brightsy resource); notify_orchestrator (a short status to your orchestrator, which it wakes); list_run_scripts; and leave_note_for_mac (names a run script for them to run on their Mac).',
     'Every other Sideboard tool is Mac-only and refuses: the Files pane, starting and stopping run scripts, background jobs, other chats, schedules, follow-ups and keys.',
     'Sideboard’s GitHub, Linear and AbleTime tools are Mac-only too: use git and gh, or a connected MCP server.',
     ...(harness === 'codex'

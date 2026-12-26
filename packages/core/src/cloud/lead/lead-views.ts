@@ -1,4 +1,5 @@
 import { fenceKey, pausedNow, readFence } from './fence-file.js';
+import type { MacHandback } from './mac-handback.js';
 import type { LeadView } from './mac-lead-types.js';
 import type { LeadRow } from './wire.js';
 
@@ -65,15 +66,24 @@ export class LeadNotes {
   }
 }
 
-export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes): LeadView[] {
+export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes, handback?: MacHandback): LeadView[] {
   const file = readFence(dir);
   const paused = pausedNow(dir);
+  const cards = handback?.cards() ?? {};
   const views = Object.entries(file.workspaces).flatMap(([key, e]): LeadView[] => {
     if (e.state === 'armed' && !paused[key]) return [];
     const state = e.state === 'armed' ? 'paused' : e.state;
     const at = state === 'cloud' ? (e.since ?? null) : state === 'paused' && file.answeredAt ? file.answeredAt + takeoverAfterMs : null;
+    const card = cards[key];
+    if (card?.pending) return [{ path: e.path, state, at, note: card.note, paths: card.paths, release: card.release, pending: true }];
     const why = state === 'cloud' || state === 'paused' ? notes.why(key) : undefined;
-    return [{ path: e.path, state, at, ...(why ? { why } : {}) }];
+    const note = state === 'cloud' || state === 'kept' ? handback?.why(e.path) : undefined;
+    return [{ path: e.path, state, at, ...(why ? { why } : {}), ...(note ? { note } : {}) }];
   });
-  return [...views, ...notes.others(new Set(views.map((v) => fenceKey(v.path))))];
+  const listed = new Set(views.map((v) => fenceKey(v.path)));
+  for (const [key, card] of Object.entries(cards)) {
+    if (!listed.has(key)) views.push({ path: card.path, state: 'returned', at: card.since, note: card.note, paths: card.paths, release: card.release });
+    listed.add(key);
+  }
+  return [...views, ...notes.others(listed)];
 }

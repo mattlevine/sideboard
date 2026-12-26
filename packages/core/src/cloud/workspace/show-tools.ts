@@ -112,7 +112,7 @@ export function registerCloudShowTools(server: McpServer, ctx: CloudShowContext)
   server.registerTool(
     'notify_orchestrator',
     {
-      description: 'Send the parent orchestrator a short status. From a cloud chat it is read with the orchestrator’s next turn.',
+      description: 'Send the parent orchestrator a short status.',
       inputSchema: {
         message: z.string().min(1).max(1500).describe('What it should know'),
         reason: z.enum(['input-required', 'blocked']).optional().describe('blocked (default): you need the orchestrator, not the person. input-required: you wait on the user (ask them with ask_user; this note does not).'),
@@ -123,7 +123,7 @@ export function registerCloudShowTools(server: McpServer, ctx: CloudShowContext)
       const refused = tooLarge(ctx, `note:${note.id}`, args);
       if (refused) return text(refused, true);
       ctx.show({ note: { id: note.id, reason: note.reason } });
-      return json({ ok: true, reason: note.reason, message: 'Noted. The person sees it now; your orchestrator reads it with its next turn and is not woken.' });
+      return json({ ok: true, reason: note.reason, message: 'Noted. The person sees it now; your orchestrator is told when their Mac is connected.' });
     },
   );
 }

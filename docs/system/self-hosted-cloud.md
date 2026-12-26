@@ -4631,7 +4631,7 @@ Wall-clock differences between the machines do not matter. A pause counts agains
   - **A change from the list above:** merge, comments, closes and reviews are **refused**, saying they wait for the Mac. They are not held as a card on the phone.
   - **Still open:** a fast-forward of a branch that deploys (`production`) is a plain push, so it goes ahead, and any push can start CI. A shell with raw keys can post or deploy. `gh pr create --reviewer` or `--label` would open the PR and be refused the follow-up (not tried).
   - **For every cloud workspace:** the MCP proxy now refuses `PUT` and `PATCH` and sends a `DELETE` without a body, which before reached servers unjudged.
-  - The mark is not cleared yet: part 3's handback does that.
+  - The mark is never cleared: a workspace whose work went back takes nothing more (part 3).
 - **No second chat on the Mac.** A taken-over workspace runs the Mac's chats under their own ids, so C2 makes no chat for a cloud workspace that has one of them, a chat opened there since included.
 - **A session that cannot be installed** leaves its chat to go on from its history, by the runner's resume fallback.
 - **Queued messages and open questions stay on the Mac**, so they are not run or asked twice. Chats of the other harness stay in the mirror: a workspace runs one.
@@ -4640,6 +4640,25 @@ Wall-clock differences between the machines do not matter. A pause counts agains
 - **Stack protocol 9** (`handoff` boot flag and messages).
 - **Tests:** `lead-takeover.test.ts` (real git, relay, host and workspace host; a fake Fly and a stand-in agent), `host/host-lead.test.ts`.
 - **Not verified:** a real Fly or Sprites machine, so the apply program under `sudo` as `agent`, its `/work/home` paths, and a real CLI resuming a handed-over session (F14 and F15 test the apply and resume by themselves).
+
+**As built (F11, part 3: the return).** The work now comes back.
+
+- **When.** The Mac asks once the host has answered it for 30 s without a break (`lead/reach.ts`), for each workspace the cloud leads, and again every beat until it succeeds. **Move here now**, on the chat's banner, asks at once and stops the cloud's turns.
+- **One package, between turns** (`cloud/handback-wire.ts`, `host/host-handback.ts`, `workspace/handback.ts`). A running or queued turn answers "not yet". The cloud workspace reads its files and sessions as `agent` (`workspace/handback-export.ts`): the same snapshot and bundles as on the way up, with the commits counted from the Mac's own commit, not from GitHub, since the cloud may have pushed what the Mac never fetched.
+- **Order on the Mac** (`lead/mac-handback.ts`): files, then sessions, then messages and what was still queued, then `lead-done`. The host gives the lead back, on a new number, only with that word, and only if the workspace says nothing moved since it read the package. Until then the fence stays: nothing of the checkout starts.
+- **Files** (`lead/handback-files.ts`) apply with the Mac's rules, from the snapshot the cloud started from. Where both changed the same lines the Mac's stay and the cloud's are saved under `.context/mirror/cloud/`.
+  - **Held files** are a card in Needs you and on the chat: **Release**, or **Keep mine**.
+  - **A cloud commit that changes a held file** brings nothing back until it is released; releases go together.
+  - **Both committed:** the cloud's commits are on `<branch>-cloud`, and its uncommitted changes stay in the cloud workspace. No release is offered.
+  - **A stopped merge or rebase** is finished on the cloud; the card says not to commit the markers.
+- **Sessions** (`lead/handback-chats.ts`) are adopted with F15's rules, the cloud's leading. Stars never go over the Mac's copy: wherever the two agree once starred, the Mac's own bytes are kept. A session that is refused leaves the chat to go on from its history.
+- **Messages** are added once, by id, under a line saying they ran in your cloud. After **Keep working here** the Mac keeps its own session, both histories are kept one after the other, and the next turn is told the cloud also ran.
+- **Queued messages** from the cloud go ahead of those typed here meanwhile. What was queued behind a turn the Mac cut off now runs.
+- **The cloud copy is kept, not deleted.** It is stopped and takes nothing more (`returned` on its row). The next takeover of the same Mac workspace uses it again (part 2); it is removed only when another takeover needs its place. One brought back with something left there is neither reused nor removed.
+- **No record of each outside action.** §25.3 asks for Sideboard's tools to record a send, merge or post before doing it. That is not built. What stands instead: a cut-off turn is never re-run on the side that returns, the continued turn is told to check first, and a taken-over workspace is refused merges, comments, closes, reviews and connector writes.
+- **Still to come:** env files a cloud workspace changed do not come back yet (they stay in the kept copy), a cloud worker does not yet wake its Lead, and the phone does not yet send to whichever side leads.
+- **Tests:** `lead-handback.test.ts` (real git, relay, host and workspace host), `lead/mac-lead.test.ts`.
+- **Not verified:** a real Fly or Sprites machine (the export program under `sudo` as `agent`), a real CLI resuming a returned session, the desktop banner and card by hand, and the lid-close test.
 
 ### 25.4 Repo settings in a cloud workspace
 
@@ -5021,7 +5040,7 @@ A cloud turn can ask its person three things: a question, a permission prompt an
 | `present_plan` | Works in Plan mode: waits for Approve or Keep planning |
 | `present_artifact`, `present_schema` | Work: shown on the person's devices (below). `needs_decision` waits for a signed answer. A schema pane must carry its own fields and records; one backed by Brightsy is refused as Mac-only |
 | `present_files` | **Mac-only.** Listed, and refuses, saying nothing was shown |
-| `notify_orchestrator` | Works differently: a note to the person and the Lead that wakes nothing (below) |
+| `notify_orchestrator` | Works differently: a note to the person and the Lead, which wakes the Lead once the person's Mac reads it (below) |
 | `list_run_scripts` | Works (C5): which run scripts run here, and which are Mac-only |
 | `leave_note_for_mac` (cloud only) | Works (C5): names a run script for **Run** on the Mac (§25.9) |
 | Every other tool a Mac worktree chat has (`show_plan`, `wait_for_job`, `stop_job`, starting and stopping run scripts, `get_run_log`, `get_orchestrator`, `list_peers`, `send_to_peer`, `list_env`, `set_env`, `delete_env`, schedules, follow-ups and the rest of `WORKTREE_MCP_TOOLS`) | **Mac-only.** Listed, and refuses with "`<name>` is Mac-only: it does not run in a cloud chat" and what to do instead |
@@ -5037,8 +5056,8 @@ Nothing a cloud turn calls runs anything on the Mac: the tool server is in the w
 - **Cloud text is shown, never run.** HTML and SVG render with no script, no network and no navigation; React shows as source; a form is read-only, as a table. Markdown loads no remote image and draws no diagram, on the Mac or the phone: fetching an image tells its host who opened it, and a diagram can name one in too many ways to filter, so it is shown as its source. A `$file:` path is refused, so no device is made to read its own disk.
 - **Where.** On the phone, a chip under the message, in cloud chats and in mirrored Mac chats. On the Mac, buttons on the workspace's row in Needs you, since there is no cloud chat pane yet (C2); it reads the titles from the chat.
 - **Files are Mac-only.** The Files pane browses the person's account storage, which neither the workspace nor the phone reads. The refusal tells the agent to name the folder or present the content. So a success always means something was shown.
-- **A note for the orchestrator** shows on the Mac's row and in the phone's chat (the newest 3), and reaches the Lead's next digest quoted as a cloud agent's words, not an instruction. The Mac reads its text from the chat and tells the Lead the newest 3 of each workspace, each on one line of at most 600 characters. It does not wake the Lead, start a turn or raise Needs you. A chat an outside assistant started sends the Lead nothing.
-- **Known gap, accepted for now (decided 2026-12-25): the Lead is not woken.** A Mac worker's `notify_orchestrator` wakes it; a cloud worker's waits for the Lead's next turn. **F11 must close this** (§26.5): a cloud worker wakes its Lead the same way a Mac worker does.
+- **A note for the orchestrator** shows on the Mac's row and in the phone's chat (the newest 3), and reaches the Lead's next digest quoted as a cloud agent's words, not an instruction. The Mac reads its text from the chat and tells the Lead the newest 3 of each workspace, each on one line of at most 600 characters. It raises no Needs you. A chat an outside assistant started sends the Lead nothing.
+- **A cloud worker wakes its Lead** (F11, `cloud/lead-wake.ts`; it closes the gap accepted on 2026-12-25), as a Mac worker does: its `notify_orchestrator` note (quoted as a cloud agent's words), a question it asks (the fact only, never the question's text), and a turn that finishes or fails. The wake joins the Lead's one queued wake and interrupts nothing. **Whose worker:** a chat this Mac has reports to whoever it reports to here; any other to the Lead that owns it on the cloud host (`mac:<this Mac's key>/<lead>`); a chat an assistant started, to nobody. For a chat this Mac has, a turn's end is told when its work comes back (the return, part 3), so `get_turn_result` can read it. A fact nobody's Lead takes, or that could not be sent, waits in the digest as before.
 - **Limits.** The Mac looks back five pages, and the phone reads what it has loaded; older pages need the machine running, so a log may show only its later part. A turn is one message, and one larger than a page (180 KB) is cut to fit: replaced revisions, tool results, other inputs and earlier text first; the calls that show something and the final reply last. The final reply, the last run of the agent's own text, is whole up to 32 KB (`REPLY_BYTES`), and keeps at least 8 KB beside full documents and notes. A cloud turn's documents may add up to 148 KB (`DOC_BYTES`), each counted at its latest revision, and its notes to 12 KB of their own (`NOTE_BYTES`), so a large document never blocks a note; past either, the tool refuses and says so, so "accepted" means shown whole. A mirrored chat's tools refuse nothing, so what is larger is cut, the older first. The row's list and the notes need the cloud host and the workspace image updated.
 - **Still in the journal:** the questions, plans and permission commands of asks, as F2 built them, which Lock does not wipe (T12e).
 
@@ -5106,7 +5125,7 @@ Kept as they were:
 - **Never read, by any route:** a chat an outside assistant started, and a chat from a public fork (a head in another repository, or unknown). The host records who started it and where its checkout came from, at creation, never from the agent. The desktop records who asked in the signed operation (§26.8).
 - **The files of an assistant-started chat are not applied to the Mac until the person taps**, since the person did not start the work.
 - **Waking:** a chat the Lead may read wakes it when it finishes, fails or blocks, with facts only, as today. Other events go to the cloud companion of §17.3, whose inventory stays work started in the cloud, never mirrored work.
-- **One piece of text, not only facts:** what a cloud agent writes with `notify_orchestrator` is quoted in the digest, on one line, as its words (§26.1). It wakes nothing yet: a known gap that F11 closes (§26.1). The quoted text is an exception to §17.3's structured facts, and **to confirm**.
+- **One piece of text, not only facts:** what a cloud agent writes with `notify_orchestrator` is quoted in the digest, on one line, as its words (§26.1). Since F11 it wakes the worker's Lead (§26.1). The quoted text is an exception to §17.3's structured facts, and **to confirm**.
 - **The risk the person accepted:** planted text read by an unattended cloud turn can reach the Lead, which can act on the Mac.
 
 ### 26.4 What waits for the Mac

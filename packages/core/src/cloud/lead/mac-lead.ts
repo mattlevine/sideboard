@@ -32,6 +32,7 @@ type Armed = Map<string, { id: string; epoch: number; path: string }>;
 const QUIT_WAIT_MS = 3000;
 /** A host from before F11 refuses every beat: ask it again this much later, not every 15 s. */
 const OLD_HOST_MS = 3_600_000;
+const RETURN_AFTER_MS = 30_000;
 
 export class MacLead {
   private readonly boot = randomBytes(12).toString('hex');
@@ -303,6 +304,20 @@ export class MacLead {
     this.armWatchdog(readFence(dir));
     if (unheld) this.deps.turns.adopt();
     this.deps.changed?.();
+    // Heard again for long enough: what the cloud leads comes back (between its turns, not within one).
+    if (this.reach.heardFor() >= (this.times.returnAfterMs ?? RETURN_AFTER_MS)) for (const entry of Object.values(readFence(dir).workspaces)) void this.bringBack(entry.path, false);
+  }
+
+  private bringBack(path: string, now: boolean): Promise<void> | undefined {
+    const entry = readFence(this.deps.dir()).workspaces[fenceKey(path)];
+    const row = entry && this.rows.get(entry.id);
+    if (row?.leader !== 'cloud' || (entry!.state !== 'cloud' && entry!.state !== 'kept')) return undefined;
+    return this.deps.handback?.offer({ path, workspaceId: entry!.id, epoch: row.epoch, kept: entry!.state === 'kept', since: entry!.since ?? null, cut: entry!.threads ?? [], ...(now ? { now } : {}) });
+  }
+
+  /** "Move here now": the cloud's turns are stopped, and the work comes back without waiting. */
+  async takeBack(path: string): Promise<void> {
+    await this.bringBack(path, true);
   }
 
   private running(path: string): Thread[] {
@@ -470,7 +485,7 @@ export class MacLead {
 
   /** What is not simply running here, for the chat's banner and Needs you. */
   views(): LeadView[] {
-    return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes);
+    return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes, this.deps.handback);
   }
 
   stop(): void {

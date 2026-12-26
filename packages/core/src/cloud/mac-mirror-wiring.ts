@@ -172,7 +172,7 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
   return {
     queue,
     /** F11: who leads each mirrored workspace. */
-    lead: macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), changed }),
+    lead: macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), configHome: source.configHome, returned: (ids) => mirror.resend(ids), changed }),
     /** C5: notes a cloud agent left for this Mac, and Run setup again (mac-repo.ts). */
     repo: new MacCloudRepo({ dir, client, changed }),
     pass: () => {

@@ -18,6 +18,7 @@ export class Reach {
   private since: Stamp;
   private ticked: Stamp;
   private failedAt: Stamp | null = null;
+  private heardSince: Stamp | null = null;
 
   constructor(
     private readonly now: () => Stamp,
@@ -29,7 +30,7 @@ export class Reach {
   /** A launch, a sleep notice or a wake: what failed before says nothing any more. */
   restart(): void {
     this.since = this.ticked = this.now();
-    this.failedAt = null;
+    this.failedAt = this.heardSince = null;
   }
 
   tick(): void {
@@ -39,10 +40,18 @@ export class Reach {
 
   answered(): void {
     this.failedAt = null;
+    this.heardSince ??= this.now();
+  }
+
+  /** How long the host has been answering without a break. */
+  heardFor(): number {
+    this.tick();
+    return this.heardSince ? elapsedSince(this.now(), this.heardSince) : 0;
   }
 
   failed(): void {
     this.tick();
+    this.heardSince = null;
     if (elapsedSince(this.now(), this.since) >= this.settleMs) this.failedAt = this.now();
   }
 

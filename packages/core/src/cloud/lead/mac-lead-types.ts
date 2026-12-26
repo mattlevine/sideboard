@@ -1,6 +1,7 @@
 import type { Thread } from '../../types/thread.js';
 import type { MirroredWorkspace } from './eligibility.js';
 import type { Stamp } from './fence.js';
+import type { MacHandback } from './mac-handback.js';
 import type { ProcessOps } from './process-tree.js';
 import type { Watchdog, WatchdogEvents } from './watchdog-client.js';
 import type { LeadCommand, LeadRow, LeadTimes } from './wire.js';
@@ -37,17 +38,26 @@ export type MacLeadDeps = {
   changed?: () => void;
   /** When the cloud last held a workspace's files as they are (`mac-mirror-files.ts`). Null: never. */
   filesAt?: (workspaceId: string) => number | null;
+  /** Takes work back from the cloud (mac-handback.ts). Absent: what the cloud leads stays there. */
+  handback?: MacHandback;
 };
 
 /** What the person sees of one checkout that is not simply running here. */
 export type LeadView = {
   path: string;
-  /** `uncovered`: running here as usual, with something to say about the cloud. */
-  state: 'paused' | 'cloud' | 'unconfirmed' | 'kept' | 'uncovered';
+  /** `returned`: back on this Mac, with something to look at. `uncovered`: running here as usual, with something to say about the cloud. */
+  state: 'paused' | 'cloud' | 'unconfirmed' | 'kept' | 'returned' | 'uncovered';
   /** When the cloud continues a paused turn, or took over. This Mac's clock. */
   at: number | null;
   /** Why the cloud is not continuing it, or would not. */
   why?: string;
   /** `why` is what stopped a takeover that was tried. */
   failed?: boolean;
+  /** Why the work is not back yet, or what came of bringing it back. */
+  note?: string;
+  paths?: string[];
+  /** The paths can be released into the checkout. */
+  release?: boolean;
+  /** Nothing has come back until they are. */
+  pending?: boolean;
 };

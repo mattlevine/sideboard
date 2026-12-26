@@ -20,9 +20,15 @@ export function isSlackExternalReplyText(text: string): boolean {
 /** Opens the note on a turn the Mac ended because it could no longer lead it (§25.3, F11). */
 export const CUT_OFF_NOTE_PREFIX = 'Sideboard cut off the turn here';
 
+/** Tells a Mac session that kept running what the cloud did with the same chat meanwhile (F11). */
+export const CLOUD_ALSO_PREFIX = 'Your cloud also continued this chat';
+
+/** Heads the messages a chat brought back from the cloud (F11). Shown, and told to no turn. */
+export const CLOUD_HEADING_PREFIX = 'From your cloud';
+
 /** Any Sideboard-injected notice (not the agent's own reply). The next turn is told these again. */
 export function isInjectedNoticeText(text: string): boolean {
-  return isSlackExternalReplyText(text) || text.startsWith(CUT_OFF_NOTE_PREFIX);
+  return isSlackExternalReplyText(text) || text.startsWith(CUT_OFF_NOTE_PREFIX) || text.startsWith(CLOUD_ALSO_PREFIX);
 }
 
 /** Quota failover lines Sideboard appends. They are not a billed agent turn. */
@@ -50,7 +56,7 @@ export function isNonTurnAgentText(text: string | undefined, origin?: string): b
   if (origin === 'continue' || origin === 'restore') return true;
   const t = text?.trim() ?? '';
   if (!t) return false;
-  return isInjectedNoticeText(t) || isInternalAgentStatusText(t) || isQuotaFailoverNote(t) || isResumeNote(t);
+  return isInjectedNoticeText(t) || isInternalAgentStatusText(t) || isQuotaFailoverNote(t) || isResumeNote(t) || t.startsWith(CLOUD_HEADING_PREFIX);
 }
 
 /**

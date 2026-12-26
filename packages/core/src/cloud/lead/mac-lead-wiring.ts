@@ -3,7 +3,8 @@ import type { Thread } from '../../types/thread.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { cloudLink } from '../cloud-led.js';
 import { macCloudDir, readMacCloudState } from '../mac-state.js';
-import type { MirroredWorkspace } from './eligibility.js';
+import { chatsIn, type MirroredWorkspace } from './eligibility.js';
+import { MacHandback, type HandbackIO } from './mac-handback.js';
 import { MacLead, type LeadTurns, type LeadView, type MacLeadDeps } from './mac-lead.js';
 import { startWatchdog } from './watchdog-client.js';
 import { parseLeadState } from './wire.js';
@@ -40,6 +41,17 @@ export function leadLink(client: () => CloudClient | null): Pick<MacLeadDeps, 'c
       }
       return !c.hostOnline;
     },
+  };
+}
+
+/** A handback's messages: the same owner session, and answers that may take a woken machine's while. */
+export function handbackRequest(client: () => CloudClient | null): HandbackIO['request'] {
+  return async (command, types, timeoutMs) => {
+    const c = client();
+    if (!c?.role) throw new Error('your cloud host is not connected');
+    const reply = await c.request(command, types, timeoutMs);
+    if (reply.type === 'held') throw new Error('your cloud host is waiting for one of your devices');
+    return reply;
   };
 }
 
@@ -103,6 +115,11 @@ export type MacLeadHandle = {
   start: () => Promise<void>;
   views: () => LeadView[];
   keep: (path: string) => boolean;
+  /** "Move here now": stop the cloud's turns and bring the work back. */
+  takeBack: (path: string) => Promise<void>;
+  /** Held paths of a return: release them into the checkout, or keep this Mac's versions. */
+  release: (path: string) => Promise<void>;
+  dismiss: (path: string) => Promise<void>;
   /** A message the person typed on this desktop, before it is sent. */
   typed: (path: string) => void;
   sleep: () => Promise<void>;
@@ -117,6 +134,10 @@ type Input = {
   dir: () => string;
   workspaces: () => MirroredWorkspace[] | null;
   filesAt?: (workspaceId: string) => number | null;
+  /** The folder a chat's harness keeps sessions under. */
+  configHome: (thread: Thread) => string;
+  /** Chats that came back from the cloud: the mirror sends their sessions again. */
+  returned?: (chatIds: string[]) => void;
   changed?: () => void;
 };
 
@@ -138,14 +159,25 @@ function slotFor(input: Input): Slot {
   const slot = { input } as Slot;
   let lead: MacLead | null = null;
   let turns: ReturnType<typeof leadTurns> | null = null;
+  let handback: MacHandback | null = null;
   let starting: Promise<void> | null = null;
   const start = async () => {
     const { getOrchestrator } = await import('../../orchestrator/orchestrator.js');
     const orch = getOrchestrator();
     turns = leadTurns(orch);
     const link = leadLink(() => slot.input.client());
+    handback = new MacHandback({
+      dir: () => slot.input.dir(),
+      request: handbackRequest(() => slot.input.client()),
+      configHome: (thread) => slot.input.configHome(thread),
+      turnRunning: (path) => chatsIn(listThreads(), path).some((t) => t.status === 'running'),
+      audit: (event, data) => console.warn(`[sideboard] ${event}`, JSON.stringify(data)),
+      changed: () => slot.input.changed?.(),
+      returned: (ids) => slot.input.returned?.(ids),
+    });
     lead = new MacLead({
       ...link,
+      handback,
       dir: () => slot.input.dir(),
       host: () => readMacCloudState(slot.input.dir()).ownerBound?.entryId ?? null,
       mirrored: () => slot.input.workspaces(),
@@ -162,6 +194,9 @@ function slotFor(input: Input): Slot {
     start: () => (starting ??= start()),
     views: () => lead?.views() ?? [],
     keep: (path) => lead?.keep(path) ?? false,
+    takeBack: async (path) => lead?.takeBack(path),
+    release: async (path) => handback?.release(path),
+    dismiss: async (path) => handback?.dismiss(path),
     typed: (path) => lead?.typed(path),
     sleep: async () => lead?.sleep(),
     wake: async () => lead?.wake(),
@@ -183,6 +218,9 @@ export function macLead(input: Input): MacLeadHandle {
     start: () => at().start(),
     views: () => at().views(),
     keep: (path) => at().keep(path),
+    takeBack: (path) => at().takeBack(path),
+    release: (path) => at().release(path),
+    dismiss: (path) => at().dismiss(path),
     typed: (path) => at().typed(path),
     sleep: () => at().sleep(),
     wake: () => at().wake(),
