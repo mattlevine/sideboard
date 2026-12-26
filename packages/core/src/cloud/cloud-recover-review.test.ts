@@ -93,7 +93,8 @@ describe('S2d review: recovery', { timeout: 180_000 }, () => {
     expect(handle.host.machines.byMachine(impostor)).toBeNull();
     // After step 6 the pool admits again.
     await settle(stack, agents.at(-1)!);
-    expect((await agents.at(-1)!.createWorkspace(spec)).ok).toBe(true);
+    const after = await agents.at(-1)!.createWorkspace(spec);
+    expect(after.ok ? 'created' : after.reason).toBe('created');
   });
 
   it('2, 7. a failed revoke stops before the Lock; the re-run resumes with the original, unchanged evidence', async () => {

@@ -71,6 +71,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: S1 and S2 checks (in-process + Docker e2e)
+        # ECR Public's anonymous quota runs out on shared runners; the mirror serves the same digest.
+        env:
+          DOCKER_BUILD_MIRROR: mirror.gcr.io/library
         run: bash scripts/cloud-sec/e2e.sh --slice s1c --s2 s2d
       - name: S3 checks (the shared MCP broker)
         run: node scripts/cloud-sec/checks.mjs --slice s3 --out .context/cloud-sec/s3-checks.md src/cloud
