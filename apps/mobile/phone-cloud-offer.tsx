@@ -46,7 +46,7 @@ export function usePhoneCloud(relayUrl: string, sessionTokens: string[]): { host
  * cloud while that Mac is on to sign it (§25.7), or the changed-key or removed
  * notice; then the cloud's asks.
  */
-export function PhoneCloudHome({ relayUrl, sessionTokens, onSend }: { relayUrl: string; sessionTokens: string[]; onSend: (command: object) => void }) {
+export function PhoneCloudHome({ relayUrl, sessionTokens, onSend, onOpen }: { relayUrl: string; sessionTokens: string[]; onSend: (command: object) => void; onOpen?: (chatId: string) => void }) {
   const { hosts, view } = usePhoneCloud(relayUrl, sessionTokens);
   const offer = phoneCloudOffer(hosts ?? [], view);
   const hostId = hosts?.find((h) => h.ownerBound)?.deviceId;
@@ -82,7 +82,7 @@ export function PhoneCloudHome({ relayUrl, sessionTokens, onSend }: { relayUrl: 
           ) : null}
         </View>
       ) : null}
-      <PhoneCloudAsks relayUrl={relayUrl} sessionTokens={sessionTokens} />
+      <PhoneCloudAsks relayUrl={relayUrl} sessionTokens={sessionTokens} {...(onOpen ? { onOpen } : {})} />
     </>
   );
 }

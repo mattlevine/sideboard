@@ -1366,7 +1366,7 @@ export default function App() {
         onClearTags={() => setTagFilters([])}
         filtering={sidebarFiltering}
         projects={visibleProjects}
-        offline={one.offline} needsYou={needsYouChats} cloudAsks={<><PhoneCloudHome relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} onSend={(command) => link.send(command)} />{one.modal}</>}
+        offline={one.offline} needsYou={needsYouChats} cloudAsks={<><PhoneCloudHome relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} onSend={(command) => link.send(command)} onOpen={(chatId) => void one.open(chatId)} />{one.modal}</>}
         reviews={reviewInbox.reviews}
         reviewsError={reviewInbox.error}
         reviewsReady={reviewInbox.ready}
