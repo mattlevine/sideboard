@@ -34,7 +34,7 @@ interface Results {
   cancel: { before: State; after: State };
   oneClick: { first: State; reused: State; afterOpen: State };
   keystroke: { stolen: string; asked: State; afterEnter: State };
-  open: { early: State; after: State };
+  open: { early: State; live: boolean; after: State };
 }
 
 async function pageScript(): Promise<string> {
@@ -102,9 +102,8 @@ describe.skipIf(!canRunElectron)('an artifact asking to open a link', () => {
   });
 
   it('ignores a rapid series of clicks, then opens exactly the URL shown', () => {
-    const { early, after } = results.open;
+    const { early, live, after } = results.open;
     expect(early).toMatchObject({ shown: URL_, opened: [] });
-    expect(after.opened).toEqual([early.shown]);
-    expect(after.shown).toBeNull();
+    expect({ live, ...after }).toMatchObject({ live: true, opened: [early.shown], shown: null });
   });
 });

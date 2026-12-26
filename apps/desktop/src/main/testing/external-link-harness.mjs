@@ -120,9 +120,10 @@ async function run() {
     await sleep(150);
   }
   const early = await state();
-  await sleep(700);
-  await pressButton('Open');
-  results.open = { early, after: await state() };
+  // Once the clicks stop, it comes live. A slow display can deliver them late.
+  const live = await until(`${button('Open')}?.disabled === false`);
+  if (live) await pressButton('Open');
+  results.open = { early, live, after: await state() };
 
   return results;
 }

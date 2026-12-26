@@ -57,9 +57,10 @@ async function run() {
       await click(200, 300);
       await sleep(300);
     }
+    const clicked = await js(`document.activeElement.tagName`);
     const justAfterClick = await backToApp();
     await sleep(5500);
-    results[name] = { unclicked, justAfterClick, later: await backToApp() };
+    results[name] = { unclicked, clicked, justAfterClick, later: await backToApp() };
   }
   return results;
 }
