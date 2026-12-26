@@ -5,6 +5,7 @@ import { cardWasClicked, dropFrameAsk, requestChatMessage, requestExternalLink }
 import { isVisibleMcpAppPart } from '../lib/turn-phases';
 import {
   agentTextToCallToolResult,
+  CARD_MESSAGE_NOT_SENT,
   frameAsker,
   embeddedMcpUiFromText,
   fitMcpAppHeight,
@@ -120,6 +121,7 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [height, setHeight] = useState(280);
+  const [notSent, setNotSent] = useState(false);
   const viewRef = useRef<McpUiView | null>(null);
 
   const resultRef = useRef(result);
@@ -160,7 +162,13 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
     const sendChat = (text: string, event: MessageEvent) =>
       threadId && cardWasClicked(event, iframe)
         ? requestChatMessage(text, frameAsker('app card', iframe.title), iframe, (shown) =>
-            window.sideboard.sendMcpAppMessage(threadId, shown),
+            window.sideboard.sendMcpAppMessage(threadId, shown).then(
+              () => setNotSent(false),
+              (err: unknown) => {
+                setNotSent(true);
+                throw err;
+              },
+            ),
           )
         : Promise.resolve(false);
     const onMessage = (event: MessageEvent) => {
@@ -254,14 +262,21 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
 
   if (!url) return null;
   return (
-    <iframe
-      ref={iframeRef}
-      className="mcp-app-frame"
-      title={toolName}
-      sandbox="allow-scripts allow-forms allow-same-origin"
-      style={{ height: height + FRAME_BORDER_Y }}
-      src={url}
-    />
+    <>
+      <iframe
+        ref={iframeRef}
+        className="mcp-app-frame"
+        title={toolName}
+        sandbox="allow-scripts allow-forms allow-same-origin"
+        style={{ height: height + FRAME_BORDER_Y }}
+        src={url}
+      />
+      {notSent ? (
+        <div className="mcp-app-not-sent" role="status">
+          {CARD_MESSAGE_NOT_SENT}
+        </div>
+      ) : null}
+    </>
   );
 }
 

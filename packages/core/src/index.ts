@@ -394,8 +394,8 @@ export {
 export { closeMcpUiHost, getMcpUiHost } from './mcp-ui/host.js';
 export { isMcpAppCandidateName, mcpAppsAgent, type McpAppAgent } from './mcp-ui/app-agents.js';
 export { stashMcpAppModelContext } from './mcp-ui/model-context.js';
-export type { McpUiView } from './mcp-ui/meta.js';
-export { mcpUiContentSecurityPolicy } from './mcp-ui/meta.js';
+export { sendCardMessage } from './mcp-ui/card-message.js';
+export { mcpUiContentSecurityPolicy, type McpUiView } from './mcp-ui/meta.js';
 export {
   listSlackWorkspaces,
   disconnectSlackWorkspace,
