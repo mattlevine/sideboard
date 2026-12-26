@@ -4656,7 +4656,7 @@ Wall-clock differences between the machines do not matter. A pause counts agains
 - **Queued messages** from the cloud go ahead of those typed here meanwhile. What was queued behind a turn the Mac cut off now runs.
 - **The cloud copy is kept, not deleted.** It is stopped and takes nothing more (`returned` on its row). The next takeover of the same Mac workspace uses it again (part 2); it is removed only when another takeover needs its place. One brought back with something left there is neither reused nor removed.
 - **No record of each outside action.** §25.3 asks for Sideboard's tools to record a send, merge or post before doing it. That is not built. What stands instead: a cut-off turn is never re-run on the side that returns, the continued turn is told to check first, and a taken-over workspace is refused merges, comments, closes, reviews and connector writes.
-- **Still to come:** env files a cloud workspace changed do not come back yet (they stay in the kept copy), a cloud worker does not yet wake its Lead, and the phone does not yet send to whichever side leads.
+- **Then:** env files a cloud workspace changed come back held for the person (§25.5), a cloud worker wakes its Lead (§26.1), and the phone sends to whichever side leads (§25.7).
 - **Tests:** `lead-handback.test.ts` (real git, relay, host and workspace host), `lead/mac-lead.test.ts`.
 - **Not verified:** a real Fly or Sprites machine (the export program under `sudo` as `agent`), a real CLI resuming a returned session, the desktop banner and card by hand, and the lid-close test.
 
@@ -4843,7 +4843,7 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 - **A Mac chat cannot be stopped from here.** Only the person's words and cloud notes are queued for the Mac (§25.3), and a Stop that arrived hours later would end something else. With the Mac on, its chat opens live as before, with Stop.
 - **Older messages of a cloud chat** need its machine running: only the newest page is kept. A chat no turn of which has ended since the host was redeployed has no copy until then. The phone keeps no saved copy of cloud pages.
 - **A Mac question** is offered only when it is in the mirrored messages; one the Mac holds only as a sidebar stamp is answered at the Mac.
-- **For F11:** a message queued for the Mac stays for the Mac. When the cloud can lead, the phone must send to whichever side leads.
+- **Done (F11):** the phone sends to whichever side leads. A chat the cloud took over is the cloud workspace's chat, and one already on screen follows the lead (`phoneLeadRef`). A message queued for the Mac stays for the Mac and stays on screen; so does one written in the moments after the takeover, until the cloud's workspace lists the chat.
 
 **Not verified:** a real phone (the chat screen, the keyboard over it, backgrounding with a message unsent), the desktop Needs you card in a running app, a real turn started by a queued message on a real Mac, and a real Fly host.
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
-import { isMirrorSource, listedChatIds, mergePhoneList, phoneHostOffline, phoneLiveFrom, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
+import { isMirrorSource, listedChatIds, mergePhoneList, phoneHostOffline, phoneLeadRef, phoneLiveFrom, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { listPhoneSidebar } from '../remote/phone-chats.js';
 import { generateHostSecretKey, generatePhoneToken, HostChannel, hostPublicKey, PhoneChannel } from '../remote/phone-e2ee.js';
@@ -320,6 +320,28 @@ describe('C9: merging the sources', () => {
       ['app', ['w-live', 'mine']],
       ['someoneelse/app', ['theirs']],
     ]);
+  });
+});
+
+describe('F11: an open chat follows the lead', () => {
+  const view = (leader: 'mac' | 'cloud', listed: string[]) => ({
+    mirror: { rows: [{ leader, chats: [{ chatId: 'c1' }] } as unknown as MirrorRow] },
+    workspaces: [{ id: 'ws_1' }] as never,
+    places: { ws_1: { chatIds: listed } } as never,
+  });
+  const mac = { kind: 'mac', chatId: 'c1', title: 'One' } as const;
+  const cloud = { kind: 'cloud', workspaceId: 'ws_1', chatId: 'c1', title: 'One' } as const;
+
+  it('to the cloud’s workspace once it lists the chat, and back to the Mac', () => {
+    expect(phoneLeadRef(mac, view('cloud', ['c1']))).toEqual(cloud);
+    expect(phoneLeadRef(cloud, view('mac', ['c1']))).toEqual(mac);
+    expect(phoneLeadRef(mac, view('mac', ['c1']))).toBe(mac);
+    expect(phoneLeadRef(cloud, view('cloud', ['c1']))).toBe(cloud);
+  });
+
+  it('stays for a chat the cloud does not list yet, and one that was never the Mac’s', () => {
+    expect(phoneLeadRef(mac, view('cloud', []))).toBe(mac);
+    expect(phoneLeadRef(cloud, { mirror: { rows: [] }, workspaces: [], places: {} })).toBe(cloud);
   });
 });
 
