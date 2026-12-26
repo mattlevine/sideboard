@@ -280,6 +280,31 @@ async function restoreIn(store: GitCtx, sent: string, full: string, target: stri
 /** Nothing is held here: what reaches this merge was already let through. */
 const EVERY_PATH = { has: () => true } as unknown as ReadonlySet<string>;
 
+/** In the store, beside an undo copy: the checkout as it was on disk and in the index, with what is never sent. */
+const UNDO_FULL = 'refs/mirror/undo-full';
+
+/** Keep them for the apply about to run; `previous` is the undo copy that stays if it does not go through. */
+export async function keepUndoFull(store: GitCtx, mine: Snap, previous: string | null): Promise<void> {
+  const refs = (await mgit(store, ['for-each-ref', '--format=%(refname)', UNDO_FULL], { reject: false })).stdout.split('\n').filter(Boolean);
+  for (const ref of refs) if (!previous || !ref.startsWith(`${UNDO_FULL}/${previous}/`)) await mgit(store, ['update-ref', '-d', ref], { reject: false });
+  await mgit(store, ['update-ref', `${UNDO_FULL}/${mine.id}/work`, mine.workFull]);
+  await mgit(store, ['update-ref', `${UNDO_FULL}/${mine.id}/staged`, mine.stagedFull]);
+}
+
+/**
+ * Undo only. A snapshot holds the sent form: a file with a private key in it is HEAD's version there, and merging
+ * this side's lines back over it would keep what the apply brought. So where the two differed before the apply, the
+ * file goes back exactly as it was on disk.
+ */
+export async function restoreKept(store: GitCtx, before: Snap, target: Target): Promise<void> {
+  for (const side of ['work', 'staged'] as const) {
+    const full = (await mgit(store, ['rev-parse', '--verify', '-q', `${UNDO_FULL}/${before.id}/${side}^{tree}`], { reject: false })).stdout.trim();
+    if (!full) continue;
+    const paths = (await diffTrees(store, before[side], full)).map((c) => c.path);
+    target[side] = await substitutePaths(store, target[side], full, paths);
+  }
+}
+
 /** Paths that differ between two HEAD trees and that this side has as its own HEAD does, on disk and in the index. */
 export async function unchangedFrom(store: GitCtx, headTree: string, mine: Snap, otherHeadTree: string): Promise<string[]> {
   const own = new Set([...(await diffTrees(store, headTree, mine.work)), ...(await diffTrees(store, headTree, mine.staged))].map((c) => c.path));

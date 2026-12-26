@@ -21,6 +21,15 @@ export function leftOutNotice(left: LeftOut[]): string {
   return `[Sideboard: the env files in this cloud workspace are copies from the Mac, and some things did not come from it, on purpose: ${left.map(leftOutLine).join('; ')}. Do not look for what is missing or try to recreate it. If a step needs it, say so.]`;
 }
 
+/** What was last delivered to this workspace, path to SHA-256. */
+export function deliveredEnv(storeDir: string): Record<string, string> {
+  try {
+    return (JSON.parse(readFileSync(join(storeDir, 'env-files.json'), 'utf8')) as State).delivered ?? {};
+  } catch {
+    return {};
+  }
+}
+
 export function envPlacer(opts: { spawner: AgentSpawner; checkoutDir: string; storeDir: string; path: string }): PlaceEnvFiles {
   const file = join(opts.storeDir, 'env-files.json');
   const load = (): State => {

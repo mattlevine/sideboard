@@ -47,7 +47,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
   });
 
   /** A Mac workspace with a running turn, taken over by the cloud after the Mac went silent. */
-  async function takenOver() {
+  async function takenOver(before?: (checkout: string) => void) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-handback-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const hub = join(root, 'hub', 'owner', 'repo.git');
@@ -69,6 +69,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     const checkout = join(env.dir, 'worktrees', 'feature');
     git(repo, 'worktree', 'add', '-q', '-b', 'feature', checkout);
     writeFileSync(join(checkout, 'kept.txt'), 'one\ntwo\n');
+    before?.(checkout);
 
     const chat = env.chat(repo, { title: 'Fix it', worktreePath: checkout, branchName: 'feature', status: 'running', sessionId: SESSION });
     env.say(chat, userMessage('fix the thing'), agentMessage('Working on it.'));
@@ -215,6 +216,24 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     expect(readThread(t.chat.id)).toMatchObject({ queue: ['and then this', 'typed here'], status: 'queued' });
     expect(t.host.store.chat(t.chat.id)!.queue).toEqual([]);
     expect(t.lead.leaderOf(t.workspaceId)).toBe('mac');
+  });
+
+  it('holds env files the cloud changed or made, and writes them with this Mac’s own lines on a yes', async () => {
+    const t = await takenOver((checkout) => writeFileSync(join(checkout, '.env'), `A=1\nGH_TOKEN=${TOKEN}\n`));
+    expect(readFileSync(join(t.cloud, '.env'), 'utf8')).toBe('A=1\n');
+    writeFileSync(join(t.cloud, '.env'), 'A=2\n');
+    writeFileSync(join(t.cloud, '.env.local'), 'B=made there\n');
+
+    await t.back.offer(t.job);
+    expect(readFileSync(join(t.checkout, '.env'), 'utf8')).toBe(`A=1\nGH_TOKEN=${TOKEN}\n`);
+    expect(existsSync(join(t.checkout, '.env.local'))).toBe(false);
+    const [card] = Object.values(t.back.cards());
+    expect(card).toMatchObject({ release: true, pending: false, env: ['.env', '.env.local'], paths: ['.env', '.env.local'] });
+
+    await t.back.release(t.checkout);
+    expect(readFileSync(join(t.checkout, '.env'), 'utf8')).toBe(`A=2\nGH_TOKEN=${TOKEN}\n`);
+    expect(readFileSync(join(t.checkout, '.env.local'), 'utf8')).toBe('B=made there\n');
+    expect(t.back.cards()).toEqual({});
   });
 
   it('holds what runs by itself on this Mac until the person releases it, or keeps their own', async () => {

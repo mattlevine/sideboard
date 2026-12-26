@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { deliveredEnv } from '../env-files/place.js';
 import { handoffParts, HANDOFF_MAX_PARTS, type HandbackPackage } from '../handoff-wire.js';
 import type { HandbackAnswer } from '../handback-wire.js';
 import type { AgentSpawner } from './agent-spawner.js';
@@ -21,6 +22,8 @@ const STOP_WAIT_MS = 60_000;
 
 export type HandbackDeps = {
   checkoutDir: string;
+  /** The host's own folder, where what was delivered is remembered. */
+  storeDir: string;
   spawner: AgentSpawner;
   baseEnv: Record<string, string>;
   /** Tests: the program that reads the files. */
@@ -98,6 +101,7 @@ export class Handback {
       checkoutDir: this.deps.checkoutDir,
       home: agentHome(this.deps),
       have: taken.head,
+      delivered: deliveredEnv(this.deps.storeDir),
       sessions: chats.flatMap((c) => (c.harness && c.sessionId ? [{ harness: c.harness, sessionId: c.sessionId }] : [])),
     };
     const answer = await runAsAgent<ExportAnswer>(this.deps, this.deps.argv ?? [process.execPath, HANDBACK_EXPORT], job, 'the files could not be read');
@@ -106,6 +110,7 @@ export class Handback {
       v: 1,
       from: taken.from,
       files: answer.files,
+      ...(answer.env?.length ? { env: answer.env } : {}),
       chats: chats.map((c) => {
         const last = this.deps.store.chat(c.chatId)?.turns.at(-1)?.state;
         return { chatId: c.chatId, title: c.title, record: c.record, queued: c.queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };

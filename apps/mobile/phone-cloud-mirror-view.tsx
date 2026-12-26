@@ -63,7 +63,14 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
       setNote('Your cloud host is not reachable.');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.chatId, relayUrl, tokens]);
+  }, [chat.chatId, chat.kind, relayUrl, tokens]);
+
+  // The other side leads now: its pages are numbered its own way, so what was read starts over.
+  useEffect(() => {
+    setShown(null);
+    setPage(null);
+    setNote('Loading…');
+  }, [chat.kind]);
 
   // The page saved on this phone at once (Mac chats), then the host's; again when the chat moves on.
   useEffect(() => {

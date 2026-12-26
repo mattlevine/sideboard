@@ -168,7 +168,7 @@ export function phoneChatActions(session: {
       const client = live();
       const { queue, state } = await settleSends(client, saved, mirror);
       const row = ref.kind === 'cloud' ? (client?.state ?? saved()).rows?.[ref.workspaceId] : undefined;
-      return { queue: ref.kind === 'mac' ? queue : [], state, sends: mirror.sends(), ...(row ? { row } : {}) };
+      return { queue, state, sends: mirror.sends(), ...(row ? { row } : {}) };
     },
 
     /** The person has read that one did not go. */
