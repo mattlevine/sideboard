@@ -81,6 +81,9 @@ function filtered(text: string): string {
     .slice(0, MESSAGE_MAX);
 }
 
+/** Shown under a card whose message the chat could not take. */
+export const CARD_MESSAGE_NOT_SENT = 'Not sent. A card can send only while this chat is idle and not waiting on you.';
+
 /** One question on screen at a time, across every asker. */
 export function createFrameConfirm() {
   type Pending = FrameAsk & { accept: () => unknown; settle: (done: boolean) => void };

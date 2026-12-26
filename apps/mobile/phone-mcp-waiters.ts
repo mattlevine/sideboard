@@ -38,7 +38,8 @@ export function deliverPhoneMcpWaiter(control: { op?: string; reqId?: string } &
     control.op !== 'mcp-ui' &&
     control.op !== 'mcp-ui-call' &&
     control.op !== 'mcp-ui-read' &&
-    control.op !== 'mcp-ui-context'
+    control.op !== 'mcp-ui-context' &&
+    control.op !== 'mcp-ui-message'
   ) {
     return false;
   }

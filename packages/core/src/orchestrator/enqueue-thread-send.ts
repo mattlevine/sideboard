@@ -7,6 +7,7 @@ import {
   trailingUnansweredUserText,
 } from '../composer/agent-has-replied.js';
 import { expandComposerPrompt } from '../composer/expand.js';
+import { isCardMessage } from '../mcp-ui/card-message.js';
 import {
   alignQueueAttachments,
   alignQueuePerson,
@@ -266,10 +267,12 @@ export async function enqueueThreadSend(
     // the process already has the old text — rewriting the bubble would lie.
     const joinCanMerge =
       (draft != null && !draft.spawned) || (!inFlightEarly && queuedHead != null);
-    const unanswered =
+    const open =
       followUp === 'steer' && !agentHasRepliedEarly && (!join || joinCanMerge)
         ? (draft?.text ?? (inFlightEarly ? trailingUnansweredUserText(current.messages) : queuedHead))
         : null;
+    // A card's message stays on its own: nothing is joined under its heading.
+    const unanswered = open != null && isCardMessage(open) ? null : open;
     // Before any agent output, steer appends onto the open prompt so the
     // agent is sent one message ("Work on issue A" + "And B"). After the
     // agent has replied, steer still interrupts and jumps the new text ahead.
