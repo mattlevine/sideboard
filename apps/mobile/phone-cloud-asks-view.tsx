@@ -3,7 +3,9 @@ import { consentScopeText, consentVerificationText } from '../../packages/core/s
 import { AppState, Linking, Pressable, Text, View } from 'react-native';
 import type { CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
 import { closePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, openPhoneCloudSession } from './phone-cloud';
+import { openTurnAsks } from '../../packages/core/src/cloud/client/turn-asks';
 import { PhoneAskFeed, phoneAskRows } from './phone-cloud-asks';
+import { PhoneCloudTurnAsks } from './phone-cloud-turn-asks-view';
 import { styles } from './styles';
 
 /**
@@ -20,15 +22,21 @@ let appStateHooked = false;
 /** Every change of the running feed's asks, whichever feed it is (a new relay or desktop list replaces it). */
 const counters = new Set<(count: number) => void>();
 
+/** How many cards wait on the person. One another device answered is shown, not counted. */
+function waiting(f: PhoneAskFeed | null): number {
+  if (!f) return 0;
+  const a = f.assistants();
+  return f.current().length + openTurnAsks(f.turns()).length + f.signIns().length + a.consents.length + a.writes.length;
+}
+
 function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
   const key = `${relayUrl}\n${sessionTokens.join(',')}`;
   if (!feed || key !== feedKey) {
     feed?.stop();
     feedKey = key;
     feed = new PhoneAskFeed(() => openPhoneCloudSession(relayUrl, sessionTokens));
-    feed.subscribe((asks) => {
-      const a = feed?.assistants();
-      for (const count of counters) count(asks.length + (feed?.signIns().length ?? 0) + (a?.consents.length ?? 0) + (a?.writes.length ?? 0));
+    feed.subscribe(() => {
+      for (const count of counters) count(waiting(feed));
     });
     if (AppState.currentState !== 'background') void feed.start();
   }
@@ -73,10 +81,9 @@ export function usePhoneCloudAsks(relayUrl: string, sessionTokens: string[]): { 
 
 /** How many asks are open (for "Nothing needs you"), from whichever feed is running. */
 export function usePhoneCloudAskCount(): number {
-  const total = () => (feed ? feed.current().length + feed.signIns().length + feed.assistants().consents.length + feed.assistants().writes.length : 0);
-  const [count, setCount] = useState(total);
+  const [count, setCount] = useState(() => waiting(feed));
   useEffect(() => {
-    setCount(total());
+    setCount(waiting(feed));
     counters.add(setCount);
     return () => void counters.delete(setCount);
   }, []);
@@ -88,14 +95,15 @@ export function usePhoneCloudAskCount(): number {
  * workspace, and Allow / Deny. The answer is signed with this phone's
  * keychain key over the exact call; nothing else approves it.
  */
-export function PhoneCloudAsks({ relayUrl, sessionTokens }: { relayUrl: string; sessionTokens: string[] }) {
+export function PhoneCloudAsks({ relayUrl, sessionTokens, onOpen }: { relayUrl: string; sessionTokens: string[]; onOpen?: (chatId: string) => void }) {
   const { asks, feed: current } = usePhoneCloudAsks(relayUrl, sessionTokens);
   const [busy, setBusy] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<Record<string, string>>({});
   const assistants = current?.assistants() ?? { consents: [], writes: [] };
   const signIns = current?.signIns() ?? [];
-  if (asks.length === 0 && signIns.length === 0 && assistants.consents.length === 0 && assistants.writes.length === 0) return null;
+  const turns = current?.turns() ?? [];
+  if (asks.length === 0 && turns.length === 0 && signIns.length === 0 && assistants.consents.length === 0 && assistants.writes.length === 0) return null;
   const run = (askId: string, p: Promise<{ ok: boolean; message: string }>) => {
     setBusy(askId);
     void p
@@ -116,6 +124,7 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens }: { relayUrl: string; 
   };
   return (
     <View>
+      <PhoneCloudTurnAsks feed={current} {...(onOpen ? { onOpen } : {})} />
       {signIns.map((ask) => (
         <View key={ask.askId} style={styles.row}>
           <View style={styles.rowMain}>

@@ -4672,7 +4672,7 @@ The machine reads the settings file in its checkout (`.sideboard/`, else `.condu
 - **Not measured:** storage-write charges from continuous uploads (roughly $0.50 a month if each is one write), and the first upload's time.
 - **The relay carries it.** The Mac reaches the host through the relay, which Sideboard runs by default. Volume this size was not in §18.7's estimate (a few MB a day). **To decide:** accept it, or give the Mac a direct path to the host.
 
-### 25.7 The phone (decided 2026-12-24; C8, F12, C9 and C10 built, the rest design only)
+### 25.7 The phone (decided 2026-12-24; C8, F12, C9, C10 and C12 built, the rest design only)
 
 The person said yes: the phone matches the desktop, and works while the Mac is off.
 
@@ -4786,6 +4786,16 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 - **For F11:** a message queued for the Mac stays for the Mac. When the cloud can lead, the phone must send to whichever side leads.
 
 **Not verified:** a real phone (the chat screen, the keyboard over it, backgrounding with a message unsent), the desktop Needs you card in a running app, a real turn started by a queued message on a real Mac, and a real Fly host.
+
+**As built (C12, questions in Needs you, 2026-12-26).**
+
+- **What shows.** Every open question, permission prompt and plan from every cloud workspace's row is a card at the top of the phone's Needs you, with the chat's name (tap it to open the chat) and the repo (`cloud/client/turn-asks.ts`, `apps/mobile/phone-cloud-turn-asks-view.tsx`). It reads the saved rows from the cloud host, so it does not need the Mac. Archived chats and workspaces are left out. The Mac's own chats' questions are not: they are the Mac's, and show while it is on.
+- **Counted.** Open cards count toward Needs you, so it never reads "Nothing needs you" while one waits.
+- **Answering** is the chat screen's: signed with this phone's key, and sent to the workspace, which it wakes if stopped. A question with nothing to tap, or a change to a plan, is typed in the chat.
+- **A second device sees who answered.** For 10 minutes a card another device answered stays, not counted, with nothing to tap: "Answered on your Mac at 10:42: Banana". The device that answered shows nothing. A phone added after this one connected reads "on another device" until this one reconnects.
+- **Freshness** is the asks feed's: it catches up every 5 s while the app is in the foreground, and fetches any row marked out of date. No push notification is sent for a turn's question.
+
+**Not verified:** a real phone (the cards, their length with a long plan, tapping through to the chat) and a real Fly or Sprites host.
 
 ### 25.8 More than one Mac
 

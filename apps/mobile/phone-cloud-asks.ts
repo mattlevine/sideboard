@@ -1,6 +1,9 @@
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
 import { openSignInAsks } from '../../packages/core/src/cloud/client/sign-in';
+import { answerWorkspaceAsk } from '../../packages/core/src/cloud/client/client-flows';
+import { cloudTurnAsks, type CloudTurnAsk } from '../../packages/core/src/cloud/client/turn-asks';
+import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import type { CloudSignInAsk } from '../../packages/core/src/cloud/sign-in';
 import { answerConsent, answerWriteAsk, openConsentAsks, openWriteAsks, type CloudConsentAsk, type CloudWriteAsk } from '../../packages/core/src/cloud/client/assistants';
 
@@ -50,6 +53,7 @@ export class PhoneAskFeed {
   private asks: CloudMcpAsk[] = [];
   private assistantAsks: PhoneAssistantAsks = { consents: [], writes: [] };
   private signInAsks: CloudSignInAsk[] = [];
+  private turnAsks: CloudTurnAsk[] = [];
   private readonly listeners = new Set<(asks: CloudMcpAsk[]) => void>();
   private readonly watcher: McpAskWatcher;
   private running = false;
@@ -155,6 +159,28 @@ export class PhoneAskFeed {
     return this.signInAsks;
   }
 
+  /** C12: what cloud turns ask, and what another device just answered. */
+  turns(): CloudTurnAsk[] {
+    return this.turnAsks;
+  }
+
+  /** The person's answer to a turn, signed with this phone's key. It wakes a stopped workspace. */
+  async answerTurn(ask: CloudTurnAsk, answer: string | TurnAnswer): Promise<{ ok: boolean; message: string }> {
+    const client = this.client;
+    if (!client?.role) return { ok: false, message: 'Your cloud host is not connected.' };
+    try {
+      const done = await answerWorkspaceAsk(client, ask.workspaceId, ask.chatId, ask.ask.askId, answer);
+      if (done.view === 'applied') return { ok: true, message: 'Sent.' };
+      if (done.view === 'queued' || done.view === 'sending') return { ok: false, message: 'Not sent yet. It goes when the workspace is reachable.' };
+      return { ok: false, message: `Not sent: ${done.reason ?? done.view}.` };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    } finally {
+      // The row says so only once the journal is caught up.
+      void this.refreshNow();
+    }
+  }
+
   /** Allow needs the code the person picked to be the browser's; a wrong pick signs nothing. */
   async answerConsent(askId: string, decision: 'allow' | 'deny', code: string | null): Promise<{ ok: boolean; message: string }> {
     const result = await answerConsent(this.client, askId, decision, code);
@@ -179,14 +205,18 @@ export class PhoneAskFeed {
     const next = this.running ? openMcpAsks(this.client) : [];
     const assistants = this.running ? { consents: openConsentAsks(this.client), writes: openWriteAsks(this.client) } : { consents: [], writes: [] };
     const signIns = this.running ? openSignInAsks(this.client) : [];
+    const turns = this.running ? cloudTurnAsks(this.client) : [];
+    const turnKey = (a: CloudTurnAsk[]) => a.map((t) => `${t.ask.askId}:${t.ask.content ? 1 : 0}:${t.answered ?? ''}`).join(',');
     const ids = (a: { askId: string }[]) => a.map((x) => x.askId).join(',');
     const need = (a: CloudSignInAsk[]) => a.map((x) => `${x.askId}:${x.reason}:${x.code ?? ''}`).join(',');
     const same =
+      turnKey(turns) === turnKey(this.turnAsks) &&
       need(signIns) === need(this.signInAsks) &&
       ids(next) === ids(this.asks) && ids(assistants.consents) === ids(this.assistantAsks.consents) && ids(assistants.writes) === ids(this.assistantAsks.writes);
     this.asks = next;
     this.assistantAsks = assistants;
     this.signInAsks = signIns;
+    this.turnAsks = turns;
     if (!same) for (const listener of this.listeners) listener(next);
   }
 }
