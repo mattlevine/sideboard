@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { WORKTREE_MCP_TOOLS } from '../../mcp/profile.js';
 import { PRESENT_PLAN_REQUIRES_PLAN_MODE, PRESENT_PLAN_TOOL_DESCRIPTION } from '../../plan/plan-present.js';
-import { registerCloudShowTools, type CloudShown } from './show-tools.js';
+import { registerCloudShowTools, type CloudShowContext, type CloudShown } from './show-tools.js';
 import { NOTE_MAX, SCRIPT_NAME_MAX } from '../mac-note-wire.js';
 import { scriptList, type CloudScripts } from './script-sides.js';
 import { askPlan, askQuestions, questionAsk, type TurnAskContext } from './turn-asks.js';
@@ -56,6 +56,8 @@ export type CloudToolsContext = TurnAskContext & {
   buildsInThisTurn: boolean;
   /** Journal what the person is shown, for the Mac and the phone. */
   show(shown: CloudShown): void;
+  /** This turn's share of a page for documents and notes (show-tools.ts). */
+  take: CloudShowContext['take'];
   /** C5: the repo's run scripts by side, as the checkout has them now. */
   scripts(): Promise<CloudScripts>;
   /** C5: leave a run script for the Mac; resolves with what to tell the agent. */

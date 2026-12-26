@@ -25,7 +25,7 @@ export function CloudDocModal({ doc, onClose }: { doc: CloudDoc; onClose: () => 
         {doc.type === 'html' || doc.type === 'svg' ? (
           <iframe className="cloud-doc-frame" title={doc.title} sandbox="" srcDoc={staticDocPage(doc.content)} />
         ) : (
-          <MarkdownMessage className="md" text={docMarkdown(doc)} />
+          <MarkdownMessage className="md" text={docMarkdown(doc)} remoteImages={false} />
         )}
       </div>
     </div>

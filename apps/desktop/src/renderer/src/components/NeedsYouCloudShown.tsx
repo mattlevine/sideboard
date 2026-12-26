@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CloudRow } from '@sideboard-ai/core';
-import type { CloudDoc, CloudNote } from '@sideboard/cloud-docs';
+import { rowDocId, type CloudDoc, type CloudNote } from '@sideboard/cloud-docs';
 import { CloudDocModal } from './CloudDocModal';
 
 type Chat = CloudRow['chats'][string];
@@ -21,7 +21,7 @@ export function CloudShownList({ chat, shown, onOpen }: { chat: Chat; shown: Clo
       {chat.docs?.length ? (
         <div className="cloud-docs">
           {chat.docs.map((d) => {
-            const doc = shown?.docs.find((x) => x.id === d.id);
+            const doc = shown?.docs.find((x) => rowDocId(x.id) === d.id);
             return (
               <button key={d.id} type="button" disabled={!doc} onClick={() => doc && onOpen(doc)}>
                 {doc?.title ?? (d.kind === 'schema' ? 'Form' : 'Artifact')}

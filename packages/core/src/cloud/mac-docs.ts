@@ -1,4 +1,4 @@
-import { cloudDocsIn, cloudNotesIn, type CloudDoc, type CloudNote } from './cloud-docs.js';
+import { cloudDocsIn, cloudNotesIn, rowDocId, type CloudDoc, type CloudNote } from './cloud-docs.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { readWorkspacePage } from './client/queue-client.js';
 import type { ThreadMessage } from '../types/thread.js';
@@ -32,7 +32,7 @@ export function macCloudDocs(client: () => CloudClient | null) {
           // A log goes on from earlier pages, so it is read as far back as the rest may be.
           const docs = cloudDocsIn(messages);
           const notes = cloudNotesIn(messages);
-          if ((want.docs ?? []).every((id) => docs.some((d) => d.id === id && !d.log)) && (want.notes ?? []).every((id) => notes.some((n) => n.id === id))) break;
+          if ((want.docs ?? []).every((id) => docs.some((d) => rowDocId(d.id) === id && !d.log)) && (want.notes ?? []).every((id) => notes.some((n) => n.id === id))) break;
         }
         return { ok: true, docs: cloudDocsIn(messages), notes: cloudNotesIn(messages) };
       } catch {

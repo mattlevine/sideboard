@@ -243,6 +243,7 @@ function markdownRules(
   onArtifact: (artifact: ArtifactLink) => void,
   onLongPress: () => void,
   findPaint: FindPaint,
+  remoteImages: boolean,
 ): RenderRules {
   return {
     ...markdownBlockRules(),
@@ -359,6 +360,13 @@ function markdownRules(
       const src = typeof node.attributes?.src === 'string' ? node.attributes.src : '';
       const alt = typeof node.attributes?.alt === 'string' ? node.attributes.alt : '';
       if (!src) return null;
+      if (!remoteImages && /^\s*(https?:)?\/\//i.test(src)) {
+        return (
+          <Text key={node.key} style={imageWait}>
+            [Remote image not loaded{alt ? `: ${alt}` : ''}]
+          </Text>
+        );
+      }
       return (
         <ChatImage
           key={node.key}
@@ -378,6 +386,7 @@ export function MarkdownText({
   tone = 'agent',
   streaming = false,
   chatId = '',
+  remoteImages = true,
   onChatLink,
   onFileLink,
   onLocalImage,
@@ -392,6 +401,8 @@ export function MarkdownText({
   streaming?: boolean;
   /** Worktree images are cached per chat, not by path alone. */
   chatId?: string;
+  /** A cloud document passes false: fetching an image tells its host who opened it. */
+  remoteImages?: boolean;
   onChatLink?: (chatId: string) => void;
   /** Backtick paths and workspace images open on this phone. */
   onFileLink?: (link: FilePathLink) => void;
@@ -455,8 +466,9 @@ export function MarkdownText({
         (artifact) => onArtifactRef.current?.(artifact),
         longPress,
         { query: findQuery, currentLocal: findLocal, occur: findOccur.current },
+        remoteImages,
       ),
-    [streaming, chatId, findQuery, findLocal, longPress],
+    [streaming, chatId, remoteImages, findQuery, findLocal, longPress],
   );
   const body = preparePhoneMarkdown(source);
   if (!body.trim()) return null;

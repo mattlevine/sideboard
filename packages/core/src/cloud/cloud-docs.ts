@@ -1,3 +1,4 @@
+import { sha256B64url, utf8 } from './encoding.js';
 import type { MessagePart } from '../types/thread.js';
 
 /**
@@ -45,6 +46,15 @@ function toolCall(tool: string, raw: unknown): { name: string; input: Record<str
   if (Object.keys(args).length && (inner || input.providerIdentifier || input.ServerName)) input = args;
   return { name: (NAMED.exec(tool)?.[1] ?? NAMED.exec(inner)?.[1] ?? '').toLowerCase(), input };
 }
+
+/** Whether a tool call shows the person something: its input is the document or the note. */
+export const isShownCall = (tool: string, input: unknown): boolean => toolCall(tool, input).name !== '';
+
+/**
+ * A document's id as the journal, and so a chat's row, holds it. The agent
+ * chooses the words of an id, so only their hash goes there.
+ */
+export const rowDocId = (id: string): string => `${id.slice(0, id.indexOf(':'))}:${sha256B64url(utf8(id)).slice(0, 22)}`;
 
 /** The id a tool's result returned, wherever the harness wrapped it. */
 function resultId(result: unknown, key: string, depth = 0): string {
@@ -159,9 +169,31 @@ export function staticDocPage(content: string): string {
   return `<meta http-equiv="Content-Security-Policy" content="${STATIC_CSP}"><meta name="viewport" content="width=device-width, initial-scale=1">\n${content}`;
 }
 
+/**
+ * What could make a diagram fetch: a tag other than a line break, a style's
+ * `url()`, a markdown or shape image, a `//` address, or an escape hiding one.
+ */
+const FETCHES = /<(?!br\s*\/?>)[a-z!/]|url\s*\(|!\[|\bimg\s*:|\/\/|&#|#x?[0-9a-z]+;|\\/i;
+const DIAGRAM = /^([\s>]*(?:`{3,}|~{3,})\s*)mermaid\b/i;
+
+/** A diagram that could fetch is shown as its source: a cloud document loads nothing from elsewhere. */
+function quietDiagrams(markdown: string): string {
+  const lines = markdown.split('\n');
+  return lines
+    .map((line, i) => {
+      const open = DIAGRAM.exec(line);
+      if (!open) return line;
+      const fence = /(`{3,}|~{3,})/.exec(line)![1]!;
+      const end = lines.findIndex((l, j) => j > i && l.replace(/^[\s>]*/, '').startsWith(fence));
+      const body = lines.slice(i + 1, end < 0 ? lines.length : end).join('\n');
+      return FETCHES.test(body) ? line.replace(DIAGRAM, '$1text') : line;
+    })
+    .join('\n');
+}
+
 /** React, and anything else that is only source, as a fenced block. */
 export function docMarkdown(doc: CloudDoc): string {
-  if (doc.type === 'markdown') return doc.content;
+  if (doc.type === 'markdown') return quietDiagrams(doc.content);
   const fence = '`'.repeat(Math.max(3, ...[...doc.content.matchAll(/`+/g)].map((m) => m[0].length + 1)));
   return `${fence}${doc.type === 'react' ? 'tsx' : ''}\n${doc.content}\n${fence}`;
 }

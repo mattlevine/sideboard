@@ -99,6 +99,7 @@ export class CloudChats {
       this.live.delete(event.threadId);
       this.replies.clear(event.threadId);
     }
+    if (event.type === 'turn_finished') this.tools.turnEnded(event.threadId);
     if (event.type === 'turn_started') this.opts.onTurnStarted(event.threadId, event.prompt);
     if (event.type === 'turn_finished') this.opts.onTurnFinished(event.threadId, event.exitCode, readThread(event.threadId)?.status === 'stopped');
   }

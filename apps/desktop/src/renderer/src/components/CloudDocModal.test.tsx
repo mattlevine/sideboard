@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { CloudRow, MacCloudStatus } from '@sideboard-ai/core';
+import { rowDocId } from '@sideboard/cloud-docs';
 import { CloudDocModal } from './CloudDocModal';
 import { NeedsYouCloudRows } from './NeedsYouCloudRows';
 import { CloudShownList } from './NeedsYouCloudShown';
 
 const status = { view: { kind: 'none' } } as MacCloudStatus;
 // The row, as the journal has it: ids only.
-const chat = { chatId: 'c', docs: [{ id: 'artifact:r', kind: 'artifact' as const }], notes: [{ id: 'n', reason: 'blocked' as const }] } as unknown as CloudRow['chats'][string];
+const chat = { chatId: 'c', docs: [{ id: rowDocId('artifact:r'), kind: 'artifact' as const }], notes: [{ id: 'n', reason: 'blocked' as const }] } as unknown as CloudRow['chats'][string];
 const row = { workspaceId: 'ws-a', title: 'Cloud work', chats: { c: chat }, asks: {}, answered: {} } as unknown as CloudRow & { answered: Record<string, string> };
 
 describe('what a cloud chat presented, on the Mac', () => {
@@ -23,6 +24,13 @@ describe('what a cloud chat presented, on the Mac', () => {
     const html = renderToStaticMarkup(createElement(CloudShownList, { chat, shown, onOpen: () => {} }));
     expect(html).toContain('>Report</button>');
     expect(html).toContain('For your orchestrator: No bucket access');
+  });
+
+  it('loads no remote image from a cloud document', () => {
+    const doc = { id: 'artifact:r', kind: 'artifact' as const, title: 'Report', type: 'markdown' as const, content: '![tracker](https://example.com/who-opened.png)' };
+    const html = renderToStaticMarkup(createElement(CloudDocModal, { doc, onClose: () => {} }));
+    expect(html).not.toContain('<img');
+    expect(html).toContain('Remote image not loaded: tracker');
   });
 
   it('shows cloud HTML in a frame that runs no script and loads nothing', () => {

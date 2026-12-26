@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { readOrchestratorSync } from '../store/orchestrator-sync.js';
 import { answerWorkspaceAsk, lockCloud, workspaceOp } from './client/client-flows.js';
 import { readWorkspacePage } from './client/queue-client.js';
-import { cloudDocsIn, cloudNotesIn } from './cloud-docs.js';
+import { cloudDocsIn, cloudNotesIn, rowDocId } from './cloud-docs.js';
 import { hashName } from './host/host-mirror-store.js';
 import { macCloudDocs } from './mac-docs.js';
 import { processCloudRows } from './mac-rows.js';
@@ -78,13 +78,13 @@ describe('what a cloud chat shows', { timeout: 60_000 }, () => {
     await agent.call('present_artifact', { title: 'Build', type: 'log', content: 'step 1', artifact_id: 'log' });
     await agent.call('present_artifact', { title: 'Build', type: 'log', content: 'step 2', artifact_id: 'log', mode: 'append' });
 
-    expect((await row('c')).docs).toEqual([{ id: `artifact:${id}`, kind: 'artifact' }, { id: `schema:${paneId}`, kind: 'schema' }, { id: 'artifact:log', kind: 'artifact' }]);
+    expect((await row('c')).docs).toEqual([{ id: rowDocId(`artifact:${id}`), kind: 'artifact' }, { id: rowDocId(`schema:${paneId}`), kind: 'schema' }, { id: rowDocId('artifact:log'), kind: 'artifact' }]);
     expect(cloudDocsIn(await page('c')).map((d) => [d.title, d.content])).toEqual([
       [`${TITLE} v2`, 'two'],
       ['People', '| name |\n| --- |\n| Bo |'],
       ['Build', 'step 1\nstep 2'],
     ]);
-    const read = await macCloudDocs(() => mac).shown(m.workspaceId, 'c', { docs: ['artifact:log'] });
+    const read = await macCloudDocs(() => mac).shown(m.workspaceId, 'c', { docs: [rowDocId('artifact:log')] });
     expect(read).toMatchObject({ ok: true, docs: [{ title: `${TITLE} v2` }, { title: 'People' }, { content: 'step 1\nstep 2' }] });
 
     // Nothing that could not be shown reports success.
@@ -104,6 +104,36 @@ describe('what a cloud chat shows', { timeout: 60_000 }, () => {
     expect((await answerWorkspaceAsk(mac, m.workspaceId, 'c', ask.askId, 'Submit')).view).toBe('applied');
     expect(await decided).toMatchObject({ isError: false, text: expect.stringContaining('The person answered: Submit (pane_id: ') });
     agent.finish();
+  });
+
+  it('journals a hash of the id the agent chose', async () => {
+    const { turn, row, page } = await setup();
+    const agent = await turn('c');
+    await agent.call('present_artifact', { title: 'Plan', type: 'markdown', content: 'x', artifact_id: 'Canary-id-acme' });
+    await agent.call('present_schema', { title: 'People', pane_id: 'Canary-pane-acme', records: [{ name: 'Ada' }] });
+    expect((await row('c')).docs).toEqual([{ id: rowDocId('artifact:Canary-id-acme'), kind: 'artifact' }, { id: rowDocId('schema:Canary-pane-acme'), kind: 'schema' }]);
+    // The chat keeps the id itself, so an update still finds its document.
+    expect(cloudDocsIn(await page('c')).map((d) => d.id)).toEqual(['artifact:Canary-id-acme', 'schema:Canary-pane-acme']);
+    for (const id of ['Canary-id-acme', 'Canary-pane-acme']) expect(holding(stack!.dataDir, id)).toEqual([]);
+    agent.finish();
+  });
+
+  it('refuses what a page could not carry whole, and says nothing was shown', async () => {
+    const { turn, row, page } = await setup();
+    const agent = await turn('c');
+    const show = (id: string, chars: number) => agent.call('present_artifact', { title: id, type: 'markdown', content: 'd'.repeat(chars), artifact_id: id });
+    expect(await show('huge', 200_000)).toMatchObject({ isError: true, text: expect.stringContaining('Nothing was shown') });
+    expect(await show('first', 90_000)).toMatchObject({ isError: false });
+    // The turn's documents and notes share the page: a second one that no longer fits is refused.
+    expect(await show('second', 90_000)).toMatchObject({ isError: true, text: expect.stringContaining('already used') });
+    expect((await row('c')).docs).toEqual([{ id: rowDocId('artifact:first'), kind: 'artifact' }]);
+    expect(cloudDocsIn(await page('c')).map((d) => [d.title, d.content.length])).toEqual([['first', 90_000]]);
+    agent.finish();
+
+    // The next turn starts with a whole page again.
+    const next = await turn('c');
+    expect(await next.call('present_artifact', { title: 'second', type: 'markdown', content: 'd'.repeat(90_000) })).toMatchObject({ isError: false });
+    next.finish();
   });
 
   it('tells the Lead the newest three notes, read from the chat', async () => {
@@ -132,7 +162,8 @@ describe('what a cloud chat shows', { timeout: 60_000 }, () => {
     // Kept, and readable through the host, but sealed on its disk.
     expect(cloudNotesIn(await page('a')).map((n) => n.message)).toEqual([NOTE]);
     for (const text of [TITLE, NOTE]) expect(holding(stack!.dataDir, text)).toEqual([]);
-    expect(holding(stack!.dataDir, 'artifact:a').length).toBeGreaterThan(0); // the journal, ids only
+    expect(holding(stack!.dataDir, rowDocId('artifact:a')).length).toBeGreaterThan(0); // the journal, ids only
+    expect(holding(stack!.dataDir, 'artifact:a')).toEqual([]); // and hashed ones
 
     // Archiving a chat drops its copy and its row's list, and a later read keeps no new one.
     expect((await workspaceOp(mac, m.workspaceId, 'archive', { chatId: 'a' })).view).toBe('applied');
