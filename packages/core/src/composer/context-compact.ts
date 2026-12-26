@@ -136,8 +136,11 @@ export function formatMessagesAsTranscript(
 ): string {
   const tools = opts?.tools ?? 'full';
   const thinking = opts?.thinking ?? true;
-  return messages.map((m) => formatMessageBlock(m, { tools, thinking })).join('\n\n');
+  return forAgents(messages).map((m) => formatMessageBlock(m, { tools, thinking })).join('\n\n');
 }
+
+/** A restore's note names files as a branch chose them: the person reads it, no agent does. */
+const forAgents = (messages: ThreadMessage[]) => messages.filter((m) => m.origin !== 'restore');
 
 /** One transcript block for a stored message. */
 function formatMessageBlock(
@@ -241,9 +244,10 @@ function budgetSeedBlocks(
  * Pass `tools: 'none'` for a host that chokes on tool-heavy seeds.
  */
 export function buildSessionSeed(
-  messages: ThreadMessage[],
+  stored: ThreadMessage[],
   opts?: SessionSeedOptions,
 ): string | null {
+  const messages = forAgents(stored);
   if (messages.length === 0) return null;
   const tools = opts?.tools ?? 'full';
   const fullCount = opts?.fullToolMessages ?? SEED_FULL_TOOL_MESSAGES;

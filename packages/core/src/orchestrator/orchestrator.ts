@@ -25,7 +25,8 @@ import {
   resolvePrSelector,
   switchWorktreeBranch,
 } from '../git/worktree.js';
-import { applyWorktreeLeftovers, archiveClearingFollowUps, leftoversKept, removeWorktreeDroppingLeftovers, removeWorktreeSavingLeftovers } from '../git/worktree-leftovers.js';
+import { archiveClearingFollowUps, removeWorktreeDroppingLeftovers, removeWorktreeSavingLeftovers } from '../git/worktree-leftovers.js';
+import { finishInterruptedRestores, restoreNeeded, restoreWorkspaceFolder } from '../git/workspace-restore.js';
 import { getPrStack as fetchPrStack } from '../git/stack.js';
 import { AGENT_GIT_ACTIONS, resolveSidebarGitPrompt, type AgentGitAction } from '../git/agent-git-actions.js';
 import {
@@ -114,7 +115,7 @@ import {
 } from '../store/thread-store.js';
 import { thisProcessShouldDrainAgentQueues } from '../store/desktop-host.js';
 import { personQueued, takePersonSend } from '../store/person-turn.js';
-import { cloudLink, missingWorktree, refuseCloudAttachments, sendToCloud, stopInCloud } from '../cloud/cloud-led.js';
+import { awaitsWorktree, cloudLink, missingWorktree, refuseCloudAttachments, sendToCloud, stopInCloud } from '../cloud/cloud-led.js';
 
 import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock } from './agent-block.js';
 import {
@@ -152,8 +153,6 @@ import {
 import { enqueueByKey } from '../util/enqueue-by-key.js';
 import { archiveWorkspaceAgents, restoreWorkspaceAgents } from './workspace-archive.js';
 import { createLineCoalescer } from '../util/line-coalescer.js';
-import { git } from '../git/run.js';
-import { withRepoGitLock } from '../git/repo-git-lock.js';
 import { clearTurnLive, noteTurnLiveEvent, readTurnLive } from '../store/turn-live.js';
 import { shouldReadThreadToHealReconcile } from './reconcile-heal.js';
 import {
@@ -541,6 +540,7 @@ export class Orchestrator {
     // so Start / Stop work without a manual kill.
     if (reclaimStaleTurns) {
       this.reapOrphanedRunScripts();
+      await finishInterruptedRestores((id) => this.restore(id));
     }
 
     const repoPaths = (
@@ -3320,27 +3320,13 @@ export class Orchestrator {
       this.emit({ type: 'status_changed', threadId: restored.id, status: restored.status });
       return restored;
     }
-    if (missingWorktree(thread)) {
+    if (restoreNeeded(thread) && !awaitsWorktree(thread.worktreePath)) {
       if (isCowboyThread(thread) || isPrimaryCheckoutThread(thread)) {
         throw new Error(
           `Cowboy checkout missing: ${thread.worktreePath}. Re-add the project folder, then restore.`,
         );
       }
-      const dest = thread.worktreePath;
-      await withRepoGitLock(thread.repoPath, async () => {
-        await git(['worktree', 'add', dest, thread.branchName], thread.repoPath);
-      });
-      const { ensureWorktreeSideboardIgnored } = await import('../git/worktree-exclude.js');
-      await ensureWorktreeSideboardIgnored(dest);
-      const restoredWork = await applyWorktreeLeftovers(thread.repoPath, dest, thread.branchName).catch(() => false);
-      if (!restoredWork && leftoversKept(thread.repoPath, thread.branchName)) {
-        // The saved copy stays until it has gone back; say so instead of letting the person think it did.
-        this.emit({
-          type: 'turn_output',
-          threadId: thread.id,
-          event: { type: 'stdout', data: '[restore] Uncommitted work saved when this was archived could not be put back. It is kept, and is tried again the next time this workspace is restored.' },
-        });
-      }
+      await restoreWorkspaceFolder(thread);
     }
 
     // Conductor guard: unarchiving a merged-PR workspace must not immediately

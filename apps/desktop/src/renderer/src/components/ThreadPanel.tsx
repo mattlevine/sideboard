@@ -212,7 +212,7 @@ function isRedundantLastError(thread: Thread): boolean {
   if (thread.status === 'running' || thread.status === 'queued') return true;
   // Auto setup after create belongs in the Setup panel, not a red empty tab.
   if (isSetupLastError(err) && thread.messages.length === 0) return true;
-  const lastAgent = [...thread.messages].reverse().find((m) => m.role === 'agent');
+  const lastAgent = [...thread.messages].reverse().find((m) => m.role === 'agent' && !m.origin);
   const body = lastAgent?.text?.trim() ?? '';
   if (!body) return false;
   const lower = body.toLowerCase();
@@ -1194,7 +1194,7 @@ export function ThreadPanel({
 
   const lastAgentMessageIndex = useMemo(() => {
     for (let i = thread.messages.length - 1; i >= 0; i--) {
-      if (thread.messages[i]!.role === 'agent') return i;
+      if (thread.messages[i]!.role === 'agent' && !thread.messages[i]!.origin) return i;
     }
     return -1;
   }, [thread.messages]);
@@ -2066,7 +2066,7 @@ export function ThreadPanel({
     let freshSig = '';
     for (let i = thread.messages.length - 1; i >= 0; i--) {
       const m = thread.messages[i];
-      if (m?.role !== 'agent') continue;
+      if (m?.role !== 'agent' || m.origin) continue;
       const sig = showPlanOpenSignature(m.parts);
       if (sig && sig !== showPlanSigRef.current) {
         freshOpening = turnOpeningPanes(m, i).filter(allowed);
@@ -2090,7 +2090,7 @@ export function ThreadPanel({
       if (!next || next.tabs.length === 0) return next;
       for (let i = thread.messages.length - 1; i >= 0; i--) {
         const m = thread.messages[i];
-        if (m?.role !== 'agent') continue;
+        if (m?.role !== 'agent' || m.origin) continue;
         const candidate = latestRightPaneContent(m.text, m.parts, `msg-${i}`);
         if (!candidate) {
           return next !== prev ? rememberRightPaneSession(thread.id, next) : next;

@@ -44,7 +44,7 @@ export function messagesWithRewrittenUserPrompt(
 export function trailingUnansweredUserText(messages: ThreadMessage[]): string | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (!message || message.origin === 'continue' || message.role === 'summary') continue;
+    if (!message || message.origin || message.role === 'summary') continue;
     if (message.role === 'agent') {
       const text = (message.text ?? '').trim();
       if (text || (message.parts?.length ?? 0) > 0) return null;

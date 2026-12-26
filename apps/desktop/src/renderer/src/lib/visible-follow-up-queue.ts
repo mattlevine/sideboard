@@ -76,7 +76,7 @@ function messageHasAgentReply(message: TranscriptMessage): boolean {
 export function openUserText(messages: TranscriptMessage[]): string | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (!message || message.origin === 'continue' || message.role === 'summary') continue;
+    if (!message || message.origin || message.role === 'summary') continue;
     if (message.role === 'agent') {
       if (messageHasAgentReply(message)) return null;
       continue;
