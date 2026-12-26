@@ -69,7 +69,8 @@ export function isolatedCodexTurn(thread: Thread, input: AgentTurnInput, launch:
       model: thread.model?.trim() || undefined,
       effort: thread.effort?.trim() ?? '',
       overrides: [
-        ...(thread.isolateCodexPlugins || input.isolateCodexPlugins ? toCodexUnattendedAppsArgs() : []),
+        // §22.5 row 3: a ChatGPT login must not bring the account’s connectors or installed plugins into a cloud turn.
+        ...toCodexUnattendedAppsArgs(),
         // Codex does not read OPENAI_BASE_URL. Only a Connector's route, which is no secret, goes on the command line.
         ...(baseUrl && isConnectorRoute('openai', baseUrl) ? ['-c', `openai_base_url=${JSON.stringify(baseUrl)}`] : []),
         ...launch.mcpArgs,

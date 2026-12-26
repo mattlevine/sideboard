@@ -29,6 +29,7 @@ const status = (asks: CloudMcpAsk[]): MacCloudStatus => ({
   lock: null,
   asks,
   notices: [],
+  signIns: [],
 });
 
 describe('NeedsYouCloudAsks (S3 mcp-write)', () => {

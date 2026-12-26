@@ -188,6 +188,19 @@ export const REVOKE_STATE_TEXT: Record<RevokeState, string> = {
   'not-recorded': 'Not recorded yet, retrying',
 };
 
+/** One revoked secret's kills on the cloud host: workspaces still to answer, and ones stopped because they did not (§6.3). */
+export type KillCount = { waiting: number; stopped: number };
+
+/** What a Revoke result adds about workspaces; empty when every one answered. Null: the host could not be asked. */
+export function revokeKillsText(kills: KillCount | null): string {
+  if (!kills) return 'Could not check whether every workspace stopped its agents.';
+  const of = (n: number) => `${n} workspace${n === 1 ? '' : 's'}`;
+  return [
+    ...(kills.stopped ? [`${of(kills.stopped)} stopped because ${kills.stopped === 1 ? 'it' : 'they'} didn’t answer.`] : []),
+    ...(kills.waiting ? [`${of(kills.waiting)} ${kills.waiting === 1 ? 'has' : 'have'} not answered and ${kills.waiting === 1 ? 'is' : 'are'} not stopped yet. Your cloud host keeps trying.`] : []),
+  ].join(' ');
+}
+
 /** The two Lock results, shown separately and never as one "locked" (§2.7). */
 export type LockResult = {
   relayDisconnect: boolean;

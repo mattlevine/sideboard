@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { browserApproves, isolatedStore, patchSignIn, startOAuthUpstream } from '../agents/registered-mcp-fixtures.js';
@@ -9,7 +9,7 @@ import { listMcpServers, mcpServersPath, removeMcpServer, saveMcpServer, setMcpS
 import { revokeSecret, setMcpPolicy } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { withheldMcpReason } from './github/credentials.js';
-import { MacCloudAgent } from './mac-agent.js';
+import { MacCloudAgent, type MacCloudStatus } from './mac-agent.js';
 import { readMacCloudState, updateMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -58,8 +58,9 @@ afterEach(async () => {
   store.cleanup();
 });
 
-async function startAgent(): Promise<MacCloudAgent> {
+async function startAgent(onChange?: (status: MacCloudStatus) => void): Promise<MacCloudAgent> {
   agent = new MacCloudAgent({
+    onChange,
     relayUrl: stack.relayUrl,
     accountToken: stack.macToken,
     dir: macDir,
@@ -74,9 +75,9 @@ async function startAgent(): Promise<MacCloudAgent> {
 }
 
 /** A deployed host and the desktop's agent, waiting for Approve. */
-async function deployed(): Promise<MacCloudAgent> {
+async function deployed(onChange?: (status: MacCloudStatus) => void): Promise<MacCloudAgent> {
   updateMacCloudState((s) => ({ ...s, relay: { deviceId: stack.deviceId, relayUrl: stack.relayUrl, origin: stack.origin }, execKey: stack.execKey(), ownerSecret: stack.ownerSecret, ownerSecretState: 'set' }), macDir);
-  return startAgent();
+  return startAgent(onChange);
 }
 
 async function approved(): Promise<MacCloudAgent> {
@@ -444,6 +445,74 @@ describe('M2: MCP servers are shared with the cloud', { timeout: 60_000 }, () =>
     await settle();
     setMcpServerEnabled(server('issues').id, true);
     await stillRemoved(mac, 'issues');
+  });
+
+  const optOuts: [string, (mac: MacCloudAgent, id: string) => unknown][] = [
+    ['marked This Mac only', (mac, id) => mac.mcp.setMacOnly(id, true)],
+    ['turned off', (_mac, id) => setMcpServerEnabled(id, false)],
+    ['deleted', (_mac, id) => removeMcpServer(id)],
+  ];
+  const removals: [string, (mac: MacCloudAgent) => Promise<unknown>][] = [
+    ['in Settings → Cloud', (mac) => mac.revoke(mcpItemId(server('issues').id), 1).then(() => until(() => !onHost('issues'), 5000, 'removed'))],
+    ['on the phone, not yet seen here', (mac) => removedOnPhone('issues', mac)],
+  ];
+  describe.each(removals)('removed %s and then shared again', (_where, remove) => {
+    it.each(optOuts)('can still be taken out: %s', async (_how, optOut) => {
+      const { up, key } = await upstream();
+      add('issues', up.url, key); // a header key: the same reference both times
+      const mac = await approved();
+      const id = server('issues').id;
+      await remove(mac);
+      await mac.mcp.share(id);
+      await until(() => Boolean(onHost('issues')), 5000, 'shared again');
+      expect(row(mac, 'issues')).toEqual({ state: 'shared' });
+      expect(mac.cloudSecrets().find((r) => r.id === mcpItemId(id))).toMatchObject({ version: 2, revoke: null });
+      await optOut(mac, id);
+      await until(() => !stack.host.store.vault().items.some((i) => i.name === 'issues'), 5000, 'out of the cloud');
+      mac.stop();
+      const next = await startAgent();
+      await until(() => next.status().online, 10_000, 'back');
+      await next.syncSecrets();
+      expect(onHost('issues')).toBeUndefined();
+    });
+  });
+
+  it('never asks for a look at Needs you after an approval, where there is no card', async () => {
+    const { up, key } = await upstream();
+    add('issues', up.url, key);
+    const notices: boolean[] = [];
+    const mac = await deployed((status) => notices.push(status.mcpShare.notice));
+    expect((await mac.approve([])).ok).toBe(true);
+    expect(onHost('issues')).toBeTruthy();
+    expect(notices).not.toContain(true);
+    expect(mac.mcp.claimNotification()).toBe(false);
+  });
+
+  it('does not take off one an older build added again after a removal on the phone', async () => {
+    const [a, b] = [await upstream('issues'), await upstream('gone')];
+    add('issues', a.up.url, a.key);
+    add('gone', b.up.url, b.key);
+    const mac = await approved();
+    await removedOnPhone('issues', mac);
+    await removedOnPhone('gone', mac);
+    await mac.mcp.share(server('issues').id); // added back, as the older build's "Also in my cloud" did
+    expect(onHost('issues')?.version).toBe(2);
+    mac.stop();
+    // What that build leaves: no choices file, and records without the fields it never had.
+    rmSync(mcpCloudChoicesPath(), { force: true });
+    updateMacCloudState((s) => {
+      const pushed = Object.entries((s.stack?.pushed ?? {}) as Record<string, object>).map(([id, e]) => [id, { ...e, signedIn: undefined, ...(id === mcpItemId(server('gone').id) ? { unshared: undefined, version: 1, revision: 'old' } : {}) }]);
+      return { ...s, stack: { ...(s.stack ?? {}), pushed: Object.fromEntries(pushed) } };
+    }, macDir);
+    const next = await startAgent();
+    await until(() => next.status().online, 10_000, 'back');
+    await next.syncSecrets();
+    await settle();
+    expect(onHost('issues')?.version).toBeGreaterThanOrEqual(2);
+    expect(row(next, 'issues')).toEqual({ state: 'shared' });
+    // One removed and never added back stays removed.
+    expect(onHost('gone')).toBeUndefined();
+    expect(row(next, 'gone')).toMatchObject({ state: 'not-shared', reason: 'You removed it from your cloud.' });
   });
 
   it('keeps This Mac only and a removal through an older build rewriting the server list', async () => {

@@ -28,8 +28,8 @@ export type VaultItem = {
   /** Owning project (registered repo path), or '' when shared. */
   project: string;
   name: string;
-  kind: 'env' | 'cli' | 'connector' | 'mcp' | 'harness';
-  /** A `harness` item's owner (H0): the one harness whose launches may hold it. */
+  kind: 'env' | 'cli' | 'connector' | 'mcp' | 'harness' | 'sign-in';
+  /** A `harness` or `sign-in` item's owner (H0): the one harness whose launches may hold it. */
   harness?: CloudHarnessId;
   version: number;
   value: string;
@@ -40,6 +40,12 @@ export type VaultItem = {
    * confirmation; preview releases only confirmed ones (§2.5 condition 1).
    */
   cloudOnlyConfirmed?: boolean;
+  /** A `sign-in` item the vendor refused (§22.3): no launch gets it, and the person is asked again. */
+  rejectedAt?: number;
+  /** ChatGPT's login only: when its tokens were last renewed, how often, and when a rejection last forced it. */
+  refreshedAt?: number;
+  generation?: number;
+  suspectAt?: number | undefined;
 };
 
 /** R2: an operation's durable receipt, written with its effect (§19.1). */

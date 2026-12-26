@@ -7,6 +7,8 @@ import {
   trailingUnansweredUserText,
 } from '../composer/agent-has-replied.js';
 import { expandComposerPrompt } from '../composer/expand.js';
+import { takesCardMessage } from '../mcp-ui/card-message.js';
+import { CARD_MESSAGE_NOT_SENT, isCardMessage } from '../mcp-ui/frame-confirm.js';
 import {
   alignQueueAttachments,
   alignQueuePerson,
@@ -256,6 +258,10 @@ export async function enqueueThreadSend(
       host.activeTurns.has(thread.id) ||
       host.startingTurns.has(thread.id) ||
       current.status === 'running';
+    // Asked again under the lock: a card never waits behind a turn that may end in a question.
+    if (isCardMessage(prompt) && (inFlightEarly || !takesCardMessage(current))) {
+      throw new Error(CARD_MESSAGE_NOT_SENT);
+    }
     const agentHasRepliedEarly = livePartsShowAgentReply(readTurnLiveParts(current.id));
     const draft = host.openSteerPrompt.get(current.id);
     const queuedHead =
@@ -266,10 +272,12 @@ export async function enqueueThreadSend(
     // the process already has the old text — rewriting the bubble would lie.
     const joinCanMerge =
       (draft != null && !draft.spawned) || (!inFlightEarly && queuedHead != null);
-    const unanswered =
+    const open =
       followUp === 'steer' && !agentHasRepliedEarly && (!join || joinCanMerge)
         ? (draft?.text ?? (inFlightEarly ? trailingUnansweredUserText(current.messages) : queuedHead))
         : null;
+    // A card's message stays on its own: nothing is joined under its heading.
+    const unanswered = open != null && isCardMessage(open) ? null : open;
     // Before any agent output, steer appends onto the open prompt so the
     // agent is sent one message ("Work on issue A" + "And B"). After the
     // agent has replied, steer still interrupts and jumps the new text ahead.

@@ -4,6 +4,8 @@ import type { RemoteAccountMac } from '../relay/account-login.js';
 import type { CloudHostRow } from '../relay/cloud-protocol.js';
 import type { CloudCandidate, CloudStackView, MacCloudStatus } from '../cloud/mac-agent.js';
 import type { CloudGithub } from '../cloud/client/github-app.js';
+import type { CloudSignIns } from '../cloud/client/sign-in.js';
+import type { SignInService } from '../cloud/sign-in.js';
 import type { PublicAppSettings } from '../store/app-settings.js';
 
 /** Macs registered on the signed-in relay account. */
@@ -29,6 +31,17 @@ export interface RemoteAccountIpc {
   /** Open GitHub's app manifest flow in the browser for that account or organization; resolves when the app is on the cloud host. */
   createCloudGithubApp(owner?: string): Promise<{ ok: boolean; message: string }>;
   removeCloudGithubApp(owner: string): Promise<{ ok: boolean; message: string }>;
+  /** SL2: which subscriptions the cloud host holds a sign-in for (§22), or `supported: false` from an older host. Never a credential. Null with no session. */
+  getCloudSignIns(): Promise<CloudSignIns | null>;
+  /** A pasted `claude setup-token`, handed to the cloud host and saved nowhere on this Mac. */
+  addCloudClaudeSignIn(token: string): Promise<{ ok: boolean; message: string }>;
+  /** ChatGPT for the cloud (§24.2): `codex login` in a browser on this Mac, in a home of its own, handed to the host. */
+  addCloudCodexSignIn(): Promise<{ ok: boolean; message: string }>;
+  cancelCloudCodexSignIn(): Promise<void>;
+  /** The fallback: the cloud host shows a code to enter on OpenAI’s page. */
+  addCloudCodexDeviceCode(): Promise<{ ok: boolean; message: string }>;
+  /** The signed revocation: the host drops the sign-in and ends that harness's launches. */
+  revokeCloudSignIn(service: SignInService, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
   /** S3, preview only: Settings → Cloud's MCP policy (servers, tool lists, marks, project modes), and one change to it. */
   getCloudMcpPolicy(): Promise<CloudMcpPolicyView | null>;
   /** §23: share one server (its cloud sign-in if it has one), stop waiting for that sign-in, or dismiss the one-time notice. */
@@ -45,6 +58,8 @@ export interface RemoteAccountIpc {
   /** Confirm pushed keys are cloud-only (§2.5): until then preview withholds them from workspace launches. */
   confirmCloudOnly(ids: string[]): Promise<string[]>;
   revokeCloudSecret(id: string, version: number): Promise<'revoked-on-host' | 'recorded-on-relay' | 'not-recorded'>;
+  /** After a revoke the host has: what to add about workspaces stopped for not answering; '' when all answered. */
+  getCloudRevokeNote(id: string, version: number): Promise<string>;
   /** Settings → Cloud (read-only). Null when there is no stack.toml. */
   getCloudStack(): Promise<CloudStackView | null>;
   /** F12: Settings → Cloud → Your chats. Null with no approved cloud host. */

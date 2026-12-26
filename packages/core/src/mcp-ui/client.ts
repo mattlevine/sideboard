@@ -19,6 +19,7 @@ export {
 } from './bridge.js';
 export { fitMcpAppHeight } from './app-height.js';
 export {
+  CARD_MESSAGE_NOT_SENT,
   ARM_MS,
   QUIET_AFTER_CANCEL_MS,
   createFrameConfirm,

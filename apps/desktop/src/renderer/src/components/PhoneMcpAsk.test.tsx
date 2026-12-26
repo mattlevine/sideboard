@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ARM_MS } from '@sideboard/mcp-ui';
-import { onPhoneMcpGuest } from '../../../../../mobile/phone-mcp-app';
+import { deliverPhoneMcpUi, onPhoneMcpGuest } from '../../../../../mobile/phone-mcp-app';
 import { PhoneFrameConfirm } from '../../../../../mobile/phone-frame-confirm';
 
 // The phone app has no test runner of its own, so this lives beside the other phone tests.
@@ -65,6 +65,7 @@ async function card() {
   const owner = { key: 'secret' };
   const replies: Record<string, unknown>[] = [];
   const send = vi.fn();
+  const setNotice = vi.fn();
   const ctx = {
     owner,
     tool: 'mcp__s__t',
@@ -73,6 +74,7 @@ async function card() {
     server: 's',
     webRef: { current: { postMessage: (raw: string) => replies.push(JSON.parse(raw)) } as never },
     setHeight: () => {},
+    setNotice,
   };
   root = createRoot(document.body.appendChild(document.createElement('div')));
   await act(async () => root!.render(createElement(PhoneFrameConfirm, { source: owner })));
@@ -81,7 +83,7 @@ async function card() {
     await act(async () => void onPhoneMcpGuest(JSON.stringify(message), ctx));
   };
   const wait = async (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  return { guest, wait, send, replies };
+  return { guest, wait, send, replies, setNotice };
 }
 
 describe('an MCP app card on the phone', () => {
@@ -116,7 +118,21 @@ describe('an MCP app card on the phone', () => {
     expect(send).not.toHaveBeenCalled();
     await wait(ARM_MS);
     await act(async () => button('Send').click());
-    expect(send.mock.calls).toEqual([[{ op: 'prompt', chatId: 'chat-1', text: 'run this' }]]);
+    expect(send.mock.calls).toEqual([
+      [{ op: 'mcp-ui-message', chatId: 'chat-1', reqId: expect.any(String), text: 'run this' }],
+    ]);
+  });
+
+  it('tells the card and the person when the Mac does not take the message', async () => {
+    const { guest, wait, send, replies, setNotice } = await card();
+    send.mockImplementation((payload: { op: string; reqId: string }) => {
+      deliverPhoneMcpUi({ op: payload.op, reqId: payload.reqId, error: 'Not sent.' } as never);
+    });
+    await guest({ kind: 'chat', id: 1, text: 'run this', tapped: true, key: 'secret' });
+    await wait(ARM_MS);
+    await act(async () => button('Send').click());
+    expect(setNotice.mock.calls).toEqual([['Not sent.']]);
+    expect(replies).toContainEqual({ kind: 'rpc', id: 1, error: 'Message sending denied' });
   });
 
   it('keeps Send disabled until the end of a long message has been on screen', async () => {

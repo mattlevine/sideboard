@@ -1,5 +1,5 @@
-import { ipcMain, Notification, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
+import { app, ipcMain, Notification, shell, type BrowserWindow } from 'electron';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -61,6 +61,7 @@ export function setCloudMcpMacOnly(id: string, macOnly: boolean): void {
 
 export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): void {
   windowGetter = getWindow;
+  app.on('will-quit', () => agent?.signIn.quit());
   ipcMain.handle('getCloudStatus', () => agent?.status() ?? null);
   ipcMain.handle('listCloudCandidates', () => agent?.candidates() ?? []);
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string') : []);
@@ -85,6 +86,15 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
     return agent ? agent.assistants.set(clean) : none;
   });
   ipcMain.handle('revokeCloudAssistant', (_e, grantId: unknown) => (agent ? agent.assistants.revoke(String(grantId)) : 'not-recorded'));
+  // SL2: Settings → Cloud → your subscriptions. The token is passed to the cloud host and kept nowhere here.
+  ipcMain.handle('getCloudSignIns', () => (agent ? agent.signIn.view().catch(() => null) : null));
+  ipcMain.handle('addCloudClaudeSignIn', (_e, token: unknown) => (agent && typeof token === 'string' ? agent.signIn.addClaude(token) : none));
+  ipcMain.handle('addCloudCodexSignIn', () => (agent ? agent.signIn.addCodex() : none));
+  ipcMain.handle('cancelCloudCodexSignIn', () => agent?.signIn.cancelCodex());
+  ipcMain.handle('addCloudCodexDeviceCode', () => (agent ? agent.signIn.deviceCode() : none));
+  ipcMain.handle('revokeCloudSignIn', (_e, service: unknown, version: unknown) =>
+    agent && isSignInService(service) ? agent.revoke(signInItemId(service), Number(version)) : 'not-recorded',
+  );
   // S4: Settings → Cloud → GitHub. GitHub's pages open in the browser; the app's key is made for the cloud host and stays there.
   ipcMain.handle('getCloudGithubApp', () => (agent ? agent.github.read().catch(() => null) : null));
   ipcMain.handle('createCloudGithubApp', (_e, owner: unknown) => (agent ? agent.github.create(typeof owner === 'string' ? owner : undefined) : none));
@@ -102,6 +112,8 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('listCloudClients', () => agent?.clients() ?? []);
   ipcMain.handle('removeCloudClient', (_e, publicKey: string) => agent?.removeClient(String(publicKey)));
   ipcMain.handle('listCloudSecrets', () => agent?.cloudSecrets() ?? []);
+  // Asked after a Revoke: it resolves once every workspace has answered, or been stopped for not answering.
+  ipcMain.handle('getCloudRevokeNote', (_e, id: unknown, version: unknown) => agent?.signIn.revokeNote(String(id), Number(version)).catch(() => '') ?? '');
   ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
   // F12: nothing is copied to the cloud host until the person starts it here, after reading what goes.
   ipcMain.handle('getCloudMirror', () => agent?.mirror.view() ?? null);

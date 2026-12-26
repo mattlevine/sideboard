@@ -33,7 +33,9 @@ export function unshareReason(record: McpServerRecord | undefined, entry: Pushed
 /**
  * Removals the person signed, from the log this Mac holds, marked so nothing
  * sends those servers again (§23.1). From another device (the phone): each
- * entry is counted once, so Share stays. This Mac's own entries are its
+ * entry is counted once, so Share stays. One an older build added again
+ * afterwards (its record has no `signedIn`, and a newer version) is not
+ * removed. This Mac's own entries are its
  * unsharing, except one for a record it never marked unshared: that was
  * Settings → Cloud, here.
  */
@@ -41,15 +43,19 @@ export function noteRemovals(client: CloudClient, dir: string): void {
   const host = client.hostKey ?? client.state.pinnedHostKey;
   const me = client.state.device?.publicKey;
   const seen = new Set(readMcpCloudChoices()?.seenRevokes);
+  const pushed = readPushed(dir);
   const found = client.state.log.flatMap((e) => {
-    const secret = (e.target as { secret?: unknown }).secret;
+    const { secret, version } = e.target as { secret?: unknown; version?: unknown };
     const theirs = e.kind === 'revoke-secret' && e.host === host && e.device !== me && !seen.has(e.id);
-    return theirs && typeof secret === 'string' && secret.startsWith('mcp:') ? [{ entry: e.id, server: secret.slice(4) }] : [];
+    if (!theirs || typeof secret !== 'string' || !secret.startsWith('mcp:')) return [];
+    const entry = pushed[secret];
+    const addedSince = Boolean(entry && !entry.unshared && entry.signedIn === undefined && entry.version > Number(version));
+    return [{ entry: e.id, server: addedSince ? null : secret.slice(4) }];
   });
-  const here = [...revokedPushes(client, readPushed(dir))].filter((id) => id.startsWith('mcp:')).map((id) => id.slice(4));
+  const here = [...revokedPushes(client, pushed)].filter((id) => id.startsWith('mcp:')).map((id) => id.slice(4));
   const choices = readMcpCloudChoices();
   if (!choices || (found.length === 0 && here.every((id) => choices.removed.includes(id)))) return;
-  updateMcpCloudChoices((c) => ({ ...c, removed: toggled(c.removed, [...here, ...found.map((f) => f.server)], true), seenRevokes: toggled(c.seenRevokes, found.map((f) => f.entry), true) }));
+  updateMcpCloudChoices((c) => ({ ...c, removed: toggled(c.removed, [...here, ...found.flatMap((f) => f.server ?? [])], true), seenRevokes: toggled(c.seenRevokes, found.map((f) => f.entry), true) }));
 }
 
 /** A list that cannot be read must not look like every server was removed. */

@@ -10,7 +10,8 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 - **Sprites on that Fly account**, and your **Sprites org slug**. It is not always the Fly org name. It is shown in the Sprites dashboard.
 - **Sideboard signed in under Settings → Remote.** The cloud host enrolls on that account and talks to your devices through its relay, end to end encrypted.
 - **The `sideboard` CLI, at the same version as Sideboard.app.** `npm i -g @sideboard-ai/cli` installs it, but npm can be behind the app (check `sideboard --version`). If it is, run the CLI from the same checkout you build the bundles from: `pnpm install`, `pnpm --filter "@sideboard-ai/cli..." build`, then `node packages/cli/dist/index.js cloud …` wherever this page says `sideboard cloud …`.
-- **A spend-capped Anthropic API key used only for the cloud.** Make a separate key in an Anthropic Console workspace with a monthly limit. Do not reuse the key this Mac uses. Signing in with a Claude plan inside a cloud workspace is not supported. An OpenAI project key with a hard limit works the same way for Codex.
+- **A Claude subscription** (Pro, Max, Team or Enterprise). Cloud agents run Claude on it: you paste one `claude setup-token` into Settings → Cloud ([Sign in to Claude](#sign-in-to-claude)). No Anthropic API key is used.
+- **For Codex, a ChatGPT plan.** Cloud agents run Codex on it: you sign in from Settings → Cloud ([Sign in to ChatGPT](#sign-in-to-chatgpt)). No OpenAI API key is used. The browser sign-in needs the `codex` CLI on this Mac; without it, use a code.
 - **A GitHub account that can own an App** and install it on the repos you want in the cloud (for an organization's repos, the right to create an App in it). No GitHub token is needed. See [Connect GitHub](#connect-github).
 - **Docker**, while the preview builds its own workspace and host bundles (below).
 
@@ -20,15 +21,7 @@ There is nothing to turn on. **Settings → Cloud** is there for everyone, and s
 
 ## Deploy
 
-1. **Put the cloud keys in Sideboard.** Settings → Environment, as **account** keys (all projects), under these exact names:
-   - `ANTHROPIC_API_KEY`: the cloud-only Anthropic key. On Sprites it becomes a Connector (step 5).
-
-   **Not as project keys.** A project key is stored as `<PROJECT>_ANTHROPIC_API_KEY`, and it reaches the cloud under that name. So it is not turned into a Connector, and the harness does not find it. Per-project keys come later.
-
-   **Do not add a GitHub token.** One named or shaped like a GitHub token is never given to a workspace.
-
-   **While an account key is in Settings → Environment, every agent on this Mac gets it too.** A local Claude Code run bills the cloud key. Step 7 covers the trade-off.
-2. **Build the workspace and host bundles** from a Sideboard checkout at your release's tag. Releases do not publish them yet. The cloud host runs on a Sprite too, from the second bundle:
+1. **Build the workspace and host bundles** from a Sideboard checkout at your release's tag. Releases do not publish them yet. The cloud host runs on a Sprite too, from the second bundle:
 
    ```bash
    docker buildx build --platform linux/amd64 --load --target build -f apps/workspace/Dockerfile -t sideboard-workspace-build .
@@ -39,7 +32,7 @@ There is nothing to turn on. **Settings → Cloud** is there for everyone, and s
    export SIDEBOARD_SPRITES_HOST_BUNDLE=~/sideboard-cloud-host-bundle.tgz
    ```
 
-3. **Write the stack file:**
+2. **Write the stack file:**
 
    ```bash
    sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>
@@ -47,23 +40,53 @@ There is nothing to turn on. **Settings → Cloud** is there for everyone, and s
 
    `<name>` is 3–22 lowercase letters, digits or dashes. It names `<name>-host` and every Sprite of the stack. This writes `~/.sideboard/cloud/stack.toml` and prints the plan and the estimate. `sideboard cloud plan` prints them again and changes nothing.
 
-4. **Deploy, in a terminal** (agents cannot run it):
+3. **Deploy, in a terminal** (agents cannot run it):
 
    ```bash
    sideboard cloud deploy --workspaces
    ```
 
    It creates the cloud host as a Sprite, `<name>-host`, with no route from the internet, enrolls it on your relay, and prints `Approve when your Mac shows XXXX-XXXX-XXXX-XXXX`. Then it waits for you. Your workspaces reach the host only through one Sprites service grant, which `deploy` creates.
-5. **Approve on this Mac.** Needs you shows **Approve your cloud host**, with the same code. Approve is enabled only when the key the relay delivered equals, byte for byte, the key `deploy` read through the Sprites exec API. A phone cannot be the first approver.
-   - The sheet lists your Settings → Environment keys and MCP servers. MCP servers are shared unless you check **This Mac only**. Keys are off. Check `ANTHROPIC_API_KEY`. It goes to a Sprites Connector, never into a workspace: the workspace gets a placeholder, and Fly's gateway adds the key on the way to Anthropic.
+4. **Approve on this Mac.** Needs you shows **Approve your cloud host**, with the same code. Approve is enabled only when the key the relay delivered equals, byte for byte, the key `deploy` read through the Sprites exec API. A phone cannot be the first approver.
+   - The sheet lists your Settings → Environment keys and MCP servers. MCP servers are shared unless you check **This Mac only**. Keys are off. Claude and Codex need none of them: they run on your sign-ins. **Do not add a GitHub token.** One named or shaped like a GitHub token is never given to a workspace.
    - Any other key you check must be marked **Cloud-only key**. It goes to the cloud host's vault and is released into each workspace's environment. During the preview, a workspace gets only keys marked cloud-only.
-6. **`deploy` finishes on its own.** After the approval it builds the workspace template from your bundle, mints the stack's Sprites tokens, and gives them to the host. If you approve after it stopped waiting, or approve a new key later, run `sideboard cloud deploy --workspaces` again.
-7. **Know what stays in sync.** An approved key follows Settings → Environment: when you change its value here, the next sync updates the Connector in place or pushes a new vault version, without asking again.
+5. **`deploy` finishes on its own.** After the approval it builds the workspace template from your bundle, mints the stack's Sprites tokens, and gives them to the host. If you approve after it stopped waiting, or approve a new key later, run `sideboard cloud deploy --workspaces` again.
+6. **Know what stays in sync.** An approved key follows Settings → Environment: when you change its value here, the next sync updates the Connector in place or pushes a new vault version, without asking again.
    - **Keeping the keys here** means local agents get them too (above).
    - **Deleting them here** keeps the cloud's copies, still listed under Settings → Remote → Cloud, where Revoke works. But a key with the same name added here later, even a different one, goes to the cloud at the next sync without asking ([#629](https://github.com/mattlevine/sideboard/issues/629)). Delete one only if you won't reuse that name for another key, or revoke the cloud copy first.
    - **Revoking** a key under Settings → Remote → Cloud ends it in the cloud for good. A new value you add here under the same name, such as the replacement for a leaked key, stays on this Mac. It cannot reach the cloud yet ([#629](https://github.com/mattlevine/sideboard/issues/629)), so after you revoke and rotate a key, cloud workspaces lose that access until you destroy the stack and deploy again.
 
 `sideboard cloud status` shows health, the code, the relay state and any problem.
+
+## Sign in to Claude
+
+Claude in a cloud workspace runs on your own subscription. Once your cloud host is approved:
+
+1. Run `claude setup-token` in a terminal on any computer, and finish the sign-in in the browser it opens.
+2. Paste what it prints into **Settings → Cloud → Claude**, and press **Sign in**.
+
+The token goes to your cloud host, which keeps it in its encrypted vault and gives it to a workspace at each launch of Claude. This Mac does not save it, and a workspace keeps it on no disk. It lasts a year.
+
+**Without it, no Claude turn starts,** and **Needs you** asks for it. An API key does not stand in. If Claude rejects the token, the turn fails and Needs you asks for a new one.
+
+**Revoke** (the same card) removes it from your cloud host and ends running Claude agents. A workspace that does not confirm within 30 seconds is stopped, and the result says so. Then also sign it out at claude.ai → Settings → Account. Whether that stops a copy already sent has not been tested.
+
+**What to weigh.** An agent in a cloud workspace can read this token, as it can read your sign-in on your Mac. With [the web open](#open-web-access), a planted instruction could send it anywhere. It can only run models on your plan, and it lasts a year. Several agents running unattended may not count as ordinary use of your plan.
+
+## Sign in to ChatGPT
+
+Codex in a cloud workspace runs on your own ChatGPT plan. Once your cloud host is approved:
+
+1. **Settings → Cloud → ChatGPT → Sign in to ChatGPT**, and finish the sign-in in the browser it opens. This is a login of its own for the cloud; your Mac's Codex login is not touched.
+2. If the browser sign-in does not work, press **Use a code instead**: your cloud host asks OpenAI for a code, which shows in Needs you and on your phone. Your ChatGPT settings must allow device-code sign-in.
+
+Your cloud host keeps the login in its encrypted vault and renews it. A workspace gets a copy that it cannot renew, held in memory.
+
+**Without it, no Codex turn starts,** and **Needs you** asks for it. An API key does not stand in. If OpenAI ends the sign-in, Needs you asks for a new one.
+
+**Revoke** (the same card) removes it from your cloud host and its workspaces, ends running Codex agents and signs the login out at OpenAI. If the sign-out cannot reach OpenAI, the login stays live: check chatgpt.com after a revoke. **Lock** deletes it from the host but does not sign it out: revoke first, or sign out at chatgpt.com.
+
+**What to weigh.** An agent in a cloud workspace can read the access token, as it can read your sign-in on your Mac. With [the web open](#open-web-access), a planted instruction could send it anywhere, to be used until it expires (about ten days) or you revoke. Several agents running unattended may not count as ordinary use of your plan.
 
 ## Connect GitHub
 
@@ -107,7 +130,7 @@ New workspace → ⋯ → **Where: Cloud**. Pick a **branch** that is pushed to 
 - **A pull request starts from its head branch.** The host does not start from a PR itself yet (that is Fork to cloud, later). A PR from a fork is refused, because its branch is on the fork. The same name on your repo, often `main`, is other code.
 - **Plan mode:** turn Plan on in New workspace (it applies to the prompt, so add one), or with the **Plan** switch in a cloud chat on the phone. The agent plans and waits for Approve. The Mac has no chat pane for a cloud chat yet, so after the first message the switch is on the phone.
 - **The agent has the permissions the same chat would have on this Mac.** Full autonomy runs without asking; Default permissions accepts edits and the tools this Mac pre-approves. The workspace keeps that mode. A workspace an assistant connector creates uses this Mac's default.
-- **This Mac does not need the agent signed in.** The harness runs on the cloud host with the cloud keys.
+- **This Mac does not need the agent signed in.** The harness runs in the cloud on your cloud sign-ins.
 - **Creating from this Mac sets the workspace's spend limit at once**, before its first turn. That needs your Fly login on this Mac. It sets the limit on the new workspace's own Sprite and checks that it took. If it could not, the notice says so: run `sideboard cloud status`. A workspace created from the phone gets its limit at the next `sideboard cloud status` or `deploy --workspaces`.
 
 It shows under **Cloud workspaces** in Needs you. Its questions and approvals wait there and on your phone. It stops when idle.
@@ -136,7 +159,7 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 - **MCP calls that change data ask you**: a tool you marked destructive, or one its server flags as destructive. Your answer is signed by this Mac or your phone, and covers that exact call once. That holds only while the project's setting is **Ask me** (the default). A project set to **Allow without asking** runs those calls with no answer. A tool the server does not flag, and you did not mark, never asks. Settings → Cloud lists the servers, their tools and each project's setting.
 - **GitHub is gated at the cloud host.** A workspace holds no GitHub token of the App's. With it, the workspace reaches its own repo only, and a merge needs your signed approval ([Connect GitHub](#connect-github)). Every refusal is in the cloud host's audit log; a flood of them is counted instead of listed. A token of your own is left out of what this Mac sends, but one you commit or type into a chat is not scanned and gets round this ([above](#connect-github)).
 - **The audit log has a size limit.** The cloud host keeps the newest 128 MiB, several hundred thousand entries. Past that the oldest go, the log records how many and from when, and your Mac and phone keep what they had already pulled.
-- **The Anthropic and OpenAI keys never enter a workspace.** They are Connectors. Any other released key is in the agent's environment, where a prompt injection can read it.
+- **No refresh token enters a workspace.** A Claude `setup-token`, a ChatGPT access token and any released key are where the agent, and so a prompt injection, can read them.
 
 ## Open web access
 
@@ -152,7 +175,7 @@ The GitHub App's token never enters a workspace, so it cannot be sent. A GitHub 
 
 **Fly and Sprites tokens are left out of what this Mac sends, and the cloud host refuses them.** The Fly and Sprites APIs are public hosts like any other now, and with such a token an agent could reach your cloud host, the keys it stores and your other workspaces. Left out: `FLY_API_TOKEN`, `FLY_ACCESS_TOKEN`, `SPRITES_TOKEN`, any name with `FLY` or `SPRITE` and `TOKEN` or `API_KEY` as whole parts (`FLY_API_TOKEN_STAGING`, `MY_FLY_TOKEN`, `FLY_API_KEY`), and any value that holds a long token starting `FlyV1`, `fm1_`, `fm2_` (also `fm2r_` and the like) or `fo1_`. The same name rule applies to GitHub (`MY_GITHUB_TOKEN`, `GITHUB_API_KEY`). A token cannot say which organization it is for, so one for another organization is left out too. The rest of your keys and `.env` files still go: the cloud agent can read them. The approval says which keys were left out, by name. A token that matches no name or shape, or sits in a source file, is not caught.
 
-No prompt asks you first, and the audit log shows the server's name, not what was sent. The Anthropic and OpenAI keys are Connectors and never enter the workspace, so they cannot be sent. Treat everything else in a cloud workspace as something that can leak: release only cloud-only keys you can revoke.
+No prompt asks you first, and the audit log shows the server's name, not what was sent. The ChatGPT refresh token never enters the workspace, so it cannot be sent. Treat everything else in a cloud workspace, your sign-ins included, as something that can leak: release only cloud-only keys you can revoke.
 
 **What is still blocked:**
 
@@ -172,7 +195,7 @@ No prompt asks you first, and the audit log shows the server's name, not what wa
   - **A cold stop keeps the disk.** The workspace's checkout, and anything the agent wrote under `/home`, stays on the stopped Sprite until it is destroyed.
 - **`sideboard cloud destroy`** (in a terminal, type the stack name) destroys every Sprite of the stack, disks included. It deletes the Connectors, revokes the tokens, deletes the host's Fly app, and makes the relay forget the cloud device.
 - **When to destroy, not just Lock:** when a workspace may have been steered by injected content, or a key may have leaked. Lock stops it; only destroy removes the disks.
-- **Revoke the keys at the vendor** after either: the Anthropic key in the Anthropic Console, and delete the GitHub App on GitHub. Revoking at the vendor is what makes a leaked key useless.
+- **Revoke at the vendor** after either: sign the Claude token out at claude.ai → Settings → Account, sign out at chatgpt.com, and delete the GitHub App on GitHub. Revoking at the vendor is what makes a leaked key useless.
 
 ## What the preview does not protect yet
 

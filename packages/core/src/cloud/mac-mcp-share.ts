@@ -222,7 +222,7 @@ export class MacMcpShare {
     setMcpRemovedFromCloud(serverId, false);
     releaseUpload(serverId, dir);
     const entry = readPushed(dir)[id];
-    if (entry && revokedPushes(this.ctx.client(), readPushed(dir)).has(id)) setPushed(id, { ...entry, signedIn: '', unshared: 'again' }, dir);
+    if (entry && revokedPushes(this.ctx.client(), readPushed(dir)).has(id)) setPushed(id, { version: entry.version, revision: '', signedIn: '', unshared: 'again' }, dir); // no old revision: the next push must be recorded
     if (needsHostSignIn(record, dir) || readHostMcp(dir).signIn.includes(id)) await this.signIn(serverId);
     else await this.ctx.pushes.add([id]);
     this.ctx.changed();

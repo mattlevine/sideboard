@@ -62,7 +62,8 @@ export type PhoneMcpUiRequest =
       args: Record<string, unknown>;
     }
   | { op: 'mcp-ui-read'; chatId: string; reqId: string; server: string; uri: string }
-  | { op: 'mcp-ui-context'; chatId: string; reqId: string; text: string };
+  | { op: 'mcp-ui-context'; chatId: string; reqId: string; text: string }
+  | { op: 'mcp-ui-message'; chatId: string; reqId: string; text: string };
 
 export interface PhoneMcpUiView {
   server: string;
@@ -79,7 +80,8 @@ export type PhoneMcpUiReply =
   | { op: 'mcp-ui'; chatId: string; reqId: string; view: PhoneMcpUiView | null }
   | { op: 'mcp-ui-call'; chatId: string; reqId: string; result?: unknown; error?: string }
   | { op: 'mcp-ui-read'; chatId: string; reqId: string; result?: unknown; error?: string }
-  | { op: 'mcp-ui-context'; chatId: string; reqId: string; result?: unknown; error?: string };
+  | { op: 'mcp-ui-context'; chatId: string; reqId: string; result?: unknown; error?: string }
+  | { op: 'mcp-ui-message'; chatId: string; reqId: string; result?: unknown; error?: string };
 
 function controlText(value: object, key: string): string {
   const raw = (value as Record<string, unknown>)[key];
@@ -97,7 +99,7 @@ export function parsePhoneMcpUi(value: object, op: string, chatId: string): Phon
     }
     return { op: 'mcp-ui', chatId, tool, callId, reqId };
   }
-  if (op === 'mcp-ui-context') {
+  if (op === 'mcp-ui-context' || op === 'mcp-ui-message') {
     const reqId = controlText(value, 'reqId');
     const text = controlText(value, 'text');
     if (!reqId || reqId.length > 40 || !text || text.length > 8_000) return 'invalid';

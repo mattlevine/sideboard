@@ -4,6 +4,7 @@ import { permissionMode } from '../agents/types.js';
 import { workspaceOp } from './client/client-flows.js';
 import { CONNECTOR_PLACEHOLDER, connectorLaunchEnv, isConnectorRoute } from './sprites/connectors.js';
 import { installSpritesConnectors } from './sprites/serve-sprites.js';
+import { FAKE_SETUP_TOKEN } from '../mirror/testing/fake-model-server.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { startWorkspaces } from './testing/workspace-stack.js';
@@ -57,17 +58,18 @@ describe('cloud harness launches', { timeout: 30_000 }, () => {
   it('a Claude launch sets CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1, over a project value', async () => {
     const run = await launch({ agent: 'claude', items: [env('/a', 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST', '0'), env('/a', 'ANTHROPIC_API_KEY', 'sk-made-up')] });
     expect(run.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST).toBe('1');
-    // No subscription sign-in: the preview keeps using API keys.
-    expect(run.env.ANTHROPIC_API_KEY).toBe('sk-made-up');
+    // Claude runs on the subscription sign-in (§22.8 D1, D4): a project’s API key is not used.
+    expect(run.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(FAKE_SETUP_TOKEN);
+    expect(run.env.ANTHROPIC_API_KEY).toBeUndefined();
   });
 
-  it('a launch with a subscription token carries no API key or base URL, and no Connector’s', async () => {
+  it('a launch with a subscription token carries no API key or base URL, and no Connector’s; a project’s own token is not used', async () => {
     const run = await launch({
       agent: 'claude',
       items: [env('/a', 'CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-oat01-made-up'), env('/a', 'ANTHROPIC_AUTH_TOKEN', 'made-up'), env('/a', 'OPENAI_API_KEY', 'sk-made-up'), env('/a', 'CODEX_API_KEY', 'sk-made-up'), env('/a', 'CLAUDE_CODE_USE_BEDROCK', '1')],
       connectors: { '/a': [{ kind: 'anthropic', id: 'connA1', key: 'ANTHROPIC_API_KEY' }] },
     });
-    expect(run.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-made-up');
+    expect(run.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(FAKE_SETUP_TOKEN);
     expect(Object.keys(run.env).filter((k) => /^(ANTHROPIC_|OPENAI_|CLAUDE_CODE_USE_|CODEX_API_KEY)/.test(k))).toEqual([]);
   });
 
@@ -93,12 +95,15 @@ describe('cloud harness launches', { timeout: 30_000 }, () => {
     expect(run.argv).not.toContain('--dangerously-skip-permissions');
   });
 
-  it('a Codex Connector launch passes the key as CODEX_API_KEY and the gateway as openai_base_url', async () => {
+  it('a Codex launch runs on the ChatGPT sign-in: no API key, pushed or a Connector’s, and no gateway', async () => {
     const raw = canary();
-    const run = await launch({ agent: 'codex', items: [env('/a', 'CODEX_API_KEY', raw)], connectors: { '/a': [{ kind: 'openai', id: 'connO1', key: 'OPENAI_API_KEY' }] } });
-    expect(run.env.CODEX_API_KEY).toBe(CONNECTOR_PLACEHOLDER);
-    expect(after(run.argv, '-c')).toContain('openai_base_url="http://127.10.0.2/v1/gateway/custom_api/connO1/v1"');
+    const run = await launch({ agent: 'codex', items: [env('/a', 'CODEX_API_KEY', raw), env('/a', 'OPENAI_API_KEY', 'sk-made-up')], connectors: { '/a': [{ kind: 'openai', id: 'connO1', key: 'OPENAI_API_KEY' }] } });
+    expect(Object.keys(run.env).filter((k) => /^(OPENAI_|CODEX_API_KEY|SIDEBOARD_CODEX_AUTH)/.test(k))).toEqual([]);
+    expect(after(run.argv, '-c').some((c) => c.startsWith('openai_base_url'))).toBe(false);
+    // The account’s connected apps and installed plugins stay off in a cloud turn.
+    expect(after(run.argv, '-c')).toEqual(expect.arrayContaining(['features.apps=false', 'features.plugins=false']));
     expect(JSON.stringify(run)).not.toContain(raw);
+    expect(JSON.stringify(run)).not.toContain('fake-refresh-not-real');
   });
 
   it('no project value reaches the Codex command line: not a base URL, not a git config name', async () => {
@@ -111,12 +116,6 @@ describe('cloud harness launches', { timeout: 30_000 }, () => {
     expect(after(run.argv, '-c').some((c) => c.startsWith('openai_base_url'))).toBe(false);
     // A key meant for that other address is not handed to Codex, which would send it to OpenAI.
     expect(run.env.CODEX_API_KEY).toBeUndefined();
-  });
-
-  it('a Codex launch with a pushed OPENAI_API_KEY gives Codex the name it reads', async () => {
-    const run = await launch({ agent: 'codex', items: [env('/a', 'OPENAI_API_KEY', 'sk-made-up')] });
-    expect(run.env.CODEX_API_KEY).toBe('sk-made-up');
-    expect(after(run.argv, '-c').some((c) => c.startsWith('openai_base_url'))).toBe(false);
   });
 });
 

@@ -19,12 +19,12 @@ import { connectionOfItem, connectorSecretRows, deleteConnectorKey, followConnec
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, checkCloudMcpAddresses, cloudMcpServers, mcpLeftOutReason } from './mac-mcp.js';
 import { ackMcpNotice, MacMcpShare, type McpShareView } from './mac-mcp-share.js';
-import { mcpItemId } from './mcp-item.js';
-import type { CloudMcpPolicyChange } from './mcp-item.js';
+import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
 import { cloudCandidates, type CloudCandidate } from './mac-candidates.js';
 import type { PolicyConfirmation } from './mcp-policy-widen.js';
 import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-pushed.js';
 import { answerMcpAsk, McpAskWatcher, openCloudCards, type CloudMcpAsk, type CloudNotice } from './client/mcp-asks.js';
+import { macSignIns } from './mac-sign-in.js';
 import { macCloudDocs } from './mac-docs.js';
 
 /**
@@ -54,6 +54,7 @@ export type MacCloudStatus = {
   /** For Needs you: open `mcp-write` asks from cloud workspaces (S3), and the host's notices (budgets, caps). */
   asks: CloudMcpAsk[];
   notices: CloudNotice[];
+  signIns: ReturnType<typeof openCloudCards>['signIns']; // SL2: services the host asks the person to sign in to
   queued: HeldMessage[]; // C10: messages the person left that wait for a yes here
   mcpShare: McpShareView; // §23: each MCP server's row, and the one-time notice
 } & MacAssistantsStatus;
@@ -76,6 +77,7 @@ export class MacCloudAgent {
   readonly mirror = macMirror(() => this.client, () => this.dir, () => this.changed());
   /** §23: MCP servers are shared with the cloud by default. */
   readonly mcp = new MacMcpShare({ client: () => this.client, dir: () => this.dir, pushes: this.pushes, signIn: () => this.opts.openUrl && { openUrl: this.opts.openUrl, ...this.opts.mcpSignIn }, changed: () => this.changed() });
+  readonly signIn = macSignIns(() => this.client, () => this.changed());
   /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
   readonly github = macGithubApp(() => this.client, () => this.opts.openUrl);
   readonly docs = macCloudDocs(() => this.client);
@@ -102,9 +104,7 @@ export class MacCloudAgent {
     return this.opts.dir ?? macCloudDir();
   }
 
-  get cloudDir(): string {
-    return this.dir;
-  }
+  get cloudDir(): string { return this.dir; } // prettier-ignore
 
   status(): MacCloudStatus {
     const state = readMacCloudState(this.dir);
@@ -364,7 +364,7 @@ export class MacCloudAgent {
     const result = await approveCloudHost(this.client, {
       ownerSecret: state.ownerSecret!,
       items: { refs },
-      onCommitted: (entry) => recordOwnerCommit(entry, Date.now(), this.dir),
+      onCommitted: (entry) => (recordOwnerCommit(entry, Date.now(), this.dir), ackMcpNotice(this.dir)), // the sheet said servers are shared: no notice after it
     });
     if (!result.ok) {
       this.error = result.message;
@@ -372,7 +372,6 @@ export class MacCloudAgent {
       return { ok: false, message: result.message };
     }
     await this.pushes.approved(refs, result.stored);
-    ackMcpNotice(this.dir); // the sheet said servers are shared, and approval pushed them
     updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir), connectorNote && void this.rows(); // a connector key: follow revokes now
     this.changed(); // approved: `deploy` goes on now, not after the sign-ins
     const signedIn = await this.mcp.signInAll(pushIds); // one browser round trip after another; each can be skipped
@@ -437,7 +436,7 @@ export class MacCloudAgent {
       .map((id) => {
         const { key, project } = local.get(id) ?? pushedItemName(id); // still listed, and revocable, after the local copy is deleted
         const version = pushed[id]!.version;
-        const signed = this.client?.state.log.some((e) => e.kind === 'revoke-secret' && (e.target as { secret: string }).secret === id);
+        const signed = this.client?.state.log.some((e) => e.kind === 'revoke-secret' && (e.target as { secret: string }).secret === id && (e.target as { version: number }).version >= version); // an older version's is over
         return { id, key, project, version, revoke: signed ? this.revokeState(id, version) : null, cloudOnly: pushed[id]!.cloudOnly === true };
       })
       .filter((r) => !(pushed[r.id]!.unshared && (r.revoke === 'revoked-on-host' || r.revoke === 'not-recorded'))) // gone: taken back here, or removed on the phone (§23)

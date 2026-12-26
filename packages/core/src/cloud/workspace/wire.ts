@@ -66,8 +66,16 @@ import type { CloudHarnessId } from '../harnesses.js';
  *
  * 6 (C5, §25.9): a workspace journals a `note` for the Mac and takes a `setup`
  * operation. An older host refuses the event and asks for it again for ever.
+ *
+ * 7 (SL2, §22): a Claude launch needs the person's subscription sign-in, and the
+ * workspace reports one the vendor refused. An older host would release an API
+ * key in its place and drop the report.
+ *
+ * 8 (SL3, §22): a Codex launch carries an `auth.json` the workspace writes to
+ * its tmpfs, and the host replaces it in running workspaces. An older
+ * workspace would leave it in the agent's environment.
  */
-export const STACK_PROTOCOL = 6;
+export const STACK_PROTOCOL = 8;
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
 export const GITHUB_HOSTS = ['github.com', 'api.github.com'] as const;
 /**
@@ -183,6 +191,9 @@ export type WorkspaceToHost =
   | { type: 'op-result'; opId: string; state: string; outcome?: Record<string, unknown> }
   | { type: 'op-status'; id: string; results: { opId: string; owner: string; state: string; outcome?: Record<string, unknown> }[] }
   | { type: 'launch-ended'; launchId: string }
+  /** SL2 (§22.3): the vendor refused the sign-in this launch carried. The host asks the person to sign in again. */
+  | { type: 'sign-in-rejected'; launchId: string }
+  | { type: 'launches-killed'; id: string }
   | { type: 'reply'; id: string; body: Record<string, unknown> };
 
 /** Cloud host → workspace. */
@@ -195,8 +206,11 @@ export type HostToWorkspace =
   | { type: 'replay'; wgen: string; afterSeq: number }
   /** F2: the person's devices, as signed log entries. The workspace checks them itself (device-trust.ts). */
   | { type: 'devices'; bootstrap: string[]; entries: LogEntry[] }
+  /** SL3 (§22.3): write Codex's `auth.json` (renewed by the host), or with null delete it (revoked, rejected). */
+  | { type: 'sign-in-file'; auth: string | null }
   /** Revoke reached this machine: end every agent process now (§6.3, S2 check 14). */
-  | { type: 'kill-launches'; reason: string }
+  /** `id`: the workspace answers `launches-killed` with it, so the host knows the kill ran. */
+  | { type: 'kill-launches'; reason: string; id?: string }
   | { type: 'read'; id: string; what: 'row' | 'transcript' | 'freeze' | 'archive-page'; chatId?: string; before?: number; offset?: number }
   | { type: 'error'; message: string };
 

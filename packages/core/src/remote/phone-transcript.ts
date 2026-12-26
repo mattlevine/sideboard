@@ -94,8 +94,10 @@ export function listPhoneMessages(thread: Thread): PhoneTranscriptMessage[] {
     const visible = [phoneVisibleText(message.role, message.text), names.length ? names.join(', ') : '']
       .filter(Boolean)
       .join('\n');
-    const text =
+    const cut =
       message.role === 'agent' ? phoneArtifactText(visible, message.parts, MESSAGE_LIMIT) : clip(visible, MESSAGE_LIMIT);
+    // Added after the cut, so a long message cannot lose it.
+    const text = message.cardContext ? [cut, '_App card added context_'].filter(Boolean).join('\n') : cut;
     const apps = message.role === 'agent' ? phoneMcpApps(thread.agent, message.parts, phoneMcpProjectDirs(thread)) : [];
     const images =
       message.role === 'agent' ? toolImagePaths(message.parts, thread.worktreePath, message.text) : [];

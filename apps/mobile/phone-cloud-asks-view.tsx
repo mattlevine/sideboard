@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { consentScopeText, consentVerificationText } from '../../packages/core/src/cloud/client/assistants';
-import { AppState, Pressable, Text, View } from 'react-native';
+import { AppState, Linking, Pressable, Text, View } from 'react-native';
 import type { CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
 import { closePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, openPhoneCloudSession } from './phone-cloud';
 import { PhoneAskFeed, phoneAskRows } from './phone-cloud-asks';
@@ -28,7 +28,7 @@ function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
     feed = new PhoneAskFeed(() => openPhoneCloudSession(relayUrl, sessionTokens));
     feed.subscribe((asks) => {
       const a = feed?.assistants();
-      for (const count of counters) count(asks.length + (a?.consents.length ?? 0) + (a?.writes.length ?? 0));
+      for (const count of counters) count(asks.length + (feed?.signIns().length ?? 0) + (a?.consents.length ?? 0) + (a?.writes.length ?? 0));
     });
     if (AppState.currentState !== 'background') void feed.start();
   }
@@ -73,7 +73,7 @@ export function usePhoneCloudAsks(relayUrl: string, sessionTokens: string[]): { 
 
 /** How many asks are open (for "Nothing needs you"), from whichever feed is running. */
 export function usePhoneCloudAskCount(): number {
-  const total = () => (feed ? feed.current().length + feed.assistants().consents.length + feed.assistants().writes.length : 0);
+  const total = () => (feed ? feed.current().length + feed.signIns().length + feed.assistants().consents.length + feed.assistants().writes.length : 0);
   const [count, setCount] = useState(total);
   useEffect(() => {
     setCount(total());
@@ -94,7 +94,8 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens }: { relayUrl: string; 
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<Record<string, string>>({});
   const assistants = current?.assistants() ?? { consents: [], writes: [] };
-  if (asks.length === 0 && assistants.consents.length === 0 && assistants.writes.length === 0) return null;
+  const signIns = current?.signIns() ?? [];
+  if (asks.length === 0 && signIns.length === 0 && assistants.consents.length === 0 && assistants.writes.length === 0) return null;
   const run = (askId: string, p: Promise<{ ok: boolean; message: string }>) => {
     setBusy(askId);
     void p
@@ -115,6 +116,24 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens }: { relayUrl: string; 
   };
   return (
     <View>
+      {signIns.map((ask) => (
+        <View key={ask.askId} style={styles.row}>
+          <View style={styles.rowMain}>
+            <Text style={styles.rowTitle}>{ask.title}</Text>
+            <Text style={styles.hint}>{ask.detail}</Text>
+            {ask.code ? (
+              <Text selectable style={styles.rowTitle}>
+                {ask.code}
+              </Text>
+            ) : null}
+            {ask.url ? (
+              <Pressable accessibilityRole="link" style={styles.option} onPress={() => void Linking.openURL(ask.url!)}>
+                <Text style={styles.optionLabel}>Open the page</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ))}
       {phoneAskRows(asks).map((row) => (
         <View key={row.askId} style={styles.row}>
           <View style={styles.rowMain}>

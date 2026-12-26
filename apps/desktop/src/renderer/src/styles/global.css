@@ -3935,6 +3935,12 @@ mark.chat-search-hit.chat-search-current {
   background: var(--bg);
 }
 
+/* Under a card whose message the chat could not take. */
+.mcp-app-not-sent {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
 .turn-tool-tail {
   margin: 0;
   width: 100%;
@@ -6092,6 +6098,12 @@ button.chat-earlier-toggle:hover {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+
+.msg-card-context {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 .msg.user .msg-body-md {

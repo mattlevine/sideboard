@@ -1,4 +1,6 @@
 import { answerCard } from './client-flows.js';
+import { openSignInAsks } from './sign-in.js';
+import type { CloudSignInAsk } from '../sign-in.js';
 import type { CloudClient } from './cloud-client.js';
 
 /**
@@ -57,8 +59,8 @@ export function openNotices(client: CloudClient | null): CloudNotice[] {
 }
 
 /** What Needs you shows from the host's cards: the asks to answer and the notices to read. */
-export function openCloudCards(client: CloudClient | null): { asks: CloudMcpAsk[]; notices: CloudNotice[] } {
-  return { asks: openMcpAsks(client), notices: openNotices(client) };
+export function openCloudCards(client: CloudClient | null): { asks: CloudMcpAsk[]; notices: CloudNotice[]; signIns: CloudSignInAsk[] } {
+  return { asks: openMcpAsks(client), notices: openNotices(client), signIns: openSignInAsks(client) };
 }
 
 /** Sign and send the person's answer. */
@@ -75,10 +77,10 @@ export async function answerMcpAsk(client: CloudClient | null, askId: string, de
   }
 }
 
-/** Every open card of this boot a person answers here (S3's mcp-write, S3b's consent, merge and archive). */
+/** Every open card of this boot a person answers here (S3's mcp-write, S3b's consent, merge and archive), and the sign-ins asked for. */
 const key = (client: CloudClient) =>
   client.state.cards
-    .filter((c) => !c.resolvedBy && c.boot === client.boot && ['mcp-write', 'connector-consent', 'merge', 'archive'].includes(c.kind))
+    .filter((c) => !c.resolvedBy && c.boot === client.boot && ['mcp-write', 'connector-consent', 'merge', 'archive', 'sign-in'].includes(c.kind))
     .map((c) => c.askId)
     .join(',');
 

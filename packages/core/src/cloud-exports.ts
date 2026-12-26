@@ -17,6 +17,8 @@ export type { McpShare, McpShareView } from './cloud/mac-mcp-share.js';
 export { cloudStackView } from './cloud/mac-agent.js';
 export type { CloudCandidate, CloudMirrorView, CloudStackView, MacCloudStatus } from './cloud/mac-agent.js';
 export type { CloudMcpAsk, CloudNotice } from './cloud/client/mcp-asks.js';
+export type { CloudSignIns } from './cloud/client/sign-in.js';
+export { isSignInService, signInItemId, type CloudSignInAsk, type CloudSignInView, type SignInService } from './cloud/sign-in.js';
 export type { CloudMcpPolicyChange, CloudMcpPolicyView, McpToolList, McpToolMark, McpWriteMode } from './cloud/mcp-item.js';
 export type { PolicyConfirmation } from './cloud/mcp-policy-widen.js';
 export { setPhoneCloudEnroller } from './remote/phone-cloud.js';

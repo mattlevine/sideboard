@@ -19,6 +19,22 @@ describe('listPhoneMessages', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
+  it.each([3990, 8000])('keeps the card context note on a %i character message', (length) => {
+    const thread = createEmptyThread({
+      title: 'Phone',
+      sourceType: 'branch',
+      sourceRef: 'main',
+      branchName: 'thread/phone',
+      worktreePath: join(dataDir, 'wt'),
+      repoPath: join(dataDir, 'repo'),
+      agent: 'claude',
+    });
+    const messages = [{ role: 'user' as const, text: 'x'.repeat(length), cardContext: true as const, ts: thread.createdAt }];
+    const [row] = listPhoneMessages({ ...thread, messages });
+    expect(row!.text.endsWith('\n_App card added context_')).toBe(true);
+    expect(row!.text).toContain('x'.repeat(3900));
+  });
+
   it('keeps the in-progress reply ahead of queued prompts', () => {
     const thread = createEmptyThread({
       title: 'Phone',

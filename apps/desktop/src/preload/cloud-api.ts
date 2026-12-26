@@ -9,7 +9,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
   return () => void ipcRenderer.removeListener(channel, handler);
 }
 
-type CloudKeys = 'listRemoteCloudHosts' | 'readCloudShown' | 'getCloudStatus' | 'onCloudChanged' | 'listCloudCandidates' | 'approveCloudHost' | 'createCloudWorkspace' | 'confirmCloudOnly' | 'answerCloudMcpAsk' | 'getCloudMcpPolicy' | 'setCloudMcpPolicy' | 'shareCloudMcp' | 'skipCloudMcpSignIn' | 'ackCloudMcpNotice' | 'listCloudRows' | 'answerCloudAsk' | 'decideCloudQueued' | 'previewCloudNote' | 'decideCloudNote' | 'runCloudSetup' | 'lockMyCloud' | 'listCloudClients' | 'removeCloudClient' | 'listCloudSecrets' | 'revokeCloudSecret' | 'getCloudStack' | 'getCloudAssistants' | 'setCloudAssistants' | 'revokeCloudAssistant' | 'getCloudGithubApp' | 'createCloudGithubApp' | 'removeCloudGithubApp' | 'getCloudMirror' | 'setCloudMirror';
+type CloudKeys = 'listRemoteCloudHosts' | 'readCloudShown' | 'getCloudStatus' | 'onCloudChanged' | 'listCloudCandidates' | 'approveCloudHost' | 'createCloudWorkspace' | 'confirmCloudOnly' | 'answerCloudMcpAsk' | 'getCloudMcpPolicy' | 'setCloudMcpPolicy' | 'shareCloudMcp' | 'skipCloudMcpSignIn' | 'ackCloudMcpNotice' | 'listCloudRows' | 'answerCloudAsk' | 'decideCloudQueued' | 'previewCloudNote' | 'decideCloudNote' | 'runCloudSetup' | 'lockMyCloud' | 'listCloudClients' | 'removeCloudClient' | 'listCloudSecrets' | 'revokeCloudSecret' | 'getCloudRevokeNote' | 'getCloudStack' | 'getCloudAssistants' | 'setCloudAssistants' | 'revokeCloudAssistant' | 'getCloudGithubApp' | 'createCloudGithubApp' | 'removeCloudGithubApp' | 'getCloudMirror' | 'setCloudMirror' | 'getCloudSignIns' | 'addCloudClaudeSignIn' | 'addCloudCodexSignIn' | 'cancelCloudCodexSignIn' | 'addCloudCodexDeviceCode' | 'revokeCloudSignIn';
 
 export const cloudApi: Pick<IpcApi, CloudKeys> = {
   listRemoteCloudHosts: () => ipcRenderer.invoke('listRemoteCloudHosts'),
@@ -20,6 +20,12 @@ export const cloudApi: Pick<IpcApi, CloudKeys> = {
   createCloudWorkspace: (input) => ipcRenderer.invoke('createCloudWorkspace', input),
   confirmCloudOnly: (ids) => ipcRenderer.invoke('confirmCloudOnly', ids),
   answerCloudMcpAsk: (askId, decision) => ipcRenderer.invoke('answerCloudMcpAsk', askId, decision),
+  getCloudSignIns: () => ipcRenderer.invoke('getCloudSignIns'),
+  addCloudClaudeSignIn: (token) => ipcRenderer.invoke('addCloudClaudeSignIn', token),
+  addCloudCodexSignIn: () => ipcRenderer.invoke('addCloudCodexSignIn'),
+  cancelCloudCodexSignIn: () => ipcRenderer.invoke('cancelCloudCodexSignIn'),
+  addCloudCodexDeviceCode: () => ipcRenderer.invoke('addCloudCodexDeviceCode'),
+  revokeCloudSignIn: (service, version) => ipcRenderer.invoke('revokeCloudSignIn', service, version),
   getCloudGithubApp: () => ipcRenderer.invoke('getCloudGithubApp'),
   createCloudGithubApp: (owner) => ipcRenderer.invoke('createCloudGithubApp', owner),
   removeCloudGithubApp: (owner) => ipcRenderer.invoke('removeCloudGithubApp', owner),
@@ -40,6 +46,7 @@ export const cloudApi: Pick<IpcApi, CloudKeys> = {
   removeCloudClient: (publicKey) => ipcRenderer.invoke('removeCloudClient', publicKey),
   listCloudSecrets: () => ipcRenderer.invoke('listCloudSecrets'),
   revokeCloudSecret: (id, version) => ipcRenderer.invoke('revokeCloudSecret', id, version),
+  getCloudRevokeNote: (id, version) => ipcRenderer.invoke('getCloudRevokeNote', id, version),
   getCloudStack: () => ipcRenderer.invoke('getCloudStack'),
   getCloudMirror: () => ipcRenderer.invoke('getCloudMirror'),
   setCloudMirror: (change) => ipcRenderer.invoke('setCloudMirror', change),

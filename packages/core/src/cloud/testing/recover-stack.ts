@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { FAKE_SETUP_TOKEN } from '../../mirror/testing/fake-model-server.js';
 import { workspaceOp } from '../client/client-flows.js';
 import { CloudClient } from '../client/cloud-client.js';
 import { openNodeSocket } from '../client/node-socket.js';
@@ -66,6 +67,9 @@ export async function lostHost(stack: CliStack, opts: { beforeLoss?: (agent: Mac
   if (!(await deployed).approved) throw new Error('deploy not approved');
   await until(() => stack.hosts.at(-1)?.pool?.ready === true, 10_000, 'pool ready');
   await settle(stack, agent);
+  // A cloud Claude turn needs the subscription sign-in (§22.8 D4).
+  const signedIn = await agent.signIn.addClaude(FAKE_SETUP_TOKEN);
+  if (!signedIn.ok) throw new Error(`sign in: ${signedIn.message}`);
   const made = await agent.createWorkspace(spec, { prompt: 'do the work' });
   if (!made.ok) throw new Error(made.reason);
   const workspaceId = made.workspaceId;

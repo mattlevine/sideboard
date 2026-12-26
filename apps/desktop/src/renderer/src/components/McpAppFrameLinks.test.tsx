@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { ARM_MS } from '@sideboard/mcp-ui';
+import { ARM_MS, CARD_MESSAGE_NOT_SENT } from '@sideboard/mcp-ui';
 import { FrameConfirmDialog } from './FrameConfirmDialog';
 import { McpAppFrame } from './McpAppFrame';
 
@@ -136,12 +136,21 @@ describe('an MCP app card asking to open a link', () => {
     await act(async () => button('Send').click());
     expect(sendMcpAppMessage.mock.calls).toEqual([['chat-1', 'and this']]);
 
+    // The chat cannot take it: the card is told, and so is the person.
+    expect(document.querySelector('.mcp-app-not-sent')).toBeNull();
+    sendMcpAppMessage.mockRejectedValueOnce(new Error('Not sent.'));
+    await post(message(5, 'busy'), true);
+    await act(async () => void vi.advanceTimersByTime(ARM_MS));
+    await act(async () => button('Send').click());
+    expect(document.querySelector('.mcp-app-not-sent')?.textContent).toBe(CARD_MESSAGE_NOT_SENT);
+    expect(replies).toContainEqual(expect.objectContaining({ id: 5, error: expect.anything() }));
+
     // The card goes (the person opened another chat) with its question on screen.
     await post({ type: 'prompt', payload: { prompt: 'left behind' } }, true);
     expect(dialog()).not.toBeNull();
     await act(async () => root!.render(createElement(Fragment, null, null, createElement(FrameConfirmDialog))));
     expect(dialog()).toBeNull();
-    expect(sendMcpAppMessage).toHaveBeenCalledTimes(1);
+    expect(sendMcpAppMessage).toHaveBeenCalledTimes(2);
     delete (document as { activeElement?: unknown }).activeElement;
   });
 });
