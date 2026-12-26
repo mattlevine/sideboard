@@ -11,7 +11,7 @@ import { fitMcpAppHeight } from '../../packages/core/src/mcp-ui/app-height';
 import { styles } from './styles';
 import { externalLinkHref, frameAsker, shownMessageText } from '../../packages/core/src/mcp-ui/frame-confirm';
 import { PhoneFrameConfirm, phoneAsks } from './phone-frame-confirm';
-import { phoneMcpShellHtml, phoneMcpShellSource, type PhoneMcpView } from './phone-mcp-shell';
+import { phoneMcpShellHtml, phoneMcpShellMayLoad, phoneMcpShellSource, type PhoneMcpView } from './phone-mcp-shell';
 
 export type PhoneMcpAppRef = { id: string; tool: string };
 
@@ -131,7 +131,11 @@ function PhoneMcpApp({
     <View style={[styles.mcpCard, { height }]}>
       <WebView
         ref={webRef}
+        // '*' so every URL reaches the check below; an unlisted one would be opened for us.
         originWhitelist={['*']}
+        onShouldStartLoadWithRequest={({ url }) => phoneMcpShellMayLoad(url)}
+        // Android: a new window then goes through the same check.
+        setSupportMultipleWindows={false}
         source={source}
         scrollEnabled={false}
         onMessage={(event) => {
