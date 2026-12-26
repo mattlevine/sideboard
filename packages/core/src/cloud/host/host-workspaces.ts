@@ -354,8 +354,7 @@ export class HostWorkspaces {
   private issueLease(conn: ControlConnection): void {
     const host = this.host;
     if (host.locked) return;
-    // A held host has not been attested since it booted: no lease until it serves (§2.7).
-    // Nor while a revoke or Lock kill is unconfirmed (§6.3): a lease would let what was revoked run on.
+    // No lease until a held host is attested and serves (§2.7), nor while a revoke or Lock kill is unconfirmed (§6.3).
     if (host.hostState !== 'serving' || host.machines.byWorkspace(conn.machine.workspaceId)?.killOwed || (this.deps.mayRenewLease && !this.deps.mayRenewLease(conn.machine.machineId))) {
       host.audit('lease-withheld', { machine: conn.machine.machineId });
       return;
