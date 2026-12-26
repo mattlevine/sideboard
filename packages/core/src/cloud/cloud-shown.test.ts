@@ -124,8 +124,12 @@ describe('what a cloud chat shows', { timeout: 60_000 }, () => {
     const show = (id: string, chars: number) => agent.call('present_artifact', { title: id, type: 'markdown', content: 'd'.repeat(chars), artifact_id: id });
     expect(await show('huge', 200_000)).toMatchObject({ isError: true, text: expect.stringContaining('Nothing was shown') });
     expect(await show('first', 90_000)).toMatchObject({ isError: false });
-    // The turn's documents and notes share the page: a second one that no longer fits is refused.
+    // Only the latest revision counts.
+    expect(await show('first', 90_000)).toMatchObject({ isError: false });
+    // The turn's documents share the page: a second one that no longer fits is refused.
     expect(await show('second', 90_000)).toMatchObject({ isError: true, text: expect.stringContaining('already used') });
+    // Notes have their own share, so a full page of documents never blocks one.
+    expect(await agent.call('notify_orchestrator', { message: 'n'.repeat(1500), reason: 'blocked' })).toMatchObject({ isError: false });
     expect((await row('c')).docs).toEqual([{ id: rowDocId('artifact:first'), kind: 'artifact' }]);
     expect(cloudDocsIn(await page('c')).map((d) => [d.title, d.content.length])).toEqual([['first', 90_000]]);
     agent.finish();
@@ -134,6 +138,21 @@ describe('what a cloud chat shows', { timeout: 60_000 }, () => {
     const next = await turn('c');
     expect(await next.call('present_artifact', { title: 'second', type: 'markdown', content: 'd'.repeat(90_000) })).toMatchObject({ isError: false });
     next.finish();
+  });
+
+  it('keeps notes to their own share, and counts every piece of a log', async () => {
+    const { turn } = await setup();
+    const agent = await turn('c');
+    const note = (i: number) => agent.call('notify_orchestrator', { message: `${i}`.padEnd(1500, 'n') });
+    const sent: boolean[] = [];
+    for (let i = 0; i < 8; i++) sent.push(!(await note(i)).isError);
+    expect(sent.indexOf(false)).toBeGreaterThanOrEqual(3);
+    expect(await note(9)).toMatchObject({ isError: true, text: expect.stringContaining('Nothing was sent') });
+    const chunk = (c: string) => agent.call('present_artifact', { title: 'Log', type: 'log', content: c.repeat(60_000), artifact_id: 'log' });
+    expect(await chunk('a')).toMatchObject({ isError: false });
+    expect(await chunk('b')).toMatchObject({ isError: false });
+    expect(await chunk('c')).toMatchObject({ isError: true, text: expect.stringContaining('already used') });
+    agent.finish();
   });
 
   it('tells the Lead the newest three notes, read from the chat', async () => {

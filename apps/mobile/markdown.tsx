@@ -244,6 +244,7 @@ function markdownRules(
   onLongPress: () => void,
   findPaint: FindPaint,
   remoteImages: boolean,
+  diagrams: boolean,
 ): RenderRules {
   return {
     ...markdownBlockRules(),
@@ -269,7 +270,7 @@ function markdownRules(
           </FileChip>
         );
       }
-      if (language === 'mermaid') {
+      if (language === 'mermaid' && diagrams) {
         if (streaming) {
           const preview = content.length > 100 ? `${content.slice(0, 100)}…` : content;
           return (
@@ -387,6 +388,7 @@ export function MarkdownText({
   streaming = false,
   chatId = '',
   remoteImages = true,
+  diagrams = true,
   onChatLink,
   onFileLink,
   onLocalImage,
@@ -403,6 +405,8 @@ export function MarkdownText({
   chatId?: string;
   /** A cloud document passes false: fetching an image tells its host who opened it. */
   remoteImages?: boolean;
+  /** A cloud document passes false: a diagram can load what it names, so it is shown as source. */
+  diagrams?: boolean;
   onChatLink?: (chatId: string) => void;
   /** Backtick paths and workspace images open on this phone. */
   onFileLink?: (link: FilePathLink) => void;
@@ -467,8 +471,9 @@ export function MarkdownText({
         longPress,
         { query: findQuery, currentLocal: findLocal, occur: findOccur.current },
         remoteImages,
+        diagrams,
       ),
-    [streaming, chatId, remoteImages, findQuery, findLocal, longPress],
+    [streaming, chatId, remoteImages, diagrams, findQuery, findLocal, longPress],
   );
   const body = preparePhoneMarkdown(source);
   if (!body.trim()) return null;

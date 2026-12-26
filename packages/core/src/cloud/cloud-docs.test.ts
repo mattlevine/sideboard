@@ -73,26 +73,6 @@ describe('cloud documents', () => {
   });
 });
 
-describe('a diagram in a cloud document', () => {
-  const md = (chart: string) => docMarkdown(cloudDocOf('present_artifact', { title: 't', type: 'markdown', content: `Before\n\n\`\`\`mermaid\n${chart}\n\`\`\`\n` })!);
-
-  it('is drawn when nothing in it can fetch', () => {
-    expect(md('flowchart LR\n  A[One<br/>line] --> B')).toContain('```mermaid');
-  });
-
-  it('is shown as its source when it could load something from elsewhere', () => {
-    for (const chart of [
-      'flowchart LR\n  A["<img src=\'https://example.com/x.png\'>"]',
-      'flowchart LR\n  A@{ img: "https://example.com/x.png" }',
-      'flowchart LR\n  A\n  style A background:url(//example.com/x.png)',
-      'flowchart LR\n  A["`![x](https://example.com/x.png)`"]',
-      'flowchart LR\n  A["#60;img src=x#62;"]',
-    ]) {
-      expect(md(chart)).toContain(`\`\`\`text\n${chart}`);
-    }
-  });
-});
-
 describe('cloud rows for what was shown', () => {
   const rows: Record<string, CloudRow> = {};
   const entry = (n: number, body: Record<string, unknown>) => ({ id: `e${n}`, at: n, kind: 'row', body: { workspace: 'w', chatId: 'c', ...body } }) as unknown as Parameters<typeof applyWorkspaceEntry>[1];

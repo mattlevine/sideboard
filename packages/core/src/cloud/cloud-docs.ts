@@ -130,11 +130,39 @@ type Messages = ReadonlyArray<{ parts?: MessagePart[] | undefined }>;
 const toolParts = (messages: Messages) => messages.flatMap((m) => (m.parts ?? []).flatMap((p) => (p.type === 'tool' && p.status !== 'error' ? [p] : [])));
 
 /** As the Mac's own log pane adds a chunk (lib/artifacts.ts). */
-function appended(prev: string, next: string): string {
+export function appended(prev: string, next: string): string {
   if (next.startsWith(prev)) return next;
   const chunk = next.replace(/^\n+/, '');
   if (!chunk || prev.endsWith(chunk)) return prev;
   return `${prev.endsWith('\n') ? prev : `${prev}\n`}${chunk}`;
+}
+
+/**
+ * Which of a turn's calls a device still shows: each document's latest
+ * revision, with what was appended to it, and each note once. A replaced
+ * revision is `superseded`: nothing reads it.
+ */
+export function shownParts(parts: ReadonlyArray<MessagePart>): { live: Map<MessagePart, 'doc' | 'note'>; superseded: Set<MessagePart> } {
+  const chains = new Map<string, { kind: 'doc' | 'note'; content: string; parts: MessagePart[] }>();
+  const superseded = new Set<MessagePart>();
+  for (const part of parts) {
+    if (part.type !== 'tool' || part.status === 'error') continue;
+    const doc = cloudDocOf(part.name, part.input, part.result);
+    const note = doc ? null : cloudNoteOf(part.name, part.input);
+    const key = doc ? doc.id : note ? `note:${note.id}` : null;
+    if (!key) continue;
+    const prev = chains.get(key);
+    const content = doc?.content ?? '';
+    // An append that resends all of it replaces what came before, as `appended` reads it.
+    if (prev && doc?.append && !content.startsWith(prev.content)) {
+      prev.parts.push(part);
+      prev.content = appended(prev.content, content);
+      continue;
+    }
+    for (const old of prev?.parts ?? []) superseded.add(old);
+    chains.set(key, { kind: doc ? 'doc' : 'note', content, parts: [part] });
+  }
+  return { live: new Map([...chains.values()].flatMap((c) => c.parts.map((p) => [p, c.kind] as const))), superseded };
 }
 
 /** Every document in these messages, one per id: replaced, or added to by an append. */
@@ -169,31 +197,9 @@ export function staticDocPage(content: string): string {
   return `<meta http-equiv="Content-Security-Policy" content="${STATIC_CSP}"><meta name="viewport" content="width=device-width, initial-scale=1">\n${content}`;
 }
 
-/**
- * What could make a diagram fetch: a tag other than a line break, a style's
- * `url()`, a markdown or shape image, a `//` address, or an escape hiding one.
- */
-const FETCHES = /<(?!br\s*\/?>)[a-z!/]|url\s*\(|!\[|\bimg\s*:|\/\/|&#|#x?[0-9a-z]+;|\\/i;
-const DIAGRAM = /^([\s>]*(?:`{3,}|~{3,})\s*)mermaid\b/i;
-
-/** A diagram that could fetch is shown as its source: a cloud document loads nothing from elsewhere. */
-function quietDiagrams(markdown: string): string {
-  const lines = markdown.split('\n');
-  return lines
-    .map((line, i) => {
-      const open = DIAGRAM.exec(line);
-      if (!open) return line;
-      const fence = /(`{3,}|~{3,})/.exec(line)![1]!;
-      const end = lines.findIndex((l, j) => j > i && l.replace(/^[\s>]*/, '').startsWith(fence));
-      const body = lines.slice(i + 1, end < 0 ? lines.length : end).join('\n');
-      return FETCHES.test(body) ? line.replace(DIAGRAM, '$1text') : line;
-    })
-    .join('\n');
-}
-
 /** React, and anything else that is only source, as a fenced block. */
 export function docMarkdown(doc: CloudDoc): string {
-  if (doc.type === 'markdown') return quietDiagrams(doc.content);
+  if (doc.type === 'markdown') return doc.content;
   const fence = '`'.repeat(Math.max(3, ...[...doc.content.matchAll(/`+/g)].map((m) => m[0].length + 1)));
   return `${fence}${doc.type === 'react' ? 'tsx' : ''}\n${doc.content}\n${fence}`;
 }

@@ -57,7 +57,7 @@ export type CloudToolsContext = TurnAskContext & {
   /** Journal what the person is shown, for the Mac and the phone. */
   show(shown: CloudShown): void;
   /** This turn's share of a page for documents and notes (show-tools.ts). */
-  take: CloudShowContext['take'];
+  budget: CloudShowContext['budget'];
   /** C5: the repo's run scripts by side, as the checkout has them now. */
   scripts(): Promise<CloudScripts>;
   /** C5: leave a run script for the Mac; resolves with what to tell the agent. */

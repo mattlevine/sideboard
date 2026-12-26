@@ -12,7 +12,7 @@ import { withClaudeControl } from './claude-control.js';
 import { cloudDirective, cloudToolServer, type CloudToolsContext } from './cloud-tools.js';
 import type { CloudScripts } from './script-sides.js';
 import { cloudCanUseTool } from './turn-asks.js';
-import type { CloudShown } from './show-tools.js';
+import type { CloudShown, ShowBudget } from './show-tools.js';
 
 /**
  * What one launch of a cloud agent gets to reach its person
@@ -66,8 +66,8 @@ async function body(req: IncomingMessage): Promise<unknown> {
 export class CloudTurnTools implements TurnTools {
   private readonly launches = new Map<string, CloudToolsContext>();
   private server: Promise<{ server: Server; url: string }> | null = null;
-  /** Bytes of documents and notes each chat's running turn has shown, over all its launches. */
-  private readonly shown = new Map<string, number>();
+  /** What each chat's running turn has shown, over all its launches. */
+  private readonly shown = new Map<string, ShowBudget>();
 
   turnEnded(chatId: string): void {
     this.shown.delete(chatId);
@@ -132,12 +132,7 @@ export class CloudTurnTools implements TurnTools {
       },
       buildsInThisTurn: !codex,
       show: (shown) => this.deps.show(chatId, shown),
-      take: (bytes, max) => {
-        const used = this.shown.get(chatId) ?? 0;
-        if (used + bytes > max) return { ok: false, used };
-        this.shown.set(chatId, used + bytes);
-        return { ok: true, used: used + bytes };
-      },
+      budget: () => this.shown.get(chatId) ?? this.shown.set(chatId, new Map()).get(chatId)!,
       scripts: () => this.deps.scripts(),
       leaveNote: (script, reason) => this.deps.leaveNote(chatId, script, reason),
     };

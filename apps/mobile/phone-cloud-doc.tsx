@@ -26,7 +26,7 @@ export function CloudDocSheet({ doc, onClose }: { doc: CloudDoc; onClose: () => 
           <WebView originWhitelist={['*']} source={{ html: staticDocPage(doc.content) }} javaScriptEnabled={false} onShouldStartLoadWithRequest={(request) => request.url === 'about:blank'} style={local.web} />
         ) : (
           <ScrollView contentContainerStyle={local.body}>
-            <MarkdownText text={docMarkdown(doc)} remoteImages={false} />
+            <MarkdownText text={docMarkdown(doc)} remoteImages={false} diagrams={false} />
           </ScrollView>
         )}
       </View>

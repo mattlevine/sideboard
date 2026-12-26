@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { CloudRow, MacCloudStatus } from '@sideboard-ai/core';
 import { rowDocId } from '@sideboard/cloud-docs';
 import { CloudDocModal } from './CloudDocModal';
+import { MarkdownMessage } from './MarkdownMessage';
 import { NeedsYouCloudRows } from './NeedsYouCloudRows';
 import { CloudShownList } from './NeedsYouCloudShown';
 
@@ -31,6 +32,18 @@ describe('what a cloud chat presented, on the Mac', () => {
     const html = renderToStaticMarkup(createElement(CloudDocModal, { doc, onClose: () => {} }));
     expect(html).not.toContain('<img');
     expect(html).toContain('Remote image not loaded: tracker');
+  });
+
+  it('draws no diagram in a cloud document, however its fence is written', () => {
+    const chart = 'flowchart LR\n  A@{ "img": "https:example.com/x.png" }';
+    for (const content of [`\`\`\`mermaid\n${chart}\n\`\`\``, `\`\`\`&#109;ermaid\n${chart}\n\`\`\``, `- \`\`\`mermaid\n  ${chart.replace('\n', '\n  ')}\n  \`\`\``]) {
+      const doc = { id: 'artifact:r', kind: 'artifact' as const, title: 'Report', type: 'markdown' as const, content };
+      // The same markdown is a diagram elsewhere, so this is the flag and not the parser.
+      expect(renderToStaticMarkup(createElement(MarkdownMessage, { text: content }))).toContain('md-mermaid');
+      const html = renderToStaticMarkup(createElement(CloudDocModal, { doc, onClose: () => {} }));
+      expect(html).not.toContain('md-mermaid');
+      expect(html).toContain('flowchart');
+    }
   });
 
   it('shows cloud HTML in a frame that runs no script and loads nothing', () => {

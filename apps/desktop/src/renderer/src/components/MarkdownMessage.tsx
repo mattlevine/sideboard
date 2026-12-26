@@ -50,6 +50,8 @@ interface Props {
   expandImages?: boolean;
   /** Documents (a file or artifact) pass false: fetching an image tells its host who opened it. */
   remoteImages?: boolean;
+  /** A cloud document passes false: a diagram can load what it names, so it is shown as source. */
+  diagrams?: boolean;
 }
 
 type MarkdownHandlers = {
@@ -120,6 +122,7 @@ function MarkdownMessageInner({
   isStreaming = false,
   expandImages = true,
   remoteImages = true,
+  diagrams = true,
 }: Props) {
   const handlersRef = useRef<MarkdownHandlers>(null!);
   handlersRef.current = {
@@ -278,7 +281,7 @@ function MarkdownMessageInner({
           const codeProps = (firstChild as { props: { className?: string; children?: ReactNode } })
             .props;
           const language = getCodeLanguage(codeProps.className);
-          if (language === 'mermaid') {
+          if (language === 'mermaid' && diagrams) {
             const chart = getTextContent(codeProps.children).replace(/\n$/, '');
             if (isStreaming) {
               return (
@@ -345,7 +348,7 @@ function MarkdownMessageInner({
         );
       },
     };
-  }, [expandImages, isStreaming, remoteImages, threadId, worktreePath]);
+  }, [diagrams, expandImages, isStreaming, remoteImages, threadId, worktreePath]);
 
   return (
     <div className={className ?? 'md'}>
