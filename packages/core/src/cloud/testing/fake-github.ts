@@ -43,6 +43,15 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
     git(seed, 'push', '-q', bare(repo), 'main');
   }
 
+  const quiet = (run: () => unknown): boolean => {
+    try {
+      run();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const ownerOf = (repo: string) => repo.split('/')[0]!;
   const accounts = new Set([...repoNames.map(ownerOf), ...(opts.organizations ?? [])]);
   const apps = new Map<string, FakeApp>();
@@ -278,6 +287,13 @@ export async function startFakeGithub(repoNames: string[] = ['owner/repo', 'owne
         return send(res, 201, view(openPr({ repo, head, base, title })));
       }
       let p: RegExpExecArray | null;
+      if ((p = /^\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(tail)) && req.method === 'GET') {
+        const [, from, to] = p as unknown as [string, string, string];
+        const known = (c: string) => quiet(() => git(bare(repo), 'cat-file', '-e', `${c}^{commit}`));
+        if (!known(from) || !known(to)) return send(res, 404, { message: 'Not Found' });
+        const behind = (x: string, y: string) => quiet(() => git(bare(repo), 'merge-base', '--is-ancestor', x, y));
+        return send(res, 200, { status: from === to ? 'identical' : behind(from, to) ? 'ahead' : behind(to, from) ? 'behind' : 'diverged' });
+      }
       if ((p = /^\/pulls\/(\d+)(\/merge)?$/.exec(tail))) {
         const pr = prs.find((x) => x.repo === repo && x.number === Number(p![1]));
         if (!pr) return send(res, 404, { message: 'Not Found' });

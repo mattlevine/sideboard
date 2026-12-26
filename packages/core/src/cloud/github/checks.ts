@@ -46,6 +46,17 @@ export async function readPull(at: RepoAccess, which: { pr: number | null; prNod
   return { number, title: String(p.title ?? ''), state: String(p.state ?? ''), merged: p.merged === true, base: p.base.ref, head: p.head.ref, headRepo: p.head.repo?.full_name ?? '', headSha: p.head.sha, autoMerge: Boolean(p.auto_merge) };
 }
 
+/** Is `base` an ancestor of `head`, both of which GitHub has? False when it cannot say. */
+export async function isAncestor(at: RepoAccess, base: string, head: string): Promise<boolean> {
+  try {
+    const out = await api<{ status?: string }>(at, `/repos/${at.repo}/compare/${base}...${head}?per_page=1`);
+    return out.status === 'ahead' || out.status === 'identical';
+  } catch (err) {
+    if (err instanceof Refused) return false;
+    throw err;
+  }
+}
+
 /** A merge into a branch with a queue happens later, without a check of what was approved. */
 export async function hasMergeQueue(at: RepoAccess, base: string): Promise<boolean> {
   const [owner, name] = at.repo.split('/') as [string, string];

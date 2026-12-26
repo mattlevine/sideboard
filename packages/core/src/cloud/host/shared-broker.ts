@@ -6,7 +6,7 @@ import { mcpDestination } from '../../integrations/mcp-server-fetch.js';
 import type { McpServerOAuthSecrets } from '../../store/mcp-servers-oauth.js';
 import type { McpServerRecord, ResolvedMcpServer } from '../../store/mcp-servers.js';
 import type { ApprovalPayload } from '../approvals.js';
-import { CLOUD_MCP_WRITE_DEFAULT, cloudMcpPolicyVersion, mcpArgsSha256, summarizeArgs, toolDestructive, toolListed, type CloudMcpPolicyView, type McpGrantSecrets } from '../mcp-item.js';
+import { CLOUD_MCP_WRITE_DEFAULT, cloudMcpPolicyVersion, heldAfterTakeover, mcpArgsSha256, summarizeArgs, toolDestructive, toolListed, type CloudMcpPolicyView, type McpGrantSecrets } from '../mcp-item.js';
 import type { CloudHost } from './cloud-host.js';
 import { deniedResponse } from './host-admission.js';
 import { raiseCard, resolveCard, type CardSpec } from './host-journal-ops.js';
@@ -33,7 +33,9 @@ import { MCP_HOSTNAME } from '../workspace/wire.js';
  * - **`mcp-write`.** A destructive call (the person's mark, else the server's
  *   `destructiveHint`) follows the project's mode: `allow`, `never`, or `ask`
  *   (the cloud default), which holds it for a device-signed answer
- *   ({@link McpWriteGate}).
+ *   ({@link McpWriteGate}). In a workspace taken over from a silent Mac
+ *   (§25.3), every call not declared read-only is held, whatever the mark or
+ *   the mode says, except that `never` still refuses it.
  * - **The audit log** records every `tools/call` once with its outcome, every
  *   other request (`mcp-request`, metadata only), every Ask, and every refused request.
  */
@@ -217,7 +219,10 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
       refuse('refused-tool-list');
       return { ok: false, code: -32602, message: `Tool ${tool} is not allowed on ${server.name} by your Sideboard settings.` };
     }
-    const destructive = toolDestructive(serverPolicy.marks?.[tool], this.annotationOf(server, tool));
+    const takenOver = this.takenOver(launch);
+    const mark = serverPolicy.marks?.[tool];
+    const annotation = this.annotationOf(server, tool);
+    const destructive = toolDestructive(mark, annotation) || (takenOver && heldAfterTakeover(mark, annotation));
     if (!destructive) {
       record('forwarded');
       return { ok: true };
@@ -227,7 +232,7 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
       refuse('refused-never', true);
       return { ok: false, message: `${tool} changes data, and this project does not allow that (mcp-write: never).` };
     }
-    if (mode === 'allow') {
+    if (mode === 'allow' && !takenOver) {
       record('forwarded-write');
       return { ok: true };
     }
@@ -266,6 +271,15 @@ export class SharedMcpBroker implements McpProxyPolicy, CloudMcpBroker {
           ? `No one answered "Allow ${tool} on ${server.name}?" within 10 minutes.`
           : `${tool} on ${server.name} was not run.`;
     return { ok: false, message };
+  }
+
+  /** The cloud took this launch's workspace over from a silent Mac. Read from the row each time. */
+  private takenOver(launch: McpLaunch): boolean {
+    return Boolean(launch.workspace) && this.host.machines.byWorkspace(launch.workspace!)?.takenOver === true;
+  }
+
+  strict(launch: McpLaunch): boolean {
+    return this.takenOver(launch);
   }
 
   /**
