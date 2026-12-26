@@ -16,10 +16,12 @@ import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
 import { signInRejected, withSignIn } from './host-sign-in.js';
+import { codexSignIns } from './codex-sign-in.js';
+import type { WorkspaceHooks } from './workspace-hooks.js';
+import type { CodexCli } from '../codex-cli.js';
 import { EVENT_KINDS, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import { OwedKills, type KillDeps } from './owed-kill.js';
-import type { WorkspaceHooks } from './workspace-hooks.js';
 
 /**
  * The cloud host's side of workspace machines (docs/system/self-hosted-cloud.md
@@ -34,6 +36,8 @@ import type { WorkspaceHooks } from './workspace-hooks.js';
  */
 
 export type WorkspaceDeps = KillDeps & {
+  /** The `codex` that renews and ends the ChatGPT login (§22.3); the one on PATH by default. */
+  codex?: CodexCli;
   /** Record the taint in the machine's metadata (§7: `sideboard_tainted=1`); false when the write or read-back failed: then no raw credential is delivered. */
   recordTaintMetadata?: (row: WorkspaceRow) => Promise<boolean>;
   /** S2b: may this machine's lease be renewed now (budget, reconciled usage)? */
@@ -69,7 +73,7 @@ export class HostWorkspaces {
     deps: WorkspaceDeps = {},
   ) {
     this.deps = { preview: true, ...deps };
-    host.launchEnvProvider = withSignIn(host, (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId));
+    host.launchEnvProvider = withSignIn(host, (machine, req, launchId) => this.releaseLaunchEnv(machine, req, launchId), this.deps.codex);
     // An MCP launch ends with its router binding: launch-ended, a dropped connection, revoke, Lock.
     host.router.bearers.onEnd((ended) => {
       for (const b of ended) {
@@ -107,7 +111,7 @@ export class HostWorkspaces {
     this.renewTimer.unref?.();
   }
 
-  close(): void { this.kills.close(); if (this.renewTimer) clearInterval(this.renewTimer); }
+  close(): void { this.kills.close(); if (this.renewTimer) clearInterval(this.renewTimer); codexSignIns(this.host).close(); }
 
   // ── Launch env (§2.5, §6.3, §7) ──────────────────────────────────────────
   /** What one launch on this machine may have. Write-before-deliver for the taint; then the project's cloud-only keys. */
@@ -256,6 +260,7 @@ export class HostWorkspaces {
         });
         host.sendDevices(conn); // before any operation: a signed answer is checked against it
         this.issueLease(conn);
+        codexSignIns(host).welcome(conn);
         return;
       }
       case 'ready': {
@@ -349,8 +354,7 @@ export class HostWorkspaces {
   private issueLease(conn: ControlConnection): void {
     const host = this.host;
     if (host.locked) return;
-    // A held host has not been attested since it booted: no lease until it serves (§2.7).
-    // Nor while a revoke or Lock kill is unconfirmed (§6.3): a lease would let what was revoked run on.
+    // No lease until a held host is attested and serves (§2.7), nor while a revoke or Lock kill is unconfirmed (§6.3).
     if (host.hostState !== 'serving' || host.machines.byWorkspace(conn.machine.workspaceId)?.killOwed || (this.deps.mayRenewLease && !this.deps.mayRenewLease(conn.machine.machineId))) {
       host.audit('lease-withheld', { machine: conn.machine.machineId });
       return;

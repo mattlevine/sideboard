@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { consentScopeText, consentVerificationText } from '../../packages/core/src/cloud/client/assistants';
-import { AppState, Pressable, Text, View } from 'react-native';
+import { AppState, Linking, Pressable, Text, View } from 'react-native';
 import type { CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
 import { closePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, openPhoneCloudSession } from './phone-cloud';
 import { PhoneAskFeed, phoneAskRows } from './phone-cloud-asks';
@@ -121,6 +121,16 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens }: { relayUrl: string; 
           <View style={styles.rowMain}>
             <Text style={styles.rowTitle}>{ask.title}</Text>
             <Text style={styles.hint}>{ask.detail}</Text>
+            {ask.code ? (
+              <Text selectable style={styles.rowTitle}>
+                {ask.code}
+              </Text>
+            ) : null}
+            {ask.url ? (
+              <Pressable accessibilityRole="link" style={styles.option} onPress={() => void Linking.openURL(ask.url!)}>
+                <Text style={styles.optionLabel}>Open the page</Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
       ))}

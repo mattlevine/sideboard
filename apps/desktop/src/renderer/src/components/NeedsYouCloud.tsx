@@ -16,7 +16,7 @@ import { NeedsYouCloudAssistants } from './NeedsYouCloudAssistants';
  * Each chosen key is shared with this Mac unless the person marks it
  * cloud-only (a separate key used only in the cloud); while cloud workspaces
  * are in preview, only cloud-only keys reach a workspace (§2.5). The plan-terms
- * note is T7 (§8): Claude on the subscription sign-in, Codex on a separate spend-capped key.
+ * note is T7 (§8): both run on the subscription sign-ins.
  * An MCP server (S3) has no cloud-only mark: its credentials stay on the cloud
  * host and never reach a workspace. Nor does a key that a Sprites stack keeps
  * as a Connector (Anthropic, OpenAI; §21.23): it never reaches a workspace either. Above it, any `mcp-write` asks from cloud
@@ -124,9 +124,9 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
             </div>
           ) : null}
           <div className="settings-hint cloud-approve-terms">
-            Claude runs in the cloud on your subscription: after approving, sign in under Settings → Cloud. No Anthropic key stands in for it. Codex uses an OpenAI
-            API key for now: use a separate project key with a hard limit. Several unattended agents may not count as ordinary use of a plan. No GitHub, Fly or
-            Sprites token goes to the cloud: after approving, create your GitHub App in Settings → Cloud.
+            Claude and Codex run in the cloud on your subscriptions: after approving, sign in under Settings → Cloud. No API key stands in for them. Several
+            unattended agents may not count as ordinary use of a plan. No GitHub, Fly or Sprites token goes to the cloud: after approving, create your GitHub
+            App in Settings → Cloud.
           </div>
           {message ? <div className="settings-hint">{message}</div> : null}
         </div>

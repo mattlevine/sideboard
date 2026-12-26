@@ -42,6 +42,10 @@ export type VaultItem = {
   cloudOnlyConfirmed?: boolean;
   /** A `sign-in` item the vendor refused (§22.3): no launch gets it, and the person is asked again. */
   rejectedAt?: number;
+  /** ChatGPT's login only: when its tokens were last renewed, how often, and when a rejection last forced it. */
+  refreshedAt?: number;
+  generation?: number;
+  suspectAt?: number | undefined;
 };
 
 /** R2: an operation's durable receipt, written with its effect (§19.1). */

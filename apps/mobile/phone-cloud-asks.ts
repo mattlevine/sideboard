@@ -180,7 +180,7 @@ export class PhoneAskFeed {
     const assistants = this.running ? { consents: openConsentAsks(this.client), writes: openWriteAsks(this.client) } : { consents: [], writes: [] };
     const signIns = this.running ? openSignInAsks(this.client) : [];
     const ids = (a: { askId: string }[]) => a.map((x) => x.askId).join(',');
-    const need = (a: CloudSignInAsk[]) => a.map((x) => `${x.askId}:${x.reason}`).join(',');
+    const need = (a: CloudSignInAsk[]) => a.map((x) => `${x.askId}:${x.reason}:${x.code ?? ''}`).join(',');
     const same =
       need(signIns) === need(this.signInAsks) &&
       ids(next) === ids(this.asks) && ids(assistants.consents) === ids(this.assistantAsks.consents) && ids(assistants.writes) === ids(this.assistantAsks.writes);

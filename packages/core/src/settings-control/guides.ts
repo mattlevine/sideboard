@@ -29,7 +29,7 @@ import {
 import { settingsPaneLink } from './registry.js';
 
 export * from './guide-types.js';
-export { CLOUD_GUIDE, cloudSnapshot, localModelKeyHint } from './guide-cloud.js';
+export { CLOUD_GUIDE, cloudSnapshot } from './guide-cloud.js';
 
 // --- Connector status snapshot (desktop → file → MCP process) -------------
 

@@ -84,9 +84,10 @@ describe('Settings → Cloud', () => {
     expect(text).toContain('your own Fly account');
     expect(text).toContain('sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>');
     expect(text).toContain('sideboard cloud deploy --workspaces');
-    // Claude runs on the subscription sign-in (§22.8 D4). Every key starts unchecked, so the steps still name Codex’s.
+    // Claude and Codex run on the subscription sign-ins (§22.8 D4): no model key is asked for.
     expect(text).toContain('claude setup-token');
-    expect(text).toContain('check OPENAI_API_KEY on the approval sheet');
+    expect(text).toContain('sign in under ChatGPT');
+    expect(text).not.toContain('API_KEY');
   });
 
   const stack = {

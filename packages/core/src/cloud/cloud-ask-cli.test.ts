@@ -1,4 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FAKE_ANTHROPIC_KEY, FAKE_OPENAI_KEY, FAKE_SETUP_TOKEN, startFakeModelServer, type FakeModelServer } from '../mirror/testing/fake-model-server.js';
@@ -7,10 +10,14 @@ import { RESUME_CLAUDE_VERSIONS, RESUME_CODEX_VERSIONS } from '../mirror/resume-
 import type { CloudClient } from './client/cloud-client.js';
 import { answerWorkspaceAsk, workspaceOp } from './client/client-flows.js';
 import { openSignInAsks } from './client/sign-in.js';
+import { parseCodexAuth } from './codex-auth.js';
+import { logoutCodex, type CodexCli } from './codex-cli.js';
+import { codexSignIns } from './host/codex-sign-in.js';
 import { readWorkspacePage } from './client/queue-client.js';
 import { cloudDocsIn, rowDocId } from './cloud-docs.js';
 import { macCloudDocs } from './mac-docs.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
+import { fakeCodexAuth, fakeJwt, offlineCodexConfig } from './testing/fake-codex.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 import { filesHolding } from './testing/sign-in.js';
 import { startWorkspaces, type TestMachine } from './testing/workspace-stack.js';
@@ -37,35 +44,75 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
   let mac: CloudClient;
   let phone: CloudClient;
 
+  let tokenServer: Server;
+  let tokenUrl: string;
+  let revokeUrl: string;
+  /** What OpenAI's stand-in answers a sign-out with, and how many it got. */
+  let revokeStatus = 200;
+  let revokes = 0;
+  const scratch = mkdtempSync(join(tmpdir(), 'cloud-cli-'));
+
+  /** The cloud host's `codex`, for its refreshes. Where macOS can, it also runs with no network but this computer. */
+  const hostCodex = (): CodexCli => {
+    const real = located.installs!.bin('codex', RESUME_CODEX_VERSIONS[0]!);
+    const offline = '(version 1)(allow default)(deny network*)(allow network-bind (local ip "localhost:*"))(allow network-inbound (local ip "localhost:*"))(allow network-outbound (remote ip "localhost:*"))';
+    const bin = join(scratch, 'codex');
+    writeFileSync(bin, `#!/bin/sh\nexec /usr/bin/sandbox-exec -p '${offline}' '${real}' "$@"\n`);
+    chmodSync(bin, 0o755);
+    return { bin: process.platform === 'darwin' ? bin : real, env: { CODEX_REFRESH_TOKEN_URL_OVERRIDE: tokenUrl }, config: offlineCodexConfig(model.url) };
+  };
+
   beforeAll(async () => {
     model = await startFakeModelServer();
+    // OpenAI's token endpoint, for a made-up refresh token only.
+    tokenServer = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        if (req.url === '/oauth/revoke') {
+          revokes++;
+          res.writeHead(revokeStatus, { 'content-type': 'application/json' });
+          return void res.end(revokeStatus === 200 ? '{}' : '{"error":{"message":"made-up failure"}}');
+        }
+        const known = body.includes('fake-refresh-not-real');
+        res.writeHead(known ? 200 : 401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(known ? { id_token: fakeJwt('id-new'), access_token: fakeJwt('access-new'), refresh_token: 'fake-refresh-not-real-new' } : { error: 'invalid_grant' }));
+      });
+    });
+    await new Promise<void>((resolve) => tokenServer.listen(0, '127.0.0.1', resolve));
+    tokenUrl = `http://127.0.0.1:${(tokenServer.address() as AddressInfo).port}/oauth/token`;
+    revokeUrl = tokenUrl.replace('/oauth/token', '/oauth/revoke');
     stack = await startCloudStack();
     ({ mac } = await approveAsOwner(stack));
     phone = await addPhone(stack, mac);
-    ws = await startWorkspaces(stack);
+    ws = await startWorkspaces(stack, located.installs ? { codex: hostCodex() } : {});
   }, 60_000);
 
   afterAll(async () => {
     await ws?.close();
+    await codexSignIns(stack.host).settled();
     await stack?.close();
     await model?.close();
+    tokenServer?.close();
+    rmSync(scratch, { recursive: true, force: true });
   });
 
   /**
-   * Claude runs on the subscription sign-in (§22), and such a launch drops any base URL, so the stand-in API is named
-   * after it. Everything else goes to a closed port: the made-up token never leaves this computer.
+   * Claude and Codex run on the person's sign-ins (§22), and such a launch drops any base URL, so the stand-in API is
+   * named after it (Codex: in its config). The made-up tokens never leave this computer: a closed proxy port for
+   * Claude, and `offlineCodexConfig` for Codex, which ignores proxies.
    */
   const toModel = (): AgentSpawner => {
     const direct = new DirectSpawner();
     const offline = { HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost' };
-    return { spawn: (spec) => direct.spawn({ ...spec, env: { ...spec.env, ...offline, ANTHROPIC_BASE_URL: model.url } }), killAll: () => direct.killAll() };
+    return { spawn: (spec) => direct.spawn({ ...spec, env: { ...spec.env, ...offline, ANTHROPIC_BASE_URL: model.url, CODEX_REFRESH_TOKEN_URL_OVERRIDE: tokenUrl } }), killAll: () => direct.killAll() };
   };
 
   async function cloudMachine(agent: 'claude' | 'codex', autonomy: 'default' | 'full' = 'default'): Promise<{ m: TestMachine; home: Machine }> {
     const installs = located.installs!;
     const version = agent === 'claude' ? RESUME_CLAUDE_VERSIONS[0]! : RESUME_CODEX_VERSIONS[0]!;
     const home = await makeMachine(`${agent}-${autonomy}`);
-    writeFileSync(join(home.codexHome, 'config.toml'), `openai_base_url = "${model.url}/v1"\n`);
+    writeFileSync(join(home.codexHome, 'config.toml'), offlineCodexConfig(model.url));
     const m = await ws.machine({
       project: '/a',
       agent,
@@ -307,6 +354,50 @@ describe.skipIf(!located.installs)('a cloud turn asks its person (real CLIs)', {
     await done(m, 'q');
     expect(turns(m, 'q')).toHaveLength(1);
     expect(transcript(m, 'q')).toContain('Which one? → Banana');
+  });
+
+  it('codex: runs on the ChatGPT sign-in, and a refused token is renewed by the real CLI without the Sprite holding a refresh token', async () => {
+    const { m, home } = await cloudMachine('codex');
+    const authFile = join(m.dir, 'creds', 'codex', 'auth.json');
+    const tokens = () => (JSON.parse(readFileSync(authFile, 'utf8')) as { tokens: { access_token: string; refresh_token: string } }).tokens;
+    model.reset();
+    await send(m, 's', 'hello');
+    await done(m, 's');
+    // ChatGPT's own header: the CLI used the login, not the API key in its environment.
+    expect(model.modelRequests().at(-1)!.headers['chatgpt-account-id']).toBe('fake-account');
+    // The config here leaves account plugins on: neither the turn nor the host's refresh may ask for them.
+    const pluginRequests = () => model.requests.map((r) => r.path).filter((path) => path.includes('/plugins'));
+    expect(pluginRequests()).toEqual([]);
+    const first = tokens().access_token;
+    expect(tokens().refresh_token).toBe('');
+
+    model.rejected.add(first);
+    await send(m, 's', 'again');
+    await waitFor(() => tokens().access_token !== first, `a renewed file\n${transcript(m, 's').slice(-3000)}`);
+    await codexSignIns(stack.host).settled();
+    expect(pluginRequests()).toEqual([]);
+    await waitFor(() => m.host.runningTurns() === 0, 'the turn ended');
+    await mac.catchUp();
+    expect(openSignInAsks(mac).filter((a) => a.service === 'codex')).toEqual([]);
+    expect(tokens().refresh_token).toBe('');
+    for (const dir of [m.dir, home.home, home.codexHome]) expect(filesHolding(dir, 'fake-refresh-not-real')).toEqual([]);
+
+    model.reset();
+    await send(m, 's', 'once more');
+    await waitFor(() => model.modelRequests().length > 0 && m.host.runningTurns() === 0, 'a turn on the new token');
+    expect(model.modelRequests().at(-1)!.turns.at(-1)).toMatchObject({ role: 'user', text: 'once more' });
+    expect(transcript(m, 's')).toContain('FAKE-ACK');
+  });
+
+  it('codex: the real CLI’s sign-out is told apart when the revoke request fails', async () => {
+    const real = hostCodex();
+    const cli: CodexCli = { ...real, env: { ...real.env, CODEX_REVOKE_TOKEN_URL_OVERRIDE: revokeUrl } };
+    const auth = parseCodexAuth(fakeCodexAuth(7))!;
+    revokeStatus = 500;
+    expect(await logoutCodex(cli, auth)).toBe(false);
+    revokeStatus = 200;
+    expect(await logoutCodex(cli, auth)).toBe(true);
+    expect(revokes).toBe(2);
   });
 
   // Last: it leaves the host’s sign-in marked as rejected.

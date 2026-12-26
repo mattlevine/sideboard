@@ -48,7 +48,7 @@ export function PhoneCloudSection({ relayUrl, sessionTokens, onOpenList }: { rel
   function confirmLock() {
     Alert.alert(
       'Lock my cloud?',
-      'Your cloud host stops every workspace, deletes its vault and stops answering. The relay forgets it, and this phone deletes its saved list. This is final.',
+      'Your cloud host stops every workspace, deletes its vault and stops answering. The relay forgets it, and this phone deletes its saved list. This is final. Lock does not end your subscription sign-ins: also sign out at chatgpt.com and claude.ai.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
