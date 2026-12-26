@@ -9,6 +9,7 @@ import { CLOUD_TOOLS } from './connector/tools.js';
 import { LABELS } from './fly/fly-workspaces.js';
 import { startPool } from './testing/pool-stack.js';
 import { CLOUD_HARNESS_IDS, CLOUD_HARNESSES, cloudHarnessRefusal, foreignCredentialNames, SHIPPED_HARNESSES, slotAccepts, type CloudHarnessId } from './harnesses.js';
+import { FAKE_SETUP_TOKEN } from '../mirror/testing/fake-model-server.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { startWorkspaces } from './testing/workspace-stack.js';
@@ -148,7 +149,8 @@ describe('H0: a launch holds only its own credential (canary)', { timeout: 60_00
     }
     stack = await startCloudStack();
     const { mac, result } = await approveAsOwner(stack, [...items, env('PROJECT_SETTING', 'plain-project-value')]);
-    expect(result).toMatchObject({ ok: true, refused: [] });
+    // The subscription token is the sign-in’s (§22), never a project’s key.
+    expect(result.ok && result.refused.map((r) => r.id)).toEqual(['harness:/a:claude:CLAUDE_CODE_OAUTH_TOKEN']);
     ws = await startWorkspaces(stack);
     const spawned: Spawned[] = [];
     const m = await ws.machine({ project: '/a', agent, enabledHarnesses: enabled, spawner: capture(spawned) });
@@ -164,13 +166,14 @@ describe('H0: a launch holds only its own credential (canary)', { timeout: 60_00
     const whole = JSON.stringify(spawned);
     for (const [key, value] of Object.entries(values)) {
       const [owner, name] = key.split(':') as [CloudHarnessId, string];
-      // Claude with a subscription token sends no API key (§22.5); that rule predates H0 and wins over the slot.
-      // Two rules that predate H0 win over the slot: Claude with a subscription token sends no API key (§22.5), and a name
-      // that reads as a GitHub token is withheld (S4, §2.5), which COPILOT_GITHUB_TOKEN does: H2 has to settle that.
-      const withheld = (id === 'claude' && name !== 'CLAUDE_CODE_OAUTH_TOKEN') || name === 'COPILOT_GITHUB_TOKEN';
+      // Three rules win over the slot: Claude runs on the sign-in alone, so it gets no key from a slot (§22.5), not even
+      // one under the sign-in’s name; and a name that reads as a GitHub token is withheld (S4, §2.5), which
+      // COPILOT_GITHUB_TOKEN does: H2 has to settle that.
+      const withheld = owner === 'claude' || name === 'COPILOT_GITHUB_TOKEN';
       if (owner === id) withheld ? expect(whole, `${id} must not hold ${name}`).not.toContain(value) : expect(whole, `${id} has ${name}`).toContain(value);
       else expect(whole, `${id} must not hold ${owner}’s ${name}`).not.toContain(value);
     }
+    expect(whole.includes(FAKE_SETUP_TOKEN), 'the Claude sign-in goes to Claude only').toBe(id === 'claude');
     // What a project sets for itself is still there.
     expect(spawned.env.PROJECT_SETTING).toBe('plain-project-value');
   });

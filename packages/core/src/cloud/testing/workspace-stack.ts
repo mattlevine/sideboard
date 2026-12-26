@@ -11,6 +11,7 @@ import type { HostTarget } from '../workspace/host-link.js';
 import type { WorkspaceBoot } from '../workspace/wire.js';
 import { STACK_PROTOCOL } from '../workspace/wire.js';
 import type { CloudStack } from './cloud-stack.js';
+import { seedSignIn } from './sign-in.js';
 import { testBroker } from './test-broker.js';
 
 /**
@@ -32,7 +33,9 @@ export type TestMachine = {
   stop(): Promise<void>;
 };
 
-export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps = {}) {
+/** `signIn: false`: a host with no Claude sign-in (testing/sign-in.ts). */
+export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps & { signIn?: boolean } = {}) {
+  if (deps.signIn !== false) seedSignIn(stack.host);
   const workspaces = new HostWorkspaces(stack.host, deps);
   // S3's broker contract, played by the test broker (mcp-broker.ts, test-broker.ts).
   const broker = testBroker((event, data) => stack.host.audit(event, data));

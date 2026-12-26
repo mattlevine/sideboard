@@ -82,30 +82,31 @@ describe('setup guides', () => {
     const guide = findSetupGuide('cloud-preview')!;
     const fresh = await checkSetupGuide(guide, ctx());
     expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo', 'todo', 'done']);
-    expect(fresh).toMatchObject({ next: 'keys', done: 0, total: 6 });
-    const withKey = { ...settings(), environment: { ANTHROPIC_API_KEY: 'sk-ant-SECRET', GH_TOKEN: 'ghp_SECRET' } };
+    // Both key steps are Codex’s and optional: Claude runs on the subscription sign-in (§22.8 D4).
+    expect(fresh).toMatchObject({ next: 'init', done: 0, total: 4 });
+    const withKey = { ...settings(), environment: { OPENAI_API_KEY: 'sk-SECRET', GH_TOKEN: 'ghp_SECRET' } };
     const keysDone = await checkSetupGuide(guide, ctx({ settings: () => withKey }));
-    expect(keysDone.steps[0]).toMatchObject({ status: 'done', detail: 'In Settings → Environment for all projects: ANTHROPIC_API_KEY, GH_TOKEN (values not shown).' });
+    expect(keysDone.steps[0]).toMatchObject({ status: 'done', detail: 'In Settings → Environment for all projects: OPENAI_API_KEY, GH_TOKEN (values not shown).' });
     expect(keysDone.next).toBe('init');
     expect(JSON.stringify(keysDone)).not.toMatch(/SECRET/);
     expect((await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ deployed: false }) }))).next).toBe('deploy');
     expect((await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ approved: false }) }))).next).toBe('approve');
     // Approved, but the Connector is newer than the host's last deploy: not ready, deploy again.
-    const pending = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ pendingConnectors: ['ANTHROPIC_API_KEY'] }) }));
-    expect(pending.next).toBe('key');
+    const pending = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ pendingConnectors: ['OPENAI_API_KEY'] }) }));
+    expect(pending.next).toBe('workspace');
     expect(pending.steps.find((s) => s.id === 'key')?.detail).toMatch(/host does not know yet: run sideboard cloud deploy --workspaces again/);
-    const keyed = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }));
-    expect(keyed.steps.find((s) => s.id === 'key')).toMatchObject({ status: 'done', detail: 'ANTHROPIC_API_KEY (Sprites Connector). Values not shown.' });
+    const keyed = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ modelKeys: [{ key: 'OPENAI_API_KEY', where: 'connector' }] }) }));
+    expect(keyed.steps.find((s) => s.id === 'key')).toMatchObject({ status: 'done', detail: 'OPENAI_API_KEY (Sprites Connector). Values not shown.' });
     expect(keyed.next).toBe('workspace');
-    expect(keyed.steps.find((s) => s.id === 'local-copies')?.detail).toMatch(/^Kept here: ANTHROPIC_API_KEY, GH_TOKEN/);
+    expect(keyed.steps.find((s) => s.id === 'local-copies')?.detail).toMatch(/^Kept here: OPENAI_API_KEY, GH_TOKEN/);
     const locked = await checkSetupGuide(guide, ctx({ settings: () => withKey, cloud: () => cloud({ locked: true }) }));
     expect(locked.steps.find((s) => s.id === 'key')?.detail).toMatch(/locked/);
     // After deploy the person may delete the local copies: the keys step stays done from the cloud's copy.
     const deletedHere = await checkSetupGuide(
       guide,
-      ctx({ settings: () => settings(), cloud: () => cloud({ workspaces: 1, modelKeys: [{ key: 'ANTHROPIC_API_KEY', where: 'connector' }] }) }),
+      ctx({ settings: () => settings(), cloud: () => cloud({ workspaces: 1, modelKeys: [{ key: 'OPENAI_API_KEY', where: 'connector' }] }) }),
     );
-    expect(deletedHere).toMatchObject({ next: null, done: 6 });
+    expect(deletedHere).toMatchObject({ next: null, done: 4 });
     expect(deletedHere.steps.find((s) => s.id === 'local-copies')?.detail).toMatch(/^Not kept here/);
   });
 
@@ -115,12 +116,12 @@ describe('setup guides', () => {
       environment,
       ...(owners ? { environmentOwners: owners } : {}),
     });
-    const secret = 'sk-ant-SECRET';
-    expect(localModelKeyHint(withEnv({}))).toMatch(/^No cloud key yet/);
-    const account = localModelKeyHint(withEnv({ ANTHROPIC_API_KEY: secret }));
-    expect(account).toMatch(/^ANTHROPIC_API_KEY is in Settings → Environment for all projects/);
-    expect(localModelKeyHint(withEnv({ SIDEBOARD_ANTHROPIC_API_KEY: secret }))).toMatch(/project-scoped key \(SIDEBOARD_ANTHROPIC_API_KEY\)/);
-    expect(localModelKeyHint(withEnv({ ANTHROPIC_API_KEY: secret }, { ANTHROPIC_API_KEY: '/repo' as never }))).toMatch(/project-scoped/);
+    const secret = 'sk-SECRET';
+    expect(localModelKeyHint(withEnv({}))).toMatch(/^No Codex key yet/);
+    const account = localModelKeyHint(withEnv({ OPENAI_API_KEY: secret }));
+    expect(account).toMatch(/^OPENAI_API_KEY is in Settings → Environment for all projects/);
+    expect(localModelKeyHint(withEnv({ SIDEBOARD_OPENAI_API_KEY: secret }))).toMatch(/project-scoped key \(SIDEBOARD_OPENAI_API_KEY\)/);
+    expect(localModelKeyHint(withEnv({ OPENAI_API_KEY: secret }, { OPENAI_API_KEY: '/repo' as never }))).toMatch(/project-scoped/);
     for (const text of [account]) expect(text).not.toContain(secret);
   });
 

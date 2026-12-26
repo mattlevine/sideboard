@@ -135,7 +135,8 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       hostAddress: pool.config.hostAddress,
       hostPort: pool.config.hostPort,
       // A project with no connector of its own still reaches the stack-wide ones (`''`, SP-d).
-      ...((pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
+      // §22.5: a Claude workspace runs on the sign-in, so its gateway route allows no API-key connector.
+      ...(spec.harness !== 'claude' && (pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
       stackProtocol: STACK_PROTOCOL,
       harness: spec.harness,
     };

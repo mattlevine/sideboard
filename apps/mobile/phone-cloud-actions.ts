@@ -1,9 +1,9 @@
 import { readAssistants, revokeConnector, type CloudAssistantsView } from '../../packages/core/src/cloud/client/assistants';
 import type { TurnAnswer } from '../../packages/core/src/cloud/turn-ask';
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
-import { answerWorkspaceAsk, revokeSecret, stopCloudTurn, workspaceOp } from '../../packages/core/src/cloud/client/client-flows';
+import { answerWorkspaceAsk, revokeKills, revokeSecret, stopCloudTurn, workspaceOp } from '../../packages/core/src/cloud/client/client-flows';
 import { newOpId, replayOutbox } from '../../packages/core/src/cloud/client/client-outbox';
-import { REVOKE_STATE_TEXT } from '../../packages/core/src/cloud/client/client-state';
+import { REVOKE_STATE_TEXT, revokeKillsText } from '../../packages/core/src/cloud/client/client-state';
 import { queueForMac, readQueue, readWorkspacePage } from '../../packages/core/src/cloud/client/queue-client';
 import type { MirrorTranscript } from '../../packages/core/src/cloud/mirror-wire';
 import type { QueuedItem } from '../../packages/core/src/cloud/queued-wire';
@@ -34,6 +34,12 @@ export function phoneCloudActions(session: {
       await hydrate();
       const result = await revokeSecret(clientFor(relayUrl, sessionTokens), id, version);
       return REVOKE_STATE_TEXT[result.state];
+    },
+
+    /** Asked after a Revoke: the workspaces stopped for not answering it, once known; '' when all answered. */
+    async revokeNote(relayUrl: string, sessionTokens: string[], id: string, version: number): Promise<string> {
+      const client = clientFor(relayUrl, sessionTokens);
+      return client.role ? revokeKillsText(await revokeKills(client, id, version)) : '';
     },
 
     /** S3b: the assistants connected to the cloud host (Settings → Cloud → Assistants), names and hosts only. */

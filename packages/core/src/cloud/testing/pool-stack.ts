@@ -7,6 +7,7 @@ import { workspacesAppName, type WorkspaceMachineSpec } from '../fly/fly-workspa
 import { DirectSpawner, WorkspaceHost, type HarnessCommand } from '../workspace/workspace-host.js';
 import { WORKSPACE_PATHS, type WorkspaceBoot } from '../workspace/wire.js';
 import { FakeFly } from './fake-fly.js';
+import { seedSignIn } from './sign-in.js';
 import type { CloudStack } from './cloud-stack.js';
 
 /**
@@ -20,6 +21,7 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
   const root = mkdtempSync(join(tmpdir(), 'cloud-pool-'));
   const hosts = new Map<string, WorkspaceHost>();
   const volumes = new Map<string, string>();
+  seedSignIn(stack.host);
   const workspaces = new HostWorkspaces(stack.host);
   const { port } = await stack.host.router.listen({ port: 0, host: '127.0.0.1' });
   const fly = new FakeFly({

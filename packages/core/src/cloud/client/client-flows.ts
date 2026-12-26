@@ -2,7 +2,7 @@ import { signOwnerBound, type LogEntry } from '../revocation-log.js';
 import type { Autonomy } from '../../types/thread.js';
 import { sha256B64url, utf8 } from '../encoding.js';
 import { verifyHostStatement } from '../statements.js';
-import { revokeState, type LockResult, type RevokeState } from './client-state.js';
+import { revokeState, type KillCount, type LockResult, type RevokeState } from './client-state.js';
 import { CloudClient, CloudClientError } from './cloud-client.js';
 import { enqueue, MemorySecretSource, QueuedError, RestrictedError, sendOp, unsavedOp } from './client-outbox.js';
 import { makeApproval, signApproval, type ApprovalAsk, type ApprovalDecision } from '../approvals.js';
@@ -193,6 +193,27 @@ export async function revokeSecret(
     }
   }
   return { entry, state: revokeState(client.state, entry.id) };
+}
+
+/**
+ * After the host has a revoke: asks it until every workspace has answered its
+ * kill or been stopped for not answering (§6.3; the host's deadline is 30 s).
+ * Null when it could not be asked.
+ */
+export async function revokeKills(client: CloudClient, secret: string, version: number, opts: { timeoutMs?: number; pollMs?: number } = {}): Promise<KillCount | null> {
+  const until = Date.now() + (opts.timeoutMs ?? 60_000);
+  let last: KillCount | null = null;
+  for (;;) {
+    try {
+      const status = await client.request({ type: 'status' }, ['status']);
+      last = (status.kills as Record<string, KillCount> | undefined)?.[`${secret}@${version}`] ?? { waiting: 0, stopped: 0 };
+      if (last.waiting === 0) return last;
+    } catch {
+      // Ask again until the time is up.
+    }
+    if (Date.now() >= until) return last;
+    await new Promise((resolve) => setTimeout(resolve, opts.pollMs ?? 1_000));
+  }
 }
 
 /**

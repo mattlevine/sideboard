@@ -26,13 +26,13 @@ export function localModelKeyHint(settings: AppSettings): string {
   }
   const scoped = names.filter((n) => [...MODEL_KEY_NAMES].some((k) => n.endsWith(`_${k}`)) || (MODEL_KEY_NAMES.has(n) && owners[n]));
   if (scoped.length) {
-    return `Only a project-scoped key (${scoped.join(', ')}) is set. The cloud needs one named exactly ANTHROPIC_API_KEY, for all projects, in Settings → Environment.`;
+    return `Only a project-scoped key (${scoped.join(', ')}) is set. The cloud needs one named exactly OPENAI_API_KEY (Codex), for all projects, in Settings → Environment.`;
   }
-  return 'No cloud key yet: add a separate, spend-capped ANTHROPIC_API_KEY for all projects in Settings → Environment.';
+  return 'No Codex key yet: for Codex, add a separate, spend-capped OPENAI_API_KEY for all projects in Settings → Environment. Claude needs no key: it runs on your subscription.';
 }
 
 /** Account-scope keys a cloud workspace uses (docs/cloud-preview.md "Deploy" step 1). */
-const CLOUD_ACCOUNT_KEYS = ['ANTHROPIC_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN'] as const;
+const CLOUD_ACCOUNT_KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN'] as const;
 
 function accountKeys(settings: AppSettings): string[] {
   const owners = settings.environmentOwners ?? {};
@@ -48,13 +48,14 @@ export const CLOUD_GUIDE: SetupGuide = {
   steps: [
     {
       id: 'keys',
-      title: 'Put the cloud keys in Sideboard',
-      how: 'Before deploy, the person adds in Settings → Environment, for all projects (not a project key: its prefix hides it from the cloud), ANTHROPIC_API_KEY: a separate, spend-capped key. No GitHub token: cloud agents use the person’s GitHub App (the approve step). Never ask for a key in chat.',
+      title: 'Put Codex’s cloud key in Sideboard',
+      how: 'For Codex only: before deploy, the person adds in Settings → Environment, for all projects (not a project key: its prefix hides it from the cloud), OPENAI_API_KEY: a separate, spend-capped key. Claude needs no key: it runs on their subscription (the approve step). No GitHub token: cloud agents use the person’s GitHub App. Never ask for a key or token in chat.',
+      optional: true,
       action: { kind: 'person', link: settingsPaneLink('environment') },
       check: (ctx) => {
         if (ctx.cloud()?.modelKeys.length) return done('The cloud already has its model key.');
         const here = accountKeys(ctx.settings());
-        return here.includes('ANTHROPIC_API_KEY')
+        return here.includes('OPENAI_API_KEY')
           ? done(`In Settings → Environment for all projects: ${here.join(', ')} (values not shown).`)
           : todo(localModelKeyHint(ctx.settings()));
       },
@@ -76,15 +77,16 @@ export const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'approve',
       title: 'Approve the cloud host on this Mac',
-      how: 'Needs you → Approve your cloud host, when the code matches. On the sheet the person checks ANTHROPIC_API_KEY (on Sprites it becomes a Connector). Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.',
+      how: 'Needs you → Approve your cloud host, when the code matches. For Codex, on the sheet the person checks OPENAI_API_KEY (on Sprites it becomes a Connector). Then Claude: the person runs claude setup-token and pastes what it prints into Settings → Cloud → Claude themselves; no Claude turn starts until then. Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.',
       action: { kind: 'person', link: settingsPaneLink('cloud') },
       check: (ctx) =>
         ctx.cloud()?.approved ? done('This Mac approved the cloud host.') : todo('Waiting for the person to approve the host on this Mac.'),
     },
     {
       id: 'key',
-      title: 'The model key is at work in the cloud',
-      how: 'An approved ANTHROPIC_API_KEY that the host can use: a Sprites Connector the host knows, or a pushed key marked Cloud-only. A Connector made after the last deploy needs sideboard cloud deploy --workspaces again (the person runs it).',
+      title: 'Codex’s key is at work in the cloud',
+      optional: true,
+      how: 'For Codex only: an approved OPENAI_API_KEY that the host can use: a Sprites Connector the host knows, or a pushed key marked Cloud-only. A Connector made after the last deploy needs sideboard cloud deploy --workspaces again (the person runs it).',
       action: { kind: 'person', link: settingsPaneLink('cloud'), command: 'sideboard cloud deploy --workspaces' },
       check: (ctx) => {
         const cloud = ctx.cloud();

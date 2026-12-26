@@ -48,7 +48,7 @@ export async function startGithubEnv(opts: { askMs?: number; items?: PushItem[];
   await until(() => !stack.host.hold, 5000, 'attested');
   const phone = await addPhone(stack, mac);
   if (opts.app !== false) expect((await changeGithubApp(mac, { code: fake.code() })).ok).toBe(true);
-  const workspaces = await startWorkspaces(stack);
+  const workspaces = await startWorkspaces(stack, { signIn: false });
   const dir = mkdtempSync(join(tmpdir(), 'cloud-gh-'));
   const tls = githubTls();
   const trust = join(dir, 'github');
@@ -91,7 +91,8 @@ export async function startGithubEnv(opts: { askMs?: number; items?: PushItem[];
     });
 
     const launch = async (chatId = 'c') => {
-      const out = await fetchLaunchEnv(workspaces.target, m.token, { workspaceId: m.workspaceId, chatId, harness: 'claude' });
+      // Not as Claude: no workspace host is connected here to report the taint marker, which the sign-in needs.
+      const out = await fetchLaunchEnv(workspaces.target, m.token, { workspaceId: m.workspaceId, chatId, harness: 'command' });
       return { ...out, token: out.env.GH_TOKEN!, end: () => void stack.host.router.bearers.endLaunch(out.launchId, 'exit') };
     };
 

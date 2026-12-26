@@ -13,7 +13,8 @@ import { normalizeParseResult } from '../../agents/message-parts.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { continuedProcess, laterToolIds } from './continued-process.js';
 import { cloudHarnessRefusal, type CloudHarnessId } from '../harnesses.js';
-import { harnessEnv, type HarnessCommand } from './harness-launch.js';
+import { claudeSignInRejected, harnessEnv, type HarnessCommand } from './harness-launch.js';
+import { CLAUDE_TOKEN_ENV, signInRefusal } from '../sign-in.js';
 import { harnessMcp } from './harness-mcp.js';
 import { cloudRepoRules } from './repo-rules.js';
 import type { LaunchTools, TurnTools } from './turn-tools.js';
@@ -47,6 +48,8 @@ export type CloudSpawnDeps = {
   /** C5: waits for the repo's setup; resolves with a failure this chat has not been shown (setup.ts). */
   setup?: ((chatId: string, stopped: () => boolean) => Promise<SetupRun | null>) | undefined;
   launchEnded(launchId: string): void;
+  /** SL2: the vendor refused the sign-in this launch carried. */
+  signInRejected(launchId: string): void;
   /** The workspace host is stopping: nothing this turn does is written any more. */
   dead(): boolean;
 };
@@ -148,7 +151,14 @@ export async function spawnCloudTurn(
       };
       let session = thread.sessionId;
       let continued = false;
+      // SL2: only a launch that carried the sign-in can say the sign-in was refused.
+      let signedIn = thread.agent === 'claude' && Boolean(env[CLAUDE_TOKEN_ENV]);
       parseLine = (line) => {
+        if (signedIn && launchId && claudeSignInRejected(line)) {
+          signedIn = false;
+          deps.signInRejected(launchId);
+          onEvent({ type: 'stderr', data: `${signInRefusal('claude', 'rejected')}\n` });
+        }
         const events = normalizeParseResult(adapter.parseEvent(line));
         for (const event of events) if (event.type === 'session_id') session = event.data;
         return continued ? events.map(laterToolIds) : events;
