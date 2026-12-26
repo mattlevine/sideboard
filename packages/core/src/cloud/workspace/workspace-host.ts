@@ -14,7 +14,8 @@ import { applyOp } from './workspace-ops.js';
 import { answerRead, chatRow } from './workspace-read.js';
 import { WorkspaceRepo } from './workspace-repo.js';
 import { newId, WorkspaceStore, type Chat } from './workspace-store.js';
-import { STACK_PROTOCOL, type HostToWorkspace, type SignedLease, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
+import { STACK_PROTOCOL, WORKSPACE_PATHS, type HostToWorkspace, type SignedLease, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
+import { setCodexAuthFile } from './codex-auth-file.js';
 
 /**
  * The single-workspace host (docs/system/self-hosted-cloud.md §1, §7, §18):
@@ -60,6 +61,8 @@ export type WorkspaceHostOptions = {
   idleReportMs?: number;
   /** S4: where the egress proxy writes its CA bundle and git config; unset where nothing intercepts GitHub. */
   githubTrustDir?: string;
+  /** Where Codex's sign-in file is kept (the creds tmpfs). */
+  credsDir?: string;
   /** Where repos are cloned from (tests point it at local bare repos). */
   gitBase?: string;
   now?: () => number;
@@ -133,6 +136,7 @@ export class WorkspaceHost {
       },
       launchEnded: (launchId) => this.send({ type: 'launch-ended', launchId }),
       signInRejected: (launchId) => this.send({ type: 'sign-in-rejected', launchId }),
+      writeSignInFile: (auth) => this.signInFile(auth),
       dead: () => this.stopped,
       setup: (chatId, stopped) => this.repo.setup.forTurn(chatId, stopped),
     };
@@ -217,6 +221,10 @@ export class WorkspaceHost {
     }
   }
 
+  private signInFile(auth: string | null): Promise<void> {
+    return setCodexAuthFile({ spawner: this.opts.spawner, env: this.opts.baseEnv ?? {}, credsDir: this.opts.credsDir ?? WORKSPACE_PATHS.creds }, auth);
+  }
+
   private send(msg: Parameters<ControlChannel['send']>[0]): void {
     this.channel?.send(msg);
   }
@@ -273,6 +281,9 @@ export class WorkspaceHost {
         return;
       case 'devices':
         this.inOrder(() => this.devices.merge(msg.bootstrap, msg.entries));
+        return;
+      case 'sign-in-file':
+        if (this.opts.boot.harness === 'codex' && (typeof msg.auth === 'string' || msg.auth === null)) void this.signInFile(msg.auth).catch((err: Error) => (msg.auth === null ? undefined : this.say(err.message)));
         return;
       case 'kill-launches': {
         const { id } = msg;
@@ -440,6 +451,8 @@ export class WorkspaceHost {
       this.chats.stop(chatId, { clearQueue: false, reason: `Ended by the cloud host (${reason})` });
     }
     await this.opts.spawner.killAll();
+    // The kill takes a removal of the sign-in file with it, so it is removed here. Each launch writes it again.
+    if (this.opts.boot.harness === 'codex') await this.signInFile(null).catch((err: Error) => this.say(err.message));
     void postAudit(this.opts.target, this.opts.machineToken, [{ event: 'launches-killed', data: { reason, turns: this.running.size } }]).catch(() => {});
   }
 

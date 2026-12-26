@@ -303,7 +303,8 @@ export async function startFakeModelServer(): Promise<FakeModelServer> {
       const model = String((body as { model?: unknown }).model ?? 'fake-model');
       const key = keyOf(req);
       if (rejected.has(key)) return json(res, 401, { type: 'error', error: { type: 'authentication_error', message: 'OAuth token is invalid' } });
-      const fakeKey = key.startsWith('sk-ant-fake') || key.startsWith('sk-fake') || /^sk-ant-oat\d\d-fake/.test(key);
+      // A made-up ChatGPT token is an unsigned JWT that says so where its signature would be.
+      const fakeKey = key.startsWith('sk-ant-fake') || key.startsWith('sk-fake') || /^sk-ant-oat\d\d-fake/.test(key) || /^[\w-]+\.[\w-]+\.fake-not-real$/.test(key);
       if (key && !fakeKey) {
         // Never let a real credential reach (or be recorded by) a test double.
         return json(res, 401, { type: 'error', error: { type: 'authentication_error', message: 'only the fake keys are accepted here' } });

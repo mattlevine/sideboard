@@ -43,7 +43,7 @@ function CloudSetup() {
           <li>A Fly account with Sprites, logged in with <code>fly auth login</code></li>
           <li>Sideboard signed in under Settings → Remote</li>
           <li>
-            A Claude subscription, for <code>claude setup-token</code>. Codex needs an <code>OPENAI_API_KEY</code> in Settings → Environment
+            A Claude subscription, for <code>claude setup-token</code>, and for Codex a ChatGPT plan
           </li>
           <li>Docker, and a Sideboard checkout at this app’s version to build the cloud bundles and run the CLI</li>
         </ul>
@@ -57,8 +57,8 @@ function CloudSetup() {
             <code>sideboard cloud deploy --workspaces</code>
           </li>
           <li>
-            Approve it in Needs you; for Codex, check <code>OPENAI_API_KEY</code> on the approval sheet, as every key starts unchecked. Then paste your{' '}
-            <code>claude setup-token</code> under Claude, which appears here. New workspace then offers Cloud under ···.
+            Approve it in Needs you. Then paste your <code>claude setup-token</code> under Claude and sign in under ChatGPT, which appear here. New workspace
+            then offers Cloud under ···.
           </li>
         </ol>
         <p className="settings-hint">
@@ -97,7 +97,7 @@ function CloudPhone({ changed }: { changed: unknown }) {
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
  * With no cloud host it says how to set one up. Changes go
  * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
- * Below it, the Claude sign-in (CloudSignIns, SL2), the person's GitHub App (CloudGithubApp, S4), what is copied to the cloud (CloudMirror, F12), the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
+ * Below it, the Claude and ChatGPT sign-ins (CloudSignIns, §22), the person's GitHub App (CloudGithubApp, S4), what is copied to the cloud (CloudMirror, F12), the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
  * Assistants (CloudAssistants, S3b).
  */
 /**

@@ -70,8 +70,12 @@ import type { CloudHarnessId } from '../harnesses.js';
  * 7 (SL2, §22): a Claude launch needs the person's subscription sign-in, and the
  * workspace reports one the vendor refused. An older host would release an API
  * key in its place and drop the report.
+ *
+ * 8 (SL3, §22): a Codex launch carries an `auth.json` the workspace writes to
+ * its tmpfs, and the host replaces it in running workspaces. An older
+ * workspace would leave it in the agent's environment.
  */
-export const STACK_PROTOCOL = 7;
+export const STACK_PROTOCOL = 8;
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
 export const GITHUB_HOSTS = ['github.com', 'api.github.com'] as const;
 /**
@@ -202,6 +206,8 @@ export type HostToWorkspace =
   | { type: 'replay'; wgen: string; afterSeq: number }
   /** F2: the person's devices, as signed log entries. The workspace checks them itself (device-trust.ts). */
   | { type: 'devices'; bootstrap: string[]; entries: LogEntry[] }
+  /** SL3 (§22.3): write Codex's `auth.json` (renewed by the host), or with null delete it (revoked, rejected). */
+  | { type: 'sign-in-file'; auth: string | null }
   /** Revoke reached this machine: end every agent process now (§6.3, S2 check 14). */
   /** `id`: the workspace answers `launches-killed` with it, so the host knows the kill ran. */
   | { type: 'kill-launches'; reason: string; id?: string }

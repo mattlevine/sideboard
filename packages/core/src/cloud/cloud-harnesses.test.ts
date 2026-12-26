@@ -166,14 +166,17 @@ describe('H0: a launch holds only its own credential (canary)', { timeout: 60_00
     const whole = JSON.stringify(spawned);
     for (const [key, value] of Object.entries(values)) {
       const [owner, name] = key.split(':') as [CloudHarnessId, string];
-      // Three rules win over the slot: Claude runs on the sign-in alone, so it gets no key from a slot (§22.5), not even
-      // one under the sign-in’s name; and a name that reads as a GitHub token is withheld (S4, §2.5), which
-      // COPILOT_GITHUB_TOKEN does: H2 has to settle that.
-      const withheld = owner === 'claude' || name === 'COPILOT_GITHUB_TOKEN';
+      // Three rules win over the slot: Claude and Codex run on the person’s sign-in alone, so they get no key from
+      // a slot (§22.5, D4), not even one under the sign-in’s name; and a name that reads as a GitHub token is
+      // withheld (S4, §2.5), which COPILOT_GITHUB_TOKEN does: H2 has to settle that.
+      const withheld = owner === 'claude' || owner === 'codex' || name === 'COPILOT_GITHUB_TOKEN';
       if (owner === id) withheld ? expect(whole, `${id} must not hold ${name}`).not.toContain(value) : expect(whole, `${id} has ${name}`).toContain(value);
       else expect(whole, `${id} must not hold ${owner}’s ${name}`).not.toContain(value);
     }
     expect(whole.includes(FAKE_SETUP_TOKEN), 'the Claude sign-in goes to Claude only').toBe(id === 'claude');
+    // Codex’s sign-in is a file, never an environment value, and its refresh token leaves the host for no one.
+    expect(whole).not.toContain('fake-refresh-not-real');
+    expect(spawned.env.SIDEBOARD_CODEX_AUTH).toBeUndefined();
     // What a project sets for itself is still there.
     expect(spawned.env.PROJECT_SETTING).toBe('plain-project-value');
   });

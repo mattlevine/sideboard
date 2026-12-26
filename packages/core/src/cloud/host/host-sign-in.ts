@@ -1,13 +1,15 @@
-import { CLAUDE_TOKEN_ENV, SIGN_IN_SERVICES, signInAskId, signInItemId, signInRefusal, signInText, type CloudSignInView, type SignInNeed, type SignInService } from '../sign-in.js';
+import type { CodexCli } from '../codex-cli.js';
+import { isSignInService, SIGN_IN_ENV, SIGN_IN_LABELS, SIGN_IN_SERVICES, signInAskId, signInItemId, signInRefusal, signInText, type CloudSignInView, type SignInService } from '../sign-in.js';
 import type { LaunchEnvRequest } from '../workspace/wire.js';
 import type { CloudHost } from './cloud-host.js';
+import { codexLaunchValue, codexSignIns } from './codex-sign-in.js';
 import { openCards, raiseCard, resolveCard } from './host-journal-ops.js';
 import type { VaultItem } from './host-store.js';
 import type { MachineRecord } from './router.js';
 
 /**
  * The cloud host's subscription sign-ins (docs/system/self-hosted-cloud.md
- * §22.3, slice SL2). One vault item per service, sealed with the rest of the
+ * §22.3, slices SL2 and SL3). One vault item per service, sealed with the rest of the
  * vault, written only by the `sign-in` operation, released per launch and only
  * to that service's harness. Revoke and Lock remove it as they remove any
  * vault item. A turn without it does not start, and Needs you asks for one.
@@ -32,8 +34,13 @@ export function signInViews(items: VaultItem[], revoked: ReadonlySet<string>): C
   });
 }
 
+/** What a launch carries for this item: Claude's token as it is, Codex's login without its refresh token. */
+export function launchValue(service: SignInService, item: VaultItem): string | null {
+  return service === 'codex' ? codexLaunchValue(item) : item.value;
+}
+
 /** Needs you. Raised once: a second turn that needs the same thing adds nothing. */
-export function askForSignIn(host: CloudHost, service: SignInService, reason: SignInNeed): void {
+export function askForSignIn(host: CloudHost, service: SignInService, reason: 'missing' | 'rejected'): void {
   const askId = signInAskId(service);
   const open = openCards(host)[askId];
   if (open?.fields.reason === reason) return;
@@ -47,19 +54,27 @@ export function storeSignIn(host: CloudHost, service: SignInService, value: stri
   const id = signInItemId(service);
   const prior = vault.items.find((i) => i.id === id);
   const version = Math.max(host.now(), (prior?.version ?? 0) + 1);
-  const item: VaultItem = { id, project: '', name: CLAUDE_TOKEN_ENV, kind: 'sign-in', harness: service, version, value, cloudOnly: true };
+  const item: VaultItem = { id, project: '', name: SIGN_IN_ENV[service], kind: 'sign-in', harness: service, version, value, cloudOnly: true, refreshedAt: host.now(), generation: 0 };
   host.store.saveVault({ ...vault, items: [...vault.items.filter((i) => i.id !== id), item], receipts });
   host.audit('sign-in-stored', { service, version });
   resolveCard(host, signInAskId(service), 'signed-in');
+  // A replaced ChatGPT login is signed out, once the running workspaces hold the new one.
+  if (service === 'codex') {
+    const next = codexLaunchValue(item);
+    if (prior && prior.value !== value) codexSignIns(host).drop(prior, next);
+    else codexSignIns(host).push(next);
+  }
   return version;
 }
 
-/** Which sign-in each launch got, so a rejection is charged to that version and no newer one. */
-const launches = new WeakMap<CloudHost, Map<string, { machineId: string; service: SignInService; version: number }>>();
+type Given = { machineId: string; service: SignInService; version: number; generation: number };
+
+/** Which sign-in each launch got, so a rejection is charged to that one and no newer one. */
+const launches = new WeakMap<CloudHost, Map<string, Given>>();
 const MAX_LAUNCHES = 2000;
 
-function remember(host: CloudHost, launchId: string, entry: { machineId: string; service: SignInService; version: number }): void {
-  const map = launches.get(host) ?? new Map();
+function remember(host: CloudHost, launchId: string, entry: Given): void {
+  const map = launches.get(host) ?? new Map<string, Given>();
   launches.set(host, map);
   map.set(launchId, entry);
   if (map.size > MAX_LAUNCHES) map.delete(map.keys().next().value!);
@@ -72,6 +87,8 @@ export function signInRejected(host: CloudHost, machine: MachineRecord, launchId
     host.audit('sign-in-rejection-ignored', { machine: machine.machineId, workspace: machine.workspaceId });
     return;
   }
+  // ChatGPT's token can be renewed, so that is tried first.
+  if (launch.service === 'codex') return void codexSignIns(host).rejected(launch);
   const vault = host.store.vault();
   const item = stored(vault.items, launch.service, new Set(host.state.revoked));
   // An older sign-in's turn says nothing about the one stored since.
@@ -84,28 +101,42 @@ export function signInRejected(host: CloudHost, machine: MachineRecord, launchId
 type Release = NonNullable<CloudHost['launchEnvProvider']>;
 
 /**
- * No sign-in, no turn (§22.8 D4): a Claude launch is refused unless it carries
- * the sign-in, whatever API key the project has.
+ * No sign-in, no turn (§22.8 D4): a Claude or Codex launch is refused unless it
+ * carries the sign-in, whatever API key the project has.
  */
-export function withSignIn(host: CloudHost, release: Release): Release {
+export function withSignIn(host: CloudHost, release: Release, cli?: CodexCli): Release {
+  const codex = codexSignIns(host);
+  if (cli) codex.cli = cli;
+  codex.start();
   return async (machine, req: LaunchEnvRequest, launchId) => {
-    const service: SignInService | null = req.harness === 'claude' ? 'claude' : null;
+    const service = isSignInService(req.harness) ? req.harness : null;
     const row = host.machines.byMachine(machine.machineId);
     // A locked host, an unknown machine and a harness the workspace does not run are the release's to refuse.
     if (!service || host.locked || !row || (row.harness && row.harness !== req.harness)) return release(machine, req, launchId);
+    const current = () => usableSignIn(host.store.vault().items, service, new Set(host.state.revoked));
     const refuse = () => {
-      const reason: SignInNeed = stored(host.store.vault().items, service, new Set(host.state.revoked))?.rejectedAt === undefined ? 'missing' : 'rejected';
+      const reason = stored(host.store.vault().items, service, new Set(host.state.revoked))?.rejectedAt === undefined ? 'missing' : 'rejected';
       host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: `sign-in ${reason}` });
       askForSignIn(host, service, reason);
       return { refused: signInRefusal(service, reason) };
     };
-    if (!usableSignIn(host.store.vault().items, service, new Set(host.state.revoked))) return refuse();
+    if (service === 'codex' && current()) {
+      await codex.ensureFresh();
+      if (current() && codex.tooOld()) {
+        host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: 'sign-in not renewed' });
+        return { refused: `your cloud host could not renew the ${SIGN_IN_LABELS[service]} sign-in. Send again in a few minutes.` };
+      }
+    }
+    if (!current()) return refuse();
     const released = await release(machine, req, launchId);
     if ('refused' in released) return released;
-    // Read again after the release's awaits: it may have been revoked or rejected meanwhile.
-    const item = usableSignIn(host.store.vault().items, service, new Set(host.state.revoked));
-    if (!item || released.env[CLAUDE_TOKEN_ENV] !== item.value) return refuse();
-    remember(host, launchId, { machineId: machine.machineId, service, version: item.version });
+    // Read again after the release's awaits: it may have been revoked, rejected or renewed meanwhile.
+    const item = current();
+    const value = item && launchValue(service, item);
+    if (!item || !value || !released.env[SIGN_IN_ENV[service]]) return refuse();
+    released.env[SIGN_IN_ENV[service]] = value;
+    remember(host, launchId, { machineId: machine.machineId, service, version: item.version, generation: item.generation ?? 0 });
+    if (service === 'codex') codex.gave(machine.machineId);
     return released;
   };
 }

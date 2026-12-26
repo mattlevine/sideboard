@@ -5,6 +5,7 @@ import type { CloudHost } from './cloud-host.js';
 import { resolveCard, resolveCards } from './host-journal-ops.js';
 import { effectiveMcpGrants, pruneMcpGrants } from './mcp-vault.js';
 import { isSignInService, signInAskId } from '../sign-in.js';
+import { codexSignIns } from './codex-sign-in.js';
 
 /**
  * What the merged revocation log means for the host, applied at once and again
@@ -41,6 +42,8 @@ export function applyEffects(host: CloudHost, prior: LogState, opts: { boot?: bo
       for (const item of gone) host.audit('secret-revoked', { id: item.id, name: item.name, project: item.project, version: item.version });
       // A revoked sign-in is not asked about until a turn needs one.
       for (const item of gone) if (item.kind === 'sign-in' && isSignInService(item.harness)) resolveCard(host, signInAskId(item.harness), 'revoked');
+      // ChatGPT's login is also ended at OpenAI and taken out of the running workspaces (§22.3).
+      for (const item of gone) if (item.kind === 'sign-in' && item.harness === 'codex' && !host.locked) codexSignIns(host).drop(item);
       // Receipts and the broker's state stay; a revoked MCP server's own grant goes with it (S3).
       const { next, dropped } = pruneMcpGrants(vault, keep);
       host.store.saveVault(next);

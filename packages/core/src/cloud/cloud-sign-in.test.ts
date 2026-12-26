@@ -1,7 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FAKE_SETUP_TOKEN } from '../mirror/testing/fake-model-server.js';
 import { lockCloud, resumeSession, revokeSecret, workspaceOp } from './client/client-flows.js';
@@ -11,10 +10,9 @@ import { MacClientStore } from './mac-state.js';
 import { cleanClaudeToken, signInItemId } from './sign-in.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
-import { filesHolding } from './testing/sign-in.js';
+import { filesHolding, seedSignIn, standIn, type Spawned } from './testing/sign-in.js';
 import { startWorkspaces, type TestMachine } from './testing/workspace-stack.js';
 import { claudeSignInRejected } from './workspace/harness-launch.js';
-import type { AgentSpawner } from './workspace/workspace-host.js';
 
 /**
  * Claude in the cloud runs on the person's subscription
@@ -24,31 +22,6 @@ import type { AgentSpawner } from './workspace/workspace-host.js';
 
 const TOKEN = FAKE_SETUP_TOKEN;
 const OTHER_TOKEN = 'sk-ant-oat01-fake-not-real-1111111111';
-
-type Spawned = { env: Record<string, string>; killed: boolean };
-
-/** A stand-in Claude: records what it was started with, prints `say`, and waits for a kill when `hold`. */
-function claude(into: Spawned[], behavior: () => { say?: string; hold?: boolean } = () => ({})): AgentSpawner {
-  return {
-    spawn: (spec) => {
-      const { say, hold } = behavior();
-      const run: Spawned = { env: spec.env, killed: false };
-      into.push(run);
-      let end: (code: number) => void = () => {};
-      const exit = hold ? new Promise<number>((resolve) => (end = resolve)) : Promise.resolve(say ? 1 : 0);
-      return {
-        stdout: Readable.from(say ? [`${say}\n`] : []),
-        stderr: Readable.from([]),
-        exit,
-        kill: () => {
-          run.killed = true;
-          end(143);
-        },
-      };
-    },
-    killAll: async () => {},
-  };
-}
 
 const rejected = JSON.stringify({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, api_error_type: 'authentication_error', result: 'Failed to authenticate. API Error: 401 OAuth token is invalid' });
 
@@ -75,8 +48,8 @@ describe('cloud Claude runs on the subscription sign-in', { timeout: 30_000 }, (
     return mac;
   }
 
-  async function machine(spawned: Spawned[], opts: { project?: string; agent?: 'claude' | 'codex'; behavior?: Parameters<typeof claude>[1] } = {}): Promise<TestMachine> {
-    const m = await ws!.machine({ project: opts.project ?? '/a', agent: opts.agent ?? 'claude', spawner: claude(spawned, opts.behavior) });
+  async function machine(spawned: Spawned[], opts: { project?: string; agent?: 'claude' | 'codex'; behavior?: Parameters<typeof standIn>[1] } = {}): Promise<TestMachine> {
+    const m = await ws!.machine({ project: opts.project ?? '/a', agent: opts.agent ?? 'claude', spawner: standIn(spawned, opts.behavior) });
     m.start();
     await until(() => m.host.connected, 5000, 'connected');
     return m;
@@ -131,6 +104,7 @@ describe('cloud Claude runs on the subscription sign-in', { timeout: 30_000 }, (
 
   it('a Codex workspace never gets Claude’s sign-in', async () => {
     const mac = await start({ signIn: true });
+    seedSignIn(stack.host, ['codex']);
     const spawned: Spawned[] = [];
     const m = await machine(spawned, { agent: 'codex' });
     await send(mac, m, spawned);
@@ -181,6 +155,7 @@ describe('cloud Claude runs on the subscription sign-in', { timeout: 30_000 }, (
 
   it('Revoke removes it, ends running Claude launches only, and survives a host restart', async () => {
     const mac = await start({ signIn: true });
+    seedSignIn(stack.host, ['codex']);
     const onClaude: Spawned[] = [];
     const onCodex: Spawned[] = [];
     const a = await machine(onClaude, { behavior: () => ({ hold: true }) });
@@ -191,7 +166,7 @@ describe('cloud Claude runs on the subscription sign-in', { timeout: 30_000 }, (
     expect((await revokeSecret(mac, signInItemId('claude'), version!)).state).toBe('revoked-on-host');
     await until(() => onClaude[0]!.killed, 5000, 'Claude launch ended');
     expect(onCodex[0]!.killed).toBe(false);
-    expect(stack.host.store.vault().items.filter((i) => i.kind === 'sign-in')).toEqual([]);
+    expect(stack.host.store.vault().items.filter((i) => i.kind === 'sign-in' && i.harness === 'claude')).toEqual([]);
     expect((await state(mac)).state).toBe('none');
     await until(() => a.host.runningTurns() === 0, 5000, 'turn ended');
     await send(mac, a, onClaude);
