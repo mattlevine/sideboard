@@ -2,7 +2,9 @@ import { readThread, updateThread } from '../store/thread-store.js';
 import { lastErrorOnArchive } from '../orchestrator/stop-reason.js';
 import type { Thread } from '../types/thread.js';
 import { existsSync } from 'node:fs';
+import { visibleText } from '../cloud/mac-note-wire.js';
 import { deleteLeftoversStore, leftoverStorePath, saveLeftoversToStore, restoreLeftoversFromStore, type LeftoverSave } from '../mirror/leftovers.js';
+import { addRestoredWorktree, deleteSavedHeld, saveHeld } from './held-restore.js';
 import { git } from './run.js';
 import { removeWorktree } from './worktree.js';
 
@@ -61,6 +63,15 @@ export async function applyWorktreeLeftovers(
   return applyLegacyLeftovers(repoPath, worktreePath, branch);
 }
 
+export { addRestoredWorktree };
+
+/** What a restore says when it held files back. The names are the branch's, so they are shown, never sent to an agent. */
+export function restoreHeldNotes(held: string[]): string[] {
+  if (!held.length) return [];
+  const names = held.map((p) => visibleText(p, 120)).join(', ');
+  return [`[restore] Kept this Mac’s versions of files that run by themselves: ${names}. The branch’s changes to them are held, not applied. Ask an agent here to show them before you accept any.`];
+}
+
 async function applyLegacyLeftovers(repoPath: string, worktreePath: string, branch: string): Promise<boolean> {
   const ref = legacyLeftoverRefName(branch);
   const shown = await git(['rev-parse', '--verify', '--quiet', ref], repoPath, { reject: false });
@@ -78,6 +89,7 @@ async function applyLegacyLeftovers(repoPath: string, worktreePath: string, bran
 export async function deleteWorktreeLeftovers(repoPath: string, branch: string): Promise<void> {
   await deleteLeftoversStore(repoPath, branch);
   await git(['update-ref', '-d', legacyLeftoverRefName(branch)], repoPath, { reject: false });
+  deleteSavedHeld(repoPath, branch);
 }
 
 /** Archive the thread and drop follow-ups so a later poll cannot send them. */
@@ -93,6 +105,7 @@ export async function removeWorktreeSavingLeftovers(
 ): Promise<void> {
   const saved = await saveWorktreeLeftovers(thread.repoPath, thread.worktreePath, thread.branchName);
   if (!saved.ok) throw new Error(`Could not save uncommitted files: ${saved.error}`);
+  await saveHeld(thread.repoPath, thread.worktreePath, thread.branchName);
   await removeWorktree(thread.repoPath, thread.worktreePath);
 }
 

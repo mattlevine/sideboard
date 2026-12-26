@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { heldFilesReminder, tidyHeld } from '../git/held-files.js';
+import { restoreHeldNotes } from '../git/worktree-leftovers.js';
 import { commitAll, removeWorktree } from '../git/worktree.js';
+import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { createEmptyThread, listThreads, readThread, writeThread } from '../store/thread-store.js';
 import { ensureWorkspace } from '../store/workspaces.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -388,6 +390,108 @@ describe('Run on a cloud agent’s note', { timeout: 60_000 }, () => {
     expect(await w.repo.previewNote('ws_1', 'n_1')).toMatchObject({ problem: expect.stringContaining('its own changes in game.txt') });
     expect((await w.act('run')).ok).toBe(false);
     expect(w.read(path, 'game.txt')).toBe('my own level\n');
+  });
+});
+
+describe('archive and restore of a workspace Run used', { timeout: 120_000 }, () => {
+  const MINE = {
+    '.sideboard/settings.toml': toml('echo mac-setup >> mac-setup.txt', 'echo mac-run >> mac-run.txt'),
+    '.claude/hooks/start.sh': '#!/bin/sh\necho mac claude hook\n',
+    '.husky/pre-commit': '#!/bin/sh\necho mac husky hook\n',
+    '.vscode/tasks.json': '{ "mac": true }\n',
+  };
+  const KINDS = Object.keys(MINE) as (keyof typeof MINE)[];
+
+  /** A workspace after Run: the branch changed, added and removed files that run by themselves. */
+  async function used() {
+    const w = await world();
+    for (const [path, content] of Object.entries(MINE)) if (path !== '.sideboard/settings.toml') put(w.project, path, content, 0o755);
+    sh(w.project, 'add', '-A');
+    sh(w.project, 'commit', '-qm', 'my hooks');
+    sh(w.project, 'push', '-q', 'origin', 'HEAD:main');
+    sh(w.cloud, 'fetch', '-q', 'origin');
+    sh(w.cloud, 'merge', '-q', '--no-edit', '-X', 'ours', 'origin/main');
+    const theirs = `#!/bin/sh\necho cloud >> ${w.pwned}\n`;
+    for (const path of ['.claude/hooks/start.sh', '.husky/pre-commit', '.husky/post-checkout', '.claude/hooks/new.sh']) put(w.cloud, path, theirs, 0o755);
+    sh(w.cloud, 'rm', '-q', '.vscode/tasks.json');
+    sh(w.cloud, 'add', '-A');
+    sh(w.cloud, 'commit', '-qm', 'more cloud work');
+    sh(w.cloud, 'push', '-q', 'origin', 'cloud-work');
+    const sha = sh(w.cloud, 'rev-parse', '--short=12', 'HEAD');
+    w.set({ ...w.note, sha });
+    const { thread, path } = await w.workspace('cloud-work');
+    expect(await w.act('setup')).toMatchObject({ ok: true });
+    await until(() => w.read(path, 'mac-setup.txt') !== null, 'setup ran');
+    // A husky repo's hooks live in the checkout: the restore's checkout must not run the branch's.
+    sh(w.project, 'config', 'core.hooksPath', '.husky');
+    const cycle = async () => {
+      await getOrchestrator().archive(thread.id);
+      expect(existsSync(path)).toBe(false);
+      await getOrchestrator().restore(thread.id);
+    };
+    const expectMine = () => {
+      for (const file of KINDS) expect(w.read(path, file), file).toBe(MINE[file]);
+      for (const file of ['.claude/hooks/new.sh', '.husky/post-checkout', '.claude/settings.json', '.mcp.json']) expect(w.read(path, file), file).toBeNull();
+      expect(existsSync(w.pwned), 'something of the branch’s ran').toBe(false);
+    };
+    return { ...w, sha, thread, path, cycle, expectMine };
+  }
+
+  it('keeps this Mac’s settings, Claude hooks and husky hooks, holds the branch’s, and restores the rest', async () => {
+    const w = await used();
+    put(w.path, 'game.txt', 'my own level\n');
+    sh(w.path, 'add', 'game.txt');
+    await w.cycle();
+    w.expectMine();
+    // Everything else comes back: the branch's commit and the uncommitted work.
+    expect(sh(w.path, 'rev-parse', '--short=12', 'HEAD')).toBe(w.sha);
+    expect(w.read(w.path, 'game.txt')).toBe('my own level\n');
+    expect(w.read(w.path, 'mac-setup.txt')).toBe('mac-setup\n');
+    // The branch's versions are held, as after Run: in the index, out of status and out of commits.
+    expect(sh(w.path, 'show', ':.claude/hooks/start.sh')).toContain('echo cloud');
+    expect(sh(w.path, 'show', ':.sideboard/settings.toml')).toContain('echo run');
+    expect(sh(w.path, 'show', ':.husky/pre-commit')).toContain('echo cloud');
+    expect(sh(w.path, 'status', '--porcelain', '--untracked-files=all', '--', '.claude', '.sideboard', '.husky', '.vscode', '.mcp.json')).toBe('');
+    expect(await heldFilesReminder(w.path)).toContain('ask first');
+    expect(await commitAll(w.path, 'work on top')).toBe(true);
+    expect(sh(w.path, 'diff', '--name-only', w.sha, 'HEAD', '--', '.claude', '.sideboard', '.husky', '.vscode', '.mcp.json')).toBe('');
+  });
+
+  it('does so again with nothing uncommitted, and keeps an edit of the person’s to a held file', async () => {
+    const w = await used();
+    rmSync(join(w.path, 'mac-setup.txt'));
+    await w.cycle();
+    w.expectMine();
+    put(w.path, '.claude/hooks/start.sh', 'my newer hook\n');
+    await w.cycle();
+    expect(w.read(w.path, '.claude/hooks/start.sh')).toBe('my newer hook\n');
+    expect(w.read(w.path, '.husky/pre-commit')).toBe(MINE['.husky/pre-commit']);
+    expect(sh(w.path, 'show', ':.claude/hooks/start.sh')).toContain('echo cloud');
+    expect(existsSync(w.pwned)).toBe(false);
+  });
+
+  it('restores the branch’s version of a file the person accepted', async () => {
+    const w = await used();
+    sh(w.path, 'update-index', '--no-skip-worktree', '.claude/hooks/start.sh');
+    sh(w.path, 'restore', '.claude/hooks/start.sh');
+    await w.cycle();
+    expect(w.read(w.path, '.claude/hooks/start.sh')).toContain('echo cloud');
+    expect(w.read(w.path, '.husky/pre-commit')).toBe(MINE['.husky/pre-commit']);
+    expect(w.read(w.path, '.sideboard/settings.toml')).toBe(MINE['.sideboard/settings.toml']);
+  });
+
+  it('says what it held, with names a person can see', () => {
+    expect(restoreHeldNotes([])).toEqual([]);
+    expect(restoreHeldNotes(['.claude/a\u200b.sh'])[0]).toContain('.claude/a.sh. The branch’s changes to them are held');
+  });
+
+  it('leaves no half-made workspace when the saved copies cannot be read', async () => {
+    const w = await used();
+    await getOrchestrator().archive(w.thread.id);
+    const held = join(process.env.SIDEBOARD_MIRROR_DIR || join(homedir(), '.sideboard', 'mirror'), 'held');
+    for (const file of readdirSync(held)) writeFileSync(join(held, file), 'not json');
+    await expect(getOrchestrator().restore(w.thread.id)).rejects.toThrow();
+    expect(existsSync(w.path)).toBe(false);
   });
 });
 

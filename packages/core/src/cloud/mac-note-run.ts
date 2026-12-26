@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { holdFiles, quietGit as git } from '../git/held-files.js';
+import { filtersOff, holdFiles, quietGit as git } from '../git/held-files.js';
 import { fetchOriginForWorktree, resolveDefaultBranch, resolveGithubRepoSlug } from '../git/worktree.js';
 import { loadRepoSettings, runsOn, type RunScript } from '../hook/settings.js';
 import { heldAmong } from '../mirror/held.js';
@@ -35,25 +35,6 @@ import { noteText, visibleText, type CloudNote, type NotePreview } from './mac-n
 
 export type NotePlan = NotePreview & { repoPath: string | null; sha: string; script: string; pinned: RunScript | null };
 
-/**
- * Every filter the person has configured (LFS included) switched off, for the
- * commands that write the branch's files: a smudge command can be a script in
- * the checkout, which by then is the branch's. An LFS file arrives as its pointer.
- */
-async function filtersOff(cwd: string): Promise<Record<string, string>> {
-  const keys = (await git(cwd, ['config', '--name-only', '-z', '--get-regexp', '^filter\\.'])).out.split('\0');
-  const names = [...new Set(keys.flatMap((k) => (k.lastIndexOf('.') > 6 ? [k.slice(7, k.lastIndexOf('.'))] : [])))];
-  // Through the environment, not `-c`: a driver's name may hold any character.
-  const env: Record<string, string> = {};
-  let n = Number(process.env.GIT_CONFIG_COUNT) || 0;
-  for (const name of names) {
-    for (const [key, value] of [['smudge', ''], ['clean', ''], ['process', ''], ['required', 'false']] as const) {
-      env[`GIT_CONFIG_KEY_${n}`] = `filter.${name}.${key}`;
-      env[`GIT_CONFIG_VALUE_${n++}`] = value;
-    }
-  }
-  return names.length ? { ...env, GIT_CONFIG_COUNT: String(n) } : {};
-}
 const line = async (cwd: string, args: string[]) => (await git(cwd, args)).out.trim();
 const isAncestor = async (cwd: string, a: string, b: string) => (await git(cwd, ['merge-base', '--is-ancestor', a, b])).ok;
 
