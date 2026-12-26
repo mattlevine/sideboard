@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { getAdapter } from '../../agents/index.js';
 import { collectAgentTurn } from '../../agents/stream-turn.js';
 import type { Thread } from '../../types/thread.js';
+import { FAKE_SETUP_TOKEN } from '../../mirror/testing/fake-model-server.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { answerCard, revokeSecret, setMcpPolicy, workspaceOp } from '../client/client-flows.js';
 import { HostWorkspaces } from '../host/host-workspaces.js';
@@ -16,6 +17,7 @@ import { startMcpUpstream, type McpUpstream } from '../testing/mcp-upstream.js';
 import { newMachineToken } from '../host/launch-bearers.js';
 import { canary, startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from '../testing/flows.js';
+import { seedSignIn } from '../testing/sign-in.js';
 import type { WorkspaceBoot } from '../workspace/wire.js';
 import { STACK_PROTOCOL } from '../workspace/wire.js';
 
@@ -591,6 +593,8 @@ function workspaceSuite(s5: boolean) {
   if (!s5) it(
     'runs a claude turn through the core runner as uid sideboard without reading for the agent what the agent cannot (S2 check 4, docker)',
     async () => {
+      // No Claude turn starts without the person's sign-in (§22.8 D4).
+      seedSignIn(stack.host);
       const m = machine('i', '/a', { claude: FAKE_CLAUDE });
       const ready = () => connected(m) && stack.host.machines.byMachine(m.machineId)?.state === 'started';
       await until(ready, 90_000, 'the workspace host connected');
@@ -636,8 +640,8 @@ function workspaceSuite(s5: boolean) {
       const stored = (JSON.parse(record) as { messages: { role: string; parts?: Part[] }[] }).messages.find((msg) => msg.role === 'agent')!;
       expect(kept(onMac(0).parts as Part[])).toHaveLength(2);
       expect(kept(stored.parts!)).toEqual(kept(onMac(0).parts as Part[]));
-      // Neither the launch's key nor an MCP bearer is left on the machine's disk.
-      const onDisk = await as(m.name, 'root', `grep -rIl -e '${projectKey}' -e 'sbmcp_[A-Za-z0-9_-]\\{8,\\}' /work /tmp /run/sideboard 2>/dev/null || true`, 60_000);
+      // Neither the launch's key, the sign-in token nor an MCP bearer is left on the machine's disk.
+      const onDisk = await as(m.name, 'root', `grep -rIl -e '${projectKey}' -e '${FAKE_SETUP_TOKEN}' -e 'sbmcp_[A-Za-z0-9_-]\\{8,\\}' /work /tmp /run/sideboard 2>/dev/null || true`, 60_000);
       expect(onDisk.out).toBe('');
       // None of the checkout's git config or hooks ran as anyone but the agent.
       expect((await as(m.name, 'root', 'ls /tmp | grep trap-ran || true')).out).not.toMatch(/trap-ran-(0|10001|10003)$/m);
