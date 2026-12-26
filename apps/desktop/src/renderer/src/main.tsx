@@ -7,6 +7,7 @@ import cssWorker from 'monaco-editor/language/css/css.worker.js?worker';
 import htmlWorker from 'monaco-editor/language/html/html.worker.js?worker';
 import tsWorker from 'monaco-editor/language/typescript/ts.worker.js?worker';
 import { App } from './App';
+import { ExternalLinkDialog } from './components/ExternalLinkDialog';
 import { installManualWindowDrag } from './lib/manual-window-drag';
 // Order matters: palettes, then highlight.js colors, then app rules (which win ties).
 import './styles/theme.css';
@@ -32,5 +33,6 @@ if (!root) throw new Error('Missing #root');
 createRoot(root).render(
   <StrictMode>
     <App />
+    <ExternalLinkDialog />
   </StrictMode>,
 );

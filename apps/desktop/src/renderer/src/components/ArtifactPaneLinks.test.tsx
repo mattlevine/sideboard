@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, createElement } from 'react';
+import { act, createElement, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ArtifactPane } from './ArtifactPane';
+import { ExternalLinkDialog, OPEN_ARM_MS } from './ExternalLinkDialog';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -10,10 +11,17 @@ import { ArtifactPane } from './ArtifactPane';
 vi.mock('./CodeView', () => ({ CodeView: () => null }));
 
 let root: Root | null = null;
-afterEach(() => act(() => root?.unmount()));
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  vi.useRealTimers();
+});
+
+const URL_ = 'https://example.com/a?b=1';
+const button = (name: string) =>
+  [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === name) as HTMLButtonElement;
 
 describe('a message asking the artifact pane to open a link', () => {
-  it('opens a link only after a click in its own frame', async () => {
+  it('shows the URL, and opens it only on Open', async () => {
     const openExternal = vi.fn(async (_url: string) => {});
     (window as unknown as { sideboard: object }).sideboard = {
       openExternal,
@@ -23,22 +31,41 @@ describe('a message asking the artifact pane to open a link', () => {
     };
     root = createRoot(document.body.appendChild(document.createElement('div')));
     const artifact = { id: 'a', kind: 'html', title: 'A', content: '<p>x</p>' } as never;
-    await act(async () => root!.render(createElement(ArtifactPane, { artifact, onClose: () => {} })));
+    await act(async () =>
+      root!.render(
+        createElement(Fragment, null, createElement(ArtifactPane, { artifact, onClose: () => {} }), createElement(ExternalLinkDialog)),
+      ),
+    );
     await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
     const frame = {};
     Object.defineProperty(document.querySelector('iframe')!, 'contentWindow', { value: frame });
 
-    const post = (url: string, clicked: boolean, source: object = frame) => {
+    vi.useFakeTimers();
+    const post = async (url: string, source: object = frame) => {
       const event = new MessageEvent('message', { data: { type: 'sideboard-artifact-open-external', url } });
       Object.defineProperty(event, 'source', { value: source });
-      Object.defineProperty(event, 'userActivation', { value: { isActive: clicked } });
-      window.dispatchEvent(event);
+      await act(async () => void window.dispatchEvent(event));
     };
-    post('https://example.com', false);
-    post('https://example.com', true, {});
-    post('x-apple.systempreferences:com.apple.preference', true);
+
+    await post(URL_, {});
+    await post('x-apple.systempreferences:com.apple.preference');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    await post(URL_);
+    expect(document.querySelector('.external-link-url')?.textContent).toBe(URL_);
+    expect(document.querySelector('.external-link-url strong')?.textContent).toBe('example.com');
+    expect(document.activeElement).toBe(button('Cancel'));
+    // Open is not live yet.
+    expect(button('Open').disabled).toBe(true);
+    await act(async () => button('Open').click());
+    await act(async () => button('Cancel').click());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(openExternal).not.toHaveBeenCalled();
-    post('https://example.com', true);
-    expect(openExternal.mock.calls).toEqual([['https://example.com']]);
+
+    await act(async () => void vi.advanceTimersByTime(5000));
+    await post(URL_);
+    await act(async () => void vi.advanceTimersByTime(OPEN_ARM_MS));
+    await act(async () => button('Open').click());
+    expect(openExternal.mock.calls).toEqual([[URL_]]);
   });
 });

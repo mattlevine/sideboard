@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { artifactSvgPage } from '@sideboard/artifact-theme';
 import { wrapReactArtifactHtml, type ChatArtifact } from '../lib/artifacts';
-import { artifactLinkGate } from '../lib/artifact-open-link';
+import { requestArtifactLink } from '../lib/external-link-confirm';
 import { refreshLiveWaterfall, type LiveWaterfall } from '../lib/live-waterfall';
 import { PLAN_PANE_ID } from '../lib/right-pane';
 import { useDetachedJobLog } from '../lib/job-log-follow';
@@ -160,18 +160,15 @@ export function ArtifactPane({
   const stackRef = useRef<HTMLDivElement | null>(null);
 
   // Links inside the sandboxed iframe would navigate it away (relative → 404).
-  // Main injects a guard that postMessages http(s)/mailto here for openExternal,
-  // honoured only after a click in the frame (`artifactLinkGate`).
+  // Main injects a guard that postMessages http(s)/mailto here; nothing opens
+  // until the person says so (`ExternalLinkDialog`).
   // Ready/missing pings keep the pane on a loader until a real document paints.
   useEffect(() => {
-    const gate = artifactLinkGate();
     function onMessage(event: MessageEvent) {
       const data = event.data as { type?: unknown; url?: unknown } | null;
       if (!data || typeof data.type !== 'string') return;
       if (data.type === ARTIFACT_OPEN_EXTERNAL_MSG) {
-        const frames = stackRef.current?.querySelectorAll('iframe') ?? [];
-        const url = gate(event, data.url, frames);
-        if (url) void window.sideboard.openExternal(url);
+        requestArtifactLink(event.source, data.url, stackRef.current);
         return;
       }
       if (data.type === ARTIFACT_READY_MSG) {

@@ -117,7 +117,7 @@ jobs:
       - name: Navigation guard, external links, phone diagram view, document images
         run: >-
           xvfb-run -a pnpm --filter @sideboard-ai/desktop exec vitest run navigation-guard external-links
-          artifact-link-gesture artifact-open-link artifact-nav-guard
+          external-link-confirm artifact-nav-guard McpAppFrameLinks
           ArtifactPaneLinks EmbeddedTerminalLinks PhoneMermaidView DocumentRemoteImages
 
   # F15 (docs/system/self-hosted-cloud.md §25.2): the real Claude Code and Codex CLIs, each at its cloud pin

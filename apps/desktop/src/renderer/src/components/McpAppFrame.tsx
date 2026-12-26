@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentKind, MessagePart } from '@sideboard-ai/core';
 import { resolvedTheme, useResolvedTheme } from '../lib/app-theme';
+import { requestExternalLink } from '../lib/external-link-confirm';
 import { isVisibleMcpAppPart } from '../lib/turn-phases';
 import {
   agentTextToCallToolResult,
@@ -152,6 +153,8 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
     const post = (message: Record<string, unknown>) => {
       iframe.contentWindow?.postMessage(message, '*');
     };
+    // A card may ask for a link with no click, so the person confirms every one.
+    const openLink = (url: string) => requestExternalLink(url, `The app card “${iframe.title}”`, iframe);
     const onMessage = (event: MessageEvent) => {
       if (event.source !== iframe.contentWindow) return;
       const effects = guestBridgeEffects(event.data, hostContext(iframe));
@@ -165,9 +168,8 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
           const reported = effect.height;
           setHeight((current) => fitMcpAppHeight(reported, window.innerHeight, current));
         } else if (effect.type === 'open-link') {
-          void window.sideboard.openExternal(effect.url).then(
-            () => post(rpcResult(effect.id, {})),
-            () => post(rpcError(effect.id, 'Link opening denied')),
+          void openLink(effect.url).then((opened) =>
+            post(opened ? rpcResult(effect.id, {}) : rpcError(effect.id, 'Link opening denied')),
           );
         } else if (effect.type === 'chat') {
           if (!threadId) {
@@ -221,7 +223,7 @@ export function McpAppFrame({ toolCallId, toolName, input, result, isError, thre
         } else if (effect.type === 'legacy-chat' && threadId) {
           void window.sideboard.sendMcpAppMessage(threadId, effect.text);
         } else if (effect.type === 'legacy-link') {
-          void window.sideboard.openExternal(effect.url);
+          void openLink(effect.url);
         }
       }
     };
