@@ -4,11 +4,10 @@ import { macGithubApp } from './mac-github-setup.js';
 import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
 import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
 import { NO_CLOUD_HOST } from './cloud-create.js';
-import { boardRows, processCloudRows } from './mac-rows.js';
+import { boardRows, processCloudRows, type BoardRow } from './mac-rows.js';
 import { macMirror } from './mac-mirror-wiring.js';
 import type { HeldMessage } from './mac-queue.js';
 export type { CloudMirrorView } from './mac-mirror-wiring.js';
-import { type CloudRow } from './workspace-rows.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
 import { lockResultText, revokeState, SPRITES_MAC_HALF_TEXT, type LockResult, type RevokeState } from './client/client-state.js';
@@ -259,9 +258,9 @@ export class MacCloudAgent {
   }
 
   /** Cloud workspaces for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered. */
-  cloudRows(): (CloudRow & { answered: Record<string, string> })[] {
+  cloudRows(): BoardRow[] {
     if (!cloudHostApproved(this.dir)) return [];
-    return boardRows(this.client?.state.rows ?? {}, Object.fromEntries(this.clients().map((c) => [c.publicKey, c.label])), this.client?.device.publicKey ?? '');
+    return boardRows(this.client?.state.rows ?? {}, Object.fromEntries(this.clients().map((c) => [c.publicKey, c.label])), this.client?.device.publicKey ?? '', this.dir);
   }
 
   /** Answer a cloud workspace's question from this Mac; "Already answered" comes back when another device was first. */

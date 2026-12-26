@@ -4,6 +4,8 @@ import { turnOpening } from '../agents/turn-meter.js';
 import { getAdapter } from '../agents/index.js';
 import { resolveGithubRepoSlug, resolveOriginRemote } from '../git/worktree.js';
 import { expandCanonicalGitRequest } from '../git/agent-git-actions.js';
+import { heldFilesReminder } from '../git/held-files.js';
+import { ensureContextIgnored } from '../git/worktree-exclude.js';
 import { listRunScripts } from '../hook/conductor.js';
 import { annotateDevAccessRuns } from '../hook/dev-preview.js';
 import type { OrchestratorEvent, Thread, ThreadAttachment } from '../types/thread.js';
@@ -149,6 +151,9 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
       !isOrchestratorThread(thread)
         ? `${formatViewerContextReminder()}\n\n${formatEnvReminder(projectNameForRepoPath(thread.repoPath || thread.worktreePath))}`
         : null;
+    // A worktree made by an older build gets the `.context/` ignore before its agent commits anything.
+    if (!isOrchestratorThread(thread) && thread.worktreePath) await ensureContextIgnored(thread.worktreePath);
+    const heldReminder = isOrchestratorThread(thread) || !thread.worktreePath ? null : await heldFilesReminder(thread.worktreePath);
     const reviewWriteGateReminder =
       !isOrchestratorThread(thread) &&
       isReviewWriteGatedThread(
@@ -168,6 +173,7 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
         optionalServicesReminder,
         issueToolsReminder,
         reviewWriteGateReminder,
+        heldReminder,
         viewerContextReminder,
         artifactReminder,
         longRunningReminder,

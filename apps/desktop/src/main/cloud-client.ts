@@ -105,6 +105,13 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('decideCloudQueued', (_e, id: unknown, send: unknown) =>
     agent ? agent.mirror.queue.decide(String(id), send === true) : { ok: false, message: 'No cloud host on this Mac.' },
   );
+  const noHost = { ok: false, message: 'No cloud host on this Mac.' };
+  // C5: a note a cloud agent left for this Mac starts only from this tap.
+  ipcMain.handle('previewCloudNote', (_e, ws: unknown, note: unknown) => (agent ? agent.mirror.repo.previewNote(String(ws), String(note)) : null));
+  ipcMain.handle('decideCloudNote', (_e, ws: unknown, note: unknown, action: unknown, seen: unknown) =>
+    agent && (action === 'run' || action === 'setup' || action === 'dismiss') ? agent.mirror.repo.decideNote(String(ws), String(note), action, typeof seen === 'string' ? seen : undefined) : noHost,
+  );
+  ipcMain.handle('runCloudSetup', (_e, ws: unknown) => (agent ? agent.mirror.repo.runSetup(String(ws)) : noHost));
   ipcMain.handle('confirmCloudOnly', (_e, ids: unknown) => (agent ? agent.confirmCloudOnly(strings(ids)) : []));
   ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown; prompt?: unknown; agent?: unknown; acpHarness?: unknown; attachments?: unknown; autonomy?: unknown; planMode?: unknown }) => {
     const sourceType = input?.sourceType === 'pr' || input?.sourceType === 'ticket' ? input.sourceType : 'branch';

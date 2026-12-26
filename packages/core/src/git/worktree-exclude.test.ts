@@ -29,7 +29,7 @@ describe('ensureWorktreeSideboardIgnored', () => {
     ).stdout.trim();
     const exclude = readFileSync(join(gitDir, 'info', 'exclude'), 'utf8');
     expect(exclude.match(/^\.sideboard\/$/gm)?.length).toBe(1);
-    expect(exclude.match(/^\.context\/$/gm)?.length).toBe(1);
+    expect(exclude.match(/^\/\.context\/$/gm)?.length).toBe(1);
 
     writeFileSync(join(dir, '.sideboard', 'settings.toml'), 'setup = "changed"\n');
     writeFileSync(join(dir, '.sideboard', 'plan.md'), '# local\n');
@@ -43,6 +43,34 @@ describe('ensureWorktreeSideboardIgnored', () => {
     const status = (await execa('git', ['status', '--porcelain'], { cwd: dir })).stdout;
     expect(status).not.toMatch(/\.sideboard/);
     expect(status).not.toMatch(/\.context/);
+  });
+
+  it('keeps .context/ out of commits in every worktree of the repo', async () => {
+    const dir = await initRepo();
+    const root = mkdtempSync(join(tmpdir(), 'sideboard-exclude-wt-'));
+    const [one, two] = [join(root, 'one'), join(root, 'two')];
+    await execa('git', ['worktree', 'add', '-q', '-b', 'one', one], { cwd: dir });
+    await execa('git', ['worktree', 'add', '-q', '-b', 'two', two], { cwd: dir });
+    await ensureWorktreeSideboardIgnored(one);
+    await ensureWorktreeSideboardIgnored(one);
+
+    for (const at of [one, two, dir]) {
+      mkdirSync(join(at, '.context', '.sideboard'), { recursive: true });
+      writeFileSync(join(at, '.context', '.sideboard', 'run-ports.json'), '{}\n');
+      writeFileSync(join(at, 'work.txt'), 'mine\n');
+      await execa('git', ['add', '-A'], { cwd: at });
+      const staged = (await execa('git', ['diff', '--cached', '--name-only'], { cwd: at })).stdout;
+      expect(staged).toBe('work.txt');
+    }
+
+    const shared = readFileSync(join(dir, '.git', 'info', 'exclude'), 'utf8');
+    expect(shared.match(/^\/\.context\/$/gm)?.length).toBe(1);
+    // A nested folder of that name is the repo's own.
+    mkdirSync(join(two, 'docs', '.context'), { recursive: true });
+    writeFileSync(join(two, 'docs', '.context', 'note.md'), 'theirs\n');
+    expect((await execa('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: two })).stdout).toContain('docs/.context/note.md');
+    // A new settings file in the project folder is still the person's to commit.
+    expect(shared).not.toContain('.sideboard/');
   });
 
   it('appends .context/ when exclude already has .sideboard/', async () => {
@@ -60,6 +88,6 @@ describe('ensureWorktreeSideboardIgnored', () => {
     await ensureWorktreeSideboardIgnored(dir);
     const exclude = readFileSync(excludePath, 'utf8');
     expect(exclude.match(/^\.sideboard\/$/gm)?.length).toBe(1);
-    expect(exclude.match(/^\.context\/$/gm)?.length).toBe(1);
+    expect(exclude.match(/^\/\.context\/$/gm)?.length).toBe(1);
   });
 });

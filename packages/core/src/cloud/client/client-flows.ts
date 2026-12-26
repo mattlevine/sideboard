@@ -276,7 +276,7 @@ export async function removeClient(client: CloudClient, publicKey: string): Prom
 export async function workspaceOp(
   client: CloudClient,
   workspaceId: string,
-  kind: 'send' | 'stop' | 'archive' | 'adopt' | 'answer',
+  kind: 'send' | 'stop' | 'archive' | 'adopt' | 'answer' | 'setup',
   payload: Record<string, unknown>,
   opts: { timeoutMs?: number; opId?: string } = {},
 ): Promise<{ view: string; outcome?: Record<string, unknown>; queued?: string; reason?: string; opId: string }> {

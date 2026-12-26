@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import type { CloudRow, MacCloudStatus, TurnAnswer } from '@sideboard-ai/core';
+import type { CloudNote, CloudRow, MacCloudStatus, TurnAnswer } from '@sideboard-ai/core';
 import { useCloudRowList, refreshCloudRows } from '../lib/cloud-status';
 import { NeedsYouCloudAsk } from './NeedsYouCloudAsk';
 import { NeedsYouCloudShown } from './NeedsYouCloudShown';
+import { NeedsYouCloudNote } from './NeedsYouCloudNote';
+import { NeedsYouCloudSetup } from './NeedsYouCloudSetup';
 import '../styles/connectors.css';
 
-type Row = CloudRow & { answered: Record<string, string> };
+type Row = CloudRow & { answered: Record<string, string>; waitingNotes?: CloudNote[] };
 
 /**
  * Cloud workspaces on the board, from the cloud host's journal
@@ -39,7 +41,7 @@ export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudS
       {rows.map((r) => {
         const chats = Object.values(r.chats);
         const running = chats.filter((c) => c.turn?.state === 'running').length;
-        const asks = Object.values(r.asks).filter((a) => !a.resolvedBy);
+        const open = Object.values(r.asks).filter((a) => !a.resolvedBy);
         return (
           <div key={r.workspaceId} className="connector-request">
             <div className="connector-request-text">
@@ -51,8 +53,17 @@ export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudS
                   {r.outOfDate ? ' · updating' : ''}
                 </span>
               </div>
-              {asks.map((a) => (
+              {r.upgrade ? (
+                <div className="settings-hint">
+                  This workspace and your cloud host are on different versions (stack protocol mismatch; upgrade). It cannot run until both are updated: update your cloud host in Settings → Cloud.
+                </div>
+              ) : null}
+              <NeedsYouCloudSetup workspaceId={r.workspaceId} setup={r.setup} machine={r.machine} onDone={refresh} />
+              {open.map((a) => (
                 <NeedsYouCloudAsk key={a.askId} ask={a} busy={busy !== null} onAnswer={(choice) => answer(r, a.chatId, a.askId, choice)} />
+              ))}
+              {(r.waitingNotes ?? []).map((n) => (
+                <NeedsYouCloudNote key={n.noteId} workspaceId={r.workspaceId} note={n} onDone={refresh} />
               ))}
               {chats.map((c) => (
                 <NeedsYouCloudShown key={c.chatId} workspaceId={r.workspaceId} chat={c} />

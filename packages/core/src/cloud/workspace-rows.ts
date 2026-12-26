@@ -1,4 +1,5 @@
 import type { CloudDocKind, CloudRowDoc, CloudRowNote } from './cloud-docs.js';
+import { keepNotes, parseNote, type CloudNote } from './mac-note-wire.js';
 import type { JournalEntry } from './op-envelope.js';
 import { readTurnAsk, type TurnAsk } from './turn-ask.js';
 
@@ -32,6 +33,10 @@ export type CloudRow = {
   setup: string | null;
   chats: Record<string, CloudChatView>;
   asks: Record<string, CloudAskView>;
+  /** The cloud host turned this workspace away: the two are on different stack protocols. */
+  upgrade?: boolean;
+  /** C5: notes this workspace's turns left for the Mac. */
+  notes?: Record<string, CloudNote>;
   /** The newest source seq seen per workspace generation. */
   sources: Record<string, number>;
   outOfDate: boolean;
@@ -118,6 +123,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (typeof b.machine === 'string') row.machine = str(b.machine, 40);
       if (typeof b.repo === 'string' && b.repo) row.repo = str(b.repo);
       if (typeof b.setup === 'string') row.setup = str(b.setup, 40);
+      if (typeof b.upgrade === 'boolean') row.upgrade = b.upgrade;
       if (b.archiving === true && row.lifecycle === 'live') row.lifecycle = 'archiving';
       return chatId ? applyShown(chatFor(row, chatId), b, e.id, workspaceId) : null;
     case 'send': {
@@ -174,6 +180,12 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       // Nothing left to sign: a row does not keep every question it ever showed.
       delete ask.content;
       return null;
+    }
+    case 'note': {
+      const note = parseNote(b, e.at);
+      if (!note) return null;
+      row.notes = keepNotes({ ...row.notes, [note.noteId]: note });
+      return { id: e.id, workspaceId, fact: 'waits on the person' };
     }
     default:
       return null;

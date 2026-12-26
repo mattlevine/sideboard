@@ -86,6 +86,18 @@
 }
 .cloud-ask { margin-top: 6px; }
 
+/* C5: a cloud workspace's setup state, with Run setup again beside it. */
+.cloud-setup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cloud-setup-again {
+  font-size: var(--text-sm);
+}
+
 /* F2: the command behind a cloud permission prompt, and a cloud plan; long ones scroll. */
 .cloud-ask-detail {
   max-height: 160px;

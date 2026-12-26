@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { WORKTREE_MCP_TOOLS } from '../../mcp/profile.js';
 import { PRESENT_PLAN_REQUIRES_PLAN_MODE, PRESENT_PLAN_TOOL_DESCRIPTION } from '../../plan/plan-present.js';
 import { registerCloudShowTools, type CloudShown } from './show-tools.js';
+import { NOTE_MAX, SCRIPT_NAME_MAX } from '../mac-note-wire.js';
+import { scriptList, type CloudScripts } from './script-sides.js';
 import { askPlan, askQuestions, questionAsk, type TurnAskContext } from './turn-asks.js';
 
 /**
@@ -15,7 +17,10 @@ import { askPlan, askQuestions, questionAsk, type TurnAskContext } from './turn-
  */
 
 /** The tools that work in the cloud. */
-export const CLOUD_TOOLS = ['ask_user', 'present_plan', 'present_artifact', 'present_schema', 'notify_orchestrator'] as const;
+export const CLOUD_TOOLS = ['ask_user', 'present_plan', 'present_artifact', 'present_schema', 'notify_orchestrator', 'list_run_scripts'] as const;
+
+/** Only here: the Mac has no need to leave itself a note. */
+export const LEAVE_NOTE_TOOL = 'leave_note_for_mac';
 
 export const MAC_ONLY_TOOLS: string[] = WORKTREE_MCP_TOOLS.filter((name) => !(CLOUD_TOOLS as readonly string[]).includes(name));
 
@@ -29,7 +34,6 @@ const INSTEAD: Record<string, string> = {
   show_plan: IN_REPLY,
   wait_for_job: IN_SHELL,
   stop_job: IN_SHELL,
-  list_run_scripts: IN_SHELL,
   run_dev_script: IN_SHELL,
   stop_dev_script: IN_SHELL,
   get_run_log: IN_SHELL,
@@ -52,6 +56,10 @@ export type CloudToolsContext = TurnAskContext & {
   buildsInThisTurn: boolean;
   /** Journal what the person is shown, for the Mac and the phone. */
   show(shown: CloudShown): void;
+  /** C5: the repo's run scripts by side, as the checkout has them now. */
+  scripts(): Promise<CloudScripts>;
+  /** C5: leave a run script for the Mac; resolves with what to tell the agent. */
+  leaveNote(script: string, reason: string): Promise<string>;
 };
 
 export function cloudToolServer(ctx: CloudToolsContext): McpServer {
@@ -104,6 +112,19 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
     },
   );
   registerCloudShowTools(server, ctx);
+  server.registerTool('list_run_scripts', { description: 'The repo’s run scripts: which run here, and which only on your person’s Mac.' }, async () => text(scriptList(await ctx.scripts())));
+  server.registerTool(
+    LEAVE_NOTE_TOOL,
+    {
+      description:
+        'Ask your person’s Mac to run one of the repository’s run scripts, for what only it can do (running and testing the app, say). Push your work first. The note waits in Needs you until they tap Run, which runs their own Mac’s script of that name; nothing comes back in this turn.',
+      inputSchema: {
+        script: z.string().min(1).max(SCRIPT_NAME_MAX).describe('The run script’s name, as list_run_scripts gives it'),
+        note: z.string().min(1).max(NOTE_MAX).describe('One short line shown to your person: why, and what to check'),
+      },
+    },
+    async ({ script, note }) => text(await ctx.leaveNote(script, note)),
+  );
   for (const name of MAC_ONLY_TOOLS) {
     server.registerTool(name, { description: 'Mac-only: not available in a cloud chat.' }, async () => text(macOnlyMessage(name), true));
   }
@@ -114,8 +135,8 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
 export function cloudDirective(harness: string): string {
   return [
     'This chat is running in your person’s cloud workspace, not on their Mac.',
-    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (shown on their Mac and phone; put content in the call itself, never a $file: path or a Brightsy resource); and notify_orchestrator (read with the orchestrator’s next turn).',
-    'Every other Sideboard tool is Mac-only and refuses: the Files pane, run scripts, background jobs, other chats, schedules, follow-ups and keys.',
+    'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (shown on their Mac and phone; put content in the call itself, never a $file: path or a Brightsy resource); notify_orchestrator (read with the orchestrator’s next turn); list_run_scripts; and leave_note_for_mac (names a run script for them to run on their Mac).',
+    'Every other Sideboard tool is Mac-only and refuses: the Files pane, starting and stopping run scripts, background jobs, other chats, schedules, follow-ups and keys.',
     'Sideboard’s GitHub, Linear and AbleTime tools are Mac-only too: use git and gh, or a connected MCP server.',
     ...(harness === 'codex'
       ? ['When you call ask_user or present_plan from exec, start the script with `// @exec: {"yield_time_ms": 3600000}` so it can wait for the person.']

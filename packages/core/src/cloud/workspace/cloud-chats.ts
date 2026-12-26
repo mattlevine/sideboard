@@ -12,7 +12,7 @@ import { cloudAutonomy } from './harness-launch.js';
 import { CLOUD_HARNESSES, isCloudHarnessId } from '../harnesses.js';
 import { ReplyLog } from './reply-log.js';
 import { transcriptPage, type TranscriptPage } from './transcript-page.js';
-import { CloudTurnTools } from './turn-tools.js';
+import { CloudTurnTools, type TurnToolsDeps } from './turn-tools.js';
 import type { CloudShown } from './show-tools.js';
 
 /**
@@ -32,6 +32,8 @@ export type CloudChatsOptions = {
   spawn: CloudSpawnDeps;
   /** F2: the asks a turn may raise (ask-desk.ts). */
   desk: AskDesk;
+  /** C5: the run scripts by side and notes for the Mac (workspace-host.ts). */
+  repo: Pick<TurnToolsDeps, 'scripts' | 'briefing' | 'leaveNote'>;
   onTurnStarted(chatId: string, prompt: string): void;
   onTurnFinished(chatId: string, exitCode: number | null, stopped: boolean): void;
 };
@@ -64,6 +66,7 @@ export class CloudChats {
       thread: (chatId) => this.scope(() => readThread(chatId)),
       leavePlanMode: (chatId) => this.setPlanMode(chatId, false),
       show: (chatId, shown) => opts.show(chatId, shown),
+      ...opts.repo,
     });
     this.orchestrator = new Orchestrator({
       // A workspace holds one person's chats: a message waits for no other chat's turn, as theirs does on the Mac.

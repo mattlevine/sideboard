@@ -18,7 +18,7 @@ const HELD_NAMES = [
   '.lefthook', '.lefthook-local',
 ];
 const HELD_FILES = [
-  '.mcp.json', '.envrc', '.gitattributes', '.gitmodules', 'opencode.json', 'opencode.jsonc',
+  '.mcp.json', '.envrc', '.gitattributes', '.gitmodules', '.lfsconfig', 'opencode.json', 'opencode.jsonc',
   // Git-hook managers: what their config says runs from the hooks they install.
   '.pre-commit-config.yaml',
 ];
