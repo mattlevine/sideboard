@@ -168,7 +168,8 @@ export async function handlePresentArtifact(
   if (rec.needs_decision === true) {
     const threadId =
       str(rec.threadId).trim() || _ctx.threadId?.trim() || undefined;
-    stampPresentedDecision(threadId, 'artifact', {
+    // Never written onto a chat agents may not touch (§26.3).
+    stampPresentedDecision(threadId && hiddenFromAgents(threadId) ? undefined : threadId, 'artifact', {
       needs_decision: true,
       title,
       type,

@@ -80,16 +80,27 @@ async function build(repoPath: string, pending: NonNullable<CloudLink['pending']
 const RETRY_MS = 60_000;
 const failed = new Map<string, { at: number; why: string }>();
 
-export type CloudChatOpen = { worktree: 'ready' | 'making' | 'failed'; why?: string } | null;
+export type CloudChatOpen = {
+  worktree: 'ready' | 'making' | 'failed';
+  why?: string;
+  /** Messages typed here that the cloud does not have. */
+  pending?: { opId: string; text: string; state: 'waiting' | 'stopping' | 'failed'; why?: string | undefined }[];
+} | null;
 
 /** The person has this chat open: what the pane says about it, and its worktree started if it waits. Null for a chat of this Mac. */
 export function openCloudChat(threadId: string): CloudChatOpen {
   const thread = readThread(threadId);
   if (!thread) return null;
-  if (!awaitsWorktree(thread.worktreePath)) return cloudLink(threadId) ? { worktree: 'ready' } : null;
+  const link = cloudLink(threadId);
+  const pending = (link?.outgoing ?? []).flatMap((e): NonNullable<NonNullable<CloudChatOpen>['pending']> => {
+    const state = e.state !== 'failed' && link?.stop?.cancel.includes(e.opId) ? 'stopping' : e.state;
+    return state === 'waiting' || state === 'stopping' || state === 'failed' ? [{ opId: e.opId, text: e.text, state, why: e.why }] : [];
+  });
+  const open = (found: NonNullable<CloudChatOpen>): CloudChatOpen => (pending.length > 0 ? { ...found, pending } : found);
+  if (!awaitsWorktree(thread.worktreePath)) return cloudLink(threadId) ? open({ worktree: 'ready' }) : null;
   const last = failed.get(thread.worktreePath);
-  if (last && Date.now() - last.at < RETRY_MS) return { worktree: 'failed', why: last.why };
+  if (last && Date.now() - last.at < RETRY_MS) return open({ worktree: 'failed', why: last.why });
   failed.delete(thread.worktreePath);
   void buildCloudWorktree(threadId).catch((err) => failed.set(thread.worktreePath, { at: Date.now(), why: err instanceof Error ? err.message : String(err) }));
-  return { worktree: 'making' };
+  return open({ worktree: 'making' });
 }

@@ -5,6 +5,7 @@ import type { AskDesk } from './ask-desk.js';
 import type { CloudChats } from './cloud-chats.js';
 import type { Chat, WorkspaceStore, WsReceipt } from './workspace-store.js';
 import type { WorkspaceEvent, WorkspaceToHost } from './wire.js';
+import { applyStop } from './stop-op.js';
 
 /** A send through the cloud connector is the assistant's, whatever it says (§26.8). */
 const askedByOf = (principal: unknown, said: unknown): AskedBy => (String(principal ?? '').startsWith('connector:') ? 'assistant' : readAskedBy(said));
@@ -40,7 +41,8 @@ export async function applyOp(ctx: OpContext, op: Record<string, unknown>): Prom
   const reply = (r: WsReceipt) => ctx.send({ type: 'op-result', opId: r.opId, state: r.state, ...(r.outcome ? { outcome: r.outcome } : {}) });
   const prior = ctx.store.receipt(opId);
   if (prior) {
-    reply(prior.fp === fp ? prior : { ...prior, state: 'refused', outcome: { reason: 'opId-reused' } });
+    // `''`: a Stop refused this message before it arrived (stop-op.ts).
+    reply(prior.fp === fp || prior.fp === '' ? prior : { ...prior, state: 'refused', outcome: { reason: 'opId-reused' } });
     return;
   }
   const owner = `workspace:${ctx.workspaceId}`;
@@ -86,19 +88,9 @@ export async function applyOp(ctx: OpContext, op: Record<string, unknown>): Prom
         };
       }
       case 'stop': {
-        const current = ctx.running.get(chatId ?? '');
-        if (!chat || !current || current.turnId !== p.turnId) {
-          // A delayed Stop never stops a newer turn (§18.4).
-          return { events: [], receipt: receipt('applied', { noop: 'already finished' }) };
-        }
-        const dropped = p.dropQueue === true ? chat.queue.splice(0) : [];
-        ctx.store.upsertChat(chat);
-        // The Mac's Stop: a turn still fetching its launch env never spawns, and the queue waits unless dropped.
-        after = () => {
-          ctx.asks.stopped(chatId);
-          ctx.chats.stop(chatId, { clearQueue: p.dropQueue === true });
-        };
-        return { events: [['turn', { chatId, turnId: current.turnId, state: 'stopping', dropped: dropped.length }]], receipt: receipt('applied', { stopped: current.turnId, dropped: dropped.map((d) => d.opId) }) };
+        const stop = applyStop(ctx, chat, chatId, p, receipt);
+        after = stop.after ?? null;
+        return { events: stop.events, receipt: stop.receipt };
       }
       case 'archive': {
         if (!chat) return { events: [], receipt: receipt('refused', { reason: 'no such chat' }) };

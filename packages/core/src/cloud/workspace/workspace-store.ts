@@ -29,7 +29,7 @@ import type { WorkspaceEvent } from './wire.js';
  * applies the rest. No reader ever sees an answered ask without its receipt.
  */
 
-export type Turn = { turnId: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'killed'; startedAt: number; endedAt?: number; launchId?: string; exitCode?: number | null };
+export type Turn = { turnId: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'killed'; startedAt: number; endedAt?: number; launchId?: string; exitCode?: number | null; sendOpId?: string };
 export type QueuedSend = { opId: string; text: string; at: number };
 export type Chat = {
   chatId: string;
@@ -212,6 +212,11 @@ export class WorkspaceStore {
     writeAtomic(join(this.dir, 'commit.wal'), JSON.stringify(record));
     this.apply(record);
     return out;
+  }
+
+  /** A receipt saved with the next commit, beside the committing operation's own. */
+  putReceipt(receipt: WsReceipt): void {
+    this.receipts[receipt.opId] = receipt;
   }
 
   ask(askId: string): WorkspaceAsk | null {

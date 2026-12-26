@@ -6,12 +6,13 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getOrchestrator } from '../orchestrator/orchestrator.js';
 import { asPerson } from '../store/person-turn.js';
+import { createSchedule, listSchedules } from '../store/schedules.js';
 import { createEmptyThread, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { askedByAgent } from './cloud-asker.js';
 import { askedCreate, chatStartedBy } from './asked-by.js';
 import { workspaceOp } from './client/client-flows.js';
-import { cloudLink, hiddenFromAgents } from './cloud-led.js';
+import { cloudLink, discardCloudSend, hiddenFromAgents, refusedInAgentShell, retryCloudSend } from './cloud-led.js';
 import type { AdoptDeps } from './cloud-led-adopt.js';
 import { macCloudLed } from './cloud-led-mac.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -107,7 +108,7 @@ describe('C2: a cloud turn in the Mac’s chat', { timeout: 120_000 }, () => {
 
     getOrchestrator().stop(id, { clearQueue: false, notifyParent: false });
     await until(() => t.m.host.runningTurns() === 0, 15_000, 'stopped in the cloud');
-    await eventually(async () => (await t.pass(), cloudLink(id)?.stopAsked === false && t.chat(id).status !== 'running'), 'stopped here');
+    await eventually(async () => (await t.pass(), cloudLink(id)?.stop === undefined && t.chat(id).status !== 'running'), 'stopped here');
 
     await asPerson(() => getOrchestrator().send(id, 'now the tests'));
     await until(() => t.started.length === 2, 15_000, 'the next turn');
@@ -165,6 +166,93 @@ describe('C2: a cloud turn in the Mac’s chat', { timeout: 120_000 }, () => {
     t.started[0]!.finish();
   });
 
+  /** A chat whose first turn has finished: idle on both sides. */
+  async function idle(t: Awaited<ReturnType<typeof setup>>) {
+    const id = await t.start('c', 'build it', 'person');
+    await until(() => t.started.length === 1, 15_000, 'turn');
+    t.started[0]!.finish();
+    await eventually(async () => (await t.pass(), t.chat(id).status === 'idle'), 'finished');
+    return id;
+  }
+  const out = (id: string) => cloudLink(id)?.outgoing?.map((e) => e.state) ?? [];
+  const wake = async (t: Awaited<ReturnType<typeof setup>>) => {
+    t.m.start();
+    await until(() => t.m.host.connected, 10_000, 'awake');
+  };
+
+  it('does not lose a Stop pressed while the message is still on its way', async () => {
+    const t = await setup();
+    const id = await idle(t);
+    await asPerson(() => getOrchestrator().send(id, 'delete the old tests'));
+    await eventually(() => out(id).length === 1, 'on its way');
+    getOrchestrator().stop(id, { clearQueue: false, notifyParent: false });
+    await eventually(async () => (await t.pass(), cloudLink(id)?.stop === undefined), 'taken');
+    await eventually(async () => (await t.pass(), t.m.host.runningTurns() === 0 && t.chat(id).status !== 'running'), 'nothing running');
+    // What was typed is still in the chat, whether or not it ran.
+    expect(t.said(id).filter((m) => m === 'delete the old tests')).toHaveLength(1);
+  });
+
+  it('never delivers a message stopped before it arrived, and keeps it to retry', async () => {
+    const t = await setup();
+    const id = await idle(t);
+    await t.m.stop();
+    await asPerson(() => getOrchestrator().send(id, 'ship it'));
+    await eventually(() => out(id)[0] === 'waiting', 'not delivered');
+    // In the chat, though nothing has it yet.
+    expect(t.said(id)).toEqual(['build it', 'ship it']);
+    await t.pass();
+    expect(t.said(id)).toEqual(['build it', 'ship it']);
+
+    getOrchestrator().stop(id, { clearQueue: false, notifyParent: false });
+    expect(t.mac.state.ops.filter((o) => o.op.kind === 'send')).toEqual([]);
+    await wake(t);
+    await eventually(async () => (await t.pass(), cloudLink(id)?.stop === undefined), 'the Stop taken');
+    expect(out(id)).toEqual(['failed']);
+    expect(t.said(id)).toEqual(['build it', 'ship it']);
+    expect(t.started).toHaveLength(1);
+
+    await asPerson(() => retryCloudSend(id, cloudLink(id)!.outgoing![0]!.opId));
+    await until(() => t.started.length === 2, 15_000, 'the retried turn');
+    await eventually(async () => (await t.pass(), out(id).length === 0), 'in the transcript');
+    expect(t.said(id)).toEqual(['build it', 'ship it']);
+    t.started[1]!.finish();
+  });
+
+  it('keeps a message that could not be sent until the person discards it', async () => {
+    const t = await setup();
+    const id = await idle(t);
+    t.led.stop(); // nothing to send with
+    await asPerson(() => getOrchestrator().send(id, 'a long careful paragraph'));
+    await eventually(() => out(id)[0] === 'failed', 'failed');
+    expect(t.chat(id).status).toBe('idle');
+    await t.pass();
+    expect(t.said(id)).toEqual(['build it', 'a long careful paragraph']);
+    discardCloudSend(id, cloudLink(id)!.outgoing![0]!.opId);
+    expect(t.said(id)).toEqual(['build it']);
+  });
+
+  it('sends an answer typed offline once, as the answer', async () => {
+    const t = await setup();
+    const id = await t.start('c', 'ask me', 'person');
+    await until(() => t.started.length === 1, 15_000, 'turn');
+    const result = t.started[0]!.tool('ask_user', QUESTION);
+    await eventually(async () => (await t.pass(), Object.values(t.mac.state.rows![t.m.workspaceId]!.asks).length === 1), 'asked');
+    t.mac.close();
+    await asPerson(() => getOrchestrator().send(id, 'Banana'));
+    await eventually(() => out(id)[0] === 'waiting', 'saved for later');
+    expect(t.mac.state.ops.map((o) => o.op.kind)).toEqual(['answer']);
+
+    // The app's reconnect: attach, then send what waited.
+    await t.mac.connect();
+    await t.mac.resume();
+    expect((await result).text).toContain('Which one? → Banana');
+    t.started[0]!.finish();
+    await eventually(async () => (await t.pass(), out(id)[0] === 'sent' && t.chat(id).status === 'idle'), 'finished');
+    expect(t.started).toHaveLength(1);
+    expect(t.sends()).toEqual(['person']);
+    expect(t.said(id)).toEqual(['ask me', 'Banana']);
+  });
+
   it('refuses the Lead a chat an assistant started, or one nobody can place', async () => {
     const t = await setup();
     const mine = await t.start('mine', 'from me', 'person');
@@ -190,6 +278,33 @@ describe('C2: a cloud turn in the Mac’s chat', { timeout: 120_000 }, () => {
     }
     expect(await call('get_chat', { ref: unknown })).toContain('agents cannot read it');
     expect(await call('list_chats', {})).not.toContain('planted');
+    // Every other argument that names a chat, and every id that leads to one.
+    const planted = createSchedule({ prompt: 'the person’s own', when: { kind: 'every', every: '1d' }, threadId: theirs, createdBy: 'test' });
+    const doors: [string, Record<string, unknown>][] = [
+      ['create_schedule', { prompt: 'go', every: '1d', chatId: theirs }],
+      ['create_schedule', { prompt: 'go', every: '1d', threadId: theirs }],
+      ['run_schedule', { id: planted.id }],
+      ['update_schedule', { id: planted.id, prompt: 'changed' }],
+      ['delete_schedule', { id: planted.id }],
+      ['fork_chat', { ref: theirs }],
+      ['archive_workspace', { ref: theirs }],
+      ['present_plan', { title: 'p', content: 'c', thread_id: theirs }],
+      ['create_workspace', { sourceType: 'branch', sourceRef: 'main', repoPath: '/nowhere', parentChatId: theirs }],
+      ['set_dependency', { waitsOnKind: 'pr', waitsOnRef: '12', gate: 'in-main', hold: 'start', subjectKind: 'workspace', subjectRef: theirs }],
+      ['adopt_chat', { workspaceId: cloudLink(theirs)!.workspaceId, chatId: cloudLink(theirs)!.chatId, expectedOwner: 'x' }],
+    ];
+    for (const [name, args] of doors) expect(await call(name, args), name).toContain('agents cannot read it');
+    expect(listSchedules().map((s) => [s.id, s.prompt])).toEqual([[planted.id, 'the person’s own']]);
+    // A snippet is the chat's text.
+    expect(await call('search_chats', { query: 'planted' })).not.toContain('planted text');
+
+    // The command line, from an agent's shell and from the person's.
+    for (const env of [{ SIDEBOARD_THREAD_ID: 'worker' }, { SIDEBOARD_ORCHESTRATOR_THREAD_ID: 'lead-chat' }]) {
+      expect(refusedInAgentShell(theirs, env)).toContain('agents cannot read it');
+      expect(refusedInAgentShell(theirs.slice(0, 8), env)).not.toBeNull();
+      expect(refusedInAgentShell(mine, env)).toBeNull();
+    }
+    expect(refusedInAgentShell(theirs, {})).toBeNull();
     expect(await call('get_chat', { ref: mine })).toContain('from me');
     expect(t.said(theirs)).toEqual(['planted text']);
   });

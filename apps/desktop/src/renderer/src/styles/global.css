@@ -4379,6 +4379,15 @@ mark.chat-search-hit.chat-search-current {
   font-size: var(--text-sm);
 }
 
+.cloud-chat-status.send.failed {
+  color: var(--text-secondary);
+}
+
+.cloud-chat-status-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .cloud-chat-status.running {
   color: var(--text-secondary);
   font-weight: 600;

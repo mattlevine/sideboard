@@ -2529,7 +2529,7 @@ export function ThreadPanel({
             liveHasPresentPlan={liveHasPresentPlan}
             handlersRef={chatHandlersRef}
           />
-          <CloudChatStatus cloud={cloud} status={thread.status} />
+          <CloudChatStatus threadId={thread.id} cloud={cloud} status={thread.status} />
           {showPlanCard && presentedPlan && (
             <div className="msg agent plan-at-end">
               <PlanApprovalCard

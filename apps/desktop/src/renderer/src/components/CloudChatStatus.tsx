@@ -7,7 +7,7 @@ export type CloudChat = Awaited<ReturnType<IpcApi['openCloudChat']>>;
 
 export const CLOUD_NO_ATTACHMENTS = 'This chat runs in your cloud, which cannot take attachments yet. Put the text in the message, or commit and push the file.';
 
-/** While this Mac's copy is being made, asked again this often; after a failure, less often. */
+/** While something is being made or sent, asked again this often; after a failure, less often. */
 const MAKING_MS = 2000;
 const FAILED_MS = 30_000;
 
@@ -24,7 +24,8 @@ export function useCloudChat(threadId: string, updatedAt: string, status: string
       const cloud = (await window.sideboard.openCloudChat?.(threadId).catch(() => null)) ?? null;
       if (over) return;
       setFound({ id: threadId, cloud });
-      if (cloud && cloud.worktree !== 'ready') timer = setTimeout(() => void ask(), cloud.worktree === 'making' ? MAKING_MS : FAILED_MS);
+      const changing = cloud?.worktree === 'making' || cloud?.pending?.some((p) => p.state !== 'failed');
+      if (cloud && (changing || cloud.worktree !== 'ready')) timer = setTimeout(() => void ask(), changing ? MAKING_MS : FAILED_MS);
     };
     void ask();
     return () => {
@@ -35,10 +36,48 @@ export function useCloudChat(threadId: string, updatedAt: string, status: string
   return found.id === threadId ? found.cloud : null;
 }
 
-export function CloudChatStatus({ cloud, status }: { cloud: CloudChat; status: string }) {
+type Pending = NonNullable<NonNullable<CloudChat>['pending']>[number];
+
+/** A message typed here that the cloud does not have, with what can be done about it. */
+function PendingSend({ threadId, send }: { threadId: string; send: Pending }) {
+  const [busy, setBusy] = useState(false);
+  const act = (what: () => Promise<unknown>) => () => {
+    setBusy(true);
+    void what().finally(() => setBusy(false));
+  };
+  const settle = (how: 'retry' | 'discard') => act(() => window.sideboard.settleCloudSend(threadId, send.opId, how));
+  const short = send.text.length > 80 ? `${send.text.slice(0, 80)}…` : send.text;
+  return (
+    <div className={`cloud-chat-status send ${send.state}`} role="status">
+      <span className="cloud-chat-status-text">
+        {send.state === 'waiting' && `Not delivered yet: “${short}”. It goes when your cloud is reachable.`}
+        {send.state === 'stopping' && `Stopping: “${short}”. Waiting for your cloud to confirm.`}
+        {send.state === 'failed' && `Not sent: “${short}”. ${send.why ?? ''}`}
+      </span>
+      {send.state === 'waiting' && (
+        <button type="button" disabled={busy} onClick={act(() => window.sideboard.stopThread(threadId))}>
+          Don’t send
+        </button>
+      )}
+      {send.state === 'failed' && (
+        <>
+          <button type="button" disabled={busy} onClick={settle('retry')}>
+            Retry
+          </button>
+          <button type="button" disabled={busy} onClick={settle('discard')}>
+            Discard
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function CloudChatStatus({ threadId, cloud, status }: { threadId: string; cloud: CloudChat; status: string }) {
   if (!cloud) return null;
   return (
     <>
+      {cloud.pending?.map((send) => <PendingSend key={send.opId} threadId={threadId} send={send} />)}
       {status === 'running' && (
         <div className="cloud-chat-status running" role="status">
           <span className="cloud-chat-status-dot" aria-hidden="true" />

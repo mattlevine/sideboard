@@ -1,5 +1,5 @@
 import { app, ipcMain, Notification, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
+import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -63,6 +63,10 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   windowGetter = getWindow;
   app.on('will-quit', () => agent?.signIn.quit());
   ipcMain.handle('openCloudChat', (_e, id: unknown) => openCloudChat(String(id)));
+  ipcMain.handle('settleCloudSend', async (_e, id: unknown, opId: unknown, what: unknown) => {
+    if (what === 'retry') await retryCloudSend(String(id), String(opId));
+    else discardCloudSend(String(id), String(opId));
+  });
   ipcMain.handle('getCloudStatus', () => agent?.status() ?? null);
   ipcMain.handle('listCloudCandidates', () => agent?.candidates() ?? []);
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string') : []);

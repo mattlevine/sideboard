@@ -126,6 +126,8 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       // A chat's auto title (its first message's opening) is not the workspace's title (S3b, §17.2), on the host or a client.
       if (typeof b.title === 'string' && b.autoTitle !== true) row.title = str(b.title);
       if (chatId && typeof b.title === 'string') chatFor(row, chatId).title = str(b.title);
+      // A Stop took messages out of the queue.
+      if (chatId && typeof b.queued === 'number') chatFor(row, chatId).queued = b.queued;
       if (typeof b.machine === 'string') row.machine = str(b.machine, 40);
       if (typeof b.repo === 'string' && b.repo) row.repo = str(b.repo);
       if (typeof b.branch === 'string' && b.branch) row.branch = str(b.branch);

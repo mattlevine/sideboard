@@ -393,10 +393,10 @@ export class WorkspaceHost {
     this.forward(
       this.store.commit(() => {
         const chat = this.store.chat(chatId)!;
-        chat.turns.push({ turnId, state: 'running', startedAt: this.now() });
         // The send this turn answers; a continue the runner queued itself answers none.
         const at = chat.queue.findIndex((q) => q.text === prompt);
         const sent = at >= 0 ? chat.queue.splice(at, 1)[0] : undefined;
+        chat.turns.push({ turnId, state: 'running', startedAt: this.now(), ...(sent ? { sendOpId: sent.opId } : {}) });
         this.store.upsertChat(chat);
         return { events: [['turn', { chatId, turnId, state: 'running', planMode: this.chats.planMode(chatId), ...(sent ? { sendOpId: sent.opId } : {}) }]] };
       }),
