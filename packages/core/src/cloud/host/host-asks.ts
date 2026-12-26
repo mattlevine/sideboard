@@ -1,7 +1,7 @@
 import { readTurnAsk } from '../turn-ask.js';
 import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import { noteChatEvent } from './host-chats.js';
-import type { JournalKind } from './host-journal.js';
+import type { JournalEntry, JournalKind } from './host-journal.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
 import type { HostWorkspaces } from './host-workspaces.js';
@@ -74,6 +74,27 @@ export function sealAsks(w: HostWorkspaces, workspaceId: string, kind: string, b
   const withdrawn = body.withdrawn === true;
   if (!withdrawn && typeof body.answer === 'string') remember(w, `${workspaceId}:${askId}`, body.answer.slice(0, 200));
   return { chatId, askId, by: str(body.by, 100), ...(withdrawn ? { withdrawn } : {}) };
+}
+
+const TEXT = ['header', 'options', 'content', 'answer'];
+const carriesText = (e: JournalEntry) => typeof e.body.workspace === 'string' && (e.kind === 'ask' || e.kind === 'ask-resolved') && TEXT.some((k) => k in e.body);
+
+/**
+ * Releases up to 0.1.399 journaled what a turn asked. Once, at start: the text
+ * of asks still open moves to the encrypted files, and none of it stays in the
+ * journal. The events are gone through in order, so one answered or archived
+ * since keeps nothing.
+ */
+export function sealOldAsks(w: HostWorkspaces): void {
+  if (!w.host.journal.all().some(carriesText)) return;
+  w.host.journal.redact((e) => {
+    const { workspace, ...body } = e.body;
+    if (typeof workspace !== 'string') return null;
+    if (carriesText(e)) return { ...sealAsks(w, workspace, e.kind, body), workspace };
+    if (e.kind === 'archived') sealAsks(w, workspace, e.kind, body);
+    return null;
+  });
+  w.host.audit('journal-asks-sealed', {});
 }
 
 /**

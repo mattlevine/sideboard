@@ -5,7 +5,7 @@ import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
 import { forwardRefusal } from './forward-gate.js';
-import { journalSealed, withAskText } from './host-asks.js';
+import { journalSealed, sealOldAsks, withAskText } from './host-asks.js';
 import { serveChats } from './host-chats.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { ledgerTainted, writeLedgerTaint } from './host-taint.js';
@@ -89,6 +89,7 @@ export class HostWorkspaces {
     });
     host.controlHandler = (conn) => this.onControl(conn);
     serveChats(this); // C10: devices read cloud chats, waking nothing
+    sealOldAsks(this);
     // S2d: the rows every snapshot carries, rebuilt from the retained journal, then kept with each append.
     for (const e of host.journal.all()) applyWorkspaceEntry(this.rows, e);
     // Rows from before they carried their repo get it now: a device that has caught up hears only of new entries.

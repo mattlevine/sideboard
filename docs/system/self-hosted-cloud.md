@@ -4935,6 +4935,7 @@ A cloud turn can ask its person three things: a question, a permission prompt an
 - **The text is encrypted,** one file per chat under the mirror key (`mirror/asks/`). It is deleted when the ask is answered or taken back (a hold that expires included), when its chat is archived, as soon as its workspace starts archiving, and by Lock, which removes the key too.
 - **An answer’s words stay in the host’s memory only.** After a host restart, a device that had not read them says who answered but not what.
 - **A journal page carries ids,** so a client that gets a new ask then reads the row (`workspace-row`). A snapshot’s rows already carry the text.
+- **A host from 0.1.399** has the text in its journal. The first start after it (`sealOldAsks`) moves what is still open to the encrypted files and takes all of it out of the journal. A hash chain cannot be edited in place, so the journal is chained again under a new generation and every device takes a snapshot. A volume snapshot Fly took before then still holds it.
 - **Limits.** The key is on the same disk as the files: this is about what survives, not about hiding a running host from whoever holds it. After Lock, a question still open reads without its text until its workspace connects again. The workspace keeps its own record, which a signature is checked against. S1’s own cards (an MCP write’s arguments, a connector’s merge) are a separate path and are still journaled.
 
 **How the CLIs ask.**

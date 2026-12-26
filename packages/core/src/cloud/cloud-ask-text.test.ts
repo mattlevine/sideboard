@@ -169,6 +169,37 @@ describe('an ask’s text on the cloud host', { timeout: 60_000 }, () => {
     expect(holding(stack!.dataDir)).toEqual([]);
   });
 
+  it('takes what an earlier release journaled out of the journal, keeping open asks readable', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    const workspace = 'ws_old';
+    const content = { kind: 'plan' as const, plan: PLAN, cut: false };
+    const old = (kind: 'ask' | 'ask-resolved' | 'archived', body: Record<string, unknown>) => stack!.host.journal.append(kind, { ...body, workspace });
+    const asked = (chatId: string, askId: string) => old('ask', { chatId, askId, header: 'Canary-head', options: ['Approve'], content });
+    asked('c', 'q_open');
+    asked('c', 'q_done');
+    old('ask-resolved', { chatId: 'c', askId: 'q_done', by: 'someone', answer: WRITTEN });
+    asked('gone', 'q_gone');
+    old('archived', { chatId: 'gone' });
+    expect(holding(stack.dataDir)).not.toEqual([]);
+    await mac.catchUp();
+    const gen = stack.host.journal.gen;
+
+    ws = await startWorkspaces(stack); // the upgraded host
+    expect(holding(stack.dataDir)).toEqual([]);
+    expect(stack.host.journal.gen).not.toBe(gen);
+    expect(await mac.catchUp()).toMatchObject({ path: 'snapshot', snapshotReason: 'unknown-gen' });
+    const rows = mac.state.rows![workspace]!.asks;
+    expect(rows.q_open).toMatchObject({ header: 'Canary-head', content: { plan: PLAN }, resolvedBy: null });
+    expect(rows.q_done).toMatchObject({ resolvedBy: 'someone', answer: WRITTEN }); // from the host’s memory, not its disk
+    expect(rows.q_gone?.content).toBeUndefined();
+    // The new chain loads whole.
+    const head = stack.host.journal.head;
+    await stack.startHost();
+    expect(stack.host.journal.head!.seq).toBeGreaterThanOrEqual(head!.seq);
+    expect(stack.host.journal.all().find((e) => e.seq === head!.seq)?.hash).toBe(head!.hash);
+  });
+
   it('goes at Lock', async () => {
     const { mac, m, askBoth } = await setup();
     const { askIds } = await askBoth();
