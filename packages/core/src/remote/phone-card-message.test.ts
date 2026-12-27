@@ -190,6 +190,7 @@ describe("a card's message from the phone", () => {
     activeTurns: new Set(active),
     startingTurns: new Set(),
     openSteerPrompt: new Map(),
+    unansweredPrompt: new Map(),
     reusedUserPrompt: new Set(),
     crashContinued: new Set(),
     jobContinueCount: new Set(),
