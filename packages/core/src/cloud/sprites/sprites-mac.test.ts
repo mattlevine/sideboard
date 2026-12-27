@@ -13,7 +13,7 @@ import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
 import { FakeFly } from '../testing/fake-fly.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
-import { startCloudStack, type CloudStack } from '../testing/cloud-stack.js';
+import { startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { hostGuest } from '../testing/sprites-host-guest.js';
 import { connectProjectKey } from './connectors.js';
 import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
@@ -293,6 +293,9 @@ describe('a Lock from the phone on Sprites (second review; preview limit)', () =
     expect(lockResultText(result)).toContain(SPRITES_MAC_HALF_TEXT);
     // The relay forgot the device: the Mac's channel closes with `forgotten`, and it runs the Sprites half.
     for (let i = 0; i < 100 && (await d.host.listSprites().then(() => 'live', () => 'revoked')) === 'live'; i++) await new Promise((r) => setTimeout(r, 100));
+    // The tokens go first; the Mac records the Lock once it has also deleted the connectors and stopped the machines.
+    const recorded = () => (readMacCloudState(dir).stack?.sprites as { forgottenFor?: string } | undefined)?.forgottenFor === s.deviceId;
+    await until(recorded, 10_000, 'the Mac recorded the Lock it ran').catch(() => undefined);
     await expect(d.host.listSprites()).rejects.toMatchObject({ status: 401 });
     expect(server.fake.connections.size).toBe(0);
     expect((readMacCloudState(dir).stack?.sprites as { forgottenFor?: string }).forgottenFor).toBe(s.deviceId);
