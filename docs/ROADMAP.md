@@ -6,7 +6,7 @@ Inputs: the code as it is today, 30 days of this Mac's chat history (`sideboard 
 
 Revised 2026-12-14 against Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (2026-12-08): give agents the goal, the reason, and what done looks like; remove structure the model no longer needs; keep what enforces a boundary or what measurement shows helps.
 
-Updated 2026-12-25 with what shipped on main through #718.
+Updated 2026-12-27 with what shipped on main through #753.
 
 ## What Sideboard should be
 
@@ -30,7 +30,7 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 |-|-|-|
 | 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs (held while no Mac is online, #671), Brief me on demand, guided setup; it answers its workers' plain questions and hears the Done-when verdict on the workspaces it owns (#677); no email, and it does not act on reviews yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
 | 2. Any agent | Seven harnesses (Gemini CLI removed, #695); Brightsy chats edit files, run commands and use Sideboard's tools (#696); quota failover by account or agent; cost per turn recorded; every turn starts with time elapsed and spend, and what is left under a plan cap when one is set (#673); agent CLI versions in Settings, and Claude Code updates itself when idle (#667); no routing | Orca (27 harnesses, mid-chat switch), Emdash (34) |
-| 3. Anywhere | This Mac, kept awake by a connected phone. The relay holds Slack messages while no Mac is online (#671; not yet tried on the production relay with a sleeping Mac). A self-hosted cloud preview, shown to everyone (#687; Settings → Cloud says how to set it up): `sideboard cloud` deploys a cloud host and workspaces on Fly Sprites in the person's own Fly account. Those workspaces run Claude or Codex on API keys, with the web open (#694, #701). With the Mac off, the phone shows one list of them and the Mac's copied chats, reads, sends and answers, and stops a cloud turn; what it sends a Mac chat waits for the Mac (#709, #712, #714, #715) | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
+| 3. Anywhere | This Mac, kept awake by a connected phone. The relay holds Slack messages while no Mac is online (#671; not yet tried on the production relay with a sleeping Mac). A self-hosted cloud preview, shown to everyone (#687; Settings → Cloud says how to set it up): `sideboard cloud` deploys a cloud host and workspaces on Fly Sprites in the person's own Fly account. Those workspaces run Claude on the person's Claude plan sign-in or Codex on their ChatGPT sign-in, with the web open (#694, #701, #736, #737). With the Mac off, the phone shows one list of them and the Mac's copied chats, reads, sends and answers, starts a new cloud chat, and stops a cloud turn; what it sends a Mac chat waits for the Mac, and the cloud takes over a silent Mac's running work (#709, #712, #714, #715, #739, #743, #744) | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
 | 4. Proof | Before/after window capture on UI slices, a different harness reviews by default, pairs in the desktop Proof tab, on the phone with Approve and Send back, and on the draft PR (#543, #548, #559, #570). A briefed PR gets one completion check against its Done-when, with the verdict on the Proof tab and phone; one left to the person is on Needs you (#666, #672), to send back or accept there (#680) | Warp (agent video per change), Impeccable Loop |
 | 5. Attention | Needs you on desktop Home and phone, Done-when rows answered in place (#680), push alerts, dictation | Impeccable Loop (cards, draw, Touch ID), Orca Activity inbox |
 | 6. Triggers | Schedules, ticket-assigned, GitHub wakes, Slack, repo listeners; six separate systems | Orca Bots (Gmail, Calendar, webhooks, cloud-held) |
@@ -102,7 +102,7 @@ Also shipped (2026-12-24, #680): a Done-when row on Needs you asks what to do an
 
 1. The desktop becomes a client of any host (`sideboard serve`), listed by host.
 2. A Linux host.
-3. **Your cloud, then Sideboard Cloud.** Self-hosted first (decided 2026-12-14): the person deploys cloud workspaces on Fly Sprites in their own Fly account with `sideboard cloud` ([system/self-hosted-cloud.md](system/self-hosted-cloud.md)), one stack per person. It is a preview until its security slices pass, shown to everyone with no switch (decided 2026-12-24). The preview runs Claude on API keys, Bedrock or Vertex, and Codex on OpenAI API keys. Signing in with a Claude or ChatGPT plan is designed (#678) and not built. Sideboard Cloud later runs the same stack on Sideboard's machines and bills for the compute like any SaaS: a Sideboard account, a plan or metered usage, and a payment method. A cloud workspace shows on the same board, queue, and phone as a local one.
+3. **Your cloud, then Sideboard Cloud.** Self-hosted first (decided 2026-12-14): the person deploys cloud workspaces on Fly Sprites in their own Fly account with `sideboard cloud` ([system/self-hosted-cloud.md](system/self-hosted-cloud.md)), one stack per person. It is a preview until its security slices pass, shown to everyone with no switch (decided 2026-12-24). The preview runs Claude on the person's Claude plan sign-in and Codex on their ChatGPT sign-in (#736, #737); with no sign-in there is no turn, even with an API key present. Sideboard Cloud later runs the same stack on Sideboard's machines and bills for the compute like any SaaS: a Sideboard account, a plan or metered usage, and a payment method. A cloud workspace shows on the same board, queue, and phone as a local one.
 4. The relay holds inbound events while a host sleeps.
 
 Step 3 progress (first shown behind a preview switch, #626, 2026-12-16; the switch was removed 2026-12-24, #687):
@@ -124,8 +124,19 @@ Step 3 progress (first shown behind a preview switch, #626, 2026-12-16; the swit
 - C9: the phone shows one list, the same with the Mac on or off: the Mac's chats and the cloud host's workspaces (#714).
 - C10: with the Mac off, the phone reads a chat, sends to it and answers its questions. A message or answer for a Mac chat is signed by the phone and waits on the cloud host until the Mac checks it; one for a cloud chat goes to its workspace. Stop works on a cloud chat only (#715).
 - Design only: the Mac leading is the only behavior, with no setting, and how work behind a company network is handled ([self-hosted-cloud.md §25.9](system/self-hosted-cloud.md), #718).
+- F2: a cloud chat asks its person: questions, permission prompts and plan approval wait for the person's signed answer (#719).
+- C4: a workspace's env files go to its cloud copy (#720).
+- C5: a cloud workspace runs the repo's setup, and run scripts that only work on the Mac are left for the Mac (#724).
+- SL2: cloud Claude runs on the person's Claude plan sign-in (#736). SL3: cloud Codex runs on their ChatGPT sign-in (#737).
+- M2: MCP servers connected on the Mac are shared with the cloud by default, with a This Mac only opt-out (#735).
+- C12: with the Mac off, a cloud turn's questions, permission prompts and plans are cards in the phone's Needs you (#739).
+- C2: a running cloud turn shows in the Mac's chat, takes sends, and can be stopped (#741).
+- C11: the phone starts a new cloud chat with the Mac off (#743).
+- F11: the Mac fences itself, the cloud host records who leads, the cloud takes over a silent Mac's running work, and the work comes back to the Mac when it returns (#742, #744, #745). The leftovers: a cloud worker wakes its Lead, env files a cloud workspace changed come back through Release, and the phone reads and sends on the side that leads (#746).
+- Security: what a cloud turn asks, notes for the Mac, approval cards, an undelivered first message and a chat's auto title stay out of the cloud host's journal (#726, #740, #749, #752); app cards and artifacts ask before sending a message or opening a link, and the phone's card webview is locked down (#725, #730, #732, #733, #734, #738).
+- The Mac reconnects again when the cloud host restarts during a reconnect (#748).
 
-A Mac chat cannot be stopped from the phone with the Mac off, and the cloud does not yet take over a Mac's work (F11). The mirror and these phone screens have not been tried on a real Fly host or phone.
+Stop reaches a running cloud turn, in a Mac chat and on the phone. A Mac chat the cloud is not running still cannot be stopped from the phone with the Mac off. The cloud takes over a silent Mac's running work and hands it back when the Mac returns (F11). The mirror and these phone screens have not been tried on a real Fly host or phone.
 
 Step 4 shipped for Slack only (#671, 2026-12-23): the relay holds a DM or @mention while no Mac is online, in memory, up to 20 per person for 24 hours. It has not been tried on the production relay with a sleeping Mac.
 
