@@ -13,6 +13,7 @@ import { isRemovedWorkspace, listWorkspaces, sameWorkspacePath } from '../store/
 import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { limitSeenWorkspaces, type SpritesMacDeps } from './cli/sprites-mac.js';
+import { macLead } from './lead/mac-lead-wiring.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { cloudLink } from './cloud-led.js';
@@ -170,6 +171,8 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
   const led = macCloudLed({ client, changed, limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
   return {
     queue,
+    /** F11: who leads each mirrored workspace. */
+    lead: macLead({ client, dir, workspaces: () => mirror.workspaces(), changed }),
     /** C5: notes a cloud agent left for this Mac, and Run setup again (mac-repo.ts). */
     repo: new MacCloudRepo({ dir, client, changed }),
     pass: () => {

@@ -24,6 +24,11 @@ export type CloudHostOptions = {
   features?: HostFeatures | null;
   /** S3: how long an `mcp-write` call waits for a person (default 10 minutes; tests shorten it). */
   mcpAskMs?: number;
+  /** F11: how the host continues a workspace it takes over. Without it, the Mac arms nothing. */
+  leadTakeover?: import('./host-lead.js').LeadTakeover;
+  /** F11 timings and the lease clock's interval (tests shorten both). */
+  leadTimes?: import('../lead/wire.js').LeadTimes;
+  leadTickMs?: number;
   /** S4: where GitHub is and how long a merge waits (tests point at a fake). */
   github?: import('../github/proxy.js').GithubProxyOptions;
 };

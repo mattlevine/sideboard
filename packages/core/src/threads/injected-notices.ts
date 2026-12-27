@@ -17,9 +17,12 @@ export function isSlackExternalReplyText(text: string): boolean {
   return text.startsWith('Slack reply from ') && text.includes('not a command');
 }
 
-/** Any Sideboard-injected notice (not the agent's own reply). */
+/** Opens the note on a turn the Mac ended because it could no longer lead it (§25.3, F11). */
+export const CUT_OFF_NOTE_PREFIX = 'Sideboard cut off the turn here';
+
+/** Any Sideboard-injected notice (not the agent's own reply). The next turn is told these again. */
 export function isInjectedNoticeText(text: string): boolean {
-  return isSlackExternalReplyText(text);
+  return isSlackExternalReplyText(text) || text.startsWith(CUT_OFF_NOTE_PREFIX);
 }
 
 /** Quota failover lines Sideboard appends. They are not a billed agent turn. */

@@ -265,6 +265,12 @@ describe('C9: merging the sources', () => {
     expect(off!.worktrees[0]!.chats[0]).toMatchObject({ status: 'idle', preview: 'Was working' });
   });
 
+  it('does not name the Mac on a workspace the cloud leads', () => {
+    const wheres = (rows: MirrorRow[], connected = true) => mergePhoneList({ ...base, connected, live: null, mirror: { rows } })[0]!.worktrees.map((w) => w.where!.split(' · ').slice(0, 2).join(' · '));
+    expect(wheres([mirrorRow('w1', ['a'], { leader: 'cloud', mac: 'Laptop' })])[0]).toMatch(/^Your cloud · as of /);
+    expect(wheres([mirrorRow('w1', ['a'], { leader: 'cloud', mac: 'Laptop' })], false)[0]).toMatch(/^Your cloud · saved, as of /);
+  });
+
   it('hides a chat found gone only in copies made before that', () => {
     const merged = (syncedAt: number) => chatIds(mergePhoneList({ ...base, live: null, mirror: { rows: [mirrorRow('w1', ['a'], { syncedAt })], gone: { a: 150 } } }));
     expect(merged(100)).toEqual([]);

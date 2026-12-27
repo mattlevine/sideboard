@@ -49,6 +49,13 @@ async function showUpToDate(): Promise<void> {
   });
 }
 
+let restartWaits: () => Promise<void> | null = () => null;
+
+/** Something to finish before the app restarts for an update (F11: the fenced turns). */
+export function holdRestartFor(wait: () => Promise<void> | null): void {
+  restartWaits = wait;
+}
+
 /** Restart to Update: agents working now carry on after the relaunch. */
 export function restartToUpdate(): void {
   try {
@@ -58,7 +65,9 @@ export function restartToUpdate(): void {
     console.warn('Restart resume not recorded:', err instanceof Error ? err.message : err);
   }
   restartRequested = true;
-  autoUpdater.quitAndInstall();
+  const wait = restartWaits();
+  if (wait) void wait.finally(() => autoUpdater.quitAndInstall());
+  else autoUpdater.quitAndInstall();
 }
 
 async function showReadyPrompt(version: string): Promise<void> {
