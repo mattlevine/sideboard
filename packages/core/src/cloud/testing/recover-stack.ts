@@ -27,11 +27,17 @@ export async function approveNewHost(stack: CliStack): Promise<MacCloudAgent> {
   return agent;
 }
 
-/** Wait until the agent is connected to a host that stopped restarting (deploy restarts it after the approval). */
+/**
+ * Wait until the agent is connected to a host that stopped restarting (deploy restarts it after the approval, and
+ * recovery twice more). The host running now must hold the agent's session: just after a restart, the agent still
+ * reports its session with the host that was stopped, and a call made then is refused as not connected.
+ */
 export async function settle(stack: CliStack, agent: MacCloudAgent): Promise<void> {
   const settled = () => {
     const s = agent.status();
-    return s.online && s.role !== null && !s.hold && stack.hosts.at(-1)?.pool?.ready === true;
+    const now = stack.hosts.at(-1);
+    const holdsSession = [...(now?.host.sessions.values() ?? [])].some((row) => row.role !== 'pending' && !row.session.closed);
+    return s.online && s.role !== null && !s.hold && now?.pool?.ready === true && holdsSession;
   };
   let hosts = -1;
   while (hosts !== stack.hosts.length) {
