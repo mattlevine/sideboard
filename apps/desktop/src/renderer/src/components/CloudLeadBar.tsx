@@ -13,7 +13,9 @@ export function CloudLeadBar({ worktreePath }: { worktreePath: string | null | u
   if (!view) return null;
   const why = view.why ? view.why.replace(/\.+$/, '') : null;
   const text =
-    view.state === 'paused'
+    view.state === 'paused' && view.starting
+      ? `Paused: your cloud is taking this over and hasn’t started it yet${why ? ` (${why})` : ''}. If it can’t, it goes on here.`
+      : view.state === 'paused'
       ? `Paused: this Mac can’t reach your cloud.${why ? ` Your cloud can’t continue it yet: ${why}.` : view.at ? ` From ${clock(view.at)} your cloud may continue it.` : ''}`
       : view.state === 'cloud'
         ? `Your cloud took this over${view.at ? ` at ${clock(view.at)}` : ''}. Nothing of it runs on this Mac.${why ? ` It isn’t running there yet: ${why}.` : ''}`

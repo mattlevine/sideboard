@@ -186,7 +186,7 @@ export class HostLead {
       if (!record) return [];
       const why = record.leader === 'mac' ? this.blocker(id, record.running) : (record.problem ?? null);
       const row: LeadRow = { id, epoch: record.epoch, leader: record.leader, armable: record.leader === 'mac' && why === null };
-      return [{ ...row, ...(why ? { why } : {}), ...(record.since ? { since: record.since } : {}), ...(record.leader === 'mac' && record.resume ? { resume: record.resume } : {}), ...(record.failed ? { failed: record.failed } : {}) }];
+      return [{ ...row, ...(why ? { why } : {}), ...(record.since ? { since: record.since } : {}), ...(record.leader === 'mac' && record.resume ? { resume: record.resume } : {}), ...(record.failed ? { failed: record.failed } : {}), ...(record.leader === 'cloud' && (record.continued !== false || record.sent) ? { started: true } : {}) }];
     });
   }
 

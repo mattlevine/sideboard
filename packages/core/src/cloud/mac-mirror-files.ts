@@ -62,8 +62,16 @@ export class MacMirrorFiles {
 
   constructor(private readonly storeRoot: () => string) {}
 
-  /** A new session with the host: say it all again. */
+  /**
+   * A new session with the host: say it all again. What it held stays known,
+   * so a reconnect leaves a workspace armed; the host checks its own copy too.
+   */
   reset(): void {
+    this.sent.clear();
+  }
+
+  /** The host holds none of it now (the mirror is off), or this Mac is not its owner. */
+  forget(): void {
     this.sent.clear();
     this.confirmed.clear();
   }

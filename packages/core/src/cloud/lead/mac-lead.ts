@@ -9,9 +9,9 @@ import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process
 import { LeadNotes, leadViews } from './lead-views.js';
 import { Reach } from './reach.js';
 import { recoverFence } from './recover.js';
-import type { LeadTurns, LeadView, MacLeadDeps } from './mac-lead-types.js';
+import { leadCommand, type Armed, type LeadTurns, type LeadView, type MacLeadDeps } from './mac-lead-types.js';
 import type { Watchdog } from './watchdog-client.js';
-import { LEAD_TIMES, type LeadCommand, type LeadRow, type LeadStopReason, type LeadTimes } from './wire.js';
+import { LEAD_TIMES, type LeadRow, type LeadStopReason, type LeadTimes } from './wire.js';
 
 /**
  * The owner Mac's side of who leads (docs/system/self-hosted-cloud.md §25.3,
@@ -27,7 +27,6 @@ import { LEAD_TIMES, type LeadCommand, type LeadRow, type LeadStopReason, type L
 
 export type { LeadTurns, LeadView, MacLeadDeps };
 
-type Armed = Map<string, { id: string; epoch: number; path: string }>;
 
 const QUIT_WAIT_MS = 3000;
 /** A host from before F11 refuses every beat: ask it again this much later, not every 15 s. */
@@ -52,6 +51,8 @@ export class MacLead {
   /** When each chat's turn began, by this Mac's clock. */
   private readonly began = new Map<string, number>();
   private readonly notes = new LeadNotes(() => this.now().wall);
+  /** Paused checkouts the cloud leads and has not started: they stay fenced here until it does, or gives them back. */
+  private readonly starting = new Set<string>();
   private readonly roots = new Map<string, ProcRef & { path: string }>();
   private beating = false;
   private lastBeat = 0;
@@ -133,6 +134,11 @@ export class MacLead {
       const row = this.rows.get(c.id);
       const key = fenceKey(c.path);
       const state = fence.workspaces[key]?.state;
+      // Paused while the cloud starts it: still fenced, on the number it was paused under.
+      if (this.starting.has(key) && state === 'armed') {
+        out.set(key, { id: c.id, epoch: fence.workspaces[key]!.epoch, path: c.path });
+        continue;
+      }
       if (c.stays || !row?.armable || row.leader !== 'mac' || state === 'kept' || state === 'cloud') continue;
       // Not while the cloud holds only an earlier turn's files.
       if (!this.filesCurrent(c.id, c.running)) continue;
@@ -215,18 +221,6 @@ export class MacLead {
     }
   }
 
-  private command(claims: Claim[], armed: Armed, seq: number): { boot: string; seq: number; rid: string; workspaces: LeadCommand['workspaces'] } {
-    return {
-      boot: this.boot,
-      seq,
-      rid: `${this.boot}-${seq}`,
-      workspaces: claims.map((c) => {
-        const held = armed.get(fenceKey(c.path));
-        return { id: c.id, running: c.stays ? [] : c.running.map((t) => t.id), ...(held ? { armed: held.epoch } : {}) };
-      }),
-    };
-  }
-
   /** One beat, and what its answer changes. */
   async beat(): Promise<void> {
     if (this.beating || this.stopping || this.asleep || this.now().mono < this.quietUntil) return;
@@ -246,7 +240,7 @@ export class MacLead {
       const armed = this.armable(claims, fence);
       this.unanswered.set(seq, armed);
       this.armWatchdog(fence); // before the host can hear of it
-      const reply = await this.deps.request({ type: 'lead-beat', ...this.command(claims, armed, seq) });
+      const reply = await this.deps.request({ type: 'lead-beat', ...leadCommand(this.boot, claims, armed, seq) });
       if (this.stopping || seq <= this.staleThrough) return;
       if (reply === 'held') {
         this.unanswered.delete(seq);
@@ -339,6 +333,9 @@ export class MacLead {
   private cloudLeads(key: string, path: string, row: LeadRow, entry: FenceEntry | undefined): void {
     // Kept working here while cut off: both ran, and both histories are kept.
     if (entry?.state === 'kept') return;
+    // Not going there yet (a takeover still being tried): what is paused here waits, and goes on if the lead comes back.
+    if (entry?.state === 'armed' && !row.started && pausedNow(this.deps.dir())[key]) return void this.starting.add(key);
+    this.starting.delete(key);
     if (entry?.state !== 'cloud') {
       this.acked.delete(key);
       // Held first, so nothing starts between the stop and the record.
@@ -353,6 +350,7 @@ export class MacLead {
 
   /** The host says this Mac leads. True when something held may now start. */
   private macLeads(key: string, path: string, row: LeadRow, entry: FenceEntry | undefined): boolean {
+    this.starting.delete(key);
     const paused = pausedNow(this.deps.dir())[key];
     if (paused) {
       // The same number: nobody led it in between. Any other means the cloud had it, and may go on only if it ran nothing.
@@ -372,6 +370,7 @@ export class MacLead {
     const entries = Object.keys(readFence(dir).workspaces);
     this.acked = new Map();
     this.unanswered.clear();
+    this.starting.clear();
     this.rows.clear();
     this.notes.clear();
     if (entries.length === 0) return;
@@ -411,7 +410,7 @@ export class MacLead {
     const seq = ++this.seq;
     this.staleThrough = seq;
     await Promise.race([
-      this.deps.request({ type: 'lead-stopped', reason, ...this.command(claims, armed, seq) }).catch(() => undefined),
+      this.deps.request({ type: 'lead-stopped', reason, ...leadCommand(this.boot, claims, armed, seq) }).catch(() => undefined),
       new Promise((resolve) => setTimeout(resolve, QUIT_WAIT_MS).unref?.()),
     ]);
   }
@@ -485,7 +484,7 @@ export class MacLead {
 
   /** What is not simply running here, for the chat's banner and Needs you. */
   views(): LeadView[] {
-    return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes, this.deps.handback);
+    return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes, this.deps.handback, this.starting);
   }
 
   stop(): void {
