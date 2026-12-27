@@ -1,6 +1,6 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { NetworkRule, Sprite, TokenSpec } from '../sprites/sprites-api.js';
+import type { NetworkRule, Sprite, SpriteServiceInfo, TokenSpec } from '../sprites/sprites-api.js';
 import { FakeSprites, FakeSpritesError, type FakeConnection } from './fake-sprites.js';
 import { connectionOrThrow, createConnection, usageRows, viewConnection } from './fake-sprites-gateway.js';
 
@@ -119,10 +119,20 @@ async function route(fake: FakeSprites, method: string, path: string, query: URL
     const b = json() as { labels?: string[]; config?: RawConfig; spend_limit?: { amount_cents: number } | null; url_settings?: { auth?: string; private_access?: string; services?: Record<string, { auth?: string }> } };
     return { status: 200, json: record(fake.update(t, name, { labels: b.labels, config: b.config ? configFrom(b.config) : undefined, spend_limit: b.spend_limit, url_settings: b.url_settings })) };
   }
-  // Services (§21.24): the map, one definition with its env, create or replace, restart, delete.
+  // Services (§21.24): the map, one definition with its env, create or replace, restart, delete. As measured on
+  // 2026-12-27, only one service's own record carries `runtime`; the list's entries do not.
+  const serviceJson = (x: SpriteServiceInfo) => {
+    const def = fake.plane.serviceDef(name!, x.name);
+    return { endpoint: x.endpoint, description: x.description ?? null, process: def ? { argv: def.argv, env: def.env ?? null } : null };
+  };
   if (sub === 'services' && method === 'GET') {
     const list = fake.plane.listServices(t, name);
-    return { status: 200, json: { data: Object.fromEntries(list.map((x) => [x.name, { endpoint: x.endpoint, description: x.description ?? null, process: fake.plane.serviceDef(name, x.name) ? { argv: fake.plane.serviceDef(name, x.name)!.argv, env: fake.plane.serviceDef(name, x.name)!.env ?? null } : null, runtime: { running: x.running } }])) } };
+    return { status: 200, json: { data: Object.fromEntries(list.map((x) => [x.name, serviceJson(x)])) } };
+  }
+  if (p[3] === 'services' && p[4] && p.length === 5 && method === 'GET') {
+    const x = fake.plane.listServices(t, name).find((s) => s.name === p[4]);
+    if (!x) return { status: 404, json: { error: 'service not found' } };
+    return { status: 200, json: { data: { ...serviceJson(x), runtime: { running: x.running, status: x.running ? 'running' : 'stopped' } } } };
   }
   if (p[3] === 'services' && p[4] && p.length === 5 && method === 'PUT') {
     const b = json() as { process?: { argv?: string[]; env?: Record<string, string> }; endpoint?: { port: number; protocol: 'tcp' | 'http' }; needs?: string[]; description?: string };

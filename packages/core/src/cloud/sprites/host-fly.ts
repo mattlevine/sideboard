@@ -37,6 +37,8 @@ import { bundleDigest, uploadBundle } from './template-setup.js';
  */
 
 export const HOST_BUNDLE_IMAGE = 'sideboard-cloud-host-bundle';
+/** Each poll of `waitMachine` is several requests (the Sprite, the list, each service's record). */
+const WAIT_POLL_MS = 3000;
 const BUNDLE_PATH = '/tmp/sideboard-cloud-host.tgz';
 const SETUP_PATH = '/tmp/sideboard-host-setup.sh';
 /** The description of the short-lived org token this adapter holds; `status`'s token audit knows it. */
@@ -309,7 +311,7 @@ export class SpritesHostFly implements FlyApi {
       const running = sprite?.status === 'running' && (await api.listServices(id)).some((s) => s.name === HOST_LINK_SERVICE && s.running);
       if ((state === 'started') === running) return;
       if (Date.now() > deadline) throw new Error(`the host Sprite did not reach ${state} in ${timeoutSeconds} s`);
-      await (this.d.sleep ?? ((ms) => new Promise((res) => setTimeout(res, ms))))(1000);
+      await (this.d.sleep ?? ((ms) => new Promise((res) => setTimeout(res, ms))))(WAIT_POLL_MS);
     }
   }
 

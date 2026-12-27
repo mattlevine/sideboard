@@ -62,6 +62,22 @@ export async function hostMachine(deps: CloudCliDeps, config: StackConfig): Prom
   return machines.find((m) => m.metadata[STACK_LABEL] === config.name && m.state !== 'destroyed') ?? null;
 }
 
+/** A first start unpacks and boots the host: it can take more than two minutes. */
+export const HOST_START_WAIT_S = 300;
+const HOST_START_TICK_S = 15;
+
+/** Wait for the cloud host to start, saying so while it does. */
+export async function waitHostStarted(deps: CloudCliDeps, app: string, machineId: string, version?: string): Promise<void> {
+  deps.out(`Waiting for the cloud host to start (up to ${HOST_START_WAIT_S} s)…`);
+  let waited = 0;
+  const tick = setInterval(() => deps.out(`Still waiting for the cloud host (${(waited += HOST_START_TICK_S)} s)…`), HOST_START_TICK_S * 1000);
+  try {
+    await deps.fly.waitMachine(app, machineId, 'started', HOST_START_WAIT_S, version);
+  } finally {
+    clearInterval(tick);
+  }
+}
+
 /**
  * Read the identity key through Fly exec (§2.3). Retries while the host makes it
  * at first boot, and through a 412 while the machine restarts.
@@ -115,7 +131,7 @@ export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, o
   const envDiffers = want !== null && Object.entries(want).some(([k, v]) => have[k] !== v);
   if (!opts.force && !envDiffers && target <= num(state.stack?.machineSecretsVersion)) return;
   const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined);
-  await deps.fly.waitMachine(app, machine.id, 'started', 120, version);
+  await waitHostStarted(deps, app, machine.id, version);
   updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
 }
 
@@ -262,7 +278,7 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
     };
     const target = num(state.stack?.secretsVersion);
     machine = await deps.fly.createMachine(app, spec, target || undefined);
-    await deps.fly.waitMachine(app, machine.id, 'started', 120);
+    await waitHostStarted(deps, app, machine.id);
     updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
   } else {
     await convergeMachine(deps, config);

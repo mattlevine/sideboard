@@ -1,0 +1,218 @@
+{
+ "_recorded": "2026-12-27, GETs on a live host Sprite; names, ids and digests replaced",
+ "versioned": {
+  "services": {
+   "data": {
+    "http": {
+     "desired_state": "running",
+     "endpoint": {
+      "port": 8080,
+      "protocol": "http"
+     },
+     "exposure": "authenticated",
+     "grants": [],
+     "internal_url": "http://http--sbsp-host--default.sprite.internal",
+     "public_url": "https://http--sbsp-host--default--example-org.sprites.app",
+     "restart": "always"
+    },
+    "link": {
+     "description": "Sideboard cloud host router: pinned TLS 1.3 with a per-boot client key (release=0.1.400 image=sideboard-cloud-host-bundle@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)",
+     "desired_state": "running",
+     "endpoint": {
+      "port": 8791,
+      "protocol": "tcp"
+     },
+     "exposure": "internal",
+     "grants": [],
+     "internal_url": "tcp://link--sbsp-host--default.sprite.internal:8791",
+     "process": {
+      "argv": [
+       "sudo",
+       "-n",
+       "/usr/local/bin/sideboard-host"
+      ]
+     },
+     "restart": "always"
+    }
+   }
+  },
+  "service.link": {
+   "data": {
+    "description": "Sideboard cloud host router: pinned TLS 1.3 with a per-boot client key (release=0.1.400 image=sideboard-cloud-host-bundle@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)",
+    "desired_state": "running",
+    "endpoint": {
+     "port": 8791,
+     "protocol": "tcp"
+    },
+    "exposure": "internal",
+    "grants": [],
+    "internal_url": "tcp://link--sbsp-host--default.sprite.internal:8791",
+    "process": {
+     "argv": [
+      "sudo",
+      "-n",
+      "/usr/local/bin/sideboard-host"
+     ]
+    },
+    "restart": "always",
+    "runtime": {
+     "circuit_open": null,
+     "desired_state": "running",
+     "last_exit_status": 0,
+     "last_stop_reason": null,
+     "ready": false,
+     "restart": "always",
+     "restart_backoff_ms": 1000,
+     "restart_count": 1,
+     "restart_due": false,
+     "running": true,
+     "status": "running"
+    }
+   }
+  },
+  "service.http": {
+   "data": {
+    "desired_state": "running",
+    "endpoint": {
+     "port": 8080,
+     "protocol": "http"
+    },
+    "exposure": "authenticated",
+    "grants": [],
+    "internal_url": "http://http--sbsp-host--default.sprite.internal",
+    "public_url": "https://http--sbsp-host--default--example-org.sprites.app",
+    "restart": "always",
+    "runtime": {
+     "circuit_open": null,
+     "desired_state": "running",
+     "last_exit_status": null,
+     "last_stop_reason": null,
+     "ready": false,
+     "restart": "always",
+     "restart_backoff_ms": 1000,
+     "restart_count": 0,
+     "restart_due": false,
+     "running": false,
+     "status": "stopped"
+    }
+   }
+  }
+ },
+ "unversioned": {
+  "services": [
+   {
+    "args": [
+     "-n",
+     "/usr/local/bin/sideboard-host"
+    ],
+    "cmd": "sudo",
+    "name": "link",
+    "needs": null,
+    "state": {
+     "name": "link",
+     "restart_count": 1,
+     "status": "running"
+    }
+   }
+  ]
+ },
+ "sprite": {
+  "name": "sbsp-host",
+  "status": "running",
+  "labels": [],
+  "url": "https://sbsp-host-abcde.sprites.app",
+  "url_settings": {
+   "auth": "sprite",
+   "private_access": "admins"
+  },
+  "config": {
+   "init": "auto",
+   "image_url": "ghcr.io/superfly/s2-default@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ephemeral_disk": false,
+   "auto_idle": false,
+   "image_visibility": "public",
+   "max_cpus": 2,
+   "max_disk_gb": 100.0,
+   "max_ram_gb": 2.0
+  },
+  "spend_limit": {
+   "reached": false,
+   "amount_cents": 2000,
+   "month_spend_cents": null,
+   "spend_estimated_at": null,
+   "reached_at": null
+  },
+  "created_at": "2026-12-27T20:53:30.603074Z",
+  "created_at_ms": 1798404810601,
+  "last_running_at": "2026-12-27T20:53:32Z",
+  "last_start": {
+   "at_ms": 1798404812310,
+   "from": "stopped",
+   "reason": null,
+   "resumed": false
+  },
+  "service_manifest": {
+   "services": {
+    "http": {
+     "desired_state": "running",
+     "endpoint": {
+      "port": 8080,
+      "protocol": "http"
+     },
+     "restart": "always"
+    },
+    "link": {
+     "description": "Sideboard cloud host router: pinned TLS 1.3 with a per-boot client key (release=0.1.400 image=sideboard-cloud-host-bundle@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)",
+     "desired_state": "running",
+     "endpoint": {
+      "port": 8791,
+      "protocol": "tcp"
+     },
+     "process": {
+      "argv": [
+       "sudo",
+       "-n",
+       "/usr/local/bin/sideboard-host"
+      ]
+     },
+     "restart": "always"
+    }
+   },
+   "updated_at": 1798404989589,
+   "generation": "D5CDK"
+  },
+  "services": {
+   "http": {
+    "desired_state": "running",
+    "endpoint": {
+     "port": 8080,
+     "protocol": "http"
+    },
+    "exposure": "authenticated",
+    "grants": [],
+    "internal_url": "http://http--sbsp-host--default.sprite.internal",
+    "public_url": "https://http--sbsp-host--default--example-org.sprites.app",
+    "restart": "always"
+   },
+   "link": {
+    "description": "Sideboard cloud host router: pinned TLS 1.3 with a per-boot client key (release=0.1.400 image=sideboard-cloud-host-bundle@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)",
+    "desired_state": "running",
+    "endpoint": {
+     "port": 8791,
+     "protocol": "tcp"
+    },
+    "exposure": "internal",
+    "grants": [],
+    "internal_url": "tcp://link--sbsp-host--default.sprite.internal:8791",
+    "process": {
+     "argv": [
+      "sudo",
+      "-n",
+      "/usr/local/bin/sideboard-host"
+     ]
+    },
+    "restart": "always"
+   }
+  }
+ }
+}
