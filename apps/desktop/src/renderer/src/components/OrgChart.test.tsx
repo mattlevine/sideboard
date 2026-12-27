@@ -36,24 +36,39 @@ const threads = [
   row('w', { sourceType: 'pr', repoPath: '/r', worktreePath: '/wt/w', parentThreadId: 'nits', status: 'error', lastError: 'boom' }),
 ];
 
-function render(id: string): string {
-  const roots = buildOrgTree(threads);
+function render(id: string, all: Thread[] = threads): string {
+  const roots = buildOrgTree(all);
   const node = findOrgNode(roots, id);
   const reportsTo = node?.parentId ? findOrgNode(roots, node.parentId) : null;
   return renderToStaticMarkup(createElement(OrgChart, { node, reportsTo, onSelect: () => {} }));
 }
 
 describe('OrgChart', () => {
-  it('a top-level orchestrator shows its sub-orchestrators; deeper levels start collapsed', () => {
+  it('sub-orchestrators start collapsed, with the section header still counting what needs you', () => {
     const html = render('top');
     expect(html).toContain('Sub-orchestrators · 2');
+    expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain('Reports to');
-    expect(html).toContain('Reviews orchestrator');
-    expect(html).toContain('Release orchestrator');
+    expect(html).not.toContain('Reviews orchestrator');
+    expect(html).not.toContain('Release orchestrator');
+    expect(html).not.toContain('Nits orchestrator');
+    // The errored workspace two levels down still shows on the collapsed header.
+    expect(html).toContain('1 needs you');
+  });
+
+  it('a collapsed header counts working chats below, not only the ones that need you', () => {
+    const html = render('top', [...threads, row('busy', { sourceType: 'pr', repoPath: '/r', worktreePath: '/wt/busy', parentThreadId: 'release', status: 'running' })]);
+    expect(html).toContain('1 needs you');
+    expect(html).toContain('1 working');
+    expect(html).not.toContain('Release orchestrator');
+  });
+
+  it('the Agents-style default holds for nested levels: no rows until opened', () => {
+    const html = render('reviews');
+    expect(html).toContain('Reports to Platform orchestrator');
+    expect(html).toContain('Sub-orchestrators · 1');
     expect(html).not.toContain('Nits orchestrator');
     expect(html).toContain('1 needs you');
-    // Quota chain collapses: Release shows once.
-    expect(html.match(/>Release orchestrator</g)?.length).toBe(1);
   });
 
   it('an orchestrator shows who it reports to', () => {
