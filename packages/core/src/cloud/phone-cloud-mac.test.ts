@@ -63,7 +63,8 @@ describe('which Mac deployed the cloud host', () => {
     const storage = { getItem: async (k: string) => saved.get(k) ?? null, setItem: async (k: string, v: string) => void saved.set(k, v) };
     await phoneCloudOwnerStore(storage).learn('cloud-1', 'mac-personal');
     const later = phoneCloudOwnerStore(storage);
-    await later.hydrate();
+    // A name match made before the saved value is read does not replace it.
+    await later.guess('cloud-1', 'mac-work');
     expect(later.all()).toEqual({ 'cloud-1': 'mac-personal' });
     await later.learn('cloud-2', 'mac-work');
     expect(later.all()).toEqual({ 'cloud-1': 'mac-personal', 'cloud-2': 'mac-work' });

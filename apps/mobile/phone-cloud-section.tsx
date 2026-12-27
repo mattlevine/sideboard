@@ -57,7 +57,7 @@ export function usePhoneCloudDesktops<D extends Desktop>(desktops: D[], cloud: P
   // What the mirror named is kept, so it holds after the saved list is deleted (a Lock).
   const matched = placed.find((p) => p.owner.mac && !owners[p.host.deviceId]);
   useEffect(() => {
-    if (matched) void phoneCloudOwners.learn(matched.host.deviceId, matched.owner.mac!.deviceId);
+    if (matched) void phoneCloudOwners.guess(matched.host.deviceId, matched.owner.mac!.deviceId);
   }, [matched?.host.deviceId, matched?.owner.mac?.deviceId]);
 
   const readError = sessionTokens.length === 0 ? null : phoneCloudReadError();
