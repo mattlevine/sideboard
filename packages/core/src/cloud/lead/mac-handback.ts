@@ -9,7 +9,7 @@ import { fenceKey, leadDir } from './fence-file.js';
 import { wakeReturnedChat } from '../lead-wake.js';
 import { applyReturnedChats, queueReturned, unparkCut } from './handback-chats.js';
 import { applyReturnedFiles, readApplied, type ReturnedFiles } from './handback-files.js';
-import { joinApplied, joinQueued, joinRan, readReturns, writeReturn, type AppliedFiles, type ReturnRecord } from './handback-record.js';
+import { joinApplied, joinRan, readReturns, writeReturn, type AppliedFiles, type ReturnRecord } from './handback-record.js';
 
 /**
  * The Mac taking a workspace back from its cloud
@@ -211,7 +211,8 @@ export class MacHandback {
     writeReturn(this.io.dir(), key, record);
 
     const chats = await applyReturnedChats({ path: job.path, chats: pkg.chats, kept: job.kept, since: job.since, asideDir: join(leadDir(this.io.dir()), 'aside', String(job.epoch)), configHome: this.io.configHome, audit: this.io.audit });
-    record.queued = joinQueued(record.queued, chats.queued);
+    // Only this package's: what an earlier try saw queued there may have run there since. The saved one serves only `gone`.
+    record.queued = chats.queued;
     record.ran = joinRan(record.ran, chats.ran);
     record.chats = [...new Set([...record.chats, ...pkg.chats.map((c) => c.chatId)])];
     record.card = cardFor(base, applied, pkg.lost);

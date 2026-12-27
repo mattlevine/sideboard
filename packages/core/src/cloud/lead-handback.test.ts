@@ -122,7 +122,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
           throw new Error('lead-done timed out');
         },
       });
-    return { mac, env, checkout, chat, lead, pool, target, host, cloud, cloudSession, macSession, back, lossy, job, running, workspaceId };
+    return { mac, env, checkout, chat, lead, pool, target, host, cloud, cloudSession, macSession, back, lossy, io, job, running, workspaceId };
   }
 
   it('brings the cloud’s commit, files, session and messages, and only then gives the Mac the lead', async () => {
@@ -320,6 +320,44 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     await t.back.settle(t.checkout);
     expect(readThread(t.chat.id)!.queue).toEqual(['and then this']);
     expect(woke).toEqual([boss.id]);
+  });
+
+  it('queues on a retry only what the new package says still waits, after a phone send lands before its word', async () => {
+    const t = await takenOver();
+    const send = (opId: string, text: string) => {
+      const op = { opId, kind: 'send', target: `workspace:${t.target}`, principal: 'phone', payload: { chatId: t.chat.id, title: 'Fix it', text } };
+      return t.pool.workspaces.forward(t.target, { ...op, fp: opFingerprint(op), createdAt: Date.now() }, { wake: true });
+    };
+    await send('held-turn', 'please hold');
+    await until(() => t.host.runningTurns() === 1, 20_000, 'a running cloud turn');
+    await send('after', 'and then this');
+
+    // Move here now. While the Mac applies it, a phone send lands there: the cloud refuses the word, and goes on.
+    let landed = false;
+    const first = new MacHandback({
+      ...t.io,
+      request: async (command, types, ms) => {
+        if (command.type === 'lead-done' && !landed) {
+          landed = true;
+          await send('phone', 'from the phone');
+        }
+        return t.io.request(command, types, ms);
+      },
+    });
+    await first.offer({ ...t.job, now: true });
+    expect(t.lead.leaderOf(t.workspaceId)).toBe('cloud');
+    expect(readThread(t.chat.id)!.queue).toEqual([]);
+    // What waited there runs there.
+    await until(() => t.host.runningTurns() === 0 && t.host.store.chat(t.chat.id)!.queue.length === 0, 30_000, 'the cloud ran what waited');
+    const ran = t.host.store.messages(t.chat.id).filter((m) => m.text === 'and then this').length;
+    expect(ran).toBe(1);
+
+    await t.back.offer({ ...t.job, now: true });
+    expect(t.lead.leaderOf(t.workspaceId)).toBe('mac');
+    const thread = readThread(t.chat.id)!;
+    // It ran once, in the cloud: it comes back as history, and is not queued to run again here.
+    expect(thread.queue).not.toContain('and then this');
+    expect(thread.messages.filter((m) => m.text === 'and then this')).toHaveLength(1);
   });
 
   it('merges a retried return from what it already brought, after a drop on the way', async () => {
