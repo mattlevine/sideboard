@@ -8,6 +8,7 @@ import type { Checkout } from './inspect.js';
 import type { Target } from './install.js';
 import { readStateFile, type readSnapshot } from './read.js';
 import { safeWrite } from './safe-write.js';
+import { REFS, setRef } from './store.js';
 import { checkStateFile } from './state-files.js';
 import { diffTrees, EMPTY_TREE, lsTree, setIndexEntries, substitutePaths, withTempIndex } from './tree-ops.js';
 import { foldName } from './safe-write.js';
@@ -291,16 +292,34 @@ export async function keepUndoFull(store: GitCtx, mine: Snap, previous: string |
   await mgit(store, ['update-ref', `${UNDO_FULL}/${mine.id}/staged`, mine.stagedFull]);
 }
 
+/** After an apply: the checkout as it left it, beside its undo copy, and the snapshot of it that undo checks against. */
+export async function notePost(store: GitCtx, undoId: string | null, after: { id: string; workFull: string; stagedFull: string }): Promise<void> {
+  await setRef(store, REFS.undoPost, after.id);
+  if (!undoId) return;
+  await mgit(store, ['update-ref', `${UNDO_FULL}/${undoId}/post-work`, after.workFull]);
+  await mgit(store, ['update-ref', `${UNDO_FULL}/${undoId}/post-staged`, after.stagedFull]);
+}
+
+const fullRef = async (store: GitCtx, ref: string) => (await mgit(store, ['rev-parse', '--verify', '-q', `${ref}^{tree}`], { reject: false })).stdout.trim();
+
 /**
  * Undo only. A snapshot holds the sent form: a file with a private key in it is HEAD's version there, and merging
  * this side's lines back over it would keep what the apply brought. So where the two differed before the apply, the
- * file goes back exactly as it was on disk.
+ * file goes back exactly as it was on disk, unless the person changed it after the apply: then it stays as it is now.
  */
-export async function restoreKept(store: GitCtx, before: Snap, target: Target): Promise<void> {
+export async function restoreKept(store: GitCtx, before: Snap, target: Target, now: Snap): Promise<void> {
   for (const side of ['work', 'staged'] as const) {
-    const full = (await mgit(store, ['rev-parse', '--verify', '-q', `${UNDO_FULL}/${before.id}/${side}^{tree}`], { reject: false })).stdout.trim();
+    const full = await fullRef(store, `${UNDO_FULL}/${before.id}/${side}`);
     if (!full) continue;
-    const paths = (await diffTrees(store, before[side], full)).map((c) => c.path);
+    let paths = (await diffTrees(store, before[side], full)).map((c) => c.path);
+    const post = await fullRef(store, `${UNDO_FULL}/${before.id}/post-${side}`);
+    if (post) {
+      const current = side === 'work' ? now.workFull : now.stagedFull;
+      const since = new Set((await diffTrees(store, post, current)).map((c) => c.path));
+      const later = paths.filter((p) => since.has(p));
+      paths = paths.filter((p) => !since.has(p));
+      target[side] = await substitutePaths(store, target[side], current, later);
+    }
     target[side] = await substitutePaths(store, target[side], full, paths);
   }
 }

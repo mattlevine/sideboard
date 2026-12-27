@@ -234,6 +234,30 @@ describe('undo', () => {
     expect((await undoLastApply(world.mac, { storePath: storeDir('mac') })).status).toBe('applied');
     expect(readFileSync(join(world.mac, 'deploy.conf'), 'utf8')).toBe(bytes);
   });
+
+  it('leaves alone what was kept back and edited after the apply: a file with a key, an untracked key file', async () => {
+    world = makeWorld();
+    const lines = (first: string, last: string) => `${first}\n2\n3\n4\n5\n6\n7\n8\n9\n${last}\n`;
+    const armor = (word: string) => `-----${word} PRIVATE KEY-----`;
+    const key = (body: string) => `${armor('BEGIN')}\n${body}\n${armor('END')}\n`;
+    put(world.mac, 'deploy.conf', lines('first', 'last'));
+    sh(world.mac, 'add', 'deploy.conf');
+    sh(world.mac, 'commit', '-qm', 'conf');
+    applied(await move(world, 'mac', 'cloud'));
+    put(world.mac, 'deploy.conf', `${lines('first', 'last')}${key('MIIBVgIBADANBg')}`);
+    put(world.mac, 'deploy.key', key('MIIBOLDKEYBODY'));
+    await move(world, 'mac', 'cloud');
+    put(world.cloud, 'deploy.conf', lines('cloud first', 'last'));
+    applied(await move(world, 'cloud', 'mac'));
+
+    // The person goes on editing both after the apply.
+    const edited = `${lines('cloud first', 'mine now')}${key('MIIBNEWKEYBODY')}`;
+    put(world.mac, 'deploy.conf', edited);
+    put(world.mac, 'deploy.key', key('MIIBROTATED'));
+    expect((await undoLastApply(world.mac, { storePath: storeDir('mac') })).status).toBe('applied');
+    expect(readFileSync(join(world.mac, 'deploy.conf'), 'utf8')).toBe(edited);
+    expect(readFileSync(join(world.mac, 'deploy.key'), 'utf8')).toBe(key('MIIBROTATED'));
+  });
 });
 
 async function inspectSnapshot(w: World, who: 'mac' | 'cloud') {
