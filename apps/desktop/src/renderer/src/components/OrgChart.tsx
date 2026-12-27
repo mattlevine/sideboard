@@ -42,7 +42,12 @@ export function attentionBelow(
     if (state === 'needs_input' || state === 'failed') out.needYou += 1;
     else if (state === 'working') out.working += 1;
   };
-  for (const ws of node.workspaces) count(ws);
+  // Every chat in a workspace counts, not only its newest: an older chat can wait on a plan approval.
+  for (const ws of node.workspaces) {
+    for (const id of ws.chatIds) {
+      count(id === ws.id ? ws : { id, urgency: 'idle', status: 'idle', blockedReason: null });
+    }
+  }
   for (const kid of node.orchestrators) {
     count(kid);
     const below = attentionBelow(kid, stateOf);
