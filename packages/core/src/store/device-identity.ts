@@ -6,7 +6,8 @@ import {
   updateIntegrationsSettings,
   type AppSettings,
 } from './app-settings.js';
-import { loadSecretVault, saveSecretVault } from './secret-vault.js';
+import { loadSecretVault, saveSecretVault, secretVaultIssue } from './secret-vault.js';
+import { VaultUnreadableError } from './secure-file.js';
 
 /**
  * Stable per-Mac identity on the relay so Personal and Work can both
@@ -46,6 +47,9 @@ export function ensureRemoteHostCredentials(
   hostPrivateKey: string;
   phoneToken: string | null;
 } {
+  // An unreadable vault may hold this Mac's secrets: never mint new ones over it.
+  const issue = secretVaultIssue();
+  if (issue) throw new VaultUnreadableError(issue);
   const device = ensureSlackDeviceIdentity(settings);
   let hostSecret = loadAppSettings().integrations.remoteHostSecret?.trim() ?? '';
   if (!hostSecret) {

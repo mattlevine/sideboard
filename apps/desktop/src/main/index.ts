@@ -1866,7 +1866,25 @@ function registerIpc(): void {
   });
 }
 
+/** Non-blocking: the app keeps running without the vault's secrets. */
+function showSecretVaultIssue(issue: string): void {
+  const options = {
+    type: 'warning' as const,
+    message: 'Saved secrets are unavailable',
+    detail: `${issue}\n\nConnectors, the phone remote, and saved tokens that need them stay off until this is fixed. Sideboard will not overwrite the unreadable files.`,
+    buttons: ['OK'],
+  };
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  void (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)).catch(() => undefined);
+}
+
 app.whenReady().then(async () => {
+  // First: every settings read merges the secret vault, so its key must be
+  // registered (and the Keychain repaired from vault.key) before anything
+  // loads settings. An unreadable vault comes back as `issue`; settings then
+  // load without it and the app still opens.
+  const vaultIssue = initDesktopSecretVault().issue;
+  if (vaultIssue) console.error('[sideboard] secret vault:', vaultIssue);
   // Before the first window: Settings → Appearance → Theme drives
   // prefers-color-scheme, native menus, and the window background.
   applyNativeTheme(loadAppSettings().advanced.theme);
@@ -1877,14 +1895,6 @@ app.whenReady().then(async () => {
   // phone relay `ws` client is Node TLS and needs
   // the Keychain dump — NODE_EXTRA_CA_CERTS is too late in this process.
   bootstrapSystemCa();
-  try {
-    initDesktopSecretVault();
-  } catch (err) {
-    console.warn(
-      'Secret vault init skipped:',
-      err instanceof Error ? err.message : err,
-    );
-  }
   // GUI apps get a stripped PATH; make sure `claude` / friends resolve.
   ensureAgentPath();
   if (app.isPackaged) {
@@ -1969,6 +1979,7 @@ app.whenReady().then(async () => {
   syncCaffeinate();
   orch.listWorkspaces();
   showMainWindow(); // A sideboard:// link during the awaits above may have made it already.
+  if (vaultIssue) showSecretVaultIssue(vaultIssue);
   bindRemoteHostActivity(syncCaffeinate);
   bindPhoneOpenFile((request) => showPhoneFile(mainWindow, request));
   bindPhoneOpenArtifact((request) => showPhoneArtifact(mainWindow, request));

@@ -29,6 +29,11 @@ export function appDataDir(): string {
   return base;
 }
 
+/** The Mac's cloud state folder (`cloud/mac-state.ts`): `~/.sideboard/cloud`. */
+export function macCloudDir(): string {
+  return process.env.SIDEBOARD_CLOUD_DIR?.trim() || join(homedir(), '.sideboard', 'cloud');
+}
+
 export function threadsDir(): string {
   const dir = join(appDataDir(), 'threads');
   mkdirSync(dir, { recursive: true });

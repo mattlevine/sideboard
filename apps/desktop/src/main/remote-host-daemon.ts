@@ -112,7 +112,15 @@ function activeRelayUrl(): string {
 
 export function startRemoteHost(): void {
   if (remoteAbort) return;
-  const creds = ensureRemoteHostCredentials();
+  let creds: ReturnType<typeof ensureRemoteHostCredentials>;
+  try {
+    creds = ensureRemoteHostCredentials();
+  } catch (err) {
+    // Unreadable vault: stay off rather than mint a new Mac identity over it.
+    remoteLastError = `remote error: ${err instanceof Error ? err.message : String(err)}`;
+    remoteLastLog = remoteLastError;
+    return;
+  }
   const ac = new AbortController();
   remoteAbort = ac;
   remoteHostRunning = true;

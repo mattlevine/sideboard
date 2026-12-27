@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, mkdirSync as mkdirLock, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { macCloudDir } from '../store/paths.js';
 import { readSecureJson, writeSecureJson } from '../store/secure-file.js';
 import type { SigningKeyPair } from './keys.js';
 import { emptyClientState, type CloudClientState, type CloudClientStore } from './client/client-state.js';
@@ -44,9 +44,7 @@ export type MacCloudState = {
   client: Omit<CloudClientState, 'device'>;
 };
 
-export function macCloudDir(): string {
-  return process.env.SIDEBOARD_CLOUD_DIR?.trim() || join(homedir(), '.sideboard', 'cloud');
-}
+export { macCloudDir };
 
 /** `deploy` left a cloud host here (and `destroy` has not cleared it): the approval sheet can offer things to it. */
 export function cloudHostDeployed(dir = macCloudDir()): boolean {

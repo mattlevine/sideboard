@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { appDataDir } from './paths.js';
-import { readSecureJson, writeSecureJson } from './secure-file.js';
+import { readSecureJson, VaultUnreadableError, writeSecureJson } from './secure-file.js';
 
 export interface SettingsSecretVault {
   linearApiKey?: string;
@@ -35,12 +36,33 @@ const REMOVED_VAULT_KEYS = [
   'sentryAuthToken',
 ] as const;
 
+/**
+ * Throws `VaultUnreadableError` when `secrets.json` exists but cannot be read
+ * (wrong or missing key, Keychain timeout, not JSON). An empty vault means the
+ * file is absent. Callers must not save over a vault they could not load.
+ */
 export function loadSecretVault(): SettingsSecretVault {
-  const parsed = readSecureJson<SettingsSecretVault>(secretVaultPath());
+  const path = secretVaultPath();
+  const parsed = readSecureJson<SettingsSecretVault>(path);
+  if (parsed === null && existsSync(path)) {
+    throw new VaultUnreadableError(
+      'secrets.json is not readable JSON. Sideboard left it untouched. Move it aside to start over.',
+    );
+  }
   if (!parsed || typeof parsed !== 'object') return {};
   const vault = normalizeVault(parsed);
   if (REMOVED_VAULT_KEYS.some((key) => key in parsed)) saveSecretVault(vault);
   return vault;
+}
+
+/** Why `secrets.json` cannot be read right now, or null when it can (or is absent). */
+export function secretVaultIssue(): string | null {
+  try {
+    loadSecretVault();
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
 }
 
 export function saveSecretVault(vault: SettingsSecretVault): void {
