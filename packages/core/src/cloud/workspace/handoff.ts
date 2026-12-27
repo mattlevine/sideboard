@@ -107,6 +107,8 @@ export class Handoff {
       // No turn starts until the new copy is in.
       if (again) rmSync(this.marker, { force: true });
       await this.deps.checkout();
+      // Said as what it is: the programs below would report only that they found no repository.
+      if (!existsSync(join(this.deps.checkoutDir, '.git'))) return { ok: false, error: `the repository could not be cloned there${cloneNote(this.deps.storeDir)}` };
       const job: ApplyJob = {
         checkoutDir: this.deps.checkoutDir,
         home: agentHome(this.deps),
@@ -142,6 +144,17 @@ export class Handoff {
         return { events: [['row', this.deps.row(entry)]] };
       }),
     );
+  }
+}
+
+/** Why the clone failed, from its log on the volume: git's `fatal:` line, else the last one. */
+function cloneNote(storeDir: string): string {
+  try {
+    const lines = readFileSync(join(storeDir, 'setup.log'), 'utf8').trim().split('\n').map((l) => l.replace(/^\S+Z /, ''));
+    const why = lines.filter((l) => l.startsWith('fatal:')).at(-1) ?? lines.at(-1);
+    return why ? `: ${why.slice(0, 250)}` : '';
+  } catch {
+    return '';
   }
 }
 

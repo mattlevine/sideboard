@@ -11,6 +11,7 @@ function lease(take: (progress: TakeoverProgress) => Promise<void> = () => Promi
   let room: string | null = null;
   const asked: { id: string; ahead: number }[] = [];
   const released: string[] = [];
+  const audited: { event: string; data: Record<string, string | number | boolean> }[] = [];
   let takes = 0;
   const lead = new HostLead({
     load: () => null,
@@ -22,12 +23,12 @@ function lease(take: (progress: TakeoverProgress) => Promise<void> = () => Promi
     },
     times: LEAD_TIMES,
     now: () => 42,
-    audit: () => {},
+    audit: (event, data) => void audited.push({ event, data }),
   });
   let seq = 0;
   const say = (workspaces: LeadClaim[]) => lead.hear({ type: 'lead-beat', boot: 'b1', seq: ++seq, workspaces })!;
   const claim = (id: string, armed?: number): LeadClaim => ({ id, running: ['c1'], ...(armed ? { armed } : {}) });
-  return { lead, say, claim, asked, released, saved: () => saved!.workspaces[A]!, takes: () => takes, setRoom: (why: string | null) => void (room = why) };
+  return { lead, say, claim, asked, released, audited, saved: () => saved!.workspaces[A]!, takes: () => takes, setRoom: (why: string | null) => void (room = why) };
 }
 
 /** Armed, then silent long enough for the takeover to start and end. */
@@ -52,6 +53,17 @@ describe('F11: a takeover that cannot happen', () => {
     ]);
     // It fences on the new number: what came of the takeover is heard, and not said again.
     expect(t.say([t.claim(A, 3)])).toEqual([{ id: A, epoch: 3, leader: 'mac', armable: true }]);
+  });
+
+  it('writes why in the audit log, where it can still be read once the Mac has heard it', async () => {
+    const t = lease(async () => {
+      throw new TakeoverRefused('the files could not be applied');
+    });
+    await drop(t);
+    expect(t.audited.filter((a) => a.event !== 'lead-taken')).toEqual([
+      { event: 'lead-continue-failed', data: { chats: 1, why: 'the files could not be applied' } },
+      { event: 'lead-given-back', data: { chats: 1, why: 'the files could not be applied' } },
+    ]);
   });
 
   it('keeps its place in line when what stopped it is something the host can see, and goes when that clears', async () => {

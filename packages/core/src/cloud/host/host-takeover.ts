@@ -73,18 +73,23 @@ function blocker(host: CloudHost, workspaceId: string, running: string[], ahead:
   return noRoom(attached, workspaceId, service, ahead);
 }
 
-/** The cloud workspace an earlier takeover of this one made, free to take it again: what it ran is back on the Mac, or it ran nothing. */
-function earlier(host: CloudHost, workspaceId: string, harness: string): WorkspaceRow | undefined {
+/**
+ * The cloud workspace an earlier takeover of this one made, free to take it again: what it ran is back on the Mac, or it ran
+ * nothing. One made by another release still runs that release's code, so it is left, unless work is kept in it for the person.
+ */
+function earlier({ pool }: Pool, workspaceId: string, harness: string): WorkspaceRow | undefined {
   const from = hashName(workspaceId);
-  return host.machines.all().find((r) => r.takenFrom === from && (r.returned || r.kept) && r.harness === harness && r.machineId && r.state !== 'archived' && r.state !== 'failed' && !r.archiving);
+  const current = (r: WorkspaceRow) => Boolean(r.kept) || (Boolean(r.returned) && r.image === pool.config.image);
+  return pool.host.machines.all().find((r) => r.takenFrom === from && current(r) && r.harness === harness && r.machineId && r.state !== 'archived' && r.state !== 'failed' && !r.archiving);
 }
 
 /** Asked before the Mac is told the cloud could continue: the pool's limits, without reserving (§12). */
-function noRoom({ pool }: Pool, workspaceId: string, harness: string, ahead: number): string | null {
+function noRoom(attached: Pool, workspaceId: string, harness: string, ahead: number): string | null {
+  const { pool } = attached;
   // A workspace started now would get no lease and be stopped, with the Mac's turn paused for it.
   const { unmetered } = pool;
   if (unmetered) return `${unmetered}, so nothing can run there yet`;
-  const own = earlier(pool.host, workspaceId, harness);
+  const own = earlier(attached, workspaceId, harness);
   // One whose work went back to the Mac makes way for a new one.
   const refusal = own ? startRefusal(pool, own.machineId!, ahead) : createRefusal(pool, pool.config.size, null, (r) => Boolean(r.returned), ahead);
   if (!refusal) return null;
@@ -170,7 +175,7 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
 
   const key = `${hashName(workspaceId).slice(0, 20)}-${record.epoch}`;
   // The one it has: from an earlier try on this number, or from an earlier takeover of this workspace.
-  const made = record.target ? host.machines.byWorkspace(record.target) : earlier(host, workspaceId, harness);
+  const made = record.target ? host.machines.byWorkspace(record.target) : earlier(attached, workspaceId, harness);
   const again = made?.takenFrom !== undefined && made.machineId !== '';
   let target = made?.state !== 'archived' ? made?.workspaceId : undefined;
   if (!target) {
