@@ -132,11 +132,11 @@ Step 3 progress (first shown behind a preview switch, #626, 2026-12-16; the swit
 - C12: with the Mac off, a cloud turn's questions, permission prompts and plans are cards in the phone's Needs you (#739).
 - C2: a running cloud turn shows in the Mac's chat, takes sends, and can be stopped (#741).
 - C11: the phone starts a new cloud chat with the Mac off (#743).
-- F11 parts 1 and 2: the Mac fences itself, the cloud host records who leads, and the cloud takes over a silent Mac's running work (#742, #744).
+- F11: the Mac fences itself, the cloud host records who leads, the cloud takes over a silent Mac's running work, and the work comes back to the Mac when it returns (#742, #744, #745). The leftovers: a cloud worker wakes its Lead, env files a cloud workspace changed come back through Release, and the phone reads and sends on the side that leads (#746).
 - Security: what a cloud turn asks, notes for the Mac, approval cards, an undelivered first message and a chat's auto title stay out of the cloud host's journal (#726, #740, #749, #752); app cards and artifacts ask before sending a message or opening a link, and the phone's card webview is locked down (#725, #730, #732, #733, #734, #738).
 - The Mac reconnects again when the cloud host restarts during a reconnect (#748).
 
-Stop reaches a running cloud turn, in a Mac chat and on the phone. A Mac chat the cloud is not running still cannot be stopped from the phone with the Mac off. The cloud takes over a silent Mac's running work; the work coming back to the Mac (F11 part 3, #745) and the F11 leftovers (#746) are open pull requests. The mirror and these phone screens have not been tried on a real Fly host or phone.
+Stop reaches a running cloud turn, in a Mac chat and on the phone. A Mac chat the cloud is not running still cannot be stopped from the phone with the Mac off. The cloud takes over a silent Mac's running work and hands it back when the Mac returns (F11). The mirror and these phone screens have not been tried on a real Fly host or phone.
 
 Step 4 shipped for Slack only (#671, 2026-12-23): the relay holds a DM or @mention while no Mac is online, in memory, up to 20 per person for 24 hours. It has not been tried on the production relay with a sleeping Mac.
 
