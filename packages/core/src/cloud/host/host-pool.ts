@@ -1,12 +1,13 @@
 import { askedCreate, type AskedBy } from '../asked-by.js';
 import type { CloudHarnessId } from '../harnesses.js';
-import { ledgerFind } from '../host-ledger.js';
 import type { Autonomy } from '../../types/thread.js';
 import type { FlyMachineState } from '../fly/fly-api.js';
 import { FlyHttpError } from '../fly/fly-http.js';
-import { FLY_EVENTS_LIMIT, isWorkspaceSize, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
+import { FLY_EVENTS_LIMIT, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
+import { attachTakeover } from './host-takeover.js';
 import { createOnce, UNKNOWN_PROJECT, withProject, type CreateResult, type KeptMode } from './pool-create.js';
+import { createRefusal, startRefusal } from './pool-room.js';
 import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
@@ -58,7 +59,7 @@ export type PoolConfig = {
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
-export type CreateSpec = { project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy };
+export type CreateSpec = { project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; /** F11: the cloud took it from a silent Mac. */ takenOver?: boolean; takenFrom?: string };
 
 /** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
 type Reservation = PersistedReservation;
@@ -72,7 +73,6 @@ export function monthStart(now: number): number {
 }
 
 export { startedMs };
-
 export class WorkspacePoolManager {
   readonly reservations = new Map<string, Reservation>();
   readonly states = new MachineStates();
@@ -114,6 +114,7 @@ export class WorkspacePoolManager {
     workspaces.deps.mayRenewLease = (machineId) => this.mayRenewLease(machineId);
     workspaces.deps.recordTaintMetadata = (row) => this.recordTaintMetadata(row);
     workspaces.hostOps = (kind, op, ctx) => this.hostOp(kind, op, ctx);
+    attachTakeover(this, workspaces);
     workspaces.deps.serveArchive = (id, offset) => serveArchive(this, id, offset);
     workspaces.deps.admitting = () => this.ready; // held pool: nothing but Stop reaches a machine (forward-gate.ts)
     // Sprites: the platform's hold lasts as long as the lease, so a host that stops renewing lets the Sprite sleep (§21.9).
@@ -185,12 +186,10 @@ export class WorkspacePoolManager {
   /** One synchronous step: decide, and reserve. Nothing awaits between the count and the reservation. */
   admitStart(row: WorkspaceRow): { ok: true } | { ok: false; reason: string } {
     const machineId = row.machineId!;
-    if (this.host.locked) return { ok: false, reason: 'locked' };
-    if (!this.ready) return { ok: false, reason: 'your cloud host is reconciling with Fly; try again in a moment' };
-    if (this.budgetStopped === monthStart(this.now())) return this.refuse('max_machine_hours', { workspace: row.workspaceId }, 'Monthly machine-hour budget reached');
+    const no = startRefusal(this, machineId);
+    if (no) return no.cap ? this.refuse(no.cap, { workspace: row.workspaceId, ...no.data }, no.title) : { ok: false, reason: no.title };
     const running = this.runningIds();
     if (running.has(machineId)) return { ok: true };
-    if (running.size >= this.limits.maxRunning) return this.refuse('max_running', { workspace: row.workspaceId, running: running.size, max: this.limits.maxRunning }, `${this.limits.maxRunning} cloud workspaces are already running`);
     this.reservations.set(machineId, { key: machineId, machineId, workspaceId: row.workspaceId, opId: null, at: this.now(), unknown: false });
     this.persist();
     this.host.audit('start-admitted', { workspace: row.workspaceId, machine: machineId, running: running.size + 1 });
@@ -200,17 +199,8 @@ export class WorkspacePoolManager {
 
   /** One synchronous step, like a start: decide, and reserve the new machine's slot under `key` before any Fly call. */
   admitCreate(size: string, key: string, opId: string, workspaceId: string | null): { ok: true } | { ok: false; reason: string } {
-    if (this.host.locked) return { ok: false, reason: 'locked' };
-    if (!this.ready) return { ok: false, reason: 'your cloud host is reconciling with Fly; try again in a moment' };
-    if (!this.limits.sizes.includes(size) || !isWorkspaceSize(size)) return this.refuse('sizes', { size: size.slice(0, 40) }, `Size ${size} is not allowed (performance and GPU sizes never are)`);
-    const live = this.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed' && r.workspaceId !== workspaceId);
-    if (live.length >= this.limits.maxMachines) return this.refuse('max_machines', { machines: live.length, max: this.limits.maxMachines }, `${this.limits.maxMachines} cloud workspaces exist already`);
-    const hourAgo = this.now() - HOUR;
-    const recent = ledgerFind(this.host.ledger, 'machine').filter((e) => e.data.op === 'create' && e.time > hourAgo).length;
-    if (recent >= this.limits.maxCreatesPerHour) return this.refuse('max_creates_per_hour', { creates: recent, max: this.limits.maxCreatesPerHour }, `${this.limits.maxCreatesPerHour} cloud workspaces were created in the last hour`);
-    if (this.budgetStopped === monthStart(this.now())) return this.refuse('max_machine_hours', {}, 'Monthly machine-hour budget reached');
-    const running = this.runningIds();
-    if (!running.has(key) && running.size >= this.limits.maxRunning) return this.refuse('max_running', { running: running.size, max: this.limits.maxRunning }, `${this.limits.maxRunning} cloud workspaces are already running`);
+    const no = createRefusal(this, size, key, (r) => r.workspaceId === workspaceId);
+    if (no) return no.cap ? this.refuse(no.cap, no.data, no.title) : { ok: false, reason: no.title };
     this.reservations.set(key, { key, machineId: null, workspaceId: workspaceId ?? '', opId, at: this.now(), unknown: false });
     this.persist();
     closeCapNotices(this.host, ['sizes', 'max_machines', 'max_creates_per_hour', 'max_machine_hours', 'max_running']);
@@ -496,5 +486,4 @@ export class WorkspacePoolManager {
   destroyWorkspace(workspaceId: string, reason: string): Promise<void> {
     return destroyWorkspaceOf(this, workspaceId, reason);
   }
-
 }

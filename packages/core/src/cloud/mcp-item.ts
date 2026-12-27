@@ -235,6 +235,16 @@ export function toolDestructive(mark: McpToolMark | undefined, annotation: { des
 }
 
 /**
+ * Must a person allow this call once the cloud has taken the workspace over
+ * from a silent Mac (§25.3)? Everything but a tool that declares
+ * `readOnlyHint` and not `destructiveHint`. The person's `safe` mark does not
+ * count here; their `destructive` mark still does.
+ */
+export function heldAfterTakeover(mark: McpToolMark | undefined, annotation: { destructiveHint?: unknown; readOnlyHint?: unknown } | null | undefined): boolean {
+  return mark === 'destructive' || annotation?.readOnlyHint !== true || annotation.destructiveHint === true;
+}
+
+/**
  * Canonical JSON of tool arguments (RFC 8785's rules: sorted keys, no
  * whitespace, ECMAScript number text). Unlike the wire's canonical JSON,
  * arguments may hold non-integer numbers, so they get their own form; only

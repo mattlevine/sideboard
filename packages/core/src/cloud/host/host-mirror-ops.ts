@@ -55,7 +55,10 @@ export function handleMirrorOp(host: CloudHost, channel: string, row: HostSessio
     try {
       if (message.type === 'mirror-list') {
         const page = state.mirror.list(Number(message.offset ?? 0), macOnline(host, state));
-        const rows = page.rows.map((w) => ({ ...w, leader: leadOf(host).leaderOf(w.id) }));
+        const rows = page.rows.map((w) => {
+          const why = leadOf(host).whyOf(w.id);
+          return { ...w, leader: leadOf(host).leaderOf(w.id), ...(why ? { why } : {}) };
+        });
         host.reply(channel, { type: 'mirror-list-page', rid, ...page, rows, now: host.now() });
       } else {
         const before = typeof message.before === 'number' ? message.before : undefined;

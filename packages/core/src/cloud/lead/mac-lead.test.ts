@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../../types/thread.js';
 import { createEmptyThread, writeThread } from '../../store/thread-store.js';
+import { TakeoverRefused } from '../host/host-lead.js';
 import { leadOf } from '../host/host-lead-wiring.js';
 import { startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { approveAsOwner } from '../testing/flows.js';
@@ -36,7 +37,8 @@ const members = (pid: number) => treeOf(systemProcessOps.list(), [{ pid, started
 const allStopped = (pid: number) => members(pid).length >= 3 && members(pid).every((p) => p.stat.startsWith('T'));
 const noneStopped = (pid: number) => members(pid).length >= 3 && members(pid).every((p) => !p.stat.startsWith('T'));
 
-async function mac(opts: { canContinue?: boolean } = {}) {
+/** `take`: the takeover itself, which may take its time (a retry, a slow machine). */
+async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: () => number | null; take?: () => Promise<void> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'mac-lead-'));
   const checkout = join(dir, 'checkout');
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -53,7 +55,14 @@ async function mac(opts: { canContinue?: boolean } = {}) {
     lead: {
       leadTimes: TIMES,
       leadTickMs: 50,
-      ...(opts.canContinue === false ? {} : { leadTakeover: { blocker: () => null, take: (id) => void taken.push({ id, wasPaused: allStopped(turn) }) } }),
+      ...(opts.canContinue === false ? {} : { leadTakeover: {
+        blocker: () => null,
+        take: (id) => {
+          taken.push({ id, wasPaused: allStopped(turn) });
+          if (opts.refuses) throw new TakeoverRefused(opts.refuses);
+          return opts.take?.();
+        },
+      } }),
     },
   });
   await until(() => stack.host.relayMerged, 5000, 'host registered');
@@ -94,6 +103,7 @@ async function mac(opts: { canContinue?: boolean } = {}) {
       adopt: () => void (adopted += 1),
     },
     startWatchdog: (events) => startWatchdog(events, watchdogRunnerPath(dirname(fileURLToPath(import.meta.url))), tsx),
+    ...(opts.filesAt ? { filesAt: opts.filesAt } : {}),
     times: TIMES,
   });
   let lead = app();
@@ -315,5 +325,67 @@ describe('F11: only something the person does now lifts the fence', () => {
     expect(noneStopped(t.turn)).toBe(true);
     expect(t.lead.views()).toEqual([]);
     expect(t.taken).toEqual([]);
+  }, 60_000);
+
+  it('lets its paused turns go on when the cloud had the lead and ran nothing, and says why', async () => {
+    const t = await mac({ refuses: 'sign in to Claude for your cloud (Settings → Cloud)' });
+    await t.armed();
+    t.offline(true);
+    await until(() => t.record()?.leader === 'mac' && t.record()?.epoch === 3, 20_000, 'given back');
+    expect(t.taken).toEqual([{ id: WS, wasPaused: true }]);
+    t.offline(false);
+    await until(() => noneStopped(t.turn), 10_000, 'resumed');
+    expect(t.stops).toEqual([]);
+    expect(t.thread.status).toBe('running');
+    expect(t.lead.views()).toEqual([{ path: t.checkout, state: 'uncovered', at: null, why: 'sign in to Claude for your cloud (Settings → Cloud)', failed: true }]);
+  }, 60_000);
+
+  it('is not armed while the cloud holds only an earlier turn’s files', async () => {
+    let at: number | null = null;
+    const t = await mac({ filesAt: () => at });
+    t.lead.onEvent({ type: 'turn_started', threadId: 'chat1' } as never);
+    await until(() => t.sent() >= 5, 10_000, 'beats');
+    expect(t.record()?.armed).toBe(false);
+    expect(t.entry()).toBeUndefined();
+    at = Date.now();
+    await t.armed();
+  }, 60_000);
+
+  /** The cloud leads but is still starting it: the takeover is held until the test lets it go. */
+  async function lidOpensDuringTakeover() {
+    let settle!: (err?: Error) => void;
+    const t = await mac({ take: () => new Promise<void>((resolve, reject) => void (settle = (err) => (err ? reject(err) : resolve()))) });
+    await t.armed();
+    t.offline(true);
+    await until(() => t.taken.length === 1, 20_000, 'taken over');
+    t.offline(false);
+    const before = t.sent();
+    await until(() => t.sent() >= before + 5, 10_000, 'beats answered while the cloud leads');
+    expect(t.record()).toMatchObject({ leader: 'cloud', continued: false });
+    expect(allStopped(t.turn)).toBe(true);
+    expect(t.stops).toEqual([]);
+    expect(t.entry()?.state).toBe('armed');
+    expect(leadHold(t.checkout, t.dir)).toBe('paused');
+    expect(t.lead.views()).toEqual([expect.objectContaining({ path: t.checkout, state: 'paused', at: null, starting: true })]);
+    return { t, settle };
+  }
+
+  it('keeps a turn paused while the cloud is still starting it, and lets it go on when the lead comes back', async () => {
+    const { t, settle } = await lidOpensDuringTakeover();
+    settle(new TakeoverRefused('your cloud has no room for another workspace'));
+    await until(() => t.record()?.leader === 'mac', 10_000, 'given back');
+    await until(() => noneStopped(t.turn), 10_000, 'resumed');
+    expect(t.stops).toEqual([]);
+    expect(t.notes).toEqual([]);
+    expect(t.thread.status).toBe('running');
+  }, 60_000);
+
+  it('ends the paused turn once the cloud has started it', async () => {
+    const { t, settle } = await lidOpensDuringTakeover();
+    settle();
+    await t.cloud();
+    await until(() => members(t.turn).length === 0, 10_000, 'the paused turn is ended, never resumed');
+    expect(t.stops).toEqual(['chat1']);
+    expect(t.notes[0]).toContain('your cloud took over');
   }, 60_000);
 });

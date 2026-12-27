@@ -142,4 +142,49 @@ describe('F11: the cloud host’s side of who leads', () => {
     expect(t.taken).toHaveLength(1);
     expect(t.taken[0]!.record).toMatchObject({ epoch: 5 });
   });
+
+  it('tries a takeover that failed again, says why meanwhile, and after a restart, until the chats are going', async () => {
+    let saved: LeadFile | null = null;
+    let fail = true;
+    let takes = 0;
+    const make = () =>
+      new HostLead({
+        load: () => (saved ? structuredClone(saved) : null),
+        save: (file) => void (saved = structuredClone(file)),
+        takeover: {
+          blocker: () => null,
+          take: () => {
+            takes += 1;
+            return fail ? Promise.reject(new Error('Fly did not answer')) : Promise.resolve();
+          },
+        },
+        times: LEAD_TIMES,
+        now: () => 42,
+        audit: () => {},
+      });
+    const settle = () => new Promise((r) => setImmediate(r));
+    const beat = (seq: number): LeadCommand => ({ type: 'lead-beat', boot: 'b1', seq, workspaces: [{ id: WS, running: ['c1'], armed: 1 }] });
+    let lead = make();
+    lead.hear(beat(1));
+    lead.hear(beat(2));
+    lead.tick(5 * MIN, true);
+    await settle();
+    // The Mac returns meanwhile: it is told why nothing runs, and the host goes on trying.
+    expect(lead.hear(beat(3))![0]).toMatchObject({ leader: 'cloud', why: 'Fly did not answer' });
+    lead.tick(29_000, true);
+    expect(takes).toBe(1);
+    lead.tick(1_000, true);
+    await settle();
+    expect(takes).toBe(2);
+    fail = false;
+    lead = make();
+    lead.tick(1_000, false);
+    expect(takes).toBe(2);
+    lead.tick(1_000, true);
+    await settle();
+    expect(takes).toBe(3);
+    lead.tick(60_000, true);
+    expect(takes).toBe(3);
+    expect(lead.hear(beat(4))![0]).not.toHaveProperty('why');
+  });
 });

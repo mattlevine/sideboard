@@ -116,6 +116,7 @@ type Input = {
   client: () => CloudClient | null;
   dir: () => string;
   workspaces: () => MirroredWorkspace[] | null;
+  filesAt?: (workspaceId: string) => number | null;
   changed?: () => void;
 };
 
@@ -148,6 +149,7 @@ function slotFor(input: Input): Slot {
       dir: () => slot.input.dir(),
       host: () => readMacCloudState(slot.input.dir()).ownerBound?.entryId ?? null,
       mirrored: () => slot.input.workspaces(),
+      ...(slot.input.filesAt ? { filesAt: (id: string) => slot.input.filesAt!(id) } : {}),
       threads: () => macThreads(),
       turns,
       startWatchdog: (events) => startWatchdog(events),

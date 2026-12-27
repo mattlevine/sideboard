@@ -271,6 +271,16 @@ describe('C9: merging the sources', () => {
     expect(wheres([mirrorRow('w1', ['a'], { leader: 'cloud', mac: 'Laptop' })], false)[0]).toMatch(/^Your cloud · saved, as of /);
   });
 
+  it('shows a chat the cloud took over once, in its cloud workspace, live or saved', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: 'Running' }];
+    const places = { ws1: { repo: 'owner/app', chatIds: ['a'] } };
+    const rows = [mirrorRow('w1', ['a'], { leader: 'cloud' })];
+    for (const macList of [null, live('h', 'a')]) {
+      const merged = mergePhoneList({ ...base, live: macList, mirror: { rows }, cloud, places });
+      expect(rowsOf(merged).map((w) => w.id)).toEqual(['ws1']);
+    }
+  });
+
   it('hides a chat found gone only in copies made before that', () => {
     const merged = (syncedAt: number) => chatIds(mergePhoneList({ ...base, live: null, mirror: { rows: [mirrorRow('w1', ['a'], { syncedAt })], gone: { a: 150 } } }));
     expect(merged(100)).toEqual([]);

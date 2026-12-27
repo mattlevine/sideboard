@@ -74,8 +74,12 @@ import type { CloudHarnessId } from '../harnesses.js';
  * 8 (SL3, §22): a Codex launch carries an `auth.json` the workspace writes to
  * its tmpfs, and the host replaces it in running workspaces. An older
  * workspace would leave it in the agent's environment.
+ *
+ * 9 (F11, §25.3): a workspace that takes over from the Mac is booted with
+ * `handoff`, and applies the files and chats the host sends before any turn.
+ * An older workspace would start a turn on the branch's last push.
  */
-export const STACK_PROTOCOL = 8;
+export const STACK_PROTOCOL = 9;
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
 export const GITHUB_HOSTS = ['github.com', 'api.github.com'] as const;
 /**
@@ -157,6 +161,8 @@ export type WorkspaceBoot = {
   harness: CloudHarnessId | 'command';
   /** The mode the Mac would give this chat (harness-launch.ts); unset: the app's default, full autonomy. */
   autonomy?: Autonomy;
+  /** F11: it takes over from the Mac: the host sends the files and chats before anything runs. */
+  handoff?: boolean;
 };
 
 // ── Control channel (WebSocket on /v1/control) ──────────────────────────────
@@ -201,6 +207,8 @@ export type HostToWorkspace =
   | { type: 'welcome'; workspaceId: string; project: string; machineId: string; boot: string; journaled: { wgen: string; lastSeq: number }[]; /** F2: the largest ask event this host journals; an older host sends none. */ maxAskBytes?: number }
   | { type: 'lease'; lease: SignedLease }
   | { type: 'op'; op: Record<string, unknown> }
+  /** F11: one part of a takeover's files and chats (handoff-wire.ts). The last is answered with a `reply` to `id`. */
+  | { type: 'handoff'; id: string; takeover: string; part: number; parts: number; data: string }
   | { type: 'op-status'; id: string; ops: { opId: string; owner: string }[] }
   /** Ask for events the host never journaled (it crashed between commit and journal). */
   | { type: 'replay'; wgen: string; afterSeq: number }

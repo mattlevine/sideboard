@@ -21,6 +21,8 @@ export type UpstreamCall = { tool: string; args: Record<string, unknown> };
 export type McpUpstream = {
   url: string;
   calls: UpstreamCall[];
+  /** Every request that reached it, as it arrived. */
+  seen: { method: string; body: string }[];
   /** Header values it saw (the broker must add the key; the agent never has it). */
   keys: string[];
   /** Answer with an event stream instead of JSON. */
@@ -44,7 +46,7 @@ export const UPSTREAM_TOOLS = [
 ];
 
 export async function startMcpUpstream(opts: { key: string; name?: string }): Promise<McpUpstream> {
-  const state = { calls: [] as UpstreamCall[], keys: [] as string[], sse: false, slowClosed: [] as number[] };
+  const state = { calls: [] as UpstreamCall[], seen: [] as McpUpstream['seen'], keys: [] as string[], sse: false, slowClosed: [] as number[] };
   const send = (res: ServerResponse, message: unknown) => {
     if (state.sse) {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -55,6 +57,7 @@ export async function startMcpUpstream(opts: { key: string; name?: string }): Pr
     }
   };
   const handle = (req: IncomingMessage, res: ServerResponse, body: string) => {
+    state.seen.push({ method: req.method ?? '', body });
     state.keys.push(String(req.headers['x-api-key'] ?? ''));
     if (req.headers['x-api-key'] !== opts.key) {
       res.writeHead(401, { 'www-authenticate': 'Bearer realm="static"' }).end();
@@ -100,6 +103,9 @@ export async function startMcpUpstream(opts: { key: string; name?: string }): Pr
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`,
     get calls() {
       return state.calls;
+    },
+    get seen() {
+      return state.seen;
     },
     get keys() {
       return state.keys;

@@ -34,6 +34,15 @@ export type WorkspaceRow = MachineRecord & {
   /** Sprites only (§21.3): this boot's pinned key; `null` before the first rekey and after a stop. Absent on Machines. */
   bootKey?: string | null;
   lastActivity: number | null;
+  /**
+   * The cloud took this workspace over from a silent Mac (§25.3, F11): until it
+   * is handed back, GitHub and MCP take only the short list the person allowed.
+   */
+  takenOver?: boolean;
+  /** F11: the Mac workspace (hashed) a takeover made this for: the next takeover of it uses it again. */
+  takenFrom?: string;
+  /** F11: its work went back to the owner Mac (when): it takes nothing new, and may go when a slot is needed. */
+  returned?: number;
   /** A revoke or Lock whose kill this machine has not said it ran (owed-kill.ts). */
   killOwed?: { id: string; reason: string; secrets: string[] } | null;
   /** S2d: archive requested; the hash of the chat record last served to a device (pool-archive.ts). */

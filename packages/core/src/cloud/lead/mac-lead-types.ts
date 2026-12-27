@@ -35,12 +35,21 @@ export type MacLeadDeps = {
   times?: LeadTimes;
   now?: () => Stamp;
   changed?: () => void;
+  /** When the cloud last held a workspace's files as they are (`mac-mirror-files.ts`). Null: never. */
+  filesAt?: (workspaceId: string) => number | null;
 };
 
 /** What the person sees of one checkout that is not simply running here. */
 export type LeadView = {
   path: string;
-  state: 'paused' | 'cloud' | 'unconfirmed' | 'kept';
+  /** `uncovered`: running here as usual, with something to say about the cloud. */
+  state: 'paused' | 'cloud' | 'unconfirmed' | 'kept' | 'uncovered';
   /** When the cloud continues a paused turn, or took over. This Mac's clock. */
   at: number | null;
+  /** Why the cloud is not continuing it, or would not. */
+  why?: string;
+  /** `why` is what stopped a takeover that was tried. */
+  failed?: boolean;
+  /** Paused: the cloud has the lead and has not started it yet. If it gives it back, it goes on here. */
+  starting?: boolean;
 };

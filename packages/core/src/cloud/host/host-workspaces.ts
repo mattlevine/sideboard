@@ -450,13 +450,13 @@ export class HostWorkspaces {
     return (reply.body as Record<string, unknown>) ?? null;
   }
 
-  private ask(machineId: string, send: (id: string) => void): Promise<Record<string, unknown>> {
+  ask(machineId: string, send: (id: string) => void, timeoutMs = this.deps.forwardTimeoutMs ?? 30_000): Promise<Record<string, unknown>> {
     const id = toB64url(randomBytes(12));
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pendingReads.delete(id);
         resolve({});
-      }, this.deps.forwardTimeoutMs ?? 30_000);
+      }, timeoutMs);
       this.pendingReads.set(id, { machineId, resolve, timer });
       send(id);
     });

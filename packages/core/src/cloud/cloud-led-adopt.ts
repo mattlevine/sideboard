@@ -86,6 +86,8 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
   const linked = new Set(links.map(([, l]) => `${l.workspaceId}/${l.chatId}`));
   const wanted = visibleRows(client.state.rows ?? {})
     .filter((row) => row.lifecycle === 'live' && row.repo)
+    // F11: a workspace the cloud took over runs chats this Mac has, under their own ids. They are not made again.
+    .filter((row) => !Object.keys(row.chats).some((chatId) => readThread(chatId)))
     .flatMap((row) => chatsOf(row).filter((c) => !c.archived && !linked.has(`${row.workspaceId}/${c.chatId}`)).map((chat) => ({ row, chat })))
     .filter(({ row, chat }) => Date.now() - (failed.get(`${row.workspaceId}/${chat.chatId}`) ?? 0) >= RETRY_MS);
   if (wanted.length === 0) return;
