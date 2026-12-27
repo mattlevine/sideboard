@@ -2793,6 +2793,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 
 **Usage and events.**
 - **`GET /v1/usage?start=…&group_by=sprite`** (or `/v1/usage/{sprite}`, `interval` down to `1m`) reports `cpu_time_sec`, `reserved_memory_byte_sec`, storage bytes and requests, network bytes and `last_recorded_at`. It lags by about a minute, and the newest bucket is `partial`. It needs `usage.read`, which a prefix token cannot have alongside its prefix (403 `resource_unspecified`), so the host holds a separate usage token.
+- **A long range answers 502 (measured 2026-12-27).** From the month's start it failed every time, after 5 to 10 s; one day answered in 0.3 s, and days add up to the whole. So the host reads a day at a time, with `end`, and keeps the days that ended over a day ago (`sprites/usage-windows.ts`). While the usage cannot be read no lease is renewed, and no Mac is told the cloud could continue its work (§25.3).
 - **`GET /v1/sprites/{name}/changefeed`** streams the whole record on every change (`running`, `suspended`, `cold`, `deleting`, `sprite_deleted`), with a heartbeat every 15 s and at most 1 hour per connection. **A prefix token can follow its own Sprites' feeds** (200). It cannot follow the org feed (403).
 - The record also carries `last_start {at_ms, from, resumed}` and `last_running_at`. There is no runtime field and no webhook.
 
@@ -4606,6 +4607,7 @@ Wall-clock differences between the machines do not matter. A pause counts agains
 
 **As built (F11, part 1 of 3: the fence and the lease).** It moves nothing on its own: the cloud host has no takeover yet, so it calls no workspace armable, and a Mac arms and pauses nothing. Part 2 carries files and sessions up and continues the work; part 3 brings it back.
 
+- **It moves only what is copied.** With mirroring not started, or a project kept on this Mac, the mirror lists nothing and nothing is armed. The chat's banner says which (`mac-mirror.ts`, `notCopied`).
 - **Code.** Mac: `packages/core/src/cloud/lead/` (`mac-lead.ts`, `watchdog*.ts`, `fence.ts`, `process-tree.ts`, `fence-file.ts`, `eligibility.ts`, `wire.ts`). Host: `cloud/host/host-lead.ts` and `host-lead-wiring.ts`.
 - **The app sends the heartbeat, not the watchdog** (a change from above). The beat travels on the app's sealed session, so no key or credential leaves the app. The watchdog is still its own process and owns the timer: it moves only when told a beat was answered, dated by when that beat was sent, so a crashed or hung app is fenced all the same.
 - **Arming takes two steps.** The Mac arms its watchdog before it sends the beat that says it fences a workspace, and stays armed until a later beat without it is answered. The host takes over only what the last beat listed as fenced on the current number.
@@ -5230,6 +5232,12 @@ Kept as they were:
 - **Go:** continue the order.
 - **Stop:** if it is still fragile after about two rounds of fixes, fall back to "agents always run in the cloud; the Mac is a window and runs Mac-only tools on request". The fallback keeps F14, F15, H0, F12 and the cloud host, so little of what is built by then is wasted.
 - **Why:** the mirror's hard parts (two writers, fencing, merging edits) are where it can fail. This checks them before the rest of the plan builds on them.
+
+**The first run, and fix round 1 (2026-12-27).** The lid was shut mid-turn and nothing moved. No takeover was tried, so it says nothing yet about the mirror's hard parts.
+
+- **Nothing was copied.** The host was approved and Start copying (§25.7) was never pressed, so the Mac listed no workspace, armed nothing and started no watchdog, and nothing said so. Now an approved host that was never told yes or no asks in **Needs you** (with what goes, Start copying, Not now) and by a notification, and a running chat the cloud has no copy of says why in the chat: copying is off, its project is kept on this Mac, or the GitHub App does not reach it. Copying still starts only from the person's yes (T14).
+- **The host could not have run it either.** Its month-to-date `/v1/usage` query answered 502 every time, so it renewed no lease (§2.4), while it still told a Mac it could continue. Usage is now read a day at a time (measured: 27 days, 8.5 s the first time, 0.7 s after), and a workspace is not armable while the usage cannot be read.
+- DarkWakes played no part: nothing was armed.
 
 **What the model removes, and what is wasted.**
 

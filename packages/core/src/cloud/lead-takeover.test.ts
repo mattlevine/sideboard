@@ -143,6 +143,23 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     expect(stack.host.machines.all()).toHaveLength(1);
   });
 
+  // The first lid-close test's second block: with usage unread no lease is renewed, so a takeover could not run.
+  it('does not tell the Mac it could continue while the host cannot read its usage', async () => {
+    const t = await setup();
+    await t.env.pass();
+    const fly = t.pool.pool.fly;
+    const read = fly.monthCents;
+    fly.monthCents = async () => {
+      throw new Error('Sprites API 502 internal_error');
+    };
+    t.pool.pool.limits.maxMonthlyCents = 3000;
+    await t.pool.pool.meter();
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBe('your cloud host cannot read its usage from Fly, so nothing can run there yet');
+    fly.monthCents = read;
+    await t.pool.pool.meter();
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBeNull();
+  });
+
   it('carries the commits of a branch GitHub no longer has', async () => {
     const t = await setup();
     // Pushed, merged by squash and deleted there: the Mac still has refs/remotes/origin/feature.

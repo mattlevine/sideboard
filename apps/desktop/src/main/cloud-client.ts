@@ -10,6 +10,7 @@ import { holdRestartFor } from './app-menu';
  */
 let agent: MacCloudAgent | null = null;
 let notified = false;
+let askedToCopy = false;
 let windowGetter: () => BrowserWindow | null = () => null;
 let leadLeft = false;
 
@@ -57,6 +58,11 @@ function start(getWindow: () => BrowserWindow | null): void {
       // §23: told once, even if Needs you is never opened.
       if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
         new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();
+      }
+      // F11: an approved host takes nothing over until chats are copied to it.
+      if (status.askToCopy && !askedToCopy && Notification.isSupported()) {
+        askedToCopy = true;
+        new Notification({ title: 'Your cloud can’t take over yet', body: 'See Needs you to start copying your chats to it.' }).show();
       }
       if (status.view.kind === 'approve' && !notified && Notification.isSupported()) {
         notified = true;

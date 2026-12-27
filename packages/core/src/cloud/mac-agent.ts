@@ -57,6 +57,7 @@ export type MacCloudStatus = {
   notices: CloudNotice[];
   signIns: ReturnType<typeof openCloudCards>['signIns']; // SL2: services the host asks the person to sign in to
   queued: HeldMessage[]; lead: import('./lead/mac-lead.js').LeadView[]; // C10: messages that wait for a yes here; F11: who leads what
+  askToCopy: boolean; // the approved host: copying chats was never started or declined
   mcpShare: McpShareView; // §23: each MCP server's row, and the one-time notice
 } & MacAssistantsStatus;
 
@@ -120,7 +121,7 @@ export class MacCloudAgent {
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
-      queued: this.mirror.queue.held(), lead: this.mirror.lead.views(),
+      queued: this.mirror.queue.held(), lead: this.mirror.leadViews(), askToCopy: this.mirror.ask(),
       mcpShare: this.mcp.view(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };

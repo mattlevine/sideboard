@@ -5,7 +5,8 @@ import '../styles/cloud-assistants.css';
 
 /** What goes up, said before anything does (docs/system/self-hosted-cloud.md §25.7, T14). */
 export const MIRROR_NOTICE =
-  'Your open chats are copied to your cloud host, so your phone can read them while this Mac is off: messages, tool output and agent session files. ' +
+  'Your open chats are copied to your cloud host, so your phone can read them while this Mac is off and your cloud can continue a turn when this Mac sleeps: messages, tool output and agent session files. ' +
+  'While a turn runs, that workspace’s changed files and unpushed commits are copied too. ' +
   'They can quote your code and anything a command printed, including secrets; only GitHub, Fly and Sprites tokens are starred out. ' +
   'The env files of those workspaces are copied too (.env files and what the workspace copies), with their secrets; GitHub, Fly and Sprites tokens, VPN configs and private keys are left out. ' +
   'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +

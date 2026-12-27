@@ -17,6 +17,8 @@ export type MirrorSettings = {
   host?: string;
   /** Mirroring was turned off: the host's copy still has to be deleted. */
   off?: boolean;
+  /** The host the person said no to, or turned copying off for: it is not asked about again. */
+  declined?: string;
   /** Project folders kept on this Mac. */
   keep: string[];
 };
@@ -33,6 +35,7 @@ export function readMirrorSettings(dir: string): MirrorSettings {
       ...(typeof raw.toldAt === 'number' ? { toldAt: raw.toldAt } : {}),
       ...(typeof raw.host === 'string' ? { host: raw.host } : {}),
       ...(raw.off === true ? { off: true } : {}),
+      ...(typeof raw.declined === 'string' ? { declined: raw.declined } : {}),
       keep: Array.isArray(raw.keep) ? raw.keep.filter((k): k is string => typeof k === 'string') : [],
     };
   } catch {
@@ -57,13 +60,21 @@ export function setKeptOnThisMac(dir: string, repoPath: string, kept: boolean): 
 
 /** The person was told and said yes. */
 export function startMirroring(dir: string, host: string, now = Date.now()): void {
-  const { off: _off, ...settings } = readMirrorSettings(dir);
+  const { off: _off, declined: _declined, ...settings } = readMirrorSettings(dir);
   writeMirrorSettings(dir, { ...settings, toldAt: now, host });
 }
 
-export function stopMirroring(dir: string): void {
+/** Turns copying off, or says no to it before it began (`host`: the one asked about). */
+export function stopMirroring(dir: string, host?: string): void {
   const settings = readMirrorSettings(dir);
-  if (settings.toldAt) writeMirrorSettings(dir, { ...settings, off: true });
+  const declined = host ?? settings.host;
+  writeMirrorSettings(dir, { ...settings, ...(declined ? { declined } : {}), ...(settings.toldAt ? { off: true } : {}) });
+}
+
+/** Copying to this host was never started, nor said no to: the person is asked. */
+export function copyingUndecided(dir: string, host: string): boolean {
+  const settings = readMirrorSettings(dir);
+  return !(settings.toldAt && settings.host === host) && settings.declined !== host;
 }
 
 /**

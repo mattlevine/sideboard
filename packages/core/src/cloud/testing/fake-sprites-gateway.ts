@@ -37,11 +37,13 @@ export function connectionOrThrow(fake: FakeSprites, id: string): FakeConnection
 }
 
 /** `usage.read` with no name prefix anywhere in the chain, or the org login (measured). */
-export function usageRows(fake: FakeSprites, bearer: string | undefined): Record<string, unknown>[] {
+/** `window`: the query's `start` and `end`, which count a row by when it was last recorded. */
+export function usageRows(fake: FakeSprites, bearer: string | undefined, window: URLSearchParams = new URLSearchParams()): Record<string, unknown>[] {
   const t = fake.auth(bearer);
   const specs = fake.specs(t);
   if (specs.length > 0 && (!specs.every((x) => x.privileges?.includes('usage.read')) || specs.some((x) => x.namePrefix))) throw denied('resource_unspecified');
-  return [...fake.usage.entries()].map(([name, u]) => ({
+  const [from, to] = [Date.parse(window.get('start') ?? '') || -Infinity, Date.parse(window.get('end') ?? '') || Infinity];
+  return [...fake.usage.entries()].filter(([, u]) => u.at >= from && u.at < to).map(([name, u]) => ({
     sprite_ref: `default/${name}`,
     cpu_time_sec: u.cpuSec,
     reserved_memory_byte_sec: u.memoryByteSec,

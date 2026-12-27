@@ -358,6 +358,11 @@ export class WorkspacePoolManager {
     return Boolean(machineId);
   }
 
+  /** Whether the last reading could account for everything. While it could not, no lease is renewed, so nothing runs. */
+  get metered(): boolean {
+    return this.unreconciled.size === 0;
+  }
+
   hoursThisMonth(): number {
     let ms = 0;
     for (const v of this.usageMs.values()) ms += v;

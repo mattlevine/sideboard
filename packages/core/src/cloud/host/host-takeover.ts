@@ -81,6 +81,8 @@ function earlier(host: CloudHost, workspaceId: string, harness: string): Workspa
 
 /** Asked before the Mac is told the cloud could continue: the pool's limits, without reserving (§12). */
 function noRoom({ pool }: Pool, workspaceId: string, harness: string, ahead: number): string | null {
+  // A workspace started now would get no lease and be stopped, with the Mac's turn paused for it.
+  if (!pool.metered) return 'your cloud host cannot read its usage from Fly, so nothing can run there yet';
   const own = earlier(pool.host, workspaceId, harness);
   // One whose work went back to the Mac makes way for a new one.
   const refusal = own ? startRefusal(pool, own.machineId!, ahead) : createRefusal(pool, pool.config.size, null, (r) => Boolean(r.returned), ahead);

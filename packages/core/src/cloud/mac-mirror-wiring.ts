@@ -14,6 +14,7 @@ import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { limitSeenWorkspaces, type SpritesMacDeps } from './cli/sprites-mac.js';
 import { macLead } from './lead/mac-lead-wiring.js';
+import type { LeadView } from './lead/mac-lead-types.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { cloudLink } from './cloud-led.js';
@@ -23,7 +24,7 @@ import { MacCloudRepo } from './mac-repo.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
 import { leftOutLine } from './env-files/wire.js';
 import { readEnvSent } from './mac-mirror-env.js';
-import { isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
+import { copyingUndecided, isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
 import { readMacCloudState } from './mac-state.js';
 
 /** The mirror as the desktop runs it (docs/system/self-hosted-cloud.md §25.7, F12): this Mac's chats, projects and accounts. */
@@ -171,6 +172,18 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
   const led = macCloudLed({ client, changed, limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
   return {
     queue,
+    /** The approved host was never told yes or no about copying: without a yes the cloud can continue nothing. */
+    ask: (): boolean => {
+      const approved = host();
+      return approved !== null && copyingUndecided(dir(), approved);
+    },
+    /** F11's word on each checkout, then the running ones that are not copied at all. */
+    leadViews(): LeadView[] {
+      const views = this.lead.views();
+      const said = new Set(views.map((v) => v.path));
+      const missing = host() ? mirror.notCopied().filter((v) => !said.has(v.path)) : [];
+      return [...views, ...missing.map(({ path, why }) => ({ path, state: 'uncovered' as const, at: null, why }))];
+    },
     /** F11: who leads each mirrored workspace. */
     lead: macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), configHome: source.configHome, returned: (ids) => mirror.resend(ids), changed }),
     /** C5: notes a cloud agent left for this Mac, and Run setup again (mac-repo.ts). */
@@ -213,8 +226,9 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
       if (!change.start && !change.stop && !change.keep) return;
       if (change.keep) setKeptOnThisMac(dir(), change.keep.path, change.keep.kept);
       if (change.start) startMirroring(dir(), approved);
-      if (change.stop) stopMirroring(dir());
+      if (change.stop) stopMirroring(dir(), approved);
       void mirror.changed();
+      changed?.();
     },
   };
 }

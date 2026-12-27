@@ -18,6 +18,7 @@ import {
   type TokenSpec,
   type UsageRow,
 } from './sprites-api.js';
+import { UsageReader, type UsageWindow } from './usage-windows.js';
 
 /**
  * The Sprites API over HTTPS (docs/system/self-hosted-cloud.md §21), bound to
@@ -365,8 +366,15 @@ export class SpritesHttp implements SpritesApi {
     await this.call('DELETE', `/v1/oauth/connections/${encodeURIComponent(id)}`);
   }
 
+  private readonly usageReader = new UsageReader((w) => this.usageWindow(w));
+
   async usage(startIso: string): Promise<UsageRow[]> {
-    const r = await this.json('GET', `/v1/usage?start=${encodeURIComponent(startIso)}&group_by=sprite`);
+    return this.usageReader.read(Date.parse(startIso));
+  }
+
+  private async usageWindow(w: UsageWindow): Promise<UsageRow[]> {
+    const at = (t: number) => encodeURIComponent(new Date(t).toISOString());
+    const r = await this.json('GET', `/v1/usage?start=${at(w.start)}${w.end === null ? '' : `&end=${at(w.end)}`}&group_by=sprite`);
     return ((r.usage ?? []) as Raw[]).map((u) => ({
       sprite: String(u.sprite_ref ?? '').split('/').pop() ?? '',
       cpuSec: Number(u.cpu_time_sec ?? 0),
