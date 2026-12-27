@@ -76,7 +76,7 @@ function blocker(host: CloudHost, workspaceId: string, running: string[], ahead:
 /** The cloud workspace an earlier takeover of this one made, free to take it again: what it ran is back on the Mac, or it ran nothing. */
 function earlier(host: CloudHost, workspaceId: string, harness: string): WorkspaceRow | undefined {
   const from = hashName(workspaceId);
-  return host.machines.all().find((r) => r.takenFrom === from && r.returned && r.harness === harness && r.machineId && r.state !== 'archived' && r.state !== 'failed' && !r.archiving);
+  return host.machines.all().find((r) => r.takenFrom === from && (r.returned || r.kept) && r.harness === harness && r.machineId && r.state !== 'archived' && r.state !== 'failed' && !r.archiving);
 }
 
 /** Asked before the Mac is told the cloud could continue: the pool's limits, without reserving (§12). */
@@ -111,14 +111,23 @@ function release(host: CloudHost, target: string): void {
 
 export const poolOf = (host: CloudHost): Pool | undefined => pools.get(host);
 
-/** A workspace's machine, woken if it sleeps, once it is connected. Null when there is none or it does not start. */
+/**
+ * A workspace's machine, woken if it sleeps, once it is connected. Null when
+ * there is none or it does not start. A start the pool refuses (the budget, no
+ * room) throws its reason at once, rather than waiting out the start.
+ */
 export async function reachWorkspace({ pool, workspaces }: Pool, target: string) {
   const { host } = pool;
-  const machineId = host.machines.byWorkspace(target)?.machineId;
-  if (!machineId) return null;
+  const row = host.machines.byWorkspace(target);
+  const machineId = row?.machineId;
+  if (!row || !machineId) return null;
   if (!host.router.control(machineId)) {
+    if (row.state === 'stopped') {
+      const refused = startRefusal(pool, machineId);
+      if (refused) throw new TakeoverRefused(`your cloud workspace cannot start: ${refused.title}`);
+    }
     const ready = workspaces.waitReady(target, READY_TIMEOUT_MS);
-    if (host.machines.byWorkspace(target)?.state === 'stopped') await workspaces.deps.wake?.(target);
+    if (row.state === 'stopped' && !(await workspaces.deps.wake?.(target))) return null;
     if (!(await ready)) return null;
   }
   const conn = host.router.control(machineId);
@@ -177,7 +186,10 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
     if (created.state === 'refused') throw new TakeoverRefused(String(created.outcome.reason ?? 'the cloud workspace could not be made'));
     if (created.state !== 'applied') throw new Error(String(created.outcome.reason ?? 'the cloud workspace could not be made'));
     target = String(created.outcome.workspaceId);
-  } else host.machines.update(target, { returned: undefined, takenOver: true });
+  } else {
+    if (made?.kept) attached.workspaces.journalRow(target, { kept: false });
+    host.machines.update(target, { returned: undefined, kept: undefined, takenOver: true });
+  }
   progress?.made(target);
 
   // A workspace runs one harness, so the chats of the other stay in the mirror.

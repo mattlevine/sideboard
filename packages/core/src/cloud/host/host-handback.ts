@@ -87,6 +87,10 @@ async function done(host: CloudHost, id: string, name: string, keepCloud: boolea
   if (got.target && !keepCloud) {
     host.machines.update(got.target, { returned: host.now() });
     void poolOf(host)?.pool.stop(got.target, 'its work went back to your Mac').catch(() => false);
+  } else if (got.target) {
+    // Something stopped there that only it can finish: it stays the person's, and says so on every device.
+    host.machines.update(got.target, { kept: host.now() });
+    poolOf(host)?.workspaces.journalRow(got.target, { kept: true });
   }
   return true;
 }

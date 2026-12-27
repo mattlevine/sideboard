@@ -63,7 +63,8 @@ export function phoneCloudWorkspaces(rows: Record<string, CloudRow>): PhoneCloud
 export type PhoneCloudPlaceChat = { id: string; title: string; preview: string; running: boolean; updatedAt: number };
 
 /** What the list needs of a cloud workspace beside its row: its repo, and its open chats. */
-export type PhoneCloudPlace = { repo?: string; chatIds: string[]; chats?: PhoneCloudPlaceChat[] };
+/** `kept`: a copy of a Mac workspace kept to finish what stopped there (F11): listed though its chats are the Mac's. */
+export type PhoneCloudPlace = { repo?: string; chatIds: string[]; chats?: PhoneCloudPlaceChat[]; kept?: boolean };
 
 export function phoneCloudPlaces(rows: Record<string, CloudRow>): Record<string, PhoneCloudPlace> {
   return Object.fromEntries(
@@ -79,7 +80,7 @@ export function phoneCloudPlaces(rows: Record<string, CloudRow>): Record<string,
       for (const u of Object.values(row.unsent ?? {})) {
         if (!row.chats[u.chatId]) chats.push({ id: u.chatId, title: u.title || 'Chat', preview: 'Not sent', running: false, updatedAt: row.updatedAt });
       }
-      return [row.workspaceId, { ...(row.repo ? { repo: row.repo } : {}), chatIds: chats.map((c) => c.id), chats }];
+      return [row.workspaceId, { ...(row.repo ? { repo: row.repo } : {}), chatIds: chats.map((c) => c.id), chats, ...(row.kept ? { kept: true } : {}) }];
     }),
   );
 }

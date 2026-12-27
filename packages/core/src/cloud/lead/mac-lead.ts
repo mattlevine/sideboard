@@ -362,6 +362,8 @@ export class MacLead {
     }
     if (!entry || entry.state === 'armed') return paused !== undefined;
     updateFence((file) => void delete file.workspaces[key], this.deps.dir());
+    // Back from the cloud: a return whose answer was lost finishes now, and what it queued goes on.
+    void this.deps.handback?.settle(path).then(() => this.deps.turns.adopt());
     return true;
   }
 
@@ -474,7 +476,8 @@ export class MacLead {
   keep(path: string): boolean {
     const key = fenceKey(path);
     const entry = readFence(this.deps.dir()).workspaces[key];
-    if (!entry || entry.state === 'cloud') return false;
+    // The cloud leads: only once a return has failed, so the checkout is never left with nobody on it.
+    if (!entry || (entry.state === 'cloud' && !this.deps.handback?.stuck(path))) return false;
     updateFence((file) => void (file.workspaces[key] && (file.workspaces[key]!.state = 'kept')), this.deps.dir());
     this.watchdog?.send({ t: 'keep', key });
     this.deps.turns.adopt();

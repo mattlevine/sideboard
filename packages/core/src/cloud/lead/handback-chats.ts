@@ -101,13 +101,19 @@ const clock = (at: number) => new Date(at).toISOString();
 /** A chat whose turns in the cloud are now here, and how the last one ended. */
 export type CloudRan = { chatId: string; outcome: 'completed' | 'failed' | 'canceled' };
 
+/** Messages that waited in the cloud: queued here only once the cloud has given them up. */
+export type ReturnedQueue = { chatId: string; texts: string[] };
+
+/** What one chat's return left to do once the lead is back. */
+type TakenChat = { ran: CloudRan | null; queued: string[] };
+
 /** A turn this Mac cut off ran to its end in the cloud, so the chat no longer reads stopped here. */
 function endedAs(last: HandoffChat['last'], queued: boolean): Partial<Thread> {
   if (last === 'failed' || last === 'killed') return { status: 'error', lastError: 'The turn failed in your cloud.' };
   return last === 'done' ? { status: queued ? 'queued' : 'idle' } : {};
 }
 
-async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<CloudRan | null> {
+async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<TakenChat | null> {
   const found = chatFor(input, chat);
   if (!found || !chat.record) return null;
   if (found.status === 'running') throw new Error('a turn is running here');
@@ -131,7 +137,7 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<C
   const ended = ran.length > 0 || (failed && added.length > 0);
 
   const waiting = (patch.queue ?? chat.queued ?? []).filter((text) => !thread.queue.includes(text));
-  if (added.length === 0 && waiting.length === 0) return null;
+  if (added.length === 0) return waiting.length ? { ran: null, queued: waiting } : null;
 
   const at = clock(input.since ?? Date.now());
   const messages: ThreadMessage[] = [...thread.messages];
@@ -144,33 +150,52 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<C
     const last = ran.at(-1)!.text.slice(-CLIP);
     messages.push({ role: 'agent', text: `${CLOUD_ALSO_PREFIX} from ${at}, on its own copy of the files. Its last reply was:\n\n${last}\n\nCheck what it already did before repeating anything that pushes, merges, sends or deploys.`, ts: new Date().toISOString() });
   }
-  const queue = [...waiting, ...thread.queue];
-  const flags = alignQueuePerson(thread.queue.length, thread.queuePerson);
   updateThread(thread.id, {
     messages,
     ...(input.kept ? {} : { sessionId: usable ? chat.session!.sessionId : ran.length ? null : thread.sessionId }),
     ...(!input.kept && typeof patch.planMode === 'boolean' ? { planMode: patch.planMode } : {}),
-    ...(waiting.length
-      ? {
-          queue,
-          queueAttachments: [...waiting.map(() => []), ...thread.queue.map((_, i) => thread.queueAttachments?.[i] ?? [])],
-          queuePerson: packQueuePerson([...waiting.map(() => true), ...flags]),
-          ...(thread.status === 'idle' ? { status: 'queued' as const } : {}),
-        }
-      : {}),
-    ...(ended && (thread.status === 'stopped' || thread.status === 'error') ? endedAs(chat.last, queue.length > 0) : {}),
+    // Not queued yet: nothing here runs before the cloud has given the lead back (queueReturned).
+    ...(ended && (thread.status === 'stopped' || thread.status === 'error') ? endedAs(chat.last, false) : {}),
   });
-  if (!ended) return null;
-  return { chatId: thread.id, outcome: failed ? 'failed' : chat.last === 'stopped' ? 'canceled' : 'completed' };
+  const outcome: CloudRan | null = ended ? { chatId: thread.id, outcome: failed ? 'failed' : chat.last === 'stopped' ? 'canceled' : 'completed' } : null;
+  return { ran: outcome, queued: waiting };
 }
 
-export async function applyReturnedChats(input: ReturnedChatsInput): Promise<CloudRan[]> {
+/** The chats' messages and sessions, in now. What is left to do once the lead is back is returned. */
+export async function applyReturnedChats(input: ReturnedChatsInput): Promise<{ ran: CloudRan[]; queued: ReturnedQueue[] }> {
   const ran: CloudRan[] = [];
+  const queued: ReturnedQueue[] = [];
   for (const chat of input.chats) {
     const one = await takeChat(input, chat);
-    if (one) ran.push(one);
+    if (one?.ran) ran.push(one.ran);
+    if (one?.queued.length) queued.push({ chatId: chat.chatId, texts: one.queued });
   }
-  return ran;
+  return { ran, queued };
+}
+
+/**
+ * Once the cloud has given the lead back: what waited there is queued here,
+ * ahead of what was typed here, once. A chat with something queued goes on.
+ */
+export function queueReturned(queued: ReturnedQueue[], chatIds: string[]): void {
+  const byChat = new Map(queued.map((q) => [q.chatId, q.texts]));
+  for (const id of new Set([...chatIds, ...byChat.keys()])) {
+    const thread = readThread(id);
+    if (!thread) continue;
+    const waiting = (byChat.get(id) ?? []).filter((text) => !thread.queue.includes(text));
+    if (waiting.length === 0 && thread.queue.length === 0) continue;
+    const flags = alignQueuePerson(thread.queue.length, thread.queuePerson);
+    updateThread(id, {
+      ...(waiting.length
+        ? {
+            queue: [...waiting, ...thread.queue],
+            queueAttachments: [...waiting.map(() => []), ...thread.queue.map((_, i) => thread.queueAttachments?.[i] ?? [])],
+            queuePerson: packQueuePerson([...waiting.map(() => true), ...flags]),
+          }
+        : {}),
+      ...(thread.status === 'idle' ? { status: 'queued' as const } : {}),
+    });
+  }
 }
 
 /**

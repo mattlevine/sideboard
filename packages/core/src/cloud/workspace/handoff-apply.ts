@@ -43,7 +43,12 @@ async function applyFiles(job: ApplyJob, files: MirrorFilesSet, tmp: string): Pr
     // Nothing of an earlier round is a base for this one, and nothing of it is lost: it stays in this checkout's stash.
     rmSync(storePath, { recursive: true, force: true });
     const who = ['-c', 'user.name=Sideboard', '-c', 'user.email=sideboard@localhost', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
-    await mgit({ gitDir: '' }, [...who, 'stash', 'push', '-q', '--include-untracked', '-m', 'sideboard: here before your Mac handed this over again'], { cwd: job.checkoutDir, reject: false });
+    const run = (args: string[]) => mgit({ gitDir: '' }, [...who, ...args], { cwd: job.checkoutDir, reject: false });
+    // A merge left unfinished there (kept for the person) stashes only once its files are staged, markers and all.
+    if ((await run(['ls-files', '-u'])).stdout.trim()) await run(['add', '-A']);
+    await run(['stash', 'push', '-q', '--include-untracked', '-m', 'sideboard: here before your Mac handed this over again']);
+    // The operation itself is set aside, not finished: its work is in the stash.
+    for (const op of ['merge', 'rebase', 'cherry-pick', 'revert']) await run([op, '--quit']);
   }
   if (files.commits) {
     const commits = join(tmp, 'commits.bundle');

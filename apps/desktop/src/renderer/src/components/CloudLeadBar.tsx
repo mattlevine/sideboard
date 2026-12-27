@@ -35,7 +35,7 @@ export function CloudLeadBar({ worktreePath }: { worktreePath: string | null | u
         {view.note ? ` ${view.note.charAt(0).toUpperCase()}${view.note.slice(1)}` : ''}
         {view.paths?.length ? ` (${view.paths.join(', ')})` : ''}
       </span>
-      {view.state === 'paused' || view.state === 'unconfirmed' ? (
+      {view.state === 'paused' || view.state === 'unconfirmed' || view.stuck ? (
         <button type="button" className="plan-ready-btn" onClick={() => void window.sideboard.keepWorkingHere(view.path)}>
           Keep working here
         </button>

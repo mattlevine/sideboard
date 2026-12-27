@@ -80,7 +80,8 @@ export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes
     if (card?.pending) return [{ path: e.path, state, at, note: card.note, paths: card.paths, release: card.release, pending: true }];
     const why = state === 'cloud' || state === 'paused' ? notes.why(key) : undefined;
     const note = state === 'cloud' || state === 'kept' ? handback?.why(e.path) : undefined;
-    return [{ path: e.path, state, at, ...(why ? { why } : {}), ...(note ? { note } : {}), ...(begun ? { starting: true } : {}) }];
+    const stuck = state === 'cloud' && handback?.stuck(e.path) === true;
+    return [{ path: e.path, state, at, ...(why ? { why } : {}), ...(note ? { note } : {}), ...(begun ? { starting: true } : {}), ...(stuck ? { stuck: true } : {}) }];
   });
   const listed = new Set(views.map((v) => fenceKey(v.path)));
   for (const [key, card] of Object.entries(cards)) {
