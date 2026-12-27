@@ -173,7 +173,7 @@ async function maybeWorkspaces(deps: CloudCliDeps, config: StackConfig, wanted: 
   if (!wanted) return;
   if (config.workspaces.provider === 'sprites') {
     if (!deps.sprites) throw new Error('Cloud workspaces on Sprites need the Sprites setup on this Mac.');
-    if (!config.sprites.org) throw new Error('No Sprites org yet: run sideboard cloud init again with --sprites-org <slug> (shown in the Sprites dashboard), or set [sprites] org in stack.toml.');
+    if (!config.sprites.org) throw new Error('No Sprites org yet: run sideboard cloud init again with --sprites-org <slug> (`fly sprites api -o <fly-org> /v1/sprites` shows it as org.name), or set [sprites] org in stack.toml.');
     const { convergeSpritesWorkspaces } = await import('./deploy-sprites.js');
     await convergeSpritesWorkspaces({ ...deps, sprites: deps.sprites }, config);
     return;

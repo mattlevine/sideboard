@@ -18,6 +18,8 @@ import { FLY_EVENTS_LIMIT, type FlySnapshot, type MachineEvent, type WorkspaceFl
  */
 
 export const FLY_API_BASE = 'https://api.machines.dev';
+/** Only `personalOrgSlug` uses it: the Machines API has no way to say which org is the personal one. */
+export const FLY_GRAPHQL_URL = 'https://api.fly.io/graphql';
 
 export class FlyHttpError extends Error {
   constructor(
@@ -33,13 +35,29 @@ type Json = Record<string, unknown>;
 export class FlyHttp implements FlyApi, WorkspaceFlyApi {
   constructor(
     private readonly token: string,
-    private readonly opts: { base?: string; fetchImpl?: typeof fetch } = {},
+    private readonly opts: { base?: string; graphql?: string; fetchImpl?: typeof fetch } = {},
   ) {
     if (!token.trim()) throw new Error('A Fly token is required (FLY_API_TOKEN, or `fly auth token`).');
   }
 
+  private auth(): string {
+    return this.token.startsWith('FlyV1 ') ? this.token : `Bearer ${this.token}`;
+  }
+
+  async personalOrgSlug(): Promise<string | null> {
+    const res = await (this.opts.fetchImpl ?? fetch)(this.opts.graphql ?? FLY_GRAPHQL_URL, {
+      method: 'POST',
+      headers: { Authorization: this.auth(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'query { organization(slug: "personal") { rawSlug } }' }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const json = (await res.json().catch(() => null)) as { data?: { organization?: { rawSlug?: unknown } } } | null;
+    const slug = json?.data?.organization?.rawSlug;
+    return res.ok && typeof slug === 'string' && slug ? slug : null;
+  }
+
   private async call(method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
-    const auth = this.token.startsWith('FlyV1 ') ? this.token : `Bearer ${this.token}`;
+    const auth = this.auth();
     const res = await (this.opts.fetchImpl ?? fetch)(`${this.opts.base ?? FLY_API_BASE}${path}`, {
       method,
       headers: { Authorization: auth, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },

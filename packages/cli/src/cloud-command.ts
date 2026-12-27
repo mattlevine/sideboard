@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { constants } from 'node:os';
 import { createInterface } from 'node:readline';
 import type { Command } from 'commander';
 import {
@@ -29,6 +30,7 @@ import {
   remoteRelayUrl,
   resolveCloudHostImage,
   resolveWorkspaceImage,
+  SPRITES_ORG_HOW,
   type CloudCliDeps,
   type StackConfigReadOptions,
 } from '@sideboard-ai/core';
@@ -90,7 +92,12 @@ export type CloudCliIo = {
   ask(question: string): Promise<string>;
   out(line: string): void;
   err(line: string): void;
+  /** Call `handler` once if the command is interrupted (Ctrl-C, a closed terminal); returns the unsubscribe. */
+  onInterrupt?(handler: (signal: NodeJS.Signals) => void): () => void;
+  exit?(code: number): void;
 };
+
+const INTERRUPTS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 export function defaultCloudCliIo(): CloudCliIo {
   return {
@@ -114,6 +121,12 @@ export function defaultCloudCliIo(): CloudCliIo {
     },
     out: (line) => console.log(line),
     err: (line) => console.error(line),
+    // `once`: a second Ctrl-C meets no handler, and ends the process at once.
+    onInterrupt: (handler) => {
+      for (const s of INTERRUPTS) process.once(s, handler);
+      return () => INTERRUPTS.forEach((s) => process.off(s, handler));
+    },
+    exit: (code) => process.exit(code),
   };
 }
 
@@ -167,29 +180,44 @@ export function registerCloudCommand(program: Command, io: CloudCliIo = defaultC
     if (!io.isTTY()) throw new Error(`sideboard cloud ${name} is human-only: run it yourself in a terminal.`);
   };
   const ask = (question: string) => io.ask(question);
-  const run = (fn: () => Promise<unknown>): (() => Promise<void>) => async () => {
+  const closeHosts = async (interrupted = false) => {
+    for (const h of openHosts.splice(0)) await (interrupted ? h.end() : h.close()).catch((err: unknown) => io.err(`Revoking the host Sprite's access token failed (${err instanceof Error ? err.message : String(err)}); status flags it.`));
+  };
+  /** Runs a command, then revokes its host tokens however it ended. A line `fn` returns is printed last. */
+  const run = (fn: () => Promise<string | void>): (() => Promise<void>) => async () => {
+    let last: string | void = undefined;
+    // A command killed part-way never reaches `finally`, which would leave its Sprites org token live.
+    const off = io.onInterrupt?.((signal) => {
+      io.err('Interrupted. Revoking this command’s Sprites token first…');
+      void closeHosts(true).finally(() => io.exit?.(128 + constants.signals[signal]));
+    });
     try {
-      await fn();
+      last = await fn();
     } catch (err) {
       io.err(err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
     } finally {
-      for (const h of openHosts.splice(0)) await h.close().catch((err: unknown) => io.err(`Revoking the host Sprite's access token failed (${err instanceof Error ? err.message : String(err)}); status flags it.`));
+      await closeHosts();
+      off?.();
     }
+    if (last) io.out(last);
   };
   const cloud = program.command('cloud').description('Your self-hosted cloud host on Fly (preview)');
   cloud
     .command('init')
     .description('Write ~/.sideboard/cloud/stack.toml and print the plan and estimate')
     .requiredOption('--name <name>', 'stack name: <name>-host on network <name>-cloud')
-    .requiredOption('--org <slug>', 'Fly org (a dedicated org for the stack is recommended)')
+    .option('--org <slug>', 'Fly org, or "personal"; default: the only one your token can use (a dedicated org for the stack is recommended)')
     .option('--region <region>', 'Fly region', 'sjc')
-    .option('--sprites-org <slug>', 'Sprites org slug for cloud workspaces (shown in the Sprites dashboard)')
+    .option('--sprites-org <slug>', `Sprites org slug for cloud workspaces; default: the Fly org's, if Sprites takes it (${SPRITES_ORG_HOW})`)
     .option('--release <version>', 'Sideboard release for the cloud host image')
-    .action((opts: { name: string; org: string; region: string; spritesOrg?: string; release?: string }) =>
-      run(() => cloudInit(deps(), { name: opts.name, org: opts.org, region: opts.region, release: opts.release ?? CLI_VERSION, ...(opts.spritesOrg ? { spritesOrg: opts.spritesOrg } : {}) }))(),
+    .action((opts: { name: string; org?: string; region: string; spritesOrg?: string; release?: string }) =>
+      run(async () => {
+        const identity = io.fly ? io.fly(io.flyToken()) : new FlyHttp(io.flyToken());
+        await cloudInit({ ...deps(), identity }, { name: opts.name, org: opts.org, region: opts.region, release: opts.release ?? CLI_VERSION, ...(opts.spritesOrg ? { spritesOrg: opts.spritesOrg } : {}) });
+      })(),
     );
-  cloud.command('plan').description('Desired against actual; changes nothing').action(run(() => cloudPlan(deps())));
+  cloud.command('plan').description('Desired against actual; changes nothing').action(run(async () => void (await cloudPlan(deps()))));
   cloud
     .command('deploy')
     .description('Create or converge the cloud host, then approve it on this Mac (human-only)')
@@ -207,7 +235,12 @@ export function registerCloudCommand(program: Command, io: CloudCliIo = defaultC
           const clients = opts.checkpoints ? (JSON.parse(readFileSync(opts.checkpoints, 'utf8')) as Parameters<typeof cloudRecover>[1]['clients']) : undefined;
           return void (await cloudRecover(deps() as Parameters<typeof cloudRecover>[0], { confirm: confirm.trim(), ...(clients ? { clients } : {}) }));
         }
-        await cloudDeploy(deps(), { rePair: Boolean(opts.rePair), workspaces: Boolean(opts.workspaces) });
+        const done = await cloudDeploy(deps(), { rePair: Boolean(opts.rePair), workspaces: Boolean(opts.workspaces) });
+        // Not approved yet: `deploy` has said what is left, and it is not complete.
+        if (!done.approved) return;
+        return opts.workspaces
+          ? 'Deploy complete — next: sign in under Settings → Cloud on this Mac (Claude, and ChatGPT for Codex), if you have not.'
+          : 'Deploy complete — next: sideboard cloud deploy --workspaces, for cloud workspaces.';
       })(),
     );
   cloud

@@ -6,6 +6,7 @@ import { defaultSpritesMacDeps, destroySpritesStack } from './sprites-mac.js';
 import { vaultKeyId } from '../host/host-store.js';
 import { defaultStackConfig, readStackConfig, writeStackConfig, type StackConfig } from '../stack-config.js';
 import { hostAppName, stackNetworkName, STACK_LABEL } from '../fly/fly-api.js';
+import { detectSpritesOrg, resolveFlyOrg, type FlyIdentity } from './init-orgs.js';
 import { checkRelay, finishBootstrap, hostMachine, isVaultKeyName, OWNER_SECRET_ENV, readIdentityKey, requireConfig, restartWithPending, VAULT_KEY_ENV, type CloudCliDeps } from './deploy.js';
 
 /**
@@ -18,24 +19,33 @@ export const HOST_MONTHLY_USD = 2.34;
 /** A Sprites stack's host is a Sprite that never sleeps: $12.19 a month measured quiet, $13.89–15.79 with setup (§21.24c). */
 export const HOST_SPRITE_MONTHLY_USD = { low: 12, high: 16 } as const;
 
+/** How to find the slug `--sprites-org` takes, for the messages that ask for it. */
+export const SPRITES_ORG_HOW = '`fly sprites api -o <fly-org> /v1/sprites` shows it as org.name';
+
 export async function init(
-  deps: CloudCliDeps,
-  input: { name: string; org: string; region?: string; release: string; spritesOrg?: string },
+  deps: CloudCliDeps & { identity?: FlyIdentity },
+  input: { name: string; org?: string; region?: string; release: string; spritesOrg?: string },
 ): Promise<StackConfig> {
   // The Sprites org slug is not always the Fly org's name; `deploy --workspaces` needs it (§21.3).
   if (input.spritesOrg !== undefined && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.spritesOrg)) throw new Error(`"${input.spritesOrg}" is not a Sprites org slug.`);
   await checkRelay(deps);
-  const who = await deps.fly.whoami();
-  if (!who.orgs.includes(input.org)) throw new Error(`Your Fly token cannot use org "${input.org}". Orgs: ${who.orgs.join(', ')}`);
-  if (input.org === 'personal') {
+  // `identity`: the Fly login itself. `deps.fly` answers for an existing Sprites stack's one org only.
+  const { org, personal } = await resolveFlyOrg(deps.identity ?? deps.fly, input.org);
+  if (org !== input.org) deps.out(`Fly org: ${org}.`);
+  if (personal) {
     // T3d: a deploy token can manage the org's WireGuard tunnels. A dedicated org holds only the stack.
     deps.out('Warning: "personal" is a shared org. A stolen host token might reach its WireGuard network (T3d). A dedicated Fly org for the stack is recommended.');
   }
-  const config = defaultStackConfig(input);
+  let spritesOrg = input.spritesOrg;
+  if (!spritesOrg && deps.sprites) {
+    spritesOrg = (await detectSpritesOrg(deps.sprites, org, input.name, deps.out)) ?? undefined;
+    if (spritesOrg) deps.out(`Sprites org: ${spritesOrg}.`);
+  }
+  const config = defaultStackConfig({ ...input, org, spritesOrg });
   writeStackConfig(config, deps.dir);
   deps.out(`Wrote ~/.sideboard/cloud/stack.toml for ${input.name}.`);
   await plan(deps);
-  deps.out(config.sprites.org ? 'Next: sideboard cloud deploy --workspaces, then approve in Needs you on this Mac.' : 'Next: run init again with --sprites-org <slug> (shown in the Sprites dashboard), then sideboard cloud deploy --workspaces.');
+  deps.out(config.sprites.org ? 'Next: sideboard cloud deploy --workspaces, then approve in Needs you on this Mac.' : `Next: run init again with --sprites-org <slug> (${SPRITES_ORG_HOW}), then sideboard cloud deploy --workspaces.`);
   return config;
 }
 

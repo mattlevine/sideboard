@@ -14989,6 +14989,30 @@ body:has(.update-banner) .team-toast-stack {
   user-select: text;
 }
 
+.cloud-lead-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 2px 0;
+}
+
+.cloud-setup-manual summary {
+  cursor: pointer;
+}
+
+/* Settings → Cloud's rows: a long value wraps inside its row instead of widening the card. */
+.cloud-stack-rows > .settings-mac-row > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.cloud-image {
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+}
+
 .automation-day-row {
   display: flex;
   flex-wrap: wrap;

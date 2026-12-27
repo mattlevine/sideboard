@@ -1,6 +1,6 @@
 import { hostAppName } from '../fly/fly-api.js';
 import { macCloudDir, readMacCloudState, updateMacCloudState } from '../mac-state.js';
-import { auditOrgTokens, applySpendLimits, spritesPeers, unexpectedTokenLine, urlPosture } from '../sprites/mac-ops.js';
+import { auditOrgTokens, applySpendLimits, isFlyctlToken, spritesPeers, unexpectedTokenLine, urlPosture } from '../sprites/mac-ops.js';
 import { withOrgSession } from '../sprites/org-session.js';
 import { ensureProjectTemplate, ensureTemplate, mintStackTokens, revokeTokens } from '../sprites/provision.js';
 import type { ConnectorKind } from '../sprites/connectors.js';
@@ -170,7 +170,9 @@ export async function spritesStatusProblems(deps: CloudCliDeps & { sprites: Spri
       } else if (!owner.may && owner.why !== 'no-record') problems.push(`Spend limits were not applied: the ${config.name}-ws- Sprites may be another stack's while ${config.name}-host is not this Mac's.`);
       problems.push(...(await hostPosture(admin, config.name, { birth: st?.hostBirth })));
       const audit = await auditOrgTokens(admin, new Set([...(st?.root ? [st.root] : []), ...(st?.pendingRevoke ?? []), ...(st?.tokenIds ?? [])]));
-      for (const t of audit.unexpected) problems.push(unexpectedTokenLine(t));
+      // Listed, but not a problem: `fly sprites` leaves one, and setup uses it.
+      for (const t of audit.unexpected) if (isFlyctlToken(t)) deps.out(unexpectedTokenLine(t));
+      else problems.push(unexpectedTokenLine(t));
       for (const u of urlPosture(await admin.listSprites(), config.name)) problems.push(`${u.name}'s URL is ${u.auth}/${u.privateAccess}; a workspace's must stay sprite/admins (T14).`);
       for (const p of spritesPeers((await deps.sprites.wireguardList?.(config.fly.org)) ?? '')) problems.push(`WireGuard peer ${p} is in the org; the stack never needs one (remove it with fly wireguard remove).`);
     });
