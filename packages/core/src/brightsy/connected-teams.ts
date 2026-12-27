@@ -159,15 +159,37 @@ async function refreshTeamToken(
   };
 }
 
-/** Ensure stored team tokens are fresh; returns teams ready for MCP env injection. */
-export async function ensureConnectedBrightsyTeamTokens(opts?: {
-  fetchImpl?: typeof fetch;
-}): Promise<ConnectedBrightsyTeam[]> {
-  await ensureBrightsyLocalConfigFresh({ fetchImpl: opts?.fetchImpl }).catch(
-    () => null,
-  );
+/**
+ * Longest a caller waits for refreshes, however many teams are connected. A
+ * Brightsy turn asks twice during setup, so this stays under half of 20s.
+ */
+export const BRIGHTSY_TEAM_REFRESH_BUDGET_MS = 7_000;
+
+/**
+ * Save one team's refreshed tokens. Re-reads the store because a refresh can
+ * finish after the caller stopped waiting: a team disconnected or signed in
+ * again in the meantime is left alone.
+ */
+function saveRefreshedTeam(
+  before: ConnectedBrightsyTeam,
+  after: ConnectedBrightsyTeam,
+): void {
   const teams = readStore();
-  if (teams.length === 0) return [];
+  const idx = teams.findIndex(
+    (t) =>
+      t.id === before.id &&
+      t.access_token === before.access_token &&
+      t.refresh_token === before.refresh_token,
+  );
+  if (idx < 0) return;
+  teams[idx] = after;
+  writeStore(teams);
+}
+
+async function refreshStoredTeamTokens(opts?: {
+  fetchImpl?: typeof fetch;
+}): Promise<void> {
+  await ensureBrightsyLocalConfigFresh({ fetchImpl: opts?.fetchImpl });
   const cfg = (() => {
     try {
       return loadBrightsyConfig();
@@ -175,39 +197,59 @@ export async function ensureConnectedBrightsyTeamTokens(opts?: {
       return null;
     }
   })();
-  const next: ConnectedBrightsyTeam[] = [];
-  let changed = false;
-  for (const team of teams) {
+  for (const team of readStore()) {
     let current = team;
-    // Backfill DCR client id even when the access token is still valid — MCP
-    // env needs BRIGHTSY_OAUTH_CLIENT_ID before the hour-later refresh.
-    if (!current.oauth_client_id?.trim()) {
-      const endpoint = current.endpoint || 'https://brightsy.ai';
-      const clientId = await ensureBrightsyOAuthClientId({
-        endpoint,
-        clientId: cfg?.oauth_client_id,
-        fetchImpl: opts?.fetchImpl,
-      });
-      if (clientId && clientId !== current.oauth_client_id) {
+    try {
+      // Backfill DCR client id even when the access token is still valid — MCP
+      // env needs BRIGHTSY_OAUTH_CLIENT_ID before the hour-later refresh.
+      if (!current.oauth_client_id?.trim()) {
+        const clientId = await ensureBrightsyOAuthClientId({
+          endpoint: current.endpoint || 'https://brightsy.ai',
+          clientId: cfg?.oauth_client_id,
+          fetchImpl: opts?.fetchImpl,
+        });
         current = { ...current, oauth_client_id: clientId };
-        changed = true;
       }
+      if (current.refresh_token && brightsyAccessTokenNeedsRefresh(current.expires_at)) {
+        current = await refreshTeamToken(current, opts);
+      }
+    } catch {
+      // Brightsy unreachable for this team: keep its stored token.
     }
-    if (!current.refresh_token || !brightsyAccessTokenNeedsRefresh(current.expires_at)) {
-      next.push(current);
-      continue;
-    }
-    const refreshed = await refreshTeamToken(current, opts);
-    if (
-      refreshed.access_token !== current.access_token ||
-      refreshed.refresh_token !== current.refresh_token ||
-      refreshed.expires_at !== current.expires_at ||
-      refreshed.oauth_client_id !== current.oauth_client_id
-    ) {
-      changed = true;
-    }
-    next.push(refreshed);
+    if (current !== team) saveRefreshedTeam(team, current);
   }
+}
+
+let teamRefreshInFlight: Promise<void> | null = null;
+
+/** Wait for the shared refresh, but no longer than the budget. Never rejects. */
+async function awaitTeamRefresh(opts?: { fetchImpl?: typeof fetch }): Promise<void> {
+  teamRefreshInFlight ??= refreshStoredTeamTokens(opts)
+    .catch(() => undefined)
+    .finally(() => {
+      teamRefreshInFlight = null;
+    });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    teamRefreshInFlight,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, BRIGHTSY_TEAM_REFRESH_BUDGET_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
+/**
+ * Ensure stored team tokens are fresh; returns teams ready for MCP env
+ * injection. When Brightsy is slow or down, returns the stored tokens.
+ */
+export async function ensureConnectedBrightsyTeamTokens(opts?: {
+  fetchImpl?: typeof fetch;
+}): Promise<ConnectedBrightsyTeam[]> {
+  await awaitTeamRefresh(opts);
+  const next = readStore();
+  if (next.length === 0) return [];
+  let changed = false;
   // A fresh `brightsy login` / MCP OAuth writes ~/.brightsy/config.json. The
   // team store used to win on any token mismatch and clobber that login,
   // injecting expired tokens until the user signed in again.

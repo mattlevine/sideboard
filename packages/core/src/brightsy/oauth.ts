@@ -7,6 +7,21 @@ import {
 
 const REFRESH_SKEW_MS = 60_000;
 
+/**
+ * Token refresh and client registration run during turn setup, inside the 20s
+ * `buildTurn` limit, so one request gets well under that.
+ */
+export const BRIGHTSY_AUTH_TIMEOUT_MS = 5_000;
+
+/** After a request times out or rejects, fail that endpoint fast for this long. */
+export const BRIGHTSY_AUTH_BACKOFF_MS = 60_000;
+
+const backoffUntil = new Map<string, number>();
+
+export function resetBrightsyAuthBackoff(): void {
+  backoffUntil.clear();
+}
+
 /** Public OAuth 2.1 client id Sideboard registers via RFC 7591 DCR. */
 export const BRIGHTSY_OAUTH_CLIENT_ID = 'sideboard';
 
@@ -30,6 +45,46 @@ function defaultFetch(fetchImpl?: typeof fetch): typeof fetch {
 
 export function normalizeBrightsyEndpoint(endpoint?: string): string {
   return (endpoint || 'https://brightsy.ai').replace(/\/$/, '');
+}
+
+/**
+ * One OAuth POST, bounded from connect through the JSON body. The race covers a
+ * fetch that ignores its abort signal. Resolves null on a non-2xx answer.
+ */
+async function postBrightsyAuth<T>(
+  endpoint: string,
+  path: string,
+  init: RequestInit,
+  fetchImpl?: typeof fetch,
+): Promise<T | null> {
+  const url = `${endpoint}${path}`;
+  if (Date.now() < (backoffUntil.get(endpoint) ?? 0)) {
+    throw new Error(`Brightsy did not answer a moment ago; not retrying yet (${url})`);
+  }
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      reject(new Error(`no response after ${BRIGHTSY_AUTH_TIMEOUT_MS}ms`));
+    }, BRIGHTSY_AUTH_TIMEOUT_MS);
+  });
+  const request = async (): Promise<T | null> => {
+    const res = await defaultFetch(fetchImpl)(url, {
+      ...init,
+      method: 'POST',
+      signal: abort.signal,
+    });
+    return res.ok ? ((await res.json()) as T) : null;
+  };
+  try {
+    return await Promise.race([request(), timedOut]);
+  } catch (err) {
+    backoffUntil.set(endpoint, Date.now() + BRIGHTSY_AUTH_BACKOFF_MS);
+    throw new Error(formatFetchError(err, url));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** True when the access token is expired, unknown, or within 60s of expiry. */
@@ -66,14 +121,12 @@ export async function registerBrightsyOAuthClient(opts: {
   fetchImpl?: typeof fetch;
 }): Promise<BrightsyOAuthClientRegistration | null> {
   const endpoint = normalizeBrightsyEndpoint(opts.endpoint);
-  const url = `${endpoint}/oauth/register`;
   const clientId = (opts.clientId || BRIGHTSY_OAUTH_CLIENT_ID).trim();
   const redirectUri = opts.redirectUri || BRIGHTSY_OAUTH_REDIRECT;
-  const fetchImpl = defaultFetch(opts.fetchImpl);
-  let res: Response;
-  try {
-    res = await fetchImpl(url, {
-      method: 'POST',
+  const data = await postBrightsyAuth<{ client_id?: string; client_secret?: string }>(
+    endpoint,
+    '/oauth/register',
+    {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         client_id: clientId,
@@ -85,12 +138,10 @@ export async function registerBrightsyOAuthClient(opts: {
         response_types: ['code'],
         token_endpoint_auth_method: 'none',
       }),
-    });
-  } catch (err) {
-    throw new Error(formatFetchError(err, url));
-  }
-  if (!res.ok) return null;
-  const data = (await res.json()) as { client_id?: string; client_secret?: string };
+    },
+    opts.fetchImpl,
+  );
+  if (!data) return null;
   if (!data.client_id?.trim()) return null;
   return {
     client_id: data.client_id.trim(),
@@ -127,29 +178,25 @@ export async function refreshBrightsyAccessToken(opts: {
   fetchImpl?: typeof fetch;
 }): Promise<BrightsyTokenGrant | null> {
   const endpoint = normalizeBrightsyEndpoint(opts.endpoint);
-  const url = `${endpoint}/oauth/token`;
-  const fetchImpl = defaultFetch(opts.fetchImpl);
   const clientId = opts.clientId?.trim() || BRIGHTSY_OAUTH_CLIENT_ID;
-  let res: Response;
-  try {
-    res = await fetchImpl(url, {
-      method: 'POST',
+  const data = await postBrightsyAuth<{
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+  }>(
+    endpoint,
+    '/oauth/token',
+    {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'refresh_token',
         refresh_token: opts.refreshToken,
         client_id: clientId,
       }),
-    });
-  } catch (err) {
-    throw new Error(formatFetchError(err, url));
-  }
-  if (!res.ok) return null;
-  const data = (await res.json()) as {
-    access_token?: string;
-    refresh_token?: string;
-    expires_in?: number;
-  };
+    },
+    opts.fetchImpl,
+  );
+  if (!data) return null;
   if (!data.access_token) return null;
   return {
     access_token: data.access_token,
@@ -178,22 +225,28 @@ async function ensureBrightsyLocalConfigFreshOnce(opts?: {
   }
 
   const endpoint = normalizeBrightsyEndpoint(cfg.endpoint);
-  const clientId = await ensureBrightsyOAuthClientId({
-    endpoint,
-    clientId: cfg.oauth_client_id,
-    fetchImpl: opts?.fetchImpl,
-  });
-  if (clientId !== cfg.oauth_client_id) {
-    cfg = { ...cfg, oauth_client_id: clientId };
-    saveBrightsyConfig(cfg);
+  let clientId: string;
+  let grant: BrightsyTokenGrant | null;
+  try {
+    clientId = await ensureBrightsyOAuthClientId({
+      endpoint,
+      clientId: cfg.oauth_client_id,
+      fetchImpl: opts?.fetchImpl,
+    });
+    if (clientId !== cfg.oauth_client_id) {
+      cfg = { ...cfg, oauth_client_id: clientId };
+      saveBrightsyConfig(cfg);
+    }
+    grant = await refreshBrightsyAccessToken({
+      endpoint,
+      refreshToken,
+      clientId,
+      fetchImpl: opts?.fetchImpl,
+    });
+  } catch {
+    // Brightsy unreachable: keep the stored session.
+    return cfg;
   }
-
-  const grant = await refreshBrightsyAccessToken({
-    endpoint,
-    refreshToken,
-    clientId,
-    fetchImpl: opts?.fetchImpl,
-  });
   if (!grant) return cfg;
   const next = { ...cfg, ...applyGrant(cfg, grant), oauth_client_id: clientId };
   saveBrightsyConfig(next);

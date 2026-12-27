@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  BRIGHTSY_AUTH_BACKOFF_MS,
+  BRIGHTSY_AUTH_TIMEOUT_MS,
   BRIGHTSY_OAUTH_CLIENT_ID,
   BRIGHTSY_OAUTH_REDIRECT,
   brightsyAccessTokenNeedsRefresh,
@@ -10,6 +12,7 @@ import {
   ensureBrightsyOAuthClientId,
   refreshBrightsyAccessToken,
   registerBrightsyOAuthClient,
+  resetBrightsyAuthBackoff,
 } from './oauth.js';
 
 describe('brightsyAccessTokenNeedsRefresh', () => {
@@ -207,5 +210,90 @@ describe('registerBrightsyOAuthClient', () => {
       clientId: 'already-there',
       fetchImpl: fetchImpl as unknown as typeof fetch,
     })).toBe('already-there');
+  });
+});
+
+describe('when the Brightsy auth endpoint is down', () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'sb-brightsy-down-'));
+    vi.stubEnv('BRIGHTSY_CONFIG', join(home, 'config.json'));
+    resetBrightsyAuthBackoff();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    resetBrightsyAuthBackoff();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const refresh = (fetchImpl: unknown) =>
+    refreshBrightsyAccessToken({
+      endpoint: 'https://brightsy.ai',
+      refreshToken: 'r1',
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+  it('gives up on a fetch that never resolves, then fails fast until the back-off ends', async () => {
+    const fetchImpl = vi.fn(
+      (_url: string, _init: RequestInit) => new Promise<Response>(() => {}),
+    );
+    const first = expect(refresh(fetchImpl)).rejects.toThrow(/no response after/);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    await first;
+    expect(fetchImpl.mock.calls[0]![1].signal?.aborted).toBe(true);
+
+    await expect(refresh(fetchImpl)).rejects.toThrow(/not retrying yet/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_BACKOFF_MS);
+    const retry = expect(refresh(fetchImpl)).rejects.toThrow(/no response after/);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    await retry;
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up on a response body that never arrives', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => new Promise(() => {}),
+    });
+    const hung = expect(refresh(fetchImpl)).rejects.toThrow(/no response after/);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    await hung;
+  });
+
+  it('bounds client registration too', async () => {
+    const hung = expect(
+      registerBrightsyOAuthClient({
+        endpoint: 'https://brightsy.ai',
+        fetchImpl: (() => new Promise<Response>(() => {})) as typeof fetch,
+      }),
+    ).rejects.toThrow(/oauth\/register/);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    await hung;
+  });
+
+  it.each([
+    ['never resolves', () => new Promise<Response>(() => {})],
+    ['rejects', () => Promise.reject(new TypeError('fetch failed'))],
+  ])('keeps the stored ~/.brightsy session when fetch %s', async (_name, impl) => {
+    writeFileSync(
+      process.env.BRIGHTSY_CONFIG!,
+      JSON.stringify({
+        access_token: 'stored',
+        refresh_token: 'r1',
+        account_id: 'acct',
+        oauth_client_id: 'dcr',
+      }),
+    );
+    const next = ensureBrightsyLocalConfigFresh({
+      fetchImpl: vi.fn(impl) as unknown as typeof fetch,
+    });
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    expect((await next)?.access_token).toBe('stored');
   });
 });

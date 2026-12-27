@@ -250,6 +250,107 @@ describe('ensureConnectedBrightsyTeamTokens', () => {
   });
 });
 
+describe('ensureConnectedBrightsyTeamTokens when Brightsy is slow or down', () => {
+  let dataDir: string;
+  const storeFile = () => join(dataDir, 'brightsy-teams.json');
+  const stored = () =>
+    (JSON.parse(readFileSync(storeFile(), 'utf8')) as {
+      teams: Array<{ id: string; access_token: string }>;
+    }).teams.map((t) => `${t.id}:${t.access_token}`);
+  const writeTeams = (...ids: string[]) =>
+    writeFileSync(
+      storeFile(),
+      JSON.stringify({
+        teams: ids.map((id) => ({
+          id,
+          slug: id,
+          name: id,
+          access_token: 'stale',
+          refresh_token: `r-${id}`,
+          oauth_client_id: 'dcr',
+          endpoint: 'https://brightsy.ai',
+        })),
+      }),
+    );
+  const answerAfter = (ms: number) =>
+    vi.fn(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                ok: true,
+                json: async () => ({ access_token: 'fresh', expires_in: 3600 }),
+              }),
+            ms,
+          ),
+        ),
+    ) as unknown as typeof fetch;
+
+  beforeEach(async () => {
+    dataDir = mkdtempSync(join(tmpdir(), 'sb-brightsy-down-'));
+    vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
+    vi.stubEnv('BRIGHTSY_CONFIG', join(dataDir, 'brightsy-config.json'));
+    (await import('./oauth.js')).resetBrightsyAuthBackoff();
+    vi.useFakeTimers();
+  });
+
+  afterEach(async () => {
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    (await import('./oauth.js')).resetBrightsyAuthBackoff();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['never resolves', () => new Promise<Response>(() => {})],
+    ['rejects', () => Promise.reject(new TypeError('fetch failed'))],
+  ])(
+    'returns every stored token after one attempt when fetch %s',
+    async (_name, impl) => {
+      writeTeams('a', 'b', 'c', 'd', 'e');
+      const fetchImpl = vi.fn(impl) as unknown as typeof fetch;
+      const { ensureConnectedBrightsyTeamTokens } = await import('./connected-teams.js');
+      const { BRIGHTSY_AUTH_TIMEOUT_MS } = await import('./oauth.js');
+
+      const first = ensureConnectedBrightsyTeamTokens({ fetchImpl });
+      await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+      expect((await first).map((t) => t.access_token)).toEqual(Array(5).fill('stale'));
+
+      // The next turn does not wait at all.
+      expect(await ensureConnectedBrightsyTeamTokens({ fetchImpl })).toHaveLength(5);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('stops waiting at the budget and saves the slow refreshes afterwards', async () => {
+    writeTeams('a', 'b', 'c');
+    const { ensureConnectedBrightsyTeamTokens, BRIGHTSY_TEAM_REFRESH_BUDGET_MS } =
+      await import('./connected-teams.js');
+
+    const turn = ensureConnectedBrightsyTeamTokens({ fetchImpl: answerAfter(4_000) });
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_TEAM_REFRESH_BUDGET_MS);
+    expect((await turn).map((t) => t.access_token)).toEqual(['fresh', 'stale', 'stale']);
+
+    await vi.runAllTimersAsync();
+    expect(stored()).toEqual(['a:fresh', 'b:fresh', 'c:fresh']);
+  });
+
+  it('does not bring back a team disconnected during a slow refresh', async () => {
+    writeTeams('a', 'b', 'c');
+    const { ensureConnectedBrightsyTeamTokens, disconnectBrightsyTeam } =
+      await import('./connected-teams.js');
+
+    const turn = ensureConnectedBrightsyTeamTokens({ fetchImpl: answerAfter(4_000) });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await disconnectBrightsyTeam('b');
+    await vi.runAllTimersAsync();
+    await turn;
+    expect(stored()).toEqual(['a:fresh', 'c:fresh']);
+  });
+});
+
 describe('brightsySessionShouldReplace', () => {
   it('replaces an expired store session with a live CLI login', async () => {
     const { brightsySessionShouldReplace } = await import('./connected-teams.js');
