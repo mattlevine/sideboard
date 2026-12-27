@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,14 +8,17 @@ import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud
 import { listProjectId } from './list-ids.js';
 import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
-import type { CloudClient } from './client/cloud-client.js';
+import { MemoryClientStore } from './client/client-state.js';
+import { CLIENT_CAPS, type CloudClient } from './client/cloud-client.js';
+import { cloudUnsent } from './client/unsent.js';
 import { readMirrorList } from './client/mirror-client.js';
-import { addClient, pushSecrets, resumeSession, workspaceOp } from './client/client-flows.js';
+import { addClient, archiveCloudWorkspace, lockCloud, pushSecrets, resumeSession, workspaceOp } from './client/client-flows.js';
 import { PhoneAskFeed } from '../../../../apps/mobile/phone-cloud-asks.ts';
 import { driveNewChats, type PhoneNewChat } from '../../../../apps/mobile/phone-cloud-new.ts';
 import { openCloudChat } from './cloud-led-worktree.js';
 import { cloudLink, discardCloudSend } from './cloud-led.js';
 import { sweepFirstMessages } from './host/first-message.js';
+import { mirrorState } from './host/host-mirror-ops.js';
 import type { AdoptDeps } from './cloud-led-adopt.js';
 import { macCloudLed } from './cloud-led-mac.js';
 import { SHIPPED_HARNESSES, type CloudHarnessId } from './harnesses.js';
@@ -44,6 +47,22 @@ async function eventually(check: () => Promise<boolean> | boolean, label: string
     if (Date.now() - start > ms) throw new Error(`timed out waiting for ${label}`);
     await new Promise((r) => setTimeout(r, 100));
   }
+}
+
+/**
+ * The words to look for start past the first 60 characters: those become the
+ * chat's title, which is kept in the clear as every chat's title is.
+ */
+const SECRET = 'Look at this when you get a moment, and keep the next line between us.\nCanary-first-message-9a4';
+const TITLE = SECRET.slice(0, 60);
+
+/** Every file under `dir` that holds the canary as written. */
+function holding(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return holding(path);
+    return /canary-/i.test(readFileSync(path, 'latin1')) ? [path] : [];
+  });
 }
 
 describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
@@ -310,6 +329,103 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     await eventually(async () => (await p.see()).length === 0, 'dismissed');
     await eventually(async () => (await home.pass(), readThread(other)!.status === 'idle'), 'not waiting on the Mac');
     expect(stack!.host.workspace!.rows().flatMap((r) => Object.keys(r.unsent ?? {}))).toEqual([]);
+  });
+
+  /** The workspaces whose first message the cloud host still keeps, sealed. */
+  const held = () => Object.keys(mirrorState(stack!.host).mirror.files.json<Record<string, unknown>>('first-messages') ?? {});
+  const journalled = () => stack!.host.journal.all().flatMap((e) => (e.body.unsent ? [e.body.unsent] : []));
+  const noticed = () => stack!.host.workspace!.rows().flatMap((r) => Object.values(r.unsent ?? {}).map((u) => u.text));
+
+  it('keeps an undelivered first message off the host’s disk, and deletes it once delivered', async () => {
+    const t = await setup();
+    const net = deaf(t);
+    const chatId = await givenUp(t, net, SECRET);
+    const workspaceId = stack!.host.machines.all()[0]!.workspaceId;
+    expect(holding(stack!.dataDir)).toEqual([]);
+    expect(journalled()).toEqual([{ chatId, opId: expect.any(String), startedBy: 'person', at: expect.any(Number) }]);
+    expect(held()).toEqual([workspaceId]);
+    expect(noticed()).toEqual([SECRET]);
+
+    const p = await phone(t);
+    expect(await p.see()).toMatchObject([{ chatId, text: SECRET, title: TITLE }]);
+
+    net.deaf = false;
+    await p.app.sendToChat(stack!.relayUrl, [stack!.phoneSession], { kind: 'cloud', workspaceId, chatId, title: TITLE }, SECRET);
+    await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn');
+    await eventually(async () => (await p.see()).length === 0, 'cleared');
+    expect(held()).toEqual([]);
+    expect(holding(stack!.dataDir)).toEqual([]);
+  });
+
+  it('deletes it when the notice is dismissed, and when its chat or workspace is archived', async () => {
+    const t = await setup();
+    const net = deaf(t);
+    await givenUp(t, net, SECRET);
+    const p = await phone(t);
+    expect(await p.see()).toHaveLength(1);
+    await p.app.dismissUnsent(stack!.relayUrl, [stack!.phoneSession], p.feed.unsent()[0]!.workspaceId);
+    await eventually(() => held().length === 0, 'dismissed');
+
+    const chatId = await givenUp(t, net, SECRET);
+    // What a workspace says when a chat is archived.
+    t.pool.workspaces.journalRow(held()[0]!, { chatId }, 'archived');
+    expect(held()).toEqual([]);
+    expect(noticed()).toEqual([]);
+    expect(await p.see()).toEqual([]);
+
+    // One still waiting to be delivered goes with its workspace too.
+    const app = t.launch();
+    await t.refresh(app);
+    const tried = net.tried;
+    await t.start(app, 'claude', SECRET);
+    await eventually(() => net.tried > tried, 'the host holding it');
+    app.close();
+    expect(held()).toHaveLength(1);
+    await resumeSession(t.mac);
+    expect((await archiveCloudWorkspace(t.mac, held()[0]!)).view).toBe('applied');
+    expect(held()).toEqual([]);
+    expect(holding(stack!.dataDir)).toEqual([]);
+  });
+
+  it('keeps nothing of it after Lock', async () => {
+    const t = await setup();
+    await givenUp(t, deaf(t), SECRET);
+    expect(noticed()).toEqual([SECRET]);
+    await resumeSession(t.mac);
+    await lockCloud(t.mac);
+    expect(noticed()).toEqual([]);
+    expect(existsSync(join(stack!.dataDir, 'mirror'))).toBe(false);
+    expect(holding(stack!.dataDir)).toEqual([]);
+  });
+
+  it('gives its words to an app from before this in a snapshot, and shows no blank notice while they are fetched', async () => {
+    const t = await setup();
+    await resumeSession(t.mac);
+    const device = async (label: string, journal: number) => {
+      const store = new MemoryClientStore({ pinnedHostKey: stack!.execKey(), bootstrapKey: t.mac.state.bootstrapKey });
+      const made = stack!.client({ store, credentials: { sessionTokens: [stack!.phoneSession] }, caps: { ...CLIENT_CAPS, journal } });
+      await addClient(t.mac, made.device.publicKey, label);
+      await made.connect();
+      await made.openSession();
+      await made.catchUp();
+      return made;
+    };
+    const old = await device('Old phone', 3);
+    const current = await device('New phone', CLIENT_CAPS.journal);
+    t.mac.close();
+    const chatId = await givenUp(t, deaf(t), SECRET);
+
+    expect(await old.catchUp()).toMatchObject({ path: 'snapshot', snapshotReason: 'asks-in-rows' });
+    expect(cloudUnsent(old)).toMatchObject([{ chatId, text: SECRET }]);
+
+    const real = current.request.bind(current);
+    let fail = true;
+    current.request = (message, types, timeoutMs) => (message.type === 'workspace-row' && fail ? Promise.reject(new Error('cloud host busy')) : real(message, types, timeoutMs));
+    expect(await current.catchUp()).toMatchObject({ path: 'pages' });
+    expect(cloudUnsent(current)).toEqual([]);
+    fail = false;
+    await current.catchUp();
+    expect(cloudUnsent(current)).toMatchObject([{ chatId, text: SECRET }]);
   });
 
   it('says nothing of one the workspace took without the host hearing back', async () => {
