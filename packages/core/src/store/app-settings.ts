@@ -29,7 +29,13 @@ import { normalizeEnvOwners, type EnvKeyOwner } from './env-owners.js';
 export type { EnvKeyOwner };
 import { chmodOwnerOnly, writePrivateFile } from './private-file.js';
 import { markTicketAssignNeedsBaseline } from './ticket-assign-snapshot.js';
-import { loadSecretVault, saveSecretVault, type SettingsSecretVault } from './secret-vault.js';
+import {
+  loadSecretVault,
+  saveSecretVault,
+  secretVaultIssue,
+  type SettingsSecretVault,
+} from './secret-vault.js';
+import { VaultUnreadableError } from './secure-file.js';
 import { sanitizeGitBranchPrefix } from '../git/branch-prefix.js';
 import {
   clampHistoryMaxCount,
@@ -1164,8 +1170,23 @@ function diskHoldsSecrets(disk: AppSettings): boolean {
   );
 }
 
-function mergeVault(disk: AppSettings): AppSettings {
-  const vault = loadSecretVault();
+/** The vault, or null when `secrets.json` exists but cannot be read (it is left as is). */
+function readVaultOrNull(): SettingsSecretVault | null {
+  try {
+    return loadSecretVault();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message !== lastVaultWarning) {
+      lastVaultWarning = message;
+      console.warn('[sideboard] secret vault unreadable; using settings without it:', message);
+    }
+    return null;
+  }
+}
+let lastVaultWarning = '';
+
+function mergeVault(disk: AppSettings, vault: SettingsSecretVault | null): AppSettings {
+  if (!vault) return disk;
   const environment = { ...(vault.environment ?? {}), ...disk.environment };
   const integrations = { ...disk.integrations };
   for (const key of INTEGRATION_VAULT_KEYS) {
@@ -1175,31 +1196,90 @@ function mergeVault(disk: AppSettings): AppSettings {
   return { ...disk, environment, integrations };
 }
 
-function persistSplit(settings: AppSettings): void {
+/**
+ * Set on settings loaded without an unreadable vault. Object spread copies it,
+ * so `saveAppSettings({ ...loaded, x })` never writes those secret-less
+ * settings over a vault that has since become readable.
+ */
+const LOADED_WITHOUT_VAULT = Symbol('loadedWithoutVault');
+type MaybeVaultless = AppSettings & { [LOADED_WITHOUT_VAULT]?: true };
+
+function persistSplit(settings: AppSettings, loadedWithoutVault = false): void {
   const integrations: IntegrationsSettings = { ...settings.integrations };
   const vault: SettingsSecretVault = { environment: settings.environment };
   for (const key of INTEGRATION_VAULT_KEYS) {
     vault[key] = integrations[key];
     delete integrations[key];
   }
-  const previous = loadSecretVault();
+  const previous = loadedWithoutVault ? null : readVaultOrNull();
+  if (!previous) {
+    // Never write over a vault we could not read. Settings without secrets
+    // (theme, device id) still save; a secret change is refused.
+    const holdsSecrets =
+      INTEGRATION_VAULT_KEYS.some((key) => Boolean(vault[key])) ||
+      Object.keys(settings.environment).length > 0;
+    if (holdsSecrets) {
+      throw new VaultUnreadableError(
+        `Secrets cannot be saved while the secret vault is unreadable. ${secretVaultIssue() ?? ''}`.trim(),
+      );
+    }
+    writePrivateFile(appSettingsPath(), `${JSON.stringify({ ...settings, environment: {}, integrations }, null, 2)}\n`);
+    return;
+  }
   if (previous.remoteHostPrivateKey) vault.remoteHostPrivateKey = previous.remoteHostPrivateKey;
   if (previous.remotePhoneToken) vault.remotePhoneToken = previous.remotePhoneToken;
   writePrivateFile(appSettingsPath(), `${JSON.stringify({ ...settings, environment: {}, integrations }, null, 2)}\n`);
   saveSecretVault(vault);
 }
 
+/**
+ * Settings merged with the secret vault. When the vault exists but cannot be
+ * read, the settings come back without its secrets (and secrets still in
+ * settings.json stay there) instead of throwing, so the app still launches.
+ */
 export function loadAppSettings(): AppSettings {
   const disk = readSettingsFile();
-  const merged = mergeVault(disk);
-  if (diskHoldsSecrets(disk)) persistSplit(merged);
+  const vault = readVaultOrNull();
+  const merged: MaybeVaultless = mergeVault(disk, vault);
+  if (!vault) merged[LOADED_WITHOUT_VAULT] = true;
+  else if (diskHoldsSecrets(disk)) persistSplit(merged);
   return merged;
 }
 
 export function saveAppSettings(settings: AppSettings): AppSettings {
   const normalized = normalizeSettings(settings);
-  persistSplit(normalized);
+  persistSplit(normalized, (settings as MaybeVaultless)[LOADED_WITHOUT_VAULT] === true);
   return normalized;
+}
+
+/**
+ * Save what the Settings form sent over IPC. The main process keeps what it
+ * owns: the secrets and the rest of `integrations` (but the three fields the
+ * form edits), the environment, and its owners, all from `current`. A
+ * structured clone drops the loaded-without-vault mark, so it is carried from
+ * `current` here: settings read while the vault was unreadable never write the
+ * vault, even if it opens again before this save reads it.
+ */
+export function saveAppSettingsFromUi(
+  settings: AppSettings,
+  current: AppSettings = loadAppSettings(),
+): AppSettings {
+  const next: MaybeVaultless = {
+    ...settings,
+    environment: current.environment,
+    environmentOwners: current.environmentOwners,
+    accounts: settings.accounts ?? current.accounts,
+    integrations: {
+      ...current.integrations,
+      issueSource: settings.integrations?.issueSource ?? current.integrations.issueSource,
+      slackClientId: settings.integrations?.slackClientId ?? current.integrations.slackClientId,
+      slackListenEnabled:
+        settings.integrations?.slackListenEnabled ?? current.integrations.slackListenEnabled,
+    },
+  };
+  if ((current as MaybeVaultless)[LOADED_WITHOUT_VAULT]) next[LOADED_WITHOUT_VAULT] = true;
+  else delete next[LOADED_WITHOUT_VAULT];
+  return saveAppSettings(next);
 }
 
 export function addManagedAccount(

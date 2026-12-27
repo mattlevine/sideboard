@@ -16,17 +16,25 @@ export function withAppDataDir<T>(dir: string, fn: () => T): T {
   return scopedAppData.run(dir, fn);
 }
 
+/** The installed app's store, used when no override is set. */
+export function defaultAppDataDir(): string {
+  return process.platform === 'darwin'
+    ? join(homedir(), 'Library', 'Application Support', 'sideboard')
+    : process.platform === 'win32'
+      ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'sideboard')
+      : join(homedir(), '.local', 'share', 'sideboard');
+}
+
 export function appDataDir(): string {
   const override = scopedAppData.getStore() ?? process.env.SIDEBOARD_APP_DATA?.trim();
-  const base = override
-    ? override
-    : process.platform === 'darwin'
-      ? join(homedir(), 'Library', 'Application Support', 'sideboard')
-      : process.platform === 'win32'
-        ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'sideboard')
-        : join(homedir(), '.local', 'share', 'sideboard');
+  const base = override ? override : defaultAppDataDir();
   mkdirSync(base, { recursive: true });
   return base;
+}
+
+/** The Mac's cloud state folder (`cloud/mac-state.ts`): `~/.sideboard/cloud`. */
+export function macCloudDir(): string {
+  return process.env.SIDEBOARD_CLOUD_DIR?.trim() || join(homedir(), '.sideboard', 'cloud');
 }
 
 export function threadsDir(): string {
