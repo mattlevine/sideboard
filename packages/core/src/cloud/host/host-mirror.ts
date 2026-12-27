@@ -167,6 +167,7 @@ export class HostMirror {
     const chatId = String(command.chatId);
     if (!this.chat(chatId)) throw new MirrorRefusal('that chat is not in the mirror list');
     if (command.cmd === 'have') return this.have(chatId);
+    if (command.cmd === 'reset-session') return this.sessions.drop(dirOf(chatId));
     if (command.cmd === 'record') {
       const held = this.record(chatId)?.messages ?? [];
       if (!Number.isSafeInteger(command.from) || command.from < 0 || command.from > held.length) throw new MirrorRefusal('the chat record has a gap');

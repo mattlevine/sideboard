@@ -16,6 +16,9 @@ import type { Chat, WorkspaceStore } from './workspace-store.js';
 
 export const HANDOFF_APPLY = '/app/dist/handoff-apply.js';
 
+/** What was taken over: `from`, the Mac's snapshot applied, and `head`, the commit it was on. */
+export type Taken = { takeover: string; from: string | null; head: string | null };
+
 export type HandoffDeps = {
   /** This workspace was booted to take over. */
   needed: boolean;
@@ -37,6 +40,7 @@ export type HandoffDeps = {
   busy(on: boolean): void;
   /** A turn is running, or a queued message is about to start one. */
   working(): boolean;
+  audit?(events: NonNullable<ApplyAnswer['refused']>): void;
   reply(id: string, body: Record<string, unknown>): void;
   now(): number;
   say(line: string): void;
@@ -55,9 +59,9 @@ export class Handoff {
   }
 
   /** The takeover already applied here: it is never applied again over the cloud's own work. */
-  private taken(): string | null {
+  taken(): Taken | null {
     try {
-      return (JSON.parse(readFileSync(this.marker, 'utf8')) as { takeover: string }).takeover;
+      return JSON.parse(readFileSync(this.marker, 'utf8')) as Taken;
     } catch {
       return null;
     }
@@ -81,7 +85,7 @@ export class Handoff {
     held.parts.push(msg.data);
     if (held.parts.length < msg.parts) return;
     this.collecting = null;
-    if (this.taken() === msg.takeover) return this.deps.reply(msg.id, { ok: true });
+    if (this.taken()?.takeover === msg.takeover) return this.deps.reply(msg.id, { ok: true });
     this.running ??= this.apply(msg.takeover, held.parts.join(''))
       .catch((err: unknown): Record<string, unknown> => ({ ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 500) }))
       .finally(() => (this.running = null));
@@ -103,34 +107,23 @@ export class Handoff {
       // No turn starts until the new copy is in.
       if (again) rmSync(this.marker, { force: true });
       await this.deps.checkout();
-      const answer = await this.write({
+      const job: ApplyJob = {
         checkoutDir: this.deps.checkoutDir,
-        home: this.deps.baseEnv.HOME ?? dirname(this.deps.checkoutDir),
+        home: agentHome(this.deps),
         files: pkg.files,
         sessions: pkg.chats.flatMap((c) => (c.session ? [c.session] : [])),
         ...(again ? { again } : {}),
-      });
+      };
+      const answer = await runAsAgent<ApplyAnswer>(this.deps, this.deps.argv ?? [process.execPath, HANDOFF_APPLY], job, 'the files could not be written');
       if (!answer.ok) return { ok: false, error: answer.error ?? 'the files could not be written' };
+      if (answer.refused?.length) this.deps.audit?.(answer.refused);
       for (const chat of pkg.chats) this.install(chat, again, answer.sessions);
-      writeFileSync(this.marker, `${JSON.stringify({ takeover, at: this.deps.now() })}\n`, { mode: 0o600 });
+      const taken: Taken = { takeover, from: pkg.files?.header.snapshotId ?? null, head: pkg.files?.header.head ?? null };
+      writeFileSync(this.marker, `${JSON.stringify({ ...taken, at: this.deps.now() })}\n`, { mode: 0o600 });
       this.deps.applied();
       return { ok: true, sessions: answer.sessions.length };
     } finally {
       this.deps.busy(false);
-    }
-  }
-
-  private async write(job: ApplyJob): Promise<ApplyAnswer> {
-    const proc = this.deps.spawner.spawn({ argv: this.deps.argv ?? [process.execPath, HANDOFF_APPLY], env: this.deps.baseEnv, cwd: dirname(job.checkoutDir), stdin: JSON.stringify(job) });
-    let out = '';
-    let err = '';
-    proc.stdout.on('data', (d: Buffer) => (out += d.toString('utf8')));
-    proc.stderr.on('data', (d: Buffer) => (err = `${err}${d.toString('utf8')}`.slice(-2000)));
-    const code = await proc.exit;
-    try {
-      return JSON.parse(out.trim().split('\n').at(-1)!) as ApplyAnswer;
-    } catch {
-      throw new Error(`the files could not be written (exit ${String(code)}${err ? `: ${err.trim().split('\n').at(-1)}` : ''})`);
     }
   }
 
@@ -149,5 +142,27 @@ export class Handoff {
         return { events: [['row', this.deps.row(entry)]] };
       }),
     );
+  }
+}
+
+export const agentHome = (deps: { baseEnv: Record<string, string>; checkoutDir: string }) => deps.baseEnv.HOME ?? dirname(deps.checkoutDir);
+
+/** One of the programs that touch the checkout as uid `agent`: a job on stdin, a line of JSON back. */
+export async function runAsAgent<T>(
+  deps: { spawner: AgentSpawner; baseEnv: Record<string, string>; checkoutDir: string },
+  argv: string[],
+  job: unknown,
+  failed: string,
+): Promise<T> {
+  const proc = deps.spawner.spawn({ argv, env: deps.baseEnv, cwd: dirname(deps.checkoutDir), stdin: JSON.stringify(job) });
+  let out = '';
+  let err = '';
+  proc.stdout.on('data', (d: Buffer) => (out += d.toString('utf8')));
+  proc.stderr.on('data', (d: Buffer) => (err = `${err}${d.toString('utf8')}`.slice(-2000)));
+  const code = await proc.exit;
+  try {
+    return JSON.parse(out.trim().split('\n').at(-1)!) as T;
+  } catch {
+    throw new Error(`${failed} (exit ${String(code)}${err ? `: ${err.trim().split('\n').at(-1)}` : ''})`);
   }
 }

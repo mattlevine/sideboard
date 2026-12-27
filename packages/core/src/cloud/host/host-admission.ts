@@ -97,6 +97,10 @@ export function admissionKindOf(type: string): string {
     // F11: the owner Mac's heartbeat, and its word that it stopped.
     case 'lead-beat':
     case 'lead-stopped':
+    // And the work coming back to it.
+    case 'lead-take':
+    case 'lead-part':
+    case 'lead-done':
       return 'op';
     case 'op-status':
       return 'op-status';

@@ -57,6 +57,11 @@ export interface CreateBundleOptions {
    * after a squash merge that deleted it on GitHub.
    */
   lastingOnly?: boolean;
+  /**
+   * Commits the receiver is known to have, instead of this side's remotes: for one that may not have fetched what
+   * this side pushed (a Mac taking its work back from a cloud that pushed, F11).
+   */
+  have?: string[];
 }
 
 /** Each remote's default branch, and `main` or `master`: what a fresh clone can be counted on to have. */
@@ -118,8 +123,8 @@ async function createCommitBundle(co: Checkout, snapshot: SnapshotInfo, path: st
   try {
     await mgit({ gitDir: '' }, ['init', '--bare', '-q', tmp], { cwd: store.gitDir });
     const ctx: GitCtx = { gitDir: tmp, borrow: [join(co.commonDir, 'objects')] };
-    const all = async () => (await mgit(project, ['for-each-ref', '--format=%(objectname)', 'refs/remotes'])).stdout.split('\n').map((l) => l.trim()).filter(isSha);
-    const tips = (opts.lastingOnly ? await lastingTips(project) : await all()).slice(0, 500);
+    const known = async () => opts.have?.join('\n') ?? (await mgit(project, ['for-each-ref', '--format=%(objectname)', 'refs/remotes'])).stdout;
+    const tips = (opts.lastingOnly ? await lastingTips(project) : (await known()).split('\n').map((l) => l.trim()).filter(isSha)).slice(0, 500);
     const refs: string[] = [];
     for (const sha of wanted) {
       // Already on a remote: GitHub has it and so does the other side's clone.

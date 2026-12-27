@@ -66,6 +66,8 @@ export type MirrorCommand =
   /** F11: the files of a listed workspace with a turn running; null, with why, when they cannot be sent. */
   | { cmd: 'files'; workspaceId: string; files: MirrorFilesSet | null; why?: string }
   | { cmd: 'have'; chatId: string }
+  /** F11: the Mac's session was replaced by the cloud's: drop the copy, so the whole of it is taken again. */
+  | { cmd: 'reset-session'; chatId: string }
   /** Replace the stored messages from `from` on with `messages`. */
   | { cmd: 'record'; chatId: string; fields: Record<string, unknown>; from: number; messages: ThreadMessage[] }
   /** An append to one session file (`data`: base64). */

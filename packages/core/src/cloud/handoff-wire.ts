@@ -15,10 +15,20 @@ export type HandoffChat = {
   /** The mirrored chat record's fields and messages (`mirror/chat-record.ts`). */
   record: { fields: Record<string, unknown>; messages: unknown[] } | null;
   session: HandoffSession | null;
+  /** Coming back: the messages still waiting in the cloud's queue. */
+  queued?: string[];
+  /** Coming back: how its last turn there ended. */
+  last?: 'running' | 'done' | 'failed' | 'stopped' | 'killed';
 };
 
 /** `again`: for a workspace used before, whose own files and chats these replace. */
 export type HandoffPackage = { v: 1; files: MirrorFilesSet | null; chats: HandoffChat[]; again?: boolean };
+
+/**
+ * The same coming back. `from`: the Mac's snapshot the cloud started from, the
+ * base both sides hold. `lost`: why there is nothing to bring back.
+ */
+export type HandbackPackage = HandoffPackage & { from: string | null; lost?: string };
 
 /** Characters of the package in one frame: doubled at worst by JSON escaping, and still under the channel's 1 MiB. */
 export const HANDOFF_PART_CHARS = 400_000;

@@ -1,6 +1,8 @@
 import type { AppMessage } from '../channel.js';
+import type { HandbackCommand } from '../handback-wire.js';
 import { LEAD_TIMES, type LeadCommand } from '../lead/wire.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { handleHandback } from './host-handback.js';
 import { HostLead, type LeadFile } from './host-lead.js';
 import { hostTakeover } from './host-takeover.js';
 
@@ -44,13 +46,14 @@ export function startLeadClock(host: CloudHost): void {
   timer.unref?.();
 }
 
-export function handleLeadOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
+export function handleLeadOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void | Promise<void> {
   // Only the owner Mac leads anything.
   if (row.client !== host.state.owner) {
     host.audit('op-refused', { op: message.type, client: row.client, reason: 'only the owner Mac leads a workspace' });
     host.reply(channel, { type: 'error', op: message.type, message: 'only the owner Mac leads a workspace' });
     return;
   }
+  if (message.type !== 'lead-beat' && message.type !== 'lead-stopped') return handleHandback(host, channel, message as unknown as HandbackCommand);
   const rows = leadOf(host).hear(message as unknown as LeadCommand);
   if (!rows) return host.reply(channel, { type: 'error', op: message.type, message: 'bad lead message' });
   host.reply(channel, { type: 'lead-state', rid: String(message.rid ?? '').slice(0, 128), workspaces: rows });

@@ -19,6 +19,8 @@ export type LeadTimes = {
   beatMs: number;
   /** A failure to reach the host this soon after a launch or a wake does not count (`reach.ts`). */
   settleMs?: number;
+  /** Work the cloud leads comes back once the Mac has been heard this long (30 s). */
+  returnAfterMs?: number;
 };
 
 export const LEAD_TIMES: LeadTimes = {

@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { isSafeRelativePath } from '../../mirror/append-only.js';
 import { applyIncoming } from '../../mirror/apply.js';
 import { receiveCommits, receiveSnapshot } from '../../mirror/bundle.js';
+import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { mgit } from '../../mirror/git.js';
 import { inspectCheckout } from '../../mirror/inspect.js';
 import { sessionAcceptOptions } from '../../mirror/session-accept.js';
@@ -27,8 +28,11 @@ export type ApplyJob = {
   again?: boolean;
 };
 
-/** `sessions`: the ids installed. One left out makes its chat go on from its history. */
-export type ApplyAnswer = { ok: boolean; error?: string; sessions: string[] };
+/**
+ * `sessions`: the ids installed. One left out makes its chat go on from its
+ * history; `refused` says which records did that, for the host's audit log.
+ */
+export type ApplyAnswer = { ok: boolean; error?: string; sessions: string[]; refused?: { event: string; data: Record<string, string | number | boolean> }[] };
 
 async function applyFiles(job: ApplyJob, files: MirrorFilesSet, tmp: string): Promise<string | null> {
   const co = await inspectCheckout(job.checkoutDir);
@@ -39,7 +43,12 @@ async function applyFiles(job: ApplyJob, files: MirrorFilesSet, tmp: string): Pr
     // Nothing of an earlier round is a base for this one, and nothing of it is lost: it stays in this checkout's stash.
     rmSync(storePath, { recursive: true, force: true });
     const who = ['-c', 'user.name=Sideboard', '-c', 'user.email=sideboard@localhost', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
-    await mgit({ gitDir: '' }, [...who, 'stash', 'push', '-q', '--include-untracked', '-m', 'sideboard: here before your Mac handed this over again'], { cwd: job.checkoutDir, reject: false });
+    const run = (args: string[]) => mgit({ gitDir: '' }, [...who, ...args], { cwd: job.checkoutDir, reject: false });
+    // A merge left unfinished there (kept for the person) stashes only once its files are staged, markers and all.
+    if ((await run(['ls-files', '-u'])).stdout.trim()) await run(['add', '-A']);
+    await run(['stash', 'push', '-q', '--include-untracked', '-m', 'sideboard: here before your Mac handed this over again']);
+    // The operation itself is set aside, not finished: its work is in the stash.
+    for (const op of ['merge', 'rebase', 'cherry-pick', 'revert']) await run([op, '--quit']);
   }
   if (files.commits) {
     const commits = join(tmp, 'commits.bundle');
@@ -63,7 +72,7 @@ async function applyFiles(job: ApplyJob, files: MirrorFilesSet, tmp: string): Pr
 }
 
 /** Whether the whole session is now where the CLI resumes it from. */
-async function installSession(job: ApplyJob, session: HandoffSession, staging: string): Promise<boolean> {
+async function installSession(job: ApplyJob, session: HandoffSession, staging: string, audit: AuditFn): Promise<boolean> {
   const { harness, sessionId } = session;
   const files: { path: string; size: number }[] = [];
   for (const file of session.files) {
@@ -77,7 +86,7 @@ async function installSession(job: ApplyJob, session: HandoffSession, staging: s
   mkdirSync(root, { recursive: true, mode: 0o700 });
   // The Mac's copy replaces one an earlier round left here.
   if (job.again) for (const file of files) rmSync(join(root, file.path), { force: true });
-  const pushed = await pushSession({ root: staging, files }, root, sessionAcceptOptions(harness, sessionId));
+  const pushed = await pushSession({ root: staging, files }, root, sessionAcceptOptions(harness, sessionId, refusalAudit(audit)));
   return pushed.refused.length === 0 && pushed.conflicts.length === 0;
 }
 
@@ -88,10 +97,12 @@ export async function applyHandoff(job: ApplyJob): Promise<ApplyAnswer> {
     const error = job.files ? await applyFiles(job, job.files, tmp) : null;
     if (error) return { ok: false, error: error.slice(0, 500), sessions: [] };
     const sessions: string[] = [];
+    const refused: NonNullable<ApplyAnswer['refused']> = [];
+    const audit: AuditFn = (event, data) => void refused.push({ event, data: data as Record<string, string | number | boolean> });
     for (const [i, session] of job.sessions.entries()) {
-      if (await installSession(job, session, join(tmp, `s${i}`)).catch(() => false)) sessions.push(session.sessionId);
+      if (await installSession(job, session, join(tmp, `s${i}`), audit).catch(() => false)) sessions.push(session.sessionId);
     }
-    return { ok: true, sessions };
+    return { ok: true, sessions, ...(refused.length ? { refused: refused.slice(0, 20) } : {}) };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

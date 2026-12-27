@@ -9,9 +9,9 @@ import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process
 import { LeadNotes, leadViews } from './lead-views.js';
 import { Reach } from './reach.js';
 import { recoverFence } from './recover.js';
-import type { LeadTurns, LeadView, MacLeadDeps } from './mac-lead-types.js';
+import { leadCommand, type Armed, type LeadTurns, type LeadView, type MacLeadDeps } from './mac-lead-types.js';
 import type { Watchdog } from './watchdog-client.js';
-import { LEAD_TIMES, type LeadCommand, type LeadRow, type LeadStopReason, type LeadTimes } from './wire.js';
+import { LEAD_TIMES, type LeadRow, type LeadStopReason, type LeadTimes } from './wire.js';
 
 /**
  * The owner Mac's side of who leads (docs/system/self-hosted-cloud.md §25.3,
@@ -27,11 +27,11 @@ import { LEAD_TIMES, type LeadCommand, type LeadRow, type LeadStopReason, type L
 
 export type { LeadTurns, LeadView, MacLeadDeps };
 
-type Armed = Map<string, { id: string; epoch: number; path: string }>;
 
 const QUIT_WAIT_MS = 3000;
 /** A host from before F11 refuses every beat: ask it again this much later, not every 15 s. */
 const OLD_HOST_MS = 3_600_000;
+const RETURN_AFTER_MS = 30_000;
 
 export class MacLead {
   private readonly boot = randomBytes(12).toString('hex');
@@ -221,18 +221,6 @@ export class MacLead {
     }
   }
 
-  private command(claims: Claim[], armed: Armed, seq: number): { boot: string; seq: number; rid: string; workspaces: LeadCommand['workspaces'] } {
-    return {
-      boot: this.boot,
-      seq,
-      rid: `${this.boot}-${seq}`,
-      workspaces: claims.map((c) => {
-        const held = armed.get(fenceKey(c.path));
-        return { id: c.id, running: c.stays ? [] : c.running.map((t) => t.id), ...(held ? { armed: held.epoch } : {}) };
-      }),
-    };
-  }
-
   /** One beat, and what its answer changes. */
   async beat(): Promise<void> {
     if (this.beating || this.stopping || this.asleep || this.now().mono < this.quietUntil) return;
@@ -252,7 +240,7 @@ export class MacLead {
       const armed = this.armable(claims, fence);
       this.unanswered.set(seq, armed);
       this.armWatchdog(fence); // before the host can hear of it
-      const reply = await this.deps.request({ type: 'lead-beat', ...this.command(claims, armed, seq) });
+      const reply = await this.deps.request({ type: 'lead-beat', ...leadCommand(this.boot, claims, armed, seq) });
       if (this.stopping || seq <= this.staleThrough) return;
       if (reply === 'held') {
         this.unanswered.delete(seq);
@@ -310,6 +298,20 @@ export class MacLead {
     this.armWatchdog(readFence(dir));
     if (unheld) this.deps.turns.adopt();
     this.deps.changed?.();
+    // Heard again for long enough: what the cloud leads comes back (between its turns, not within one).
+    if (this.reach.heardFor() >= (this.times.returnAfterMs ?? RETURN_AFTER_MS)) for (const entry of Object.values(readFence(dir).workspaces)) void this.bringBack(entry.path, false);
+  }
+
+  private bringBack(path: string, now: boolean): Promise<void> | undefined {
+    const entry = readFence(this.deps.dir()).workspaces[fenceKey(path)];
+    const row = entry && this.rows.get(entry.id);
+    if (row?.leader !== 'cloud' || (entry!.state !== 'cloud' && entry!.state !== 'kept')) return undefined;
+    return this.deps.handback?.offer({ path, workspaceId: entry!.id, epoch: row.epoch, kept: entry!.state === 'kept', since: entry!.since ?? null, cut: entry!.threads ?? [], ...(now ? { now } : {}) });
+  }
+
+  /** "Move here now": the cloud's turns are stopped, and the work comes back without waiting. */
+  async takeBack(path: string): Promise<void> {
+    await this.bringBack(path, true);
   }
 
   private running(path: string): Thread[] {
@@ -360,6 +362,8 @@ export class MacLead {
     }
     if (!entry || entry.state === 'armed') return paused !== undefined;
     updateFence((file) => void delete file.workspaces[key], this.deps.dir());
+    // Back from the cloud: a return whose answer was lost finishes now, and what it queued goes on.
+    void this.deps.handback?.settle(path).then(() => this.deps.turns.adopt());
     return true;
   }
 
@@ -408,7 +412,7 @@ export class MacLead {
     const seq = ++this.seq;
     this.staleThrough = seq;
     await Promise.race([
-      this.deps.request({ type: 'lead-stopped', reason, ...this.command(claims, armed, seq) }).catch(() => undefined),
+      this.deps.request({ type: 'lead-stopped', reason, ...leadCommand(this.boot, claims, armed, seq) }).catch(() => undefined),
       new Promise((resolve) => setTimeout(resolve, QUIT_WAIT_MS).unref?.()),
     ]);
   }
@@ -472,7 +476,8 @@ export class MacLead {
   keep(path: string): boolean {
     const key = fenceKey(path);
     const entry = readFence(this.deps.dir()).workspaces[key];
-    if (!entry || entry.state === 'cloud') return false;
+    // The cloud leads: only once a return has failed, so the checkout is never left with nobody on it.
+    if (!entry || (entry.state === 'cloud' && !this.deps.handback?.stuck(path))) return false;
     updateFence((file) => void (file.workspaces[key] && (file.workspaces[key]!.state = 'kept')), this.deps.dir());
     this.watchdog?.send({ t: 'keep', key });
     this.deps.turns.adopt();
@@ -482,7 +487,7 @@ export class MacLead {
 
   /** What is not simply running here, for the chat's banner and Needs you. */
   views(): LeadView[] {
-    return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes, this.starting);
+    return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes, this.deps.handback, this.starting);
   }
 
   stop(): void {

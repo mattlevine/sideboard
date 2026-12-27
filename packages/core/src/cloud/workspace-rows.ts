@@ -46,6 +46,8 @@ export type CloudRow = {
   asks: Record<string, CloudAskView>;
   /** The cloud host turned this workspace away: the two are on different stack protocols. */
   upgrade?: boolean;
+  /** F11: a copy of a Mac workspace kept in the cloud to finish what stopped there. */
+  kept?: boolean;
   /** By chat id. The chat is not among `chats`: the workspace never had it. */
   unsent?: Record<string, CloudUnsent>;
   /** C5: notes this workspace's turns left for the Mac. */
@@ -63,6 +65,7 @@ export type CloudDigestFact = {
   fact: 'turn completed' | 'turn failed' | 'turn stopped' | 'archived' | 'waits on the person' | 'started by an assistant' | 'sent you a note';
   /** With a note only: what a cloud agent wrote with `notify_orchestrator`. Untrusted text. */
   noteId?: string; chatId?: string; note?: string;
+  // `chatId` is on turn and question facts too: whose worker it is decides who is woken (lead-wake.ts).
 };
 
 const DOC_KINDS = new Set(['artifact', 'schema']);
@@ -160,6 +163,8 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (chatId && typeof b.startedBy === 'string') chatFor(row, chatId).startedBy ??= readAskedBy(b.startedBy);
       if (typeof b.setup === 'string') row.setup = str(b.setup, 40);
       if (typeof b.upgrade === 'boolean') row.upgrade = b.upgrade;
+      if (b.kept === true) row.kept = true;
+      else if (b.kept === false) delete row.kept;
       if (b.archiving === true && row.lifecycle === 'live') row.lifecycle = 'archiving';
       applyUnsent(row, b.unsent);
       return chatId ? applyShown(chatFor(row, chatId), b, e.id, workspaceId) : null;
@@ -179,7 +184,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       // Only a workspace that honours Plan mode says whether it is on.
       if (typeof b.planMode === 'boolean') c.planMode = b.planMode;
       const fact = state === 'done' ? 'turn completed' : state === 'failed' ? 'turn failed' : state === 'stopped' || state === 'killed' ? 'turn stopped' : null;
-      return fact ? { id: e.id, workspaceId, fact } : null;
+      return fact ? { id: e.id, workspaceId, fact, chatId } : null;
     }
     case 'archived':
       if (chatId) {
@@ -206,7 +211,7 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (!askId) return null;
       const content = readTurnAsk(b.content);
       row.asks[askId] = { askId, chatId, header: str(b.header, 200), options: Array.isArray(b.options) ? (b.options as unknown[]).map((o) => str(o, 100)).slice(0, 8) : [], ...(content ? { content } : {}), resolvedBy: null, answer: null, at: e.at, resolvedAt: null };
-      return { id: e.id, workspaceId, fact: 'waits on the person' };
+      return { id: e.id, workspaceId, fact: 'waits on the person', ...(chatId ? { chatId } : {}) };
     }
     case 'ask-resolved': {
       const askId = str(b.askId, 64);

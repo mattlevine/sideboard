@@ -294,6 +294,15 @@ describe('C9: merging the sources', () => {
     expect(rowsOf(mergePhoneList({ ...base, live: null, mirror: { rows }, cloud, places })).map((w) => w.id)).toEqual(['w1']);
   });
 
+  it('lists a cloud copy kept to finish what stopped there, though its chats are the Mac’s (F11)', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: 'Stopped' }];
+    const places = { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [{ id: 'a', title: 'a', preview: 'Tap to open', running: false, updatedAt: 1 }], kept: true } };
+    const rows = [mirrorRow('w1', ['a'])];
+    const listed = rowsOf(mergePhoneList({ ...base, live: null, mirror: { rows }, cloud, places }));
+    expect(listed.map((w) => w.id)).toEqual(['w1', 'ws1']);
+    expect(listed[1]).toMatchObject({ cloud: 'ws1', where: 'Your cloud · kept to finish what stopped there · Stopped', chats: [expect.objectContaining({ id: 'a' })] });
+  });
+
   it('gives two Macs with the same path rows of their own, each with its Mac’s name', () => {
     expect(listWorkspaceId('mac-a', '/Users/sam/app', '/Users/sam/app')).not.toBe(listWorkspaceId('mac-b', '/Users/sam/app', '/Users/sam/app'));
     const merged = mergePhoneList({ ...base, live: live('other', 'z'), mirror: { rows: [mirrorRow('w1', ['a'], { mac: 'Laptop' })] } });

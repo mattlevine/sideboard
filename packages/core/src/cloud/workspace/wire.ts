@@ -77,7 +77,8 @@ import type { CloudHarnessId } from '../harnesses.js';
  *
  * 9 (F11, §25.3): a workspace that takes over from the Mac is booted with
  * `handoff`, and applies the files and chats the host sends before any turn.
- * An older workspace would start a turn on the branch's last push.
+ * An older workspace would start a turn on the branch's last push. It gives
+ * them back on `handback`, which an older one would not answer.
  */
 export const STACK_PROTOCOL = 9;
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
@@ -209,6 +210,8 @@ export type HostToWorkspace =
   | { type: 'op'; op: Record<string, unknown> }
   /** F11: one part of a takeover's files and chats (handoff-wire.ts). The last is answered with a `reply` to `id`. */
   | { type: 'handoff'; id: string; takeover: string; part: number; parts: number; data: string }
+  /** F11: the work going back to the Mac (handback.ts), answered with a `reply` to `id` (handback-wire.ts `HandbackAnswer`). */
+  | { type: 'handback'; id: string; step: 'build' | 'part' | 'done'; stop?: boolean; package?: string; part?: number }
   | { type: 'op-status'; id: string; ops: { opId: string; owner: string }[] }
   /** Ask for events the host never journaled (it crashed between commit and journal). */
   | { type: 'replay'; wgen: string; afterSeq: number }
