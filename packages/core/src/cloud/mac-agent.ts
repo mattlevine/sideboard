@@ -26,6 +26,7 @@ import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-p
 import { answerMcpAsk, McpAskWatcher, openCloudCards, type CloudMcpAsk, type CloudNotice } from './client/mcp-asks.js';
 import { macSignIns } from './mac-sign-in.js';
 import { macCloudDocs } from './mac-docs.js';
+import { oneAtATime } from './one-at-a-time.js';
 
 /**
  * The desktop's client role for the cloud host (docs/system/self-hosted-cloud.md
@@ -165,13 +166,14 @@ export class MacCloudAgent {
       try {
         const notYet = this.error === 'cloud host not found' && !readMacCloudState(this.dir).ownerBound && Date.now() - this.startedAt >= NOT_FOUND_RETRY_MS;
         if (this.fingerprint() === this.seen && !notYet) {
-          // A handshake that timed out across a host restart: try again while the host is online (no new host-online will come).
-          if (this.client && !this.client.role && this.client.hostOnline && this.error) void this.reconnect();
+          // No new host-online will come for a handshake that timed out across a host restart, or for a socket that closed.
+          if (this.client && !this.client.role && ((this.client.hostOnline && this.error) || this.client.isClosed())) void this.reconnect(true);
           return;
         }
       } catch {
         return;
       }
+      this.reconnect.drop(); // a queued pass was for this client: run on the next, still connecting, it would dial twice
       this.client?.close();
       this.client = null;
       this.mismatch = false;
@@ -237,7 +239,6 @@ export class MacCloudAgent {
   private following: Promise<void> | null = null; // the relay forgot this device (a phone Lock): the Sprites half, once
   private followForgotten = () => void (this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac).then((t) => void (t && ((this.error = t), this.changed()))).finally(() => (this.following = null)));
 
-  private reconnecting = false;
   private rowsTimer: ReturnType<typeof setInterval> | null = null;
 
   private rowsBusy = false;
@@ -279,10 +280,10 @@ export class MacCloudAgent {
     return done.view === 'applied' ? { ok: true } : { ok: false, reason: done.reason ?? done.view };
   }
 
-  private async reconnect(): Promise<void> {
+  /** A host that restarts while this is still reading sends no other notice: it gets its own pass after. */
+  private reconnect = oneAtATime(async () => {
     const client = this.client;
-    if (!client || client.role || this.reconnecting || this.mismatch) return;
-    this.reconnecting = true;
+    if (!client || client.role || this.mismatch) return;
     try {
       const state = readMacCloudState(this.dir);
       if (state.ownerBound) {
@@ -298,10 +299,9 @@ export class MacCloudAgent {
       this.error = err instanceof Error ? err.message : String(err);
       if (this.error === 'cloud host not found' && readMacCloudState(this.dir).ownerBound) this.followForgotten();
     } finally {
-      this.reconnecting = false;
       this.changed();
     }
-  }
+  });
 
   stop(): void {
     this.asks.stop();
