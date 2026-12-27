@@ -50,11 +50,13 @@ async function eventually(check: () => Promise<boolean> | boolean, label: string
 }
 
 /**
- * The words to look for start past the first 60 characters: those become the
- * chat's title, which is kept in the clear as every chat's title is.
+ * The words to look for are past the first line, which the phone makes the
+ * chat's and the workspace's title (kept as every title is), and within the
+ * first 60 characters, which a chat sent to with no title takes as its auto
+ * title (kept sealed, §26.1).
  */
-const SECRET = 'Look at this when you get a moment, and keep the next line between us.\nCanary-first-message-9a4';
-const TITLE = SECRET.slice(0, 60);
+const SECRET = 'Look at this\nCanary-first-message-9a4';
+const TITLE = 'Look at this';
 
 /** Every file under `dir` that holds the canary as written. */
 function holding(dir: string): string[] {
@@ -354,6 +356,8 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn');
     await eventually(async () => (await p.see()).length === 0, 'cleared');
     expect(held()).toEqual([]);
+    // Sent again with no title, so the chat took the message's opening as its title.
+    expect(stack!.host.workspace!.rows().find((r) => r.workspaceId === workspaceId)?.chats[chatId]?.title).toBe(SECRET);
     expect(holding(stack!.dataDir)).toEqual([]);
   });
 
