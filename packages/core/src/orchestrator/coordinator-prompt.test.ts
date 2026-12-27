@@ -68,6 +68,11 @@ describe('coordinator-prompt', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('Typical flow');
     expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/\b(MUST|CRITICAL|IMPORTANT|ALWAYS|NEVER)\b/);
     expect(count(COORDINATOR_TOOL_PLAYBOOK, 'loop wait_for_turn while stillRunning')).toBe(1);
+    // A manager ends its turn and is woken; the loop is only for a reply posted to Slack or the cloud.
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('After dispatching, end your turn: a worker that finishes, fails, or asks wakes you.');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Use wait_for_turn only for a short wait whose result your next step needs.');
+    const loopLine = COORDINATOR_TOOL_PLAYBOOK.split('\n').find((l) => l.includes('loop wait_for_turn while stillRunning'));
+    expect(loopLine).toMatch(/Slack or cloud reply[^.]*sends nothing later[^.]*there, loop wait_for_turn while stillRunning/);
   });
 
   it('keeps the dispatch, brief, claim-check, and review-loop intent', () => {

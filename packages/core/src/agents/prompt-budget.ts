@@ -75,10 +75,12 @@ import { formatTurnMeter } from './turn-meter.js';
  * 2026-12-24: the checker judges only the Done-when items, names each miss's item,
  * and reports what the diff and captures cannot show as unchecked.
  * coordinator.agents-md raised 2026-12-27: a top-level orchestrator is a manager
- * that hands workstreams to sub-orchestrators and single changes to workspaces.
+ * that hands workstreams to sub-orchestrators and single changes to workspaces,
+ * and ends its turn after dispatching (a worker's turn end wakes it) instead of
+ * looping wait_for_turn; the loop stays for a Slack or cloud reply.
  */
 export const PROMPT_WORD_BUDGETS = {
-  'coordinator.agents-md': 794,
+  'coordinator.agents-md': 820,
   'coordinator.system-prompt': 39,
   'coordinator.turn-reminder': 38,
   'lead.turn-block': 489,
