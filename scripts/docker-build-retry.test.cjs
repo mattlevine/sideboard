@@ -16,7 +16,7 @@ const rateLimited =
   'failed to copy: httpReadSeeker: failed open: 429 Too Many Requests\ntoomanyrequests: Data limit exceeded';
 
 /** Run the script with a fake `docker` that fails `failures` times, printing `output`. */
-function run({ failures, output, attempts = 3 }) {
+function run({ failures, output, attempts = 3, mirror = '', dockerfile = 'Dockerfile' }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-docker-retry-'));
   try {
     fs.writeFileSync(path.join(dir, 'output'), `${output}\n`);
@@ -30,13 +30,14 @@ exit 17
 `,
       { mode: 0o755 },
     );
-    const result = spawnSync('bash', [script, '-f', 'Dockerfile', '.'], {
+    const result = spawnSync('bash', [script, '-f', dockerfile, '.'], {
       encoding: 'utf8',
       env: {
         ...process.env,
         PATH: `${dir}${path.delimiter}${process.env.PATH}`,
         DOCKER_BUILD_ATTEMPTS: String(attempts),
         DOCKER_BUILD_RETRY_DELAY: '0',
+        DOCKER_BUILD_MIRROR: mirror,
       },
     });
     const calls = fs.readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n');
@@ -65,6 +66,18 @@ describe('docker-build-retry', () => {
     assert.equal(r.status, 17);
     assert.equal(r.calls.length, 3);
     assert.match(r.stderr, /still failed after 3 attempts/);
+  });
+
+  it('takes the pinned base image from the mirror on every second try, by the same digest', () => {
+    const dockerfile = path.join(__dirname, '..', 'apps', 'cloud-host', 'Dockerfile');
+    const ref = fs.readFileSync(dockerfile, 'utf8').match(/^FROM (public\.ecr\.aws\/\S+)/m)[1];
+    assert.match(ref, /@sha256:[0-9a-f]{64}$/);
+    const override = `--build-context ${ref}=docker-image://mirror.example/library/${ref.split('/library/')[1]}`;
+    const r = run({ failures: 3, output: rateLimited, attempts: 4, mirror: 'mirror.example/library', dockerfile });
+    assert.equal(r.status, 0);
+    // Both stages use the one image, so it is overridden once.
+    const [first, second] = [`build -f ${dockerfile} .`, `build ${override} -f ${dockerfile} .`];
+    assert.deepEqual(r.calls, [first, second, first, second]);
   });
 
   it('fails a build error at once, even with the base image named in the log', () => {

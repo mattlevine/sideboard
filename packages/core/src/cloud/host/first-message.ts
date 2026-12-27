@@ -8,13 +8,16 @@ import { mirrorState } from './host-mirror-ops.js';
  * A new chat's first message, handed to the host with its create
  * (docs/system/self-hosted-cloud.md §25.7, C11), so a phone that is closed
  * before the create returns does not leave it unsent. The host keeps it,
- * sealed with the mirror, until the workspace takes it. It goes as the very
+ * sealed with the mirror, until the workspace takes it, the chat or workspace
+ * is archived, or Lock. It goes as the very
  * operation the phone sends itself (same id, same payload, same device), so
  * the workspace takes it once, whichever arrives first.
  *
  * One not taken before its receipt would expire is never sent. It is kept as
  * a notice on the workspace's row, for the chat and Needs you on every device,
- * until the person sends it again or dismisses it.
+ * until the person sends it again or dismisses it. Its words stay in the
+ * sealed file: the journal is told ids only, and devices get the words on the
+ * host's rows (§26.1).
  */
 
 const FILE = 'first-messages';
@@ -79,7 +82,7 @@ export function sweepFirstMessages(host: CloudHost, journal: Journal): void {
     if (held.lost || !expired(host, held)) continue;
     write(host, { ...read(host), [workspaceId]: { ...held, lost: true } });
     host.audit('first-message-expired', { workspace: workspaceId });
-    journal(workspaceId, { unsent: notice(held) });
+    journal(workspaceId, { unsent: { chatId: held.chatId, opId: held.opId, startedBy: held.askedBy, at: held.at } });
   }
 }
 
@@ -90,8 +93,8 @@ export function lostFirstMessages(host: CloudHost): Record<string, CloudUnsent> 
 }
 
 /**
- * The chat got a message, or the person dismissed the notice: nothing is kept
- * or told any more. `chatId`: only if it is that chat's.
+ * The chat got a message, it or its workspace was archived, or the person
+ * dismissed the notice: nothing is kept or told any more. `chatId`: only if it is that chat's.
  */
 export function dropFirstMessage(host: CloudHost, workspaceId: string, journal: Journal, chatId?: string): void {
   if (host.locked) return;
