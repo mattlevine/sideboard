@@ -299,7 +299,7 @@ export function registerOrgTools(server: McpServer, deps: OrgToolDeps): void {
 
   server.tool(
     'create_orchestrator',
-    `Create a sub-orchestrator that owns one workstream and wakes you when it errors or asks. Use only when the user explicitly asks for one or for a separate workstream. Caps: ${MAX_ORCHESTRATOR_DEPTH + 1} levels, ${MAX_ORCHESTRATORS_PER_ROOT} live orchestrators.`,
+    `Create a sub-orchestrator that owns one multi-step workstream (an audit, a rotation, a migration, an incident track, a multi-PR feature) and wakes you when it errors or asks, so you stay free for new work. A single change goes to a workspace instead. Give it a prompt with goal, why, and done when; it cannot drive workspaces you already own, so hand it a workstream of its own. Caps: ${MAX_ORCHESTRATOR_DEPTH + 1} levels, ${MAX_ORCHESTRATORS_PER_ROOT} live orchestrators.`,
     {
       goal: z.string().describe('Standing goal, repeated every turn.'),
       title: z.string().optional().describe('Short name'),

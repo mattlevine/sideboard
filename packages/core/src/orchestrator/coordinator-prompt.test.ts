@@ -68,6 +68,11 @@ describe('coordinator-prompt', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).not.toContain('Typical flow');
     expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/\b(MUST|CRITICAL|IMPORTANT|ALWAYS|NEVER)\b/);
     expect(count(COORDINATOR_TOOL_PLAYBOOK, 'loop wait_for_turn while stillRunning')).toBe(1);
+    // A manager ends its turn and is woken; the loop is only for a reply posted to Slack or the cloud.
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('After dispatching, end your turn: a worker that finishes, fails, or asks wakes you.');
+    expect(COORDINATOR_TOOL_PLAYBOOK).toContain('Use wait_for_turn only for a short wait whose result your next step needs.');
+    const loopLine = COORDINATOR_TOOL_PLAYBOOK.split('\n').find((l) => l.includes('loop wait_for_turn while stillRunning'));
+    expect(loopLine).toMatch(/Slack or cloud reply[^.]*sends nothing later[^.]*there, loop wait_for_turn while stillRunning/);
   });
 
   it('keeps the dispatch, brief, claim-check, and review-loop intent', () => {
@@ -127,8 +132,29 @@ describe('coordinator-prompt', () => {
     expect(COORDINATOR_TOOL_PLAYBOOK).toContain('start from list_org');
     // send_to_chat owns the steer rule, and names ownedBy and note_orchestrator.
     expect(byTool.send_to_chat).toMatch(/ownedBy[^.]*note_orchestrator/);
-    // create_orchestrator's description says when to use it.
-    expect(byTool.create_orchestrator).toMatch(/only when the user explicitly asks/);
+    // create_orchestrator's description says when to use it, in the playbook's terms.
+    expect(byTool.create_orchestrator).toMatch(/multi-step workstream[^.]*multi-PR feature/);
+    expect(byTool.create_orchestrator).toMatch(/single change goes to a workspace/);
+    expect(byTool.create_orchestrator).toMatch(/goal, why, and done when/);
+    expect(byTool.create_orchestrator).toMatch(/cannot drive workspaces you already own/);
+    expect(byTool.create_orchestrator).not.toMatch(/only when the user explicitly asks/);
+    expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/Triage, status, reading, and answers you do yourself/);
+  });
+
+  it('makes a top-level orchestrator a manager that delegates, not a worker', () => {
+    const line = COORDINATOR_TOOL_PLAYBOOK.split('\n').find((l) => l.startsWith('A top-level orchestrator is a manager'));
+    expect(count(COORDINATOR_TOOL_PLAYBOOK, 'manager, not a worker')).toBe(1);
+    expect(line).toMatch(/stay free for the next issue/);
+    expect(line).toMatch(/A single change goes to a workspace;/);
+    expect(line).toMatch(/multi-step workstream \(an audit, a rotation, a migration, an incident track, a multi-PR feature\) goes to a sub-orchestrator \(create_orchestrator\)/);
+    expect(line).toMatch(/brief it can act on alone: goal, why, done when/);
+    expect(line).toMatch(/Delegate anything over a few minutes of tool calls/);
+    expect(line).toMatch(/cannot drive workspaces you already own/);
+    expect(COORDINATOR_TOOL_PLAYBOOK).toMatch(/Triage, decisions, merges, the plan, and status you keep/);
+    // It sits in Fleet, with no new section.
+    const lines = COORDINATOR_TOOL_PLAYBOOK.split('\n');
+    expect(lines.indexOf(line!)).toBeGreaterThan(lines.indexOf('## Fleet'));
+    expect(lines.indexOf(line!)).toBeLessThan(lines.indexOf('## Getting work done'));
     expect(COORDINATOR_TOOL_PLAYBOOK).not.toMatch(/Chief of Staff/);
   });
 
