@@ -344,11 +344,15 @@ describe('ensureConnectedBrightsyTeamTokens when Brightsy is slow or down', () =
     const { ensureConnectedBrightsyTeamTokens, disconnectBrightsyTeam } =
       await import('./connected-teams.js');
 
-    const turn = ensureConnectedBrightsyTeamTokens({ fetchImpl: answerAfter(4_000) });
+    // Every grant arrives at 20s, well after b is disconnected at 5s.
+    const fetchImpl = answerAfter(20_000);
+    const turn = ensureConnectedBrightsyTeamTokens({ fetchImpl });
     await vi.advanceTimersByTimeAsync(5_000);
     await disconnectBrightsyTeam('b');
+    expect(stored()).toEqual(['a:stale', 'c:stale']);
     await vi.runAllTimersAsync();
     await turn;
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(stored()).toEqual(['a:fresh', 'c:fresh']);
   });
 });
