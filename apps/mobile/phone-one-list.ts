@@ -189,10 +189,14 @@ export function mergePhoneList<P extends ListProject>(input: {
  * message for it still waits for the Mac.
  */
 export function phoneLeadRef(ref: PhoneChatRef, view: { mirror: { rows: MirrorRow[] }; workspaces: PhoneCloudWorkspace[]; places: Record<string, PhoneCloudPlace> }): PhoneChatRef {
-  const leader = view.mirror.rows.find((r) => r.chats.some((c) => c.chatId === ref.chatId))?.leader;
-  if (leader === 'cloud' && ref.kind === 'mac') {
-    const there = view.workspaces.find((w) => view.places[w.id]?.chatIds.includes(ref.chatId));
-    return there ? { kind: 'cloud', workspaceId: there.id, chatId: ref.chatId, title: ref.title } : ref;
+  const row = view.mirror.rows.find((r) => r.chats.some((c) => c.chatId === ref.chatId));
+  // A copy kept to finish what stopped there is its own place: what is opened in it stays in it.
+  if (!row || (ref.kind === 'cloud' && view.places[ref.workspaceId]?.kept)) return ref;
+  if (row.leader === 'cloud') {
+    // Only the workspace that leads it, never an older copy that also has the chat.
+    const there = row.target && view.places[row.target]?.chatIds.includes(ref.chatId) ? row.target : null;
+    if (ref.kind === 'cloud' && ref.workspaceId === there) return ref;
+    return there ? { kind: 'cloud', workspaceId: there, chatId: ref.chatId, title: ref.title } : ref.kind === 'mac' ? ref : { kind: 'mac', chatId: ref.chatId, title: ref.title };
   }
-  return leader === 'mac' && ref.kind === 'cloud' ? { kind: 'mac', chatId: ref.chatId, title: ref.title } : ref;
+  return ref.kind === 'cloud' ? { kind: 'mac', chatId: ref.chatId, title: ref.title } : ref;
 }

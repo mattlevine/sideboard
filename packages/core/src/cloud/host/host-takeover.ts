@@ -191,6 +191,12 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
     host.machines.update(target, { returned: undefined, kept: undefined, takenOver: true });
   }
   progress?.made(target);
+  // One copy leads it: any other of this Mac workspace takes no new work, so nothing is sent to an old one.
+  for (const other of host.machines.all()) {
+    if (other.takenFrom !== hashName(workspaceId) || other.workspaceId === target || other.returned || other.state === 'archived') continue;
+    if (other.kept) attached.workspaces.journalRow(other.workspaceId, { kept: false });
+    host.machines.update(other.workspaceId, { returned: host.now(), kept: undefined });
+  }
 
   // A workspace runs one harness, so the chats of the other stay in the mirror.
   const files = mirror.filesSet(workspaceId);

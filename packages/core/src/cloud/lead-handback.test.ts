@@ -399,6 +399,10 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     git(t.cloud, 'commit', '-q', '-am', 'feature');
     expect(() => git(t.cloud, 'merge', 'side')).toThrow();
 
+    // An older copy of the same Mac workspace, as another harness would have left.
+    const old = { ...stack.host.machines.byWorkspace(t.target)!, workspaceId: 'ws_0ldc0pyaaaa', machineId: 'm-old', harness: 'codex', kept: undefined };
+    stack.host.machines.upsert(old);
+
     // The Mac drops again: the same copy takes it, with the stopped merge set aside.
     updateThread(t.chat.id, { status: 'running' });
     await t.env.pass();
@@ -406,8 +410,13 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     t.lead.tick(6 * 60_000, true);
     await until(() => t.lead.record(t.workspaceId)?.continued === true, 60_000, 'the second takeover');
     expect(t.lead.record(t.workspaceId)!.target).toBe(t.target);
-    expect(stack.host.machines.all()).toHaveLength(1);
     expect(stack.host.machines.byWorkspace(t.target)!.kept).toBeUndefined();
+    // Only the copy that leads takes work: the older one is refused, so nothing is sent there.
+    expect(stack.host.machines.byWorkspace('ws_0ldc0pyaaaa')!.returned).toEqual(expect.any(Number));
+    const op = { opId: 'old-send', kind: 'send', target: 'workspace:ws_0ldc0pyaaaa', principal: 'phone', payload: { chatId: t.chat.id, title: 'Fix it', text: 'more' } };
+    expect(await t.pool.workspaces.forward('ws_0ldc0pyaaaa', { ...op, fp: opFingerprint(op), createdAt: Date.now() }, { wake: false })).toMatchObject({ state: 'refused' });
+    const rows = (await t.mac.request({ type: 'mirror-list', rid: 'r', offset: 0 } as never, ['mirror-list-page'], 10_000)) as unknown as { rows: { id: string; leader: string; target?: string }[] };
+    expect(rows.rows.find((r) => r.id === t.workspaceId)).toMatchObject({ leader: 'cloud', target: t.target });
     expect(existsSync(join(t.cloud, '.git', 'MERGE_HEAD'))).toBe(false);
     expect(git(t.cloud, 'stash', 'list')).toContain('here before your Mac handed this over again');
     await until(() => t.pool.workspaces.rows[t.target]?.kept === undefined, 10_000, 'no longer kept');
