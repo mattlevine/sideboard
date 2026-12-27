@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.400] - 2026-12-27
+
+### Security
+
+- **Update to this version: app cards and artifacts can no longer act for you unasked.** Links an artifact or app card asks to open now ask first, a card that wants to send a message asks first and the message is labeled as the card's, a card's context is marked as the card's data, and the card's CSP and the phone's card webview navigation are locked down (#725, #730, #732, #733, #734, #738).
+- **The cloud journal keeps private text out.** What a cloud turn asks, notes for the Mac, approval cards, an undelivered first message and a chat's auto title no longer land in the cloud host's journal (#726, #740, #749, #752).
+- **The vault key is never replaced after a failed Keychain read.** Sideboard launches with an unreadable vault instead of making a new key over it (#751).
+
+### Added
+
+Cloud workspaces are still early and run in your own Fly account. Redeploy an existing cloud host to get the new behavior. The phone parts come with the next iOS build.
+
+- **A running cloud turn in the Mac's chat.** Show it, send to it and Stop it (#741).
+- **Start a new cloud chat from the phone with the Mac off** (#743).
+- **Cloud turn questions in the phone's Needs you** (#739).
+- **Cloud Claude runs on your subscription sign-in, and cloud Codex on your ChatGPT sign-in** (#736, #737).
+- **Connected MCP servers are shared with the cloud by default** (#735).
+- **Artifacts, forms and orchestrator notes work in cloud chats** (#721).
+- **The cloud takes over a silent Mac's running work, and hands it back.** The Mac fences itself when it goes quiet, the cloud host records who leads, the cloud carries on the running work, and the work comes back to the Mac when it returns. Cloud workers wake their Lead, env files come back, and the phone follows the lead (#742, #744, #745, #746).
+- **Orchestrators manage instead of work.** An orchestrator delegates workstreams to sub-orchestrators, and sub-orchestrators start collapsed in the org chart (#755, #756).
+
+### Fixed
+
+- **Restoring an archived workspace keeps this Mac's held files** (#729).
+- **The cloud connection reconnects again when the host restarts during a reconnect** (#748).
+- **A hung token refresh no longer fails a Brightsy turn** (#750).
+- **`.context/` is ignored in every worktree**, and Sideboard no longer sets `extensions.worktreeConfig` (#728).
+
 ## [0.1.399] - 2026-12-25
 
 ### Security
