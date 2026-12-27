@@ -1,5 +1,6 @@
 import type { Thread } from '../../types/thread.js';
-import type { MirroredWorkspace } from './eligibility.js';
+import type { Claim, MirroredWorkspace } from './eligibility.js';
+import { fenceKey } from './fence-file.js';
 import type { Stamp } from './fence.js';
 import type { MacHandback } from './mac-handback.js';
 import type { ProcessOps } from './process-tree.js';
@@ -60,4 +61,22 @@ export type LeadView = {
   release?: boolean;
   /** Nothing has come back until they are. */
   pending?: boolean;
+  /** Paused: the cloud has the lead and has not started it yet. If it gives it back, it goes on here. */
+  starting?: boolean;
 };
+
+/** What the beat says it fences, by checkout: the number each is armed on. */
+export type Armed = Map<string, { id: string; epoch: number; path: string }>;
+
+/** A beat, or the word that this Mac stopped: each listed workspace, its running chats, and the number it is armed on. */
+export function leadCommand(boot: string, claims: Claim[], armed: Armed, seq: number): { boot: string; seq: number; rid: string; workspaces: LeadCommand['workspaces'] } {
+  return {
+    boot,
+    seq,
+    rid: `${boot}-${seq}`,
+    workspaces: claims.map((c) => {
+      const held = armed.get(fenceKey(c.path));
+      return { id: c.id, running: c.stays ? [] : c.running.map((t) => t.id), ...(held ? { armed: held.epoch } : {}) };
+    }),
+  };
+}
