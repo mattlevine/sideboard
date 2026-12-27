@@ -65,15 +65,17 @@ export class LeadNotes {
   }
 }
 
-export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes): LeadView[] {
+/** `starting`: paused checkouts the cloud leads and has not started yet. */
+export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes, starting: ReadonlySet<string> = new Set()): LeadView[] {
   const file = readFence(dir);
   const paused = pausedNow(dir);
   const views = Object.entries(file.workspaces).flatMap(([key, e]): LeadView[] => {
     if (e.state === 'armed' && !paused[key]) return [];
     const state = e.state === 'armed' ? 'paused' : e.state;
-    const at = state === 'cloud' ? (e.since ?? null) : state === 'paused' && file.answeredAt ? file.answeredAt + takeoverAfterMs : null;
+    const begun = state === 'paused' && starting.has(key);
+    const at = state === 'cloud' ? (e.since ?? null) : state === 'paused' && !begun && file.answeredAt ? file.answeredAt + takeoverAfterMs : null;
     const why = state === 'cloud' || state === 'paused' ? notes.why(key) : undefined;
-    return [{ path: e.path, state, at, ...(why ? { why } : {}) }];
+    return [{ path: e.path, state, at, ...(why ? { why } : {}), ...(begun ? { starting: true } : {}) }];
   });
   return [...views, ...notes.others(new Set(views.map((v) => fenceKey(v.path))))];
 }

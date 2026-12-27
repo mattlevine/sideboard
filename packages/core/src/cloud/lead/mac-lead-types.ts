@@ -50,4 +50,6 @@ export type LeadView = {
   why?: string;
   /** `why` is what stopped a takeover that was tried. */
   failed?: boolean;
+  /** Paused: the cloud has the lead and has not started it yet. If it gives it back, it goes on here. */
+  starting?: boolean;
 };

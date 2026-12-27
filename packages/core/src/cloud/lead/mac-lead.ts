@@ -51,6 +51,8 @@ export class MacLead {
   /** When each chat's turn began, by this Mac's clock. */
   private readonly began = new Map<string, number>();
   private readonly notes = new LeadNotes(() => this.now().wall);
+  /** Paused checkouts the cloud leads and has not started: they stay fenced here until it does, or gives them back. */
+  private readonly starting = new Set<string>();
   private readonly roots = new Map<string, ProcRef & { path: string }>();
   private beating = false;
   private lastBeat = 0;
@@ -132,6 +134,11 @@ export class MacLead {
       const row = this.rows.get(c.id);
       const key = fenceKey(c.path);
       const state = fence.workspaces[key]?.state;
+      // Paused while the cloud starts it: still fenced, on the number it was paused under.
+      if (this.starting.has(key) && state === 'armed') {
+        out.set(key, { id: c.id, epoch: fence.workspaces[key]!.epoch, path: c.path });
+        continue;
+      }
       if (c.stays || !row?.armable || row.leader !== 'mac' || state === 'kept' || state === 'cloud') continue;
       // Not while the cloud holds only an earlier turn's files.
       if (!this.filesCurrent(c.id, c.running)) continue;
@@ -324,6 +331,9 @@ export class MacLead {
   private cloudLeads(key: string, path: string, row: LeadRow, entry: FenceEntry | undefined): void {
     // Kept working here while cut off: both ran, and both histories are kept.
     if (entry?.state === 'kept') return;
+    // Not going there yet (a takeover still being tried): what is paused here waits, and goes on if the lead comes back.
+    if (entry?.state === 'armed' && !row.started && pausedNow(this.deps.dir())[key]) return void this.starting.add(key);
+    this.starting.delete(key);
     if (entry?.state !== 'cloud') {
       this.acked.delete(key);
       // Held first, so nothing starts between the stop and the record.
@@ -338,6 +348,7 @@ export class MacLead {
 
   /** The host says this Mac leads. True when something held may now start. */
   private macLeads(key: string, path: string, row: LeadRow, entry: FenceEntry | undefined): boolean {
+    this.starting.delete(key);
     const paused = pausedNow(this.deps.dir())[key];
     if (paused) {
       // The same number: nobody led it in between. Any other means the cloud had it, and may go on only if it ran nothing.
@@ -357,6 +368,7 @@ export class MacLead {
     const entries = Object.keys(readFence(dir).workspaces);
     this.acked = new Map();
     this.unanswered.clear();
+    this.starting.clear();
     this.rows.clear();
     this.notes.clear();
     if (entries.length === 0) return;
@@ -470,7 +482,7 @@ export class MacLead {
 
   /** What is not simply running here, for the chat's banner and Needs you. */
   views(): LeadView[] {
-    return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes);
+    return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes, this.starting);
   }
 
   stop(): void {

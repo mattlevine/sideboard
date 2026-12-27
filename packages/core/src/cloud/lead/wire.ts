@@ -67,6 +67,8 @@ export type LeadRow = {
   resume?: number;
   /** A takeover that could not happen, and the chats it was for. */
   failed?: { why: string; chats: string[] };
+  /** The cloud leads and has told its chats to go on, or may have. Until then a turn paused here waits: the lead may come back. */
+  started?: boolean;
 };
 
 export type LeadState = { type: 'lead-state'; rid: string; workspaces: LeadRow[] };
@@ -105,6 +107,7 @@ export function parseLeadState(value: unknown): LeadRow[] {
         ...(typeof r.why === 'string' ? { why: r.why.slice(0, 200) } : {}),
         ...(typeof r.since === 'number' ? { since: r.since } : {}),
         ...(isEpoch(r.resume) ? { resume: r.resume } : {}),
+        ...(r.started === true ? { started: true } : {}),
         ...(typeof r.failed?.why === 'string' && Array.isArray(r.failed.chats)
           ? { failed: { why: r.failed.why.slice(0, 300), chats: r.failed.chats.filter((c): c is string => typeof c === 'string' && CHAT.test(c)).slice(0, MAX_LEAD_CHATS) } }
           : {}),

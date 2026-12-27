@@ -175,6 +175,7 @@ export class MacMirror {
     const host = this.opts.host();
     if (!host || !settings.toldAt || settings.host !== host) {
       this.checkouts = [];
+      this.files.forget();
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
     }
@@ -186,6 +187,7 @@ export class MacMirror {
       const latest = readMirrorSettings(dir);
       if (latest.off) writeMirrorSettings(dir, { v: 1, keep: latest.keep });
       this.reset();
+      this.files.forget();
       writeEnvSent(dir, []);
       this.files.keep(new Set());
       this.progress = { chats: 0, syncedAt: null, error: null };
