@@ -18,7 +18,8 @@ import { readTurnAsk, type TurnAsk } from './turn-ask.js';
  *   ask's text. Each fact carries its source id, so a digest takes it once.
  */
 
-export type CloudChatView = { chatId: string; title?: string; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number; planMode?: boolean; startedBy?: AskedBy;
+/** `titleDue`: the journal said the chat has an auto title, whose words come with the host's row (§26.1). */
+export type CloudChatView = { chatId: string; title?: string; titleDue?: true; turn: { turnId: string; state: string } | null; archived: boolean; owner: string | null; queued: number; planMode?: boolean; startedBy?: AskedBy;
   /** What it presented and what it told its orchestrator, oldest first (cloud-docs.ts). */
   docs?: CloudRowDoc[]; notes?: CloudRowNote[] };
 /** `content`: what an open ask shows and what its answer signs (turn-ask.ts). `withdrawn`: taken back, never answered. */
@@ -143,7 +144,10 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
     case 'row':
       // A chat's auto title (its first message's opening) is not the workspace's title (S3b, §17.2), on the host or a client.
       if (typeof b.title === 'string' && b.autoTitle !== true) row.title = str(b.title);
-      if (chatId && typeof b.title === 'string') chatFor(row, chatId).title = str(b.title);
+      if (chatId && typeof b.title === 'string') {
+        chatFor(row, chatId).title = str(b.title);
+        delete chatFor(row, chatId).titleDue;
+      } else if (chatId && b.autoTitle === true && !chatFor(row, chatId).title) chatFor(row, chatId).titleDue = true;
       // A Stop took messages out of the queue.
       if (chatId && typeof b.queued === 'number') chatFor(row, chatId).queued = b.queued;
       if (typeof b.machine === 'string') row.machine = str(b.machine, 40);
