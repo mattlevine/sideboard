@@ -57,6 +57,14 @@ export function spriteFromRecord(r: Raw): Sprite {
   };
 }
 
+/** Whether a service record says it runs; undefined when it does not say. */
+function runningOf(v: Raw): boolean | undefined {
+  const running = (v.runtime as Raw | undefined)?.running;
+  if (typeof running === 'boolean') return running;
+  const status = (v.state as Raw | undefined)?.status;
+  return typeof status === 'string' ? status === 'running' : undefined;
+}
+
 function errorOf(status: number, text: string): SpritesApiError {
   let code = 'error';
   let message = text.slice(0, 300);
@@ -233,13 +241,38 @@ export class SpritesHttp implements SpritesApi {
     await this.call('PUT', this.sprite(name), body);
   }
 
+  /**
+   * The list has two shapes. With the version header (measured 2026-12-27) it is `{data: {<name>: definition}}`,
+   * and its entries no longer carry `runtime`, so what runs is read from each service's own record. Without the
+   * header it is an array of `{name, state: {status}}` with no description or endpoint: those come from the
+   * Sprite's record.
+   */
   async listServices(name: string): Promise<SpriteServiceInfo[]> {
-    const r = await this.json('GET', `${this.sprite(name)}/services`);
-    return Object.entries((r.data ?? {}) as Record<string, Raw>).map(([svc, v]) => {
-      const ep = v.endpoint as Raw | null | undefined;
-      const rt = (v.runtime ?? {}) as Raw;
-      return { name: svc, endpoint: ep && typeof ep.port === 'number' ? { port: ep.port, protocol: String(ep.protocol ?? '') } : null, running: rt.running === true, ...(typeof v.description === 'string' ? { description: v.description } : {}) };
-    });
+    const r: unknown = await this.json('GET', `${this.sprite(name)}/services`);
+    let entries: [string, Raw][];
+    if (Array.isArray(r)) {
+      const sprite = await this.json('GET', this.sprite(name));
+      const defs = ((sprite.services ?? (sprite.service_manifest as Raw | undefined)?.services) ?? {}) as Record<string, Raw>;
+      entries = (r as Raw[]).map((s) => [String(s.name), { ...defs[String(s.name)], ...s }]);
+    } else entries = Object.entries(((r as Raw).data ?? {}) as Record<string, Raw>);
+    return Promise.all(
+      entries.map(async ([svc, v]) => {
+        const ep = v.endpoint as Raw | null | undefined;
+        const running = runningOf(v) ?? runningOf(await this.serviceRecord(name, svc)) ?? false;
+        return { name: svc, endpoint: ep && typeof ep.port === 'number' ? { port: ep.port, protocol: String(ep.protocol ?? '') } : null, running, ...(typeof v.description === 'string' ? { description: v.description } : {}) };
+      }),
+    );
+  }
+
+  /** One service with its `runtime`; empty if it went away since the list. */
+  private async serviceRecord(name: string, service: string): Promise<Raw> {
+    try {
+      const r = await this.json('GET', `${this.sprite(name)}/services/${encodeURIComponent(service)}`);
+      return (r.data ?? r) as Raw;
+    } catch (err) {
+      if (err instanceof SpritesApiError && err.status === 404) return {};
+      throw err;
+    }
   }
 
   async putService(name: string, service: string, def: SpriteServiceDef): Promise<void> {

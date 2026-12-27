@@ -7,7 +7,7 @@ import type { Autonomy } from '../../types/thread.js';
 import { ADOPT_ENV, parseAdoptEnv, type AdoptEntry, type AdoptList, type RecoveryResult } from '../host/pool-adopt.js';
 import { readMacCloudState } from '../mac-state.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
-import { requireConfig, type CloudCliDeps } from './deploy.js';
+import { requireConfig, waitHostStarted, type CloudCliDeps } from './deploy.js';
 import { readVerifiedBundle } from './recover-evidence.js';
 import { saveProgress, type RecoveryProgress } from './recover-progress.js';
 
@@ -58,7 +58,7 @@ async function installAdoption(deps: CloudCliDeps, stack: string, add: AdoptEntr
   const machines = [...(prior?.machines ?? []).filter((m) => !add.some((a) => a.machineId === m.machineId)), ...add];
   const list: AdoptList = { result, bundleHash, machines, ...(pending ? { pending: true } : {}) };
   const v = await deps.fly.restartMachine(app, host.id, undefined, { [ADOPT_ENV]: JSON.stringify(list) });
-  await deps.fly.waitMachine(app, host.id, 'started', 120, v);
+  await waitHostStarted(deps, app, host.id, v);
 }
 
 export async function entryFor(fly: WorkspaceFlyApi, app: string, m: { id: string; metadata: Record<string, string> }, by: AdoptEntry['by']): Promise<{ entry: AdoptEntry; token: string }> {

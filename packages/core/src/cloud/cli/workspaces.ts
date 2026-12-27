@@ -4,7 +4,7 @@ import { readMacCloudState, updateMacCloudState } from '../mac-state.js';
 import { hostAppName, stackNetworkName } from '../fly/fly-api.js';
 import { workspacesAppName } from '../fly/fly-workspaces.js';
 import { idleStopMs, type StackConfig } from '../stack-config.js';
-import { hostMachine, type CloudCliDeps } from './deploy.js';
+import { hostMachine, waitHostStarted, type CloudCliDeps } from './deploy.js';
 
 /**
  * The workspaces app and its token (docs/system/self-hosted-cloud.md §2.4 T3,
@@ -125,7 +125,7 @@ async function install(deps: CloudCliDeps, config: StackConfig, token: string | 
   const machine = await hostMachine(deps, config);
   if (!machine) return;
   const v = await deps.fly.restartMachine(app, machine.id, version, { [WORKSPACES_ENV]: workspacesEnvValue(config, image) });
-  await deps.fly.waitMachine(app, machine.id, 'started', 120, v);
+  await waitHostStarted(deps, app, machine.id, v);
   if (version !== undefined) updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), secretsVersion: version, machineSecretsVersion: version } }), deps.dir);
 }
 
