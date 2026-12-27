@@ -6,6 +6,7 @@ import type { JournalEntry, JournalKind } from './host-journal.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
 import { fillNotes, forgetNotes, sealNote } from './host-notes.js';
+import { carriesAutoTitle, fillTitles, forgetTitles, sealTitle } from './host-titles.js';
 import type { HostWorkspaces } from './host-workspaces.js';
 
 /**
@@ -57,6 +58,7 @@ export function sealAsks(w: HostWorkspaces, workspaceId: string, kind: string, b
   const chatId = str(body.chatId, 64);
   if (kind === 'archived') filesOf(w).remove(chatId ? fileOf(workspaceId, chatId) : dirOf(workspaceId));
   if (kind === 'note') return sealNote(w, workspaceId, body);
+  if (kind === 'row') return sealTitle(w, workspaceId, body);
   if (kind !== 'ask' && kind !== 'ask-resolved') return body;
   const askId = str(body.askId, 64);
   const file = fileOf(workspaceId, chatId);
@@ -84,11 +86,11 @@ export function sealAsks(w: HostWorkspaces, workspaceId: string, kind: string, b
 
 const TEXT = ['header', 'options', 'content', 'answer'];
 const carriesText = (e: JournalEntry) =>
-  typeof e.body.workspace === 'string' && (((e.kind === 'ask' || e.kind === 'ask-resolved') && TEXT.some((k) => k in e.body)) || (e.kind === 'note' && Boolean(e.body.text)));
+  typeof e.body.workspace === 'string' && (((e.kind === 'ask' || e.kind === 'ask-resolved') && TEXT.some((k) => k in e.body)) || (e.kind === 'note' && Boolean(e.body.text)) || (e.kind === 'row' && carriesAutoTitle(e.body)));
 
 /**
  * Releases up to 0.1.399 journaled what a turn asked and the words of its notes
- * for the Mac. Once, at start: the text of open asks and of notes moves to the
+ * for the Mac, and releases before this a chat's auto title. Once, at start: the text of open asks and of notes moves to the
  * encrypted files, and none of it stays in the journal. The events are gone
  * through in order, so one answered or archived since keeps nothing.
  */
@@ -101,6 +103,7 @@ export function sealOldAsks(w: HostWorkspaces): void {
     if (e.kind === 'archived') {
       sealAsks(w, workspace, e.kind, body);
       forgetNotes(w, workspace, str(body.chatId, 64));
+      forgetTitles(w, workspace, str(body.chatId, 64));
     }
     return null;
   });
@@ -118,12 +121,14 @@ export function journalSealed(w: HostWorkspaces, workspaceId: string, kind: Jour
   if (kind !== 'archived') return;
   // Not in `sealAsks`: a lost machine's replacement keeps its notes for the Mac, which point at pushed commits.
   forgetNotes(w, workspaceId, str(body.chatId, 64));
+  forgetTitles(w, workspaceId, str(body.chatId, 64));
   if (!str(body.chatId, 64)) resolveWorkspaceCards(w.host, workspaceId);
 }
 
-/** The rows devices read: notes and open asks with their text again, and the answers still in memory. `rows` are copies. */
+/** The rows devices read: notes, auto titles and open asks with their text again, and the answers still in memory. `rows` are copies. */
 export function withSealedText(w: HostWorkspaces, rows: CloudRow[]): CloudRow[] {
   fillNotes(w, rows);
+  fillTitles(w, rows);
   const chats = new Map<string, Chat>();
   const chatAt = (file: string) => chats.get(file) ?? chats.set(file, kept(w, file)).get(file)!;
   for (const row of rows) {
