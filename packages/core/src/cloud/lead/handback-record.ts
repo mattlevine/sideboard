@@ -55,17 +55,6 @@ export function joinApplied(before: AppliedFiles | undefined, now: AppliedFiles)
   return { status: 'ok', held: union(before.held, now.held), gitState: before.gitState || now.gitState, conflicts: union(before.conflicts, now.conflicts) };
 }
 
-/** What waits to be queued, with texts already waiting said once. */
-export function joinQueued(before: ReturnedQueue[], now: ReturnedQueue[]): ReturnedQueue[] {
-  const out = new Map(before.map((q) => [q.chatId, [...q.texts]]));
-  for (const q of now) {
-    const texts = out.get(q.chatId) ?? [];
-    for (const t of q.texts) if (!texts.includes(t)) texts.push(t);
-    out.set(q.chatId, texts);
-  }
-  return [...out].map(([chatId, texts]) => ({ chatId, texts }));
-}
-
 export function joinRan(before: CloudRan[], now: CloudRan[]): CloudRan[] {
   const out = new Map(before.map((r) => [r.chatId, r]));
   for (const r of now) out.set(r.chatId, r);
