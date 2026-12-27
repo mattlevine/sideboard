@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { HARNESS_INSTALL_STEP } from '../harness-pins.js';
+import { AGENT_COMMAND } from '../workspace/wire.js';
 import { SPRITE_BOOT_DIR } from './boot-key.js';
 import type { SpritesApi } from './sprites-api.js';
 
@@ -66,8 +67,10 @@ NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node 2>/dev/null | sort 
 ${HARNESS_INSTALL_STEP}rm -rf /app && mkdir -p /app && tar -xzf "${bundle.path}" -C /app && chown -R root:root /app && chmod -R go-w /app
 test -f /app/dist/service.js && test -f /app/dist/sprites-supervisor.js && test -f /app/dist/rekey.js
 mkdir -p /work "${SPRITE_BOOT_DIR}" && chmod 0755 /work "${SPRITE_BOOT_DIR}"
-printf '%s\\n' 'Defaults:sideboard !use_pty, !lecture, env_reset' 'sideboard ALL=(agent) NOPASSWD: /usr/bin/setpriv --no-new-privs -- /usr/local/bin/node /app/dist/agent-exec.js' > /etc/sudoers.d/sideboard
+printf '%s\\n' 'Defaults:sideboard !use_pty, !lecture, env_reset' 'sideboard ALL=(agent) NOPASSWD: ${AGENT_COMMAND.join(' ')}' > /etc/sudoers.d/sideboard
 chmod 0440 /etc/sudoers.d/sideboard && visudo -cf /etc/sudoers.d/sideboard >/dev/null
+# The rule is used here once, as the workspace host uses it: a template whose agents cannot start fails the deploy, not the first turn.
+printf '%s\\n' '{"argv":["git","--version"],"env":{"PATH":"/usr/local/bin:/usr/bin:/bin"},"cwd":"/"}' | (cd / && setpriv --reuid=sideboard --regid=sideboard --clear-groups -- sudo -n -u agent -- ${AGENT_COMMAND.join(' ')}) >/dev/null || { echo "the workspace host cannot run commands as agent" >&2; exit 1; }
 printf '#!/bin/sh\\nexec /usr/local/bin/node /app/dist/rekey.js "$@"\\n' > /usr/local/bin/sideboard-rekey
 printf '#!/bin/sh\\nexport SPRITE_NAME="$(cat /proc/sys/kernel/hostname)"\\nexec /usr/local/bin/node --no-warnings /app/dist/sprites-supervisor.js\\n' > /usr/local/bin/sideboard-sprites-supervisor
 chown root:root /usr/local/bin/sideboard-rekey /usr/local/bin/sideboard-sprites-supervisor && chmod 0755 /usr/local/bin/sideboard-rekey /usr/local/bin/sideboard-sprites-supervisor

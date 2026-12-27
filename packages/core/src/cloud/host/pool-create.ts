@@ -124,6 +124,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       volumeId: null,
       createdAt: pool.now(),
       createOpId: opId,
+      image: pool.config.image,
       ...(kept ?? newMode(pool, spec)),
       ...(spec.takenOver ? { takenOver: true } : {}),
       ...(spec.takenFrom ? { takenFrom: spec.takenFrom } : {}),

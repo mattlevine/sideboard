@@ -173,6 +173,43 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     expect(git(cloud, 'status', '--porcelain')).toBe(git(t.checkout, 'status', '--porcelain'));
   });
 
+  // The second lid-close test: a workspace runs the code of the release it was made from, so a fix never reaches it.
+  it('makes a new workspace, not one from an earlier release, and keeps using one that holds kept work', async () => {
+    const t = await setup();
+    await t.env.pass();
+    let first = '';
+    await t.takeover.take(t.workspaceId(), t.record(), progress((id) => (first = id)));
+    await until(() => t.pool.hostFor(first)!.store.chat(t.chat.id)?.turns.some((turn) => turn.state === 'done') === true, 20_000, 'the cloud turn');
+    // Until the stop has ended: the row reads stopped a moment before, and a start would cross it.
+    const stopped = (id: string) => until(() => stack.host.store.audit().some((e) => e.event === 'machine-stopped' && e.data.workspace === id), 10_000, 'stopped');
+    t.takeover.release!(first);
+    await stopped(first);
+    expect(stack.host.machines.byWorkspace(first)!.image).toBe(t.pool.pool.config.image);
+
+    t.pool.pool.config.image = 'the-next-release';
+    let second = '';
+    await t.takeover.take(t.workspaceId(), { ...t.record(), epoch: 4 }, progress((id) => (second = id)));
+    expect(second).not.toBe(first);
+    expect(stack.host.machines.byWorkspace(second)!.image).toBe('the-next-release');
+
+    // Work kept for the person is only there, so it is still that one.
+    await until(() => t.pool.hostFor(second)!.store.chat(t.chat.id)?.turns.some((turn) => turn.state === 'done') === true, 20_000, 'the second cloud turn');
+    t.takeover.release!(second);
+    await stopped(second);
+    stack.host.machines.update(second, { kept: 1 });
+    t.pool.pool.config.image = 'a-third-release';
+    let third = '';
+    await t.takeover.take(t.workspaceId(), { ...t.record(), epoch: 6 }, progress((id) => (third = id)));
+    expect(third).toBe(second);
+  });
+
+  it('says the clone failed, and why, when the new workspace has no repository', async () => {
+    const t = await setup();
+    await t.env.pass();
+    rmSync(t.hub, { recursive: true, force: true });
+    await expect(t.takeover.take(t.workspaceId(), t.record(), progress())).rejects.toThrow(/the repository could not be cloned there: fatal: .*(not found|not appear|does not exist|Could not)/i);
+  });
+
   it('uses the workspace it made again once its work is back, and names what was not copied', async () => {
     const t = await setup();
     await t.env.pass();
