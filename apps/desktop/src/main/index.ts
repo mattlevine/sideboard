@@ -1343,13 +1343,18 @@ function registerIpc(): void {
       await ensureConnectedBrightsyTeamTokens();
       const cfg = loadBrightsyConfig();
       const session = await getBrightsySession();
-      if (!session.connected || !cfg.access_token || !cfg.account_id) {
+      const expired = Boolean(cfg.expires_at && cfg.expires_at <= Date.now());
+      if (!session.connected || !cfg.access_token || !cfg.account_id || expired) {
         return {
           endpoint: cfg.endpoint || session.endpoint || 'https://brightsy.ai',
           accessToken: null,
           accountId: null,
           accountSlug: null,
-          reason: session.reason || 'not logged in — run `brightsy login`',
+          reason:
+            session.reason ||
+            (expired
+              ? 'Brightsy sign-in expired and could not be refreshed — try again, or run `brightsy login`'
+              : 'not logged in — run `brightsy login`'),
         };
       }
       return {
