@@ -179,7 +179,7 @@ import {
   resolveRepoRoot, ensureWorkspace,
   run,
   runCloudConnect,
-  saveAppSettings,
+  saveAppSettingsFromUi,
   setHttpFetchImpl,
   bootstrapSystemCa,
   createGlobalChat,
@@ -970,20 +970,7 @@ function registerIpc(): void {
   });
   ipcMain.handle('getAppSettings', () => toPublicAppSettings(loadAppSettings()));
   ipcMain.handle('saveAppSettings', (_e, settings: AppSettings) => {
-    const current = loadAppSettings();
-    const saved = saveAppSettings({
-      ...settings,
-      environment: current.environment,
-      environmentOwners: current.environmentOwners,
-      accounts: settings.accounts ?? current.accounts,
-      integrations: {
-        ...current.integrations,
-        issueSource: settings.integrations?.issueSource ?? current.integrations.issueSource,
-        slackClientId: settings.integrations?.slackClientId ?? current.integrations.slackClientId,
-        slackListenEnabled:
-          settings.integrations?.slackListenEnabled ?? current.integrations.slackListenEnabled,
-      },
-    });
+    const saved = saveAppSettingsFromUi(settings);
     applySharedAppEnvironment(process.env, saved);
     syncComputerUseBridge({ accessibility: false, screen: false });
     return toPublicAppSettings(saved);

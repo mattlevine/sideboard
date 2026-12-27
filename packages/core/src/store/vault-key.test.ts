@@ -3,7 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appSettingsPath, loadAppSettings, saveAppSettings, updateIntegrationsSettings } from './app-settings.js';
+import {
+  appSettingsPath,
+  loadAppSettings,
+  saveAppSettings,
+  saveAppSettingsFromUi,
+  updateIntegrationsSettings,
+} from './app-settings.js';
 import { ensureRemoteHostCredentials } from './device-identity.js';
 import { loadSecretVault, secretVaultIssue, secretVaultPath } from './secret-vault.js';
 import {
@@ -176,6 +182,38 @@ describe('vault key: a wrong key degrades instead of overwriting', () => {
     setVaultKeychainForTests(chainOf(chain));
     saveAppSettings({ ...loaded, advanced: { ...loaded.advanced, theme: 'light' } });
     expect(readFileSync(secretVaultPath(), 'utf8')).toBe(before);
+    expect(loadAppSettings().integrations.githubPat).toBe('ghp_keep');
+  });
+
+  it('a Settings save over IPC keeps the mark: a vault restored on disk after the load is not overwritten', () => {
+    const key = randomBytes(32);
+    fakeKeychain({ key });
+    sealedVault(randomBytes(32), { githubPat: 'ghp_lost' }); // locked at load
+    const current = loadAppSettings();
+    expect(current.integrations.githubPat).toBeUndefined();
+    // The renderer's copy comes back through a structured clone (no symbols).
+    const fromUi = structuredClone(current);
+    fromUi.advanced = { ...fromUi.advanced, theme: 'dark' };
+    // secrets.json is restored on disk, readable with the Keychain key, before the save runs.
+    const restored = sealedVault(key, { githubPat: 'ghp_keep', environment: { A: '1' } });
+    saveAppSettingsFromUi(fromUi, current);
+    expect(readFileSync(secretVaultPath(), 'utf8')).toBe(restored);
+    expect(readFileSync(appSettingsPath(), 'utf8')).toContain('"dark"');
+    const after = loadAppSettings();
+    expect(after.integrations.githubPat).toBe('ghp_keep');
+    expect(after.environment).toEqual({ A: '1' });
+  });
+
+  it('a Settings save over IPC with a readable vault keeps its secrets and ignores secrets the form sends', () => {
+    const key = randomBytes(32);
+    fakeKeychain({ key });
+    sealedVault(key, { githubPat: 'ghp_keep' });
+    const current = loadAppSettings();
+    const fromUi = structuredClone(current);
+    fromUi.integrations = { ...fromUi.integrations, githubPat: 'ghp_from_renderer' };
+    fromUi.advanced = { ...fromUi.advanced, theme: 'light' };
+    const saved = saveAppSettingsFromUi(fromUi, current);
+    expect(saved.advanced.theme).toBe('light');
     expect(loadAppSettings().integrations.githubPat).toBe('ghp_keep');
   });
 

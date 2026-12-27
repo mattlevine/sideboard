@@ -1252,6 +1252,36 @@ export function saveAppSettings(settings: AppSettings): AppSettings {
   return normalized;
 }
 
+/**
+ * Save what the Settings form sent over IPC. The main process keeps what it
+ * owns: the secrets and the rest of `integrations` (but the three fields the
+ * form edits), the environment, and its owners, all from `current`. A
+ * structured clone drops the loaded-without-vault mark, so it is carried from
+ * `current` here: settings read while the vault was unreadable never write the
+ * vault, even if it opens again before this save reads it.
+ */
+export function saveAppSettingsFromUi(
+  settings: AppSettings,
+  current: AppSettings = loadAppSettings(),
+): AppSettings {
+  const next: MaybeVaultless = {
+    ...settings,
+    environment: current.environment,
+    environmentOwners: current.environmentOwners,
+    accounts: settings.accounts ?? current.accounts,
+    integrations: {
+      ...current.integrations,
+      issueSource: settings.integrations?.issueSource ?? current.integrations.issueSource,
+      slackClientId: settings.integrations?.slackClientId ?? current.integrations.slackClientId,
+      slackListenEnabled:
+        settings.integrations?.slackListenEnabled ?? current.integrations.slackListenEnabled,
+    },
+  };
+  if ((current as MaybeVaultless)[LOADED_WITHOUT_VAULT]) next[LOADED_WITHOUT_VAULT] = true;
+  else delete next[LOADED_WITHOUT_VAULT];
+  return saveAppSettings(next);
+}
+
 export function addManagedAccount(
   kind: ManagedAccountKind,
   label: string,
