@@ -166,13 +166,14 @@ export class MacCloudAgent {
       try {
         const notYet = this.error === 'cloud host not found' && !readMacCloudState(this.dir).ownerBound && Date.now() - this.startedAt >= NOT_FOUND_RETRY_MS;
         if (this.fingerprint() === this.seen && !notYet) {
-          // A handshake that timed out across a host restart: try again while the host is online (no new host-online will come).
-          if (this.client && !this.client.role && this.client.hostOnline && this.error) void this.reconnect(true);
+          // No new host-online will come for a handshake that timed out across a host restart, or for a socket that closed.
+          if (this.client && !this.client.role && ((this.client.hostOnline && this.error) || this.client.isClosed())) void this.reconnect(true);
           return;
         }
       } catch {
         return;
       }
+      this.reconnect.drop(); // a queued pass was for this client: run on the next, still connecting, it would dial twice
       this.client?.close();
       this.client = null;
       this.mismatch = false;
