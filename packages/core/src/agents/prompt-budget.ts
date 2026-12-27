@@ -74,9 +74,11 @@ import { formatTurnMeter } from './turn-meter.js';
  * and spend, and what is left under a plan's caps. completion-check.prompt raised
  * 2026-12-24: the checker judges only the Done-when items, names each miss's item,
  * and reports what the diff and captures cannot show as unchecked.
+ * coordinator.agents-md raised 2026-12-27: a top-level orchestrator is a manager
+ * that hands workstreams to sub-orchestrators and single changes to workspaces.
  */
 export const PROMPT_WORD_BUDGETS = {
-  'coordinator.agents-md': 696,
+  'coordinator.agents-md': 794,
   'coordinator.system-prompt': 39,
   'coordinator.turn-reminder': 38,
   'lead.turn-block': 489,
