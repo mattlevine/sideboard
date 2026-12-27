@@ -68,7 +68,8 @@ const PAST = { completed: 'completed', failed: 'failed', canceled: 'stopped' } a
 function noticeFor(fact: CloudDigestFact, row: CloudRow | undefined, device: string): { to: string; notice: WakeNotice } | null {
   const chat = fact.chatId ? row?.chats[fact.chatId] : undefined;
   if (!row || !chat || chat.archived || row.lifecycle !== 'live') return null;
-  const worker = cloudWorkerLead(chat.chatId, chat.owner, device);
+  // A chat in a workspace a Lead asked for reports to that Lead until someone adopts it.
+  const worker = cloudWorkerLead(chat.chatId, chat.owner ?? row.lead ?? null, device);
   if (!worker) return null;
   const { child, via } = worker;
   const childId = child?.id ?? `cloud:${fact.workspaceId}:${chat.chatId}`;

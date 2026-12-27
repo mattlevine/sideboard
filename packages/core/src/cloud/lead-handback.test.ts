@@ -250,6 +250,32 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     expect(t.back.cards()).toEqual({});
   });
 
+  it('keeps the env card through a lost answer, says when yours changed since, and holds what it cannot write', async () => {
+    const t = await takenOver((checkout) => writeFileSync(join(checkout, '.env'), `A=1\nGH_TOKEN=${TOKEN}\n`));
+    writeFileSync(join(t.cloud, '.env'), 'A=2\n');
+    writeFileSync(join(t.cloud, '.env.local'), 'B=made there\n');
+    const lost = t.lossy('reply');
+    await lost.offer(t.job);
+    expect(lost.cards()).toEqual({});
+    await lost.settle(t.checkout);
+    expect(Object.values(lost.cards())[0]).toMatchObject({ release: true, env: ['.env', '.env.local'] });
+
+    // After the work came back, the person edits .env, and a folder now sits where .env.local would go.
+    writeFileSync(join(t.checkout, '.env'), `A=3\nGH_TOKEN=${TOKEN}\n`);
+    mkdirSync(join(t.checkout, '.env.local'));
+    await lost.release(t.checkout);
+    expect(readFileSync(join(t.checkout, '.env'), 'utf8')).toBe(`A=2\nGH_TOKEN=${TOKEN}\n`);
+    const [card] = Object.values(lost.cards());
+    expect(card!.note).toContain('Your .env changed after the work came back');
+    expect(card!.note).toContain('.env.local (not a file here)');
+    expect(card).toMatchObject({ release: true, env: ['.env.local'], paths: ['.env.local'] });
+
+    rmSync(join(t.checkout, '.env.local'), { recursive: true });
+    await lost.release(t.checkout);
+    expect(readFileSync(join(t.checkout, '.env.local'), 'utf8')).toBe('B=made there\n');
+    expect(lost.cards()).toEqual({});
+  });
+
   it('holds what runs by itself on this Mac until the person releases it, or keeps their own', async () => {
     const t = await takenOver();
     writeFileSync(join(t.cloud, 'kept.txt'), 'one\ntwo\ncloud\n');

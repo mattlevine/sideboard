@@ -222,10 +222,11 @@ export class MacHandback {
     // Env files are written only on the person's yes: held before the cloud is told, and on the card the record keeps.
     const env = stageEnv(this.io.dir(), job.path, job.workspaceId, pkg.env ?? []);
     record.card = withEnv(cardFor(base, applied, pkg.lost), base, env);
+    if (pkg.envError) record.card = withNote(record.card, base, `Your cloud's env files could not be read (${pkg.envError}), so what changed in them stays in the cloud copy.`);
     writeReturn(this.io.dir(), key, record);
 
     // What can only be finished in the cloud keeps the cloud workspace open for it.
-    const keepCloud = applied.status === 'diverged' || applied.gitState;
+    const keepCloud = applied.status === 'diverged' || applied.gitState || Boolean(pkg.envError);
     const done = await this.ask({ type: 'lead-done', workspaceId: job.workspaceId, package: name, ...(keepCloud ? { keepCloud: true } : {}) } as HandbackCommand, 'lead-handback-done', TAKE_MS);
     if (done.ok !== true) return void this.waiting.set(key, 'something moved in your cloud meanwhile; trying again');
     await this.finish(key);
@@ -270,9 +271,12 @@ export class MacHandback {
         this.card(key, { ...card, note: 'Not released: a turn is running here.' });
         return this.io.changed();
       }
-      const refused = await releaseEnv(this.io.dir(), card.path, card.workspaceId);
-      unwritten = refused.length ? `Not written, yours were kept: ${refused.join(', ')}.` : '';
-      rest = withoutEnv(card, unwritten);
+      const got = await releaseEnv(this.io.dir(), card.path, card.workspaceId);
+      unwritten = [
+        got.changed.length ? `Your ${got.changed.join(', ')} changed after the work came back; the copy Release replaced is kept in ${got.aside}.` : '',
+        got.refused.length ? `Not written, yours were kept: ${got.refused.map((r) => `${r.path} (${r.why})`).join(', ')}. Release tries them again.` : '',
+      ].filter(Boolean).join(' ');
+      rest = withoutEnv(card, unwritten, got.refused.map((r) => r.path));
       this.card(key, rest);
     }
     if (rest?.release) await this.releaseFiles(key, rest, unwritten);
@@ -284,7 +288,7 @@ export class MacHandback {
     if (applied.status === 'wait') this.card(key, { ...card, note: `Not released: ${applied.why}` });
     else if (applied.status !== 'ok') this.card(key, { ...card, note: 'The two histories differ now, so these cannot be released. They are still in your cloud’s copy.', release: false });
     else if (applied.held.length) this.card(key, { ...card, paths: applied.held });
-    else this.card(key, unwritten ? { ...card, note: unwritten, paths: [], release: false } : null);
+    else this.card(key, unwritten ? { ...card, note: unwritten, paths: card.env ?? [], release: Boolean(card.env?.length) } : null);
   }
 
   /** The person has seen it, or keeps their own version. */
@@ -310,10 +314,16 @@ function withEnv(card: ReturnedCard | null, base: Pick<ReturnedCard, 'path' | 'w
   return { ...card, note: `${card.note} It also changed env files; Release writes those here.`, paths: [...card.paths, ...env], release: true, env, files: { note: card.note, release: card.release } };
 }
 
-/** Once the env files are written: what is left to look at. */
-function withoutEnv({ env, files, ...card }: ReturnedCard, unwritten: string): ReturnedCard | null {
-  const paths = card.paths.filter((p) => !env?.includes(p));
-  const note = [files?.note, unwritten].filter(Boolean).join(' ');
+/** A card, or a new one, that also says this. */
+function withNote(card: ReturnedCard | null, base: Pick<ReturnedCard, 'path' | 'workspaceId' | 'epoch' | 'kept' | 'since'>, note: string): ReturnedCard {
+  return card ? { ...card, note: `${card.note} ${note}` } : { ...base, note, paths: [], release: false, pending: false };
+}
+
+/** Once the env files are written: what is left to look at. `left`: env files still held, to try again. */
+function withoutEnv({ env, files, ...card }: ReturnedCard, said: string, left: string[]): ReturnedCard | null {
+  const paths = card.paths.filter((p) => !env?.includes(p) || left.includes(p));
+  const note = [files?.note, said].filter(Boolean).join(' ');
+  if (left.length) return { ...card, paths, release: true, note, env: left, ...(files ? { files } : {}) };
   return note ? { ...card, paths, release: files?.release === true, note } : null;
 }
 

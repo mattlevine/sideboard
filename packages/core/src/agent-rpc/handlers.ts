@@ -318,7 +318,8 @@ export function createAgentRpcDispatcher(): Record<string, AgentRpcHandler> {
     // §9.4: the Lead's create_workspace host:"cloud"; the desktop's cloud client does it, once a host is approved.
     'cloud.createWorkspace': (params) => {
       const { asker, ...spec } = asRecord(params);
-      return createWorkspaceInCloud(spec, { askedBy: askedByAgent(asker) });
+      const askedBy = askedByAgent(asker);
+      return createWorkspaceInCloud(spec, { askedBy, ...(askedBy === 'lead' ? { lead: String((asker as { lead?: unknown }).lead) } : {}) });
     },
     // S3b (§17.3): the Lead's adopt_chat, a compare-and-set on the cloud workspace host.
     'cloud.adoptChat': (params) => adoptCloudChat(params),

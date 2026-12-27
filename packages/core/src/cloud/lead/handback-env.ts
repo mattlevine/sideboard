@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { envPathProblem, filterEnvFile } from '../env-files/filter.js';
@@ -11,13 +12,30 @@ import { leadDir } from './fence-file.js';
  * own folder, outside every checkout, until then.
  */
 
-type Staged = Record<string, string>;
+/** The cloud's file, and a hash of this Mac's copy when it came back (null: there was none). */
+type Entry = { data: string; mine: string | null };
+type Staged = Record<string, Entry>;
+
+/** Why a file could not be written, for the card. */
+const WHY: Record<string, string> = {
+  'not-an-env-file': 'not an env file of this checkout',
+  'too-large': 'too large',
+  'not-a-file': 'not a file here',
+  'kept-yours': 'yours could not be read, so it was kept',
+  outside: 'outside this checkout',
+};
+
+export type EnvRelease = { refused: { path: string; why: string }[]; changed: string[]; aside: string };
 
 const file = (dir: string, workspaceId: string) => join(leadDir(dir), 'env', `${workspaceId.replace(/[^A-Za-z0-9_-]/g, '_')}.json`);
+const asideDir = (dir: string, workspaceId: string) => join(leadDir(dir), 'aside', 'env', workspaceId.replace(/[^A-Za-z0-9_-]/g, '_'));
+const hash = (bytes: Buffer | null) => (bytes ? createHash('sha256').update(bytes).digest('hex') : null);
 
 export function stagedEnv(dir: string, workspaceId: string): Staged {
   try {
-    return JSON.parse(readFileSync(file(dir, workspaceId), 'utf8')) as Staged;
+    const raw = JSON.parse(readFileSync(file(dir, workspaceId), 'utf8')) as Record<string, string | Entry>;
+    // Staged by a build before the hash was kept: nothing is known of this Mac's copy then.
+    return Object.fromEntries(Object.entries(raw).map(([path, e]) => [path, typeof e === 'string' ? { data: e, mine: null } : e]));
   } catch {
     return {};
   }
@@ -51,26 +69,33 @@ export function stageEnv(dir: string, checkout: string, workspaceId: string, fil
     if (mine && created) continue;
     // What went up was this file without the lines that stay here: still that, so nothing changed.
     if (mine && filterEnvFile(path, mine).content?.equals(Buffer.from(data, 'base64'))) delete staged[path];
-    else staged[path] = data;
+    else staged[path] = { data, mine: hash(mine) };
   }
   keep(dir, workspaceId, staged);
   return Object.keys(staged);
 }
 
-/** The person's yes: write them, this Mac's left-out lines kept. Returns what could not be written. */
-export async function releaseEnv(dir: string, checkout: string, workspaceId: string): Promise<string[]> {
-  const refused: string[] = [];
-  for (const [path, data] of Object.entries(stagedEnv(dir, workspaceId))) {
+/**
+ * The person's yes: write them, this Mac's left-out lines kept. What cannot be
+ * written stays held, with why; a copy of this Mac's that changed since the work
+ * came back is named, and kept aside like every one that is replaced.
+ */
+export async function releaseEnv(dir: string, checkout: string, workspaceId: string): Promise<EnvRelease> {
+  const out: EnvRelease = { refused: [], changed: [], aside: asideDir(dir, workspaceId) };
+  const staged = stagedEnv(dir, workspaceId);
+  for (const [path, entry] of Object.entries(staged)) {
     const mine = read(join(checkout, path));
+    if (hash(mine) !== entry.mine) out.changed.push(path);
     // Their copy as it was, in case the cloud's is not wanted after all.
     if (mine) {
-      const aside = join(leadDir(dir), 'aside', 'env', workspaceId.replace(/[^A-Za-z0-9_-]/g, '_'), path);
+      const aside = join(out.aside, path);
       mkdirSync(dirname(aside), { recursive: true, mode: 0o700 });
       writeFileSync(aside, mine, { mode: 0o600 });
     }
-    const wrote = await writeReturnedEnvFile(checkout, path, Buffer.from(data, 'base64')).catch(() => ({ ok: false }));
-    if (!wrote.ok) refused.push(path);
+    const wrote = await writeReturnedEnvFile(checkout, path, Buffer.from(entry.data, 'base64')).catch(() => ({ ok: false as const, why: 'unwritable' }));
+    if (wrote.ok) delete staged[path];
+    else out.refused.push({ path, why: WHY[wrote.why] ?? wrote.why });
   }
-  dropEnv(dir, workspaceId);
-  return refused;
+  keep(dir, workspaceId, staged);
+  return out;
 }

@@ -25,7 +25,7 @@ export type ExportJob = {
   delivered: Record<string, string>;
 };
 
-export type ExportAnswer = { ok: boolean; error?: string; files: MirrorFilesSet | null; sessions: HandoffSession[]; env?: ReturnedEnvFile[] };
+export type ExportAnswer = { ok: boolean; error?: string; files: MirrorFilesSet | null; sessions: HandoffSession[]; env?: ReturnedEnvFile[]; envError?: string };
 
 async function exportFiles(job: ExportJob, tmp: string): Promise<MirrorFilesSet> {
   const co = await inspectCheckout(job.checkoutDir);
@@ -61,7 +61,9 @@ export async function exportHandback(job: ExportJob): Promise<ExportAnswer> {
       const session = await exportSession(job, wanted).catch(() => null);
       if (session) sessions.push(session);
     }
-    return { ok: true, files, sessions, env: await exportEnv(job.checkoutDir, job.delivered).catch(() => []) };
+    // Env files that cannot be read are said, never left out quietly: what changed in them stays in the cloud copy.
+    const env = await exportEnv(job.checkoutDir, job.delivered).then((files) => ({ files }), (err: unknown) => ({ files: [], error: (err instanceof Error ? err.message : String(err)).slice(0, 200) }));
+    return { ok: true, files, sessions, env: env.files, ...('error' in env ? { envError: env.error } : {}) };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
