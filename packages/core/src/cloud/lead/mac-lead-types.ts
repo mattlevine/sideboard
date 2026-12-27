@@ -63,6 +63,8 @@ export type LeadView = {
   pending?: boolean;
   /** Paused: the cloud has the lead and has not started it yet. If it gives it back, it goes on here. */
   starting?: boolean;
+  /** The cloud leads and could not give it back: the person may keep working here, and both histories are kept. */
+  stuck?: boolean;
 };
 
 /** What the beat says it fences, by checkout: the number each is armed on. */

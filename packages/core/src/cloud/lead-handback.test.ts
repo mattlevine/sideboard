@@ -13,13 +13,14 @@ import { leadOf } from './host/host-lead-wiring.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { setCloudLeadSend } from './lead-wake.js';
 import { CONTINUE_PROMPT } from './host/host-takeover.js';
-import { MacHandback, type HandbackJob } from './lead/mac-handback.js';
+import { MacHandback, type HandbackIO, type HandbackJob } from './lead/mac-handback.js';
 import { handbackRequest } from './lead/mac-lead-wiring.js';
 import { opFingerprint } from './op-envelope.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { agentMessage, mirrorMac, userMessage } from './testing/mirror-mac.js';
 import { startPool } from './testing/pool-stack.js';
+import { monthStart } from './host/host-pool.js';
 
 /**
  * F11, the way back end to end (docs/system/self-hosted-cloud.md §25.3): the
@@ -99,7 +100,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     // What the Mac does when it hears the cloud leads: its turn ended.
     updateThread(chat.id, { status: 'stopped' });
     const running: string[] = [];
-    const back = new MacHandback({
+    const io: HandbackIO = {
       returned: (ids) => env.mirror.resend(ids),
       dir: () => env.settingsDir,
       request: handbackRequest(() => mac),
@@ -107,9 +108,22 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
       turnRunning: (path) => running.includes(path),
       audit: () => undefined,
       changed: () => undefined,
-    });
+    };
+    const back = new MacHandback(io);
     const job: HandbackJob = { path: checkout, workspaceId, epoch: 2, kept: false, since: Date.now(), cut: [chat.id] };
-    return { mac, env, checkout, chat, lead, pool, target, host, cloud, cloudSession, macSession, back, job, running, workspaceId };
+    /** The same Mac, whose word that it is done meets `lose`: what happens to it on the way. */
+    const lossy = (lose: 'reply' | 'request' | 'refused') =>
+      new MacHandback({
+        ...io,
+        request: async (command, types, ms) => {
+          if (command.type !== 'lead-done') return io.request(command, types, ms);
+          if (lose === 'request') throw new Error('this Mac dropped');
+          if (lose === 'refused') return { type: 'lead-handback-done', rid: command.rid, ok: false };
+          await io.request(command, types, ms);
+          throw new Error('lead-done timed out');
+        },
+      });
+    return { mac, env, checkout, chat, lead, pool, target, host, cloud, cloudSession, macSession, back, lossy, job, running, workspaceId };
   }
 
   it('brings the cloud’s commit, files, session and messages, and only then gives the Mac the lead', async () => {
@@ -265,7 +279,8 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     await t.back.offer(t.job);
     expect(git(t.checkout, 'rev-parse', 'HEAD')).toBe(before);
     expect(t.lead.leaderOf(t.workspaceId)).toBe('cloud');
-    expect(Object.values(t.back.cards())[0]).toMatchObject({ pending: true, release: true, paths: ['.envrc'] });
+    // The release brings the work back, and with it the chats this Mac cut off.
+    expect(Object.values(t.back.cards())[0]).toMatchObject({ pending: true, release: true, paths: ['.envrc'], cut: [t.chat.id] });
     // It cannot be dismissed: the commits are still on the other side.
     await t.back.dismiss(t.checkout);
     expect(Object.keys(t.back.cards())).toHaveLength(1);
@@ -284,5 +299,117 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     expect(t.back.why(t.checkout)).toBe('a turn is running here');
     expect(readFileSync(join(t.checkout, 'kept.txt'), 'utf8')).toBe('one\ntwo\n');
     expect(t.lead.leaderOf(t.workspaceId)).toBe('cloud');
+  });
+
+  it('queues, unparks and wakes nothing until the host has the lead back here, and does it once when its answer is lost', async () => {
+    const t = await takenOver();
+    const boss = t.env.chat(join(t.env.dir, 'lead'), { title: 'Lead', sourceType: 'orchestration', repoPath: GLOBAL_WORKSPACE_ID });
+    writeThread(boss);
+    updateThread(t.chat.id, { parentThreadId: boss.id });
+    const woke: string[] = [];
+    setCloudLeadSend(async (to) => void woke.push(to));
+    closers.push(() => setCloudLeadSend(null));
+    const send = (opId: string, text: string) => {
+      const op = { opId, kind: 'send', target: `workspace:${t.target}`, principal: 'phone', payload: { chatId: t.chat.id, title: 'Fix it', text } };
+      return t.pool.workspaces.forward(t.target, { ...op, fp: opFingerprint(op), createdAt: Date.now() }, { wake: true });
+    };
+    await send('held-turn', 'please hold');
+    await until(() => t.host.runningTurns() === 1, 20_000, 'a running cloud turn');
+    await send('after', 'and then this');
+    writeFileSync(join(t.cloud, 'kept.txt'), 'one\ntwo\nthree\n');
+
+    // The host gives the lead back, and its answer never arrives.
+    const lost = t.lossy('reply');
+    await lost.offer({ ...t.job, now: true });
+    expect(t.lead.leaderOf(t.workspaceId)).toBe('mac');
+    expect(readFileSync(join(t.checkout, 'kept.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    expect(readThread(t.chat.id)!.queue).toEqual([]);
+    expect(readThread(t.chat.id)!.status).not.toBe('queued');
+    expect(woke).toEqual([]);
+    expect(lost.why(t.checkout)).toContain('timed out');
+
+    // This Mac hears it leads again: the rest is done from the record.
+    await lost.settle(t.checkout);
+    expect(readThread(t.chat.id)).toMatchObject({ queue: ['and then this'], status: 'queued' });
+    expect(woke).toEqual([boss.id]);
+    expect(lost.why(t.checkout)).toBeUndefined();
+
+    // Asked again, the cloud no longer leads it: nothing is queued or woken twice.
+    await t.back.offer({ ...t.job, now: true });
+    await t.back.settle(t.checkout);
+    expect(readThread(t.chat.id)!.queue).toEqual(['and then this']);
+    expect(woke).toEqual([boss.id]);
+  });
+
+  it('merges a retried return from what it already brought, after a drop on the way', async () => {
+    const t = await takenOver();
+    writeFileSync(join(t.cloud, 'kept.txt'), 'one\ntwo\nthree\n');
+    await t.lossy('request').offer(t.job);
+    expect(readFileSync(join(t.checkout, 'kept.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    expect(t.lead.leaderOf(t.workspaceId)).toBe('cloud');
+
+    // The cloud goes on meanwhile: it takes a line back out and commits.
+    writeFileSync(join(t.cloud, 'kept.txt'), 'one\ntwo\n');
+    writeFileSync(join(t.cloud, 'later.txt'), 'later\n');
+    git(t.cloud, 'add', '.');
+    git(t.cloud, 'commit', '-q', '-m', 'later cloud work');
+    await t.back.offer(t.job);
+
+    expect(t.lead.leaderOf(t.workspaceId)).toBe('mac');
+    expect(readFileSync(join(t.checkout, 'kept.txt'), 'utf8')).toBe('one\ntwo\n');
+    expect(git(t.checkout, 'rev-parse', 'HEAD')).toBe(git(t.cloud, 'rev-parse', 'HEAD'));
+    expect(git(t.checkout, 'status', '--porcelain')).toBe('');
+    // No line both sides changed: nothing to look at.
+    expect(t.back.cards()).toEqual({});
+  });
+
+  it('says at once that the cloud workspace cannot start, and lets the person keep working here', async () => {
+    const t = await takenOver();
+    await t.pool.pool.stop(t.target, 'idle');
+    t.pool.pool.budgetStopped = monthStart(Date.now());
+    const started = Date.now();
+    await t.back.offer({ ...t.job, now: true });
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect(t.back.why(t.checkout)).toContain('budget');
+    expect(t.back.stuck(t.checkout)).toBe(true);
+    expect(t.lead.leaderOf(t.workspaceId)).toBe('cloud');
+  });
+
+  it('keeps a copy whose commits did not come back, marked kept, and the next takeover uses it again', async () => {
+    const t = await takenOver();
+    // Both committed: the cloud's commits come back on a branch, and its copy stays for the rest.
+    writeFileSync(join(t.cloud, 'there.txt'), 'cloud\n');
+    git(t.cloud, 'add', 'there.txt');
+    git(t.cloud, 'commit', '-q', '-m', 'cloud work');
+    git(t.checkout, 'commit', '-q', '-am', 'Mac work');
+
+    await t.back.offer(t.job);
+    expect(t.lead.leaderOf(t.workspaceId)).toBe('mac');
+    expect(Object.values(t.back.cards())[0]!.note).toContain('Both committed');
+    expect(stack.host.machines.byWorkspace(t.target)).toMatchObject({ kept: expect.any(Number) });
+    expect(stack.host.machines.byWorkspace(t.target)!.returned).toBeUndefined();
+    await until(() => t.pool.workspaces.rows[t.target]?.kept === true, 10_000, 'kept, on every device');
+
+    // The person starts finishing there and a merge stops on a conflict.
+    git(t.cloud, 'checkout', '-q', '-b', 'side');
+    writeFileSync(join(t.cloud, 'there.txt'), 'side\n');
+    git(t.cloud, 'commit', '-q', '-am', 'side');
+    git(t.cloud, 'checkout', '-q', 'feature');
+    writeFileSync(join(t.cloud, 'there.txt'), 'feature\n');
+    git(t.cloud, 'commit', '-q', '-am', 'feature');
+    expect(() => git(t.cloud, 'merge', 'side')).toThrow();
+
+    // The Mac drops again: the same copy takes it, with the stopped merge set aside.
+    updateThread(t.chat.id, { status: 'running' });
+    await t.env.pass();
+    t.lead.hear({ type: 'lead-beat', boot: 'b', seq: 2, workspaces: [{ id: t.workspaceId, running: [t.chat.id], armed: 3 }] });
+    t.lead.tick(6 * 60_000, true);
+    await until(() => t.lead.record(t.workspaceId)?.continued === true, 60_000, 'the second takeover');
+    expect(t.lead.record(t.workspaceId)!.target).toBe(t.target);
+    expect(stack.host.machines.all()).toHaveLength(1);
+    expect(stack.host.machines.byWorkspace(t.target)!.kept).toBeUndefined();
+    expect(existsSync(join(t.cloud, '.git', 'MERGE_HEAD'))).toBe(false);
+    expect(git(t.cloud, 'stash', 'list')).toContain('here before your Mac handed this over again');
+    await until(() => t.pool.workspaces.rows[t.target]?.kept === undefined, 10_000, 'no longer kept');
   });
 });

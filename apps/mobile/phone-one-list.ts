@@ -165,17 +165,19 @@ export function mergePhoneList<P extends ListProject>(input: {
   for (const workspace of input.cloud) {
     const place = input.places[workspace.id];
     const chats = place?.chatIds ?? [];
-    if (chats.length > 0 && chats.every((id) => listed.has(id))) continue;
+    // A copy kept to finish what stopped there is listed though its chats are the Mac's: it is where that is done.
+    if (!place?.kept && chats.length > 0 && chats.every((id) => listed.has(id))) continue;
     const repo = place?.repo?.toLowerCase() ?? '';
     const project =
       (repo ? (out.find((p) => p.repo?.toLowerCase() === repo) ?? byId.get(repos.get(repo) ?? '')) : undefined) ??
       byId.get(`repo:${repo}`) ??
       add({ id: `repo:${repo}`, name: cloudProjectName(place?.repo, out), path: '', ...(place?.repo ? { repo: place.repo } : {}), worktrees: [] });
-    const rows = (place?.chats ?? []).filter((c) => !listed.has(c.id)).map((c) => {
+    const rows = (place?.chats ?? []).filter((c) => place?.kept || !listed.has(c.id)).map((c) => {
       const at = new Date(c.updatedAt);
       return { id: c.id, title: c.title, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: connected && c.running ? 'running' : 'idle', preview: unsent.has(c.id) ? NOT_SENT : c.preview };
     });
-    project.worktrees.push({ id: workspace.id, cloud: workspace.id, label: workspace.title, where: `Your cloud · ${workspace.meta}${saved}`, readOnly: true, chats: rows });
+    const kept = place?.kept ? ' · kept to finish what stopped there' : '';
+    project.worktrees.push({ id: workspace.id, cloud: workspace.id, label: workspace.title, where: `Your cloud${kept} · ${workspace.meta}${saved}`, readOnly: true, chats: rows });
   }
 
   return out.sort((a, b) => a.name.localeCompare(b.name));

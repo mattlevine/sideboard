@@ -41,7 +41,8 @@ const noneStopped = (pid: number) => members(pid).length >= 3 && members(pid).ev
 /** `take`: the takeover itself, which may take its time (a retry, a slow machine). */
 async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: () => number | null; take?: () => Promise<void> } = {}) {
   const offers: Array<{ workspaceId: string; epoch: number; kept: boolean; now?: boolean }> = [];
-  const handback = { offer: async (job: (typeof offers)[number]) => void offers.push(job), cards: () => ({}), why: () => undefined } as unknown as MacHandback;
+  let stuck = false;
+  const handback = { offer: async (job: (typeof offers)[number]) => void offers.push(job), cards: () => ({}), why: () => undefined, stuck: () => stuck, settle: async () => undefined } as unknown as MacHandback;
   const dir = mkdtempSync(join(tmpdir(), 'mac-lead-'));
   const checkout = join(dir, 'checkout');
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -148,6 +149,7 @@ async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: ()
     /** The work reached the Mac: the host gives it the lead back. */
     handBack: () => leadOf(stack.host).handBack(WS, 2),
     taken,
+    stuck: (value: boolean) => void (stuck = value),
     stops,
     notes,
     entry,
@@ -199,6 +201,11 @@ describe('F11: losing the cloud and coming back', () => {
     t.lead.typed(t.checkout);
     expect(t.entry()?.state).toBe('cloud');
     expect(t.lead.keep(t.checkout)).toBe(false);
+    // Bringing it back failed: the person can take the checkout on here, and both histories are kept.
+    t.stuck(true);
+    expect(t.lead.keep(t.checkout)).toBe(true);
+    expect(t.entry()?.state).toBe('kept');
+    expect(leadHold(t.checkout, t.dir)).toBeNull();
   }, 60_000);
 
   it('pauses at once on sleep, and the cloud continues sooner', async () => {

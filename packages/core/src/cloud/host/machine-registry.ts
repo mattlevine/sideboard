@@ -43,6 +43,8 @@ export type WorkspaceRow = MachineRecord & {
   takenFrom?: string;
   /** F11: its work went back to the owner Mac (when): it takes nothing new, and may go when a slot is needed. */
   returned?: number;
+  /** F11: kept for the person to finish what stopped there, a merge or rebase or both sides' commits (when). It takes sends; the next takeover of the same Mac workspace uses it again. */
+  kept?: number;
   /** A revoke or Lock whose kill this machine has not said it ran (owed-kill.ts). */
   killOwed?: { id: string; reason: string; secrets: string[] } | null;
   /** S2d: archive requested; the hash of the chat record last served to a device (pool-archive.ts). */

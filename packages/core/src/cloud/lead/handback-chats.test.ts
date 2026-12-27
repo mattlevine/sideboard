@@ -22,7 +22,7 @@ describe('F11: a chat coming back from the cloud', () => {
     const record = exportChatRecord(readThread(chat.id)!);
     const goOn = { ...record.messages[0]!, id: 'cloud-1', text: 'go on', ts: '2026-01-01T00:01:00.000Z' };
 
-    const ran = await applyReturnedChats({
+    const { ran } = await applyReturnedChats({
       path: join(dir, 'w'),
       chats: [{ chatId: chat.id, title: 'Fix it', record: { fields: record.fields, messages: [...record.messages, goOn] }, session: null, queued: [], last: 'failed' }],
       kept: false,
