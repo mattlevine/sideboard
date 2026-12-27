@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BRIGHTSY_AUTH_BACKOFF_MS,
-  BRIGHTSY_AUTH_TIMEOUT_MS,
+  BRIGHTSY_AUTH_RETRY_WAIT_MS,
+  BRIGHTSY_AUTH_WAIT_MS,
   BRIGHTSY_OAUTH_CLIENT_ID,
   BRIGHTSY_OAUTH_REDIRECT,
+  BRIGHTSY_TOKEN_TIMEOUT_MS,
   brightsyAccessTokenNeedsRefresh,
   ensureBrightsyLocalConfigFresh,
   ensureBrightsyOAuthClientId,
@@ -237,23 +239,115 @@ describe('when the Brightsy auth endpoint is down', () => {
       fetchImpl: fetchImpl as typeof fetch,
     });
 
-  it('gives up on a fetch that never resolves, then fails fast until the back-off ends', async () => {
+  /** A token endpoint that answers `r2` after `ms`. */
+  const answerAfter = (ms: number) =>
+    vi.fn(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                ok: true,
+                json: async () => ({
+                  access_token: 'late',
+                  refresh_token: 'r2',
+                  expires_in: 3600,
+                }),
+              }),
+            ms,
+          ),
+        ),
+    );
+
+  it('stops waiting, abandons much later, then backs off and waits less', async () => {
     const fetchImpl = vi.fn(
       (_url: string, _init: RequestInit) => new Promise<Response>(() => {}),
     );
-    const first = expect(refresh(fetchImpl)).rejects.toThrow(/no response after/);
-    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    const first = expect(refresh(fetchImpl)).rejects.toThrow(/no response yet/);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_WAIT_MS);
     await first;
-    expect(fetchImpl.mock.calls[0]![1].signal?.aborted).toBe(true);
+    const signal = fetchImpl.mock.calls[0]![1].signal!;
+    expect(signal.aborted).toBe(false);
 
-    await expect(refresh(fetchImpl)).rejects.toThrow(/not retrying yet/);
+    // Still out: no second send of the same token, and no more waiting.
+    const again = expect(refresh(fetchImpl)).rejects.toThrow(/no response yet/);
+    await vi.advanceTimersByTimeAsync(0);
+    await again;
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_TOKEN_TIMEOUT_MS);
+    expect(signal.aborted).toBe(true);
+    await expect(refresh(fetchImpl)).rejects.toThrow(/not retrying yet/);
+
     await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_BACKOFF_MS);
-    const retry = expect(refresh(fetchImpl)).rejects.toThrow(/no response after/);
-    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    const retry = expect(refresh(fetchImpl)).rejects.toThrow(/no response yet/);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_RETRY_WAIT_MS);
     await retry;
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('saves a grant that arrives after the caller gave up', async () => {
+    const save = vi.fn();
+    const slow = expect(
+      refreshBrightsyAccessToken({
+        endpoint: 'https://brightsy.ai',
+        refreshToken: 'r1',
+        fetchImpl: answerAfter(20_000) as unknown as typeof fetch,
+        save,
+      }),
+    ).rejects.toThrow(/no response yet/);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_WAIT_MS);
+    await slow;
+    expect(save).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ refresh_token: 'r2' }));
+  });
+
+  it('sends a refresh token once for concurrent callers', async () => {
+    const fetchImpl = answerAfter(100);
+    const both = Promise.all([refresh(fetchImpl), refresh(fetchImpl)]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await both).map((g) => g?.refresh_token)).toEqual(['r2', 'r2']);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('backs off after a server error', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+    await expect(refresh(fetchImpl)).resolves.toBeNull();
+    await expect(refresh(fetchImpl)).rejects.toThrow(/not retrying yet/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes a late grant to ~/.brightsy, but not over a newer sign-in', async () => {
+    const file = process.env.BRIGHTSY_CONFIG!;
+    const write = (refresh_token: string) =>
+      writeFileSync(
+        file,
+        JSON.stringify({
+          access_token: 'stored',
+          refresh_token,
+          account_id: 'acct',
+          oauth_client_id: 'dcr',
+        }),
+      );
+    const read = () => JSON.parse(readFileSync(file, 'utf8')) as { refresh_token: string };
+    const fetchImpl = answerAfter(20_000) as unknown as typeof fetch;
+
+    write('r1');
+    const first = ensureBrightsyLocalConfigFresh({ fetchImpl });
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_WAIT_MS);
+    expect((await first)?.access_token).toBe('stored');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(read().refresh_token).toBe('r2');
+
+    resetBrightsyAuthBackoff();
+    write('r3');
+    const second = ensureBrightsyLocalConfigFresh({ fetchImpl });
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_WAIT_MS);
+    await second;
+    write('signed-in-again');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(read().refresh_token).toBe('signed-in-again');
   });
 
   it('gives up on a response body that never arrives', async () => {
@@ -261,8 +355,8 @@ describe('when the Brightsy auth endpoint is down', () => {
       ok: true,
       json: () => new Promise(() => {}),
     });
-    const hung = expect(refresh(fetchImpl)).rejects.toThrow(/no response after/);
-    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    const hung = expect(refresh(fetchImpl)).rejects.toThrow(/no response yet/);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_WAIT_MS);
     await hung;
   });
 
@@ -273,7 +367,7 @@ describe('when the Brightsy auth endpoint is down', () => {
         fetchImpl: (() => new Promise<Response>(() => {})) as typeof fetch,
       }),
     ).rejects.toThrow(/oauth\/register/);
-    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_WAIT_MS);
     await hung;
   });
 
@@ -293,7 +387,7 @@ describe('when the Brightsy auth endpoint is down', () => {
     const next = ensureBrightsyLocalConfigFresh({
       fetchImpl: vi.fn(impl) as unknown as typeof fetch,
     });
-    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_WAIT_MS);
     expect((await next)?.access_token).toBe('stored');
   });
 });

@@ -128,8 +128,8 @@ export function applyConnectedTeamToCli(team: ConnectedBrightsyTeam): void {
 async function refreshTeamToken(
   team: ConnectedBrightsyTeam,
   opts?: { fetchImpl?: typeof fetch },
-): Promise<ConnectedBrightsyTeam> {
-  if (!team.refresh_token) return team;
+): Promise<void> {
+  if (!team.refresh_token) return;
   const cfg = (() => {
     try {
       return loadBrightsyConfig();
@@ -143,20 +143,20 @@ async function refreshTeamToken(
     clientId: team.oauth_client_id || cfg?.oauth_client_id,
     fetchImpl: opts?.fetchImpl,
   });
-  const grant = await refreshBrightsyAccessToken({
+  await refreshBrightsyAccessToken({
     endpoint,
     refreshToken: team.refresh_token,
     clientId,
     fetchImpl: opts?.fetchImpl,
+    save: (grant) =>
+      saveRefreshedTeam(team, {
+        ...team,
+        access_token: grant.access_token,
+        refresh_token: grant.refresh_token || team.refresh_token,
+        expires_at: grant.expires_at ?? team.expires_at,
+        oauth_client_id: clientId,
+      }),
   });
-  if (!grant) return { ...team, oauth_client_id: clientId || team.oauth_client_id };
-  return {
-    ...team,
-    access_token: grant.access_token,
-    refresh_token: grant.refresh_token || team.refresh_token,
-    expires_at: grant.expires_at ?? team.expires_at,
-    oauth_client_id: clientId,
-  };
 }
 
 /**
@@ -197,27 +197,30 @@ async function refreshStoredTeamTokens(opts?: {
       return null;
     }
   })();
-  for (const team of readStore()) {
-    let current = team;
-    try {
-      // Backfill DCR client id even when the access token is still valid — MCP
-      // env needs BRIGHTSY_OAUTH_CLIENT_ID before the hour-later refresh.
-      if (!current.oauth_client_id?.trim()) {
-        const clientId = await ensureBrightsyOAuthClientId({
-          endpoint: current.endpoint || 'https://brightsy.ai',
-          clientId: cfg?.oauth_client_id,
-          fetchImpl: opts?.fetchImpl,
-        });
-        current = { ...current, oauth_client_id: clientId };
+  // Side by side, so one slow team does not hold up the rest.
+  await Promise.all(
+    readStore().map(async (team) => {
+      let current = team;
+      try {
+        // Backfill DCR client id even when the access token is still valid — MCP
+        // env needs BRIGHTSY_OAUTH_CLIENT_ID before the hour-later refresh.
+        if (!current.oauth_client_id?.trim()) {
+          const clientId = await ensureBrightsyOAuthClientId({
+            endpoint: current.endpoint || 'https://brightsy.ai',
+            clientId: cfg?.oauth_client_id,
+            fetchImpl: opts?.fetchImpl,
+          });
+          current = { ...current, oauth_client_id: clientId };
+          saveRefreshedTeam(team, current);
+        }
+        if (current.refresh_token && brightsyAccessTokenNeedsRefresh(current.expires_at)) {
+          await refreshTeamToken(current, opts);
+        }
+      } catch {
+        // Brightsy unreachable for this team: keep its stored token.
       }
-      if (current.refresh_token && brightsyAccessTokenNeedsRefresh(current.expires_at)) {
-        current = await refreshTeamToken(current, opts);
-      }
-    } catch {
-      // Brightsy unreachable for this team: keep its stored token.
-    }
-    if (current !== team) saveRefreshedTeam(team, current);
-  }
+    }),
+  );
 }
 
 let teamRefreshInFlight: Promise<void> | null = null;
@@ -261,7 +264,10 @@ export async function ensureConnectedBrightsyTeamTokens(opts?: {
       if (brightsySessionShouldReplace(cfg, active)) {
         next[idx] = teamFromCliSession(cfg, active);
         changed = true;
-      } else if (active.access_token !== cfg.access_token) {
+      } else if (
+        active.access_token !== cfg.access_token &&
+        !brightsyAccessTokenNeedsRefresh(active.expires_at)
+      ) {
         applyConnectedTeamToCli(active);
       }
     }

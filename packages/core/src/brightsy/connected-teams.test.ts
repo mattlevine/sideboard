@@ -307,31 +307,33 @@ describe('ensureConnectedBrightsyTeamTokens when Brightsy is slow or down', () =
     ['never resolves', () => new Promise<Response>(() => {})],
     ['rejects', () => Promise.reject(new TypeError('fetch failed'))],
   ])(
-    'returns every stored token after one attempt when fetch %s',
+    'returns every stored token after one attempt each when fetch %s',
     async (_name, impl) => {
       writeTeams('a', 'b', 'c', 'd', 'e');
       const fetchImpl = vi.fn(impl) as unknown as typeof fetch;
       const { ensureConnectedBrightsyTeamTokens } = await import('./connected-teams.js');
-      const { BRIGHTSY_AUTH_TIMEOUT_MS } = await import('./oauth.js');
+      const { BRIGHTSY_AUTH_WAIT_MS } = await import('./oauth.js');
 
       const first = ensureConnectedBrightsyTeamTokens({ fetchImpl });
-      await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(BRIGHTSY_AUTH_WAIT_MS);
       expect((await first).map((t) => t.access_token)).toEqual(Array(5).fill('stale'));
 
-      // The next turn does not wait at all.
-      expect(await ensureConnectedBrightsyTeamTokens({ fetchImpl })).toHaveLength(5);
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      // The next turn does not wait, and sends nothing more.
+      const next = ensureConnectedBrightsyTeamTokens({ fetchImpl });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await next).toHaveLength(5);
+      expect(fetchImpl).toHaveBeenCalledTimes(5);
     },
   );
 
-  it('stops waiting at the budget and saves the slow refreshes afterwards', async () => {
+  it('stops waiting and saves the slow refreshes when they arrive', async () => {
     writeTeams('a', 'b', 'c');
     const { ensureConnectedBrightsyTeamTokens, BRIGHTSY_TEAM_REFRESH_BUDGET_MS } =
       await import('./connected-teams.js');
 
-    const turn = ensureConnectedBrightsyTeamTokens({ fetchImpl: answerAfter(4_000) });
+    const turn = ensureConnectedBrightsyTeamTokens({ fetchImpl: answerAfter(20_000) });
     await vi.advanceTimersByTimeAsync(BRIGHTSY_TEAM_REFRESH_BUDGET_MS);
-    expect((await turn).map((t) => t.access_token)).toEqual(['fresh', 'stale', 'stale']);
+    expect((await turn).map((t) => t.access_token)).toEqual(['stale', 'stale', 'stale']);
 
     await vi.runAllTimersAsync();
     expect(stored()).toEqual(['a:fresh', 'b:fresh', 'c:fresh']);
