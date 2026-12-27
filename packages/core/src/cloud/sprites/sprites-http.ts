@@ -244,8 +244,8 @@ export class SpritesHttp implements SpritesApi {
   /**
    * The list has two shapes. With the version header (measured 2026-12-27) it is `{data: {<name>: definition}}`,
    * and its entries no longer carry `runtime`, so what runs is read from each service's own record. Without the
-   * header it is an array of `{name, state: {status}}` with no description or endpoint: those come from the
-   * Sprite's record.
+   * header it is an array of `{name, state: {status}}` with no description or endpoint, and without `http` (seen
+   * on a live host): those come from the Sprite's record, so both shapes name the same services.
    */
   async listServices(name: string): Promise<SpriteServiceInfo[]> {
     const r: unknown = await this.json('GET', `${this.sprite(name)}/services`);
@@ -253,7 +253,8 @@ export class SpritesHttp implements SpritesApi {
     if (Array.isArray(r)) {
       const sprite = await this.json('GET', this.sprite(name));
       const defs = ((sprite.services ?? (sprite.service_manifest as Raw | undefined)?.services) ?? {}) as Record<string, Raw>;
-      entries = (r as Raw[]).map((s) => [String(s.name), { ...defs[String(s.name)], ...s }]);
+      const listed = new Map((r as Raw[]).map((s) => [String(s.name), s]));
+      entries = [...new Set([...Object.keys(defs), ...listed.keys()])].map((n) => [n, { ...defs[n], ...listed.get(n) }]);
     } else entries = Object.entries(((r as Raw).data ?? {}) as Record<string, Raw>);
     return Promise.all(
       entries.map(async ([svc, v]) => {

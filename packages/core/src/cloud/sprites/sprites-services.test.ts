@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseLinkDescription } from './host-sprite.js';
+import { hostPosture, linkGrant, parseLinkDescription } from './host-sprite.js';
 import { spriteFromRecord, SpritesHttp } from './sprites-http.js';
 
 /** The services parser against responses recorded from a live host Sprite (both shapes of the list). */
@@ -34,12 +34,30 @@ describe('SpritesHttp.listServices', () => {
     expect(parseLinkDescription(list[1]!.description)?.release).toBe('0.1.400');
   });
 
-  it('reads the array shape, with the description and endpoint from the Sprite', async () => {
-    const { api } = client({ [`${ROOT}/services`]: recorded.unversioned.services, [ROOT]: recorded.sprite });
-    expect(await api.listServices('sbsp-host')).toEqual([link]);
+  it('reads the array shape as the same services, `http` included, from the Sprite’s record', async () => {
+    const routes = { [`${ROOT}/services`]: recorded.unversioned.services, [`${ROOT}/services/http`]: recorded.versioned['service.http'] };
+    const want = [{ name: 'http', endpoint: { port: 8080, protocol: 'http' }, running: false }, link];
+    expect(await client({ ...routes, [ROOT]: recorded.sprite }).api.listServices('sbsp-host')).toEqual(want);
     // The manifest alone is enough.
-    const only = client({ [`${ROOT}/services`]: recorded.unversioned.services, [ROOT]: { service_manifest: recorded.sprite.service_manifest } });
-    expect(await only.api.listServices('sbsp-host')).toEqual([link]);
+    expect(await client({ ...routes, [ROOT]: { service_manifest: recorded.sprite.service_manifest } }).api.listServices('sbsp-host')).toEqual(want);
+  });
+
+  it('has `hostPosture` report the same extra services from either shape, `http` never one', async () => {
+    const sidecar = { endpoint: { port: 9000, protocol: 'tcp' } };
+    const sprite = { ...recorded.sprite, services: { ...recorded.sprite.services, sidecar } };
+    const grant = linkGrant('sbsp');
+    const lines = async (services: unknown) => {
+      const { api } = client({
+        [ROOT]: sprite,
+        [`${ROOT}/services`]: services,
+        [`${ROOT}/checkpoints`]: [],
+        '/v1/service-grants': { data: [{ id: grant.id, service_name: grant.service, source: { labels_all: grant.sourceLabels }, target: { labels_all: grant.targetLabels } }] },
+      });
+      return hostPosture(api, 'sbsp');
+    };
+    const want = ['sbsp-host runs services Sideboard did not define: sidecar.'];
+    expect(await lines({ data: { ...recorded.versioned.services.data, sidecar } })).toEqual(want);
+    expect(await lines(recorded.unversioned.services)).toEqual(want);
   });
 
   it('keeps reading `runtime` from a list that has it, with no further requests', async () => {

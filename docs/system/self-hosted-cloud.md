@@ -3495,7 +3495,7 @@ Code: `sprites/host-sprite.ts` (setup, wrapper, launcher, env tool, grant, postu
   - Nothing is ever put in a service env.
 - **Reading services (changed by the platform, measured 2026-12-27).**
   - With `sprites-api-version: 2026-12-01`, `GET /services` is still `{data: {<name>: …}}`, but its entries no longer carry `runtime`. `listServices` reads each service's `runtime` from `GET /services/{name}`.
-  - Without the header the list is an array of `{name, state: {status}}` with no description or endpoint; those come from the Sprite's record. Both shapes are parsed, and recorded responses are in `sprites-services.recorded.json`.
+  - Without the header the list is an array of `{name, state: {status}}` with no description, endpoint or `http`; those come from the Sprite's record. Both shapes are parsed, and recorded responses are in `sprites-services.recorded.json`.
   - The CLI waits up to 300 s for the host to start, and says so while it waits.
 - **The link.**
   - The router listens on `::`:8791 with a 10 s handshake timeout.
