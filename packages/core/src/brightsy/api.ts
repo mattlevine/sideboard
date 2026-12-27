@@ -125,21 +125,28 @@ export class BrightsySideboardApi {
     if (clientId !== this.cfg.oauth_client_id) {
       this.cfg.oauth_client_id = clientId;
     }
+    const sent = this.cfg.refresh_token;
     const grant = await refreshBrightsyAccessToken({
       endpoint: this.endpoint,
-      refreshToken: this.cfg.refresh_token,
+      refreshToken: sent,
       clientId,
       fetchImpl: this.fetchImpl,
+      save: (next) => {
+        this.cfg.access_token = next.access_token;
+        if (next.refresh_token) this.cfg.refresh_token = next.refresh_token;
+        if (next.expires_at) this.cfg.expires_at = next.expires_at;
+        this.cfg.oauth_client_id = clientId;
+        // The answer can be late: leave a newer sign-in on disk alone.
+        let onDisk: string | undefined;
+        try {
+          onDisk = loadBrightsyConfig().refresh_token;
+        } catch {
+          onDisk = undefined;
+        }
+        if (!onDisk || onDisk === sent) saveBrightsyConfig(this.cfg);
+      },
     });
-    if (!grant) {
-      if (this.cfg.oauth_client_id !== prevClientId) saveBrightsyConfig(this.cfg);
-      return;
-    }
-    this.cfg.access_token = grant.access_token;
-    if (grant.refresh_token) this.cfg.refresh_token = grant.refresh_token;
-    if (grant.expires_at) this.cfg.expires_at = grant.expires_at;
-    this.cfg.oauth_client_id = clientId;
-    saveBrightsyConfig(this.cfg);
+    if (!grant && this.cfg.oauth_client_id !== prevClientId) saveBrightsyConfig(this.cfg);
   }
 
   async getAccess(): Promise<{ enabled: boolean; allow_always: boolean }> {

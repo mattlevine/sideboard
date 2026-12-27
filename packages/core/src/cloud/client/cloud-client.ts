@@ -5,7 +5,8 @@ import { APPROVAL_KINDS } from '../approvals.js';
 import { advanceLedger, attestHost, effectiveHashOf, syncLog, takeSynced } from './client-ledger.js';
 import { continueAudit, type AuditResult } from './audit-pull.js';
 import { catchUp, type CatchUpResult } from './client-journal.js';
-import { finishLate, flushLogOutbox, HostRefusal, MemorySecretSource, replayOutbox, type SecretSource } from './client-outbox.js';
+import { resumeUntilCurrent } from './client-resume.js';
+import { finishLate, flushLogOutbox, HostRefusal, MemorySecretSource, type SecretSource } from './client-outbox.js';
 import { verifyHostStatement } from '../statements.js';
 import type { CloudClientState } from './client-state.js';
 
@@ -37,6 +38,8 @@ export class CloudClient {
   private sessionOpen: { resolve: (m: AppMessage) => void; reject: (e: Error) => void } | null = null;
   state: CloudClientState;
   hostOnline = false;
+  /** Times the relay has said the host is online: any session made before the last one is gone. */
+  hostArrivals = 0;
   attached = false;
   role: string | null = null;
   hold = true;
@@ -146,7 +149,7 @@ export class CloudClient {
   close(): void {
     this.ws?.close();
     this.ws = null;
-    this.attached = false;
+    this.attached = this.hostOnline = false;
     this.endSession('closed');
   }
 
@@ -182,6 +185,7 @@ export class CloudClient {
     switch (msg.type) {
       case 'cloud_host':
         this.hostOnline = msg.online === true;
+        if (this.hostOnline) this.hostArrivals++;
         // Offline, or a host that just (re)registered: any earlier session is gone with its socket.
         if (!this.hostOnline || this.role) this.endSession(this.hostOnline ? 'cloud host reconnected' : 'cloud host offline');
         this.opts.onEvent?.({ kind: 'host-online', online: this.hostOnline });
@@ -463,26 +467,9 @@ export class CloudClient {
 
   private resuming: Promise<void> | null = null;
 
-  /**
-   * The reconnect order (§19.1 R1): handshake with capabilities; log merge;
-   * attest if in hold; audit; journal; and only then the outbox.
-   */
+  /** One resume at a time per client, ending on the host that runs now (client-resume.ts). */
   resume(): Promise<void> {
-    this.resuming ??= (async () => {
-      try {
-        await this.reattach();
-        await this.flushOutbox();
-        if (!this.role) await this.openSession();
-        await this.sync();
-        if (this.hold) await this.attest();
-        await this.continueAudit();
-        if (this.restricted) return;
-        if (this.features?.journal) await this.catchUp();
-        await replayOutbox(this);
-      } finally {
-        this.resuming = null;
-      }
-    })();
+    this.resuming ??= resumeUntilCurrent(this).finally(() => (this.resuming = null));
     return this.resuming;
   }
 
