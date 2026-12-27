@@ -24,19 +24,7 @@ export {
   caffeinateHoldPath,
 } from './store/caffeinate-hold.js';
 export type { CaffeinateHoldState } from './store/caffeinate-hold.js';
-export {
-  setVaultMasterKey,
-  persistVaultKeyInKeychain,
-  createVaultKeyInKeychain,
-  lookupKeychainVaultKey,
-  encryptedSecureFiles,
-  planVaultKey,
-  resolveVaultKey,
-  secureFileUnlocksWith,
-  VaultUnreadableError,
-} from './store/secure-file.js';
-export type { KeychainLookup, VaultKeychain, VaultKeyPlan } from './store/secure-file.js';
-export { secretVaultIssue } from './store/secret-vault.js';
+export * from './vault-exports.js';
 export * from './store/thread-store.js';
 export * from './store/search-chats.js';
 export { slimThreadForUiList, slimMessagesForUiList } from './store/thread-list.js';
