@@ -374,7 +374,6 @@ export async function buildInjectedMcpServers(opts: {
 
   if (opts.includeBrightsy && isBrightsyConnected()) {
     const cmd = await resolveBrightsyMcpCommand();
-    // A Brightsy problem costs the turn its Brightsy tools, not the turn.
     const teams = await ensureConnectedBrightsyTeamTokens().catch(() => null);
     if (teams?.length) {
       const used = new Set<string>();
@@ -385,7 +384,7 @@ export async function buildInjectedMcpServers(opts: {
         servers.push(mcpLaunch(cmd, name, teamEnv(team)));
       }
     } else if (teams) {
-      // Fallback: single MCP from ~/.brightsy until teams are connected in Sideboard.
+      // Fallback: one MCP from ~/.brightsy until teams are connected. Null teams (Brightsy failed): none.
       servers.push(mcpLaunch(cmd, 'brightsy'));
     }
   }
