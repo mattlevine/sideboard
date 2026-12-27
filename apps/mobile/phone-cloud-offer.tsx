@@ -14,10 +14,12 @@ const REFRESH_MS = 15_000;
  * while mounted: the saved list is what survives the Mac going off, so it is
  * refreshed while the Mac is still on.
  */
-export function usePhoneCloud(relayUrl: string, sessionTokens: string[]): { hosts: PhoneCloudRow[] | null; view: PhoneCloudView } {
+export function usePhoneCloud(relayUrl: string, sessionTokens: string[]): { hosts: PhoneCloudRow[] | null; view: PhoneCloudView; looked: boolean } {
   const tokens = sessionTokens.join(',');
   const [hosts, setHosts] = useState<PhoneCloudRow[] | null>(null);
   const [view, setView] = useState<PhoneCloudView>(phoneCloudView);
+  /** A look has come back: until then "not reachable" is not known. */
+  const [looked, setLooked] = useState(false);
   useEffect(() => onPhoneCloudChange(() => setView(phoneCloudView())), []);
   useEffect(() => {
     if (!relayUrl || sessionTokens.length === 0) return;
@@ -28,6 +30,7 @@ export function usePhoneCloud(relayUrl: string, sessionTokens: string[]): { host
       void refreshPhoneCloud(relayUrl, sessionTokens).then((next) => {
         if (!mounted) return;
         setHosts(next);
+        setLooked(true);
         setView(phoneCloudView());
       });
     };
@@ -39,7 +42,7 @@ export function usePhoneCloud(relayUrl: string, sessionTokens: string[]): { host
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [relayUrl, tokens]);
-  return { hosts, view };
+  return { hosts, view, looked };
 }
 
 /**

@@ -46,7 +46,7 @@ import { RELAY_UNREACHABLE, type RelayLink } from './relay-link';
 import { parsePairingBlob, type SealMaterial } from '../../packages/core/src/remote/phone-e2ee';
 import { PairMacScreen } from './pair-mac';
 import { PhoneDesktopsScreen } from './phone-desktops';
-import { PhoneCloudSection } from './phone-cloud-section'; import { usePhoneOneList } from './phone-one-list-hook'; import { phoneHostOffline, phoneLiveFrom } from './phone-one-list'; import { PhoneCloudHome } from './phone-cloud-offer';
+import { usePhoneOneList } from './phone-one-list-hook'; import { phoneHostOffline, phoneLiveFrom } from './phone-one-list'; import { PhoneCloudHome } from './phone-cloud-offer';
 import { applyCloudReply, forgetPhoneCloud, hydratePhoneCloud, pendingCloudEnrollCommand, phoneCloudEnrolledFor } from './phone-cloud';
 import { projectCreateCommand } from './phone-create';
 import { AgentKindIcon } from './agent-icons';
@@ -1314,7 +1314,7 @@ export default function App() {
         onForget={forget}
         onToggleNotify={toggleNotify}
         pushSupported={hostedPushRelay(relay.url)}
-        cloud={<PhoneCloudSection relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} onOpenList={() => (showList(null), ordered[0] && !ordered[0].expired && choose(ordered[0]))} />}
+        cloud={{ relayUrl: relay.url, sessionTokens: desktops.map((d) => d.sessionToken), onOpenList: (mac) => { const dial = mac ?? ordered[0]; showList(mac?.deviceId ?? null); if (dial && !dial.expired) choose(dial); } }}
         onPair={() => {
           setError(null);
           setScreen('pair');

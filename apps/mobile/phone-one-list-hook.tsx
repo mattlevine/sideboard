@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { PhoneProject } from './phone-agents';
-import { onPhoneCloudChange, phoneCloudView, sawPhoneCloudLive } from './phone-cloud';
+import { onPhoneCloudChange, phoneCloudOwners, phoneCloudView, sawPhoneCloudLive } from './phone-cloud';
 import type { PhoneChatRef } from './phone-cloud-chat';
 import { PhoneCloudChat } from './phone-cloud-mirror-view';
 import { offForGood } from './phone-cloud-view';
@@ -25,6 +25,11 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
     setView(phoneCloudView());
     return onPhoneCloudChange(() => setView(phoneCloudView()));
   }, []);
+
+  // The Mac names the host it approved: "Choose a desktop" shows that host under it, with the Mac off too.
+  useEffect(() => {
+    if (from?.cloudHost && from.deviceId) void phoneCloudOwners.learn(from.cloudHost, from.deviceId);
+  }, [from?.cloudHost, from?.deviceId]);
 
   const host = offForGood(view) ? null : view.deviceId;
   const mac = desktops.find((row) => row.deviceId === activeId);
