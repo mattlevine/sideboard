@@ -28,7 +28,11 @@ export type HandoffPackage = { v: 1; files: MirrorFilesSet | null; chats: Handof
  * The same coming back. `from`: the Mac's snapshot the cloud started from, the
  * base both sides hold. `lost`: why there is nothing to bring back.
  */
-export type HandbackPackage = HandoffPackage & { from: string | null; lost?: string };
+/** `envError`: the env files there could not be read, so what changed in them stays in the cloud copy. */
+export type HandbackPackage = HandoffPackage & { from: string | null; lost?: string; env?: ReturnedEnvFile[]; envError?: string };
+
+/** An env file the cloud changed (`created`: it was never delivered there). The Mac writes it only on the person's yes. */
+export type ReturnedEnvFile = { path: string; data: string; created?: true };
 
 /** Characters of the package in one frame: doubled at worst by JSON escaping, and still under the channel's 1 MiB. */
 export const HANDOFF_PART_CHARS = 400_000;

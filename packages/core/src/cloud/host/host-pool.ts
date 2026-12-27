@@ -59,7 +59,7 @@ export type PoolConfig = {
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
-export type CreateSpec = { project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; /** F11: the cloud took it from a silent Mac. */ takenOver?: boolean; takenFrom?: string };
+export type CreateSpec = { project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; /** F11: the cloud took it from a silent Mac. */ takenOver?: boolean; takenFrom?: string; /** F11: the Lead a Lead's workspace reports to. */ lead?: string };
 
 /** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
 type Reservation = PersistedReservation;

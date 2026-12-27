@@ -4,7 +4,8 @@ import { createBundles } from '../../mirror/bundle.js';
 import { inspectCheckout } from '../../mirror/inspect.js';
 import { listSessionFiles, sessionRoot } from '../../mirror/session-files.js';
 import { takeSnapshot } from '../../mirror/snapshot.js';
-import type { HandoffSession } from '../handoff-wire.js';
+import type { HandoffSession, ReturnedEnvFile } from '../handoff-wire.js';
+import { exportEnv } from './handback-env-export.js';
 import type { MirrorFilesSet } from '../mirror-wire.js';
 
 /**
@@ -20,9 +21,11 @@ export type ExportJob = {
   /** The Mac's commit the takeover started from: it has everything up to there. */
   have: string | null;
   sessions: { harness: 'claude' | 'codex'; sessionId: string }[];
+  /** The env files delivered there, path to SHA-256. */
+  delivered: Record<string, string>;
 };
 
-export type ExportAnswer = { ok: boolean; error?: string; files: MirrorFilesSet | null; sessions: HandoffSession[] };
+export type ExportAnswer = { ok: boolean; error?: string; files: MirrorFilesSet | null; sessions: HandoffSession[]; env?: ReturnedEnvFile[]; envError?: string };
 
 async function exportFiles(job: ExportJob, tmp: string): Promise<MirrorFilesSet> {
   const co = await inspectCheckout(job.checkoutDir);
@@ -58,7 +61,9 @@ export async function exportHandback(job: ExportJob): Promise<ExportAnswer> {
       const session = await exportSession(job, wanted).catch(() => null);
       if (session) sessions.push(session);
     }
-    return { ok: true, files, sessions };
+    // Env files that cannot be read are said, never left out quietly: what changed in them stays in the cloud copy.
+    const env = await exportEnv(job.checkoutDir, job.delivered).then((files) => ({ files }), (err: unknown) => ({ files: [], error: (err instanceof Error ? err.message : String(err)).slice(0, 200) }));
+    return { ok: true, files, sessions, env: env.files, ...('error' in env ? { envError: env.error } : {}) };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

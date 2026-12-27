@@ -28,6 +28,8 @@ export type WorkspaceRow = MachineRecord & {
   harness?: CloudHarnessId;
   /** Who asked for the workspace (§26.3); absent on one from before it was kept. */
   askedBy?: AskedBy;
+  /** F11: for a Lead's workspace, `mac:<device>/<Lead chat>`: its chats report there. */
+  lead?: string;
   state: 'creating' | 'stopped' | 'starting' | 'started' | 'stopping' | 'archived' | 'quarantined' | 'failed';
   /** Root's marker at the last boot of this volume (§7). */
   taintMarker: 'present' | 'absent' | 'unreadable' | null;

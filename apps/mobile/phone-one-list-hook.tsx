@@ -4,7 +4,7 @@ import { onPhoneCloudChange, phoneCloudView, sawPhoneCloudLive } from './phone-c
 import type { PhoneChatRef } from './phone-cloud-chat';
 import { PhoneCloudChat } from './phone-cloud-mirror-view';
 import { offForGood } from './phone-cloud-view';
-import { isMirrorSource, listedChatIds, mergePhoneList, type ListWorktree, type PhoneLiveFrom } from './phone-one-list';
+import { isMirrorSource, listedChatIds, mergePhoneList, phoneLeadRef, type ListWorktree, type PhoneLiveFrom } from './phone-one-list';
 
 /**
  * The one list for the app (phone-one-list.ts, C9): which live list is current,
@@ -39,6 +39,8 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
     if (host && connected && isMirrorSource(live(), host, view.mirror.rows)) sawPhoneCloudLive(listedChatIds(projects), from!.at, listedChatIds(projects.filter((p) => p.kept)));
   }, [host, connected, from, projects, view.mirror.rows]);
 
+  const shown = open && phoneLeadRef(open, view);
+
   return {
     projects: merged,
     /** On a cloud host with no Mac connected. */
@@ -56,8 +58,8 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
       if (row && chat) setOpen(row.cloud ? { kind: 'cloud', workspaceId: row.cloud, chatId, title: chat.title } : { kind: 'mac', chatId, title: chat.title });
       return chat !== undefined;
     },
-    modal: open ? (
-      <PhoneCloudChat key={open.chatId} chat={open} relayUrl={relayUrl} sessionTokens={desktops.map((d) => d.sessionToken)} view={view} onClose={() => setOpen(null)} />
+    modal: shown ? (
+      <PhoneCloudChat key={shown.chatId} chat={shown} relayUrl={relayUrl} sessionTokens={desktops.map((d) => d.sessionToken)} view={view} onClose={() => setOpen(null)} />
     ) : null,
   };
 }

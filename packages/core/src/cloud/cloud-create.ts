@@ -19,7 +19,8 @@ export const NO_CLOUD_HOST = 'No approved cloud host on this Mac. Settings → C
 const PLAN_NEEDS_PROMPT = 'Plan mode goes with the first message. Add a prompt, or turn Plan off.';
 
 export type CloudCreateResult = { ok: true; workspaceId: string; note?: string } | { ok: false; reason: string };
-type CreateOptions = { prompt?: string; autonomy?: Autonomy; planMode?: boolean; askedBy?: AskedBy };
+/** `lead`: the Lead chat that asked, when it is the verified Lead. */
+type CreateOptions = { prompt?: string; autonomy?: Autonomy; planMode?: boolean; askedBy?: AskedBy; lead?: string };
 type Creator = (spec: CloudWorkspaceSpec, opts: CreateOptions) => Promise<CloudCreateResult>;
 
 let creator: Creator | null = null;
@@ -58,7 +59,7 @@ export async function createWorkspaceInCloud(raw: unknown, opts: CreateOptions =
   const prompt = opts.prompt?.trim();
   // The mode this Mac would give the same new chat: the draft's, else the person's default. Never from `raw` (an agent's).
   const { autonomy } = resolveNewThreadOptions({ agent: CLOUD_HARNESSES[spec.harness].agent, autonomy: opts.autonomy });
-  return creator(spec, { ...(prompt ? { prompt } : {}), autonomy, ...(opts.planMode ? { planMode: true } : {}), askedBy: opts.askedBy ?? 'unknown' });
+  return creator(spec, { ...(prompt ? { prompt } : {}), autonomy, ...(opts.planMode ? { planMode: true } : {}), askedBy: opts.askedBy ?? 'unknown', ...(opts.askedBy === 'lead' && opts.lead ? { lead: opts.lead } : {}) });
 }
 
 /**

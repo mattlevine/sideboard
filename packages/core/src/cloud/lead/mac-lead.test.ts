@@ -408,8 +408,9 @@ describe('F11: only something the person does now lifts the fence', () => {
   it('keeps a turn paused while the cloud is still starting it, and lets it go on when the lead comes back', async () => {
     const { t, settle } = await lidOpensDuringTakeover();
     settle(new TakeoverRefused('your cloud has no room for another workspace'));
-    await until(() => t.record()?.leader === 'mac', 10_000, 'given back');
-    await until(() => noneStopped(t.turn), 10_000, 'resumed');
+    await until(() => t.record()?.leader === 'mac', 20_000, 'given back');
+    // A beat answered while the watchdog still counts the last one late resumes nothing; the next one does.
+    await until(() => noneStopped(t.turn), 20_000, 'resumed');
     expect(t.stops).toEqual([]);
     expect(t.notes).toEqual([]);
     expect(t.thread.status).toBe('running');

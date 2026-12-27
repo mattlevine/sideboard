@@ -57,7 +57,9 @@ export function handleMirrorOp(host: CloudHost, channel: string, row: HostSessio
         const page = state.mirror.list(Number(message.offset ?? 0), macOnline(host, state));
         const rows = page.rows.map((w) => {
           const why = leadOf(host).whyOf(w.id);
-          return { ...w, leader: leadOf(host).leaderOf(w.id), ...(why ? { why } : {}) };
+          const leader = leadOf(host).leaderOf(w.id);
+          const target = leader === 'cloud' ? leadOf(host).record(w.id)?.target : undefined;
+          return { ...w, leader, ...(why ? { why } : {}), ...(target ? { target } : {}) };
         });
         host.reply(channel, { type: 'mirror-list-page', rid, ...page, rows, now: host.now() });
       } else {

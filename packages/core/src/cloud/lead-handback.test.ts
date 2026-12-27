@@ -48,7 +48,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
   });
 
   /** A Mac workspace with a running turn, taken over by the cloud after the Mac went silent. */
-  async function takenOver() {
+  async function takenOver(before?: (checkout: string) => void) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-handback-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const hub = join(root, 'hub', 'owner', 'repo.git');
@@ -70,6 +70,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     const checkout = join(env.dir, 'worktrees', 'feature');
     git(repo, 'worktree', 'add', '-q', '-b', 'feature', checkout);
     writeFileSync(join(checkout, 'kept.txt'), 'one\ntwo\n');
+    before?.(checkout);
 
     const chat = env.chat(repo, { title: 'Fix it', worktreePath: checkout, branchName: 'feature', status: 'running', sessionId: SESSION });
     env.say(chat, userMessage('fix the thing'), agentMessage('Working on it.'));
@@ -229,6 +230,50 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     expect(readThread(t.chat.id)).toMatchObject({ queue: ['and then this', 'typed here'], status: 'queued' });
     expect(t.host.store.chat(t.chat.id)!.queue).toEqual([]);
     expect(t.lead.leaderOf(t.workspaceId)).toBe('mac');
+  });
+
+  it('holds env files the cloud changed or made, and writes them with this Mac’s own lines on a yes', async () => {
+    const t = await takenOver((checkout) => writeFileSync(join(checkout, '.env'), `A=1\nGH_TOKEN=${TOKEN}\n`));
+    expect(readFileSync(join(t.cloud, '.env'), 'utf8')).toBe('A=1\n');
+    writeFileSync(join(t.cloud, '.env'), 'A=2\n');
+    writeFileSync(join(t.cloud, '.env.local'), 'B=made there\n');
+
+    await t.back.offer(t.job);
+    expect(readFileSync(join(t.checkout, '.env'), 'utf8')).toBe(`A=1\nGH_TOKEN=${TOKEN}\n`);
+    expect(existsSync(join(t.checkout, '.env.local'))).toBe(false);
+    const [card] = Object.values(t.back.cards());
+    expect(card).toMatchObject({ release: true, pending: false, env: ['.env', '.env.local'], paths: ['.env', '.env.local'] });
+
+    await t.back.release(t.checkout);
+    expect(readFileSync(join(t.checkout, '.env'), 'utf8')).toBe(`A=2\nGH_TOKEN=${TOKEN}\n`);
+    expect(readFileSync(join(t.checkout, '.env.local'), 'utf8')).toBe('B=made there\n');
+    expect(t.back.cards()).toEqual({});
+  });
+
+  it('keeps the env card through a lost answer, says when yours changed since, and holds what it cannot write', async () => {
+    const t = await takenOver((checkout) => writeFileSync(join(checkout, '.env'), `A=1\nGH_TOKEN=${TOKEN}\n`));
+    writeFileSync(join(t.cloud, '.env'), 'A=2\n');
+    writeFileSync(join(t.cloud, '.env.local'), 'B=made there\n');
+    const lost = t.lossy('reply');
+    await lost.offer(t.job);
+    expect(lost.cards()).toEqual({});
+    await lost.settle(t.checkout);
+    expect(Object.values(lost.cards())[0]).toMatchObject({ release: true, env: ['.env', '.env.local'] });
+
+    // After the work came back, the person edits .env, and a folder now sits where .env.local would go.
+    writeFileSync(join(t.checkout, '.env'), `A=3\nGH_TOKEN=${TOKEN}\n`);
+    mkdirSync(join(t.checkout, '.env.local'));
+    await lost.release(t.checkout);
+    expect(readFileSync(join(t.checkout, '.env'), 'utf8')).toBe(`A=2\nGH_TOKEN=${TOKEN}\n`);
+    const [card] = Object.values(lost.cards());
+    expect(card!.note).toContain('Your .env changed after the work came back');
+    expect(card!.note).toContain('.env.local (not a file here)');
+    expect(card).toMatchObject({ release: true, env: ['.env.local'], paths: ['.env.local'] });
+
+    rmSync(join(t.checkout, '.env.local'), { recursive: true });
+    await lost.release(t.checkout);
+    expect(readFileSync(join(t.checkout, '.env.local'), 'utf8')).toBe('B=made there\n');
+    expect(lost.cards()).toEqual({});
   });
 
   it('holds what runs by itself on this Mac until the person releases it, or keeps their own', async () => {
@@ -418,6 +463,10 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     git(t.cloud, 'commit', '-q', '-am', 'feature');
     expect(() => git(t.cloud, 'merge', 'side')).toThrow();
 
+    // An older copy of the same Mac workspace, as another harness would have left.
+    const old = { ...stack.host.machines.byWorkspace(t.target)!, workspaceId: 'ws_0ldc0pyaaaa', machineId: 'm-old', harness: 'codex', kept: undefined };
+    stack.host.machines.upsert(old);
+
     // The Mac drops again: the same copy takes it, with the stopped merge set aside.
     updateThread(t.chat.id, { status: 'running' });
     await t.env.pass();
@@ -425,8 +474,13 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     t.lead.tick(6 * 60_000, true);
     await until(() => t.lead.record(t.workspaceId)?.continued === true, 60_000, 'the second takeover');
     expect(t.lead.record(t.workspaceId)!.target).toBe(t.target);
-    expect(stack.host.machines.all()).toHaveLength(1);
     expect(stack.host.machines.byWorkspace(t.target)!.kept).toBeUndefined();
+    // Only the copy that leads takes work: the older one is refused, so nothing is sent there.
+    expect(stack.host.machines.byWorkspace('ws_0ldc0pyaaaa')!.returned).toEqual(expect.any(Number));
+    const op = { opId: 'old-send', kind: 'send', target: 'workspace:ws_0ldc0pyaaaa', principal: 'phone', payload: { chatId: t.chat.id, title: 'Fix it', text: 'more' } };
+    expect(await t.pool.workspaces.forward('ws_0ldc0pyaaaa', { ...op, fp: opFingerprint(op), createdAt: Date.now() }, { wake: false })).toMatchObject({ state: 'refused' });
+    const rows = (await t.mac.request({ type: 'mirror-list', rid: 'r', offset: 0 } as never, ['mirror-list-page'], 10_000)) as unknown as { rows: { id: string; leader: string; target?: string }[] };
+    expect(rows.rows.find((r) => r.id === t.workspaceId)).toMatchObject({ leader: 'cloud', target: t.target });
     expect(existsSync(join(t.cloud, '.git', 'MERGE_HEAD'))).toBe(false);
     expect(git(t.cloud, 'stash', 'list')).toContain('here before your Mac handed this over again');
     await until(() => t.pool.workspaces.rows[t.target]?.kept === undefined, 10_000, 'no longer kept');

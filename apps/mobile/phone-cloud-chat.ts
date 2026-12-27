@@ -86,18 +86,19 @@ function note(send: PhoneSend, transmitted: boolean): string {
 
 export function phoneOutgoing(ref: PhoneChatRef, state: Outbox, queue: QueuedItem[], messages: Said[], sends: PhoneSend[] = []): PhoneOutgoing[] {
   const all = new Map<string, PhoneSend>();
-  const mine = (send: PhoneSend) => send.chatId === ref.chatId && send.cloud === (ref.kind === 'cloud' ? ref.workspaceId : undefined);
+  // By chat, not by side: one still waiting for the Mac stays on screen when the cloud takes the lead (F11).
+  const mine = (send: PhoneSend) => send.chatId === ref.chatId;
   for (const send of sends) if (mine(send)) all.set(send.id, send);
   // What the host and the outbox hold without a saved copy here (another install of this key).
   for (const item of queue) {
     const m = item.message;
-    if (ref.kind === 'mac' && m.chatId === ref.chatId && !all.has(m.id)) all.set(m.id, { id: m.id, chatId: m.chatId, text: m.text, at: m.at, state: item.state, ...(item.reason ? { reason: item.reason } : {}) });
+    if (m.chatId === ref.chatId && !all.has(m.id)) all.set(m.id, { id: m.id, chatId: m.chatId, text: m.text, at: m.at, state: item.state, ...(item.reason ? { reason: item.reason } : {}) });
   }
   for (const { op } of state.ops) {
     const message = (op.payload as { message?: { chatId?: string; text?: string } }).message;
-    const mac = ref.kind === 'mac' && op.kind === 'mac-message' && message?.chatId === ref.chatId;
+    const mac = op.kind === 'mac-message' && message?.chatId === ref.chatId;
     const cloud = ref.kind === 'cloud' && op.kind === 'send' && op.target === `workspace:${ref.workspaceId}` && op.payload.chatId === ref.chatId;
-    if ((mac || cloud) && !all.has(op.opId)) all.set(op.opId, { id: op.opId, chatId: ref.chatId, ...(ref.kind === 'cloud' ? { cloud: ref.workspaceId } : {}), text: String((mac ? message?.text : op.payload.text) ?? ''), at: op.createdAt, state: 'unsent' });
+    if ((mac || cloud) && !all.has(op.opId)) all.set(op.opId, { id: op.opId, chatId: ref.chatId, ...(cloud ? { cloud: ref.workspaceId } : {}), text: String((mac ? message?.text : op.payload.text) ?? ''), at: op.createdAt, state: 'unsent' });
   }
   return [...all.values()]
     .filter((send) => !send.dismissed && !(send.state === 'delivered' && shownInChat(messages, send.at)) && !(send.state === 'lost' && shownInChat(messages, send.at, send.text)))

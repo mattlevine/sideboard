@@ -1,3 +1,4 @@
+import { askedCreate } from './asked-by.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -89,6 +90,23 @@ describe('a cloud worker wakes its Lead', () => {
       expect((await wakeCloudLeads(other.facts, other.rows, DEVICE)).size).toBe(0);
     }
     expect(sent).toEqual([]);
+  });
+
+  it('for a chat in a workspace its Lead asked for, which nobody owns yet', async () => {
+    const made = journal('chat_cloud_3', null);
+    made.entry('row', { lead: `mac:${DEVICE}/${lead.id}` });
+    made.entry('turn', { turnId: 't1', state: 'done' });
+    expect((await wakeCloudLeads(made.facts, made.rows, DEVICE)).size).toBe(1);
+    expect(sent[0]).toMatchObject({ to: lead.id, kinds: ['completed'] });
+  });
+
+  it('as the create named it only for the device that asked, and only for the Lead', () => {
+    const key = 'k'.repeat(43);
+    const spec = { project: 'p', askedBy: 'lead', lead: `mac:${key}/lead-1` };
+    expect(askedCreate(spec, key)).toMatchObject({ askedBy: 'lead', lead: `mac:${key}/lead-1` });
+    expect(askedCreate(spec, 'q'.repeat(43))).not.toHaveProperty('lead');
+    expect(askedCreate({ ...spec, askedBy: 'person' }, key)).not.toHaveProperty('lead');
+    expect(askedCreate(spec, 'connector:abc')).not.toHaveProperty('lead');
   });
 
   it('keeps the fact for the digest when nothing can send it', async () => {

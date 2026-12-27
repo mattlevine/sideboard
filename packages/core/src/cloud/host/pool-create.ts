@@ -120,6 +120,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       branch: spec.branch || '',
       title: (spec.title || spec.repo || 'Cloud workspace').slice(0, 200),
       ...(spec.askedBy ? { askedBy: spec.askedBy } : {}),
+      ...(spec.lead ? { lead: spec.lead } : {}),
       volumeId: null,
       createdAt: pool.now(),
       createOpId: opId,
