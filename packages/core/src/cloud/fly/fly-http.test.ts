@@ -161,9 +161,9 @@ describe('FlyHttp.personalOrgSlug', () => {
     let status = 200;
     const fetchImpl = (async (url: string, init: RequestInit) => {
       seen.push({ url, auth: (init.headers as Record<string, string>).Authorization!, query: (JSON.parse(String(init.body)) as { query: string }).query });
-      return new Response(JSON.stringify(status === 200 ? { data: { organization: { rawSlug: 'matt-levine-454' } } } : { errors: [] }), { status });
+      return new Response(JSON.stringify(status === 200 ? { data: { organization: { rawSlug: 'sam-personal-123' } } } : { errors: [] }), { status });
     }) as unknown as typeof fetch;
-    expect(await new FlyHttp('fm2_token', { fetchImpl }).personalOrgSlug()).toBe('matt-levine-454');
+    expect(await new FlyHttp('fm2_token', { fetchImpl }).personalOrgSlug()).toBe('sam-personal-123');
     expect(seen[0]).toMatchObject({ url: 'https://api.fly.io/graphql', auth: 'Bearer fm2_token' });
     expect(seen[0]!.query).toContain('organization(slug: "personal") { rawSlug }');
     status = 401;

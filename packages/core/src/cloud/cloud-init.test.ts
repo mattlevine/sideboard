@@ -40,7 +40,7 @@ describe('sideboard cloud init on Sprites', () => {
 // The orgs the person does not have to find (the first real setup: `--org personal` was refused, and the
 // Sprites slug was looked for in a dashboard).
 describe('sideboard cloud init works out the orgs', () => {
-  const REAL = 'matt-levine-454';
+  const REAL = 'sam-personal-123';
   let stack: CliStack;
   let server: FakeSpritesServer | null = null;
   afterEach(async () => {
