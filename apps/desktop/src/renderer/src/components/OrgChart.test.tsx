@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createElement } from 'react';
+import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Thread } from '@sideboard-ai/core';
 import { buildOrgTree, findOrgNode } from '../lib/org-chart';
-import { OrgChart } from './OrgChart';
+import { OrgChart, fleetEntryState } from './OrgChart';
 
 let n = 0;
 function row(id: string, over: Partial<Thread> = {}): Thread {
@@ -36,24 +36,55 @@ const threads = [
   row('w', { sourceType: 'pr', repoPath: '/r', worktreePath: '/wt/w', parentThreadId: 'nits', status: 'error', lastError: 'boom' }),
 ];
 
-function render(id: string): string {
-  const roots = buildOrgTree(threads);
+function render(id: string, all: Thread[] = threads, stateOf?: ComponentProps<typeof OrgChart>['stateOf']): string {
+  const roots = buildOrgTree(all);
   const node = findOrgNode(roots, id);
   const reportsTo = node?.parentId ? findOrgNode(roots, node.parentId) : null;
-  return renderToStaticMarkup(createElement(OrgChart, { node, reportsTo, onSelect: () => {} }));
+  return renderToStaticMarkup(createElement(OrgChart, { node, reportsTo, onSelect: () => {}, stateOf }));
 }
 
 describe('OrgChart', () => {
-  it('a top-level orchestrator shows its sub-orchestrators; deeper levels start collapsed', () => {
+  it('sub-orchestrators start collapsed, with the section header still counting what needs you', () => {
     const html = render('top');
     expect(html).toContain('Sub-orchestrators · 2');
+    expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain('Reports to');
-    expect(html).toContain('Reviews orchestrator');
-    expect(html).toContain('Release orchestrator');
+    expect(html).not.toContain('Reviews orchestrator');
+    expect(html).not.toContain('Release orchestrator');
+    expect(html).not.toContain('Nits orchestrator');
+    // The errored workspace two levels down still shows on the collapsed header.
+    expect(html).toContain('1 needs you');
+  });
+
+  it('a collapsed header counts working chats below, not only the ones that need you', () => {
+    const html = render('top', [...threads, row('busy', { sourceType: 'pr', repoPath: '/r', worktreePath: '/wt/busy', parentThreadId: 'release', status: 'running' })]);
+    expect(html).toContain('1 needs you');
+    expect(html).toContain('1 working');
+    expect(html).not.toContain('Release orchestrator');
+  });
+
+  it('counts every chat in a workspace, not only its newest', () => {
+    const two = [
+      row('top', { title: 'Platform' }),
+      row('sub', { parentThreadId: 'top', title: 'Sub' }),
+      row('old', { sourceType: 'pr', repoPath: '/r', worktreePath: '/wt/two', parentThreadId: 'sub' }),
+      row('new', { sourceType: 'pr', repoPath: '/r', worktreePath: '/wt/two', parentThreadId: 'sub' }),
+    ];
+    // The older chat waits on a plan approval; the newest chat is idle.
+    const stateOf: ComponentProps<typeof OrgChart>['stateOf'] = (entry) =>
+      entry.id === 'old'
+        ? { attention: 'needs_input', cause: 'plan', reason: 'Approve the plan' }
+        : fleetEntryState(entry);
+    expect(render('top', two, stateOf)).toContain('1 needs you');
+    expect(render('top', two)).not.toContain('needs you');
+  });
+
+  it('the Agents-style default holds for nested levels: no rows until opened', () => {
+    const html = render('reviews');
+    expect(html).toContain('Reports to Platform orchestrator');
+    expect(html).toContain('Sub-orchestrators · 1');
     expect(html).not.toContain('Nits orchestrator');
     expect(html).toContain('1 needs you');
-    // Quota chain collapses: Release shows once.
-    expect(html.match(/>Release orchestrator</g)?.length).toBe(1);
   });
 
   it('an orchestrator shows who it reports to', () => {

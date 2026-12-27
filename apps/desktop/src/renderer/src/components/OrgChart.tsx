@@ -28,16 +28,33 @@ function useOrgState(entry: OrgEntry): OrgState {
   return useContext(OrgStateOf)(entry);
 }
 
-/** Entries below `node` (workspaces and orchestrators, every level) that need you: needs input or failed. */
-export function needYouBelow(node: OrgTreeNode, stateOf: (entry: OrgEntry) => OrgState): number {
-  let n = 0;
-  const urgent = (entry: OrgEntry) => {
+/**
+ * Entries below `node` (workspaces and orchestrators, every level): how many need
+ * you (needs input or failed) and how many are working. A collapsed section shows both.
+ */
+export function attentionBelow(
+  node: OrgTreeNode,
+  stateOf: (entry: OrgEntry) => OrgState,
+): { needYou: number; working: number } {
+  const out = { needYou: 0, working: 0 };
+  const count = (entry: OrgEntry) => {
     const state = stateOf(entry).attention;
-    return state === 'needs_input' || state === 'failed';
+    if (state === 'needs_input' || state === 'failed') out.needYou += 1;
+    else if (state === 'working') out.working += 1;
   };
-  for (const ws of node.workspaces) if (urgent(ws)) n += 1;
-  for (const kid of node.orchestrators) n += (urgent(kid) ? 1 : 0) + needYouBelow(kid, stateOf);
-  return n;
+  // Every chat in a workspace counts, not only its newest: an older chat can wait on a plan approval.
+  for (const ws of node.workspaces) {
+    for (const id of ws.chatIds) {
+      count(id === ws.id ? ws : { id, urgency: 'idle', status: 'idle', blockedReason: null });
+    }
+  }
+  for (const kid of node.orchestrators) {
+    count(kid);
+    const below = attentionBelow(kid, stateOf);
+    out.needYou += below.needYou;
+    out.working += below.working;
+  }
+  return out;
 }
 
 function stateClass(state: OrgState): string {
@@ -165,8 +182,9 @@ function OrgWorkspaceRow({ ws, onSelect }: { ws: OrgTreeNode['workspaces'][numbe
 
 /**
  * Org chart for the open orchestrator: who it reports to, and every orchestrator below
- * it (recursive). Direct reports show; deeper levels start collapsed. Its own
- * workspaces stay on the Agents roster above.
+ * it (recursive). The Sub-orchestrators list starts collapsed, like the Agents roster
+ * above (per orchestrator, not remembered); its header still counts what needs you and
+ * what is working. Its own workspaces stay on the Agents roster.
  */
 export function OrgChart({
   node,
@@ -182,12 +200,12 @@ export function OrgChart({
   /** Each entry's attention state from its chat; the fleet's fields when omitted. */
   stateOf?: (entry: OrgEntry) => OrgState;
 }) {
-  const [open, setOpen] = useState(true);
-  useEffect(() => setOpen(true), [node?.chainIds[0]]);
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [node?.chainIds[0]]);
   if (!node) return null;
   const reports = node.orchestrators.length;
   if (!reportsTo && reports === 0) return null;
-  const below = needYouBelow(node, stateOf);
+  const { needYou: below, working } = attentionBelow(node, stateOf);
   return (
     <OrgStateOf.Provider value={stateOf}>
       <div className="child-list is-expanded org-chart">
@@ -219,6 +237,11 @@ export function OrgChart({
               {below > 0 ? (
                 <span className="child-chip-needs is-neutral" title="Workspaces or orchestrators below that need input or failed">
                   {below} need{below === 1 ? 's' : ''} you
+                </span>
+              ) : null}
+              {working > 0 ? (
+                <span className="thread-meta" title="Workspaces or orchestrators below that are working">
+                  {working} working
                 </span>
               ) : null}
             </button>
