@@ -11,6 +11,7 @@ import {
   updateIntegrationsSettings,
 } from './app-settings.js';
 import { ensureRemoteHostCredentials } from './device-identity.js';
+import { appDataDir, defaultAppDataDir } from './paths.js';
 import { loadSecretVault, secretVaultIssue, secretVaultPath } from './secret-vault.js';
 import {
   encryptedSecureFiles,
@@ -58,7 +59,10 @@ function fakeKeychain(init: { key?: Buffer | null; readError?: string } = {}) {
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'sb-vault-key-'));
-  vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'app'));
+  // The installed app's default store under a throwaway home: the one store
+  // whose Keychain item the lazy path may create.
+  vi.stubEnv('HOME', dir);
+  vi.stubEnv('SIDEBOARD_APP_DATA', '');
   vi.stubEnv('SIDEBOARD_CLOUD_DIR', join(dir, 'cloud'));
   vi.stubEnv('SIDEBOARD_SECRET_VAULT', '');
   vi.stubEnv('SIDEBOARD_VAULT_KEY', '');
@@ -83,7 +87,7 @@ function sealedVault(key: Buffer, vault: Record<string, unknown>): string {
 describe('vault key: a failed Keychain read never replaces the key', () => {
   it('a Keychain timeout with nothing encrypted yet still creates no key and writes nothing', () => {
     const chain = fakeKeychain({ readError: 'timed out (SIGTERM)' });
-    const path = join(dir, 'app', 'mcp-server-secrets.json');
+    const path = join(appDataDir(), 'mcp-server-secrets.json');
     expect(() => writeSecureJson(path, { a: 1 })).toThrow(VaultUnreadableError);
     expect(chain.creates + chain.replaces).toBe(0);
     expect(existsSync(path)).toBe(false);
@@ -104,7 +108,7 @@ describe('vault key: a failed Keychain read never replaces the key', () => {
   it('an absent item is not recreated while an encrypted file depends on it', () => {
     const chain = fakeKeychain({ key: null });
     const before = sealedVault(randomBytes(32), { githubPat: 'ghp_keep' });
-    const other = join(dir, 'app', 'mcp-server-secrets.json');
+    const other = join(appDataDir(), 'mcp-server-secrets.json');
     expect(() => writeSecureJson(other, { a: 1 })).toThrow(/secrets\.json is encrypted/);
     expect(chain.creates).toBe(0);
     expect(existsSync(other)).toBe(false);
@@ -116,13 +120,13 @@ describe('vault key: a failed Keychain read never replaces the key', () => {
     const cloudKey = join(dir, 'cloud', 'client-key.json');
     writeSecureJsonWith(randomBytes(32), cloudKey, { k: 1 });
     expect(encryptedSecureFiles()).toEqual([cloudKey]);
-    expect(() => writeSecureJson(join(dir, 'app', 'x.json'), {})).toThrow(VaultUnreadableError);
+    expect(() => writeSecureJson(join(appDataDir(), 'x.json'), {})).toThrow(VaultUnreadableError);
     expect(chain.creates).toBe(0);
   });
 
   it('a definitely absent item on a fresh Mac is created without -U, and the file opens with it', () => {
     const chain = fakeKeychain({ key: null });
-    const path = join(dir, 'app', 'mcp-server-secrets.json');
+    const path = join(appDataDir(), 'mcp-server-secrets.json');
     writeSecureJson(path, { a: 1 });
     expect(chain.creates).toBe(1);
     expect(chain.replaces).toBe(0);
@@ -143,7 +147,7 @@ describe('vault key: a failed Keychain read never replaces the key', () => {
         throw new Error('the lazy path must not overwrite');
       },
     });
-    const path = join(dir, 'app', 'mcp-server-secrets.json');
+    const path = join(appDataDir(), 'mcp-server-secrets.json');
     writeSecureJson(path, { a: 1 });
     setVaultMasterKey(theirs);
     expect(readSecureJson(path)).toEqual({ a: 1 });
@@ -155,6 +159,41 @@ describe('vault key: a failed Keychain read never replaces the key', () => {
     chain.readError = 'timed out (SIGTERM)';
     for (let i = 0; i < 5; i += 1) loadAppSettings();
     expect(chain.reads).toBe(1);
+  });
+});
+
+describe('vault key: a Dev app store never takes over the installed app\'s Keychain item', () => {
+  it('a child of a Dev app (another store, no key) does not create the item', () => {
+    const chain = fakeKeychain({ key: null });
+    vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'dev-app-data'));
+    expect(appDataDir()).not.toBe(defaultAppDataDir());
+    const path = join(appDataDir(), 'mcp-server-secrets.json');
+    expect(() => writeSecureJson(path, { a: 1 })).toThrow(/belongs to the installed app/);
+    expect(chain.creates + chain.replaces).toBe(0);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('a Dev store\'s child holding the installed key never starts a second key in that store', () => {
+    const installed = randomBytes(32);
+    fakeKeychain({ key: installed });
+    vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'dev-app-data'));
+    const devSecrets = sealedVault(randomBytes(32), { githubPat: 'ghp_dev' });
+    const fresh = join(appDataDir(), 'mcp-cloud-grants.json');
+    expect(() => writeSecureJson(fresh, { g: 1 })).toThrow(/secrets\.json is encrypted/);
+    expect(existsSync(fresh)).toBe(false);
+    expect(readFileSync(secretVaultPath(), 'utf8')).toBe(devSecrets);
+  });
+
+  it('a long-lived process re-reads the Keychain before creating a new encrypted file', () => {
+    const real = randomBytes(32);
+    const chain = fakeKeychain({ key: randomBytes(32) }); // the overwritten item
+    sealedVault(real, { githubPat: 'ghp_keep' });
+    expect(() => loadSecretVault()).toThrow(VaultUnreadableError); // caches the wrong key
+    chain.key = real; // the desktop repairs the item; this process still holds the old key
+    const fresh = join(appDataDir(), 'mcp-server-secrets.json');
+    writeSecureJson(fresh, { a: 1 });
+    setVaultMasterKey(real);
+    expect(readSecureJson(fresh)).toEqual({ a: 1 });
   });
 });
 
@@ -254,7 +293,7 @@ describe('remote host credentials over an unreadable vault', () => {
 
 describe('planVaultKey (desktop launch)', () => {
   const sealed = (key: Buffer, name: string) => {
-    const path = join(dir, 'app', name);
+    const path = join(appDataDir(), name);
     writeSecureJsonWith(key, path, { ok: true });
     return path;
   };
@@ -290,6 +329,26 @@ describe('planVaultKey (desktop launch)', () => {
     expect(plan).toMatchObject({ writeFile: false, keychain: 'keep', locked: files });
     const none = planVaultKey({ fromFile: null, chain: { status: 'absent' }, encrypted: files });
     expect(none).toMatchObject({ key: null, writeFile: false, keychain: 'keep', locked: files });
+  });
+
+  it('a Dev app never writes the item and never adopts its key for a fresh store', () => {
+    const installed = randomBytes(32);
+    const own = randomBytes(32);
+    const fresh = planVaultKey({
+      fromFile: null,
+      chain: { status: 'found', key: installed },
+      encrypted: [],
+      newKey: () => own,
+      shareKeychain: false,
+    });
+    expect(fresh).toMatchObject({ writeFile: true, keychain: 'keep', locked: [] });
+    expect(fresh.key?.equals(own)).toBe(true);
+    const absent = planVaultKey({ fromFile: own, chain: { status: 'absent' }, encrypted: [], shareKeychain: false });
+    expect(absent).toMatchObject({ writeFile: false, keychain: 'keep' });
+    const files = [sealed(own, 'secrets.json')];
+    const existing = planVaultKey({ fromFile: own, chain: { status: 'found', key: installed }, encrypted: files, shareKeychain: false });
+    expect(existing).toMatchObject({ writeFile: false, keychain: 'keep', locked: [] });
+    expect(existing.key?.equals(own)).toBe(true);
   });
 
   it('a fresh Mac gets one new key in both stores', () => {

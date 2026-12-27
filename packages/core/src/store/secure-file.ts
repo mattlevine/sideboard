@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, renameSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import { appDataDir, macCloudDir } from './paths.js';
+import { basename, join, resolve } from 'node:path';
+import { appDataDir, defaultAppDataDir, macCloudDir } from './paths.js';
 import { chmodOwnerOnly, writePrivateFile } from './private-file.js';
 
 const KEYCHAIN_SERVICE = 'ai.sideboard.app';
@@ -215,6 +215,13 @@ function keychainKey(create: boolean, target?: string): Buffer | null {
     throw new VaultUnreadableError(failedReadMessage);
   }
   if (!create) return null;
+  // The one Keychain item belongs to the installed app's store. Another store
+  // (a Dev app's, a test's) never creates it.
+  if (resolve(appDataDir()) !== resolve(defaultAppDataDir())) {
+    throw new VaultUnreadableError(
+      `There is no vault key for ${appDataDir()}, and the Keychain item belongs to the installed app's store. Set SIDEBOARD_VAULT_KEY for this store.`,
+    );
+  }
   // The item is definitely absent. A new key is only safe when nothing is
   // already encrypted with the old one.
   const dependents = encryptedSecureFiles(target ? [target] : []);
@@ -273,20 +280,29 @@ export function planVaultKey(input: {
   chain: KeychainLookup;
   encrypted: string[];
   newKey?: () => Buffer;
+  /**
+   * False for an unpackaged (Dev) app: its store is its own, but the Keychain
+   * item is the installed app's. It never writes the item and never adopts its
+   * key for a fresh store; it may still read it to open its own files.
+   */
+  shareKeychain?: boolean;
 }): VaultKeyPlan {
+  const share = input.shareKeychain !== false;
   const fromChain = input.chain.status === 'found' ? input.chain.key : null;
   const keychainFor = (key: Buffer): VaultKeyPlan['keychain'] => {
+    if (!share) return 'keep';
     if (input.chain.status === 'absent') return 'create';
     if (input.chain.status === 'found' && !input.chain.key.equals(key)) return 'replace';
     return 'keep';
   };
   if (input.encrypted.length === 0) {
-    // Nothing depends on a key yet. Prefer the Keychain's, which the CLI shares.
-    const key = fromChain ?? input.fromFile ?? (input.newKey ?? (() => randomBytes(32)))();
+    // Nothing depends on a key yet. The installed app prefers the Keychain's,
+    // which the CLI shares; a Dev app keeps its own.
+    const key = (share ? fromChain : null) ?? input.fromFile ?? (input.newKey ?? (() => randomBytes(32)))();
     return {
       key,
       writeFile: !input.fromFile?.equals(key),
-      keychain: input.chain.status === 'absent' ? 'create' : 'keep',
+      keychain: share && input.chain.status === 'absent' ? 'create' : 'keep',
       locked: [],
     };
   }
@@ -397,8 +413,17 @@ export function readSecureJson<T>(path: string): T | null {
  * encrypted file that the key it would write with does not open.
  */
 export function writeSecureJson(path: string, value: unknown): void {
-  const key = resolveVaultKey({ create: true, target: path });
   const existing = existsSync(path) ? readEnvelope(path) : null;
+  // A new encrypted file: a long-lived process re-reads the Keychain rather
+  // than trust a key cached before the desktop repaired the item.
+  if (!existing) cachedKey = null;
+  const key = resolveVaultKey({ create: true, target: path });
+  if (!existing && key) {
+    // Never start a second key in one store: the key must open every encrypted
+    // file already there (a Dev app's child without its key, a stale key).
+    const others = encryptedSecureFiles().filter((other) => other !== path && !secureFileUnlocksWith(other, key));
+    if (others.length > 0) throw new VaultUnreadableError(lockedMessage(others[0]!));
+  }
   if (existing) {
     let opens = false;
     if (key) {

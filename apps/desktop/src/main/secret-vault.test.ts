@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -62,12 +62,17 @@ function fakeKeychain(init: { key?: Buffer | null; readError?: string }) {
 let dir: string;
 const vaultKeyPath = () => join(dir, 'vault.key');
 const secretsPath = () => join(dir, 'secrets.json');
+const secretsPath2 = (store: string) => {
+  mkdirSync(store, { recursive: true });
+  return join(store, 'secrets.json');
+};
 const writeVaultKey = (key: Buffer) => writeFileSync(vaultKeyPath(), Buffer.from(`enc:${key.toString('hex')}`));
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'sb-desktop-vault-'));
   vi.stubEnv('SIDEBOARD_APP_DATA', dir);
   vi.stubEnv('SIDEBOARD_CLOUD_DIR', join(dir, 'cloud'));
+  vi.stubEnv('SIDEBOARD_VAULT_KEY', '');
   secure.setVaultMasterKey(null);
 });
 afterEach(() => {
@@ -83,7 +88,7 @@ describe('initDesktopSecretVault', () => {
     writeFileSync(secretsPath(), secure.sealJsonWithKey({ githubPat: 'ghp_keep' }, real));
     writeVaultKey(real);
     const chain = fakeKeychain({ key: randomBytes(32) });
-    expect(initDesktopSecretVault()).toEqual({ issue: null });
+    expect(initDesktopSecretVault({ packaged: true })).toEqual({ issue: null });
     expect(chain.key?.equals(real)).toBe(true);
     expect(loadSecretVault().githubPat).toBe('ghp_keep');
   });
@@ -93,7 +98,7 @@ describe('initDesktopSecretVault', () => {
     writeFileSync(secretsPath(), sealed);
     const wrong = randomBytes(32);
     const chain = fakeKeychain({ key: wrong });
-    const { issue } = initDesktopSecretVault();
+    const { issue } = initDesktopSecretVault({ packaged: true });
     expect(issue).toMatch(/cannot open secrets\.json/);
     expect(chain.replaces + chain.creates).toBe(0);
     expect(chain.key?.equals(wrong)).toBe(true);
@@ -106,14 +111,72 @@ describe('initDesktopSecretVault', () => {
     writeFileSync(secretsPath(), secure.sealJsonWithKey({ githubPat: 'ghp_keep' }, real));
     writeVaultKey(real);
     const chain = fakeKeychain({ readError: 'Keychain read failed: timed out (SIGTERM)' });
-    expect(initDesktopSecretVault()).toEqual({ issue: null });
+    expect(initDesktopSecretVault({ packaged: true })).toEqual({ issue: null });
     expect(chain.replaces + chain.creates).toBe(0);
     expect(loadSecretVault().githubPat).toBe('ghp_keep');
   });
 
+  it('a first launch that loses the create race uses the key the other process wrote', () => {
+    const theirs = randomBytes(32);
+    let item: Buffer | null = null;
+    secure.setVaultKeychainForTests({
+      read: () => (item ? { status: 'found', key: item } : { status: 'absent' }),
+      create: () => {
+        item = theirs;
+        return 'exists';
+      },
+      replace: () => {
+        throw new Error('must not overwrite');
+      },
+    });
+    expect(initDesktopSecretVault({ packaged: true })).toEqual({ issue: null });
+    expect(readFileSync(vaultKeyPath()).toString()).toBe(`enc:${theirs.toString('hex')}`);
+    expect(item).toBe(theirs);
+    expect(process.env.SIDEBOARD_VAULT_KEY).toBe(''); // the installed app sets no env key
+  });
+
+  it('a Dev app launch leaves the installed app\'s Keychain item and secrets readable', () => {
+    const installedKey = randomBytes(32);
+    const installed = join(dir, 'installed');
+    const dev = join(dir, 'dev-app-data');
+    const chain = fakeKeychain({ key: installedKey });
+    // The installed app's store, sealed with the Keychain's key.
+    vi.stubEnv('SIDEBOARD_APP_DATA', installed);
+    writeFileSync(secretsPath2(installed), secure.sealJsonWithKey({ githubPat: 'ghp_installed' }, installedKey));
+    // A Dev app's store, sealed with its own vault.key (opens its files, not the installed ones).
+    const devKey = randomBytes(32);
+    vi.stubEnv('SIDEBOARD_APP_DATA', dev);
+    vi.stubEnv('SIDEBOARD_CLOUD_DIR', join(dev, 'cloud'));
+    writeFileSync(secretsPath2(dev), secure.sealJsonWithKey({ githubPat: 'ghp_dev' }, devKey));
+    writeFileSync(join(dev, 'vault.key'), Buffer.from(`enc:${devKey.toString('hex')}`));
+
+    expect(initDesktopSecretVault({ packaged: false })).toEqual({ issue: null });
+    expect(chain.replaces + chain.creates).toBe(0);
+    expect(chain.key?.equals(installedKey)).toBe(true);
+    expect(loadSecretVault().githubPat).toBe('ghp_dev');
+    // Its children get the Dev key by env, not from the Keychain.
+    expect(process.env.SIDEBOARD_VAULT_KEY).toBe(devKey.toString('hex'));
+
+    // The installed app's MCP server (no injected key, no env) still opens its vault.
+    secure.setVaultMasterKey(null);
+    vi.stubEnv('SIDEBOARD_VAULT_KEY', '');
+    vi.stubEnv('SIDEBOARD_APP_DATA', installed);
+    expect(loadSecretVault().githubPat).toBe('ghp_installed');
+  });
+
+  it('a fresh Dev app store gets its own key, not the installed one, and the item is untouched', () => {
+    const installedKey = randomBytes(32);
+    const chain = fakeKeychain({ key: installedKey });
+    expect(initDesktopSecretVault({ packaged: false })).toEqual({ issue: null });
+    const own = readFileSync(vaultKeyPath()).toString().replace(/^enc:/, '');
+    expect(own).not.toBe(installedKey.toString('hex'));
+    expect(process.env.SIDEBOARD_VAULT_KEY).toBe(own);
+    expect(chain.replaces + chain.creates).toBe(0);
+  });
+
   it('a fresh Mac gets one key in vault.key and the Keychain', () => {
     const chain = fakeKeychain({ key: null });
-    expect(initDesktopSecretVault()).toEqual({ issue: null });
+    expect(initDesktopSecretVault({ packaged: true })).toEqual({ issue: null });
     expect(chain.creates).toBe(1);
     const fromFile = readFileSync(vaultKeyPath()).toString().replace(/^enc:/, '');
     expect(chain.key?.toString('hex')).toBe(fromFile);

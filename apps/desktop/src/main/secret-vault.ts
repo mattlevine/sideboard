@@ -24,24 +24,42 @@ function readSafeStorageKey(path: string): Buffer | null {
 }
 
 /**
- * Unlock AES secret files with a key kept in Electron safeStorage and the login
- * Keychain so the CLI can decrypt the same files. A key is saved to either
- * store only when it opens every encrypted file (`planVaultKey`); otherwise
- * nothing is written and the reason comes back for the person.
+ * Unlock AES secret files with a key kept in Electron safeStorage and, for the
+ * installed app, the login Keychain so the CLI can decrypt the same files. A
+ * key is saved to either store only when it opens every encrypted file
+ * (`planVaultKey`); otherwise nothing is written and the reason comes back for
+ * the person.
+ *
+ * An unpackaged (Dev) app has its own store but would share the one Keychain
+ * item, so it only reads that item: it keeps its key in its own vault.key and
+ * hands it to its child processes through SIDEBOARD_VAULT_KEY.
  * Never throws — a vault failure must not block app launch.
  */
-export function initDesktopSecretVault(): { issue: string | null } {
+export function initDesktopSecretVault(opts: { packaged: boolean }): { issue: string | null } {
   try {
     const keyPath = join(core.appDataDir(), 'vault.key');
     const fromFile = readSafeStorageKey(keyPath);
     const chain = core.lookupKeychainVaultKey();
-    const plan = core.planVaultKey({ fromFile, chain, encrypted: core.encryptedSecureFiles() });
-    core.setVaultMasterKey(plan.key);
-    if (plan.key && plan.writeFile && safeStorage.isEncryptionAvailable()) {
-      writeSafeStorageKey(keyPath, plan.key);
+    const encrypted = core.encryptedSecureFiles();
+    const plan = core.planVaultKey({ fromFile, chain, encrypted, shareKeychain: opts.packaged });
+    let key = plan.key;
+    if (key && opts.packaged && plan.keychain === 'replace') core.persistVaultKeyInKeychain(key);
+    if (key && opts.packaged && plan.keychain === 'create' && core.createVaultKeyInKeychain(key) === 'exists') {
+      // Another process created the item first: use its key when it opens every file.
+      const again = core.lookupKeychainVaultKey();
+      if (again.status === 'found' && encrypted.every((path) => core.secureFileUnlocksWith(path, again.key))) {
+        key = again.key;
+      }
     }
-    if (plan.key && plan.keychain === 'replace') core.persistVaultKeyInKeychain(plan.key);
-    if (plan.key && plan.keychain === 'create') core.createVaultKeyInKeychain(plan.key);
+    core.setVaultMasterKey(key);
+    const adopted = key !== plan.key;
+    if (key && (plan.writeFile || adopted) && safeStorage.isEncryptionAvailable()) {
+      writeSafeStorageKey(keyPath, key);
+    }
+    if (!opts.packaged) {
+      if (key) process.env.SIDEBOARD_VAULT_KEY = key.toString('hex');
+      else delete process.env.SIDEBOARD_VAULT_KEY;
+    }
     if (plan.locked.length > 0) {
       const names = plan.locked.map((path) => path.split('/').pop()).join(', ');
       const chainNote = chain.status === 'error' ? ` ${chain.message}.` : '';

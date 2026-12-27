@@ -1870,7 +1870,7 @@ app.whenReady().then(async () => {
   // registered (and the Keychain repaired from vault.key) before anything
   // loads settings. An unreadable vault comes back as `issue`; settings then
   // load without it and the app still opens.
-  const vaultIssue = initDesktopSecretVault().issue;
+  const vaultIssue = initDesktopSecretVault({ packaged: app.isPackaged }).issue;
   if (vaultIssue) console.error('[sideboard] secret vault:', vaultIssue);
   // Before the first window: Settings → Appearance → Theme drives
   // prefers-color-scheme, native menus, and the window background.
