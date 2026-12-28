@@ -10,7 +10,7 @@ import { createAsked } from './orchestration.js';
 import type { WorkspaceKind } from '../workspace/wire.js';
 import { createOnce, UNKNOWN_PROJECT, type CreateResult, type KeptMode } from './pool-create.js';
 import { createRefusal, startRefusal } from './pool-room.js';
-import { wakeOf } from './pool-start.js';
+import { noteFlyState, wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
 import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
@@ -409,7 +409,7 @@ export class WorkspacePoolManager {
       // Fly's newest event is the machine's state, unless an admitted start is still in flight.
       const ordered = orderEvents(events);
       const latest = ordered.at(-1);
-      if (latest && !this.reservations.has(row.machineId)) this.states.set(row.machineId, latest.status as FlyMachineState);
+      if (latest && !this.reservations.has(row.machineId)) await noteFlyState(this, row, latest.status as FlyMachineState);
       // One checkpoint per finished run: its last stop, and the month's started time up to it.
       const lastStop = ordered[lastIndex(ordered, isStopEvent)];
       if (lastStop && (!cp || lastStop.timestamp > cp.at)) {
