@@ -142,6 +142,15 @@ export function formatMessagesAsTranscript(
 /** A restore's note names files as a branch chose them: the person reads it, no agent does. */
 const forAgents = (messages: ThreadMessage[]) => messages.filter((m) => m.origin !== 'restore');
 
+/**
+ * The messages as history of at most `maxChars`, tools as one line each: whole
+ * messages, the newest kept, and how many did not fit said.
+ */
+export function buildTurnList(stored: ThreadMessage[], maxChars: number): string {
+  const messages = forAgents(stored);
+  return budgetSeedBlocks(messages, messages.map((m) => formatMessageBlock(m, { tools: 'summary', thinking: false })), maxChars);
+}
+
 /** One transcript block for a stored message. */
 function formatMessageBlock(
   m: ThreadMessage,

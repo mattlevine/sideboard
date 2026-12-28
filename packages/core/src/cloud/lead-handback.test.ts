@@ -48,7 +48,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
   });
 
   /** A Mac workspace with a running turn, taken over by the cloud after the Mac went silent. */
-  async function takenOver(before?: (checkout: string) => void, session = line(`fix the thing, the token is ${TOKEN}`)) {
+  async function takenOver(before?: (checkout: string) => void, session = line(`fix the thing, the token is ${TOKEN}`), beside?: (sessionDir: string) => void) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-handback-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const hub = join(root, 'hub', 'owner', 'repo.git');
@@ -79,6 +79,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     mkdirSync(sessionDir, { recursive: true });
     const macSession = join(sessionDir, `${SESSION}.jsonl`);
     writeFileSync(macSession, session);
+    beside?.(join(sessionDir, SESSION));
 
     const pool = await startPool(stack, { gitBase: `file://${join(root, 'hub')}/`, handoffArgv: program('handoff-apply-main'), handbackArgv: program('handback-export-main') });
     closers.push(() => pool.close());
@@ -201,6 +202,33 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     // The session here never saw the cloud's turn: the next one is told of it.
     expect(thread.messages.at(-1)!.text.startsWith(CLOUD_ALSO_PREFIX)).toBe(true);
     expect(thread.messages.at(-1)!.text).toContain(CONTINUE_PROMPT);
+  });
+
+  it('takes the cloud’s turn when only a subagent’s note differs, and keeps the Mac’s note', async () => {
+    const note = (dir: string, name: string) => join(dir, 'subagents', `agent-${name}.meta.json`);
+    const transcript = (dir: string, name: string) => join(dir, 'subagents', `agent-${name}.jsonl`);
+    let mine = '';
+    const t = await takenOver(undefined, undefined, (dir) => {
+      mine = dir;
+      mkdirSync(join(dir, 'subagents'), { recursive: true });
+      writeFileSync(transcript(dir, 'a'), line('what the subagent did'));
+      writeFileSync(note(dir, 'a'), '{"agentType":"Explore"}');
+    });
+    // Claude rewrites the note when the subagent finishes; the cloud keeps the first one.
+    writeFileSync(note(mine, 'a'), '{"agentType":"Explore","finished":true}');
+    const there = t.cloudSession.replace(/\.jsonl$/, '');
+    writeFileSync(transcript(there, 'b'), line('a subagent in the cloud'));
+    writeFileSync(note(there, 'b'), '{"agentType":"Plan","finished":true}');
+    appendFileSync(t.cloudSession, line('a cloud turn'));
+
+    await t.back.offer(t.job);
+    expect(t.back.why(t.checkout)).toBeUndefined();
+    expect(readFileSync(t.macSession, 'utf8')).toContain('a cloud turn');
+    expect(readFileSync(note(mine, 'a'), 'utf8')).toBe('{"agentType":"Explore","finished":true}');
+    // What only the cloud made comes along.
+    expect(readFileSync(transcript(mine, 'b'), 'utf8')).toBe(line('a subagent in the cloud'));
+    expect(readFileSync(note(mine, 'b'), 'utf8')).toBe('{"agentType":"Plan","finished":true}');
+    expect(readThread(t.chat.id)!.messages.some((m) => m.text.startsWith(CLOUD_ALSO_PREFIX))).toBe(false);
   });
 
   it('keeps the Mac’s session when it and the cloud’s both went on', async () => {

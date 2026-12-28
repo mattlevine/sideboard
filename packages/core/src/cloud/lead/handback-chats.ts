@@ -2,11 +2,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { alignQueuePerson, packQueuePerson } from '../../composer/consume-attachments.js';
+import { buildTurnList } from '../../composer/context-compact.js';
 import { isSafeRelativePath } from '../../mirror/append-only.js';
 import { CHAT_RECORD_VERSION, installChatRecord, messageIds, type RecordMessage } from '../../mirror/chat-record.js';
 import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { sessionAcceptOptions } from '../../mirror/session-accept.js';
-import { adoptSession } from '../../mirror/session-adopt.js';
+import { adoptSession, pushSession } from '../../mirror/session-adopt.js';
 import { isSessionPath, listSessionFiles, sessionRoot } from '../../mirror/session-files.js';
 import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX, isResumeNote } from '../../threads/injected-notices.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
@@ -35,7 +36,7 @@ export type ReturnedChatsInput = {
 };
 
 /** Of what the cloud ran, how much a session kept here is told. */
-const CLIP = 12_000;
+const NOTE_CHARS = 40_000;
 
 /** As the upload starred them: a token is ASCII, and the stars are as long. */
 const masked = (bytes: Buffer): Buffer => Buffer.from(maskTokens(bytes.toString('latin1')), 'latin1');
@@ -56,35 +57,45 @@ export function unstar(mine: Buffer, theirs: Buffer, lines: boolean): Buffer {
 /**
  * Whether this Mac's copy of the session now holds everything the cloud's does.
  * A session here is only ever added to: where each side has bytes the other
- * lacks, this Mac's stays and the cloud's copy is set aside.
+ * lacks, this Mac's stays and the cloud's copy is set aside. The transcripts
+ * (`.jsonl`) decide that. Of the files beside them this Mac keeps its own, and
+ * gets those only the cloud made: Claude rewrites a subagent's `.meta.json`
+ * when it finishes, so the cloud may hold an older one.
  */
 async function takeSession(input: ReturnedChatsInput, thread: Thread, session: HandoffSession): Promise<boolean> {
   const { harness, sessionId } = session;
   const home = input.configHome(thread);
   const root = await sessionRoot(harness, home, thread.worktreePath);
   const local = await listSessionFiles(harness, home, thread.worktreePath, sessionId);
+  const transcript = (path: string) => path.endsWith('.jsonl');
   const staging = mkdtempSync(join(tmpdir(), 'sb-handback-session-'));
   try {
     const files: { path: string; size: number }[] = [];
+    const beside: typeof files = [];
     for (const file of session.files) {
       if (!isSafeRelativePath(file.path) || !isSessionPath(harness, sessionId, file.path)) return false;
+      const mine = local.some((f) => f.path === file.path);
+      if (mine && !transcript(file.path)) continue;
       const theirs = Buffer.from(file.data, 'base64');
-      const bytes = local.some((f) => f.path === file.path) ? unstar(readFileSync(join(root, file.path)), theirs, file.path.endsWith('.jsonl')) : theirs;
+      const bytes = mine ? unstar(readFileSync(join(root, file.path)), theirs, true) : theirs;
       mkdirSync(dirname(join(staging, file.path)), { recursive: true });
       writeFileSync(join(staging, file.path), bytes);
-      files.push({ path: file.path, size: bytes.length });
+      (transcript(file.path) ? files : beside).push({ path: file.path, size: bytes.length });
     }
     mkdirSync(root, { recursive: true, mode: 0o700 });
     mkdirSync(input.asideDir, { recursive: true, mode: 0o700 });
+    const accept = sessionAcceptOptions(harness, sessionId, refusalAudit(input.audit));
     const adopted = await adoptSession({
       incoming: { root: staging, files },
-      local: { root, files: local },
+      local: { root, files: local.filter((f) => transcript(f.path)) },
       // Never: the cloud's copy may have started short of this one, and taking it would lose the rest.
       incomingLeads: false,
       asideDir: join(input.asideDir, thread.id),
-      accept: sessionAcceptOptions(harness, sessionId, refusalAudit(input.audit)),
+      accept,
     });
-    return adopted.outcome === 'installed' || adopted.outcome === 'fast-forwarded' || adopted.outcome === 'unchanged';
+    const holds = adopted.outcome === 'installed' || adopted.outcome === 'fast-forwarded' || adopted.outcome === 'unchanged';
+    if (holds) await pushSession({ root: staging, files: beside }, root, accept);
+    return holds;
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
@@ -158,9 +169,9 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<T
     messages.push({ role: 'agent', text: `${CLOUD_HEADING_PREFIX}, from ${at}. ${what}`, ts: added[0]!.ts }, ...added);
   }
   if (tell) {
-    const turns = added.filter((m) => !isResumeNote(m.text)).map((m) => `${m.role === 'user' ? 'Asked' : 'Replied'}: ${m.text}`).join('\n\n').slice(-CLIP);
+    const turns = buildTurnList(added.filter((m) => !isResumeNote(m.text)), NOTE_CHARS);
     const where = input.kept ? 'on its own copy of the files' : 'and its work on the files is here';
-    messages.push({ role: 'agent', text: `${CLOUD_ALSO_PREFIX} from ${at}, ${where}. This session does not hold those turns:\n\n${turns}\n\nCheck what it already did before repeating anything that pushes, merges, sends or deploys.`, ts: new Date().toISOString() });
+    messages.push({ role: 'agent', text: `${CLOUD_ALSO_PREFIX} from ${at}, ${where}. This session does not hold those turns:\n\n${turns}\n\nCheck what it already did (in git and on the remote, for anything left out here) before repeating anything that pushes, merges, sends or deploys.`, ts: new Date().toISOString() });
   }
   updateThread(thread.id, {
     messages,
