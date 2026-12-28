@@ -7,9 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.401] - 2026-12-27
+
+Cloud workspaces are still early and run in your own Fly account. Redeploy an existing cloud host to get the new behavior. The phone parts come with the next iOS build.
+
+### Added
+
+- **Your Lead walks you through cloud setup.** Settings → Cloud leads with **Set up with your Lead**, and the manual steps fold under **Set up by hand**. `sideboard cloud init` finds your org slugs, `deploy` ends with what to do next and revokes its short-lived Sprites token when interrupted, and `status` explains the `flyctl` token (#759).
+
 ### Changed
 
-- **On the phone, your cloud host is part of the Mac that deployed it.** “Choose a desktop” no longer lists it as another desktop: that Mac’s row says whether the cloud is ready or running while the Mac is off, opens your chats either way, and holds the cloud’s sign-ins, secrets and Lock. Comes with the next iOS build.
+- **On the phone, your cloud host is part of the Mac that deployed it.** “Choose a desktop” no longer lists it as another desktop: that Mac’s row says whether the cloud is ready or running while the Mac is off, opens your chats either way, and holds the cloud’s sign-ins, secrets and Lock (#762).
+
+### Fixed
+
+- **Closing the lid can move work to the cloud.** A cloud host that was approved and never told whether to copy chats now asks in Needs you, a running chat the cloud has no copy of says why, and a usage read that failed no longer stops the takeover (#761).
+- **Agents can start in a Sprites cloud workspace.** `sudo` refused every agent process there: clone, setup and turns. A takeover now reuses a workspace only if this release made it (#763).
+- **`sideboard cloud deploy` on Sprites no longer says the host never started** while it is running (#758).
 
 ## [0.1.400] - 2026-12-27
 
