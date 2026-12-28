@@ -50,6 +50,8 @@ export type MirrorRow = MirrorWorkspace & {
   leader: 'mac' | 'cloud';
   /** F11: why the cloud is not continuing it, for the person. */
   why?: string;
+  /** F11: `why` is only that the cloud is full: it continues this once a slot frees. */
+  queued?: true;
   /** F11: with `leader: 'cloud'`, the cloud workspace that leads it: the only one its chats are sent to. */
   target?: string;
   macOnline: boolean;

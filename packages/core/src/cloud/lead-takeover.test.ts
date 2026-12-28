@@ -9,6 +9,9 @@ import { claudeProjectDirName } from '../mirror/session-files.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { CONTINUE_PROMPT, hostTakeover } from './host/host-takeover.js';
 import type { LeadRecord } from './host/host-lead.js';
+import { leadOf } from './host/host-lead-wiring.js';
+import { monthStart } from './host/host-pool.js';
+import { LEAD_TIMES } from './lead/wire.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { agentMessage, mirrorMac, userMessage } from './testing/mirror-mac.js';
@@ -157,6 +160,33 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBe('1 cloud workspaces are already running');
     // Asking reserved nothing and made nothing.
     expect(stack.host.machines.all()).toHaveLength(1);
+  });
+
+  it('queues for a slot, takes over when one frees, and never past the pool’s limit or budget', async () => {
+    const t = await setup({ maxRunning: 1 });
+    await t.env.pass();
+    const other = await t.pool.pool.create('other', { project: '/p/other', repo: 'owner/repo', branch: 'main', title: 'Other', harness: 'claude' });
+    expect(other.state).toBe('applied');
+    const lead = leadOf(stack.host);
+    const id = t.workspaceId();
+    let seq = 0;
+    const beat = () => lead.hear({ type: 'lead-beat', boot: 'b', seq: ++seq, workspaces: [{ id, running: [t.chat.id], armed: 1 }] })![0]!;
+    expect(beat()).toMatchObject({ leader: 'mac', armable: false, queued: true, why: '1 cloud workspaces are already running' });
+    lead.tick(LEAD_TIMES.takeoverAfterMs, true);
+    expect(lead.leaderOf(id)).toBe('mac');
+    expect(stack.host.machines.all()).toHaveLength(1);
+
+    // The slot frees while the month's budget is spent: it waits on.
+    await t.pool.pool.stop(String(other.outcome.workspaceId), 'its turn ended');
+    t.pool.pool.budgetStopped = monthStart(t.pool.pool.now());
+    lead.tick(1000, true);
+    expect(lead.leaderOf(id)).toBe('mac');
+    t.pool.pool.budgetStopped = null;
+    lead.tick(1000, true);
+    expect(lead.leaderOf(id)).toBe('cloud');
+    await until(() => !lead.busy(id), 60_000, 'the takeover');
+    expect(lead.record(id)).toMatchObject({ continued: true });
+    expect(t.pool.pool.runningIds().size).toBe(1);
   });
 
   // The first lid-close test's second block: with usage unread no lease is renewed, so a takeover could not run.

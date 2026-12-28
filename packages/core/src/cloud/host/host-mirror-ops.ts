@@ -62,7 +62,7 @@ export function handleMirrorOp(host: CloudHost, channel: string, row: HostSessio
           const why = leadOf(host).whyOf(w.id);
           const leader = leadOf(host).leaderOf(w.id);
           const target = leader === 'cloud' ? leadOf(host).record(w.id)?.target : undefined;
-          return { ...w, leader, ...(why ? { why } : {}), ...(target ? { target } : {}) };
+          return { ...w, leader, ...(why ? { why, ...(leadOf(host).queued(w.id) ? { queued: true as const } : {}) } : {}), ...(target ? { target } : {}) };
         });
         // §26.6, on the first page only: a host deployed without workspaces refuses every create.
         const orchestration = page.projects && host.workspaceHooks ? { orchestration: true as const } : {};

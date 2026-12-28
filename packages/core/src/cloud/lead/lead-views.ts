@@ -8,7 +8,7 @@ import type { LeadRow } from './wire.js';
 /** A reason has to stay this long before it is said: at a turn's start the copy is still on its way. */
 export const UNCOVERED_AFTER_MS = 60_000;
 
-type Reason = { path: string; why: string; since: number };
+type Reason = { path: string; why: string; since: number; queued?: boolean };
 
 /** Why the cloud did not, or would not, continue a checkout's turn. In memory: the host says it again. */
 export class LeadNotes {
@@ -18,25 +18,31 @@ export class LeadNotes {
   /** A turn runs here that the cloud could not take. */
   private readonly uncovered = new Map<string, Reason>();
   /** The host's word on a checkout the cloud leads, or one that is paused. */
-  private readonly said = new Map<string, string>();
+  private readonly said = new Map<string, { why: string; queued: boolean }>();
 
   constructor(private readonly now: () => number) {}
 
-  /** One answered beat. `waiting`: why the Mac itself has not armed it. */
-  heard(claims: { id: string; path: string; running: unknown[] }[], rows: Map<string, LeadRow>, waiting: (id: string) => string | null): void {
+  /**
+   * One answered beat. `waiting`: why the Mac itself has not armed it.
+   * `armed`: the host has been told this Mac fences it, without which nothing
+   * is queued there.
+   */
+  heard(claims: { id: string; path: string; running: unknown[] }[], rows: Map<string, LeadRow>, waiting: (id: string) => string | null, armed: (path: string) => boolean): void {
     for (const claim of claims) {
       const key = fenceKey(claim.path);
       const row = rows.get(claim.id);
-      if (row?.why) this.said.set(key, row.why);
+      const fenced = row?.queued === true && armed(claim.path);
+      if (row?.why) this.said.set(key, { why: row.why, queued: fenced });
       else this.said.delete(key);
       if (row?.failed && !this.told.has(`${claim.id}:${row.epoch}`)) {
         this.told.add(`${claim.id}:${row.epoch}`);
         this.failed.set(key, { path: claim.path, why: row.failed.why, since: this.now() });
       }
-      const why = row?.leader === 'mac' && claim.running.length ? (row.armable ? waiting(claim.id) : (row.why ?? null)) : null;
+      const missing = row?.armable || row?.queued ? waiting(claim.id) : null;
+      const why = row?.leader === 'mac' && claim.running.length ? (row.armable ? missing : (missing ?? row.why ?? null)) : null;
       const prior = this.uncovered.get(key);
       if (!why) this.uncovered.delete(key);
-      else if (prior?.why !== why) this.uncovered.set(key, { path: claim.path, why, since: this.now() });
+      else this.uncovered.set(key, { path: claim.path, why, since: prior?.why === why ? prior.since : this.now(), ...(fenced && !missing ? { queued: true } : {}) });
     }
   }
 
@@ -51,7 +57,7 @@ export class LeadNotes {
     this.said.clear();
   }
 
-  why(key: string): string | undefined {
+  word(key: string): { why: string; queued: boolean } | undefined {
     return this.said.get(key);
   }
 
@@ -60,7 +66,7 @@ export class LeadNotes {
     const out: LeadView[] = [];
     for (const [key, r] of this.failed) if (!listed.has(key)) out.push({ path: r.path, state: 'uncovered', at: null, why: r.why, failed: true });
     for (const [key, r] of this.uncovered) {
-      if (!listed.has(key) && !this.failed.has(key) && this.now() - r.since >= UNCOVERED_AFTER_MS) out.push({ path: r.path, state: 'uncovered', at: null, why: r.why });
+      if (!listed.has(key) && !this.failed.has(key) && this.now() - r.since >= UNCOVERED_AFTER_MS) out.push({ path: r.path, state: 'uncovered', at: null, why: r.why, ...(r.queued ? { queued: true } : {}) });
     }
     return out;
   }
@@ -80,12 +86,13 @@ export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes
     const at = state === 'cloud' ? (e.since ?? null) : state === 'paused' && !begun && file.answeredAt ? file.answeredAt + takeoverAfterMs : null;
     const card = cards[key];
     if (card?.pending) return [{ path: e.path, state, at, note: card.note, paths: card.paths, release: card.release, pending: true }];
-    const why = state === 'cloud' || state === 'paused' ? notes.why(key) : undefined;
+    const word = state === 'cloud' || state === 'paused' ? notes.word(key) : undefined;
+    const why = word?.why;
     // While the cloud leads, "still working there" is not news: the banner says it comes back when done.
     const quiet = state === 'cloud' && handback?.working(e.path) === true;
     const note = (state === 'cloud' || state === 'kept') && !quiet ? handback?.why(e.path) : undefined;
     const stuck = state === 'cloud' && handback?.stuck(e.path) === true;
-    return [{ path: e.path, state, at, ...(why ? { why } : {}), ...(note ? { note } : {}), ...(begun ? { starting: true } : {}), ...(stuck ? { stuck: true } : {}) }];
+    return [{ path: e.path, state, at, ...(why ? { why } : {}), ...(state === 'paused' && !begun && word?.queued ? { queued: true } : {}), ...(note ? { note } : {}), ...(begun ? { starting: true } : {}), ...(stuck ? { stuck: true } : {}) }];
   });
   const listed = new Set(views.map((v) => fenceKey(v.path)));
   for (const [key, card] of Object.entries(cards)) {

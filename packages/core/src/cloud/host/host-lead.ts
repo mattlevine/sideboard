@@ -12,6 +12,10 @@ import { parseLeadClaims } from '../lead/wire.js';
  * is connected, and starts again when it was not: a host that was cut off
  * takes nothing over.
  *
+ * One the pool has no room for is armed all the same and waits in line, first
+ * come first served: nothing else about it may be in the way, and nothing here
+ * starts a machine the pool would refuse.
+ *
  * An idle workspace is taken the same way, and only when the person left a
  * message for one of its chats and the Mac had said the host's copy of it was
  * up to date (host-asked.ts).
@@ -24,6 +28,8 @@ export type LeadRecord = {
   armed: boolean;
   /** Chats the Mac last said were running: what a takeover continues. */
   running: string[];
+  /** Its place in line for the pool's room, lowest first. Given when a turn is first heard of, kept until it ends. */
+  place?: number;
   /** Idle, and the Mac said the host's copy of it is current: a message may start it here. */
   ready?: boolean;
   /** Idle, and the person has not let the Mac copy an idle workspace's files. */
@@ -50,6 +56,8 @@ export type LeadFile = {
   boot: string;
   seq: number;
   workspaces: Record<string, LeadRecord>;
+  /** The last place in line given out. */
+  line?: number;
   /** The number of a workspace that has since left the Mac's list, so it does not start over. */
   numbers?: Record<string, number>;
 };
@@ -61,6 +69,8 @@ export type LeadTakeover = {
    * want the pool's room first.
    */
   blocker(workspaceId: string, running: string[], ahead: number): string | null;
+  /** The blocker is that the pool is running all it may (`max_running`), and nothing else: it can wait its turn. */
+  onlyRoom?(workspaceId: string, running: string[], ahead: number): boolean;
   /** The cloud leads it now: continue the chats that were running. A rejection is tried again. */
   take(workspaceId: string, record: LeadRecord, progress: TakeoverProgress): Promise<void> | void;
   /** Given back to the Mac: the cloud workspace made for it takes nothing until another takeover. */
@@ -178,13 +188,34 @@ export class HostLead {
     return true;
   }
 
-  /** `armedToo`: count those the Mac fences now, not only those the cloud is already starting. */
+  /** `armedToo`: count those the Mac fences now that are in line before this one, not only those the cloud is already starting. */
+  private ahead(workspaceId: string, armedToo: boolean): number {
+    const mine = this.file.workspaces[workspaceId]?.place ?? Infinity;
+    return Object.entries(this.file.workspaces).filter(([id, r]) => {
+      if (id === workspaceId) return false;
+      if (r.leader === 'cloud') return r.continued === false && !r.target && (r.running.length > 0 || Boolean(r.asked?.length));
+      return armedToo && r.armed && r.running.length > 0 && (r.place ?? 0) < mine;
+    }).length;
+  }
+
   private blocker(workspaceId: string, running: string[], armedToo = true): string | null {
     if (!this.opts.takeover) return 'your cloud host cannot continue a workspace yet';
-    const ahead = Object.entries(this.file.workspaces).filter(
-      ([id, r]) => id !== workspaceId && r.running.length > 0 && (r.leader === 'cloud' ? r.continued === false && !r.target : armedToo && r.armed),
-    ).length;
-    return this.opts.takeover.blocker(workspaceId, running, ahead);
+    return this.opts.takeover.blocker(workspaceId, running, this.ahead(workspaceId, armedToo));
+  }
+
+  /** Only the pool's room is in the way of these running chats. */
+  private waitsForRoom(workspaceId: string, running: string[]): boolean {
+    return running.length > 0 && Boolean(this.opts.takeover?.onlyRoom?.(workspaceId, running, this.ahead(workspaceId, true)));
+  }
+
+  private nextPlace(): number {
+    return (this.file.line = (this.file.line ?? 0) + 1);
+  }
+
+  /** A turn the Mac fences that the cloud continues once there is room. */
+  queued(workspaceId: string): boolean {
+    const record = this.file.workspaces[workspaceId];
+    return Boolean(record && record.leader === 'mac' && record.armed && !record.failed && this.waitsForRoom(workspaceId, record.running));
   }
 
   /** A beat, or the word that the Mac stopped. Null: not a message this host reads. */
@@ -210,8 +241,10 @@ export class HostLead {
         delete record.resume;
         delete record.failed;
       }
-      record.armed = claim.armed === record.epoch && this.blocker(claim.id, claim.running) === null;
       record.running = claim.running;
+      if (claim.running.length) record.place ??= this.nextPlace();
+      else delete record.place;
+      record.armed = claim.armed === record.epoch && (this.blocker(claim.id, claim.running) === null || this.waitsForRoom(claim.id, claim.running));
       if (record.armed && claim.ready && claim.running.length === 0) record.ready = true;
       else delete record.ready;
       if (claim.noIdle && claim.running.length === 0) record.noIdle = true;
@@ -235,6 +268,7 @@ export class HostLead {
       if (!record) return [];
       const why = record.leader === 'mac' ? this.blocker(id, record.running) : (record.problem ?? null);
       const row: LeadRow = { id, epoch: record.epoch, leader: record.leader, armable: record.leader === 'mac' && why === null };
+      if (record.leader === 'mac' && why !== null && this.waitsForRoom(id, record.running)) row.queued = true;
       return [{ ...row, ...(why ? { why } : {}), ...(record.since ? { since: record.since } : {}), ...(record.leader === 'mac' && record.resume ? { resume: record.resume } : {}), ...(record.failed ? { failed: record.failed } : {}), ...(record.leader === 'cloud' && (record.continued !== false || record.sent) ? { started: true } : {}) }];
     });
   }
@@ -262,19 +296,37 @@ export class HostLead {
     this.silence += elapsed;
     this.deliver(elapsed);
     if (this.silence < this.limit || !this.opts.takeover) return;
-    for (const [id, record] of Object.entries(this.file.workspaces)) {
-      if (record.leader !== 'mac' || !record.armed) continue;
-      // Nothing running: nothing to continue. It moves when the person asks something of it.
-      const idle = record.running.length === 0;
-      const chats = !idle ? record.running : record.ready ? (this.opts.takeover.asks?.chats(id) ?? []) : [];
+    for (const { id, record, chats } of this.line()) {
       // No room, or no sign-in: it waits in line, fenced, until there is.
-      if (chats.length === 0 || this.blocker(id, chats, false) !== null) continue;
-      if (idle) {
+      if (this.blocker(id, chats, false) !== null) continue;
+      if (record.running.length === 0) {
         record.asked = chats;
         this.opts.takeover.asks!.claim(id, chats);
       } else delete record.asked;
       this.take(id, record);
     }
+  }
+
+  /**
+   * What this host may take from a silent Mac, in the order it takes it: turns
+   * that were cut off, first come first served, then messages to idle chats.
+   */
+  private line(): { id: string; record: LeadRecord; chats: string[] }[] {
+    let placed = false;
+    const line = Object.entries(this.file.workspaces).flatMap(([id, record]) => {
+      if (record.leader !== 'mac' || !record.armed) return [];
+      // Nothing running: nothing to continue. It moves when the person asks something of it.
+      const idle = record.running.length === 0;
+      const chats = !idle ? record.running : record.ready ? (this.opts.takeover!.asks?.chats(id) ?? []) : [];
+      if (chats.length === 0) return [];
+      if (idle && record.place === undefined) {
+        record.place = this.nextPlace();
+        placed = true;
+      }
+      return [{ id, record, chats }];
+    });
+    if (placed) this.opts.save(this.file);
+    return line.sort((a, b) => (a.record.place ?? 0) - (b.record.place ?? 0));
   }
 
   /**
@@ -403,7 +455,7 @@ export class HostLead {
   private giveBack(id: string, record: LeadRecord, why: string): void {
     const { epoch, running, target, resume, asked } = record;
     const chats = running.length ? running : (asked ?? []);
-    const next: LeadRecord = { epoch: epoch + 1, leader: 'mac', armed: false, running, failed: { why, chats }, ...(resume ? { resume } : {}) };
+    const next: LeadRecord = { epoch: epoch + 1, leader: 'mac', armed: false, running, failed: { why, chats }, ...(resume ? { resume } : {}), ...(record.place ? { place: record.place } : {}) };
     this.file.workspaces[id] = next;
     this.tries.delete(id);
     // Something the host can see is in the way: it stays in line, and goes when that clears. Else it is not tried again unasked.
