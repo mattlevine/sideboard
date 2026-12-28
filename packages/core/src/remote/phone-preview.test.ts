@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CLOUD_STOP_NOTE } from '../orchestrator/stop-reason.js';
 import { createEmptyThread } from '../store/thread-store.js';
 import { lastErrorField, previewOf } from './phone-preview.js';
 
@@ -56,6 +57,8 @@ describe('lastErrorField', () => {
     expect(lastErrorField({ ...base, status: 'stopped', lastError: reason })).toEqual({ lastError: reason });
     expect(lastErrorField({ ...base, status: 'stopped', lastError: 'Stopped by the user' })).toEqual({});
     expect(lastErrorField({ ...base, status: 'stopped', lastError: 'Stopped (queue cleared)' })).toEqual({});
+    // A chat back from the cloud stopped: an ordinary stop, not a notice.
+    expect(lastErrorField({ ...base, status: 'stopped', lastError: CLOUD_STOP_NOTE })).toEqual({});
   });
 
   it('still sends a failure, and nothing for a healthy chat', () => {

@@ -121,6 +121,8 @@ export type MacLeadHandle = {
   pickup: (job: HandbackJob) => Promise<void>;
   /** Finish one the host had accepted when this Mac stopped. Nothing until started. */
   recover: () => Promise<void>;
+  /** A cloud-made return that could not be tried (born-return.ts). */
+  failed: (job: HandbackJob, why: string) => void;
   /** Held paths of a return: release them into the checkout, or keep this Mac's versions. */
   release: (path: string) => Promise<void>;
   dismiss: (path: string) => Promise<void>;
@@ -202,6 +204,7 @@ function slotFor(input: Input): Slot {
     takeBack: async (path) => lead?.takeBack(path),
     pickup: async (job) => handback?.offer(job),
     recover: async () => handback?.recover(),
+    failed: (job, why) => handback?.failed(job, why),
     release: async (path) => handback?.release(path),
     dismiss: async (path) => handback?.dismiss(path),
     typed: (path) => lead?.typed(path),
@@ -228,6 +231,7 @@ export function macLead(input: Input): MacLeadHandle {
     takeBack: (path) => at().takeBack(path),
     pickup: (job) => at().pickup(job),
     recover: () => at().recover(),
+    failed: (job, why) => at().failed(job, why),
     release: (path) => at().release(path),
     dismiss: (path) => at().dismiss(path),
     typed: (path) => at().typed(path),

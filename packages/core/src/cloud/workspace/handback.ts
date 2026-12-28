@@ -47,6 +47,8 @@ export type HandbackDeps = {
 };
 
 type Ask = Extract<HostToWorkspace, { type: 'handback' }>;
+
+const lastTurn = (chat: Chat): string => chat.turns.at(-1)?.turnId ?? '';
 type Made = { package: string; parts: string[]; mark: string };
 
 export class Handback {
@@ -132,7 +134,8 @@ export class Handback {
         const queued = chat ? this.waiting(chat, c.queued) : c.queued;
         // Taken from its queue for a return the host never recorded, and the chat has run on since: run by
         // itself on the Mac, it would come after that, or again. It waits for the person there.
-        const passed = queued.length > c.queued.length && !this.deps.chats.parked(c.chatId);
+        const given = chat ? this.given(chat) : null;
+        const passed = given !== null && given.after !== lastTurn(chat!);
         // The Mac reads the queue from the record's fields first.
         const record = queued.length ? { ...c.record, fields: { ...c.record.fields, queue: queued } } : c.record;
         return { ...(chat?.state === 'archived' ? { archived: true as const } : {}), ...(this.deps.chats.stoppedThere(c.chatId) || passed ? { parked: true as const } : {}), chatId: c.chatId, title: c.title, record, queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
@@ -140,11 +143,15 @@ export class Handback {
     };
   }
 
-  /** What still waits to run for this chat: what an earlier return took out of its queue, then what is in it. */
+  /** What earlier returns took out of this chat's queue. A newer takeover replaced the chats: none of it then. */
+  private given(chat: Chat): NonNullable<Chat['given']> | null {
+    return chat.given?.since === this.takeover() && chat.given.texts.length > 0 ? chat.given : null;
+  }
+
+  /** What still waits to run for this chat: what was taken from its queue, then what is in it. */
   private waiting(chat: Chat, queued: string[]): string[] {
-    // A newer takeover replaced the chats with the Mac's: what was taken before it has run there since.
-    const given = chat.given?.since === this.takeover() ? chat.given.texts : [];
-    return [...given, ...queued.filter((text) => !given.includes(text))];
+    const taken = this.given(chat)?.texts ?? [];
+    return [...taken, ...queued.filter((text) => !taken.includes(text))];
   }
 
   private takeover(): string {
@@ -157,7 +164,7 @@ export class Handback {
     for (const chat of this.deps.store.allChats()) {
       const texts = this.waiting(chat, this.deps.chats.queued(chat.chatId));
       // Kept first, emptied second: a stop between the two leaves them in both, and they are sent once.
-      if (texts.length || chat.queue.length) this.deps.store.commit(() => (this.deps.store.upsertChat({ ...chat, queue: [], given: { since: this.takeover(), texts } }), { events: [] }));
+      if (texts.length || chat.queue.length) this.deps.store.commit(() => (this.deps.store.upsertChat({ ...chat, queue: [], given: { since: this.takeover(), texts, after: this.given(chat)?.after ?? lastTurn(chat) } }), { events: [] }));
       this.deps.chats.emptyQueue(chat.chatId);
     }
     return true;

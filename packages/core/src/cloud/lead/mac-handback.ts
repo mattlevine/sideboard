@@ -137,6 +137,15 @@ export class MacHandback {
     return !this.running.has(key) && this.waiting.has(key) && !this.cards()[key]?.pending;
   }
 
+  /** A try of a cloud-made return that ended before it was offered (born-return.ts). */
+  failed(job: HandbackJob, why: string): void {
+    const key = keyOf(job);
+    if (this.running.has(key)) return;
+    this.waiting.set(key, why);
+    this.tally(key, job);
+    this.io.changed();
+  }
+
   /** The cloud-made returns that keep failing. */
   unfinished(): { path: string; why: string }[] {
     const linked = new Set(Object.values(cloudLinks()).map((link) => link.workspaceId));

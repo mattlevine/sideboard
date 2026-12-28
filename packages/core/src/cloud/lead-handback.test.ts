@@ -4,9 +4,10 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
+import { lastErrorField } from '../remote/phone-preview.js';
 import { listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX, isResumeNote } from '../threads/injected-notices.js';
 import { leadOf } from './host/host-lead-wiring.js';
@@ -21,6 +22,7 @@ import { approveAsOwner } from './testing/flows.js';
 import { agentMessage, mirrorMac, userMessage } from './testing/mirror-mac.js';
 import { startPool } from './testing/pool-stack.js';
 import { monthStart } from './host/host-pool.js';
+import { Handback } from './workspace/handback.js';
 
 /**
  * F11, the way back end to end (docs/system/self-hosted-cloud.md §25.3): the
@@ -420,6 +422,45 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     await t.back.offer({ ...t.job, now });
     expect(t.back.why(t.checkout)).toBeUndefined();
     expect(readThread(t.chat.id)).toMatchObject({ queue: ['and then this', 'typed here'], status: 'stopped', stop: { kind: 'stop' } });
+    // The phone shows an ordinary stop: no reason line, no notice.
+    expect(lastErrorField(readThread(t.chat.id)!)).toEqual({});
+  });
+
+  it('holds what an unrecorded return took from the queue when the chat ran on, though Move here now stops it again', async () => {
+    const t = await takenOver();
+    const forward = (opId: string, kind: 'send' | 'stop', payload: Record<string, unknown>) => {
+      const op = { opId, kind, target: `workspace:${t.target}`, principal: 'phone', payload: { chatId: t.chat.id, ...payload } };
+      return t.pool.workspaces.forward(t.target, { ...op, fp: opFingerprint(op), createdAt: Date.now() }, { wake: true });
+    };
+    await forward('held-turn', 'send', { title: 'Fix it', text: 'please hold' });
+    await until(() => t.host.runningTurns() === 1, 20_000, 'a running cloud turn');
+    await forward('after', 'send', { title: 'Fix it', text: 'and then this' });
+    await forward('stop-it', 'stop', { turnId: t.host.store.chat(t.chat.id)!.turns.at(-1)!.turnId });
+    await until(() => t.host.runningTurns() === 0, 20_000, 'the stop');
+
+    // The workspace takes the Mac's word once and empties its queue; its answer never reaches the host.
+    const receive = Handback.prototype.receive;
+    let lost = false;
+    const spy = vi.spyOn(Handback.prototype, 'receive').mockImplementation(function (this: Handback, msg) {
+      if (msg.step === 'done' && !lost) {
+        lost = true;
+        const { deps } = this as unknown as { deps: { reply: (id: string, body: Record<string, unknown>) => void } };
+        const reply = deps.reply;
+        deps.reply = (id) => ((deps.reply = reply), reply(id, { ok: false, error: 'the reply was lost' }));
+      }
+      return receive.call(this, msg);
+    });
+    closers.push(() => spy.mockRestore());
+    await t.back.offer(t.job);
+    expect(lost).toBe(true);
+    expect(t.lead.leaderOf(t.workspaceId)).toBe('cloud');
+
+    // It runs on there, and Move here now stops that turn: stopped again, by the move.
+    await forward('newer', 'send', { title: 'Fix it', text: 'please hold' });
+    await until(() => t.host.runningTurns() === 1, 20_000, 'the newer turn');
+    await t.back.offer({ ...t.job, now: true });
+    expect(t.back.why(t.checkout)).toBeUndefined();
+    expect(readThread(t.chat.id)).toMatchObject({ queue: ['and then this'], status: 'stopped' });
   });
 
   it('queues, unparks and wakes nothing until the host has the lead back here, and does it once when its answer is lost', async () => {

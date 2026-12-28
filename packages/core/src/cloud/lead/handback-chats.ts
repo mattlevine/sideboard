@@ -9,6 +9,7 @@ import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { sessionAcceptOptions } from '../../mirror/session-accept.js';
 import { adoptSession, pushSession } from '../../mirror/session-adopt.js';
 import { isSessionPath, listSessionFiles, sessionRoot } from '../../mirror/session-files.js';
+import { CLOUD_STOP_NOTE } from '../../orchestrator/stop-reason.js';
 import { cloudLink, setOutgoing } from '../cloud-led.js';
 import { withOutgoing } from '../cloud-led-outgoing.js';
 import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX, isResumeNote } from '../../threads/injected-notices.js';
@@ -208,7 +209,7 @@ function takeBornChat(thread: Thread, chat: HandoffChat, patch: Partial<Thread>,
   for (const opId of arrived) setOutgoing(thread.id, opId, null);
   // Stopped there: what waits behind waits for the next send, as it did there.
   const stopped = chat.parked === true || chat.last === 'stopped';
-  const why = failed ? 'The turn failed in your cloud.' : stopped ? 'Stopped in your cloud' : null;
+  const why = failed ? 'The turn failed in your cloud.' : stopped ? CLOUD_STOP_NOTE : null;
   updateThread(thread.id, {
     messages,
     sessionId: usable ? chat.session!.sessionId : null,
@@ -257,7 +258,7 @@ export function queueReturned(queued: ReturnedQueue[], chatIds: string[], held: 
           }
         : {}),
       ...(held.includes(id) && thread.status !== 'running' && thread.status !== 'archived'
-        ? { status: 'stopped' as const, lastError: 'Stopped in your cloud', stop: { kind: 'stop' as const, reason: 'Stopped in your cloud', at: new Date().toISOString() } }
+        ? { status: 'stopped' as const, lastError: CLOUD_STOP_NOTE, stop: { kind: 'stop' as const, reason: CLOUD_STOP_NOTE, at: new Date().toISOString() } }
         : thread.status === 'idle'
           ? { status: 'queued' as const }
           : {}),

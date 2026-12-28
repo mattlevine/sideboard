@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isRoutineStopNote,
   shouldHoldCreateOverlay,
   threadHasVisibleFirstTurn,
   type CreatePaneProgress,
@@ -77,6 +78,13 @@ describe('threadHasVisibleFirstTurn', () => {
         }),
       ),
     ).toBe(false);
+  });
+});
+
+describe('isRoutineStopNote', () => {
+  it('reads a chat back from the cloud stopped as an ordinary stop, as core does', () => {
+    // `CLOUD_STOP_NOTE` in core stop-reason.ts.
+    expect(isRoutineStopNote('Stopped in your cloud')).toBe(true);
   });
 });
 
