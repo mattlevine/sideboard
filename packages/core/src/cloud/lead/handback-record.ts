@@ -29,6 +29,8 @@ export type ReturnRecord<Card> = {
   card: Card | null;
   cut: string[];
   queued: ReturnedQueue[];
+  /** Chats stopped in the cloud: what waits in them waits here for the next send. */
+  held?: string[];
   ran: CloudRan[];
   chats: string[];
 };

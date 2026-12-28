@@ -3,7 +3,7 @@ import type { AgentSpawner } from './agent-spawner.js';
 import { listedQuestion, type AnsweredDeps } from './answered.js';
 import { AskDesk } from './ask-desk.js';
 import { cloneCheckout } from './clone-checkout.js';
-import { CloudChats } from './cloud-chats.js';
+import { CloudChats, MOVED_NOTE } from './cloud-chats.js';
 import type { CloudSpawnDeps } from './cloud-spawn.js';
 import { DeviceTrust } from './device-trust.js';
 import { waitForGithubTrust } from './github-ca.js';
@@ -169,7 +169,7 @@ export class WorkspaceHost {
     this.handover = handover({
       ...{ ...opts, needed: opts.boot.handoff === true, baseEnv: spawn.baseEnv, argv: opts.handoffArgv, exportArgv: opts.handbackArgv, store: this.store, chats: this.chats, now: this.now, say: this.say },
       working: () => this.running.size > 0 || this.waitingToStart(),
-      stopTurns: () => this.stopTurns('Moved back to your Mac'),
+      stopTurns: () => this.stopTurns(MOVED_NOTE),
       row: (chat) => this.row(chat),
       forward: (events) => this.forward(events),
       checkout: () => this.cloned(),
@@ -444,7 +444,7 @@ export class WorkspaceHost {
   }
 
   private stopTurns(reason?: string): void {
-    for (const chat of this.store.allChats()) this.chats.stop(chat.chatId, { clearQueue: false, ...(reason ? { reason } : {}) });
+    for (const chat of this.store.allChats()) if (!reason || !this.chats.parked(chat.chatId)) this.chats.stop(chat.chatId, { clearQueue: false, ...(reason ? { reason } : {}) });
   }
 
   /** A question the host's own setup (or a test) raises; a turn's asks come through its tools (turn-tools.ts). */

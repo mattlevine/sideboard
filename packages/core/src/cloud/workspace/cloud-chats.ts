@@ -49,6 +49,9 @@ function chatAgent(harness: string): Pick<Thread, 'agent' | 'acpHarness'> {
 /** Whether an output event is part of the reply, and not about the turn. */
 const inReply = ({ type }: AgentEvent) => type !== 'session_id' && type !== 'usage' && type !== 'stderr';
 
+/** The stop a return makes before it reads the work (workspace-host.ts). */
+export const MOVED_NOTE = 'Moved back to your Mac';
+
 export class CloudChats {
   private readonly appData: string;
   private readonly orchestrator: Orchestrator;
@@ -237,6 +240,14 @@ export class CloudChats {
   /** Stopped with messages still queued: they wait for the next send, as on the Mac. */
   parked(chatId: string): boolean {
     return this.scope(() => readThread(chatId)?.status === 'stopped');
+  }
+
+  /** Stopped there, not by a return moving it or a crash: what waits behind it stays waiting on the Mac too. */
+  stoppedThere(chatId: string): boolean {
+    return this.scope(() => {
+      const thread = readThread(chatId);
+      return thread?.status === 'stopped' && thread.stop?.kind !== 'crash' && thread.stop?.reason !== MOVED_NOTE;
+    });
   }
 
   /** The person's Stop. The queue stays unless `clearQueue`. */
