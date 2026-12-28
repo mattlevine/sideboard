@@ -235,7 +235,7 @@ export function mergePhoneList<P extends ListProject>(input: {
     if (place?.orchestration) continue; // under Orchestration (`phoneCloudOrchestration`)
     // Only chats no row above stands for: a copy of a chat listed there is that chat, not another.
     const all = place?.chatIds ?? [];
-    const own = all.filter((id) => !listed.has(id) && !hidden(workspace.id, place?.chats?.find((c) => c.id === id) ?? { id }, place?.kept === true));
+    const own = all.filter((id) => !listed.has(id) && !hidden(workspace.id, place?.chats?.find((c) => c.id === id) ?? { id }, false));
     // With no chat there is no agent: it is listed nowhere.
     if (own.length === 0 && (all.length > 0 || place?.chats)) continue;
     const repo = place?.repo?.toLowerCase() ?? '';
@@ -270,7 +270,8 @@ export function phoneStillStarting(starting: PhoneNewChat[] | undefined, places:
 /**
  * A copy the Mac said is no one's entry (`cloudRetired`). That list is as old as the Mac's last word, and a later
  * takeover reuses the same workspace and chat ids, so what the cloud says now wins: a copy with an open question or
- * a running turn, one the Mac's row says the cloud leads, and one kept to finish something are all shown.
+ * a running turn and one the Mac's row says the cloud leads are shown. `kept` also shows one on its chat's row,
+ * never as an entry of its own: its chat archived on the Mac would come back as a second one.
  */
 function phoneHiddenCopy(cloudRetired: string[] | undefined, leadTarget = new Map<string, string>()) {
   const retired = new Set(cloudRetired);

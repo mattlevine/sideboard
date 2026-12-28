@@ -338,6 +338,16 @@ describe('C9: merging the sources', () => {
     }
   });
 
+  it('lists no entry of its own for a kept copy of a chat archived on the Mac', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: '' }];
+    const places = { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [placeChat('a')], kept: true } };
+    for (const macList of [null, live('h', 'z')]) {
+      const merged = mergePhoneList({ ...base, live: macList, mirror: { rows: [], cloudRetired: ['ws1/a'] }, cloud, places });
+      expect(chatIds(merged)).not.toContain('a');
+      expect(rowsOf(merged).map((w) => w.id)).not.toContain('ws1');
+    }
+  });
+
   it('lists cloud-only work with a chat once', () => {
     const cloud = [{ id: 'ws1', title: 'Cloud only', meta: 'Working' }];
     const places = { ws1: { repo: 'owner/app', chatIds: ['only'], chats: [placeChat('only', 'Working', true)] } };

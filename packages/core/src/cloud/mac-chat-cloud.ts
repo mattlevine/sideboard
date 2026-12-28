@@ -33,6 +33,8 @@ export type MacCloudCopies = {
   alone: Set<string>;
   /** Copies that are no one's entry and never ask: handed back, stopped, or their chat here is archived or deleted. */
   retired: Set<string>;
+  /** Copies a chat here stands for, in use or not: remembered, so one whose chat is deleted is not taken for cloud-only. */
+  here: Set<string>;
 };
 
 const line = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -55,8 +57,10 @@ export function macCloudCopies(input: {
   notes: (row: CloudRow) => CloudNote[];
   /** Why work started in this workspace keeps failing to come back. */
   failing?: (workspaceId: string) => string | undefined;
+  /** Copies that have had a chat here (`here`, from earlier passes). */
+  had?: ReadonlySet<string>;
 }): MacCloudCopies {
-  const out: MacCloudCopies = { own: new Map(), left: [], alone: new Set(), retired: new Set() };
+  const out: MacCloudCopies = { own: new Map(), left: [], alone: new Set(), retired: new Set(), here: new Set() };
   const linked = new Map(Object.entries(input.links).map(([threadId, l]) => [copyKey(l.workspaceId, l.chatId), threadId]));
   const newest = new Map<string, number>();
   // A chat taken over keeps its id; one this Mac took on from the cloud is linked.
@@ -65,6 +69,8 @@ export function macCloudCopies(input: {
   for (const row of Object.values(input.rows)) {
     const ids = row.lifecycle === 'archived' || (row.returned && !row.kept) ? [] : copyChatIds(row);
     for (const chatId of Object.keys(row.chats)) if (!ids.includes(chatId)) out.retired.add(copyKey(row.workspaceId, chatId));
+    // Handed back or not: its chat here may be gone by the next time it is in use.
+    for (const chatId of new Set([...ids, ...Object.keys(row.chats)])) if (input.chat(threadOf(row, chatId) ?? '')) out.here.add(copyKey(row.workspaceId, chatId));
     const notes = ids.length ? input.notes(row) : [];
     // Said once, on the first chat here: it is the workspace's work that is not back.
     let failing = ids.length ? input.failing?.(row.workspaceId) : undefined;
@@ -73,7 +79,8 @@ export function macCloudCopies(input: {
       const link = linked.get(key);
       const threadId = threadOf(row, chatId);
       if (!threadId) {
-        out.alone.add(key);
+        // Its chat here was deleted, or aged out of History: as dead as when it was archived.
+        (input.had?.has(key) ? out.retired : out.alone).add(key);
         continue;
       }
       const thread = input.chat(threadId);
@@ -146,6 +153,7 @@ export function readMacCopies(dir: string, rows: Record<string, CloudRow> | null
   const failing = new Map(stalled.map((s) => [s.workspaceId, stalledNote(s.why)]));
   return macCloudCopies({
     failing: (workspaceId) => failing.get(workspaceId),
+    had: new Set(readWritten(dir).had),
     rows: rows ?? {},
     links: rows ? cloudLinks() : {},
     chat: (id) => {
@@ -158,16 +166,16 @@ export function readMacCopies(dir: string, rows: Record<string, CloudRow> | null
 }
 
 /** What was last written, so clearing needs no pass over every chat, and other processes can read what was retired. */
-type Written = { marked: string[]; retired: string[] };
+type Written = { marked: string[]; retired: string[]; had: string[] };
 
 const file = (dir: string) => join(dir, 'chat-cloud.json');
 
 function readWritten(dir: string): Written {
   try {
     const got = JSON.parse(readFileSync(file(dir), 'utf8')) as Partial<Written>;
-    return { marked: Array.isArray(got.marked) ? got.marked : [], retired: Array.isArray(got.retired) ? got.retired : [] };
+    return { marked: Array.isArray(got.marked) ? got.marked : [], retired: Array.isArray(got.retired) ? got.retired : [], had: Array.isArray(got.had) ? got.had : [] };
   } catch {
-    return { marked: [], retired: [] };
+    return { marked: [], retired: [], had: [] };
   }
 }
 
@@ -199,7 +207,8 @@ export function writeChatCloud(dir: string, copies: MacCloudCopies): boolean {
     updateThread(id, { cloud: next });
     changed = true;
   }
-  const after: Written = { marked: [...want.keys()].sort(), retired: [...copies.retired].sort() };
+  // `had` only grows: a pass with no rows yet must not forget it.
+  const after: Written = { marked: [...want.keys()].sort(), retired: [...copies.retired].sort(), had: [...new Set([...before.had, ...copies.here])].sort() };
   if (JSON.stringify(after) !== JSON.stringify(before)) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = `${file(dir)}.${process.pid}.tmp`;

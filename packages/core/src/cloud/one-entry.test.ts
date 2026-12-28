@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chatAttention } from '../board/attention.js';
 import { needsYouFields } from '../remote/phone-needs-you.js';
-import { createEmptyThread, readThread, updateThread, writeThread } from '../store/thread-store.js';
+import { createEmptyThread, deleteThreadRecord, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import { copyKey, isDeadCopy } from './cloud-copies.js';
 import { HostWorkspaces } from './host/host-workspaces.js';
-import { macCloudCopies, retiredCloudCopies, writeChatCloud, type MacCopyChat } from './mac-chat-cloud.js';
+import { macCloudCopies, readMacCopies, retiredCloudCopies, writeChatCloud, type MacCopyChat } from './mac-chat-cloud.js';
 import { boardRows } from './mac-rows.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { startWorkspaces } from './testing/workspace-stack.js';
@@ -178,6 +178,28 @@ describe('the state on the chat’s record', () => {
     expect(writeChatCloud(cloud, state(row('ws', { returned: true }, [thread.id])))).toBe(true);
     expect(readThread(thread.id)!.cloud).toBeNull();
     expect(chatAttention(readThread(thread.id)!).cloud).toBeUndefined();
+    expect(retiredCloudCopies(cloud)).toEqual([copyKey('ws', thread.id)]);
+  });
+
+  it('does not take a copy for cloud-only work once its chat is deleted or aged out of History', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'one-entry-'));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'data'));
+    const thread = createEmptyThread({ title: 'Lid test 3', sourceType: 'branch', sourceRef: 'x', branchName: 'thread/x', worktreePath: join(dir, 'w'), repoPath: join(dir, 'repo'), agent: 'claude' });
+    writeThread(thread);
+    const cloud = join(dir, 'cloud');
+    // Taken over, never marked handed back, its machine stopped.
+    const rows = { ws: row('ws', {}, [thread.id]) };
+    const pass = (seen: Record<string, CloudRow> | null = rows) => {
+      const got = readMacCopies(cloud, seen, []);
+      writeChatCloud(cloud, got);
+      return got;
+    };
+    expect([...pass().alone]).toEqual([]);
+    deleteThreadRecord(thread.id);
+    // A pass before the rows are read forgets nothing.
+    pass(null);
+    expect([...pass().alone]).toEqual([]);
     expect(retiredCloudCopies(cloud)).toEqual([copyKey('ws', thread.id)]);
   });
 
