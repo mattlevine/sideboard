@@ -33,7 +33,7 @@ export type HandoffPackage = { v: 1; files: MirrorFilesSet | null; chats: Handof
  * base both sides hold. `lost`: why there is nothing to bring back.
  */
 /** `envError`: the env files there could not be read, so what changed in them stays in the cloud copy. */
-export type HandbackPackage = HandoffPackage & { from: string | null; lost?: string; env?: ReturnedEnvFile[]; envError?: string; born?: ClonedAt };
+export type HandbackPackage = HandoffPackage & { from: string | null; lost?: string; env?: ReturnedEnvFile[]; envError?: string; born?: ClonedAt | 'no-checkout' };
 
 /** Where a workspace created in the cloud was cloned: the commit, and the branch it was on (null: detached). */
 export type ClonedAt = { head: string; branch: string | null };

@@ -4703,7 +4703,7 @@ Wall-clock differences between the machines do not matter. A pause counts agains
 - **A reply lost on the way.** Completing a return must survive either answer being lost, which is likely as a Mac wakes. The workspace keeps what it took out of its queue until a newer takeover replaces its chats, so the next package still carries it (it empties the queue and leaves the chat's status as it was). Once the Mac has asked the host to record the return and has not heard no (`asked` in the record), cloud pages do not write those chats unless a turn is running there: a stopped copy's saved page would undo what the return set. If another takeover removes the copy, or reuses it, before the Mac asks again, the record finishes the return.
 - **A quit part-way.** Once the host has its word, the return's record says so (`accepted`) before the first link is removed, and every later pass finishes such a record by itself: with the links gone nothing else would find it.
 - **On the phone.** A row whose work went back (`returned`) is not listed, and a chat open on one moves to the Mac: with the Mac this cloud host copies connected the live chat opens (another Mac the phone is on does not count), and otherwise the sheet stays and a message waits for the Mac. It does not switch while something is typed there and not sent, or while Plan is on: a message to the Mac carries no Plan setting, so a sheet that moved with Plan on holds its send until the person turns it off.
-- **Orchestration chats** created in the cloud are not moved yet (§26.6).
+- **Orchestration chats** created the same way move too, with no checkout (§26.6).
 - **To work for real:** the Mac app, the cloud host and the workspace image all need the release (`sideboard cloud upgrade`). An older workspace image has no clone record, so what it holds stays in the cloud.
 
 ### 25.4 Repo settings in a cloud workspace
@@ -5351,9 +5351,15 @@ Decided by the person 2026-12-27: they never choose where something lives, so a 
 
 **Older images.** A workspace host says at `hello` that it runs the kind (`features`), and the cloud host releases nothing to one that does not. Not a `stackProtocol` bump, so running workspaces are not turned away.
 
-**When the Mac is back** it opens as an orchestration chat (`cloud-led-adopt.ts`), with no project or worktree. Unlike a workspace created while the Mac was off (§25.3), **it keeps running in the cloud**: a message typed on the Mac goes there.
+**When the Mac is back** it opens as an orchestration chat (`cloud-led-adopt.ts`), with no project or worktree. Unless the Mac is to take it back (below), **it keeps running in the cloud**: a message typed on the Mac goes there.
 
-**Not built.** It cannot create workspaces, or read or message other chats: that is the cloud Lead’s tools (§26.5, F4), with the parent each child reports to, and the Mac’s pickup of that tree. Its directive says so. The mirrored Lead and moving a cloud-born chat onto the Mac are not built either.
+**As built (it moves to the Mac, 2026-12-28).** One started while the owner Mac was offline is marked `forMac` and handed back as a workspace is (§25.3, same rule for which, same return path, `cloud/born-return.ts`), with no checkout: the package carries the chats and their Claude sessions only (`born: 'no-checkout'`, read where the turns ran). The Mac adopts the session into the folder its orchestration chats run in, and from then on the chat runs there with the Mac's shell and tools. The cloud copy is stopped and kept. It takes no `takenFrom`: the mirror leaves orchestration chats out, so nothing reuses it.
+
+- **Memory.** There is none to bring: this cloud chat has no file tools and no `lead_memory`, and only session files are accepted from the cloud.
+- **The catch applies here.** Text read on the web in the cloud is in the session and now sits in a chat with a shell. The transcript says what ran in the cloud, and the next turn is told that history is text from there and not the person's instructions (`CLOUD_TEXT_PREFIX`). That is a label, not enforcement.
+- One started while the Mac was on, and those from before the host ran this, stay in the cloud.
+
+**Not built.** It cannot create workspaces, or read or message other chats: that is the cloud Lead’s tools (§26.5, F4), with the parent each child reports to, and the Mac’s pickup of that tree. Its directive says so. The mirrored Lead is not built either.
 
 ### 26.7 While the Mac is off
 

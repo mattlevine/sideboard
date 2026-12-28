@@ -52,12 +52,17 @@ export type HandbackJob = {
   cut?: string[];
   /** Created in the cloud while this Mac was away (born-return.ts): `workspaceId` is the cloud's. */
   born?: true;
+  /** With `born`: an orchestration chat (§26.6). No checkout, and `path` is the folder all of those share. */
+  chatOnly?: true;
   /** The person asked: turns running in the cloud are stopped. */
   now?: boolean;
   allowHeld?: string[];
 };
 
 type ReturnEntry = ReturnRecord<ReturnedCard>;
+
+/** One return per checkout; chats that share a folder but no checkout are each their own. */
+const keyOf = (job: HandbackJob): string => (job.chatOnly ? job.workspaceId : fenceKey(job.path));
 
 /** Something of a return the person has to look at, per checkout. */
 export type ReturnedCard = {
@@ -135,7 +140,7 @@ export class MacHandback {
 
   /** One return of a checkout at a time. Never rejects. */
   offer(job: HandbackJob): Promise<void> {
-    const key = fenceKey(job.path);
+    const key = keyOf(job);
     const prior = this.running.get(key);
     if (prior) return prior;
     const card = this.cards()[key];
@@ -168,7 +173,7 @@ export class MacHandback {
   }
 
   private async fetch(job: HandbackJob): Promise<{ name: string; pkg: HandbackPackage } | 'gone' | null> {
-    const key = fenceKey(job.path);
+    const key = keyOf(job);
     const got = await this.ask({ type: 'lead-take', workspaceId: job.workspaceId, epoch: job.epoch, ...(job.now ? { now: true } : {}) } as HandbackCommand, 'lead-handback', TAKE_MS);
     if (got.state === 'gone') return 'gone';
     if (got.state === 'waiting') this.waiting.set(key, String(got.why));
@@ -193,19 +198,21 @@ export class MacHandback {
     if (fetched === 'gone') return this.finish(key);
     if (!fetched) return;
     const { name, pkg } = fetched;
-    const turnRunning = () => this.io.turnRunning(job.path);
+    // Without a checkout only the chat itself matters, and its own status is checked as it is applied.
+    const turnRunning = () => !job.chatOnly && this.io.turnRunning(job.path);
     if (turnRunning()) return void this.waiting.set(key, 'a turn is running here');
     // A workspace host from before this sends nothing for it, which must not read as nothing to bring back.
     if (job.born && !pkg.born) return void this.waiting.set(key, 'your cloud did not send the work: update your cloud');
     // Before anything is written: the cloud is not told, and it is tried again.
     const behind = job.born && bornWaits(job.workspaceId, pkg.chats);
     if (behind) return void this.waiting.set(key, behind);
-    const ownBranch = pkg.born?.branch ?? undefined;
+    const cloned = pkg.born === 'no-checkout' ? undefined : pkg.born;
+    const ownBranch = cloned?.branch ?? undefined;
 
     const prior = readReturns<ReturnedCard>(this.io.dir())[key];
     const before = prior?.epoch === job.epoch ? prior : undefined;
     const snapshot = pkg.files?.header.snapshotId ?? null;
-    if (pkg.born && !before?.files) await alignToClone(job.path, pkg.born.head);
+    if (cloned && !before?.files) await alignToClone(job.path, cloned.head);
     const files: ReturnedFiles = !pkg.files
       ? (before?.files?.result ?? { status: 'ok', held: [], gitState: false, conflicts: [] })
       : before?.files?.snapshot === snapshot
@@ -235,7 +242,7 @@ export class MacHandback {
     // Saved before the chats: a retry never sets the merge base back.
     writeReturn(this.io.dir(), key, record);
     // A branch the cloud's agent made is followed by the checkout, so its chats (and Apply into main) name it too.
-    const here = chatsIn(listThreads(), job.path)[0];
+    const here = job.chatOnly ? undefined : chatsIn(listThreads(), job.path)[0];
     if (here) await syncThreadBranchFromGit(here.id);
 
     const chats = await applyReturnedChats({ path: job.path, chats: pkg.chats, ...(job.born ? { born: true } : {}), kept: job.kept, since: job.since, asideDir: join(leadDir(this.io.dir()), 'aside', String(job.epoch)), configHome: this.io.configHome, audit: this.io.audit });
@@ -253,7 +260,7 @@ export class MacHandback {
     const keepCloud = applied.status === 'diverged' || applied.gitState || Boolean(pkg.envError);
     // From here the host may have recorded it, whatever reaches this Mac: said first (`handedOver`).
     if (job.born) writeReturn<ReturnedCard>(this.io.dir(), key, { ...record, asked: true });
-    const done = await this.ask({ type: 'lead-done', workspaceId: job.workspaceId, package: name, ...(keepCloud ? { keepCloud: true } : {}), ...(job.born ? { mirrorId: mirrorIdFor(job.path) } : {}) } as HandbackCommand, 'lead-handback-done', TAKE_MS);
+    const done = await this.ask({ type: 'lead-done', workspaceId: job.workspaceId, package: name, ...(keepCloud ? { keepCloud: true } : {}), ...(job.born && !job.chatOnly ? { mirrorId: mirrorIdFor(job.path) } : {}) } as HandbackCommand, 'lead-handback-done', TAKE_MS);
     if (done.ok !== true) {
       writeReturn(this.io.dir(), key, record);
       return void this.waiting.set(key, 'something moved in your cloud meanwhile; trying again');

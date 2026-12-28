@@ -6,8 +6,10 @@ import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
+import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
-import { CLOUD_HEADING_PREFIX, pendingInjectedNotices } from '../threads/injected-notices.js';
+import { CLOUD_HEADING_PREFIX, CLOUD_TEXT_PREFIX, pendingInjectedNotices } from '../threads/injected-notices.js';
+import { phoneCloudWorkspaces } from '../../../../apps/mobile/phone-cloud-view.ts';
 import { bornReturns, releaseBornChats } from './born-return.js';
 import { createCloudWorkspace, resumeSession, stopCloudTurn, workspaceOp, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { newOpId } from './client/client-outbox.js';
@@ -32,7 +34,7 @@ import { DirectSpawner } from './workspace/workspace-host.js';
 
 /**
  * Work created in the cloud while the Mac was away comes to the Mac when it is
- * back (docs/system/self-hosted-cloud.md §25.3). Real git, relay, host,
+ * back (docs/system/self-hosted-cloud.md §25.3, §26.6). Real git, relay, host,
  * workspace host, Mac thread store and worktrees; a fake Fly and a stand-in
  * agent. What needs a device: the phone's sheet and a real model's turn.
  */
@@ -65,7 +67,7 @@ const say = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
 const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args]);
 say({ type: 'system', subtype: 'init', session_id: '${SESSION}' });
 if (fs.existsSync(${JSON.stringify(join(marks, 'hang'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
-if (!fs.existsSync('committed-there.txt')) {
+if (fs.existsSync('.git') && !fs.existsSync('committed-there.txt')) {
   if (fs.existsSync(${JSON.stringify(join(marks, 'branch'))})) git('checkout', '-q', '-b', 'agent/idea');
   fs.writeFileSync('committed-there.txt', 'by the cloud\\n');
   git('add', 'committed-there.txt');
@@ -80,6 +82,8 @@ fs.appendFileSync(path.join(dir, '${SESSION}.jsonl'), JSON.stringify({ type: 'us
 say({ type: 'assistant', message: { content: [{ type: 'text', text: 'Done in the cloud.' }] } });
 say({ type: 'result', subtype: 'success', result: 'Done in the cloud.', session_id: '${SESSION}' });
 `;
+
+const ORCHESTRATION: Partial<CloudWorkspaceSpec> = { kind: 'orchestration', project: '', repo: '', branch: '', title: 'Plan it' };
 
 const spec = (extra: Partial<CloudWorkspaceSpec> = {}): CloudWorkspaceSpec => ({ project: 'app', repo: 'owner/repo', branch: 'main', title: 'Build it', harness: 'claude', askedBy: 'person', ...extra });
 
@@ -291,6 +295,34 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     expect(lead.record(mirrorId)!.target).toBe(workspaceId);
     expect(row(workspaceId).forMac).toBeFalsy();
     expect(row(workspaceId).returned).toBeFalsy();
+  });
+
+  it('brings an orchestration chat over with its session, to run here, and labels what was read there', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t, ORCHESTRATION);
+    expect(row(workspaceId)).toMatchObject({ kind: 'orchestration', forMac: true });
+
+    const m = macBack(t, { ...t.adopt, orchestration: localAdoptDeps.orchestration! });
+    await eventually(async () => (await m.pass(), readThread(chatId) !== null && cloudLink(chatId) === null), 'the return');
+
+    const thread = readThread(chatId)!;
+    expect(isOrchestratorThread(thread)).toBe(true);
+    expect(thread.status).toBe('idle');
+    expect(thread.sessionId).toBe(SESSION);
+    const session = join(t.env.dir, 'claude', 'projects', claudeProjectDirName(realpathSync(thread.worktreePath)), `${SESSION}.jsonl`);
+    expect(readFileSync(session, 'utf8')).toContain('a cloud turn');
+    const said = thread.messages.map((msg) => msg.text);
+    expect(said[0]!.startsWith(CLOUD_HEADING_PREFIX)).toBe(true);
+    expect(said.filter((text) => text.includes('Done in the cloud.'))).toHaveLength(1);
+    // The next turn here has a shell, and is told where the history came from.
+    const told = pendingInjectedNotices([...thread.messages, { role: 'user', text: 'go on' }]);
+    expect(told).toEqual([expect.stringContaining(CLOUD_TEXT_PREFIX)]);
+    expect(Object.values(m.back.cards())).toEqual([]);
+    expect(row(workspaceId)).toMatchObject({ returned: expect.any(Number) });
+    expect(row(workspaceId).takenFrom).toBeUndefined();
+    await m.pass();
+    expect(listThreads()).toHaveLength(1);
   });
 
   it('queues on the Mac what was still on its way to the cloud, and says what never got there', async () => {
@@ -530,11 +562,38 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     expect(row(workspaceId).returned).toEqual(expect.any(Number));
   });
 
-  it('keeps the returned record when a transcript page read before the return arrives after it', async () => {
+  it('brings over every orchestration chat, one added late too, and the phone stops listing the cloud copy', async () => {
     const t = await setup();
     lidShut(t);
-    const { chatId, workspaceId } = await createFrom(t);
-    const idle = macBack(t, t.adopt, { wait: true });
+    const { chatId, workspaceId } = await createFrom(t, ORCHESTRATION);
+    const adopt = { ...t.adopt, orchestration: localAdoptDeps.orchestration! };
+    const idle = macBack(t, adopt, { wait: true });
+    await eventually(async () => (await idle.pass(), cloudLink(chatId) !== null), 'the first chat');
+    const second = await addChat(t, workspaceId, 'and this');
+
+    let third = '';
+    const m = macBack(t, adopt, { before: async () => (third = await addChat(t, workspaceId, 'just now')) });
+    await eventually(async () => (await m.pass(), m.offered.length > 0), 'the first try');
+    await m.settled();
+    expect(row(workspaceId).returned).toBeUndefined();
+
+    const again = macBack(t, adopt);
+    await eventually(async () => (await again.pass(), local(chatId) && local(second) && local(third)), 'the return');
+    for (const id of [chatId, second, third]) expect(said(id).at(-1)).toContain(CLOUD_TEXT_PREFIX);
+    await resumeSession(t.phone);
+    await t.phone.catchUp();
+    expect(phoneCloudWorkspaces(t.phone.state.rows ?? {}).map((w) => w.id)).not.toContain(workspaceId);
+  });
+
+  it.each([
+    ['a workspace chat', {}, CLOUD_HEADING_PREFIX],
+    ['an orchestration chat', ORCHESTRATION, CLOUD_TEXT_PREFIX],
+  ])('keeps the returned record of %s when a transcript page read before the return arrives after it', async (_kind, extra, label) => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t, extra);
+    const adopt = { ...t.adopt, orchestration: localAdoptDeps.orchestration! };
+    const idle = macBack(t, adopt, { wait: true });
     await eventually(async () => (await idle.pass(), (readThread(chatId)?.messages.length ?? 0) > 0), 'the transcript');
 
     const request = t.mac.request.bind(t.mac);
@@ -547,12 +606,12 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
       return got;
     });
     // A fresh view of what was read, so this pass reads the page again.
-    const late = macBack(t, t.adopt, { wait: true });
+    const late = macBack(t, adopt, { wait: true });
     const passing = late.pass();
     await eventually(() => asked, 'the page read');
     releaseBornChats(workspaceId);
     const returned = readThread(chatId)!.messages;
-    expect(returned[0]!.text.startsWith(CLOUD_HEADING_PREFIX)).toBe(true);
+    expect(returned.some((msg) => msg.text.startsWith(label))).toBe(true);
     answer();
     await passing;
     expect(readThread(chatId)!.messages).toEqual(returned);
