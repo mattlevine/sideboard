@@ -15,7 +15,7 @@ export type { CloudServeHandle } from './cloud/host/serve-cloud.js';
 export { MacCloudAgent } from './cloud/mac-agent.js';
 export type { McpShare, McpShareView } from './cloud/mac-mcp-share.js';
 export { cloudStackView } from './cloud/mac-agent.js';
-export type { CloudCandidate, CloudMirrorView, CloudStackView, MacCloudStatus } from './cloud/mac-agent.js';
+export type { CloudCandidate, CloudMirrorChange, CloudMirrorView, CloudStackView, MacCloudStatus } from './cloud/mac-agent.js';
 export type { CloudMcpAsk, CloudNotice } from './cloud/client/mcp-asks.js';
 export type { CloudSignIns } from './cloud/client/sign-in.js';
 export { isSignInService, signInItemId, type CloudSignInAsk, type CloudSignInView, type SignInService } from './cloud/sign-in.js';

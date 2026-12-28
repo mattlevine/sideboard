@@ -131,8 +131,7 @@ describe('the Mac’s mirror wiring', { timeout: 30_000 }, () => {
     await agent.approve([]);
     // Needs you asks: until the answer is yes, a takeover has nothing to continue.
     expect(agent.status().askToCopy).toBe(true);
-    agent.stop();
-    await agent.start();
+    // No restart: copying turned on later (the button, or the Lead's card) is kept up from here.
     await until(() => pass.mock.calls.length > 0, 5000, 'a mirror pass');
   });
 });

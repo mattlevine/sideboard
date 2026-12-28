@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Thread } from '../types/thread.js';
 import { COPYING_OFF, MacMirror } from './mac-mirror.js';
 import { macMirror } from './mac-mirror-wiring.js';
-import { readMirrorSettings, startMirroring, stopMirroring, copyingUndecided, setKeptOnThisMac } from './mac-mirror-settings.js';
+import { readMirrorSettings, startMirroring, stopMirroring, copyingUndecided, setKeptOnThisMac, startFromAgent } from './mac-mirror-settings.js';
 import { updateMacCloudState } from './mac-state.js';
 
 /**
@@ -27,7 +27,7 @@ const temp = () => {
 const chat = (id: string, repoPath: string, extra: Partial<Thread> = {}): Thread =>
   ({ id, agent: 'claude', title: id, status: 'running', repoPath, worktreePath: `${repoPath}-${id}`, branchName: id, createdAt: '2026-12-27T10:00:00.000Z', updatedAt: '2026-12-27T10:00:00.000Z', messages: [], ...extra }) as Thread;
 
-function setup(threads: Thread[], reached: string[]) {
+function setup(threads: Thread[], reached: string[], frames: string[] = []) {
   const dir = temp();
   const sent: string[] = [];
   const mirror = new MacMirror({
@@ -35,6 +35,7 @@ function setup(threads: Thread[], reached: string[]) {
     host: () => 'host-1',
     send: async (command) => {
       sent.push(command.cmd);
+      frames.push(JSON.stringify(command));
       return { messages: [], fieldsHash: '' };
     },
     source: { threads: () => threads, projectName: (p) => p, reachable: async (repos) => new Set(repos.filter((r) => reached.includes(r))), configHome: () => dir },
@@ -97,3 +98,47 @@ describe('a running chat the cloud has no copy of', () => {
     expect(copyingUndecided(t.dir, 'host-1')).toBe(false);
   });
 });
+
+describe('copying an agent turned on, on the person’s card', () => {
+  const approved = () => {
+    const dir = temp();
+    updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'host-1', relayAckAt: 1 } }), dir);
+    return { dir, mirror: macMirror(() => null, () => dir) };
+  };
+
+  it('tells the person once, until they have seen it', async () => {
+    const { dir, mirror } = approved();
+    startFromAgent(dir, 'host-1');
+    expect(await mirror.view()).toMatchObject({ on: true });
+    expect(mirror.ask()).toBe(false);
+    expect(mirror.notice()).toBe(true);
+    expect(mirror.claimNotice()).toBe(true);
+    expect(mirror.claimNotice()).toBe(false);
+    mirror.change({ noticed: true });
+    expect(mirror.notice()).toBe(false);
+    expect(await mirror.view()).toMatchObject({ on: true });
+  });
+
+  it('says nothing for the person’s own button, or once copying stopped', () => {
+    const { dir, mirror } = approved();
+    mirror.change({ start: true });
+    expect(mirror.notice()).toBe(false);
+    startFromAgent(dir, 'host-1');
+    stopMirroring(dir);
+    expect(mirror.notice()).toBe(false);
+    expect(mirror.claimNotice()).toBe(false);
+  });
+
+  it('never sends a project kept on this Mac, not even its name', async () => {
+    const root = temp();
+    const [kept, open] = [join(root, 'kept-project'), join(root, 'open-project')];
+    const frames: string[] = [];
+    const t = setup([chat('a', kept), chat('b', open)], [kept, open], frames);
+    setKeptOnThisMac(t.dir, kept, true);
+    startFromAgent(t.dir, 'host-1');
+    await t.mirror.pass();
+    expect(frames.join()).toContain('open-project');
+    expect(frames.join()).not.toContain('kept-project');
+  });
+});
+

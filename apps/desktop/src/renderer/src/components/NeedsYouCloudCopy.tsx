@@ -1,46 +1,55 @@
 import { useEffect, useState } from 'react';
-import type { CloudMirrorView, MacCloudStatus } from '@sideboard-ai/core';
+import type { CloudMirrorChange, CloudMirrorView, MacCloudStatus } from '@sideboard-ai/core';
 import { MIRROR_NOTICE, mirrorProjectsText } from './CloudMirror';
 
 /**
- * Asked once per approved cloud host (docs/system/self-hosted-cloud.md §25.7):
- * the cloud continues only what is copied to it, and nothing is copied until
- * the person, told what goes, says so here or in Settings → Cloud.
+ * Two cards about copying to the cloud (docs/system/self-hosted-cloud.md §25.7).
+ * The ask, once per approved host: the cloud continues only what is copied to
+ * it, and nothing is copied until the person, told what goes, says so. And the
+ * notice, after the person confirmed an agent's card that turned copying on:
+ * what goes and how to stop it, until they have seen it.
  */
 export function NeedsYouCloudCopy({ status }: { status: MacCloudStatus | null }) {
-  const ask = status?.askToCopy === true;
+  const card = status?.askToCopy ? 'ask' : status?.copyingNotice ? 'notice' : null;
   const [view, setView] = useState<CloudMirrorView | null>(null);
-  const [answered, setAnswered] = useState(false);
+  const [answered, setAnswered] = useState<typeof card>(null);
   useEffect(() => {
-    if (!ask) return setAnswered(false);
-    void window.sideboard.getCloudMirror?.().then(setView);
-  }, [ask]);
-  if (!ask || answered || !view) return null;
-  const answer = (change: { start?: boolean; stop?: boolean }) => {
-    setAnswered(true);
-    void window.sideboard.setCloudMirror(change).catch(() => setAnswered(false));
+    if (!card) return setAnswered(null);
+    const reload = () => void window.sideboard.getCloudMirror?.().then(setView);
+    reload();
+    // What is copied is known only after a pass, which pushes no status: ask again while the card is up.
+    const timer = setInterval(reload, 5000);
+    return () => clearInterval(timer);
+  }, [card, status]);
+  if (!card || answered === card || !view) return null;
+  const answer = (change: CloudMirrorChange) => {
+    setAnswered(card);
+    void window.sideboard.setCloudMirror(change).catch(() => setAnswered(null));
   };
+  const ask = card === 'ask';
   return (
     <section className="needs-you-connectors" aria-label="Copy chats to your cloud">
       <div className="connector-request cloud-approve">
         <div className="connector-request-text">
           <div>
-            <strong>Your cloud can’t take over yet</strong>
+            <strong>{ask ? 'Your cloud can’t take over yet' : 'Your chats are now copied to your cloud'}</strong>
           </div>
           <div className="settings-hint">
-            When this Mac sleeps or goes offline, your cloud continues only what is copied to it, and nothing is copied yet.
+            {ask
+              ? 'When this Mac sleeps or goes offline, your cloud continues only what is copied to it, and nothing is copied yet.'
+              : 'You confirmed your orchestrator’s card. To stop, press Stop and delete the copy here or in Settings → Cloud → Your chats in your cloud, or ask your orchestrator.'}
           </div>
           <div className="settings-hint">{MIRROR_NOTICE}</div>
           <div className="settings-hint">
-            {mirrorProjectsText(view)} To leave a project out, use Settings → Cloud → Your chats in your cloud first.
+            {mirrorProjectsText(view)} To leave a project out, use Settings → Cloud → Your chats in your cloud{ask ? ' first' : ''}.
           </div>
         </div>
         <div className="connector-request-actions">
           <button type="button" onClick={() => answer({ stop: true })}>
-            Not now
+            {ask ? 'Not now' : 'Stop and delete the copy'}
           </button>
-          <button type="button" className="primary" onClick={() => answer({ start: true })}>
-            Start copying
+          <button type="button" className="primary" onClick={() => answer(ask ? { start: true } : { noticed: true })}>
+            {ask ? 'Start copying' : 'OK'}
           </button>
         </div>
       </div>

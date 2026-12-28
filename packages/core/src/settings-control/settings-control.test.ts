@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { copyingNotice, copyingOn, copyingUndecided, readMirrorSettings, startMirroring } from '../cloud/mac-mirror-settings.js';
+import { macCloudDir, updateMacCloudState } from '../cloud/mac-state.js';
 import { TOOL_RESULT_STORE_MAX_CHARS } from '../agents/tool-result-clip.js';
 import {
   formatOrchestratorPlanAnswers,
@@ -78,27 +80,28 @@ function answer(
 const apply = (card: PlanQuestion) => card.options[0]!.label;
 const keep = (card: PlanQuestion) => card.options[1]!.label;
 
+// Each test gets its own store: one test's saved settings must not be the next one's.
+const prev = { data: process.env.SIDEBOARD_APP_DATA, vault: process.env.SIDEBOARD_SECRET_VAULT };
+let dataDir: string;
+
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), 'sb-settings-control-'));
+  process.env.SIDEBOARD_APP_DATA = dataDir;
+  process.env.SIDEBOARD_SECRET_VAULT = 'plain';
+});
+
+afterEach(() => {
+  for (const [key, value] of [
+    ['SIDEBOARD_APP_DATA', prev.data],
+    ['SIDEBOARD_SECRET_VAULT', prev.vault],
+  ] as const) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
 describe('settings the Lead changes', () => {
-  const prev = { data: process.env.SIDEBOARD_APP_DATA, vault: process.env.SIDEBOARD_SECRET_VAULT };
-  let dataDir: string;
-
-  beforeEach(() => {
-    dataDir = mkdtempSync(join(tmpdir(), 'sb-settings-control-'));
-    process.env.SIDEBOARD_APP_DATA = dataDir;
-    process.env.SIDEBOARD_SECRET_VAULT = 'plain';
-  });
-
-  afterEach(() => {
-    for (const [key, value] of [
-      ['SIDEBOARD_APP_DATA', prev.data],
-      ['SIDEBOARD_SECRET_VAULT', prev.vault],
-    ] as const) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    rmSync(dataDir, { recursive: true, force: true });
-  });
-
   describe('reading', () => {
     it('never returns a secret value, only set / not set', () => {
       const secrets = ['lin_api_SECRET123', 'ghp_SECRET456', 'xapp-SECRET789', 'sk-ant-SECRET000'];
@@ -557,3 +560,74 @@ describe('settings the Lead changes', () => {
     });
   });
 });
+
+describe('copying chats to the cloud (cloud.copyChats)', () => {
+  const approve = (entryId = 'copy-host') => updateMacCloudState((s) => ({ ...s, ownerBound: { entryId, relayAckAt: 1 } }));
+  const value = () => String((getSettingsForAgent({ section: 'cloud' }, LEAD) as CompactSettingsView).settings['cloud.copyChats']).split(' · ')[0];
+  afterEach(() => rmSync(macCloudDir(), { recursive: true, force: true }));
+
+  it('cannot be asked for without an approved cloud host', () => {
+    expect(value()).toBe('false');
+    const out = createSettingsRequest({ chatId: LEAD, chatTitle: 'Lead', changes: [{ key: 'cloud.copyChats', value: true }] });
+    expect(out).toMatchObject({ ok: false, error: expect.stringContaining('no approved cloud host') });
+  });
+
+  it('turns on and off only on the person’s answer to the card', () => {
+    approve();
+    const on = ask([{ key: 'cloud.copyChats', value: true }]);
+    expect(on.changes[0]).toMatchObject({ from: false, to: true, risk: expect.stringContaining('secrets included') });
+    expect(copyingOn(macCloudDir(), 'copy-host')).toBe(false);
+    expect(answer(on.part, on.card, apply(on.card))?.outcome).toBe('applied');
+    expect(copyingOn(macCloudDir(), 'copy-host')).toBe(true);
+    expect(value()).toBe('true');
+    expect(copyingNotice(macCloudDir(), 'copy-host')).toBe(true);
+
+    const off = ask([{ key: 'cloud.copyChats', value: false }]);
+    expect(off.changes[0]?.risk).toBeNull();
+    expect(answer(off.part, off.card, keep(off.card))?.outcome).toBe('declined');
+    expect(copyingOn(macCloudDir(), 'copy-host')).toBe(true);
+
+    const again = ask([{ key: 'cloud.copyChats', value: false }]);
+    expect(answer(again.part, again.card, apply(again.card))?.outcome).toBe('applied');
+    expect(value()).toBe('false');
+    expect(copyingNotice(macCloudDir(), 'copy-host')).toBe(false);
+    expect(readMirrorSettings(macCloudDir())).toMatchObject({ off: true, declined: 'copy-host' });
+    expect(JSON.stringify(loadAppSettings())).not.toContain('cloudCopy');
+  });
+
+  it('leaves copying alone when another setting is applied', () => {
+    approve();
+    const theme = ask([{ key: 'appearance.theme', value: 'dark' }]);
+    expect(answer(theme.part, theme.card, apply(theme.card))?.outcome).toBe('applied');
+    expect(readMirrorSettings(macCloudDir())).toEqual({ v: 1, keep: [] });
+  });
+
+  it('does not apply a card made for one host after another is approved', () => {
+    approve();
+    const on = ask([{ key: 'cloud.copyChats', value: true }]);
+    approve('other-host');
+    const out = answer(on.part, on.card, apply(on.card));
+    expect(out).toMatchObject({ outcome: 'stale', note: expect.stringContaining('your cloud host changed') });
+    expect(readMirrorSettings(macCloudDir())).toEqual({ v: 1, keep: [] });
+    expect(copyingNotice(macCloudDir(), 'other-host')).toBe(false);
+  });
+
+  it('records no choice for a row asked for that the card leaves out', () => {
+    approve();
+    // Never decided: asking for "off" changes nothing, so it must not read as Not now.
+    const theme = ask([{ key: 'appearance.theme', value: 'dark' }, { key: 'cloud.copyChats', value: false }]);
+    expect(theme.changes.map((c) => c.key)).toEqual(['appearance.theme']);
+    expect(answer(theme.part, theme.card, apply(theme.card))?.outcome).toBe('applied');
+    expect(loadAppSettings().advanced.theme).toBe('dark');
+    expect(readMirrorSettings(macCloudDir())).toEqual({ v: 1, keep: [] });
+    expect(copyingUndecided(macCloudDir(), 'copy-host')).toBe(true);
+
+    // Already on, by the button: asking for "on" must not post the agent's notice.
+    startMirroring(macCloudDir(), 'copy-host');
+    const light = ask([{ key: 'appearance.theme', value: 'light' }, { key: 'cloud.copyChats', value: true }]);
+    expect(light.changes.map((c) => c.key)).toEqual(['appearance.theme']);
+    expect(answer(light.part, light.card, apply(light.card))?.outcome).toBe('applied');
+    expect(copyingNotice(macCloudDir(), 'copy-host')).toBe(false);
+  });
+});
+

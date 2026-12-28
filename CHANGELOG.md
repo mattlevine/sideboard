@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Your orchestrator can turn copying your chats to the cloud on or off.** It asks you to confirm on a card; once it is on, Needs you says what goes and how to stop it. **Start copying** works as before, and **Keep on this Mac** still leaves a project out. After you approve a cloud host, the Mac now keeps in step with it without a restart.
+
 ## [0.1.401] - 2026-12-27
 
 Cloud workspaces are still early and run in your own Fly account. Redeploy an existing cloud host to get the new behavior. The phone parts come with the next iOS build.

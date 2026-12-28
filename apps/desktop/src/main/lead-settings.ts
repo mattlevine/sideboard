@@ -1,5 +1,6 @@
 import { BrowserWindow, Notification } from 'electron';
 import { loadAppSettings, onSettingsOutcome } from '@sideboard-ai/core';
+import { cloudCopyingChanged } from './cloud-client';
 import { syncComputerUseFromPatch } from './computer-use-bridge';
 import { syncConnectorHost } from './connector-host';
 import { applyNativeTheme } from './native-theme';
@@ -24,6 +25,7 @@ export function registerLeadSettings(deps: { setMaxConcurrent: (n: number) => vo
     if (keys.includes('advanced.caffeinateWhileRunning')) deps.syncCaffeinate();
     if (keys.includes('advanced.maxConcurrent')) deps.setMaxConcurrent(settings.advanced.maxConcurrent ?? 5);
     if (keys.includes('advanced.computerUse')) syncComputerUseFromPatch({ computerUse: settings.advanced.computerUse === true });
+    if (keys.includes('cloud.copyChats')) cloudCopyingChanged();
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('settings:changed', keys);
     }

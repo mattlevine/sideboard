@@ -65,7 +65,7 @@ describe('setup guides', () => {
   it('cloud preview: the commands are the CLI’s, and the person runs them', () => {
     const guide = findSetupGuide('cloud-preview')!;
     expect(guide.source).toBe('docs/cloud-preview.md');
-    expect(guide.steps.map((s) => s.id)).toEqual(['init', 'deploy', 'approve', 'workspace']);
+    expect(guide.steps.map((s) => s.id)).toEqual(['init', 'deploy', 'approve', 'copy-chats', 'workspace']);
     const commands = [...new Set(guide.steps.flatMap((s) => (s.action.kind === 'person' && s.action.command ? [s.action.command] : [])))];
     expect(commands).toEqual(['sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>', 'sideboard cloud deploy --workspaces']);
     // The init line is the doc's, and every flag in it is one the CLI takes.
@@ -80,12 +80,20 @@ describe('setup guides', () => {
   it('cloud preview: each step from the real state', async () => {
     const guide = findSetupGuide('cloud-preview')!;
     const fresh = await checkSetupGuide(guide, ctx());
-    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo']);
+    expect(fresh.steps.map((s) => s.status)).toEqual(['todo', 'todo', 'todo', 'todo', 'todo']);
     expect(fresh).toMatchObject({ next: 'init', done: 0, total: 4 });
     expect((await checkSetupGuide(guide, ctx({ cloud: () => cloud({ deployed: false }) }))).next).toBe('deploy');
     expect((await checkSetupGuide(guide, ctx({ cloud: () => cloud({ approved: false }) }))).next).toBe('approve');
     expect((await checkSetupGuide(guide, ctx({ cloud: () => cloud() }))).next).toBe('workspace');
     expect(await checkSetupGuide(guide, ctx({ cloud: () => cloud({ workspaces: 1 }) }))).toMatchObject({ next: null, done: 4 });
+  });
+
+  it('cloud preview: offers to copy chats, on the person’s card', async () => {
+    const guide = findSetupGuide('cloud-preview')!;
+    const step = (copying: boolean) => checkSetupGuide(guide, ctx({ cloud: () => cloud({ copying }) })).then((g) => g.steps.find((s) => s.id === 'copy-chats')!);
+    expect(await step(false)).toMatchObject({ optional: true, status: 'todo', action: { kind: 'setting', changes: [{ key: 'cloud.copyChats', value: true }] } });
+    expect((await step(false)).how).toMatch(/offer this[\s\S]*When the person says yes, call set_setting/);
+    expect((await step(true)).status).toBe('done');
   });
 
   it('assistant connector: reachability is probed, and only a grant for this address counts', async () => {

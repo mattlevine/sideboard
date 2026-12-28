@@ -32,7 +32,8 @@ import {
 import { readThread } from '../store/thread-store.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import type { Thread } from '../types/thread.js';
-import { loadAppSettings, saveAppSettings, type AppSettings } from '../store/app-settings.js';
+import { loadAppSettings, type AppSettings } from '../store/app-settings.js';
+import { saveSettingsAndCloudCopy } from './cloud-copy-row.js';
 import {
   coerceSettingValue,
   findSetting,
@@ -183,13 +184,18 @@ export function createSettingsRequest(input: SettingsRequestInput): CreateSettin
     }
     if (!def.writable) return { ok: false, error: `${def.key} changes only with another setting (see its description).` };
     if (asked.some((a) => a.key === def.key)) return { ok: false, error: `${def.key} appears twice.` };
+    const unavailable = def.unavailable?.();
+    if (unavailable) return { ok: false, error: `${def.key}: ${unavailable}` };
     const coerced = coerceSettingValue(def, proposed.value);
     if (!coerced.ok) return { ok: false, error: coerced.error };
     asked.push({ key: def.key, value: coerced.value });
   }
+  // Read before the values: a host that moves in between makes the card stale.
+  const hostNow = new Map(SETTINGS_REGISTRY.map((d) => [d.key, d.host?.()]));
   const current = loadAppSettings();
   const changes = diffSnapshots(snapshotSettings(current), snapshotSettings(applyAsked(current, asked)), new Set(asked.map((a) => a.key)));
   if (!changes.length) return { ok: false, error: 'Already set: nothing would change.' };
+  const hosts = Object.fromEntries(changes.flatMap(({ key }) => (hostNow.get(key) ? [[key, hostNow.get(key)!]] : [])));
   const why = input.why ? sanitizeCardText(input.why) : '';
   return withRequestsLock(() => {
     const requests = readRequests();
@@ -205,6 +211,7 @@ export function createSettingsRequest(input: SettingsRequestInput): CreateSettin
       ...(why ? { why } : {}),
       asked,
       changes,
+      hosts,
       ...buildQuestion(changes, why || undefined, code),
       status: 'pending',
     };
@@ -392,6 +399,10 @@ function resolveLocked(input: Parameters<typeof resolveSettingsAnswer>[0]): Sett
   const current = loadAppSettings();
   const before = snapshotSettings(current);
   for (const c of request.changes) {
+    const host = findSetting(c.key)!.host;
+    if (host && host() !== request.hosts?.[c.key]) {
+      return finish('stale', `${c.label}: your cloud host changed since the card was shown. Nothing was changed.`);
+    }
     if (!sameSnapshotEntry(before[c.key], { value: c.from, explicit: !c.fromDefault })) {
       return finish('stale', `${c.label} changed since the card was shown. Nothing was changed.`);
     }
@@ -408,7 +419,7 @@ function resolveLocked(input: Parameters<typeof resolveSettingsAnswer>[0]): Sett
   writeRequests(requests);
   let saveError = '';
   try {
-    (input.save ?? saveAppSettings)(next);
+    (input.save ?? ((s: AppSettings) => saveSettingsAndCloudCopy(s, request.hosts?.['cloud.copyChats'])))(next);
   } catch (err) {
     saveError = err instanceof Error ? err.message : String(err);
   }

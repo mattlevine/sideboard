@@ -24,7 +24,7 @@ import { MacCloudRepo } from './mac-repo.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
 import { leftOutLine } from './env-files/wire.js';
 import { readEnvSent } from './mac-mirror-env.js';
-import { copyingUndecided, isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
+import { claimCopyingNotice, clearCopyingNotice, copyingNotice, copyingUndecided, isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
 import { readMacCloudState } from './mac-state.js';
 
 /** The mirror as the desktop runs it (docs/system/self-hosted-cloud.md §25.7, F12): this Mac's chats, projects and accounts. */
@@ -130,6 +130,16 @@ export function watchLeftChats(mirror: Pick<MacMirror, 'lists' | 'left'>): () =>
   return () => void watcher.close();
 }
 
+export type CloudMirrorChange = {
+  start?: boolean;
+  stop?: boolean;
+  keep?: { path: string; kept: boolean };
+  /** Projects the person saw named as sent for the first time. */
+  seen?: string[];
+  /** The person saw that an agent turned copying on. */
+  noticed?: boolean;
+};
+
 export type CloudMirrorView = {
   /** The person said yes for the approved host. */
   on: boolean;
@@ -177,6 +187,17 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
       const approved = host();
       return approved !== null && copyingUndecided(dir(), approved);
     },
+    /** An agent turned copying on, and the person has not seen that said. */
+    notice: (): boolean => {
+      const approved = host();
+      return approved !== null && copyingNotice(dir(), approved);
+    },
+    claimNotice: (): boolean => claimCopyingNotice(dir()),
+    /** The choice was written from outside this object (the Lead's card): act on it and say so now. */
+    changedElsewhere: (): void => {
+      void mirror.changed();
+      changed?.();
+    },
     /** F11's word on each checkout, then the running ones that are not copied at all. */
     leadViews(): LeadView[] {
       const views = this.lead.views();
@@ -219,10 +240,14 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
         ...mirror.status(),
       };
     },
-    change: (change: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }): void => {
+    change: (change: CloudMirrorChange): void => {
       const approved = host();
       if (!approved) return;
       if (change.seen) markProjectsSeen(dir(), change.seen);
+      if (change.noticed) {
+        clearCopyingNotice(dir());
+        changed?.();
+      }
       if (!change.start && !change.stop && !change.keep) return;
       if (change.keep) setKeptOnThisMac(dir(), change.keep.path, change.keep.kept);
       if (change.start) startMirroring(dir(), approved);

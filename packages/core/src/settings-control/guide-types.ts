@@ -48,6 +48,8 @@ export type CloudSnapshot = {
   approved: boolean;
   locked: boolean;
   workspaces: number;
+  /** Chats are being copied to the approved host. */
+  copying?: boolean;
 };
 
 /** What checks read. Injected so tests need no Fly stack, desktop, or network. */

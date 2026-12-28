@@ -71,8 +71,8 @@ export interface RemoteAccountIpc {
   getCloudStack(): Promise<CloudStackView | null>;
   /** F12: Settings → Cloud → Your chats. Null with no approved cloud host. */
   getCloudMirror(): Promise<import('../cloud/mac-mirror-wiring.js').CloudMirrorView | null>;
-  /** Start copying (after the notice), stop and delete the copy, or keep a project on this Mac. */
-  setCloudMirror(change: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }): Promise<import('../cloud/mac-mirror-wiring.js').CloudMirrorView | null>;
+  /** Stop copying (and delete the copy) or turn it on again, keep a project on this Mac, or say a notice was seen. */
+  setCloudMirror(change: import('../cloud/mac-mirror-wiring.js').CloudMirrorChange): Promise<import('../cloud/mac-mirror-wiring.js').CloudMirrorView | null>;
   /** C2: the person has this chat open. Null for a chat of this Mac; for a cloud chat, its worktree is started if it waits. */
   openCloudChat(threadId: string): Promise<import('../cloud/cloud-led-worktree.js').CloudChatOpen>;
   /** A message the cloud did not get: send it again, or take it out of the chat. */
