@@ -19,6 +19,7 @@ import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { cloudLink } from './cloud-led.js';
 import { bornReturns } from './born-return.js';
+import { handedOver } from './lead/handback-record.js';
 import { macCloudLed } from './cloud-led-mac.js';
 import { readGitIdentity } from './git-identity.js';
 import { MacQueue } from './mac-queue.js';
@@ -184,7 +185,7 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
   /** F11: who leads each mirrored workspace. */
   const lead = macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), configHome: source.configHome, returned: (ids) => mirror.resend(ids), changed });
   /** C2: the chats the cloud runs that this Mac shows. */
-  const led = macCloudLed({ client, changed, returns: bornReturns({ offer: (job) => lead.pickup(job), recover: () => lead.recover() }), limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
+  const led = macCloudLed({ client, changed, handedOver: (id, gone) => handedOver(dir(), id, gone), returns: bornReturns({ offer: (job) => lead.pickup(job), recover: () => lead.recover() }), limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
   return {
     queue,
     /** The approved host was never told yes or no about copying: without a yes the cloud can continue nothing. */

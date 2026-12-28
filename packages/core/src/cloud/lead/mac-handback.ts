@@ -258,8 +258,13 @@ export class MacHandback {
 
     // What can only be finished in the cloud keeps the cloud workspace open for it.
     const keepCloud = applied.status === 'diverged' || applied.gitState || Boolean(pkg.envError);
+    // From here the host may have recorded it, whatever reaches this Mac: said first (`handedOver`).
+    if (job.born) writeReturn<ReturnedCard>(this.io.dir(), key, { ...record, asked: true });
     const done = await this.ask({ type: 'lead-done', workspaceId: job.workspaceId, package: name, ...(keepCloud ? { keepCloud: true } : {}), ...(job.born && !job.chatOnly ? { mirrorId: mirrorIdFor(job.path) } : {}) } as HandbackCommand, 'lead-handback-done', TAKE_MS);
-    if (done.ok !== true) return void this.waiting.set(key, 'something moved in your cloud meanwhile; trying again');
+    if (done.ok !== true) {
+      writeReturn(this.io.dir(), key, record);
+      return void this.waiting.set(key, 'something moved in your cloud meanwhile; trying again');
+    }
     await this.finish(key);
   }
 

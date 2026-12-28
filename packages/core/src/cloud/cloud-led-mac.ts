@@ -33,6 +33,8 @@ export function macCloudLed(deps: {
   adopt?: AdoptDeps;
   /** §25.3: takes back the workspaces created in the cloud while this Mac was away (born-return.ts). */
   returns?: ((client: CloudClient) => Promise<void>) | undefined;
+  /** A return the host may have taken and this Mac has not finished (lead/handback-record.ts). */
+  handedOver?: ((workspaceId: string, gone?: boolean) => boolean) | undefined;
   /** C11: the spend limit for workspaces made while this Mac was away; what it returns is why some are not set. */
   limit?: ((workspaces: SeenWorkspace[]) => Promise<Record<string, string> | null>) | undefined;
 }) {
@@ -73,6 +75,9 @@ export function macCloudLed(deps: {
     // Given back to this Mac (born-return.ts) while the pages were read: the record is no longer the cloud's to write.
     const still = cloudLink(threadId);
     if (!latest || still?.workspaceId !== link.workspaceId || still.chatId !== link.chatId) return false;
+    // Nor while the host may have taken it back: a stopped copy's saved page would undo what the return set. A turn
+    // running there means it was not taken.
+    if (!RUNNING.has(rowChat(client, link)?.turn?.state ?? '') && deps.handedOver?.(link.workspaceId)) return false;
     const plan = rowChat(client, link)?.planMode;
     if (typeof plan === 'boolean' && plan !== link.plan) {
       patchCloudLink(threadId, { plan });
@@ -291,9 +296,11 @@ export function macCloudLed(deps: {
     for (const [threadId, link] of Object.entries(cloudLinks())) {
       settle(client, threadId);
       const thread = readThread(threadId);
-      if (!thread || thread.status === 'archived') continue;
       const row = client.state.rows?.[link.workspaceId];
-      if (!row) continue;
+      // Removed, or put to other use, with this Mac not having heard the return was recorded: the saved return
+      // finishes it, so nothing here may unlink it first.
+      if (row && (row.lifecycle === 'archived' || !row.forMac) && deps.handedOver?.(link.workspaceId, true)) continue;
+      if (!thread || thread.status === 'archived' || !row) continue;
       const lost = row.unsent?.[link.chatId];
       noteUnsent(threadId, lost, Boolean(row.chats[link.chatId]));
       if (row.lifecycle === 'archived') {

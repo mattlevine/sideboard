@@ -14,6 +14,7 @@ import { answerCloudChat, dismissCloudSend, readCloudChatExtras, readCloudChatPa
 import type { PhoneChatExtras, PhoneChatPage, PhoneSent } from './phone-cloud-actions';
 import { phoneAnswerWaiting, phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk, type PhoneMacAsk } from './phone-cloud-chat';
 import { withNewestPage, withOlderPage, type ShownChat } from './phone-cloud-mirror';
+import { phonePlan } from './phone-one-list';
 import { phoneAsOf } from './phone-cloud-view';
 import type { PhoneCloudView } from './phone-cloud';
 import { palette, styles } from './styles';
@@ -26,7 +27,7 @@ const EVERY_MS = 4000;
  * host's copy, and cloud workspaces' chats. Reading wakes nothing. A message
  * for a Mac chat waits for the Mac; one for a cloud chat wakes its machine.
  */
-export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, handOver }: { chat: PhoneChatRef; relayUrl: string; sessionTokens: string[]; view: PhoneCloudView; onClose: () => void; handOver: (typed: { draft: string; busy: boolean }) => void }) {
+export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, handOver }: { chat: PhoneChatRef; relayUrl: string; sessionTokens: string[]; view: PhoneCloudView; onClose: () => void; handOver: (typed: { draft: string; busy: boolean; plan: boolean }) => void }) {
   const [shown, setShown] = useState<ShownChat | null>(null);
   const [page, setPage] = useState<PhoneChatPage | null>(null);
   const [extras, setExtras] = useState<PhoneChatExtras>({ queue: [], state: { ops: [], opsDone: [] }, sends: [] });
@@ -105,8 +106,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [read, relayUrl, tokens]);
 
-  // A chat that moved to the Mac opens there once it can: not while something here is typed or sending.
-  useEffect(() => handOver({ draft, busy }));
+  // A chat that moved to the Mac opens there once it can: not while something here is typed or sending, or Plan is on.
+  useEffect(() => handOver({ draft, busy, plan: plan.on }));
 
   // Deleted with the list (Lock, removal) or no longer listed: nothing of it stays on screen.
   useEffect(() => {
@@ -130,9 +131,14 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
   const unsent = chat.kind === 'cloud' && extras.row ? unsentIn(extras.row, extras.state.ops).find((u) => u.chatId === chat.chatId) : undefined;
   // Only a workspace that honours Plan mode reports it: an older one gets no switch, so it is never sent one.
   const rowPlan = chat.kind === 'cloud' ? extras.row?.chats[chat.chatId]?.planMode : undefined;
-  const planOn = planPick ?? rowPlan ?? false;
-  // The chat's own mode changed (sent, or a plan approved): the switch follows it again.
-  useEffect(() => setPlanPick(null), [rowPlan]);
+  const saidPlan = useRef(false);
+  if (rowPlan !== undefined) saidPlan.current = rowPlan;
+  const plan = phonePlan(chat.kind, planPick, rowPlan, saidPlan.current);
+  // The chat's own mode changed (sent, or a plan approved): the switch follows it again. A chat that moved to the Mac
+  // has no row to say it, and keeps what was set.
+  useEffect(() => {
+    if (rowPlan !== undefined) setPlanPick(null);
+  }, [rowPlan]);
   /** A question with nothing to tap is answered by what is typed. */
   const typedAsk = cloudAsks.find((a) => !a.content && a.options.length === 0);
   // Its answer is on the way: typing another would answer it twice.
@@ -163,7 +169,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
     );
   const send = () => {
     const text = draft.trim();
-    if (!text || held) return;
+    if (!text || held || plan.held) return;
     if (typedAsk) return void answerCloud(typedAsk, text, () => setDraft(''));
     void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, undefined, planPick ?? undefined), () => setDraft(''));
   };
@@ -233,6 +239,7 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
           {note && !(unsent && !saved) ? <Text style={styles.hint}>{note}</Text> : null}
         </ScrollView>
         <View style={styles.composerShell}>
+          {plan.held ? <Text style={styles.hint}>Plan mode cannot be sent to your Mac from here. Turn Plan off to send.</Text> : null}
           {sendNote && !(sendNote.startsWith('Not sent yet') && cloudAsks.some((a) => waits(a.askId))) ? <Text style={styles.error}>{sendNote}</Text> : null}
           <View style={styles.composerBox}>
             <TextInput
@@ -244,12 +251,12 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
               placeholderTextColor={palette.muted}
             />
             <View style={styles.composerActions}>
-              {rowPlan !== undefined ? (
-                <Pressable accessibilityRole="switch" accessibilityState={{ checked: planOn }} accessibilityLabel="Plan mode" style={[local.chip, planOn && local.chipOn]} onPress={() => setPlanPick(!planOn)}>
+              {rowPlan !== undefined || plan.on ? (
+                <Pressable accessibilityRole="switch" accessibilityState={{ checked: plan.on }} accessibilityLabel="Plan mode" style={[local.chip, plan.on && local.chipOn]} onPress={() => setPlanPick(!plan.on)}>
                   <Text style={local.chipText}>Plan</Text>
                 </Pressable>
               ) : null}
-              <Pressable accessibilityRole="button" accessibilityLabel="Send" style={[styles.send, busy || held || !draft.trim() ? styles.sendDisabled : null]} disabled={busy || held || !draft.trim()} onPress={send}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Send" style={[styles.send, busy || held || plan.held || !draft.trim() ? styles.sendDisabled : null]} disabled={busy || held || plan.held || !draft.trim()} onPress={send}>
                 <Text style={styles.sendText}>↑</Text>
               </Pressable>
             </View>

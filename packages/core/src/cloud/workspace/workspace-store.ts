@@ -44,6 +44,8 @@ export type Chat = {
   /** Sends whose turn has not started, by operation: the messages themselves are queued on the thread record. */
   queue: QueuedSend[];
   createdAt: number;
+  /** F11: the messages a completed return took out of the queue, and the takeover they belong to (handback.ts). */
+  given?: { since: string; texts: string[] };
 };
 /**
  * A question this workspace waits on (§18.4): the first valid answer wins, committed with its receipt.

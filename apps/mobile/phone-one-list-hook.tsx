@@ -50,7 +50,7 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl, onMove
 
   const shown = open && phoneLeadRef(open, view);
   // Asked by the sheet, which holds what is typed in it.
-  const handOver = (typed: { draft: string; busy: boolean }) => {
+  const handOver = (typed: { draft: string; busy: boolean; plan: boolean }) => {
     if (!shown || !host || !phoneHandsOver(shown, connected ? live() : null, host, view.mirror.rows, typed)) return;
     setOpen(null);
     onMoved(shown.chatId);
