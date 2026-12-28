@@ -130,9 +130,12 @@ export class Handback {
         const chat = this.deps.store.chat(c.chatId);
         const last = chat?.turns.at(-1)?.state;
         const queued = chat ? this.waiting(chat, c.queued) : c.queued;
+        // Taken from its queue for a return the host never recorded, and the chat has run on since: run by
+        // itself on the Mac, it would come after that, or again. It waits for the person there.
+        const passed = queued.length > c.queued.length && !this.deps.chats.parked(c.chatId);
         // The Mac reads the queue from the record's fields first.
         const record = queued.length ? { ...c.record, fields: { ...c.record.fields, queue: queued } } : c.record;
-        return { ...(chat?.state === 'archived' ? { archived: true as const } : {}), ...(this.deps.chats.parked(c.chatId) ? { parked: true as const } : {}), chatId: c.chatId, title: c.title, record, queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
+        return { ...(chat?.state === 'archived' ? { archived: true as const } : {}), ...(this.deps.chats.stoppedThere(c.chatId) || passed ? { parked: true as const } : {}), chatId: c.chatId, title: c.title, record, queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
       }),
     };
   }

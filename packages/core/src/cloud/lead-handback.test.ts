@@ -396,6 +396,32 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     expect(t.lead.leaderOf(t.workspaceId)).toBe('cloud');
   });
 
+  it.each([
+    ['once nothing runs there', false],
+    ['with Move here now, while another chat works there', true],
+  ])('keeps a chat stopped in the cloud stopped %s, so neither side’s queued message runs by itself', async (_when, now) => {
+    const t = await takenOver();
+    const forward = (opId: string, kind: 'send' | 'stop', payload: Record<string, unknown>) => {
+      const op = { opId, kind, target: `workspace:${t.target}`, principal: 'phone', payload: { chatId: t.chat.id, ...payload } };
+      return t.pool.workspaces.forward(t.target, { ...op, fp: opFingerprint(op), createdAt: Date.now() }, { wake: true });
+    };
+    await forward('held-turn', 'send', { title: 'Fix it', text: 'please hold' });
+    await until(() => t.host.runningTurns() === 1, 20_000, 'a running cloud turn');
+    await forward('after', 'send', { title: 'Fix it', text: 'and then this' });
+    await forward('stop-it', 'stop', { turnId: t.host.store.chat(t.chat.id)!.turns.at(-1)!.turnId });
+    await until(() => t.host.runningTurns() === 0, 20_000, 'the stop');
+    // Queued on the Mac behind the turn it cut off, which would otherwise start it.
+    updateThread(t.chat.id, { queue: ['typed here'], queuePerson: [true] });
+    if (now) {
+      await forward('held-other', 'send', { chatId: 'second', title: 'Second', text: 'please hold' });
+      await until(() => t.host.runningTurns() === 1, 20_000, 'the other chat’s turn');
+    }
+
+    await t.back.offer({ ...t.job, now });
+    expect(t.back.why(t.checkout)).toBeUndefined();
+    expect(readThread(t.chat.id)).toMatchObject({ queue: ['and then this', 'typed here'], status: 'stopped', stop: { kind: 'stop' } });
+  });
+
   it('queues, unparks and wakes nothing until the host has the lead back here, and does it once when its answer is lost', async () => {
     const t = await takenOver();
     const boss = t.env.chat(join(t.env.dir, 'lead'), { title: 'Lead', sourceType: 'orchestration', repoPath: GLOBAL_WORKSPACE_ID });

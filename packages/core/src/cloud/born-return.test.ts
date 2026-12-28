@@ -13,7 +13,7 @@ import { phoneCloudWorkspaces } from '../../../../apps/mobile/phone-cloud-view.t
 import { bornReturns, releaseBornChats } from './born-return.js';
 import { createCloudWorkspace, resumeSession, stopCloudTurn, workspaceOp, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { newOpId } from './client/client-outbox.js';
-import { cloudLink, linkCloudChat } from './cloud-led.js';
+import { cloudLink, linkCloudChat, unlinkCloudChat } from './cloud-led.js';
 import { localAdoptDeps, type AdoptDeps } from './cloud-led-adopt.js';
 import { macCloudLed } from './cloud-led-mac.js';
 import { leadOf } from './host/host-lead-wiring.js';
@@ -21,6 +21,7 @@ import { poolOf } from './host/host-takeover.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { hashName } from './host/host-mirror-store.js';
 import { queueReturned } from './lead/handback-chats.js';
+import { LeadNotes, leadViews } from './lead/lead-views.js';
 import { handedOver, readReturns, writeReturn } from './lead/handback-record.js';
 import { MacHandback } from './lead/mac-handback.js';
 import { handbackRequest } from './lead/mac-lead-wiring.js';
@@ -191,7 +192,8 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
    * never heard long enough to take anything back. `before`: runs between the decision and the fetch, once.
    * `lose`: a question of that kind reaches the host, and its answer does not reach the Mac.
    */
-  function macBack(t: Setup, adopt: AdoptDeps = t.adopt, { wait = false, before, lose }: { wait?: boolean; before?: () => Promise<unknown>; lose?: string } = {}) {
+  function macBack(t: Setup, adopt: AdoptDeps = t.adopt, { wait = false, before, lose, unsent }: { wait?: boolean; before?: () => Promise<unknown>; lose?: string; unsent?: string } = {}) {
+    const jobs: Parameters<MacHandback['offer']>[0][] = [];
     const ask = handbackRequest(() => t.mac);
     const offered: string[] = [];
     let offering = Promise.resolve();
@@ -201,6 +203,8 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
       returned: (ids) => t.env.mirror.resend(ids),
       dir: () => t.env.settingsDir,
       request: async (command, types, ms) => {
+        // `unsent`: this one never reaches the host.
+        if (command.type === unsent) throw new Error('this Mac dropped');
         const reply = await ask(command, types, ms);
         if (command.type === lose) throw new Error('the reply was lost');
         return reply;
@@ -213,6 +217,7 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     });
     const offer = (job: Parameters<MacHandback['offer']>[0]) => {
       offered.push(job.workspaceId);
+      jobs.push(job);
       const hook = first;
       first = undefined;
       return (offering = (async () => (await hook?.(), await back.offer(job)))());
@@ -225,7 +230,7 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
       await t.mac.catchUp();
       await led.pass();
     };
-    return { back, led, pass, offered, released, settled: () => offering };
+    return { back, led, pass, offered, jobs, released, settled: () => offering };
   }
 
   const row = (workspaceId: string) => stack!.host.machines.byWorkspace(workspaceId)!;
@@ -409,19 +414,8 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     expect(said(chatId)[0]!.startsWith(CLOUD_HEADING_PREFIX)).toBe(true);
   };
 
-  /** A first try whose last answer is lost, after the host recorded the return. */
-  async function recordedUnheard(t: Setup, workspaceId: string) {
-    const first = macBack(t, t.adopt, { lose: 'lead-done' });
-    await eventually(async () => (await first.pass(), first.offered.length > 0), 'the return');
-    await first.settled();
-    expect(row(workspaceId).returned).toEqual(expect.any(Number));
-    first.led.stop();
-  }
-
-  it('keeps what waited there when the cloud’s word that it is recorded is lost on the way to the host', async () => {
-    const t = await setup();
-    const { chatId, workspaceId } = await stoppedWithQueue(t);
-    // The workspace takes the Mac's word and empties its queue; its answer never reaches the host.
+  /** The workspace takes the Mac's word once and empties its queue; its answer never reaches the host. */
+  function loseWorkspaceAnswer(): () => boolean {
     const receive = Handback.prototype.receive;
     let lost = false;
     const spy = vi.spyOn(Handback.prototype, 'receive').mockImplementation(function (this: Handback, msg) {
@@ -434,17 +428,80 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
       return receive.call(this, msg);
     });
     closers.push(() => spy.mockRestore());
+    return () => lost;
+  }
+
+  /** A first try whose last answer is lost, after the host recorded the return. */
+  async function recordedUnheard(t: Setup, workspaceId: string) {
+    const first = macBack(t, t.adopt, { lose: 'lead-done' });
+    await eventually(async () => (await first.pass(), first.offered.length > 0), 'the return');
+    await first.settled();
+    expect(row(workspaceId).returned).toEqual(expect.any(Number));
+    first.led.stop();
+  }
+
+  it('keeps what waited there when the cloud’s word that it is recorded is lost on the way to the host', async () => {
+    const t = await setup();
+    const { chatId, workspaceId } = await stoppedWithQueue(t);
+    const lost = loseWorkspaceAnswer();
 
     const first = macBack(t);
     await eventually(async () => (await first.pass(), first.offered.length > 0), 'the first try');
     await first.settled();
-    expect(lost).toBe(true);
+    expect(lost()).toBe(true);
     expect(row(workspaceId).returned).toBeUndefined();
     first.led.stop();
 
     const again = macBack(t);
     await eventually(async () => (await again.pass(), local(chatId)), 'the return');
     arrivedAsStopped(chatId);
+  });
+
+  it('holds what an unrecorded return took from the queue when the chat ran on there before the retry', async () => {
+    const t = await setup();
+    const { chatId, workspaceId } = await stoppedWithQueue(t);
+    loseWorkspaceAnswer();
+    const first = macBack(t);
+    await eventually(async () => (await first.pass(), first.offered.length > 0), 'the first try');
+    await first.settled();
+    first.led.stop();
+
+    // From the phone, before the Mac asks again. (The link is set aside: see `sendThere`.)
+    const link = cloudLink(chatId)!;
+    unlinkCloudChat(chatId);
+    await sendThere(t, workspaceId, chatId, 'never mind that');
+    await eventually(() => turnThere(t, workspaceId, chatId).state === 'done', 'the newer turn');
+    linkCloudChat(chatId, link);
+
+    const again = macBack(t);
+    await eventually(async () => (await again.pass(), local(chatId)), 'the return');
+    arrivedAsStopped(chatId);
+  });
+
+  it('says why a return keeps failing, and reads the cloud’s pages again when the host still has the work', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    // The Mac asks for the return to be recorded, and the word never gets there.
+    const first = macBack(t, t.adopt, { unsent: 'lead-done' });
+    await eventually(async () => (await first.pass(), first.offered.length > 0), 'the first try');
+    await first.settled();
+    first.led.stop();
+    expect(handedOver(t.env.settingsDir, workspaceId)).toBe(true);
+
+    // What no retry can fix: the cloud has lost where it was cloned from.
+    rmSync(join(t.pool.volumeFor(workspaceId)!, 'store', 'cloned.json'));
+    const again = macBack(t);
+    await eventually(async () => (await again.pass(), again.offered.length > 0), 'the next try');
+    await again.settled();
+    expect(handedOver(t.env.settingsDir, workspaceId)).toBe(false);
+    const banner = () => leadViews(t.env.settingsDir, 0, new LeadNotes(Date.now), again.back);
+    // Once may pass by itself.
+    expect(banner()).toEqual([]);
+    await again.back.offer(again.jobs[0]!);
+    expect(banner()).toEqual([
+      { path: readThread(chatId)!.worktreePath, state: 'cloud', at: null, pending: true, note: expect.stringContaining('no record of where it was cloned from') },
+    ]);
   });
 
   it('does not let a stopped copy’s saved page restart what the host recorded without the Mac hearing', async () => {
@@ -486,7 +543,7 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
 
   it('keeps a stopped chat stopped, so what was queued behind waits for the next send', async () => {
     const t = await setup();
-    const { chatId, workspaceId } = await stoppedWithQueue(t);
+    const { chatId } = await stoppedWithQueue(t);
 
     // The queued one is this Mac's own send too: taken there, not run.
     const m = macBack(t, t.adopt, { before: async () => sentFromHere(chatId, 'and then this', 'sent') });

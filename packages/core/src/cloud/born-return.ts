@@ -26,8 +26,12 @@ import type { CloudRow } from './workspace-rows.js';
 
 /** As after a takeover: the Mac is heard this long before anything moves back. */
 const RETURN_AFTER_MS = 30_000;
-/** A return that did not finish is tried again this much later: each try reads the whole workspace. */
+/**
+ * A return that did not finish is tried again this much later, then after twice as long each time: every try can
+ * wake the cloud workspace and reads all of it, and some failures only a change there, or an update, ends.
+ */
 const RETRY_MS = 60_000;
+const RETRY_MAX_MS = 60 * 60_000;
 const FETCH_MS = 60_000;
 const RUNNING = new Set(['running', 'stopping']);
 
@@ -67,9 +71,10 @@ export function bornWaits(workspaceId: string, chats: HandoffChat[]): string | n
   return chats.every((c) => c.archived || here(c.chatId)) ? null : 'a chat started there is not on this Mac yet';
 }
 
-export function bornReturns(deps: { offer: (job: HandbackJob) => Promise<void>; recover?: () => Promise<void>; returnAfterMs?: number }) {
+export function bornReturns(deps: { offer: (job: HandbackJob) => Promise<void>; recover?: () => Promise<void>; returnAfterMs?: number; now?: () => number }) {
   let heardSince: number | null = null;
-  const tried = new Map<string, number>();
+  const tried = new Map<string, { at: number; wait: number; turns: string }>();
+  const now = deps.now ?? Date.now;
   return async (client: CloudClient): Promise<void> => {
     // One the host had accepted when this Mac stopped: it needs no links and no connection. Not awaited, as below.
     void deps.recover?.();
@@ -80,8 +85,12 @@ export function bornReturns(deps: { offer: (job: HandbackJob) => Promise<void>; 
     for (const row of Object.values(client.state.rows ?? {})) {
       if (!row.forMac || (row.kind && row.kind !== 'orchestration') || row.lifecycle !== 'live' || row.upgrade) continue;
       const own = links.filter(([, link]) => link.workspaceId === row.workspaceId);
-      if (!ready(row, own) || Date.now() - (tried.get(row.workspaceId) ?? 0) < RETRY_MS) continue;
-      tried.set(row.workspaceId, Date.now());
+      // A new turn or chat there may be what ends the failure, so that one is tried at once.
+      const turns = Object.entries(row.chats).map(([id, c]) => `${id}:${c.turn?.turnId}:${c.turn?.state}`).join();
+      const prior = tried.get(row.workspaceId);
+      const same = prior?.turns === turns;
+      if (!ready(row, own) || (same && now() - prior.at < prior.wait)) continue;
+      tried.set(row.workspaceId, { at: now(), turns, wait: same ? Math.min(prior.wait * 2, RETRY_MAX_MS) : RETRY_MS });
       const [threadId] = own.find(([id]) => !archived(id))!;
       // The folder the files come into. Not made: tried again later.
       if (!row.kind && !(await buildCloudWorktree(threadId).then(() => true, () => false))) continue;

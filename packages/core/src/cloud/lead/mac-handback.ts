@@ -2,12 +2,13 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissHeld, applyIncoming } from '../../mirror/apply.js';
 import type { AuditFn } from '../../mirror/refusal-audit.js';
-import { listThreads } from '../../store/thread-store.js';
+import { listThreads, readThread } from '../../store/thread-store.js';
 import type { Thread } from '../../types/thread.js';
 import type { HandbackPackage } from '../handoff-wire.js';
 import type { HandbackCommand } from '../handback-wire.js';
 import { fenceKey, leadDir } from './fence-file.js';
 import { syncThreadBranchFromGit } from '../../threads/sync-branch.js';
+import { cloudLinks } from '../cloud-led.js';
 import { alignToClone, bornWaits, mirrorIdFor, releaseBornChats } from '../born-return.js';
 import { wakeReturnedChat } from '../lead-wake.js';
 import { chatsIn } from './eligibility.js';
@@ -96,6 +97,8 @@ export class MacHandback {
   private readonly running = new Map<string, Promise<void>>();
   private readonly waiting = new Map<string, string>();
   private seq = 0;
+  /** Cloud-made returns whose tries end without the work: they have no lease to show the reason on (lead-views.ts). */
+  private readonly stalled = new Map<string, { path: string; workspaceId: string; why: string; tries: number }>();
   /** One at a time: the session's answers are matched by their kind, not by which question they answer. */
   private chain: Promise<unknown> = Promise.resolve();
 
@@ -134,6 +137,22 @@ export class MacHandback {
     return !this.running.has(key) && this.waiting.has(key) && !this.cards()[key]?.pending;
   }
 
+  /** The cloud-made returns that keep failing. */
+  unfinished(): { path: string; why: string }[] {
+    const linked = new Set(Object.values(cloudLinks()).map((link) => link.workspaceId));
+    return [...this.stalled.values()].filter((s) => s.tries > 1 && linked.has(s.workspaceId));
+  }
+
+  /** One try of a cloud-made return is over. Held for the person, it says so on its card instead. */
+  private tally(key: string, job: HandbackJob): void {
+    const why = this.waiting.get(key);
+    if (!why || this.cards()[key]) return void this.stalled.delete(key);
+    // Orchestration chats share one folder, so no chat's banner can take it: it is listed under the chat's name.
+    const chatId = job.chatOnly ? Object.entries(cloudLinks()).find(([, link]) => link.workspaceId === job.workspaceId)?.[0] : undefined;
+    const path = chatId ? `${job.path}/${job.workspaceId}/${(readThread(chatId)?.title ?? 'Orchestration').replace(/[\\/]+/g, '-')}` : job.path;
+    this.stalled.set(key, { path, workspaceId: job.workspaceId, why, tries: (this.stalled.get(key)?.tries ?? 0) + 1 });
+  }
+
   private storePath(workspaceId: string): string {
     return join(leadDir(this.io.dir()), 'files', `${workspaceId}.git`);
   }
@@ -157,6 +176,7 @@ export class MacHandback {
       .catch((err: unknown) => void this.waiting.set(key, err instanceof Error ? err.message : String(err)))
       .finally(() => {
         this.running.delete(key);
+        if (job.born) this.tally(key, job);
         this.io.changed();
       });
     this.chain = run;
@@ -176,6 +196,8 @@ export class MacHandback {
     const key = keyOf(job);
     const got = await this.ask({ type: 'lead-take', workspaceId: job.workspaceId, epoch: job.epoch, ...(job.now ? { now: true } : {}) } as HandbackCommand, 'lead-handback', TAKE_MS);
     if (got.state === 'gone') return 'gone';
+    // The host still has it to give, so it recorded no earlier word of ours: cloud pages write the chats again.
+    if (job.born && (got.state === 'waiting' || got.state === 'ready')) this.unask(key);
     if (got.state === 'waiting') this.waiting.set(key, String(got.why));
     if (got.state !== 'ready') return null;
     const name = String(got.package);
@@ -188,6 +210,11 @@ export class MacHandback {
     const pkg = JSON.parse(text) as HandbackPackage;
     if (pkg?.v !== 1 || !Array.isArray(pkg.chats)) throw new Error('your cloud sent something this Sideboard cannot read');
     return { name, pkg };
+  }
+
+  private unask(key: string): void {
+    const record = readReturns<ReturnedCard>(this.io.dir())[key];
+    if (record?.asked && !record.accepted) writeReturn<ReturnedCard>(this.io.dir(), key, { ...record, asked: undefined });
   }
 
   private async take(key: string, job: HandbackJob): Promise<void> {
@@ -236,6 +263,7 @@ export class MacHandback {
       card: null,
       cut: job.cut ?? before?.cut ?? [],
       queued: before?.queued ?? [],
+      held: before?.held ?? [],
       ran: before?.ran ?? [],
       chats: before?.chats ?? [],
     };
@@ -248,6 +276,7 @@ export class MacHandback {
     const chats = await applyReturnedChats({ path: job.path, chats: pkg.chats, ...(job.born ? { born: true } : {}), kept: job.kept, since: job.since, asideDir: join(leadDir(this.io.dir()), 'aside', String(job.epoch)), configHome: this.io.configHome, audit: this.io.audit });
     // Only this package's: what an earlier try saw queued there may have run there since. The saved one serves only `gone`.
     record.queued = chats.queued;
+    record.held = chats.held;
     record.ran = joinRan(record.ran, chats.ran);
     record.chats = [...new Set([...record.chats, ...pkg.chats.map((c) => c.chatId)])];
     // Env files are written only on the person's yes: held before the cloud is told, and on the card the record keeps.
@@ -275,6 +304,7 @@ export class MacHandback {
   private async finish(key: string): Promise<void> {
     const record = readReturns<ReturnedCard>(this.io.dir())[key];
     this.waiting.delete(key);
+    this.stalled.delete(key);
     if (!record) return;
     if (record.born) {
       // Said first: once the links go, this record is all that says what is left to do (`recover`).
@@ -282,10 +312,11 @@ export class MacHandback {
       // From here they are this Mac's chats, so what is queued for them runs here.
       releaseBornChats(record.workspaceId, record.queued);
     }
-    queueReturned(record.queued, record.chats);
+    queueReturned(record.queued, record.chats, record.held);
     // Queued once: a finish done again must not queue what has run since.
-    if (record.born) writeReturn<ReturnedCard>(this.io.dir(), key, { ...record, accepted: true, queued: [] });
-    unparkCut(record.cut);
+    if (record.born) writeReturn<ReturnedCard>(this.io.dir(), key, { ...record, accepted: true, queued: [], held: [] });
+    // Cut off here, then stopped there: the person's stop is the newer word.
+    unparkCut(record.cut.filter((id) => !record.held?.includes(id)));
     // Its Lead hears now: the chat is readable here, and nothing more runs in the cloud.
     for (const one of record.ran) await wakeReturnedChat(one.chatId, one.outcome);
     this.io.returned?.(record.chats);

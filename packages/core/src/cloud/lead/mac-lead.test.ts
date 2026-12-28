@@ -44,7 +44,7 @@ const noneStopped = (pid: number) => members(pid).length >= 3 && members(pid).ev
 async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: () => number | null; take?: () => Promise<void> } = {}) {
   const offers: Array<{ workspaceId: string; epoch: number; kept: boolean; now?: boolean }> = [];
   let stuck = false;
-  const handback = { offer: async (job: (typeof offers)[number]) => void offers.push(job), cards: () => ({}), why: () => undefined, stuck: () => stuck, settle: async () => undefined } as unknown as MacHandback;
+  const handback = { offer: async (job: (typeof offers)[number]) => void offers.push(job), cards: () => ({}), unfinished: () => [], why: () => undefined, stuck: () => stuck, settle: async () => undefined } as unknown as MacHandback;
   const dir = mkdtempSync(join(tmpdir(), 'mac-lead-'));
   const checkout = join(dir, 'checkout');
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
