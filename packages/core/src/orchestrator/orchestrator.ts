@@ -251,6 +251,7 @@ import {
   orchestratorSessionPoisonedByBuiltins,
 } from '../store/global-workspace.js';
 import { releaseCaffeinateHoldForThread } from '../store/caffeinate-hold.js';
+import { sessionLimitNotice } from '../agents/session-quota.js';
 import { clearAgentLimit, noteAgentLimit } from '../store/agent-limits.js';
 import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
@@ -1634,10 +1635,12 @@ export class Orchestrator {
           if (!this.isolated) completionCheckAfterTurn(threadId, this.queueCheckTurn, () => this.getPrMeta(threadId), this.childWakes.doneWhenChecked); // find a background PR, or re-check a correction
         } else {
           const blob = [chatText, detail].filter(Boolean).join('\n');
-          // Raw stderr too: `detail` is clipped and can lose the reset time.
-          noteAgentLimit(readThread(threadId), [detail, ...stderrTail].join('\n'));
+          // From raw stderr: `detail` is clipped and can lose the reset time. The
+          // limit store and failover read the same line, so they agree on it.
+          const notice = sessionLimitNotice([detail, ...stderrTail].join('\n'));
+          noteAgentLimit(readThread(threadId), notice ?? '');
           const failedOver = await isolateQuotaFailover(() =>
-            this.maybeHandleOrchestrationQuotaFailover(threadId, blob),
+            this.maybeHandleOrchestrationQuotaFailover(threadId, notice ?? blob),
           );
           const crashContinued = this.maybeEnqueueCrashContinue(threadId, {
             detail: detail || failDetail,

@@ -49,6 +49,11 @@ function hour24(hour12: string, ampm: string): number {
   return (Number(hour12) % 12) + (ampm.toLowerCase() === 'pm' ? 12 : 0);
 }
 
+/** For a time named to the minute that is today and not over yet: never “now”. */
+function stillAhead(at: Date, now: Date): Date {
+  return at.getTime() > now.getTime() ? at : new Date(now.getTime() + 60_000);
+}
+
 /** Best-effort parse of when a limit resets; null when the message does not say. */
 export function parseSessionQuotaResetAt(
   text: string,
@@ -61,11 +66,11 @@ export function parseSessionQuotaResetAt(
     const timeZone = clock[4]?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
     const at = zonedWallTimeToUtc(now, hour, minute, timeZone);
     if (!at) return null;
-    // If that clock time already passed today (in-zone), use tomorrow.
-    if (at.getTime() <= now.getTime() + 30_000) {
+    // Use tomorrow only once that clock time's minute is over today (in-zone).
+    if (at.getTime() + 60_000 <= now.getTime()) {
       return zonedWallTimeToUtc(new Date(now.getTime() + DAY_MS), hour, minute, timeZone);
     }
-    return at;
+    return stillAhead(at, now);
   }
 
   const dated = text.match(RESETS_DATE);
@@ -117,7 +122,7 @@ export function parseSessionQuotaResetAt(
     at.setHours(hour, Number(minute), 0, 0);
     // Codex drops the seconds, so the minute it names can already have started.
     // A bare time is always today: never read it as tomorrow.
-    return at.getTime() > now.getTime() ? at : new Date(now.getTime() + 60_000);
+    return stillAhead(at, now);
   }
 
   return null;
@@ -195,22 +200,26 @@ function zonedDateToUtc(
       second: '2-digit',
       hourCycle: 'h23',
     });
-    const asParts = Object.fromEntries(
-      dtf
-        .formatToParts(new Date(utcGuess))
-        .filter((p) => p.type !== 'literal')
-        .map((p) => [p.type, p.value]),
-    ) as Record<string, string>;
-    const asUtc = Date.UTC(
-      Number(asParts.year),
-      Number(asParts.month) - 1,
-      Number(asParts.day),
-      Number(asParts.hour),
-      Number(asParts.minute),
-      Number(asParts.second || '0'),
-    );
-    const offset = asUtc - utcGuess;
-    return new Date(utcGuess - offset);
+    const offsetAt = (instant: number) => {
+      const asParts = Object.fromEntries(
+        dtf
+          .formatToParts(new Date(instant))
+          .filter((p) => p.type !== 'literal')
+          .map((p) => [p.type, p.value]),
+      ) as Record<string, string>;
+      const asUtc = Date.UTC(
+        Number(asParts.year),
+        Number(asParts.month) - 1,
+        Number(asParts.day),
+        Number(asParts.hour),
+        Number(asParts.minute),
+        Number(asParts.second || '0'),
+      );
+      return asUtc - instant;
+    };
+    // Probe twice: on a daylight-saving day the offset at the wall time read
+    // as UTC is not the offset at the instant it names.
+    return new Date(utcGuess - offsetAt(utcGuess - offsetAt(utcGuess)));
   } catch {
     return null;
   }

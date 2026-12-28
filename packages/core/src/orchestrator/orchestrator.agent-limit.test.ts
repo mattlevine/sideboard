@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { activeAgentLimit } from '../store/agent-limits.js';
-import { createEmptyThread, writeThread } from '../store/thread-store.js';
+import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 
 const spawnAgentTurn = vi.hoisted(() => vi.fn());
@@ -48,11 +48,13 @@ describe('a turn that fails on a usage limit', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
-  async function run(thread: Thread): Promise<void> {
+  async function run(thread: Thread) {
     const orch = new Orchestrator() as unknown as {
       runTurn: (threadId: string, prompt: string) => Promise<void>;
+      clearQuotaResumeTimer: (threadId: string) => void;
     };
     await orch.runTurn(thread.id, 'review the change');
+    return orch;
   }
 
   function seed(): Thread {
@@ -71,17 +73,43 @@ describe('a turn that fails on a usage limit', () => {
     return thread;
   }
 
+  /** A limit line as Codex words it, with a reset tomorrow at 8:58 local time. */
+  function limitedUntilTomorrow(): { line: string; at: string } {
+    const day = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const when = `${day.toLocaleString('en-US', { month: 'short' })} ${day.getDate()}th, ${day.getFullYear()} 8:58 AM`;
+    return {
+      line: `You’ve hit your usage limit. Try again at ${when}.`,
+      at: new Date(day.getFullYear(), day.getMonth(), day.getDate(), 8, 58).toISOString(),
+    };
+  }
+
+  it('waits for the same reset it remembers when long log lines come first', async () => {
+    writeFileSync(
+      join(dataDir, 'settings.json'),
+      JSON.stringify({ advanced: { usageOnLimit: 'wait_reset' } }),
+    );
+    const thread = seed();
+    const limit = limitedUntilTomorrow();
+    // Enough to push the notice past the 500 characters the error summary keeps.
+    const telemetry = `ERROR codex_core::telemetry: ${'retrying export '.repeat(20)}`;
+    spawnAgentTurn.mockImplementation(turn(1, [telemetry, telemetry, limit.line]));
+
+    const orch = await run(thread);
+    try {
+      expect(activeAgentLimit({ agent: 'codex' })?.until).toBe(limit.at);
+      expect(readThread(thread.id)?.quotaResumeAt).toBe(limit.at);
+      expect(readThread(thread.id)?.status).toBe('idle');
+    } finally {
+      orch.clearQuotaResumeTimer(thread.id);
+    }
+  });
+
   it('remembers the agent is limited, then forgets once a turn on it succeeds', async () => {
     const thread = seed();
-    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    const when = `${tomorrow.toLocaleString('en-US', { month: 'short' })} ${tomorrow.getDate()}th, ${tomorrow.getFullYear()} 8:58 AM`;
-    spawnAgentTurn.mockImplementation(
-      turn(1, [`You’ve hit your usage limit. Try again at ${when}.`]),
-    );
+    const limit = limitedUntilTomorrow();
+    spawnAgentTurn.mockImplementation(turn(1, [limit.line]));
     await run(thread);
-    expect(activeAgentLimit({ agent: 'codex' })?.until).toBe(
-      new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 8, 58).toISOString(),
-    );
+    expect(activeAgentLimit({ agent: 'codex' })?.until).toBe(limit.at);
 
     await new Promise((resolve) => setTimeout(resolve, 5));
     spawnAgentTurn.mockImplementation(turn(0, []));
