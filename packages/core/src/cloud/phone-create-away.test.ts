@@ -97,4 +97,23 @@ describe('the list', () => {
     await cache.settled();
     expect(JSON.stringify([...map])).not.toContain('p-app');
   });
+
+  it('keeps it out when the Mac goes off before the host drops it, and lists it once', async () => {
+    const map = new Map<string, string>();
+    const storage = { getItem: async (k: string) => map.get(k) ?? null, setItem: async (k: string, v: string) => void map.set(k, v), removeItem: async (k: string) => void map.delete(k) };
+    const cache = phoneMirrorCache(storage, () => undefined);
+    await cache.load();
+    // The host's list is from before: it still has both projects called "app", and a chat of the kept one.
+    const row = { id: 'w1', projectId: 'p-app', project: 'app', title: 'w', leader: 'mac', macOnline: false, syncedAt: 1, chats: [{ chatId: 'kept-chat', title: 't', status: 'idle', updatedAt: 1 }] };
+    const projects = [{ id: 'p-app', name: 'app', repo: 'o/app' }, { id: 'p-other', name: 'app', repo: 'o/other' }];
+    const host = { request: async (m: Record<string, unknown>) => ({ type: 'mirror-list-page', rid: m.rid, rows: [row], macOnline: false, projects }) } as unknown as Parameters<typeof cache.sync>[0];
+    cache.sawProjects([{ id: 'p-app', name: 'app', kept: true }, { id: 'p-other', name: 'app' }]);
+    await cache.sync(host);
+    expect(cache.view().projects?.map((p) => p.id)).toEqual(['p-other']);
+    expect(cache.view().rows).toEqual([]);
+    await cache.settled();
+    expect(JSON.stringify([...map])).not.toMatch(/p-app|kept-chat/);
+    const list = merge(cache.view());
+    expect(list.map((p) => p.add).sort()).toEqual(['away', 'needs-mac']);
+  });
 });

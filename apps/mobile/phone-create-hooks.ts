@@ -43,6 +43,9 @@ export function usePhoneCreateAway<M extends CreateTarget>(input: {
   /** The Mac's PR, branch and issue lists have arrived. */
   hasSources: boolean;
   requestSources: (repoPath: string) => void;
+  listening: boolean;
+  /** Stop recording and drop it. */
+  stopDictating: () => void;
   close: () => void;
   report: (message: string) => void;
 }) {
@@ -54,6 +57,10 @@ export function usePhoneCreateAway<M extends CreateTarget>(input: {
   const [notice, setNotice] = useState<string | null>(null);
   const shownFor = input.mode;
   useEffect(() => setNotice(null), [shownFor, away]);
+  // The Mac went while dictating: the mic is hidden now, and the words are the Mac's to write down.
+  useEffect(() => {
+    if (away && input.listening) input.stopDictating();
+  }, [away, input.listening]);
   // The Mac came back under an open sheet: its lists can be asked for now.
   const repoPath = !away && mode?.kind === 'project' && !input.hasSources ? mode.repoPath : '';
   useEffect(() => {

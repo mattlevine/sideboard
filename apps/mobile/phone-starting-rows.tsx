@@ -1,5 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
-import { dismissCloudNewChat } from './phone-cloud';
+import { cancelCloudNewChat, dismissCloudNewChat } from './phone-cloud';
 import type { PhoneNewChat } from './phone-cloud-new';
 import { phoneStartingText } from './phone-cloud-why';
 import { styles } from './styles';
@@ -14,11 +14,9 @@ export function PhoneStartingRows({ chats, blocked }: { chats: PhoneNewChat[]; b
             <Text style={styles.rowTitle} numberOfLines={1}>{chat.text}</Text>
             <Text style={chat.failed ? styles.error : styles.hint}>{phoneStartingText(chat, blocked)}</Text>
           </View>
-          {chat.failed ? (
-            <Pressable accessibilityRole="button" onPress={() => void dismissCloudNewChat(chat.chatId)}>
-              <Text style={styles.link}>Dismiss</Text>
-            </Pressable>
-          ) : null}
+          <Pressable accessibilityRole="button" onPress={() => void (chat.failed ? dismissCloudNewChat : cancelCloudNewChat)(chat.chatId)}>
+            <Text style={styles.link}>{chat.failed ? 'Dismiss' : 'Cancel'}</Text>
+          </Pressable>
         </View>
       ))}
     </>

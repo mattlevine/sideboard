@@ -336,7 +336,6 @@ export function PhoneAgentsScreen({
         {cloud?.oldHost && offline ? (
           <Text style={styles.meta}>Update your cloud host to start work with your Mac off: run sideboard cloud deploy on your Mac.</Text>
         ) : null}
-        {orchestrationAway !== 'mac-on' && projects.some((project) => project.add === 'mac-on') ? <Text style={styles.meta}>{MAC_ON_TEXT}</Text> : null}
         {projects.length === 0 ? (
           <Text style={styles.meta}>{filtering ? 'Nothing matched' : 'No projects yet'}</Text>
         ) : null}
@@ -360,6 +359,7 @@ export function PhoneAgentsScreen({
               ) : null}
             </View>
             {project.add === 'needs-mac' ? <Text style={styles.meta}>{NEEDS_MAC_TEXT}</Text> : null}
+            {project.add === 'mac-on' ? <Text style={styles.meta}>{MAC_ON_TEXT}</Text> : null}
             <PhoneStartingRows chats={project.starting ?? []} blocked={cloud?.blocked} />
             {project.worktrees.map((worktree) => {
               const anchor = worktree.chats[0];

@@ -307,16 +307,18 @@ export default function App() {
   const push = usePhonePush({ relayUrl: relay.url, desktops, send: (payload) => link.send(payload), onSent: () => { pushQuietUntil.current = Date.now() + 4000; }, handlers: pushHandlers });
   const panes = usePhonePanes((payload) => link.send(phoneCommand(payload)), () => activeChatIdRef.current);
 
+  /** Stop recording and throw it away: nothing is there to take the words. */
+  function dropRecording() {
+    const current = recordingRef.current;
+    if (!current) return;
+    recordingRef.current = null;
+    setListening(false);
+    void stopMic(current).catch(() => undefined);
+  }
+
   useEffect(() => {
     const releaseIfIdle = () => {
       if (!recordingRef.current) void releaseAudioSession();
-    };
-    const dropRecording = () => {
-      const current = recordingRef.current;
-      if (!current) return;
-      recordingRef.current = null;
-      setListening(false);
-      void stopMic(current).catch(() => undefined);
     };
     releaseIfIdle();
     const sub = AppState.addEventListener('change', (state) => {
@@ -1076,7 +1078,7 @@ export default function App() {
     requestModels(options.agent);
   }
 
-  const away = usePhoneCreateAway({ mode: createMode, view: one, relayUrl: relay.url, sessionTokens: desktops.map((d) => d.sessionToken), hasSources: sources !== null, requestSources, close: () => setCreateMode(null), report: setError });
+  const away = usePhoneCreateAway({ mode: createMode, view: one, relayUrl: relay.url, sessionTokens: desktops.map((d) => d.sessionToken), hasSources: sources !== null, requestSources, listening, stopDictating: dropRecording, close: () => setCreateMode(null), report: setError });
 
   function submitCreate(body: {
     text: string;

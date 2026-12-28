@@ -61,8 +61,8 @@ describe('a new chat that has not started says why', { timeout: 90_000 }, () => 
     const net = { down: false };
     const storage = memory();
     const secure = memory();
-    const launch = () => {
-      const app = createPhoneCloud({ storage, secure, randomBytes: (n) => new Uint8Array(randomBytes(n)), openSocket: (url) => openWs(net.down ? 'ws://127.0.0.1:9' : url) });
+    const launch = (extra: { createWaitMs?: number } = {}) => {
+      const app = createPhoneCloud({ ...extra, storage, secure, randomBytes: (n) => new Uint8Array(randomBytes(n)), openSocket: (url) => openWs(net.down ? 'ws://127.0.0.1:9' : url) });
       closers.push(() => app.close());
       return app;
     };
@@ -166,6 +166,8 @@ describe('a new chat that has not started says why', { timeout: 90_000 }, () => 
     const otherSession = randomBytes(24).toString('hex');
     stack!.accounts.savePhoneSession('mac-other', otherSession);
     const sessions = [otherSession, ...t.tokens];
+    t.mac.close(); // the cloud takes a new chat only with the Mac off
+    await eventually(async () => (await t.refresh(), !t.app.view().mirror.macOnline), 'the Mac off');
     t.app.close();
     const app = t.launch();
     await t.start(app, sessions);
@@ -213,17 +215,13 @@ describe('a new chat that has not started says why', { timeout: 90_000 }, () => 
     const t = await setup();
     const { pool, projectId } = await spentSpritesPool(t);
     const create = pool.create.bind(pool);
-    // Longer than a replay waits for a reply (10 s).
+    // Longer than this phone waits for a reply (10 s).
     pool.create = async (...args) => (await new Promise((r) => setTimeout(r, 13_000)), create(...args));
-    // Asked for with the relay away, so the create is queued and the next pass replays it.
     t.app.close();
-    t.net.down = true;
-    const app = t.launch();
-    await t.start(app, t.tokens, projectId);
-    await eventually(() => app.view().pending === 1, 'the queued create');
-    t.net.down = false;
+    const app = t.launch({ createWaitMs: 10_000 });
     await t.refresh(app);
-    expect(t.row(app)).toBe('Not started yet: your cloud host has not answered.');
+    await t.start(app, t.tokens, projectId);
+    await eventually(() => t.row(app) === 'Not started yet: your cloud host has not answered.', 'the phone to stop waiting');
     // No further pass, so nothing is sent again: only the late reply can change the row.
     await eventually(() => t.row(app).includes('sprite_create_limit'), 'the late reply', 8000);
     expect(t.chat(app)?.failed).toBeUndefined();

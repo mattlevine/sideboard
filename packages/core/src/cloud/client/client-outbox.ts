@@ -325,7 +325,7 @@ export async function replayOutbox(client: OutboxClient, timeoutMs = 10_000): Pr
   let answered = 0;
   const stuck = new Set<string>();
   for (const item of [...client.state.ops]) {
-    if (!client.state.ops.includes(item) || stuck.has(item.op.target)) continue;
+    if (!client.state.ops.includes(item) || item.byCaller || stuck.has(item.op.target)) continue;
     try {
       await sendOp(client, item, timeoutMs);
       answered++;

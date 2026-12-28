@@ -1,4 +1,4 @@
-import { CloudClient, type CloudClientEvent, type WebSocketLike } from '../../packages/core/src/cloud/client/cloud-client';
+import { CloudClient, type CloudClientEvent } from '../../packages/core/src/cloud/client/cloud-client';
 import { lockCloud } from '../../packages/core/src/cloud/client/client-flows';
 import { refreshRows } from '../../packages/core/src/cloud/client/client-journal';
 import type { ResumeStep } from '../../packages/core/src/cloud/client/client-resume';
@@ -11,8 +11,8 @@ import { generateSigningKeyPair } from '../../packages/core/src/cloud/keys';
 import { acceptCloudEnrolled } from '../../packages/core/src/remote/phone-cloud-reply';
 import { phoneChatActions, phoneCloudActions, phoneMirrorActions, afterRefresh } from './phone-cloud-actions';
 import { askCloudHosts, findOwnerPairing, hasPairing, ownerFirst, type PhoneCloudRow } from './phone-cloud-hosts';
-import { phoneMirrorCache, type PhoneMirrorStorage } from './phone-cloud-mirror';
-import { compactAudit, copy, emptyStored, enrolledStored, withoutCache, type Stored } from './phone-cloud-stored';
+import { phoneMirrorCache } from './phone-cloud-mirror';
+import { compactAudit, copy, emptyStored, enrolledStored, holdSavedCreates, withoutCache, withoutOps, type PhoneCloudDeps, type Stored } from './phone-cloud-stored';
 import { HOST_NOT_LISTED, HOST_OFFLINE, KEY_CHANGED, phoneConnectWhy, phoneSessionWhy, RELAY_REFUSED, RELAY_SILENT, withQueuedWhy } from './phone-cloud-why';
 import { offCloud, offForGood, phoneCloudPlaces, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudView } from './phone-cloud-view';
 
@@ -27,15 +27,7 @@ import { offCloud, offForGood, phoneCloudPlaces, phoneCloudWorkspaces, type Phon
  * token, which works with that Mac off.
  */
 
-export type PhoneCloudDeps = {
-  /** AsyncStorage: everything but the signing key. */
-  storage: PhoneMirrorStorage;
-  /** The keychain: the signing key only. */
-  secure: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
-  randomBytes(length: number): Uint8Array;
-  openSocket(url: string): WebSocketLike;
-  now?: () => number;
-};
+export type { PhoneCloudDeps };
 
 export type { PhoneCloudRow };
 
@@ -73,7 +65,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
   const enrolledListeners = new Set<() => void>();
   /** `cleared`: the saved list was deleted. `unpaired`: and no Mac is paired, so nothing may reconnect. */
   const clearedListeners = new Set<(why: 'cleared' | 'unpaired') => void>();
-  const mirror = phoneMirrorCache(deps.storage, () => notify());
+  const mirror = phoneMirrorCache(deps.storage, () => notify(), deps.createWaitMs);
 
   function listen<T>(set: Set<T>, listener: T): () => void {
     set.add(listener);
@@ -150,6 +142,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     } catch {
       // Unparseable: start empty.
     }
+    holdSavedCreates(cache.state, mirror);
     const device = cache.state.device;
     if (device?.secretKey) {
       // An install from before the keychain: move the key there, then drop it from storage.
@@ -285,6 +278,13 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     });
     live = client;
     return client;
+  }
+
+  /** A cancelled create leaves the saved outbox, on the open client's copy too. */
+  function withdraw(opIds: string[]): void {
+    withoutOps(live?.state ?? cache.state, opIds);
+    if (live) live.save();
+    else void persist(), notify();
   }
 
   /**
@@ -486,7 +486,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
 
     ...phoneCloudActions({ hydrate, openSession, clientFor }),
     ...phoneMirrorActions({ hydrate, openSession, live: () => (live?.role && live.hostOnline ? live : null), mirror }),
-    ...phoneChatActions({ hydrate, openSession, clientFor, live: () => (live?.role && live.hostOnline ? live : null), mirror, saved: () => cache.state }),
+    ...phoneChatActions({ hydrate, openSession, clientFor, live: () => (live?.role && live.hostOnline ? live : null), mirror, saved: () => cache.state, withdraw }),
     sawLive: mirror.saw,
     sawProjects: mirror.sawProjects,
 

@@ -235,7 +235,8 @@ export function mergePhoneList<P extends ListProject>(input: {
 /** Those asked for and not yet listed as a cloud chat; one that failed stays until dismissed. */
 export function phoneStillStarting(starting: PhoneNewChat[] | undefined, places: Record<string, PhoneCloudPlace>): PhoneNewChat[] {
   const there = new Set(Object.values(places).flatMap((p) => p.chatIds));
-  return (starting ?? []).filter((entry) => entry.failed || !there.has(entry.chatId));
+  // One not known to have failed goes too once the chat is listed: the host had it after all.
+  return (starting ?? []).filter((entry) => (entry.failed && !entry.unsure) || !there.has(entry.chatId));
 }
 
 function cloudChat(chat: PhoneCloudPlaceChat, connected: boolean, notSent: boolean): ListChat {

@@ -70,8 +70,8 @@ export function phoneQueuedWhy(ops: OutboxOp[], createOpId: string, sendOpId: st
 export const STARTING_QUIET_MS = 3 * 60_000;
 
 /** What a new chat's row says while it has not started. `waiting`: its own reason; `blocked`: why the host is not reached. */
-export function phoneStartingText(chat: { at: number; failed?: string; waiting?: string }, blocked: string | undefined, now = Date.now()): string {
-  if (chat.failed) return `Did not start: ${chat.failed}`;
+export function phoneStartingText(chat: { at: number; failed?: string; unsure?: true; waiting?: string }, blocked: string | undefined, now = Date.now()): string {
+  if (chat.failed) return chat.unsure ? chat.failed : `Did not start: ${chat.failed}`;
   const why = blocked ?? chat.waiting ?? (now - chat.at >= STARTING_QUIET_MS ? 'no answer from your cloud host yet' : undefined);
   return why ? `Not started yet: ${why.replace(/\.$/, '')}.` : 'Starting in your cloud…';
 }

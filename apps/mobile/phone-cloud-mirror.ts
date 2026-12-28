@@ -61,7 +61,8 @@ export function withOlderPage(shown: ShownChat, page: ShownChat): ShownChat {
 type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[]; gone?: Record<string, number>; clock?: number; projects?: MirrorProject[]; macProjects?: PhoneMacProject[]; oldHost?: true; orchestration?: true };
 const empty = (): Saved => ({ rows: [], macOnline: false, chats: [] });
 
-export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => void) {
+/** `createWaitMs`: how long a create waits for its answer, when a test shortens it (phone-cloud-new.ts). */
+export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => void, createWaitMs?: number) {
   let saved = empty();
   /** Bumped by `clear`: what was read before it is not kept after. */
   let generation = 0;
@@ -93,13 +94,28 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
   function setList({ rows, macOnline, projects, now: hostNow, oldHost, orchestration }: Awaited<ReturnType<typeof readMirrorList>>): void {
     const listed = new Set(rows.flatMap((r) => r.chats.map((c) => c.chatId)));
     const gone = saved.chats.filter((id) => !listed.has(id));
-    saved = { ...saved, rows, macOnline, projects, oldHost, orchestration, chats: saved.chats.filter((id) => listed.has(id)), ...(hostNow === undefined ? {} : { clock: hostNow - Date.now() }) };
+    saved = withoutKept({ ...saved, rows, macOnline, projects, oldHost, orchestration, chats: saved.chats.filter((id) => listed.has(id)), ...(hostNow === undefined ? {} : { clock: hostNow - Date.now() }) });
     if (gone.length) void drop(gone);
     void saveList();
     changed();
   }
 
+  /**
+   * The host's copy without what is now Keep on this Mac: it may be from before
+   * that, and the Mac may go off before the host drops it. Known by name only,
+   * so one the Mac's list has by id (a second project of that name) stays.
+   */
+  function withoutKept(list: Saved): Saved {
+    const keptNames = new Set(list.macProjects?.filter((p) => !p.id).map((p) => p.name));
+    if (!keptNames.size) return list;
+    const synced = new Set(list.macProjects?.map((p) => p.id));
+    const kept = (id: string, name: string) => keptNames.has(name) && !synced.has(id);
+    return { ...list, rows: list.rows.filter((r) => !kept(r.projectId, r.project)), ...(list.projects ? { projects: list.projects.filter((p) => !kept(p.id, p.name)) } : {}) };
+  }
+
   return {
+    createWaitMs,
+
     view: (): PhoneMirrorView => {
       const notSent = [...new Set(sends.filter((s) => !s.dismissed && (s.state === 'refused' || s.state === 'dropped' || s.state === 'lost')).map((s) => s.chatId))];
       return { rows: saved.rows, macOnline: saved.macOnline, gone: saved.gone, ...(notSent.length ? { notSent } : {}), ...(saved.projects?.length ? { projects: saved.projects } : {}), ...(saved.macProjects?.length ? { macProjects: saved.macProjects } : {}), ...(saved.orchestration ? { orchestration: true as const } : {}), ...(starting.length ? { starting } : {}), ...(saved.oldHost ? { oldHost: true as const } : {}) };
@@ -168,11 +184,9 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
     sawProjects(live: { id?: string; name: string; kept?: boolean }[]): void {
       if (!loaded) return;
       const macProjects = live.flatMap((p): PhoneMacProject[] => (p.kept ? [{ name: p.name }] : p.id ? [{ id: p.id, name: p.name }] : []));
-      // One turned to Keep on this Mac leaves the copy of the host's list too, which may be from before.
-      const keptIds = new Set(live.flatMap((p) => (p.kept && p.id ? [p.id] : [])));
-      const projects = saved.projects?.filter((p) => !keptIds.has(p.id));
-      if (JSON.stringify(macProjects) === JSON.stringify(saved.macProjects ?? []) && projects?.length === saved.projects?.length) return;
-      saved = { ...saved, macProjects, ...(projects ? { projects } : {}) };
+      const next = withoutKept({ ...saved, macProjects });
+      if (JSON.stringify(next) === JSON.stringify(saved)) return;
+      saved = next;
       void saveList();
       changed();
     },
