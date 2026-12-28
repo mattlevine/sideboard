@@ -64,7 +64,8 @@ function start(getWindow: () => BrowserWindow | null): void {
       // F11: an approved host takes nothing over until chats are copied to it.
       if (status.askToCopy && !askedToCopy && Notification.isSupported()) {
         askedToCopy = true;
-        new Notification({ title: 'Your cloud can’t take over yet', body: 'See Needs you to start copying your chats to it.' }).show();
+        const idle = status.askToCopy === 'idle';
+        new Notification({ title: idle ? 'Your cloud can start idle chats' : 'Your cloud can’t take over yet', body: idle ? 'See Needs you to allow it.' : 'See Needs you to start copying your chats to it.' }).show();
       }
       // F12: an agent turned copying on, on the person's card: what goes and how to stop it, said once.
       if (status.copyingNotice && Notification.isSupported() && agent?.mirror.claimNotice()) {
@@ -183,11 +184,12 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   // F12: nothing is copied to the cloud host until the person starts it here, after reading what goes.
   ipcMain.handle('getCloudMirror', () => agent?.mirror.view() ?? null);
   ipcMain.handle('setCloudMirror', (_e, change: unknown) => {
-    const c = (change ?? {}) as { start?: unknown; stop?: unknown; keep?: { path?: unknown; kept?: unknown }; seen?: unknown; noticed?: unknown };
+    const c = (change ?? {}) as { start?: unknown; stop?: unknown; keep?: { path?: unknown; kept?: unknown }; seen?: unknown; noticed?: unknown; idle?: unknown };
     agent?.mirror.change({
       ...(c.start === true ? { start: true } : {}),
       ...(c.stop === true ? { stop: true } : {}),
       ...(c.noticed === true ? { noticed: true } : {}),
+      ...(typeof c.idle === 'boolean' ? { idle: c.idle } : {}),
       ...(typeof c.keep?.path === 'string' ? { keep: { path: c.keep.path, kept: c.keep.kept === true } } : {}),
       ...(Array.isArray(c.seen) ? { seen: c.seen.filter((p): p is string => typeof p === 'string') } : {}),
     });

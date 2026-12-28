@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { CloudMirror, MIRROR_NOTICE } from './CloudMirror';
+import { CloudMirror, idleNotice, MIRROR_NOTICE } from './CloudMirror';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,6 +38,9 @@ describe('Settings → Cloud → Your chats', () => {
     await act(async () => root.render(createElement(CloudMirror)));
     expect(container.textContent).toContain(MIRROR_NOTICE);
     expect(container.textContent).toContain('Nothing has been sent.');
+    // Nor any env file, before copying was ever turned on.
+    expect(container.textContent).toContain(idleNotice(false));
+    expect(container.textContent).not.toContain('already are');
     // Every project that could go: the host has not been asked which it reaches.
     expect(container.textContent).toContain('if your GitHub App reaches them: app, site.');
     expect(setCloudMirror).not.toHaveBeenCalled();
@@ -52,6 +55,23 @@ describe('Settings → Cloud → Your chats', () => {
     expect(container.textContent).toContain('2 chats');
     expect(container.textContent).toContain('Copied to your cloud: app.');
     expect(container.textContent).toContain('Stop and delete the copy');
+    expect(container.textContent).toContain('Their env files already are, with their secrets.');
+  });
+
+  it('offers idle workspaces to someone already copying, until they say yes', async () => {
+    const setCloudMirror = vi.fn(async () => ({ ...off, on: true, idle: true }));
+    (window as unknown as { sideboard: unknown }).sideboard = {
+      getCloudMirror: async () => ({ ...off, on: true, idle: false }),
+      setCloudMirror,
+      getCloudStatus: async () => null,
+      onCloudChanged: () => () => {},
+    };
+    await act(async () => root.render(createElement(CloudMirror)));
+    expect(container.textContent).toContain(idleNotice(true));
+    const button = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Copy idle workspaces');
+    await act(async () => button()!.click());
+    expect(setCloudMirror).toHaveBeenLastCalledWith({ idle: true });
+    expect(button()).toBeUndefined();
   });
 
   it('names the env files that went and what was left out', async () => {

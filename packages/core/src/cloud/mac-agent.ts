@@ -57,7 +57,7 @@ export type MacCloudStatus = {
   notices: CloudNotice[];
   signIns: ReturnType<typeof openCloudCards>['signIns']; // SL2: services the host asks the person to sign in to
   queued: HeldMessage[]; lead: import('./lead/mac-lead.js').LeadView[]; // C10: messages that wait for a yes here; F11: who leads what
-  askToCopy: boolean; copyingNotice: boolean; // copying never started or declined; an agent turned it on, not yet seen
+  askToCopy: boolean | 'idle'; copyingNotice: boolean; // copying never started or declined, or idle workspaces never asked about; an agent turned it on, not yet seen
   mcpShare: McpShareView; // §23: each MCP server's row, and the one-time notice
 } & MacAssistantsStatus;
 

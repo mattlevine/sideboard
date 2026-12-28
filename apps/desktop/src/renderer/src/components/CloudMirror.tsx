@@ -13,6 +13,11 @@ export const MIRROR_NOTICE =
   'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +
   'Archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
 
+/** Said before anything of an idle workspace's changes goes: nothing does until a yes (§25.3, T14). */
+export const idleNotice = (copying: boolean): string =>
+  'So that a message from your phone can also start an idle chat in your cloud, the changed files and unpushed commits of your open Claude and Codex workspaces are copied even when nothing is running in them. ' +
+  (copying ? 'Their env files already are, with their secrets.' : 'Their env files go too, with their secrets.');
+
 export function mirrorStatusText(view: Pick<CloudMirrorView, 'stopping' | 'chats' | 'syncedAt' | 'error'>): string {
   if (view.stopping) return 'Stopping: the copy is deleted when your cloud host is next reachable';
   if (view.error) return `Not mirroring: ${view.error}`;
@@ -46,11 +51,20 @@ export function CloudMirror() {
     return () => clearInterval(timer);
   }, [reload]);
   if (!view) return null;
-  const change = (c: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }) => void window.sideboard.setCloudMirror(c).then(setView);
+  const change = (c: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[]; idle?: boolean }) => void window.sideboard.setCloudMirror(c).then(setView);
   return (
     <div className="settings-section settings-section-card">
       <div className="settings-section-title">Your chats in your cloud</div>
       <p className="settings-hint">{MIRROR_NOTICE}</p>
+      <p className="settings-hint">{idleNotice(view.on)}</p>
+      {view.on && !view.idle ? (
+        <div className="settings-mac-row">
+          <span className="settings-hint">Not copied yet: a message to an idle chat waits for this Mac.</span>
+          <button type="button" onClick={() => change({ idle: true })}>
+            Copy idle workspaces
+          </button>
+        </div>
+      ) : null}
       <p className="settings-hint">Only projects your GitHub App reaches are copied. Keep on this Mac leaves a project out.</p>
       {view.stopping ? null : <p className="settings-hint">{mirrorProjectsText(view)}</p>}
       {view.envFiles.length ? (

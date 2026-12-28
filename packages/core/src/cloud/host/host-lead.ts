@@ -11,6 +11,10 @@ import { parseLeadClaims } from '../lead/wire.js';
  * Mac's own deadline to pause. Silence is counted only while the host itself
  * is connected, and starts again when it was not: a host that was cut off
  * takes nothing over.
+ *
+ * An idle workspace is taken the same way, and only when the person left a
+ * message for one of its chats and the Mac had said the host's copy of it was
+ * up to date (host-asked.ts).
  */
 
 export type LeadRecord = {
@@ -20,6 +24,12 @@ export type LeadRecord = {
   armed: boolean;
   /** Chats the Mac last said were running: what a takeover continues. */
   running: string[];
+  /** Idle, and the Mac said the host's copy of it is current: a message may start it here. */
+  ready?: boolean;
+  /** Idle, and the person has not let the Mac copy an idle workspace's files. */
+  noIdle?: boolean;
+  /** An idle one being taken: the chats with a message for them. */
+  asked?: string[];
   since?: number;
   /** Led by the cloud: the chats that were running are going again there. */
   continued?: boolean;
@@ -55,6 +65,19 @@ export type LeadTakeover = {
   take(workspaceId: string, record: LeadRecord, progress: TakeoverProgress): Promise<void> | void;
   /** Given back to the Mac: the cloud workspace made for it takes nothing until another takeover. */
   release?(target: string): void;
+  /** The person's messages waiting for chats here (host-asked.ts). */
+  asks?: {
+    /** Chats with one the cloud may run now. */
+    chats(workspaceId: string): string[];
+    /** A takeover is starting for them: the Mac is not given them. */
+    claim(workspaceId: string, chatIds: string[]): void;
+    /** The Mac leads again: what did not run is its own. */
+    release(workspaceId: string): void;
+    /** The workspaces whose messages are still kept from the Mac. */
+    claimed(): string[];
+    /** Send the cloud workspace what waits. False: not all of it could go yet. */
+    deliver(workspaceId: string, target: string, current: () => boolean): Promise<boolean>;
+  };
 };
 
 export type TakeoverProgress = {
@@ -91,8 +114,13 @@ export class HostLead {
   /** Takeovers in flight, and failed ones with how long until the next try. In memory: a restart tries again at once. */
   private readonly taking = new Set<string>();
   private readonly tries = new Map<string, { count: number; wait: number }>();
+  /** Messages on their way to a cloud workspace, and how long until one that could not go is tried again. */
+  private readonly delivering = new Set<string>();
+  private readonly undelivered = new Map<string, number>();
   private file: LeadFile;
   private silence = 0;
+  /** The queue has been put right with the leads once, since this host started. */
+  private reconciled = false;
   /** Shorter after the Mac said it stopped, until it is heard again. */
   private limit: number;
 
@@ -111,7 +139,22 @@ export class HostLead {
 
   /** A takeover is under way: nothing comes back until it has ended. */
   busy(workspaceId: string): boolean {
-    return this.taking.has(workspaceId);
+    return this.taking.has(workspaceId) || this.delivering.has(workspaceId);
+  }
+
+  /** What a message left now would meet: the cloud leads, may start it, will if the Mac stays away, or may not. Null: the Mac never spoke of it. */
+  cloudRuns(workspaceId: string): 'leads' | 'now' | 'soon' | 'unready' | 'off' | null {
+    const record = this.file.workspaces[workspaceId];
+    if (!record) return null;
+    if (record.leader === 'cloud') return 'leads';
+    if (record.noIdle && record.running.length === 0) return 'off';
+    if (!record.armed || (!record.ready && record.running.length === 0)) return 'unready';
+    return this.silence >= this.limit ? 'now' : 'soon';
+  }
+
+  /** Why the cloud could not run these chats, or null. A takeover that was given back says why it was. */
+  blockerFor(workspaceId: string, chats: string[]): string | null {
+    return this.file.workspaces[workspaceId]?.failed?.why ?? this.blocker(workspaceId, chats, false);
   }
 
   defer(workspaceId: string): void {
@@ -127,8 +170,10 @@ export class HostLead {
     if (!record || record.leader !== 'cloud' || record.epoch !== epoch) return false;
     this.file.workspaces[workspaceId] = { epoch: epoch + 1, leader: 'mac', armed: false, running: [] };
     this.tries.delete(workspaceId);
+    this.undelivered.delete(workspaceId);
     // On disk before the Mac hears it: what the cloud still held on the old number is over.
     this.opts.save(this.file);
+    this.opts.takeover?.asks?.release(workspaceId);
     this.opts.audit('lead-returned', {});
     return true;
   }
@@ -167,6 +212,10 @@ export class HostLead {
       }
       record.armed = claim.armed === record.epoch && this.blocker(claim.id, claim.running) === null;
       record.running = claim.running;
+      if (record.armed && claim.ready && claim.running.length === 0) record.ready = true;
+      else delete record.ready;
+      if (claim.noIdle && claim.running.length === 0) record.noIdle = true;
+      else delete record.noIdle;
     }
     // An empty list says nothing about any one workspace: it disarms none.
     for (const [id, record] of claims.length ? Object.entries(this.file.workspaces) : []) {
@@ -207,16 +256,63 @@ export class HostLead {
       this.silence = 0;
       return;
     }
+    this.reconcile();
     // What the cloud already leads is tried again whether or not the Mac is back: it stays paused.
     this.retry(elapsed);
     this.silence += elapsed;
+    this.deliver(elapsed);
     if (this.silence < this.limit || !this.opts.takeover) return;
     for (const [id, record] of Object.entries(this.file.workspaces)) {
-      // Nothing running: nothing to continue. It moves when something asks.
-      if (record.leader !== 'mac' || !record.armed || record.running.length === 0) continue;
+      if (record.leader !== 'mac' || !record.armed) continue;
+      // Nothing running: nothing to continue. It moves when the person asks something of it.
+      const idle = record.running.length === 0;
+      const chats = !idle ? record.running : record.ready ? (this.opts.takeover.asks?.chats(id) ?? []) : [];
       // No room, or no sign-in: it waits in line, fenced, until there is.
-      if (this.blocker(id, record.running, false) !== null) continue;
+      if (chats.length === 0 || this.blocker(id, chats, false) !== null) continue;
+      if (idle) {
+        record.asked = chats;
+        this.opts.takeover.asks!.claim(id, chats);
+      } else delete record.asked;
       this.take(id, record);
+    }
+  }
+
+  /**
+   * A claim on the queue and the lead are written one after the other, so a
+   * restart between them can leave messages kept from a Mac that leads: they
+   * are its own again. Only the lead file says who leads.
+   */
+  private reconcile(): void {
+    const asks = this.opts.takeover?.asks;
+    if (this.reconciled || !asks) return;
+    for (const id of asks.claimed()) if (this.leaderOf(id) !== 'cloud') asks.release(id);
+    this.reconciled = true;
+  }
+
+  /** What waits for chats the cloud leads goes to their workspace, once each. */
+  private deliver(elapsed: number): void {
+    const asks = this.opts.takeover?.asks;
+    if (!asks) return;
+    for (const [id, record] of Object.entries(this.file.workspaces)) {
+      const { target, epoch } = record;
+      if (record.leader !== 'cloud' || record.continued === false || !target || this.delivering.has(id)) continue;
+      // A return under way (`defer`) takes nothing new, unless the Mac went quiet in the middle of it.
+      if (this.tries.has(id) && this.silence < this.limit) continue;
+      const wait = (this.undelivered.get(id) ?? 0) - elapsed;
+      if (wait > 0) {
+        this.undelivered.set(id, wait);
+        continue;
+      }
+      this.undelivered.delete(id);
+      this.delivering.add(id);
+      const current = () => this.file.workspaces[id]?.leader === 'cloud' && this.file.workspaces[id]?.epoch === epoch;
+      void asks
+        .deliver(id, target, current)
+        .catch(() => false)
+        .then((all) => {
+          this.delivering.delete(id);
+          if (!all) this.undelivered.set(id, RETRY_AFTER_MS);
+        });
     }
   }
 
@@ -239,6 +335,7 @@ export class HostLead {
     delete record.problem;
     delete record.target;
     delete record.sent;
+    delete record.ready;
     record.epoch += 1;
     record.leader = 'cloud';
     record.armed = false;
@@ -246,7 +343,7 @@ export class HostLead {
     record.continued = false;
     // The new number is on disk before anything runs on it: a Mac that returns never shares it.
     this.opts.save(this.file);
-    this.opts.audit('lead-taken', { chats: record.running.length });
+    this.opts.audit('lead-taken', { chats: record.running.length, asked: record.asked?.length ?? 0 });
     this.continueChats(id, record);
   }
 
@@ -304,13 +401,16 @@ export class HostLead {
 
   /** The Mac leads again, on a new number. */
   private giveBack(id: string, record: LeadRecord, why: string): void {
-    const { epoch, running, target, resume } = record;
-    const next: LeadRecord = { epoch: epoch + 1, leader: 'mac', armed: false, running, failed: { why, chats: running }, ...(resume ? { resume } : {}) };
+    const { epoch, running, target, resume, asked } = record;
+    const chats = running.length ? running : (asked ?? []);
+    const next: LeadRecord = { epoch: epoch + 1, leader: 'mac', armed: false, running, failed: { why, chats }, ...(resume ? { resume } : {}) };
     this.file.workspaces[id] = next;
     this.tries.delete(id);
     // Something the host can see is in the way: it stays in line, and goes when that clears. Else it is not tried again unasked.
-    next.armed = this.blocker(id, running, false) !== null;
+    next.armed = this.blocker(id, chats, false) !== null;
+    if (next.armed && running.length === 0) next.ready = true;
     this.opts.save(this.file);
+    this.opts.takeover?.asks?.release(id);
     this.opts.audit('lead-given-back', { chats: running.length, why });
     if (target) this.opts.takeover?.release?.(target);
   }

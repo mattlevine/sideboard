@@ -42,6 +42,13 @@ export type LeadClaim = {
    * it over. Absent: never take it over.
    */
   armed?: number;
+  /**
+   * With `armed` and nothing running: the host's copy of this workspace is
+   * current, so a message the person left may start it there.
+   */
+  ready?: true;
+  /** With `armed` and nothing running: the person has not let the copy of an idle workspace's files be made. */
+  noIdle?: true;
 };
 
 /** `sleep` and `restart` wait {@link LeadTimes.stoppedTakeoverMs}; `quit` continues at once. */
@@ -90,7 +97,7 @@ export function parseLeadClaims(value: unknown): LeadClaim[] | null {
   for (const row of value as Array<Record<string, unknown> | null>) {
     if (!row || typeof row.id !== 'string' || !ID.test(row.id) || !Array.isArray(row.running)) return null;
     const running = row.running.filter((c): c is string => typeof c === 'string' && CHAT.test(c)).slice(0, MAX_LEAD_CHATS);
-    out.push({ id: row.id, running, ...(isEpoch(row.armed) ? { armed: row.armed } : {}) });
+    out.push({ id: row.id, running, ...(isEpoch(row.armed) ? { armed: row.armed } : {}), ...(row.ready === true ? { ready: true } : {}), ...(row.noIdle === true ? { noIdle: true } : {}) });
   }
   return out;
 }

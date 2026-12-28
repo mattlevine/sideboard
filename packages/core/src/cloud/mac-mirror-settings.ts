@@ -19,6 +19,9 @@ export type MirrorSettings = {
   off?: boolean;
   /** The host the person said no to, or turned copying off for: it is not asked about again. */
   declined?: string;
+  /** The host the person let have idle workspaces' files, or said not yet for (§25.3). Neither: they are asked. */
+  idle?: string;
+  noIdle?: string;
   /** Project folders kept on this Mac. */
   keep: string[];
 };
@@ -36,6 +39,8 @@ export function readMirrorSettings(dir: string): MirrorSettings {
       ...(typeof raw.host === 'string' ? { host: raw.host } : {}),
       ...(raw.off === true ? { off: true } : {}),
       ...(typeof raw.declined === 'string' ? { declined: raw.declined } : {}),
+      ...(typeof raw.idle === 'string' ? { idle: raw.idle } : {}),
+      ...(typeof raw.noIdle === 'string' ? { noIdle: raw.noIdle } : {}),
       keep: Array.isArray(raw.keep) ? raw.keep.filter((k): k is string => typeof k === 'string') : [],
     };
   } catch {
@@ -80,9 +85,26 @@ export function startFromAgent(dir: string, host: string): void {
   writeTold(dir, { ...readTold(dir), notice: { host } });
 }
 
+/**
+ * The person answered the words about idle workspaces, shown in the app. Until
+ * a yes, only a running turn's files go: an agent's card does not say it.
+ */
+export function allowIdleCopies(dir: string, host: string, yes: boolean): void {
+  const { idle: _idle, noIdle: _noIdle, ...settings } = readMirrorSettings(dir);
+  writeMirrorSettings(dir, { ...settings, ...(yes ? { idle: host } : { noIdle: host }) });
+}
+
+export const idleCopiesAllowed = (dir: string, host: string): boolean => copyingOn(dir, host) && readMirrorSettings(dir).idle === host;
+
+/** Copying is on and the person was never asked about idle workspaces. */
+export function idleCopiesUndecided(dir: string, host: string): boolean {
+  const settings = readMirrorSettings(dir);
+  return copyingOn(dir, host) && settings.idle !== host && settings.noIdle !== host;
+}
+
 /** Turns copying off, or says no to it before it began (`host`: the one asked about). */
 export function stopMirroring(dir: string, host?: string): void {
-  const settings = readMirrorSettings(dir);
+  const { idle: _idle, noIdle: _noIdle, ...settings } = readMirrorSettings(dir);
   const declined = host ?? settings.host;
   writeMirrorSettings(dir, { ...settings, ...(declined ? { declined } : {}), ...(settings.toldAt ? { off: true } : {}) });
   clearCopyingNotice(dir);

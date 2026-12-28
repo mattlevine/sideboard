@@ -33,6 +33,14 @@ export type Claim = {
   running: Thread[];
   /** Why the Mac keeps this one, or null: the cloud could continue it. */
   stays: string | null;
+  /**
+   * When a chat here last changed, if the workspace is idle and a message could
+   * start it in the cloud. Null: something runs or waits here, or only this Mac
+   * can run it.
+   */
+  quietSince: number | null;
+  /** Its chats a message could start in the cloud: what the host must hold first. */
+  chats: Thread[];
 };
 
 /** The chats of exactly this checkout: a sibling worktree of the same repo is another workspace. */
@@ -54,5 +62,18 @@ export function claimOf(
   else if (running.some((t) => !facts.ownTurn(t))) stays = 'a turn here runs outside the Sideboard app';
   else if (running.some((t) => facts.usedMacOnly(t.id))) stays = 'a turn here is using a tool only this Mac has';
   else if (running.length > 0 && facts.localModel) stays = 'its model is served by this Mac';
-  return { id: workspace.id, path: workspace.path, running, stays };
+  const idle = !stays && !facts.localModel && chats.every((t) => t.status !== 'running' && t.status !== 'queued' && !t.queue?.length);
+  const quietSince = idle ? Math.max(0, ...chats.map((t) => Date.parse(t.updatedAt) || 0)) : null;
+  return { id: workspace.id, path: workspace.path, running, stays, quietSince, chats: chats.filter((t) => CLOUD_HARNESSES.has(t.agent)) };
+}
+
+/**
+ * Said of an idle workspace once the cloud holds its chats and sessions as they
+ * are, and its files as they were after anything that happened in it
+ * (`filesAt`). `off`: the person has not let them be copied.
+ */
+export function readyForAsk(claim: Claim, filesAt: number | 'off' | null | undefined): { ready?: true; noIdle?: true } {
+  if (claim.quietSince === null) return {};
+  if (filesAt === 'off') return { noIdle: true };
+  return typeof filesAt === 'number' && filesAt >= claim.quietSince ? { ready: true } : {};
 }

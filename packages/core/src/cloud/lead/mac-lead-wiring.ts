@@ -141,6 +141,7 @@ type Input = {
   dir: () => string;
   workspaces: () => MirroredWorkspace[] | null;
   filesAt?: (workspaceId: string) => number | null;
+  idleFilesAt?: (workspaceId: string, chats: readonly Thread[]) => number | 'off' | null;
   /** The folder a chat's harness keeps sessions under. */
   configHome: (thread: Thread) => string;
   /** Chats that came back from the cloud: the mirror sends their sessions again. */
@@ -190,6 +191,7 @@ function slotFor(input: Input): Slot {
       host: () => readMacCloudState(slot.input.dir()).ownerBound?.entryId ?? null,
       mirrored: () => slot.input.workspaces(),
       ...(slot.input.filesAt ? { filesAt: (id: string) => slot.input.filesAt!(id) } : {}),
+      ...(slot.input.idleFilesAt ? { idleFilesAt: (id: string, chats: readonly Thread[]) => slot.input.idleFilesAt!(id, chats) } : {}),
       threads: () => macThreads(),
       turns,
       startWatchdog: (events) => startWatchdog(events),

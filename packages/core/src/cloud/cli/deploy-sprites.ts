@@ -97,7 +97,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
       projectTemplates,
       // stack.toml's idle_stop: the pool stops an idle workspace after it (§21.24c); the host's own default applies only when none is sent.
       idleStopMs: idleMs(config.workspaces.idleStop),
-      limits: { maxRunning: config.limits.maxRunning, maxMachines: config.limits.maxMachines, maxMachineHours: config.limits.maxMachineHours, maxCreatesPerHour: config.limits.maxCreatesPerHour, maxMonthlyCents: config.limits.maxMonthlyCents },
+      limits: { maxRunning: config.limits.maxRunning, maxMachines: config.limits.maxMachines, maxMachineHours: config.limits.maxMachineHours, maxCreatesPerHour: config.limits.maxCreatesPerHour, maxMonthlyCents: config.limits.maxMonthlyCents, maxWorkspaceCents: config.sprites.spendLimitCents },
     };
     await deps.beforeHostRestart?.();
     // Recorded before the host can hold its tokens: a run cut off here leaves a root that must live until a later

@@ -24,6 +24,7 @@ export async function meterCost(pool: WorkspacePoolManager, since: number): Prom
     return false;
   }
   pool.centsThisMonth = cents;
+  await stopOverLimit(pool, since);
   if (cents >= max * 0.8 && cents < max && pool.costWarned !== since) {
     pool.costWarned = since;
     raiseCard(pool.host, { askId: `spend-80-${since}`, kind: 'notice', fields: { title: `Cloud workspaces spent $${(cents / 100).toFixed(2)} of $${(max / 100).toFixed(2)} this month` } });
@@ -38,6 +39,45 @@ export async function meterCost(pool: WorkspacePoolManager, since: number): Prom
     raiseCard(pool.host, { askId: `spend-100-${since}`, kind: 'notice', fields: { title: 'Monthly spend budget reached', machines: before } });
   }
   return true;
+}
+
+const overLimit = new WeakMap<WorkspacePoolManager, { since: number; machines: Set<string> }>();
+
+/**
+ * Each workspace's own limit, held here as well as by Fly (§21.9). Only the
+ * person's login can set Fly's, so a workspace made while their Mac is away has
+ * none there until it is back: the Mac sends the amount ahead, and the host
+ * stops a workspace that reaches it and starts it no more that month.
+ */
+async function stopOverLimit(pool: WorkspacePoolManager, since: number): Promise<void> {
+  const max = pool.limits.maxWorkspaceCents;
+  if (!max || !pool.fly.machineCents) return;
+  const held = overLimit.get(pool);
+  const machines = held?.since === since ? held.machines : new Set<string>();
+  overLimit.set(pool, { since, machines });
+  for (const row of pool.host.machines.all()) {
+    const id = row.machineId;
+    if (!id || row.state === 'archived') continue;
+    const cents = pool.fly.machineCents(id);
+    // A raised limit lets it start again.
+    if (cents < max) {
+      machines.delete(id);
+      continue;
+    }
+    if (!machines.has(id)) {
+      machines.add(id);
+      pool.host.audit('spend-workspace-stop', { workspace: row.workspaceId, machine: id, cents: Math.round(cents), max });
+      raiseCard(pool.host, { askId: `spend-ws-${since}-${id}`, kind: 'notice', fields: { title: `A cloud workspace reached its $${(max / 100).toFixed(2)} spend limit for the month` } });
+    }
+    if (pool.runningIds().has(id)) await pool.stop(row.workspaceId, 'Workspace spend limit reached').catch(() => false);
+  }
+}
+
+/** Why this machine may not start: its own limit is reached this month. Null: it may. */
+export function overWorkspaceLimit(pool: WorkspacePoolManager, machineId: string, since: number): string | null {
+  const held = overLimit.get(pool);
+  const max = pool.limits.maxWorkspaceCents;
+  return max && held?.since === since && held.machines.has(machineId) ? `this workspace reached its $${(max / 100).toFixed(2)} spend limit for the month` : null;
 }
 
 /** Over either monthly limit: machine-hours, or dollars where the compute prices its usage. */
@@ -67,7 +107,7 @@ export function liftBudgetIfUnder(pool: WorkspacePoolManager, since: number, hou
  */
 export function closeLastMonthNotices(host: CloudHost, since: number): void {
   for (const askId of Object.keys(openCards(host))) {
-    const m = /^(?:spend|budget)-(?:80|100)-(\d+)$/.exec(askId);
+    const m = /^(?:spend|budget)-(?:80|100|ws)-(\d+)(?:-.+)?$/.exec(askId);
     if (m && Number(m[1]) !== since) resolveCard(host, askId, 'month-ended');
   }
 }

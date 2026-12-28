@@ -87,6 +87,8 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
       maxMachineHours: int(l.maxMachineHours, 1, 5000) ?? 300,
       maxCreatesPerHour: int(l.maxCreatesPerHour, 1, 60) ?? 6,
       maxMonthlyCents: int(l.maxMonthlyCents, 100, 10_000_000) ?? 3000,
+      // None from a Mac that predates it: then only the cap Fly enforces, which the Mac sets (§21.9).
+      ...(int(l.maxWorkspaceCents, 100, 10_000_000) !== null ? { maxWorkspaceCents: int(l.maxWorkspaceCents, 100, 10_000_000)! } : {}),
     },
   };
 }

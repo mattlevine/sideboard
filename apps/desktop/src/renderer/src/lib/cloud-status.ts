@@ -39,7 +39,7 @@ export function cloudNeedsYou(status: MacCloudStatus | null): boolean {
   return (
     status?.view.kind === 'approve' ||
     status?.view.kind === 'mismatch' ||
-    status?.askToCopy === true ||
+    Boolean(status?.askToCopy) ||
     status?.copyingNotice === true ||
     Object.values(status?.mcpShare?.servers ?? {}).some((s) => s.state === 'needs-sign-in') ||
     (status?.asks?.length ?? 0) > 0 ||

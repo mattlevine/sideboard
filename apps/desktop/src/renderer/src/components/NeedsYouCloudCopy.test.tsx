@@ -4,7 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { MacCloudStatus } from '@sideboard-ai/core';
 import { cloudNeedsYou } from '../lib/cloud-status';
-import { MIRROR_NOTICE } from './CloudMirror';
+import { idleNotice, MIRROR_NOTICE } from './CloudMirror';
 import { NeedsYouCloudCopy } from './NeedsYouCloudCopy';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -13,7 +13,7 @@ let container: HTMLElement;
 let root: Root;
 
 const view = { on: false, stopping: false, firstSent: [], envFiles: [], chats: 0, syncedAt: null, error: null, projects: [{ path: '/repos/app', name: 'app', kept: false, github: true, reached: false }] };
-const status = (askToCopy: boolean, copyingNotice = false) => ({ askToCopy, copyingNotice, view: { kind: 'none' } }) as unknown as MacCloudStatus;
+const status = (askToCopy: boolean | 'idle', copyingNotice = false) => ({ askToCopy, copyingNotice, view: { kind: 'none' } }) as unknown as MacCloudStatus;
 
 beforeEach(() => {
   container = document.body.appendChild(document.createElement('div'));
@@ -25,7 +25,7 @@ afterEach(() => {
   container.remove();
 });
 
-const mount = async (ask: boolean, notice = false) => {
+const mount = async (ask: boolean | 'idle', notice = false) => {
   const setCloudMirror = vi.fn(async () => view);
   (window as unknown as { sideboard: unknown }).sideboard = { getCloudMirror: async () => view, setCloudMirror };
   await act(async () => root.render(createElement(NeedsYouCloudCopy, { status: status(ask, notice) })));
@@ -39,6 +39,7 @@ describe('Needs you: the cloud can’t take over yet', () => {
     const t = await mount(true);
     expect(container.textContent).toContain('Your cloud can’t take over yet');
     expect(container.textContent).toContain(MIRROR_NOTICE);
+    expect(container.textContent).toContain(idleNotice(false));
     expect(container.textContent).toContain('if your GitHub App reaches them: app.');
     expect(t.setCloudMirror).not.toHaveBeenCalled();
     await act(async () => t.button('Start copying').click());
@@ -56,6 +57,26 @@ describe('Needs you: the cloud can’t take over yet', () => {
   it('is not there once answered', async () => {
     expect(cloudNeedsYou(status(false))).toBe(false);
     await mount(false);
+    expect(container.textContent).toBe('');
+  });
+});
+
+describe('Needs you: copying is on, and idle workspaces were never asked about', () => {
+  it('says what more would go, and takes a yes or a not now', async () => {
+    expect(cloudNeedsYou(status('idle'))).toBe(true);
+    const yes = await mount('idle');
+    expect(container.textContent).toContain('Let your cloud start idle chats?');
+    expect(container.textContent).toContain(idleNotice(true));
+    expect(yes.setCloudMirror).not.toHaveBeenCalled();
+    await act(async () => yes.button('Copy idle workspaces').click());
+    expect(yes.setCloudMirror).toHaveBeenCalledWith({ idle: true });
+    expect(container.textContent).toBe('');
+  });
+
+  it('takes Not now for an answer', async () => {
+    const t = await mount('idle');
+    await act(async () => t.button('Not now').click());
+    expect(t.setCloudMirror).toHaveBeenCalledWith({ idle: false });
     expect(container.textContent).toBe('');
   });
 });
