@@ -52,7 +52,7 @@ describe('sideboard cloud: the workspaces app and its token (S2b)', () => {
     expect(stack.tokens.allows(row!.token, 'matt-host')).toBe(false);
     const env = await stack.fly.getMachineEnv('matt-host', stack.fly.apps.get('matt-host')!.machines[0]!.id);
     const config = JSON.parse(env[WORKSPACES_ENV]!);
-    expect(config).toMatchObject({ app: 'matt-workspaces', hostAddress: 'matt-host.internal', limits: { maxRunning: 3, maxMachines: 10, maxMachineHours: 300, maxCreatesPerHour: 6 } });
+    expect(config).toMatchObject({ app: 'matt-workspaces', hostAddress: 'matt-host.internal', limits: { maxRunning: 6, maxMachines: 10, maxMachineHours: 300, maxCreatesPerHour: 6 } });
     expect(config.image).toMatch(/sideboard-workspace@sha256:/);
     expect(JSON.stringify(config)).not.toContain('FlyV1');
   });

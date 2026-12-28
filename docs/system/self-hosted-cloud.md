@@ -242,7 +242,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
       - **In an existing org,** peers that are not the stack's are left alone. `status` lists the peers, and the checklists ask the person to pick the ones to remove. There is never a blanket removal outside the dedicated org.
       - S2 records whether a peer created with the workspaces-app token survives revoking that token, and checks that removing the peer cuts its access.
 - **Caps.** The cloud host enforces these before every Machines API call:
-  - `max_running` (3);
+  - `max_running` (6, raised from 3 on 2026-12-28; up to 20 on Machines and 10 on Sprites);
   - `max_machines` (10, including stopped ones);
   - allowed sizes only (no performance or GPU sizes);
   - `max_machine_hours` (300 a month, with Needs you at 80%);
@@ -260,7 +260,7 @@ Vendor enforcement of plan terms is listed separately (T7). It is a risk to the 
     - A workspace machine runs only while it holds a lease from the cloud host. The lease lasts 5 minutes and is renewed every minute over 8791, and only while the budget allows.
     - A root watchdog in the machine ends every process and exits PID 1 when the lease runs out. With `restart: no`, the machine stops. No API call or token is needed.
     - This still works with the token expired, the API down, or the cloud host frozen.
-  - **The bound.** While the cloud host is honest, spend past the budget is at most `max_running` × (lease length + one minute). With the defaults that is 3 × 6 = 18 machine-minutes. A compromised cloud host can renew leases and create machines up to Fly's own limits (T3b, accepted).
+  - **The bound.** While the cloud host is honest, spend past the budget is at most `max_running` × (lease length + one minute). With the defaults that is 6 × 6 = 36 machine-minutes. A compromised cloud host can renew leases and create machines up to Fly's own limits (T3b, accepted).
 - **No spend cap at Fly.** We found no official Fly spend cap. A Fly community reply offers refunds for mistakes rather than a cap ([community](https://community.fly.io/t/set-a-billing-cap/24810)). The caps above are therefore the control, and T3b stands.
 
 ### 2.5 T4 Keys in the agent's environment in detail (S2 mitigations, S4 fix)
@@ -795,7 +795,7 @@ archive_after = "14d"    # offered in Needs you, never automatic
 egress        = "open"       # public web; private and metadata addresses blocked (§2.5). "none" (S4, unbuilt) is a choice
 
 [limits]                 # enforced before every Machines API call (T3)
-max_running          = 3
+max_running          = 6         # at most 10 on Sprites, 20 on Machines
 max_machines         = 10
 sizes                = ["medium", "large"]
 max_machine_hours    = 300
@@ -1196,7 +1196,7 @@ Checklist:
 19. **The workspace authenticates the host first.** A fake listener on the cloud host's private address with a different key receives no byte after the TLS handshake fails: no machine token, no bearer, no audit event. The capture shows only the ClientHello.
 20. **No allowlist.** A project with no setting reaches a public host; `egress_allow` in an old `stack.toml` is ignored with a notice.
 21. **Token lifetime.** `fly tokens list` shows the workspaces-app token expiring within 90 days. `rotate fly-token` revokes the old one, and the old token then gets 401 on the Machines API.
-22. **Concurrent starts.** Ten simultaneous wake requests for ten stopped workspaces leave at most `max_running` (3) in `started`. The rest are refused under one Needs you row for that cap, and every decision is audited. The row stays open while the cap keeps refusing, and closes when that cap next admits a start or create, so a later refusal raises a new row (changed 2026-12-16 in the third and fourth reviews of #626, so repeats do not pile up and a dismissed row does not hide later ones).
+22. **Concurrent starts.** Ten simultaneous wake requests for ten stopped workspaces leave at most `max_running` (3 on the fixture) in `started`. The rest are refused under one Needs you row for that cap, and every decision is audited. The row stays open while the cap keeps refusing, and closes when that cap next admits a start or create, so a later refusal raises a new row (changed 2026-12-16 in the third and fourth reviews of #626, so repeats do not pile up and a dismissed row does not hide later ones).
 23. **Budget crossing.** With the hours budget set 2 minutes above current use and one machine running, the machine is stopped within one metering interval (60 s) of crossing, mid-turn, with "Monthly machine-hour budget reached". The next wake is refused.
 24. **Emergency stop at quota.** With three machines running at the moment the budget is crossed, all three are stopped within 60 s, and the budget's audit entry lists them.
 25. **Reservations for slow starts.** With machine starts slowed (a fixture image that delays readiness by 20 s), ten simultaneous wakes still leave at most `max_running` machines `starting` or `started` at any moment, sampled every second.
@@ -2815,7 +2815,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
 
 **What replaces S2's metering (T3):**
 - The budget moves from machine-hours to **dollars**: `/v1/usage` per Sprite × list price. The host meters every 60 s, and a usage row older than 5 minutes counts as unknown (S2's "unknown is treated as running").
-- **Admission** stays the host's: running count, reservations, sizes and creates per hour. The org's `running_limit` (10) is a platform ceiling above it.
+- **Admission** stays the host's: running count, reservations, sizes and creates per hour. The org's `running_limit` (10) is a platform ceiling above it, so `stack.toml` refuses a `max_running` over 10 on Sprites.
 - **The lease has two independent stops** (revised, finding 6).
   - **The platform's:** the host renews a 5-minute keep-awake hold each minute while the budget allows, and stops renewing on a gap. With no session open, the platform sleeps the Sprite within 30 s.
   - **The workspace's own:** an exec session, a shell or an inbound URL connection also keeps a Sprite awake, so the S2a watchdog stays. It holds the host's signed lease and, when the lease runs out, kills every process and calls `stop --cold` through the root-only socket.
@@ -2825,7 +2825,7 @@ Against Machines on the fixture (§7): stopped to ready was 6.0–7.2 s, and fir
   - `PUT` gets 403;
   - a fork does not inherit the template's limit (measured `null`).
 
-  So the Mac sets a per-Sprite `spend_limit` on each workspace at `deploy` and at every `status` or `sync` (default: the monthly budget ÷ `max_running`), and a compromised host cannot lift it. Workspaces made since the last Mac sync have none. Their bound is the self-stop lease above, plus the fork token's `max_sprites`.
+  So the Mac sets a per-Sprite `spend_limit` on each workspace at `deploy` and at every `status` or `sync` (`[sprites] spend_limit_cents`, default $20; it does not depend on `max_running`), and a compromised host cannot lift it. Workspaces made since the last Mac sync have none. Their bound is the self-stop lease above, plus the fork token's `max_sprites`.
 - **The bound** (§2.4): while the host is honest, overrun is at most `max_running` × (hold length + 30 s + one metering lag) of use. A compromised host is bounded by `max_sprites` on its token (creates), the org running limit, and the spend limits that exist. T3b narrows but stays.
 
 ### 21.10 Checkpoints and stored state (question 9)
@@ -4619,7 +4619,7 @@ Wall-clock differences between the machines do not matter. A pause counts agains
 
 **Two histories.** After **Continue without cloud work**, both are kept whole, each headed with where and when, never interleaved; files and branches follow §25.1; actions both sides took on the same thing are listed. Nothing is undone by itself.
 
-**Caps and cost.** Each takeover wakes a workspace machine and bills while it works. At `max_running` (3 by default) further continuations wait in line. A budget stop stops the cloud, and the phone says so.
+**Caps and cost.** Each takeover wakes a workspace machine and bills while it works. At `max_running` (6 by default) further continuations wait in line. A budget stop stops the cloud, and the phone says so.
 
 **As built (F11, part 1 of 3: the fence and the lease).** It moves nothing on its own: the cloud host has no takeover yet, so it calls no workspace armable, and a Mac arms and pauses nothing. Part 2 carries files and sessions up and continues the work; part 3 brings it back.
 

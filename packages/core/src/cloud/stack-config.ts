@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { macCloudDir } from './mac-state.js';
+import { DEFAULT_MAX_RUNNING, MAX_RUNNING_CEILING } from './pool-limits.js';
 
 /**
  * `~/.sideboard/cloud/stack.toml` (docs/system/self-hosted-cloud.md §9.2).
@@ -67,7 +68,7 @@ export function defaultStackConfig(input: { name: string; release: string; org: 
     host: { size: 'xs' },
     workspaces: { provider: input.provider ?? 'sprites', size: 'large', volumeGb: 10, idleStop: '15m', idleMode: 'stop', archiveAfter: '14d' },
     sprites: { org: input.spritesOrg ?? '', maxSprites: 50, spendLimitCents: 2000 },
-    limits: { maxRunning: 3, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6, maxMonthlyCents: 3000 },
+    limits: { maxRunning: DEFAULT_MAX_RUNNING, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6, maxMonthlyCents: 3000 },
     notices: [],
   };
 }
@@ -104,6 +105,11 @@ function num(t: Record<string, unknown>, key: string, fallback: number, min: num
   if (v === undefined) return fallback;
   if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) fail(`${key} must be an integer from ${min} to ${max}`);
   return v;
+}
+
+/** Over the provider's ceiling a host would run the default instead, so it is refused here. Teardown takes it, as it does `idle_stop`. */
+function maxRunning(limits: Record<string, unknown>, provider: 'sprites' | 'machines', opts: StackConfigReadOptions): number {
+  return num(limits, 'max_running', DEFAULT_MAX_RUNNING, 1, MAX_RUNNING_CEILING[opts.teardown ? 'machines' : provider]);
 }
 
 /**
@@ -182,7 +188,7 @@ export function parseStackConfig(text: string, opts: StackConfigReadOptions = {}
     notices,
     sprites: { org: spritesOrg, maxSprites: num(sprites, 'max_sprites', 50, 1, 10_000), spendLimitCents: num(sprites, 'spend_limit_cents', 2000, 100, 10_000_000) },
     limits: {
-      maxRunning: num(limits, 'max_running', 3, 1, 20),
+      maxRunning: maxRunning(limits, provider, opts),
       maxMachines: num(limits, 'max_machines', 10, 1, 50),
       sizes: sizes as string[],
       maxMachineHours: num(limits, 'max_machine_hours', 300, 1, 5000),
