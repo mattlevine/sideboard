@@ -415,12 +415,14 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     closers.push(() => mitm.close());
     let slow = false;
     let held = 0;
+    let line = Promise.resolve();
+    // And in order, as a relay delivers: nothing passes a reply still held (the Mac polls from approval on).
     mitm.rules = [({ dir, msg, conn, text }) => {
-      if (slow && dir === 'down' && msg.type === 'cloud_frame') {
-        held += 1;
-        setTimeout(() => ((held -= 1), conn.send('down', text)), 1500);
-        return 'drop';
-      }
+      if (dir !== 'down' || msg.type !== 'cloud_frame' || (!slow && held === 0)) return;
+      const late = new Promise((r) => setTimeout(r, slow ? 1500 : 0));
+      held += 1;
+      line = Promise.all([line, late]).then(() => void ((held -= 1), conn.send('down', text)));
+      return 'drop';
     }];
     updateMacCloudState((st) => ({ ...st, relay: { deviceId: s.deviceId, relayUrl: mitm.url, origin: s.origin }, execKey: s.execKey(), ownerSecret: s.ownerSecret, ownerSecretState: 'set' }), macDir);
     const agent = new MacCloudAgent({ relayUrl: mitm.url, accountToken: s.macToken, dir: macDir, opTimeoutMs: 1000 });
@@ -443,9 +445,8 @@ describe('S3: one grant per host, and nothing but the bearer on the machine', { 
     expect(agent.cloudSecrets().find((c) => c.id === env)).toMatchObject({ version: 2, cloudOnly: true });
 
     // The next rotation goes as v3, still cloud-only, and nothing is refused.
-    // A relay keeps order: no held reply may land after a newer one (the Mac polls from approval on).
-    await until(() => held === 0, 8000, 'the late replies delivered');
     slow = false;
+    await until(() => held === 0, 8000, 'the late replies delivered');
     saveEnvironmentPatch({ REVIEW_KEY: canary() });
     await agent.syncSecrets();
     expect(onHost()).toMatchObject({ version: 3, cloudOnly: true, cloudOnlyConfirmed: true });
