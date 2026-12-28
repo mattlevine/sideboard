@@ -1,4 +1,5 @@
 import { visibleRows, type CloudRow } from '../../packages/core/src/cloud/workspace-rows';
+import type { PhoneMirrorView } from './phone-cloud-mirror';
 
 /**
  * What the phone says about its cloud host (docs/system/self-hosted-cloud.md
@@ -156,3 +157,27 @@ export function phoneCloudSectionRows(
     return { ...row, enrolled, lockable: row.ownerBound && enrolled, canAdd };
   });
 }
+
+/** What the screens read from phone-cloud-core.ts. */
+export type PhoneCloudView = {
+  deviceId: string | null;
+  hostLabel: string;
+  notice: PhoneCloudNotice | null;
+  /** The notice is only the relay's word, and this phone is still checking. */
+  unproven: boolean;
+  enrollPending: boolean;
+  offerDismissed: string | null;
+  /** A session is open with a host that is online. */
+  connected: boolean;
+  /** The last time this phone was in step with its host. */
+  syncedAt: number | null;
+  workspaces: PhoneCloudWorkspace[];
+  /** Each cloud workspace's repo and open chats, for the one list (C9). */
+  places: Record<string, PhoneCloudPlace>;
+  /** The Mac's workspaces and chats, from the host's copy (F12). */
+  mirror: PhoneMirrorView;
+  /** Sends saved and not yet confirmed (C10): an open chat reads them again when this changes. */
+  pending: number;
+  /** Why the last try to reach the cloud host failed; absent once one worked. */
+  blocked?: string;
+};

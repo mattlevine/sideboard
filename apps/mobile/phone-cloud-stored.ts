@@ -1,4 +1,5 @@
 import { emptyClientState, type CloudClientState } from '../../packages/core/src/cloud/client/client-state';
+import type { PhoneCloudCache } from '../../packages/core/src/remote/phone-cloud-reply';
 import type { PhoneCloudNotice } from './phone-cloud-view';
 
 /** What phone-cloud-core.ts keeps in AsyncStorage (the signing key is in the keychain). */
@@ -32,6 +33,27 @@ export const emptyStored = (): Stored => ({
 });
 
 export const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+/** A Mac added this phone. Another host, or another key: nothing learned from the old one carries over. */
+export function enrolledStored(cache: Stored, next: PhoneCloudCache): { cache: Stored; sameHost: boolean } {
+  // No device id with the same pin: this phone lost its key and is added to the same host again.
+  const sameHost = next.pinnedHostKey === cache.state.pinnedHostKey && (cache.deviceId === null || next.deviceId === cache.deviceId);
+  const state = sameHost ? cache.state : { ...emptyClientState(), device: cache.state.device, counter: cache.state.counter };
+  return {
+    sameHost,
+    cache: {
+      ...cache,
+      deviceId: next.deviceId,
+      enrollPending: false,
+      requestId: null,
+      notice: null,
+      unproven: false,
+      ownerPairing: next.deviceId === cache.deviceId ? cache.ownerPairing : null,
+      syncedAt: sameHost ? cache.syncedAt : null,
+      state: { ...state, pinnedHostKey: next.pinnedHostKey, bootstrapKey: next.bootstrapKey },
+    },
+  };
+}
 
 /**
  * The saved list, gone: rows, cards, operations and the journal position (so

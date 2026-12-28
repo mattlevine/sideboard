@@ -11,10 +11,10 @@ import { generateSigningKeyPair } from '../../packages/core/src/cloud/keys';
 import { acceptCloudEnrolled } from '../../packages/core/src/remote/phone-cloud-reply';
 import { phoneChatActions, phoneCloudActions, phoneMirrorActions, afterRefresh } from './phone-cloud-actions';
 import { askCloudHosts, findOwnerPairing, hasPairing, ownerFirst, type PhoneCloudRow } from './phone-cloud-hosts';
-import { phoneMirrorCache, type PhoneMirrorStorage, type PhoneMirrorView } from './phone-cloud-mirror';
-import { compactAudit, copy, emptyStored, withoutCache, type Stored } from './phone-cloud-stored';
-import { HOST_NOT_LISTED, HOST_OFFLINE, KEY_CHANGED, phoneConnectWhy, phoneQueuedWhy, phoneSessionWhy, RELAY_REFUSED, RELAY_SILENT } from './phone-cloud-why';
-import { offCloud, offForGood, phoneCloudPlaces, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudPlace, type PhoneCloudWorkspace } from './phone-cloud-view';
+import { phoneMirrorCache, type PhoneMirrorStorage } from './phone-cloud-mirror';
+import { compactAudit, copy, emptyStored, enrolledStored, withoutCache, type Stored } from './phone-cloud-stored';
+import { HOST_NOT_LISTED, HOST_OFFLINE, KEY_CHANGED, phoneConnectWhy, phoneSessionWhy, RELAY_REFUSED, RELAY_SILENT, withQueuedWhy } from './phone-cloud-why';
+import { offCloud, offForGood, phoneCloudPlaces, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudView } from './phone-cloud-view';
 
 /**
  * This phone as a client of the person's self-hosted cloud host
@@ -39,28 +39,7 @@ export type PhoneCloudDeps = {
 
 export type { PhoneCloudRow };
 
-export type PhoneCloudView = {
-  deviceId: string | null;
-  hostLabel: string;
-  notice: PhoneCloudNotice | null;
-  /** The notice is only the relay's word, and this phone is still checking. */
-  unproven: boolean;
-  enrollPending: boolean;
-  offerDismissed: string | null;
-  /** A session is open with a host that is online. */
-  connected: boolean;
-  /** The last time this phone was in step with its host. */
-  syncedAt: number | null;
-  workspaces: PhoneCloudWorkspace[];
-  /** Each cloud workspace's repo and open chats, for the one list (C9). */
-  places: Record<string, PhoneCloudPlace>;
-  /** The Mac's workspaces and chats, from the host's copy (F12). */
-  mirror: PhoneMirrorView;
-  /** Sends saved and not yet confirmed (C10): an open chat reads them again when this changes. */
-  pending: number;
-  /** Why the last try to reach the cloud host failed; absent once one worked. */
-  blocked?: string;
-};
+export type { PhoneCloudView };
 
 const KEY = 'sideboard.cloud-client';
 const SECRET_KEY = 'sideboard.cloud-client.device-secret';
@@ -101,14 +80,6 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     return () => void set.delete(listener);
   }
 
-  /** A new chat still starting says why its create or message has not gone. */
-  function mirrorView(): PhoneMirrorView {
-    const seen = mirror.view();
-    if (!seen.starting) return seen;
-    const ops = cache.state.ops ?? [];
-    return { ...seen, starting: seen.starting.map((c) => ({ ...c, waiting: phoneQueuedWhy(ops, c.createOpId, c.sendOpId) ?? c.waiting })) };
-  }
-
   function setBlocked(why: string | null): void {
     if (blocked === why) return;
     blocked = why;
@@ -128,7 +99,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       syncedAt: cache.syncedAt,
       workspaces: phoneCloudWorkspaces(cache.state.rows ?? {}),
       places: phoneCloudPlaces(cache.state.rows ?? {}),
-      mirror: mirrorView(),
+      mirror: withQueuedWhy(mirror.view(), cache.state.ops ?? []),
       pending: cache.state.ops?.length ?? 0,
       ...(why ? { blocked: why } : {}),
     };
@@ -466,23 +437,10 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
         sealed,
       );
       if (!next) return true;
-      // No device id with the same pin: this phone lost its key and is added to the same host again.
-      const sameHost = next.pinnedHostKey === cache.state.pinnedHostKey && (cache.deviceId === null || next.deviceId === cache.deviceId);
       dropClient();
-      // Another host, or another key: nothing learned from the old one carries over.
-      const state = sameHost ? cache.state : { ...emptyClientState(), device: cache.state.device, counter: cache.state.counter };
-      if (!sameHost) void mirror.clear();
-      cache = {
-        ...cache,
-        deviceId: next.deviceId,
-        enrollPending: false,
-        requestId: null,
-        notice: null,
-        unproven: false,
-        ownerPairing: next.deviceId === cache.deviceId ? cache.ownerPairing : null,
-        syncedAt: sameHost ? cache.syncedAt : null,
-        state: { ...state, pinnedHostKey: next.pinnedHostKey, bootstrapKey: next.bootstrapKey },
-      };
+      const added = enrolledStored(cache, next);
+      if (!added.sameHost) void mirror.clear();
+      cache = added.cache;
       void persist();
       notify();
       for (const listener of enrolledListeners) listener();

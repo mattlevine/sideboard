@@ -1,6 +1,7 @@
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import type { ResumeStep } from '../../packages/core/src/cloud/client/client-resume';
 import { AUDIT_BREAK_TEXT, type OutboxOp } from '../../packages/core/src/cloud/client/client-state';
+import type { PhoneMirrorView } from './phone-cloud-mirror';
 
 /**
  * Why this phone has not reached its cloud host, in the person's words
@@ -68,4 +69,10 @@ export function phoneStartingText(chat: { at: number; failed?: string; waiting?:
   if (chat.failed) return `Did not start: ${chat.failed}`;
   const why = blocked ?? chat.waiting ?? (now - chat.at >= STARTING_QUIET_MS ? 'no answer from your cloud host yet' : undefined);
   return why ? `Not started yet: ${why.replace(/\.$/, '')}.` : 'Starting in your cloud…';
+}
+
+/** Each new chat still starting, with what its create or message is queued on. */
+export function withQueuedWhy(mirror: PhoneMirrorView, ops: OutboxOp[]): PhoneMirrorView {
+  if (!mirror.starting) return mirror;
+  return { ...mirror, starting: mirror.starting.map((c) => ({ ...c, waiting: phoneQueuedWhy(ops, c.createOpId, c.sendOpId) ?? c.waiting })) };
 }
