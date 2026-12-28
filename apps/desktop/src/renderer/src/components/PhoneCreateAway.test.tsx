@@ -21,7 +21,8 @@ const cloud = vi.hoisted(() => ({
 vi.mock('../../../../../mobile/node_modules/react', () => vi.importActual('react'));
 vi.mock('../../../../../mobile/node_modules/react-native', async () => {
   const { createElement: el } = await import('react');
-  const box = (tag: string) => (props: { children?: unknown; onPress?: () => void }) => el(tag, { onClick: props.onPress }, props.children as never);
+  const box = (tag: string) => (props: { children?: unknown; onPress?: () => void; numberOfLines?: number; selectable?: boolean }) =>
+    el(tag, { onClick: props.onPress, 'data-lines': props.numberOfLines, 'data-selectable': props.selectable || undefined }, props.children as never);
   return { View: box('div'), Text: box('span'), Pressable: box('button'), ScrollView: box('section'), SafeAreaView: box('main'), TextInput: () => null, StyleSheet: { create: <T,>(styles: T) => styles } };
 });
 vi.mock('../../../../../mobile/node_modules/expo-status-bar', () => ({ StatusBar: () => null }));
@@ -108,6 +109,22 @@ describe('the + that waits on the Mac', () => {
 describe('a row still starting', () => {
   const chat = { chatId: 'c', text: 'fix it', at: Date.now() } as PhoneNewChat;
   const tap = () => act(() => host!.querySelector('button')!.click());
+
+  it('shows all of a long request, to read and copy, before it can be lost', () => {
+    const text = 'Add a gift-card field at checkout\nand keep the total right';
+    const title = () => [...host!.querySelectorAll('span')].find((s) => s.textContent === text)!;
+    const button = (label: string) => [...host!.querySelectorAll('button')].find((b) => b.textContent === label)!;
+    render(createElement(PhoneStartingRows, { chats: [{ ...chat, text, failed: 'your Mac is on' }] }));
+    expect([title().dataset.lines, title().dataset.selectable]).toEqual(['1', undefined]);
+    act(() => button('Show all').click());
+    expect([title().dataset.lines, title().dataset.selectable]).toEqual([undefined, 'true']);
+    expect(cloud.dismissCloudNewChat).not.toHaveBeenCalled();
+    act(() => button('Show less').click());
+    expect(title().dataset.lines).toBe('1');
+    // A short one fits its line: nothing to open.
+    render(createElement(PhoneStartingRows, { chats: [{ ...chat, chatId: 'short' }] }));
+    expect(button('Show all')).toBeUndefined();
+  });
 
   it('can be cancelled while it waits, and dismissed once it has failed', () => {
     render(createElement(PhoneStartingRows, { chats: [chat] }));

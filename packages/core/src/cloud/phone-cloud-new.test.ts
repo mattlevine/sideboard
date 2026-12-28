@@ -473,6 +473,16 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     expect(state.ops).toEqual([]);
   });
 
+  it('deletes an unsure one the cloud listed, though it was archived before the phone looked', async () => {
+    const entry: PhoneNewChat = { chatId: 'c', createOpId: 'op-create', sendOpId: 'op-send', projectId: 'p', project: 'app', repo: 'owner/app', branch: '', harness: 'claude', text: 'gone', at: Date.now(), asked: true, failed: CANCELLED_SENT, unsure: true };
+    let saved = [entry, { ...entry, chatId: 'not-listed' }, { ...entry, chatId: 'sure', unsure: undefined }];
+    const mirror = { starting: () => saved, updateStarting: async (change: (now: PhoneNewChat[]) => PhoneNewChat[]) => void (saved = change(saved)) };
+    const rows = { w: { lifecycle: 'archived', chats: { c: { chatId: 'c', archived: true }, sure: { chatId: 'sure', archived: true } } } };
+    await driveNewChats({ state: { ops: [], opsDone: [], rows }, save: () => undefined } as unknown as CloudClient, mirror as never);
+    // Only a failure the phone is sure of is the person's to dismiss.
+    expect(saved.map((e) => e.chatId)).toEqual(['not-listed', 'sure']);
+  });
+
   it('starts an orchestration chat with the Mac off, listed under Orchestration and in no project', async () => {
     const t = await setup();
     expect(t.app.view().mirror.orchestration).toBe(true);
@@ -670,8 +680,8 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     expect(t.app.view().pending).toBe(0);
     release();
     await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn, which the host sends');
-    // Listed now, so the row that was unsure goes.
-    await eventually(async () => (await t.refresh(), phoneStillStarting(t.app.view().mirror.starting, t.app.view().places).length === 0), 'listed');
+    // Listed now, so the saved entry that was unsure is deleted, not only hidden.
+    await eventually(async () => (await t.refresh(), t.app.view().mirror.starting === undefined), 'deleted');
     expect(stack!.host.machines.all()).toHaveLength(1);
   });
 

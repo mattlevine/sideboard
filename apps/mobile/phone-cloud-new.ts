@@ -75,7 +75,11 @@ async function drive(client: CloudClient, mirror: PhoneMirrorCache): Promise<voi
   const patch = (chatId: string, change: Partial<PhoneNewChat>) => mirror.updateStarting((now) => now.map((e) => (e.chatId === chatId && !e.failed ? { ...e, ...change } : e)));
   const without = (chatId: string) => mirror.updateStarting((now) => now.filter((e) => e.chatId !== chatId));
   const fail = (chatId: string, why: string, unsure?: boolean) => patch(chatId, { failed: why, ...(unsure ? { unsure: true as const } : {}) });
+  /** The cloud has listed the chat, archived since or not. */
+  const inRows = (chatId: string) => Object.values(client.state.rows ?? {}).some((r) => r.chats?.[chatId] || r.unsent?.[chatId]);
   for (const entry of mirror.starting()) {
+    // One not known to have failed is over once listed. Kept, it would be back when that workspace is archived.
+    if (entry.unsure && inRows(entry.chatId)) await without(entry.chatId);
     if (!current(entry.chatId)) continue;
     const { chatId, createOpId, sendOpId, kind, projectId, repo, branch, harness, text } = entry;
     let waiting: string | undefined;
