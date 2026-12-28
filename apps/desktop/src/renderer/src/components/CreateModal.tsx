@@ -183,9 +183,14 @@ export function CreateModal({
   const [cowboyAllowed, setCowboyAllowed] = useState(false);
   const [cowboy, setCowboy] = useState(false);
   const [busy, setBusy] = useState(false);
+  // What Create sends. Stopping dictation can add words after submit started, so
+  // submit reads this, not the text of the render that was clicked.
+  const composerRef = useRef('');
+  composerRef.current = mode === 'orchestration' ? goal : prompt;
   const dictation = useSpeechDictation({
     getValue: () => (mode === 'orchestration' ? goal : prompt),
     setValue: (next) => {
+      composerRef.current = next;
       if (mode === 'orchestration') setGoal(next);
       else setPrompt(next);
     },
@@ -403,11 +408,12 @@ export function CreateModal({
 
   async function submit() {
     const dictated = await dictation.stop();
+    const firstPrompt = (dictated ?? composerRef.current).trim();
     if (mode !== 'orchestration' && !repoPath) {
       setError('Add a project first');
       return;
     }
-    if (mode === 'orchestration' && !goal.trim()) {
+    if (mode === 'orchestration' && !firstPrompt) {
       setError('Describe the orchestration goal');
       return;
     }
@@ -422,8 +428,6 @@ export function CreateModal({
             ? 'default branch'
             : selection.ref
       : null;
-    const firstPrompt =
-      mode === 'orchestration' ? (dictated ?? goal).trim() : (dictated ?? prompt).trim();
     const hasPrompt = Boolean(
       firstPrompt ||
         (mode !== 'orchestration' &&
@@ -503,7 +507,7 @@ export function CreateModal({
           sourceRef,
           repoPath,
           title,
-          prompt: prompt.trim() || undefined,
+          prompt: firstPrompt || undefined,
           cowboy: cowboy || undefined,
           ...draft,
           attachments: createAttachments,
@@ -513,7 +517,7 @@ export function CreateModal({
       const t =
         mode === 'orchestration'
           ? await window.sideboard.startOrchestration({
-              goal: goal.trim(),
+              goal: firstPrompt,
               ...draft,
               ...(newOrchestrator ? { newOrchestrator: true } : {}),
             })

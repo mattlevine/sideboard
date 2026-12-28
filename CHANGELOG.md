@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **New workspace no longer asks where it lives.** The **Where: This Mac / Cloud** choice is gone; a workspace is made on this Mac, and a copied project's running turn still continues in your cloud if the Mac goes offline. To start one directly in the cloud, ask your Lead.
 - **Fixed: New workspace stayed open and empty after creating in the cloud,** although the workspace had been made.
+- **Fixed: pressing Create while dictating dropped the prompt.** The new chat now starts with what you said.
 - **Your orchestrator can turn copying your chats to the cloud on or off.** It asks you to confirm on a card; once it is on, Needs you says what goes and how to stop it. **Start copying** works as before, and **Keep on this Mac** still leaves a project out. After you approve a cloud host, the Mac now keeps in step with it without a restart.
 
 ## [0.1.401] - 2026-12-27

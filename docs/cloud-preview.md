@@ -145,7 +145,7 @@ You do not choose where a workspace lives. **New workspace** creates it on this 
 
 **If this Mac goes offline while a Claude or Codex turn is running,** your cloud continues it in a fresh workspace on the same branch, with your files and the chat, and hands it back when the Mac returns. A workspace with nothing running is not started in the cloud: your phone lists it, and a message you send it waits for this Mac.
 
-**Starting one directly in the cloud.** Ask your Lead, which can use `create_workspace` with `host: "cloud"` and a branch pushed to GitHub. The workspace is a fresh clone of that branch. Nothing local goes with it: no uncommitted changes, attachments, chats or env. Claude or Codex only.
+**Starting one directly in the cloud.** Ask your Lead, which can use `create_workspace` with `host: "cloud"` and a branch pushed to GitHub. The workspace is a fresh clone of that branch. Nothing local goes with it: no uncommitted changes, attachments, chats or env. A workspace the Lead starts this way runs Claude. For a pull request, the Lead passes its branch, not its number; one from a fork cannot start this way.
 
 - **The agent has the permissions the same chat would have on this Mac.** Full autonomy runs without asking; Default permissions accepts edits and the tools this Mac pre-approves. The workspace keeps that mode. A workspace an assistant connector creates uses this Mac's default.
 - **This Mac does not need the agent signed in.** The harness runs in the cloud on your cloud sign-ins.

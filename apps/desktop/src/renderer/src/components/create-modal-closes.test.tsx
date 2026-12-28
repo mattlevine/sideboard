@@ -32,6 +32,22 @@ vi.mock('./CreateFromPicker', () => ({
       : null,
 }));
 
+// The mic is a fake: `speech.stop` is what a running dictation does when Create stops it.
+type Composer = { setValue: (next: string) => void };
+const speech = vi.hoisted(() => ({
+  stop: async (_composer: { setValue: (next: string) => void }): Promise<string | undefined> => undefined,
+}));
+vi.mock('../lib/use-speech-dictation', () => ({
+  useSpeechDictation: (composer: Composer) => ({
+    listening: false,
+    supported: true,
+    error: null,
+    clearError: () => {},
+    start: () => {},
+    stop: () => speech.stop(composer),
+  }),
+}));
+
 const THREAD = { id: 't1', title: 'New', repoPath: '/repo', sourceType: 'branch', messages: [], queue: [] };
 
 let container: HTMLElement;
@@ -96,6 +112,7 @@ const remount = () => {
 
 beforeEach(() => {
   bridge = makeBridge();
+  speech.stop = async () => undefined;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -179,5 +196,37 @@ describe('New workspace never asks where the workspace lives', () => {
     await submit();
     expect(bridge.createThread).toHaveBeenCalledWith(expect.objectContaining({ repoPath: '/repo', prompt: 'fix the thing' }));
     expect(bridge.createCloudWorkspace).not.toHaveBeenCalled();
+  });
+});
+
+describe('Create while dictation is running', () => {
+  /** The last words arrive as dictation stops, after Create was pressed. */
+  const finalWords = (text: string, { resolves = true } = {}) => {
+    speech.stop = async (composer) => {
+      composer.setValue(text);
+      return resolves ? text : undefined;
+    };
+  };
+
+  it.each([
+    ['stop hands back the final text', true],
+    // Live dictation can write the last words to the composer and resolve with nothing.
+    ['the final text only reaches the composer', false],
+  ])('sends the dictated words as the first prompt when %s', async (_label, resolves) => {
+    const calls = await open();
+    finalWords('fix the login bug', { resolves });
+    await submit();
+
+    expect(bridge.createThread.mock.calls[0]![0]).toMatchObject({ prompt: 'fix the login bug' });
+    expect(calls.onCreated).toHaveBeenCalledWith(THREAD, { hasPrompt: true });
+  });
+
+  it('sends the dictated words as the orchestration goal', async () => {
+    await open({ initialMode: 'orchestration', newOrchestrator: true });
+    await type('ship');
+    finalWords('ship the release');
+    await submit();
+
+    expect(bridge.startOrchestration.mock.calls[0]![0]).toMatchObject({ goal: 'ship the release' });
   });
 });
