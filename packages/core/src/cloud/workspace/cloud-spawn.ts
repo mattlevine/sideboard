@@ -13,7 +13,7 @@ import { normalizeParseResult } from '../../agents/message-parts.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { continuedProcess, laterToolIds } from './continued-process.js';
 import { cloudHarnessRefusal, type CloudHarnessId } from '../harnesses.js';
-import { claudeSignInRejected, codexSignInRejected, harnessEnv, ORCHESTRATION_BUILTIN_TOOLS, type HarnessCommand } from './harness-launch.js';
+import { claudeSignInRejected, codexSignInRejected, harnessEnv, ORCHESTRATION_BUILTIN_TOOLS, ORCHESTRATION_ENV, type HarnessCommand } from './harness-launch.js';
 import { CLAUDE_TOKEN_ENV, CODEX_AUTH_ENV, isSignInService, signInRefusal } from '../sign-in.js';
 import { harnessMcp } from './harness-mcp.js';
 import { cloudRepoRules } from './repo-rules.js';
@@ -160,7 +160,7 @@ export async function spawnCloudTurn(
             ...(orchestration ? { builtinTools: ORCHESTRATION_BUILTIN_TOOLS } : {}),
           },
         });
-        const full = { ...env, ...tools?.env, ...turn.env };
+        const full = { ...env, ...tools?.env, ...turn.env, ...(orchestration ? ORCHESTRATION_ENV : {}) };
         applyPromptCacheTtlEnv(thread.agent, full);
         // Over the permission channel the prompt is a message on stdin, which then stays open.
         const spawned = start({ argv: [turn.file, ...turn.args], env: full, ...(control ? { duplex: true } : turn.stdin ? { stdin: turn.stdin } : {}) });

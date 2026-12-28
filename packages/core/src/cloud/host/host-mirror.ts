@@ -262,7 +262,7 @@ export class HostMirror {
     const rows = workspaces.map((w) => ({ ...w, leader: 'mac' as const, macOnline, syncedAt: at }));
     const start = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
     const page = pageItems(rows.slice(start))[0] ?? [];
-    const first = start === 0 ? { projects: projects ?? [], orchestration: true as const } : {};
+    const first = start === 0 ? { projects: projects ?? [] } : {};
     return { rows: page, next: start + page.length < rows.length ? start + page.length : null, macOnline, ...first };
   }
 

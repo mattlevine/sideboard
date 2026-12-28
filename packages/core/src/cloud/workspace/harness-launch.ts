@@ -31,6 +31,8 @@ export type HarnessCommand = (prompt: string, ctx: HarnessContext) => string[];
  * subagents. `claude --tools` leaves the rest out of the model's list; MCP tools are not affected.
  */
 export const ORCHESTRATION_BUILTIN_TOOLS = 'WebSearch,WebFetch,TodoWrite,AskUserQuestion,ExitPlanMode';
+/** The other half of `--strict-mcp-config` for an orchestration turn: the account's claude.ai connectors stay off. */
+export const ORCHESTRATION_ENV = { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
 
 /**
  * The autonomy a cloud chat's record takes. A workspace created before the

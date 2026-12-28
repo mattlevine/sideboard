@@ -5293,12 +5293,13 @@ Decided by the person 2026-12-27: they never choose where something lives, so a 
 
 **The phone’s contract** (the phone’s own screen is a later slice; `cloud/cloud-orchestration.test.ts`):
 
-- **Can this host make one?** The first page of `mirror-list` says `orchestration: true` (`readMirrorList(client).orchestration`). Without it, the host needs an update: offer no orchestration choice.
+- **Can this host make one?** The first page of `mirror-list` says `orchestration: true` (`readMirrorList(client).orchestration`), only on a host that has workspaces. Without it, the host needs an update or a `--workspaces` deploy: offer no orchestration choice.
 - **Create:** the same `create` operation as a workspace (`createCloudWorkspace`), with `{ kind: 'orchestration', project: '', repo: '', branch: '', harness: 'claude', title, askedBy: 'person', first: { chatId, opId, text, title } }`. The answer and the retry rules are a workspace’s. The host sets the project, repository and branch itself.
-- **Refused:** another agent (“runs on Claude only”), an unknown kind, and everything a workspace create is refused for (limits, budget, sign-in, Lock). `reason` is for the person.
+- **Refused at create:** another agent (“runs on Claude only”), an unknown kind, and everything a workspace create is refused for (limits, budget, Lock). `reason` is for the person.
+- **Refused at the first turn:** the create succeeds and the turn fails with the reason when the host has no usable Claude sign-in (it also raises Needs you), or when the workspace’s image is older than the host. The phone shows the turn’s error, as for any workspace.
 - **Seen:** its row carries `kind: 'orchestration'` and no `repo`. Chats in it are read, sent to, stopped and answered as any cloud workspace’s.
 
-**What it is.** A workspace machine with no checkout. Claude starts with `--tools` naming only web search and fetch, its question and its plan exit (measured on the pinned 2.1.347: no shell, file, subagent, skill or workflow tool is offered to the model; MCP tools stay). Its Sideboard tools are `ask_user`, `present_plan`, `present_artifact`, `present_schema` and `notify_orchestrator`. Claude only: the other harnesses’ shells cannot be taken away. It takes a machine slot and counts against the budget, unlike the Lead’s rule above.
+**What it is.** A workspace machine with no checkout. Claude starts with `--strict-mcp-config`, `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai connectors) and `--tools` naming only web search and fetch, its question and its plan exit (measured on the pinned 2.1.347: no shell, file, subagent, skill or workflow tool is offered to the model; MCP tools stay). Its Sideboard tools are `ask_user`, `present_artifact`, `present_schema` and `notify_orchestrator`, and `present_plan` in Plan mode only. Claude only: the other harnesses’ shells cannot be taken away. It takes a machine slot and counts against the budget, unlike the Lead’s rule above.
 
 **What it is given.** The Claude sign-in and nothing else: no project’s keys and not the shared ones, no env files, no GitHub placeholder. MCP servers shared with all projects, through the broker. The CLI expands an `@path` the person types even with no file tool, so a message could put the sign-in’s environment in the chat; there is no other credential to reach.
 

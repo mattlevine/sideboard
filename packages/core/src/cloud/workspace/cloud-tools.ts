@@ -97,24 +97,27 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
       return text(`The person answered:\n${lines.join('\n')}`);
     },
   );
-  server.registerTool(
-    'present_plan',
-    {
-      description: `${PRESENT_PLAN_TOOL_DESCRIPTION} It waits for their answer.`,
-      inputSchema: { title: z.string().optional().describe('Plan title (default Plan)'), content: z.string().min(1).describe('Full plan markdown') },
-    },
-    async ({ title, content }, extra) => {
-      if (ctx.mode() !== 'plan') return text(PRESENT_PLAN_REQUIRES_PLAN_MODE, true);
-      const decided = await askPlan(ctx, title ? `# ${title}\n\n${content}` : content, extra.signal);
-      if (!decided.approved) return text(decided.message);
-      ctx.approvedPlan();
-      return text(
-        ctx.buildsInThisTurn
-          ? `${decided.message} Call ExitPlanMode, then implement it.`
-          : `${decided.message} You cannot change files yet: end your reply now. You are resumed in this same turn to implement it.`,
-      );
-    },
-  );
+  // An orchestration chat has it only in Plan mode (a server is made per request, so this follows the chat).
+  if (!ctx.orchestration || ctx.mode() === 'plan') {
+    server.registerTool(
+      'present_plan',
+      {
+        description: `${PRESENT_PLAN_TOOL_DESCRIPTION} It waits for their answer.`,
+        inputSchema: { title: z.string().optional().describe('Plan title (default Plan)'), content: z.string().min(1).describe('Full plan markdown') },
+      },
+      async ({ title, content }, extra) => {
+        if (ctx.mode() !== 'plan') return text(PRESENT_PLAN_REQUIRES_PLAN_MODE, true);
+        const decided = await askPlan(ctx, title ? `# ${title}\n\n${content}` : content, extra.signal);
+        if (!decided.approved) return text(decided.message);
+        ctx.approvedPlan();
+        return text(
+          ctx.buildsInThisTurn
+            ? `${decided.message} Call ExitPlanMode, then implement it.`
+            : `${decided.message} You cannot change files yet: end your reply now. You are resumed in this same turn to implement it.`,
+        );
+      },
+    );
+  }
   registerCloudShowTools(server, ctx);
   if (ctx.orchestration) return server;
   server.registerTool('list_run_scripts', { description: 'The repo’s run scripts: which run here, and which only on your person’s Mac.' }, async () => text(scriptList(await ctx.scripts())));

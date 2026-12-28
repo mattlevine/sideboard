@@ -108,6 +108,16 @@ describe('§26.6: an orchestration chat in the cloud', { timeout: 120_000 }, () 
     expect(stack!.host.machines.byWorkspace(again!.workspaceId)).toMatchObject({ kind: 'orchestration', repo: '', project: '__global__' });
   });
 
+  it('is not offered by a host deployed without workspaces', async () => {
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    const phone = await addPhone(stack, mac);
+    closers.push(() => mac.close(), () => phone.close());
+    const list = await readMirrorList(phone);
+    expect(list.orchestration).toBeUndefined();
+    expect(list.projects).toEqual([]);
+  });
+
   it('refuses another agent and an unknown kind with a reason, and makes no machine', async () => {
     const t = await setup();
     const codex = await createCloudWorkspace(t.phone, spec({ harness: 'codex' }));
@@ -178,19 +188,28 @@ describe('§26.6: an orchestration chat in the cloud', { timeout: 120_000 }, () 
     expect(argv[argv.indexOf('--tools') + 1]).toBe(ORCHESTRATION_BUILTIN_TOOLS);
     expect(ORCHESTRATION_BUILTIN_TOOLS.split(',')).toEqual(['WebSearch', 'WebFetch', 'TodoWrite', 'AskUserQuestion', 'ExitPlanMode']);
     expect(argv).toContain('--strict-mcp-config');
+    expect(started[0]!.spec.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false');
     expect(cwd).toBe(lead.dir);
     expect(argv[argv.indexOf('--append-system-prompt') + 1]).toContain('no repository, no shell and no file tools');
-    expect(await started[0]!.tools()).toEqual(['ask_user', 'present_plan', 'present_artifact', 'present_schema', 'notify_orchestrator']);
+    // Plan is off, so there is no present_plan to call.
+    expect(await started[0]!.tools()).toEqual(['ask_user', 'present_artifact', 'present_schema', 'notify_orchestrator']);
     started[0]!.finish();
+    await until(() => lead.host.store.chat('c')?.turns.at(-1)?.state === 'done', 15_000, 'the turn');
+
+    expect((await workspaceOp(mac, lead.workspaceId, 'send', { chatId: 'c', text: 'plan it first', askedBy: 'person', planMode: true })).view).toBe('applied');
+    await until(() => started.length === 2, 15_000, 'the Plan turn');
+    expect(await started[1]!.tools()).toContain('present_plan');
+    started[1]!.finish();
 
     // A repository's workspace keeps every tool it had.
     const work = await ws.machine({ project: '/a', agent: 'claude', spawner });
     work.start();
     await until(() => work.host.connected, 5000, 'connected');
     expect((await workspaceOp(mac, work.workspaceId, 'send', { chatId: 'w', text: 'build it', askedBy: 'person' })).view).toBe('applied');
-    await until(() => started.length === 2, 15_000, 'the workspace turn');
-    expect(started[1]!.spec.argv).not.toContain('--tools');
-    started[1]!.finish();
+    await until(() => started.length === 3, 15_000, 'the workspace turn');
+    expect(started[2]!.spec.argv).not.toContain('--tools');
+    expect(started[2]!.spec.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBeUndefined();
+    started[2]!.finish();
   });
 
   it('releases nothing to a machine whose image does not run orchestration chats', async () => {
