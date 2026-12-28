@@ -30,7 +30,9 @@ export function isRoutineStopNote(err: string | null | undefined): boolean {
     text === 'Stopped' ||
     text === 'Stopped by the user' ||
     text === 'Stopped (queue cleared)' ||
-    text === 'Stopped to send the next prompt'
+    text === 'Stopped to send the next prompt' ||
+    text === 'Stopped in your cloud' ||
+    text.startsWith('Cut off on this Mac: ')
   );
 }
 

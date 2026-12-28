@@ -1,3 +1,4 @@
+import { CUT_OFF_STOP_PREFIX } from '../../orchestrator/stop-reason.js';
 import { appendMessage, listThreads } from '../../store/thread-store.js';
 import type { Thread } from '../../types/thread.js';
 import type { CloudClient } from '../client/cloud-client.js';
@@ -57,7 +58,7 @@ export function handbackRequest(client: () => CloudClient | null): HandbackIO['r
 
 type Orch = {
   sendHost(): { activeTurns: { has(id: string): boolean }; startingTurns: { has(id: string): boolean } };
-  stop(id: string, opts: { clearQueue: boolean; notifyParent: boolean }): unknown;
+  stop(id: string, opts: { clearQueue: boolean; notifyParent: boolean; reason: string }): unknown;
   adoptPersistedQueues(): void;
   on(listener: (event: Parameters<MacLead['onEvent']>[0]) => void): () => void;
 };
@@ -92,9 +93,9 @@ export function leadTurns(orch: Orch): LeadTurns & { flush: () => void; dispose:
   const ending = new Set<string>();
   return {
     own,
-    stop: (id) => {
+    stop: (id, why) => {
       if (own({ id })) ending.add(id);
-      orch.stop(id, { clearQueue: false, notifyParent: false });
+      orch.stop(id, { clearQueue: false, notifyParent: false, reason: `${CUT_OFF_STOP_PREFIX}${why}` });
     },
     note: (id, text) => {
       if (!ending.delete(id)) return say(id, text);
@@ -115,12 +116,14 @@ export type MacLeadHandle = {
   start: () => Promise<void>;
   views: () => LeadView[];
   keep: (path: string) => boolean;
-  /** "Move here now": stop the cloud's turns and bring the work back. */
+  /** "Stop cloud and bring it back". */
   takeBack: (path: string) => Promise<void>;
   /** A workspace created in the cloud comes to this Mac (born-return.ts). Nothing until started. */
   pickup: (job: HandbackJob) => Promise<void>;
   /** Finish one the host had accepted when this Mac stopped. Nothing until started. */
   recover: () => Promise<void>;
+  /** A cloud-made return that could not be tried (born-return.ts). */
+  failed: (job: HandbackJob, why: string) => void;
   /** Held paths of a return: release them into the checkout, or keep this Mac's versions. */
   release: (path: string) => Promise<void>;
   dismiss: (path: string) => Promise<void>;
@@ -202,6 +205,7 @@ function slotFor(input: Input): Slot {
     takeBack: async (path) => lead?.takeBack(path),
     pickup: async (job) => handback?.offer(job),
     recover: async () => handback?.recover(),
+    failed: (job, why) => handback?.failed(job, why),
     release: async (path) => handback?.release(path),
     dismiss: async (path) => handback?.dismiss(path),
     typed: (path) => lead?.typed(path),
@@ -228,6 +232,7 @@ export function macLead(input: Input): MacLeadHandle {
     takeBack: (path) => at().takeBack(path),
     pickup: (job) => at().pickup(job),
     recover: () => at().recover(),
+    failed: (job, why) => at().failed(job, why),
     release: (path) => at().release(path),
     dismiss: (path) => at().dismiss(path),
     typed: (path) => at().typed(path),

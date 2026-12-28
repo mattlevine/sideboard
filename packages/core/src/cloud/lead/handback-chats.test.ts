@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exportChatRecord } from '../../mirror/chat-record.js';
 import { createEmptyThread, readThread, writeThread } from '../../store/thread-store.js';
-import { applyReturnedChats } from './handback-chats.js';
+import { applyReturnedChats, queueReturned } from './handback-chats.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -13,6 +13,18 @@ afterEach(() => {
 });
 
 describe('F11: a chat coming back from the cloud', () => {
+  it('arrives stopped when it was stopped there, also with nothing queued', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'handback-chats-'));
+    dirs.push(dir);
+    vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'app'));
+    const chat = createEmptyThread({ title: 'Beside it', sourceType: 'branch', sourceRef: 'main', branchName: 'feature', worktreePath: join(dir, 'w'), repoPath: join(dir, 'repo'), agent: 'claude' });
+    writeThread(chat);
+
+    queueReturned([], [chat.id], [chat.id]);
+
+    expect(readThread(chat.id)).toMatchObject({ status: 'stopped', queue: [], stop: { kind: 'stop', reason: 'Stopped in your cloud' } });
+  });
+
   it('counts a turn that failed there without a reply, so its Lead is told', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'handback-chats-'));
     dirs.push(dir);

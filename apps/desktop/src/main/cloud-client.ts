@@ -29,7 +29,7 @@ export function typedInCheckout(worktreePath: string | null | undefined): void {
   if (worktreePath) agent?.mirror.lead.typed(worktreePath);
 }
 
-/** F11 (docs/system/self-hosted-cloud.md §25.3): sleep, wake, quit, restart, and "Keep working here". */
+/** F11 (docs/system/self-hosted-cloud.md §25.3): sleep, wake, quit, restart, and "Continue without cloud work". */
 function registerLead(): void {
   powerMonitor.on('suspend', () => void agent?.mirror.lead.sleep());
   powerMonitor.on('resume', () => void agent?.mirror.lead.wake());

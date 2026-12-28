@@ -79,7 +79,9 @@ export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes
     const card = cards[key];
     if (card?.pending) return [{ path: e.path, state, at, note: card.note, paths: card.paths, release: card.release, pending: true }];
     const why = state === 'cloud' || state === 'paused' ? notes.why(key) : undefined;
-    const note = state === 'cloud' || state === 'kept' ? handback?.why(e.path) : undefined;
+    // While the cloud leads, "still working there" is not news: the banner says it comes back when done.
+    const quiet = state === 'cloud' && handback?.working(e.path) === true;
+    const note = (state === 'cloud' || state === 'kept') && !quiet ? handback?.why(e.path) : undefined;
     const stuck = state === 'cloud' && handback?.stuck(e.path) === true;
     return [{ path: e.path, state, at, ...(why ? { why } : {}), ...(note ? { note } : {}), ...(begun ? { starting: true } : {}), ...(stuck ? { stuck: true } : {}) }];
   });
@@ -87,6 +89,12 @@ export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes
   for (const [key, card] of Object.entries(cards)) {
     if (!listed.has(key)) views.push({ path: card.path, state: 'returned', at: card.since, note: card.note, paths: card.paths, release: card.release });
     listed.add(key);
+  }
+  // A cloud-made return that keeps failing: the cloud still runs it (`cloud`), and there is nothing to press (`pending`).
+  for (const s of handback?.unfinished() ?? []) {
+    if (listed.has(fenceKey(s.path))) continue;
+    views.push({ path: s.path, state: 'cloud', at: null, note: `This was started in your cloud and has not come back to this Mac yet: ${s.why}`, born: true, pending: true });
+    listed.add(fenceKey(s.path));
   }
   return [...views, ...notes.others(listed)];
 }

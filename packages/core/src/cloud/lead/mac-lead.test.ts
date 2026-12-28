@@ -43,8 +43,9 @@ const noneStopped = (pid: number) => members(pid).length >= 3 && members(pid).ev
 /** `take`: the takeover itself, which may take its time (a retry, a slow machine). */
 async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: () => number | null; take?: () => Promise<void> } = {}) {
   const offers: Array<{ workspaceId: string; epoch: number; kept: boolean; now?: boolean }> = [];
+  const unreached: string[] = [];
   let stuck = false;
-  const handback = { offer: async (job: (typeof offers)[number]) => void offers.push(job), cards: () => ({}), why: () => undefined, stuck: () => stuck, settle: async () => undefined } as unknown as MacHandback;
+  const handback = { offer: async (job: (typeof offers)[number]) => void offers.push(job), cards: () => ({}), unfinished: () => [], why: () => undefined, working: () => false, stuck: () => stuck, settle: () => null, unreached: (path: string) => void (unreached.push(path), (stuck = true)) } as unknown as MacHandback;
   const dir = mkdtempSync(join(tmpdir(), 'mac-lead-'));
   const checkout = join(dir, 'checkout');
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -154,6 +155,7 @@ async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: ()
       lead.start(TICK_MS);
     },
     offers,
+    unreached,
     /** The work reached the Mac: the host gives it the lead back. */
     handBack: () => leadOf(stack.host).handBack(WS, 2),
     taken,
@@ -214,6 +216,38 @@ describe('F11: losing the cloud and coming back', () => {
     expect(t.lead.keep(t.checkout)).toBe(true);
     expect(t.entry()?.state).toBe('kept');
     expect(leadHold(t.checkout, t.dir)).toBeNull();
+  }, 60_000);
+
+  it('shows when the cloud took over, not when this Mac heard of it', async () => {
+    const t = await mac();
+    await t.armed();
+    t.offline(true);
+    await until(() => t.taken.length === 1, 20_000, 'taken over');
+    // Asleep well past the takeover: the Mac hears much later.
+    await wait(2000);
+    t.offline(false);
+    await t.cloud();
+    const took = t.record()!.since!;
+    expect(t.lead.views()).toMatchObject([{ state: 'cloud', at: took }]);
+    // The same time heads what ran there, once it is back.
+    expect(t.entry()?.since).toBe(took);
+  }, 60_000);
+
+  it('says it cannot reach the cloud when Stop is pressed after a restart offline', async () => {
+    const t = await mac();
+    await t.armed();
+    t.offline(true);
+    await until(() => t.taken.length === 1, 20_000, 'taken over');
+    t.offline(false);
+    await t.cloud();
+    t.offline(true);
+    // The next app has heard nothing from the host.
+    t.relaunch();
+    const before = t.offers.length;
+    await t.lead.takeBack(t.checkout);
+    expect(t.unreached).toEqual([t.checkout]);
+    expect(t.offers).toHaveLength(before);
+    expect(t.lead.keep(t.checkout)).toBe(true);
   }, 60_000);
 
   it('pauses at once on sleep, and the cloud continues sooner', async () => {

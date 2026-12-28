@@ -21,6 +21,12 @@ export function resolveStopReason(opts?: {
   return 'Stopped (queue cleared)';
 }
 
+/** On a chat that comes back to the Mac stopped: the person, or the cloud host, stopped it there. */
+export const CLOUD_STOP_NOTE = 'Stopped in your cloud';
+
+/** Start of the reason when this Mac ends its own turn because its cloud continues, or led, the workspace. */
+export const CUT_OFF_STOP_PREFIX = 'Cut off on this Mac: ';
+
 /** Canned stop labels. A real failure note (context limit, and so on) is not one of these. */
 export function isRoutineStopNote(err: string | null | undefined): boolean {
   const text = err?.trim() ?? '';
@@ -28,7 +34,9 @@ export function isRoutineStopNote(err: string | null | undefined): boolean {
     text === 'Stopped' ||
     text === 'Stopped by the user' ||
     text === 'Stopped (queue cleared)' ||
-    text === 'Stopped to send the next prompt'
+    text === 'Stopped to send the next prompt' ||
+    text === CLOUD_STOP_NOTE ||
+    text.startsWith(CUT_OFF_STOP_PREFIX)
   );
 }
 

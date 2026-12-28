@@ -26,8 +26,12 @@ import type { CloudRow } from './workspace-rows.js';
 
 /** As after a takeover: the Mac is heard this long before anything moves back. */
 const RETURN_AFTER_MS = 30_000;
-/** A return that did not finish is tried again this much later: each try reads the whole workspace. */
+/**
+ * A return that did not finish is tried again this much later, then after twice as long each time: every try can
+ * wake the cloud workspace and reads all of it, and some failures only a change there, or an update, ends.
+ */
 const RETRY_MS = 60_000;
+const RETRY_MAX_MS = 60 * 60_000;
 const FETCH_MS = 60_000;
 const RUNNING = new Set(['running', 'stopping']);
 
@@ -67,9 +71,18 @@ export function bornWaits(workspaceId: string, chats: HandoffChat[]): string | n
   return chats.every((c) => c.archived || here(c.chatId)) ? null : 'a chat started there is not on this Mac yet';
 }
 
-export function bornReturns(deps: { offer: (job: HandbackJob) => Promise<void>; recover?: () => Promise<void>; returnAfterMs?: number }) {
+export function bornReturns(deps: {
+  offer: (job: HandbackJob) => Promise<void>;
+  recover?: () => Promise<void>;
+  /** A try that ended before `offer`, said as one that ended in it (lead/mac-handback.ts). */
+  failed?: (job: HandbackJob, why: string) => void;
+  returnAfterMs?: number;
+  now?: () => number;
+}) {
   let heardSince: number | null = null;
-  const tried = new Map<string, number>();
+  const tried = new Map<string, { at: number; wait: number; turns: string }>();
+  const trying = new Set<string>();
+  const now = deps.now ?? Date.now;
   return async (client: CloudClient): Promise<void> => {
     // One the host had accepted when this Mac stopped: it needs no links and no connection. Not awaited, as below.
     void deps.recover?.();
@@ -80,14 +93,36 @@ export function bornReturns(deps: { offer: (job: HandbackJob) => Promise<void>; 
     for (const row of Object.values(client.state.rows ?? {})) {
       if (!row.forMac || (row.kind && row.kind !== 'orchestration') || row.lifecycle !== 'live' || row.upgrade) continue;
       const own = links.filter(([, link]) => link.workspaceId === row.workspaceId);
-      if (!ready(row, own) || Date.now() - (tried.get(row.workspaceId) ?? 0) < RETRY_MS) continue;
-      tried.set(row.workspaceId, Date.now());
+      // A new turn or chat there may be what ends the failure, so that one is tried at once.
+      const turns = Object.entries(row.chats).map(([id, c]) => `${id}:${c.turn?.turnId}:${c.turn?.state}`).join();
+      const prior = tried.get(row.workspaceId);
+      const same = prior?.turns === turns;
+      if (trying.has(row.workspaceId) || !ready(row, own) || (same && now() - prior.at < prior.wait)) continue;
+      const wait = same ? Math.min(prior.wait * 2, RETRY_MAX_MS) : RETRY_MS;
+      trying.add(row.workspaceId);
+      // Counted from its end, and only then: a slow try does not use up the waits that follow it.
+      const over = () => {
+        trying.delete(row.workspaceId);
+        tried.set(row.workspaceId, { at: now(), turns, wait });
+      };
       const [threadId] = own.find(([id]) => !archived(id))!;
+      const jobFor = (path: string): HandbackJob => ({ path, workspaceId: row.workspaceId, epoch: 0, kept: false, since: null, born: true, ...(row.kind ? { chatOnly: true as const } : {}) });
       // The folder the files come into. Not made: tried again later.
-      if (!row.kind && !(await buildCloudWorktree(threadId).then(() => true, () => false))) continue;
+      if (!row.kind) {
+        try {
+          await buildCloudWorktree(threadId);
+        } catch (err) {
+          const path = readThread(threadId)?.worktreePath;
+          const why = (err instanceof Error ? err.message : String(err)).trim().split('\n')[0]!.slice(0, 200);
+          if (path) deps.failed?.(jobFor(path), `this Mac could not make its worktree: ${why}`);
+          over();
+          continue;
+        }
+      }
       const thread = readThread(threadId);
       // Not awaited: a sleeping workspace takes minutes to wake, and the chats are kept up to date meanwhile.
-      if (thread) void deps.offer({ path: thread.worktreePath, workspaceId: row.workspaceId, epoch: 0, kept: false, since: null, born: true, ...(row.kind ? { chatOnly: true as const } : {}) });
+      if (thread) void deps.offer(jobFor(thread.worktreePath)).finally(over);
+      else over();
     }
   };
 }
