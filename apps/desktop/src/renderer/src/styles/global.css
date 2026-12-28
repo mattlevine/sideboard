@@ -7346,7 +7346,8 @@ button.chat-earlier-toggle:hover {
 .cloud-lead-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  /* Two buttons that wrap stay together, rather than drifting to opposite ends. */
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
   margin: 0 12px 8px;
@@ -7355,6 +7356,10 @@ button.chat-earlier-toggle:hover {
   border: 1px solid var(--border);
   background: var(--wash-1);
   font-size: var(--text-sm);
+}
+
+.cloud-lead-bar > span {
+  flex: 1 1 24em;
 }
 
 .plan-ready-bar {

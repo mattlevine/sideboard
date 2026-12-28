@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { pidStartedAt } from '../../orchestrator/agent-pid.js';
-import { CUT_OFF_NOTE_PREFIX } from '../../threads/injected-notices.js';
 import type { OrchestratorEvent, Thread } from '../../types/thread.js';
 import { chatsIn, claimOf, isMacOnlyTool, readyForAsk, servedByThisMac, type Claim } from './eligibility.js';
 import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
 import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
 import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
 import { LeadNotes, leadViews } from './lead-views.js';
+import { cutOffTurns } from './cut-off.js';
 import { liftFence } from './lift-fence.js';
 import { PausedResume } from './paused-resume.js';
 import { Reach } from './reach.js';
@@ -311,8 +311,13 @@ export class MacLead {
     return this.deps.handback?.offer({ path, workspaceId: entry!.id, epoch: row.epoch, kept: entry!.state === 'kept', since: entry!.since ?? null, cut: entry!.threads ?? [], ...(now ? { now } : {}) });
   }
 
-  /** "Move here now": the cloud's turns are stopped, and the work comes back without waiting. */
+  /** "Stop cloud and bring it back": the cloud's turns are stopped, and the work comes back without waiting. */
   async takeBack(path: string): Promise<void> {
+    const entry = readFence(this.deps.dir()).workspaces[fenceKey(path)];
+    // Nothing heard since launch (a restart while offline): ask now, and say so rather than do nothing.
+    const unheard = () => entry?.state === 'cloud' && !this.rows.has(entry.id);
+    if (unheard()) await this.beat();
+    if (unheard()) return this.deps.handback?.unreached(path);
     await this.bringBack(path, true);
   }
 
@@ -322,14 +327,7 @@ export class MacLead {
 
   /** End this Mac's turns in a checkout, saying why in each chat. */
   private cutOff(path: string, why: string): string[] {
-    const cut: string[] = [];
-    for (const t of this.running(path)) {
-      if (!this.deps.turns.own(t)) continue;
-      this.deps.turns.stop(t.id);
-      this.deps.turns.note(t.id, `${CUT_OFF_NOTE_PREFIX} at ${new Date(this.now().wall).toISOString()}: ${why}. A command it was running may or may not have finished; check before repeating anything that pushes, merges, sends or deploys.`);
-      cut.push(t.id);
-    }
-    return cut;
+    return cutOffTurns(this.deps.turns, this.running(path), why, this.now().wall);
   }
 
   private cloudLeads(key: string, path: string, row: LeadRow, entry: FenceEntry | undefined): void {
@@ -340,8 +338,9 @@ export class MacLead {
     this.starting.delete(key);
     if (entry?.state !== 'cloud') {
       this.acked.delete(key);
-      // Held first, so nothing starts between the stop and the record.
-      updateFence((file) => void (file.workspaces[key] = { id: row.id, state: 'cloud', epoch: row.epoch, path, roots: [], since: this.now().wall }), this.deps.dir());
+      // Held first, so nothing starts between the stop and the record. `since`: when it took over, not when heard.
+      const since = Math.min(row.since ?? Infinity, this.now().wall);
+      updateFence((file) => void (file.workspaces[key] = { id: row.id, state: 'cloud', epoch: row.epoch, path, roots: [], since }), this.deps.dir());
       const threads = this.cutOff(path, 'your cloud took over while this Mac was out of reach');
       this.watchdog?.send({ t: 'release', key });
       updateFence((file) => void (file.workspaces[key] && (file.workspaces[key]!.threads = threads)), this.deps.dir());
@@ -471,7 +470,7 @@ export class MacLead {
     if (held === 'paused' || held === 'unconfirmed') this.keep(path);
   }
 
-  /** The person's choice on a cut-off Mac (§25.3, "Keep working here"). */
+  /** The person's choice to go on here without the cloud's work (§25.3, "Continue without cloud work"). */
   keep(path: string): boolean {
     const key = fenceKey(path);
     const entry = readFence(this.deps.dir()).workspaces[key];

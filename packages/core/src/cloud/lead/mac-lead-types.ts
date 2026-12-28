@@ -12,8 +12,8 @@ import type { LeadCommand, LeadRow, LeadTimes } from './wire.js';
 export type LeadTurns = {
   /** The chat's turn runs in this process. */
   own: (thread: Thread) => boolean;
-  /** End the turn, keeping the queue. */
-  stop: (threadId: string) => void;
+  /** End the turn, keeping the queue. `why` is recorded on the chat: the person did not stop it. */
+  stop: (threadId: string, why: string) => void;
   note: (threadId: string, text: string) => void;
   /** Queues that were held may start. */
   adopt: () => void;
@@ -52,6 +52,8 @@ export type LeadView = {
   state: 'paused' | 'cloud' | 'unconfirmed' | 'kept' | 'returned' | 'uncovered';
   /** When the cloud continues a paused turn, or took over. This Mac's clock. */
   at: number | null;
+  /** Started in the cloud, so never taken over: `note` says why it has not come to this Mac. */
+  born?: boolean;
   /** Why the cloud is not continuing it, or would not. */
   why?: string;
   /** `why` is what stopped a takeover that was tried. */

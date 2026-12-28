@@ -5,13 +5,14 @@ import type { AuditFn } from '../../mirror/refusal-audit.js';
 import { listThreads, readThread } from '../../store/thread-store.js';
 import type { Thread } from '../../types/thread.js';
 import type { HandbackPackage } from '../handoff-wire.js';
-import type { HandbackCommand } from '../handback-wire.js';
+import { STILL_STARTING, STILL_WORKING, type HandbackCommand } from '../handback-wire.js';
 import { fenceKey, leadDir } from './fence-file.js';
 import { syncThreadBranchFromGit } from '../../threads/sync-branch.js';
 import { cloudLinks } from '../cloud-led.js';
 import { alignToClone, bornWaits, mirrorIdFor, releaseBornChats } from '../born-return.js';
 import { wakeReturnedChat } from '../lead-wake.js';
 import { chatsIn } from './eligibility.js';
+import { cardFor, withEnv, withNote, withoutEnv } from './returned-card.js';
 import { applyReturnedChats, queueReturned, unparkCut } from './handback-chats.js';
 import { dropEnv, releaseEnv, stageEnv } from './handback-env.js';
 import { applyReturnedFiles, readApplied, type ReturnedFiles } from './handback-files.js';
@@ -97,6 +98,10 @@ export class MacHandback {
   private readonly running = new Map<string, Promise<void>>();
   private readonly settling = new Map<string, Promise<void>>();
   private readonly waiting = new Map<string, string>();
+  /** The cloud's last word was that it is still at the work: nothing failed. */
+  private readonly going = new Set<string>();
+  /** Why a Stop the person asked for did not happen: it stays said until the work comes. */
+  private readonly unstopped = new Map<string, string>();
   private seq = 0;
   /** Cloud-made returns whose tries end without the work: they have no lease to show the reason on (lead-views.ts). */
   private readonly stalled = new Map<string, { path: string; workspaceId: string; why: string; tries: number }>();
@@ -132,10 +137,23 @@ export class MacHandback {
     return this.waiting.get(fenceKey(path));
   }
 
-  /** The last try ended without the work, and nothing is trying now: the person may keep working here instead. */
+  /** The cloud is still working on it, so it has not come back: it will when done. */
+  working(path: string): boolean {
+    return this.going.has(fenceKey(path));
+  }
+
+  /** The last try failed, and nothing is trying now (or a Stop did, whatever is tried since): the person may keep working here instead. */
   stuck(path: string): boolean {
     const key = fenceKey(path);
-    return !this.running.has(key) && this.waiting.has(key) && !this.cards()[key]?.pending;
+    const settled = !this.running.has(key) || this.unstopped.has(key);
+    return settled && this.waiting.has(key) && !this.going.has(key) && !this.cards()[key]?.pending;
+  }
+
+  /** A Stop that could not even be asked: nothing has been heard from the cloud since this app launched. */
+  unreached(path: string): void {
+    this.waiting.set(fenceKey(path), 'this Mac can’t reach your cloud');
+    this.going.delete(fenceKey(path));
+    this.io.changed();
   }
 
   /** A try of a cloud-made return that ended before it was offered (born-return.ts). */
@@ -172,6 +190,7 @@ export class MacHandback {
     const key = keyOf(job);
     const prior = this.running.get(key);
     if (prior) return prior;
+    if (job.now) this.unstopped.delete(key);
     const card = this.cards()[key];
     // It waits for the person: fetching it again would change nothing.
     if (card?.pending && card.epoch === job.epoch && !job.now && !job.allowHeld) return Promise.resolve();
@@ -183,7 +202,12 @@ export class MacHandback {
         if (earlier && (earlier.accepted || (!earlier.born && earlier.epoch !== job.epoch))) await this.finish(key);
         await this.take(key, job);
       })
-      .catch((err: unknown) => void this.waiting.set(key, err instanceof Error ? err.message : String(err)))
+      .catch((err: unknown) => {
+        const why = err instanceof Error ? err.message : String(err);
+        this.going.delete(key);
+        this.waiting.set(key, why);
+        if (job.now) this.unstopped.set(key, why);
+      })
       .finally(() => {
         this.running.delete(key);
         if (job.born) this.tally(key, job);
@@ -208,8 +232,24 @@ export class MacHandback {
     if (got.state === 'gone') return 'gone';
     // The host still has it to give, so it recorded no earlier word of ours: cloud pages write the chats again.
     if (job.born && (got.state === 'waiting' || got.state === 'ready')) this.unask(key);
-    if (got.state === 'waiting') this.waiting.set(key, String(got.why));
+    if (got.state === 'waiting') {
+      const why = String(got.why);
+      const busy = why === STILL_WORKING || why === STILL_STARTING;
+      // Asked to stop and not done: that try failed, and a later "still working" does not undo it.
+      // Once the person goes on without the cloud (`kept`), that it is still working is news again.
+      if (job.now) this.unstopped.set(key, why);
+      const failed = job.kept ? undefined : this.unstopped.get(key);
+      this.waiting.set(key, busy ? (failed ?? why) : why);
+      if (busy && failed === undefined) this.going.add(key);
+      else this.going.delete(key);
+    }
     if (got.state !== 'ready') return null;
+    // The cloud is giving it back: whatever was said about waiting is over.
+    const quiet = this.going.delete(key);
+    if (this.unstopped.delete(key) || quiet) {
+      this.waiting.set(key, 'bringing the work back');
+      this.io.changed();
+    }
     const name = String(got.package);
     let text = '';
     for (let part = 0; part < Number(got.parts); part++) {
@@ -228,8 +268,12 @@ export class MacHandback {
   }
 
   private async take(key: string, job: HandbackJob): Promise<void> {
-    this.waiting.set(key, 'bringing the work back');
-    this.io.changed();
+    // Asking again while the cloud works, or after a Stop that failed, changes nothing on screen.
+    if (job.now || (!this.going.has(key) && !this.unstopped.has(key))) {
+      this.going.delete(key);
+      this.waiting.set(key, 'bringing the work back');
+      this.io.changed();
+    }
     const fetched = await this.fetch(job);
     // The cloud no longer leads it: the last attempt's word did arrive, and its answer did not.
     if (fetched === 'gone') return this.finish(key);
@@ -315,6 +359,8 @@ export class MacHandback {
     const record = readReturns<ReturnedCard>(this.io.dir())[key];
     this.waiting.delete(key);
     this.stalled.delete(key);
+    this.going.delete(key);
+    this.unstopped.delete(key);
     if (!record) return;
     if (record.born) {
       // Said first: once the links go, this record is all that says what is left to do (`recover`).
@@ -362,6 +408,8 @@ export class MacHandback {
     const under = this.settling.get(key);
     if (under) return under;
     const trying = this.running.get(key);
+    // This Mac leads again: what a Stop of the last takeover came to says nothing about a next one.
+    if (!trying) this.unstopped.delete(key);
     const record = readReturns(this.io.dir())[key];
     // A cloud-created workspace has no lease: that this Mac leads the checkout says nothing about it.
     if (record?.born || (!record && !trying)) return null;
@@ -424,37 +472,4 @@ export class MacHandback {
     this.card(key, null);
     this.io.changed();
   }
-}
-
-const ENV_NOTE = 'Your cloud changed these env files. Release writes them here and keeps the lines that never left this Mac.';
-
-/** The card with the held env files on it. */
-function withEnv(card: ReturnedCard | null, base: Pick<ReturnedCard, 'path' | 'workspaceId' | 'epoch' | 'kept' | 'since'>, env: string[]): ReturnedCard | null {
-  if (env.length === 0) return card;
-  if (!card) return { ...base, note: ENV_NOTE, paths: env, release: true, pending: false, env };
-  return { ...card, note: `${card.note} It also changed env files; Release writes those here.`, paths: [...card.paths, ...env], release: true, env, files: { note: card.note, release: card.release } };
-}
-
-/** A card, or a new one, that also says this. */
-function withNote(card: ReturnedCard | null, base: Pick<ReturnedCard, 'path' | 'workspaceId' | 'epoch' | 'kept' | 'since'>, note: string): ReturnedCard {
-  return card ? { ...card, note: `${card.note} ${note}` } : { ...base, note, paths: [], release: false, pending: false };
-}
-
-/** Once the env files are written: what is left to look at. `left`: env files still held, to try again. */
-function withoutEnv({ env, files, ...card }: ReturnedCard, said: string, left: string[]): ReturnedCard | null {
-  const paths = card.paths.filter((p) => !env?.includes(p) || left.includes(p));
-  const note = [files?.note, said].filter(Boolean).join(' ');
-  if (left.length) return { ...card, paths, release: true, note, env: left, ...(files ? { files } : {}) };
-  return note ? { ...card, paths, release: files?.release === true, note } : null;
-}
-
-function cardFor(base: Pick<ReturnedCard, 'path' | 'workspaceId' | 'epoch' | 'kept' | 'since'>, files: Extract<ReturnedFiles, { status: 'ok' | 'diverged' }>, lost?: string): ReturnedCard | null {
-  const card = (note: string, paths: string[] = [], release = false): ReturnedCard => ({ ...base, note, paths, release, pending: false });
-  if (lost) return card(`This Mac leads again, but ${lost}, so its work did not come back.`);
-  if (files.status === 'diverged') return card(`Both committed. Your cloud’s commits are on ${files.peerBranch}; what it had not committed stays in the cloud workspace.`);
-  // The Mac has the conflict markers with no merge in progress, so committing here would commit them.
-  if (files.gitState) return card('A merge or rebase stopped in your cloud. Finish it there: do not commit the conflict markers here.', files.held, files.held.length > 0);
-  if (files.held.length) return card('Changed in your cloud and held back, because they run by themselves on this Mac.', files.held, true);
-  if (files.conflicts.length) return card('Both changed these. Yours stayed; your cloud’s versions are saved under .context/mirror/cloud/.', files.conflicts);
-  return null;
 }

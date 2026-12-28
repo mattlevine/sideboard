@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest';
+import { cloudLeadBanner, type CloudLeadView } from './cloud-lead-banner';
+
+const view = (more: Partial<CloudLeadView> & Pick<CloudLeadView, 'state'>): CloudLeadView => ({ path: '/w', at: null, ...more });
+
+describe('the cloud takeover banner', () => {
+  it('says the work comes back on its own while the cloud works, with one button', () => {
+    expect(cloudLeadBanner(view({ state: 'cloud' }))).toEqual({
+      text: 'Your cloud took this over. Nothing of it runs on this Mac. It comes back on its own when done.',
+      stopCloud: true,
+      continueHere: false,
+    });
+  });
+
+  it('offers to go on without the cloud’s work once bringing it back failed', () => {
+    expect(cloudLeadBanner(view({ state: 'cloud', stuck: true, note: 'your cloud workspace did not start' }))).toEqual({
+      text: 'Your cloud took this over. Nothing of it runs on this Mac. Bringing it back didn’t work: your cloud workspace did not start.',
+      stopCloud: true,
+      continueHere: true,
+    });
+  });
+
+  it('offers it while the cloud has the lead and has not started', () => {
+    expect(cloudLeadBanner(view({ state: 'paused', starting: true }))).toMatchObject({ stopCloud: false, continueHere: true });
+  });
+
+  it('offers no button while the cloud is only out of reach, and says how to go on', () => {
+    for (const more of [{ state: 'paused' }, { state: 'paused', why: 'no sign-in' }, { state: 'unconfirmed' }] as const) {
+      const banner = cloudLeadBanner(view(more));
+      expect(banner).toMatchObject({ stopCloud: false, continueHere: false });
+      expect(banner.text).toContain('If it stays out of reach, send a message to go on here.');
+    }
+    expect(cloudLeadBanner(view({ state: 'paused', starting: true })).text).not.toContain('send a message');
+  });
+
+  it('does not say a chat started in the cloud was taken over', () => {
+    const note = 'This was started in your cloud and has not come back to this Mac yet: no space left on device';
+    expect(cloudLeadBanner(view({ state: 'cloud', pending: true, born: true, note }))).toEqual({ text: `${note}.`, stopCloud: false, continueHere: false });
+  });
+
+  it('has neither once the work waits on a release, or is back', () => {
+    for (const more of [{ state: 'cloud', pending: true }, { state: 'returned' }, { state: 'kept' }, { state: 'uncovered', why: 'no sign-in' }] as const) {
+      expect(cloudLeadBanner(view(more))).toMatchObject({ stopCloud: false, continueHere: false });
+    }
+  });
+});
