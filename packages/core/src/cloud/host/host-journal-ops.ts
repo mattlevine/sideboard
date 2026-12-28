@@ -4,6 +4,7 @@ import { ASKS_FROM_ROWS, UNSENT_BESIDE_JOURNAL, WORDS_BESIDE_JOURNAL, type AppMe
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { cardTexts, carriesWords, forgetCardText, sealCard, withCardWords, wordless } from './host-card-text.js';
 import { type JournalEntry, pageItems, type Cursor } from './host-journal.js';
+import { pushOf } from './host-push.js';
 
 /**
  * Journal operations on the cloud host (docs/system/self-hosted-cloud.md
@@ -175,11 +176,13 @@ function saveCards(host: CloudHost, cards: Record<string, CardSpec>): void {
   writeFileSync(cardsPath(host), `${JSON.stringify(cards)}\n`, { mode: 0o600 });
 }
 
-/** Raise a card for this boot. Its words are sealed first: neither file below holds them. */
+/** Raise a card for this boot. Its words are sealed first: neither file below holds them. A new one also pushes. */
 export function raiseCard(host: CloudHost, card: CardSpec): void {
   const kept = sealCard(host, card);
-  saveCards(host, { ...openCards(host), [kept.askId]: kept });
+  const cards = openCards(host);
+  saveCards(host, { ...cards, [kept.askId]: kept });
   host.journal.append('ask', askBody(host, kept));
+  if (!(kept.askId in cards)) pushOf(host).card(kept.askId, kept.kind);
 }
 
 /** Resolve a card (answered, bound, or locked). The journal entry comes first: a receipt never claims an answer the journal lacks. */

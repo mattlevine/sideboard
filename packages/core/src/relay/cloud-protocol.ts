@@ -1,3 +1,5 @@
+import { canonicalJson, utf8 } from '../cloud/encoding.js';
+
 /**
  * Relay messages for cloud hosts (docs/system/self-hosted-cloud.md §5.1).
  * They share the phone socket path (`/remote`). The relay routes E2E frames
@@ -36,6 +38,34 @@ export type CloudHostRow = {
   createdAt: number;
 };
 
+/** `registered.features`: this relay sends a push when a cloud host asks. A host says nothing to one without it. */
+export const RELAY_FEATURE_CLOUD_PUSH = 'cloud-push';
+
+/**
+ * Why a cloud host wants its owner's phone: a notice of its own is in Needs
+ * you (`needs_you`), an agent or a visitor asks for an answer (`ask`), or the
+ * host restarted and waits in hold (`waiting`). `ask` reads the same on the
+ * phone and has its own limit, so asks cannot use up the notices' share. The
+ * relay writes the sentence; a host sends only the kind and an opaque id.
+ */
+export type CloudPushKind = 'needs_you' | 'ask' | 'waiting';
+
+/** A push id: random, so it says nothing about what it stands for. */
+export const CLOUD_PUSH_ID = /^[A-Za-z0-9_-]{22}$/;
+
+/**
+ * `sent`, `duplicate` (that id went already), `nobody` (no enrolled phone
+ * asks for alerts) are final. `limited` and `retry` are not.
+ */
+export type CloudPushResult = 'sent' | 'duplicate' | 'nobody' | 'limited' | 'retry';
+
+export type CloudPushRegistration = { deviceId: string; token: string; keyId: string; on: boolean };
+
+/** The bytes a phone signs with its enrolled key (`signLine(secret, LINE_PREFIX.push, …)`). */
+export function cloudPushSigningBytes({ deviceId, token, keyId, on }: CloudPushRegistration): Uint8Array {
+  return utf8(canonicalJson({ deviceId, token, keyId, on: on ? 'yes' : 'no' }));
+}
+
 /** Cloud host → relay */
 export type CloudHostMessage =
   | {
@@ -51,7 +81,8 @@ export type CloudHostMessage =
   | { type: 'cloud_close'; channel: string; reason: string }
   | { type: 'cloud_log_fetch' }
   | { type: 'cloud_log_append'; entries: unknown[] }
-  | { type: 'cloud_ledger_put'; ledger: string };
+  | { type: 'cloud_ledger_put'; ledger: string }
+  | { type: 'cloud_push'; kind: CloudPushKind; id: string };
 
 /** Client (Mac in its client role, or phone) → relay */
 export type CloudClientMessage =
@@ -70,13 +101,21 @@ export type CloudClientMessage =
    */
   | { type: 'cloud_evidence_challenge'; deviceId: string; credential: CloudEvidenceCredential }
   /** §19.1 R7, step 2, on the same connection: read a live or forgotten host's log and ledger copies, signed by an enrolled key. */
-  | { type: 'cloud_evidence'; deviceId: string; challenge: string; keyId: string; sig: string };
+  | { type: 'cloud_evidence'; deviceId: string; challenge: string; keyId: string; sig: string }
+  /**
+   * A phone asks for (or, `on: false`, stops) its cloud host's pushes. No
+   * attachment and no live host needed. `sig` proves the enrolled key; turning
+   * on also needs the account, as attaching does.
+   */
+  | ({ type: 'cloud_push_register'; sig: string; accountToken?: string; sessionTokens?: string[] } & CloudPushRegistration);
 
 export type CloudInboundMessage = CloudHostMessage | CloudClientMessage;
 
 /** Relay → cloud host or client */
 export type CloudRelayMessage =
-  | { type: 'registered'; deviceId: string; deviceLabel: string }
+  | { type: 'registered'; deviceId: string; deviceLabel: string; features?: string[] }
+  | { type: 'cloud_push_ack'; id: string; result: CloudPushResult }
+  | { type: 'cloud_push_registered'; deviceId: string; on: boolean }
   | { type: 'cloud_hosts'; hosts: CloudHostRow[] }
   | { type: 'cloud_attached'; deviceId: string; channel: string; online: boolean; ownerBound: boolean; identityKey: string }
   | { type: 'cloud_open'; channel: string }
@@ -189,6 +228,19 @@ export function parseCloudMessage(raw: string): CloudInboundMessage | 'invalid' 
       const lockId = str(parsed.lockId, 64);
       const deviceId = str(parsed.deviceId, 80);
       return lockId ? { type, lockId, ...(deviceId ? { deviceId } : {}), ...credentials(parsed) } : 'invalid';
+    }
+    case 'cloud_push': {
+      const id = str(parsed.id, 64);
+      const kind = parsed.kind;
+      return CLOUD_PUSH_ID.test(id) && (kind === 'needs_you' || kind === 'ask' || kind === 'waiting') ? { type, kind, id } : 'invalid';
+    }
+    case 'cloud_push_register': {
+      const deviceId = str(parsed.deviceId, 80);
+      const token = str(parsed.token, 200);
+      const keyId = str(parsed.keyId, 100);
+      const sig = str(parsed.sig, 200);
+      if (!deviceId || !keyId || !sig || typeof parsed.on !== 'boolean' || (parsed.on && !token)) return 'invalid';
+      return { type, deviceId, token, keyId, on: parsed.on, sig, ...credentials(parsed) };
     }
     case 'cloud_evidence_challenge': {
       const deviceId = str(parsed.deviceId, 80);

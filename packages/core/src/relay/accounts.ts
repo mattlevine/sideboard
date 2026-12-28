@@ -245,6 +245,8 @@ export class RelayAccountStore {
         this.db.prepare('DELETE FROM cloud_devices WHERE account_id = ?').run(id);
         this.db.prepare('DELETE FROM cloud_enrollments WHERE account_id = ?').run(id);
       }
+      // Cloud pushes (relay/cloud-push.ts) are keyed by a cloud device, so they go with it.
+      for (const t of ['cloud_push_tokens', 'cloud_push_sent']) if (has(t) && has('cloud_devices')) this.db.prepare(`DELETE FROM ${t} WHERE device_id NOT IN (SELECT device_id FROM cloud_devices)`).run();
       if (has('cloud_tombstones')) this.db.prepare('DELETE FROM cloud_tombstones WHERE account_id = ?').run(id);
       this.db.exec('COMMIT');
     } catch (err) {

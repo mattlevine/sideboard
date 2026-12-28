@@ -272,7 +272,7 @@ export default function App() {
   const pairingCodeRef = useRef<string | null>(null);
   const onMessageRef = useRef<(raw: string, sealed?: boolean) => void>(() => undefined);
   const linkRef = useRef<RelayLink | null>(null);
-  const pushHandlers = useRef({ openDesktop: (_deviceId: string) => undefined as void, openChat: (_chatId: string) => undefined as void });
+  const pushHandlers = useRef({ openDesktop: (_deviceId: string) => undefined as void, openChat: (_chatId: string) => undefined as void, openCloud: () => undefined as void });
   desktopsRef.current = desktops;
   activeIdRef.current = activeId;
   activeChatIdRef.current = activeChatId;
@@ -304,7 +304,7 @@ export default function App() {
     });
   }
   const link = linkRef.current;
-  const push = usePhonePush({ relayUrl: relay.url, desktops, send: (payload) => link.send(payload), onSent: () => { pushQuietUntil.current = Date.now() + 4000; }, handlers: pushHandlers });
+  const push = usePhonePush({ relayUrl: relay.url, loaded: screen !== 'loading', desktops, send: (payload) => link.send(payload), onSent: () => { pushQuietUntil.current = Date.now() + 4000; }, handlers: pushHandlers });
   const panes = usePhonePanes((payload) => link.send(phoneCommand(payload)), () => activeChatIdRef.current);
 
   /** Stop recording and throw it away: nothing is there to take the words. */
@@ -1003,6 +1003,7 @@ export default function App() {
 
   pushHandlers.current.openDesktop = (deviceId) => { const desktop = desktopsRef.current.find((row) => row.deviceId === deviceId); if (desktop) choose(desktop); };
   pushHandlers.current.openChat = openChat;
+  pushHandlers.current.openCloud = () => (screenRef.current === 'chat' || screenRef.current === 'history' ? showAgents() : undefined);
 
   function requestSources(repoPath: string, query?: string) {
     if (sourceQueryTimer.current) clearTimeout(sourceQueryTimer.current);

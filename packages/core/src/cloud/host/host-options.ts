@@ -29,6 +29,8 @@ export type CloudHostOptions = {
   /** F11 timings and the lease clock's interval (tests shorten both). */
   leadTimes?: import('../lead/wire.js').LeadTimes;
   leadTickMs?: number;
+  /** When a push is retried and a held host says it is waiting (host-push.ts; tests shorten them). */
+  pushTimes?: Partial<import('./host-push.js').PushTimes>;
   /** S4: where GitHub is and how long a merge waits (tests point at a fake). */
   github?: import('../github/proxy.js').GithubProxyOptions;
 };
