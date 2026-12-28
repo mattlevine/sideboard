@@ -109,6 +109,9 @@ async function takeSession(input: ReturnedChatsInput, thread: Thread, session: H
 function chatFor(input: ReturnedChatsInput, chat: HandoffChat): Thread | null {
   const prior = readThread(chat.chatId);
   if (prior) return prior;
+  // Of a workspace created in the cloud, each chat was taken on here as it appeared (`bornWaits`): one that is
+  // not here was archived there, or deleted here, and is not made again.
+  if (input.born) return null;
   const sibling = chatsIn(listThreads(), input.path)[0];
   if (!sibling || !/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId)) return null;
   const { title, sourceType, sourceRef, branchName, worktreePath, repoPath, agent, autonomy } = { ...sibling, title: chat.title.slice(0, 200) };

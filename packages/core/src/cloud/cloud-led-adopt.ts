@@ -94,8 +94,9 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
     // One whose work is on a Mac takes nothing more, so a chat of it deleted here is not made again.
     .filter((row) => row.lifecycle === 'live' && !row.returned && (row.repo || row.kind === 'orchestration'))
     // F11: a workspace the cloud took over runs chats this Mac has, under their own ids. They are not made again.
-    .filter((row) => !Object.keys(row.chats).some((chatId) => readThread(chatId)))
-    .flatMap((row) => chatsOf(row).filter((c) => !c.archived && !linked.has(`${row.workspaceId}/${c.chatId}`)).map((chat) => ({ row, chat })))
+    // One this Mac is to take back has its chats here under the cloud's ids, and one added there since is new.
+    .filter((row) => (row.forMac && !row.kept) || !Object.keys(row.chats).some((chatId) => readThread(chatId)))
+    .flatMap((row) => chatsOf(row).filter((c) => !c.archived && !linked.has(`${row.workspaceId}/${c.chatId}`) && !readThread(c.chatId)).map((chat) => ({ row, chat })))
     .filter(({ row, chat }) => Date.now() - (failed.get(`${row.workspaceId}/${chat.chatId}`) ?? 0) >= RETRY_MS);
   if (wanted.length === 0) return;
   const projects = wanted.some(({ row }) => !row.kind) ? await deps.projects() : [];

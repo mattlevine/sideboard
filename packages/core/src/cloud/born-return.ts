@@ -9,7 +9,7 @@ import { agentMayRead, chatStartedBy } from './asked-by.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { cloudLinks, unlinkCloudChat, type CloudLink } from './cloud-led.js';
 import { buildCloudWorktree } from './cloud-led-worktree.js';
-import type { ClonedAt } from './handoff-wire.js';
+import type { ClonedAt, HandoffChat } from './handoff-wire.js';
 import { chatsIn } from './lead/eligibility.js';
 import type { HandbackJob } from './lead/mac-handback.js';
 import type { CloudRow } from './workspace-rows.js';
@@ -39,6 +39,8 @@ function ready(row: CloudRow, own: [string, CloudLink][]): boolean {
   if (!chats.every((c) => agentMayRead(chatStartedBy(row.startedBy, c.startedBy)))) return false;
   // Already given back, and this Mac did not hear the answer: the record finishes it.
   if (row.returned || row.kept) return true;
+  // A chat made there since the last look is taken on here first.
+  if (chats.some((c) => !c.archived && !own.some(([, link]) => link.chatId === c.chatId))) return false;
   // Not the row's queued count, which can keep a first message that already ran. The workspace answers busy
   // itself while a turn or a queued message is about to run, and what waits there comes back with the chat.
   if (chats.some((c) => RUNNING.has(c.turn?.state ?? ''))) return false;
@@ -49,10 +51,22 @@ function ready(row: CloudRow, own: [string, CloudLink][]): boolean {
   });
 }
 
-export function bornReturns(deps: { offer: (job: HandbackJob) => Promise<void>; returnAfterMs?: number }) {
+/**
+ * The package can hold a chat made there after this Mac last looked. Taking the
+ * rest would leave it behind for good, so nothing is taken until it is here too.
+ */
+export function bornWaits(workspaceId: string, chats: HandoffChat[]): string | null {
+  const links = cloudLinks();
+  const here = (chatId: string) => links[chatId]?.workspaceId === workspaceId;
+  return chats.every((c) => c.archived || here(c.chatId)) ? null : 'a chat started there is not on this Mac yet';
+}
+
+export function bornReturns(deps: { offer: (job: HandbackJob) => Promise<void>; recover?: () => Promise<void>; returnAfterMs?: number }) {
   let heardSince: number | null = null;
   const tried = new Map<string, number>();
   return async (client: CloudClient): Promise<void> => {
+    // One the host had accepted when this Mac stopped: it needs no links and no connection. Not awaited, as below.
+    void deps.recover?.();
     if (!client.role || client.hold || !client.isOpen() || !client.hostOnline) return void (heardSince = null);
     heardSince ??= Date.now();
     if (Date.now() - heardSince < (deps.returnAfterMs ?? RETURN_AFTER_MS)) return;

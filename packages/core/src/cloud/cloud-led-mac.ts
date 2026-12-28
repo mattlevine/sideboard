@@ -70,7 +70,9 @@ export function macCloudLed(deps: {
       from = older.page.from;
     }
     const latest = readThread(threadId);
-    if (!latest) return false;
+    // Given back to this Mac (born-return.ts) while the pages were read: the record is no longer the cloud's to write.
+    const still = cloudLink(threadId);
+    if (!latest || still?.workspaceId !== link.workspaceId || still.chatId !== link.chatId) return false;
     const plan = rowChat(client, link)?.planMode;
     if (typeof plan === 'boolean' && plan !== link.plan) {
       patchCloudLink(threadId, { plan });

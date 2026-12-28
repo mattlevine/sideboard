@@ -271,6 +271,8 @@ export function phoneCloudOrchestration(input: {
 export function phoneLeadRef(ref: PhoneChatRef, view: { mirror: { rows: MirrorRow[] }; workspaces: PhoneCloudWorkspace[]; places: Record<string, PhoneCloudPlace> }): PhoneChatRef {
   const row = view.mirror.rows.find((r) => r.chats.some((c) => c.chatId === ref.chatId));
   // A copy kept to finish what stopped there is its own place: what is opened in it stays in it.
+  // Its work went back to the Mac, and the host has no copy of this chat (an orchestration chat has none).
+  if (!row && ref.kind === 'cloud' && view.places[ref.workspaceId]?.returned) return { kind: 'mac', chatId: ref.chatId, title: ref.title, moved: true };
   if (!row || (ref.kind === 'cloud' && view.places[ref.workspaceId]?.kept)) return ref;
   if (row.leader === 'cloud') {
     // Only the workspace that leads it, never an older copy that also has the chat.

@@ -18,6 +18,8 @@ export type ReturnRecord<Card> = {
   workspaceId: string;
   /** A workspace created in the cloud: its chats stop being cloud chats once the host has its word. */
   born?: true;
+  /** With `born`: the host has given it up, so it is finished from this record alone. */
+  accepted?: true;
   /** The takeover's number: a record for another one is finished before this one starts. */
   epoch: number;
   /** The cloud's snapshot already in this checkout: a retry merges from it, never from where the cloud started. */
