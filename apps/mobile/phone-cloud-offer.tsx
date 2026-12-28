@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { AppState, Pressable, Text, View } from 'react-native';
 import { cancelCloudEnroll, dismissCloudOffer, onPhoneCloudChange, pendingCloudEnrollCommand, phoneCloudView, refreshPhoneCloud, requestCloudEnroll, type PhoneCloudRow, type PhoneCloudView } from './phone-cloud';
 import { PhoneCloudAsks } from './phone-cloud-asks-view';
-import { PhoneCloudNew } from './phone-cloud-new-view';
 import { phoneCloudOffer } from './phone-cloud-view';
 import { styles } from './styles';
 
@@ -87,7 +86,6 @@ export function PhoneCloudHome({ relayUrl, sessionTokens, onSend, onOpen }: { re
         </View>
       ) : null}
       <PhoneCloudAsks relayUrl={relayUrl} sessionTokens={sessionTokens} {...(onOpen ? { onOpen } : {})} />
-      <PhoneCloudNew relayUrl={relayUrl} sessionTokens={sessionTokens} view={view} />
     </>
   );
 }

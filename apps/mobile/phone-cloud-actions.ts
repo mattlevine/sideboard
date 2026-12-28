@@ -133,8 +133,9 @@ export function phoneChatActions(session: {
   live(): CloudClient | null;
   mirror: PhoneMirrorCache;
   saved(): CloudClientState;
+  withdraw(opIds: string[]): void;
 }) {
-  const { hydrate, openSession, clientFor, live, mirror, saved } = session;
+  const { hydrate, openSession, clientFor, live, mirror, saved, withdraw } = session;
 
   /** The open session, or the client as saved, which keeps what is sent until it can go. */
   async function reach(relayUrl: string, sessionTokens: string[]): Promise<{ client: CloudClient; open: boolean }> {
@@ -148,7 +149,7 @@ export function phoneChatActions(session: {
     done.view === 'applied' || done.view === 'sent' ? { view: 'sent' } : done.view === 'queued' || done.view === 'sending' ? { view: 'queued' } : { view: 'refused', reason: done.reason ?? done.view };
 
   return {
-    ...phoneNewActions({ hydrate, openSession, clientFor, live, mirror }),
+    ...phoneNewActions({ hydrate, openSession, clientFor, live, mirror, withdraw }),
 
     /** Null when the chat is no longer there. Wakes nothing. Rejects when the host is not reachable. */
     async chatPage(relayUrl: string, sessionTokens: string[], ref: PhoneChatRef, before?: number): Promise<PhoneChatPage | null> {
