@@ -6,7 +6,7 @@ Inputs: the code as it is today, 30 days of this Mac's chat history (`sideboard 
 
 Revised 2026-12-14 against Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (2026-12-08): give agents the goal, the reason, and what done looks like; remove structure the model no longer needs; keep what enforces a boundary or what measurement shows helps.
 
-Updated 2026-12-28 with what merged on main through #781, and which of it v0.1.401 releases.
+Updated 2026-12-28 with what merged on main through #786, and which of it v0.1.401 releases.
 
 ## What Sideboard should be
 
@@ -26,7 +26,7 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 
 ## Where it is today
 
-**Released:** v0.1.401 (2026-12-27) is the latest Mac release. Of what merged after #753, it holds #751, #755, #756, #758–#763 and #765. **Merged, not released:** #764 and #767–#781. The release tag does not build the iOS app, so a phone change also needs an iOS build. An existing cloud host takes new code through `sideboard cloud upgrade` (#773), which is not released either.
+**Released:** v0.1.401 (2026-12-27) is the latest Mac release. Of what merged after #753, it holds #751, #755, #756, #758–#763 and #765. **Merged, not released:** #764, #767–#783 and #786. The release tag does not build the iOS app, so a phone change also needs an iOS build. An existing cloud host takes new code through `sideboard cloud upgrade` (#773), which is not released either.
 
 | Part | Today | Best in class elsewhere |
 |-|-|-|
@@ -146,7 +146,7 @@ Step 3 progress (first shown behind a preview switch, #626, 2026-12-16; the swit
 - Merged, not released: a workspace or orchestration chat the person creates while the Mac is off moves to the Mac when it is back (#779, #781).
 - Merged, not released: cloud commits carry the Mac's git name and email, after a takeover (#771) and in a new cloud workspace (#778).
 - Merged, not released: `sideboard cloud upgrade` moves an existing host to a new release (#773), and messages to the owner of an older host name it (#780).
-- Open: follow-ups to work returning to the Mac (#782), and clearer actions on the takeover banner (#783).
+- Merged, not released: a return to the Mac that keeps failing backs off and says why, and a chat stopped in the cloud arrives stopped (#782); while the cloud works, the takeover banner has one button, Stop cloud and bring it back (#783).
 
 Stop reaches a running cloud turn, in a Mac chat and on the phone. A Mac chat the cloud is not running still cannot be stopped from the phone with the Mac off. The cloud takes over a silent Mac's running work and hands it back when the Mac returns (F11). No passing lid-close test is recorded, and the return of work created in the cloud (#779, #781) has not been tried on a real Fly or Sprites machine.
 
@@ -160,7 +160,7 @@ Add outcomes to the cost already recorded: merged, reverted, sent back, pushback
 
 Each agent sees its real budget and a clock: what it has left for the task, the time elapsed, and whether to finish fast or use what it has. Hard caps stay as backstops.
 
-**Shipped (2026-12-23):** every agent turn starts with the time since the chat's first prompt and its recorded spend, and what is left under a plan cap when one is set (#673). Harness and model suggestion and routing are still open.
+**Shipped (2026-12-23):** every agent turn starts with the time since the chat's first prompt and its recorded spend, and what is left under a plan cap when one is set (#673). Review skips an agent that is at its usage limit, and says why (#786, merged, not released). Harness and model suggestion and routing are still open.
 
 **Done when** the lead agent picks a harness from this person's own data and says why, and every agent turn shows its budget and the time elapsed.
 
