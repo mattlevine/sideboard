@@ -50,6 +50,7 @@ export function cloudGuide(bundled: string | null): SetupGuide {
           'Deploy is human-only; agents cannot run it. Give the person this one line, filled in and checked, to paste into their own terminal:',
           `\`${BUNDLES} ${cli} cloud deploy --workspaces\``,
           'It takes several minutes, prints a code, waits for their approval on this Mac, and ends with "Deploy complete". If it stops first, read the error with them; the same line resumes.',
+          'A host that already exists keeps its code. To move it to a newer release, build both bundles at that tag and they run the same line with `cloud upgrade` in place of `cloud deploy --workspaces`.',
           'You cannot see their terminal: ask, and go on only once they say it printed "Deploy complete". Then run `<cli> cloud status` yourself.',
           'A running deploy holds a "host access" token, so revoke none before they have seen "Deploy complete". Then, for a leftover Sprites org token status flags, say which one, and only on their yes revoke it with `fly sprites api -o <fly-org> /v1/tokens/<id> -X DELETE` (`… /v1/tokens` lists them). Never revoke a token status does not flag, or the "flyctl" one your own `fly sprites` calls made.',
         ].join('\n'),
@@ -70,7 +71,7 @@ export function cloudGuide(bundled: string | null): SetupGuide {
         title: 'Copy chats to the cloud',
         how: [
           'Once the host is approved, offer this: their phone can then read this Mac’s chats with the Mac off, and the cloud can continue a turn when the Mac sleeps.',
-          'Say what goes: messages, tool output, session files, changed files and env files, secrets included. A project set to Keep on this Mac (Settings → Cloud) is never sent.',
+          'Say what goes: messages, tool output, session files, changed files and env files, secrets included; and, for every copied project (even one with no chats), the git name and email they commit with there. A project set to Keep on this Mac (Settings → Cloud) is never sent.',
           'When the person says yes, call set_setting with cloud.copyChats true; they confirm on the card. false stops it and deletes the copy.',
           'They can also do it themselves: Needs you asks "Your cloud can’t take over yet" → Start copying (also Settings → Cloud → Your chats in your cloud).',
         ].join('\n'),
@@ -82,7 +83,7 @@ export function cloudGuide(bundled: string | null): SetupGuide {
         id: 'workspace',
         title: 'Create a cloud workspace',
         how: [
-          'create_workspace with host "cloud", or the person picks New workspace → ⋯ → Where: Cloud. It starts from a pushed branch; a pull request starts from its head branch. Claude or Codex.',
+          'create_workspace with host "cloud", sourceType "branch" and a pushed branch as sourceRef (New workspace in the Mac app always creates on the Mac). A PR number is refused: for a pull request pass its head branch. One from a fork cannot start this way. It runs Claude, whatever agent you pass.',
           'Before any lid test, all three, or do not suggest closing the lid:',
           '1. Chat copying is on (the copy-chats step).',
           '2. Their phone is added: paired under Settings → Remote, then they open on it the Mac that deployed the host and tap Add this phone.',

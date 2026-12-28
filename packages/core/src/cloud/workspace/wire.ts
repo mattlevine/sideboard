@@ -2,6 +2,7 @@ import type { LogEntry } from '../revocation-log.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import type { Autonomy } from '../../types/thread.js';
 import type { EnvDelivery } from '../env-files/wire.js';
+import type { GitIdentity } from '../mirror-wire.js';
 import type { CloudHarnessId } from '../harnesses.js';
 
 /**
@@ -81,6 +82,17 @@ import type { CloudHarnessId } from '../harnesses.js';
  * them back on `handback`, which an older one would not answer.
  */
 export const STACK_PROTOCOL = 9;
+/** The first release that speaks it: `cloud upgrade` warns that older workspaces are turned away. Change both together. */
+export const STACK_PROTOCOL_SINCE = '0.1.400';
+/**
+ * What a workspace is when it is not a repository's: an orchestration chat (§26.6), with no
+ * checkout, no shell and no file tools. A workspace host says in `hello` that it knows this kind,
+ * and the cloud host releases nothing to one that does not: an older image would run it as a
+ * workspace. Not a protocol bump, so running workspaces are not turned away.
+ */
+export type WorkspaceKind = 'orchestration';
+/** What this image says it speaks, in its `hello`. */
+export const WORKSPACE_SPEAKS: { stackProtocol: number; features: WorkspaceKind[] } = { stackProtocol: STACK_PROTOCOL, features: ['orchestration'] };
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
 export const GITHUB_HOSTS = ['github.com', 'api.github.com'] as const;
 /**
@@ -157,6 +169,8 @@ export type WorkspaceBoot = {
   hostPort: number;
   /** Sprites (§21.6): the Connector gateway connections (`<provider>/<id>`) this project's launches may use, through `sbgw`. */
   gateway?: string[];
+  /** Absent: a repository's workspace. */
+  kind?: WorkspaceKind;
   stackProtocol: number;
   /** `command`: the image's test hook, which runs as Claude. */
   harness: CloudHarnessId | 'command';
@@ -187,6 +201,8 @@ export type WorkspaceToHost =
       workspaceId: string;
       stackProtocol: number;
       release: string;
+      /** The workspace kinds beyond a repository's that it runs. */
+      features?: WorkspaceKind[];
       /** `(wgen, lastSeq)` for the current generation and any earlier one not fully journaled. */
       generations: { wgen: string; lastSeq: number }[];
       /** What root found at `/work/.sideboard/taint` at this boot (§7). */
@@ -211,7 +227,8 @@ export type HostToWorkspace =
   /** F11: one part of a takeover's files and chats (handoff-wire.ts). The last is answered with a `reply` to `id`. */
   | { type: 'handoff'; id: string; takeover: string; part: number; parts: number; data: string }
   /** F11: the work going back to the Mac (handback.ts), answered with a `reply` to `id` (handback-wire.ts `HandbackAnswer`). */
-  | { type: 'handback'; id: string; step: 'build' | 'part' | 'done'; stop?: boolean; package?: string; part?: number }
+  /** `born`: it was created in the cloud for the Mac, so its commits are counted from its clone. */
+  | { type: 'handback'; id: string; step: 'build' | 'part' | 'done'; stop?: boolean; born?: boolean; package?: string; part?: number }
   | { type: 'op-status'; id: string; ops: { opId: string; owner: string }[] }
   /** Ask for events the host never journaled (it crashed between commit and journal). */
   | { type: 'replay'; wgen: string; afterSeq: number }
@@ -243,7 +260,7 @@ export const LEASE_RENEW_MS = 60_000;
 
 // ── Launch env (POST /v1/launch-env) ────────────────────────────────────────
 
-export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string };
+export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true };
 export type LaunchEnvResponse = {
   launchId: string;
   env: Record<string, string>;
@@ -266,6 +283,8 @@ export type LaunchEnvResponse = {
    * the Mac has none.
    */
   envFiles?: EnvDelivery;
+  /** A `clone` request: what the Mac commits with in this project (git-identity.ts), written by the clone. */
+  gitIdentity?: GitIdentity;
 };
 
 /** What a launch bearer resolves to. S3's broker reads this; it never reads the token itself. */

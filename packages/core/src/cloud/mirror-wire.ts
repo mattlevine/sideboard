@@ -42,7 +42,7 @@ export type MirrorWorkspace = {
  * A project the phone can start a new cloud chat in (C11): an opaque id (a hash
  * of its folder), its name and its GitHub repo. The folder itself does not go.
  */
-export type MirrorProject = { id: string; name: string; repo: string };
+export type MirrorProject = { id: string; name: string; repo: string; /** Mac to host only, for the clone of a new cloud workspace: the host leaves it out of what devices read. */ identity?: GitIdentity };
 
 /** A workspace as the host lists it. */
 export type MirrorRow = MirrorWorkspace & {
@@ -90,7 +90,9 @@ export type MirrorHave = {
 };
 
 /** `now`: the host's clock, which `syncedAt` is in. */
-export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean; now?: number; projects?: MirrorProject[] };
+export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean; now?: number; projects?: MirrorProject[];
+  /** §26.6: this host has workspaces and creates orchestration chats. On the first page only, as `projects` is. */
+  orchestration?: true };
 
 export type MirrorTranscript = {
   chatId: string;

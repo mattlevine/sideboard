@@ -44,6 +44,8 @@ function macOnline(host: CloudHost, state: State): boolean {
   return connected && host.now() - state.heard < MAC_ONLINE_MS;
 }
 
+export const ownerMacOnline = (host: CloudHost): boolean => macOnline(host, mirrorState(host));
+
 /** An error's kind, never its message: a parse error quotes what it was reading. */
 const kindOf = (err: unknown) => (err instanceof Error ? ((err as NodeJS.ErrnoException).code ?? err.name) : 'error');
 
@@ -61,7 +63,9 @@ export function handleMirrorOp(host: CloudHost, channel: string, row: HostSessio
           const target = leader === 'cloud' ? leadOf(host).record(w.id)?.target : undefined;
           return { ...w, leader, ...(why ? { why } : {}), ...(target ? { target } : {}) };
         });
-        host.reply(channel, { type: 'mirror-list-page', rid, ...page, rows, now: host.now() });
+        // §26.6, on the first page only: a host deployed without workspaces refuses every create.
+        const orchestration = page.projects && host.workspaceHooks ? { orchestration: true as const } : {};
+        host.reply(channel, { type: 'mirror-list-page', rid, ...page, ...orchestration, rows, now: host.now() });
       } else {
         const before = typeof message.before === 'number' ? message.before : undefined;
         host.reply(channel, { type: 'mirror-chat-page', rid, page: state.mirror.page(String(message.chatId ?? ''), before) });

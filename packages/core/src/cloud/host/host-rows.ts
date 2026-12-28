@@ -38,8 +38,13 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
     if (reg.repo) row.repo = reg.repo;
     if (reg.branch) row.branch = reg.branch;
     if (reg.harness) row.harness = reg.harness;
+    if (reg.kind) row.kind = reg.kind;
     if (reg.askedBy) row.startedBy = reg.askedBy;
     row.machine = reg.state;
+    if (reg.forMac) row.forMac = true;
+    else delete row.forMac;
+    if (reg.returned) row.returned = true;
+    else delete row.returned;
     if (reg.machineId) row.machineId = reg.machineId;
     if (reg.state === 'archived') row.lifecycle = 'archived';
     else if (reg.archiving && row.lifecycle === 'live') row.lifecycle = 'archiving';

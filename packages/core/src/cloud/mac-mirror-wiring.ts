@@ -18,7 +18,10 @@ import type { LeadView } from './lead/mac-lead-types.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { cloudLink } from './cloud-led.js';
+import { bornReturns } from './born-return.js';
+import { handedOver } from './lead/handback-record.js';
 import { macCloudLed } from './cloud-led-mac.js';
+import { readGitIdentity } from './git-identity.js';
 import { MacQueue } from './mac-queue.js';
 import { MacCloudRepo } from './mac-repo.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
@@ -70,6 +73,7 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
     threads: () => listThreads().filter((t) => !isRemovedWorkspace(t.repoPath) && !cloudLink(t.id)),
     repoSlug: (repoPath) => found.get(repoPath),
     projects: () => listWorkspaces().filter((w) => !isGlobalRepoPath(w.path) && !isRemovedWorkspace(w.path)).map((w) => w.path),
+    gitIdentity: readGitIdentity,
     projectName: (repoPath) => listWorkspaces().find((w) => sameWorkspacePath(w.path, repoPath))?.name ?? basename(repoPath),
     reachable: async (repoPaths, check) => {
       load();
@@ -178,8 +182,10 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
     },
   });
   let unwatch: (() => void) | null = null;
+  /** F11: who leads each mirrored workspace. */
+  const lead = macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), configHome: source.configHome, returned: (ids) => mirror.resend(ids), changed });
   /** C2: the chats the cloud runs that this Mac shows. */
-  const led = macCloudLed({ client, changed, limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
+  const led = macCloudLed({ client, changed, handedOver: (id, gone) => handedOver(dir(), id, gone), returns: bornReturns({ offer: (job) => lead.pickup(job), recover: () => lead.recover() }), limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
   return {
     queue,
     /** The approved host was never told yes or no about copying: without a yes the cloud can continue nothing. */
@@ -205,8 +211,7 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
       const missing = host() ? mirror.notCopied().filter((v) => !said.has(v.path)) : [];
       return [...views, ...missing.map(({ path, why }) => ({ path, state: 'uncovered' as const, at: null, why }))];
     },
-    /** F11: who leads each mirrored workspace. */
-    lead: macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), configHome: source.configHome, returned: (ids) => mirror.resend(ids), changed }),
+    lead,
     /** C5: notes a cloud agent left for this Mac, and Run setup again (mac-repo.ts). */
     repo: new MacCloudRepo({ dir, client, changed }),
     pass: () => {

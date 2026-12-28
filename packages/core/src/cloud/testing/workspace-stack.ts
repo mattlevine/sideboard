@@ -68,7 +68,7 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps & {
   ];
 
   /** `agent` runs the real command for that harness instead of the recorder; `spawner` sees what it would start. */
-  async function machine(opts: { project: string; harness?: HarnessCommand; agent?: CloudHarnessId; enabledHarnesses?: ReadonlySet<CloudHarnessId>; autonomy?: 'default' | 'full'; spawner?: AgentSpawner; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string; repo?: string; baseEnv?: Record<string, string>; githubTrustDir?: string; clone?: boolean; askHoldMs?: number; setupTimeoutMs?: number }): Promise<TestMachine> {
+  async function machine(opts: { project: string; harness?: HarnessCommand; agent?: CloudHarnessId; enabledHarnesses?: ReadonlySet<CloudHarnessId>; autonomy?: 'default' | 'full'; spawner?: AgentSpawner; marker?: 'present' | 'absent' | 'unreadable'; workspaceId?: string; machineId?: string; token?: string; repo?: string; kind?: 'orchestration'; baseEnv?: Record<string, string>; githubTrustDir?: string; clone?: boolean; askHoldMs?: number; setupTimeoutMs?: number }): Promise<TestMachine> {
     const workspaceId = opts.workspaceId ?? `ws_${randomBytes(6).toString('hex')}`;
     const machineId = opts.machineId ?? `m${randomBytes(6).toString('hex')}`;
     const minted = opts.token ? { token: opts.token, tokenHash: (await import('../host/launch-bearers.js')).machineTokenHash(opts.token) } : newMachineToken();
@@ -88,13 +88,15 @@ export async function startWorkspaces(stack: CloudStack, deps: WorkspaceDeps & {
       taintMarker: null,
       lastActivity: null,
       ...(opts.agent ? { harness: opts.agent } : {}),
+      ...(opts.kind ? { kind: opts.kind, repo: '', branch: '' } : {}),
     };
     if (!stack.host.machines.byWorkspace(workspaceId)) stack.host.machines.upsert(row);
     const dir = join(root, workspaceId);
-    mkdirSync(join(dir, 'checkout'), { recursive: true });
+    // An orchestration chat's machine has no checkout (§26.6): only the volume it would be in.
+    mkdirSync(opts.kind ? dir : join(dir, 'checkout'), { recursive: true });
     mkdirSync(join(dir, 'home'), { recursive: true });
     // No repo unless `clone`: these hosts start with an empty checkout and never clone.
-    const boot: WorkspaceBoot = { workspaceId, project: opts.project, repo: opts.clone ? (opts.repo ?? '') : '', branch: 'main', hostAddress: '127.0.0.1', hostPort: port, stackProtocol: STACK_PROTOCOL, harness: opts.agent ?? 'command', ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) };
+    const boot: WorkspaceBoot = { workspaceId, project: opts.project, repo: opts.clone ? (opts.repo ?? '') : '', branch: 'main', hostAddress: '127.0.0.1', hostPort: port, stackProtocol: STACK_PROTOCOL, harness: opts.agent ?? 'command', ...(opts.autonomy ? { autonomy: opts.autonomy } : {}), ...(opts.kind ? { kind: opts.kind, branch: '' } : {}) };
     const leases: string[] = [];
     const m: TestMachine = {
       workspaceId,

@@ -16,6 +16,7 @@ import {
 import { createAllowEmpty } from './account-defaults';
 import type { PickedFile } from './media';
 import { AgentKindIcon, agentKindLabel, MicIcon, type AcpHarness } from './agent-icons';
+import { AWAY_ORCHESTRATION_TEXT, PhoneAwayAgents, PhoneAwayBranch } from './phone-create-away-view';
 import { EmptyChat } from './empty-chat';
 import { AGENTS, EFFORTS, effortLabel, modelLabel } from './composer-choices';
 
@@ -84,6 +85,8 @@ export function ComposerDock(props: {
   allowEmpty?: boolean;
   /** False when the Mac picks the agent (a goal for the Lead keeps the Lead's own agent, model, and effort). */
   agentChips?: boolean;
+  /** Made with the Mac off: only what that takes (the agent, and Plan when on, to turn it off). */
+  away?: boolean;
 }) {
   const agentChips = props.agentChips !== false;
   const [menu, setMenu] = useState(false);
@@ -103,7 +106,9 @@ export function ComposerDock(props: {
         />
         <View style={styles.actions}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips}>
-            {agentChips ? (
+            {props.away ? (
+              agentChips ? <PhoneAwayAgents options={props.options} onChange={props.onChangeOptions} /> : null
+            ) : agentChips ? (
               <>
                 <Pressable
                   style={[styles.chip, { flexShrink: 1, maxWidth: 130 }]}
@@ -130,13 +135,15 @@ export function ComposerDock(props: {
                 </Pressable>
               </>
             ) : null}
-            <Pressable
-              style={[styles.chip, props.options.planMode && styles.chipOn]}
-              onPress={() => props.onChangeOptions({ ...props.options, planMode: !props.options.planMode })}
-            >
-              <Text style={styles.chipText}>Plan</Text>
-            </Pressable>
-            {agentChips && props.options.agent === 'cursor' ? (
+            {props.away && !props.options.planMode ? null : (
+              <Pressable
+                style={[styles.chip, props.options.planMode && styles.chipOn]}
+                onPress={() => props.onChangeOptions({ ...props.options, planMode: !props.options.planMode })}
+              >
+                <Text style={styles.chipText}>Plan</Text>
+              </Pressable>
+            )}
+            {!props.away && agentChips && props.options.agent === 'cursor' ? (
               <Pressable
                 style={[styles.chip, props.options.fast && styles.chipOn]}
                 onPress={() => props.onChangeOptions({ ...props.options, fast: !props.options.fast })}
@@ -145,12 +152,16 @@ export function ComposerDock(props: {
               </Pressable>
             ) : null}
           </ScrollView>
-          <Pressable style={[styles.round, props.listening && styles.roundOn]} onPress={props.onMic} accessibilityRole="button" accessibilityLabel={props.listening ? 'Stop dictation' : 'Dictate'}>
-            {props.listening ? <Text style={styles.roundText}>●</Text> : <MicIcon />}
-          </Pressable>
-          <Pressable style={styles.round} onPress={() => setMenu((open) => !open)}>
-            <Text style={styles.roundText}>+</Text>
-          </Pressable>
+          {props.away ? null : (
+            <>
+              <Pressable style={[styles.round, props.listening && styles.roundOn]} onPress={props.onMic} accessibilityRole="button" accessibilityLabel={props.listening ? 'Stop dictation' : 'Dictate'}>
+                {props.listening ? <Text style={styles.roundText}>●</Text> : <MicIcon />}
+              </Pressable>
+              <Pressable style={styles.round} onPress={() => setMenu((open) => !open)}>
+                <Text style={styles.roundText}>+</Text>
+              </Pressable>
+            </>
+          )}
           <Pressable style={[styles.send, !canSend && styles.sendOff]} onPress={props.onSend} disabled={!canSend}>
             <Text style={styles.sendText}>↑</Text>
           </Pressable>
@@ -306,7 +317,7 @@ function AgentSheet(props: {
 
 export type CreateMode =
   | { kind: 'orchestration' }
-  | { kind: 'project'; repoPath: string; name: string }
+  | { kind: 'project'; repoPath: string; projectId?: string; name: string }
   | { kind: 'worktree'; chatId: string; label: string };
 
 export type CreateSelection =
@@ -385,6 +396,10 @@ export function CreateChatSheet(props: {
   onRemoveLink: (ref: string) => void;
   options: ComposerOptions;
   onChangeOptions: (next: ComposerOptions) => void;
+  /** The Mac is off (phone-create-away.ts): PRs, issues, Cowboy, dictation and attachments need it. */
+  away?: boolean;
+  /** Why Start cannot go. */
+  notice?: string | null;
 }) {
   const [tab, setTab] = useState<'prs' | 'branches' | 'issues'>('prs');
   const [selection, setSelection] = useState<CreateSelection>({ kind: 'default' });
@@ -393,7 +408,7 @@ export function CreateChatSheet(props: {
   const project = props.mode.kind === 'project';
   const title =
     props.mode.kind === 'orchestration'
-      ? 'Ask the Lead'
+      ? props.away ? 'New orchestration' : 'Ask the Lead'
       : props.mode.kind === 'project'
         ? props.mode.name
         : 'Add agent';
@@ -417,7 +432,9 @@ export function CreateChatSheet(props: {
           <Text style={styles.createTitle} numberOfLines={1}>{title}</Text>
           <View style={styles.headGap} />
         </View>
-        {project ? (
+        {project && props.away ? (
+          <PhoneAwayBranch selection={selection} cowboy={cowboy} onSelect={setSelection} />
+        ) : project ? (
           <View style={styles.sourceBlock}>
             <View style={styles.sourceHead}>
               <Text style={styles.selected} numberOfLines={1}>{selectedLabel}</Text>
@@ -491,13 +508,15 @@ export function CreateChatSheet(props: {
           </View>
         ) : (
           <View style={styles.sourceBlock}>
-            <Text style={styles.banner}>Your Lead takes it from here: it opens workspaces, answers its agents, and comes back with what needs you.</Text>
+            <Text style={styles.banner}>{props.away ? AWAY_ORCHESTRATION_TEXT : 'Your Lead takes it from here: it opens workspaces, answers its agents, and comes back with what needs you.'}</Text>
           </View>
         )}
+        {props.notice ? <Text style={[styles.warn, { paddingHorizontal: 20 }]}>{props.notice}</Text> : null}
         <ComposerDock
+          away={props.away}
           draft={props.draft}
           placeholder={
-            props.mode.kind === 'orchestration'
+            props.mode.kind === 'orchestration' && !props.away
               ? 'What should the Lead take on?'
               : props.mode.kind === 'worktree'
                 ? 'Ask to make changes, @mention files, run /commands'
@@ -505,7 +524,7 @@ export function CreateChatSheet(props: {
                   ? 'Optional — leave blank to resolve the issue'
                   : 'What do you want to work on?'
           }
-          allowEmpty={createAllowEmpty(props.mode.kind, selection.kind)}
+          allowEmpty={!props.away && createAllowEmpty(props.mode.kind, selection.kind)}
           onChangeDraft={props.onChangeDraft}
           onSend={() =>
             props.onSubmit({

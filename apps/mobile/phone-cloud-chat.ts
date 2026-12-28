@@ -13,7 +13,8 @@ import { latestPendingPlanQuestions, type PendingPlanQuestions } from '../../pac
  */
 
 /** A chat the Mac leads (read from the host's copy), or one in a cloud workspace. */
-export type PhoneChatRef = { chatId: string; title: string } & ({ kind: 'mac' } | { kind: 'cloud'; workspaceId: string });
+/** `moved`: it was open on a cloud copy whose work went back to the Mac, so the host may hold no copy of it. */
+export type PhoneChatRef = { chatId: string; title: string } & ({ kind: 'mac'; moved?: true } | { kind: 'cloud'; workspaceId: string });
 
 /**
  * The phone's own copy of a send, kept until the chat shows it or the person
@@ -162,6 +163,6 @@ const RESEND_AFTER_MS = 60_000;
 /** Judged by the oldest operation of each target: what waits behind a stuck one does not count. */
 export function phoneReplayDue(state: Pick<CloudClientState, 'ops'>, now = Date.now()): boolean {
   const heads = new Map<string, CloudClientState['ops'][number]>();
-  for (const item of state.ops) if (!heads.has(item.op.target)) heads.set(item.op.target, item);
+  for (const item of state.ops) if (!item.byCaller && !heads.has(item.op.target)) heads.set(item.op.target, item);
   return [...heads.values()].some((o) => !o.lastSentAt || now - o.lastSentAt >= RESEND_AFTER_MS);
 }

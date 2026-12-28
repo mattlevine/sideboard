@@ -55,7 +55,7 @@ export function NeedsYouCloudRows({ status, rows, refresh }: { status: MacCloudS
               </div>
               {r.upgrade ? (
                 <div className="settings-hint">
-                  This workspace and your cloud host are on different versions (stack protocol mismatch; upgrade). It cannot run until both are updated: update your cloud host in Settings → Cloud.
+                  This workspace and your cloud host are on different versions (stack protocol mismatch; upgrade). It cannot run until they match: if your cloud host is the older one, run <code>sideboard cloud upgrade</code> in a terminal on this Mac.
                 </div>
               ) : null}
               <NeedsYouCloudSetup workspaceId={r.workspaceId} setup={r.setup} machine={r.machine} onDone={refresh} />

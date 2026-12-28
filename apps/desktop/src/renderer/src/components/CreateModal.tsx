@@ -46,7 +46,6 @@ import {
 import { createModalHasDraft } from '../lib/create-modal-draft';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
-import { createInCloud } from '../lib/create-in-cloud';
 
 type Mode = 'create' | 'orchestration';
 
@@ -183,23 +182,33 @@ export function CreateModal({
   const [createMore, setCreateMore] = useState(false);
   const [cowboyAllowed, setCowboyAllowed] = useState(false);
   const [cowboy, setCowboy] = useState(false);
-  /** Where: This Mac or Cloud (self-hosted-cloud.md §9.4), only once this Mac has approved a cloud host. */
-  const [cloudAllowed, setCloudAllowed] = useState(false);
-  const [where, setWhere] = useState<'mac' | 'cloud'>('mac');
   const [busy, setBusy] = useState(false);
+  // What Create sends. Stopping dictation can add words after submit started, so
+  // submit reads this, not the text of the render that was clicked.
+  const composerRef = useRef('');
+  composerRef.current = mode === 'orchestration' ? goal : prompt;
   const dictation = useSpeechDictation({
     getValue: () => (mode === 'orchestration' ? goal : prompt),
     setValue: (next) => {
+      composerRef.current = next;
       if (mode === 'orchestration') setGoal(next);
       else setPrompt(next);
     },
     resetKey: mode,
     disabled: busy,
   });
+  // Submit waits for dictation to stop. Until then a second Create does nothing,
+  // and a dialog closed in the meantime creates nothing.
+  const stoppingRef = useRef(false);
+  const closedRef = useRef(false);
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+    };
+  }, []);
   const [createDragOver, setCreateDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** A finished cloud create: said once, in the hint color, not as an error. */
-  const [notice, setNotice] = useState<string | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const repoBtnRef = useRef<HTMLButtonElement>(null);
@@ -277,15 +286,11 @@ export function CreateModal({
         const allowed = Boolean(s.advanced?.cowboyMode);
         setCowboyAllowed(allowed);
         setCowboy(false);
-        setWhere('mac');
       })
       .catch(() => {
         setLinearConnected(false);
         setAbletimeConnected(false);
       });
-    void Promise.resolve(window.sideboard.getCloudStack?.())
-      .then((stack) => setCloudAllowed(Boolean(stack?.approved)))
-      .catch(() => setCloudAllowed(false));
   }, [initialRepoPath]);
 
   useEffect(() => {
@@ -356,9 +361,7 @@ export function CreateModal({
       ? s.agent === 'acp' && s.acpHarness === (options.acpHarness ?? 'copilot')
       : s.agent === options.agent,
   );
-  /** Where: Cloud runs the harness on the cloud host, so this Mac's sign-in for it does not gate Create. */
-  const inCloud = where === 'cloud' && cloudAllowed && mode !== 'orchestration';
-  const agentOk = inCloud || Boolean(agentStatus?.installed && agentStatus.authenticated);
+  const agentOk = Boolean(agentStatus?.installed && agentStatus.authenticated);
 
   async function addWorkspace() {
     setError(null);
@@ -414,28 +417,20 @@ export function CreateModal({
   }
 
   async function submit() {
-    const dictated = await dictation.stop();
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    const dictated = await dictation.stop().finally(() => (stoppingRef.current = false));
+    if (closedRef.current) return;
+    const firstPrompt = (dictated ?? composerRef.current).trim();
     if (mode !== 'orchestration' && !repoPath) {
       setError('Add a project first');
       return;
     }
-    if (mode === 'orchestration' && !goal.trim()) {
+    if (mode === 'orchestration' && !firstPrompt) {
       setError('Describe the orchestration goal');
       return;
     }
     setError(null);
-    setNotice(null);
-
-    if (inCloud) {
-      setBusy(true);
-      const made = await createInCloud({ repoPath, selection, prompt: dictated ?? prompt, agent: options.agent, acpHarness: options.agent === 'acp' ? (options.acpHarness ?? 'copilot') : null, attachments: attachments.length, planMode: options.planMode, autonomy: options.autonomy });
-      setBusy(false);
-      // A refusal keeps the draft; only a create that carried it clears it.
-      if (!made.ok) return void setError(made.error);
-      setNotice(made.notice);
-      resetDraft();
-      return;
-    }
 
     const selectionHint = selection
       ? selection.kind === 'pr'
@@ -446,8 +441,6 @@ export function CreateModal({
             ? 'default branch'
             : selection.ref
       : null;
-    const firstPrompt =
-      mode === 'orchestration' ? (dictated ?? goal).trim() : (dictated ?? prompt).trim();
     const hasPrompt = Boolean(
       firstPrompt ||
         (mode !== 'orchestration' &&
@@ -458,8 +451,8 @@ export function CreateModal({
           })),
     );
 
-    // Move progress into the chat empty state instead of blocking the modal,
-    // unless "create more" keeps the dialog open.
+    // The one place a create closes the dialog, before any create call: progress
+    // moves into the chat empty state, unless "create more" keeps it open.
     const moveToChat = !createMore;
     if (moveToChat) {
       onCreateStart?.({
@@ -484,75 +477,66 @@ export function CreateModal({
         attachments,
       };
 
-      if (mode === 'orchestration') {
-        const t = await window.sideboard.startOrchestration({
-          goal: goal.trim(),
-          ...draft,
-          ...(newOrchestrator ? { newOrchestrator: true } : {}),
-        });
-        if (createMore) {
-          onCreated(t, { stayOpen: true, hasPrompt });
-          resetDraft();
-        } else {
-          onCreated(t, { hasPrompt });
-        }
-        return;
-      }
+      const createWorkspaceThread = () => {
+        let sourceType: 'branch' | 'pr' | 'ticket' = 'branch';
+        let sourceRef = 'default';
+        let title: string | undefined;
+        let createAttachments = [...attachments];
 
-      let sourceType: 'branch' | 'pr' | 'ticket' = 'branch';
-      let sourceRef = 'default';
-      let title: string | undefined;
-      let createAttachments = [...attachments];
-
-
-      if (cowboy) {
-        sourceType = 'branch';
-        sourceRef = 'default';
-      } else if (selection) {
-        if (selection.kind === 'pr') {
-          sourceType = 'pr';
-          sourceRef = selection.ref;
-          title = selection.title;
-        } else if (selection.kind === 'ticket') {
-          sourceType = 'ticket';
-          sourceRef = selection.ref;
-          title = selection.title;
-          createAttachments = [
-            ...createAttachments,
-            {
-              id: crypto.randomUUID(),
-              name: selection.ref,
-              kind: 'issue',
-              content: [
-                `Linked issue: ${selection.ref} — ${selection.title}`,
-                selection.url ? `URL: ${selection.url}` : null,
-              ]
-                .filter(Boolean)
-                .join('\n'),
-            },
-          ];
-        } else {
+        if (cowboy) {
           sourceType = 'branch';
-          sourceRef = selection.ref;
+          sourceRef = 'default';
+        } else if (selection) {
+          if (selection.kind === 'pr') {
+            sourceType = 'pr';
+            sourceRef = selection.ref;
+            title = selection.title;
+          } else if (selection.kind === 'ticket') {
+            sourceType = 'ticket';
+            sourceRef = selection.ref;
+            title = selection.title;
+            createAttachments = [
+              ...createAttachments,
+              {
+                id: crypto.randomUUID(),
+                name: selection.ref,
+                kind: 'issue',
+                content: [
+                  `Linked issue: ${selection.ref} — ${selection.title}`,
+                  selection.url ? `URL: ${selection.url}` : null,
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
+              },
+            ];
+          } else {
+            sourceType = 'branch';
+            sourceRef = selection.ref;
+          }
         }
-      }
 
-      const t = await window.sideboard.createThread({
-        sourceType,
-        sourceRef,
-        repoPath,
-        title,
-        prompt: prompt.trim() || undefined,
-        cowboy: cowboy || undefined,
-        ...draft,
-        attachments: createAttachments,
-      });
-      if (createMore) {
-        onCreated(t, { stayOpen: true, hasPrompt });
-        resetDraft();
-      } else {
-        onCreated(t, { hasPrompt });
-      }
+        return window.sideboard.createThread({
+          sourceType,
+          sourceRef,
+          repoPath,
+          title,
+          prompt: firstPrompt || undefined,
+          cowboy: cowboy || undefined,
+          ...draft,
+          attachments: createAttachments,
+        });
+      };
+
+      const t =
+        mode === 'orchestration'
+          ? await window.sideboard.startOrchestration({
+              goal: firstPrompt,
+              ...draft,
+              ...(newOrchestrator ? { newOrchestrator: true } : {}),
+            })
+          : await createWorkspaceThread();
+      onCreated(t, createMore ? { stayOpen: true, hasPrompt } : { hasPrompt });
+      if (createMore) resetDraft();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (moveToChat) {
@@ -771,27 +755,7 @@ export function CreateModal({
               >
                 <span>{mode === 'orchestration' ? '✓ ' : ''}Orchestration</span>
               </button>
-              {cloudAllowed ? (
-                <>
-                  <div className="menu-section">Where</div>
-                  {(['mac', 'cloud'] as const).map((w) => (
-                    <button
-                      key={w}
-                      type="button"
-                      className={where === w ? 'selected' : ''}
-                      disabled={mode === 'orchestration'}
-                      onClick={() => {
-                        setWhere(w);
-                        if (w === 'cloud') setCowboy(false);
-                        setMoreMenuOpen(false);
-                      }}
-                    >
-                      <span>{where === w ? '✓ ' : ''}{w === 'mac' ? 'This Mac' : 'Cloud'}</span>
-                    </button>
-                  ))}
-                </>
-              ) : null}
-              {cowboyAllowed && where !== 'cloud' ? (
+              {cowboyAllowed ? (
                 <button
                   type="button"
                   className={cowboy ? 'selected' : ''}
@@ -848,11 +812,6 @@ export function CreateModal({
         <div
           className={`create-body${createDragOver ? ' drag-over' : ''}`}
         >
-          {inCloud && (
-            <div className="composer-plan-banner">
-              Cloud (preview): a new workspace on your cloud host from the pushed branch, with this prompt as its first message. Claude or Codex only; attachments, local changes, chats and env stay on this Mac.
-            </div>
-          )}
           {cowboy && mode !== 'orchestration' && (
             <div className="composer-plan-banner">
               Cowboy mode edits the project folder on the default branch and can push
@@ -861,7 +820,7 @@ export function CreateModal({
           )}
           {options.planMode && (
             <div className="composer-plan-banner">
-              {inCloud ? 'The agent plans your prompt and waits for you to approve it.' : 'Plan mode stays on until you turn it off (no file edits).'}
+              Plan mode stays on until you turn it off (no file edits).
             </div>
           )}
           <ComposerAttachmentChips
@@ -944,12 +903,12 @@ export function CreateModal({
           </div>
         </div>
 
-        {(agentsLoaded && !agentOk) || error || notice ? (
+        {(agentsLoaded && !agentOk) || error ? (
           <div className="create-errors">
             {agentsLoaded && !agentOk && (
               <p>{agentStatus?.reason ?? 'Agent unavailable'}</p>
             )}
-            {error ? <p>{error}</p> : notice ? <p className="create-notice">{notice}</p> : null}
+            {error ? <p>{error}</p> : null}
           </div>
         ) : null}
 

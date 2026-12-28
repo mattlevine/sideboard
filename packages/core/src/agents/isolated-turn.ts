@@ -39,6 +39,7 @@ export function isolatedClaudeTurn(thread: Thread, input: AgentTurnInput, launch
       chrome: false,
       settings: launch.settings,
       allowedTools: [...BASE_ALLOWED_TOOLS, ...mcpAllowToolsFromNames(launch.mcpNames)],
+      tools: launch.builtinTools,
       model: thread.model,
       effort: thread.effort ?? (thread.fast ? 'low' : 'high'),
       sessionId: thread.sessionId,

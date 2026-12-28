@@ -49,6 +49,7 @@ import { PhoneDesktopsScreen } from './phone-desktops';
 import { usePhoneOneList } from './phone-one-list-hook'; import { phoneHostOffline, phoneLiveFrom } from './phone-one-list'; import { PhoneCloudHome } from './phone-cloud-offer';
 import { applyCloudReply, forgetPhoneCloud, hydratePhoneCloud, pendingCloudEnrollCommand, phoneCloudEnrolledFor } from './phone-cloud';
 import { projectCreateCommand } from './phone-create';
+import { usePendingAdd, usePhoneCreateAway } from './phone-create-hooks';
 import { AgentKindIcon } from './agent-icons';
 import { SearchGlyph } from './sidebar-icons';
 import {
@@ -193,7 +194,7 @@ export default function App() {
   const [error, setTransientError] = useTransientError();
   const errorRef = useRef<string | null>(null);
   const setError = (message: string | null, sticky = false) => (errorRef.current = message, setTransientError(message, sticky));
-  const [pendingAdd, setPendingAdd] = useState<string | null>(null);
+  const [pendingAdd, setPendingAdd, lostPendingAdd] = usePendingAdd((message) => setError(message, true));
   const [files, setFiles] = useState<FileChip[]>([]);
   const [links, setLinks] = useState<LinkChip[]>([]);
   const [codeRefs, setCodeRefs] = useState<Array<PhoneCodeSelection & { id: string }>>([]);
@@ -210,7 +211,7 @@ export default function App() {
   const [rightHeader, setRightHeader] = useState<PhoneRightHeader | null | false>(null);
   const openDocs = usePhoneOpenDocs();
 
-  const one = usePhoneOneList({ projects, desktops, activeId, relayUrl: relay.url }); // the list, with the Mac on or off (C9)
+  const one = usePhoneOneList({ projects, desktops, activeId, relayUrl: relay.url, onMoved: openChat }); // the list, with the Mac on or off (C9)
   const tagChoices = useMemo(() => phoneTagChoices(one.projects, tagFilters), [one.projects, tagFilters]);
   const visibleOrchestration = useMemo(
     () => filterPhoneOrchestration(orchestration, sidebarQuery),
@@ -285,7 +286,7 @@ export default function App() {
       onMessage: (raw, sealed) => onMessageRef.current(raw, sealed),
       onError: (message) => (checkingHostsRef.current = false, setError(message, message === RELAY_UNREACHABLE)),
       onOpen: () => (errorRef.current === RELAY_UNREACHABLE ? setError(null) : undefined),
-      onClose: () => (detach(), pairingCodeRef.current = null, setPairing(false)),
+      onClose: () => (detach(), lostPendingAdd(), pairingCodeRef.current = null, setPairing(false)),
       onNeedsRetry: () => {
         const tokens = screenRef.current === 'desktops' ? desktopsRef.current.map((row) => row.sessionToken) : [];
         if (tokens.length === 0) return;
@@ -306,16 +307,18 @@ export default function App() {
   const push = usePhonePush({ relayUrl: relay.url, desktops, send: (payload) => link.send(payload), onSent: () => { pushQuietUntil.current = Date.now() + 4000; }, handlers: pushHandlers });
   const panes = usePhonePanes((payload) => link.send(phoneCommand(payload)), () => activeChatIdRef.current);
 
+  /** Stop recording and throw it away: nothing is there to take the words. */
+  function dropRecording() {
+    const current = recordingRef.current;
+    if (!current) return;
+    recordingRef.current = null;
+    setListening(false);
+    void stopMic(current).catch(() => undefined);
+  }
+
   useEffect(() => {
     const releaseIfIdle = () => {
       if (!recordingRef.current) void releaseAudioSession();
-    };
-    const dropRecording = () => {
-      const current = recordingRef.current;
-      if (!current) return;
-      recordingRef.current = null;
-      setListening(false);
-      void stopMic(current).catch(() => undefined);
     };
     releaseIfIdle();
     const sub = AppState.addEventListener('change', (state) => {
@@ -780,6 +783,7 @@ export default function App() {
           ? 'That Mac is offline. Reconnecting…'
           : 'That Mac is offline. Open Sideboard on it, then choose it again.',
       );
+      lostPendingAdd(); // said over the line above: the create is what needs a look
       const id = activeChatIdRef.current;
       if (id) {
         setTranscripts((prev) => ({
@@ -1070,9 +1074,11 @@ export default function App() {
     setCreateOptions(options);
     setSources(null);
     setCreateMode(mode);
-    if (mode.kind === 'project') requestSources(mode.repoPath);
+    if (mode.kind === 'project' && mode.repoPath) requestSources(mode.repoPath);
     requestModels(options.agent);
   }
+
+  const away = usePhoneCreateAway({ mode: createMode, view: one, relayUrl: relay.url, sessionTokens: desktops.map((d) => d.sessionToken), hasSources: sources !== null, requestSources, listening, stopDictating: dropRecording, close: () => setCreateMode(null), report: setError });
 
   function submitCreate(body: {
     text: string;
@@ -1082,8 +1088,8 @@ export default function App() {
     selection: CreateSelection;
     cowboy: boolean;
   }) {
-    const mode = createMode;
-    if (!mode) return;
+    const mode = away.mode;
+    if (!mode || away.submit(body)) return;
     if (mode.kind === 'orchestration' && !body.text && body.files.length === 0 && body.links.length === 0) {
       setError('Tell the Lead what to take on.');
       return;
@@ -1360,7 +1366,7 @@ export default function App() {
         onClearTags={() => setTagFilters([])}
         filtering={sidebarFiltering}
         projects={visibleProjects}
-        offline={one.offline} needsYou={needsYouChats} cloudAsks={<><PhoneCloudHome relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} onSend={(command) => link.send(command)} onOpen={(chatId) => void one.open(chatId)} />{one.modal}</>}
+        offline={one.offline} cloud={one.cloud} orchestrationAway={one.orchestrationAway} needsYou={needsYouChats} cloudAsks={<><PhoneCloudHome relayUrl={relay.url} sessionTokens={desktops.map((d) => d.sessionToken)} onSend={(command) => link.send(command)} onOpen={(chatId) => void one.open(chatId)} />{one.modal}</>}
         reviews={reviewInbox.reviews}
         reviewsError={reviewInbox.error}
         reviewsReady={reviewInbox.ready}
@@ -1377,7 +1383,7 @@ export default function App() {
         create={
           createMode
             ? {
-                mode: createMode,
+                mode: away.mode ?? createMode, ...away.sheet,
                 sources,
                 draft: createDraft,
                 onChangeDraft: setCreateDraft,
@@ -1393,7 +1399,7 @@ export default function App() {
                 onClose: () => setCreateMode(null),
                 onSubmit: submitCreate,
                 onRequestSources: (query) => {
-                  if (createMode.kind === 'project') requestSources(createMode.repoPath, query);
+                  if (away.mode?.kind === 'project') requestSources(away.mode.repoPath, query);
                 },
                 onMic: () =>
                   void toggleMic((spoken) => {

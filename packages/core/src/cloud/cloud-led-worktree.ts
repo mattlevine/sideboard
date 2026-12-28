@@ -18,12 +18,12 @@ import { awaitsWorktree, cloudLink, cloudLinks, patchCloudLink, type CloudLink, 
  */
 
 /** The chat's record, with the folder its worktree will have. */
-export async function recordCloudChat(input: { repoPath: string; branch: string; title: string; agent: AgentKind }): Promise<Thread> {
+export async function recordCloudChat(input: { repoPath: string; branch: string; title: string; agent: AgentKind; id?: string }): Promise<Thread> {
   const repoPath = await resolveRepoRoot(input.repoPath);
   await ensureWorkspace(repoPath);
   const team = allocateTeamSlug(repoPath);
   const options = resolveNewThreadOptions({ agent: input.agent });
-  const thread = createEmptyThread({
+  const fresh = createEmptyThread({
     title: input.title,
     userSetTitle: true,
     sourceType: 'branch',
@@ -39,6 +39,7 @@ export async function recordCloudChat(input: { repoPath: string; branch: string;
     attachments: [],
     status: 'idle',
   });
+  const thread = input.id ? { ...fresh, id: input.id } : fresh;
   writeThread(thread);
   return thread;
 }

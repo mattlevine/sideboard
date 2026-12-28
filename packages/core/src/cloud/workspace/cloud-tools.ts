@@ -50,6 +50,8 @@ export const macOnlyMessage = (name: string): string => `${name} is Mac-only: it
 const text = (value: string, isError = false) => ({ content: [{ type: 'text' as const, text: value }], ...(isError ? { isError: true } : {}) });
 
 export type CloudToolsContext = TurnAskContext & {
+  /** §26.6: an orchestration chat, which has no repository to run scripts of. */
+  orchestration?: boolean | undefined;
   /** A plan was approved: the chat leaves plan mode. */
   approvedPlan(): void;
   /** Whether approving a plan lets this same turn carry it out. */
@@ -95,25 +97,29 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
       return text(`The person answered:\n${lines.join('\n')}`);
     },
   );
-  server.registerTool(
-    'present_plan',
-    {
-      description: `${PRESENT_PLAN_TOOL_DESCRIPTION} It waits for their answer.`,
-      inputSchema: { title: z.string().optional().describe('Plan title (default Plan)'), content: z.string().min(1).describe('Full plan markdown') },
-    },
-    async ({ title, content }, extra) => {
-      if (ctx.mode() !== 'plan') return text(PRESENT_PLAN_REQUIRES_PLAN_MODE, true);
-      const decided = await askPlan(ctx, title ? `# ${title}\n\n${content}` : content, extra.signal);
-      if (!decided.approved) return text(decided.message);
-      ctx.approvedPlan();
-      return text(
-        ctx.buildsInThisTurn
-          ? `${decided.message} Call ExitPlanMode, then implement it.`
-          : `${decided.message} You cannot change files yet: end your reply now. You are resumed in this same turn to implement it.`,
-      );
-    },
-  );
+  // An orchestration chat has it only in Plan mode (a server is made per request, so this follows the chat).
+  if (!ctx.orchestration || ctx.mode() === 'plan') {
+    server.registerTool(
+      'present_plan',
+      {
+        description: `${PRESENT_PLAN_TOOL_DESCRIPTION} It waits for their answer.`,
+        inputSchema: { title: z.string().optional().describe('Plan title (default Plan)'), content: z.string().min(1).describe('Full plan markdown') },
+      },
+      async ({ title, content }, extra) => {
+        if (ctx.mode() !== 'plan') return text(PRESENT_PLAN_REQUIRES_PLAN_MODE, true);
+        const decided = await askPlan(ctx, title ? `# ${title}\n\n${content}` : content, extra.signal);
+        if (!decided.approved) return text(decided.message);
+        ctx.approvedPlan();
+        return text(
+          ctx.buildsInThisTurn
+            ? `${decided.message} Call ExitPlanMode, then implement it.`
+            : `${decided.message} You cannot change files yet: end your reply now. You are resumed in this same turn to implement it.`,
+        );
+      },
+    );
+  }
   registerCloudShowTools(server, ctx);
+  if (ctx.orchestration) return server;
   server.registerTool('list_run_scripts', { description: 'The repo’s run scripts: which run here, and which only on your person’s Mac.' }, async () => text(scriptList(await ctx.scripts())));
   server.registerTool(
     LEAVE_NOTE_TOOL,
@@ -133,10 +139,18 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
   return server;
 }
 
+/** The same for an orchestration chat (§26.6), which has no checkout, shell or file tools. */
+export const ORCHESTRATION_DIRECTIVE = [
+  'This is your person’s orchestration chat, running in their cloud, not on their Mac. It has no repository, no shell and no file tools.',
+  'You have web search and fetch, the MCP servers they share with their cloud, and these Sideboard tools: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (put content in the call itself, never a $file: path).',
+  'You cannot create workspaces, read or message their other chats, or run anything here yet. When a task needs that, say so and give the plan: they can start a workspace from their phone, or give it to an orchestration chat on their Mac.',
+].join('\n');
+
 /** Told to the agent on every turn, so it does not reach for a tool that is not here. */
 export function cloudDirective(harness: string): string {
   return [
     'This chat is running in your person’s cloud workspace, not on their Mac.',
+    'Commit with the git name and email this checkout already has. If git has none, ask your person before setting one, and never take it from earlier commits.',
     'Sideboard’s tools here: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (shown on their Mac and phone; put content in the call itself, never a $file: path or a Brightsy resource); notify_orchestrator (a short status to your orchestrator, which it wakes); list_run_scripts; and leave_note_for_mac (names a run script for them to run on their Mac).',
     'Every other Sideboard tool is Mac-only and refuses: the Files pane, starting and stopping run scripts, background jobs, other chats, schedules, follow-ups and keys.',
     'Sideboard’s GitHub, Linear and AbleTime tools are Mac-only too: use git and gh, or a connected MCP server.',

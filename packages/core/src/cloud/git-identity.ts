@@ -4,8 +4,8 @@ import { mgit } from '../mirror/git.js';
 import type { GitIdentity } from './mirror-wire.js';
 
 /**
- * The person's git name and email, carried with a takeover so commits in the
- * cloud copy are authored as they would be on the Mac
+ * The person's git name and email, carried to a cloud checkout so commits
+ * there are authored as they would be on the Mac
  * (docs/system/self-hosted-cloud.md §25.3). Never guessed, and never logged.
  */
 
@@ -51,18 +51,21 @@ export function missingIdentity(identity: GitIdentity): string | null {
   return missing.length ? `git ${missing.join(' and ')} (your Mac has none set for this repository: ask the person before setting one, and do not take it from earlier commits)` : null;
 }
 
-/**
- * Into the cloud checkout's own config, as uid `agent`. What the Mac does not
- * have is taken out: a reused checkout holds an earlier takeover's. With one
- * missing, git there may not make one up.
- */
-export async function writeGitIdentity(checkoutDir: string, identity: GitIdentity): Promise<boolean> {
-  const wanted: [string, string | undefined][] = [
+/** What a cloud checkout's config holds for it; `undefined` is a key it must not have. With one missing, git there may not make one up. */
+export function identityConfig(identity: GitIdentity): [string, string | undefined][] {
+  return [
     ['user.name', identity.name],
     ['user.email', identity.email],
     ['user.useConfigOnly', identity.name && identity.email ? undefined : 'true'],
   ];
-  for (const [key, held] of wanted) {
+}
+
+/**
+ * Into the cloud checkout's own config, as uid `agent`. What the Mac does not
+ * have is taken out: a reused checkout holds an earlier takeover's.
+ */
+export async function writeGitIdentity(checkoutDir: string, identity: GitIdentity): Promise<boolean> {
+  for (const [key, held] of identityConfig(identity)) {
     const args = held === undefined ? ['--unset-all', key] : ['--replace-all', key, held];
     const done = await mgit({ gitDir: '' }, ['config', '--local', ...args], { cwd: checkoutDir, reject: false });
     // 5: there was none to take out.

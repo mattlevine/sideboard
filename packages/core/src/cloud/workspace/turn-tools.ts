@@ -9,7 +9,7 @@ import type { AgentProcess } from './agent-spawner.js';
 import type { AskDesk } from './ask-desk.js';
 import { ASK_HOLD_MS } from './ask-desk.js';
 import { withClaudeControl } from './claude-control.js';
-import { cloudDirective, cloudToolServer, type CloudToolsContext } from './cloud-tools.js';
+import { cloudDirective, cloudToolServer, ORCHESTRATION_DIRECTIVE, type CloudToolsContext } from './cloud-tools.js';
 import type { CloudScripts } from './script-sides.js';
 import { cloudCanUseTool } from './turn-asks.js';
 import type { CloudShown, ShowBudget } from './show-tools.js';
@@ -42,6 +42,8 @@ export type TurnTools = { open(thread: Thread): Promise<LaunchTools> };
 
 export type TurnToolsDeps = {
   desk: AskDesk;
+  /** §26.6: these turns are an orchestration chat's. */
+  orchestration?: boolean | undefined;
   /** The chat's record as it stands now. */
   thread(chatId: string): Thread | null;
   leavePlanMode(chatId: string): void;
@@ -121,6 +123,7 @@ export class CloudTurnTools implements TurnTools {
     const ctx: CloudToolsContext = {
       desk: this.deps.desk,
       chatId,
+      orchestration: this.deps.orchestration,
       mode: () => (approved ? buildMode : permissionMode(this.deps.thread(chatId) ?? thread).claude),
       buildMode,
       planApproved: () => approved,
@@ -137,7 +140,7 @@ export class CloudTurnTools implements TurnTools {
       leaveNote: (script, reason) => this.deps.leaveNote(chatId, script, reason),
     };
     this.launches.set(bearer, ctx);
-    const directive = [cloudDirective(thread.agent), await this.deps.briefing()].filter(Boolean).join('\n');
+    const directive = this.deps.orchestration ? ORCHESTRATION_DIRECTIVE : [cloudDirective(thread.agent), await this.deps.briefing()].filter(Boolean).join('\n');
     const shared = { directive, close: () => void this.launches.delete(bearer) };
     if (codex) {
       const at = 'mcp_servers.sideboard';

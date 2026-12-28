@@ -100,6 +100,8 @@ function reuseLiveThread(
 export async function createThread(
   input: CreateThreadInput,
   _onSetupLine?: (line: string) => void,
+  /** The id a cloud chat already has, which the Mac keeps (§25.3). Not for a cowboy or a reused chat. */
+  id?: string,
 ): Promise<Thread> {
   const repoPath = await resolveRepoRoot(input.repoPath);
   if (!existsSync(repoPath)) {
@@ -335,6 +337,7 @@ export async function createThread(
     prIsDraft,
     tags: input.tags,
   });
+  if (id) thread.id = id;
   writeThread(thread);
   await ensureWorkspace(repoPath);
 

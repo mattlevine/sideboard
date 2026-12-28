@@ -5,7 +5,7 @@ import { claudeProjectDirName } from '../../mirror/session-files.js';
 import type { Thread, ThreadMessage } from '../../types/thread.js';
 import { sendMirrorCommand } from '../client/mirror-client.js';
 import type { CloudClient } from '../client/cloud-client.js';
-import { MacMirror } from '../mac-mirror.js';
+import { MacMirror, type MirrorSource } from '../mac-mirror.js';
 import { startMirroring } from '../mac-mirror-settings.js';
 import type { MirrorCommand } from '../mirror-wire.js';
 
@@ -19,7 +19,7 @@ export const userMessage = (text: string): ThreadMessage => ({ role: 'user', tex
 export const agentMessage = (text: string): ThreadMessage => ({ role: 'agent', text, ts: '2026-12-25T10:01:00.000Z' });
 
 /** `stored` and `repoSlug`: the chats of a real store, and each project's GitHub repo, in place of the ones made here. */
-export function mirrorMac(client: () => CloudClient, opts: { host?: () => string | null; consent?: boolean; passBytes?: number; stored?: () => Thread[]; repoSlug?: (repoPath: string) => string | undefined; projects?: () => string[] } = {}) {
+export function mirrorMac(client: () => CloudClient, opts: { host?: () => string | null; consent?: boolean; passBytes?: number; stored?: () => Thread[]; repoSlug?: (repoPath: string) => string | undefined; projects?: () => string[]; gitIdentity?: MirrorSource['gitIdentity'] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'mirror-mac-'));
   const settingsDir = join(dir, 'cloud');
   const configHome = join(dir, 'claude');
@@ -45,6 +45,7 @@ export function mirrorMac(client: () => CloudClient, opts: { host?: () => string
       projectName: (repo) => projects.get(repo) ?? repo,
       repoSlug: opts.repoSlug,
       projects: opts.projects,
+      gitIdentity: opts.gitIdentity,
       reachable: async (repos) => {
         during.reaching?.();
         return new Set(repos.filter((r) => !unreachable.has(r)));

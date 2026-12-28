@@ -14,7 +14,13 @@ import { cloudUnsent } from './client/unsent.js';
 import { readMirrorList } from './client/mirror-client.js';
 import { addClient, archiveCloudWorkspace, lockCloud, pushSecrets, resumeSession, workspaceOp } from './client/client-flows.js';
 import { PhoneAskFeed } from '../../../../apps/mobile/phone-cloud-asks.ts';
-import { driveNewChats, type PhoneNewChat } from '../../../../apps/mobile/phone-cloud-new.ts';
+import { CANCELLED_SENT, driveNewChats, MAC_IS_ON, MAC_ON_UNCONFIRMED, NO_CLOUD_ORCHESTRATION, type PhoneNewChat } from '../../../../apps/mobile/phone-cloud-new.ts';
+import { phoneStartingText } from '../../../../apps/mobile/phone-cloud-why.ts';
+import { holdSavedCreates } from '../../../../apps/mobile/phone-cloud-stored.ts';
+import { replayOutbox, type OutboxClient } from './client/client-outbox.js';
+import { phoneMirrorCache } from '../../../../apps/mobile/phone-cloud-mirror.ts';
+import { phoneAwayCreate, type CreateBody } from '../../../../apps/mobile/phone-create-away.ts';
+import { mergePhoneList, phoneCloudOrchestration, phoneStillStarting } from '../../../../apps/mobile/phone-one-list.ts';
 import { openCloudChat } from './cloud-led-worktree.js';
 import { cloudLink, discardCloudSend } from './cloud-led.js';
 import { sweepFirstMessages } from './host/first-message.js';
@@ -66,6 +72,8 @@ function holding(dir: string): string[] {
     return /canary-/i.test(readFileSync(path, 'latin1')) ? [path] : [];
   });
 }
+
+const body = (text: string, extra: Partial<CreateBody> = {}): CreateBody => ({ text, files: [], links: [], cowboy: false, selection: { kind: 'default' }, options: { agent: 'claude' }, ...extra });
 
 describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
   let stack: CloudStack | undefined;
@@ -122,6 +130,7 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     const refresh = (of: PhoneCloud = app) => of.refresh(stack!.relayUrl, tokens);
     await eventually(async () => (await refresh(), Boolean(app.view().mirror.projects?.length)), 'the projects');
     mac.close(); // the lid is shut from here
+    await eventually(async () => (await refresh(), !app.view().mirror.macOnline), 'the host seeing the Mac off');
 
     const start = (of: PhoneCloud, harness: CloudHarnessId, text: string) => {
       const project = of.view().mirror.projects![0]!;
@@ -230,12 +239,15 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
 
   const expired = () => stack!.host.store.audit().filter((e) => e.event === 'first-message-expired').length;
 
+  const macSeen = (t: Awaited<ReturnType<typeof setup>>, of: PhoneCloud, on: boolean) => eventually(async () => (await t.refresh(of), of.view().mirror.macOnline === on), `the Mac ${on ? 'on' : 'off'}`);
+
   /** A chat started, its app closed with the message still only on the host, and the host giving up. */
   async function givenUp(t: Awaited<ReturnType<typeof setup>>, net: ReturnType<typeof deaf>, text: string) {
     const before = net.tried;
     t.app.close();
+    t.mac.close();
     const app = t.launch();
-    await t.refresh(app);
+    await macSeen(t, app, false);
     const { chatId } = await t.start(app, 'claude', text);
     await eventually(() => net.tried > before, 'the host holding it');
     app.close();
@@ -268,7 +280,7 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     };
     const led = macCloudLed({ client: () => t.mac, adopt: { projects: async () => [{ repoPath: t.repo, repo: 'owner/app' }], create: async ({ title, later }) => record(title, later), tab: ({ title }) => record(title, false) } });
     closers.push(() => led.stop());
-    const pass = async () => (await t.mac.catchUp(), await led.pass());
+    const pass = async () => (await resumeSession(t.mac), await t.mac.catchUp(), await led.pass());
     return { made, pass };
   }
 
@@ -461,6 +473,53 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     expect(state.ops).toEqual([]);
   });
 
+  it('deletes an unsure one the cloud listed, though it was archived before the phone looked', async () => {
+    const entry: PhoneNewChat = { chatId: 'c', createOpId: 'op-create', sendOpId: 'op-send', projectId: 'p', project: 'app', repo: 'owner/app', branch: '', harness: 'claude', text: 'gone', at: Date.now(), asked: true, failed: CANCELLED_SENT, unsure: true };
+    let saved = [entry, { ...entry, chatId: 'not-listed' }, { ...entry, chatId: 'sure', unsure: undefined }];
+    const mirror = { starting: () => saved, updateStarting: async (change: (now: PhoneNewChat[]) => PhoneNewChat[]) => void (saved = change(saved)) };
+    const rows = { w: { lifecycle: 'archived', chats: { c: { chatId: 'c', archived: true }, sure: { chatId: 'sure', archived: true } } } };
+    await driveNewChats({ state: { ops: [], opsDone: [], rows }, save: () => undefined } as unknown as CloudClient, mirror as never);
+    // Only a failure the phone is sure of is the person's to dismiss.
+    expect(saved.map((e) => e.chatId)).toEqual(['not-listed', 'sure']);
+  });
+
+  it('starts an orchestration chat with the Mac off, listed under Orchestration and in no project', async () => {
+    const t = await setup();
+    expect(t.app.view().mirror.orchestration).toBe(true);
+    const made = phoneAwayCreate({ kind: 'orchestration' }, 'away', [], body('Plan the launch', { options: { agent: 'codex' } }));
+    if (!('input' in made)) throw new Error(made.refuse);
+    const { chatId } = await t.app.startChat(stack!.relayUrl, [stack!.phoneSession], made.input);
+    await t.started(t.app);
+    await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn');
+    expect(t.got(chatId).map((g) => [g.turns, g.row.kind, g.row.harness])).toEqual([[1, 'orchestration', 'claude']]);
+
+    await eventually(async () => (await t.refresh(), Object.values(t.app.view().places).some((p) => p.orchestration)), 'its row');
+    const view = t.app.view();
+    const cloud = { cloud: view.workspaces, places: view.places };
+    expect(phoneCloudOrchestration({ connected: view.connected, ...cloud })).toMatchObject([{ id: chatId, title: 'Plan the launch', cloud: view.workspaces[0]!.id }]);
+    // Not under a project called "Cloud", or any other.
+    const list = mergePhoneList({ live: null, host: view.deviceId!, connected: view.connected, syncedAt: view.syncedAt, mirror: view.mirror, ...cloud });
+    expect(list.map((p) => [p.name, p.worktrees.length, p.add])).toEqual([['app', 0, 'away']]);
+  });
+
+  it('refuses an orchestration chat for a host that cannot make one, and says to update it', async () => {
+    const t = await setup();
+    // An older host answers the list without the flag, and the create with only "malformed create".
+    const bare = phoneMirrorCache(memory(), () => undefined);
+    await bare.load();
+    await bare.updateStarting(() => [{ chatId: 'c', createOpId: 'o1', sendOpId: 'o2', kind: 'orchestration', projectId: '', project: '', repo: '', branch: '', harness: 'claude', text: 'plan', at: Date.now() }]);
+    const client = (await t.app.openSession(stack!.relayUrl, [stack!.phoneSession]))!;
+    const real = client.request.bind(client);
+    client.request = async (message, types, timeoutMs) => {
+      const reply = await real(message, types, timeoutMs);
+      if (reply.type === 'mirror-list-page') delete (reply as { orchestration?: true }).orchestration;
+      return reply;
+    };
+    await driveNewChats(client, bare);
+    expect(bare.starting()[0]!.failed).toBe(NO_CLOUD_ORCHESTRATION);
+    expect(stack!.host.machines.all()).toEqual([]);
+  });
+
   it('tells a host that lists no projects from one that has none', async () => {
     const reply = (projects?: unknown[]) => ({ request: async (m: Record<string, unknown>) => ({ type: 'mirror-list-page', rid: m.rid, rows: [], macOnline: false, ...(projects ? { projects } : {}) }) });
     expect((await readMirrorList(reply([]))).oldHost).toBeUndefined();
@@ -523,6 +582,7 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     await t.mac.catchUp();
     await led.pass();
     t.mac.close();
+    await macSeen(t, t.app, false);
 
     const { chatId } = await t.start(t.app, 'claude', 'build it');
     await t.started(t.app);
@@ -541,4 +601,127 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     expect(limited[0]).toMatchObject([{ workspaceId: machine!.workspaceId, machineId: machine!.machineId }]);
   });
 
+  // The cloud takes work only while the Mac is off.
+
+  const waiting = (of: PhoneCloud) => of.view().mirror.starting?.[0];
+  const refused = async (t: Awaited<ReturnType<typeof setup>>, of: PhoneCloud) => eventually(async () => (await t.refresh(of), Boolean(waiting(of)?.failed)), 'refused');
+
+  it('makes nothing when started before the app reconnects and the Mac is on, whatever the saved list says', async () => {
+    const t = await setup();
+    t.app.close();
+    await resumeSession(t.mac);
+    const app = t.launch();
+    await app.hydrate(); // nothing read from the host yet: the saved list is from when the Mac was off
+    await t.start(app, 'claude', 'too soon');
+    await refused(t, app);
+    expect(waiting(app)?.failed).toBe(MAC_IS_ON);
+    expect(app.view().pending).toBe(0);
+    // Nor later, when the Mac goes off again: the person was told it did not start.
+    t.mac.close();
+    await macSeen(t, app, false);
+    await t.refresh(app);
+    expect(stack!.host.machines.all()).toEqual([]);
+    await app.dismissNewChat(waiting(app)!.chatId);
+    expect(waiting(app)).toBeUndefined();
+  });
+
+  it('does not send one saved with no network once the Mac is back', async () => {
+    const t = await setup();
+    t.app.close();
+    t.net.down = true;
+    const app = t.launch();
+    await app.hydrate();
+    await t.start(app, 'claude', 'from the tunnel');
+    await t.refresh(app);
+    expect(app.view().pending).toBe(0); // nothing is queued for a reconnect to send
+    await resumeSession(t.mac);
+    t.net.down = false;
+    await refused(t, app);
+    expect(waiting(app)?.failed).toBe(MAC_IS_ON);
+    await t.refresh(app);
+    expect(stack!.host.machines.all()).toEqual([]);
+  });
+
+  it('cancels one still waiting, and nothing sends it later', async () => {
+    const t = await setup();
+    t.app.close();
+    t.net.down = true;
+    const app = t.launch();
+    await app.hydrate();
+    const { chatId } = await t.start(app, 'claude', 'never mind');
+    await t.refresh(app);
+    await app.cancelNewChat(chatId);
+    expect(waiting(app)).toBeUndefined();
+    expect(app.view().pending).toBe(0);
+    app.close();
+    t.net.down = false;
+    const again = t.launch();
+    await t.refresh(again);
+    await t.refresh(again);
+    expect(stack!.host.machines.all()).toEqual([]);
+  });
+
+  /** The host has the create and is still making the machine. */
+  async function halfMade(t: Awaited<ReturnType<typeof setup>>, text: string) {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const make = t.pool.fly.createWorkspaceMachine.bind(t.pool.fly);
+    t.pool.fly.createWorkspaceMachine = async (app, spec) => (await held, make(app, spec));
+    const { chatId } = await t.start(t.app, 'claude', text);
+    await eventually(() => stack!.host.machines.all().length === 1, 'the create admitted');
+    return { chatId, release };
+  }
+
+  it('says the cloud may have a cancelled one that already went', async () => {
+    const t = await setup();
+    const { chatId, release } = await halfMade(t, 'on its way');
+    await t.app.cancelNewChat(chatId);
+    expect(phoneStartingText(waiting(t.app)!, undefined)).toBe(CANCELLED_SENT);
+    expect(t.app.view().pending).toBe(0);
+    release();
+    await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn, which the host sends');
+    // Listed now, so the saved entry that was unsure is deleted, not only hidden.
+    await eventually(async () => (await t.refresh(), t.app.view().mirror.starting === undefined), 'deleted');
+    expect(stack!.host.machines.all()).toHaveLength(1);
+  });
+
+  it('does not ask again, with the Mac on, for one the host has not confirmed', async () => {
+    const t = await setup();
+    const { chatId, release } = await halfMade(t, 'half way');
+    t.app.close();
+    await resumeSession(t.mac);
+    const app = t.launch();
+    await refused(t, app);
+    expect(waiting(app)).toMatchObject({ failed: MAC_ON_UNCONFIRMED, unsure: true });
+    expect(app.view().pending).toBe(0);
+    release(); // the host had it, and finishes what was started with the Mac off
+    await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn');
+    expect(stack!.host.machines.all()).toHaveLength(1);
+  });
+
+  it('goes on, with the Mac on, with one the host had already made', async () => {
+    const t = await setup();
+    const { chatId, release } = await halfMade(t, 'made while off');
+    t.app.close();
+    release();
+    await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn, which the host sends');
+    await resumeSession(t.mac);
+    const app = t.launch();
+    await t.started(app);
+    expect(t.got(chatId).map((g) => g.turns)).toEqual([1]);
+    expect(stack!.host.machines.all()).toHaveLength(1);
+  });
+
+  it('keeps a create an earlier build saved away from the replay', async () => {
+    const op = (kind: string, opId: string) => ({ op: { opId, kind, target: 'host' }, transmitted: true }) as unknown as CloudClient['state']['ops'][number];
+    const state = { ops: [op('create', 'old-create'), op('mac-defaults', 'other')] } as unknown as CloudClient['state'];
+    let saved = [{ createOpId: 'old-create' } as PhoneNewChat];
+    holdSavedCreates(state, { updateStarting: async (change: (now: PhoneNewChat[]) => PhoneNewChat[]) => void (saved = change(saved)) } as never);
+    expect(state.ops.map((o) => o.byCaller)).toEqual([true, undefined]);
+    expect(saved[0]!.asked).toBe(true);
+    const request = vi.fn(async () => Promise.reject(new Error('sent')));
+    const client = { state: { ...state, ops: [state.ops[0]!] }, restricted: false, role: 'device', request } as unknown as OutboxClient;
+    expect(await replayOutbox(client)).toBe(0);
+    expect(request).not.toHaveBeenCalled();
+  });
 });

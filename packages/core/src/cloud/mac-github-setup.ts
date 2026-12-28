@@ -86,7 +86,7 @@ export function macGithubApp(client: () => CloudClient | null, browser: () => Op
     } catch (err) {
       return githubUnavailable(`Your cloud host did not answer (${(err as Error).message}). Call again.`);
     }
-    if (!view?.supported) return githubUnavailable('Your cloud host is from an older release. The person runs: sideboard cloud deploy.');
+    if (!view?.supported) return githubUnavailable('Your cloud host is from an older release. The person runs: sideboard cloud upgrade.');
     // The code GitHub sent back can still be on its way to the host: registering again would make a second app.
     const sending = c.state.ops.some((o) => o.op.kind === 'github-app' && 'code' in o.op.payload);
     const names = new Map<string, string>();

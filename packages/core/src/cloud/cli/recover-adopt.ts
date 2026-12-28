@@ -74,6 +74,7 @@ export async function entryFor(fly: WorkspaceFlyApi, app: string, m: { id: strin
       project: m.metadata[LABELS.project] ?? '',
       repo: m.metadata[LABELS.repo] ?? '',
       branch: m.metadata[LABELS.branch] ?? '',
+      ...(m.metadata[LABELS.kind] === 'orchestration' ? { kind: 'orchestration' as const } : {}),
       ...(isCloudHarnessId(m.metadata[LABELS.harness]) ? { harness: m.metadata[LABELS.harness] as CloudHarnessId } : {}),
       ...(m.metadata[LABELS.autonomy] === 'full' || m.metadata[LABELS.autonomy] === 'default' ? { autonomy: m.metadata[LABELS.autonomy] as Autonomy } : {}),
       volumeId,

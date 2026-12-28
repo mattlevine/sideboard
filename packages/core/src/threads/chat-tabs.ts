@@ -245,6 +245,7 @@ export function createChatTab(input: CreateChatTabInput): Thread {
     ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
     ...mergeWorktreeActiveRuns(threadsSharingWorktree(binding.worktreePath)),
   });
+  if (input.id) thread.id = input.id;
   // The PR's CI alert keys (docs/system/attention.md): the new tab speaks for the same PR, not a new one.
   if (from.prHeadSha) thread.prHeadSha = from.prHeadSha;
   if (from.prOwnerThreadId) thread.prOwnerThreadId = from.prOwnerThreadId;

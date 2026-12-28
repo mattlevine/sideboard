@@ -32,6 +32,8 @@ export type ReturnedFilesInput = {
   /** The Mac's snapshot the cloud started from. */
   from: string | null;
   allowHeld?: string[];
+  /** The branch a cloud-created workspace was cloned on: here it is this checkout's own branch. */
+  ownBranch?: string | null;
   turnRunning: () => boolean;
 };
 
@@ -76,7 +78,7 @@ export async function applyReturnedFiles(input: ReturnedFilesInput): Promise<Ret
     writeFileSync(snapshot, Buffer.from(files.snapshot, 'base64'));
     const received = await receiveSnapshot(co, { storePath, bundlePath: snapshot, header: files.header });
     if (!received.ok) return { status: 'wait', why: `the cloud’s files did not arrive: ${received.detail}` };
-    return readApplied(await applyIncoming(input.path, { storePath, peer: 'cloud', turnRunning: input.turnRunning, ...(input.allowHeld ? { allowHeld: input.allowHeld } : {}) }));
+    return readApplied(await applyIncoming(input.path, { storePath, peer: 'cloud', turnRunning: input.turnRunning, ...(input.allowHeld ? { allowHeld: input.allowHeld } : {}), ...(input.ownBranch ? { ownBranch: input.ownBranch } : {}) }));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

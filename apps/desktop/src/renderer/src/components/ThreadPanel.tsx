@@ -401,7 +401,12 @@ export function ThreadPanel({
   promptRef.current = prompt;
   const dictation = useSpeechDictation({
     getValue: () => promptRef.current,
-    setValue: setPrompt,
+    // Send reads the ref as soon as dictation stops, which can be before React
+    // has rendered the last words.
+    setValue: (next) => {
+      promptRef.current = next;
+      setPrompt(next);
+    },
     resetKey: thread.id,
   });
   useEffect(() => {
@@ -423,6 +428,7 @@ export function ThreadPanel({
   const sendGateRef = useRef(createUsageSendGate());
   const sendGate = sendGateRef.current;
   const pendingSendsRef = useRef<string[]>([]);
+  const stoppingRef = useRef(false);
   /** Steer prompt still waiting for an agent reply. Follow-ups join this text. */
   const openPromptRef = useRef<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -1388,6 +1394,7 @@ export function ThreadPanel({
   function composerSendInput() {
     return {
       dictationStop: () => dictation.stop(),
+      stoppingRef,
       promptRef,
       setPrompt,
       setCursor,

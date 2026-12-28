@@ -31,7 +31,7 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 
 ## Where it is in the app
 
-There is nothing to turn on. **Settings → Cloud** is there for everyone, and says how to set a host up until you have one. **Where: This Mac / Cloud** appears in New workspace (under ⋯) once this Mac has approved a cloud host. A Mac with no cloud host does nothing for the cloud: no connection, no polling, no copies. Nothing is deployed until you run the commands below.
+There is nothing to turn on. **Settings → Cloud** is there for everyone, and says how to set a host up until you have one. New workspace looks the same with a host as without one: it always creates on this Mac. A Mac with no cloud host does nothing for the cloud: no connection, no polling, no copies. Nothing is deployed until you run the commands below.
 
 ## Deploy
 
@@ -139,21 +139,26 @@ A public repo reads without the App. Cloning a private repo, and any push, needs
 
 **To disconnect,** use **Remove** beside the App, then delete it on GitHub (Settings → Developer settings → GitHub Apps, on the account or organization that owns it).
 
-## Create a cloud workspace
+## Workspaces and your cloud
 
-New workspace → ⋯ → **Where: Cloud**. Pick a **branch** that is pushed to GitHub, write the first message, and Create. The workspace is a fresh clone of that branch on your cloud host. Nothing local goes with it: no uncommitted changes, attachments, chats or env. Claude or Codex only.
+You do not choose where a workspace lives. **New workspace** creates it on this Mac, from the Mac or from your phone. Once you [start copying](#deploy), its project's chats are copied to your cloud, unless the project is set to **Keep on this Mac**.
 
-- **A pull request starts from its head branch.** The host does not start from a PR itself yet (that is Fork to cloud, later). A PR from a fork is refused, because its branch is on the fork. The same name on your repo, often `main`, is other code.
-- **Plan mode:** turn Plan on in New workspace (it applies to the prompt, so add one), or with the **Plan** switch in a cloud chat on the phone. The agent plans and waits for Approve. The Mac has no chat pane for a cloud chat yet, so after the first message the switch is on the phone.
+**If this Mac goes offline while a Claude or Codex turn is running,** your cloud continues it in a fresh workspace on the same branch, with your files and the chat, and hands it back when the Mac returns. A workspace with nothing running is not started in the cloud: your phone lists it, and a message you send it waits for this Mac.
+
+**Starting one directly in the cloud.** Ask your Lead, which can use `create_workspace` with `host: "cloud"` and a branch pushed to GitHub. The workspace is a fresh clone of that branch. Nothing local goes with it: no uncommitted changes, attachments, chats or env. A workspace the Lead starts this way runs Claude. For a pull request, the Lead passes its branch, not its number; one from a fork cannot start this way.
+
 - **The agent has the permissions the same chat would have on this Mac.** Full autonomy runs without asking; Default permissions accepts edits and the tools this Mac pre-approves. The workspace keeps that mode. A workspace an assistant connector creates uses this Mac's default.
 - **This Mac does not need the agent signed in.** The harness runs in the cloud on your cloud sign-ins.
-- **Creating from this Mac sets the workspace's spend limit at once**, before its first turn. That needs your Fly login on this Mac. It sets the limit on the new workspace's own Sprite and checks that it took. If it could not, the notice says so: run `sideboard cloud status`. A workspace created from the phone gets its limit at the next `sideboard cloud status` or `deploy --workspaces`.
+- **Creating from this Mac sets the workspace's spend limit at once**, before its first turn. That needs your Fly login on this Mac. It sets the limit on the new workspace's own Sprite and checks that it took. If it could not, run `sideboard cloud status`. A workspace created from the phone gets its limit at the next `sideboard cloud status` or `deploy --workspaces`.
 
 It shows under **Cloud workspaces** in Needs you. Its questions and approvals wait there and on your phone. It stops when idle.
 
-**Your phone, with this Mac off.** Add it once: pair it (Settings → Remote), open this Mac on the phone, and tap **Add this phone**. It then lists your cloud workspaces with the Mac off, and keeps that list for when nothing answers. Reading a chat from the phone is not built yet.
+**Your phone, with this Mac off.** Add it once: pair it (Settings → Remote), open this Mac on the phone, and tap **Add this phone**. It then lists your workspaces and chats with the Mac off, and keeps that list for when nothing answers.
 
-The Lead can create one too, with `create_workspace`, `host: "cloud"` and a branch.
+- **New workspace and New orchestration work as they do with the Mac on.** A project whose chats are copied starts from a branch on GitHub, with Claude or Codex and a first message. This Mac picks it up when it is back.
+- A project that is not copied (**Keep on this Mac**, or one the GitHub App does not reach) reads **Needs your Mac**.
+- An orchestration chat started this way runs Claude. It can plan and search the web, but cannot open workspaces or reach your other chats.
+- PRs, issues, attachments, Plan mode and dictation need this Mac.
 
 **Your MCP servers are shared with your cloud.** The servers under Settings → Connectors → MCP servers, those you add later included, can be called from cloud workspaces, so a cloud agent can read whatever they read. It asks before a destructive call. Keys and sign-ins stay on the cloud host and never reach a workspace. A server that signs in opens the browser a second time, for the cloud's own sign-in; Skip it and Share later if you like.
 
@@ -163,6 +168,31 @@ The Lead can create one too, with `create_workspace`, `host: "cloud"` and a bran
 - **Needs sign-in for your cloud** means the cloud's sign-in stopped working. **Sign in**, on the row or in Needs you, opens the browser again. It shows once a cloud agent has tried the server.
 - **Off in your cloud** means you switched it off in Settings → Cloud. Turn it back on there.
 - **MCP servers at `localhost` or on a private network stay on this Mac**, as do local (stdio) servers and GitHub's. If a server's name does not resolve, this Mac waits and sends it once it does.
+
+## Upgrade to a new release
+
+`deploy` never changes the code of a host that exists. After you update Sideboard, move the host yourself:
+
+1. **Build both bundles at the new release's tag** and export both paths, as in [Deploy](#deploy), step 1. `upgrade` refuses a bundle built from another release.
+2. **In a terminal** (agents cannot run it), with Sideboard open on this Mac:
+
+   ```bash
+   sideboard cloud upgrade
+   ```
+
+   It moves the host to the CLI's own release (`--to <release>` for another, never an older one). `sideboard cloud status` says when the host is behind. Settings → Cloud does not.
+
+**It keeps** the host Sprite and its disk, so also its identity key, your vault and its key, your approval, the host's device on your relay, its data and your workspaces. Nothing is approved again.
+
+**It interrupts:**
+
+- The cloud host restarts, more than once, so phones and Macs lose it for a moment each time. A restarted host serves, and renews your workspaces, only once one of your devices has checked it: **keep Sideboard open until the command ends and a little after.**
+- It **refuses while a cloud turn is running** or a workspace is being made, and names them. It asks again before every restart, so it can stop part way; run it again once the turn ends.
+- **`--force` can terminate running turns.** A workspace runs on a 5-minute lease from your host. It stops itself, and everything running in it, if the new host turns it away (a workspace made before 0.1.400) or if the host stays away for 5 minutes, a failed or slow upgrade included. A turn that survives loses its MCP servers and GitHub pushes until its next turn, approvals waiting on the host are dropped, and a workspace being made may have to be made again. The same 5 minutes apply to any long outage of the host, with or without `--force`.
+
+**Workspaces that already exist keep the release they were made with.** New ones use the new release. A workspace made before 0.1.400 speaks an older protocol, so a newer host turns it away. Its disk is kept.
+
+**If it fails,** and the host does not come back, it puts the old release back, the settings of new workspaces included, and says so. Run the same command again. A run that was cut off part way is finished by the next one, also when it left the host stopped.
 
 ## What to expect
 
@@ -207,7 +237,7 @@ No prompt asks you first, and the audit log shows the server's name, not what wa
 
 - **Lock my cloud** (Settings → Remote → Cloud, or the phone) is the emergency stop, and it is final: afterwards, destroy and deploy again.
   - **The host's half, at once:** it ends every launch, wipes its vault, and stops answering. For each running workspace it deletes checkpoints for up to 15 seconds, then stops the Sprite cold. Checkpoint deletion is best effort. A stopped workspace's checkpoints are left alone, because deleting them would wake it.
-  - **The Mac's half:** it deletes the stack's Connectors and revokes its Sprites tokens. From the phone, that waits until this Mac next connects. Until then the host's Sprites tokens still work. If this Mac is away, revoke the org token named `sideboard <name> stack root` in the Sprites dashboard: that ends all of the stack's tokens.
+  - **The Mac's half:** it deletes the stack's Connectors and revokes its Sprites tokens. From the phone, that waits until this Mac next connects. Until then the host's Sprites tokens still work. If this Mac is away, revoke the org token whose name starts with `sideboard <name> stack root` in the Sprites dashboard: that ends all of the stack's tokens.
   - **A cold stop keeps the disk.** The workspace's checkout, and anything the agent wrote under `/home`, stays on the stopped Sprite until it is destroyed.
 - **`sideboard cloud destroy`** (in a terminal, type the stack name) destroys every Sprite of the stack, disks included. It deletes the Connectors, revokes the tokens, deletes the host's Fly app, and makes the relay forget the cloud device.
 - **When to destroy, not just Lock:** when a workspace may have been steered by injected content, or a key may have leaked. Lock stops it; only destroy removes the disks.

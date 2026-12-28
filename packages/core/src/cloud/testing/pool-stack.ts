@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { HostWorkspaces } from '../host/host-workspaces.js';
 import { WorkspacePoolManager, type PoolLimits } from '../host/host-pool.js';
 import { workspacesAppName, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
+import type { AgentSpawner } from '../workspace/agent-spawner.js';
 import { DirectSpawner, WorkspaceHost, type HarnessCommand } from '../workspace/workspace-host.js';
 import { WORKSPACE_PATHS, type WorkspaceBoot } from '../workspace/wire.js';
 import { FakeFly } from './fake-fly.js';
@@ -16,7 +17,7 @@ import type { CloudStack } from './cloud-stack.js';
  * Machines API `files` carried (the pin, the machine token, workspace.json).
  * A volume is a directory kept across stops, as a Fly volume is.
  */
-export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; now?: () => number; boot?: boolean; gitBase?: string; handoffArgv?: string[]; handbackArgv?: string[] } = {}) {
+export async function startPool(stack: CloudStack, opts: { limits?: Partial<PoolLimits>; harness?: HarnessCommand; spawner?: AgentSpawner; now?: () => number; boot?: boolean; gitBase?: string; handoffArgv?: string[]; handbackArgv?: string[] } = {}) {
   const app = workspacesAppName('test');
   const root = mkdtempSync(join(tmpdir(), 'cloud-pool-'));
   const hosts = new Map<string, WorkspaceHost>();
@@ -45,10 +46,13 @@ export async function startPool(stack: CloudStack, opts: { limits?: Partial<Pool
         checkoutDir: join(volume, 'checkout'),
         // Stands in for the creds tmpfs: a Codex turn writes its ChatGPT sign-in there (SL3).
         credsDir: join(volume, 'creds'),
-        spawner: new DirectSpawner(),
+        spawner: opts.spawner ?? new DirectSpawner(),
         taintMarker: 'present',
         release: 'test',
-        harness: opts.harness ?? ((p) => [process.execPath, '-e', `console.log(JSON.stringify({ env: process.env })); setTimeout(() => {}, ${p.includes('hold') ? 120_000 : 0});`]),
+        // With a spawner of the test's own, the real adapter builds the command and reads its output.
+        ...(opts.spawner ? {} : {
+          harness: opts.harness ?? ((p) => [process.execPath, '-e', `console.log(JSON.stringify({ env: process.env })); setTimeout(() => {}, ${p.includes('hold') ? 120_000 : 0});`]),
+        }),
         baseEnv: { PATH: process.env.PATH ?? '', HOME: join(volume, 'home') },
         idleReportMs: 100,
         ...(opts.gitBase ? { gitBase: opts.gitBase } : {}),

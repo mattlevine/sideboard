@@ -1,4 +1,11 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { HOST_ENV_PATH } from '../sprites/host-sprite.js';
+
+/** Where the fake keeps which bundle an install directory came from, as the real scripts do. */
+export const APP_MARK = '/.sideboard-bundle';
 
 /** Where the env tool lives once a script installed it (host-sprite.ts `envToolLines`). Before that, `node` cannot find it. */
 export const HOST_ENV_TOOL_PATH = '/usr/local/lib/sideboard-host/env.cjs';
@@ -37,16 +44,49 @@ export function hostGuest(): ExecHandler {
       if (!s.disk.has(HOST_ENV_PATH)) s.disk.set(HOST_ENV_PATH, JSON.stringify({ version: 0, env: {}, secrets: {} }));
       return { exitCode: 0, stdout: 'env-ready\n', stderr: '' };
     }
-    if (sh?.includes('echo host-ready')) {
+    const done = /\necho (host-ready|host-staged|host-active|host-reverted)\n$/.exec(sh ?? '')?.[1];
+    if (sh && done) {
       if (user !== 'root') return { exitCode: 1, stdout: '', stderr: 'not root' };
-      const pinned = /^echo "([0-9a-f]{64})  (\S+)" \| sha256sum -c -/m.exec(sh);
-      const bytes = pinned ? Buffer.from(s.disk.get(pinned[2]!) ?? '', 'base64') : null;
-      if (!pinned || !bytes || bundleDigest(bytes) !== pinned[1]) return { exitCode: 1, stdout: '', stderr: 'sha256sum: WARNING: 1 computed checksum did NOT match' };
-      s.disk.delete(pinned[2]!);
-      s.disk.set('/app/dist/index.js', '');
-      s.disk.set(HOST_ENV_TOOL_PATH, 'env tool');
-      if (!s.disk.has(HOST_ENV_PATH)) s.disk.set(HOST_ENV_PATH, JSON.stringify({ version: 0, env: {}, secrets: {} }));
-      return { exitCode: 0, stdout: 'host-ready\n', stderr: '' };
+      // `/app`, `/app.next` and `/app.prev`, each as the digest of the bundle it came from (host-sprite.ts).
+      const move = (from: string, to: string) => {
+        const digest = s.disk.get(from + APP_MARK);
+        s.disk.delete(from + APP_MARK);
+        if (digest === undefined) s.disk.delete(to + APP_MARK);
+        else s.disk.set(to + APP_MARK, digest);
+      };
+      const installed = () => {
+        s.disk.set('/app/dist/index.js', '');
+        s.disk.set(HOST_ENV_TOOL_PATH, 'env tool');
+        if (!s.disk.has(HOST_ENV_PATH)) s.disk.set(HOST_ENV_PATH, JSON.stringify({ version: 0, env: {}, secrets: {} }));
+      };
+      if (done === 'host-ready' || done === 'host-staged') {
+        const pinned = /^echo "([0-9a-f]{64})  (\S+)" \| sha256sum -c -/m.exec(sh);
+        const bytes = pinned ? Buffer.from(s.disk.get(pinned[2]!) ?? '', 'base64') : null;
+        if (!pinned || !bytes || bundleDigest(bytes) !== pinned[1]) return { exitCode: 1, stdout: '', stderr: 'sha256sum: WARNING: 1 computed checksum did NOT match' };
+        s.disk.delete(pinned[2]!);
+        s.disk.set('/app.next' + APP_MARK, pinned[1]!);
+      }
+      if (done === 'host-ready' || done === 'host-active') {
+        const want = /\.sideboard-bundle 2>\/dev\/null \|\| true\)" = "([0-9a-f]{64})"/.exec(sh)![1]!;
+        if (s.disk.get('/app' + APP_MARK) !== want) {
+          if (s.disk.get('/app.next' + APP_MARK) === undefined) return { exitCode: 1, stdout: '', stderr: 'no staged bundle to switch to' };
+          move('/app', '/app.prev');
+          move('/app.next', '/app');
+        } else s.disk.delete('/app.next' + APP_MARK);
+        installed();
+      }
+      if (done === 'host-reverted' && s.disk.get('/app' + APP_MARK) === /"\$\(cat \/app\/\.sideboard-bundle [^=]*= "([0-9a-f]{64})"/.exec(sh)![1]) move('/app.prev', '/app');
+      return { exitCode: 0, stdout: `${done}\n`, stderr: '' };
+    }
+    // `upgrade`'s running-turns check, run for real on this Sprite's `/data` files.
+    if (argv[0] === '/usr/local/bin/node' && argv[1] === '-e' && argv[3] === '/data') {
+      const dir = mkdtempSync(join(tmpdir(), 'sbsp-data-'));
+      try {
+        for (const [path, body] of s.disk) if (/^\/data\/[\w.-]+$/.test(path)) writeFileSync(join(dir, path.slice('/data/'.length)), body);
+        return { exitCode: 0, stdout: execFileSync(process.execPath, ['-e', argv[2]!, dir], { encoding: 'utf8' }), stderr: '' };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
     if (argv[0] === '/usr/local/bin/node' && argv[1]?.endsWith('/env.cjs')) {
       if (user !== 'root') return { exitCode: 1, stdout: '', stderr: 'EACCES' };

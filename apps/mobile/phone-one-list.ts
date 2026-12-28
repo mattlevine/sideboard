@@ -1,5 +1,7 @@
-import type { MirrorChatEntry, MirrorRow } from '../../packages/core/src/cloud/mirror-wire';
-import { phoneAsOf, type PhoneCloudPlace, type PhoneCloudWorkspace } from './phone-cloud-view';
+import type { MirrorChatEntry, MirrorProject, MirrorRow } from '../../packages/core/src/cloud/mirror-wire';
+import type { PhoneMacProject } from './phone-cloud-mirror';
+import type { PhoneNewChat } from './phone-cloud-new';
+import { phoneAsOf, type PhoneCloudPlace, type PhoneCloudPlaceChat, type PhoneCloudWorkspace } from './phone-cloud-view';
 import type { PhoneChatRef } from './phone-cloud-chat';
 
 /**
@@ -30,7 +32,39 @@ export type ListWorktree = {
  * `path` is empty when no connected Mac has the project. `repo` is GitHub
  * `owner/name`; `kept`: Keep on this Mac.
  */
-export type ListProject<W extends ListWorktree = ListWorktree> = { id?: string; name: string; path: string; repo?: string; kept?: boolean; worktrees: W[] };
+export type ListProject<W extends ListWorktree = ListWorktree> = {
+  id?: string;
+  name: string;
+  path: string;
+  repo?: string;
+  kept?: boolean;
+  worktrees: W[];
+  /**
+   * For a project no connected Mac has, what New workspace does (`phoneAdd`).
+   * Absent with the Mac's live row, which asks the Mac, and for a project only
+   * the cloud has, which nothing can be made in.
+   */
+  add?: PhoneAdd;
+  /** Asked for with the Mac off and not started yet. */
+  starting?: PhoneNewChat[];
+};
+
+/**
+ * `away`: the Mac is off and the project syncs, so it starts without the Mac.
+ * `mac-on`: the Mac is on but this phone is not connected to it. `needs-mac`:
+ * the project does not sync.
+ */
+export type PhoneAdd = 'away' | 'mac-on' | 'needs-mac';
+
+/**
+ * The Mac leads: the cloud makes something only while the Mac is off. The host
+ * says whether it is on; out of its reach that is not known, and the request is
+ * saved and sent when the host answers.
+ */
+export function phoneAdd(synced: boolean, connected: boolean, macOnline: boolean): PhoneAdd {
+  if (!synced) return 'needs-mac';
+  return connected && macOnline ? 'mac-on' : 'away';
+}
 
 /**
  * The connected Mac's list; `cloudHost` is the host it leads (an older Mac does
@@ -111,7 +145,7 @@ export function mergePhoneList<P extends ListProject>(input: {
   connected: boolean;
   /** When the cloud workspace rows were last caught up. */
   syncedAt: number | null;
-  mirror: { rows: MirrorRow[]; gone?: Record<string, number>; notSent?: string[] };
+  mirror: { rows: MirrorRow[]; macOnline?: boolean; gone?: Record<string, number>; notSent?: string[]; projects?: MirrorProject[]; macProjects?: PhoneMacProject[]; starting?: PhoneNewChat[] };
   cloud: PhoneCloudWorkspace[];
   places: Record<string, PhoneCloudPlace>;
   now?: number;
@@ -142,6 +176,15 @@ export function mergePhoneList<P extends ListProject>(input: {
   for (const id of taken) listed.delete(id);
 
   if (!live || !isMirrorSource(live, host, mirror.rows)) {
+    const offer = (project: ListProject, synced: boolean) => (project.add = phoneAdd(synced, connected, mirror.macOnline === true));
+    // Every project that syncs, with a chat or not; then those only the Mac's own list named.
+    for (const p of mirror.projects ?? []) {
+      if (!byId.has(p.id)) offer(add({ id: p.id, name: p.name, path: '', repo: p.repo, worktrees: [] }), true);
+    }
+    (mirror.macProjects ?? []).forEach((p, i) => {
+      // A kept project has its name only, so its row is keyed by its place in the saved list.
+      if (!p.id || !byId.has(p.id)) offer(add({ id: p.id ?? `kept:${i}:${p.name}`, name: p.name, path: '', worktrees: [] }), false);
+    });
     for (const row of mirror.rows) {
       // Gone: the Mac's live list stopped naming it after this copy was made (archived, deleted).
       const chats = row.chats.filter((c) => !listed.has(c.chatId) && !taken.has(c.chatId) && !((mirror.gone?.[c.chatId] ?? -1) >= row.syncedAt));
@@ -164,6 +207,7 @@ export function mergePhoneList<P extends ListProject>(input: {
   const saved = connected ? '' : input.syncedAt === null ? ' · saved' : ` · saved, as of ${phoneAsOf(input.syncedAt, now)}`;
   for (const workspace of input.cloud) {
     const place = input.places[workspace.id];
+    if (place?.orchestration) continue; // under Orchestration (`phoneCloudOrchestration`)
     const chats = place?.chatIds ?? [];
     // A copy kept to finish what stopped there is listed though its chats are the Mac's: it is where that is done.
     if (!place?.kept && chats.length > 0 && chats.every((id) => listed.has(id))) continue;
@@ -172,15 +216,70 @@ export function mergePhoneList<P extends ListProject>(input: {
       (repo ? (out.find((p) => p.repo?.toLowerCase() === repo) ?? byId.get(repos.get(repo) ?? '')) : undefined) ??
       byId.get(`repo:${repo}`) ??
       add({ id: `repo:${repo}`, name: cloudProjectName(place?.repo, out), path: '', ...(place?.repo ? { repo: place.repo } : {}), worktrees: [] });
-    const rows = (place?.chats ?? []).filter((c) => place?.kept || !listed.has(c.id)).map((c) => {
-      const at = new Date(c.updatedAt);
-      return { id: c.id, title: c.title, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: connected && c.running ? 'running' : 'idle', preview: unsent.has(c.id) ? NOT_SENT : c.preview };
-    });
+    const rows = (place?.chats ?? []).filter((c) => place?.kept || !listed.has(c.id)).map((c) => cloudChat(c, connected, unsent.has(c.id)));
     const kept = place?.kept ? ' · kept to finish what stopped there' : '';
     project.worktrees.push({ id: workspace.id, cloud: workspace.id, label: workspace.title, where: `Your cloud${kept} · ${workspace.meta}${saved}`, readOnly: true, chats: rows });
   }
 
+  // One still starting is listed in its project, which is listed for it if nothing else would.
+  for (const entry of phoneStillStarting(mirror.starting, input.places)) {
+    if (entry.kind === 'orchestration') continue;
+    const project = byId.get(entry.projectId) ?? add({ id: entry.projectId, name: entry.project, path: '', ...(entry.repo ? { repo: entry.repo } : {}), worktrees: [] });
+    // Never onto the live list's own object.
+    project.starting = [...(project.starting ?? []), entry];
+  }
+
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Those asked for and not yet listed as a cloud chat; one that failed stays until dismissed. */
+export function phoneStillStarting(starting: PhoneNewChat[] | undefined, places: Record<string, PhoneCloudPlace>): PhoneNewChat[] {
+  const there = new Set(Object.values(places).flatMap((p) => p.chatIds));
+  // One not known to have failed goes too once the chat is listed: the host had it after all.
+  return (starting ?? []).filter((entry) => (entry.failed && !entry.unsure) || !there.has(entry.chatId));
+}
+
+function cloudChat(chat: PhoneCloudPlaceChat, connected: boolean, notSent: boolean): ListChat {
+  const at = new Date(chat.updatedAt);
+  return { id: chat.id, title: chat.title, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: connected && chat.running ? 'running' : 'idle', preview: notSent ? NOT_SENT : chat.preview };
+}
+
+/**
+ * The cloud's orchestration chats, for the Orchestration section, newest first:
+ * the connected Mac's own list leaves them out (the cloud runs them). `cloud`
+ * is the workspace a chat's messages go to.
+ */
+export function phoneCloudOrchestration(input: {
+  connected: boolean;
+  notSent?: string[];
+  cloud: PhoneCloudWorkspace[];
+  places: Record<string, PhoneCloudPlace>;
+}): (ListChat & { cloud: string })[] {
+  const unsent = new Set(input.notSent);
+  return input.cloud.flatMap((w) => {
+    const place = input.places[w.id];
+    if (!place?.orchestration) return [];
+    return (place.chats ?? []).map((c) => ({ ...cloudChat(c, input.connected, unsent.has(c.id)), cloud: w.id }));
+  });
+}
+
+/**
+ * Whether the sheet on a chat that moved to the Mac gives way to the Mac's live
+ * view. Only the Mac this cloud host copies has that chat, not another one the
+ * phone is connected to; and never over something typed and not yet sent.
+ */
+export function phoneHandsOver(shown: PhoneChatRef, live: LiveList<ListProject> | null, host: string, rows: MirrorRow[], typed: { draft: string; busy: boolean; plan: boolean }): boolean {
+  return shown.kind === 'mac' && shown.moved === true && live !== null && !typed.busy && !typed.plan && !typed.draft.trim() && isMirrorSource(live, host, rows);
+}
+
+/**
+ * The sheet's Plan switch. `pick`: what the person set for the next message; `row`: what the cloud chat says now;
+ * `was`: what it last said. A message to the Mac carries no Plan setting, so a chat that moved there with the switch
+ * on holds its send until the person turns it off: a plan asked for is not acted on.
+ */
+export function phonePlan(kind: PhoneChatRef['kind'], pick: boolean | null, row: boolean | undefined, was: boolean): { on: boolean; held: boolean } {
+  const on = pick ?? row ?? was;
+  return { on, held: kind === 'mac' && on };
 }
 
 /**
@@ -191,6 +290,8 @@ export function mergePhoneList<P extends ListProject>(input: {
 export function phoneLeadRef(ref: PhoneChatRef, view: { mirror: { rows: MirrorRow[] }; workspaces: PhoneCloudWorkspace[]; places: Record<string, PhoneCloudPlace> }): PhoneChatRef {
   const row = view.mirror.rows.find((r) => r.chats.some((c) => c.chatId === ref.chatId));
   // A copy kept to finish what stopped there is its own place: what is opened in it stays in it.
+  // Its work went back to the Mac, and the host has no copy of this chat (an orchestration chat has none).
+  if (!row && ref.kind === 'cloud' && view.places[ref.workspaceId]?.returned) return { kind: 'mac', chatId: ref.chatId, title: ref.title, moved: true };
   if (!row || (ref.kind === 'cloud' && view.places[ref.workspaceId]?.kept)) return ref;
   if (row.leader === 'cloud') {
     // Only the workspace that leads it, never an older copy that also has the chat.

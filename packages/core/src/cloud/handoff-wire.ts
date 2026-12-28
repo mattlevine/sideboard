@@ -17,6 +17,10 @@ export type HandoffChat = {
   session: HandoffSession | null;
   /** Coming back: the messages still waiting in the cloud's queue. */
   queued?: string[];
+  /** Coming back: stopped there, so what is queued waits for the next send. */
+  parked?: true;
+  /** Coming back: archived there. */
+  archived?: true;
   /** Coming back: how its last turn there ended. */
   last?: 'running' | 'done' | 'failed' | 'stopped' | 'killed';
 };
@@ -29,7 +33,10 @@ export type HandoffPackage = { v: 1; files: MirrorFilesSet | null; chats: Handof
  * base both sides hold. `lost`: why there is nothing to bring back.
  */
 /** `envError`: the env files there could not be read, so what changed in them stays in the cloud copy. */
-export type HandbackPackage = HandoffPackage & { from: string | null; lost?: string; env?: ReturnedEnvFile[]; envError?: string };
+export type HandbackPackage = HandoffPackage & { from: string | null; lost?: string; env?: ReturnedEnvFile[]; envError?: string; born?: ClonedAt | 'no-checkout' };
+
+/** Where a workspace created in the cloud was cloned: the commit, and the branch it was on (null: detached). */
+export type ClonedAt = { head: string; branch: string | null };
 
 /** An env file the cloud changed (`created`: it was never delivered there). The Mac writes it only on the person's yes. */
 export type ReturnedEnvFile = { path: string; data: string; created?: true };

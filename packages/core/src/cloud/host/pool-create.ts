@@ -125,6 +125,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       repo: spec.repo,
       branch: spec.branch || '',
       title: (spec.title || spec.repo || 'Cloud workspace').slice(0, 200),
+      ...(spec.kind ? { kind: spec.kind } : {}),
       ...(spec.askedBy ? { askedBy: spec.askedBy } : {}),
       ...(spec.lead ? { lead: spec.lead } : {}),
       volumeId: null,
@@ -134,6 +135,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       ...(kept ?? newMode(pool, spec)),
       ...(spec.takenOver ? { takenOver: true } : {}),
       ...(spec.takenFrom ? { takenFrom: spec.takenFrom } : {}),
+      ...(spec.forMac ? { forMac: true } : {}),
       ...(spec.harness !== 'command' ? { harness: spec.harness } : {}),
       state: 'creating',
       taintMarker: null,
@@ -167,6 +169,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
       ...(!isSignInService(spec.harness) && (pool.config.connectors?.[row.project] ?? pool.config.connectors?.['']) ? { gateway: pool.config.connectors[row.project] ?? pool.config.connectors[''] } : {}),
       stackProtocol: STACK_PROTOCOL,
       harness: spec.harness,
+      ...(row.kind ? { kind: row.kind } : {}),
       ...(row.takenOver ? { handoff: true } : {}),
     };
     const guest = WORKSPACE_SIZES[size as WorkspaceSize];
@@ -183,7 +186,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
         { guestPath: WORKSPACE_PATHS.workspace, rawValue: JSON.stringify(boot) },
       ],
       // Non-secret labels `deploy --recover` re-adopts from (§18.5).
-      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch, ...(row.autonomy ? { [LABELS.autonomy]: row.autonomy } : {}), ...(row.harness ? { [LABELS.harness]: row.harness } : {}) },
+      metadata: { [LABELS.stack]: pool.config.stack, [LABELS.role]: 'workspace', [LABELS.workspace]: row.workspaceId, [LABELS.op]: opId, [LABELS.project]: row.project, [LABELS.repo]: row.repo, [LABELS.branch]: row.branch, ...(row.autonomy ? { [LABELS.autonomy]: row.autonomy } : {}), ...(row.harness ? { [LABELS.harness]: row.harness } : {}), ...(row.kind ? { [LABELS.kind]: row.kind } : {}) },
       env: { SIDEBOARD_PREVIEW: pool.config.preview ? '1' : '0' },
     });
     pool.noteState(machine.id, machine.state);

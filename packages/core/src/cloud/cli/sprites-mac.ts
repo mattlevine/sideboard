@@ -53,7 +53,7 @@ export function defaultSpritesMacDeps(): SpritesMacDeps {
   };
 }
 
-type SpritesState = { root?: string; pendingRevoke?: string[]; lockedAt?: number; hostBirth?: HostBirth; deployedFor?: StackKey; destroying?: StackKey | number };
+type SpritesState = { root?: string; pendingRevoke?: string[]; cutoverRoots?: string[]; lockedAt?: number; hostBirth?: HostBirth; deployedFor?: StackKey; destroying?: StackKey | number };
 const spritesState = (dir: string) => (readMacCloudState(dir).stack?.sprites ?? {}) as SpritesState;
 const setSprites = (dir: string, patch: Partial<SpritesState> & Record<string, unknown>) =>
   updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), sprites: { ...((st.stack?.sprites as object) ?? {}), ...patch } } }), dir);
@@ -165,8 +165,8 @@ export async function limitSeenWorkspaces(dir: string, deps: SpritesMacDeps, see
 /** Move the live root into `pendingRevoke` first, so a crash mid-way still leaves it recorded for the retry. */
 async function revokeStackRoots(admin: SpritesApi, dir: string): Promise<string[]> {
   const st = spritesState(dir);
-  const ids = [...new Set([...(st.pendingRevoke ?? []), ...(st.root ? [st.root] : [])])];
-  setSprites(dir, { pendingRevoke: ids, root: undefined });
+  const ids = [...new Set([...(st.pendingRevoke ?? []), ...(st.cutoverRoots ?? []), ...(st.root ? [st.root] : [])])];
+  setSprites(dir, { pendingRevoke: ids, cutoverRoots: [], root: undefined });
   const failed = await revokeTokens(admin, ids);
   setSprites(dir, { pendingRevoke: failed });
   return failed;
