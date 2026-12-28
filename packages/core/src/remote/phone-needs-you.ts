@@ -27,6 +27,7 @@ export function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChat
   const waits = cause === 'cloud' ? thread.cloud?.waits : undefined;
   // Read on a phone: the Mac is "your Mac" there.
   if (waits === 'script') return { attention, needsYou: true, blockedReason: reason.replace('this Mac', 'your Mac') };
+  if (waits === 'return') return { attention, needsYou: true, blockedReason: reason };
   if (waits === 'update') return { attention, needsYou: true, blockedReason: `${reason} from your Mac` };
   const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
   if (!block) return { attention };

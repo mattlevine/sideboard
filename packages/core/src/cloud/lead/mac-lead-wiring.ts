@@ -115,6 +115,8 @@ export type MacLeadHandle = {
   /** Call once the desktop is up. It does nothing until there is an approved cloud host. */
   start: () => Promise<void>;
   views: () => LeadView[];
+  /** Cloud-made returns that keep failing (mac-chat-cloud.ts puts each on its chat). */
+  stalled: () => ReturnType<MacLead['stalled']>;
   keep: (path: string) => boolean;
   /** "Stop cloud and bring it back". */
   takeBack: (path: string) => Promise<void>;
@@ -203,6 +205,7 @@ function slotFor(input: Input): Slot {
   slot.handle = {
     start: () => (starting ??= start()),
     views: () => lead?.views() ?? [],
+    stalled: () => lead?.stalled() ?? [],
     keep: (path) => lead?.keep(path) ?? false,
     takeBack: async (path) => lead?.takeBack(path),
     pickup: async (job) => handback?.offer(job),
@@ -230,6 +233,7 @@ export function macLead(input: Input): MacLeadHandle {
   return {
     start: () => at().start(),
     views: () => at().views(),
+    stalled: () => at().stalled(),
     keep: (path) => at().keep(path),
     takeBack: (path) => at().takeBack(path),
     pickup: (job) => at().pickup(job),

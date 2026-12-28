@@ -124,6 +124,16 @@ describe('what a cloud copy is on this Mac', () => {
     expect(waits({ kind: 'permission', title: 'Run rm?' })).toBe('permission');
   });
 
+  it('says on the chat why work started in the cloud has not come back, after anything it can answer', () => {
+    const why = 'This was started in your cloud and has not come back to this Mac yet: your cloud host needs an update';
+    const state = (r: CloudRow) =>
+      macCloudCopies({ rows: { ws: r }, links: { t1: { workspaceId: 'ws', chatId: 'a' }, t2: { workspaceId: 'ws', chatId: 'b' } }, chat: here({ t1: {}, t2: {} }), leads: () => false, notes: () => [], failing: () => why });
+    const got = state(row('ws', {}, ['a', 'b']));
+    expect(got.own.get('t1')?.cloud).toMatchObject({ waits: 'return', reason: why });
+    expect(got.own.get('t2')?.cloud).toBeNull();
+    expect(state(row('ws', { asks: { q: question('a') } }, ['a'])).own.get('t1')?.cloud).toMatchObject({ waits: 'question' });
+  });
+
   it('leaves work only the cloud has as its own entry', () => {
     expect([...copies([row('ws', {}, ['only'])]).alone]).toEqual([copyKey('ws', 'only')]);
   });

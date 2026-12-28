@@ -166,7 +166,7 @@ export class MacHandback {
   }
 
   /** The cloud-made returns that keep failing. */
-  unfinished(): { path: string; why: string }[] {
+  unfinished(): { path: string; why: string; workspaceId: string }[] {
     const linked = new Set(Object.values(cloudLinks()).map((link) => link.workspaceId));
     return [...this.stalled.values()].filter((s) => s.tries > 1 && linked.has(s.workspaceId));
   }

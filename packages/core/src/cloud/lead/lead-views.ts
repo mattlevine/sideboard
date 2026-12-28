@@ -66,6 +66,8 @@ export class LeadNotes {
   }
 }
 
+export const stalledNote = (why: string) => `This was started in your cloud and has not come back to this Mac yet: ${why}`;
+
 /** `starting`: paused checkouts the cloud leads and has not started yet. */
 export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes, handback?: MacHandback, starting: ReadonlySet<string> = new Set()): LeadView[] {
   const file = readFence(dir);
@@ -93,7 +95,7 @@ export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes
   // A cloud-made return that keeps failing: the cloud still runs it (`cloud`), and there is nothing to press (`pending`).
   for (const s of handback?.unfinished() ?? []) {
     if (listed.has(fenceKey(s.path))) continue;
-    views.push({ path: s.path, state: 'cloud', at: null, note: `This was started in your cloud and has not come back to this Mac yet: ${s.why}`, born: true, pending: true });
+    views.push({ path: s.path, state: 'cloud', at: null, note: stalledNote(s.why), born: true, pending: true });
     listed.add(fenceKey(s.path));
   }
   return [...views, ...notes.others(listed)];

@@ -156,7 +156,7 @@ export function orgCardAttention(
 export function needsYouKindLabel(source: AttentionCause, check?: Pick<CompletionCheck, 'criteria'> | null, waits?: ThreadCloud['waits']): string {
   switch (source) {
     case 'cloud':
-      return waits === 'script' ? 'Script' : waits === 'update' ? 'Update' : waits === 'plan' ? 'Plan' : waits === 'permission' ? 'Permission' : 'Question';
+      return waits === 'script' ? 'Script' : waits === 'update' ? 'Update' : waits === 'plan' ? 'Plan' : waits === 'permission' ? 'Permission' : waits === 'return' ? 'Return' : 'Question';
     case 'permission':
       return 'Permission';
     case 'plan':

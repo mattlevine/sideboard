@@ -4,6 +4,8 @@ import { readThread, updateThread } from '../store/thread-store.js';
 import type { ThreadCloud } from '../types/thread-cloud.js';
 import { copyAsks, copyChatIds, copyKey, copyWorking } from './cloud-copies.js';
 import { cloudLinks } from './cloud-led.js';
+import { stalledNote } from './lead/lead-views.js';
+import type { LeadView } from './lead/mac-lead-types.js';
 import { openNotes } from './mac-repo.js';
 import { macCloudDir } from './mac-state.js';
 import type { CloudNote } from './mac-note-wire.js';
@@ -51,6 +53,8 @@ export function macCloudCopies(input: {
   leads: (worktreePath: string) => boolean;
   /** Notes still waiting on this Mac (C5). */
   notes: (row: CloudRow) => CloudNote[];
+  /** Why work started in this workspace keeps failing to come back. */
+  failing?: (workspaceId: string) => string | undefined;
 }): MacCloudCopies {
   const out: MacCloudCopies = { own: new Map(), left: [], alone: new Set(), retired: new Set() };
   const linked = new Map(Object.entries(input.links).map(([threadId, l]) => [copyKey(l.workspaceId, l.chatId), threadId]));
@@ -62,6 +66,8 @@ export function macCloudCopies(input: {
     const ids = row.lifecycle === 'archived' || (row.returned && !row.kept) ? [] : copyChatIds(row);
     for (const chatId of Object.keys(row.chats)) if (!ids.includes(chatId)) out.retired.add(copyKey(row.workspaceId, chatId));
     const notes = ids.length ? input.notes(row) : [];
+    // Said once, on the first chat here: it is the workspace's work that is not back.
+    let failing = ids.length ? input.failing?.(row.workspaceId) : undefined;
     for (const [i, chatId] of ids.entries()) {
       const key = copyKey(row.workspaceId, chatId);
       const link = linked.get(key);
@@ -88,9 +94,12 @@ export function macCloudCopies(input: {
         ? { waits: kind === 'plan' || kind === 'permission' ? kind : 'question', reason: askText(asks[0]), at: asks[0].at }
         : note
           ? { waits: 'script', reason: scriptAsk(note), at: note.at }
-          : row.upgrade && i === 0
+          : failing
+            ? { waits: 'return', reason: line(failing) }
+            : row.upgrade && i === 0
             ? { waits: 'update', reason: 'Cannot run until your cloud host is upgraded' }
             : {};
+      failing = undefined;
       const { at, ...why } = waits;
       const cloud: ThreadCloud | null =
         working || waits.waits
@@ -120,11 +129,23 @@ export function macCloudCopies(input: {
   return out;
 }
 
+/** A cloud-made return that keeps failing (mac-handback.ts `unfinished`). */
+type Stalled = readonly { path: string; why: string; workspaceId: string }[];
+
+/** Marks the failing returns a chat here says (`Thread.cloud`), so Needs you does not list them a second time. */
+export function markOnChat(views: LeadView[], stalled: Stalled): LeadView[] {
+  const said = new Set(Object.entries(cloudLinks()).flatMap(([id, link]) => ((readThread(id)?.status ?? 'archived') === 'archived' ? [] : [link.workspaceId])));
+  const onChat = (v: LeadView) => v.pending && stalled.some((s) => said.has(s.workspaceId) && s.path === v.path && stalledNote(s.why) === v.note);
+  return views.map((v) => (onChat(v) ? { ...v, onChat: true as const } : v));
+}
+
 /** This Mac's copies, from its saved rows, its links and its own chats. `leadViews`: the mirror's (F11). */
-export function readMacCopies(dir: string, rows: Record<string, CloudRow> | null, leadViews: readonly { path: string; state: string }[]): MacCloudCopies {
+export function readMacCopies(dir: string, rows: Record<string, CloudRow> | null, leadViews: readonly { path: string; state: string }[], stalled: Stalled = []): MacCloudCopies {
   const bare = (path: string) => path.replace(/\/+$/, '');
   const taken = new Set(leadViews.flatMap((v) => (v.state === 'cloud' ? [bare(v.path)] : [])));
+  const failing = new Map(stalled.map((s) => [s.workspaceId, stalledNote(s.why)]));
   return macCloudCopies({
+    failing: (workspaceId) => failing.get(workspaceId),
     rows: rows ?? {},
     links: rows ? cloudLinks() : {},
     chat: (id) => {

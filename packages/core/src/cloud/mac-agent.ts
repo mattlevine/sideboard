@@ -5,7 +5,7 @@ import { macAssistantsApi } from './mac-assistants.js';
 import { cloudApprovalView } from './client/approval-view.js';
 import { NO_CLOUD_HOST } from './cloud-create.js';
 import { boardRows, processCloudRows, type BoardRow } from './mac-rows.js';
-import { readMacCopies, writeChatCloud } from './mac-chat-cloud.js';
+import { markOnChat, readMacCopies, writeChatCloud } from './mac-chat-cloud.js';
 import { macMirror } from './mac-mirror-wiring.js';
 export type { CloudMirrorChange, CloudMirrorView } from './mac-mirror-wiring.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
@@ -104,7 +104,7 @@ export class MacCloudAgent {
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
-      queued: this.mirror.queue.held(), lead: this.mirror.leadViews(), askToCopy: this.mirror.ask(), copyingNotice: this.mirror.notice(),
+      queued: this.mirror.queue.held(), lead: markOnChat(this.mirror.leadViews(), this.mirror.lead.stalled()), askToCopy: this.mirror.ask(), copyingNotice: this.mirror.notice(),
       mcpShare: this.mcp.view(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };
@@ -253,7 +253,7 @@ export class MacCloudAgent {
     this.changed();
   }
 
-  private copies = (client: CloudClient | null) => readMacCopies(this.dir, client?.state.rows ?? null, this.mirror.leadViews());
+  private copies = (client: CloudClient | null) => readMacCopies(this.dir, client?.state.rows ?? null, this.mirror.leadViews(), this.mirror.lead.stalled());
 
   private syncChatCloud(client: CloudClient | null): void {
     try {

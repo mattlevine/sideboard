@@ -10,7 +10,7 @@ export type ThreadCloud = {
   chatId: string;
   working?: true;
   /** What only the person can settle there. */
-  waits?: 'question' | 'plan' | 'permission' | 'script' | 'update';
+  waits?: 'question' | 'plan' | 'permission' | 'script' | 'return' | 'update';
   /** The work is back on this Mac and only the request is left: nothing says Cloud. */
   here?: true;
   reason?: string;

@@ -452,7 +452,9 @@ function NeedsYouRow({
           {answer?.kind === 'ask' ? <InlineMarkdown text={row.reason} /> : row.reason}
         </p>
       ) : null}
-      {cloud ? <ChatCloudCards threadId={row.thread.id} fallback={<p className="needs-you-reason">{row.reason}</p>} /> : null}
+      {/* A return that keeps failing has no card of its own: the reason is the card. */}
+      {cloud && row.thread.cloud?.waits === 'return' ? <p className="needs-you-reason">{row.reason}</p> : null}
+      {cloud ? <ChatCloudCards threadId={row.thread.id} fallback={row.thread.cloud?.waits === 'return' ? null : <p className="needs-you-reason">{row.reason}</p>} /> : null}
       {verdict ? <CompletionVerdict check={verdict} now={Date.now()} /> : null}
       {verdict ? <NeedsYouDoneWhen key={verdict.at} chatId={row.thread.id} at={verdict.at} onAnswered={onRefresh} /> : null}
       {/* Keeps a command's line breaks, so one command cannot pass for part of another. */}
