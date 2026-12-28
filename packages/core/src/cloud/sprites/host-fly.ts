@@ -75,6 +75,10 @@ export class SpritesHostFly implements FlyApi {
   private session: Promise<{ api: SpritesApi; revoke(): Promise<void> }> | null = null;
   /** Whether this session has seen the env tool in place (or installed it). */
   private envReady = false;
+  /** Set by `end()`: no token is minted again. */
+  private ended = false;
+  /** The revoke still in flight, so a second `close` (an interrupt during the last one) waits for it. */
+  private closing: Promise<void> | null = null;
   constructor(private readonly d: SpritesHostFlyDeps) {}
 
   private get name(): string {
@@ -82,15 +86,26 @@ export class SpritesHostFly implements FlyApi {
   }
 
   private async api(): Promise<SpritesApi> {
+    if (this.ended) throw new Error('this command was interrupted');
     this.session ??= this.d.admin();
     return (await this.session).api;
   }
 
+  /** `close`, for an interrupted command: whatever is still running can mint no new token before the process exits. */
+  async end(): Promise<void> {
+    this.ended = true;
+    await this.close();
+  }
+
   /** Revoke this adapter's org token. Every CLI command that built one calls this before it returns. */
-  async close(): Promise<void> {
+  close(): Promise<void> {
     const s = this.session;
+    if (!s) return this.closing ?? Promise.resolve();
     this.session = null;
-    if (s) await (await s).revoke();
+    const closing: Promise<void> = s.then((x) => x.revoke()).finally(() => {
+      if (this.closing === closing) this.closing = null;
+    });
+    return (this.closing = closing);
   }
 
   private own(app: string): void {

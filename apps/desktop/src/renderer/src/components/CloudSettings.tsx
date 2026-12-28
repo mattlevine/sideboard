@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { CloudStackView, MacCloudStatus } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
 import { CloudMcpPolicy } from './CloudMcpPolicy';
@@ -6,6 +6,8 @@ import { CloudAssistants } from './CloudAssistants';
 import { CloudMirror } from './CloudMirror';
 import { CloudGithubApp } from './CloudGithubApp';
 import { CloudSignIns } from './CloudSignIns';
+import { CLOUD_SETUP_PROMPT, CloudLeadButton } from './CloudLead';
+import { CloudImage } from './CloudImage';
 
 /** The "Try the cloud preview" guide: prerequisites, commands, Lock and destroy, limits. */
 export const CLOUD_PREVIEW_DOCS = 'https://github.com/mattlevine/sideboard/blob/main/docs/cloud-preview.md';
@@ -27,43 +29,52 @@ function PreviewLimits() {
   );
 }
 
-/** A Mac with no cloud host: what it is, and how to set one up with what ships today. */
-function CloudSetup() {
+/** A Mac with no cloud host: the Lead sets it up. The manual steps are under "Set up by hand". */
+function CloudSetup({ onOpenChat }: { onOpenChat?: (id: string) => void }) {
   return (
     <div className="settings-body">
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">My cloud</div>
         <p className="settings-hint">
-          Run agents on your own cloud host, so they keep working while your Mac is closed. It is early, and Fly bills you: the host alone is about $12–16 a
-          month.
+          Run agents on your own cloud host, so they keep working while your Mac is closed. No cloud host yet.
+        </p>
+        <div className="cloud-lead-action">
+          <CloudLeadButton label="Set up with your Lead" prompt={CLOUD_SETUP_PROMPT} className="primary" onOpenChat={onOpenChat} />
+        </div>
+        <p className="settings-hint">
+          Your Lead does the steps it can, and asks you for your logins, one command to paste, the approval and your sign-ins. It is early, and Fly bills
+          you: the host alone is about $12–16 a month.
         </p>
         <PreviewLimits />
-        <p className="settings-hint cloud-setup-lead">No cloud host yet. Today you set one up from a terminal. You need:</p>
-        <ul className="settings-hint cloud-setup-list">
-          <li>A Fly account with Sprites, logged in with <code>fly auth login</code></li>
-          <li>Sideboard signed in under Settings → Remote</li>
-          <li>
-            A Claude subscription, for <code>claude setup-token</code>, and for Codex a ChatGPT plan
-          </li>
-          <li>Docker, and a Sideboard checkout at this app’s version to build the cloud bundles and run the CLI</li>
-        </ul>
-        <p className="settings-hint cloud-setup-lead">Then:</p>
-        <ol className="settings-hint cloud-setup-list">
-          <li>Build the two bundles (the full steps have the commands)</li>
-          <li>
-            <code>sideboard cloud init --name &lt;name&gt; --org &lt;fly-org&gt; --sprites-org &lt;sprites-org&gt;</code>
-          </li>
-          <li>
-            <code>sideboard cloud deploy --workspaces</code>
-          </li>
-          <li>
-            Approve it in Needs you. Then paste your <code>claude setup-token</code> under Claude and sign in under ChatGPT, which appear here. New workspace
-            then offers Cloud under ···.
-          </li>
-        </ol>
-        <p className="settings-hint">
-          <DocsLink>Full steps</DocsLink>
-        </p>
+        <details className="cloud-setup-manual">
+          <summary className="settings-hint">Set up by hand</summary>
+          <p className="settings-hint cloud-setup-lead">You need:</p>
+          <ul className="settings-hint cloud-setup-list">
+            <li>A Fly account with Sprites, logged in with <code>fly auth login</code></li>
+            <li>Sideboard signed in under Settings → Remote</li>
+            <li>
+              A Claude subscription, for <code>claude setup-token</code>, and for Codex a ChatGPT plan
+            </li>
+            <li>Docker, and a Sideboard checkout at this app’s version to build the cloud bundles</li>
+          </ul>
+          <p className="settings-hint cloud-setup-lead">Then:</p>
+          <ol className="settings-hint cloud-setup-list">
+            <li>Build the two bundles (the full steps have the commands)</li>
+            <li>
+              <code>sideboard cloud init --name &lt;name&gt; --org &lt;fly-org&gt; --sprites-org &lt;sprites-org&gt;</code>
+            </li>
+            <li>
+              <code>sideboard cloud deploy --workspaces</code>
+            </li>
+            <li>
+              Approve it in Needs you. Then paste your <code>claude setup-token</code> under Claude and sign in under ChatGPT, which appear here. New
+              workspace then offers Cloud under ···.
+            </li>
+          </ol>
+          <p className="settings-hint">
+            <DocsLink>Full steps</DocsLink>
+          </p>
+        </details>
       </div>
     </div>
   );
@@ -95,8 +106,8 @@ function CloudPhone({ changed }: { changed: unknown }) {
 
 /**
  * Settings → Cloud, read-only (docs/system/self-hosted-cloud.md §9.4, S1c).
- * With no cloud host it says how to set one up. Changes go
- * through `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
+ * With no cloud host it offers setup by the Lead, with the manual steps under it. Changes go through the Lead or
+ * `sideboard cloud` in a terminal; Lock my cloud is in Settings → Remote.
  * Below it, the Claude and ChatGPT sign-ins (CloudSignIns, §22), the person's GitHub App (CloudGithubApp, S4), what is copied to the cloud (CloudMirror, F12), the cloud MCP servers' policy (CloudMcpPolicy, S3), which is editable, and
  * Assistants (CloudAssistants, S3b).
  */
@@ -112,20 +123,20 @@ export function cloudHealth(stack: Pick<CloudStackView, 'approved' | 'code'>, st
   return 'Deployed; waiting for your cloud host to reach the relay';
 }
 
-export function CloudSettings() {
+export function CloudSettings({ onOpenChat }: { onOpenChat?: (id: string) => void }) {
   const [stack, setStack] = useState<CloudStackView | null | undefined>(undefined);
   const status = useCloudStatus();
   useEffect(() => {
     void window.sideboard.getCloudStack?.().then(setStack);
   }, [status]);
   if (stack === undefined) return null;
-  if (stack === null) return <CloudSetup />;
+  if (stack === null) return <CloudSetup onOpenChat={onOpenChat} />;
   const health = cloudHealth(stack, status);
-  const rows: [string, string][] = [
+  const rows: [string, ReactNode][] = [
     ['Health', health],
     ['Stack', `${stack.name} · ${stack.org} · ${stack.region}`],
     ['Release', stack.release],
-    ['Image', stack.image ?? 'Not deployed'],
+    ['Image', stack.image ? <CloudImage image={stack.image} /> : 'Not deployed'],
     ['Pairing code', stack.code ?? '—'],
     ['Secrets in the cloud', String(stack.secretsInCloud)],
     ['Workspaces', stack.provider === 'sprites' ? 'Fly Sprites' : 'Fly Machines'],
@@ -141,9 +152,11 @@ export function CloudSettings() {
     <div className="settings-body">
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">My cloud</div>
-        <p className="settings-hint">Your own cloud host on Fly. Change it with sideboard cloud in a terminal.</p>
+        <p className="settings-hint">
+          Your own cloud host on Fly. To change or check it, <CloudLeadButton label="ask your Lead" className="settings-link" onOpenChat={onOpenChat} />.
+        </p>
         <PreviewLimits />
-        <div className="settings-mac-list">
+        <div className="settings-mac-list cloud-stack-rows">
           {rows.map(([label, value]) => (
             <div key={label} className="settings-mac-row">
               <span>{label}</span>

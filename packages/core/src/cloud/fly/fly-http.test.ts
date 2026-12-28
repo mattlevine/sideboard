@@ -154,3 +154,19 @@ describe('FlyHttp against recorded Machines API responses', () => {
     expect(String(err)).not.toContain('secret-token');
   });
 });
+
+describe('FlyHttp.personalOrgSlug', () => {
+  it('asks Fly’s GraphQL API for the personal org’s real slug, and answers null when it cannot', async () => {
+    const seen: { url: string; auth: string; query: string }[] = [];
+    let status = 200;
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      seen.push({ url, auth: (init.headers as Record<string, string>).Authorization!, query: (JSON.parse(String(init.body)) as { query: string }).query });
+      return new Response(JSON.stringify(status === 200 ? { data: { organization: { rawSlug: 'sam-personal-123' } } } : { errors: [] }), { status });
+    }) as unknown as typeof fetch;
+    expect(await new FlyHttp('fm2_token', { fetchImpl }).personalOrgSlug()).toBe('sam-personal-123');
+    expect(seen[0]).toMatchObject({ url: 'https://api.fly.io/graphql', auth: 'Bearer fm2_token' });
+    expect(seen[0]!.query).toContain('organization(slug: "personal") { rawSlug }');
+    status = 401;
+    expect(await new FlyHttp('fm2_token', { fetchImpl }).personalOrgSlug()).toBeNull();
+  });
+});

@@ -36,6 +36,8 @@ export interface FlyApi {
   prepareApp?(name: string): Promise<void>;
   /** The orgs this token can use (`GET /v1/tokens/current`); Fly returns no email there. */
   whoami(): Promise<{ orgs: string[] }>;
+  /** The real slug of the person's personal org, which `fly orgs list` calls `personal`. Fly's GraphQL API only. */
+  personalOrgSlug?(): Promise<string | null>;
   getApp(name: string): Promise<{ name: string; org: string; network: string } | null>;
   createApp(input: { name: string; org: string; network: string }): Promise<void>;
   deleteApp(name: string): Promise<void>;

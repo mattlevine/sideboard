@@ -42,7 +42,7 @@ import { refuseInAgentShell } from './agent-shell-guard.js';
 import { registerHistoryCommand } from './history-command.js';
 import { registerReplayCommand } from './replay-command.js';
 import { registerCloudCommand } from './cloud-command.js';
-import { CLI_VERSION as VERSION } from './version.js';
+import { CLI_VERSION as VERSION, upgradeHint } from './version.js';
 
 async function printUpgradeHint(): Promise<void> {
   try {
@@ -58,13 +58,8 @@ async function printUpgradeHint(): Promise<void> {
         },
       );
     });
-    if (latest && latest !== VERSION) {
-      console.error(
-        chalk.dim(
-          `Upgrade available: ${latest} (you have ${VERSION}). npm i -g @sideboard-ai/cli`,
-        ),
-      );
-    }
+    const hint = upgradeHint(latest);
+    if (hint) console.error(chalk.dim(hint));
   } catch {
     // offline / unpublished — silent
   }

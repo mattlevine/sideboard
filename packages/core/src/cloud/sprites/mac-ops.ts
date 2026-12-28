@@ -46,8 +46,12 @@ export async function auditOrgTokens(admin: SpritesApi, known: Set<string>): Pro
   return { unexpected: (await admin.listTokens()).filter((t) => !t.revoked && !own(t.id) && !live.has(t.id)).map((t) => ({ id: t.id, description: t.description, lastUsedAt: t.lastUsedAt })) };
 }
 
+/** The token `fly sprites …` makes for itself from the Fly login, which the person or the Lead runs during setup. */
+export const isFlyctlToken = (t: { description: string }): boolean => t.description === 'flyctl';
+
 /** The audit's line for one unexpected org token. */
 export function unexpectedTokenLine(t: { id: string; description: string }): string {
+  if (isFlyctlToken(t)) return `Sprites org token "flyctl" (${t.id}) is the one the \`fly sprites\` command makes on a computer logged in to Fly. Expected if you or your Lead ran it; revoke it in the Sprites dashboard if not.`;
   return isSessionToken(t)
     ? `A Sideboard command's Sprites org token "${t.description}" (${t.id}) is live: a command running now, or one that ended without revoking it. Revoke it in the Sprites dashboard if none is running.`
     : `Unexpected Sprites org token "${t.description}" (${t.id}); revoke it in the Sprites dashboard if it is not yours.`;

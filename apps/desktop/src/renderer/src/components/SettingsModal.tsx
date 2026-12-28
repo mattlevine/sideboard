@@ -914,7 +914,7 @@ export function SettingsModal({
               />
             )}
 
-            {nav === 'cloud' ? <CloudSettings /> : null}
+            {nav === 'cloud' ? <CloudSettings onOpenChat={onOpenArchived} /> : null}
 
             {nav === 'collaboration' && (
               <CollaborationSettings busy={busy} setBusy={setBusy} setError={setError} />
