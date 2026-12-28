@@ -81,6 +81,7 @@ export function bornReturns(deps: {
 }) {
   let heardSince: number | null = null;
   const tried = new Map<string, { at: number; wait: number; turns: string }>();
+  const trying = new Set<string>();
   const now = deps.now ?? Date.now;
   return async (client: CloudClient): Promise<void> => {
     // One the host had accepted when this Mac stopped: it needs no links and no connection. Not awaited, as below.
@@ -96,8 +97,14 @@ export function bornReturns(deps: {
       const turns = Object.entries(row.chats).map(([id, c]) => `${id}:${c.turn?.turnId}:${c.turn?.state}`).join();
       const prior = tried.get(row.workspaceId);
       const same = prior?.turns === turns;
-      if (!ready(row, own) || (same && now() - prior.at < prior.wait)) continue;
-      tried.set(row.workspaceId, { at: now(), turns, wait: same ? Math.min(prior.wait * 2, RETRY_MAX_MS) : RETRY_MS });
+      if (trying.has(row.workspaceId) || !ready(row, own) || (same && now() - prior.at < prior.wait)) continue;
+      const wait = same ? Math.min(prior.wait * 2, RETRY_MAX_MS) : RETRY_MS;
+      trying.add(row.workspaceId);
+      // Counted from its end, and only then: a slow try does not use up the waits that follow it.
+      const over = () => {
+        trying.delete(row.workspaceId);
+        tried.set(row.workspaceId, { at: now(), turns, wait });
+      };
       const [threadId] = own.find(([id]) => !archived(id))!;
       const jobFor = (path: string): HandbackJob => ({ path, workspaceId: row.workspaceId, epoch: 0, kept: false, since: null, born: true, ...(row.kind ? { chatOnly: true as const } : {}) });
       // The folder the files come into. Not made: tried again later.
@@ -108,12 +115,14 @@ export function bornReturns(deps: {
           const path = readThread(threadId)?.worktreePath;
           const why = (err instanceof Error ? err.message : String(err)).trim().split('\n')[0]!.slice(0, 200);
           if (path) deps.failed?.(jobFor(path), `this Mac could not make its worktree: ${why}`);
+          over();
           continue;
         }
       }
       const thread = readThread(threadId);
       // Not awaited: a sleeping workspace takes minutes to wake, and the chats are kept up to date meanwhile.
-      if (thread) void deps.offer(jobFor(thread.worktreePath));
+      if (thread) void deps.offer(jobFor(thread.worktreePath)).finally(over);
+      else over();
     }
   };
 }

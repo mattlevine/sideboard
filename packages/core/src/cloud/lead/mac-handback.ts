@@ -95,6 +95,7 @@ const TAKE_MS = 11 * 60_000;
 
 export class MacHandback {
   private readonly running = new Map<string, Promise<void>>();
+  private readonly settling = new Map<string, Promise<void>>();
   private readonly waiting = new Map<string, string>();
   private seq = 0;
   /** Cloud-made returns whose tries end without the work: they have no lease to show the reason on (lead-views.ts). */
@@ -351,14 +352,31 @@ export class MacHandback {
     );
   }
 
-  /** This Mac leads the checkout again (mac-lead.ts): a return whose answer was lost is finished. */
-  settle(path: string): Promise<void> {
+  /**
+   * This Mac leads the checkout again (mac-lead.ts): a return whose answer was
+   * lost is finished. Null when nothing is left to do. Rejects when it could not
+   * be, so the checkout stays held and it is tried again.
+   */
+  settle(path: string): Promise<void> | null {
     const key = fenceKey(path);
+    const under = this.settling.get(key);
+    if (under) return under;
+    const trying = this.running.get(key);
     const record = readReturns(this.io.dir())[key];
     // A cloud-created workspace has no lease: that this Mac leads the checkout says nothing about it.
-    if (!record || record.born) return Promise.resolve();
-    const run = (this.running.get(key) ?? Promise.resolve()).then(() => this.finish(key));
-    return run.catch(() => undefined).finally(() => this.io.changed());
+    if (record?.born || (!record && !trying)) return null;
+    const run = (trying ?? Promise.resolve())
+      .then(() => this.finish(key))
+      .catch((err: unknown) => {
+        this.waiting.set(key, err instanceof Error ? err.message : String(err));
+        throw err;
+      })
+      .finally(() => {
+        this.settling.delete(key);
+        this.io.changed();
+      });
+    this.settling.set(key, run);
+    return run;
   }
 
   /** The person releases held paths into their checkout. */

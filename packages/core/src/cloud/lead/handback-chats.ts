@@ -247,7 +247,9 @@ export function queueReturned(queued: ReturnedQueue[], chatIds: string[], held: 
     const thread = readThread(id);
     if (!thread) continue;
     const waiting = (byChat.get(id) ?? []).filter((text) => !thread.queue.includes(text));
-    if (waiting.length === 0 && thread.queue.length === 0) continue;
+    // A chat stopped there arrives stopped, whether or not anything waits.
+    const stop = held.includes(id) && thread.status !== 'running' && thread.status !== 'archived';
+    if (!stop && waiting.length === 0 && thread.queue.length === 0) continue;
     const flags = alignQueuePerson(thread.queue.length, thread.queuePerson);
     updateThread(id, {
       ...(waiting.length
@@ -257,7 +259,7 @@ export function queueReturned(queued: ReturnedQueue[], chatIds: string[], held: 
             queuePerson: packQueuePerson([...waiting.map(() => true), ...flags]),
           }
         : {}),
-      ...(held.includes(id) && thread.status !== 'running' && thread.status !== 'archived'
+      ...(stop
         ? { status: 'stopped' as const, lastError: CLOUD_STOP_NOTE, stop: { kind: 'stop' as const, reason: CLOUD_STOP_NOTE, at: new Date().toISOString() } }
         : thread.status === 'idle'
           ? { status: 'queued' as const }

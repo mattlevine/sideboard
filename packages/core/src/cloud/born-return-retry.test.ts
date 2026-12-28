@@ -62,4 +62,27 @@ describe('a return from the cloud that keeps failing', () => {
     await pass(client);
     expect(tries.at(-1)).toBe(at);
   });
+
+  it('waits from the end of a slow try, not through it', async () => {
+    const thread = createEmptyThread({ title: 'Plan it', sourceType: 'orchestration', sourceRef: '', branchName: '', worktreePath: root, repoPath: root, agent: 'claude' });
+    writeThread({ ...thread, id: 'chat-3' });
+    linkCloudChat('chat-3', { workspaceId: 'w3', chatId: 'chat-3' });
+    const row = { workspaceId: 'w3', forMac: true, kind: 'orchestration', lifecycle: 'live', startedBy: 'person', chats: { 'chat-3': { chatId: 'chat-3', turn: { turnId: 't1', state: 'done' }, startedBy: 'person' } } };
+    const client = { role: 'owner', hold: null, isOpen: () => true, hostOnline: true, state: { rows: { w3: row } } } as unknown as CloudClient;
+    let at = 0;
+    const tries: number[] = [];
+    let end = () => {};
+    const offer = () => {
+      tries.push(at);
+      return new Promise<void>((resolve) => void (end = resolve));
+    };
+    const pass = bornReturns({ offer, returnAfterMs: 0, now: () => at });
+    for (at = 0; at <= 10 * 60_000; at += 60_000) await pass(client);
+    expect(tries).toEqual([0]);
+    at = 11 * 60_000;
+    end();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (; at <= 12 * 60_000; at += 30_000) await pass(client);
+    expect(tries.map((t) => t / 60_000)).toEqual([0, 12]);
+  });
 });
