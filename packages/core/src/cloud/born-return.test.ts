@@ -15,10 +15,11 @@ import { cloudLink, linkCloudChat } from './cloud-led.js';
 import { localAdoptDeps, type AdoptDeps } from './cloud-led-adopt.js';
 import { macCloudLed } from './cloud-led-mac.js';
 import { leadOf } from './host/host-lead-wiring.js';
+import { poolOf } from './host/host-takeover.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { hashName } from './host/host-mirror-store.js';
 import { queueReturned } from './lead/handback-chats.js';
-import { readReturns, writeReturn } from './lead/handback-record.js';
+import { handedOver, readReturns, writeReturn } from './lead/handback-record.js';
 import { MacHandback } from './lead/mac-handback.js';
 import { handbackRequest } from './lead/mac-lead-wiring.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -26,6 +27,7 @@ import { addPhone, approveAsOwner } from './testing/flows.js';
 import { mirrorMac } from './testing/mirror-mac.js';
 import { startPool } from './testing/pool-stack.js';
 import type { AgentSpawner } from './workspace/agent-spawner.js';
+import { Handback } from './workspace/handback.js';
 import { DirectSpawner } from './workspace/workspace-host.js';
 
 /**
@@ -183,8 +185,10 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
   /**
    * The Mac's cloud passes, with the return wired as mac-mirror-wiring.ts does it. `wait`: the Mac is
    * never heard long enough to take anything back. `before`: runs between the decision and the fetch, once.
+   * `lose`: a question of that kind reaches the host, and its answer does not reach the Mac.
    */
-  function macBack(t: Setup, adopt: AdoptDeps = t.adopt, { wait = false, before }: { wait?: boolean; before?: () => Promise<unknown> } = {}) {
+  function macBack(t: Setup, adopt: AdoptDeps = t.adopt, { wait = false, before, lose }: { wait?: boolean; before?: () => Promise<unknown>; lose?: string } = {}) {
+    const ask = handbackRequest(() => t.mac);
     const offered: string[] = [];
     let offering = Promise.resolve();
     let first = before;
@@ -192,7 +196,11 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     const back = new MacHandback({
       returned: (ids) => t.env.mirror.resend(ids),
       dir: () => t.env.settingsDir,
-      request: handbackRequest(() => t.mac),
+      request: async (command, types, ms) => {
+        const reply = await ask(command, types, ms);
+        if (command.type === lose) throw new Error('the reply was lost');
+        return reply;
+      },
       configHome: () => join(t.env.dir, 'claude'),
       turnRunning: () => false,
       audit: () => undefined,
@@ -206,7 +214,7 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
       return (offering = (async () => (await hook?.(), await back.offer(job)))());
     };
     const returns = bornReturns({ offer, recover: () => back.recover(), returnAfterMs: wait ? 3_600_000 : 0 });
-    const led = macCloudLed({ client: () => t.mac, adopt, returns });
+    const led = macCloudLed({ client: () => t.mac, adopt, returns, handedOver: (id, gone) => handedOver(t.env.settingsDir, id, gone) });
     closers.push(() => led.stop());
     const pass = async () => {
       await resumeSession(t.mac);
@@ -348,10 +356,11 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     expect(said(chatId).filter((text) => text === 'one more')).toHaveLength(1);
   });
 
-  it('keeps a stopped chat stopped, so what was queued behind waits for the next send', async () => {
-    const t = await setup();
+  /** A chat stopped in the cloud in the middle of a turn, with a message from the phone waiting behind. */
+  async function stoppedWithQueue(t: Setup) {
     lidShut(t);
-    const { chatId, workspaceId } = await createFrom(t);
+    const made = await createFrom(t);
+    const { chatId, workspaceId } = made;
     writeFileSync(join(root, 'hang'), '');
     await sendThere(t, workspaceId, chatId, 'take your time');
     await eventually(() => turnThere(t, workspaceId, chatId).state === 'running', 'the turn that hangs');
@@ -359,6 +368,93 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     await stopCloudTurn(t.phone, workspaceId, chatId, turnThere(t, workspaceId, chatId).turnId);
     await eventually(() => turnThere(t, workspaceId, chatId).state === 'stopped', 'the stop');
     rmSync(join(root, 'hang'));
+    return made;
+  }
+
+  /** What `stoppedWithQueue` must look like on the Mac, however the return got there. */
+  const arrivedAsStopped = (chatId: string) => {
+    expect(readThread(chatId)).toMatchObject({ status: 'stopped', queue: ['and then this'] });
+    expect(said(chatId)[0]!.startsWith(CLOUD_HEADING_PREFIX)).toBe(true);
+  };
+
+  /** A first try whose last answer is lost, after the host recorded the return. */
+  async function recordedUnheard(t: Setup, workspaceId: string) {
+    const first = macBack(t, t.adopt, { lose: 'lead-done' });
+    await eventually(async () => (await first.pass(), first.offered.length > 0), 'the return');
+    await first.settled();
+    expect(row(workspaceId).returned).toEqual(expect.any(Number));
+    first.led.stop();
+  }
+
+  it('keeps what waited there when the cloud’s word that it is recorded is lost on the way to the host', async () => {
+    const t = await setup();
+    const { chatId, workspaceId } = await stoppedWithQueue(t);
+    // The workspace takes the Mac's word and empties its queue; its answer never reaches the host.
+    const receive = Handback.prototype.receive;
+    let lost = false;
+    const spy = vi.spyOn(Handback.prototype, 'receive').mockImplementation(function (this: Handback, msg) {
+      if (msg.step === 'done' && !lost) {
+        lost = true;
+        const { deps } = this as unknown as { deps: { reply: (id: string, body: Record<string, unknown>) => void } };
+        const reply = deps.reply;
+        deps.reply = (id) => ((deps.reply = reply), reply(id, { ok: false, error: 'the reply was lost' }));
+      }
+      return receive.call(this, msg);
+    });
+    closers.push(() => spy.mockRestore());
+
+    const first = macBack(t);
+    await eventually(async () => (await first.pass(), first.offered.length > 0), 'the first try');
+    await first.settled();
+    expect(lost).toBe(true);
+    expect(row(workspaceId).returned).toBeUndefined();
+    first.led.stop();
+
+    const again = macBack(t);
+    await eventually(async () => (await again.pass(), local(chatId)), 'the return');
+    arrivedAsStopped(chatId);
+  });
+
+  it('does not let a stopped copy’s saved page restart what the host recorded without the Mac hearing', async () => {
+    const t = await setup();
+    const { chatId, workspaceId } = await stoppedWithQueue(t);
+    await recordedUnheard(t, workspaceId);
+
+    const again = macBack(t);
+    await eventually(async () => (await again.pass(), local(chatId)), 'the return');
+    arrivedAsStopped(chatId);
+  });
+
+  // What another takeover does with a copy whose work went back (host-takeover.ts).
+  it.each([
+    ['removes the cloud copy for room', async (workspaceId: string) => {
+      const attached = poolOf(stack!.host)!;
+      await attached.pool.destroyWorkspace(workspaceId, 'another takeover needs the room');
+      attached.workspaces.journalRow(workspaceId, { final: true }, 'archived');
+    }],
+    ['reuses the cloud copy', async (workspaceId: string) => {
+      poolOf(stack!.host)!.workspaces.journalRow(workspaceId, { returned: false, forMac: false });
+      stack!.host.machines.update(workspaceId, { returned: undefined, forMac: undefined, takenOver: true });
+    }],
+  ])('finishes a return the host recorded unheard when another takeover %s before the Mac asks again', async (_what, takeIt) => {
+    const t = await setup();
+    const { chatId, workspaceId } = await stoppedWithQueue(t);
+    await recordedUnheard(t, workspaceId);
+    await takeIt(workspaceId);
+    await eventually(async () => {
+      await t.mac.catchUp();
+      const there = t.mac.state.rows?.[workspaceId];
+      return there?.lifecycle === 'archived' || there?.forMac !== true;
+    }, 'the Mac to hear of it');
+
+    const again = macBack(t);
+    await eventually(async () => (await again.pass(), local(chatId)), 'the return');
+    arrivedAsStopped(chatId);
+  });
+
+  it('keeps a stopped chat stopped, so what was queued behind waits for the next send', async () => {
+    const t = await setup();
+    const { chatId, workspaceId } = await stoppedWithQueue(t);
 
     // The queued one is this Mac's own send too: taken there, not run.
     const m = macBack(t, t.adopt, { before: async () => sentFromHere(chatId, 'and then this', 'sent') });

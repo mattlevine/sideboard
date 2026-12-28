@@ -18,6 +18,8 @@ export type ReturnRecord<Card> = {
   workspaceId: string;
   /** A workspace created in the cloud: its chats stop being cloud chats once the host has its word. */
   born?: true;
+  /** With `born`: the host was asked to record it and has not said no, so it may have. */
+  asked?: true;
   /** With `born`: the host has given it up, so it is finished from this record alone. */
   accepted?: true;
   /** The takeover's number: a record for another one is finished before this one starts. */
@@ -49,6 +51,17 @@ export function writeReturn<Card>(dir: string, key: string, record: ReturnRecord
   mkdirSync(leadDir(dir), { recursive: true, mode: 0o700 });
   writeFileSync(`${file(dir)}.tmp`, `${JSON.stringify(all)}\n`, { mode: 0o600 });
   renameSync(`${file(dir)}.tmp`, file(dir));
+}
+
+/**
+ * A cloud-made return the host may have taken, not finished here: until it is, cloud pages leave its chats as they
+ * are. `gone`: the cloud copy was removed, or put to other use, which counts as taken, and `recover` finishes it.
+ */
+export function handedOver(dir: string, workspaceId: string, gone = false): boolean {
+  const found = Object.entries(readReturns(dir)).find(([, r]) => r.born && r.workspaceId === workspaceId && (r.asked || r.accepted));
+  if (!found) return false;
+  if (gone && !found[1].accepted) writeReturn(dir, found[0], { ...found[1], accepted: true });
+  return true;
 }
 
 /** Two applies of one return: what either left for the person stays said. */

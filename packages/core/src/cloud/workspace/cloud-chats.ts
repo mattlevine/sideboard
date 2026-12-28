@@ -225,6 +225,13 @@ export class CloudChats {
     });
   }
 
+  /** Empties the queue and leaves the chat as it stands, where a Stop would also mark it stopped. */
+  emptyQueue(chatId: string): void {
+    this.scope(() => {
+      if (readThread(chatId)?.queue.length) updateThread(chatId, { queue: [], queueAttachments: [], queuePerson: undefined });
+    });
+  }
+
   /** Stopped with messages still queued: they wait for the next send, as on the Mac. */
   parked(chatId: string): boolean {
     return this.scope(() => readThread(chatId)?.status === 'stopped');

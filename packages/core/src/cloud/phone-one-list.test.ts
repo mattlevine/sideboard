@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
-import { isMirrorSource, listedChatIds, mergePhoneList, phoneCloudOrchestration, phoneHandsOver, phoneHostOffline, phoneLeadRef, phoneLiveFrom, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
+import { isMirrorSource, listedChatIds, mergePhoneList, phoneCloudOrchestration, phoneHandsOver, phoneHostOffline, phoneLeadRef, phoneLiveFrom, phonePlan, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
 import { phoneCloudPlaces, phoneCloudWorkspaces } from '../../../../apps/mobile/phone-cloud-view.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { listPhoneSidebar } from '../remote/phone-chats.js';
@@ -400,7 +400,7 @@ describe('F11: an open chat follows the lead', () => {
 describe('a chat open on a cloud copy moves to its Mac', () => {
   const moved = { kind: 'mac', chatId: 'c1', title: 'One', moved: true } as const;
   const live = (cloudHost: string | null, chatId = 'other') => ({ cloudHost, mac: 'Studio', projects: [{ name: 'app', path: '/app', worktrees: [{ label: 'main', chats: [{ id: chatId, title: 'x', status: 'idle', preview: '', updatedAt: '' }] }] }] });
-  const nothing = { draft: '  ', busy: false };
+  const nothing = { draft: '  ', busy: false, plan: false };
 
   it('to the live chat of the Mac this cloud host copies, not of another the phone is on', () => {
     expect(phoneHandsOver(moved, live('h'), 'h', [], nothing)).toBe(true);
@@ -412,8 +412,20 @@ describe('a chat open on a cloud copy moves to its Mac', () => {
   });
 
   it('only once nothing typed there is left unsent or on its way', () => {
-    expect(phoneHandsOver(moved, live('h'), 'h', [], { draft: 'half a sentence', busy: false })).toBe(false);
-    expect(phoneHandsOver(moved, live('h'), 'h', [], { draft: '', busy: true })).toBe(false);
+    expect(phoneHandsOver(moved, live('h'), 'h', [], { ...nothing, draft: 'half a sentence' })).toBe(false);
+    expect(phoneHandsOver(moved, live('h'), 'h', [], { ...nothing, busy: true })).toBe(false);
+  });
+
+  it('holds what is typed with Plan on, which a message to the Mac cannot carry, until the person turns it off', () => {
+    // Set for the next message, or what the cloud chat last said: either way it is still on once the chat moved.
+    for (const [pick, was] of [[true, false], [null, true]] as const) {
+      expect(phonePlan('cloud', pick, was, was)).toEqual({ on: true, held: false });
+      expect(phonePlan('mac', pick, undefined, was)).toEqual({ on: true, held: true });
+    }
+    expect(phonePlan('mac', false, undefined, true)).toEqual({ on: false, held: false });
+    expect(phonePlan('mac', null, undefined, false)).toEqual({ on: false, held: false });
+    // Nor does the sheet give way to the Mac's live view, whose composer knows nothing of the switch.
+    expect(phoneHandsOver(moved, live('h'), 'h', [], { ...nothing, plan: true })).toBe(false);
   });
 });
 

@@ -268,8 +268,18 @@ export function phoneCloudOrchestration(input: {
  * view. Only the Mac this cloud host copies has that chat, not another one the
  * phone is connected to; and never over something typed and not yet sent.
  */
-export function phoneHandsOver(shown: PhoneChatRef, live: LiveList<ListProject> | null, host: string, rows: MirrorRow[], typed: { draft: string; busy: boolean }): boolean {
-  return shown.kind === 'mac' && shown.moved === true && live !== null && !typed.busy && !typed.draft.trim() && isMirrorSource(live, host, rows);
+export function phoneHandsOver(shown: PhoneChatRef, live: LiveList<ListProject> | null, host: string, rows: MirrorRow[], typed: { draft: string; busy: boolean; plan: boolean }): boolean {
+  return shown.kind === 'mac' && shown.moved === true && live !== null && !typed.busy && !typed.plan && !typed.draft.trim() && isMirrorSource(live, host, rows);
+}
+
+/**
+ * The sheet's Plan switch. `pick`: what the person set for the next message; `row`: what the cloud chat says now;
+ * `was`: what it last said. A message to the Mac carries no Plan setting, so a chat that moved there with the switch
+ * on holds its send until the person turns it off: a plan asked for is not acted on.
+ */
+export function phonePlan(kind: PhoneChatRef['kind'], pick: boolean | null, row: boolean | undefined, was: boolean): { on: boolean; held: boolean } {
+  const on = pick ?? row ?? was;
+  return { on, held: kind === 'mac' && on };
 }
 
 /**
