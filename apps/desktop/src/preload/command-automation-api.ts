@@ -9,4 +9,6 @@ export const commandAutomationApi: CommandAutomationApi = {
   deleteCommandAutomation: (id) => ipcRenderer.invoke('deleteCommandAutomation', id),
   runCommandAutomation: (id) => ipcRenderer.invoke('runCommandAutomation', id),
   dismissCommandProposal: (id) => ipcRenderer.invoke('dismissCommandProposal', id),
+  listCommandReports: (id) => ipcRenderer.invoke('listCommandReports', id),
+  dismissCommandReports: (id) => ipcRenderer.invoke('dismissCommandReports', id),
 };

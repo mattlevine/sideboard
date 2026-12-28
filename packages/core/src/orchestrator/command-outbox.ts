@@ -121,8 +121,12 @@ function fenced(output: string): string {
   return `${fence}\n${output.replace(/\n$/, '')}\n${fence}`;
 }
 
-/** The chat message for these entries; null when there is nothing to say. */
-export function outboxMessage(name: string, entries: readonly OutboxEntry[]): string | null {
+/** The message for these entries; null when there is nothing to say. */
+export function outboxMessage(
+  name: string,
+  entries: readonly OutboxEntry[],
+  maxChars: number = MESSAGE_MAX_CHARS,
+): string | null {
   const blocks = entries
     .filter((entry) => entry.attempt === 0 || entry.output)
     .map((entry) => {
@@ -132,7 +136,7 @@ export function outboxMessage(name: string, entries: readonly OutboxEntry[]): st
     });
   if (!blocks.length) return null;
   let dropped = 0;
-  while (blocks.length > 1 && blocks.join('\n\n').length > MESSAGE_MAX_CHARS) {
+  while (blocks.length > 1 && blocks.join('\n\n').length > maxChars) {
     blocks.shift();
     dropped += 1;
   }

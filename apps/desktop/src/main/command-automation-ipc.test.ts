@@ -93,6 +93,13 @@ describe('confirming a command automation', () => {
     expect(row).toMatchObject({ command: 'sh check.sh', cwd: dir, threadId: chatId, enabled: true });
   });
 
+  it('names the state files it will rewrite, and seals them', async () => {
+    answer(1);
+    await call('saveCommandAutomation', { ...draft(), stateFiles: ['seen.json'] });
+    expect(asked().detail).toContain(`State files, rewritten to undo a run that did not finish: ${join(dir, 'seen.json')}`);
+    expect(listCommandAutomations()[0]!.stateFiles).toEqual([join(dir, 'seen.json')]);
+  });
+
   it('asks before turning off and before deleting', async () => {
     const { id } = await save();
     answer(0);

@@ -8,6 +8,8 @@ export interface CommandFormState extends CadenceForm {
   command: string;
   cwd: string;
   threadId: string;
+  /** One path per line. */
+  stateFiles: string;
   timeoutMinutes: string;
   enabled: boolean;
 }
@@ -36,7 +38,16 @@ export function newCommand(): CommandEditing {
   return {
     id: null,
     proposalId: null,
-    form: { ...cadence(), name: '', command: '', cwd: '', threadId: '', timeoutMinutes: '10', enabled: true },
+    form: {
+      ...cadence(),
+      name: '',
+      command: '',
+      cwd: '',
+      stateFiles: '',
+      threadId: '',
+      timeoutMinutes: '10',
+      enabled: true,
+    },
   };
 }
 
@@ -49,6 +60,7 @@ export function editCommand(row: CommandAutomationView): CommandEditing {
       name: row.name,
       command: row.command,
       cwd: row.cwd,
+      stateFiles: row.stateFiles.join('\n'),
       threadId: row.threadId,
       timeoutMinutes: String(row.timeoutMinutes),
       enabled: row.enabled,
@@ -65,6 +77,7 @@ export function reviewProposal(proposal: CommandProposal): CommandEditing {
       name: proposal.name,
       command: proposal.command,
       cwd: proposal.cwd,
+      stateFiles: (proposal.stateFiles ?? []).join('\n'),
       threadId: proposal.threadId ?? '',
       timeoutMinutes: '10',
       enabled: true,
@@ -77,6 +90,7 @@ export function draftFromCommandForm(form: CommandFormState): CommandDraft {
     name: form.name,
     command: form.command,
     cwd: form.cwd,
+    stateFiles: form.stateFiles.split('\n').map((line) => line.trim()).filter(Boolean),
     threadId: form.threadId,
     when: whenFromForm(form),
     timeoutMinutes: Number(form.timeoutMinutes),

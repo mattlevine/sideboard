@@ -8,7 +8,6 @@ import {
   commandAutomationsPath,
   getCommandAutomation,
   hasEnabledCommandAutomations,
-  listCommandAutomations,
 } from '../store/command-automations.js';
 import { setCommandSealKey, type CommandDraft } from '../store/command-definition.js';
 import { claimDesktopHost, releaseDesktopHost } from '../store/desktop-host.js';
@@ -223,15 +222,6 @@ describe('failures, overlap and delivery', () => {
     expect(sent[0]!.message).toContain('cut off before it finished');
   }, 20_000);
 
-  it('does not run the command when the chat is gone', async () => {
-    const row = create('touch ran; echo OK\n');
-    chat = { ...chat, status: 'archived' } as Thread;
-    await fireCommandAutomation(row.id);
-    expect(existsSync(join(dir, 'ran'))).toBe(false);
-    expect(runs(row.id)[0]!.error).toContain('The command was not run.');
-    expect(listCommandAutomations()).toHaveLength(1);
-  });
-
   it('fires from its own timer', async () => {
     claimDesktopHost();
     const row = create('echo "from the timer"\n', {
@@ -270,6 +260,8 @@ describe('only the person defines what runs', () => {
     ['enabled', false],
     ['timeoutMinutes', 60],
     ['envKeys', ['BASH_ENV']],
+    ['stateFiles', ['/tmp/anything']],
+    ['project', '/tmp/another-project'],
   ])('refuses to run after %s is changed in the file', async (field, value) => {
     const row = create('touch ran; echo OK\n');
     editFile((raw) => {

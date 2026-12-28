@@ -1,12 +1,14 @@
 /**
  * Runs command automations: on their own clock, in the desktop app only, with
  * no model. A run that crashes or times out is retried once; whatever either
- * attempt printed, other than one OK line, goes to the named chat. There is no
- * back-off: a check keeps its own interval however often it fails.
+ * attempt printed, other than one OK line, goes to the named chat, or to Needs
+ * you when the chat cannot take it. There is no back-off: a check keeps its own
+ * interval however often it fails.
  */
 import { updateAdvancedSettings, caffeinateWhileSchedulesEnabled } from '../store/app-settings.js';
 import {
   claimCommandRun,
+  COMMAND_NEEDS_YOU,
   deleteCommandDefinition,
   getCommandAutomation,
   listCommandAutomations,
@@ -22,8 +24,10 @@ import {
   hasCommandSealKey,
   type CommandDefinition,
   type CommandDraft,
+  type CommandEnvPin,
 } from '../store/command-definition.js';
 import { isThisProcessDesktopHost } from '../store/desktop-host.js';
+import { removeCommandReports, saveCommandReport } from '../store/command-reports.js';
 import { savedEnvKeysFor } from '../store/env-scope.js';
 import { findThreadByRef } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
@@ -38,6 +42,7 @@ import {
   removeOutbox,
   removeOutboxEntries,
 } from './command-outbox.js';
+import { dropState, holdState, holdsState, restoreState } from './command-state.js';
 
 export const COMMAND_INTERRUPTED_ERROR = 'Sideboard quit or stalled while this command was running.';
 export const COMMAND_CHANGED_ERROR =
@@ -70,6 +75,18 @@ let deps = defaultDeps;
 const running = new Map<string, AbortController>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 let rearmTimer: ReturnType<typeof setTimeout> | null = null;
+/** Automations whose leftovers this process has already tried to clear. */
+const recovered = new Set<string>();
+
+let notify: () => void = () => {};
+
+/**
+ * Called when a run ends. The window cannot rely on watching the file: a quick
+ * run writes it twice within milliseconds, and the watcher drops the second.
+ */
+export function onCommandRunsChanged(listener: () => void): void {
+  notify = listener;
+}
 
 /** Test injection. */
 export function setCommandRunHooks(next: Partial<CommandRunDeps> | null): void {
@@ -80,18 +97,30 @@ export function isCommandRunning(id: string): boolean {
   return running.has(id);
 }
 
-/** Why this automation cannot run or report right now; null when it can. */
+/** Why this automation cannot run right now; null when it can. */
 export function commandBlocked(row: CommandAutomation): string | null {
-  if (hasCommandSealKey() && !commandSealMatches(row)) return COMMAND_CHANGED_ERROR;
+  return hasCommandSealKey() && !commandSealMatches(row) ? COMMAND_CHANGED_ERROR : null;
+}
+
+/** The chat is archived or gone. The automation still runs; its output waits in Needs you. */
+export function commandChatGone(row: CommandAutomation): boolean {
   const thread = deps.findThread(row.threadId);
-  if (!thread || thread.status === 'archived') return COMMAND_TARGET_GONE_ERROR;
-  return null;
+  return !thread || thread.status === 'archived';
+}
+
+/**
+ * The chat whose environment the command gets. A gone chat stands in by its
+ * project folder only: its worktree may be removed and must not be recreated.
+ */
+function envThread(row: CommandAutomation): Thread {
+  const thread = deps.findThread(row.threadId);
+  if (thread && thread.status !== 'archived') return thread;
+  return { ...thread, id: row.threadId, repoPath: row.project, worktreePath: '' } as Thread;
 }
 
 /** What the person is asked to confirm, and what is then sealed. */
-export interface PreparedCommand {
+export interface PreparedCommand extends CommandEnvPin {
   definition: CommandDefinition;
-  envKeys: string[];
   chat: Thread;
 }
 
@@ -99,16 +128,18 @@ export function prepareCommandAutomation(draft: CommandDraft): PreparedCommand {
   const definition = checkCommandDraft(draft);
   const chat = deps.findThread(definition.threadId);
   if (!chat || chat.status === 'archived') throw new Error(COMMAND_TARGET_GONE_ERROR);
+  const project = chat.repoPath || chat.worktreePath || '';
   return {
     definition: { ...definition, threadId: chat.id },
-    envKeys: savedEnvKeysFor(chat.repoPath || chat.worktreePath),
+    envKeys: savedEnvKeysFor(project),
+    project,
     chat,
   };
 }
 
 /** Save what the person confirmed. Desktop only: it needs the seal key. */
 export function commitCommandAutomation(prepared: PreparedCommand, id?: string | null): CommandAutomation {
-  const row = saveCommandDefinition(prepared.definition, prepared.envKeys, id);
+  const row = saveCommandDefinition(prepared.definition, prepared, id);
   if (row.enabled && !caffeinateWhileSchedulesEnabled()) {
     updateAdvancedSettings({ caffeinateWhileSchedules: true });
   }
@@ -116,31 +147,73 @@ export function commitCommandAutomation(prepared: PreparedCommand, id?: string |
   return row;
 }
 
-export function deleteCommandAutomation(id: string): void {
-  deleteCommandDefinition(id);
-  running.get(id)?.abort('deleted');
-  clearTimer(id);
-  removeOutbox(id);
+/** Put back anything held, then drop the copy. The person is removing the automation. */
+function discardState(id: string): void {
+  try {
+    restoreState(id);
+  } catch (err) {
+    console.error('command automation state:', err);
+  }
+  dropState(id);
 }
 
-/** Send everything waiting in the outbox. Kept there when the chat cannot take it. */
-async function deliver(row: CommandAutomation): Promise<{ sentTo: string | null; error: string | null }> {
+export function deleteCommandAutomation(id: string): void {
+  deleteCommandDefinition(id);
+  const run = running.get(id);
+  run?.abort('deleted');
+  clearTimer(id);
+  removeOutbox(id);
+  removeCommandReports(id);
+  // A running command puts its own state back once it has exited.
+  if (!run) discardState(id);
+  recovered.delete(id);
+}
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+interface Delivery {
+  /** A chat id, `needs-you`, or null when there was nothing to say. */
+  sentTo: string | null;
+  error: string | null;
+  /** The output is where the person will see it, so the state copy can go. */
+  saved: boolean;
+}
+
+/**
+ * Send everything waiting in the outbox to the chat, or leave it in Needs you
+ * when there is no chat to send to. A failed send keeps it in the outbox for
+ * the next run or launch.
+ */
+async function deliver(row: CommandAutomation): Promise<Delivery> {
   const entries = readOutbox(row.id);
-  const message = outboxMessage(row.name, entries);
-  if (!message) {
+  const text = outboxMessage(row.name, entries);
+  if (!text) {
     removeOutboxEntries(entries);
-    return { sentTo: null, error: null };
+    return { sentTo: null, error: null, saved: true };
   }
+  // A row changed elsewhere may name a chat the person never chose.
+  const reason = commandBlocked(row) ?? (commandChatGone(row) ? COMMAND_TARGET_GONE_ERROR : null);
+  if (!reason) {
+    try {
+      await deps.send(row.threadId, text);
+    } catch (err) {
+      return { sentTo: null, error: `The output is waiting to be sent: ${message(err)}`, saved: false };
+    }
+  }
+  const sentTo = reason ? null : row.threadId;
   try {
-    const blocked = commandBlocked(row);
-    if (blocked) throw new Error(blocked);
-    await deps.send(row.threadId, message);
+    saveCommandReport(row.id, {
+      at: new Date(entries[0]!.stamp).toISOString(),
+      sentTo,
+      reason,
+      text: outboxMessage(row.name, entries, Number.POSITIVE_INFINITY)!,
+    });
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    return { sentTo: null, error: `The output is waiting to be sent: ${detail}` };
+    // The chat has it. Otherwise nothing does yet: keep it to send next time.
+    if (!sentTo) return { sentTo: null, error: `The output could not be saved: ${message(err)}`, saved: false };
   }
   removeOutboxEntries(entries);
-  return { sentTo: row.threadId, error: null };
+  return { sentTo: sentTo ?? COMMAND_NEEDS_YOU, error: null, saved: true };
 }
 
 function describeFailure(result: AttemptResult, row: CommandAutomation): string {
@@ -150,19 +223,38 @@ function describeFailure(result: AttemptResult, row: CommandAutomation): string 
   return `exited ${result.status.replace(/^exit/, '')}`;
 }
 
+/** Restore without stopping the run: the copy is kept when this fails. */
+function tryRestore(id: string): string | null {
+  try {
+    restoreState(id);
+    return null;
+  } catch (err) {
+    return message(err);
+  }
+}
+
+type RunResult = { sentTo: string | null; error: string | null };
+
 /** Up to two attempts, then the send. Null when stopped by quit or delete. */
 async function runAttempts(
   row: CommandAutomation,
   startedAt: Date,
   signal: AbortSignal,
-): Promise<{ sentTo: string | null; error: string | null } | null> {
+): Promise<RunResult | null> {
   const blocked = commandBlocked(row);
-  // Never run what cannot report: a script may mark what it saw as handled.
   if (blocked) return { sentTo: null, error: `${blocked} The command was not run.` };
-  const env = await deps.env(deps.findThread(row.threadId)!, row.cwd, row.envKeys);
+  const env = await deps.env(envThread(row), row.cwd, row.envKeys);
+  // A copy left by a run that was never reported goes back before a new one is taken.
+  try {
+    restoreState(row.id);
+    holdState(row.id, row.stateFiles);
+  } catch (err) {
+    return { sentTo: null, error: `${message(err)} The command was not run.` };
+  }
   const stamp = startedAt.getTime();
   let last: AttemptResult | null = null;
   let printed = false;
+  let stateError: string | null = null;
   for (let attempt = 1; attempt <= 2 && !signal.aborted; attempt += 1) {
     const file = openAttempt(row.id, stamp, attempt);
     last = await deps.attempt({
@@ -179,7 +271,10 @@ async function runAttempts(
     file.finish(last.status, last.output, last.quiet);
     printed ||= !last.quiet && last.output.length > 0;
     if (last.ok) break;
+    // A crash must not leave anything marked as seen.
+    stateError = tryRestore(row.id);
   }
+  if (signal.reason === 'deleted') discardState(row.id);
   if (signal.aborted || !last) return null;
   if (!printed) {
     if (!last.ok) {
@@ -189,8 +284,10 @@ async function runAttempts(
     }
   }
   const sent = await deliver(row);
+  if (!sent.saved) stateError = tryRestore(row.id);
+  else if (!stateError) dropState(row.id);
   const failure = last.ok ? null : `Both attempts failed: the last one ${describeFailure(last, row)}.`;
-  return { sentTo: sent.sentTo, error: [failure, sent.error].filter(Boolean).join(' ') || null };
+  return { sentTo: sent.sentTo, error: [failure, sent.error, stateError].filter(Boolean).join(' ') || null };
 }
 
 /** A claim nobody is finishing: the app quit, crashed or hung mid-run. */
@@ -199,18 +296,28 @@ async function settleInterrupted(row: CommandAutomation, claim: CommandRunClaim)
   if (child?.startedAt && isSameAgentProcess(child.pid, child.startedAt, isPidAlive(child.pid))) {
     killCommandTree(child.pid);
   }
+  const held = holdsState(row.id);
+  const stateError = tryRestore(row.id);
   const at = new Date(claim.at);
-  addOutboxNote(
-    row.id,
-    at.getTime(),
-    `${COMMAND_INTERRUPTED_ERROR} It may have saved what it saw without reporting it.`,
-  );
+  const about =
+    held && !stateError
+      ? 'Its state files were put back, so the next run looks again.'
+      : 'It may have saved what it saw without reporting it.';
+  addOutboxNote(row.id, at.getTime(), `${COMMAND_INTERRUPTED_ERROR} ${about}`);
   const sent = await deliver(row);
+  if (sent.saved && !stateError) dropState(row.id);
   recordCommandRun(row.id, {
     at,
     sentTo: sent.sentTo,
-    error: [COMMAND_INTERRUPTED_ERROR, sent.error].filter(Boolean).join(' '),
+    error: [COMMAND_INTERRUPTED_ERROR, sent.error, stateError].filter(Boolean).join(' '),
   });
+}
+
+/** Output or a state copy left over with no claim: a run that could save its result nowhere. */
+async function recoverLeftovers(row: CommandAutomation): Promise<void> {
+  const stateError = tryRestore(row.id);
+  const sent = await deliver(row);
+  if (sent.saved && !stateError) dropState(row.id);
 }
 
 /** Another run, here or in a live process, owns this claim. */
@@ -229,6 +336,8 @@ async function holding(id: string, work: (signal: AbortSignal) => Promise<void>)
     await work(abort.signal);
   } finally {
     if (running.get(id) === abort) running.delete(id);
+    // Not on quit: the window is closing.
+    if (abort.signal.reason !== 'quit') notify();
   }
   // Not after a throw: the caller decides when to try again.
   if (abort.signal.reason !== 'quit') scheduleRearm();
@@ -301,6 +410,17 @@ function armOne(row: CommandAutomation): void {
     }
     return;
   }
+  if (!recovered.has(row.id)) {
+    recovered.add(row.id);
+    if (holdsState(row.id) || readOutbox(row.id).length) {
+      void holding(row.id, () => recoverLeftovers(row)).catch((err: unknown) => {
+        console.error('command automation leftovers:', err);
+        // Its timer still has to be set.
+        scheduleRearm();
+      });
+      return;
+    }
+  }
   if (!row.enabled || !row.nextRunAt) return;
   const due = new Date(row.nextRunAt).getTime();
   if (Number.isNaN(due)) return;
@@ -338,4 +458,5 @@ export function stopCommandRuns(): void {
   rearmTimer = null;
   for (const abort of running.values()) abort.abort('quit');
   running.clear();
+  recovered.clear();
 }

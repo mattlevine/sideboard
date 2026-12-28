@@ -2,11 +2,16 @@
 import type { CommandAutomation } from '../store/command-automations.js';
 import type { CommandDraft } from '../store/command-definition.js';
 import type { CommandProposal } from '../store/command-proposals.js';
+import type { CommandReport } from '../store/command-reports.js';
 
 export interface CommandAutomationView extends Omit<CommandAutomation, 'seal' | 'pendingRun'> {
   running: boolean;
-  /** Why it cannot run now: changed outside Sideboard, or its chat is gone. */
+  /** Why it cannot run now: changed outside Sideboard. */
   blocked: string | null;
+  /** Its chat is archived or gone, so output waits in Needs you. */
+  chatGone: boolean;
+  /** Output that could not go to a chat, until dismissed. */
+  waiting: { count: number; latest: CommandReport | null };
 }
 
 /** `saved: false` when the person cancelled the confirmation. */
@@ -23,4 +28,7 @@ export interface CommandAutomationApi {
   deleteCommandAutomation(id: string): Promise<CommandSaveResult>;
   runCommandAutomation(id: string): Promise<CommandAutomationView>;
   dismissCommandProposal(id: string): Promise<void>;
+  /** Kept output of runs that were not quiet, newest first. */
+  listCommandReports(id: string): Promise<CommandReport[]>;
+  dismissCommandReports(id: string): Promise<void>;
 }

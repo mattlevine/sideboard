@@ -93,6 +93,21 @@ export function CommandAutomationEditor({
             />
           </label>
           <label className="settings-field">
+            State files (optional)
+            <textarea
+              className="settings-history-search automation-command-input automation-state-input"
+              value={form.stateFiles}
+              onChange={(e) => patch({ stateFiles: e.target.value })}
+              placeholder="seen.json, one per line"
+              spellCheck={false}
+              rows={1}
+            />
+            <span className="settings-hint">
+              What the command writes to remember what it has seen. They are put back after a crash, a time
+              limit, or a result that could not be delivered, so nothing is marked seen and lost.
+            </span>
+          </label>
+          <label className="settings-field">
             Send output to
             <select
               className="settings-select"
@@ -154,7 +169,7 @@ export function CommandAutomationEditor({
             It runs with the shell environment of the chat you pick, without your shell profile. Save
             again after adding a Settings → Environment key the command needs.
           </p>
-          <div className="settings-actions">
+          <div className="settings-actions command-editor-actions">
             <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
               Review and save
             </button>

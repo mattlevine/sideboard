@@ -6,7 +6,13 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkCommand, checkCommandWhen, checkFolder, commandName } from './command-definition.js';
+import {
+  checkCommand,
+  checkCommandWhen,
+  checkFolder,
+  checkStateFiles,
+  commandName,
+} from './command-definition.js';
 import { appDataDir } from './paths.js';
 import { writePrivateFile } from './private-file.js';
 import type { ScheduleWhen } from './schedule-when.js';
@@ -19,6 +25,7 @@ export interface CommandProposal {
   name: string;
   command: string;
   cwd: string;
+  stateFiles: string[];
   /** Chat the agent suggests for the output. */
   threadId: string | null;
   when: ScheduleWhen;
@@ -52,16 +59,19 @@ export function proposeCommandAutomation(input: {
   name?: string | null;
   command: string;
   cwd: string;
+  stateFiles?: string[] | null;
   threadId?: string | null;
   when: ScheduleWhen;
   proposedBy?: string | null;
 }): CommandProposal {
   const command = checkCommand(input.command);
+  const cwd = checkFolder(input.cwd);
   const proposal: CommandProposal = {
     id: randomUUID(),
     name: commandName(input.name, command),
     command,
-    cwd: checkFolder(input.cwd),
+    cwd,
+    stateFiles: checkStateFiles(input.stateFiles, cwd),
     threadId: input.threadId?.trim() || null,
     when: checkCommandWhen(input.when),
     proposedBy: input.proposedBy?.trim() || null,

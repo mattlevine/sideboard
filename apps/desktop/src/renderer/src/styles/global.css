@@ -2342,10 +2342,43 @@ body.resizing-panels webview {
   min-height: 64px;
 }
 
+.automations-editor textarea.automation-state-input {
+  min-height: 0;
+}
+
+/* The editor is taller than a small window: its buttons stay in reach. */
+.automations-editor .command-editor-actions {
+  position: sticky;
+  /* Over the modal's own 16px padding, so nothing shows through below. */
+  bottom: -16px;
+  margin-bottom: -16px;
+  padding: 8px 0 16px;
+  background: var(--bg-elevated);
+}
+
 .automations-field-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 12px;
+}
+
+.automation-report-text {
+  max-height: 220px;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.automation-reports {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 0 8px 6px 12px;
 }
 
 .schedule-this-row {

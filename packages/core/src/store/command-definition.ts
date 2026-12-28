@@ -3,9 +3,10 @@
  * the desktop app saved it (docs/system/safety.md, Command automations).
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { lstatSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { appDataDir } from './paths.js';
 import { computeNextRunAt, normalizeWhen, parseDurationMs, type ScheduleWhen } from './schedule-when.js';
 
 export const COMMAND_TIMEOUT_DEFAULT_MINUTES = 10;
@@ -15,6 +16,7 @@ export const COMMAND_MAX_CHARS = 2000;
 const COMMAND_MAX_LINES = 20;
 const NAME_MAX_CHARS = 80;
 const MIN_EVERY_MS = 60_000;
+const STATE_FILES_MAX = 20;
 
 /** Control, bidi and zero-width characters: they can make a command read as another. */
 const HIDDEN_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
@@ -29,6 +31,11 @@ export interface CommandDefinition {
   /** The chat that receives output. */
   threadId: string;
   when: ScheduleWhen;
+  /**
+   * Absolute paths of the files the command writes to remember what it has seen.
+   * Sideboard puts them back after a run that did not finish or could not report.
+   */
+  stateFiles: string[];
   /** Per attempt. */
   timeoutMinutes: number;
   enabled: boolean;
@@ -41,6 +48,8 @@ export interface CommandDraft {
   cwd: string;
   threadId: string;
   when: ScheduleWhen;
+  /** Full paths, or paths under the working folder. */
+  stateFiles?: string[] | null;
   timeoutMinutes?: number | null;
   enabled?: boolean;
 }
@@ -75,6 +84,38 @@ export function checkFolder(raw: string, home: string = homedir()): string {
   return cwd;
 }
 
+/** `cwd` is already checked. A file may not exist yet; its folder must. */
+export function checkStateFiles(
+  raw: readonly string[] | null | undefined,
+  cwd: string,
+  home: string = homedir(),
+): string[] {
+  const out = new Set<string>();
+  for (const line of raw ?? []) {
+    const typed = String(line ?? '').trim();
+    if (!typed) continue;
+    if (HIDDEN_CHARS.test(typed) || /[\n\t]/.test(typed)) throw new Error('A state file path has hidden characters');
+    const path = resolve(cwd, typed === '~' || typed.startsWith('~/') ? join(home, typed.slice(1)) : typed);
+    // Putting state back writes these, so none may be Sideboard's own.
+    if (`${path}${sep}`.startsWith(`${resolve(appDataDir())}${sep}`)) {
+      throw new Error(`A state file cannot be in Sideboard’s data folder: ${path}`);
+    }
+    let stat: ReturnType<typeof lstatSync> | null = null;
+    let folder = false;
+    try {
+      folder = statSync(dirname(path)).isDirectory();
+      stat = lstatSync(path);
+    } catch {
+      stat = null;
+    }
+    if (!folder) throw new Error(`No such folder for the state file: ${path}`);
+    if (stat && !stat.isFile()) throw new Error(`A state file must be a plain file, not a folder or link: ${path}`);
+    out.add(path);
+  }
+  if (out.size > STATE_FILES_MAX) throw new Error(`Name at most ${STATE_FILES_MAX} state files`);
+  return [...out];
+}
+
 export function checkCommandWhen(raw: ScheduleWhen): ScheduleWhen {
   const when = normalizeWhen(raw);
   if (when.kind === 'ticket-assigned') throw new Error('A command runs on a clock, not on a ticket');
@@ -102,10 +143,12 @@ export function checkCommandDraft(draft: CommandDraft): CommandDefinition {
   if (!Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > COMMAND_TIMEOUT_MAX_MINUTES) {
     throw new Error(`The time limit is 1 to ${COMMAND_TIMEOUT_MAX_MINUTES} minutes`);
   }
+  const cwd = checkFolder(draft.cwd);
   return {
     name: commandName(draft.name, command),
     command,
-    cwd: checkFolder(draft.cwd),
+    cwd,
+    stateFiles: checkStateFiles(draft.stateFiles, cwd),
     threadId,
     when: checkCommandWhen(draft.when),
     timeoutMinutes,
@@ -137,11 +180,19 @@ function stable(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-export type SealedFields = CommandDefinition & { id: string; envKeys: string[] };
+/** What the desktop app adds at save time. */
+export interface CommandEnvPin {
+  /** Saved Settings → Environment keys the command may see. */
+  envKeys: string[];
+  /** The chat's project folder, so the environment survives the chat. */
+  project: string;
+}
+
+export type SealedFields = CommandDefinition & CommandEnvPin & { id: string };
 
 function sealedText(row: SealedFields): string {
-  const { id, name, command, cwd, threadId, when, timeoutMinutes, enabled, envKeys } = row;
-  return stable({ v: 1, id, name, command, cwd, threadId, when, timeoutMinutes, enabled, envKeys });
+  const { id, name, command, cwd, stateFiles, threadId, when, timeoutMinutes, enabled, envKeys, project } = row;
+  return stable({ v: 1, id, name, command, cwd, stateFiles, threadId, when, timeoutMinutes, enabled, envKeys, project });
 }
 
 export function sealCommand(row: SealedFields): string {

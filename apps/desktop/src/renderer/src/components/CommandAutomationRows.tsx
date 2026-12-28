@@ -3,6 +3,7 @@ import type { CommandAutomationView, CommandProposal } from '@sideboard-ai/core'
 import { formatNext, formatWhen } from '../lib/automation-format';
 import { reloadCommandAutomations } from '../lib/command-automations-status';
 import { errorText } from '../lib/ipc-error';
+import { CommandReports } from './CommandReports';
 import { editCommand, reviewProposal, type CommandEditing } from './command-form';
 
 /** Command automations in the Automations list, with agent proposals above them. */
@@ -43,7 +44,7 @@ export function CommandAutomationRows({
           <div className="automation-proposal-text">
             <span className="settings-history-title">Proposed by an agent: {proposal.name}</span>
             <span className="settings-history-meta">
-              {formatWhen(proposal.when)} · {proposal.cwd} · would report to {chatLabel(proposal.threadId)}
+              {formatWhen(proposal.when)} · {proposal.cwd} · would report to {proposal.threadId ? chatLabel(proposal.threadId) : 'a chat you pick'}
             </span>
             <code className="automation-command">{proposal.command}</code>
           </div>
@@ -65,7 +66,8 @@ export function CommandAutomationRows({
           <button type="button" className="settings-history-open" onClick={() => onEdit(editCommand(row))} title="Edit automation">
             <span className="settings-history-title">{row.enabled ? row.name : `${row.name} (off)`}</span>
             <span className="settings-history-meta">
-              {formatWhen(row.when)} · command, no model · reports to {chatLabel(row.threadId)}
+              {formatWhen(row.when)} · command, no model · reports to{' '}
+              {row.chatGone ? 'Needs you (its chat is gone)' : chatLabel(row.threadId)}
               {row.running ? ' · running' : row.enabled && row.nextRunAt ? ` · next ${formatNext(row.nextRunAt)}` : ''}
             </span>
             <code className="automation-command">{row.command}</code>
@@ -95,15 +97,16 @@ export function CommandAutomationRows({
           >
             Delete
           </button>
+          <CommandReports id={row.id} lastRunAt={row.lastRunAt} />
           {row.runs.length > 0 && (
             <ol className="automation-runs">
               {row.runs.map((run, index) => (
                 <li key={`${run.at}-${index}`} className="automation-run">
                   <span className="automation-run-when">{formatNext(run.at)}</span>
                   <span className={run.error ? 'automation-run-bad' : 'automation-run-ok'}>
-                    {run.error ? 'Error' : run.threadId ? 'Reported' : 'OK'}
+                    {run.error ? 'Error' : run.threadId === 'needs-you' ? 'In Needs you' : run.threadId ? 'Reported' : 'OK'}
                   </span>
-                  {run.threadId && (
+                  {run.threadId && run.threadId !== 'needs-you' && (
                     <button
                       type="button"
                       className="automation-run-open"

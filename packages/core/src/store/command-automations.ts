@@ -12,6 +12,7 @@ import {
   hasCommandSealKey,
   sealCommand,
   type CommandDefinition,
+  type CommandEnvPin,
   type SealedFields,
 } from './command-definition.js';
 import { appDataDir } from './paths.js';
@@ -21,6 +22,9 @@ import { computeNextRunAt, normalizeWhen } from './schedule-when.js';
 import type { ScheduleRunRecord } from './schedules.js';
 
 const RUN_HISTORY_LIMIT = 10;
+
+/** A run record's `threadId` when its output went to Needs you, not a chat. */
+export const COMMAND_NEEDS_YOU = 'needs-you';
 
 /** A run in progress, written before the command starts. */
 export interface CommandRunClaim {
@@ -37,7 +41,7 @@ export interface CommandAutomation extends SealedFields {
   nextRunAt: string | null;
   lastRunAt: string | null;
   lastError: string | null;
-  /** Newest first. `threadId` is set when that run sent output to the chat. */
+  /** Newest first. `threadId` is set when that run reported: a chat, or `needs-you`. */
   runs: ScheduleRunRecord[];
   pendingRun: CommandRunClaim | null;
   createdAt: string;
@@ -50,6 +54,8 @@ export function commandAutomationsPath(): string {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const textOrNull = (value: unknown): string | null => text(value) || null;
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
 
 /** Sealed fields are read as written, so any other edit shows as a seal mismatch. */
 function normalizeRow(raw: unknown): CommandAutomation | null {
@@ -73,7 +79,9 @@ function normalizeRow(raw: unknown): CommandAutomation | null {
     threadId: text(row.threadId),
     when,
     timeoutMinutes: Number(row.timeoutMinutes),
-    envKeys: Array.isArray(row.envKeys) ? row.envKeys.filter((key) => typeof key === 'string') : [],
+    stateFiles: strings(row.stateFiles),
+    envKeys: strings(row.envKeys),
+    project: text(row.project),
     enabled: row.enabled === true,
     seal: text(row.seal),
     nextRunAt: textOrNull(row.nextRunAt),
@@ -138,7 +146,7 @@ function requireSealKey(): void {
 /** Create, or replace the definition of `id`. The caller has the person's confirmation. */
 export function saveCommandDefinition(
   definition: CommandDefinition,
-  envKeys: string[],
+  pin: CommandEnvPin,
   id?: string | null,
 ): CommandAutomation {
   requireSealKey();
@@ -147,7 +155,12 @@ export function saveCommandDefinition(
   if (id && idx < 0) throw new Error(`Automation not found: ${id}`);
   const prev = idx >= 0 ? rows[idx]! : null;
   const now = new Date();
-  const sealed: SealedFields = { ...definition, id: prev?.id ?? randomUUID(), envKeys: [...envKeys].sort() };
+  const sealed: SealedFields = {
+    ...definition,
+    id: prev?.id ?? randomUUID(),
+    envKeys: [...pin.envKeys].sort(),
+    project: pin.project,
+  };
   const reschedule =
     !prev ||
     JSON.stringify(prev.when) !== JSON.stringify(definition.when) ||
@@ -177,7 +190,7 @@ export function setCommandEnabled(id: string, enabled: boolean): CommandAutomati
   if (!commandSealMatches(row)) {
     throw new Error('This automation was changed outside Sideboard. Open it and save it to approve it again.');
   }
-  return saveCommandDefinition({ ...row, enabled }, row.envKeys, row.id);
+  return saveCommandDefinition({ ...row, enabled }, row, row.id);
 }
 
 export function deleteCommandDefinition(id: string): void {

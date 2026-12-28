@@ -22,7 +22,8 @@ export type FailingAutomation =
 
 /**
  * What Needs you lists: enabled automations that failed too many runs in a row,
- * and command automations that cannot run at all.
+ * command automations that cannot run or have no chat, and command output that
+ * reached no chat.
  */
 export function useFailingAutomations(): FailingAutomation[] {
   const rows = store.use();
@@ -31,7 +32,9 @@ export function useFailingAutomations(): FailingAutomation[] {
     () => [
       ...rows.filter((row) => scheduleNeedsAttention(row)).map((row) => ({ kind: 'prompt' as const, row })),
       ...commands
-        .filter((row) => row.enabled && (row.blocked || scheduleNeedsAttention(row)))
+        .filter(
+          (row) => row.waiting.count > 0 || (row.enabled && (row.blocked || row.chatGone || scheduleNeedsAttention(row))),
+        )
         .map((row) => ({ kind: 'command' as const, row })),
     ],
     [rows, commands],

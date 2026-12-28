@@ -14,6 +14,7 @@ let rows: unknown[];
 let proposals: unknown[];
 let save: ReturnType<typeof vi.fn>;
 let setEnabled: ReturnType<typeof vi.fn>;
+let dismiss: ReturnType<typeof vi.fn>;
 
 const row = {
   id: 'cmd-1',
@@ -24,6 +25,9 @@ const row = {
   when: { kind: 'every', every: '5m' },
   timeoutMinutes: 10,
   envKeys: [],
+  stateFiles: [] as string[],
+  chatGone: false,
+  waiting: { count: 0, latest: null as null | { text: string; reason: string } },
   enabled: true,
   nextRunAt: '2026-12-28T12:00:00.000Z',
   lastRunAt: '2026-12-28T11:55:00.000Z',
@@ -38,6 +42,7 @@ beforeEach(() => {
   proposals = [];
   save = vi.fn(async () => ({ saved: false }));
   setEnabled = vi.fn(async () => ({ saved: true }));
+  dismiss = vi.fn(async () => {});
   const all: Record<string, unknown> = {
     listSchedules: async () => [],
     getThreads: async () => [
@@ -47,6 +52,10 @@ beforeEach(() => {
     listCommandProposals: async () => proposals,
     saveCommandAutomation: save,
     setCommandAutomationEnabled: setEnabled,
+    dismissCommandReports: dismiss,
+    listCommandReports: async () => [
+      { id: 'r-1', at: '2026-12-28T11:55:00.000Z', sentTo: 'chat-1', reason: null, text: 'item 2 changed' },
+    ],
     getAppSettings: async () => ({}),
   };
   (window as unknown as { sideboard: unknown }).sideboard = new Proxy(all, {
@@ -97,11 +106,40 @@ describe('command automations in the app', () => {
   });
 
   it('puts one that cannot run in Needs you at once', async () => {
-    rows = [{ ...row, blocked: 'The chat it reports to is archived or gone.' }];
+    rows = [{ ...row, blocked: 'Changed outside Sideboard.' }];
     await open(NeedsYouAutomations);
     expect(container.textContent).toContain('Nightly check is not running');
-    expect(container.textContent).toContain('archived or gone');
+    expect(container.textContent).toContain('Changed outside Sideboard');
     await act(async () => button('Turn off').click());
     expect(setEnabled).toHaveBeenCalledWith('cmd-1', false);
+  });
+
+  it('shows output that reached no chat in Needs you until dismissed', async () => {
+    rows = [
+      {
+        ...row,
+        chatGone: true,
+        waiting: { count: 1, latest: { text: 'item 2 changed', reason: 'The chat it reports to is archived or gone.' } },
+      },
+    ];
+    await open(NeedsYouAutomations);
+    expect(container.textContent).toContain('Nightly check has output that reached no chat');
+    expect(container.querySelector('pre')!.textContent).toBe('item 2 changed');
+    await act(async () => button('Dismiss').click());
+    expect(dismiss).toHaveBeenCalledWith('cmd-1');
+  });
+
+  it('keeps one with a gone chat in Needs you with nothing waiting', async () => {
+    rows = [{ ...row, chatGone: true }];
+    await open(NeedsYouAutomations);
+    expect(container.textContent).toContain('Nightly check has no chat to report to');
+    expect(button('Dismiss')).toBeUndefined();
+  });
+
+  it('opens the kept output under the automation', async () => {
+    await open(SchedulesSettings);
+    await act(async () => button('Kept output').click());
+    expect(container.textContent).toContain('sent to the chat');
+    expect(container.querySelector('pre')!.textContent).toBe('item 2 changed');
   });
 });

@@ -8,18 +8,23 @@ import {
   armCommandAutomations,
   caffeinateWhileSchedulesEnabled,
   commandBlocked,
+  commandChatGone,
   commitCommandAutomation,
   deleteCommandAutomation,
+  dismissCommandReports,
   fireCommandAutomation,
   formatScheduleWhen,
   getCommandAutomation,
   isCommandRunning,
   listCommandAutomations,
   listCommandProposals,
+  listCommandReports,
+  onCommandRunsChanged,
   prepareCommandAutomation,
   removeCommandProposal,
   setCommandEnabled,
   updateAdvancedSettings,
+  waitingCommandReports,
   type CommandAutomation,
   type CommandAutomationView,
   type CommandDraft,
@@ -82,6 +87,9 @@ export function commandDetail(prepared: PreparedCommand): string {
     definition.command,
     '',
     `Folder: ${definition.cwd}`,
+    ...(definition.stateFiles.length
+      ? [`State files, rewritten to undo a run that did not finish: ${definition.stateFiles.join(', ')}`]
+      : []),
     `Runs: ${formatScheduleWhen(definition.when)}${definition.enabled ? '' : ' (saved turned off)'}`,
     `Time limit: ${definition.timeoutMinutes} minutes, retried once`,
     `Output goes to: ${chatName(chat)}`,
@@ -93,7 +101,13 @@ export function commandDetail(prepared: PreparedCommand): string {
 
 function view(row: CommandAutomation): CommandAutomationView {
   const { seal: _seal, pendingRun: _pendingRun, ...rest } = row;
-  return { ...rest, running: isCommandRunning(row.id), blocked: commandBlocked(row) };
+  return {
+    ...rest,
+    running: isCommandRunning(row.id),
+    blocked: commandBlocked(row),
+    chatGone: commandChatGone(row),
+    waiting: waitingCommandReports(row.id),
+  };
 }
 
 function existing(id: string): CommandAutomation {
@@ -106,9 +120,15 @@ export function registerCommandAutomationIpc(
   window: () => BrowserWindow | null,
   changed: () => void,
 ): void {
+  onCommandRunsChanged(changed);
   ipcMain.handle('listCommandAutomations', () => listCommandAutomations().map(view));
   ipcMain.handle('listCommandProposals', () => listCommandProposals());
   ipcMain.handle('dismissCommandProposal', (_e, id: string) => removeCommandProposal(id));
+  ipcMain.handle('listCommandReports', (_e, id: string) => listCommandReports(existing(id).id));
+  ipcMain.handle('dismissCommandReports', (_e, id: string) => {
+    dismissCommandReports(existing(id).id);
+    changed();
+  });
   ipcMain.handle(
     'saveCommandAutomation',
     async (_e, draft: CommandDraft, id?: string | null, proposalId?: string | null): Promise<CommandSaveResult> => {
@@ -148,7 +168,7 @@ export function registerCommandAutomationIpc(
     const saved = await confirmWithPerson({
       window: window(),
       message: `Delete “${row.name}”?`,
-      detail: `${row.command}\n\nIt stops running, and output still waiting to be sent is discarded.`,
+      detail: `${row.command}\n\nIt stops running, and its kept output is deleted.`,
       action: 'Delete',
     });
     if (!saved) return { saved };

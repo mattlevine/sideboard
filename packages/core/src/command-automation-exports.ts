@@ -1,5 +1,11 @@
 /** Command automations: what the desktop app, MCP and the CLI use. */
 export {
+  dismissCommandReports,
+  listCommandReports,
+  waitingCommandReports,
+  type CommandReport,
+} from './store/command-reports.js';
+export {
   COMMAND_PERSON_ONLY,
   commandAutomationRefusal,
   commandAutomationsPath,
@@ -24,10 +30,12 @@ export {
 export {
   armCommandAutomations,
   commandBlocked,
+  commandChatGone,
   commitCommandAutomation,
   deleteCommandAutomation,
   fireCommandAutomation,
   isCommandRunning,
+  onCommandRunsChanged,
   prepareCommandAutomation,
   stopCommandRuns,
   type PreparedCommand,

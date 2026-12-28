@@ -40,12 +40,13 @@ beforeEach(() => {
       name: 'Check',
       command: 'sh check.sh',
       cwd: dir,
+      stateFiles: [],
       threadId: 'chat-1',
       when: { kind: 'every', every: '5m' },
       timeoutMinutes: 10,
       enabled: true,
     },
-    [],
+    { envKeys: [], project: dir },
   ).id;
   setCommandSealKey(null);
   before = readFileSync(commandAutomationsPath(), 'utf8');

@@ -8,7 +8,17 @@ import '../styles/connectors.css';
 export { useFailingAutomations };
 
 function words({ kind, row }: FailingAutomation): { title: string; hint: string } {
+  if (kind === 'command' && row.waiting.count) {
+    const many = row.waiting.count > 1 ? `${row.waiting.count} results, the newest below. ` : '';
+    return { title: 'has output that reached no chat', hint: `${many}${row.waiting.latest?.reason ?? ''}` };
+  }
   if (kind === 'command' && row.blocked) return { title: 'is not running', hint: row.blocked };
+  if (kind === 'command' && row.chatGone) {
+    return {
+      title: 'has no chat to report to',
+      hint: 'Its chat is archived or gone. It keeps running and its output waits here. Edit it to pick another.',
+    };
+  }
   const after =
     kind === 'command' ? 'It keeps running on its schedule.' : 'It now waits longer between tries until a run succeeds.';
   return {
@@ -45,6 +55,10 @@ export function NeedsYouAutomations() {
     await window.sideboard.updateSchedule(row.id, { enabled: false });
     applySchedules(await window.sideboard.listSchedules());
   };
+  const dismiss = async (id: string) => {
+    await window.sideboard.dismissCommandReports(id);
+    await reloadCommandAutomations();
+  };
   const runNow = async ({ kind, row }: FailingAutomation) => {
     if (kind === 'command') {
       await window.sideboard.runCommandAutomation(row.id);
@@ -65,12 +79,22 @@ export function NeedsYouAutomations() {
                 Automation <strong>{item.row.name}</strong> {title}
               </div>
               <div className="settings-hint">{hint}</div>
+              {item.kind === 'command' && item.row.waiting.latest ? (
+                <pre className="automation-report-text">{item.row.waiting.latest.text}</pre>
+              ) : null}
               {error && error.id === id ? <div className="settings-error">{error.message}</div> : null}
             </div>
             <div className="connector-request-actions">
-              <button type="button" disabled={busy != null} onClick={() => void act(id, () => turnOff(item))}>
-                Turn off
-              </button>
+              {item.kind === 'command' && item.row.waiting.count ? (
+                <button type="button" disabled={busy != null} onClick={() => void act(id, () => dismiss(id))}>
+                  Dismiss
+                </button>
+              ) : null}
+              {item.row.enabled ? (
+                <button type="button" disabled={busy != null} onClick={() => void act(id, () => turnOff(item))}>
+                  Turn off
+                </button>
+              ) : null}
               <button type="button" className="primary" disabled={busy != null} onClick={() => void act(id, () => runNow(item))}>
                 {busy === id ? 'Running…' : 'Run now'}
               </button>
