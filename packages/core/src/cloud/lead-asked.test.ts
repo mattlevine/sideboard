@@ -7,16 +7,17 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
-import { listThreads, readThread, writeThread } from '../store/thread-store.js';
+import { listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import { removeClient } from './client/client-flows.js';
 import { enqueue, sendOp } from './client/client-outbox.js';
 import { queueForMac, readQueue } from './client/queue-client.js';
 import { claimAsked, deliverAsked } from './host/host-asked.js';
+import type { CloudChats } from './workspace/cloud-chats.js';
 import { HostLead, type LeadFile } from './host/host-lead.js';
 import { leadOf } from './host/host-lead-wiring.js';
 import { macOnline, mirrorState } from './host/host-mirror-ops.js';
 import { queued, saveQueued } from './host/host-queue.js';
-import { hostTakeover, poolOf } from './host/host-takeover.js';
+import { hostTakeover, OVER_GRANTS, poolOf } from './host/host-takeover.js';
 import { LEAD_TIMES } from './lead/wire.js';
 import { planQuestionsSignature } from '../plan/ask-user.js';
 import { MacHandback, type HandbackIO } from './lead/mac-handback.js';
@@ -54,8 +55,11 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
   const QUESTIONS = [{ question: 'How many?', options: [{ label: 'Four' }, { label: 'Five' }] }];
   const ASKED_AT = '2026-12-25T10:02:00.000Z';
 
-  /** A Mac workspace with a finished turn and an edit not on GitHub, copied to the host. `asks`: the turn ended on a question. */
-  async function setup({ asks = false } = {}) {
+  /**
+   * A Mac workspace with a finished turn and an edit not on GitHub, copied to the host.
+   * `asks`: the turn ended on a question. `mixed`: that chat has Full autonomy, and a second one there has Default.
+   */
+  async function setup({ asks = false, mixed = false } = {}) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-asked-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const hub = join(root, 'hub', 'owner', 'repo.git');
@@ -83,7 +87,9 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
     git(repo, 'worktree', 'add', '-q', '-b', 'feature', checkout);
     writeFileSync(join(checkout, 'kept.txt'), 'one\ntwo\n');
 
-    const chat = env.chat(repo, { title: 'Fix it', worktreePath: checkout, branchName: 'feature', sessionId: SESSION });
+    const chat = env.chat(repo, { title: 'Fix it', worktreePath: checkout, branchName: 'feature', sessionId: SESSION, ...(mixed ? { autonomy: 'full' as const } : {}) });
+    const second = mixed ? env.chat(repo, { title: 'Look only', worktreePath: checkout, branchName: 'feature' }) : null;
+    if (second) writeThread(second);
     env.say(chat, userMessage('fix the thing'), agentMessage('Done.'));
     if (asks) env.say(chat, { role: 'agent', text: '', ts: ASKED_AT, parts: [{ type: 'tool', id: 'q1', name: 'ask_user', input: { questions: QUESTIONS }, status: 'done' }] } as never);
     writeThread(chat);
@@ -112,7 +118,7 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
         },
         changed: () => undefined,
       });
-    const say = (text: string, ask?: string) => queueForMac(phone, { chatId: chat.id, text, ...(ask ? { ask } : {}) });
+    const say = (text: string, ask?: string, chatId = chat.id) => queueForMac(phone, { chatId, text, ...(ask ? { ask } : {}) });
     const sent = async (text: string) => (await readQueue(phone)).find((i) => i.message.text === text)!;
     const away = () => lead.tick(6 * 60_000, true);
     /** The Mac's connection ends: the host says why of a waiting message only then. */
@@ -136,7 +142,7 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
       }
       throw new Error(`never delivered: ${JSON.stringify(await sent(text))}`);
     };
-    return { mac, phone, env, checkout, chat, pool, lead, workspaceId, beat, say, sent, away, lidShut, start, deliver, delivered, macQueue, macRan, macFail: () => (macFails = true) };
+    return { mac, phone, env, checkout, chat, second, pool, lead, workspaceId, beat, say, sent, away, lidShut, start, deliver, delivered, macQueue, macRan, macFail: () => (macFails = true) };
   }
 
   const userSaid = (host: { store: { messages(id: string): { role: string; text: string }[] } }, chatId: string) =>
@@ -210,6 +216,11 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
     expect(t.lead.record(t.workspaceId)).toMatchObject({ leader: 'mac' });
     expect(stack.host.machines.all()).toHaveLength(0);
     expect(await t.sent('ship it')).toMatchObject({ state: 'waiting', why: 'your Mac already has it' });
+    // What waits behind it says so: the cloud will not run it however long the Mac stays away.
+    await t.say('and tell me');
+    const behind = await t.sent('and tell me');
+    expect(behind).toMatchObject({ state: 'waiting', why: 'an earlier message in this chat is waiting for your Mac' });
+    expect(behind.soon).toBeUndefined();
   });
 
   it('waits for the Mac until it says its copy is up to date', async () => {
@@ -336,19 +347,68 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
     expect(t.macRan).toEqual(['ship it']);
   });
 
-  it('takes one answer to a question, however many passes later the next one comes', async () => {
+  it('takes one answer to a question, and refuses another before the Mac could run it', async () => {
     const t = await setup({ asks: true });
     t.beat();
     const binding = questionBinding(ASKED_AT, 'q1', planQuestionsSignature(QUESTIONS as never));
     await t.say('Four', binding);
-    const { target, host } = await t.start();
-    await t.delivered('Four');
-    // The Mac is away, so the copy of the chat here still shows the question.
     await t.say('Five', binding);
-    for (let i = 0; i < 3; i++) await deliverAsked(stack.host, t.workspaceId, target, () => true);
-    expect(userSaid(host, t.chat.id)).toEqual(['fix the thing', 'Four']);
-    expect(await t.sent('Five')).toMatchObject({ state: 'waiting' });
+    // With the first one in hand for the cloud, the Mac is not given the second.
+    t.lead.tick(1, true);
+    claimAsked(stack.host, t.workspaceId, [t.chat.id]);
+    await t.macQueue().drain();
+    expect(t.macRan).toEqual([]);
+
+    const { host } = await t.start();
+    await t.delivered('Four');
+    expect(await t.sent('Five')).toMatchObject({ state: 'refused', reason: 'that question already has an answer' });
+    // The Mac is away, so the copy of the chat here still shows the question: a later answer is refused too.
+    await t.say('Six', binding);
+    await t.macQueue().drain();
+    expect(t.macRan).toEqual([]);
+    expect(await t.sent('Six')).toMatchObject({ state: 'refused' });
+    // And neither holds up what comes after.
+    await t.say('and tell me');
+    await t.delivered('and tell me');
+    await until(() => userSaid(host, t.chat.id).length === 3, 20_000, 'the later message');
+    expect(userSaid(host, t.chat.id)).toEqual(['fix the thing', 'Four', 'and tell me']);
+  });
+
+  it('takes no answer to a question the person dismissed on the Mac', async () => {
+    const t = await setup({ asks: true });
+    const signature = planQuestionsSignature(QUESTIONS as never);
+    updateThread(t.chat.id, { dismissedQuestionSignature: signature });
+    await t.env.pass();
+    t.beat();
+    await t.say('Four', questionBinding(ASKED_AT, 'q1', signature));
     await t.lidShut();
-    expect((await t.sent('Five')).why).toBe('that question already has an answer');
+    t.away();
+    expect(t.lead.record(t.workspaceId)).toMatchObject({ leader: 'mac' });
+    expect(await t.sent('Four')).toMatchObject({ state: 'waiting', why: 'that question is no longer waiting' });
+  });
+
+  it('runs each chat with no more autonomy than the Mac gives it, whoever shares the workspace', async () => {
+    const t = await setup({ mixed: true });
+    t.beat();
+    await t.say('ship it');
+    await t.say('look', undefined, t.second!.id);
+    const { target, host } = await t.start();
+    await t.delivered('ship it');
+    await t.delivered('look');
+    const chats = (host as unknown as { chats: CloudChats }).chats;
+    const autonomy = (id: string) => chats.exportChat(id)!.record.fields.autonomy;
+    expect(stack.host.machines.byWorkspace(target)).toMatchObject({ autonomy: 'full' });
+    expect([autonomy(t.chat.id), autonomy(t.second!.id)]).toEqual(['full', 'default']);
+
+    // A workspace of an earlier release runs every chat with its own permissions: the Default one waits.
+    stack.host.machines.update(target, { image: 'an-earlier-release', kept: Date.now() });
+    await t.say('and again', undefined, t.second!.id);
+    await deliverAsked(stack.host, t.workspaceId, target, () => true);
+    expect(queued(stack.host).find((i) => i.message.text === 'and again')).toMatchObject({ state: 'waiting', cloudNo: OVER_GRANTS });
+    expect(userSaid(host, t.second!.id)).toEqual(['look']);
+    // Nor is such a workspace taken for that chat again, while the Full one may be.
+    const blocker = (id: string) => hostTakeover(stack.host).blocker(t.workspaceId, [id], 0);
+    expect(blocker(t.second!.id)).toBe(OVER_GRANTS);
+    expect(blocker(t.chat.id)).not.toBe(OVER_GRANTS);
   });
 });

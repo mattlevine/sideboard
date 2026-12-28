@@ -26,6 +26,19 @@ export const open = (item: QueuedItem) => item.state === 'waiting' || item.state
 /** What only the host keeps of one it took: the workspace it is for, whether a send left, and what goes with it. */
 export type HostQueued = QueuedItem & { ws?: string; tried?: true; note?: string; cloudNo?: string };
 
+/** The question a message answers, or "undefined" for one that answers none. */
+export const askingOf = ({ message }: QueuedItem) => `${message.chatId} ${message.ask}`;
+
+/**
+ * A question takes one answer. Once one was delivered, another that neither
+ * side has yet is refused: the Mac's copy of the chat may still show the
+ * question, and it would run a second one.
+ */
+function oneAnswer(items: HostQueued[], now: number): HostQueued[] {
+  const done = new Set(items.filter((i) => i.message.ask && i.state === 'delivered').map(askingOf));
+  return items.map((i): HostQueued => (i.message.ask && i.state === 'waiting' && !i.seen && !i.by && done.has(askingOf(i)) ? { ...i, state: 'refused', reason: 'that question already has an answer', changedAt: now } : i));
+}
+
 /**
  * As things stand now. One the Mac did not take within 7 days is not deleted:
  * it becomes `dropped`, which both the Mac and the device that sent it are told.
@@ -39,8 +52,9 @@ function read(host: CloudHost, files: MirrorFiles): HostQueued[] {
       item.state === 'waiting' && now - item.changedAt >= QUEUED_EXPIRES_MS ? { ...item, state: 'dropped', reason: QUEUED_NOT_TAKEN, changedAt: item.changedAt + QUEUED_EXPIRES_MS } : item,
     )
     .filter((item) => now - item.changedAt < (item.state === 'held' ? HELD_KEPT_MS : item.state === 'waiting' ? QUEUED_EXPIRES_MS : QUEUED_KEPT_MS));
-  if (items.length < stored.length) files.writeJson(FILE, items, true);
-  return items;
+  const settled = oneAnswer(items, now);
+  if (items.length < stored.length || settled.some((item, n) => item !== items[n])) files.writeJson(FILE, settled, true);
+  return settled;
 }
 
 export const queued = (host: CloudHost): HostQueued[] => read(host, mirrorState(host).mirror.files);
@@ -84,7 +98,9 @@ export function handleQueueRead(host: CloudHost, files: MirrorFiles, channel: st
       const mine = items.filter((i) => i.message.device === row.client).map((i) => ({ ...told(i), ...explain(host, i) }));
       return void host.reply(channel, { type: 'mirror-queue-page', rid, items: mine });
     }
-    const given = items.filter((i) => i.by !== 'cloud' && (open(i) || i.state === 'dropped'));
+    // Nor another answer to a question the cloud has one in hand for: both would run.
+    const inHand = new Set(items.filter((i) => i.by === 'cloud' && open(i) && i.message.ask).map(askingOf));
+    const given = items.filter((i) => i.by !== 'cloud' && !(i.message.ask && inHand.has(askingOf(i))) && (open(i) || i.state === 'dropped'));
     // On disk before the Mac has it: from here the cloud never runs these.
     if (given.some((i) => !i.seen)) {
       const ids = new Set(given.map((i) => i.message.id));

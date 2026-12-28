@@ -43,6 +43,18 @@ export const CONTINUE_PROMPT =
 const continuePrompt = (left: string[] | undefined): string =>
   left?.length ? `${CONTINUE_PROMPT}\n\nNot copied from your Mac, so missing or out of date here: ${left.join('; ')}.` : CONTINUE_PROMPT;
 
+export const OVER_GRANTS = 'its cloud workspace is from an older release and would give this chat more permissions than your Mac does';
+
+/**
+ * A workspace built by this release runs each chat as the Mac has it. One of an
+ * earlier release, kept for the work in it, runs every chat with the
+ * workspace's own permissions, so it takes none the Mac gives fewer.
+ */
+export function overGrants({ pool }: Pool, row: WorkspaceRow, chatIds: string[]): boolean {
+  const full = (chatId: string) => mirrorState(pool.host).mirror.handoff(chatId).record?.fields.autonomy === 'full';
+  return row.image !== pool.config.image && row.autonomy === 'full' && !chatIds.every(full);
+}
+
 const harnessOf = (chat: MirrorChatEntry) => (chat.agent === 'claude' || chat.agent === 'codex' ? chat.agent : null);
 
 export function hostTakeover(host: CloudHost): LeadTakeover {
@@ -78,6 +90,8 @@ function blocker(host: CloudHost, workspaceId: string, running: string[], ahead:
   const files = mirror.filesState(workspaceId);
   if (!files?.snapshotId) return files?.why || 'its files have not reached your cloud yet';
   if (!chats.every((c) => mirror.hasRecord(c.chatId))) return 'its chat has not reached your cloud yet';
+  const own = earlier(attached, workspaceId, service);
+  if (own && overGrants(attached, own, running)) return OVER_GRANTS;
   return noRoom(attached, workspaceId, service, ahead);
 }
 

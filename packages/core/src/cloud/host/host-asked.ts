@@ -6,7 +6,7 @@ import type { CloudHost } from './cloud-host.js';
 import { leadOf } from './host-lead-wiring.js';
 import { macOnline, mirrorState } from './host-mirror-ops.js';
 import { open, queued, saveQueued, type HostQueued } from './host-queue.js';
-import { poolOf } from './host-takeover.js';
+import { OVER_GRANTS, overGrants, poolOf } from './host-takeover.js';
 
 /**
  * The person's messages to a chat of an idle workspace, run by the cloud while
@@ -47,21 +47,12 @@ const fresh = (host: CloudHost, item: QueuedItem) => {
 /** An answer is only for the asking it was written for, as the Mac's copy of the chat has it. */
 function answersTheQuestion(host: CloudHost, item: QueuedItem, chat: MirrorChatEntry): boolean {
   if (!item.message.ask) return true;
-  const messages = mirrorState(host).mirror.handoff(chat.chatId).record?.messages ?? [];
-  const pending = latestPendingPlanQuestions({ messages, status: chat.status });
+  const record = mirrorState(host).mirror.handoff(chat.chatId).record;
+  const messages = record?.messages ?? [];
+  // One the person dismissed on the Mac is not waiting.
+  const dismissed = record?.fields.dismissedQuestionSignature;
+  const pending = latestPendingPlanQuestions({ messages, status: chat.status, dismissedQuestionSignature: typeof dismissed === 'string' ? dismissed : null });
   return Boolean(pending) && questionBinding(messages.at(-1)?.ts, pending!.id, pending!.signature) === item.message.ask;
-}
-
-const askingOf = ({ message }: HostQueued) => `${message.chatId} ${message.ask}`;
-
-/**
- * The askings an answer already went to, the Mac or the cloud: each stays
- * answered for as long as the queue keeps that message, across passes and
- * restarts. The mirrored chat still shows the question while the Mac is away.
- */
-function consumed(items: HostQueued[]): Set<string> {
-  const went = (i: HostQueued) => !i.cloudNo && i.state !== 'refused' && i.state !== 'dropped' && (i.by === 'cloud' || Boolean(i.seen) || i.state === 'delivered');
-  return new Set(items.filter((i) => i.message.ask && went(i)).map(askingOf));
 }
 
 /**
@@ -72,10 +63,8 @@ function takeable(host: CloudHost, workspaceId: string): { item: HostQueued; cha
   const blocked = new Set<string>();
   /** Chats with an earlier message still open: it may be what answers, so no later answer is taken. */
   const answered = new Set<string>();
-  const items = queued(host);
-  const used = consumed(items);
   const out: { item: HostQueued; chat: MirrorChatEntry }[] = [];
-  for (const item of items) {
+  for (const item of queued(host)) {
     const chatId = item.message.chatId;
     if (!open(item) || blocked.has(chatId)) continue;
     const found = chatOf(host, chatId);
@@ -83,7 +72,7 @@ function takeable(host: CloudHost, workspaceId: string): { item: HostQueued; cha
     const taken = item.by === 'cloud' && item.ws === workspaceId;
     const may =
       taken ||
-      (item.state === 'waiting' && !item.seen && !item.cloudNo && CLOUD_AGENTS.has(found.chat.agent) && fresh(host, item) && fromThePerson(host, item) && !(item.message.ask && (answered.has(chatId) || used.has(askingOf(item)))) && answersTheQuestion(host, item, found.chat));
+      (item.state === 'waiting' && !item.seen && !item.cloudNo && CLOUD_AGENTS.has(found.chat.agent) && fresh(host, item) && fromThePerson(host, item) && !(item.message.ask && answered.has(chatId)) && answersTheQuestion(host, item, found.chat));
     answered.add(chatId);
     if (!may) blocked.add(chatId);
     else out.push({ item, chat: found.chat });
@@ -151,6 +140,11 @@ export async function deliverAsked(host: CloudHost, workspaceId: string, target:
     }
     // An earlier send of it got no answer: it may have run there already.
     const unsure = item.tried === true;
+    const row = host.machines.byWorkspace(target);
+    if (!unsure && row && overGrants(attached, row, [chatId])) {
+      change(host, id, ({ by: _by, ws: _ws, ...i }) => ({ ...i, cloudNo: OVER_GRANTS }));
+      continue;
+    }
     // On disk before it goes: after a restart it is sent again under the same id, or left to the person.
     change(host, id, (i) => ({ ...i, by: 'cloud', ws: workspaceId, tried: true }));
     const payload = { chatId, text: item.note ? `${text}\n\n${item.note}` : text, askedBy: 'person' };
@@ -171,6 +165,16 @@ export async function deliverAsked(host: CloudHost, workspaceId: string, target:
   }
 }
 
+/** An earlier message of its chat is one the cloud will not take, so this one waits behind it. */
+function behind(host: CloudHost, item: HostQueued, workspaceId: string): boolean {
+  const items = queued(host);
+  const at = items.findIndex((i) => i.message.id === item.message.id);
+  const ahead = items.slice(0, at).filter((i) => open(i) && i.message.chatId === item.message.chatId);
+  if (ahead.length === 0) return false;
+  const takes = new Set(takeable(host, workspaceId).map((a) => a.item.message.id));
+  return ahead.some((i) => !takes.has(i.message.id));
+}
+
 /** Why the cloud is not running a waiting message, for the device that sent it. Said only with the Mac away. */
 export function explainQueued(host: CloudHost, item: HostQueued): Pick<QueuedItem, 'why' | 'soon'> {
   // A host that runs no workspaces never runs one, so there is nothing to explain.
@@ -179,7 +183,8 @@ export function explainQueued(host: CloudHost, item: HostQueued): Pick<QueuedIte
   if (!found) return { why: 'it is not copied to your cloud' };
   if (item.seen) return { why: 'your Mac already has it' };
   if (item.cloudNo) return { why: item.cloudNo };
-  if (item.message.ask && consumed(queued(host)).has(askingOf(item))) return { why: 'that question already has an answer' };
+  if (behind(host, item, found.workspace.id)) return { why: 'an earlier message in this chat is waiting for your Mac' };
+  if (!answersTheQuestion(host, item, found.chat)) return { why: 'that question is no longer waiting' };
   if (!fresh(host, item)) return { why: 'it is more than a day old, so your Mac asks you first' };
   if (!CLOUD_AGENTS.has(found.chat.agent)) return { why: 'only Claude and Codex chats run in your cloud' };
   const lead = leadOf(host);
