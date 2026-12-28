@@ -7,6 +7,7 @@ import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
 import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
 import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
 import { LeadNotes, leadViews } from './lead-views.js';
+import { PausedResume } from './paused-resume.js';
 import { Reach } from './reach.js';
 import { recoverFence } from './recover.js';
 import { leadCommand, type Armed, type LeadTurns, type LeadView, type MacLeadDeps } from './mac-lead-types.js';
@@ -26,7 +27,6 @@ import { LEAD_TIMES, type LeadRow, type LeadStopReason, type LeadTimes } from '.
  */
 
 export type { LeadTurns, LeadView, MacLeadDeps };
-
 
 const QUIT_WAIT_MS = 3000;
 /** A host from before F11 refuses every beat: ask it again this much later, not every 15 s. */
@@ -53,6 +53,7 @@ export class MacLead {
   private readonly notes = new LeadNotes(() => this.now().wall);
   /** Paused checkouts the cloud leads and has not started: they stay fenced here until it does, or gives them back. */
   private readonly starting = new Set<string>();
+  private readonly pausedResume = new PausedResume();
   private readonly roots = new Map<string, ProcRef & { path: string }>();
   private beating = false;
   private lastBeat = 0;
@@ -352,13 +353,11 @@ export class MacLead {
   private macLeads(key: string, path: string, row: LeadRow, entry: FenceEntry | undefined): boolean {
     this.starting.delete(key);
     const paused = pausedNow(this.deps.dir())[key];
-    if (paused) {
-      // The same number: nobody led it in between. Any other means the cloud had it, and may go on only if it ran nothing.
-      if (row.epoch === paused.epoch || row.resume === paused.epoch) this.watchdog?.send({ t: 'resume', key, epoch: paused.epoch });
-      else {
-        this.cutOff(path, 'your cloud led this workspace in between');
-        this.watchdog?.send({ t: 'release', key });
-      }
+    if (!paused) this.pausedResume.forget(key);
+    else if (this.pausedResume.allows(key, paused.epoch, row)) this.watchdog?.send({ t: 'resume', key, epoch: paused.epoch });
+    else {
+      this.cutOff(path, 'your cloud led this workspace in between');
+      this.watchdog?.send({ t: 'release', key });
     }
     if (!entry || entry.state === 'armed') return paused !== undefined;
     updateFence((file) => void delete file.workspaces[key], this.deps.dir());
@@ -373,6 +372,7 @@ export class MacLead {
     this.acked = new Map();
     this.unanswered.clear();
     this.starting.clear();
+    this.pausedResume.forget();
     this.rows.clear();
     this.notes.clear();
     if (entries.length === 0) return;

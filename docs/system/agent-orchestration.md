@@ -89,7 +89,7 @@ Worktree MCP `notify_orchestrator` wakes the parent Global chat so the coordinat
 **The owning orchestrator hears the verdict** (ROADMAP Next 6, decided 2026-12-24). The chat the worker reports to (`reportTargetOf`, the lead included) is told what the check found, so it cannot report a workspace done while its verdict is unmet. A workspace with no owning orchestrator behaves as before, and there is no setting.
 - **Each verdict sends one notice** (`ChildTurnWakes.doneWhenChecked`, wake kinds `unmet` and `met`), on the same path as turn-end news: folded into the owner's one queued wake, or taken by its wait as `events`, never a steer. It skips the 10-second coalescing window, because the check will not say it again: it is written to the owner's queue on disk at once (a quit in the instant before that write still loses it; for `limit` the person's row survives). Verdicts are keyed by pull request and time, so two never fold into one, and a folded wake always shows the verdict: the per-chat item cap never evicts one, and it is not one of the earlier messages that get summarized away. A send-back says the PR does not yet meet its Done-when. `limit` carries the misses, labelled as information (a model wrote them from a diff), and asks the owner to brief the worker or ask the person. Misses are sized where the notice is built (`completion-check-news.ts`), because two clips drop the end of what passes them: an outside orchestrator's held item (1,500 characters) and a waiting job's result (8,000, mostly log). Every miss is counted and listed, clipped to an equal share of 640 characters; when any is clipped, the notice names the worker's `.context/completion-check.json`, which has them whole. One verdict fits; several folded together can still be clipped. After a send-back, `met` says so, and a re-check that could not run says the PR is unconfirmed. A PR that meets it first time, and a first check that errors, send nothing. A read of the worker's turn (`get_turn_result`) does not stand in for the notice.
 - **Other news about that worker says it too** (`doneWhenNote`): its turn-end and halt wakes, the deferred report, the "since your last turn" digest, and `doneWhen` on `wait_for_turn` / `get_turn_result`. It is read when the news is built, and ends when the PR meets its Done-when, merges, or closes, or the person accepts it as is. Either button takes the pending `limit` notice out of the owner's queue (`dropOwnerNotice`, an outside orchestrator's too); the press reaches the owner in the digest.
-- **A wake is never composer input.** A queued wake starts a turn like a person's prompt, where `/word` attaches a skill and `@path` a file. Its words come from children and from a model reading a diff, so `renderWake` (`queued-wake.ts`) puts an invisible word joiner inside every such mention. This covers all wakes, and still holds when the person's own words are joined on. The send-back turn to the worker is not a wake and is expanded as before.
+- **A wake is never composer input.** A queued wake starts a turn like a person's prompt, where `/word` attaches a skill and `@path` a file. Its words come from children and from a model reading a diff, so `renderWake` (`queued-wake.ts`) puts an invisible word joiner inside every such mention. This covers all wakes. The send-back turn to the worker is not a wake and is expanded as before.
 - **Nothing else changes.** No further send-backs, and the send-back limit stays 2. The person's Needs you row stays until the person answers it or sends a turn ([attention.md](attention.md)); an orchestrator's `send_to_chat` does not answer it.
 - **Gap:** the check takes minutes, so a worker's first turn-end wake can arrive before the first verdict and reads as completed. The verdict's notice corrects it.
 - **Slack and cloud coordinators** get every verdict notice too, waiting or not, though a completed turn alone does not wake them. They post every turn's reply, so their reply to a notice reaches that channel.
@@ -237,6 +237,16 @@ Agent-written event sources live in the **repo beside skills**: `.sideboard/list
 
 Helpers: `packages/core/src/listeners/`, `packages/core/src/orchestrator/listener-watch.ts`, `packages/core/src/skills/bundled/repo-listeners.ts`.
 
+## A steer joins only what the same side wrote (decided 2026-12-27)
+
+A steer sent before the open prompt is answered is appended to it, so the agent reads one message. That happens only when the same side wrote both (`steer-author.ts`): a person's onto a person's, Sideboard's or an agent's onto its own. A person's message appended to a child wake had no row of its own, so the composer showed it as unsent for good and the transcript filed it under the wake.
+
+When they differ:
+
+- **The open prompt has not started** (a queued wake): the person's message runs first, on its own. The wake keeps its queue slot and runs after.
+- **It is running and unanswered**: the message interrupts it, as any steer does, and keeps its own transcript row. The agent is handed the unanswered prompt again ahead of the message, in that one turn. The chat stores it (`Thread.unansweredPrompt`) until that agent has started, so a restart keeps it. A second steer joins the one already interrupting. A message sent in queue mode is not joined: the steer interrupts and runs ahead of it.
+- **Sideboard's or an agent's words meeting a person's prompt** wait behind it. They never jump it.
+
 ## Where to change what
 
 | Concern | File |
@@ -245,7 +255,7 @@ Helpers: `packages/core/src/listeners/`, `packages/core/src/orchestrator/listene
 | blocked attention | `packages/core/src/orchestrator/agent-block.ts` |
 | Child → parent notify | `packages/core/src/orchestrator/notify-orchestrator.ts` |
 | Turn events, wakes, digest, report target | `packages/core/src/orchestrator/child-turn-wake.ts`, `sync-digest.ts`, `report-target.ts`, `packages/core/src/store/orchestrator-sync.ts`, `orchestrator-sync-file.ts` |
-| Coalesced wakes, never-steer gate, wait events | `packages/core/src/orchestrator/queued-wake.ts`, `wake-drain.ts`, `wait-inbox.ts`, `enqueueWake` in `enqueue-thread-send.ts` |
+| Coalesced wakes, never-steer gate, wait events | `packages/core/src/orchestrator/queued-wake.ts`, `wake-drain.ts`, `wait-inbox.ts`, `enqueueWake` in `enqueue-thread-send.ts`, `steer-author.ts` (what a steer may join) |
 | Org chart, orchestrator caps | `packages/core/src/orchestrator/org-tree.ts`, `packages/core/src/mcp/org-tools.ts` |
 | Parent cycle guard | `packages/core/src/threads/parent-cycle.ts` |
 | Peer list / send | `packages/core/src/mcp/peer-tools.ts` |
