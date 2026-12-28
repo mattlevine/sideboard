@@ -48,7 +48,7 @@ export const localAdoptDeps: AdoptDeps = {
   },
   async create({ repoPath, branch, title, agent, later, id }) {
     if (later) return recordCloudChat({ repoPath, branch, title, agent, ...(id ? { id } : {}) });
-    const from = (sourceRef: string) => createThread({ sourceType: 'branch', sourceRef, repoPath, title, agent, reuseExisting: false });
+    const from = (sourceRef: string) => createThread({ sourceType: 'branch', sourceRef, repoPath, title, agent, reuseExisting: false }, undefined, id);
     // A branch only the cloud has so far: the worktree starts from the default branch.
     return from(branch || 'default').catch((err) => (branch ? from('default') : Promise.reject(err)));
   },
@@ -125,9 +125,8 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
       const from = holder.get(row.workspaceId);
       // Under the cloud's own id when this Mac is to take it back, so both sides' lists name it once.
       const id = row.forMac && /^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId) ? { id: chat.chatId } : {};
-      // Nothing has run for a chat the workspace never had: no folder until it is opened. One to take back gets
-      // its folder when it comes, after the fetch there.
-      const later = !from && (Boolean(id.id) || before.has(row.workspaceId) || !row.chats[chat.chatId]);
+      // Nothing has run for a chat the workspace never had: no folder until it is opened.
+      const later = !from && (before.has(row.workspaceId) || !row.chats[chat.chatId]);
       const thread = from ? deps.tab({ from, title, agent: agentOf(row), ...id }) : await deps.create({ repoPath: project.repoPath, branch: row.branch ?? '', title, agent: agentOf(row), later, ...id });
       const pending = from ? cloudLink(from)?.pending : later ? { worktreePath: thread.worktreePath, branch: row.branch ?? '' } : undefined;
       linkCloudChat(thread.id, { workspaceId: row.workspaceId, chatId: chat.chatId, startedBy, ...(pending ? { pending } : {}) });

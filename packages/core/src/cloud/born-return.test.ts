@@ -33,6 +33,8 @@ import { DirectSpawner } from './workspace/workspace-host.js';
  * agent. What needs a device: the phone's sheet and a real model's turn.
  */
 
+vi.mock('../detect/detect.js', async (actual) => ({ ...(await actual<typeof import('../detect/detect.js')>()), requireAgent: vi.fn(async () => ({ kind: 'claude', installed: true, authenticated: true })) }));
+
 const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const tsx = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
 const program = (name: string) => [process.execPath, '--import', tsx, fileURLToPath(new URL(`./testing/${name}.ts`, import.meta.url))];
