@@ -42,6 +42,13 @@ export type MirrorSource = {
 
 export type MirrorProgress = { chats: number; syncedAt: number | null; error: string | null };
 
+/** A checkout with a turn running that the cloud has no copy of, and why, in words for the person. */
+export type NotCopied = { path: string; why: string };
+
+export const COPYING_OFF = 'copying your chats to your cloud is off (Settings → Cloud)';
+const KEPT = 'its project is kept on this Mac';
+const UNREACHED = 'your cloud host’s GitHub App does not reach its repository';
+
 /** A pass stops adding after this much and goes on at the next one. */
 const PASS_BYTES = 8 * 1024 * 1024;
 const CHUNK_BYTES = 256 * 1024;
@@ -84,6 +91,8 @@ export class MacMirror {
   /** Checkouts with a turn the cloud could continue, as of the last list. */
   private busy: FilesTarget[] = [];
   private progress: MirrorProgress = { chats: 0, syncedAt: null, error: null };
+  /** As of the last pass. */
+  private missing: NotCopied[] = [];
   /** Of the pass that is running. */
   private check: () => void = () => {};
 
@@ -154,6 +163,22 @@ export class MacMirror {
     return this.progress;
   }
 
+  /** What would stay behind if this Mac dropped now, because it is not copied. */
+  notCopied(): NotCopied[] {
+    return this.missing;
+  }
+
+  /** Of the checkouts with a Claude or Codex turn running, those `why` gives a reason for. */
+  private noteMissing(threads: Thread[], why: (thread: Thread) => string | null): void {
+    const out = new Map<string, NotCopied>();
+    for (const t of threads) {
+      if (t.status !== 'running' || (t.agent !== 'claude' && t.agent !== 'codex') || !t.worktreePath || !t.repoPath || isGlobalRepoPath(t.repoPath)) continue;
+      const reason = why(t);
+      if (reason) out.set(t.worktreePath, { path: t.worktreePath, why: reason });
+    }
+    this.missing = [...out.values()];
+  }
+
   /** One pass at a time. Never rejects: what went wrong is in `status`. */
   pass(): Promise<void> {
     this.running ??= this.run()
@@ -185,18 +210,20 @@ export class MacMirror {
     // With no host, or before the person said yes to this one, nothing is sent.
     const host = this.opts.host();
     if (!host || !settings.toldAt || settings.host !== host) {
+      this.noteMissing(host ? this.opts.source.threads() : [], () => COPYING_OFF);
       this.checkouts = [];
       this.files.forget();
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
     }
     if (settings.off) {
+      this.noteMissing(this.opts.source.threads(), () => COPYING_OFF);
       this.checkouts = [];
       this.check = () => {};
       await this.send({ cmd: 'directory', workspaces: [] });
       // Read again: Start or Keep may have been pressed while the delete was on its way.
       const latest = readMirrorSettings(dir);
-      if (latest.off) writeMirrorSettings(dir, { v: 1, keep: latest.keep });
+      if (latest.off) writeMirrorSettings(dir, { v: 1, keep: latest.keep, ...(latest.declined ? { declined: latest.declined } : {}) });
       this.reset();
       this.files.forget();
       writeEnvSent(dir, []);
@@ -209,12 +236,14 @@ export class MacMirror {
     this.check = () => {
       if (this.opts.host() !== host || JSON.stringify(readMirrorSettings(dir)) !== chosen) throw new Changed();
     };
-    const open = this.opts.source
-      .threads()
+    const all = this.opts.source.threads();
+    const open = all
       .filter((t) => t.status !== 'archived' && t.repoPath && !isGlobalRepoPath(t.repoPath) && MIRROR_CHAT_ID.test(t.id) && !isKeptOnThisMac(settings, t.repoPath));
     const registered = (this.opts.source.projects?.() ?? []).filter((p) => !isKeptOnThisMac(settings, p));
     const reachable = await this.opts.source.reachable([...new Set([...open.map((t) => t.repoPath), ...registered])], this.check);
-    const threads = open.filter((t) => reachable.has(t.repoPath));
+    // Running first: a first copy can take many passes, and these are what a dropped Mac would leave.
+    const threads = open.filter((t) => reachable.has(t.repoPath)).sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running'));
+    this.noteMissing(all, (t) => (isKeptOnThisMac(settings, t.repoPath) ? KEPT : reachable.has(t.repoPath) ? null : UNREACHED));
     // Noted before the names go, so a host that refuses the list cannot keep one from being said.
     this.check();
     const offered = [...new Set([...threads.map((t) => t.repoPath), ...registered.filter((p) => reachable.has(p))])];

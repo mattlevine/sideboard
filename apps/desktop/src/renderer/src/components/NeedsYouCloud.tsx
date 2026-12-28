@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { CloudCandidate, MacCloudStatus } from '@sideboard-ai/core';
 import '../styles/connectors.css';
 import { NeedsYouCloudAsks } from './NeedsYouCloudAsks';
+import { NeedsYouCloudCopy } from './NeedsYouCloudCopy';
 import { NeedsYouCloudNotices } from './NeedsYouCloudNotices';
 import { NeedsYouCloudQueued } from './NeedsYouCloudQueued';
 import { NeedsYouCloudReturns } from './NeedsYouCloudReturns';
@@ -36,6 +37,7 @@ export function NeedsYouCloud({ status }: { status: MacCloudStatus | null }) {
       <NeedsYouCloudAssistants consents={status?.consents ?? []} writeAsks={status?.writeAsks ?? []} />
       <NeedsYouCloudMcp status={status} />
       <CloudApproval status={status} />
+      <NeedsYouCloudCopy status={status} />
     </>
   );
 }

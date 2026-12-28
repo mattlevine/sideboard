@@ -58,7 +58,7 @@ async function route(fake: FakeSprites, method: string, path: string, query: URL
     }
     if (method === 'DELETE' && p.length === 3) return (fake.revoke(t, p[2]), { status: 204 });
   }
-  if (p[1] === 'usage' && method === 'GET') return { status: 200, json: { usage: usageRows(fake, bearer) } };
+  if (p[1] === 'usage' && method === 'GET') return { status: 200, json: { usage: usageRows(fake, bearer, query) } };
   if (p[1] === 'oauth' && p[2] === 'connections') {
     fake.orgOnly(t); // measured: a restricted token gets 403 on list, create and delete
     if (method === 'GET' && p.length === 3) return { status: 200, json: { connections: [...fake.connections.values()].map((c) => connectionJson(viewConnection(c))) } };
