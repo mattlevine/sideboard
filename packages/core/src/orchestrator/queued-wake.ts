@@ -124,6 +124,7 @@ const LATEST: Record<WakeKind, string> = {
   failed: 'failed',
   canceled: 'stopped',
   blocked: 'is blocked',
+  report: 'reported',
   'input-required': 'is waiting on the user',
   unmet: 'has not met its Done-when',
   met: 'meets its Done-when now',

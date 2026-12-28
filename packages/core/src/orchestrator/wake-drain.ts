@@ -89,7 +89,8 @@ export function recentTurnParts(thread: Thread, n = 2): MessagePart[] {
  * Drop the items the parent already has: news its current turn (`live`, while
  * it runs) or its previous turn read with wait_for_turn / get_turn_result on
  * that child after the event (a turn end it saw finished, or a block or
- * question it saw), or a question the person has since answered. A read still
+ * question it saw), or a question the person has since answered. A report is
+ * never dropped: it leaves no block, so no read carries its words. A read still
  * in flight has delivered nothing yet, so it drops nothing (the wait that
  * takes the wake says what its own result reports). Null when nothing is left.
  */
@@ -108,7 +109,8 @@ export function pruneSeenWake(thread: Thread, wake: QueuedWake, live: readonly M
       return now === null && observeChild(done, c.childId, since, resolveRef, opts) === 'seen';
     }
     // A verdict is news whatever the parent read; drop "unmet" once nothing is.
-    if (item.kind === 'met') return false;
+    // A report is too: reading the child shows none of it.
+    if (item.kind === 'met' || item.kind === 'report') return false;
     if (item.kind === 'unmet') {
       const child = readThread(c.childId);
       const current = child?.completionCheck?.prUrl;

@@ -9,7 +9,7 @@
  * What a child reported. Turn ends and completion-check verdicts (`unmet`,
  * `met`) come from `ChildTurnWakes`; the rest from `notify_orchestrator` / `ask_user`.
  */
-export type WakeKind = 'completed' | 'failed' | 'canceled' | 'blocked' | 'input-required' | 'unmet' | 'met';
+export type WakeKind = 'completed' | 'failed' | 'canceled' | 'blocked' | 'report' | 'input-required' | 'unmet' | 'met';
 
 /** One notice from one child, as a sender hands it to `send`. */
 export type WakeNotice = {

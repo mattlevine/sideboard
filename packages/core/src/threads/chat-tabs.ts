@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { unsettledAgentBlock } from '../board/agent-block-view.js';
 import { formatMessagesAsTranscript } from '../composer/context-compact.js';
 import {
   allocateTeamName,
@@ -151,17 +152,18 @@ export function workspaceAgentChatSummaries(worktreePath: string | undefined): {
   blockedSource?: AgentBlockSource;
 }[] {
   if (!worktreePath) return [];
-  return threadsSharingWorktree(worktreePath).map((t) => ({
-    id: t.id,
-    title: t.title,
-    agent: t.agent,
-    ...(t.acpHarness ? { acpHarness: t.acpHarness } : {}),
-    status: t.status,
-    link: `sideboard://chat/${t.id}`,
-    ...(t.agentBlock?.reason
-      ? { blockedReason: t.agentBlock.reason, blockedSource: t.agentBlock.source }
-      : {}),
-  }));
+  return threadsSharingWorktree(worktreePath).map((t) => {
+    const block = unsettledAgentBlock(t);
+    return {
+      id: t.id,
+      title: t.title,
+      agent: t.agent,
+      ...(t.acpHarness ? { acpHarness: t.acpHarness } : {}),
+      status: t.status,
+      link: `sideboard://chat/${t.id}`,
+      ...(block?.reason ? { blockedReason: block.reason, blockedSource: block.source } : {}),
+    };
+  });
 }
 
 export function formatTranscriptMarkdown(title: string, messages: ThreadMessage[]): string {

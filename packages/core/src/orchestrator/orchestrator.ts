@@ -118,7 +118,7 @@ import { personQueued, takePersonSend } from '../store/person-turn.js';
 import { awaitsWorktree, cloudLink, missingWorktree, refuseCloudAttachments, sendToCloud, stopInCloud } from '../cloud/cloud-led.js';
 import { leadBlocks } from '../cloud/lead/fence-file.js';
 
-import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock } from './agent-block.js';
+import { clearAgentBlock, dismissAskUserQuestion, settleAgentBlock, unsettledAgentBlock } from './agent-block.js';
 import {
   notifyParentOfChildHalt,
   shouldNotifyParentAfterTurnError,
@@ -2601,7 +2601,7 @@ export class Orchestrator {
     const queuedHint = stillRunning && thread.status === 'queued' && !liveSummary
       ? 'Queued — waiting for a concurrency slot' : null;
     const taskState = threadTaskState(thread, stillRunning);
-    const block = thread.agentBlock?.reason?.trim() ? thread.agentBlock : null;
+    const block = thread.agentBlock?.reason?.trim() ? unsettledAgentBlock(thread) : null;
     return {
       text,
       status: thread.status,

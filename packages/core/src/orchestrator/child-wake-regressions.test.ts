@@ -8,11 +8,12 @@ import { clearTurnLive, noteTurnLiveEvent } from '../store/turn-live.js';
 import { updateDefaultsSettings } from '../store/app-settings.js';
 import { recordTurnSyncEvent } from '../store/orchestrator-sync.js';
 import type { Thread } from '../types/thread.js';
-import { clearAgentBlock, stampAskUserBlock } from './agent-block.js';
+import { clearAgentBlock, stampAskUserBlock, stampNotifyBlock } from './agent-block.js';
 import { ChildTurnWakes } from './child-turn-wake.js';
 import { notifyOrchestrator, resetNotifyOrchestratorForTests } from './notify-orchestrator.js';
 import { Orchestrator } from './orchestrator.js';
 import { peekOrchestratorTurnInbox } from './sync-digest.js';
+import { takeWaitEvents } from './wait-inbox.js';
 import { pruneWakeForDigest } from './wake-drain.js';
 
 /** Longer than the old deferred-interrupt retry (1s): a child notice that still interrupted would have by now. */
@@ -496,5 +497,48 @@ describe('coalesced wake regressions', () => {
     await askUser(orch, child, [{ question: 'Use pnpm?' }]);
     expect(readThread(parent.id)!.steerRequest ?? null).toBeNull();
     expect(readThread(parent.id)!.queue).toHaveLength(1);
+  });
+
+  describe('9. a report survives the parent reading its child: it leaves no block for the read to carry', () => {
+    /** A busy parent gets a worker's report, then reads that worker before the queued wake runs. */
+    async function reportedThenRead() {
+      asDesktopHost();
+      const parent = lead({ status: 'running' });
+      const child = worker('panel', parent.id);
+      const host = busyHost(parent.id);
+      const reason = stampNotifyBlock(child.id, undefined, 'PR #7 merged; the flag is off.');
+      await notifyOrchestrator({ child, reason, message: 'PR #7 merged; the flag is off.', send: send(host.orch) });
+      await tick(5);
+      const read = {
+        type: 'tool' as const,
+        id: 'r',
+        name: 'mcp__sideboard__get_turn_result',
+        status: 'done' as const,
+        input: { ref: child.id },
+        result: '{"taskState":"completed","stillRunning":false,"blockedReason":null}',
+        updatedAt: Date.now(),
+      };
+      const before = readThread(parent.id)!;
+      updateThread(parent.id, {
+        messages: [...before.messages, { role: 'agent', text: 'Checked panel.', ts: new Date().toISOString(), parts: [read] }],
+      });
+      return { parent, host };
+    }
+
+    it('runs as the parent’s next turn', async () => {
+      const { parent, host } = await reportedThenRead();
+      host.internal.activeTurns.delete(parent.id);
+      updateThread(parent.id, { status: 'idle' });
+      await realDrain(host.orch, parent.id);
+      expect(host.prompts).toHaveLength(1);
+      expect(host.prompts[0]).toContain('PR #7 merged; the flag is off.');
+    });
+
+    it('reaches a parent that takes it in a wait', async () => {
+      const { parent } = await reportedThenRead();
+      const events = await takeWaitEvents(parent.id);
+      expect(events).toMatchObject([{ kind: 'report', summary: 'PR #7 merged; the flag is off.' }]);
+      expect(readThread(parent.id)!.queue).toEqual([]);
+    });
   });
 });

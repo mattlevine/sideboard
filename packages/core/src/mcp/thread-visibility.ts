@@ -1,4 +1,5 @@
 import { isInternalAgentStatusText } from '../agents/message-parts.js';
+import { unsettledAgentBlock } from '../board/agent-block-view.js';
 import { isInjectedNoticeText } from '../threads/injected-notices.js';
 import type { AgentBlockSource } from '../types/agent-block.js';
 import type { Thread, ThreadMessage } from '../types/thread.js';
@@ -21,7 +22,8 @@ export function lastMessagePreview(
 export function childThreadRefs(
   parentId: string,
   threads: Array<
-    Pick<Thread, 'id' | 'title' | 'status' | 'agent' | 'parentThreadId' | 'messages' | 'agentBlock'>
+    Pick<Thread, 'id' | 'title' | 'status' | 'agent' | 'parentThreadId' | 'messages' | 'agentBlock'> &
+      Partial<Pick<Thread, 'prUrl' | 'prState'>>
   >,
 ): Array<{
   id: string;
@@ -34,14 +36,15 @@ export function childThreadRefs(
 }> {
   return threads
     .filter((t) => t.parentThreadId === parentId)
-    .map((t) => ({
-      id: t.id,
-      title: t.title,
-      status: t.status,
-      agent: t.agent,
-      lastText: lastMessagePreview(t.messages, 120),
-      ...(t.agentBlock?.reason
-        ? { blockedReason: t.agentBlock.reason, blockedSource: t.agentBlock.source }
-        : {}),
-    }));
+    .map((t) => {
+      const block = unsettledAgentBlock(t);
+      return {
+        id: t.id,
+        title: t.title,
+        status: t.status,
+        agent: t.agent,
+        lastText: lastMessagePreview(t.messages, 120),
+        ...(block?.reason ? { blockedReason: block.reason, blockedSource: block.source } : {}),
+      };
+    });
 }

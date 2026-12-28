@@ -9,7 +9,7 @@ First match wins.
 | State | Word | When |
 |---|---|---|
 | `done` | Done | The chat is archived. |
-| `needs_input` | Needs input | The person must answer: `ask_user`, a plan waiting for approval, a permission prompt, or an artifact/form decision (`agentBlock` via `personNeedsYouBlock`). A `reported` wake is for the orchestrator, not the person, and does not count. An ask stamped mid-turn counts only once it is on screen; a skipped question does not count. |
+| `needs_input` | Needs input | The person must answer: `ask_user`, a plan waiting for approval, a permission prompt, or an artifact/form decision (`agentBlock` via `personNeedsYouBlock`). A `reported` mark is for the orchestrator, not the person, and does not count (what it means to an orchestrator: [agent-orchestration.md](agent-orchestration.md), Blocked). An ask stamped mid-turn counts only once it is on screen; a skipped question does not count. |
 | `failed` | Failed | The agent stopped with an error (`status` `error` or `broken`), or its process died (`stopped` with a `crash` stop record, written by `writeCrashStop`). An intentional stop (`stop.kind: 'stop'`) is not a failure. The reason is `lastError`, or the crash note; when the orchestrator cleared `lastError` because the turn's stored message already explains the failure, the failure from that message (`failureReason`): the failure appended after a partial reply first, then a failed tool part that ends the turn, then the reply itself. The UI list copy carries it as `lastError`, since its preview drops the appended part. |
 | `needs_input` | Needs input | The completion check left the pull request to the person: an unanswered `limit` verdict on this chat (**Unmet Done-when**, below). |
 | `working` | Working | `running` or `queued`. |

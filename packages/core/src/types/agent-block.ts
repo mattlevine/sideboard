@@ -7,7 +7,8 @@
  * tool in the same turn does not remove an ask or a decision — the tool
  * returns immediately, and the model often keeps going before the person
  * can answer. `reported` is a notify_orchestrator wake for the parent
- * coordinator (blockedReason / roster) — not human Needs you.
+ * coordinator (blockedReason / roster) — not human Needs you. Only a report
+ * declared `blocked` writes it.
  */
 export type AgentBlockSource = 'ask_user' | 'plan' | 'reported' | 'permission' | 'decision';
 
@@ -82,6 +83,8 @@ export interface AgentBlock {
    */
   onScreen?: boolean;
   permission?: AgentPermissionPrompt;
+  /** A reported block the worker declared with `reason: blocked`. It outlives the pull request. */
+  explicit?: true;
   /**
    * Set when source is decision. Enough for the phone Needs you row to
    * acknowledge an artifact or complete a schema form.

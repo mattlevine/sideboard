@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { agentBlockFields, chatBlockedSuffix } from './agent-block.js';
 import {
   buildFleet,
   buildUnownedWorkspaces,
@@ -140,6 +141,41 @@ describe('buildFleet', () => {
       t('m2', { parentThreadId: 'm', peerNotes: [note('n2')] }),
     ]);
     expect(fleet[0]!.pendingNotes).toBe(2);
+  });
+});
+
+describe('what counts as blocked', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  const report = { reason: 'PR #1 merged.', source: 'reported' as const, at };
+  const pr = (prState: string) => ({ prUrl: 'https://github.com/o/r/pull/1', prState });
+  const one = (over: Partial<FleetThread>) => buildFleet([t('m'), ws('w', 'm', over)])[0]!.workspaces[0]!;
+
+  it('drops an old report once its pull request merged or closed', () => {
+    for (const state of ['MERGED', 'CLOSED']) {
+      const over = { agentBlock: report, ...pr(state) };
+      expect(one(over)).toMatchObject({ urgency: 'idle', blockedReason: null });
+      // list_chats and get_chat say the same.
+      expect(agentBlockFields(over)).toEqual({ blockedReason: null, blockedSource: null });
+      expect(chatBlockedSuffix(over)).toBe('');
+    }
+    const open = { agentBlock: report, ...pr('OPEN') };
+    expect(one(open)).toMatchObject({ urgency: 'blocked', blockedReason: report.reason });
+    expect(chatBlockedSuffix(open)).toContain('blocked:PR #1 merged.');
+    expect(one({ agentBlock: report })).toMatchObject({ urgency: 'blocked' });
+  });
+
+  it('still counts a real block on a merged pull request', () => {
+    const merged = pr('MERGED');
+    expect(one({ agentBlock: { ...report, explicit: true }, ...merged })).toMatchObject({ urgency: 'blocked' });
+    for (const source of ['ask_user', 'plan', 'permission', 'decision'] as const) {
+      const over = { agentBlock: { reason: 'Which?', source, at }, ...merged };
+      expect(one(over)).toMatchObject({ urgency: 'blocked', blockedReason: 'Which?' });
+      expect(agentBlockFields(over)).toEqual({ blockedReason: 'Which?', blockedSource: source });
+    }
+    expect(one({ status: 'error', lastError: 'Usage limit', ...merged })).toMatchObject({
+      urgency: 'blocked',
+      blockedReason: 'Usage limit',
+    });
   });
 });
 

@@ -1,5 +1,5 @@
 import { denyPendingToolPermissions } from '../agents/tool-permission.js';
-import { isDismissedAskUserBlock } from '../board/agent-block-view.js';
+import { isDismissedAskUserBlock, unsettledAgentBlock } from '../board/agent-block-view.js';
 import {
   extractPendingPlanQuestions,
   isAskUserToolName,
@@ -9,16 +9,16 @@ import {
 import { extractPresentedPlan, isPresentPlanToolName } from '../plan/plan-present.js';
 import { readThread, updateThread } from '../store/thread-store.js';
 import type { AgentBlock, AgentBlockSource } from '../types/agent-block.js';
-import type { MessagePart } from '../types/thread.js';
+import type { MessagePart, Thread } from '../types/thread.js';
 import {
   decisionBlockFromInput,
   decisionIdentity,
   latestPresentedDecision,
   preferDecisionStamp,
 } from './decision-block.js';
-import { formatAskUserNotifyMessage } from './notify-orchestrator.js';
+import { formatAskUserNotifyMessage, type NotifyOrchestratorReason } from './notify-orchestrator.js';
 
-export { decisionBlockFromInput };
+export { decisionBlockFromInput, unsettledAgentBlock };
 
 /** Sidebar / orchestrator reasons stay one line. */
 export const MAX_AGENT_BLOCK_REASON = 240;
@@ -343,18 +343,22 @@ export function settleAgentBlock(
   updateThread(threadId, { agentBlock: next });
 }
 
-export function chatBlockedSuffix(thread: { agentBlock?: { reason?: string } | null }): string {
-  const raw = thread.agentBlock?.reason;
+type BlockedThread = Partial<Pick<Thread, 'agentBlock' | 'prUrl' | 'prState'>>;
+
+export function chatBlockedSuffix(thread: BlockedThread): string {
+  const raw = unsettledAgentBlock(thread)?.reason;
   if (!raw?.trim()) return '';
   return `  blocked:${raw.replace(/\s+/g, ' ').slice(0, 80)}`;
 }
 
-export function agentBlockFields(thread: {
-  agentBlock?: { reason?: string; source?: AgentBlockSource } | null;
-}): { blockedReason: string | null; blockedSource: AgentBlockSource | null } {
+export function agentBlockFields(thread: BlockedThread): {
+  blockedReason: string | null;
+  blockedSource: AgentBlockSource | null;
+} {
+  const block = unsettledAgentBlock(thread);
   return {
-    blockedReason: thread.agentBlock?.reason ?? null,
-    blockedSource: thread.agentBlock?.source ?? null,
+    blockedReason: block?.reason ?? null,
+    blockedSource: block?.source ?? null,
   };
 }
 
@@ -430,12 +434,27 @@ export function stampPlanBlock(threadId: string | undefined, title: string | und
   return planTitle;
 }
 
+/**
+ * The mark a `notify_orchestrator` call leaves. Only `blocked` and
+ * `input-required` mark the chat. No reason (or `done`) is a report: it wakes
+ * the orchestrator, marks nothing, and takes back this chat's own earlier
+ * `blocked` report when it says `done`.
+ */
 export function stampNotifyBlock(
   threadId: string,
-  reason: 'input-required' | 'blocked' | undefined,
+  reason: 'input-required' | 'blocked' | 'done' | undefined,
   message: string,
-): 'input-required' | 'blocked' {
-  const resolved = reason ?? 'blocked';
-  writeAgentBlock(threadId, makeAgentBlock(resolved === 'input-required' ? 'ask_user' : 'reported', message));
-  return resolved;
+): NotifyOrchestratorReason {
+  if (reason === 'input-required') {
+    writeAgentBlock(threadId, makeAgentBlock('ask_user', message));
+    return reason;
+  }
+  if (reason === 'blocked') {
+    writeAgentBlock(threadId, { ...makeAgentBlock('reported', message), explicit: true });
+    return reason;
+  }
+  if (reason === 'done' && readThread(threadId)?.agentBlock?.source === 'reported') {
+    updateThread(threadId, { agentBlock: null });
+  }
+  return 'report';
 }
