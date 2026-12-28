@@ -26,7 +26,7 @@ export function cloudGuide(bundled: string | null): SetupGuide {
   return {
     id: 'cloud-preview',
     title: 'Cloud workspaces (preview)',
-    summary: `Run workspaces on a cloud host in the person's own Fly account. Walk them through it: do every step you can yourself, one at a time, and ask them only for what is theirs (a Fly login, one command to paste, the approval, sign-ins). ${CLOUD_PREVIEW_DOC} has the details (cost, security limits).`,
+    summary: `Run workspaces on a cloud host in the person's own Fly account. Walk them through it: do every step you can yourself, one at a time, and ask them only for what is theirs (a Fly login, one command to paste, the approval, sign-ins). Before any lid test, go through the list in the last step. ${CLOUD_PREVIEW_DOC} has the details (cost, security limits).`,
     source: CLOUD_PREVIEW_DOC,
     steps: [
       {
@@ -49,7 +49,8 @@ export function cloudGuide(bundled: string | null): SetupGuide {
           'Deploy is human-only; agents cannot run it. Give the person this one line, filled in and checked, to paste into their own terminal:',
           `\`${BUNDLES} ${cli} cloud deploy --workspaces\``,
           'It takes several minutes, prints a code, waits for their approval on this Mac, and ends with "Deploy complete". If it stops first, read the error with them; the same line resumes.',
-          'Then run `<cli> cloud status` yourself. For a leftover Sprites org token it flags: while no deploy is running, say which one, and only on their yes revoke it with `fly sprites api -o <fly-org> /v1/tokens/<id> -X DELETE` (`… /v1/tokens` lists them). Never revoke a token status does not flag, or the "flyctl" one your own `fly sprites` calls made.',
+          'You cannot see their terminal: ask, and go on only once they say it printed "Deploy complete". Then run `<cli> cloud status` yourself.',
+          'A running deploy holds a "host access" token, so revoke none before they have seen "Deploy complete". Then, for a leftover Sprites org token status flags, say which one, and only on their yes revoke it with `fly sprites api -o <fly-org> /v1/tokens/<id> -X DELETE` (`… /v1/tokens` lists them). Never revoke a token status does not flag, or the "flyctl" one your own `fly sprites` calls made.',
         ].join('\n'),
         action: { kind: 'person', link: settingsPaneLink('cloud'), command: bundled ? `${BUNDLES} ${bundled} cloud deploy --workspaces` : 'sideboard cloud deploy --workspaces' },
         check: (ctx) => (ctx.cloud()?.deployed ? done('A cloud host is deployed.') : todo('No cloud host deployed from this Mac yet.')),
@@ -57,7 +58,8 @@ export function cloudGuide(bundled: string | null): SetupGuide {
       {
         id: 'approve',
         title: 'Approve the cloud host on this Mac',
-        how: 'Needs you → Approve your cloud host, when the code matches. Then the person signs in under Settings → Cloud themselves: for Claude they run claude setup-token and paste what it prints under Claude; for Codex they press Sign in to ChatGPT. No turn starts until then, and no API key stands in. Never ask for a key or token in chat. Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.',
+        how: 'Needs you → Approve your cloud host, when the code matches. Then the person signs in under Settings → Cloud themselves: for Claude they run claude setup-token and paste what it prints under Claude; for Codex they press Sign in to ChatGPT. No turn starts until then, and no API key stands in. Never ask for a key or token in chat. Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.\n' +
+          'Then chat copying, which they turn on: Needs you asks "Your cloud can’t take over yet" → Start copying (also Settings → Cloud → Your chats in your cloud). Without it, nothing continues in the cloud when this Mac sleeps.',
         action: { kind: 'person', link: settingsPaneLink('cloud') },
         check: (ctx) =>
           ctx.cloud()?.approved ? done('This Mac approved the cloud host.') : todo('Waiting for the person to approve the host on this Mac.'),
@@ -65,7 +67,13 @@ export function cloudGuide(bundled: string | null): SetupGuide {
       {
         id: 'workspace',
         title: 'Create a cloud workspace',
-        how: 'create_workspace with host "cloud", or the person picks New workspace → ⋯ → Where: Cloud. It starts from a pushed branch; a pull request starts from its head branch. Claude or Codex.',
+        how: [
+          'create_workspace with host "cloud", or the person picks New workspace → ⋯ → Where: Cloud. It starts from a pushed branch; a pull request starts from its head branch. Claude or Codex.',
+          'Before any lid test, all three, or do not suggest closing the lid:',
+          '1. Chat copying is on (Start copying, above).',
+          '2. Their phone is added: paired under Settings → Remote, then they open on it the Mac that deployed the host and tap Add this phone.',
+          '3. One turn has run directly in the cloud: send a message in a cloud workspace and wait for the reply.',
+        ].join('\n'),
         action: { kind: 'person', link: settingsPaneLink('cloud') },
         check: (ctx) => {
           const n = ctx.cloud()?.workspaces ?? 0;

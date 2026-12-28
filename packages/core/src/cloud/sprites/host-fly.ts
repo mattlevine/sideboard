@@ -77,6 +77,8 @@ export class SpritesHostFly implements FlyApi {
   private envReady = false;
   /** Set by `end()`: no token is minted again. */
   private ended = false;
+  /** The revoke still in flight, so a second `close` (an interrupt during the last one) waits for it. */
+  private closing: Promise<void> | null = null;
   constructor(private readonly d: SpritesHostFlyDeps) {}
 
   private get name(): string {
@@ -96,10 +98,14 @@ export class SpritesHostFly implements FlyApi {
   }
 
   /** Revoke this adapter's org token. Every CLI command that built one calls this before it returns. */
-  async close(): Promise<void> {
+  close(): Promise<void> {
     const s = this.session;
+    if (!s) return this.closing ?? Promise.resolve();
     this.session = null;
-    if (s) await (await s).revoke();
+    const closing: Promise<void> = s.then((x) => x.revoke()).finally(() => {
+      if (this.closing === closing) this.closing = null;
+    });
+    return (this.closing = closing);
   }
 
   private own(app: string): void {

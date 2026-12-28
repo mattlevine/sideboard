@@ -8,9 +8,10 @@ export type FlyIdentity = Pick<FlyApi, 'whoami' | 'personalOrgSlug'>;
 
 /**
  * The Fly org's real slug. With none named, the only org the token can use. `personal`, which is what
- * `fly orgs list` shows, is mapped to the slug Fly's APIs take.
+ * `fly orgs list` shows, is mapped to the slug Fly's APIs take. `personal` in the answer is null when the
+ * lookup failed, so whether the org is the person's own is not known.
  */
-export async function resolveFlyOrg(fly: FlyIdentity, requested: string | undefined): Promise<{ org: string; personal: boolean }> {
+export async function resolveFlyOrg(fly: FlyIdentity, requested: string | undefined): Promise<{ org: string; personal: boolean | null }> {
   const { orgs } = await fly.whoami();
   const personal = (await fly.personalOrgSlug?.().catch(() => null)) ?? null;
   const asked = requested?.trim();
@@ -20,7 +21,7 @@ export async function resolveFlyOrg(fly: FlyIdentity, requested: string | undefi
     org = orgs[0]!;
   } else if (org === 'personal' && !orgs.includes(org) && personal) org = personal;
   if (!orgs.includes(org)) throw new Error(`Your Fly token cannot use org "${asked || org}". Orgs: ${orgs.join(', ')}`);
-  return { org, personal: org === 'personal' || org === personal };
+  return { org, personal: org === 'personal' ? true : personal === null ? null : org === personal };
 }
 
 /**

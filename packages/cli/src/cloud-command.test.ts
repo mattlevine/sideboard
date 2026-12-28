@@ -1,6 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Command } from 'commander';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deploy } from '../../core/src/cloud/cli/deploy.js';
 import { stackConfigPath } from '../../core/src/cloud/stack-config.js';
 import { workspaceSpriteName } from '../../core/src/cloud/sprites/naming.js';
@@ -152,6 +152,34 @@ describe('what a deploy leaves behind, and how it says it ended', () => {
     interrupt('SIGINT');
     const r = await running;
     expect(r.err).toContain('Interrupted. Revoking this command’s Sprites token first…');
+    await until(() => exits.length > 0, 5000, 'exit');
+    expect(exits).toEqual([130]);
+    expect(await liveAccess(c)).toEqual([]);
+  }, 40_000);
+
+  it('an interrupt during the last revoke waits for it before exiting', async () => {
+    const c = await cliOnSprites(track);
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    let revoking = false;
+    const real = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (init?.method === 'DELETE' && String(input).includes('/v1/tokens/')) {
+        revoking = true;
+        await held;
+      }
+      return real(input, init);
+    });
+    track(() => spy.mockRestore());
+    let interrupt: (signal: NodeJS.Signals) => void = () => {};
+    const exits: number[] = [];
+    const running = cli(c, ['plan'], [], { onInterrupt: (h) => ((interrupt = h), () => {}), exit: (code) => void exits.push(code) });
+    await until(() => revoking, 20_000, 'the command is revoking its token');
+    interrupt('SIGINT');
+    await new Promise((done) => setTimeout(done, 200));
+    expect(exits).toEqual([]);
+    release();
+    await running;
     await until(() => exits.length > 0, 5000, 'exit');
     expect(exits).toEqual([130]);
     expect(await liveAccess(c)).toEqual([]);

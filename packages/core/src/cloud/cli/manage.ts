@@ -32,10 +32,11 @@ export async function init(
   // `identity`: the Fly login itself. `deps.fly` answers for an existing Sprites stack's one org only.
   const { org, personal } = await resolveFlyOrg(deps.identity ?? deps.fly, input.org);
   if (org !== input.org) deps.out(`Fly org: ${org}.`);
-  if (personal) {
-    // T3d: a deploy token can manage the org's WireGuard tunnels. A dedicated org holds only the stack.
-    deps.out('Warning: "personal" is a shared org. A stolen host token might reach its WireGuard network (T3d). A dedicated Fly org for the stack is recommended.');
-  }
+  // T3d: a deploy token can manage the org's WireGuard tunnels. A dedicated org holds only the stack.
+  const risk = 'A stolen host token might reach its WireGuard network (T3d). A dedicated Fly org for the stack is recommended.';
+  if (personal) deps.out(`Warning: "personal" is a shared org. ${risk}`);
+  // The lookup failed: it may be the personal org under its real slug, so warn rather than say nothing.
+  else if (personal === null) deps.out(`Warning: could not check whether "${org}" is your personal org, which is a shared one. If it is: ${risk}`);
   let spritesOrg = input.spritesOrg;
   if (!spritesOrg && deps.sprites) {
     spritesOrg = (await detectSpritesOrg(deps.sprites, org, input.name, deps.out)) ?? undefined;

@@ -180,8 +180,9 @@ export function registerCloudCommand(program: Command, io: CloudCliIo = defaultC
     if (!io.isTTY()) throw new Error(`sideboard cloud ${name} is human-only: run it yourself in a terminal.`);
   };
   const ask = (question: string) => io.ask(question);
+  // Hosts stay listed once closed: an interrupt during the last revoke must find them, and wait for it.
   const closeHosts = async (interrupted = false) => {
-    for (const h of openHosts.splice(0)) await (interrupted ? h.end() : h.close()).catch((err: unknown) => io.err(`Revoking the host Sprite's access token failed (${err instanceof Error ? err.message : String(err)}); status flags it.`));
+    for (const h of openHosts) await (interrupted ? h.end() : h.close()).catch((err: unknown) => io.err(`Revoking the host Sprite's access token failed (${err instanceof Error ? err.message : String(err)}); status flags it.`));
   };
   /** Runs a command, then revokes its host tokens however it ended. A line `fn` returns is printed last. */
   const run = (fn: () => Promise<string | void>): (() => Promise<void>) => async () => {

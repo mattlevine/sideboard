@@ -88,6 +88,12 @@ describe('sideboard cloud init works out the orgs', () => {
     expect(stack.out.at(-1)).toMatch(/fly sprites api -o <fly-org> \/v1\/sprites/);
   });
 
+  it('warns even when the personal-org lookup fails, and says it could not check', async () => {
+    stack = await startCliStack();
+    await init({ ...stack.deps, identity: fly([REAL], null) }, { name: 'trial', org: REAL, release: '0.1.400' });
+    expect(stack.out.join('\n')).toContain(`Warning: could not check whether "${REAL}" is your personal org`);
+  });
+
   it('never guesses: several orgs need --org, and "personal" needs the lookup', async () => {
     stack = await startCliStack();
     await expect(init({ ...stack.deps, identity: fly(['a', 'b']) }, { name: 'trial', release: '0.1.400' })).rejects.toThrow('Pass --org <slug>. Your Fly token can use: a, b.');

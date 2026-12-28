@@ -173,6 +173,23 @@ describe('the cloud guide is one the Lead can act on', () => {
     expect(deploy.how).toContain('/v1/tokens/<id> -X DELETE');
   });
 
+  it('revokes nothing until the person has seen the deploy finish', () => {
+    const deploy = how(BUNDLED, 'deploy');
+    expect(deploy).toContain('You cannot see their terminal');
+    expect(deploy.indexOf('revoke none before they have seen "Deploy complete"')).toBeGreaterThan(0);
+    expect(deploy.indexOf('revoke none before')).toBeLessThan(deploy.indexOf('-X DELETE'));
+  });
+
+  it('lists what a lid test needs: copying on, the phone added, one turn run in the cloud', () => {
+    expect(how(BUNDLED, 'approve')).toContain('Start copying');
+    const workspace = how(BUNDLED, 'workspace');
+    expect(workspace).toContain('Before any lid test');
+    expect(workspace).toContain('Chat copying is on');
+    expect(workspace).toContain('Add this phone');
+    expect(workspace).toContain('One turn has run directly in the cloud');
+    expect(cloudGuide(BUNDLED).summary).toContain('Before any lid test');
+  });
+
   it('fits a tool result, with the longest commands', async () => {
     const checked = await checkSetupGuide(cloudGuide(BUNDLED), ctx());
     expect(JSON.stringify(checked).length).toBeLessThan(7_000);
