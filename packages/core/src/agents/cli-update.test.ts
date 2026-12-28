@@ -40,9 +40,11 @@ const {
 } = await import('./cli-update.js');
 const { armCliAutoUpdate, cliAutoUpdateTick, stopCliAutoUpdate } = await import('../host/cli-auto-update.js');
 const { appDataDir } = await import('../store/paths.js');
+const { guardStoreDir } = await import('../store/test-store-guard.js');
 
 function nativeClaude(version: string): string {
-  const home = homedir();
+  // The versions folder holds real Claude Code binaries; a run that skipped test setup must not write there.
+  const home = guardStoreDir(homedir());
   const dir = join(home, '.local', 'share', 'claude', 'versions');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, version), '#!/bin/sh\n');

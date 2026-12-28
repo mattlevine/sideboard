@@ -1,4 +1,5 @@
 import { availableParallelism } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 /**
@@ -15,11 +16,13 @@ export function testWorkers(env: NodeJS.ProcessEnv = process.env, cores = availa
 }
 
 export default defineConfig({
+  // Run from a folder below this one, vitest finds this file but would resolve the paths from there.
+  root: fileURLToPath(new URL('.', import.meta.url)),
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
     // Throwaway home (and so store) per test file; drops the calling chat's ids and credentials.
-    setupFiles: ['src/test-setup.ts'],
+    setupFiles: [fileURLToPath(new URL('src/test-setup.ts', import.meta.url))],
     maxWorkers: testWorkers(),
   },
 });

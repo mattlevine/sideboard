@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 import { testWorkers } from '../core/vitest.config';
 
 export default defineConfig({
+  root: fileURLToPath(new URL('.', import.meta.url)),
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],

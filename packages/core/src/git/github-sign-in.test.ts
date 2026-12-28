@@ -29,6 +29,7 @@ import {
   materializeGithubAgentAuth,
   readCachedGithubToken,
 } from './github-agent-auth.js';
+import { guardStoreDir } from '../store/test-store-guard.js';
 import { gh, git, resolveGhAuthToken } from './run.js';
 
 /** `gh auth token` prints $GH_CONFIG_DIR/fake-token; `gh api` checks hosts.yml against $FAKE_GOOD. */
@@ -64,7 +65,8 @@ exit 128
 describe.skipIf(process.platform === 'win32')('GitHub sign-in copy', () => {
   const saved = { ...process.env };
   let root: string;
-  const userDir = () => join(homedir(), '.config', 'gh');
+  // Each test deletes this folder. In a run that skipped test setup it is the person's gh login.
+  const userDir = () => guardStoreDir(join(homedir(), '.config', 'gh'));
 
   /** `gh auth login`: a new keyring token and a rewritten hosts.yml. */
   function login(token: string, at = Date.now()): void {

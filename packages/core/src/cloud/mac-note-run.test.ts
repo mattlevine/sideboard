@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { heldFilesReminder, tidyHeld } from '../git/held-files.js';
 import { workspaceSavePath } from '../git/held-restore.js';
 import { removeWorktreeSavingLeftovers } from '../git/worktree-leftovers.js';
+import { mirrorRoot } from '../mirror/store.js';
 import { restoreNotes } from '../git/workspace-restore.js';
 import { commitAll, removeWorktree } from '../git/worktree.js';
 import { buildSessionSeed, formatMessagesAsTranscript } from '../composer/context-compact.js';
@@ -737,7 +738,8 @@ describe('archive and restore of a workspace Run used', { timeout: 120_000 }, ()
   it('leaves no half-made workspace when the saved copies cannot be read', async () => {
     const w = await used();
     await getOrchestrator().archive(w.thread.id);
-    const held = join(process.env.SIDEBOARD_MIRROR_DIR || join(homedir(), '.sideboard', 'mirror'), 'held');
+    // Overwrites every file there, so resolve it through the guarded store function.
+    const held = join(mirrorRoot(), 'held');
     for (const file of readdirSync(held)) writeFileSync(join(held, file), 'not json');
     await expect(getOrchestrator().restore(w.thread.id)).rejects.toThrow();
     expect(existsSync(w.path)).toBe(false);
