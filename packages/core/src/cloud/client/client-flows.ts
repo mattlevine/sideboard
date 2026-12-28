@@ -348,10 +348,16 @@ export type CloudWorkspaceSpec = { /** §26.6: an orchestration chat; `project`,
 export async function createCloudWorkspace(
   client: CloudClient,
   spec: CloudWorkspaceSpec,
-  opts: { timeoutMs?: number; opId?: string } = {},
+  /** `byCaller`: a reconnect never replays it; calling again with the same `opId` sends it again. */
+  opts: { timeoutMs?: number; opId?: string; byCaller?: boolean } = {},
 ): Promise<{ view: string; workspaceId?: string; machineId?: string; reason?: string; opId: string }> {
   if (client.restricted) throw new RestrictedError();
-  const item = enqueue(client, 'create', spec as unknown as Record<string, unknown>, opts.opId ? { opId: opts.opId } : {});
+  const held = opts.byCaller ? client.state.ops.find((o) => o.op.opId === opts.opId) : undefined;
+  const item = held ?? enqueue(client, 'create', spec as unknown as Record<string, unknown>, opts.opId ? { opId: opts.opId } : {});
+  if (opts.byCaller && !item.byCaller) {
+    item.byCaller = true;
+    client.save();
+  }
   try {
     const done = await sendOp(client, item, opts.timeoutMs ?? 120_000);
     const id = typeof done.outcome?.workspaceId === 'string' ? done.outcome.workspaceId : undefined;

@@ -47,6 +47,11 @@ export type OutboxOp = {
     createdAt: number;
   };
   transmitted: boolean;
+  /**
+   * Only whoever asked sends it: a reconnect's replay leaves it. The phone's
+   * create, which may go only while the Mac is off (§25.7).
+   */
+  byCaller?: true;
   firstSentAt: number | null;
   lastSentAt: number | null;
   attempts: number;

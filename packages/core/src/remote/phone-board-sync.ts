@@ -102,7 +102,8 @@ export function phoneBoardKey(sidebar: PhoneSidebar): string {
             `${tree.label}\t${tree.badge?.id ?? ''}\t${(tree.tags ?? []).join(',')}\t${(tree.blockedBy ?? []).join(',')}\t${tree.chats.map(chatKey).join('\n')}`,
         )
         .join('\n');
-      return `${project.path}\t${project.name}\n${trees}`;
+      // `kept`: the phone saves less of such a project, and lists it as needing the Mac.
+      return `${project.path}\t${project.name}\t${project.kept ? '1' : ''}\n${trees}`;
     })
     .join('\n---\n');
   const defaults = sidebar.defaults;
