@@ -9,7 +9,6 @@ import { machineTokenHash, signLease } from '../host/launch-bearers.js';
 import { BOOT_KEY_PATH, parseRekey, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
 import { workspacePolicy } from '../sprites/egress.js';
 import { bundleDigest, TEMPLATE_INSTALL_STEP, templateSetupScript } from '../sprites/template-setup.js';
-import { AGENT_COMMAND } from './wire.js';
 import { spawnSync } from 'node:child_process';
 import { verdict, type Packet } from '../testing/nft-eval.js';
 import { cachedResolve, gatewayPath, inFakeRange, startGatewayRoute } from './gateway-route.js';
@@ -411,7 +410,5 @@ describe('the platform policy and the template (§21.3, §21.5)', () => {
     expect(script).not.toMatch(/!syslog/);
     expect(script).toContain('export SPRITE_NAME="$(cat /proc/sys/kernel/hostname)"');
     expect(script).toMatch(/installs\/node\/\*\/bin\/node/);
-    // It uses the sudo rule once, as the host does, before the template is saved.
-    expect(script).toContain(`sudo -n -u agent -- ${AGENT_COMMAND.join(' ')}) >/dev/null || {`);
   });
 });

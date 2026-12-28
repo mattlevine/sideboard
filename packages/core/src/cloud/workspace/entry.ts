@@ -10,7 +10,7 @@ import { startStubDns, type DnsDecision } from './stub-dns.js';
 import { SENTINEL_V4, STUB_V4 } from './egress-policy.js';
 import { DirectSpawner, inputOf, type AgentProcess, type AgentSpawner, type AgentSpawnSpec } from './agent-spawner.js';
 import { WorkspaceHost } from './workspace-host.js';
-import { AGENT_COMMAND, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
+import { WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
 import { githubTls, writeGithubTrust } from './github-ca.js';
 import { SPRITE_CA_ENV } from './sprites-supervisor.js';
 import { BOOT_KEY_PATH, BOOT_TOKEN_PATH, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
@@ -27,6 +27,8 @@ import { platformResolvers } from './sprites-firewall.js';
  *   value is ever on a command line.
  */
 
+export const AGENT_EXEC = '/app/dist/agent-exec.js';
+const NODE = process.execPath;
 
 const SPRITES = process.env.SIDEBOARD_WS_SPRITES === '1';
 /** Machines: the boot files from `files`. Sprites (§21.3): non-secret ones on disk, this boot's key and token in tmpfs. */
@@ -60,7 +62,7 @@ export class SudoAgentSpawner implements AgentSpawner {
   private readonly live = new Set<ReturnType<typeof spawn>>();
 
   private helper(spec: Record<string, unknown>, stdio: 'pipe' | 'ignore' = 'pipe') {
-    const child = spawn('sudo', ['-n', '-u', 'agent', '--', ...AGENT_COMMAND], { stdio: ['pipe', stdio, stdio] });
+    const child = spawn('sudo', ['-n', '-u', 'agent', '--', '/usr/bin/setpriv', '--no-new-privs', '--', NODE, AGENT_EXEC], { stdio: ['pipe', stdio, stdio] });
     child.stdin!.on('error', () => {});
     // The job is the first line; what follows is the process's own input (agent-exec.ts).
     child.stdin!.write(`${JSON.stringify(spec)}\n`);

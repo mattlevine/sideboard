@@ -269,8 +269,7 @@ export class HostLead {
         delete now.resume;
       } else {
         const count = (this.tries.get(id)?.count ?? 0) + 1;
-        // With why: the Mac hears it once, and the person asking later has only this log.
-        this.opts.audit('lead-continue-failed', { chats: now.running.length, why: problem.slice(0, 300) });
+        this.opts.audit('lead-continue-failed', { chats: now.running.length });
         // With nothing told to run there, the Mac has it back rather than a takeover that runs nowhere.
         if (!now.sent && (refused || count >= MAX_ATTEMPTS)) return this.giveBack(id, now, problem.slice(0, 300));
         this.tries.set(id, { count, wait: Math.min(RETRY_AFTER_MS * count, MAX_RETRY_AFTER_MS) });
@@ -311,7 +310,7 @@ export class HostLead {
     // Something the host can see is in the way: it stays in line, and goes when that clears. Else it is not tried again unasked.
     next.armed = this.blocker(id, running, false) !== null;
     this.opts.save(this.file);
-    this.opts.audit('lead-given-back', { chats: running.length, why });
+    this.opts.audit('lead-given-back', { chats: running.length });
     if (target) this.opts.takeover?.release?.(target);
   }
 }
