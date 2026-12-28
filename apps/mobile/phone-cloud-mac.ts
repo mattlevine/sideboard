@@ -19,8 +19,9 @@ export type PhoneCloudOwner<D> = {
 /**
  * `owners`: what a Mac said on its own sealed sidebar (`cloudHost`, sent only
  * by the Mac whose approval the host holds). Until one has, the host's copy of
- * the Mac's chats names the Mac that writes it, and only that Mac: taken when
- * exactly one paired Mac has that name. The relay's host list says neither.
+ * the Mac's chats names the Mac that writes it, and only that Mac: shown when
+ * exactly one paired Mac has that name, and never saved (the deploying Mac may
+ * not be paired here, and have a namesake that is). The relay says neither.
  */
 export function phoneCloudOwner<D extends Desktop>(
   hostId: string,

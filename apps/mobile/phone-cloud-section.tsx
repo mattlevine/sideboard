@@ -54,16 +54,13 @@ export function usePhoneCloudDesktops<D extends Desktop>(desktops: D[], cloud: P
   const seen = { deviceId: view.deviceId, mirrorMacs: view.mirror.rows.map((r) => r.mac) };
   const entries = sessionTokens.length === 0 ? [] : phoneCloudHostEntries(phoneCloudSectionRows(hosts, view), view);
   const placed = entries.map((host) => ({ host, owner: phoneCloudOwner(host.deviceId, desktops, owners, seen) }));
-  // What the mirror named is kept, so it holds after the saved list is deleted (a Lock).
-  const matched = placed.find((p) => p.owner.mac && !owners[p.host.deviceId]);
-  useEffect(() => {
-    if (matched) void phoneCloudOwners.guess(matched.host.deviceId, matched.owner.mac!.deviceId);
-  }, [matched?.host.deviceId, matched?.owner.mac?.deviceId]);
+  // Kept here, by host: a Lock can move its controls out of the Mac's row (the mirror that named the Mac goes).
+  const [lockLines, setLockLines] = useState<Record<string, string[]>>({});
 
   const readError = sessionTokens.length === 0 ? null : phoneCloudReadError();
   const running = phoneCloudRunning(view.workspaces);
   const part = (host: PhoneCloudHost, owner: PhoneCloudOwner<D>) => (
-    <PhoneCloudPart key={host.deviceId} host={host} owner={owner} view={view} relayUrl={relayUrl} sessionTokens={sessionTokens} onChoose={onChoose} />
+    <PhoneCloudPart key={host.deviceId} host={host} owner={owner} view={view} relayUrl={relayUrl} sessionTokens={sessionTokens} onChoose={onChoose} lines={lockLines[host.deviceId] ?? []} onLines={(lines) => setLockLines((prev) => ({ ...prev, [host.deviceId]: lines }))} />
   );
 
   return {
@@ -101,9 +98,8 @@ export function usePhoneCloudDesktops<D extends Desktop>(desktops: D[], cloud: P
 }
 
 /** One host's controls: what it says, adding this phone, and under "Cloud" what it holds and Lock. */
-function PhoneCloudPart<D extends Desktop>({ host, owner, view, relayUrl, sessionTokens, onChoose }: { host: PhoneCloudHost; owner: PhoneCloudOwner<D>; view: PhoneCloudView; relayUrl: string; sessionTokens: string[]; onChoose: (mac: D) => void }) {
+function PhoneCloudPart<D extends Desktop>({ host, owner, view, relayUrl, sessionTokens, onChoose, lines, onLines }: { host: PhoneCloudHost; owner: PhoneCloudOwner<D>; view: PhoneCloudView; relayUrl: string; sessionTokens: string[]; onChoose: (mac: D) => void; lines: string[]; onLines: (lines: string[]) => void }) {
   const [open, setOpen] = useState(false);
-  const [lines, setLines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [secrets, setSecrets] = useState<{ id: string; name: string; version: number }[]>([]);
   const [revokes, setRevokes] = useState<Record<string, string>>({});
@@ -142,7 +138,7 @@ function PhoneCloudPart<D extends Desktop>({ host, owner, view, relayUrl, sessio
           onPress: () => {
             setBusy(true);
             void lockFromPhone(relayUrl, sessionTokens)
-              .then(setLines, (err: unknown) => setLines([err instanceof Error ? err.message : String(err)]))
+              .then(onLines, (err: unknown) => onLines([err instanceof Error ? err.message : String(err)]))
               .finally(() => setBusy(false));
           },
         },

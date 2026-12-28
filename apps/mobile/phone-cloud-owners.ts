@@ -31,21 +31,17 @@ export function phoneCloudOwnerStore(storage: { getItem(key: string): Promise<st
     return loading;
   }
 
-  async function set(hostId: string, macId: string, onlyNew: boolean): Promise<void> {
-    await hydrate();
-    if (owners[hostId] === macId || (onlyNew && owners[hostId])) return;
-    owners = { ...owners, [hostId]: macId };
-    for (const listener of listeners) listener();
-    await storage.setItem(KEY, JSON.stringify(owners)).catch(() => undefined);
-  }
-
   return {
     hydrate,
     all: (): PhoneCloudOwners => owners,
-    /** A Mac said so itself. */
-    learn: (hostId: string, macId: string) => set(hostId, macId, false),
-    /** Matched by name: never over what a Mac said, saved values not yet read included. */
-    guess: (hostId: string, macId: string) => set(hostId, macId, true),
+    /** Only what a Mac said itself: a Mac matched by name could be a namesake, so it is never saved. */
+    async learn(hostId: string, macId: string): Promise<void> {
+      await hydrate();
+      if (owners[hostId] === macId) return;
+      owners = { ...owners, [hostId]: macId };
+      for (const listener of listeners) listener();
+      await storage.setItem(KEY, JSON.stringify(owners)).catch(() => undefined);
+    },
     onChange(listener: () => void): () => void {
       listeners.add(listener);
       return () => void listeners.delete(listener);

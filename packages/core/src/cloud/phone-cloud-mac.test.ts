@@ -58,13 +58,29 @@ describe('which Mac deployed the cloud host', () => {
     expect(phoneCloudOwner('cloud-1', macs, { 'cloud-1': 'mac-gone' }, seen)).toEqual({ mac: null, name: 'Personal' });
   });
 
+  it('does not keep a name match: a namesake of an unpaired deploying Mac is not stuck with the host', async () => {
+    const saved = new Map<string, string>();
+    const storage = { getItem: async (k: string) => saved.get(k) ?? null, setItem: async (k: string, v: string) => void saved.set(k, v) };
+    const store = phoneCloudOwnerStore(storage);
+    const namesake = { ...personal, deviceLabel: 'MacBook Pro' };
+    const deployer = { ...work, deviceLabel: 'MacBook Pro' };
+    const copy = { deviceId: 'cloud-1', mirrorMacs: ['MacBook Pro'] };
+    // Only the namesake is paired: shown under it, on the name alone, and nothing is written.
+    await store.hydrate();
+    expect(phoneCloudOwner('cloud-1', [namesake], store.all(), copy)).toEqual({ mac: namesake, name: null });
+    expect(saved.size).toBe(0);
+    // With the deploying Mac paired too the name settles nothing, until that Mac says so.
+    expect(phoneCloudOwner('cloud-1', [namesake, deployer], store.all(), copy)).toEqual({ mac: null, name: 'MacBook Pro' });
+    await store.learn('cloud-1', deployer.deviceId);
+    expect(phoneCloudOwner('cloud-1', [namesake, deployer], store.all(), copy)).toEqual({ mac: deployer, name: null });
+  });
+
   it('is remembered across launches', async () => {
     const saved = new Map<string, string>();
     const storage = { getItem: async (k: string) => saved.get(k) ?? null, setItem: async (k: string, v: string) => void saved.set(k, v) };
     await phoneCloudOwnerStore(storage).learn('cloud-1', 'mac-personal');
     const later = phoneCloudOwnerStore(storage);
-    // A name match made before the saved value is read does not replace it.
-    await later.guess('cloud-1', 'mac-work');
+    await later.hydrate();
     expect(later.all()).toEqual({ 'cloud-1': 'mac-personal' });
     await later.learn('cloud-2', 'mac-work');
     expect(later.all()).toEqual({ 'cloud-1': 'mac-personal', 'cloud-2': 'mac-work' });
