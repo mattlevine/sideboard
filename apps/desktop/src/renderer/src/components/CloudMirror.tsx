@@ -32,7 +32,7 @@ export function mirrorProjectsText(view: Pick<CloudMirrorView, 'on' | 'projects'
 /**
  * Settings → Cloud → Your chats (F12). Off until the person has read what is
  * sent and started it. Each project has "Keep on this Mac": nothing of it, not
- * its name, goes to the cloud.
+ * its name, goes to the cloud. A project the App does not reach sends its name only.
  */
 export function CloudMirror() {
   const status = useCloudStatus();
@@ -50,7 +50,7 @@ export function CloudMirror() {
     <div className="settings-section settings-section-card">
       <div className="settings-section-title">Your chats in your cloud</div>
       <p className="settings-hint">{MIRROR_NOTICE}</p>
-      <p className="settings-hint">Only projects your GitHub App reaches are copied. Keep on this Mac leaves a project out.</p>
+      <p className="settings-hint">Only projects your GitHub App reaches are copied; the others send their name, so your phone can list them. Keep on this Mac leaves a project out, name and all.</p>
       {view.stopping ? null : <p className="settings-hint">{mirrorProjectsText(view)}</p>}
       {view.envFiles.length ? (
         <>

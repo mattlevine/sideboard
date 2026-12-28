@@ -15,7 +15,7 @@ import { MacMirrorEnv, writeEnvSent, type EnvTarget } from './mac-mirror-env.js'
 import { MacMirrorFiles, type FilesTarget } from './mac-mirror-files.js';
 import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
 import type { MirroredWorkspace } from './lead/eligibility.js';
-import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorProject, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
+import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorProject, type MirrorHave, type MirrorWorkspace, type MacOnlyProject } from './mirror-wire.js';
 
 /**
  * The owner Mac's half of the mirror (docs/system/self-hosted-cloud.md §25.7,
@@ -240,7 +240,8 @@ export class MacMirror {
     const open = all
       .filter((t) => t.status !== 'archived' && t.repoPath && !isGlobalRepoPath(t.repoPath) && MIRROR_CHAT_ID.test(t.id) && !isKeptOnThisMac(settings, t.repoPath));
     const registered = (this.opts.source.projects?.() ?? []).filter((p) => !isKeptOnThisMac(settings, p));
-    const reachable = await this.opts.source.reachable([...new Set([...open.map((t) => t.repoPath), ...registered])], this.check);
+    const projects = [...new Set([...open.map((t) => t.repoPath), ...registered])];
+    const reachable = await this.opts.source.reachable(projects, this.check);
     // Running first: a first copy can take many passes, and these are what a dropped Mac would leave.
     const threads = open.filter((t) => reachable.has(t.repoPath)).sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running'));
     this.noteMissing(all, (t) => (isKeptOnThisMac(settings, t.repoPath) ? KEPT : reachable.has(t.repoPath) ? null : UNREACHED));
@@ -249,7 +250,7 @@ export class MacMirror {
     const offered = [...new Set([...threads.map((t) => t.repoPath), ...registered.filter((p) => reachable.has(p))])];
     noteProjectsSent(dir, offered);
     const targets: EnvTarget[] = [];
-    await this.sendList(this.list(threads, targets), this.offer(offered));
+    await this.sendList(this.list(threads, targets), this.offer(offered), this.macOnly(projects.filter((p) => !reachable.has(p))));
     // Before the chats: a cloud turn needs them from its start (§25.5). A failure holds back no chat.
     const envError = await this.env.send(targets, (command) => this.send(command), (err) => err instanceof Changed);
     // F11: what a takeover continues from.
@@ -328,12 +329,18 @@ export class MacMirror {
     });
   }
 
-  private async sendList(workspaces: MirrorWorkspace[], projects: MirrorProject[]): Promise<void> {
+  /** The projects the cloud cannot carry, by name, so the phone can say they need this Mac. `repoPaths` holds no kept one. */
+  private macOnly(repoPaths: string[]): MacOnlyProject[] {
+    return repoPaths.map((path) => ({ id: listProjectId(path), name: listProjectName(path), why: this.opts.source.repoSlug?.(path) ? 'no-access' : 'no-repo' }));
+  }
+
+  private async sendList(workspaces: MirrorWorkspace[], projects: MirrorProject[], macOnly: MacOnlyProject[]): Promise<void> {
     const clean = masked(workspaces);
     const offer = masked(projects);
-    const hash = sha(JSON.stringify([clean, offer]));
+    const local = masked(macOnly);
+    const hash = sha(JSON.stringify([clean, offer, local]));
     if (hash === this.listHash && this.now() - this.listAt < LIST_EVERY_MS) return;
-    await this.send({ cmd: 'directory', workspaces: clean, projects: offer });
+    await this.send({ cmd: 'directory', workspaces: clean, projects: offer, macOnly: local });
     this.listHash = hash;
     this.listAt = this.now();
   }

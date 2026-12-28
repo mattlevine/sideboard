@@ -26,7 +26,7 @@ export const CLOUD_COPY_SETTING: SettingDef = {
   label: 'Copy chats to your cloud',
   short: 'chats copied to your cloud host',
   description:
-    'Copies chats in projects not set to Keep on this Mac, encrypted, to the approved cloud host, so the phone reads them with this Mac off and the cloud can continue a turn. Off deletes the host’s copy.',
+    'Copies chats in projects not set to Keep on this Mac, encrypted, to the approved cloud host, so the phone reads them with this Mac off and the cloud can continue a turn. A project the GitHub App does not reach sends only its name. Off deletes the host’s copy.',
   kind: 'boolean',
   writable: true,
   read: (s) => {
