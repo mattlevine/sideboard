@@ -50,6 +50,7 @@ export function cloudGuide(bundled: string | null): SetupGuide {
           'Deploy is human-only; agents cannot run it. Give the person this one line, filled in and checked, to paste into their own terminal:',
           `\`${BUNDLES} ${cli} cloud deploy --workspaces\``,
           'It takes several minutes, prints a code, waits for their approval on this Mac, and ends with "Deploy complete". If it stops first, read the error with them; the same line resumes.',
+          'A host that already exists keeps its code. To move it to a newer release, build both bundles at that tag and they run the same line with `cloud upgrade` in place of `cloud deploy --workspaces`.',
           'You cannot see their terminal: ask, and go on only once they say it printed "Deploy complete". Then run `<cli> cloud status` yourself.',
           'A running deploy holds a "host access" token, so revoke none before they have seen "Deploy complete". Then, for a leftover Sprites org token status flags, say which one, and only on their yes revoke it with `fly sprites api -o <fly-org> /v1/tokens/<id> -X DELETE` (`… /v1/tokens` lists them). Never revoke a token status does not flag, or the "flyctl" one your own `fly sprites` calls made.',
         ].join('\n'),

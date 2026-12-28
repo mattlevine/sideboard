@@ -164,6 +164,30 @@ It shows under **Cloud workspaces** in Needs you. Its questions and approvals wa
 - **Off in your cloud** means you switched it off in Settings → Cloud. Turn it back on there.
 - **MCP servers at `localhost` or on a private network stay on this Mac**, as do local (stdio) servers and GitHub's. If a server's name does not resolve, this Mac waits and sends it once it does.
 
+## Upgrade to a new release
+
+`deploy` never changes the code of a host that exists. After you update Sideboard, move the host yourself:
+
+1. **Build both bundles at the new release's tag** and export both paths, as in [Deploy](#deploy), step 1. `upgrade` refuses a bundle built from another release.
+2. **In a terminal** (agents cannot run it), with Sideboard open on this Mac:
+
+   ```bash
+   sideboard cloud upgrade
+   ```
+
+   It moves the host to the CLI's own release (`--to <release>` for another, never an older one). `sideboard cloud status` says when the host is behind. Settings → Cloud does not.
+
+**It keeps** the host Sprite and its disk, so also its identity key, your vault and its key, your approval, the host's device on your relay, its data and your workspaces. Nothing is approved again.
+
+**It interrupts:**
+
+- The cloud host restarts, so phones and Macs lose it for a moment. A restarted host serves once one of your devices has checked it: keep Sideboard open.
+- It **refuses while a cloud turn is running** or a workspace is being made, and names them. `--force` goes ahead: turns keep running, but their MCP servers and GitHub pushes fail until their next turn, approvals waiting on the host are dropped, and a workspace being made may have to be made again.
+
+**Workspaces that already exist keep the release they were made with.** New ones use the new release. A workspace made before 0.1.400 speaks an older protocol, so a newer host turns it away. Its disk is kept.
+
+**If it fails,** it puts the old release back and says so. Run the same command again. A run that was cut off part way is finished by the next one.
+
 ## What to expect
 
 - **Cost.** The host is a Sprite that never sleeps: about $12–16 a month, mostly the memory it uses ([§21.24](system/self-hosted-cloud.md)). A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget, Needs you shows a notice from your cloud (Dismiss hides it on this Mac). At 100% the host stops every running workspace until the month turns, and Needs you says so. A per-workspace spend limit is set only from the Mac (above).

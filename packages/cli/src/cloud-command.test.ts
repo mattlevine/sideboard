@@ -8,6 +8,7 @@ import { readMacCloudState, updateMacCloudState } from '../../core/src/cloud/mac
 import { until } from '../../core/src/cloud/testing/cloud-stack.js';
 import { changingCallsSince, changingExecsSince, cliOnSprites } from '../../core/src/cloud/testing/host-review-harness.js';
 import { registerCloudCommand, type CloudCliIo } from './cloud-command.js';
+import { CLI_VERSION } from './version.js';
 
 /**
  * Every CLI row of docs/system/self-hosted-cloud.md §21.24d, driven through `sideboard cloud …` itself (commander,
@@ -205,6 +206,22 @@ describe('what a deploy leaves behind, and how it says it ended', () => {
     expect(r.out).not.toMatch(/Problem: .*"flyctl"/);
     expect(r.out).toMatch(/Problem: Unexpected Sprites org token "someone else"/);
   });
+});
+
+describe('sideboard cloud upgrade from the CLI', () => {
+  it('is a person’s command, needs an approved host, and is what status names when the host is behind', async () => {
+    const c = await cliOnSprites(track);
+    await deploy(c.deps, { waitForApprovalMs: 0 });
+    const tool = await cli(c, ['upgrade'], [], { isTTY: () => false });
+    expect([tool.exitCode, tool.changing, tool.ran]).toEqual([1, [], []]);
+    expect(tool.err).toMatch(/terminal/);
+    const early = await cli(c, ['upgrade']);
+    expect([early.exitCode, early.ran]).toEqual([1, []]);
+    expect(early.err).toMatch(/has not approved this cloud host|relay no longer lists/);
+    const status = await cli(c, ['status']);
+    expect(status.out).toContain('release 0.1.392');
+    expect(status.out).toContain(`Your cloud host is behind this CLI (${CLI_VERSION}): run sideboard cloud upgrade.`);
+  }, 40_000);
 });
 
 describe('sideboard cloud init from the CLI', () => {

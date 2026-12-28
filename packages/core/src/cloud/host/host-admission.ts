@@ -130,7 +130,7 @@ export function featureAllowed(
   relayFeatures: readonly string[],
 ): { ok: true } | { ok: false; why: string } {
   const missing = FEATURE_NEEDS[feature].filter((k) => !host.logKinds.includes(k) || !isKnownLogKind(k));
-  if (missing.length > 0) return { ok: false, why: `this cloud host does not enforce ${missing.join(', ')}; upgrade it first` };
+  if (missing.length > 0) return { ok: false, why: `this cloud host does not enforce ${missing.join(', ')}; run sideboard cloud upgrade on your Mac first` };
   if (!relayFeatures.includes(RELAY_LOG_KINDS_OPEN)) return { ok: false, why: 'your relay does not preserve new log kinds (log-kinds-open); upgrade the relay first' };
   return { ok: true };
 }

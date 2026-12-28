@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { hostAppName, stackNetworkName, STACK_LABEL, type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume } from '../fly/fly-api.js';
-import { birthOf, deleteLinkGrant, ensureLinkGrant, hostEnvBootstrapScript, hostEnvCheckScript, stackOwnership, type HostBirth, hostEnvTool, hostSetupScript, HOST_SPRITE_CONFIG, linkGrant, linkService, parseLinkDescription } from './host-sprite.js';
+import { hostAppName, stackNetworkName, STACK_LABEL, type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume, type HostCode } from '../fly/fly-api.js';
+import { birthOf, deleteLinkGrant, ensureLinkGrant, hostEnvBootstrapScript, hostEnvCheckScript, stackOwnership, type HostBirth, hostEnvTool, hostRevertScript, hostSetupScript, hostStageScript, hostSwitchScript, HOST_SPRITE_CONFIG, linkGrant, linkService, parseLinkDescription } from './host-sprite.js';
 import { hostSpriteName, HOST_LINK_SERVICE } from './naming.js';
 import { openOrgSession } from './org-session.js';
 import { isNotFound, SpritesApiError, type Sprite, type SpritesApi } from './sprites-api.js';
 import { bundleDigest, uploadBundle } from './template-setup.js';
+import { refuseOtherRelease } from '../bundle-release.js';
 
 /**
  * A Sprites stack's cloud host behind the `FlyApi` the host's `deploy`,
@@ -45,6 +46,7 @@ const SETUP_PATH = '/tmp/sideboard-host-setup.sh';
 export const hostAccessDescription = (stack: string) => `sideboard ${stack} host access`;
 
 export const hostBundleImage = (bytes: Buffer) => `${HOST_BUNDLE_IMAGE}@sha256:${bundleDigest(bytes)}`;
+const digestOf = (image: string) => image.slice(image.indexOf('@sha256:') + '@sha256:'.length);
 
 export type HostBirthRecord = { read(): HostBirth | undefined; write(b: HostBirth | undefined): void };
 /** For the fixture and tests: a record in memory. */
@@ -287,19 +289,60 @@ export class SpritesHostFly implements FlyApi {
     this.own(app);
     const release = spec.metadata['sideboard-release'];
     if (!release) throw new Error('the host spec names no release');
-    const bytes = await this.d.hostBundle(release);
-    // T10: the bundle on the Sprite is the one the release pins, or nothing runs.
-    if (hostBundleImage(bytes) !== spec.image) throw new Error(`the host bundle for ${release} is ${hostBundleImage(bytes)}, not the pinned ${spec.image}`);
-    const { api } = await this.mine();
-    const sha256 = await uploadBundle(api, this.name, bytes, BUNDLE_PATH);
-    // Through a file: the exec API refuses any argument over 8,192 bytes (measured, 400 `invalid_argv`). No secret is in it.
-    await api.writeFile(this.name, SETUP_PATH, hostSetupScript({ path: BUNDLE_PATH, sha256 }), '0700');
-    const r = await this.root(['sh', SETUP_PATH], 600_000);
-    if (r.exitCode !== 0 || !r.stdout.includes('host-ready')) throw new Error(`the host setup failed: ${(r.stderr || r.stdout).slice(-300)}`);
+    const { api, sha256 } = await this.upload(release, spec.image);
+    await this.runSetup(api, hostSetupScript({ path: BUNDLE_PATH, sha256 }), 'host-ready');
     await this.envTool('apply', { env: spec.env });
-    await api.putService(this.name, HOST_LINK_SERVICE, linkService(release, spec.image));
-    await api.restartService(this.name, HOST_LINK_SERVICE);
+    await this.startLink(api, release, spec.image);
     return { id: this.name, state: 'started', image: spec.image, region: 'iad', metadata: { ...spec.metadata } };
+  }
+
+  /** The release's bundle on the host Sprite, only if it is the one the release pins (T10). */
+  private async upload(release: string, image: string): Promise<{ api: SpritesApi; sha256: string }> {
+    const bytes = await this.d.hostBundle(release);
+    if (hostBundleImage(bytes) !== image) throw new Error(`the host bundle for ${release} is ${hostBundleImage(bytes)}, not the pinned ${image}`);
+    const { api } = await this.mine();
+    return { api, sha256: await uploadBundle(api, this.name, bytes, BUNDLE_PATH) };
+  }
+
+  /** Through a file: the exec API refuses any argument over 8,192 bytes (measured, 400 `invalid_argv`). No secret is in it. */
+  private async runSetup(api: SpritesApi, script: string, done: string): Promise<void> {
+    await api.writeFile(this.name, SETUP_PATH, script, '0700');
+    const r = await this.root(['sh', SETUP_PATH], 600_000);
+    if (r.exitCode !== 0 || !r.stdout.includes(done)) throw new Error(`the host setup failed: ${(r.stderr || r.stdout).slice(-300)}`);
+  }
+
+  private async startLink(api: SpritesApi, release: string, image: string): Promise<void> {
+    await api.putService(this.name, HOST_LINK_SERVICE, linkService(release, image));
+    await api.restartService(this.name, HOST_LINK_SERVICE);
+  }
+
+  private machine(app: string, id: string): void {
+    this.own(app);
+    if (id !== this.name) throw new Error(`no machine ${id}`);
+  }
+
+  async stageHost(app: string, id: string, to: HostCode): Promise<void> {
+    this.machine(app, id);
+    refuseOtherRelease('cloud host', await this.d.hostBundle(to.release), to.release);
+    const { api, sha256 } = await this.upload(to.release, to.image);
+    await this.runSetup(api, hostStageScript({ path: BUNDLE_PATH, sha256 }), 'host-staged');
+  }
+
+  /** The env file stays as it is: same vault key, device id and tokens. */
+  async switchHost(app: string, id: string, to: HostCode): Promise<string | undefined> {
+    this.machine(app, id);
+    const { api } = await this.mine();
+    await this.runSetup(api, hostSwitchScript(digestOf(to.image)), 'host-active');
+    await this.startLink(api, to.release, to.image);
+    return undefined;
+  }
+
+  async revertHost(app: string, id: string, from: HostCode, to: HostCode): Promise<string | undefined> {
+    this.machine(app, id);
+    const { api } = await this.mine();
+    await this.runSetup(api, hostRevertScript(digestOf(to.image)), 'host-reverted');
+    await this.startLink(api, from.release, from.image);
+    return undefined;
   }
 
   async restartMachine(app: string, id: string, _minSecretsVersion?: number, env?: Record<string, string>): Promise<string | undefined> {
