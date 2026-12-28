@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveGithubRepoSlug } from '../git/worktree.js';
-import { isGlobalRepoPath } from '../store/global-workspace.js';
+import { createGlobalChat, isGlobalRepoPath } from '../store/global-workspace.js';
 import { listWorkspaces } from '../store/workspaces.js';
 import { createChatTab } from '../threads/chat-tabs.js';
 import { createThread } from '../threads/create.js';
@@ -30,6 +30,8 @@ export type AdoptDeps = {
   create(input: { repoPath: string; branch: string; title: string; agent: AgentKind; later: boolean }): Promise<Thread>;
   /** Another chat in the workspace's worktree. */
   tab(input: { from: string; title: string; agent: AgentKind }): Thread;
+  /** An orchestration chat's record: no project and no worktree. */
+  orchestration?(input: { title: string; agent: AgentKind }): Thread;
 };
 
 export const localAdoptDeps: AdoptDeps = {
@@ -48,6 +50,7 @@ export const localAdoptDeps: AdoptDeps = {
     return from(branch || 'default').catch((err) => (branch ? from('default') : Promise.reject(err)));
   },
   tab: ({ from, title, agent }) => createChatTab({ fromThreadId: from, title, agent }),
+  orchestration: ({ title, agent }) => createGlobalChat({ title, agent }),
 };
 
 /** After a failure (the agent not installed, a fetch that failed), tried again this much later. */
@@ -85,22 +88,33 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
   const links = Object.entries(cloudLinks());
   const linked = new Set(links.map(([, l]) => `${l.workspaceId}/${l.chatId}`));
   const wanted = visibleRows(client.state.rows ?? {})
-    .filter((row) => row.lifecycle === 'live' && row.repo)
+    .filter((row) => row.lifecycle === 'live' && (row.repo || row.kind === 'orchestration'))
     // F11: a workspace the cloud took over runs chats this Mac has, under their own ids. They are not made again.
     .filter((row) => !Object.keys(row.chats).some((chatId) => readThread(chatId)))
     .flatMap((row) => chatsOf(row).filter((c) => !c.archived && !linked.has(`${row.workspaceId}/${c.chatId}`)).map((chat) => ({ row, chat })))
     .filter(({ row, chat }) => Date.now() - (failed.get(`${row.workspaceId}/${chat.chatId}`) ?? 0) >= RETRY_MS);
   if (wanted.length === 0) return;
-  const projects = await deps.projects();
+  const projects = wanted.some(({ row }) => !row.kind) ? await deps.projects() : [];
   /** The chat that holds each workspace's worktree here. */
   const holder = new Map(links.filter(([id]) => (readThread(id)?.status ?? 'archived') !== 'archived').map(([id, l]) => [l.workspaceId, id]));
   for (const { row, chat } of wanted) {
+    const startedBy = chatStartedBy(row.startedBy, chat.startedBy);
+    if (row.kind === 'orchestration') {
+      // §26.6: nothing to check out. It opens as an orchestration chat whose turns run in the cloud.
+      try {
+        const thread = (deps.orchestration ?? localAdoptDeps.orchestration!)({ title: agentMayRead(startedBy) ? chat.title || row.title || 'Orchestration' : 'Orchestration (assistant)', agent: agentOf(row) });
+        linkCloudChat(thread.id, { workspaceId: row.workspaceId, chatId: chat.chatId, startedBy });
+        noteUnsent(thread.id, row.unsent?.[chat.chatId], Boolean(row.chats[chat.chatId]));
+      } catch {
+        failed.set(`${row.workspaceId}/${chat.chatId}`, Date.now());
+      }
+      continue;
+    }
     const project = projects.find((p) => p.repo.toLowerCase() === row.repo!.toLowerCase());
     if (!project) {
       failed.set(`${row.workspaceId}/${chat.chatId}`, Date.now());
       continue;
     }
-    const startedBy = chatStartedBy(row.startedBy, chat.startedBy);
     // An assistant's title is its first message's opening: agents see titles, so it is not kept (§26.3).
     const title = agentMayRead(startedBy) ? chat.title || row.title || 'Cloud chat' : `Cloud chat (assistant) · ${row.repo}`;
     try {

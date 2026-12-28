@@ -4880,6 +4880,7 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 **As built (C11, a new chat from the phone).** With the Mac off, **New chat in your cloud** at the top of the list starts a workspace from a project's default branch or a typed one, with Claude or Codex and a first message. The **Cloud** chip is gone. Code: `apps/mobile/phone-cloud-new.ts` (no React Native) and `phone-cloud-new-view.tsx`, `host/pool-create.ts` (`withProject`), `cloud-led-mac.ts` and `cli/sprites-mac.ts` (`limitSeenWorkspaces`). `phone-cloud-new.test.ts` runs the phone's modules against a real relay, cloud host and pool, with real workspace hosts on a fake Fly and the Mac closed.
 
 - **The projects offered** come from the Mac. With its mirror list it now sends every project it has that the cloud reaches and that is not **Keep on this Mac**, with or without an open chat: an opaque id (a hash of the folder), name and repo. **The folder does not go**, as for the rest of the mirror. The host keeps them sealed with the mirror and lists them to the phone. **This is more than the mirror sent before**: those projects' names and repos now reach the cloud host even with no chat open.
+- **Projects that are not copied** (decided by the person 2026-12-28): with the Mac off, the phone shows them as “Needs your Mac” from the project list it last got from the Mac itself. The live list already names every project, with the same id (`listProjectId`) and `kept`, so **nothing more goes to the cloud** for this (T15). Built with the phone's screen, not yet. That screen has to save those names on the phone, including a **Keep on this Mac** project's (its name only, no chat of it), where C9 saved nothing of one. A phone that has not heard from the Mac since a project was added does not show it.
 - **The create** is the phone's own operation and names the project by that id; the host takes the repo from what the Mac sent, never from the phone. A project it does not have is refused. So a kept project cannot be started from the phone, though a phone that already cached it can still offer it until it next reads the list.
 - **Keys, connectors, MCP servers and the MCP write policy are matched by folder.** The host already holds a folder for each project that has one of those (the Mac pushed it with it) and finds it by hashing (`host/project-ids.ts`). A project with none keeps the id as its project; the folder is filled in at the workspace's next request once the host is given something for it. Until then it has no project name in Settings → Cloud → Assistants, and assistants do not see it.
 - **The message goes with the create** (`host/first-message.ts`). The host keeps it, sealed with the mirror, and sends it when the workspace takes it, so closing the app before the create returns does not leave it unsent. The phone sends it too. Both are one operation (same id, same payload, same device), so the workspace takes it once. The kept copy goes once the workspace takes the message, when its chat or workspace is archived, and at Lock; a removed device's is not sent.
@@ -5297,6 +5298,28 @@ The person asked whether the Lead could be synced between the Mac and the cloud,
 - **Not told to them then:** a compromised cloud host could write into what the Mac fetches (T14c, T19c).
 
 The earlier question of whether the Lead should simply live in the cloud is closed by the model: orchestrators follow the same rule as every agent.
+
+#### As built: a new orchestration chat with the Mac off (2026-12-27)
+
+Decided by the person 2026-12-27: they never choose where something lives, so a phone can start an orchestration chat with the Mac off, as it already starts a workspace (§25.7, C11). This is a **new** chat, not the mirrored Lead of this section, which is still design only.
+
+**The phone’s contract** (the phone’s own screen is a later slice; `cloud/cloud-orchestration.test.ts`):
+
+- **Can this host make one?** The first page of `mirror-list` says `orchestration: true` (`readMirrorList(client).orchestration`), only on a host that has workspaces. Without it, the host needs an update or a `--workspaces` deploy: offer no orchestration choice.
+- **Create:** the same `create` operation as a workspace (`createCloudWorkspace`), with `{ kind: 'orchestration', project: '', repo: '', branch: '', harness: 'claude', title, askedBy: 'person', first: { chatId, opId, text, title } }`. The answer and the retry rules are a workspace’s. The host sets the project, repository and branch itself.
+- **Refused at create:** another agent (“runs on Claude only”), an unknown kind, and everything a workspace create is refused for (limits, budget, Lock). `reason` is for the person.
+- **Refused at the first turn:** the create succeeds and the turn fails with the reason when the host has no usable Claude sign-in (it also raises Needs you), or when the workspace’s image is older than the host. The phone shows the turn’s error, as for any workspace.
+- **Seen:** its row carries `kind: 'orchestration'` and no `repo`. Chats in it are read, sent to, stopped and answered as any cloud workspace’s.
+
+**What it is.** A workspace machine with no checkout. Claude starts with `--strict-mcp-config`, `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai connectors) and `--tools` naming only web search and fetch, its question and its plan exit (measured on the pinned 2.1.347: no shell, file, subagent, skill or workflow tool is offered to the model; MCP tools stay). Its Sideboard tools are `ask_user`, `present_artifact`, `present_schema` and `notify_orchestrator`, and `present_plan` in Plan mode only. Claude only: the other harnesses’ shells cannot be taken away. It takes a machine slot and counts against the budget, unlike the Lead’s rule above.
+
+**What it is given.** The Claude sign-in and nothing else: no project’s keys and not the shared ones, no env files, no GitHub placeholder. MCP servers shared with all projects, through the broker. The CLI expands an `@path` the person types even with no file tool, so a message could put the sign-in’s environment in the chat; there is no other credential to reach.
+
+**Older images.** A workspace host says at `hello` that it runs the kind (`features`), and the cloud host releases nothing to one that does not. Not a `stackProtocol` bump, so running workspaces are not turned away.
+
+**When the Mac is back** it opens as an orchestration chat (`cloud-led-adopt.ts`), with no project or worktree. Like a workspace started in the cloud, **it keeps running in the cloud**: a message typed on the Mac goes there.
+
+**Not built.** It cannot create workspaces, or read or message other chats: that is the cloud Lead’s tools (§26.5, F4), with the parent each child reports to, and the Mac’s pickup of that tree. Its directive says so. The mirrored Lead and moving a cloud-born chat onto the Mac are not built either.
 
 ### 26.7 While the Mac is off
 

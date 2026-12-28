@@ -65,6 +65,7 @@ export class CloudChats {
     opts.spawn.placeEnvFiles ??= envPlacer({ spawner: opts.spawn.spawner, checkoutDir: opts.spawn.checkoutDir, storeDir: opts.dir, path: opts.spawn.baseEnv.PATH ?? '/usr/local/bin:/usr/bin:/bin' });
     this.tools = new CloudTurnTools({
       desk: opts.desk,
+      orchestration: opts.spawn.boot.kind === 'orchestration',
       thread: (chatId) => this.scope(() => readThread(chatId)),
       leavePlanMode: (chatId) => this.setPlanMode(chatId, false),
       show: (chatId, shown) => opts.show(chatId, shown),

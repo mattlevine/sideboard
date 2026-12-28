@@ -81,6 +81,15 @@ import type { CloudHarnessId } from '../harnesses.js';
  * them back on `handback`, which an older one would not answer.
  */
 export const STACK_PROTOCOL = 9;
+/**
+ * What a workspace is when it is not a repository's: an orchestration chat (§26.6), with no
+ * checkout, no shell and no file tools. A workspace host says in `hello` that it knows this kind,
+ * and the cloud host releases nothing to one that does not: an older image would run it as a
+ * workspace. Not a protocol bump, so running workspaces are not turned away.
+ */
+export type WorkspaceKind = 'orchestration';
+/** What this image says it speaks, in its `hello`. */
+export const WORKSPACE_SPEAKS: { stackProtocol: number; features: WorkspaceKind[] } = { stackProtocol: STACK_PROTOCOL, features: ['orchestration'] };
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
 export const GITHUB_HOSTS = ['github.com', 'api.github.com'] as const;
 /**
@@ -157,6 +166,8 @@ export type WorkspaceBoot = {
   hostPort: number;
   /** Sprites (§21.6): the Connector gateway connections (`<provider>/<id>`) this project's launches may use, through `sbgw`. */
   gateway?: string[];
+  /** Absent: a repository's workspace. */
+  kind?: WorkspaceKind;
   stackProtocol: number;
   /** `command`: the image's test hook, which runs as Claude. */
   harness: CloudHarnessId | 'command';
@@ -187,6 +198,8 @@ export type WorkspaceToHost =
       workspaceId: string;
       stackProtocol: number;
       release: string;
+      /** The workspace kinds beyond a repository's that it runs. */
+      features?: WorkspaceKind[];
       /** `(wgen, lastSeq)` for the current generation and any earlier one not fully journaled. */
       generations: { wgen: string; lastSeq: number }[];
       /** What root found at `/work/.sideboard/taint` at this boot (§7). */

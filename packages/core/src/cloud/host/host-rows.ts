@@ -38,6 +38,7 @@ export function mergedRows(journal: Record<string, CloudRow>, registry: Workspac
     if (reg.repo) row.repo = reg.repo;
     if (reg.branch) row.branch = reg.branch;
     if (reg.harness) row.harness = reg.harness;
+    if (reg.kind) row.kind = reg.kind;
     if (reg.askedBy) row.startedBy = reg.askedBy;
     row.machine = reg.state;
     if (reg.machineId) row.machineId = reg.machineId;

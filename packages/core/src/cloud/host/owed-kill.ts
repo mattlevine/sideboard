@@ -43,6 +43,16 @@ export class OwedKills {
     return conn != null;
   }
 
+  /** A revoked value: every launch that could hold it ends, and its machine is owed a kill. */
+  revoked(items: { project: string; harness?: string; secret?: string }[]): void {
+    for (const row of this.host.machines.all()) {
+      const mine = items.filter((i) => (!i.project || i.project === row.project) && (!i.harness || !row.harness || i.harness === row.harness));
+      if (!row.machineId || mine.length === 0) continue;
+      this.host.router.bearers.endMachine(row.machineId, 'project keys revoked');
+      if (this.owe(row, 'a key this project uses was revoked', mine.flatMap((i) => i.secret ?? []))) this.host.audit('launches-killed', { machine: row.machineId, workspace: row.workspaceId, reason: 'revoke' });
+    }
+  }
+
   send(conn: ControlConnection): void {
     const owed = this.host.machines.byWorkspace(conn.machine.workspaceId)?.killOwed;
     if (!owed) return;

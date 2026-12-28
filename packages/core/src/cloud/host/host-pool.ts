@@ -6,7 +6,9 @@ import { FlyHttpError } from '../fly/fly-http.js';
 import { FLY_EVENTS_LIMIT, LABELS, type MachineEvent, type WorkspaceFlyApi, type WorkspaceSize } from '../fly/fly-workspaces.js';
 import type { CloudHost } from './cloud-host.js';
 import { attachTakeover } from './host-takeover.js';
-import { createOnce, UNKNOWN_PROJECT, withProject, type CreateResult, type KeptMode } from './pool-create.js';
+import { createAsked } from './orchestration.js';
+import type { WorkspaceKind } from '../workspace/wire.js';
+import { createOnce, UNKNOWN_PROJECT, type CreateResult, type KeptMode } from './pool-create.js';
 import { createRefusal, startRefusal } from './pool-room.js';
 import { wakeOf } from './pool-start.js';
 import { adoptMachines, type AdoptList } from './pool-adopt.js';
@@ -59,7 +61,7 @@ export type PoolConfig = {
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
-export type CreateSpec = { project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; /** F11: the cloud took it from a silent Mac. */ takenOver?: boolean; takenFrom?: string; /** F11: the Lead a Lead's workspace reports to. */ lead?: string };
+export type CreateSpec = { kind?: WorkspaceKind; project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; /** F11: the cloud took it from a silent Mac. */ takenOver?: boolean; takenFrom?: string; /** F11: the Lead a Lead's workspace reports to. */ lead?: string };
 
 /** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
 type Reservation = PersistedReservation;
@@ -455,7 +457,7 @@ export class WorkspacePoolManager {
   // ── Create (§7, §18.3) ───────────────────────────────────────────────────
 
   private hostOp(kind: string, op: { opId: string; payload: unknown; principal?: string }, _ctx: { at: number }): ReturnType<WorkspaceHooks['hostOp']> {
-    if (kind === 'create') return this.create(op.opId, withProject(this, askedCreate(op.payload as CreateSpec, op.principal)));
+    if (kind === 'create') return createAsked(this, op.opId, askedCreate(op.payload as CreateSpec, op.principal));
     const target = String((op.payload as { workspaceId?: unknown })?.workspaceId ?? '');
     if (kind === 'archive-workspace') return Promise.resolve(requestArchive(this, target));
     if (kind === 'archive-ack') return acknowledgeArchive(this, target, String((op.payload as { hash?: unknown })?.hash ?? ''), String((op as { principal?: unknown }).principal ?? ''));
