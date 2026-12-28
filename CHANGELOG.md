@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **A new chat in your cloud that has not started says why.** The phone's row names what is in the way (the relay, your cloud host, or a create it could not confirm) instead of **Starting in your cloud…** with no end, and a phone paired with Macs on two accounts now reaches the host. The phone part comes with the next iOS build; redeploy your cloud host for the create reason.
 - **Your orchestrator can turn copying your chats to the cloud on or off.** It asks you to confirm on a card; once it is on, Needs you says what goes and how to stop it. **Start copying** works as before, and **Keep on this Mac** still leaves a project out. After you approve a cloud host, the Mac now keeps in step with it without a restart.
 
 ## [0.1.401] - 2026-12-27

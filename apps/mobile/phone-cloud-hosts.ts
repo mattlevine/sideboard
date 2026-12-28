@@ -11,14 +11,8 @@ export type PhoneCloudRow = { deviceId: string; deviceLabel: string; online: boo
 
 const LIST_TIMEOUT_MS = 8000;
 
-/** Null when the relay did not answer, or refused these credentials: not the same as "no hosts". */
-export async function listCloudHosts(openSocket: (url: string) => WebSocketLike, relayUrl: string, sessionTokens: string[]): Promise<PhoneCloudRow[] | null> {
-  const answer = await askCloudHosts(openSocket, relayUrl, sessionTokens);
-  return answer === 'refused' ? null : answer;
-}
-
-/** `refused`: the relay knows none of these credentials. Null: no usable answer (down, slow, limiting). */
-function askCloudHosts(openSocket: (url: string) => WebSocketLike, relayUrl: string, sessionTokens: string[]): Promise<PhoneCloudRow[] | 'refused' | null> {
+/** `refused`: the relay knows none of these credentials. Null: no usable answer (down, slow, limiting): neither is "no hosts". */
+export function askCloudHosts(openSocket: (url: string) => WebSocketLike, relayUrl: string, sessionTokens: string[]): Promise<PhoneCloudRow[] | 'refused' | null> {
   return new Promise((resolve) => {
     let ws: WebSocketLike;
     try {
@@ -52,6 +46,15 @@ function askCloudHosts(openSocket: (url: string) => WebSocketLike, relayUrl: str
 }
 
 const pairingId = (sessionToken: string): string => sha256B64url(utf8(sessionToken));
+
+/**
+ * The relay attaches with the account of the first token it knows, so the
+ * pairing that owns the host goes first: another Mac on another account would
+ * be told "cloud host not found" every time.
+ */
+export function ownerFirst(owner: string | null, sessionTokens: string[]): string[] {
+  return [...sessionTokens].sort((a, b) => Number(pairingId(b) === owner) - Number(pairingId(a) === owner));
+}
 
 /** Is the recorded pairing still one of this phone's? */
 export function hasPairing(owner: string | null, sessionTokens: string[]): boolean {

@@ -5,7 +5,7 @@ import { APPROVAL_KINDS } from '../approvals.js';
 import { advanceLedger, attestHost, effectiveHashOf, syncLog, takeSynced } from './client-ledger.js';
 import { continueAudit, type AuditResult } from './audit-pull.js';
 import { catchUp, type CatchUpResult } from './client-journal.js';
-import { resumeUntilCurrent } from './client-resume.js';
+import { resumeUntilCurrent, type ResumeStep } from './client-resume.js';
 import { finishLate, flushLogOutbox, HostRefusal, MemorySecretSource, type SecretSource } from './client-outbox.js';
 import { verifyHostStatement } from '../statements.js';
 import type { CloudClientState } from './client-state.js';
@@ -50,6 +50,8 @@ export class CloudClient {
   lastRefused: { id: string; reason: string }[] = [];
   /** Set by catch-up while journal frames stream in (client-journal.ts). */
   journalPage: ((message: AppMessage) => void) | null = null;
+  /** The step the last resume reached (client-resume.ts). */
+  resumeStep: ResumeStep = 'connect';
   /** What the host said it speaks in its signed `ready` (§19.1 R6); null for an older host. */
   features: HostFeatures | null = null;
   readonly secrets: SecretSource;
