@@ -1,4 +1,4 @@
-import { type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume } from './fly-api.js';
+import { type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume, type HostCode } from './fly-api.js';
 import { FLY_EVENTS_LIMIT, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from './fly-workspaces.js';
 
 /**
@@ -207,6 +207,22 @@ export class FlyHttp implements FlyApi, WorkspaceFlyApi {
   }
 
   async restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>): Promise<string | undefined> {
+    return this.updateHost(app, id, minSecretsVersion, (config) => (env ? { ...config, env: { ...((config.env as Record<string, string> | undefined) ?? {}), ...env } } : config));
+  }
+
+  /** Fly pulls the pinned image as part of the update: there is nothing to put on the host first. */
+  async stageHost(): Promise<void> {}
+
+  switchHost(app: string, id: string, to: HostCode): Promise<string | undefined> {
+    return this.updateHost(app, id, undefined, (config) => ({ ...config, image: to.image, metadata: { ...((config.metadata as Record<string, string> | undefined) ?? {}), 'sideboard-release': to.release } }));
+  }
+
+  revertHost(app: string, id: string, from: HostCode): Promise<string | undefined> {
+    return this.switchHost(app, id, from);
+  }
+
+  /** Update the host's machine from its own config (mounts and the rest stay), refusing one with a service. */
+  private async updateHost(app: string, id: string, minSecretsVersion: number | undefined, change: (config: Json) => Json): Promise<string | undefined> {
     const { json } = await this.call('GET', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}`);
     const config = (json as Json).config as Json | undefined;
     if (!config) throw new Error(`Fly: machine ${id} has no config.`);
@@ -215,7 +231,7 @@ export class FlyHttp implements FlyApi, WorkspaceFlyApi {
       throw new Error(`Fly: machine ${id} has services; the cloud host must have none. Not restarting it.`);
     }
     const { json: updated } = await this.call('POST', `/v1/apps/${encodeURIComponent(app)}/machines/${encodeURIComponent(id)}`, {
-      config: env ? { ...config, env: { ...((config.env as Record<string, string> | undefined) ?? {}), ...env } } : config,
+      config: change(config),
       ...(minSecretsVersion !== undefined ? { min_secrets_version: minSecretsVersion } : {}),
     });
     const version = (updated as Json | null)?.version ?? (updated as Json | null)?.instance_id;

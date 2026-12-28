@@ -7,6 +7,8 @@ import { RelayAccountStore } from '../../relay/accounts.js';
 import { startRelayServer, type RelayServerHandle } from '../../relay/server.js';
 import { REMOTE_RELAY_PATH } from '../../remote/protocol.js';
 import { startCloudHostFromEnv, type CloudServeHandle } from '../host/serve-cloud.js';
+import { openNodeSocket } from '../client/node-socket.js';
+import type { WebSocketLike } from '../client/cloud-client.js';
 import { MacCloudAgent } from '../mac-agent.js';
 import { defaultStackConfig, writeStackConfig } from '../stack-config.js';
 import type { CloudCliDeps } from '../cli/deploy.js';
@@ -102,6 +104,8 @@ export async function startCliStack(opts: { orgs?: string[]; workspaceHosts?: bo
   const hosts: CloudServeHandle[] = [];
   const running = new Map<string, CloudServeHandle>();
   const agents: MacCloudAgent[] = [];
+  const sockets = new Set<WebSocketLike>();
+  let closing = false;
   /** Every workspaces-app token a host was started with (S2b). */
   const poolTokens: string[] = [];
   const wsHosts = new Map<string, WorkspaceHost>();
@@ -186,7 +190,13 @@ export async function startCliStack(opts: { orgs?: string[]; workspaceHosts?: bo
     deps,
     wsHosts,
     agent(url = relayUrl) {
-      const agent = new MacCloudAgent({ relayUrl: url, accountToken: macToken, dir: cloudDir });
+      const openSocket = (to: string) => {
+        const socket = openNodeSocket(to);
+        sockets.add(socket);
+        if (closing) socket.close();
+        return socket;
+      };
+      const agent = new MacCloudAgent({ relayUrl: url, accountToken: macToken, dir: cloudDir, openSocket });
       agents.push(agent);
       return agent;
     },
@@ -197,6 +207,9 @@ export async function startCliStack(opts: { orgs?: string[]; workspaceHosts?: bo
       forwarder?.server.close();
       accounts.close();
       await new Promise((r) => setTimeout(r, 20));
+      // A reconnect already under way can dial again after `stop()`: left open, it holds the relay's close for good.
+      closing = true;
+      for (const socket of sockets) socket.close();
       await relay.close();
       rmSync(dir, { recursive: true, force: true });
     },

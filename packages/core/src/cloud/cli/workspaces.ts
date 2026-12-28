@@ -125,6 +125,8 @@ async function install(deps: CloudCliDeps, config: StackConfig, token: string | 
   const machine = await hostMachine(deps, config);
   if (!machine) return;
   const v = await deps.fly.restartMachine(app, machine.id, version, { [WORKSPACES_ENV]: workspacesEnvValue(config, image) });
+  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), workspacesImage: image } }), deps.dir);
+  deps.onSettingsWritten?.();
   await waitHostStarted(deps, app, machine.id, v);
   if (version !== undefined) updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), secretsVersion: version, machineSecretsVersion: version } }), deps.dir);
 }
@@ -149,6 +151,7 @@ export async function convergeWorkspaces(deps: CloudCliDeps & { tokens: FlyToken
   const hostSecrets = await deps.fly.listSecrets(hostAppName(config.name));
   const now = (deps.now ?? Date.now)();
   if (!have || !hostSecrets.includes(FLY_TOKEN_ENV) || have.expiresAt - now < TOKEN_WARN_MS) {
+    await deps.beforeHostRestart?.();
     const { token, state } = await mint(deps, config);
     await install(deps, config, token, image);
     updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), flyToken: state, workspacesImage: image } }), deps.dir);
@@ -159,6 +162,7 @@ export async function convergeWorkspaces(deps: CloudCliDeps & { tokens: FlyToken
     const machine = await hostMachine(deps, config);
     const running = machine ? (await deps.fly.getMachineEnv(hostAppName(config.name), machine.id))[WORKSPACES_ENV] : undefined;
     if (running !== workspacesEnvValue(config, image)) {
+      await deps.beforeHostRestart?.();
       await install(deps, config, null, image);
       deps.out('Updated the cloud host with this stack.toml’s workspace limits.');
     }

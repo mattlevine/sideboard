@@ -91,6 +91,8 @@ export async function plan(deps: CloudCliDeps): Promise<PlanRow[]> {
 export type CloudStatus = {
   name: string;
   release: string;
+  /** What the host runs, when it says: behind `release` or this CLI until `upgrade`. */
+  hostRelease: string | null;
   app: string;
   machine: { id: string; state: string; image: string } | null;
   publicIps: string[];
@@ -155,6 +157,7 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
   return {
     name: config.name,
     release: config.release,
+    hostRelease: machine?.metadata['sideboard-release'] ?? null,
     app,
     machine: machine ? { id: machine.id, state: machine.state, image: machine.image } : null,
     publicIps,

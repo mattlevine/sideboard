@@ -236,14 +236,18 @@ process.stdout.write(JSON.stringify({ version: next.version }));
 `;
 }
 
-/**
- * Root, at `deploy` (and each upgrade): the bundle checked, the uids, the dirs, the wrapper and its tools, and
- * what S3b's connector needs. Idempotent. Nothing is installed at run time.
- */
-export function hostSetupScript(bundle: { path: string; sha256: string }): string {
+/** The bundle an installed `/app` came from, so a repeated switch keeps the right one to go back to. */
+const APP_MARKER = '.sideboard-bundle';
+const PREV = `${HOST_APP_DIR}.prev`;
+const NEXT = `${HOST_APP_DIR}.next`;
+
+function checkBundle(bundle: { path: string; sha256: string }): void {
   if (!/^[0-9a-f]{64}$/.test(bundle.sha256)) throw new Error('the host bundle needs a pinned SHA-256');
   if (!/^\/[A-Za-z0-9/._-]+$/.test(bundle.path)) throw new Error('bad bundle path');
-  const b64 = (s: string) => Buffer.from(s).toString('base64');
+}
+
+/** The bundle checked, the uids, the tools and the harness CLIs, and the bundle unpacked beside what runs. */
+function stageLines(bundle: { path: string; sha256: string }): string {
   return `set -eu
 export DEBIAN_FRONTEND=noninteractive
 echo "${bundle.sha256}  ${bundle.path}" | sha256sum -c - >/dev/null
@@ -265,12 +269,16 @@ EOF_SPEC
   id -u "$name" >/dev/null 2>&1 || useradd --system --uid "$uid" --gid "$name" --no-create-home --home-dir "$home" --shell /usr/sbin/nologin "$name"
   [ "$(id -u "$name"):$(id -g "$name"):$(id -G "$name")" = "$uid:$uid:$uid" ] || { echo "$name is not $uid:$uid with no other groups" >&2; exit 1; }
 done
-${envToolLines()}${HARNESS_INSTALL_STEP}rm -rf ${HOST_APP_DIR}.next && mkdir -p ${HOST_APP_DIR}.next && tar -xzf "${bundle.path}" -C ${HOST_APP_DIR}.next
-test -f ${HOST_APP_DIR}.next/dist/index.js
-chown -R root:root ${HOST_APP_DIR}.next && chmod -R go-w ${HOST_APP_DIR}.next
-rm -rf ${HOST_APP_DIR}.prev && { [ ! -d ${HOST_APP_DIR} ] || mv ${HOST_APP_DIR} ${HOST_APP_DIR}.prev; } && mv ${HOST_APP_DIR}.next ${HOST_APP_DIR}
-mkdir -p ${HOST_DATA_DIR} && chown ${HOST_USER}:${HOST_USER} ${HOST_DATA_DIR} && chmod 0700 ${HOST_DATA_DIR}
-# S3b's connector: its launcher and its one sudoers rule, from a bundle that carries them; otherwise neither.
+${envToolLines()}${HARNESS_INSTALL_STEP}rm -rf ${NEXT} && mkdir -p ${NEXT} && tar -xzf "${bundle.path}" -C ${NEXT}
+test -f ${NEXT}/dist/index.js
+printf '%s' '${bundle.sha256}' > ${NEXT}/${APP_MARKER}
+chown -R root:root ${NEXT} && chmod -R go-w ${NEXT}
+`;
+}
+
+/** S3b's connector launcher and sudoers rule, to match the bundle now at `/app`. */
+function connectorLines(): string {
+  return `# S3b's connector: its launcher and its one sudoers rule, from a bundle that carries them; otherwise neither.
 if [ -f ${HOST_APP_DIR}/connector-launch.sh ]; then
   test -f ${HOST_APP_DIR}/dist/connector-child.cjs || { echo "the bundle has the connector launcher but no dist/connector-child.cjs" >&2; exit 1; }
   install -o root -g root -m 0755 ${HOST_APP_DIR}/connector-launch.sh ${CONNECTOR_LAUNCH}
@@ -283,11 +291,81 @@ else
   rm -f ${CONNECTOR_LAUNCH} ${CONNECTOR_SUDOERS_PATH}
   echo "connector: not in this bundle"
 fi
-echo ${b64(hostWrapperScript())} | base64 -d > ${WRAPPER}
+`;
+}
+
+/**
+ * The staged bundle moved into place, with its wrapper and tools. The install it replaces stays at `/app.prev`
+ * (with its wrapper) to go back to; repeating this for the same bundle keeps that one.
+ */
+function switchLines(sha256: string): string {
+  const b64 = (s: string) => Buffer.from(s).toString('base64');
+  return `if [ "$(cat ${HOST_APP_DIR}/${APP_MARKER} 2>/dev/null || true)" = "${sha256}" ]; then
+  rm -rf ${NEXT}
+else
+  test -f ${NEXT}/dist/index.js || { echo "no staged bundle to switch to" >&2; exit 1; }
+  if [ -d ${HOST_APP_DIR} ]; then
+    rm -rf ${PREV}
+    for f in ${WRAPPER} ${LIB}/launch.cjs; do [ ! -f "$f" ] || cp -p "$f" "${LIB}/$(basename "$f").prev"; done
+    mv ${HOST_APP_DIR} ${PREV}
+  fi
+  mv ${NEXT} ${HOST_APP_DIR}
+fi
+mkdir -p ${HOST_DATA_DIR} && chown ${HOST_USER}:${HOST_USER} ${HOST_DATA_DIR} && chmod 0700 ${HOST_DATA_DIR}
+${connectorLines()}echo ${b64(hostWrapperScript())} | base64 -d > ${WRAPPER}
 echo ${b64(hostLauncherScript())} | base64 -d > ${LIB}/launch.cjs
 chown root:root ${WRAPPER} ${LIB}/launch.cjs && chmod 0755 ${WRAPPER} && chmod 0644 ${LIB}/launch.cjs
-rm -f "${bundle.path}" /tmp/sideboard-host-setup.sh
+`;
+}
+
+/**
+ * Root, at `createMachine`: everything a new host needs, in one run. Idempotent. Nothing is installed at run time.
+ */
+export function hostSetupScript(bundle: { path: string; sha256: string }): string {
+  checkBundle(bundle);
+  return `${stageLines(bundle)}${switchLines(bundle.sha256)}rm -f "${bundle.path}" /tmp/sideboard-host-setup.sh
 echo host-ready
+`;
+}
+
+/** Root, `upgrade`'s first half: the next bundle unpacked at `/app.next`. The running host is not touched. */
+export function hostStageScript(bundle: { path: string; sha256: string }): string {
+  checkBundle(bundle);
+  return `${stageLines(bundle)}rm -f "${bundle.path}" /tmp/sideboard-host-setup.sh
+echo host-staged
+`;
+}
+
+/** Root, `upgrade`'s second half, just before the restart. */
+export function hostSwitchScript(sha256: string): string {
+  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('the host bundle needs a pinned SHA-256');
+  return `set -eu
+${switchLines(sha256)}rm -f /tmp/sideboard-host-setup.sh
+echo host-active
+`;
+}
+
+/**
+ * Root: back to the install `hostSwitchScript` replaced, when the new one (`sha256`) did not come up. A switch that
+ * stopped before it moved anything leaves the old install in place, so this moves nothing: never back past it.
+ */
+export function hostRevertScript(sha256: string): string {
+  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('the host bundle needs a pinned SHA-256');
+  return `set -eu
+back() {
+  mv ${PREV} ${HOST_APP_DIR}
+  for f in ${WRAPPER} ${LIB}/launch.cjs; do p="${LIB}/$(basename "$f").prev"; [ ! -f "$p" ] || cp -p "$p" "$f"; done
+}
+if [ ! -d ${HOST_APP_DIR} ]; then
+  back
+elif [ "$(cat ${HOST_APP_DIR}/${APP_MARKER} 2>/dev/null || true)" = "${sha256}" ]; then
+  test -f ${PREV}/dist/index.js || { echo "there is no previous install to go back to" >&2; exit 1; }
+  rm -rf ${NEXT} && mv ${HOST_APP_DIR} ${NEXT}
+  back
+  rm -rf ${NEXT}
+fi
+${connectorLines()}rm -f /tmp/sideboard-host-setup.sh
+echo host-reverted
 `;
 }
 

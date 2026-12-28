@@ -169,6 +169,31 @@ It shows under **Cloud workspaces** in Needs you. Its questions and approvals wa
 - **Off in your cloud** means you switched it off in Settings → Cloud. Turn it back on there.
 - **MCP servers at `localhost` or on a private network stay on this Mac**, as do local (stdio) servers and GitHub's. If a server's name does not resolve, this Mac waits and sends it once it does.
 
+## Upgrade to a new release
+
+`deploy` never changes the code of a host that exists. After you update Sideboard, move the host yourself:
+
+1. **Build both bundles at the new release's tag** and export both paths, as in [Deploy](#deploy), step 1. `upgrade` refuses a bundle built from another release.
+2. **In a terminal** (agents cannot run it), with Sideboard open on this Mac:
+
+   ```bash
+   sideboard cloud upgrade
+   ```
+
+   It moves the host to the CLI's own release (`--to <release>` for another, never an older one). `sideboard cloud status` says when the host is behind. Settings → Cloud does not.
+
+**It keeps** the host Sprite and its disk, so also its identity key, your vault and its key, your approval, the host's device on your relay, its data and your workspaces. Nothing is approved again.
+
+**It interrupts:**
+
+- The cloud host restarts, more than once, so phones and Macs lose it for a moment each time. A restarted host serves, and renews your workspaces, only once one of your devices has checked it: **keep Sideboard open until the command ends and a little after.**
+- It **refuses while a cloud turn is running** or a workspace is being made, and names them. It asks again before every restart, so it can stop part way; run it again once the turn ends.
+- **`--force` can terminate running turns.** A workspace runs on a 5-minute lease from your host. It stops itself, and everything running in it, if the new host turns it away (a workspace made before 0.1.400) or if the host stays away for 5 minutes, a failed or slow upgrade included. A turn that survives loses its MCP servers and GitHub pushes until its next turn, approvals waiting on the host are dropped, and a workspace being made may have to be made again. The same 5 minutes apply to any long outage of the host, with or without `--force`.
+
+**Workspaces that already exist keep the release they were made with.** New ones use the new release. A workspace made before 0.1.400 speaks an older protocol, so a newer host turns it away. Its disk is kept.
+
+**If it fails,** and the host does not come back, it puts the old release back, the settings of new workspaces included, and says so. Run the same command again. A run that was cut off part way is finished by the next one, also when it left the host stopped.
+
 ## What to expect
 
 - **Cost.** The host is a Sprite that never sleeps: about $12–16 a month, mostly the memory it uses ([§21.24](system/self-hosted-cloud.md)). A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget, Needs you shows a notice from your cloud (Dismiss hides it on this Mac). At 100% the host stops every running workspace until the month turns, and Needs you says so. A per-workspace spend limit is set only from the Mac (above).
@@ -212,7 +237,7 @@ No prompt asks you first, and the audit log shows the server's name, not what wa
 
 - **Lock my cloud** (Settings → Remote → Cloud, or the phone) is the emergency stop, and it is final: afterwards, destroy and deploy again.
   - **The host's half, at once:** it ends every launch, wipes its vault, and stops answering. For each running workspace it deletes checkpoints for up to 15 seconds, then stops the Sprite cold. Checkpoint deletion is best effort. A stopped workspace's checkpoints are left alone, because deleting them would wake it.
-  - **The Mac's half:** it deletes the stack's Connectors and revokes its Sprites tokens. From the phone, that waits until this Mac next connects. Until then the host's Sprites tokens still work. If this Mac is away, revoke the org token named `sideboard <name> stack root` in the Sprites dashboard: that ends all of the stack's tokens.
+  - **The Mac's half:** it deletes the stack's Connectors and revokes its Sprites tokens. From the phone, that waits until this Mac next connects. Until then the host's Sprites tokens still work. If this Mac is away, revoke the org token whose name starts with `sideboard <name> stack root` in the Sprites dashboard: that ends all of the stack's tokens.
   - **A cold stop keeps the disk.** The workspace's checkout, and anything the agent wrote under `/home`, stays on the stopped Sprite until it is destroyed.
 - **`sideboard cloud destroy`** (in a terminal, type the stack name) destroys every Sprite of the stack, disks included. It deletes the Connectors, revokes the tokens, deletes the host's Fly app, and makes the relay forget the cloud device.
 - **When to destroy, not just Lock:** when a workspace may have been steered by injected content, or a key may have leaked. Lock stops it; only destroy removes the disks.

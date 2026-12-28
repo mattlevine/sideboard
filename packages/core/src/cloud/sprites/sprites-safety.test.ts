@@ -423,7 +423,7 @@ describe('deploy’s cutover (review blocker 6)', () => {
     await expect(convergeSpritesWorkspaces(broken as never, config)).rejects.toThrow('grants unavailable');
     expect((readMacCloudState(dir).stack?.sprites as { root: string }).root).toBe(before.root);
     // Its own root was revoked: the live roots are the second deploy's and the first's (still pending revoke), nothing new.
-    const roots = [...server.fake.tokens.values()].filter((t) => t.description === 'sideboard sbsp stack root' && !t.revoked);
+    const roots = [...server.fake.tokens.values()].filter((t) => t.description.startsWith('sideboard sbsp stack root ') && !t.revoked);
     expect(roots.map((t) => t.id).sort()).toEqual([first.root, second.root].map((id) => id.split(':').at(-1)).sort());
     await host.listSprites(); // still the second deploy's, untouched
   });
