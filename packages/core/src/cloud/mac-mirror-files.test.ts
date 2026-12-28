@@ -45,3 +45,40 @@ describe('F11: what the Mac knows the cloud holds of a checkout', () => {
     expect(files.at(WS)).toBeNull();
   }, 30_000);
 });
+
+describe('what the Mac copies of idle workspaces', () => {
+  it('takes a few each pass, looks again only after a change, and leaves alone what the cloud may lead', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirror-files-'));
+    dirs.push(dir);
+    const targets = [1, 2, 3, 4, 5].map((n) => {
+      const checkout = join(dir, `checkout-${n}`);
+      mkdirSync(checkout);
+      const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: checkout });
+      git('init', '-q', '-b', 'main');
+      writeFileSync(join(checkout, 'a.txt'), 'one\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'first');
+      return { workspaceId: String(n).repeat(32), checkout, idle: 'as-it-is', ...(n === 5 ? { hold: true as const } : {}) };
+    });
+    const sent: MirrorCommand[] = [];
+    const files = new MacMirrorFiles(() => join(dir, 'store'));
+    const pass = async (list = targets) => {
+      const before = sent.length;
+      expect(await files.send(list, async (command) => void sent.push(command), () => false)).toBeNull();
+      return sent.slice(before).map((c) => (c.cmd === 'files' ? c.workspaceId[0] : c.cmd));
+    };
+    expect(await pass()).toEqual(['1', '2', '3']);
+    expect(await pass()).toEqual(['4']);
+    expect(await pass()).toEqual([]);
+    expect(files.at(targets[4]!.workspaceId)).toBeNull();
+
+    writeFileSync(join(targets[0]!.checkout, 'a.txt'), 'two\n');
+    expect(await pass()).toEqual([]);
+    expect(await pass([{ ...targets[0]!, idle: 'a chat there changed' }, ...targets.slice(1)])).toEqual(['1']);
+
+    // The project folder itself has no copy, and the host is told why.
+    const main = { workspaceId: '6'.repeat(32), checkout: null, idle: 'as-it-is' };
+    expect(await pass([...targets, main])).toEqual(['6']);
+    expect(sent.at(-1)).toMatchObject({ cmd: 'files', files: null, why: expect.stringContaining('project folder') });
+  }, 60_000);
+});

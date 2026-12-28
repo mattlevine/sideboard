@@ -210,6 +210,31 @@ describe('the workspace pool on Fly (S2b)', () => {
     expect(p.pool.budgetStopped).toBeNull();
   });
 
+  it('stops one workspace at the limit its Mac sent ahead, and starts it no more that month', async () => {
+    const mac = await setup({ limits: { maxRunning: 2 } });
+    const [a, b] = [await createCloudWorkspace(mac, spec('a')), await createCloudWorkspace(mac, spec('b'))].map((w) => w.workspaceId!);
+    await until(() => Boolean(p.hostFor(a!)?.connected && p.hostFor(b!)?.connected), 5000, 'hosts connected');
+    const machine = stack.host.machines.byWorkspace(a!)!.machineId!;
+    let spent = 2100;
+    // A compute that prices its usage, per machine too, as Sprites does.
+    Object.assign(p.fly, { monthCents: async () => spent, machineCents: (id: string) => (id === machine ? spent : 100) });
+    p.pool.limits.maxMonthlyCents = 10_000;
+    p.pool.limits.maxWorkspaceCents = 2000;
+    await p.pool.meter();
+    await p.pool.meter();
+    expect(audits(stack, 'spend-workspace-stop').map((e) => e.data.workspace)).toEqual([a]);
+    expect(Object.values(openCards(stack.host)).map((c) => c.fields.title)).toContain('A cloud workspace reached its $20.00 spend limit for the month');
+    expect(await p.pool.wake(a!)).toBe(false);
+    // The others, and the stack's budget, are as they were.
+    await p.pool.stop(b!, 'test');
+    expect(await p.pool.wake(b!)).toBe(true);
+    expect(p.pool.budgetStopped).toBeNull();
+    // Under it again (a new month reads from nothing, or the limit was raised): it starts.
+    spent = 0;
+    await p.pool.meter();
+    expect(await p.pool.wake(a!)).toBe(true);
+  });
+
   it('metered time is the sum of started intervals in Fly’s events, in any order and from the month’s start (S2 check 26, partial: the arithmetic only; a host frozen and restored mid-run is not exercised)', async () => {
     const t = Date.UTC(2026, 11, 10, 12);
     const ev = (status: string, min: number) => ({ type: status, status, timestamp: t + min * 60_000 });

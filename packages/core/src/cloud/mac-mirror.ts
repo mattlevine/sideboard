@@ -13,7 +13,7 @@ import { maskTokens } from './github/credentials.js';
 import { listMac, listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
 import { MacMirrorEnv, writeEnvSent, type EnvTarget } from './mac-mirror-env.js';
 import { MacMirrorFiles, type FilesTarget } from './mac-mirror-files.js';
-import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
+import { idleCopiesAllowed, isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
 import type { MirroredWorkspace } from './lead/eligibility.js';
 import { MIRROR_CHAT_ID, type GitIdentity, type MirrorCommand, type MirrorProject, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
 
@@ -40,6 +40,8 @@ export type MirrorSource = {
   reachable(repoPaths: string[], check: () => void): Promise<Set<string>>;
   /** The folder a chat's harness keeps sessions under (its account's). */
   configHome(thread: Thread): string;
+  /** The cloud leads this checkout, or may (F11). */
+  held?(checkout: string): boolean;
 };
 
 export type MirrorProgress = { chats: number; syncedAt: number | null; error: string | null };
@@ -92,8 +94,8 @@ export class MacMirror {
   private relist = false;
   private readonly env: MacMirrorEnv;
   private readonly files: MacMirrorFiles;
-  /** Checkouts with a turn the cloud could continue, as of the last list. */
-  private busy: FilesTarget[] = [];
+  /** Workspaces whose files the cloud keeps, as of the last list: running ones first. */
+  private copied: FilesTarget[] = [];
   private progress: MirrorProgress = { chats: 0, syncedAt: null, error: null };
   /** As of the last pass. */
   private missing: NotCopied[] = [];
@@ -260,7 +262,7 @@ export class MacMirror {
     const envError = await this.env.send(targets, (command) => this.send(command), (err) => err instanceof Changed);
     // F11: what a takeover continues from.
     this.files.keep(new Set((this.checkouts ?? []).map((c) => c.id)));
-    const filesError = await this.files.send(this.busy, (command) => this.send(command), (err) => err instanceof Changed);
+    const filesError = await this.files.send(this.copied, (command) => this.send(command), (err) => err instanceof Changed);
     // A chat that left the list was deleted on the host: if it comes back, ask again what is held.
     const listed = new Set(threads.map((t) => t.id));
     this.sent = listed;
@@ -298,7 +300,10 @@ export class MacMirror {
     for (const thread of threads) repos.set(thread.repoPath, [...(repos.get(thread.repoPath) ?? []), thread]);
     const mac = listMac();
     const checkouts: MirroredWorkspace[] = (this.checkouts = []);
-    this.busy = [];
+    const copied: FilesTarget[] = (this.copied = []);
+    // Nothing of an idle workspace's files goes before the person said yes to that.
+    const host = this.opts.host();
+    const idleToo = host !== null && idleCopiesAllowed(this.opts.dir(), host);
     return [...repos.entries()]
       .sort(([a], [b]) => listProjectName(a).localeCompare(listProjectName(b)))
       .flatMap(([repoPath, of]) => {
@@ -311,7 +316,13 @@ export class MacMirror {
           // Its own checkout: a linked worktree is one, the project's main checkout is not.
           const own = path && normalizeWorktreePath(path) !== normalizeWorktreePath(repoPath) ? path : null;
           targets.push({ workspaceId: id, project: listProjectName(repoPath), title, checkout: own, signature: group.map((t) => `${t.updatedAt}|${t.status}`).join() });
-          if (own && group.some((t) => t.status === 'running' && (t.agent === 'claude' || t.agent === 'codex'))) this.busy.push({ workspaceId: id, checkout: own });
+          const cloudRuns = group.filter((t) => t.agent === 'claude' || t.agent === 'codex');
+          const running = cloudRuns.some((t) => t.status === 'running');
+          if (running && own) copied.unshift({ workspaceId: id, checkout: own });
+          else if (idleToo && cloudRuns.length && path) {
+            const idle = group.map((t) => `${t.updatedAt}|${t.status}`).join();
+            copied.push({ workspaceId: id, checkout: own, idle, ...(this.opts.source.held?.(path) ? { hold: true as const } : {}) });
+          }
           return {
             id,
             mac: mac.name,

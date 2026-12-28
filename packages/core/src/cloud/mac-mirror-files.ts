@@ -11,16 +11,31 @@ import { maskTokens } from './github/credentials.js';
 import { MIRROR_COMMAND_CHARS, type MirrorCommand } from './mirror-wire.js';
 
 /**
- * The files of a workspace with a turn running, kept on the cloud host so it
- * can continue them (docs/system/self-hosted-cloud.md §25.3, F11): a mirror
- * snapshot (§25.1), sent again when it changed. The host runs no git; a
- * workspace machine applies it at takeover.
+ * A workspace's files, kept on the cloud host so it can continue a running turn
+ * there, or start an idle chat the person writes to while this Mac is away
+ * (docs/system/self-hosted-cloud.md §25.3, F11): a mirror snapshot (§25.1),
+ * sent again when it changed. The host runs no git; a workspace machine applies
+ * it at takeover.
  *
  * A change that adds a GitHub, Fly or Sprites token is not sent, and the host
  * is told why, so it does not take that workspace over on older files.
  */
 
-export type FilesTarget = { workspaceId: string; checkout: string };
+export type FilesTarget = {
+  workspaceId: string;
+  /** Null: the project folder itself, which is not copied. */
+  checkout: string | null;
+  /** Nothing runs here: it is looked at again only when this changes, or every few minutes. */
+  idle?: string;
+  /** Not looked at now: the cloud may lead it, and its copy is what a return merges from. */
+  hold?: true;
+};
+
+/** For edits made by hand, which change no chat. */
+const IDLE_AGAIN_MS = 5 * 60_000;
+/** A first copy of many idle workspaces takes a few passes, and holds up no chat. */
+const IDLE_PER_PASS = 3;
+const IN_PROJECT_FOLDER = 'it runs in the project folder itself, which is not copied';
 
 /** Base64 of the two bundles, with room for the rest of the command. */
 const MAX_BUNDLE_BYTES = Math.floor((MIRROR_COMMAND_CHARS * 3) / 4) - 64 * 1024;
@@ -60,6 +75,8 @@ export class MacMirrorFiles {
   private readonly sent = new Map<string, string>();
   /** When each was last known to be on the host as it was here: the time its snapshot was taken. */
   private readonly confirmed = new Map<string, number>();
+  /** Each idle one as it was last looked at. */
+  private readonly looked = new Map<string, { as: string; at: number }>();
 
   constructor(private readonly storeRoot: () => string) {}
 
@@ -69,12 +86,14 @@ export class MacMirrorFiles {
    */
   reset(): void {
     this.sent.clear();
+    this.looked.clear();
   }
 
   /** The host holds none of it now (the mirror is off), or this Mac is not its owner. */
   forget(): void {
     this.sent.clear();
     this.confirmed.clear();
+    this.looked.clear();
   }
 
   at(workspaceId: string): number | null {
@@ -95,15 +114,26 @@ export class MacMirrorFiles {
       if (targets.some((t) => t.workspaceId === id)) continue;
       this.sent.delete(id);
       this.confirmed.delete(id);
+      this.looked.delete(id);
     }
+    let idle = IDLE_PER_PASS;
     for (const target of targets) {
+      const { workspaceId, checkout } = target;
+      const before = this.looked.get(workspaceId);
+      if (target.idle === undefined) this.looked.delete(workspaceId);
+      else if (target.hold || (before?.as === target.idle && Date.now() - before.at < IDLE_AGAIN_MS) || idle <= 0) continue;
       // A checkout that is not there, or is no git checkout, has no files to say anything about.
-      if (!existsSync(join(target.checkout, '.git'))) continue;
+      if (checkout !== null && !existsSync(join(checkout, '.git'))) continue;
       try {
-        await this.sendOne(target, send);
+        if (checkout === null) await this.none(workspaceId, IN_PROJECT_FOLDER, send);
+        else await this.sendOne(workspaceId, checkout, send);
+        if (target.idle !== undefined) {
+          idle -= 1;
+          this.looked.set(workspaceId, { as: target.idle, at: Date.now() });
+        }
       } catch (err) {
         if (rethrow(err)) throw err;
-        this.sent.delete(target.workspaceId);
+        this.sent.delete(workspaceId);
         problem = err instanceof Error ? err.message : String(err);
       }
     }
@@ -116,16 +146,15 @@ export class MacMirrorFiles {
     this.sent.set(workspaceId, why);
   }
 
-  private async sendOne(target: FilesTarget, send: (command: MirrorCommand) => Promise<unknown>): Promise<void> {
-    const { workspaceId } = target;
+  private async sendOne(workspaceId: string, checkout: string, send: (command: MirrorCommand) => Promise<unknown>): Promise<void> {
     const storePath = join(this.storeRoot(), `${workspaceId}.git`);
-    const co = await inspectCheckout(target.checkout);
+    const co = await inspectCheckout(checkout);
     const at = Date.now();
     const taken = await takeSnapshot(co, { storePath });
     if (!taken.ok) return this.none(workspaceId, taken.reason === 'too-large' ? 'its files are too large to copy' : 'its files could not be read on your Mac', send);
     const { snapshot } = taken;
     // A takeover commits as the person, so a changed name or email is sent again too.
-    const identity = await readGitIdentity(target.checkout);
+    const identity = await readGitIdentity(checkout);
     const as = `${snapshot.id} ${JSON.stringify(identity)}`;
     if (this.sent.get(workspaceId) === as) return void this.confirmed.set(workspaceId, at);
     if (await holdsNewToken(co, storePath, snapshot)) return this.none(workspaceId, 'a changed file holds a GitHub, Fly or Sprites token', send);

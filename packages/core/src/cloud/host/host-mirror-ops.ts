@@ -5,6 +5,7 @@ import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { leadOf } from './host-lead-wiring.js';
 import { HostMirror, MirrorRefusal } from './host-mirror.js';
 import { MirrorFiles } from './host-mirror-store.js';
+import { explainQueued } from './host-asked.js';
 import { handleQueueRead } from './host-queue.js';
 
 /**
@@ -39,7 +40,7 @@ export function noteOwnerHeard(host: CloudHost, row: HostSessionRow): void {
   if (row.client && row.client === host.state.owner) mirrorState(host).heard = host.now();
 }
 
-function macOnline(host: CloudHost, state: State): boolean {
+export function macOnline(host: CloudHost, state: State = mirrorState(host)): boolean {
   const connected = [...host.sessions.values()].some((s) => s.client === host.state.owner && !s.session.closed);
   return connected && host.now() - state.heard < MAC_ONLINE_MS;
 }
@@ -52,7 +53,7 @@ const kindOf = (err: unknown) => (err instanceof Error ? ((err as NodeJS.ErrnoEx
 export function handleMirrorOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
   const state = mirrorState(host);
   const rid = typeof message.rid === 'string' ? message.rid.slice(0, 64) : '';
-  if (message.type === 'mirror-queue' || message.type === 'mirror-queue-set') return handleQueueRead(host, state.mirror.files, channel, row, message);
+  if (message.type === 'mirror-queue' || message.type === 'mirror-queue-set') return handleQueueRead(host, state.mirror.files, channel, row, message, explainQueued);
   if (message.type === 'mirror-list' || message.type === 'mirror-page') {
     try {
       if (message.type === 'mirror-list') {

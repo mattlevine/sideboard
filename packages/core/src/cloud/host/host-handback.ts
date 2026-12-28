@@ -97,6 +97,8 @@ function leave(host: CloudHost, target: string, keepCloud: boolean, from: { take
 async function done(host: CloudHost, id: string, name: string, keepCloud: boolean, mirrorId: unknown): Promise<boolean> {
   const got = heldOf(host).get(id);
   if (!got || got.package !== name) return false;
+  // A message is on its way there: the package may not have it.
+  if (leadOf(host).busy(id)) return false;
   if (got.target) {
     const answer = await ask(host, got.target, 'done', { package: name });
     if (!answer?.ok || !('current' in answer) || !answer.current) {

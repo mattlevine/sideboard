@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { pidStartedAt } from '../../orchestrator/agent-pid.js';
 import { CUT_OFF_NOTE_PREFIX } from '../../threads/injected-notices.js';
 import type { OrchestratorEvent, Thread } from '../../types/thread.js';
-import { chatsIn, claimOf, isMacOnlyTool, servedByThisMac, type Claim } from './eligibility.js';
+import { chatsIn, claimOf, isMacOnlyTool, readyForAsk, servedByThisMac, type Claim } from './eligibility.js';
 import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
 import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
 import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
@@ -144,7 +144,7 @@ export class MacLead {
       // Not while the cloud holds only an earlier turn's files.
       if (!this.filesCurrent(c.id, c.running)) continue;
       if (!this.watchdog?.alive()) continue;
-      out.set(key, { id: c.id, epoch: row.epoch, path: c.path });
+      out.set(key, { id: c.id, epoch: row.epoch, path: c.path, ...readyForAsk(c, this.deps.idleFilesAt?.(c.id)) });
     }
     return out;
   }

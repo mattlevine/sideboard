@@ -40,8 +40,8 @@ import type { WorkspaceRow } from './machine-registry.js';
  * the Fly label `sideboard-op` (§18.3).
  */
 
-/** `maxMonthlyCents`: the dollar budget, for a compute that prices its own usage (Sprites, §21.9; pool-cost.ts). */
-export type PoolLimits = { maxRunning: number; maxMachines: number; sizes: string[]; maxMachineHours: number; maxCreatesPerHour: number; maxMonthlyCents?: number };
+/** `maxMonthlyCents` and `maxWorkspaceCents`: the month's dollar budget and each workspace's limit, for a compute that prices its own usage (§21.9; pool-cost.ts). */
+export type PoolLimits = { maxRunning: number; maxMachines: number; sizes: string[]; maxMachineHours: number; maxCreatesPerHour: number; maxMonthlyCents?: number; maxWorkspaceCents?: number };
 
 export type PoolConfig = {
   stack: string;

@@ -31,7 +31,19 @@ export type SignedQueuedMessage = { message: QueuedMessage; sig: string };
 
 /** `held`: the Mac has it and waits for the person there. `dropped`: the Mac did not take it in time. */
 export type QueuedState = 'waiting' | 'held' | 'delivered' | 'refused' | 'dropped';
-export type QueuedItem = SignedQueuedMessage & { state: QueuedState; reason?: string; changedAt: number };
+export type QueuedItem = SignedQueuedMessage & {
+  state: QueuedState;
+  reason?: string;
+  changedAt: number;
+  /** Set by the host: it was handed to the owner Mac, so only the Mac may run it. */
+  seen?: true;
+  /** Set by the host: the cloud took it, and the Mac is never given it. */
+  by?: 'cloud';
+  /** Said to the device while it waits and the Mac is away: why the cloud is not running it. */
+  why?: string;
+  /** The cloud runs it if the Mac stays away. */
+  soon?: true;
+};
 
 /** Older than this when the Mac gets it, it runs only if the person says so again. */
 export const QUEUED_ASK_AFTER_MS = 24 * 60 * 60 * 1000;

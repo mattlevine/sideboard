@@ -71,6 +71,8 @@ export interface WorkspaceFlyApi {
   renewHold?(app: string, id: string, ms: number): Promise<void>;
   /** Sprites only (§21.9): this stack's spend this month, in cents at list prices. Throws when usage is unknown or stale. */
   monthCents?(app: string, sinceMs: number): Promise<number>;
+  /** One machine's part of the last `monthCents` reading. */
+  machineCents?(id: string): number;
 }
 
 export function workspacesAppName(stack: string): string {

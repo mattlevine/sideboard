@@ -3,7 +3,7 @@ import type { FlyMachine, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
 import { LABELS, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
 import { parseRekey, REKEY_COMMAND, SPRITE_BOOT_DIR, type BootPin } from './boot-key.js';
-import { stackCents, USAGE_STALE_MS } from './cost.js';
+import { rowCents, stackCents, USAGE_STALE_MS } from './cost.js';
 import { workspacePolicy } from './egress.js';
 import { deleteCheckpointsWhileRunning } from './lock-order.js';
 import { stackPrefix, templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
@@ -215,6 +215,9 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     await deleteCheckpointsWhileRunning(this.o.host, id, this.o.checkpointBudgetMs ?? 15_000);
   }
 
+  /** Each Sprite's part of the last reading of this stack's spend. */
+  private spent = new Map<string, number>();
+
   /** This stack's spend this month, from the usage token; stale or missing usage throws (the meter then renews no lease). */
   async monthCents(_app: string, sinceMs: number): Promise<number> {
     if (!this.o.usage) throw new Error('no usage token');
@@ -228,7 +231,12 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
       const row = rows.find((r) => r.sprite === s.name);
       if (!row?.lastRecordedAt || this.now() - row.lastRecordedAt > USAGE_STALE_MS) throw new Error(`usage for ${s.name} is stale`);
     }
+    this.spent = new Map(rows.map((r) => [r.sprite, rowCents(r)]));
     return stackCents(rows, prefix);
+  }
+
+  machineCents(id: string): number {
+    return this.spent.get(id) ?? 0;
   }
 
   async destroyMachine(_app: string, id: string): Promise<void> {

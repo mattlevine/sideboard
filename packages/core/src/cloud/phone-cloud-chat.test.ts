@@ -399,3 +399,21 @@ describe('C10: the chat on the phone', { timeout: 120_000 }, () => {
     expect(phoneMacNote('idle', false)).toBeNull();
   });
 });
+
+describe('what the phone says of a message waiting for the Mac', () => {
+  it('says whether the cloud is starting on it, will, or why not', () => {
+    const none = { ops: [] };
+    const send = { id: 'm1', chatId: 'c1', hostId: 'h1', text: 'ship it', at: 1000, state: 'waiting' as const };
+    const ref = { chatId: 'c1', hostId: 'h1' } as PhoneChatRef;
+    const noted = (extra: object) => {
+      const item = { message: { id: 'm1', chatId: 'c1', text: 'ship it', at: 1000 }, sig: '', state: 'waiting', changedAt: 1000, ...extra };
+      const sends = phoneSends([{ ...send, soon: true as const }], none, [item as never]);
+      return phoneOutgoing(ref, none, [], [], sends)[0]!.note;
+    };
+    expect(noted({})).toBe('Waiting for your Mac.');
+    expect(noted({ soon: true })).toBe('Waiting for your Mac. Your cloud runs it if the Mac stays away.');
+    expect(noted({ why: 'it is not copied to your cloud' })).toBe('Waiting for your Mac. Your cloud is not running it: it is not copied to your cloud.');
+    expect(noted({ by: 'cloud' })).toBe('Your cloud is starting on it.');
+    expect(noted({ by: 'cloud', state: 'delivered' })).toBe('Running in your cloud.');
+  });
+});
