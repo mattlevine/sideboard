@@ -484,6 +484,7 @@ export class MacLead {
   }
 
   /** What is not simply running here, for the chat's banner and Needs you. */
+  stalled = () => this.deps.handback?.unfinished() ?? []; // failing cloud-made returns (mac-chat-cloud.ts)
   views(): LeadView[] {
     return leadViews(this.deps.dir(), this.times.takeoverAfterMs, this.notes, this.deps.handback, this.starting);
   }

@@ -488,7 +488,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     ...phoneMirrorActions({ hydrate, openSession, live: () => (live?.role && live.hostOnline ? live : null), mirror }),
     ...phoneChatActions({ hydrate, openSession, clientFor, live: () => (live?.role && live.hostOnline ? live : null), mirror, saved: () => cache.state, withdraw }),
     sawLive: mirror.saw,
-    sawProjects: mirror.sawProjects,
+    sawProjects: mirror.sawProjects, sawRetired: mirror.sawRetired,
 
     onChange: (listener: () => void) => listen(changeListeners, listener),
     /** Called when this phone has just been added to a cloud host (the asks feed connects again). */

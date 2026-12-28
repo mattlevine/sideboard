@@ -1,4 +1,5 @@
 import { computeLogState } from '../revocation-log.js';
+import { isDeadCopy } from '../cloud-copies.js';
 import { answeredText, visibleRows, type CloudAskView } from '../workspace-rows.js';
 import type { CloudClient } from './cloud-client.js';
 
@@ -44,6 +45,7 @@ export function cloudTurnAsks(client: CloudClient | null, now = client?.now() ??
   let names: Record<string, string> | null = null;
   const out: CloudTurnAsk[] = [];
   for (const row of visibleRows(client.state.rows ?? {})) {
+    if (isDeadCopy(row)) continue; // a stopped or handed-back copy never asks
     for (const ask of Object.values(row.asks)) {
       const chat = row.chats[ask.chatId];
       if (chat?.archived) continue;

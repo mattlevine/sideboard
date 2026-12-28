@@ -33,6 +33,7 @@ import type { NewChatTabOptions } from './ChatTabs';
 import { ProjectsBrowserModal } from './ProjectsBrowserModal';
 import { SidebarToggle } from './SidebarToggle';
 import { WorktreeSidebarRow } from './WorktreeSidebarRow';
+import { SidebarCloudOnly } from './SidebarCloudOnly';
 import { OrgRollupBadge } from './OrgChart';
 import { buildOrgTree, findOrgNode, nestOrgSidebarChats, orgChainTipOf } from '../lib/org-chart';
 import { useLeadAgentId } from '../lib/lead-agent';
@@ -700,6 +701,7 @@ export function Sidebar({
             {groups.map((group) => renderWorktree(group, path))}
           </div>
         ))}
+        {tagFilters.length === 0 ? <SidebarCloudOnly query={q} /> : null}
         </div>
       </div>
 

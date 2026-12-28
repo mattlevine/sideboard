@@ -18,7 +18,15 @@ export function useCloudStatus(): MacCloudStatus | null {
 }
 
 /** Cloud workspace rows, one poll for the Needs you list and the counts. */
-type ListedCloudRow = CloudRow & { answered: Record<string, string>; waitingNotes?: CloudNote[] };
+export type ListedCloudRow = CloudRow & {
+  answered: Record<string, string>;
+  waitingNotes?: CloudNote[];
+  /** By chat id, the chat of this Mac a copy is (mac-rows.ts). */
+  own?: Record<string, string>;
+  /** Chats no chat of this Mac stands for; `working`: those of them a turn is running in. */
+  alone?: string[];
+  working?: string[];
+};
 const ROWS_POLL_MS = 5000;
 const readRows = () => window.sideboard.listCloudRows?.();
 const rowStore = ipcSnapshotStore<ListedCloudRow[]>([], readRows, (apply) => {
@@ -53,7 +61,7 @@ export function cloudNeedsYou(status: MacCloudStatus | null): boolean {
 
 /** F11: work that came back from the cloud, or could not yet, with something for this person to do or read. */
 export function returnsToLookAt(status: MacCloudStatus | null) {
-  return (status?.lead ?? []).filter((v) => v.state === 'returned' || v.pending);
+  return (status?.lead ?? []).filter((v) => v.state === 'returned' || (v.pending && !v.onChat));
 }
 
 /** Notices this Mac dismissed (the host keeps them): one store, so Needs you and the notices row agree. */
@@ -101,11 +109,29 @@ export function cloudHasRows(status: MacCloudStatus | null, hidden: readonly str
   return cloudNeedsYou(status) || sharing || visibleNotices(status?.notices ?? [], hidden).length > 0;
 }
 
-type CloudBoardRow = { asks: Record<string, { resolvedBy: string | null }>; waitingNotes?: readonly unknown[]; upgrade?: boolean };
+type CloudBoardRow = {
+  asks: Record<string, { resolvedBy: string | null; chatId?: string }>;
+  waitingNotes?: readonly { chatId?: string }[];
+  upgrade?: boolean;
+  own?: Record<string, string>;
+  alone?: string[];
+};
 
-/** Open questions from cloud workspaces, notes their agents left for this Mac, and workspaces that need an update: each one needs this person, so the board is not empty while one waits. */
+/** What of a row no chat of this Mac stands for: the rest is counted and shown on those chats. */
+export function unownedCloudRow<R extends CloudBoardRow>(row: R): R {
+  const own = row.own ?? {};
+  if (Object.keys(own).length === 0) return row;
+  return {
+    ...row,
+    upgrade: false,
+    asks: Object.fromEntries(Object.entries(row.asks).filter(([, a]) => !own[a.chatId ?? ''])),
+    waitingNotes: (row.waitingNotes ?? []).filter((n) => row.alone?.includes(n.chatId ?? '')),
+  };
+}
+
+/** Open questions from work only in the cloud, notes its agents left for this Mac, and workspaces that need an update: each one needs this person, so the board is not empty while one waits. */
 export function openCloudQuestions(rows: readonly CloudBoardRow[]): number {
-  return rows.reduce((n, r) => n + Object.values(r.asks).filter((a) => !a.resolvedBy).length + (r.waitingNotes?.length ?? 0) + (r.upgrade ? 1 : 0), 0);
+  return rows.map(unownedCloudRow).reduce((n, r) => n + Object.values(r.asks).filter((a) => !a.resolvedBy).length + (r.waitingNotes?.length ?? 0) + (r.upgrade ? 1 : 0), 0);
 }
 
 /** The board's "Nothing needs you": no chat, review, connector or sign-in waits, the cloud section has nothing to show, and no cloud question is open. */

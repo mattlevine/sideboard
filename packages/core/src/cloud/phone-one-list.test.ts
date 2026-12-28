@@ -63,6 +63,8 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
     closers.push(() => ws.close(), () => mac.close());
     const cloudApp = await ws.machine({ project: '/app', repo: 'owner/app' });
     const cloudOther = await ws.machine({ project: '/other', repo: 'owner/other' });
+    // Each has a chat: a cloud workspace with none is no agent, and is listed nowhere.
+    for (const m of [cloudApp, cloudOther]) ws.workspaces.journalRow(m.workspaceId, { chatId: `chat_${m.workspaceId}`, queued: 0 });
 
     const dir = mkdtempSync(join(tmpdir(), 'one-list-'));
     closers.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -186,7 +188,7 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
     const again = t.make();
     await again.hydrate();
     expect(shape(list(again, 'off'))).toEqual(shape(off));
-    expect(rowsOf(list(again, 'off')).map((w) => w.where)).toEqual(expect.arrayContaining([expect.stringContaining(`${macName()} · saved, as of `), expect.stringMatching(/^Your cloud · .+ · saved, as of \d/)]));
+    expect(rowsOf(list(again, 'off')).map((w) => w.where)).toEqual(expect.arrayContaining([expect.stringContaining(`${macName()} · saved, as of `), expect.stringMatching(/^Your cloud · saved, as of \d/)]));
   });
 
   it('never shows a duplicate or a ghost row while the Mac goes on and off and chats are archived', async () => {
@@ -286,14 +288,71 @@ describe('C9: merging the sources', () => {
     expect(wheres([mirrorRow('w1', ['a'], { leader: 'cloud', mac: 'Laptop' })], false)[0]).toMatch(/^Your cloud · saved, as of /);
   });
 
-  it('shows a chat the cloud took over once, in its cloud workspace, live or saved', () => {
-    const cloud = [{ id: 'ws1', title: 'Cloud', meta: 'Running' }];
-    const places = { ws1: { repo: 'owner/app', chatIds: ['a'] } };
-    const rows = [mirrorRow('w1', ['a'], { leader: 'cloud' })];
+  const placeChat = (id: string, preview = 'Tap to open', running = false) => ({ id, title: id, preview, running, updatedAt: 1 });
+  const chatsOf = (list: ListProject[]) => rowsOf(list).flatMap((w) => w.chats);
+
+  it('keeps the Mac’s row for a chat the cloud took over, and says Cloud only while it works or waits, live or saved', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: '' }];
+    const rows = [mirrorRow('w1', ['a'], { leader: 'cloud', target: 'ws1' })];
+    const merged = (macList: ReturnType<typeof live> | null, preview: string, running: boolean) =>
+      mergePhoneList({ ...base, live: macList, mirror: { rows }, cloud, places: { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [placeChat('a', preview, running)] } } });
     for (const macList of [null, live('h', 'a')]) {
-      const merged = mergePhoneList({ ...base, live: macList, mirror: { rows }, cloud, places });
-      expect(rowsOf(merged).map((w) => w.id)).toEqual(['ws1']);
+      const working = merged(macList, 'Working', true);
+      expect(rowsOf(working).map((w) => w.id)).toEqual([macList ? 'w-live' : 'w1']);
+      expect(chatsOf(working)).toMatchObject([{ id: 'a', cloud: 'ws1', preview: 'Cloud · Working', status: 'running' }]);
+      expect(chatsOf(merged(macList, 'Waiting on you', false))).toMatchObject([{ id: 'a', cloud: 'ws1', preview: 'Cloud · Waiting on you' }]);
+      // Idle: still read and written where it leads, with no word about the cloud on it.
+      const idle = chatsOf(merged(macList, 'Tap to open', false));
+      expect(idle).toMatchObject([{ id: 'a', cloud: 'ws1' }]);
+      expect(idle[0]!.preview).not.toContain('Cloud');
     }
+  });
+
+  it('lists nothing for a copy the Mac has retired, or for a workspace with no chat', () => {
+    const cloud = [{ id: 'ws1', title: 'Old task', meta: '' }, { id: 'ws2', title: 'Throwaway', meta: '' }];
+    const places = { ws1: { repo: 'owner/app', chatIds: ['gone'], chats: [placeChat('gone')] }, ws2: { repo: 'owner/app', chatIds: [], chats: [] } };
+    const merged = mergePhoneList({ ...base, live: live('h', 'z'), mirror: { rows: [], cloudRetired: ['ws1/gone'] }, cloud, places });
+    expect(rowsOf(merged).map((w) => w.id)).toEqual(['w-live']);
+  });
+
+  it('shows a copy the Mac retired once the cloud is doing something with it again: returned, then taken over again', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: '' }];
+    const shown = (rows: MirrorRow[], preview: string, running: boolean) =>
+      chatsOf(mergePhoneList({ ...base, live: null, mirror: { rows, cloudRetired: ['ws1/a'] }, cloud, places: { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [placeChat('a', preview, running)] } } }));
+    const rows = [mirrorRow('w1', ['a'])];
+    expect(shown(rows, 'Waiting on you', false)).toMatchObject([{ id: 'a', preview: 'Cloud · Waiting on you' }]);
+    expect(shown(rows, 'Working', true)).toMatchObject([{ id: 'a', preview: 'Cloud · Working' }]);
+    // The Mac's row says the cloud leads it again: read and written there, idle or not.
+    expect(shown([mirrorRow('w1', ['a'], { leader: 'cloud', target: 'ws1' })], 'Tap to open', false)).toMatchObject([{ id: 'a', cloud: 'ws1' }]);
+    expect(shown(rows, 'Tap to open', false)[0]).not.toHaveProperty('cloud');
+  });
+
+  it('opens a kept copy from the Mac’s one row, whether or not the Mac listed it as retired', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: '' }];
+    const places = { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [placeChat('a')], kept: true } };
+    for (const macList of [null, live('h', 'a')]) {
+      const listed = chatsOf(mergePhoneList({ ...base, live: macList, mirror: { rows: [mirrorRow('w1', ['a'])], cloudRetired: ['ws1/a'] }, cloud, places }));
+      expect(listed).toMatchObject([{ id: 'a', keptCopy: 'ws1' }]);
+      // The row itself stays the Mac's.
+      expect(listed[0]).not.toHaveProperty('cloud');
+    }
+  });
+
+  it('lists no entry of its own for a kept copy of a chat archived on the Mac', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: '' }];
+    const places = { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [placeChat('a')], kept: true } };
+    for (const macList of [null, live('h', 'z')]) {
+      const merged = mergePhoneList({ ...base, live: macList, mirror: { rows: [], cloudRetired: ['ws1/a'] }, cloud, places });
+      expect(chatIds(merged)).not.toContain('a');
+      expect(rowsOf(merged).map((w) => w.id)).not.toContain('ws1');
+    }
+  });
+
+  it('lists cloud-only work with a chat once', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud only', meta: 'Working' }];
+    const places = { ws1: { repo: 'owner/app', chatIds: ['only'], chats: [placeChat('only', 'Working', true)] } };
+    const merged = mergePhoneList({ ...base, live: live('h', 'z'), mirror: { rows: [] }, cloud, places });
+    expect(rowsOf(merged).map((w) => [w.id, w.chats.map((c) => c.id)])).toEqual([['w-live', ['z']], ['ws1', ['only']]]);
   });
 
   it('hides a chat found gone only in copies made before that', () => {
@@ -309,13 +368,13 @@ describe('C9: merging the sources', () => {
     expect(rowsOf(mergePhoneList({ ...base, live: null, mirror: { rows }, cloud, places })).map((w) => w.id)).toEqual(['w1']);
   });
 
-  it('lists a cloud copy kept to finish what stopped there, though its chats are the Mac’s (F11)', () => {
-    const cloud = [{ id: 'ws1', title: 'Cloud', meta: 'Stopped' }];
-    const places = { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [{ id: 'a', title: 'a', preview: 'Tap to open', running: false, updatedAt: 1 }], kept: true } };
+  it('adds no row for a cloud copy kept to finish what stopped there: the Mac’s chat opens it while it waits (F11)', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: 'Waiting on you' }];
+    const places = { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [placeChat('a', 'Waiting on you')], kept: true } };
     const rows = [mirrorRow('w1', ['a'])];
     const listed = rowsOf(mergePhoneList({ ...base, live: null, mirror: { rows }, cloud, places }));
-    expect(listed.map((w) => w.id)).toEqual(['w1', 'ws1']);
-    expect(listed[1]).toMatchObject({ cloud: 'ws1', where: 'Your cloud · kept to finish what stopped there · Stopped', chats: [expect.objectContaining({ id: 'a' })] });
+    expect(listed.map((w) => w.id)).toEqual(['w1']);
+    expect(listed[0]!.chats).toMatchObject([{ id: 'a', cloud: 'ws1', preview: 'Cloud · Waiting on you' }]);
   });
 
   it('gives two Macs with the same path rows of their own, each with its Mac’s name', () => {

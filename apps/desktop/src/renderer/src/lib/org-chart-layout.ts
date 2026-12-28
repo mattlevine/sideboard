@@ -26,6 +26,8 @@ export interface OrgChartAgent {
   agent: string;
   title: string;
   status: OrgCardStatus;
+  /** The cloud is doing its work, or waiting on the person there. */
+  cloud?: true;
 }
 
 export interface OrgChartWorkspace {
@@ -40,6 +42,8 @@ export interface OrgChartWorkspace {
   blockedId: string | null;
   /** Every chat (agent) on this checkout, oldest first; listed under the workspace. */
   agents: OrgChartAgent[];
+  /** The cloud is doing its work, or waiting on the person there. */
+  cloud?: true;
 }
 
 export interface OrgChartCard {
@@ -68,6 +72,8 @@ export interface OrgChartCard {
   /** Sub-orchestrator toggle key, when it has any. */
   orchestratorsToggle: string | null;
   orchestratorsOpen: boolean;
+  /** The cloud is doing its work, or waiting on the person there. */
+  cloud?: true;
 }
 
 export interface OrgChartLayout {
@@ -85,11 +91,12 @@ export const ORG_CHART_COLLAPSED_DEPTH = 1;
 type ChatFields = Pick<Thread, 'id' | 'title' | 'agent' | 'acpHarness' | 'status' | 'lastError'> & AttentionThread;
 
 /** From the chat's attention state: needs input > failed > working > the rest. */
-export function orgCardStatus(thread: ChatFields): { status: OrgCardStatus; reason: string | null } {
+export function orgCardStatus(thread: ChatFields): { status: OrgCardStatus; reason: string | null; cloud?: true } {
   const state = chatAttention(thread, { prOwner: isPrOwnerChat(thread.id) });
-  if (state.attention === 'needs_input') return { status: 'blocked', reason: state.reason || null };
+  const cloud = state.cloud ? { cloud: true as const } : {};
+  if (state.attention === 'needs_input') return { status: 'blocked', reason: state.reason || null, ...cloud };
   if (state.attention === 'failed') return { status: 'error', reason: state.reason || null };
-  if (state.attention === 'working') return { status: 'running', reason: null };
+  if (state.attention === 'working') return { status: 'running', reason: null, ...cloud };
   return { status: 'idle', reason: null };
 }
 
@@ -120,9 +127,11 @@ export function buildOrgChartLayout(
     const allWorkspaces = node.workspaces.map((ws): OrgChartWorkspace => {
       const agents = ws.chatIds.flatMap((id): OrgChartAgent[] => {
         const chat = byId.get(id);
-        return chat ? [{ id, agent: agentOf(chat), title: chat.title?.trim() || 'Untitled', status: orgCardStatus(chat).status }] : [];
+        if (!chat) return [];
+        const { status, cloud } = orgCardStatus(chat);
+        return [{ id, agent: agentOf(chat), title: chat.title?.trim() || 'Untitled', status, ...(cloud ? { cloud } : {}) }];
       });
-      let best: { status: OrgCardStatus; reason: string | null; id: string | null } = { status: 'idle', reason: null, id: null };
+      let best: { status: OrgCardStatus; reason: string | null; id: string | null; cloud?: true } = { status: 'idle', reason: null, id: null };
       for (const id of ws.chatIds) {
         const chat = byId.get(id);
         const s = chat ? orgCardStatus(chat) : null;
@@ -137,6 +146,7 @@ export function buildOrgChartLayout(
         blockedReason: best.reason,
         blockedId: best.reason ? best.id : null,
         agents,
+        ...(best.cloud ? { cloud: best.cloud } : {}),
       };
     });
     allWorkspaces.sort((a, b) => STATUS_RANK[b.status] - STATUS_RANK[a.status]);
@@ -157,6 +167,7 @@ export function buildOrgChartLayout(
       agent: node.runFrom ? `run from ${node.runFrom}` : agentOf(tip),
       status: own.status,
       blockedReason: own.reason,
+      ...('cloud' in own && own.cloud ? { cloud: own.cloud } : {}),
       continued: node.chainIds.length - 1,
       rollup: badge ? { text: badge.text, title: badge.title } : null,
       depth: node.depth,

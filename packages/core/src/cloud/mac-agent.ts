@@ -1,16 +1,16 @@
 import { leftOutNote, WITHHELD_CREDENTIAL_REASON } from './github/credentials.js';
 import { githubGapNote } from './mac-github.js';
 import { macGithubApp } from './mac-github-setup.js';
-import { macAssistantsApi, type MacAssistantsStatus } from './mac-assistants.js';
-import { cloudApprovalView, type CloudApprovalView } from './client/approval-view.js';
+import { macAssistantsApi } from './mac-assistants.js';
+import { cloudApprovalView } from './client/approval-view.js';
 import { NO_CLOUD_HOST } from './cloud-create.js';
 import { boardRows, processCloudRows, type BoardRow } from './mac-rows.js';
+import { markOnChat, readMacCopies, writeChatCloud } from './mac-chat-cloud.js';
 import { macMirror } from './mac-mirror-wiring.js';
-import type { HeldMessage } from './mac-queue.js';
 export type { CloudMirrorChange, CloudMirrorView } from './mac-mirror-wiring.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
-import { lockResultText, revokeState, SPRITES_MAC_HALF_TEXT, type LockResult, type RevokeState } from './client/client-state.js';
+import { lockResultText, revokeState, SPRITES_MAC_HALF_TEXT, type RevokeState } from './client/client-state.js';
 import { CloudClient, type WebSocketLike } from './client/cloud-client.js';
 import { openNodeSocket } from './client/node-socket.js';
 import { cloudHostApproved, MacClientStore, macCloudDir, readMacCloudState, recordOwnerCommit, updateMacCloudState } from './mac-state.js';
@@ -18,12 +18,12 @@ import { defaultSpritesMacDeps, followForgottenDevice, limitNewWorkspaces, lockS
 import { connectionOfItem, connectorSecretRows, deleteConnectorKey, followConnectorRevokes, rotateChangedConnectors, routeConnectorKeys } from './cli/sprites-connectors.js';
 export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, checkCloudMcpAddresses, cloudMcpServers, mcpLeftOutReason } from './mac-mcp.js';
-import { ackMcpNotice, MacMcpShare, type McpShareView } from './mac-mcp-share.js';
+import { ackMcpNotice, MacMcpShare } from './mac-mcp-share.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
 import { cloudCandidates, type CloudCandidate } from './mac-candidates.js';
 import type { PolicyConfirmation } from './mcp-policy-widen.js';
 import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-pushed.js';
-import { answerMcpAsk, McpAskWatcher, openCloudCards, type CloudMcpAsk, type CloudNotice } from './client/mcp-asks.js';
+import { answerMcpAsk, McpAskWatcher, openCloudCards } from './client/mcp-asks.js';
 import { macSignIns } from './mac-sign-in.js';
 import { macCloudDocs } from './mac-docs.js';
 import { oneAtATime } from './one-at-a-time.js';
@@ -41,25 +41,8 @@ import { oneAtATime } from './one-at-a-time.js';
  */
 
 export type { CloudCandidate };
-
-export type MacCloudStatus = {
-  configured: boolean;
-  deviceId: string | null;
-  online: boolean;
-  role: string | null;
-  hold: boolean;
-  view: CloudApprovalView;
-  error: string | null;
-  /** `sprites`: the Mac's half of Lock on a Sprites stack (cli/sprites-mac.ts), or why it did not finish. */
-  lock: (LockResult & { text: string[]; sprites?: string }) | null;
-  /** For Needs you: open `mcp-write` asks from cloud workspaces (S3), and the host's notices (budgets, caps). */
-  asks: CloudMcpAsk[];
-  notices: CloudNotice[];
-  signIns: ReturnType<typeof openCloudCards>['signIns']; // SL2: services the host asks the person to sign in to
-  queued: HeldMessage[]; lead: import('./lead/mac-lead.js').LeadView[]; // C10: messages that wait for a yes here; F11: who leads what
-  askToCopy: boolean | 'idle'; copyingNotice: boolean; // copying never started or declined, or idle workspaces never asked about; an agent turned it on, not yet seen
-  mcpShare: McpShareView; // §23: each MCP server's row, and the one-time notice
-} & MacAssistantsStatus;
+import type { MacCloudStatus } from './mac-status.js';
+export type { MacCloudStatus };
 
 /** How often the desktop looks for a change `deploy` made to ~/.sideboard/cloud/state.json. */
 const WATCH_MS = 1000;
@@ -121,7 +104,7 @@ export class MacCloudAgent {
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
-      queued: this.mirror.queue.held(), lead: this.mirror.leadViews(), askToCopy: this.mirror.ask(), copyingNotice: this.mirror.notice(),
+      queued: this.mirror.queue.held(), lead: markOnChat(this.mirror.leadViews(), this.mirror.lead.stalled()), askToCopy: this.mirror.ask(), copyingNotice: this.mirror.notice(),
       mcpShare: this.mcp.view(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };
@@ -186,6 +169,7 @@ export class MacCloudAgent {
     }, WATCH_MS);
     this.watch.unref?.();
     const state = readMacCloudState(this.dir);
+    if (!cloudHostApproved(this.dir)) this.syncChatCloud(null); // no host: no chat is in the cloud
     if (!state.relay?.deviceId || !this.opts.accountToken) return;
     const owner = !state.ownerBound && Boolean(state.ownerSecret && state.execKey);
     this.client = new CloudClient({
@@ -254,11 +238,13 @@ export class MacCloudAgent {
     this.rowsTimer.unref?.();
     const c = this.client;
     void followConnectorRevokes(this.dir, this.mac, c).catch(() => {}); // a connector key revoked on the phone (§21.23)
+    if (c) this.syncChatCloud(c); // before the returns: what this Mac took back shows at once, connected or not
     if (!c?.role || c.hold || this.rowsBusy || !cloudHostApproved(this.dir)) return;
     this.rowsBusy = true;
     try {
       await c.catchUp().catch(() => undefined);
       await processCloudRows(c, { dir: this.dir }).catch(() => undefined);
+      this.syncChatCloud(c);
       void this.mirror.pass(); // on its own: a long upload does not hold the catch-up
       void this.mcp.checkHost(); // §23: a server switched off there, or a sign-in that stopped working
     } finally {
@@ -267,10 +253,20 @@ export class MacCloudAgent {
     this.changed();
   }
 
-  /** Cloud workspaces for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered. */
+  private copies = (client: CloudClient | null) => readMacCopies(this.dir, client?.state.rows ?? null, this.mirror.leadViews(), this.mirror.lead.stalled());
+
+  private syncChatCloud(client: CloudClient | null): void {
+    try {
+      if (writeChatCloud(this.dir, this.copies(client))) this.changed();
+    } catch {
+      // the next pass writes it
+    }
+  }
+
+  /** Cloud workspaces with something to show here, each chat marked with the chat of this Mac it is (mac-rows.ts). */
   cloudRows(): BoardRow[] {
     if (!cloudHostApproved(this.dir)) return [];
-    return boardRows(this.client?.state.rows ?? {}, Object.fromEntries(this.clients().map((c) => [c.publicKey, c.label])), this.client?.device.publicKey ?? '', this.dir);
+    return boardRows(this.client?.state.rows ?? {}, Object.fromEntries(this.clients().map((c) => [c.publicKey, c.label])), this.client?.device.publicKey ?? '', this.dir, this.copies(this.client));
   }
 
   /** Answer a cloud workspace's question from this Mac; "Already answered" comes back when another device was first. */

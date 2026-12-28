@@ -39,5 +39,7 @@ describe('a cloud workspace’s setup (C5)', () => {
     // The machine stopped under it: the person can still start it over.
     expect(setup('setup-running', 'stopped')).toContain('Run setup again');
     expect(setup(null)).toBe('');
+    // Finished: nothing to do, so no line above the composer.
+    expect(setup('setup-done')).toBe('');
   });
 });

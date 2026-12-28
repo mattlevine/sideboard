@@ -65,6 +65,8 @@ export type LeadView = {
   release?: boolean;
   /** Nothing has come back until they are. */
   pending?: boolean;
+  /** A chat here says it, so it has no card of its own in Needs you (mac-chat-cloud.ts). */
+  onChat?: true;
   /** Paused: the cloud has the lead and has not started it yet. If it gives it back, it goes on here. */
   starting?: boolean;
   /** The cloud leads and could not give it back: the person may keep working here, and both histories are kept. */

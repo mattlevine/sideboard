@@ -39,8 +39,8 @@ export type PhoneWorktree = {
   readOnly?: boolean;
 };
 
-/** The cloud's part of the list: its orchestration chats, and what is still starting. */
-export type PhoneAgentsCloud = { orchestration: PhoneChat[]; starting: PhoneNewChat[]; blocked?: string; oldHost: boolean };
+/** The cloud's part of the list: its orchestration chats, what is still starting, and opening a kept copy. */
+export type PhoneAgentsCloud = { orchestration: PhoneChat[]; starting: PhoneNewChat[]; blocked?: string; oldHost: boolean; openKept?: (chatId: string) => void };
 
 export type PhoneProject = {
   id?: string;
@@ -412,13 +412,20 @@ export function PhoneAgentsScreen({
                     ) : null}
                   </View>
                   {worktree.chats.map((chat) => (
-                    <ChatRow
-                      key={chat.id}
-                      chat={chatUnderWorktreeLabel(chat, worktree.badge)}
-                      onOpen={() => onOpenChat(chat.id)}
-                      onArchive={worktree.readOnly ? undefined : () => onArchiveChat(chat.id)}
-                      {...(worktree.readOnly ? {} : answerHere(chat))}
-                    />
+                    <View key={chat.id}>
+                      <ChatRow
+                        chat={chatUnderWorktreeLabel(chat, worktree.badge)}
+                        onOpen={() => onOpenChat(chat.id)}
+                        onArchive={worktree.readOnly || chat.cloud ? undefined : () => onArchiveChat(chat.id)}
+                        {...(worktree.readOnly || chat.cloud ? {} : answerHere(chat))}
+                      />
+                      {/* The same chat's copy in the cloud, kept for a merge or rebase that stopped there. */}
+                      {chat.keptCopy && cloud?.openKept ? (
+                        <Pressable onPress={() => cloud.openKept?.(chat.id)} accessibilityRole="button" hitSlop={6}>
+                          <Text style={styles.link}>Finish in your cloud</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
                   ))}
                 </View>
               );

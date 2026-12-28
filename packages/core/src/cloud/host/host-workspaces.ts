@@ -95,6 +95,7 @@ export class HostWorkspaces {
     for (const e of host.journal.all()) applyWorkspaceEntry(this.rows, e);
     // Rows from before they carried their repo get it now: a device that has caught up hears only of new entries.
     for (const w of host.machines.all()) if (w.repo && w.state !== 'archived' && this.rows[w.workspaceId]?.repo !== w.repo) this.journalRow(w.workspaceId, { repo: w.repo, backfill: true });
+    for (const w of host.machines.all()) if (w.returned && w.state !== 'archived' && !this.rows[w.workspaceId]?.returned) this.journalRow(w.workspaceId, { returned: true, backfill: true }); // handed back before the journal said so
     host.workspace = {
       rows: () => withSealedText(this, mergedRows(this.rows, host.machines.all(), this.live, lostFirstMessages(host))),
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),

@@ -50,6 +50,8 @@ export type AttentionCause =
   | 'done_when'
   | 'turn'
   | 'review_requested'
+  /** It waits on the person in the cloud (`Thread.cloud`). */
+  | 'cloud'
   | 'running'
   | 'queued'
   | 'archived'
@@ -64,6 +66,8 @@ export type ChatAttention = {
   reason: string;
   /** When the chat entered this state (ISO). Sorts rows newest first. */
   at: string;
+  /** The cloud has this chat's work right now: surfaces mark the one agent "Cloud". */
+  cloud?: true;
 };
 
 export type AttentionThread = Pick<
@@ -80,6 +84,7 @@ export type AttentionThread = Pick<
   | 'prChecksFailed'
   | 'stop'
   | 'completionCheck'
+  | 'cloud'
 > & {
   messages?: Array<{ role: string; ts?: string; text?: string; origin?: string; parts?: MessagePart[] }>;
 };
@@ -215,6 +220,9 @@ export function unmetDoneWhen(
  * 2. `needs_input`: the person must answer (ask_user, plan approval, a
  *    permission prompt, an artifact/form decision). A `reported` wake is for
  *    the orchestrator, not the person, and does not count.
+ *    A question, script or update waiting in the cloud (`Thread.cloud`) is
+ *    `needs_input` too, and a turn running there is `working`: both come before
+ *    this Mac's own older error, which the cloud is past.
  * 3. `failed`: the agent stopped with an error (`status` error / broken),
  *    or its process died (`stopped` with a `crash` stop record). An
  *    intentional stop (`stop.kind` 'stop') is not a failure.
@@ -237,6 +245,10 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
   if (block && block.source !== 'reported') {
     return { attention: 'needs_input', cause: block.source, reason: attentionOneLine(block.reason), at: block.at };
   }
+
+  const cloud = thread.cloud;
+  if (cloud?.waits) return { attention: 'needs_input', cause: 'cloud', reason: attentionOneLine(cloud.reason ?? ''), at: cloud.at, ...(cloud.here ? {} : { cloud: true as const }) };
+  if (cloud?.working) return { attention: 'working', cause: 'running', reason: '', at: cloud.at, cloud: true };
 
   if (thread.status === 'error' || thread.status === 'broken') {
     return { attention: 'failed', cause: 'error', reason: failureReason(thread), at: thread.updatedAt };
