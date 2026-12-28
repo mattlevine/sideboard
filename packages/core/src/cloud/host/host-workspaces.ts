@@ -198,7 +198,7 @@ export class HostWorkspaces {
     const current = files();
     const envFiles = current && (current.files.length === 0 || plannedFiles > 0) ? current : undefined;
     host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names, withheld: now.withheld, envFiles: envFiles?.files.length ?? 0, launch: launchId });
-    return { env, released: names, mcpServers, ...(envFiles ? { envFiles } : {}), ...mirrorState(host).mirror.launchIdentity(row, req.harness) };
+    return { env, released: names, mcpServers, ...(envFiles ? { envFiles } : {}), ...mirrorState(host).mirror.launchIdentity(row, req) };
   }
 
   /** §7 eligibility for a snapshot or suspend: any taint anywhere, or anything unreadable, means no. */

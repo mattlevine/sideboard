@@ -72,7 +72,7 @@ class Changed extends Error {}
 
 export class MacMirror {
   private listHash = '';
-  /** Each offered project's git name and email, read again with the list's own beat. */
+  /** Each offered project's git name and email, by folder and repo, read again with the list's own beat. */
   private readonly identities = new Map<string, { identity: GitIdentity | null; at: number }>();
   /** What is mirrored and where its checkout is: what the cloud host could continue (F11). */
   private checkouts: MirroredWorkspace[] | null = null;
@@ -217,10 +217,12 @@ export class MacMirror {
       this.noteMissing(host ? this.opts.source.threads() : [], () => COPYING_OFF);
       this.checkouts = [];
       this.files.forget();
+      this.identities.clear();
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
     }
     if (settings.off) {
+      this.identities.clear();
       this.noteMissing(this.opts.source.threads(), () => COPYING_OFF);
       this.checkouts = [];
       this.check = () => {};
@@ -327,21 +329,26 @@ export class MacMirror {
   /** C11: the projects a new cloud chat can be started in. */
   private async offer(repoPaths: string[]): Promise<MirrorProject[]> {
     const out: MirrorProject[] = [];
+    const offered = new Set<string>();
     for (const path of repoPaths) {
       const repo = this.opts.source.repoSlug?.(path);
       if (!repo) continue;
-      const identity = await this.identity(path);
+      // With the repo: another one in the same folder may commit as someone else.
+      const key = `${path}\n${repo}`;
+      offered.add(key);
+      const identity = await this.identity(key, path);
       out.push({ id: listProjectId(path), name: listProjectName(path), repo, ...(identity && Object.keys(identity).length ? { identity } : {}) });
     }
+    for (const key of this.identities.keys()) if (!offered.has(key)) this.identities.delete(key);
     return out;
   }
 
   /** A config that cannot be read keeps the last answer: it is not the same as none set. */
-  private async identity(path: string): Promise<GitIdentity | null> {
-    const held = this.identities.get(path);
+  private async identity(key: string, path: string): Promise<GitIdentity | null> {
+    const held = this.identities.get(key);
     if (held && this.now() - held.at < LIST_EVERY_MS) return held.identity;
     const identity = (await this.opts.source.gitIdentity?.(path)) ?? held?.identity ?? null;
-    this.identities.set(path, { identity, at: this.now() });
+    this.identities.set(key, { identity, at: this.now() });
     return identity;
   }
 

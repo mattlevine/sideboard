@@ -136,9 +136,9 @@ export class HostMirror {
     return gitIdentity(held?.identity);
   }
 
-  /** For the clone, which runs on the `setup` launch (clone-checkout.ts). In no audit line. */
-  launchIdentity(row: { project: string; repo: string; kind?: unknown }, harness: string): { gitIdentity?: GitIdentity } {
-    return harness === 'setup' && !row.kind ? { gitIdentity: this.identityFor(row) } : {};
+  /** For the clone alone (clone-checkout.ts), not for setup run again. In no audit line. */
+  launchIdentity(row: { project: string; repo: string; kind?: unknown }, req: { harness: string; clone?: unknown }): { gitIdentity?: GitIdentity } {
+    return req.harness === 'setup' && req.clone === true && !row.kind ? { gitIdentity: this.identityFor(row) } : {};
   }
 
   /** Delete every chat, workspace and project not named: its files, and its row in the list held. */

@@ -7,9 +7,9 @@ import '../styles/cloud-assistants.css';
 export const MIRROR_NOTICE =
   'Your open chats are copied to your cloud host, so your phone can read them while this Mac is off and your cloud can continue a turn when this Mac sleeps: messages, tool output and agent session files. ' +
   'While a turn runs, that workspace’s changed files and unpushed commits are copied too. ' +
-  'So is the git name and email you commit with in each of those projects, so commits made in your cloud are yours. ' +
   'They can quote your code and anything a command printed, including secrets; only GitHub, Fly and Sprites tokens are starred out. ' +
   'The env files of those workspaces are copied too (.env files and what the workspace copies), with their secrets; GitHub, Fly and Sprites tokens, VPN configs and private keys are left out. ' +
+  'For every copied project, even one with no chats, the git name and email you commit with there are copied, so commits made in your cloud are yours. ' +
   'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +
   'Archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
 

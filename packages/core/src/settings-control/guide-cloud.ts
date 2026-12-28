@@ -71,7 +71,7 @@ export function cloudGuide(bundled: string | null): SetupGuide {
         title: 'Copy chats to the cloud',
         how: [
           'Once the host is approved, offer this: their phone can then read this Mac’s chats with the Mac off, and the cloud can continue a turn when the Mac sleeps.',
-          'Say what goes: messages, tool output, session files, changed files and env files, secrets included, and the git name and email they commit with. A project set to Keep on this Mac (Settings → Cloud) is never sent.',
+          'Say what goes: messages, tool output, session files, changed files and env files, secrets included; and, for every copied project (even one with no chats), the git name and email they commit with there. A project set to Keep on this Mac (Settings → Cloud) is never sent.',
           'When the person says yes, call set_setting with cloud.copyChats true; they confirm on the card. false stops it and deletes the copy.',
           'They can also do it themselves: Needs you asks "Your cloud can’t take over yet" → Start copying (also Settings → Cloud → Your chats in your cloud).',
         ].join('\n'),

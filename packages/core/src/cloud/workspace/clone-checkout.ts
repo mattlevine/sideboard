@@ -59,7 +59,7 @@ export async function cloneCheckout(deps: CloneDeps): Promise<'cloned' | 'failed
   let launchId: string | null = null;
   let outcome: 'cloned' | 'failed' = 'failed';
   try {
-    const launch = await fetchLaunchEnv(deps.target, deps.machineToken, { workspaceId: boot.workspaceId, chatId: 'setup', harness: 'setup' });
+    const launch = await fetchLaunchEnv(deps.target, deps.machineToken, { workspaceId: boot.workspaceId, chatId: 'setup', harness: 'setup', clone: true });
     launchId = launch.launchId;
     const proc = deps.spawner.spawn({
       // A takeover's branch may not be on GitHub yet: the default one, and the handoff moves to it.

@@ -259,7 +259,7 @@ export const LEASE_RENEW_MS = 60_000;
 
 // ── Launch env (POST /v1/launch-env) ────────────────────────────────────────
 
-export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string };
+export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true };
 export type LaunchEnvResponse = {
   launchId: string;
   env: Record<string, string>;
@@ -282,7 +282,7 @@ export type LaunchEnvResponse = {
    * the Mac has none.
    */
   envFiles?: EnvDelivery;
-  /** A `setup` launch: what the Mac commits with in this project (git-identity.ts), written by the clone. */
+  /** A `clone` request: what the Mac commits with in this project (git-identity.ts), written by the clone. */
   gitIdentity?: GitIdentity;
 };
 

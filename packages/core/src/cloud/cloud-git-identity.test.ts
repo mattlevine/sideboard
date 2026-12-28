@@ -6,8 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { createAsked } from './host/orchestration.js';
 import { listProjectId } from './list-ids.js';
+import type { MirrorProject } from './mirror-wire.js';
+import { MacMirror } from './mac-mirror.js';
 import { macMirrorSource } from './mac-mirror-wiring.js';
-import { setKeptOnThisMac } from './mac-mirror-settings.js';
+import { setKeptOnThisMac, startMirroring } from './mac-mirror-settings.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { diskBytes, mirrorMac } from './testing/mirror-mac.js';
@@ -90,6 +92,16 @@ describe('a new cloud workspace’s git identity', { timeout: 120_000 }, () => {
     expect(cloudCommit(await t.create('from-the-mac', 'mac'))).toBe(want);
     expect(cloudCommit(await t.create('from-the-phone', 'phone'))).toBe(want);
 
+    // Only the clone asks: setup, run again on the same checkout, is handed none.
+    const row = stack.host.machines.all()[0]!;
+    const machine = { machineId: row.machineId, workspaceId: row.workspaceId, project: row.project, address: row.address ?? null };
+    const launch = async (id: string, extra: { clone?: true }) => {
+      const out = await t.pool.workspaces.releaseLaunchEnv(machine, { workspaceId: row.workspaceId, chatId: 'setup', harness: 'setup', ...extra }, id);
+      return 'refused' in out ? out.refused : out.gitIdentity;
+    };
+    expect(await launch('L_setup', {})).toBeUndefined();
+    expect(await launch('L_clone', { clone: true })).toEqual({ name: 'Mac Person', email: 'work@example.invalid' });
+
     // Held encrypted, in no log, and not handed to a device that reads the list.
     expect(JSON.stringify(stack.host.store.audit())).not.toContain('@example.invalid');
     expect(diskBytes(stack.host.store.dir).includes('@example.invalid')).toBe(false);
@@ -123,5 +135,65 @@ describe('a new cloud workspace’s git identity', { timeout: 120_000 }, () => {
     expect(held()).toEqual({});
     const volume = await t.create('kept', 'mac');
     expect(() => cloudCommit(volume)).toThrow(/auto-detection is disabled/);
+  });
+});
+
+describe('the identity the Mac sends with a project', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  });
+
+  it('is never one read for another repo in the folder, or from before the project left the list', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mirror-identity-')));
+    dirs.push(dir);
+    writeFileSync(join(dir, 'gitconfig'), '');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(dir, 'gitconfig'));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    const folder = join(dir, 'app');
+    mkdirSync(folder);
+    git(folder, 'init', '-q');
+    const commitsAs = (email: string) => git(folder, 'config', 'user.email', email);
+    git(folder, 'config', 'user.name', 'Mac Person');
+
+    let slug = 'owner/first';
+    let listed = true;
+    let clock = 0;
+    let sent: MirrorProject[] = [];
+    const mirror = new MacMirror({
+      dir: () => dir,
+      host: () => 'host-1',
+      now: () => clock,
+      send: async (command) => void (command.cmd === 'directory' && (sent = command.projects ?? [])),
+      source: {
+        threads: () => [],
+        projects: () => (listed ? [folder] : []),
+        projectName: () => 'app',
+        repoSlug: () => slug,
+        gitIdentity: macMirrorSource(() => null, () => dir).gitIdentity,
+        reachable: async (repos) => new Set(repos),
+        configHome: () => dir,
+      },
+    });
+    startMirroring(dir, 'host-1');
+    const pass = async () => {
+      clock += 5_000;
+      await mirror.pass();
+      expect(mirror.status().error).toBeNull();
+      return sent.map((p) => [p.repo, p.identity?.email]);
+    };
+
+    commitsAs('first@example.invalid');
+    expect(await pass()).toEqual([['owner/first', 'first@example.invalid']]);
+    slug = 'owner/second';
+    commitsAs('second@example.invalid');
+    expect(await pass()).toEqual([['owner/second', 'second@example.invalid']]);
+
+    listed = false;
+    expect(await pass()).toEqual([]);
+    listed = true;
+    commitsAs('third@example.invalid');
+    expect(await pass()).toEqual([['owner/second', 'third@example.invalid']]);
   });
 });
