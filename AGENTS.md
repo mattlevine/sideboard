@@ -16,7 +16,7 @@ Read [docs/system/README.md](docs/system/README.md) before changing code. Then o
 - [docs/system/self-hosted-cloud.md](docs/system/self-hosted-cloud.md) — self-hosted cloud workspaces (approved 2026-12-14): the stack, threat model, decisions, and security checklist per slice
 - [docs/system/slack-marketplace.md](docs/system/slack-marketplace.md) — legacy notes. The remote is the phone app, not Slack
 
-Tests must never reach the person's real store. `npx vitest run` is safe from the repo root or any folder, because every project loads `packages/core/src/test-setup.ts` (a throwaway `HOME`) and the store refuses a non-temp folder under a test runner. Keep both: a new package with tests joins `projects` in the root `vitest.config.ts`, and `node scripts/check-test-isolation.mjs` must pass ([docs/system/safety.md](docs/system/safety.md#tests-never-touch-the-real-store)).
+Tests must never reach the person's real store. `npx vitest run` is safe from the repo root or any folder, because every project loads `packages/core/src/test-setup.ts` (a throwaway `HOME`) and the store refuses a non-temp folder under a test runner. A test that writes or deletes under `homedir()` wraps that path in `guardStoreDir`, since only setup protects other tools' files there. Keep both layers: a new package with tests joins `projects` in the root `vitest.config.ts`, and `node scripts/check-test-isolation.mjs` must pass ([docs/system/safety.md](docs/system/safety.md#tests-never-touch-the-real-store)).
 
 When you make an architecture decision (where something lives, how a host is split, a deploy path, a safety rail), write it into `docs/system/` in the same change — not only in chat or a code comment.
 

@@ -9,8 +9,8 @@ import { realpathSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
-const runnerEnv = (): boolean =>
-  Boolean(process.env.VITEST || process.env.NODE_TEST_CONTEXT || process.env.JEST_WORKER_ID);
+// Not JEST_WORKER_ID: nothing here runs Jest, and tools that are not test runners set it through jest-worker.
+const runnerEnv = (): boolean => Boolean(process.env.VITEST || process.env.NODE_TEST_CONTEXT);
 
 // Read once at load too, so a test that clears the runner's variables stays guarded.
 const loadedUnderTestRunner = runnerEnv();
@@ -51,8 +51,10 @@ function accountStoreDirs(): string[] {
 }
 
 /**
- * Returns `dir`, a folder Sideboard is about to read or write. Throws instead
- * under a test runner when it is not a temp folder. Call it before touching it.
+ * Returns `dir`, a path about to be read or written. Throws instead under a test
+ * runner when it is not in the temp folder. Call it before touching it: in the
+ * store's own folders, and in a test that writes or deletes under `homedir()`
+ * (another tool's config there, like `~/.gitconfig`, has no other guard).
  */
 export function guardStoreDir(dir: string): string {
   if (!loadedUnderTestRunner && !runnerEnv()) return dir;
@@ -61,7 +63,7 @@ export function guardStoreDir(dir: string): string {
     return dir;
   }
   throw new Error(
-    `Refusing to use ${dir} under a test runner: tests may only use a store inside ${tmpdir()}. ` +
+    `Refusing to use ${dir} under a test runner: tests may only use paths inside ${tmpdir()}. ` +
       'This run skipped test isolation. Run tests with `pnpm test` or `npx vitest run` from this repo, ' +
       'so packages/core/src/test-setup.ts loads.',
   );

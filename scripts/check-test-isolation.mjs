@@ -11,6 +11,9 @@
  *     with no config does not load test setup;
  *   - `--pool=threads` (homedir() would not follow HOME) is not stopped;
  *   - a run that skips test setup is not refused by the store itself;
+ *   - a test file that writes or deletes under `homedir()`, run without test
+ *     setup and with a temp store so the store guard does not stop it first,
+ *     removes or changes anything already in the stand-in home;
  *   - a tracked test file is in no project of the root vitest.config.ts, or a
  *     project has no test-isolation.test.ts.
  *
@@ -37,9 +40,35 @@ for (const dir of [temp, join(liveStore, 'threads'), join(home, '.local', 'share
 }
 writeFileSync(join(liveStore, 'settings.json'), '{"defaults":{"notes":"seeded"}}\n');
 writeFileSync(join(liveStore, 'threads', 'seeded-thread.json'), '{"id":"seeded-thread"}\n');
+// Other tools' files that live under home, which only test setup and per-test guards protect.
+const others = [
+  '.gitconfig',
+  '.config/gh/hosts.yml',
+  '.config/gh/config.yml',
+  '.claude.json',
+  '.claude/settings.json',
+  '.codex/config.toml',
+  '.cursor/mcp.json',
+  '.brightsy/config.json',
+  '.local/share/claude/versions/2.1.300',
+  '.ssh/config',
+  '.zshrc',
+];
+for (const file of others) {
+  mkdirSync(dirname(join(home, file)), { recursive: true });
+  writeFileSync(join(home, file), 'seeded\n');
+}
 
+// Nothing of the caller's reaches these runs: a real token or config dir would be used for real.
+const inherited = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([name]) =>
+      !/^(SIDEBOARD|XDG)_|(^|_)(API_?KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS?)(_|$)/i.test(name) &&
+      !['APPDATA', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GH_CONFIG_DIR', 'GIT_CONFIG_GLOBAL', 'NODE_EXTRA_CA_CERTS', 'VITEST', 'NODE_TEST_CONTEXT'].includes(name),
+  ),
+);
 const env = {
-  ...process.env,
+  ...inherited,
   HOME: home,
   USERPROFILE: home,
   TMPDIR: temp,
@@ -51,9 +80,6 @@ const env = {
   SIDEBOARD_GIT_AUTH_DIR: join(home, '.sideboard-git-auth'),
   ISOLATION_STAND_IN_HOME: home,
 };
-for (const name of Object.keys(env)) {
-  if (name.startsWith('XDG_') || ['APPDATA', 'VITEST', 'NODE_TEST_CONTEXT'].includes(name)) delete env[name];
-}
 
 function snapshot() {
   const out = new Map();
@@ -87,8 +113,14 @@ function changes() {
   return changed;
 }
 
-function start(cwd, args) {
-  const run = spawnSync(process.execPath, [vitest, ...args], { cwd: join(repo, cwd), env, encoding: 'utf8' });
+function start(cwd, args, extra = {}) {
+  const run = spawnSync(process.execPath, [vitest, ...args], {
+    cwd: join(repo, cwd),
+    // NODE_PATH as vitest's bin shim sets it: some tests resolve tsx from the hoisted folder.
+    env: { ...env, NODE_PATH: join(repo, 'node_modules', '.pnpm', 'node_modules'), ...extra },
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+  });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 }
 
@@ -161,6 +193,35 @@ scenario(
   ['run', '--config', 'scripts/test-isolation/unisolated.config.mjs'],
   passes(['scripts/test-isolation/unisolated.probe.mjs']),
 );
+
+// Tests that write or delete under home, without setup. The store variables point at temp folders, the
+// case where the store guard does not stop a test first and each test's own guard has to.
+// Left out: its env.HOME is the stand-in cloud agent's, which the pool stack points at a temp folder,
+// and without setup its cloud turns time out for about nine minutes.
+const skipped = new Set(['packages/core/src/cloud/born-return.test.ts']);
+const touchesHome = tracked.filter(
+  (file) => !probes.includes(file) && !skipped.has(file) && /homedir\(\)|env\.HOME\b/.test(readFileSync(join(repo, file), 'utf8')),
+);
+const tempStores = Object.fromEntries(
+  ['APP_DATA', 'CLOUD_DIR', 'MIRROR_DIR', 'GIT_AUTH_DIR'].map((name) => [`SIDEBOARD_${name}`, join(temp, name.toLowerCase())]),
+);
+const bareRun = start(
+  '.',
+  ['run', '--config', 'scripts/test-isolation/no-setup.config.ts', '--testTimeout=20000', '--hookTimeout=20000', ...touchesHome],
+  tempStores,
+);
+const after = snapshot();
+// Additions are allowed here: git, gh and npm, run by these tests, leave logs and caches under HOME.
+const damaged = [...before].filter(([path, hash]) => after.get(path) !== hash).map(([path]) => path);
+if (damaged.length > 0) {
+  failures.push(
+    `Without test setup, a test removed or changed these in the stand-in home (guard the path with guardStoreDir):\n  ${damaged.join('\n  ')}`,
+  );
+}
+if (!bareRun.output.includes('Refusing to use')) {
+  failures.push(`The run of home-touching tests without setup never refused:\n${bareRun.output.slice(-3000)}`);
+}
+console.log(`${damaged.length > 0 ? 'FAIL' : 'ok  '} ${touchesHome.length} test files that touch homedir(), without setup`);
 
 rmSync(sandbox, { recursive: true, force: true });
 
