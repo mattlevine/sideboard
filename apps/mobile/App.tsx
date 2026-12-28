@@ -211,7 +211,7 @@ export default function App() {
   const [rightHeader, setRightHeader] = useState<PhoneRightHeader | null | false>(null);
   const openDocs = usePhoneOpenDocs();
 
-  const one = usePhoneOneList({ projects, desktops, activeId, relayUrl: relay.url }); // the list, with the Mac on or off (C9)
+  const one = usePhoneOneList({ projects, desktops, activeId, relayUrl: relay.url, onMoved: openChat }); // the list, with the Mac on or off (C9)
   const tagChoices = useMemo(() => phoneTagChoices(one.projects, tagFilters), [one.projects, tagFilters]);
   const visibleOrchestration = useMemo(
     () => filterPhoneOrchestration(orchestration, sidebarQuery),

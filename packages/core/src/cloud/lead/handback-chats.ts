@@ -33,11 +33,6 @@ export type ReturnedChatsInput = {
   since: number | null;
   /** Created in the cloud for this Mac (§25.3): what is here is a copy of the cloud's, not a history of its own. */
   born?: boolean;
-  /**
-   * An orchestration chat: its folder is shared with every other one, so a chat this Mac has no record of is not
-   * made as a copy of a neighbour.
-   */
-  chatOnly?: boolean;
   /** A folder for session copies that lost. */
   asideDir: string;
   configHome: (thread: Thread) => string;
@@ -114,7 +109,9 @@ async function takeSession(input: ReturnedChatsInput, thread: Thread, session: H
 function chatFor(input: ReturnedChatsInput, chat: HandoffChat): Thread | null {
   const prior = readThread(chat.chatId);
   if (prior) return prior;
-  if (input.chatOnly) return null;
+  // Of a workspace created in the cloud, each chat was taken on here as it appeared (`bornWaits`): one that is
+  // not here was archived there, or deleted here, and is not made again.
+  if (input.born) return null;
   const sibling = chatsIn(listThreads(), input.path)[0];
   if (!sibling || !/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId)) return null;
   const { title, sourceType, sourceRef, branchName, worktreePath, repoPath, agent, autonomy } = { ...sibling, title: chat.title.slice(0, 200) };

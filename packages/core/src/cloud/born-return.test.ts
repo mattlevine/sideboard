@@ -9,8 +9,9 @@ import { claudeProjectDirName } from '../mirror/session-files.js';
 import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import { CLOUD_HEADING_PREFIX, CLOUD_TEXT_PREFIX, pendingInjectedNotices } from '../threads/injected-notices.js';
+import { phoneCloudWorkspaces } from '../../../../apps/mobile/phone-cloud-view.ts';
 import { bornReturns, releaseBornChats } from './born-return.js';
-import { createCloudWorkspace, resumeSession, type CloudWorkspaceSpec } from './client/client-flows.js';
+import { createCloudWorkspace, resumeSession, workspaceOp, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { newOpId } from './client/client-outbox.js';
 import { cloudLink, linkCloudChat } from './cloud-led.js';
 import { localAdoptDeps, type AdoptDeps } from './cloud-led-adopt.js';
@@ -18,6 +19,8 @@ import { macCloudLed } from './cloud-led-mac.js';
 import { leadOf } from './host/host-lead-wiring.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { hashName } from './host/host-mirror-store.js';
+import { queueReturned } from './lead/handback-chats.js';
+import { readReturns, writeReturn } from './lead/handback-record.js';
 import { MacHandback } from './lead/mac-handback.js';
 import { handbackRequest } from './lead/mac-lead-wiring.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -35,6 +38,12 @@ import { DirectSpawner } from './workspace/workspace-host.js';
  */
 
 vi.mock('../detect/detect.js', async (actual) => ({ ...(await actual<typeof import('../detect/detect.js')>()), requireAgent: vi.fn(async () => ({ kind: 'claude', installed: true, authenticated: true })) }));
+
+// The real one, so a test can stop a return part-way through.
+vi.mock('./lead/handback-chats.js', async (actual) => {
+  const real = await actual<typeof import('./lead/handback-chats.js')>();
+  return { ...real, queueReturned: vi.fn(real.queueReturned) };
+});
 
 const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const tsx = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
@@ -63,6 +72,8 @@ fs.appendFileSync(path.join(dir, '${SESSION}.jsonl'), JSON.stringify({ type: 'us
 say({ type: 'assistant', message: { content: [{ type: 'text', text: 'Done in the cloud.' }] } });
 say({ type: 'result', subtype: 'success', result: 'Done in the cloud.', session_id: '${SESSION}' });
 `;
+
+const ORCHESTRATION: Partial<CloudWorkspaceSpec> = { kind: 'orchestration', project: '', repo: '', branch: '', title: 'Plan it' };
 
 const spec = (extra: Partial<CloudWorkspaceSpec> = {}): CloudWorkspaceSpec => ({ project: 'app', repo: 'owner/repo', branch: 'main', title: 'Build it', harness: 'claude', askedBy: 'person', ...extra });
 
@@ -156,9 +167,23 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     return { chatId, workspaceId };
   }
 
-  /** The Mac's cloud passes, with the return wired as mac-mirror-wiring.ts does it. */
-  function macBack(t: Setup, adopt: AdoptDeps = t.adopt) {
+  /** Another chat in a cloud workspace, from the phone; resolves once its turn ran. */
+  async function addChat(t: Setup, workspaceId: string, text: string) {
+    const chatId = newOpId();
+    const sent = await workspaceOp(t.phone, workspaceId, 'send', { chatId, text, title: text, askedBy: 'person' }, { opId: newOpId() });
+    expect(sent.view).toBe('applied');
+    await eventually(() => t.pool.hostFor(workspaceId)?.store.chat(chatId)?.turns.at(-1)?.state === 'done', 'the other cloud turn');
+    return chatId;
+  }
+
+  /**
+   * The Mac's cloud passes, with the return wired as mac-mirror-wiring.ts does it. `wait`: the Mac is
+   * never heard long enough to take anything back. `before`: runs between the decision and the fetch, once.
+   */
+  function macBack(t: Setup, adopt: AdoptDeps = t.adopt, { wait = false, before }: { wait?: boolean; before?: () => Promise<unknown> } = {}) {
     const offered: string[] = [];
+    let offering = Promise.resolve();
+    let first = before;
     const released = vi.fn();
     const back = new MacHandback({
       returned: (ids) => t.env.mirror.resend(ids),
@@ -170,7 +195,13 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
       changed: () => undefined,
       released,
     });
-    const returns = bornReturns({ offer: (job) => (offered.push(job.workspaceId), back.offer(job)), returnAfterMs: 0 });
+    const offer = (job: Parameters<MacHandback['offer']>[0]) => {
+      offered.push(job.workspaceId);
+      const hook = first;
+      first = undefined;
+      return (offering = (async () => (await hook?.(), await back.offer(job)))());
+    };
+    const returns = bornReturns({ offer, recover: () => back.recover(), returnAfterMs: wait ? 3_600_000 : 0 });
     const led = macCloudLed({ client: () => t.mac, adopt, returns });
     closers.push(() => led.stop());
     const pass = async () => {
@@ -178,7 +209,7 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
       await t.mac.catchUp();
       await led.pass();
     };
-    return { back, led, pass, offered, released };
+    return { back, led, pass, offered, released, settled: () => offering };
   }
 
   const row = (workspaceId: string) => stack!.host.machines.byWorkspace(workspaceId)!;
@@ -251,7 +282,7 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
   it('brings an orchestration chat over with its session, to run here, and labels what was read there', async () => {
     const t = await setup();
     lidShut(t);
-    const { chatId, workspaceId } = await createFrom(t, { kind: 'orchestration', project: '', repo: '', branch: '', title: 'Plan it' });
+    const { chatId, workspaceId } = await createFrom(t, ORCHESTRATION);
     expect(row(workspaceId)).toMatchObject({ kind: 'orchestration', forMac: true });
 
     const m = macBack(t, { ...t.adopt, orchestration: localAdoptDeps.orchestration! });
@@ -299,6 +330,125 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     // Done again after a crash, it adds nothing.
     releaseBornChats('ws_1');
     expect(readThread(thread.id)!.queue).toEqual(['one more']);
+  });
+
+  const local = (chatId: string) => readThread(chatId) !== null && cloudLink(chatId) === null;
+  const said = (chatId: string) => readThread(chatId)!.messages.map((msg) => msg.text);
+
+  it('takes on a chat added after the first was, and brings both back', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    const idle = macBack(t, t.adopt, { wait: true });
+    await eventually(async () => (await idle.pass(), cloudLink(chatId) !== null), 'the first chat');
+
+    const second = await addChat(t, workspaceId, 'and this');
+    await eventually(async () => (await idle.pass(), cloudLink(second) !== null), 'the second chat');
+
+    const m = macBack(t);
+    await eventually(async () => (await m.pass(), local(chatId) && local(second)), 'the return');
+    expect(readThread(second)!.worktreePath).toBe(readThread(chatId)!.worktreePath);
+    expect(said(second)).toContain('and this');
+    expect(listThreads()).toHaveLength(2);
+  });
+
+  it('takes nothing while the package holds a chat this Mac has not taken on yet', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    let second = '';
+    // Made after the Mac decided to take the work, and finished before the cloud packed it.
+    const m = macBack(t, t.adopt, { before: async () => (second = await addChat(t, workspaceId, 'just now')) });
+    await eventually(async () => (await m.pass(), m.offered.length > 0), 'the first try');
+    await m.settled();
+    expect(row(workspaceId).returned).toBeUndefined();
+    expect(cloudLink(chatId)).not.toBeNull();
+    expect(listThreads()).toHaveLength(1);
+
+    // Tried again (a new pass counter stands in for the minute's wait).
+    const again = macBack(t);
+    await eventually(async () => (await again.pass(), local(chatId) && local(second)), 'the return');
+    expect(said(second)).toContain('just now');
+    expect(row(workspaceId).returned).toEqual(expect.any(Number));
+  });
+
+  it('brings over every orchestration chat, one added late too, and the phone stops listing the cloud copy', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t, ORCHESTRATION);
+    const adopt = { ...t.adopt, orchestration: localAdoptDeps.orchestration! };
+    const idle = macBack(t, adopt, { wait: true });
+    await eventually(async () => (await idle.pass(), cloudLink(chatId) !== null), 'the first chat');
+    const second = await addChat(t, workspaceId, 'and this');
+
+    let third = '';
+    const m = macBack(t, adopt, { before: async () => (third = await addChat(t, workspaceId, 'just now')) });
+    await eventually(async () => (await m.pass(), m.offered.length > 0), 'the first try');
+    await m.settled();
+    expect(row(workspaceId).returned).toBeUndefined();
+
+    const again = macBack(t, adopt);
+    await eventually(async () => (await again.pass(), local(chatId) && local(second) && local(third)), 'the return');
+    for (const id of [chatId, second, third]) expect(said(id).at(-1)).toContain(CLOUD_TEXT_PREFIX);
+    await resumeSession(t.phone);
+    await t.phone.catchUp();
+    expect(phoneCloudWorkspaces(t.phone.state.rows ?? {}).map((w) => w.id)).not.toContain(workspaceId);
+  });
+
+  it.each([
+    ['a workspace chat', {}, CLOUD_HEADING_PREFIX],
+    ['an orchestration chat', ORCHESTRATION, CLOUD_TEXT_PREFIX],
+  ])('keeps the returned record of %s when a transcript page read before the return arrives after it', async (_kind, extra, label) => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t, extra);
+    const adopt = { ...t.adopt, orchestration: localAdoptDeps.orchestration! };
+    const idle = macBack(t, adopt, { wait: true });
+    await eventually(async () => (await idle.pass(), (readThread(chatId)?.messages.length ?? 0) > 0), 'the transcript');
+
+    const request = t.mac.request.bind(t.mac);
+    let asked = false;
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    vi.spyOn(t.mac, 'request').mockImplementation(async (...args: Parameters<typeof request>) => {
+      const got = await request(...args);
+      if ((args[0] as { type?: string }).type === 'workspace-page') await ((asked = true), held);
+      return got;
+    });
+    // A fresh view of what was read, so this pass reads the page again.
+    const late = macBack(t, adopt, { wait: true });
+    const passing = late.pass();
+    await eventually(() => asked, 'the page read');
+    releaseBornChats(workspaceId);
+    const returned = readThread(chatId)!.messages;
+    expect(returned.some((msg) => msg.text.startsWith(label))).toBe(true);
+    answer();
+    await passing;
+    expect(readThread(chatId)!.messages).toEqual(returned);
+  });
+
+  it('finishes a return the app quit in the middle of, though no chat is linked any more', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId } = await createFrom(t);
+    vi.mocked(queueReturned).mockImplementationOnce(() => {
+      throw new Error('the app quit here');
+    });
+    const m = macBack(t);
+    await eventually(async () => (await m.pass(), m.offered.length > 0), 'the return');
+    await m.settled();
+    expect(cloudLink(chatId)).toBeNull();
+    const [key, record] = Object.entries(readReturns(t.env.settingsDir))[0]!;
+    expect(record.accepted).toBe(true);
+    // As one that came back with a message still waiting in the cloud.
+    writeReturn(t.env.settingsDir, key, { ...record, queued: [{ chatId, texts: ['waiting there'] }] });
+
+    const restarted = macBack(t);
+    await restarted.pass();
+    await eventually(() => Object.keys(readReturns(t.env.settingsDir)).length === 0, 'the record finished');
+    expect(readThread(chatId)!.queue).toEqual(['waiting there']);
+    expect(Object.values(restarted.back.cards())[0]).toMatchObject({ env: ['.env.local'] });
+    expect(restarted.released).toHaveBeenCalled();
   });
 
   it('marks only what a person asked another device for while the Mac was off', async () => {

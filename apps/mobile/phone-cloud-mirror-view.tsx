@@ -44,7 +44,9 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
   const macRow = chat.kind === 'mac' ? view.mirror.rows.find((r) => r.chats.some((c) => c.chatId === chat.chatId)) : undefined;
   const entry = macRow?.chats.find((c) => c.chatId === chat.chatId);
   const place = chat.kind === 'cloud' ? view.places[chat.workspaceId] : undefined;
-  const listed = chat.kind === 'mac' ? entry !== undefined : (place?.chatIds.includes(chat.chatId) ?? false);
+  /** Went back to the Mac while open, with no copy in the cloud: the sheet stays, and a message waits for the Mac. */
+  const onMac = chat.kind === 'mac' && chat.moved === true && entry === undefined;
+  const listed = chat.kind === 'mac' ? chat.moved === true || entry !== undefined : (place?.chatIds.includes(chat.chatId) ?? false);
   const moved = entry?.updatedAt ?? place?.chats?.find((c) => c.id === chat.chatId)?.updatedAt;
 
   const read = useCallback(async () => {
@@ -56,14 +58,14 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose }:
       // A Mac chat gone from the cloud leaves nothing of it on screen.
       setShown((now) => (next ? withNewestPage(now, next) : chat.kind === 'mac' ? null : now));
       setSaved(false);
-      setNote(next ? '' : chat.kind === 'mac' ? 'This chat is no longer in your cloud.' : 'No saved copy yet. It shows once a turn ends.');
+      setNote(next ? '' : onMac ? 'This chat is on your Mac now. Connect to your Mac to read it. A message sent here waits for it.' : chat.kind === 'mac' ? 'This chat is no longer in your cloud.' : 'No saved copy yet. It shows once a turn ends.');
     } catch {
       if (!open.current) return;
       setSaved(true);
       setNote('Your cloud host is not reachable.');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.chatId, chat.kind, relayUrl, tokens]);
+  }, [chat.chatId, chat.kind, onMac, relayUrl, tokens]);
 
   // The other side leads now: its pages are numbered its own way, so what was read starts over.
   useEffect(() => {

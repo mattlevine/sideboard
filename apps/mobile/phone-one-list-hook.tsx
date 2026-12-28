@@ -11,11 +11,13 @@ import { isMirrorSource, listedChatIds, mergePhoneList, phoneAdd, phoneCloudOrch
  * the merge with the cloud host's view, and a chat opened from the cloud (C10). On no
  * cloud host the Mac's projects pass through unchanged.
  */
-export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
+export function usePhoneOneList({ projects, desktops, activeId, relayUrl, onMoved }: {
   projects: PhoneProject[];
   desktops: { deviceId: string; deviceLabel: string; online: boolean | null; sessionToken: string }[];
   activeId: string | null;
   relayUrl: string;
+  /** A chat open on a cloud copy is now the connected Mac's own: open its live view. */
+  onMoved: (chatId: string) => void;
 }) {
   const [view, setView] = useState(phoneCloudView);
   /** Where `projects` came from. Cleared when that Mac goes off: its live list is over. */
@@ -47,6 +49,13 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
   }, [host, connected, from, projects, view.mirror.rows]);
 
   const shown = open && phoneLeadRef(open, view);
+  const handOver = shown?.kind === 'mac' && shown.moved && connected ? shown.chatId : null;
+  useEffect(() => {
+    if (!handOver) return;
+    setOpen(null);
+    onMoved(handOver);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handOver]);
   const offline = host !== null && !connected;
   const orchestration = host ? phoneCloudOrchestration({ connected: view.connected, notSent: view.mirror.notSent, cloud: view.workspaces, places: view.places }) : [];
 
@@ -77,7 +86,7 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
       if (chat) setOpen(cloud ? { kind: 'cloud', workspaceId: cloud, chatId, title: chat.title } : { kind: 'mac', chatId, title: chat.title });
       return chat !== undefined;
     },
-    modal: shown ? (
+    modal: shown && !handOver ? (
       <PhoneCloudChat key={shown.chatId} chat={shown} relayUrl={relayUrl} sessionTokens={desktops.map((d) => d.sessionToken)} view={view} onClose={() => setOpen(null)} />
     ) : null,
   };

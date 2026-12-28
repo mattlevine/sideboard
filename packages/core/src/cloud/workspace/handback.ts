@@ -125,8 +125,9 @@ export class Handback {
       ...(answer.env?.length ? { env: answer.env } : {}),
       ...(answer.envError ? { envError: answer.envError.slice(0, 200) } : {}),
       chats: chats.map((c) => {
-        const last = this.deps.store.chat(c.chatId)?.turns.at(-1)?.state;
-        return { chatId: c.chatId, title: c.title, record: c.record, queued: c.queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
+        const chat = this.deps.store.chat(c.chatId);
+        const last = chat?.turns.at(-1)?.state;
+        return { ...(chat?.state === 'archived' ? { archived: true as const } : {}), chatId: c.chatId, title: c.title, record: c.record, queued: c.queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
       }),
     };
   }

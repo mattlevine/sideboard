@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FAKE_SETUP_TOKEN } from '../mirror/testing/fake-model-server.js';
 import { lockCloud, resumeSession, revokeSecret, workspaceOp } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -71,6 +71,12 @@ describe('cloud Claude runs on the subscription sign-in', { timeout: 30_000 }, (
     await mac.catchUp();
     return openSignInAsks(mac);
   };
+
+  it('a host too old to take a sign-in is to be upgraded, not deployed', async () => {
+    const mac = await start();
+    vi.spyOn(mac, 'request').mockResolvedValue({ type: 'op-result', state: 'refused', outcome: { reason: 'unknown operation kind: sign-in' } } as never);
+    expect(await sendClaudeSignIn(mac, TOKEN)).toEqual({ ok: false, message: 'Your cloud host is from an earlier release. Run sideboard cloud upgrade, then add the sign-in.' });
+  });
 
   it('a turn with no sign-in does not start, even with an API key present, and Needs you asks once', async () => {
     const mac = await start({ items: [apiKey('/a')] });

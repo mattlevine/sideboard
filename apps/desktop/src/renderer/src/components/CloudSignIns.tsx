@@ -161,7 +161,7 @@ export function CloudSignIns() {
     </div>
   );
   if (view === null) return card('Claude and ChatGPT', 'none', <p className="settings-hint">Your cloud host is not connected. Sign in once it is online.</p>);
-  if (!view.supported) return card('Claude and ChatGPT', 'old', <p className="settings-hint">Your cloud host is from an older release. Run sideboard cloud deploy to update it.</p>);
+  if (!view.supported) return card('Claude and ChatGPT', 'old', <p className="settings-hint">Your cloud host is from an older release. Run sideboard cloud upgrade to update it.</p>);
   const of = (service: 'claude' | 'codex') => view.services.find((s) => s.service === service);
   const props = (service: 'claude' | 'codex'): Props => ({
     state: of(service)?.state ?? 'none',
