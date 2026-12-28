@@ -5,6 +5,7 @@ import { newOpId, RestrictedError } from '../../packages/core/src/cloud/client/c
 import { OP_RETRY_MS } from '../../packages/core/src/cloud/client/client-state';
 import type { CloudHarnessId } from '../../packages/core/src/cloud/harnesses';
 import type { PhoneMirrorCache } from './phone-cloud-mirror';
+import { known } from './phone-cloud-why';
 
 /**
  * What the phone makes with the Mac off (docs/system/self-hosted-cloud.md §25.7,
@@ -126,7 +127,8 @@ async function drive(client: CloudClient, mirror: PhoneMirrorCache): Promise<voi
       else if (sent) await fail(chatId, sent.note ?? 'the message was not confirmed');
     } catch (err) {
       // The outbox may hold it (a session that dropped): the next pass goes on. An audit break is said by the session.
-      if (!(err instanceof RestrictedError)) waiting = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? err.message : String(err);
+      if (!(err instanceof RestrictedError)) waiting = known(message) ?? message;
     }
     if (mirror.starting().some((e) => e.chatId === chatId && e.waiting !== waiting))
       await mirror.updateStarting((now) => now.map((e) => (e.chatId === chatId ? { ...e, waiting } : e)));

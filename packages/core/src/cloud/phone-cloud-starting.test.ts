@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
-import { phoneQueuedWhy, phoneStartingText, STARTING_QUIET_MS } from '../../../../apps/mobile/phone-cloud-why.ts';
+import { known, phoneQueuedWhy, phoneStartingText, STARTING_QUIET_MS } from '../../../../apps/mobile/phone-cloud-why.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { addClient } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -234,5 +234,6 @@ describe('a new chat that has not started says why', { timeout: 90_000 }, () => 
     const op = (opId: string, why?: string) => ({ op: { opId, target: 'host' }, ...(why ? { why } : {}) }) as unknown as OutboxOp;
     expect(phoneQueuedWhy([op('older', 'held'), op('create')], 'create', 'send')).toBe('your cloud host is waiting for one of your devices to check in');
     expect(phoneQueuedWhy([op('older', 'held')], 'create', 'send')).toBeUndefined();
+    expect(known('mirror-list timed out')).toBe('your cloud host has not answered');
   });
 });

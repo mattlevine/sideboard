@@ -29,11 +29,13 @@ const KNOWN: [RegExp, string][] = [
   [/^relay (unreachable|attach timed out|not connected|connection closed)$/, RELAY_SILENT],
   [/^(cloud host not found|sign in required|relay attach failed)$/, RELAY_REFUSED],
   [/^cloud host offline$/, HOST_OFFLINE],
-  [/^(handshake|op) timed out$/, HOST_SILENT],
+  [/^(handshake|op|mirror-list|op-status) timed out$/, HOST_SILENT],
+  [/^no open session$/, 'the connection to your cloud host closed'],
   [/^held$/, HOST_HELD],
 ];
 
-const known = (message: string) => KNOWN.find(([re]) => re.test(message))?.[1];
+/** A known cause in the person's words, else undefined. */
+export const known = (message: string) => KNOWN.find(([re]) => re.test(message))?.[1];
 
 const STEPS: Record<ResumeStep, string> = {
   connect: 'connecting',
