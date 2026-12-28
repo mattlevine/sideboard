@@ -21,6 +21,10 @@ export type HandbackCommand = { rid: string; workspaceId: string } & (
   | { type: 'lead-done'; package: string; keepCloud?: boolean; mirrorId?: string }
 );
 
+/** Two "not yet" answers that are no failure: the cloud is at the work, and it comes back when done. */
+export const STILL_WORKING = 'agents are still working there';
+export const STILL_STARTING = 'your cloud is still starting on it';
+
 export type HandbackState =
   /** Not yet: `why`, for the person. */
   | { state: 'waiting'; why: string }
