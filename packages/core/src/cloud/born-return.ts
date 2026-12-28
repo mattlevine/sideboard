@@ -53,7 +53,10 @@ function ready(row: CloudRow, own: [string, CloudLink][]): boolean {
   if (chats.some((c) => !c.archived && !own.some(([, link]) => link.chatId === c.chatId))) return false;
   // Not the row's queued count, which can keep a first message that already ran. The workspace answers busy
   // itself while a turn or a queued message is about to run, and what waits there comes back with the chat.
-  if (chats.some((c) => RUNNING.has(c.turn?.state ?? ''))) return false;
+  // A machine that died mid-turn reads as running until it next starts, and the try brings that. A row also reads
+  // stopped when only its channel dropped, with the turn still going: there the workspace answers busy, and that
+  // answer is what keeps it from running twice.
+  if (row.machine !== 'stopped' && chats.some((c) => RUNNING.has(c.turn?.state ?? ''))) return false;
   return own.every(([, link]) => {
     if (link.stop || link.drop || link.outgoing?.some((e) => e.state === 'sending' || e.state === 'waiting')) return false;
     // A first message the workspace has not taken yet: it goes there first.
