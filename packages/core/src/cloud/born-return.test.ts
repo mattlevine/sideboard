@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -552,6 +552,45 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     expect(cloudLink(chatId)).toBeNull();
     expect(readThread(chatId)).toMatchObject({ status: 'stopped', queue: ['and then this'], stop: { kind: 'stop' } });
     expect(said(chatId)).not.toContain('and then this');
+  });
+
+  it.each([
+    ['nothing has woken it since', 'asleep'],
+    ['something else woke it', 'woken'],
+    ['the host was not running when it died', 'started'],
+    ['it was started again and its workspace never connected', 'starting'],
+  ])('brings back a chat whose cloud machine died mid-turn, stopped, when %s', async (_name, then) => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    writeFileSync(join(root, 'hang'), '');
+    const send = (text: string) => workspaceOp(t.phone, workspaceId, 'send', { chatId, text, title: 'Build it', askedBy: 'person' }, { opId: newOpId() });
+    await send('go on');
+    await eventually(() => t.pool.hostFor(workspaceId)?.store.chat(chatId)?.turns.at(-1)?.state === 'running', 'the second turn');
+    await send('and then this');
+    // The disk as it was mid-turn: a machine that dies says nothing more.
+    const volume = t.pool.volumeFor(workspaceId)!;
+    const atDeath = join(root, 'at-death');
+    cpSync(volume, atDeath, { recursive: true });
+    await t.pool.fly.selfStop(t.pool.app, row(workspaceId).machineId!);
+    rmSync(volume, { recursive: true, force: true });
+    cpSync(atDeath, volume, { recursive: true });
+    rmSync(join(root, 'hang'));
+    await eventually(() => row(workspaceId).state === 'stopped', 'the host to see it gone');
+    // Whatever wakes it boots it: the turn it died in is over, and the host has to hear that.
+    if (then === 'woken') expect(await t.pool.pool.wake(workspaceId)).toBe(true);
+    // The row reads as on and no channel of it will ever close: Fly is what says it is off.
+    if (then === 'started' || then === 'starting') {
+      stack!.host.machines.update(workspaceId, { state: then });
+      await t.pool.pool.meter();
+    }
+
+    const m = macBack(t);
+    await eventually(async () => (await m.pass(), readThread(chatId) !== null && cloudLink(chatId) === null), 'the return');
+
+    expect(readThread(chatId)).toMatchObject({ status: 'stopped', queue: ['and then this'] });
+    // Nothing ran by itself, there or here.
+    expect(t.pool.hostFor(workspaceId)?.store.chat(chatId)?.turns.map((turn) => turn.state) ?? []).not.toContain('running');
   });
 
   it('leaves a tab archived on the Mac archived when its history comes back', async () => {

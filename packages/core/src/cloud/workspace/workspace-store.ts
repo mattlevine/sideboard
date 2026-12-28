@@ -142,9 +142,18 @@ export class WorkspaceStore {
     this.notes = state.notes ?? {};
     this.wgen = toB64url(randomBytes(12));
     this.meta.generations.push({ wgen: this.wgen, lastSeq: 0 });
-    // A turn that was running when the machine stopped did not finish.
-    for (const chat of Object.values(this.chats)) for (const t of chat.turns) if (t.state === 'running') Object.assign(t, { state: 'stopped', endedAt: this.now() });
-    this.apply({ events: [], meta: this.meta, state: this.state() });
+    // A turn that was running when the machine stopped did not finish. It is said as well as kept: a machine that
+    // died said nothing, and every device would go on reading the turn as running.
+    this.commit(() => ({
+      events: Object.values(this.chats).flatMap((chat) =>
+        chat.turns
+          .filter((t) => t.state === 'running')
+          .map((t): [WorkspaceEvent['kind'], Record<string, unknown>] => {
+            Object.assign(t, { state: 'stopped', endedAt: this.now() });
+            return ['turn', { chatId: chat.chatId, turnId: t.turnId, state: 'stopped' }];
+          }),
+      ),
+    }));
   }
 
   private state(): State {

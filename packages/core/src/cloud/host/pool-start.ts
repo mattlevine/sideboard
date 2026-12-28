@@ -1,4 +1,5 @@
 import { FlyHttpError } from '../fly/fly-http.js';
+import type { FlyMachineState } from '../fly/fly-api.js';
 import { monthStart, type WorkspacePoolManager } from './host-pool.js';
 import { overWorkspaceLimit } from './pool-cost.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -27,6 +28,26 @@ export function wakeGate(pool: WorkspacePoolManager, row: WorkspaceRow): () => s
     if (revokes() !== revoked) return 'a key this project uses was revoked while this wake waited';
     return null;
   };
+}
+
+/**
+ * What Fly's own record says a machine's state is. A machine can go with no
+ * channel ever closing here: one that died while this host was not running, or
+ * one that started and whose workspace never connected. It would read as on for
+ * good, and so would the turn it died in (born-return.ts).
+ */
+export async function noteFlyState(pool: WorkspacePoolManager, row: WorkspaceRow, state: FlyMachineState): Promise<void> {
+  const machineId = row.machineId!;
+  pool.states.set(machineId, state);
+  const unheard = () => {
+    const now = pool.host.machines.byWorkspace(row.workspaceId);
+    return (now?.state === 'started' || now?.state === 'starting') && !pool.host.router.control(machineId) && !pool.reservations.has(machineId);
+  };
+  if (state !== 'stopped' || !unheard()) return;
+  // Read again: the events are a moment old, and a start made since then must not be undone.
+  const machine = await pool.fly.getMachine(pool.config.app, machineId).catch(() => undefined);
+  // `suspended`: how a Sprite that is not running can read.
+  if ((machine?.state === 'stopped' || machine?.state === 'suspended') && unheard()) pool.host.machines.update(row.workspaceId, { state: 'stopped' });
 }
 
 /**
