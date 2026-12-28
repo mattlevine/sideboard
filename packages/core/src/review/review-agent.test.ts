@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentKind, Thread, ThreadMessage } from '../types/thread.js';
 import { requireAgent } from '../detect/detect.js';
+import { clearAgentLimit, noteAgentLimit } from '../store/agent-limits.js';
 import { crossAgentReviewEnabled } from '../store/app-settings.js';
 import { listThreads } from '../store/thread-store.js';
 import {
@@ -12,7 +16,13 @@ import {
 } from './review-agent.js';
 
 vi.mock('../detect/detect.js', () => ({ requireAgent: vi.fn() }));
-vi.mock('../store/app-settings.js', () => ({ crossAgentReviewEnabled: vi.fn(() => true) }));
+vi.mock('../store/app-settings.js', async () => {
+  const { EMPTY_MANAGED_ACCOUNTS } = await import('../store/managed-accounts.js');
+  return {
+    crossAgentReviewEnabled: vi.fn(() => true),
+    loadAppSettings: vi.fn(() => ({ accounts: EMPTY_MANAGED_ACCOUNTS })),
+  };
+});
 vi.mock('../store/thread-store.js', () => ({ listThreads: vi.fn(() => []) }));
 vi.mock('../threads/chat-tabs.js', () => ({
   sameWorktreePath: (a: string, b: string) => a === b,
@@ -61,6 +71,19 @@ function commitMessage(ts: string, command = 'git commit -m "feat: x"'): ThreadM
     parts: [{ type: 'tool', id: 't', name: 'Bash', input: { command }, status: 'done' }],
   };
 }
+
+let dataDir: string;
+
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), 'sb-review-agent-'));
+  vi.stubEnv('SIDEBOARD_APP_DATA', dataDir);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  rmSync(dataDir, { recursive: true, force: true });
+});
 
 describe('selectReviewAgent', () => {
   it('Claude-authored changes review on Codex and say why', async () => {
@@ -148,6 +171,89 @@ describe('chooseReviewAgent', () => {
     const writer = chat('a', 'claude');
     expect((await chooseReviewAgent(writer, [writer]))?.agent).toBe('codex');
     expect(requireAgent).toHaveBeenCalledWith('codex');
+  });
+});
+
+describe('Review and an agent at its usage limit', () => {
+  const failure =
+    'You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 8:58 AM.';
+  const failedAt = new Date(2026, 11, 28, 6, 0);
+
+  async function reviewAt(now: Date, signedIn: AgentKind[] = ALL) {
+    vi.useFakeTimers({ now });
+    vi.mocked(requireAgent).mockImplementation(async (agent) => {
+      if (!signedIn.includes(agent as AgentKind)) throw new Error('not signed in');
+      return {} as never;
+    });
+    // The errored Review tab on the limited agent is not mistaken for the author.
+    const writer = chat('w', 'claude', { messages: [commitMessage('2026-12-27T00:00:00Z')] });
+    const errored = chat('r', 'codex', { title: 'Review', status: 'error' });
+    return chooseReviewAgent(errored, [writer, errored]);
+  }
+
+  it('skips it until the reset, says why, then picks it again', async () => {
+    noteAgentLimit({ agent: 'codex' }, failure, failedAt);
+
+    const limited = await reviewAt(new Date(2026, 11, 28, 8, 57));
+    expect(limited?.agent).toBe('cursor');
+    expect(limited?.note).toMatch(
+      /^Reviewing on Grok Build, a different agent from Claude, which wrote these changes\. Codex is at its usage limit until 8:58\sAM\.$/,
+    );
+
+    const reset = await reviewAt(new Date(2026, 11, 28, 8, 59));
+    expect(reset?.agent).toBe('codex');
+    expect(reset?.note).toBe(
+      'Reviewing on Codex, a different agent from Claude, which wrote these changes.',
+    );
+  });
+
+  it('names the day of a later reset', async () => {
+    noteAgentLimit(
+      { agent: 'codex' },
+      'You’ve hit your usage limit. Try again at Jan 3rd, 2027 8:58 AM.',
+      failedAt,
+    );
+    const choice = await reviewAt(failedAt);
+    expect(choice?.note).toMatch(/Codex is at its usage limit until Jan 3, 8:58\sAM\./);
+  });
+
+  it('holds it for an hour when the message names no time', async () => {
+    noteAgentLimit({ agent: 'codex' }, 'You’ve hit your usage limit. Try again later.', failedAt);
+    const soon = await reviewAt(new Date(2026, 11, 28, 6, 59));
+    expect(soon?.agent).toBe('cursor');
+    expect(soon?.note).toContain('Codex recently hit its usage limit and gave no reset time.');
+    expect((await reviewAt(new Date(2026, 11, 28, 7, 1)))?.agent).toBe('codex');
+  });
+
+  it('keeps the author’s agent when no other is available, and says so', async () => {
+    noteAgentLimit({ agent: 'codex' }, failure, failedAt);
+    const choice = await reviewAt(failedAt, ['claude', 'codex']);
+    expect(choice?.agent).toBe('claude');
+    expect(choice?.note).toMatch(
+      /^Reviewing on Claude, the agent that wrote these changes: no other agent is available\. Codex is at its usage limit until 8:58\sAM\.$/,
+    );
+  });
+
+  it('warns when the author’s agent is at its limit too', async () => {
+    noteAgentLimit({ agent: 'codex' }, failure, failedAt);
+    noteAgentLimit(
+      { agent: 'claude' },
+      "You've hit your session limit · resets in 2 hours",
+      failedAt,
+    );
+    const choice = await reviewAt(failedAt, ['claude', 'codex']);
+    expect(choice?.note).toMatch(
+      /Claude is at its usage limit until 8:00\sAM, so this review may fail\.$/,
+    );
+  });
+
+  it('is eligible again once a later turn on it succeeds', async () => {
+    noteAgentLimit({ agent: 'codex' }, failure, failedAt);
+    // A turn already running when the limit was hit says nothing about it.
+    clearAgentLimit({ agent: 'codex' }, failedAt.getTime() - 1, failedAt);
+    expect((await reviewAt(failedAt))?.agent).toBe('cursor');
+    clearAgentLimit({ agent: 'codex' }, failedAt.getTime() + 1, failedAt);
+    expect((await reviewAt(failedAt))?.agent).toBe('codex');
   });
 });
 

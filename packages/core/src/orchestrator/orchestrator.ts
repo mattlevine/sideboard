@@ -251,6 +251,8 @@ import {
   orchestratorSessionPoisonedByBuiltins,
 } from '../store/global-workspace.js';
 import { releaseCaffeinateHoldForThread } from '../store/caffeinate-hold.js';
+import { sessionLimitNotice } from '../agents/session-quota.js';
+import { clearAgentLimit, noteAgentLimit } from '../store/agent-limits.js';
 import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
 
@@ -1626,14 +1628,19 @@ export class Orchestrator {
         }
         this.emit(turnFinishedEvent(threadId, exitCode, this.stoppedTurns.has(threadId), readThread(threadId)?.lastError));
         if (exitCode === 0) {
+          clearAgentLimit(readThread(threadId), turnStartedAt);
           this.crashContinued.delete(threadId);
           if (!this.isolated) this.maybeEnqueueJobContinue(threadId, chatText, parts);
           settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt, { followUp: 'queue' })); // child → parent: never steer
           if (!this.isolated) completionCheckAfterTurn(threadId, this.queueCheckTurn, () => this.getPrMeta(threadId), this.childWakes.doneWhenChecked); // find a background PR, or re-check a correction
         } else {
           const blob = [chatText, detail].filter(Boolean).join('\n');
+          // From raw stderr: `detail` is clipped and can lose the reset time. The
+          // limit store and failover read the same line, so they agree on it.
+          const notice = sessionLimitNotice([detail, ...stderrTail].join('\n'));
+          noteAgentLimit(readThread(threadId), notice ?? '');
           const failedOver = await isolateQuotaFailover(() =>
-            this.maybeHandleOrchestrationQuotaFailover(threadId, blob),
+            this.maybeHandleOrchestrationQuotaFailover(threadId, notice ?? blob),
           );
           const crashContinued = this.maybeEnqueueCrashContinue(threadId, {
             detail: detail || failDetail,
@@ -1670,6 +1677,7 @@ export class Orchestrator {
           this.emit({ type: 'status_changed', threadId, status: 'error' });
         }
         this.emit(turnFinishedEvent(threadId, 1, this.stoppedTurns.has(threadId), readThread(threadId)?.lastError));
+        noteAgentLimit(readThread(threadId), message);
         const failedOver = await isolateQuotaFailover(() =>
           this.maybeHandleOrchestrationQuotaFailover(threadId, message),
         );
