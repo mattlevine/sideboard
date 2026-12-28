@@ -8,7 +8,7 @@ import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { sessionAcceptOptions } from '../../mirror/session-accept.js';
 import { adoptSession } from '../../mirror/session-adopt.js';
 import { isSessionPath, listSessionFiles, sessionRoot } from '../../mirror/session-files.js';
-import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX } from '../../threads/injected-notices.js';
+import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX, isResumeNote } from '../../threads/injected-notices.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
 import type { Thread, ThreadMessage } from '../../types/thread.js';
 import { maskTokens } from '../github/credentials.js';
@@ -34,7 +34,8 @@ export type ReturnedChatsInput = {
   audit: AuditFn;
 };
 
-const CLIP = 4000;
+/** Of what the cloud ran, how much a session kept here is told. */
+const CLIP = 12_000;
 
 /** As the upload starred them: a token is ASCII, and the stars are as long. */
 const masked = (bytes: Buffer): Buffer => Buffer.from(maskTokens(bytes.toString('latin1')), 'latin1');
@@ -52,7 +53,11 @@ export function unstar(mine: Buffer, theirs: Buffer, lines: boolean): Buffer {
   return Buffer.concat([mine.subarray(0, same), theirs.subarray(same)]);
 }
 
-/** Whether this Mac's session is now the cloud's, or further on than it. */
+/**
+ * Whether this Mac's copy of the session now holds everything the cloud's does.
+ * A session here is only ever added to: where each side has bytes the other
+ * lacks, this Mac's stays and the cloud's copy is set aside.
+ */
 async function takeSession(input: ReturnedChatsInput, thread: Thread, session: HandoffSession): Promise<boolean> {
   const { harness, sessionId } = session;
   const home = input.configHome(thread);
@@ -74,7 +79,8 @@ async function takeSession(input: ReturnedChatsInput, thread: Thread, session: H
     const adopted = await adoptSession({
       incoming: { root: staging, files },
       local: { root, files: local },
-      incomingLeads: !input.kept,
+      // Never: the cloud's copy may have started short of this one, and taking it would lose the rest.
+      incomingLeads: false,
       asideDir: join(input.asideDir, thread.id),
       accept: sessionAcceptOptions(harness, sessionId, refusalAudit(input.audit)),
     });
@@ -131,7 +137,7 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<T
   );
   const mine = new Set(messageIds(thread.messages));
   const added = (patch.messages ?? []).filter((_, i) => !mine.has(record[i]!.id));
-  const ran = added.filter((m) => m.role === 'agent');
+  const ran = added.filter((m) => m.role === 'agent' && !isResumeNote(m.text));
   // A turn that failed may have said nothing. It still ran there, and its Lead is told.
   const failed = chat.last === 'failed' || chat.last === 'killed';
   const ended = ran.length > 0 || (failed && added.length > 0);
@@ -140,19 +146,25 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<T
   if (added.length === 0) return waiting.length ? { ran: null, queued: waiting } : null;
 
   const at = clock(input.since ?? Date.now());
+  // A session this Mac has stays its own: the cloud's is taken only as more of it (or where there is none).
+  const holds = usable && (!thread.sessionId || thread.sessionId === chat.session!.sessionId);
+  // Its next turn is told what ran where it could not see.
+  const tell = ran.length > 0 && (input.kept || Boolean(thread.sessionId && !holds));
   const messages: ThreadMessage[] = [...thread.messages];
   if (added.length) {
-    const what = input.kept ? 'This Mac kept working too, so both histories are here: above is what ran on this Mac, below is what ran in your cloud.' : 'What follows ran in your cloud.';
+    const what = input.kept
+      ? 'This Mac kept working too, so both histories are here: above is what ran on this Mac, below is what ran in your cloud.'
+      : `What follows ran in your cloud.${tell ? ' This Mac kept its own agent session, which is told what ran there at its next turn.' : ''}`;
     messages.push({ role: 'agent', text: `${CLOUD_HEADING_PREFIX}, from ${at}. ${what}`, ts: added[0]!.ts }, ...added);
   }
-  if (input.kept && ran.length) {
-    // The Mac's session never saw the cloud's turns: its next one is told of them.
-    const last = ran.at(-1)!.text.slice(-CLIP);
-    messages.push({ role: 'agent', text: `${CLOUD_ALSO_PREFIX} from ${at}, on its own copy of the files. Its last reply was:\n\n${last}\n\nCheck what it already did before repeating anything that pushes, merges, sends or deploys.`, ts: new Date().toISOString() });
+  if (tell) {
+    const turns = added.filter((m) => !isResumeNote(m.text)).map((m) => `${m.role === 'user' ? 'Asked' : 'Replied'}: ${m.text}`).join('\n\n').slice(-CLIP);
+    const where = input.kept ? 'on its own copy of the files' : 'and its work on the files is here';
+    messages.push({ role: 'agent', text: `${CLOUD_ALSO_PREFIX} from ${at}, ${where}. This session does not hold those turns:\n\n${turns}\n\nCheck what it already did before repeating anything that pushes, merges, sends or deploys.`, ts: new Date().toISOString() });
   }
   updateThread(thread.id, {
     messages,
-    ...(input.kept ? {} : { sessionId: usable ? chat.session!.sessionId : ran.length ? null : thread.sessionId }),
+    ...(input.kept ? {} : { sessionId: thread.sessionId ?? (usable ? chat.session!.sessionId : null) }),
     ...(!input.kept && typeof patch.planMode === 'boolean' ? { planMode: patch.planMode } : {}),
     // Not queued yet: nothing here runs before the cloud has given the lead back (queueReturned).
     ...(ended && (thread.status === 'stopped' || thread.status === 'error') ? endedAs(chat.last, false) : {}),

@@ -374,8 +374,14 @@ export class MacMirror {
       if (budget <= 0 || this.relist) return budget;
       const key = `${thread.id}/${sessionId}/${file.path}`;
       if (this.refused.has(key) || (held[file.path] && this.sizes.get(key) === file.size)) continue;
-      if (file.size > MAX_FILE_BYTES) {
+      const to = { cmd: 'chunk', chatId: thread.id, harness, sessionId, path: file.path } as const;
+      // Not sent: an empty piece past what it holds tells the host its copy is short, so it is not resumed there.
+      const giveUp = async (end: number) => {
+        await this.send({ ...to, offset: end, prefixSha256: sha(Buffer.alloc(0)), data: '', end });
         this.refused.add(key);
+      };
+      if (file.size > MAX_FILE_BYTES) {
+        await giveUp(file.size);
         continue;
       }
       const bytes = maskedBytes(await readFile(join(root, file.path)));
@@ -385,7 +391,7 @@ export class MacMirror {
       let offset = held[file.path]?.size ?? 0;
       if (offset > end || (offset > 0 && sha(bytes.subarray(0, offset)) !== held[file.path]!.sha256)) {
         // Rewritten here, so it is no longer an append: the host keeps what it has.
-        this.refused.add(key);
+        await giveUp(end);
         continue;
       }
       while (offset < end || !held[file.path]) {
@@ -395,16 +401,7 @@ export class MacMirror {
           next = cut > offset ? cut : bytes.indexOf(0x0a, offset) + 1;
         }
         const data = bytes.subarray(offset, next);
-        const result = (await this.send({
-          cmd: 'chunk',
-          chatId: thread.id,
-          harness,
-          sessionId,
-          path: file.path,
-          offset,
-          prefixSha256: sha(bytes.subarray(0, offset)),
-          data: data.toString('base64'),
-        })) as ChunkResult;
+        const result = (await this.send({ ...to, offset, prefixSha256: sha(bytes.subarray(0, offset)), data: data.toString('base64'), end })) as ChunkResult;
         if (result.status !== 'accepted' && result.status !== 'duplicate') {
           this.refused.add(key);
           break;

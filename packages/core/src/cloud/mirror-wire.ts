@@ -72,8 +72,11 @@ export type MirrorCommand =
   | { cmd: 'reset-session'; chatId: string }
   /** Replace the stored messages from `from` on with `messages`. */
   | { cmd: 'record'; chatId: string; fields: Record<string, unknown>; from: number; messages: ThreadMessage[] }
-  /** An append to one session file (`data`: base64). */
-  | { cmd: 'chunk'; chatId: string; harness: 'claude' | 'codex'; sessionId: string; path: string; offset: number; prefixSha256: string; data: string };
+  /**
+   * An append to one session file (`data`: base64). `end`: how many bytes of it
+   * the Mac has to send, so the host knows a copy that stopped part way.
+   */
+  | { cmd: 'chunk'; chatId: string; harness: 'claude' | 'codex'; sessionId: string; path: string; offset: number; prefixSha256: string; data: string; end?: number };
 
 /** What the host holds of one chat. */
 export type MirrorHave = {

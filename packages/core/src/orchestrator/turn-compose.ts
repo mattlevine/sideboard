@@ -1,4 +1,4 @@
-import { formatInjectedNoticesForTurn, pendingInjectedNotices } from '../threads/injected-notices.js';
+import { CLOUD_ALSO_PREFIX, formatInjectedNoticesForTurn, pendingInjectedNotices } from '../threads/injected-notices.js';
 import { withTimeout } from '../agents/turn-trace.js';
 import { turnOpening } from '../agents/turn-meter.js';
 import { getAdapter } from '../agents/index.js';
@@ -377,6 +377,8 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
 export function composeIsolatedTurn(deps: ComposeDeps, turn: TurnRequest): ComposedTurn {
   const thread = deps.requireThread(turn.threadId);
   const seed = (t: Thread) => buildSessionSeed(t.messages.slice(0, -1)) ?? '';
+  // A resumed session may lack what ran on the other machine: the note saying so goes with the message.
+  const missed = thread.sessionId ? formatInjectedNoticesForTurn(pendingInjectedNotices(thread.messages, (text) => text.startsWith(CLOUD_ALSO_PREFIX))) : null;
   return {
     thread,
     cachedPrefix: thread.sessionId ? '' : seed(thread),
@@ -384,7 +386,7 @@ export function composeIsolatedTurn(deps: ComposeDeps, turn: TurnRequest): Compo
     promptForAgent: () => {
       const draft = deps.openSteerPrompt.get(turn.threadId);
       if (draft) draft.spawned = true;
-      return draft?.text ?? turn.promptText;
+      return [missed, draft?.text ?? turn.promptText].filter((part) => part !== null).join('\n\n');
     },
     retryPrefix: seed,
     peerNotes: null,

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
 import { GLOBAL_WORKSPACE_ID } from '../store/global-workspace.js';
 import { listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
-import { CLOUD_HEADING_PREFIX } from '../threads/injected-notices.js';
+import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX, isResumeNote } from '../threads/injected-notices.js';
 import { leadOf } from './host/host-lead-wiring.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { setCloudLeadSend } from './lead-wake.js';
@@ -48,7 +48,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
   });
 
   /** A Mac workspace with a running turn, taken over by the cloud after the Mac went silent. */
-  async function takenOver(before?: (checkout: string) => void) {
+  async function takenOver(before?: (checkout: string) => void, session = line(`fix the thing, the token is ${TOKEN}`)) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-handback-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const hub = join(root, 'hub', 'owner', 'repo.git');
@@ -78,7 +78,7 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     const sessionDir = join(env.dir, 'claude', 'projects', claudeProjectDirName(realpathSync(checkout)));
     mkdirSync(sessionDir, { recursive: true });
     const macSession = join(sessionDir, `${SESSION}.jsonl`);
-    writeFileSync(macSession, line(`fix the thing, the token is ${TOKEN}`));
+    writeFileSync(macSession, session);
 
     const pool = await startPool(stack, { gitBase: `file://${join(root, 'hub')}/`, handoffArgv: program('handoff-apply-main'), handbackArgv: program('handback-export-main') });
     closers.push(() => pool.close());
@@ -178,6 +178,44 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
     await t.back.offer(t.job);
     expect(readThread(t.chat.id)!.messages).toHaveLength(messages);
     expect(woke).toHaveLength(1);
+  });
+
+  /** A record the host does not take (Claude's desktop app writes it). */
+  const CHECKPOINT = `${JSON.stringify({ type: 'file-history-snapshot', messageId: 'm', snapshot: { messageId: 'm', trackedFileBackups: {}, timestamp: 't' }, isSnapshotUpdate: false })}\n`;
+
+  it.each([
+    ['in the first piece sent', line('the start') + CHECKPOINT + line('what came after')],
+    ['past the first 256 KB', line('the start') + line('x'.repeat(300 * 1024)) + CHECKPOINT + line('what came after')],
+  ])('starts from history when the session holds a checkpoint record %s, and leaves the Mac’s whole', async (_where, session) => {
+    const t = await takenOver(undefined, session);
+    // None of it is resumed there, and the chat says why it starts over.
+    expect(existsSync(t.cloudSession)).toBe(false);
+    expect(t.host.store.messages(t.chat.id).filter((m) => isResumeNote(m.text))).toHaveLength(1);
+
+    await t.back.offer(t.job);
+    expect(t.back.why(t.checkout)).toBeUndefined();
+    expect(readFileSync(t.macSession, 'utf8')).toBe(session);
+    const thread = readThread(t.chat.id)!;
+    expect(thread.sessionId).toBe(SESSION);
+    expect(thread.messages.find((m) => m.text.startsWith(CLOUD_HEADING_PREFIX))!.text).toContain('kept its own agent session');
+    // The session here never saw the cloud's turn: the next one is told of it.
+    expect(thread.messages.at(-1)!.text.startsWith(CLOUD_ALSO_PREFIX)).toBe(true);
+    expect(thread.messages.at(-1)!.text).toContain(CONTINUE_PROMPT);
+  });
+
+  it('keeps the Mac’s session when it and the cloud’s both went on', async () => {
+    const t = await takenOver();
+    // Written here after the last copy the cloud got.
+    appendFileSync(t.macSession, line('a line only this Mac has'));
+    const mine = readFileSync(t.macSession, 'utf8');
+    appendFileSync(t.cloudSession, line('a cloud turn'));
+
+    await t.back.offer(t.job);
+    expect(t.back.why(t.checkout)).toBeUndefined();
+    expect(readFileSync(t.macSession, 'utf8')).toBe(mine);
+    const thread = readThread(t.chat.id)!;
+    expect(thread.sessionId).toBe(SESSION);
+    expect(thread.messages.at(-1)!.text.startsWith(CLOUD_ALSO_PREFIX)).toBe(true);
   });
 
   it('takes it again, after it came back, in the same cloud workspace with what the Mac has now', async () => {
