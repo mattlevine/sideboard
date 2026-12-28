@@ -160,6 +160,23 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBeNull();
   });
 
+  it('names a workspace whose running time it cannot tell, not the usage, when that is what holds it', async () => {
+    const t = await setup();
+    await t.env.pass();
+    const other = await t.pool.pool.create('other', { project: '/p/other', repo: 'owner/repo', branch: 'main', title: 'Other', harness: 'claude' });
+    expect(other.state).toBe('applied');
+    const fly = t.pool.pool.fly;
+    const read = fly.machineEvents.bind(fly);
+    fly.machineEvents = async () => {
+      throw new Error('Fly GET events: 500');
+    };
+    await t.pool.pool.meter();
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBe('your cloud host cannot tell how long a cloud workspace ran, from what Fly reports, so nothing can run there yet');
+    fly.machineEvents = read;
+    await t.pool.pool.meter();
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBeNull();
+  });
+
   it('carries the commits of a branch GitHub no longer has', async () => {
     const t = await setup();
     // Pushed, merged by squash and deleted there: the Mac still has refs/remotes/origin/feature.

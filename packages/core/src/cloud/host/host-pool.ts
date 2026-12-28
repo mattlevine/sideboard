@@ -358,9 +358,12 @@ export class WorkspacePoolManager {
     return Boolean(machineId);
   }
 
-  /** Whether the last reading could account for everything. While it could not, no lease is renewed, so nothing runs. */
-  get metered(): boolean {
-    return this.unreconciled.size === 0;
+  /** Why the last reading could not account for everything, for the person; null when it could. While it could not, no lease is renewed, so nothing runs. */
+  get unmetered(): string | null {
+    const n = this.unreconciled.size;
+    if (n === 0) return null;
+    if (this.unreconciled.has('spend')) return 'your cloud host cannot read its usage from Fly';
+    return `your cloud host cannot tell how long ${n === 1 ? 'a cloud workspace' : `${n} cloud workspaces`} ran, from what Fly reports`;
   }
 
   hoursThisMonth(): number {
