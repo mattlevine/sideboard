@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { AgentSpawner } from './agent-spawner.js';
@@ -25,14 +25,35 @@ export type CloneDeps = {
   launchEnded(launchId: string): void;
 };
 
+/** Where each store's clone of this start began in setup.log, which keeps earlier ones' lines. */
+const began = new Map<string, number>();
+
+const logPath = (storeDir: string) => join(storeDir, 'setup.log');
+
+/** Why this start's clone failed: git's `fatal:` line, else its last one. Empty when it wrote nothing. */
+export function cloneNote(storeDir: string): string {
+  const from = began.get(storeDir);
+  if (from === undefined) return '';
+  try {
+    const text = readFileSync(logPath(storeDir)).subarray(from).toString('utf8').trim();
+    const lines = text.split('\n').map((l) => l.replace(/^\S+Z /, ''));
+    const why = lines.filter((l) => l.startsWith('fatal:')).at(-1) ?? lines.at(-1);
+    return why ? `: ${why.slice(0, 250)}` : '';
+  } catch {
+    return '';
+  }
+}
+
 /** `cloned` or `failed`; null when the volume already has its checkout, or the host stopped meanwhile. */
 export async function cloneCheckout(deps: CloneDeps): Promise<'cloned' | 'failed' | null> {
   const { boot, checkoutDir } = deps;
+  began.delete(deps.storeDir);
   if (!boot.repo || !needsClone(checkoutDir)) return null;
+  began.set(deps.storeDir, statSync(logPath(deps.storeDir), { throwIfNoEntry: false })?.size ?? 0);
   /** The clone's own messages, kept on the volume beside the store. */
   const note = (line: string) => {
     if (deps.stopped()) return;
-    appendFileSync(join(deps.storeDir, 'setup.log'), `${new Date(deps.now()).toISOString()} ${line.slice(0, 2000)}\n`, { mode: 0o600 });
+    appendFileSync(logPath(deps.storeDir), `${new Date(deps.now()).toISOString()} ${line.slice(0, 2000)}\n`, { mode: 0o600 });
   };
   let launchId: string | null = null;
   let outcome: 'cloned' | 'failed' = 'failed';

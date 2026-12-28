@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { HANDOFF_MAX_PARTS, type HandoffChat, type HandoffPackage } from '../handoff-wire.js';
 import type { AgentSpawner } from './agent-spawner.js';
+import { cloneNote } from './clone-checkout.js';
 import type { CloudChats } from './cloud-chats.js';
 import type { ApplyAnswer, ApplyJob } from './handoff-apply.js';
 import type { HostToWorkspace, WorkspaceEvent } from './wire.js';
@@ -107,6 +108,8 @@ export class Handoff {
       // No turn starts until the new copy is in.
       if (again) rmSync(this.marker, { force: true });
       await this.deps.checkout();
+      // Said as what it is: the programs below would report only that they found no repository.
+      if (!existsSync(join(this.deps.checkoutDir, '.git'))) return { ok: false, error: `the repository could not be cloned there${cloneNote(this.deps.storeDir)}` };
       const job: ApplyJob = {
         checkoutDir: this.deps.checkoutDir,
         home: agentHome(this.deps),
