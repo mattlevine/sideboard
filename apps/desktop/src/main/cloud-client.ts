@@ -10,6 +10,7 @@ import { holdRestartFor } from './app-menu';
  */
 let agent: MacCloudAgent | null = null;
 let notified = false;
+let askedToCopy = false;
 let windowGetter: () => BrowserWindow | null = () => null;
 let leadLeft = false;
 
@@ -58,9 +59,14 @@ function start(getWindow: () => BrowserWindow | null): void {
       if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
         new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();
       }
-      // F12: a host approved before approving started copying starts it now; said once.
+      // F11: an approved host takes nothing over until chats are copied to it.
+      if (status.askToCopy && !askedToCopy && Notification.isSupported()) {
+        askedToCopy = true;
+        new Notification({ title: 'Your cloud can’t take over yet', body: 'See Needs you to start copying your chats to it.' }).show();
+      }
+      // F12: an agent turned copying on, on the person's card: what goes and how to stop it, said once.
       if (status.copyingNotice && Notification.isSupported() && agent?.mirror.claimNotice()) {
-        new Notification({ title: 'Your chats are now copied to your cloud', body: 'To stop: Settings → Cloud → Stop copying. See Needs you.' }).show();
+        new Notification({ title: 'Your chats are now copied to your cloud', body: 'See Needs you for what goes and how to stop it.' }).show();
       }
       if (status.view.kind === 'approve' && !notified && Notification.isSupported()) {
         notified = true;
@@ -96,6 +102,11 @@ export function shareEnabledMcpServer(id: string): void {
 export function setCloudMcpMacOnly(id: string, macOnly: boolean): void {
   if (agent) void agent.mcp.setMacOnly(id, macOnly).catch(() => undefined);
   else setMcpServerMacOnly(id, macOnly);
+}
+
+/** The Lead's card turned copying on or off (lead-settings.ts). */
+export function cloudCopyingChanged(): void {
+  agent?.mirror.changedElsewhere();
 }
 
 export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): void {
@@ -160,7 +171,7 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   // Asked after a Revoke: it resolves once every workspace has answered, or been stopped for not answering.
   ipcMain.handle('getCloudRevokeNote', (_e, id: unknown, version: unknown) => agent?.signIn.revokeNote(String(id), Number(version)).catch(() => '') ?? '');
   ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
-  // F12: copying starts when the person approves the host; here they stop it, turn it on, or keep a project back.
+  // F12: nothing is copied to the cloud host until the person starts it here, after reading what goes.
   ipcMain.handle('getCloudMirror', () => agent?.mirror.view() ?? null);
   ipcMain.handle('setCloudMirror', (_e, change: unknown) => {
     const c = (change ?? {}) as { start?: unknown; stop?: unknown; keep?: { path?: unknown; kept?: unknown }; seen?: unknown; noticed?: unknown };

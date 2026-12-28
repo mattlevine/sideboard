@@ -24,8 +24,8 @@ import { MacCloudRepo } from './mac-repo.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
 import { leftOutLine } from './env-files/wire.js';
 import { readEnvSent } from './mac-mirror-env.js';
-import { claimCopyingNotice, clearCopyingNotice, copyingNotice, isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startByUpdate, startMirroring, startOnApproval, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
-import { cloudHostDeployed, readMacCloudState } from './mac-state.js';
+import { claimCopyingNotice, clearCopyingNotice, copyingNotice, copyingUndecided, isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
+import { readMacCloudState } from './mac-state.js';
 
 /** The mirror as the desktop runs it (docs/system/self-hosted-cloud.md §25.7, F12): this Mac's chats, projects and accounts. */
 
@@ -136,14 +136,12 @@ export type CloudMirrorChange = {
   keep?: { path: string; kept: boolean };
   /** Projects the person saw named as sent for the first time. */
   seen?: string[];
-  /** The person saw that an update started copying. */
+  /** The person saw that an agent turned copying on. */
   noticed?: boolean;
 };
 
 export type CloudMirrorView = {
-  /** False: the host is deployed and waits for the person's approval, which starts copying. */
-  approved: boolean;
-  /** Copying to the approved host is on. */
+  /** The person said yes for the approved host. */
   on: boolean;
   /** Turned off, and the host's copy not yet deleted. */
   stopping: boolean;
@@ -184,17 +182,22 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
   const led = macCloudLed({ client, changed, limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
   return {
     queue,
-    /** The person approved the host: that is their yes to copying (T14, 2026-12-27). */
-    approved: (): void => {
+    /** The approved host was never told yes or no about copying: without a yes the cloud can continue nothing. */
+    ask: (): boolean => {
       const approved = host();
-      if (approved) startOnApproval(dir(), approved);
+      return approved !== null && copyingUndecided(dir(), approved);
     },
-    /** An update started copying, and the person has not seen that said. */
+    /** An agent turned copying on, and the person has not seen that said. */
     notice: (): boolean => {
       const approved = host();
       return approved !== null && copyingNotice(dir(), approved);
     },
     claimNotice: (): boolean => claimCopyingNotice(dir()),
+    /** The choice was written from outside this object (the Lead's card): act on it and say so now. */
+    changedElsewhere: (): void => {
+      void mirror.changed();
+      changed?.();
+    },
     /** F11's word on each checkout, then the running ones that are not copied at all. */
     leadViews(): LeadView[] {
       const views = this.lead.views();
@@ -208,8 +211,6 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
     repo: new MacCloudRepo({ dir, client, changed }),
     pass: () => {
       unwatch ??= watchLeftChats(mirror);
-      const approved = host();
-      if (approved) startByUpdate(dir(), approved);
       // C10: what the person left while this Mac was away. An older host refuses the question; the next pass asks again.
       void queue.drain().catch(() => undefined);
       void led.pass().catch(() => undefined);
@@ -223,12 +224,10 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
     reset: () => mirror.reset(),
     view: async (): Promise<CloudMirrorView | null> => {
       const approved = host();
-      // Before approval too: Keep on this Mac is chosen before anything goes.
-      if (!approved && !cloudHostDeployed(dir())) return null;
+      if (!approved) return null;
       const settings = readMirrorSettings(dir());
       const on = Boolean(settings.toldAt) && settings.host === approved;
       return {
-        approved: approved !== null,
         on: on && !settings.off,
         stopping: on && settings.off === true,
         projects: await Promise.all(
@@ -242,7 +241,6 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
       };
     },
     change: (change: CloudMirrorChange): void => {
-      if (change.keep) setKeptOnThisMac(dir(), change.keep.path, change.keep.kept);
       const approved = host();
       if (!approved) return;
       if (change.seen) markProjectsSeen(dir(), change.seen);
@@ -251,6 +249,7 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
         changed?.();
       }
       if (!change.start && !change.stop && !change.keep) return;
+      if (change.keep) setKeptOnThisMac(dir(), change.keep.path, change.keep.kept);
       if (change.start) startMirroring(dir(), approved);
       if (change.stop) stopMirroring(dir(), approved);
       void mirror.changed();

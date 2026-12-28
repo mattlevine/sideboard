@@ -4,7 +4,7 @@
  * lives in `~/.sideboard/cloud/mirror.json`, not in the app settings, so the row
  * stages it on the settings object and the card's one save writes it.
  */
-import { copyingOn, startMirroring, stopMirroring } from '../cloud/mac-mirror-settings.js';
+import { copyingOn, startFromAgent, stopMirroring } from '../cloud/mac-mirror-settings.js';
 import { macCloudDir, readMacCloudState } from '../cloud/mac-state.js';
 import { saveAppSettings, type AppSettings } from '../store/app-settings.js';
 import type { SettingDef } from './setting-types.js';
@@ -49,5 +49,5 @@ export function saveSettingsAndCloudCopy(next: AppSettings): void {
   saveAppSettings(settings);
   const host = approvedHost();
   if (cloudCopy === undefined || !host) return;
-  (cloudCopy ? startMirroring : stopMirroring)(macCloudDir(), host);
+  (cloudCopy ? startFromAgent : stopMirroring)(macCloudDir(), host);
 }

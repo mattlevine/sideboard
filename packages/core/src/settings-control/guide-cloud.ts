@@ -3,6 +3,7 @@
  * order follow docs/cloud-preview.md; commands follow
  * packages/cli/src/cloud-command.ts (deploy is human-only, so the person runs it).
  */
+import { copyingOn } from '../cloud/mac-mirror-settings.js';
 import { cloudStackView } from '../cloud/mac-stack-view.js';
 import { macCloudDir, readMacCloudState } from '../cloud/mac-state.js';
 import { readStackConfig } from '../cloud/stack-config.js';
@@ -33,10 +34,18 @@ export const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'approve',
       title: 'Approve the cloud host on this Mac',
-      how: 'Needs you → Approve your cloud host, when the code matches. Approving also starts copying chats in projects not set to Keep on this Mac to it (setting cloud.copyChats turns that off or on). Then the person signs in under Settings → Cloud themselves: for Claude they run claude setup-token and paste what it prints under Claude; for Codex they press Sign in to ChatGPT. No turn starts until then, and no API key stands in. Never ask for a key or token in chat. Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.',
+      how: 'Needs you → Approve your cloud host, when the code matches. Then the person signs in under Settings → Cloud themselves: for Claude they run claude setup-token and paste what it prints under Claude; for Codex they press Sign in to ChatGPT. No turn starts until then, and no API key stands in. Never ask for a key or token in chat. Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.',
       action: { kind: 'person', link: settingsPaneLink('cloud') },
       check: (ctx) =>
         ctx.cloud()?.approved ? done('This Mac approved the cloud host.') : todo('Waiting for the person to approve the host on this Mac.'),
+    },
+    {
+      id: 'copy-chats',
+      title: 'Copy chats to the cloud',
+      how: 'Once the host is approved, offer this: the phone can then read this Mac’s chats with the Mac off, and the cloud can continue a turn when the Mac sleeps. Say what goes: messages, tool output, session files, changed files and env files, secrets included; a project set to Keep on this Mac (Settings → Cloud) is never sent. When the person says yes, call set_setting with cloud.copyChats true; they confirm on the card. false stops it and deletes the copy. They can also press Start copying themselves.',
+      action: { kind: 'setting', changes: [{ key: 'cloud.copyChats', value: true }] },
+      optional: true,
+      check: (ctx) => (ctx.cloud()?.copying ? done('Chats are copied to the cloud host.') : todo('Chats are not being copied to the cloud host.')),
     },
     {
       id: 'workspace',
@@ -67,6 +76,7 @@ export function cloudSnapshot(dir: string = macCloudDir()): CloudSnapshot | null
     configured: true,
     deployed: Boolean(view?.code || view?.image),
     approved: Boolean(view?.approved),
+    copying: state.ownerBound ? copyingOn(dir, state.ownerBound.entryId) : false,
     locked,
     workspaces: Object.values(rows).filter((r) => r.lifecycle === 'live').length,
   };

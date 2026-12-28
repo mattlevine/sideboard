@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Approving your cloud host now starts copying your chats to it.** There is no separate Start copying step. If you approved a host earlier and never answered, copying starts with this update and Needs you says so; **Stop copying** in Settings → Cloud ends it, and **Keep on this Mac** leaves a project out. Your orchestrator can turn it on or off, with your confirmation.
+- **Your orchestrator can turn copying your chats to the cloud on or off.** It asks you to confirm on a card; once it is on, Needs you says what goes and how to stop it. **Start copying** works as before, and **Keep on this Mac** still leaves a project out. After you approve a cloud host, the Mac now keeps in step with it without a restart.
 - **On the phone, your cloud host is part of the Mac that deployed it.** “Choose a desktop” no longer lists it as another desktop: that Mac’s row says whether the cloud is ready or running while the Mac is off, opens your chats either way, and holds the cloud’s sign-ins, secrets and Lock. Comes with the next iOS build.
 
 ## [0.1.400] - 2026-12-27

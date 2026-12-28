@@ -4,20 +4,20 @@ import { sameWorkspacePath } from '../store/workspaces.js';
 
 /**
  * What this Mac decided about mirroring (docs/system/self-hosted-cloud.md
- * §25.6, F12): `~/.sideboard/cloud/mirror.json`. Approving a cloud host is the
- * yes that starts copying to it, and the approval sheet says so (T14, decided
- * 2026-12-27); a project kept on this Mac is never sent, not even its name (T15).
+ * §25.6, F12): `~/.sideboard/cloud/mirror.json`. Nothing is sent until the
+ * person was told what goes up and started it (T14); a project kept on this
+ * Mac is never sent, not even its name (T15).
  */
 
 export type MirrorSettings = {
   v: 1;
-  /** When copying was started: by approving the host, by the person, or by an update. */
+  /** When the person read what mirroring sends and started it. */
   toldAt?: number;
-  /** The cloud host it was started for: nothing goes to another. */
+  /** The cloud host they started it for: another one asks again. */
   host?: string;
   /** Mirroring was turned off: the host's copy still has to be deleted. */
   off?: boolean;
-  /** The host the person said no to, or turned copying off for: nothing starts it for that one again. */
+  /** The host the person said no to, or turned copying off for: it is not asked about again. */
   declined?: string;
   /** Project folders kept on this Mac. */
   keep: string[];
@@ -58,7 +58,7 @@ export function setKeptOnThisMac(dir: string, repoPath: string, kept: boolean): 
   writeMirrorSettings(dir, { ...settings, keep: kept ? [...keep, repoPath] : keep });
 }
 
-/** Copying is on: the person approved `host`, or turned it on. */
+/** The person was told and said yes. */
 export function startMirroring(dir: string, host: string, now = Date.now()): void {
   const { off: _off, declined: _declined, ...settings } = readMirrorSettings(dir);
   writeMirrorSettings(dir, { ...settings, toldAt: now, host });
@@ -71,34 +71,13 @@ export function copyingOn(dir: string, host: string): boolean {
   return Boolean(settings.toldAt) && settings.host === host && !settings.off;
 }
 
-/** A file that is there and cannot be read may name projects kept here: nothing starts by itself over it. */
-function unreadable(dir: string): boolean {
-  if (!existsSync(path(dir))) return false;
-  try {
-    JSON.parse(readFileSync(path(dir), 'utf8'));
-    return false;
-  } catch {
-    return true;
-  }
-}
-
-/** The person approved `host`, on a sheet that says their chats are copied to it. */
-export function startOnApproval(dir: string, host: string): void {
-  if (!unreadable(dir)) startMirroring(dir, host);
-}
-
 /**
- * A host approved before approving started copying, never answered: it starts
- * now, with a notice until the person has seen it. No to it stays no.
+ * The person confirmed an agent's card (`cloud.copyChats`): copying starts, and
+ * what the button would have shown them stays up until they have seen it.
  */
-export function startByUpdate(dir: string, host: string): boolean {
-  if (!copyingUndecided(dir, host) || unreadable(dir)) return false;
-  const settings = readMirrorSettings(dir);
-  // Stop once left nothing in mirror.json: projects sent with no yes or no on file is that.
-  if (!settings.toldAt && !settings.declined && readTold(dir).known.length) return false;
+export function startFromAgent(dir: string, host: string): void {
   startMirroring(dir, host);
   writeTold(dir, { ...readTold(dir), notice: { host } });
-  return true;
 }
 
 /** Turns copying off, or says no to it before it began (`host`: the one asked about). */
@@ -109,7 +88,7 @@ export function stopMirroring(dir: string, host?: string): void {
   clearCopyingNotice(dir);
 }
 
-/** Copying to this host was never started, nor said no to. */
+/** Copying to this host was never started, nor said no to: the person is asked. */
 export function copyingUndecided(dir: string, host: string): boolean {
   const settings = readMirrorSettings(dir);
   return !(settings.toldAt && settings.host === host) && settings.declined !== host;
@@ -156,7 +135,7 @@ export function markProjectsSeen(dir: string, repoPaths: string[]): void {
   writeTold(dir, { ...told, unseen: told.unseen.filter((p) => !has(repoPaths, p)) });
 }
 
-/** An update started copying to `host` and the person has not said they saw that. */
+/** An agent turned copying to `host` on and the person has not said they saw that. */
 export const copyingNotice = (dir: string, host: string): boolean => readTold(dir).notice?.host === host && copyingOn(dir, host);
 
 export function clearCopyingNotice(dir: string): void {

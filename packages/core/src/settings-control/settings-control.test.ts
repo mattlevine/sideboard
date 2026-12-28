@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { copyingOn, readMirrorSettings } from '../cloud/mac-mirror-settings.js';
+import { copyingNotice, copyingOn, readMirrorSettings } from '../cloud/mac-mirror-settings.js';
 import { macCloudDir, updateMacCloudState } from '../cloud/mac-state.js';
 import { TOOL_RESULT_STORE_MAX_CHARS } from '../agents/tool-result-clip.js';
 import {
@@ -579,6 +579,7 @@ describe('copying chats to the cloud (cloud.copyChats)', () => {
     expect(answer(on.part, on.card, apply(on.card))?.outcome).toBe('applied');
     expect(copyingOn(macCloudDir(), 'copy-host')).toBe(true);
     expect(value()).toBe('true');
+    expect(copyingNotice(macCloudDir(), 'copy-host')).toBe(true);
 
     const off = ask([{ key: 'cloud.copyChats', value: false }]);
     expect(off.changes[0]?.risk).toBeNull();
@@ -588,6 +589,7 @@ describe('copying chats to the cloud (cloud.copyChats)', () => {
     const again = ask([{ key: 'cloud.copyChats', value: false }]);
     expect(answer(again.part, again.card, apply(again.card))?.outcome).toBe('applied');
     expect(value()).toBe('false');
+    expect(copyingNotice(macCloudDir(), 'copy-host')).toBe(false);
     expect(readMirrorSettings(macCloudDir())).toMatchObject({ off: true, declined: 'copy-host' });
     expect(JSON.stringify(loadAppSettings())).not.toContain('cloudCopy');
   });

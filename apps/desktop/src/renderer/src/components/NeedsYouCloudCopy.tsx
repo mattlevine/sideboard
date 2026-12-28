@@ -3,43 +3,49 @@ import type { CloudMirrorChange, CloudMirrorView, MacCloudStatus } from '@sidebo
 import { MIRROR_NOTICE, mirrorProjectsText } from './CloudMirror';
 
 /**
- * Said once (docs/system/self-hosted-cloud.md §25.7): a cloud host approved
- * before approving started copying has it started by the update, and the person
- * is told, with how to stop it. It stays until they answer.
+ * Two cards about copying to the cloud (docs/system/self-hosted-cloud.md §25.7).
+ * The ask, once per approved host: the cloud continues only what is copied to
+ * it, and nothing is copied until the person, told what goes, says so. And the
+ * notice, after the person confirmed an agent's card that turned copying on:
+ * what goes and how to stop it, until they have seen it.
  */
 export function NeedsYouCloudCopy({ status }: { status: MacCloudStatus | null }) {
-  const notice = status?.copyingNotice === true;
+  const card = status?.askToCopy ? 'ask' : status?.copyingNotice ? 'notice' : null;
   const [view, setView] = useState<CloudMirrorView | null>(null);
-  const [answered, setAnswered] = useState(false);
+  const [answered, setAnswered] = useState<typeof card>(null);
   useEffect(() => {
-    if (!notice) return setAnswered(false);
+    if (!card) return setAnswered(null);
     void window.sideboard.getCloudMirror?.().then(setView);
-  }, [notice]);
-  if (!notice || answered || !view) return null;
+  }, [card]);
+  if (!card || answered === card || !view) return null;
   const answer = (change: CloudMirrorChange) => {
-    setAnswered(true);
-    void window.sideboard.setCloudMirror(change).catch(() => setAnswered(false));
+    setAnswered(card);
+    void window.sideboard.setCloudMirror(change).catch(() => setAnswered(null));
   };
+  const ask = card === 'ask';
   return (
-    <section className="needs-you-connectors" aria-label="Copying chats to your cloud">
+    <section className="needs-you-connectors" aria-label="Copy chats to your cloud">
       <div className="connector-request cloud-approve">
         <div className="connector-request-text">
           <div>
-            <strong>Your chats are now copied to your cloud</strong>
+            <strong>{ask ? 'Your cloud can’t take over yet' : 'Your chats are now copied to your cloud'}</strong>
           </div>
           <div className="settings-hint">
-            An update starts this for your approved cloud host, so it can continue a turn when this Mac sleeps. To stop it, press Stop copying here or in
-            Settings → Cloud → Your chats in your cloud, where Keep on this Mac leaves a project out.
+            {ask
+              ? 'When this Mac sleeps or goes offline, your cloud continues only what is copied to it, and nothing is copied yet.'
+              : 'You confirmed your orchestrator’s card. To stop, press Stop and delete the copy here or in Settings → Cloud → Your chats in your cloud, or ask your orchestrator.'}
           </div>
           <div className="settings-hint">{MIRROR_NOTICE}</div>
-          <div className="settings-hint">{mirrorProjectsText(view)}</div>
+          <div className="settings-hint">
+            {mirrorProjectsText(view)} To leave a project out, use Settings → Cloud → Your chats in your cloud{ask ? ' first' : ''}.
+          </div>
         </div>
         <div className="connector-request-actions">
           <button type="button" onClick={() => answer({ stop: true })}>
-            Stop copying
+            {ask ? 'Not now' : 'Stop and delete the copy'}
           </button>
-          <button type="button" className="primary" onClick={() => answer({ noticed: true })}>
-            OK
+          <button type="button" className="primary" onClick={() => answer(ask ? { start: true } : { noticed: true })}>
+            {ask ? 'Start copying' : 'OK'}
           </button>
         </div>
       </div>

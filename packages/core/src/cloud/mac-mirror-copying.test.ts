@@ -1,18 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Thread } from '../types/thread.js';
 import { COPYING_OFF, MacMirror } from './mac-mirror.js';
 import { macMirror } from './mac-mirror-wiring.js';
-import { copyingOn, copyingUndecided, noteProjectsSent, readMirrorSettings, setKeptOnThisMac, startByUpdate, startMirroring, startOnApproval, stopMirroring, writeMirrorSettings } from './mac-mirror-settings.js';
+import { readMirrorSettings, startMirroring, stopMirroring, copyingUndecided, setKeptOnThisMac, startFromAgent } from './mac-mirror-settings.js';
 import { updateMacCloudState } from './mac-state.js';
 
 /**
  * F11 moves only what is copied (docs/system/self-hosted-cloud.md §25.7). On
  * the first lid-close test (2026-12-27) the host was approved and copying was
- * never started, so nothing was armed, and nothing said so. Approving the host
- * now starts it.
+ * never started, so nothing was armed, and nothing said so.
  */
 
 const dirs: string[] = [];
@@ -45,7 +44,7 @@ function setup(threads: Thread[], reached: string[], frames: string[] = []) {
 }
 
 describe('a running chat the cloud has no copy of', () => {
-  it('is nothing the cloud could continue while copying is off, and says why', async () => {
+  it('is nothing the cloud could continue until copying starts, and says why', async () => {
     const repo = join(temp(), 'app');
     mkdirSync(repo, { recursive: true });
     const threads = [chat('a', repo), chat('idle', repo, { status: 'idle' })];
@@ -74,7 +73,22 @@ describe('a running chat the cloud has no copy of', () => {
     ]);
   });
 
-  it('is not started again after the person stops copying', async () => {
+  it('is asked about until the person says yes or no, and again only for another host', async () => {
+    const dir = temp();
+    const mirror = macMirror(() => null, () => dir);
+    expect(mirror.ask()).toBe(false);
+    updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'host-1', relayAckAt: 1 } }), dir);
+    expect(mirror.ask()).toBe(true);
+    mirror.change({ stop: true }); // Not now
+    expect(mirror.ask()).toBe(false);
+    expect(await mirror.view()).toMatchObject({ on: false, stopping: false });
+    mirror.change({ start: true });
+    expect(mirror.ask()).toBe(false);
+    expect(readMirrorSettings(dir).declined).toBeUndefined();
+    expect(copyingUndecided(dir, 'host-2')).toBe(true);
+  });
+
+  it('is not asked about again after the person stops copying', async () => {
     const t = setup([], []);
     startMirroring(t.dir, 'host-1');
     stopMirroring(t.dir);
@@ -85,27 +99,18 @@ describe('a running chat the cloud has no copy of', () => {
   });
 });
 
-describe('approving the host, or updating after it was approved (T14, 2026-12-27)', () => {
-  const approve = (dir: string, host = 'host-1') => updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: host, relayAckAt: 1 } }), dir);
-  const mac = () => {
+describe('copying an agent turned on, on the person’s card', () => {
+  const approved = () => {
     const dir = temp();
+    updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'host-1', relayAckAt: 1 } }), dir);
     return { dir, mirror: macMirror(() => null, () => dir) };
   };
 
-  it('starts copying on approval, with no notice', async () => {
-    const { dir, mirror } = mac();
-    approve(dir);
-    mirror.approved();
+  it('tells the person once, until they have seen it', async () => {
+    const { dir, mirror } = approved();
+    startFromAgent(dir, 'host-1');
     expect(await mirror.view()).toMatchObject({ on: true });
-    expect(mirror.notice()).toBe(false);
-  });
-
-  it('starts a host never answered, and says so once until seen', async () => {
-    const { dir, mirror } = mac();
-    approve(dir);
-    void mirror.pass();
-    mirror.stop();
-    expect(await mirror.view()).toMatchObject({ on: true });
+    expect(mirror.ask()).toBe(false);
     expect(mirror.notice()).toBe(true);
     expect(mirror.claimNotice()).toBe(true);
     expect(mirror.claimNotice()).toBe(false);
@@ -114,36 +119,14 @@ describe('approving the host, or updating after it was approved (T14, 2026-12-27
     expect(await mirror.view()).toMatchObject({ on: true });
   });
 
-  it('leaves off a host the person said Not now to', async () => {
-    const { dir, mirror } = mac();
-    approve(dir);
-    mirror.change({ stop: true }); // what Not now saved
-    expect(startByUpdate(dir, 'host-1')).toBe(false);
-    expect(await mirror.view()).toMatchObject({ on: false, stopping: false });
+  it('says nothing for the person’s own button, or once copying stopped', () => {
+    const { dir, mirror } = approved();
+    mirror.change({ start: true });
     expect(mirror.notice()).toBe(false);
-  });
-
-  it('leaves off copying an older version stopped, which kept no record but the projects sent', () => {
-    const dir = temp();
-    noteProjectsSent(dir, ['/repos/app']);
-    writeMirrorSettings(dir, { v: 1, keep: [] });
-    expect(startByUpdate(dir, 'host-1')).toBe(false);
-    expect(copyingOn(dir, 'host-1')).toBe(false);
-  });
-
-  it('keeps a Stop an older version had not finished', async () => {
-    const t = setup([], []);
-    writeMirrorSettings(t.dir, { v: 1, toldAt: 1, host: 'host-1', off: true, keep: [] });
-    await t.mirror.pass();
-    expect(startByUpdate(t.dir, 'host-1')).toBe(false);
-  });
-
-  it('starts nothing by itself over a choices file it cannot read', () => {
-    const dir = temp();
-    writeFileSync(join(dir, 'mirror.json'), '{ not json');
-    startOnApproval(dir, 'host-1');
-    expect(startByUpdate(dir, 'host-1')).toBe(false);
-    expect(copyingOn(dir, 'host-1')).toBe(false);
+    startFromAgent(dir, 'host-1');
+    stopMirroring(dir);
+    expect(mirror.notice()).toBe(false);
+    expect(mirror.claimNotice()).toBe(false);
   });
 
   it('never sends a project kept on this Mac, not even its name', async () => {
@@ -152,9 +135,10 @@ describe('approving the host, or updating after it was approved (T14, 2026-12-27
     const frames: string[] = [];
     const t = setup([chat('a', kept), chat('b', open)], [kept, open], frames);
     setKeptOnThisMac(t.dir, kept, true);
-    startOnApproval(t.dir, 'host-1');
+    startFromAgent(t.dir, 'host-1');
     await t.mirror.pass();
     expect(frames.join()).toContain('open-project');
     expect(frames.join()).not.toContain('kept-project');
   });
 });
+

@@ -119,7 +119,7 @@ Step 3 progress (first shown behind a preview switch, #626, 2026-12-16; the swit
 - H0: a cloud workspace can name any of the seven harnesses. Only Claude and Codex run; the others are refused with the reason (#701).
 - F14: the file mirror, in core only and not yet connected to the Mac or the host (#703, #710, #713).
 - F15: Claude and Codex sessions and the chat record mirror as appends and resume across folders and CLI versions (#702).
-- F12: once the person approves the cloud host, the Mac copies its open chats to it, and the phone reads them with the Mac off (#712). Projects the host's GitHub App does not reach, and projects kept on the Mac, are not copied.
+- F12: after the person presses Start copying, the Mac copies its open chats to the cloud host, and the phone reads them with the Mac off (#712). Projects the host's GitHub App does not reach, and projects kept on the Mac, are not copied.
 - C8: the phone enrols with the cloud host once, then lists its workspaces with the Mac off (#709).
 - C9: the phone shows one list, the same with the Mac on or off: the Mac's chats and the cloud host's workspaces (#714).
 - C10: with the Mac off, the phone reads a chat, sends to it and answers its questions. A message or answer for a Mac chat is signed by the phone and waits on the cloud host until the Mac checks it; one for a cloud chat goes to its workspace. Stop works on a cloud chat only (#715).
