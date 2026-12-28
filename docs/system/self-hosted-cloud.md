@@ -5284,6 +5284,27 @@ The person asked whether the Lead could be synced between the Mac and the cloud,
 
 The earlier question of whether the Lead should simply live in the cloud is closed by the model: orchestrators follow the same rule as every agent.
 
+#### As built: a new orchestration chat with the Mac off (2026-12-27)
+
+Decided by the person 2026-12-27: they never choose where something lives, so a phone can start an orchestration chat with the Mac off, as it already starts a workspace (§25.7, C11). This is a **new** chat, not the mirrored Lead of this section, which is still design only.
+
+**The phone’s contract** (the phone’s own screen is a later slice; `cloud/cloud-orchestration.test.ts`):
+
+- **Can this host make one?** The first page of `mirror-list` says `orchestration: true` (`readMirrorList(client).orchestration`). Without it, the host needs an update: offer no orchestration choice.
+- **Create:** the same `create` operation as a workspace (`createCloudWorkspace`), with `{ kind: 'orchestration', project: '', repo: '', branch: '', harness: 'claude', title, askedBy: 'person', first: { chatId, opId, text, title } }`. The answer and the retry rules are a workspace’s. The host sets the project, repository and branch itself.
+- **Refused:** another agent (“runs on Claude only”), an unknown kind, and everything a workspace create is refused for (limits, budget, sign-in, Lock). `reason` is for the person.
+- **Seen:** its row carries `kind: 'orchestration'` and no `repo`. Chats in it are read, sent to, stopped and answered as any cloud workspace’s.
+
+**What it is.** A workspace machine with no checkout. Claude starts with `--tools` naming only web search and fetch, its question and its plan exit (measured on the pinned 2.1.347: no shell, file, subagent, skill or workflow tool is offered to the model; MCP tools stay). Its Sideboard tools are `ask_user`, `present_plan`, `present_artifact`, `present_schema` and `notify_orchestrator`. Claude only: the other harnesses’ shells cannot be taken away. It takes a machine slot and counts against the budget, unlike the Lead’s rule above.
+
+**What it is given.** The Claude sign-in and nothing else: no project’s keys and not the shared ones, no env files, no GitHub placeholder. MCP servers shared with all projects, through the broker. The CLI expands an `@path` the person types even with no file tool, so a message could put the sign-in’s environment in the chat; there is no other credential to reach.
+
+**Older images.** A workspace host says at `hello` that it runs the kind (`features`), and the cloud host releases nothing to one that does not. Not a `stackProtocol` bump, so running workspaces are not turned away.
+
+**When the Mac is back** it opens as an orchestration chat (`cloud-led-adopt.ts`), with no project or worktree. Like a workspace started in the cloud, **it keeps running in the cloud**: a message typed on the Mac goes there.
+
+**Not built.** It cannot create workspaces, or read or message other chats: that is the cloud Lead’s tools (§26.5, F4), with the parent each child reports to, and the Mac’s pickup of that tree. Its directive says so. The mirrored Lead and moving a cloud-born chat onto the Mac are not built either. **Projects that are not copied** (Keep on this Mac, or out of the GitHub App’s reach) are not named to the phone: nothing of them is sent, not their name (T15). Showing them as “needs your Mac” with the Mac off needs a decision on that rule.
+
 ### 26.7 While the Mac is off
 
 The person: "the cloud host should be aware of the local workspaces so they will still be shown when connecting from a phone, just seen as offline." The mirror does this and more (F12): every mirrored workspace is listed with its state, and can be read and continued. **This drops two limits decided for the earlier directory:** transcripts were not included, and nothing ran until the Mac returned. Both follow from "chats and workspaces are mirrors"; **to confirm.** What is kept: a project **kept on this Mac** shows nothing; a signed message queued for the Mac (§25.3) is still how to reach a chat only the Mac can run. Assistants and cloud workspace agents never read the list.

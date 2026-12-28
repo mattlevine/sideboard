@@ -53,6 +53,8 @@ export interface IsolatedLaunch {
   directive?: string | undefined;
   /** Claude: the prompt and its permission answers go over stdin (claude-control.ts). */
   permissionChannel?: boolean | undefined;
+  /** Claude: the only tools of its own this turn has (`--tools`); unset, all of them. */
+  builtinTools?: string | undefined;
 }
 
 export function normalizeTurnInput(

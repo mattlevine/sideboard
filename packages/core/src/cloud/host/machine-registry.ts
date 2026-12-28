@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { Autonomy } from '../../types/thread.js';
 import { join } from 'node:path';
 import type { MachineRecord } from './router.js';
-import { isWorkspaceId } from '../workspace/wire.js';
+import { isWorkspaceId, type WorkspaceKind } from '../workspace/wire.js';
 import type { CloudHarnessId } from '../harnesses.js';
 
 /**
@@ -28,6 +28,8 @@ export type WorkspaceRow = MachineRecord & {
   autonomy?: Autonomy;
   /** The harness its chats run (H0); a row from before it is read as unknown, never as Claude. */
   harness?: CloudHarnessId;
+  /** Absent: a repository's workspace. */
+  kind?: WorkspaceKind;
   /** Who asked for the workspace (§26.3); absent on one from before it was kept. */
   askedBy?: AskedBy;
   /** F11: for a Lead's workspace, `mac:<device>/<Lead chat>`: its chats report there. */

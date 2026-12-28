@@ -15,7 +15,7 @@ import { applyOp } from './workspace-ops.js';
 import { answerRead, chatRow, receiptsFor } from './workspace-read.js';
 import { WorkspaceRepo } from './workspace-repo.js';
 import { newId, WorkspaceStore, type Chat } from './workspace-store.js';
-import { STACK_PROTOCOL, WORKSPACE_PATHS, type HostToWorkspace, type SignedLease, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
+import { WORKSPACE_PATHS, WORKSPACE_SPEAKS, type HostToWorkspace, type SignedLease, type WorkspaceBoot, type WorkspaceEvent } from './wire.js';
 import { setCodexAuthFile } from './codex-auth-file.js';
 
 /**
@@ -219,7 +219,7 @@ export class WorkspaceHost {
           ch.send({
             type: 'hello',
             workspaceId: this.opts.boot.workspaceId,
-            stackProtocol: STACK_PROTOCOL,
+            ...WORKSPACE_SPEAKS,
             release: this.opts.release,
             generations: this.store.generations(),
             taintMarker: this.opts.taintMarker,

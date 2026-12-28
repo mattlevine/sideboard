@@ -27,6 +27,12 @@ export type HarnessContext = {
 export type HarnessCommand = (prompt: string, ctx: HarnessContext) => string[];
 
 /**
+ * The only tools of Claude's own an orchestration chat has (§26.6): no shell, no file tools, no
+ * subagents. `claude --tools` leaves the rest out of the model's list; MCP tools are not affected.
+ */
+export const ORCHESTRATION_BUILTIN_TOOLS = 'WebSearch,WebFetch,TodoWrite,AskUserQuestion,ExitPlanMode';
+
+/**
  * The autonomy a cloud chat's record takes. A workspace created before the
  * boot carried it gets Default permissions, never more.
  */

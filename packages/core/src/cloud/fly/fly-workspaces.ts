@@ -101,4 +101,5 @@ export const LABELS = {
   branch: 'sideboard-branch',
   autonomy: 'sideboard-autonomy',
   harness: 'sideboard-harness',
+  kind: 'sideboard-kind',
 } as const;

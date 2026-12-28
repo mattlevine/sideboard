@@ -30,7 +30,8 @@ export function slotOwnerOf(row: WorkspaceRow, req: LaunchEnvRequest): { owner: 
  * under its name: a key of that name from anywhere else reaches no launch.
  */
 export function releasableItems(items: VaultItem[], row: WorkspaceRow, owner: string | null, revoked: ReadonlySet<string>, preview: boolean, asked?: string): { env: Record<string, string>; withheld: string[] } {
-  const own = items.filter((i) => i.project === row.project || i.project === '');
+  // An orchestration chat gets its sign-in and nothing else: no project's keys, and not the shared ones (§26.6).
+  const own = row.kind ? [] : items.filter((i) => i.project === row.project || i.project === '');
   const candidates = own.filter((i) => (i.kind === 'env' || i.kind === 'cli' || (i.kind === 'harness' && i.harness !== undefined && i.harness === owner)) && !revoked.has(`${i.id}@${i.version}`));
   const ok = (i: VaultItem) => i.name !== CLAUDE_TOKEN_ENV && i.name !== CODEX_AUTH_ENV && !isWithheldFromCloud(i.name, i.value) && (!preview || (i.cloudOnly && i.cloudOnlyConfirmed === true));
   const env: Record<string, string> = {};

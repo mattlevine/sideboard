@@ -13,7 +13,7 @@ import { normalizeParseResult } from '../../agents/message-parts.js';
 import type { AgentProcess, AgentSpawner } from './agent-spawner.js';
 import { continuedProcess, laterToolIds } from './continued-process.js';
 import { cloudHarnessRefusal, type CloudHarnessId } from '../harnesses.js';
-import { claudeSignInRejected, codexSignInRejected, harnessEnv, type HarnessCommand } from './harness-launch.js';
+import { claudeSignInRejected, codexSignInRejected, harnessEnv, ORCHESTRATION_BUILTIN_TOOLS, type HarnessCommand } from './harness-launch.js';
 import { CLAUDE_TOKEN_ENV, CODEX_AUTH_ENV, isSignInService, signInRefusal } from '../sign-in.js';
 import { harnessMcp } from './harness-mcp.js';
 import { cloudRepoRules } from './repo-rules.js';
@@ -139,6 +139,8 @@ export async function spawnCloudTurn(
       // A harness that has not shipped is refused with the reason, whoever created the chat (H0).
       const refusal = cloudHarnessRefusal(boot.harness, deps.enabled);
       if (refusal) throw new Error(refusal);
+      const orchestration = boot.kind === 'orchestration';
+      if (orchestration && thread.agent !== 'claude') throw new Error('In your cloud an orchestration chat runs on Claude only.');
       const adapter = getAdapter(thread.agent);
       tools = (await turnTools?.open(thread)) ?? null;
       const control = tools?.control;
@@ -155,6 +157,7 @@ export async function spawnCloudTurn(
             directive: tools?.directive,
             settings,
             permissionChannel: Boolean(control),
+            ...(orchestration ? { builtinTools: ORCHESTRATION_BUILTIN_TOOLS } : {}),
           },
         });
         const full = { ...env, ...tools?.env, ...turn.env };

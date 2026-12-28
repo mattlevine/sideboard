@@ -50,6 +50,8 @@ export const macOnlyMessage = (name: string): string => `${name} is Mac-only: it
 const text = (value: string, isError = false) => ({ content: [{ type: 'text' as const, text: value }], ...(isError ? { isError: true } : {}) });
 
 export type CloudToolsContext = TurnAskContext & {
+  /** §26.6: an orchestration chat, which has no repository to run scripts of. */
+  orchestration?: boolean | undefined;
   /** A plan was approved: the chat leaves plan mode. */
   approvedPlan(): void;
   /** Whether approving a plan lets this same turn carry it out. */
@@ -114,6 +116,7 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
     },
   );
   registerCloudShowTools(server, ctx);
+  if (ctx.orchestration) return server;
   server.registerTool('list_run_scripts', { description: 'The repo’s run scripts: which run here, and which only on your person’s Mac.' }, async () => text(scriptList(await ctx.scripts())));
   server.registerTool(
     LEAVE_NOTE_TOOL,
@@ -132,6 +135,13 @@ export function cloudToolServer(ctx: CloudToolsContext): McpServer {
   }
   return server;
 }
+
+/** The same for an orchestration chat (§26.6), which has no checkout, shell or file tools. */
+export const ORCHESTRATION_DIRECTIVE = [
+  'This is your person’s orchestration chat, running in their cloud, not on their Mac. It has no repository, no shell and no file tools.',
+  'You have web search and fetch, the MCP servers they share with their cloud, and these Sideboard tools: ask_user (waits for their answer, which reaches their phone and Mac); in Plan mode, present_plan (waits for their approval); present_artifact and present_schema (put content in the call itself, never a $file: path).',
+  'You cannot create workspaces, read or message their other chats, or run anything here yet. When a task needs that, say so and give the plan: they can start a workspace from their phone, or give it to an orchestration chat on their Mac.',
+].join('\n');
 
 /** Told to the agent on every turn, so it does not reach for a tool that is not here. */
 export function cloudDirective(harness: string): string {

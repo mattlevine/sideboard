@@ -19,6 +19,8 @@ export function claudeCliArgs(o: {
   mcpArgs: string[];
   chrome: boolean;
   allowedTools: string[];
+  /** Claude's own tools this turn has; unset, all of them. */
+  tools?: string | undefined;
   /** The repository's permission rules (repo-permission-rules.ts). */
   settings?: string | undefined;
   model: string | null | undefined;
@@ -42,6 +44,7 @@ export function claudeCliArgs(o: {
   if (o.chrome) args.push('--chrome');
   if (o.channel) args.push('--input-format', 'stream-json', '--permission-prompt-tool', 'stdio');
   else if (o.useStdin) args.push('--input-format', 'text');
+  if (o.tools !== undefined) args.push('--tools', o.tools);
   for (const tool of o.allowedTools) args.push('--allowedTools', tool);
   if (o.model) args.push('--model', o.model);
   args.push('--effort', o.effort);

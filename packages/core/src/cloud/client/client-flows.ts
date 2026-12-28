@@ -338,7 +338,7 @@ export async function stopCloudTurn(
 }
 
 /** What a cloud workspace starts from (§7). S2c's fork adds `pr`; the shape takes it already. */
-export type CloudWorkspaceSpec = { first?: { chatId: string; opId: string; text: string; title: string }; project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId; size?: 'medium' | 'large'; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; lead?: string };
+export type CloudWorkspaceSpec = { /** §26.6: an orchestration chat; `project`, `repo` and `branch` are then empty. */ kind?: 'orchestration'; first?: { chatId: string; opId: string; text: string; title: string }; project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId; size?: 'medium' | 'large'; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; lead?: string };
 
 /**
  * Create a cloud workspace (§18.3: the cloud host owns `create`). Made

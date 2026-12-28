@@ -160,7 +160,7 @@ export class CloudConnector {
   /** Every project this host knows: its workspaces' and its pushed items' (by ref). */
   knownProjects(): Map<string, string> {
     const out = new Map<string, string>();
-    for (const m of this.host.machines.all()) if (m.project && !isProjectId(m.project)) out.set(projectRef(m.project), m.project); // an id has no name to show
+    for (const m of this.host.machines.all()) if (m.project && !m.kind && !isProjectId(m.project)) out.set(projectRef(m.project), m.project); // an id has no name to show
     if (!this.host.locked) for (const item of this.host.store.vault().items) if (item.project) out.set(projectRef(item.project), item.project);
     return out;
   }

@@ -24,6 +24,7 @@ import type { CodexCli } from '../codex-cli.js';
 import { EVENT_KINDS, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import { OwedKills, type KillDeps } from './owed-kill.js';
+import { MachineKinds } from './orchestration.js';
 
 /**
  * The cloud host's side of workspace machines (docs/system/self-hosted-cloud.md
@@ -100,7 +101,7 @@ export class HostWorkspaces {
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
     };
     host.machines.onChange = (row, patch) =>
-      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state, machineId: row.machineId, repo: row.repo, branch: row.branch, harness: row.harness, askedBy: row.askedBy, lead: row.lead } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
+      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state, machineId: row.machineId, repo: row.repo, branch: row.branch, harness: row.harness, askedBy: row.askedBy, lead: row.lead, kind: row.kind } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
     host.workspaceHooks = {
       revoked: (items) => this.onRevoked(items),
       lock: () => this.onLock(),
@@ -134,6 +135,8 @@ export class HostWorkspaces {
     return releasableItems(this.host.store.vault().items as VaultItem[], row, owner, new Set(this.host.state.revoked), Boolean(this.deps.preview), asked);
   }
 
+  private readonly kinds = new MachineKinds();
+
   /** Bumped by every revoke: a launch that began before it is cancelled, whatever it awaited meanwhile. */
   private revokeEpoch = 0;
 
@@ -150,11 +153,13 @@ export class HostWorkspaces {
       host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: 'the launch names another harness than the workspace’s', asked: String(req.harness).slice(0, 40) });
       return slot;
     }
+    const old = this.kinds.refusal(row, machine.machineId, req.harness);
+    if (old) { host.audit('launch-withheld', { machine: machine.machineId, workspace: row.workspaceId, reason: old }); return { refused: old }; }
     const slotOwner = slot.owner;
     const epoch = this.revokeEpoch;
     const planned = this.releasable(row, slotOwner, req.harness);
     // C4: the env files are raw credentials too (§25.5), and go only once the taint is written.
-    const files = () => mirrorState(host).mirror.envFor(row);
+    const files = () => (row.kind ? null : mirrorState(host).mirror.envFor(row));
     const plannedFiles = files()?.files.length ?? 0;
     if (Object.keys(planned.env).length > 0 || plannedFiles > 0) {
       // §7 write before deliver: root's marker (reported at this boot), the Fly metadata, and the ledger, all before the first raw value.
@@ -189,7 +194,7 @@ export class HostWorkspaces {
     const now = this.releasable(row, slotOwner, req.harness);
     const env: Record<string, string> = {};
     for (const name of Object.keys(planned.env)) if (name in now.env) env[name] = now.env[name]!;
-    const names = addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
+    const names = row.kind ? Object.keys(env) : addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
     // Read again after the awaits; a file that was not there when the taint was decided waits for the next launch.
     const current = files();
     const envFiles = current && (current.files.length === 0 || plannedFiles > 0) ? current : undefined;
@@ -213,6 +218,7 @@ export class HostWorkspaces {
     conn.onMessage((msg) => this.onMessage(conn, msg));
     conn.onClose(() => {
       this.markers.delete(m.machineId);
+      this.kinds.gone(m.machineId);
       for (const [id, p] of [...this.pendingOps, ...this.pendingReads]) {
         if (p.machineId !== m.machineId) continue;
         clearTimeout(p.timer);
@@ -244,6 +250,7 @@ export class HostWorkspaces {
         if (msg.workspaceId !== m.workspaceId) this.refuse(conn, 'hello names another workspace', { asked: String(msg.workspaceId).slice(0, 80) });
         const marker = msg.taintMarker === 'present' || msg.taintMarker === 'absent' ? msg.taintMarker : 'unreadable';
         this.markers.set(m.machineId, marker);
+        this.kinds.hello(m.machineId, msg.features);
         if (this.rows[m.workspaceId]?.upgrade) this.journalRow(m.workspaceId, { upgrade: false });
         host.machines.update(m.workspaceId, { taintMarker: marker, state: 'started' });
         // A volume once tainted stays tainted: a later boot that reports no marker is audited and treated as tainted (§7).
@@ -472,15 +479,8 @@ export class HostWorkspaces {
   /** A revoked env value: its project's launches end and their processes are killed; the next launch lacks it (and a pending wake does not start). */
   onRevoked(items: { project: string; name: string; harness?: string; secret?: string }[]): void {
     this.revokeEpoch++;
-    const projects = new Set(items.map((i) => i.project));
-    this.deps.revoked?.([...projects]);
-    const hits = (row: WorkspaceRow) => items.filter((i) => (!i.project || i.project === row.project) && (!i.harness || !row.harness || i.harness === row.harness));
-    for (const row of this.host.machines.all()) {
-      const mine = hits(row);
-      if (!row.machineId || mine.length === 0) continue;
-      this.host.router.bearers.endMachine(row.machineId, 'project keys revoked');
-      if (this.kills.owe(row, 'a key this project uses was revoked', mine.flatMap((i) => i.secret ?? []))) this.host.audit('launches-killed', { machine: row.machineId, workspace: row.workspaceId, reason: 'revoke' });
-    }
+    this.deps.revoked?.([...new Set(items.map((i) => i.project))]);
+    this.kills.revoked(items);
   }
 
   /** Lock: end every launch, tell every machine to kill its agents, close every channel, then stop the machines. */

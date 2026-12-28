@@ -1,4 +1,5 @@
 import { isCloudHarnessId, type CloudHarnessId } from '../harnesses.js';
+import type { WorkspaceKind } from '../workspace/wire.js';
 import type { Autonomy } from '../../types/thread.js';
 import { LABELS } from '../fly/fly-workspaces.js';
 import { isWorkspaceId } from '../workspace/wire.js';
@@ -29,6 +30,8 @@ export type AdoptEntry = {
   autonomy?: Autonomy;
   /** From the machine's label (H0): which harness its chats run. */
   harness?: CloudHarnessId;
+  /** From the machine's label: a kind of its own (§26.6). */
+  kind?: WorkspaceKind;
   volumeId: string | null;
   opId: string | null;
   tokenHash: string;
@@ -55,7 +58,7 @@ export function parseAdoptEnv(raw: string | undefined): AdoptList | null {
     if (!machineId || !workspaceId || !isWorkspaceId(workspaceId) || !tokenHash || !by) throw new Error(`${ADOPT_ENV}: a machine entry is malformed`);
     // An automatic adoption needs a verified chain (§18.5): anything else is by hand.
     if (by === 'inventory' && result !== 'verified') throw new Error(`${ADOPT_ENV}: only a verified recovery adopts from the inventory`);
-    machines.push({ machineId, workspaceId, project: str(m.project) ?? '', repo: str(m.repo) ?? '', branch: str(m.branch) ?? '', ...(m.autonomy === 'full' || m.autonomy === 'default' ? { autonomy: m.autonomy } : {}), ...(isCloudHarnessId(m.harness) ? { harness: m.harness } : {}), volumeId: str(m.volumeId, 64), opId: str(m.opId, 128), tokenHash, by });
+    machines.push({ machineId, workspaceId, project: str(m.project) ?? '', repo: str(m.repo) ?? '', branch: str(m.branch) ?? '', ...(m.autonomy === 'full' || m.autonomy === 'default' ? { autonomy: m.autonomy } : {}), ...(isCloudHarnessId(m.harness) ? { harness: m.harness } : {}), ...(m.kind === 'orchestration' ? { kind: m.kind } : {}), volumeId: str(m.volumeId, 64), opId: str(m.opId, 128), tokenHash, by });
   }
   return { result, bundleHash: v.bundleHash!, machines, ...(v.pending === true ? { pending: true } : {}) };
 }
@@ -96,7 +99,8 @@ export async function adoptMachines(pool: WorkspacePoolManager, list: AdoptList 
       ...(a.autonomy ? { autonomy: a.autonomy } : {}),
       // The label is the host's own write at create; trusted only as far as the checked labels above.
       ...(isCloudHarnessId(m.metadata[LABELS.harness]) ? { harness: m.metadata[LABELS.harness] as CloudHarnessId } : a.harness ? { harness: a.harness } : {}),
-      title: (a.repo || 'Cloud workspace').slice(0, 200),
+      ...(m.metadata[LABELS.kind] === 'orchestration' || a.kind ? { kind: 'orchestration' as const } : {}),
+      title: (a.repo || (a.kind || m.metadata[LABELS.kind] === 'orchestration' ? 'Orchestration' : 'Cloud workspace')).slice(0, 200),
       volumeId: a.volumeId,
       createdAt: pool.now(),
       createOpId: a.opId,

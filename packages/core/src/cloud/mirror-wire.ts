@@ -87,7 +87,9 @@ export type MirrorHave = {
 };
 
 /** `now`: the host's clock, which `syncedAt` is in. */
-export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean; now?: number; projects?: MirrorProject[] };
+export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean; now?: number; projects?: MirrorProject[];
+  /** §26.6: this host creates orchestration chats. On the first page only, as `projects` is. */
+  orchestration?: true };
 
 export type MirrorTranscript = {
   chatId: string;
