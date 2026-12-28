@@ -40,7 +40,7 @@ export const CLOUD_COPY_SETTING: SettingDef = {
   host: approvedHost,
   risk: (from, to) =>
     from !== true && to === true
-      ? 'Chats, tool output, changed files and env files, secrets included, are copied to your cloud host. Whoever controls your Fly account or the host can read them.'
+      ? 'Chats, tool output, changed files and env files, secrets included, are copied to your cloud host, and so are the git name and email you commit with in every copied project, even one with no chats. Whoever controls your Fly account or the host can read them.'
       : null,
 };
 

@@ -9,6 +9,7 @@ export const MIRROR_NOTICE =
   'While a turn runs, that workspace’s changed files and unpushed commits are copied too. ' +
   'They can quote your code and anything a command printed, including secrets; only GitHub, Fly and Sprites tokens are starred out. ' +
   'The env files of those workspaces are copied too (.env files and what the workspace copies), with their secrets; GitHub, Fly and Sprites tokens, VPN configs and private keys are left out. ' +
+  'For every copied project, even one with no chats, the git name and email you commit with there are copied, so commits made in your cloud are yours. ' +
   'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +
   'Archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
 

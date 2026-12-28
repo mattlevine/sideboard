@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A new chat in your cloud that has not started says why.** The phone's row names what is in the way (the relay, your cloud host, or a create it could not confirm) instead of **Starting in your cloud…** with no end, and a phone paired with Macs on two accounts now reaches the host. The phone part comes with the next iOS build; run `sideboard cloud upgrade` for the create reason.
 - **Your orchestrator can turn copying your chats to the cloud on or off.** It asks you to confirm on a card; once it is on, Needs you says what goes and how to stop it. **Start copying** works as before, and **Keep on this Mac** still leaves a project out. After you approve a cloud host, the Mac now keeps in step with it without a restart.
 - **Commits made after your cloud takes over are yours.** The cloud copy gets the git name and email your Mac commits with in that project. If your Mac has none, none is made up: the agent is told to ask you. Needs a Mac update and `sideboard cloud upgrade`.
+- **A new cloud workspace commits as you, even with your Mac off.** Your Mac sends your cloud host the git name and email for every copied project, even one with no chats (nothing for a project kept on this Mac). If it has none, none is made up: the agent asks you. Needs a Mac update and `sideboard cloud upgrade`; workspaces that already exist are unchanged.
 
 ## [0.1.401] - 2026-12-27
 

@@ -15,7 +15,7 @@ import { MacMirrorEnv, writeEnvSent, type EnvTarget } from './mac-mirror-env.js'
 import { MacMirrorFiles, type FilesTarget } from './mac-mirror-files.js';
 import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
 import type { MirroredWorkspace } from './lead/eligibility.js';
-import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorProject, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
+import { MIRROR_CHAT_ID, type GitIdentity, type MirrorCommand, type MirrorProject, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
 
 /**
  * The owner Mac's half of the mirror (docs/system/self-hosted-cloud.md §25.7,
@@ -34,6 +34,8 @@ export type MirrorSource = {
   repoSlug?(repoPath: string): string | undefined;
   /** This Mac's project folders: each the cloud reaches is offered for a new chat from the phone (C11). */
   projects?(): string[];
+  /** What git commits with in a project folder; null when its config cannot be read. */
+  gitIdentity?(repoPath: string): Promise<GitIdentity | null>;
   /** Of these project folders, the ones the cloud host's GitHub App reaches. `check` throws, before anything is asked, once the person changed their mind. */
   reachable(repoPaths: string[], check: () => void): Promise<Set<string>>;
   /** The folder a chat's harness keeps sessions under (its account's). */
@@ -70,6 +72,8 @@ class Changed extends Error {}
 
 export class MacMirror {
   private listHash = '';
+  /** Each offered project's git name and email, by folder and repo, read again with the list's own beat. */
+  private readonly identities = new Map<string, { identity: GitIdentity | null; at: number }>();
   /** What is mirrored and where its checkout is: what the cloud host could continue (F11). */
   private checkouts: MirroredWorkspace[] | null = null;
   private listAt = 0;
@@ -213,10 +217,12 @@ export class MacMirror {
       this.noteMissing(host ? this.opts.source.threads() : [], () => COPYING_OFF);
       this.checkouts = [];
       this.files.forget();
+      this.identities.clear();
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
     }
     if (settings.off) {
+      this.identities.clear();
       this.noteMissing(this.opts.source.threads(), () => COPYING_OFF);
       this.checkouts = [];
       this.check = () => {};
@@ -249,7 +255,7 @@ export class MacMirror {
     const offered = [...new Set([...threads.map((t) => t.repoPath), ...registered.filter((p) => reachable.has(p))])];
     noteProjectsSent(dir, offered);
     const targets: EnvTarget[] = [];
-    await this.sendList(this.list(threads, targets), this.offer(offered));
+    await this.sendList(this.list(threads, targets), await this.offer(offered));
     // Before the chats: a cloud turn needs them from its start (§25.5). A failure holds back no chat.
     const envError = await this.env.send(targets, (command) => this.send(command), (err) => err instanceof Changed);
     // F11: what a takeover continues from.
@@ -321,11 +327,29 @@ export class MacMirror {
   }
 
   /** C11: the projects a new cloud chat can be started in. */
-  private offer(repoPaths: string[]): MirrorProject[] {
-    return repoPaths.flatMap((path) => {
+  private async offer(repoPaths: string[]): Promise<MirrorProject[]> {
+    const out: MirrorProject[] = [];
+    const offered = new Set<string>();
+    for (const path of repoPaths) {
       const repo = this.opts.source.repoSlug?.(path);
-      return repo ? [{ id: listProjectId(path), name: listProjectName(path), repo }] : [];
-    });
+      if (!repo) continue;
+      // With the repo: another one in the same folder may commit as someone else.
+      const key = `${path}\n${repo}`;
+      offered.add(key);
+      const identity = await this.identity(key, path);
+      out.push({ id: listProjectId(path), name: listProjectName(path), repo, ...(identity && Object.keys(identity).length ? { identity } : {}) });
+    }
+    for (const key of this.identities.keys()) if (!offered.has(key)) this.identities.delete(key);
+    return out;
+  }
+
+  /** A config that cannot be read keeps the last answer: it is not the same as none set. */
+  private async identity(key: string, path: string): Promise<GitIdentity | null> {
+    const held = this.identities.get(key);
+    if (held && this.now() - held.at < LIST_EVERY_MS) return held.identity;
+    const identity = (await this.opts.source.gitIdentity?.(path)) ?? held?.identity ?? null;
+    this.identities.set(key, { identity, at: this.now() });
+    return identity;
   }
 
   private async sendList(workspaces: MirrorWorkspace[], projects: MirrorProject[]): Promise<void> {
