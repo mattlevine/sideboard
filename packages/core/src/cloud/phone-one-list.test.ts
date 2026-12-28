@@ -12,7 +12,7 @@ import { createEmptyThread, listThreads, updateThread, writeThread } from '../st
 import { addClient } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { HostWorkspaces } from './host/host-workspaces.js';
-import { listMac, listWorkspaceId } from './list-ids.js';
+import { listMac, listProjectId, listWorkspaceId } from './list-ids.js';
 import { setKeptOnThisMac } from './mac-mirror-settings.js';
 import { updateMacCloudState } from './mac-state.js';
 import type { MirrorRow } from './mirror-wire.js';
@@ -127,7 +127,10 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
     const sidebar = mac === 'on' ? listPhoneSidebar() : null;
     const live = sidebar && { projects: sidebar.projects as ListProject[], cloudHost: sidebar.cloudHost ?? null, mac: macName() };
     const host = phone.view().deviceId!;
-    if (live && isMirrorSource(live, host, phone.view().mirror.rows)) phone.sawLive(listedChatIds(live.projects), Date.now(), listedChatIds(live.projects.filter((p) => p.kept)));
+    if (live && isMirrorSource(live, host, phone.view().mirror.rows)) {
+      phone.sawLive(listedChatIds(live.projects), Date.now(), listedChatIds(live.projects.filter((p) => p.kept)));
+      phone.sawProjects(live.projects);
+    }
     const view = phone.view();
     return mergePhoneList<ListProject>({ live, host, connected: view.connected, syncedAt: view.syncedAt, mirror: view.mirror, cloud: view.workspaces, places: view.places });
   }
@@ -138,9 +141,15 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
     const off = list(t.app, 'off');
 
     expect(on.map((p) => p.name)).toEqual(['app', 'other', 'sekrit-project', 'site']);
-    // The kept project is there with the Mac on only; the rest is identical.
-    expect(off.map((p) => p.name)).toEqual(['app', 'other', 'site']);
-    expect(shape(off)).toEqual(shape(on.filter((p) => p.name !== 'sekrit-project')));
+    // The kept project is named with the Mac off, as needing it, with nothing under it; the rest is identical.
+    expect(off.map((p) => p.name)).toEqual(['app', 'other', 'sekrit-project', 'site']);
+    expect(off.find((p) => p.name === 'sekrit-project')).toMatchObject({ add: 'needs-mac', worktrees: [] });
+    const withRows = (list: ListProject[]) => shape(list.filter((p) => p.name !== 'sekrit-project'));
+    expect(withRows(off)).toEqual(withRows(on));
+    // Projects that sync take a new workspace without the Mac, though the Mac was last seen on.
+    expect(t.app.view().mirror.macOnline).toBe(true);
+    expect(off.filter((p) => ['app', 'site'].includes(p.name)).map((p) => p.add)).toEqual(['mac-on', 'mac-on']);
+    expect(on.every((p) => p.add === undefined)).toBe(true);
     for (const listed of [on, off]) {
       expect(new Set(chatIds(listed)).size).toBe(chatIds(listed).length);
       const ids = rowsOf(listed).map((w) => w.id);
@@ -155,9 +164,11 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
     expect(rowsOf(on).filter((w) => !w.readOnly).every((w) => w.where === macName())).toBe(true);
     for (const row of rowsOf(off).filter((w) => w.where!.startsWith(macName()))) expect(row).toMatchObject({ readOnly: true, where: expect.stringContaining(`${macName()} · as of `) });
 
-    // Nothing of the kept project reached the phone's storage.
+    // Of the kept project the phone saved its name, from the Mac's own list, and nothing else. None of it went to the host.
     const saved = JSON.stringify([...t.storage.map]);
-    for (const word of ['sekrit-project', 'Do not copy me', t.chats.kept.id]) expect(saved).not.toContain(word);
+    expect(t.app.view().mirror.macProjects).toContainEqual({ name: 'sekrit-project' });
+    for (const word of ['Do not copy me', t.chats.kept.id, listProjectId(t.paths.secret)]) expect(saved).not.toContain(word);
+    for (const word of ['sekrit-project', listProjectId(t.paths.secret)]) expect(JSON.stringify(t.env.sent)).not.toContain(word);
 
     // The Mac really off: marked, and how old.
     t.mac.close();
@@ -166,6 +177,7 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
     await until(() => t.app.view().mirror.macOnline === false, 10_000, 'host sees the Mac off');
     expect(shape(list(t.app, 'off'))).toEqual(shape(off));
     expect(rowsOf(list(t.app, 'off'))[0]!.where).toContain(`${macName()} · offline, as of `);
+    expect(list(t.app, 'off').map((p) => [p.name, p.add])).toEqual([['app', 'away'], ['other', undefined], ['sekrit-project', 'needs-mac'], ['site', 'away']]);
     // The host gone too, in a new app process: the saved copy, marked.
     t.app.close();
     stack!.stopHost();
@@ -212,7 +224,8 @@ describe('C9: one list, with the Mac on or off', { timeout: 120_000 }, () => {
     // The Mac back on and mirroring again: still gone, and the two lists agree.
     await t.env.pass();
     await t.refresh(app);
-    expect(shape(unique(list(app, 'off')))).toEqual(shape(unique(list(app, 'on')).filter((p) => p.name !== 'sekrit-project')));
+    const synced = (mac: 'on' | 'off') => shape(unique(list(app, mac)).filter((p) => p.name !== 'sekrit-project'));
+    expect(synced('off')).toEqual(synced('on'));
 
     // A whole workspace archived while the phone is not on the Mac: the copy drops the row.
     updateThread(t.chats.search.id, { status: 'archived' });

@@ -71,6 +71,11 @@ describe('phone board sync', () => {
     );
   });
 
+  it('changes when a project is set to Keep on this Mac', () => {
+    const project = { name: 'sideboard', path: '/tmp/sideboard', worktrees: [] };
+    expect(phoneBoardKey(board({ projects: [{ ...project, kept: true }] }))).not.toBe(phoneBoardKey(board({ projects: [project] })));
+  });
+
   it('changes when only workspace tags change', () => {
     const tree = { label: 'matt/feature', chats: [chat()] };
     const project = { name: 'sideboard', path: '/tmp/sideboard', worktrees: [tree] };

@@ -6,8 +6,9 @@ import type { CloudHarnessId } from '../../packages/core/src/cloud/harnesses';
 import type { PhoneMirrorCache } from './phone-cloud-mirror';
 
 /**
- * A new chat from the phone, with the Mac off (docs/system/self-hosted-cloud.md
- * §25.7, C11): a cloud workspace, then the person's first message. The create
+ * What the phone makes with the Mac off (docs/system/self-hosted-cloud.md §25.7,
+ * C11, §26.6): a workspace or an orchestration chat on the cloud host, then the
+ * person's first message. The create
  * carries the message, for the host to send; the phone sends it too, once the
  * create returns. Every id is made and saved before anything is sent, so both
  * sends, and every retry after the app was closed, are one operation the
@@ -18,6 +19,8 @@ export type PhoneNewChat = {
   chatId: string;
   createOpId: string;
   sendOpId: string;
+  /** An orchestration chat: no project, `projectId`, `project`, `repo` and `branch` are empty. */
+  kind?: 'orchestration';
   projectId: string;
   project: string;
   repo: string;
@@ -32,7 +35,10 @@ export type PhoneNewChat = {
   waiting?: string;
 };
 
-export type PhoneNewChatInput = Pick<PhoneNewChat, 'projectId' | 'project' | 'repo' | 'branch' | 'harness' | 'text'>;
+export type PhoneNewChatInput = Pick<PhoneNewChat, 'kind' | 'projectId' | 'project' | 'repo' | 'branch' | 'harness' | 'text'>;
+
+/** A host without it answers only "malformed create": say what to do instead. */
+export const NO_CLOUD_ORCHESTRATION = 'your cloud host can’t start orchestration chats yet. Update your cloud from your Mac';
 
 const titleOf = (text: string) => text.trim().split('\n')[0]!.slice(0, 60);
 
@@ -45,7 +51,7 @@ async function drive(client: CloudClient, mirror: PhoneMirrorCache): Promise<voi
   const fail = (chatId: string, why: string) => mirror.updateStarting((now) => now.map((e) => (e.chatId === chatId ? { ...e, failed: why } : e)));
   for (const entry of mirror.starting()) {
     if (entry.failed) continue;
-    const { chatId, createOpId, sendOpId, projectId, repo, branch, harness, text } = entry;
+    const { chatId, createOpId, sendOpId, kind, projectId, repo, branch, harness, text } = entry;
     let waiting: string | undefined;
     try {
       // The host gave up on the message and says so in Needs you and the chat: that notice is the one.
@@ -60,9 +66,15 @@ async function drive(client: CloudClient, mirror: PhoneMirrorCache): Promise<voi
         await fail(chatId, 'it waited more than 7 days');
         continue;
       }
-      if (!answered(createOpId) && !queued(createOpId))
+      if (!answered(createOpId) && !queued(createOpId)) {
+        if (kind === 'orchestration' && !mirror.view().orchestration) {
+          await fail(chatId, NO_CLOUD_ORCHESTRATION);
+          continue;
+        }
+        const what = kind === 'orchestration' ? { kind, project: '', repo: '', branch: '' } : { project: '', projectId, repo, branch };
         // The message goes with it, so the host has it even if the app closes before the create returns.
-        await createCloudWorkspace(client, { project: '', projectId, repo, branch, harness, title: titleOf(text), askedBy: 'person', first: { chatId, opId: sendOpId, text, title: titleOf(text) } }, { opId: createOpId });
+        await createCloudWorkspace(client, { ...what, harness, title: titleOf(text), askedBy: 'person', first: { chatId, opId: sendOpId, text, title: titleOf(text) } }, { opId: createOpId });
+      }
       const made = answered(createOpId);
       if (!made) continue;
       const workspaceId = made.outcome?.workspaceId;

@@ -58,6 +58,7 @@ export const dismissCloudUnsentMessage = cloud.dismissUnsent;
 export const startCloudChat = cloud.startChat;
 export const dismissCloudNewChat = cloud.dismissNewChat;
 export const sawPhoneCloudLive = cloud.sawLive;
+export const sawPhoneCloudProjects = cloud.sawProjects;
 export const phoneAssistants = cloud.assistants;
 export const revokeAssistantFromPhone = cloud.revokeAssistant;
 export const onPhoneCloudChange = cloud.onChange;

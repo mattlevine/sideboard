@@ -14,7 +14,10 @@ import { cloudUnsent } from './client/unsent.js';
 import { readMirrorList } from './client/mirror-client.js';
 import { addClient, archiveCloudWorkspace, lockCloud, pushSecrets, resumeSession, workspaceOp } from './client/client-flows.js';
 import { PhoneAskFeed } from '../../../../apps/mobile/phone-cloud-asks.ts';
-import { driveNewChats, type PhoneNewChat } from '../../../../apps/mobile/phone-cloud-new.ts';
+import { driveNewChats, NO_CLOUD_ORCHESTRATION, type PhoneNewChat } from '../../../../apps/mobile/phone-cloud-new.ts';
+import { phoneMirrorCache } from '../../../../apps/mobile/phone-cloud-mirror.ts';
+import { phoneAwayCreate, type CreateBody } from '../../../../apps/mobile/phone-create-away.ts';
+import { mergePhoneList, phoneCloudOrchestration } from '../../../../apps/mobile/phone-one-list.ts';
 import { openCloudChat } from './cloud-led-worktree.js';
 import { cloudLink, discardCloudSend } from './cloud-led.js';
 import { sweepFirstMessages } from './host/first-message.js';
@@ -66,6 +69,8 @@ function holding(dir: string): string[] {
     return /canary-/i.test(readFileSync(path, 'latin1')) ? [path] : [];
   });
 }
+
+const body = (text: string, extra: Partial<CreateBody> = {}): CreateBody => ({ text, files: [], links: [], cowboy: false, selection: { kind: 'default' }, options: { agent: 'claude' }, ...extra });
 
 describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
   let stack: CloudStack | undefined;
@@ -459,6 +464,37 @@ describe('C11: a new chat from the phone', { timeout: 120_000 }, () => {
     await driveNewChats(client, mirror as never);
     expect(saved).toEqual([]);
     expect(state.ops).toEqual([]);
+  });
+
+  it('starts an orchestration chat with the Mac off, listed under Orchestration and in no project', async () => {
+    const t = await setup();
+    expect(t.app.view().mirror.orchestration).toBe(true);
+    const made = phoneAwayCreate({ kind: 'orchestration' }, 'away', [], body('Plan the launch', { options: { agent: 'codex' } }));
+    if (!('input' in made)) throw new Error(made.refuse);
+    const { chatId } = await t.app.startChat(stack!.relayUrl, [stack!.phoneSession], made.input);
+    await t.started(t.app);
+    await eventually(() => t.got(chatId)[0]?.state === 'done', 'its turn');
+    expect(t.got(chatId).map((g) => [g.turns, g.row.kind, g.row.harness])).toEqual([[1, 'orchestration', 'claude']]);
+
+    await eventually(async () => (await t.refresh(), Object.values(t.app.view().places).some((p) => p.orchestration)), 'its row');
+    const view = t.app.view();
+    const cloud = { cloud: view.workspaces, places: view.places };
+    expect(phoneCloudOrchestration({ connected: view.connected, ...cloud })).toMatchObject([{ id: chatId, title: 'Plan the launch', cloud: view.workspaces[0]!.id }]);
+    // Not under a project called "Cloud", or any other.
+    const list = mergePhoneList({ live: null, host: view.deviceId!, connected: view.connected, syncedAt: view.syncedAt, mirror: view.mirror, ...cloud });
+    expect(list.map((p) => [p.name, p.worktrees.length, p.add])).toEqual([['app', 0, 'away']]);
+  });
+
+  it('refuses an orchestration chat for a host that cannot make one, and says to update it', async () => {
+    const t = await setup();
+    // An older host answers the list without the flag, and the create with only "malformed create".
+    const bare = phoneMirrorCache(memory(), () => undefined);
+    await bare.load();
+    await bare.updateStarting(() => [{ chatId: 'c', createOpId: 'o1', sendOpId: 'o2', kind: 'orchestration', projectId: '', project: '', repo: '', branch: '', harness: 'claude', text: 'plan', at: Date.now() }]);
+    const client = (await t.app.openSession(stack!.relayUrl, [stack!.phoneSession]))!;
+    await driveNewChats(client, bare);
+    expect(bare.starting()[0]!.failed).toBe(NO_CLOUD_ORCHESTRATION);
+    expect(stack!.host.machines.all()).toEqual([]);
   });
 
   it('tells a host that lists no projects from one that has none', async () => {
