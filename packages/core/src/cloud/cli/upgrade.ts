@@ -5,7 +5,7 @@ import { readMacCloudState } from '../mac-state.js';
 import type { StackConfig } from '../stack-config.js';
 import { STACK_PROTOCOL_SINCE } from '../workspace/wire.js';
 import { checkRelay, convergeMachine, convergeStackWorkspaces, hostMachine, readIdentityKey, requireConfig, HOST_START_WAIT_S, type CloudCliDeps } from './deploy.js';
-import { Busy, canRestoreWorkspaces, comeBack, hostUp, msg, notePending, noteWorkspacesRelease, pendingUpgrade, recordRelease, refuseIfBusy, relayRow, spritesState, wayBack, workspacesCurrent, type Host, type Pending } from './upgrade-restart.js';
+import { Busy, canRestoreWorkspaces, comeBack, hostDown, msg, notePending, noteWorkspacesRelease, pendingUpgrade, recordRelease, refuseIfBusy, relayRow, spritesState, wayBack, workspacesCurrent, UPGRADE_COMMAND, type Host, type Pending } from './upgrade-restart.js';
 
 /**
  * `sideboard cloud upgrade` (docs/system/self-hosted-cloud.md §9.3): move a cloud host that exists to another
@@ -85,7 +85,7 @@ export async function upgrade(deps: CloudCliDeps, opts: { release: string; force
   if (running.release && compareReleases(release, running.release) < 0) {
     throw new Error(`The cloud host runs ${running.release}, newer than ${release}. Downgrading is not supported, because its data may already be in the newer form. Update Sideboard (its CLI is the app's version), then upgrade.`);
   }
-  const up = await hostUp(deps, host);
+  const up = !(await hostDown(deps, host));
   if (up) await checkIdentity(deps, host);
 
   // Everything the release needs is in hand before anything changes.
@@ -107,7 +107,7 @@ export async function upgrade(deps: CloudCliDeps, opts: { release: string; force
     await refuseIfBusy(deps, host, force, kept, said);
     unverified = true;
   };
-  const guarded: CloudCliDeps = { ...deps, beforeHostRestart: beforeRestart };
+  const guarded: CloudCliDeps = { ...deps, beforeHostRestart: beforeRestart, finishWith: UPGRADE_COMMAND };
 
   let serving = up && (await comeBack(deps, host, undefined, Math.min(deps.startWaitS ?? HOST_START_WAIT_S, SERVING_WAIT_S))) === null;
   let current = running;

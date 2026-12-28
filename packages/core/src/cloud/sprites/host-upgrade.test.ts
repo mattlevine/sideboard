@@ -150,6 +150,23 @@ describe('sideboard cloud upgrade on a Sprite host', () => {
     expect(sprites(c).template).toBe(templateName('matt', NEW));
   }, 90_000);
 
+  it('says to run upgrade, and that the old settings are back, when only the restart during their restore failed', async () => {
+    const c = await approved();
+    c.host.bundle = NEW_BUNDLE;
+    let broken = false;
+    // Once the new release's workspace settings broke it, the new code does not start with any settings.
+    c.server.fake.plane.startFails = () => {
+      broken ||= installed(c) === bundleDigest(NEW_BUNDLE) && env(c).secrets.SIDEBOARD_CLOUD_SPRITES!.includes('0.1.393');
+      return broken && installed(c) === bundleDigest(NEW_BUNDLE);
+    };
+    await expect(upgrade(c.deps, { release: NEW })).rejects.toThrow(/back on 0\.1\.392 and running\. New cloud workspaces use 0\.1\.392 again\./);
+    const said = c.stack.out.join('\n');
+    expect(said).toContain('did not restart on them; run sideboard cloud upgrade again.');
+    expect(said).not.toContain('run deploy --workspaces again');
+    expect(env(c).secrets.SIDEBOARD_CLOUD_SPRITES).toContain('0.1.392');
+    expect(readMacCloudState(c.dir).stack!.upgrade).toBeUndefined();
+  }, 90_000);
+
   it('recovers a host an unfinished upgrade left with its service stopped', async () => {
     const c = await approved();
     c.host.bundle = BAD_BUNDLE;

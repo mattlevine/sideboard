@@ -33,6 +33,10 @@ export type CloudCliDeps = {
   startWaitS?: number;
   /** `upgrade` sets it: run right before a step that restarts the host, or commits settings its restart picks up. It throws to refuse. */
   beforeHostRestart?: () => Promise<void>;
+  /** The command a message names to finish what this run started. Unset: `deploy --workspaces`. */
+  finishWith?: string;
+  /** Called once the workspace settings are on the host, whether or not its restart then works. */
+  onSettingsWritten?: () => void;
   /** Sprites (§21.3, cli/deploy-sprites.ts): the person's Fly login, the Sprites API and the workspace bundle. */
   sprites?: import('./deploy-sprites.js').SpritesDeployDeps;
 };

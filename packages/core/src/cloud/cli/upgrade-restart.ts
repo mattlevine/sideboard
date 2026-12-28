@@ -19,6 +19,8 @@ export type Host = { app: string; id: string; deviceId: string };
  */
 export type Pending = { from: HostCode; to: HostCode; switched?: boolean; workspaces?: boolean; restore?: boolean };
 
+export const UPGRADE_COMMAND = 'sideboard cloud upgrade';
+
 /** A refusal because of running turns: it already says what was and was not changed. */
 export class Busy extends Error {}
 
@@ -61,19 +63,38 @@ export async function relayRow(deps: CloudCliDeps, deviceId: string) {
   return rows.find((r) => r.deviceId === deviceId) ?? null;
 }
 
-/** Whether the host's machine (on a Sprite, its `link` service) is running at all. */
-export const hostUp = (deps: CloudCliDeps, host: Host) => deps.fly.waitMachine(host.app, host.id, 'started', 5).then(() => true, () => false);
+/** Whether the host's machine (on a Sprite, its `link` service) is seen in `state`. A read that failed says no. */
+const seenIn = (deps: CloudCliDeps, host: Host, state: 'started' | 'stopped', seconds: number, version?: string) =>
+  deps.fly.waitMachine(host.app, host.id, state, seconds, version).then(() => true, () => false);
+
+/** Stopped for certain. A read that failed is not that, so running turns are still asked about. */
+export const hostDown = async (deps: CloudCliDeps, host: Host) => !(await seenIn(deps, host, 'started', 5)) && (await seenIn(deps, host, 'stopped', 1));
+
+/** Wait for the host's machine. A read that fails before the time is up is asked again. */
+async function started(deps: CloudCliDeps, host: Host, version: string | undefined, seconds: number): Promise<void> {
+  const until = Date.now() + seconds * 1000;
+  try {
+    await waitHostStarted(deps, host.app, host.id, version, seconds);
+  } catch (err) {
+    while (Date.now() < until) {
+      await wait(deps, ONLINE_TICK_MS);
+      if (await seenIn(deps, host, 'started', Math.max(1, Math.ceil((until - Date.now()) / 1000)), version)) return;
+    }
+    throw err;
+  }
+}
 
 /** Why the host is not back and serving, or null when it is. */
 export async function comeBack(deps: CloudCliDeps, host: Host, version?: string, seconds = deps.startWaitS ?? HOST_START_WAIT_S): Promise<string | null> {
   try {
-    await waitHostStarted(deps, host.app, host.id, version, seconds);
+    await started(deps, host, version, seconds);
     // A process that started is not a host that serves: it must be back on the relay, and stay there.
     const until = Date.now() + seconds * 1000;
     let seen = 0;
     while (Date.now() < until || seen > 0) {
       await wait(deps, ONLINE_TICK_MS);
-      seen = (await relayRow(deps, host.deviceId))?.online ? seen + 1 : 0;
+      // A relay that could not be read says nothing about the host: not seen yet.
+      seen = (await relayRow(deps, host.deviceId).catch(() => null))?.online ? seen + 1 : 0;
       if (seen >= ONLINE_SEEN) return null;
     }
     return 'it did not reconnect to your relay';
@@ -90,7 +111,7 @@ const STOPS =
  * serves nothing a restart could interrupt, and restarting it is how its workspaces get their leases back.
  */
 export async function refuseIfBusy(deps: CloudCliDeps, host: Host, force: boolean, kept: string, said: Set<string>): Promise<void> {
-  if (!(await hostUp(deps, host))) return;
+  if (await hostDown(deps, host)) return;
   const say = (line: string) => {
     if (!said.has(line)) deps.out(line);
     said.add(line);
@@ -121,14 +142,15 @@ export async function wayBack(deps: CloudCliDeps, config: StackConfig, host: Hos
   let settings = '';
   let restored = true;
   if (pending.restore) {
-    try {
-      await convergeStackWorkspaces({ ...deps, beforeHostRestart: undefined }, { ...config, release: from.release });
-      noteWorkspacesRelease(deps, from.release);
-      settings = ` New cloud workspaces use ${from.release} again.`;
-    } catch (err) {
-      restored = false;
-      settings = ` Putting the cloud workspace settings back to ${from.release} did not finish (${msg(err)}). ${again}`;
-    }
+    // Once the old settings are written, a restart that fails on the new code changes nothing about them: the old
+    // code's restart below picks them up.
+    let written = false;
+    let failed: unknown;
+    const restoring: CloudCliDeps = { ...deps, beforeHostRestart: undefined, finishWith: UPGRADE_COMMAND, onSettingsWritten: () => void (written = true) };
+    await convergeStackWorkspaces(restoring, { ...config, release: from.release }).then(() => void (written = true), (err: unknown) => void (failed = err));
+    restored = written;
+    if (written) noteWorkspacesRelease(deps, from.release);
+    settings = written ? ` New cloud workspaces use ${from.release} again.` : ` Putting the cloud workspace settings back to ${from.release} did not finish (${msg(failed)}). ${again}`;
   }
   let problem: string | null;
   try {

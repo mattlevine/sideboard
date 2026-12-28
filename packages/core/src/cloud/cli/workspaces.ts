@@ -125,6 +125,8 @@ async function install(deps: CloudCliDeps, config: StackConfig, token: string | 
   const machine = await hostMachine(deps, config);
   if (!machine) return;
   const v = await deps.fly.restartMachine(app, machine.id, version, { [WORKSPACES_ENV]: workspacesEnvValue(config, image) });
+  updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), workspacesImage: image } }), deps.dir);
+  deps.onSettingsWritten?.();
   await waitHostStarted(deps, app, machine.id, v);
   if (version !== undefined) updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), secretsVersion: version, machineSecretsVersion: version } }), deps.dir);
 }

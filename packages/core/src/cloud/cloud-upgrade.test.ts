@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { REMOTE_CLOUD_PATH } from '../relay/cloud-http.js';
 import { saveEnvironmentPatch } from '../store/env-vars.js';
 import { bundleRelease, refuseOtherRelease } from './bundle-release.js';
 import { deploy, VAULT_KEY_ENV, type CloudCliDeps } from './cli/deploy.js';
@@ -271,6 +272,67 @@ describe('sideboard cloud upgrade on a Fly Machines host', () => {
     const from = s.fly.calls.length;
     await expect(upgrade(deps, { release: '0.1.394' })).rejects.toThrow(/1 cloud turn is running/);
     expect(calls(s, from).filter((m) => /Host$|^restartMachine/.test(m))).toEqual([]);
+  }, 60_000);
+
+  it('a relay or machine read that fails once after the switch does not roll a healthy upgrade back', async () => {
+    const { s, deps } = await approved();
+    const real = deps.relay.fetchImpl ?? fetch;
+    const failing = { relay: 0, machine: 0 };
+    const flaky: CloudCliDeps = {
+      ...deps,
+      relay: {
+        ...deps.relay,
+        fetchImpl: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          if (failing.relay && init?.method !== 'POST' && String(input).endsWith(REMOTE_CLOUD_PATH)) return new Response('bad gateway', { status: (failing.relay--, 502) });
+          return real(input, init);
+        }) as typeof fetch,
+      },
+    };
+    const switchHost = s.fly.switchHost.bind(s.fly);
+    const waitMachine = s.fly.waitMachine.bind(s.fly);
+    s.fly.switchHost = async (...args) => {
+      const out = await switchHost(...args);
+      Object.assign(failing, { relay: 1, machine: 1 });
+      return out;
+    };
+    s.fly.waitMachine = async (...args) => {
+      if (failing.machine && failing.machine--) throw new Error('Fly GET wait: 502');
+      return waitMachine(...args);
+    };
+    const from = s.fly.calls.length;
+    expect(await upgrade(flaky, { release: NEW })).toMatchObject({ host: 'upgraded' });
+    expect(failing).toEqual({ relay: 0, machine: 0 });
+    expect(calls(s, from)).not.toContain('revertHost');
+  }, 60_000);
+
+  it('does not take a host whose state could not be read for a stopped one: a running turn is still refused', async () => {
+    const { s, deps } = await approved();
+    busyAnswers(s, turn);
+    s.fly.waitMachine = async () => {
+      throw new Error('Fly GET wait: 502');
+    };
+    const from = s.fly.calls.length;
+    await expect(upgrade({ ...deps, startWaitS: 1 }, { release: NEW })).rejects.toThrow(/1 cloud turn is running/);
+    expect(calls(s, from).filter((m) => /Host$|^restartMachine/.test(m))).toEqual([]);
+  }, 60_000);
+
+  it('workspace settings put back on a host that then fails its restart are reported as put back', async () => {
+    const { s, deps } = await approved({ workspaces: true });
+    diesOnWorkspaceRestart(s, () => hostMachine(s).image === IMAGES[NEW]);
+    const waitMachine = s.fly.waitMachine.bind(s.fly);
+    let failed = false;
+    s.fly.waitMachine = async (...args) => {
+      // The wait right after the old settings went onto the new code.
+      if (!failed && hostMachine(s).image === IMAGES[NEW] && workspaceImage(s).includes('@sha256:cd') && args[3]) {
+        const upgraded = s.fly.calls.some((c) => c.method === 'restartMachine');
+        if (upgraded) throw ((failed = true), new Error('the host did not start'));
+      }
+      return waitMachine(...args);
+    };
+    await expect(upgrade({ ...deps, startWaitS: 1 }, { release: NEW })).rejects.toThrow(/back on 0\.1\.392 and running\. New cloud workspaces use 0\.1\.392 again\./);
+    expect(failed).toBe(true);
+    expect(readMacCloudState(s.dir).stack).toMatchObject({ workspacesRelease: OLD, workspacesImage: expect.stringContaining('@sha256:cd') });
+    expect(readMacCloudState(s.dir).stack!.upgrade).toBeUndefined();
   }, 60_000);
 
   it('recovers a host an unfinished upgrade left stopped, though a deliberately stopped one is left alone', async () => {

@@ -114,13 +114,14 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     const record = spritesRecord(deps);
     const pendingRevoke = [...new Set([...(record.pendingRevoke ?? []), ...(prior ? [prior] : []), ...(record.cutoverRoots ?? [])])].filter((id) => id !== rootId);
     updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), ...(version !== undefined ? { secretsVersion: Math.max(version, Number(st.stack?.secretsVersion) || 0) } : {}), sprites: { ...((st.stack?.sprites as object) ?? {}), deployedFor: { stack: config.name, org: config.sprites.org }, root: rootId, tokenIds: children, template: template.name, checkpoint: template.checkpoint, hostAddress: hostLinkAddress(config.name), pendingRevoke, cutoverRoots: [], needsDeploy: false, lockedAt: undefined } } }), deps.dir);
+    deps.onSettingsWritten?.();
     await restartWithPending(deps, config, version);
   } catch (err) {
     // Before the cutover the host never saw these tokens: revoking the root ends every one this run minted.
     if (!committed) {
       if ((await revokeTokens(admin, [rootId])).length === 0) setSpritesRecord(deps, (r) => ({ cutoverRoots: (r.cutoverRoots ?? []).filter((id) => id !== rootId) }));
     }
-    else deps.out(`The host has the new Sprites tokens but did not restart on them; run ${deps.beforeHostRestart ? 'sideboard cloud upgrade' : 'deploy --workspaces'} again. Both stack roots stay valid until it does.`);
+    else deps.out(`The host has the new Sprites tokens but did not restart on them; run ${deps.finishWith ?? 'deploy --workspaces'} again. Both stack roots stay valid until it does.`);
     throw err;
   }
   // After the cutover, nothing here revokes the new root: each step is retried by `status` (spritesStatusProblems).
