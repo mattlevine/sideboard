@@ -62,6 +62,9 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
 
     const repo = env.project('app');
     git(repo, 'init', '-q', '-b', 'main');
+    // The Mac has a git identity, as one that commits does.
+    git(repo, 'config', 'user.name', 't');
+    git(repo, 'config', 'user.email', 't@example.invalid');
     writeFileSync(join(repo, 'kept.txt'), 'one\n');
     git(repo, 'add', '.');
     git(repo, 'commit', '-q', '-m', 'first');

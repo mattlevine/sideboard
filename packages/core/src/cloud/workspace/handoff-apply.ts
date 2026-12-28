@@ -9,6 +9,7 @@ import { inspectCheckout } from '../../mirror/inspect.js';
 import { sessionAcceptOptions } from '../../mirror/session-accept.js';
 import { pushSession } from '../../mirror/session-adopt.js';
 import { isSessionPath, sessionRoot } from '../../mirror/session-files.js';
+import { gitIdentity, writeGitIdentity } from '../git-identity.js';
 import type { HandoffSession } from '../handoff-wire.js';
 import type { MirrorFilesSet } from '../mirror-wire.js';
 
@@ -96,6 +97,7 @@ export async function applyHandoff(job: ApplyJob): Promise<ApplyAnswer> {
   try {
     const error = job.files ? await applyFiles(job, job.files, tmp) : null;
     if (error) return { ok: false, error: error.slice(0, 500), sessions: [] };
+    if (job.files && !(await writeGitIdentity(job.checkoutDir, gitIdentity(job.files.identity)))) return { ok: false, error: 'your git name and email could not be set there', sessions: [] };
     const sessions: string[] = [];
     const refused: NonNullable<ApplyAnswer['refused']> = [];
     const audit: AuditFn = (event, data) => void refused.push({ event, data: data as Record<string, string | number | boolean> });
