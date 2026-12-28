@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chatAttention } from '../board/attention.js';
-import { createEmptyThread, readThread, writeThread } from '../store/thread-store.js';
+import { needsYouFields } from '../remote/phone-needs-you.js';
+import { createEmptyThread, readThread, updateThread, writeThread } from '../store/thread-store.js';
 import { copyKey, isDeadCopy } from './cloud-copies.js';
 import { HostWorkspaces } from './host/host-workspaces.js';
 import { macCloudCopies, retiredCloudCopies, writeChatCloud, type MacCopyChat } from './mac-chat-cloud.js';
@@ -119,6 +120,10 @@ describe('the state on the chat’s record', () => {
     expect(writeChatCloud(cloud, asking)).toBe(true);
     expect(writeChatCloud(cloud, asking)).toBe(false);
     expect(chatAttention(readThread(thread.id)!)).toMatchObject({ attention: 'needs_input', cause: 'cloud', cloud: true, reason: 'Ship it?' });
+    // The phone lists the question from the cloud itself, so the Mac's row does not ask it twice.
+    expect(needsYouFields(readThread(thread.id)!, true)).toEqual({ attention: 'needs_input' });
+    updateThread(thread.id, { cloud: { workspaceId: 'ws', chatId: thread.id, waits: 'script', reason: 'Asks to run e2e on this Mac', at: new Date(0).toISOString() } });
+    expect(needsYouFields(readThread(thread.id)!, true)).toMatchObject({ needsYou: true, blockedReason: 'Asks to run e2e on your Mac' });
 
     expect(writeChatCloud(cloud, state(row('ws', { returned: true }, [thread.id])))).toBe(true);
     expect(readThread(thread.id)!.cloud).toBeNull();

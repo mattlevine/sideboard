@@ -24,7 +24,10 @@ export function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChat
   }
   if (attention === 'failed') return { attention, needsYou: true, blockedReason: reason };
   // A cloud question is a card the phone already reads from the cloud; a note or an upgrade is the Mac's to act on.
-  if (cause === 'cloud' && thread.cloud?.waits !== 'question') return { attention, needsYou: true, blockedReason: `${reason} (on your Mac)` };
+  const waits = cause === 'cloud' ? thread.cloud?.waits : undefined;
+  // Read on a phone: the Mac is "your Mac" there.
+  if (waits === 'script') return { attention, needsYou: true, blockedReason: reason.replace('this Mac', 'your Mac') };
+  if (waits === 'update') return { attention, needsYou: true, blockedReason: `${reason} from your Mac` };
   const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
   if (!block) return { attention };
   const turnImage = latestTurnImagePath(thread.messages, thread.worktreePath);
