@@ -89,8 +89,10 @@ describe('a new cloud workspace’s git identity', { timeout: 120_000 }, () => {
     t.mac.close();
 
     const want = 'Mac Person <work@example.invalid> / Mac Person <work@example.invalid>';
-    expect(cloudCommit(await t.create('from-the-mac', 'mac'))).toBe(want);
+    // The phone first: the Mac's create would teach the host the folder.
     expect(cloudCommit(await t.create('from-the-phone', 'phone'))).toBe(want);
+    expect(stack.host.machines.all()[0]!.project).toBe(listProjectId(t.repo));
+    expect(cloudCommit(await t.create('from-the-mac', 'mac'))).toBe(want);
 
     // Only the clone asks: setup, run again on the same checkout, is handed none.
     const row = stack.host.machines.all()[0]!;
