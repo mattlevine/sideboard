@@ -31,6 +31,8 @@ export function macCloudLed(deps: {
   client: () => CloudClient | null;
   changed?: (() => void) | undefined;
   adopt?: AdoptDeps;
+  /** §25.3: takes back the workspaces created in the cloud while this Mac was away (born-return.ts). */
+  returns?: ((client: CloudClient) => Promise<void>) | undefined;
   /** C11: the spend limit for workspaces made while this Mac was away; what it returns is why some are not set. */
   limit?: ((workspaces: SeenWorkspace[]) => Promise<Record<string, string> | null>) | undefined;
 }) {
@@ -318,6 +320,7 @@ export function macCloudLed(deps: {
     const notes = live.length ? await deps.limit?.(live) : null;
     if (notes) noteSpendLimits(notes);
     await adoptCloudWorkspaces(client, failed, deps.adopt);
+    await deps.returns?.(client);
   }
 
   return {

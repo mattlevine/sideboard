@@ -6,6 +6,7 @@ import type { Thread } from '../../types/thread.js';
 import type { HandbackPackage } from '../handoff-wire.js';
 import type { HandbackCommand } from '../handback-wire.js';
 import { fenceKey, leadDir } from './fence-file.js';
+import { alignToClone, mirrorIdFor, releaseBornChats } from '../born-return.js';
 import { wakeReturnedChat } from '../lead-wake.js';
 import { applyReturnedChats, queueReturned, unparkCut } from './handback-chats.js';
 import { dropEnv, releaseEnv, stageEnv } from './handback-env.js';
@@ -33,6 +34,8 @@ export type HandbackIO = {
   changed: () => void;
   /** These chats came back: their copies on the host start over (mac-mirror.ts). */
   returned?: (chatIds: string[]) => void;
+  /** Chats that ran in the cloud run here now: what they queued may start. */
+  released?: () => void;
 };
 
 export type HandbackJob = {
@@ -44,6 +47,8 @@ export type HandbackJob = {
   since: number | null;
   /** The chats this Mac cut off when the cloud took over. */
   cut?: string[];
+  /** Created in the cloud while this Mac was away (born-return.ts): `workspaceId` is the cloud's. */
+  born?: true;
   /** The person asked: turns running in the cloud are stopped. */
   now?: boolean;
   allowHeld?: string[];
@@ -70,6 +75,9 @@ export type ReturnedCard = {
   files?: { note: string; release: boolean };
   /** The chats this Mac cut off: a release that brings the work back carries them on. */
   cut?: string[];
+  born?: true;
+  /** With `born`: the branch the cloud cloned, which here is this checkout's own. */
+  ownBranch?: string;
 };
 
 const ASK_MS = 30_000;
@@ -134,7 +142,8 @@ export class MacHandback {
       .then(async () => {
         // The lead came back here since that one: what it left to do is done first.
         const earlier = readReturns<ReturnedCard>(this.io.dir())[key];
-        if (earlier && earlier.epoch !== job.epoch) await this.finish(key);
+        // A cloud-created workspace's record waits for the host's word about that workspace, whoever asks next.
+        if (earlier && !earlier.born && earlier.epoch !== job.epoch) await this.finish(key);
         await this.take(key, job);
       })
       .catch((err: unknown) => void this.waiting.set(key, err instanceof Error ? err.message : String(err)))
@@ -183,17 +192,21 @@ export class MacHandback {
     const { name, pkg } = fetched;
     const turnRunning = () => this.io.turnRunning(job.path);
     if (turnRunning()) return void this.waiting.set(key, 'a turn is running here');
+    // A workspace host from before this sends nothing for it, which must not read as nothing to bring back.
+    if (job.born && !pkg.born) return void this.waiting.set(key, 'your cloud did not send the work: update your cloud');
+    const ownBranch = pkg.born?.branch ?? undefined;
 
     const prior = readReturns<ReturnedCard>(this.io.dir())[key];
     const before = prior?.epoch === job.epoch ? prior : undefined;
     const snapshot = pkg.files?.header.snapshotId ?? null;
+    if (pkg.born && !before?.files) await alignToClone(job.path, pkg.born.head);
     const files: ReturnedFiles = !pkg.files
       ? (before?.files?.result ?? { status: 'ok', held: [], gitState: false, conflicts: [] })
       : before?.files?.snapshot === snapshot
         ? before.files.result
         : // Applied once already: the checkout holds that snapshot, and the merge goes on from it, not from where the cloud started.
-          await applyReturnedFiles({ path: job.path, storePath: this.storePath(job.workspaceId), files: pkg.files, from: before?.files ? null : pkg.from, turnRunning, ...(job.allowHeld ? { allowHeld: job.allowHeld } : {}) });
-    const base = { path: job.path, workspaceId: job.workspaceId, epoch: job.epoch, kept: job.kept, since: job.since, ...(job.cut?.length ? { cut: job.cut } : {}) };
+          await applyReturnedFiles({ path: job.path, storePath: this.storePath(job.workspaceId), files: pkg.files, from: before?.files ? null : pkg.from, turnRunning, ...(ownBranch ? { ownBranch } : {}), ...(job.allowHeld ? { allowHeld: job.allowHeld } : {}) });
+    const base = { path: job.path, workspaceId: job.workspaceId, epoch: job.epoch, kept: job.kept, since: job.since, ...(job.cut?.length ? { cut: job.cut } : {}), ...(job.born ? { born: job.born, ...(ownBranch ? { ownBranch } : {}) } : {}) };
     if (files.status === 'wait') return void this.waiting.set(key, files.why);
     if (files.status === 'held') {
       // Nothing was written, so nothing moves until the person releases them, all together.
@@ -205,6 +218,7 @@ export class MacHandback {
       path: job.path,
       workspaceId: job.workspaceId,
       epoch: job.epoch,
+      ...(job.born ? { born: job.born } : {}),
       ...(snapshot ? { files: { snapshot, result: applied } } : before?.files ? { files: before.files } : {}),
       card: null,
       cut: job.cut ?? before?.cut ?? [],
@@ -215,7 +229,7 @@ export class MacHandback {
     // Saved before the chats: a retry never sets the merge base back.
     writeReturn(this.io.dir(), key, record);
 
-    const chats = await applyReturnedChats({ path: job.path, chats: pkg.chats, kept: job.kept, since: job.since, asideDir: join(leadDir(this.io.dir()), 'aside', String(job.epoch)), configHome: this.io.configHome, audit: this.io.audit });
+    const chats = await applyReturnedChats({ path: job.path, chats: pkg.chats, ...(job.born ? { born: true } : {}), kept: job.kept, since: job.since, asideDir: join(leadDir(this.io.dir()), 'aside', String(job.epoch)), configHome: this.io.configHome, audit: this.io.audit });
     // Only this package's: what an earlier try saw queued there may have run there since. The saved one serves only `gone`.
     record.queued = chats.queued;
     record.ran = joinRan(record.ran, chats.ran);
@@ -228,7 +242,7 @@ export class MacHandback {
 
     // What can only be finished in the cloud keeps the cloud workspace open for it.
     const keepCloud = applied.status === 'diverged' || applied.gitState || Boolean(pkg.envError);
-    const done = await this.ask({ type: 'lead-done', workspaceId: job.workspaceId, package: name, ...(keepCloud ? { keepCloud: true } : {}) } as HandbackCommand, 'lead-handback-done', TAKE_MS);
+    const done = await this.ask({ type: 'lead-done', workspaceId: job.workspaceId, package: name, ...(keepCloud ? { keepCloud: true } : {}), ...(job.born ? { mirrorId: mirrorIdFor(job.path) } : {}) } as HandbackCommand, 'lead-handback-done', TAKE_MS);
     if (done.ok !== true) return void this.waiting.set(key, 'something moved in your cloud meanwhile; trying again');
     await this.finish(key);
   }
@@ -241,6 +255,8 @@ export class MacHandback {
     const record = readReturns<ReturnedCard>(this.io.dir())[key];
     this.waiting.delete(key);
     if (!record) return;
+    // First: from here they are this Mac's chats, so what is queued for them runs here.
+    if (record.born) releaseBornChats(record.workspaceId);
     queueReturned(record.queued, record.chats);
     unparkCut(record.cut);
     // Its Lead hears now: the chat is readable here, and nothing more runs in the cloud.
@@ -248,13 +264,16 @@ export class MacHandback {
     this.io.returned?.(record.chats);
     this.card(key, record.card);
     writeReturn<ReturnedCard>(this.io.dir(), key, null);
+    if (record.born) this.io.released?.();
     this.io.changed();
   }
 
   /** This Mac leads the checkout again (mac-lead.ts): a return whose answer was lost is finished. */
   settle(path: string): Promise<void> {
     const key = fenceKey(path);
-    if (!readReturns(this.io.dir())[key]) return Promise.resolve();
+    const record = readReturns(this.io.dir())[key];
+    // A cloud-created workspace has no lease: that this Mac leads the checkout says nothing about it.
+    if (!record || record.born) return Promise.resolve();
     const run = (this.running.get(key) ?? Promise.resolve()).then(() => this.finish(key));
     return run.catch(() => undefined).finally(() => this.io.changed());
   }
@@ -285,7 +304,7 @@ export class MacHandback {
   }
 
   private async releaseFiles(key: string, card: ReturnedCard, unwritten: string): Promise<void> {
-    const applied = readApplied(await applyIncoming(card.path, { storePath: this.storePath(card.workspaceId), peer: 'cloud', allowHeld: card.paths, turnRunning: () => this.io.turnRunning(card.path) }));
+    const applied = readApplied(await applyIncoming(card.path, { storePath: this.storePath(card.workspaceId), peer: 'cloud', allowHeld: card.paths, turnRunning: () => this.io.turnRunning(card.path), ...(card.ownBranch ? { ownBranch: card.ownBranch } : {}) }));
     if (applied.status === 'wait') this.card(key, { ...card, note: `Not released: ${applied.why}` });
     else if (applied.status !== 'ok') this.card(key, { ...card, note: 'The two histories differ now, so these cannot be released. They are still in your cloud’s copy.', release: false });
     else if (applied.held.length) this.card(key, { ...card, paths: applied.held });

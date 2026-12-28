@@ -26,10 +26,13 @@ import { visibleRows, type CloudChatView, type CloudRow } from './workspace-rows
 export type AdoptDeps = {
   /** This Mac's projects and their GitHub `owner/name`. */
   projects(): Promise<{ repoPath: string; repo: string }[]>;
-  /** `later`: the chat's record only; its worktree is made when it is needed. */
-  create(input: { repoPath: string; branch: string; title: string; agent: AgentKind; later: boolean }): Promise<Thread>;
+  /**
+   * `later`: the chat's record only; its worktree is made when it is needed. `id`: the chat keeps the cloud's id,
+   * as one this Mac takes back does (born-return.ts).
+   */
+  create(input: { repoPath: string; branch: string; title: string; agent: AgentKind; later: boolean; id?: string }): Promise<Thread>;
   /** Another chat in the workspace's worktree. */
-  tab(input: { from: string; title: string; agent: AgentKind }): Thread;
+  tab(input: { from: string; title: string; agent: AgentKind; id?: string }): Thread;
   /** An orchestration chat's record: no project and no worktree. */
   orchestration?(input: { title: string; agent: AgentKind }): Thread;
 };
@@ -43,13 +46,13 @@ export const localAdoptDeps: AdoptDeps = {
     );
     return found.flatMap((p) => (p.repo ? [{ repoPath: p.repoPath, repo: p.repo }] : []));
   },
-  async create({ repoPath, branch, title, agent, later }) {
-    if (later) return recordCloudChat({ repoPath, branch, title, agent });
+  async create({ repoPath, branch, title, agent, later, id }) {
+    if (later) return recordCloudChat({ repoPath, branch, title, agent, ...(id ? { id } : {}) });
     const from = (sourceRef: string) => createThread({ sourceType: 'branch', sourceRef, repoPath, title, agent, reuseExisting: false });
     // A branch only the cloud has so far: the worktree starts from the default branch.
     return from(branch || 'default').catch((err) => (branch ? from('default') : Promise.reject(err)));
   },
-  tab: ({ from, title, agent }) => createChatTab({ fromThreadId: from, title, agent }),
+  tab: ({ from, title, agent, id }) => createChatTab({ fromThreadId: from, title, agent, ...(id ? { id } : {}) }),
   orchestration: ({ title, agent }) => createGlobalChat({ title, agent }),
 };
 
@@ -88,7 +91,8 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
   const links = Object.entries(cloudLinks());
   const linked = new Set(links.map(([, l]) => `${l.workspaceId}/${l.chatId}`));
   const wanted = visibleRows(client.state.rows ?? {})
-    .filter((row) => row.lifecycle === 'live' && (row.repo || row.kind === 'orchestration'))
+    // One whose work is on a Mac takes nothing more, so a chat of it deleted here is not made again.
+    .filter((row) => row.lifecycle === 'live' && !row.returned && (row.repo || row.kind === 'orchestration'))
     // F11: a workspace the cloud took over runs chats this Mac has, under their own ids. They are not made again.
     .filter((row) => !Object.keys(row.chats).some((chatId) => readThread(chatId)))
     .flatMap((row) => chatsOf(row).filter((c) => !c.archived && !linked.has(`${row.workspaceId}/${c.chatId}`)).map((chat) => ({ row, chat })))
@@ -119,9 +123,12 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
     const title = agentMayRead(startedBy) ? chat.title || row.title || 'Cloud chat' : `Cloud chat (assistant) · ${row.repo}`;
     try {
       const from = holder.get(row.workspaceId);
-      // Nothing has run for a chat the workspace never had: no folder until it is opened.
-      const later = !from && (before.has(row.workspaceId) || !row.chats[chat.chatId]);
-      const thread = from ? deps.tab({ from, title, agent: agentOf(row) }) : await deps.create({ repoPath: project.repoPath, branch: row.branch ?? '', title, agent: agentOf(row), later });
+      // Under the cloud's own id when this Mac is to take it back, so both sides' lists name it once.
+      const id = row.forMac && /^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId) ? { id: chat.chatId } : {};
+      // Nothing has run for a chat the workspace never had: no folder until it is opened. One to take back gets
+      // its folder when it comes, after the fetch there.
+      const later = !from && (Boolean(id.id) || before.has(row.workspaceId) || !row.chats[chat.chatId]);
+      const thread = from ? deps.tab({ from, title, agent: agentOf(row), ...id }) : await deps.create({ repoPath: project.repoPath, branch: row.branch ?? '', title, agent: agentOf(row), later, ...id });
       const pending = from ? cloudLink(from)?.pending : later ? { worktreePath: thread.worktreePath, branch: row.branch ?? '' } : undefined;
       linkCloudChat(thread.id, { workspaceId: row.workspaceId, chatId: chat.chatId, startedBy, ...(pending ? { pending } : {}) });
       // Told at once, not at the next pass.

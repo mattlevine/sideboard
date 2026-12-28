@@ -45,6 +45,11 @@ export type WorkspaceRow = MachineRecord & {
    * is handed back, GitHub and MCP take only the short list the person allowed.
    */
   takenOver?: boolean;
+  /**
+   * Created from another device while the owner Mac was away (§25.3): the Mac
+   * takes it back once, when it is heard again. Set by this host only.
+   */
+  forMac?: boolean;
   /** F11: the Mac workspace (hashed) a takeover made this for: the next takeover of it uses it again. */
   takenFrom?: string;
   /** F11: its work went back to the owner Mac (when): it takes nothing new, and may go when a slot is needed. */

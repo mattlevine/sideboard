@@ -252,7 +252,7 @@ export interface CreateChatTabInput {
   title?: string;
   attachments?: ThreadAttachment[];
   /** Pin a managed Claude/Codex account (`null` = system default). */
-  accountId?: string | null;
+  accountId?: string | null; id?: string; // `id`: the chat already has one elsewhere (cloud-led-adopt.ts)
 }
 
 export interface ForkChatTabInput {

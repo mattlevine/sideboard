@@ -4,7 +4,7 @@ import type { CloudClient } from '../client/cloud-client.js';
 import { cloudLink } from '../cloud-led.js';
 import { macCloudDir, readMacCloudState } from '../mac-state.js';
 import { chatsIn, type MirroredWorkspace } from './eligibility.js';
-import { MacHandback, type HandbackIO } from './mac-handback.js';
+import { MacHandback, type HandbackIO, type HandbackJob } from './mac-handback.js';
 import { MacLead, type LeadTurns, type LeadView, type MacLeadDeps } from './mac-lead.js';
 import { startWatchdog } from './watchdog-client.js';
 import { parseLeadState } from './wire.js';
@@ -117,6 +117,8 @@ export type MacLeadHandle = {
   keep: (path: string) => boolean;
   /** "Move here now": stop the cloud's turns and bring the work back. */
   takeBack: (path: string) => Promise<void>;
+  /** A workspace created in the cloud comes to this Mac (born-return.ts). Nothing until started. */
+  pickup: (job: HandbackJob) => Promise<void>;
   /** Held paths of a return: release them into the checkout, or keep this Mac's versions. */
   release: (path: string) => Promise<void>;
   dismiss: (path: string) => Promise<void>;
@@ -174,6 +176,7 @@ function slotFor(input: Input): Slot {
       audit: (event, data) => console.warn(`[sideboard] ${event}`, JSON.stringify(data)),
       changed: () => slot.input.changed?.(),
       returned: (ids) => slot.input.returned?.(ids),
+      released: () => turns?.adopt(),
     });
     lead = new MacLead({
       ...link,
@@ -195,6 +198,7 @@ function slotFor(input: Input): Slot {
     views: () => lead?.views() ?? [],
     keep: (path) => lead?.keep(path) ?? false,
     takeBack: async (path) => lead?.takeBack(path),
+    pickup: async (job) => handback?.offer(job),
     release: async (path) => handback?.release(path),
     dismiss: async (path) => handback?.dismiss(path),
     typed: (path) => lead?.typed(path),
@@ -219,6 +223,7 @@ export function macLead(input: Input): MacLeadHandle {
     views: () => at().views(),
     keep: (path) => at().keep(path),
     takeBack: (path) => at().takeBack(path),
+    pickup: (job) => at().pickup(job),
     release: (path) => at().release(path),
     dismiss: (path) => at().dismiss(path),
     typed: (path) => at().typed(path),

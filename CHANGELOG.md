@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Work you start from your phone while your Mac is off comes to your Mac.** Once the Mac is back, the workspace's files, commits, chat and session move to it between turns and the chat runs there; the cloud copy is stopped and kept. Workspaces already in your cloud stay where they are. Needs the new cloud host (`sideboard cloud upgrade`).
 - **Fixed: pressing Save, Create or Send twice while dictating could do it twice.** You could get two automations, two workspaces or the same chat message sent twice.
 - **Fixed: closing the automation or New workspace dialog right after Save or Create still saved it** while dictation was stopping. Closing it now saves and creates nothing.
 - **You can move your cloud host to a new release.** `sideboard cloud upgrade` keeps the host's keys, your approval, its data and your workspaces, and puts the old release back if the new one does not come up. It refuses while a cloud turn is running; `--force` goes ahead, and can terminate that turn. `deploy` now names this command when your host runs another release, and `sideboard cloud status` says when the host is behind. Workspaces that already exist keep the release they were made with. See [Upgrade to a new release](docs/cloud-preview.md#upgrade-to-a-new-release).

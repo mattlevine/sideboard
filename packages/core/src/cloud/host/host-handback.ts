@@ -2,6 +2,7 @@ import { handoffParts, type HandbackPackage } from '../handoff-wire.js';
 import type { HandbackAnswer, HandbackCommand, HandbackReply, HandbackState } from '../handback-wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { leadOf } from './host-lead-wiring.js';
+import { hashName } from './host-mirror-store.js';
 import { poolOf, reachWorkspace } from './host-takeover.js';
 
 /**
@@ -12,8 +13,11 @@ import { poolOf, reachWorkspace } from './host-takeover.js';
  * Nothing is deleted here: the cloud copy stops taking work and stays.
  */
 
-/** `target`: the cloud workspace the package is from; null for an empty one. In memory: after a restart the Mac asks again. */
-type Held = { epoch: number; package: string; parts: (string | null)[]; target: string | null };
+/**
+ * `target`: the cloud workspace the package is from; null for an empty one. `born`: it was created in the cloud for the
+ * Mac, so there is no lead to give back. In memory: after a restart the Mac asks again.
+ */
+type Held = { epoch: number; package: string; parts: (string | null)[]; target: string | null; born?: boolean };
 
 const held = new WeakMap<CloudHost, Map<string, Held>>();
 /** Reading a large checkout and its sessions takes a while. */
@@ -43,7 +47,25 @@ function empty(host: CloudHost, id: string, epoch: number, lost?: string): Handb
   return { state: 'ready', package: name, parts: parts.length };
 }
 
+/** The package from the cloud workspace, its first part held here with the rest still to fetch. */
+async function build(host: CloudHost, id: string, from: { epoch: number; target: string; born?: boolean }, now: boolean): Promise<HandbackState> {
+  const answer = await ask(host, from.target, 'build', { ...(now ? { stop: true } : {}), ...(from.born ? { born: true } : {}) });
+  if (!answer) return { state: 'waiting', why: 'your cloud workspace did not start' };
+  if (!answer.ok) return { state: 'waiting', why: answer.error.slice(0, 300) };
+  if ('busy' in answer) return { state: 'waiting', why: 'agents are still working there' };
+  if (!('package' in answer)) return { state: 'waiting', why: 'your cloud workspace did not answer' };
+  const parts = Array.from({ length: answer.parts }, (_, i) => (i === 0 ? answer.data : null));
+  heldOf(host).set(id, { ...from, package: answer.package, parts });
+  return { state: 'ready', package: answer.package, parts: answer.parts };
+}
+
 async function take(host: CloudHost, id: string, epoch: number, now: boolean): Promise<HandbackState> {
+  // Created in the cloud while the Mac was away (§25.3): no lease, and it goes back once.
+  const born = host.machines.byWorkspace(id);
+  if (born?.forMac) {
+    if (born.returned || born.kept || born.state === 'archived' || !born.machineId) return { state: 'gone' };
+    return build(host, id, { epoch, target: id, born: true }, now);
+  }
   const lead = leadOf(host);
   const record = lead.record(id);
   if (!record || record.leader !== 'cloud' || record.epoch !== epoch) return { state: 'gone' };
@@ -53,14 +75,7 @@ async function take(host: CloudHost, id: string, epoch: number, now: boolean): P
   const row = record.target ? host.machines.byWorkspace(record.target) : null;
   // The cloud never made a workspace for it, or it is gone: the Mac's own copy is all there is.
   if (!record.target || !row || row.state === 'archived' || !row.machineId) return empty(host, id, epoch, record.target ? 'your cloud workspace for it no longer exists' : undefined);
-  const answer = await ask(host, record.target, 'build', now ? { stop: true } : {});
-  if (!answer) return { state: 'waiting', why: 'your cloud workspace did not start' };
-  if (!answer.ok) return { state: 'waiting', why: answer.error.slice(0, 300) };
-  if ('busy' in answer) return { state: 'waiting', why: 'agents are still working there' };
-  if (!('package' in answer)) return { state: 'waiting', why: 'your cloud workspace did not answer' };
-  const parts = Array.from({ length: answer.parts }, (_, i) => (i === 0 ? answer.data : null));
-  heldOf(host).set(id, { epoch, package: answer.package, parts, target: record.target });
-  return { state: 'ready', package: answer.package, parts: answer.parts };
+  return build(host, id, { epoch, target: record.target }, now);
 }
 
 async function part(host: CloudHost, id: string, name: string, index: number): Promise<string | null> {
@@ -71,10 +86,17 @@ async function part(host: CloudHost, id: string, name: string, index: number): P
   return answer?.ok && 'data' in answer ? answer.data : null;
 }
 
-async function done(host: CloudHost, id: string, name: string, keepCloud: boolean): Promise<boolean> {
+/** Its work is on the Mac: the cloud copy stops taking work and stays, or takes sends where something is left to finish. */
+function leave(host: CloudHost, target: string, keepCloud: boolean, from: { takenFrom?: string } = {}): void {
+  host.machines.update(target, { ...from, ...(keepCloud ? { kept: host.now() } : { returned: host.now() }) });
+  // Something stopped there that only it can finish stays the person's, and says so on every device.
+  poolOf(host)?.workspaces.journalRow(target, keepCloud ? { kept: true } : { returned: true });
+  if (!keepCloud) void poolOf(host)?.pool.stop(target, 'its work went back to your Mac').catch(() => false);
+}
+
+async function done(host: CloudHost, id: string, name: string, keepCloud: boolean, mirrorId: unknown): Promise<boolean> {
   const got = heldOf(host).get(id);
   if (!got || got.package !== name) return false;
-  const lead = leadOf(host);
   if (got.target) {
     const answer = await ask(host, got.target, 'done', { package: name });
     if (!answer?.ok || !('current' in answer) || !answer.current) {
@@ -83,15 +105,14 @@ async function done(host: CloudHost, id: string, name: string, keepCloud: boolea
     }
   }
   heldOf(host).delete(id);
-  if (!lead.handBack(id, got.epoch)) return false;
-  if (got.target && !keepCloud) {
-    host.machines.update(got.target, { returned: host.now() });
-    void poolOf(host)?.pool.stop(got.target, 'its work went back to your Mac').catch(() => false);
-  } else if (got.target) {
-    // Something stopped there that only it can finish: it stays the person's, and says so on every device.
-    host.machines.update(got.target, { kept: host.now() });
-    poolOf(host)?.workspaces.journalRow(got.target, { kept: true });
+  if (got.born) {
+    // The next takeover of the Mac's checkout uses this cloud workspace again, as after a takeover.
+    const known = typeof mirrorId === 'string' && /^[0-9a-f]{32}$/.test(mirrorId);
+    leave(host, got.target!, keepCloud, known ? { takenFrom: hashName(mirrorId) } : {});
+    return true;
   }
+  if (!leadOf(host).handBack(id, got.epoch)) return false;
+  if (got.target) leave(host, got.target, keepCloud);
   return true;
 }
 
@@ -109,7 +130,7 @@ export async function handleHandback(host: CloudHost, channel: string, command: 
     return reply({ type: 'lead-handback-part', rid, data });
   }
   if (command.type === 'lead-done') {
-    const ok = await done(host, id, name, command.keepCloud === true).catch(() => false);
+    const ok = await done(host, id, name, command.keepCloud === true, command.mirrorId).catch(() => false);
     return reply({ type: 'lead-handback-done', rid, ok });
   }
   host.reply(channel, { type: 'error', op: String((command as { type?: unknown }).type), message: 'bad lead message' });

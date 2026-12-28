@@ -1,0 +1,315 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { claudeProjectDirName } from '../mirror/session-files.js';
+import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
+import { CLOUD_HEADING_PREFIX } from '../threads/injected-notices.js';
+import { bornReturns, releaseBornChats } from './born-return.js';
+import { createCloudWorkspace, resumeSession, type CloudWorkspaceSpec } from './client/client-flows.js';
+import { newOpId } from './client/client-outbox.js';
+import { cloudLink, linkCloudChat } from './cloud-led.js';
+import { localAdoptDeps, type AdoptDeps } from './cloud-led-adopt.js';
+import { macCloudLed } from './cloud-led-mac.js';
+import { leadOf } from './host/host-lead-wiring.js';
+import { mirrorState } from './host/host-mirror-ops.js';
+import { hashName } from './host/host-mirror-store.js';
+import { MacHandback } from './lead/mac-handback.js';
+import { handbackRequest } from './lead/mac-lead-wiring.js';
+import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
+import { addPhone, approveAsOwner } from './testing/flows.js';
+import { mirrorMac } from './testing/mirror-mac.js';
+import { startPool } from './testing/pool-stack.js';
+import type { AgentSpawner } from './workspace/agent-spawner.js';
+import { DirectSpawner } from './workspace/workspace-host.js';
+
+/**
+ * Work created in the cloud while the Mac was away comes to the Mac when it is
+ * back (docs/system/self-hosted-cloud.md §25.3). Real git, relay, host,
+ * workspace host, Mac thread store and worktrees; a fake Fly and a stand-in
+ * agent. What needs a device: the phone's sheet and a real model's turn.
+ */
+
+const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
+const tsx = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+const program = (name: string) => [process.execPath, '--import', tsx, fileURLToPath(new URL(`./testing/${name}.ts`, import.meta.url))];
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+/** The cloud's agent: commits, leaves a change and new files, keeps its session and answers. */
+const AGENT = `
+const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
+const say = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
+const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args]);
+say({ type: 'system', subtype: 'init', session_id: '${SESSION}' });
+if (!fs.existsSync('committed-there.txt')) {
+  fs.writeFileSync('committed-there.txt', 'by the cloud\\n');
+  git('add', 'committed-there.txt');
+  git('commit', '-q', '-m', 'cloud work');
+  fs.writeFileSync('kept.txt', 'one\\nfrom the cloud\\n');
+  fs.writeFileSync('new-there.txt', 'untracked\\n');
+  fs.writeFileSync('.env.local', 'B=made there\\n');
+}
+const dir = path.join(process.env.HOME, '.claude', 'projects', fs.realpathSync('.').replace(/[^a-zA-Z0-9]/g, '-'));
+fs.mkdirSync(dir, { recursive: true });
+fs.appendFileSync(path.join(dir, '${SESSION}.jsonl'), JSON.stringify({ type: 'user', sessionId: '${SESSION}', message: { role: 'user', content: 'a cloud turn' } }) + '\\n');
+say({ type: 'assistant', message: { content: [{ type: 'text', text: 'Done in the cloud.' }] } });
+say({ type: 'result', subtype: 'success', result: 'Done in the cloud.', session_id: '${SESSION}' });
+`;
+
+const spec = (extra: Partial<CloudWorkspaceSpec> = {}): CloudWorkspaceSpec => ({ project: 'app', repo: 'owner/repo', branch: 'main', title: 'Build it', harness: 'claude', askedBy: 'person', ...extra });
+
+/** Real git and export programs; only `claude` itself is stood in. */
+function claudeStandIn(): AgentSpawner {
+  const real = new DirectSpawner();
+  return {
+    spawn: (spec) => real.spawn(basename(spec.argv[0]!) === 'claude' ? { ...spec, argv: [process.execPath, '-e', AGENT] } : spec),
+    killAll: () => real.killAll(),
+  };
+}
+
+async function eventually(check: () => Promise<boolean> | boolean, label: string, ms = 30_000): Promise<void> {
+  const start = Date.now();
+  while (!(await check())) {
+    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${label}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+describe('work created in the cloud while the Mac was away', { timeout: 180_000 }, () => {
+  let stack: CloudStack | undefined;
+  let root = '';
+  const closers: (() => unknown)[] = [];
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'born-return-')));
+    closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+    vi.stubEnv('SIDEBOARD_APP_DATA', join(root, 'data'));
+    vi.stubEnv('SIDEBOARD_CLOUD_DIR', join(root, 'cloud'));
+  });
+  afterEach(async () => {
+    for (const close of closers.splice(0).reverse()) await close();
+    await stack?.close();
+    stack = undefined;
+    vi.unstubAllEnvs();
+  });
+
+  /** A project on the Mac and on the hub, a paired phone, and a pool. */
+  async function setup() {
+    const hub = join(root, 'hub', 'owner', 'repo.git');
+    mkdirSync(hub, { recursive: true });
+    git(hub, 'init', '-q', '--bare', '-b', 'main');
+
+    stack = await startCloudStack();
+    const { mac } = await approveAsOwner(stack);
+    const phone = await addPhone(stack, mac);
+    const env = mirrorMac(() => mac, { repoSlug: () => 'owner/repo', stored: () => listThreads() });
+    closers.push(() => env.close(), () => mac.close(), () => phone.close());
+
+    const repo = env.project('app');
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'config', 'user.name', 't');
+    git(repo, 'config', 'user.email', 't@example.invalid');
+    writeFileSync(join(repo, 'kept.txt'), 'one\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'first');
+    git(repo, 'remote', 'add', 'origin', hub);
+    git(repo, 'push', '-q', 'origin', 'main');
+
+    const pool = await startPool(stack, {
+      gitBase: `file://${join(root, 'hub')}/`,
+      handoffArgv: program('handoff-apply-main'),
+      handbackArgv: program('handback-export-main'),
+      spawner: claudeStandIn(),
+      limits: { maxRunning: 8, maxCreatesPerHour: 20 },
+    });
+    closers.push(() => pool.close());
+
+    const adopt: AdoptDeps = {
+      projects: async () => [{ repoPath: repo, repo: 'owner/repo' }],
+      create: localAdoptDeps.create,
+      tab: localAdoptDeps.tab,
+    };
+    return { mac, phone, env, repo, hub, pool, adopt };
+  }
+  type Setup = Awaited<ReturnType<typeof setup>>;
+
+  /** The lid is shut, and the host has not heard the Mac for longer than it waits. */
+  function lidShut(t: Setup) {
+    t.mac.close();
+    mirrorState(stack!.host).heard = 0;
+  }
+
+  /** The create a phone makes, with its first message; resolves once that turn ran. */
+  async function createFrom(t: Setup, extra: Partial<CloudWorkspaceSpec> = {}) {
+    const chatId = newOpId();
+    const made = await createCloudWorkspace(t.phone, spec({ first: { chatId, opId: newOpId(), text: 'build it', title: 'Build it' }, ...extra }));
+    expect(made.view).toBe('applied');
+    const workspaceId = made.workspaceId!;
+    await eventually(() => t.pool.hostFor(workspaceId)?.store.chat(chatId)?.turns.at(-1)?.state === 'done', 'the cloud turn');
+    return { chatId, workspaceId };
+  }
+
+  /** The Mac's cloud passes, with the return wired as mac-mirror-wiring.ts does it. */
+  function macBack(t: Setup, adopt: AdoptDeps = t.adopt) {
+    const offered: string[] = [];
+    const released = vi.fn();
+    const back = new MacHandback({
+      returned: (ids) => t.env.mirror.resend(ids),
+      dir: () => t.env.settingsDir,
+      request: handbackRequest(() => t.mac),
+      configHome: () => join(t.env.dir, 'claude'),
+      turnRunning: () => false,
+      audit: () => undefined,
+      changed: () => undefined,
+      released,
+    });
+    const returns = bornReturns({ offer: (job) => (offered.push(job.workspaceId), back.offer(job)), returnAfterMs: 0 });
+    const led = macCloudLed({ client: () => t.mac, adopt, returns });
+    closers.push(() => led.stop());
+    const pass = async () => {
+      await resumeSession(t.mac);
+      await t.mac.catchUp();
+      await led.pass();
+    };
+    return { back, led, pass, offered, released };
+  }
+
+  const row = (workspaceId: string) => stack!.host.machines.byWorkspace(workspaceId)!;
+
+  it('comes to the Mac with its commit, files, session and messages, runs there as a local chat, and the next takeover reuses the workspace', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    expect(row(workspaceId).forMac).toBe(true);
+    const cloud = join(t.pool.volumeFor(workspaceId)!, 'checkout');
+    const cloudHead = git(cloud, 'rev-parse', 'HEAD');
+    // Others pushed since the cloud cloned: the Mac still counts from where the cloud did.
+    writeFileSync(join(t.repo, 'by-others.txt'), 'pushed since\n');
+    git(t.repo, 'add', 'by-others.txt');
+    git(t.repo, 'commit', '-q', '-m', 'by others');
+    git(t.repo, 'push', '-q', 'origin', 'main');
+
+    const m = macBack(t);
+    await eventually(async () => (await m.pass(), readThread(chatId) !== null && cloudLink(chatId) === null), 'the return');
+
+    // The same chat, under the id the cloud gave it, now this Mac's own.
+    const thread = readThread(chatId)!;
+    const checkout = thread.worktreePath;
+    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(cloudHead);
+    expect(git(checkout, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(thread.branchName);
+    expect(thread.branchName).not.toBe('main');
+    expect(readFileSync(join(checkout, 'committed-there.txt'), 'utf8')).toBe('by the cloud\n');
+    expect(readFileSync(join(checkout, 'kept.txt'), 'utf8')).toBe('one\nfrom the cloud\n');
+    expect(readFileSync(join(checkout, 'new-there.txt'), 'utf8')).toBe('untracked\n');
+    expect(existsSync(join(checkout, 'by-others.txt'))).toBe(false);
+    expect(thread.status).toBe('idle');
+    expect(thread.sessionId).toBe(SESSION);
+    const session = join(t.env.dir, 'claude', 'projects', claudeProjectDirName(realpathSync(checkout)), `${SESSION}.jsonl`);
+    expect(readFileSync(session, 'utf8')).toContain('a cloud turn');
+    const said = thread.messages.map((msg) => msg.text);
+    expect(said[0]!.startsWith(CLOUD_HEADING_PREFIX)).toBe(true);
+    expect(said.filter((text) => text === 'build it')).toHaveLength(1);
+    expect(said.filter((text) => text.includes('Done in the cloud.'))).toHaveLength(1);
+    expect(listThreads().filter((other) => other.worktreePath === checkout)).toHaveLength(1);
+    expect(m.released).toHaveBeenCalled();
+
+    // Env files are held for the person's yes, as in F11.
+    expect(existsSync(join(checkout, '.env.local'))).toBe(false);
+    expect(Object.values(m.back.cards())[0]).toMatchObject({ release: true, env: ['.env.local'] });
+    await m.back.release(checkout);
+    expect(readFileSync(join(checkout, '.env.local'), 'utf8')).toBe('B=made there\n');
+
+    // The cloud copy is stopped and kept, and no later pass makes another chat of it.
+    expect(row(workspaceId)).toMatchObject({ returned: expect.any(Number) });
+    expect(row(workspaceId).takenFrom).toMatch(/^[0-9a-f]{32}$/);
+    await m.pass();
+    expect(listThreads()).toHaveLength(1);
+    expect(m.offered).toEqual([workspaceId]);
+
+    // The Mac goes away with a turn running: the takeover uses the same cloud workspace.
+    updateThread(chatId, { status: 'running' });
+    await resumeSession(t.mac);
+    await t.env.pass();
+    const lead = leadOf(stack!.host);
+    const mirrorId = mirrorState(stack!.host).mirror.directory().workspaces[0]!.id;
+    expect(row(workspaceId).takenFrom).toBe(hashName(mirrorId));
+    lead.hear({ type: 'lead-beat', boot: 'b', seq: 1, workspaces: [{ id: mirrorId, running: [chatId], armed: 1 }] });
+    lead.tick(6 * 60_000, true);
+    await until(() => lead.record(mirrorId)?.continued === true, 60_000, 'the takeover');
+    expect(lead.record(mirrorId)!.target).toBe(workspaceId);
+    expect(row(workspaceId).forMac).toBeFalsy();
+    expect(row(workspaceId).returned).toBeFalsy();
+  });
+
+  it('queues on the Mac what was still on its way to the cloud, and says what never got there', async () => {
+    const thread = createEmptyThread({ title: 'Build it', sourceType: 'branch', sourceRef: 'main', branchName: 'x', worktreePath: join(root, 'x'), repoPath: join(root, 'repo'), agent: 'claude' });
+    const at = '2026-12-28T10:00:00.000Z';
+    writeThread({ ...thread, messages: [{ role: 'user', text: 'build it', ts: at }, { role: 'user', text: 'one more', ts: '2026-12-28T10:01:00.000Z' }] });
+    linkCloudChat(thread.id, {
+      workspaceId: 'ws_1',
+      chatId: thread.id,
+      startedBy: 'person',
+      outgoing: [
+        { opId: 'a', text: 'one more', ts: '2026-12-28T10:01:00.000Z', askedBy: 'person', state: 'waiting', after: 1 },
+        { opId: 'b', text: 'never arrived', ts: '2026-12-28T10:02:00.000Z', askedBy: 'person', state: 'failed', after: 2 },
+      ],
+    });
+    releaseBornChats('ws_1');
+    const after = readThread(thread.id)!;
+    expect(cloudLink(thread.id)).toBeNull();
+    expect(after.queue).toEqual(['one more']);
+    expect(after.queuePerson).toEqual([true]);
+    expect(after.status).toBe('queued');
+    expect(after.messages.map((m) => m.text)).toEqual([expect.stringContaining(CLOUD_HEADING_PREFIX), 'build it', expect.stringContaining('never arrived')]);
+    // Done again after a crash, it adds nothing.
+    releaseBornChats('ws_1');
+    expect(readThread(thread.id)!.queue).toEqual(['one more']);
+  });
+
+  it('marks only what a person asked another device for while the Mac was off', async () => {
+    const t = await setup();
+    // The Mac is on: a create made in the cloud on purpose.
+    const on = await createFrom(t);
+    expect(row(on.workspaceId).forMac).toBeUndefined();
+    // The Mac itself asked (an agent's `host: "cloud"`).
+    const own = await createCloudWorkspace(t.mac, spec({ askedBy: 'person', title: 'From the Mac' }));
+    expect(row(own.workspaceId!).forMac).toBeUndefined();
+    // Asked by an assistant while the Mac is off.
+    lidShut(t);
+    const assistant = await createCloudWorkspace(t.phone, spec({ askedBy: 'assistant', title: 'From an assistant' }));
+    expect(assistant.view).toBe('applied');
+    expect(row(assistant.workspaceId!).forMac).toBeUndefined();
+    // And a device cannot mark its own.
+    await resumeSession(t.mac);
+    const forged = await createCloudWorkspace(t.phone, spec({ title: 'Forged', forMac: true } as Partial<CloudWorkspaceSpec>));
+    expect(row(forged.workspaceId!).forMac).toBeUndefined();
+
+    const m = macBack(t);
+    await m.pass();
+    await m.pass();
+    expect(m.offered).toEqual([]);
+    expect(row(on.workspaceId).returned).toBeUndefined();
+    expect(cloudLink(listThreads().find((thread) => cloudLink(thread.id)?.chatId === on.chatId)!.id)).not.toBeNull();
+  });
+
+  it('leaves in the cloud what an earlier Sideboard adopted under its own ids', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    // As that build made them: ids of its own.
+    const m = macBack(t, {
+      ...t.adopt,
+      create: ({ id: _id, ...input }) => localAdoptDeps.create(input),
+    });
+    await m.pass();
+    await m.pass();
+    expect(listThreads().map((thread) => cloudLink(thread.id)?.chatId)).toEqual([chatId]);
+    expect(listThreads()[0]!.id).not.toBe(chatId);
+    expect(m.offered).toEqual([]);
+    expect(row(workspaceId).returned).toBeUndefined();
+  });
+});

@@ -4,6 +4,9 @@
  * it in parts, applies it, and only then says so: the host gives it the lead
  * back with that word, so nothing runs on the Mac before the files and the
  * sessions are in. The package is a `HandbackPackage` (handoff-wire.ts).
+ *
+ * The same three messages take back a workspace created in the cloud while the
+ * Mac was away: `workspaceId` is then the cloud's (`ws_…`), and `epoch` 0.
  */
 
 /** `workspaceId` is the mirror list's. `epoch`: the leader number the Mac was told the cloud leads under. */
@@ -11,8 +14,11 @@ export type HandbackCommand = { rid: string; workspaceId: string } & (
   /** `now`: the person asked, so turns running in the cloud are stopped. */
   | { type: 'lead-take'; epoch: number; now?: boolean }
   | { type: 'lead-part'; package: string; part: number }
-  /** Applied. `keepCloud`: something can only be finished there, so the cloud workspace stays. */
-  | { type: 'lead-done'; package: string; keepCloud?: boolean }
+  /**
+   * Applied. `keepCloud`: something can only be finished there, so the cloud workspace stays. `mirrorId`: for a
+   * workspace created in the cloud, what the Mac's mirror calls the checkout, so its next takeover uses it again.
+   */
+  | { type: 'lead-done'; package: string; keepCloud?: boolean; mirrorId?: string }
 );
 
 export type HandbackState =

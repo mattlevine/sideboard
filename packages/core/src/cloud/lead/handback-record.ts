@@ -16,6 +16,8 @@ export type AppliedFiles = Extract<ReturnedFiles, { status: 'ok' | 'diverged' }>
 export type ReturnRecord<Card> = {
   path: string;
   workspaceId: string;
+  /** A workspace created in the cloud: its chats stop being cloud chats once the host has its word. */
+  born?: true;
   /** The takeover's number: a record for another one is finished before this one starts. */
   epoch: number;
   /** The cloud's snapshot already in this checkout: a retry merges from it, never from where the cloud started. */

@@ -50,6 +50,10 @@ export type CloudRow = {
   upgrade?: boolean;
   /** F11: a copy of a Mac workspace kept in the cloud to finish what stopped there. */
   kept?: boolean;
+  /** §25.3: created while the owner Mac was away, for it to take back. */
+  forMac?: boolean;
+  /** F11: its work is on the Mac, and it takes nothing more. */
+  returned?: boolean;
   /** F11: a Lead's workspace: `mac:<device>/<Lead chat>`, whom a chat with no owner of its own reports to. */
   lead?: string;
   /** By chat id. The chat is not among `chats`: the workspace never had it. */
@@ -171,6 +175,10 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (typeof b.lead === 'string' && b.lead) row.lead = str(b.lead);
       if (b.kept === true) row.kept = true;
       else if (b.kept === false) delete row.kept;
+      if (b.forMac === true) row.forMac = true;
+      else if (b.forMac === false) delete row.forMac;
+      if (b.returned === true) row.returned = true;
+      else if (b.returned === false) delete row.returned;
       if (b.archiving === true && row.lifecycle === 'live') row.lifecycle = 'archiving';
       applyUnsent(row, b.unsent);
       return chatId ? applyShown(chatFor(row, chatId), b, e.id, workspaceId) : null;
