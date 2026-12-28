@@ -42,7 +42,7 @@ export function CloudGithubApp() {
     </div>
   );
   if (view === null) return card(<p className="settings-hint">Your cloud host is not connected. GitHub Apps are set up once it is online.</p>);
-  if (!view.supported) return card(<p className="settings-hint">Your cloud host is from an older release. Run sideboard cloud deploy to update it.</p>);
+  if (!view.supported) return card(<p className="settings-hint">Your cloud host is from an older release. Run sideboard cloud upgrade to update it.</p>);
   // Several repos of one owner share one button.
   const needed = new Set<string>();
   return card(

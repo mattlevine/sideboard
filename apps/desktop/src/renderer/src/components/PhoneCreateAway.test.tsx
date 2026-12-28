@@ -156,3 +156,21 @@ describe('the list with the Mac on but not connected', () => {
     expect(text).toMatch(/appYour Mac is on[^]*keptNeeds your Mac[^]*webYour Mac is on/);
   });
 });
+
+describe('the list with a cloud host from an older release', () => {
+  it('says to upgrade it: deploy does not change the code of a host that exists', () => {
+    const nothing = () => {};
+    function List() {
+      const [query] = useState('');
+      return createElement(PhoneAgentsScreen, {
+        ...({ deviceLabel: 'Mac', error: null, orchestration: [], needsYou: [], reviews: [], tagChoices: [], tagFilters: [], reviewsReady: true, create: null, query, onQuery: nothing } as unknown as Parameters<typeof PhoneAgentsScreen>[0]),
+        offline: true,
+        showOrchestration: false,
+        cloud: { orchestration: [], starting: [], oldHost: true },
+        projects: [project({ id: 'a', name: 'app', add: 'needs-mac' })],
+      });
+    }
+    render(createElement(List));
+    expect(host!.textContent).toContain('run sideboard cloud upgrade on your Mac.');
+  });
+});

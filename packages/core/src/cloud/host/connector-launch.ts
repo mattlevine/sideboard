@@ -414,7 +414,7 @@ export function startConnectorFromEnv(host: CloudHost, env: NodeJS.ProcessEnv, r
         ? isolatedLauncher()
         : null;
   if (!launcher) {
-    host.connector.launchBlocked = 'this cloud host image has no isolated launcher for the connector; redeploy the host';
+    host.connector.launchBlocked = 'this cloud host image has no isolated launcher for the connector; run sideboard cloud upgrade on your Mac';
     return null;
   }
   const u = new URL(relayUrl);

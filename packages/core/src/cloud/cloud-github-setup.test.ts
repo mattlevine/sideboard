@@ -39,6 +39,17 @@ describe('cloud.githubStatus and cloud.githubSetUp', () => {
     expect(await rpc('cloud.githubStatus', { repo: 'https://github.com/o/r' })).toMatchObject({ ok: false, next: expect.stringContaining('owner/name') });
   });
 
+  it('send the person to upgrade a host too old to hold GitHub Apps', async () => {
+    env = await startGithubEnv({ app: false, repos: ['owner/repo'] });
+    approvedHost();
+    const github = macGithubApp(() => env!.mac, () => () => {}, { githubApi: env.fake.url });
+    setCloudGithubSetup({ status: github.status, setUp: github.setUp });
+    // Such a host's status has no `github` in it.
+    const spy = vi.spyOn(env.mac, 'request').mockResolvedValue({ type: 'status' } as never);
+    expect(await rpc('cloud.githubStatus')).toMatchObject({ ok: false, next: 'Your cloud host is from an older release. The person runs: sideboard cloud upgrade.' });
+    spy.mockRestore();
+  });
+
   it('take a person through create and install, one page at a time, safely repeated and resumed, with no key, code or token in any answer', async () => {
     env = await startGithubEnv({ app: false, repos: ['owner/repo', 'acme/site'], organizations: ['acme'] });
     approvedHost();
