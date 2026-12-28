@@ -118,7 +118,7 @@ afterEach(() => {
 });
 
 /** Press the mic, then Enter, then let the helper hand over `ship it` and exit. */
-async function sendWhileDictating(helperTakes: number, typed = '') {
+async function sendWhileDictating(helperTakes: number, typed = '', presses = 1) {
   helperTakesMs = helperTakes;
   const thread = chat();
   const props = { thread, worktreeChats: [thread], onRefresh: () => {} };
@@ -134,8 +134,10 @@ async function sendWhileDictating(helperTakes: number, typed = '') {
   mic.click();
   await advance(0);
   expect(mic.getAttribute('aria-pressed')).toBe('true');
-  composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  await settle();
+  for (let i = 0; i < presses; i++) {
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+  }
   await advance(20); // the helper hands over the last words
   await advance(HELD_MS);
   await advance(helperTakes);
@@ -160,5 +162,26 @@ describe('Sending a chat message while dictation is running', () => {
 
     expect(sendToThread.mock.calls).toEqual([[id, 'Please ship it']]);
     expect(composer.value).toBe('');
+  });
+
+  it('sends one message when Enter is pressed twice', async () => {
+    const { id, composer } = await sendWhileDictating(400, 'Please', 2);
+
+    expect(sendToThread.mock.calls).toEqual([[id, 'Please ship it']]);
+    expect(composer.value).toBe('');
+  });
+
+  it('sends the next message after a dictated one', async () => {
+    const { id, composer } = await sendWhileDictating(400);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, 'thanks');
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+
+    expect(sendToThread.mock.calls).toEqual([
+      [id, 'ship it'],
+      [id, 'thanks'],
+    ]);
   });
 });

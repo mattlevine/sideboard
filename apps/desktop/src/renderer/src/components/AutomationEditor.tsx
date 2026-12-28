@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import { threadDisplayLabel } from '@sideboard/worktree-labels';
 import type { ComposerDraftOptions } from './ComposerOptionsToolbar';
@@ -47,6 +47,16 @@ export function AutomationEditor({
     resetKey: editingId ?? 'new',
     disabled: busy,
   });
+  // Save waits for dictation to stop. Until then it must not be pressed again,
+  // and a dialog closed in the meantime (Cancel, Escape, outside) saves nothing.
+  const [stopping, setStopping] = useState(false);
+  const closedRef = useRef(false);
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+    };
+  }, []);
   const targetThread = threads.find((t) => t.id === form.threadId);
   const composerOptions: ComposerDraftOptions = {
     agent: form.agent,
@@ -58,7 +68,12 @@ export function AutomationEditor({
   };
 
   async function save() {
-    const dictated = dictation.listening ? await dictation.stop() : undefined;
+    let dictated: string | undefined;
+    if (dictation.listening) {
+      setStopping(true);
+      dictated = await dictation.stop().finally(() => setStopping(false));
+      if (closedRef.current) return;
+    }
     // Stopping can add words to the composer and resolve with nothing, so read
     // what the composer holds now, not the text of the render that was clicked.
     const prompt = (dictated ?? promptRef.current).trim();
@@ -291,7 +306,7 @@ export function AutomationEditor({
         </p>
       )}
       <div className="settings-actions">
-        <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
+        <button type="button" className="primary" disabled={busy || stopping} onClick={() => void save()}>
           {editingId ? 'Save' : 'Create'}
         </button>
         <button

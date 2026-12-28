@@ -428,6 +428,7 @@ export function ThreadPanel({
   const sendGateRef = useRef(createUsageSendGate());
   const sendGate = sendGateRef.current;
   const pendingSendsRef = useRef<string[]>([]);
+  const stoppingRef = useRef(false);
   /** Steer prompt still waiting for an agent reply. Follow-ups join this text. */
   const openPromptRef = useRef<string | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -1393,6 +1394,7 @@ export function ThreadPanel({
   function composerSendInput() {
     return {
       dictationStop: () => dictation.stop(),
+      stoppingRef,
       promptRef,
       setPrompt,
       setCursor,

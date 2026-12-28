@@ -229,4 +229,41 @@ describe('Create while dictation is running', () => {
 
     expect(bridge.startOrchestration.mock.calls[0]![0]).toMatchObject({ goal: 'ship the release' });
   });
+
+  /** Stop that is still waiting on the speech helper, shared by every caller. */
+  const slowStop = (text: string) => {
+    let finish = () => {};
+    const stopping = new Promise<void>((resolve) => (finish = resolve));
+    speech.stop = async (composer) => {
+      await stopping;
+      composer.setValue(text);
+      return text;
+    };
+    return async () => {
+      finish();
+      await settle();
+    };
+  };
+
+  it('creates one workspace when Create is pressed twice', async () => {
+    await open();
+    const finish = slowStop('fix the login bug');
+    await submit();
+    await submit();
+    await finish();
+
+    expect(bridge.createThread).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates nothing when the dialog is closed while dictation stops', async () => {
+    const calls = await open();
+    const finish = slowStop('fix the login bug');
+    await submit();
+    act(() => root.unmount());
+    root = createRoot(container);
+    await finish();
+
+    expect(bridge.createThread).not.toHaveBeenCalled();
+    expect(calls.onCreateStart).not.toHaveBeenCalled();
+  });
 });
