@@ -1,5 +1,5 @@
 import { handoffParts, type HandbackPackage } from '../handoff-wire.js';
-import type { HandbackAnswer, HandbackCommand, HandbackReply, HandbackState } from '../handback-wire.js';
+import { STILL_STARTING, STILL_WORKING, type HandbackAnswer, type HandbackCommand, type HandbackReply, type HandbackState } from '../handback-wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { leadOf } from './host-lead-wiring.js';
 import { hashName } from './host-mirror-store.js';
@@ -52,7 +52,7 @@ async function build(host: CloudHost, id: string, from: { epoch: number; target:
   const answer = await ask(host, from.target, 'build', { ...(now ? { stop: true } : {}), ...(from.born ? { born: true } : {}) });
   if (!answer) return { state: 'waiting', why: 'your cloud workspace did not start' };
   if (!answer.ok) return { state: 'waiting', why: answer.error.slice(0, 300) };
-  if ('busy' in answer) return { state: 'waiting', why: 'agents are still working there' };
+  if ('busy' in answer) return { state: 'waiting', why: STILL_WORKING };
   if (!('package' in answer)) return { state: 'waiting', why: 'your cloud workspace did not answer' };
   const parts = Array.from({ length: answer.parts }, (_, i) => (i === 0 ? answer.data : null));
   heldOf(host).set(id, { ...from, package: answer.package, parts });
@@ -69,7 +69,7 @@ async function take(host: CloudHost, id: string, epoch: number, now: boolean): P
   const lead = leadOf(host);
   const record = lead.record(id);
   if (!record || record.leader !== 'cloud' || record.epoch !== epoch) return { state: 'gone' };
-  if (lead.busy(id)) return { state: 'waiting', why: 'your cloud is still starting on it' };
+  if (lead.busy(id)) return { state: 'waiting', why: STILL_STARTING };
   // A takeover that failed is not tried again while the work is being taken back.
   lead.defer(id);
   const row = record.target ? host.machines.byWorkspace(record.target) : null;

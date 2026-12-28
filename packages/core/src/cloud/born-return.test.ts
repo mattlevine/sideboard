@@ -500,7 +500,7 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     expect(banner()).toEqual([]);
     await again.back.offer(again.jobs[0]!);
     expect(banner()).toEqual([
-      { path: readThread(chatId)!.worktreePath, state: 'cloud', at: null, pending: true, note: expect.stringContaining('no record of where it was cloned from') },
+      { path: readThread(chatId)!.worktreePath, state: 'cloud', at: null, pending: true, born: true, note: expect.stringContaining('no record of where it was cloned from') },
     ]);
   });
 

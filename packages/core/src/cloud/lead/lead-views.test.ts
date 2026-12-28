@@ -1,5 +1,10 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LeadNotes, UNCOVERED_AFTER_MS } from './lead-views.js';
+import { fenceKey, updateFence } from './fence-file.js';
+import { LeadNotes, leadViews, UNCOVERED_AFTER_MS } from './lead-views.js';
+import type { MacHandback } from './mac-handback.js';
 import type { LeadRow } from './wire.js';
 
 const claims = [{ id: 'w1', path: '/c/one', running: ['chat'] }];
@@ -31,5 +36,19 @@ describe('F11: why the cloud would not continue a checkout', () => {
     notes.started('/c/one');
     notes.heard(claims, failed, none);
     expect(notes.others(new Set())).toEqual([]);
+  });
+});
+
+describe('F11: that the cloud is still working', () => {
+  it('goes unsaid while the cloud leads, and is said once the person goes on without it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lead-views-'));
+    const busy = { cards: () => ({}), unfinished: () => [], why: () => 'agents are still working there', working: () => true, stuck: () => false } as unknown as MacHandback;
+    const view = (state: 'cloud' | 'kept') => {
+      updateFence((file) => void (file.workspaces[fenceKey('/c/one')] = { id: 'w1', state, epoch: 2, path: '/c/one', roots: [] }), dir);
+      return leadViews(dir, 1000, new LeadNotes(() => 0), busy)[0];
+    };
+    expect(view('cloud')).not.toHaveProperty('note');
+    expect(view('kept')).toMatchObject({ note: 'agents are still working there' });
+    rmSync(dir, { recursive: true, force: true });
   });
 });

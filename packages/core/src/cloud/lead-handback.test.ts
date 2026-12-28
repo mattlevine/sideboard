@@ -291,6 +291,8 @@ describe('F11: handing work back to the Mac', { timeout: 120_000 }, () => {
 
     await t.back.offer(t.job);
     expect(t.back.why(t.checkout)).toBe('agents are still working there');
+    // Nothing failed: it comes back when done, and working here without it is not offered.
+    expect(t.back.stuck(t.checkout)).toBe(false);
     expect(readFileSync(join(t.checkout, 'kept.txt'), 'utf8')).toBe('one\ntwo\n');
     expect(t.lead.leaderOf(t.workspaceId)).toBe('cloud');
 
