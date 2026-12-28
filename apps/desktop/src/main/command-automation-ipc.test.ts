@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,10 @@ vi.mock('electron', () => ({
   safeStorage: {
     isEncryptionAvailable: () => electron.encryption,
     encryptString: (text: string) => Buffer.from(`enc:${[...text].reverse().join('')}`),
-    decryptString: (data: Buffer) => [...data.toString().slice(4)].reverse().join(''),
+    decryptString: (data: Buffer) => {
+      if (!data.toString().startsWith('enc:')) throw new Error('Error while decrypting');
+      return [...data.toString().slice(4)].reverse().join('');
+    },
   },
   BrowserWindow: class {},
   desktopCapturer: {},
@@ -216,7 +219,78 @@ describe('the seal key', () => {
     electron.encryption = false;
     expect(initCommandSealKey()).toBe(false);
     answer(1);
-    await expect(call('saveCommandAutomation', draft())).rejects.toThrow('only in Sideboard.app');
+    await expect(call('saveCommandAutomation', draft())).rejects.toThrow('Keychain');
     expect(existsSync(commandAutomationsPath())).toBe(false);
   });
 });
+
+describe('a seal key that cannot be decrypted', () => {
+  const path = () => join(dir, 'app-data', 'command-seal.key');
+  const spoil = () => {
+    writeFileSync(path(), 'from another Mac');
+    expect(initCommandSealKey()).toBe(false);
+  };
+  const blocked = async () =>
+    ((await call('listCommandAutomations')) as Array<{ blocked: string | null }>).map((row) => row.blocked);
+
+  beforeEach(() => {
+    // Past the previous test's computer-use click.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 180_000 });
+  });
+
+  it('shows on the row and refuses Run now and on/off with the reason', async () => {
+    const { id } = await save();
+    spoil();
+    expect(await blocked()).toEqual([expect.stringContaining('cannot read the key')]);
+    await expect(async () => call('runCommandAutomation', id)).rejects.toThrow('cannot read the key');
+    await expect(call('setCommandAutomationEnabled', id, false)).rejects.toThrow('cannot read the key');
+  });
+
+  it('is replaced by a save the person confirms, and the old file is kept', async () => {
+    const { id } = await save();
+    spoil();
+    answer(0);
+    await call('saveCommandAutomation', draft(), id);
+    expect(readFileSync(path(), 'utf8')).toBe('from another Mac');
+    expect(asked().detail).toContain('saving makes a new one');
+    answer(1);
+    expect(await call('saveCommandAutomation', draft(), id)).toEqual({ saved: true });
+    expect(await blocked()).toEqual([null]);
+    const kept = readdirSync(join(dir, 'app-data')).filter((name) => name.startsWith('command-seal.key.unreadable-'));
+    expect(kept.map((name) => readFileSync(join(dir, 'app-data', name), 'utf8'))).toEqual(['from another Mac']);
+  });
+
+  it('is never replaced while the Keychain is refused', async () => {
+    const { id } = await save();
+    const stored = readFileSync(path(), 'utf8');
+    electron.encryption = false;
+    expect(initCommandSealKey()).toBe(false);
+    expect(await blocked()).toEqual([expect.stringContaining('Always Allow')]);
+    await expect(call('saveCommandAutomation', draft(), id)).rejects.toThrow('Always Allow');
+    expect(readFileSync(path(), 'utf8')).toBe(stored);
+    electron.encryption = true;
+    answer(1);
+    await call('saveCommandAutomation', draft(), id);
+    expect(readFileSync(path(), 'utf8')).toBe(stored);
+  });
+
+  it('still deletes', async () => {
+    const { id } = await save();
+    spoil();
+    answer(1);
+    await call('deleteCommandAutomation', id);
+    expect(listCommandAutomations()).toEqual([]);
+  });
+});
+
+it('shows everything sealed when turning off and deleting', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 240_000 });
+  const { id } = await save();
+  for (const [name, args] of [['setCommandAutomationEnabled', [id, false]], ['deleteCommandAutomation', [id]]] as const) {
+    answer(0);
+    await call(name, ...args);
+    expect(asked().detail).toContain(`Folder: ${dir}`);
+    expect(asked().detail).toContain(`Output goes to: Reports (chat ${chatId.slice(0, 8)})`);
+  }
+});
+

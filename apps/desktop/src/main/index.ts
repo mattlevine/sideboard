@@ -216,8 +216,10 @@ import {
   hasEnabledCommandAutomations,
   commandAutomationsPath,
   commandProposalsPath,
+  commandReportsChangedPath,
   commandRunRequestsPath,
   keepCommandKeys,
+  dropDuplicateAutomations,
   removePreviousVersion,
   stopCommandRuns,
   updateAdvancedSettings,
@@ -809,7 +811,8 @@ function setupSchedulesWatcher(): void {
   const dir = dirname(file);
   const name = basename(file);
   mkdirSync(dir, { recursive: true });
-  const names = new Set([name, ...[commandAutomationsPath(), commandProposalsPath(), commandRunRequestsPath()].map((p) => basename(p))]);
+  const watched = [commandAutomationsPath(), commandProposalsPath(), commandRunRequestsPath(), commandReportsChangedPath()];
+  const names = new Set([name, ...watched.map((p) => basename(p))]);
   const watcher = watch(dir, { ignoreInitial: true, depth: 0 });
   let armTimer: ReturnType<typeof setTimeout> | null = null;
   const notify = (changed: string) => {
@@ -1888,6 +1891,7 @@ app.whenReady().then(async () => {
   // load without it and the app still opens.
   const vaultIssue = initDesktopSecretVault({ packaged: app.isPackaged }).issue;
   initCommandSealKey();
+  dropDuplicateAutomations();
   if (vaultIssue) console.error('[sideboard] secret vault:', vaultIssue);
   // Before the first window: Settings → Appearance → Theme drives
   // prefers-color-scheme, native menus, and the window background.

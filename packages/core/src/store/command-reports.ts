@@ -4,6 +4,7 @@
  * One file per report, `<ms>-<n>.<state>.json`: `waiting` could not go to a
  * chat and is shown in Needs you, and is never dropped until dismissed.
  */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appDataDir } from './paths.js';
@@ -20,6 +21,8 @@ export interface CommandReport {
   /** Why it did not go to the chat. */
   reason: string | null;
   text: string;
+  /** Of the message as sent, to find this again if the chat drops it unread. */
+  digest?: string;
 }
 
 type ReportState = 'sent' | 'waiting' | 'seen';
@@ -71,6 +74,36 @@ export function saveCommandReport(id: string, report: Omit<CommandReport, 'id'>,
   for (const old of files(id).filter((file) => file.state !== 'waiting').slice(COMMAND_REPORT_LIMIT)) {
     rmSync(join(dir, old.name), { force: true });
   }
+}
+
+export function commandMessageDigest(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+/** Touched when a report changes outside the runner, so the window reloads. */
+export function commandReportsChangedPath(): string {
+  return join(appDataDir(), 'command-reports.changed');
+}
+
+export function noteCommandReportsChanged(): void {
+  writeFileSync(commandReportsChangedPath(), new Date().toISOString(), { mode: PRIVATE_FILE_MODE });
+}
+
+/** Put the newest sent report of this message back to waiting. False when none is kept. */
+export function holdSentReport(id: string, digest: string, reason: string): boolean {
+  const dir = commandReportsDir(id);
+  for (const file of files(id)) {
+    if (file.state !== 'sent') continue;
+    const report = read(id, file);
+    if (report?.digest !== digest) continue;
+    const { id: _name, ...rest } = report;
+    const target = join(dir, `${file.stamp}-${file.seq}.waiting.json`);
+    writeFileSync(`${target}.tmp`, JSON.stringify({ ...rest, sentTo: null, reason }), { mode: PRIVATE_FILE_MODE });
+    renameSync(`${target}.tmp`, target);
+    rmSync(join(dir, file.name), { force: true });
+    return true;
+  }
+  return false;
 }
 
 export function listCommandReports(id: string): CommandReport[] {

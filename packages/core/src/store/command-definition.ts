@@ -210,10 +210,23 @@ export function checkCommandDraft(draft: CommandDraft): CommandDefinition {
 }
 
 let sealKey: Buffer | null = null;
+let sealProblem: string | null = null;
 
 /** Set by the desktop app only. A process without it can neither save nor run a command automation. */
 export function setCommandSealKey(key: Buffer | null): void {
   sealKey = key && key.length >= 32 ? key : null;
+  sealProblem = null;
+}
+
+/** The desktop app has a key and cannot read it. Shown on every row, so none stops unseen. */
+export function setCommandSealProblem(reason: string): void {
+  sealKey = null;
+  sealProblem = reason;
+}
+
+/** Null when the key is read, and in a process that never has one. */
+export function commandSealProblem(): string | null {
+  return sealProblem;
 }
 
 export function hasCommandSealKey(): boolean {

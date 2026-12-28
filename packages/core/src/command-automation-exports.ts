@@ -1,5 +1,6 @@
 /** Command automations: what the desktop app, MCP and the CLI use. */
 export {
+  commandReportsChangedPath,
   dismissCommandReports,
   listCommandReports,
   waitingCommandReports,
@@ -9,7 +10,12 @@ export { listPreviousKinds, removePreviousVersion } from './store/command-versio
 export { commandRunRequestsPath, requestCommandRun } from './store/command-run-requests.js';
 export { promptAutomation } from './store/schedule-command.js';
 export { keepCommandKeys } from './store/command-keys.js';
-export { commitRestore, prepareRestore, type PreparedRestore } from './orchestrator/command-restore.js';
+export {
+  commitRestore,
+  dropDuplicateAutomations,
+  prepareRestore,
+  type PreparedRestore,
+} from './orchestrator/command-restore.js';
 export {
   commandAutomationsPath,
   getCommandAutomation,
@@ -21,7 +27,9 @@ export {
 export {
   COMMAND_TIMEOUT_DEFAULT_MINUTES,
   COMMAND_TIMEOUT_MAX_MINUTES,
+  commandSealProblem,
   setCommandSealKey,
+  setCommandSealProblem,
   type CommandDraft,
 } from './store/command-definition.js';
 export {

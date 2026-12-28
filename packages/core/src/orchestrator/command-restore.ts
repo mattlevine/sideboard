@@ -6,11 +6,16 @@
 import {
   deleteCommandDefinition,
   getCommandAutomation,
+  listCommandAutomations,
   saveCommandDefinition,
   sealedFields,
   type CommandAutomation,
 } from '../store/command-automations.js';
-import { commandSealMatches } from '../store/command-definition.js';
+import {
+  commandSealMatches,
+  commandSealProblem,
+  hasCommandSealKey,
+} from '../store/command-definition.js';
 import { readCommandKeys } from '../store/command-keys.js';
 import { waitingCommandReports } from '../store/command-reports.js';
 import {
@@ -52,6 +57,8 @@ export function prepareRestore(id: string): PreparedRestore {
     throw new Error('It is running. Try again when it finishes.');
   }
   if (version.kind === 'command') {
+    const problem = commandSealProblem();
+    if (problem) throw new Error(problem);
     if (!commandSealMatches(version.row)) {
       throw new Error('The previous version was changed outside Sideboard, so it cannot be restored.');
     }
@@ -71,15 +78,40 @@ export function prepareRestore(id: string): PreparedRestore {
   return { id, name, command, prompt, version };
 }
 
+function keepVersion(row: CommandAutomation): void {
+  savePreviousVersion(row.id, { kind: 'command', row: { ...sealedFields(row), seal: row.seal } });
+}
+
+/**
+ * At launch, before anything runs: a crash between saving one kind of an
+ * automation and removing the other leaves both under one id. The one saved
+ * last is what the person confirmed; the other becomes the version to restore.
+ */
+export function dropDuplicateAutomations(): void {
+  for (const command of listCommandAutomations()) {
+    const prompt = promptAutomation(command.id);
+    if (!prompt) continue;
+    if (Date.parse(command.updatedAt) >= Date.parse(prompt.updatedAt)) {
+      savePreviousVersion(command.id, { kind: 'prompt', schedule: prompt });
+      removePromptAutomation(command.id);
+    } else {
+      keepVersion(command);
+      // With no key at all (not a desktop app) the row stays.
+      if (hasCommandSealKey() || commandSealProblem()) deleteCommandDefinition(command.id);
+    }
+  }
+}
+
 export function commitRestore(prepared: PreparedRestore): void {
   const { id, command, prompt, version } = prepared;
   if (version.kind === 'command') {
     const row = version.row;
     if (command) saveCommandDefinition(row, row, id);
     else {
+      // In this order, so a crash leaves both versions for the next launch to sort out.
       saveCommandDefinition(row, row, null, id);
-      removePromptAutomation(id);
       if (prompt) savePreviousVersion(id, { kind: 'prompt', schedule: prompt });
+      removePromptAutomation(id);
     }
     keepAwakeFor(row.enabled);
   } else {
@@ -91,10 +123,10 @@ export function commitRestore(prepared: PreparedRestore): void {
       nextRunAt: task.when.kind === 'once' ? task.nextRunAt : computeNextRunAt(task.when).toISOString(),
       updatedAt: new Date().toISOString(),
     });
+    // Without a readable key the seal cannot be checked now; a later restore checks it.
+    if (command && (commandSealProblem() || commandSealMatches(command))) keepVersion(command);
+    else removePreviousVersion(id);
     deleteCommandDefinition(id);
-    if (command && commandSealMatches(command)) {
-      savePreviousVersion(id, { kind: 'command', row: { ...sealedFields(command), seal: command.seal } });
-    } else removePreviousVersion(id);
     keepAwakeFor(task.enabled);
   }
   armCommandAutomations();

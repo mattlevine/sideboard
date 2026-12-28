@@ -5,6 +5,7 @@
  * `secrets.json` cannot drop them.
  */
 import { join } from 'node:path';
+import { loadAppSettings } from './app-settings.js';
 import { appDataDir } from './paths.js';
 import { readSecureJson, writeSecureJson } from './secure-file.js';
 
@@ -42,10 +43,30 @@ export function keepCommandKeys(id: string, names: ReadonlySet<string>): void {
   writeSecureJson(commandKeysPath(), all);
 }
 
+/** A label and the value it stands for. */
+export type Secret = readonly [name: string, value: string];
+
+/**
+ * Everything to keep out of a command's output: its own keys, the connected
+ * Vercel and Supabase tokens and the saved Settings → Environment keys, both as
+ * saved and as `env` (a shell value wins over a saved one) holds them.
+ */
+export function commandSecrets(keys: Record<string, string>, env: NodeJS.ProcessEnv = process.env): Secret[] {
+  const { environment, integrations } = loadAppSettings();
+  const saved: Secret[] = [
+    ...Object.entries(environment),
+    ['VERCEL_TOKEN', integrations.vercelToken?.trim() ?? ''],
+    ['SUPABASE_ACCESS_TOKEN', integrations.supabaseAccessToken?.trim() ?? ''],
+  ];
+  const live = saved.map(([name]): Secret => [name, env[name] ?? '']);
+  return [...Object.entries(keys), ...saved, ...live];
+}
+
 /** A script that prints its environment must not put a key in a chat. */
-export function redactKeys(text: string, keys: Record<string, string>): string {
+export function redactKeys(text: string, secrets: readonly Secret[]): string {
   let out = text;
-  for (const [name, value] of Object.entries(keys)) {
+  // Longest first, so a value that contains another goes whole.
+  for (const [name, value] of [...secrets].sort((a, b) => b[1].length - a[1].length)) {
     if (value.length >= 6) out = out.split(value).join(`[key ${name}]`);
   }
   return out;

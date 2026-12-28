@@ -19,6 +19,7 @@
  * See docs/system/agent-orchestration.md ("Orchestrators run from another app").
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { keepDroppedOutput } from '../orchestrator/command-dropped.js';
 import { z } from 'zod';
 import { orchestratorDisplayName } from '../orchestrator/fleet.js';
 import { PEER_NOTE_MAX_CHARS, takePeerNotesForTurn } from '../orchestrator/peer-notes.js';
@@ -309,6 +310,7 @@ export function registerOutsideOrchestratorTools(
       const held = await deps.withLock(from.id, async () => {
         const fresh = deps.getThread(from.id);
         const items = fresh ? [...fresh.queue] : [];
+        keepDroppedOutput(from.id, items);
         deps.update(from.id, { queue: [], queueAttachments: [], queuePerson: undefined });
         return items;
       });

@@ -2,7 +2,7 @@
  * How one run goes: copy the state files, up to two attempts, put state back
  * after a crash. No desktop imports, so a cloud host can run the same code.
  */
-import { redactKeys } from '../store/command-keys.js';
+import { redactKeys, type Secret } from '../store/command-keys.js';
 import type { AttemptResult, runCommandAttempt } from './command-exec.js';
 import { addOutboxNote, openAttempt } from './command-outbox.js';
 import { holdState, restoreState } from './command-state.js';
@@ -22,7 +22,7 @@ export interface CommandRunSpec {
   timeoutMinutes: number;
   env: NodeJS.ProcessEnv;
   /** Values to keep out of anything printed. */
-  keys: Record<string, string>;
+  secrets: readonly Secret[];
 }
 
 export interface CommandRunOutcome {
@@ -88,7 +88,7 @@ export async function runCommandAttempts(
     out.last = result;
     // On quit the file stays as cut off, for the next launch to send.
     if (opts.signal.aborted) return out;
-    const output = redactKeys(result.output, spec.keys);
+    const output = redactKeys(result.output, spec.secrets);
     file.finish(result.status, output, result.quiet);
     out.attempts.push({ status: result.status, ...(result.quiet ? { output: output.trimEnd().slice(0, 500) } : {}) });
     printed ||= !result.quiet && output.length > 0;

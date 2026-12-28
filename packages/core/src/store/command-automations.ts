@@ -9,6 +9,7 @@ import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   commandSealMatches,
+  commandSealProblem,
   hasCommandSealKey,
   sealCommand,
   type CommandDefinition,
@@ -88,7 +89,8 @@ function normalizeRow(raw: unknown): CommandAutomation | null {
     // A bad clock would throw at every claim.
     computeNextRunAt(when);
   } catch {
-    return null;
+    // Kept, so it shows as not running: its seal no longer matches.
+    when = { kind: 'once', at: new Date(0).toISOString() };
   }
   const claim = row.pendingRun;
   return {
@@ -154,7 +156,9 @@ export function hasEnabledCommandAutomations(): boolean {
 }
 
 function requireSealKey(): void {
-  if (!hasCommandSealKey()) throw new Error('Command automations are changed only in Sideboard.app.');
+  if (!hasCommandSealKey()) {
+    throw new Error(commandSealProblem() ?? 'Command automations are changed only in Sideboard.app.');
+  }
 }
 
 /** The sealed fields of a row or definition, and nothing else. */
@@ -237,7 +241,8 @@ export function setCommandEnabled(id: string, enabled: boolean): CommandAutomati
 }
 
 export function deleteCommandDefinition(id: string): void {
-  requireSealKey();
+  // Removing needs no seal, and an app that lost its key must still be able to.
+  if (!commandSealProblem()) requireSealKey();
   const rows = readRows();
   const next = rows.filter((row) => row.id !== id);
   if (next.length === rows.length) throw new Error(`Automation not found: ${id}`);

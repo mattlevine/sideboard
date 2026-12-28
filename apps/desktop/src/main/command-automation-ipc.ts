@@ -10,6 +10,7 @@ import {
   caffeinateWhileSchedulesEnabled,
   commandBlocked,
   commandChatGone,
+  commandSealProblem,
   commitCommandAutomation,
   commitRestore,
   cutMiddle,
@@ -41,6 +42,7 @@ import {
   type PreparedCommand,
   type PreparedRestore,
 } from '@sideboard-ai/core';
+import { commandSealKeyNeedsReplacing, replaceCommandSealKey } from './command-automation-key';
 import { computerUsePostedSince, holdComputerUse } from './computer-use-bridge';
 
 /** A click posted this long before the dialog opened could still be on its way. */
@@ -117,6 +119,21 @@ export function commandDetail(prepared: Described, changes: string[] = []): stri
     '',
     'It runs on this Mac without a shell, with no model and no approval per run. Whoever can edit the files it runs can change what it does.',
   ].join('\n');
+}
+
+const NEW_KEY_NOTE =
+  'Sideboard cannot read its old key for command automations, so saving makes a new one. Your other command automations stay stopped until you save each of them again.';
+
+/** Everything that is sealed, for a row already saved. */
+function rowDetail(row: CommandAutomation): string {
+  const chat = findThreadByRef(row.threadId) ?? { id: row.threadId };
+  return commandDetail({ definition: { ...row, enabled: true }, envKeys: row.envKeys, chat });
+}
+
+/** Without the key nothing can be sealed: say so before asking. */
+function requireReadableKey(): void {
+  const problem = commandSealProblem();
+  if (problem) throw new Error(problem);
 }
 
 /** What a save would change, for an automation that already exists. */
@@ -209,15 +226,18 @@ export function registerCommandAutomationIpc(
     'saveCommandAutomation',
     async (_e, draft: CommandDraft, id?: string | null, proposalId?: string | null): Promise<CommandSaveResult> => {
       const prepared = prepareCommandAutomation(draft, id);
+      const newKey = commandSealKeyNeedsReplacing();
+      const detail = commandDetail(prepared, changesFor(id, prepared));
       const saved = await confirmWithPerson({
         window: window(),
         message: id
           ? `Save changes to “${prepared.definition.name}”?`
           : `Run “${prepared.definition.name}” automatically?`,
-        detail: commandDetail(prepared, changesFor(id, prepared)),
+        detail: newKey ? `${NEW_KEY_NOTE}\n\n${detail}` : detail,
         action: 'Save',
       });
       if (!saved) return { saved };
+      if (newKey) replaceCommandSealKey();
       commitCommandAutomation(prepared, id);
       if (proposalId) removeCommandProposal(proposalId);
       changed();
@@ -226,10 +246,11 @@ export function registerCommandAutomationIpc(
   );
   ipcMain.handle('setCommandAutomationEnabled', async (_e, id: string, enabled: boolean, proposalId?: string | null): Promise<CommandSaveResult> => {
     const row = existing(id);
+    requireReadableKey();
     const saved = await confirmWithPerson({
       window: window(),
       message: `Turn ${enabled ? 'on' : 'off'} “${row.name}”?`,
-      detail: `${row.command}\n\n${enabled ? 'It runs on its schedule again.' : 'It stops running until you turn it on.'}`,
+      detail: `${enabled ? 'It runs on its schedule again.' : 'It stops running until you turn it on.'}\n\n${rowDetail(row)}`,
       action: enabled ? 'Turn On' : 'Turn Off',
     });
     if (!saved) return { saved };
@@ -245,7 +266,7 @@ export function registerCommandAutomationIpc(
     const saved = await confirmWithPerson({
       window: window(),
       message: `Delete “${row.name}”?`,
-      detail: `${row.command}\n\nIt stops running, and its kept output is deleted.`,
+      detail: `It stops running, and its kept output is deleted.\n\n${rowDetail(row)}`,
       action: 'Delete',
     });
     if (!saved) return { saved };
@@ -274,7 +295,9 @@ export function registerCommandAutomationIpc(
   });
   // Returns once the run has started. Its result arrives as a schedules:changed.
   ipcMain.handle('runCommandAutomation', (_e, id: string) => {
-    void fireCommandAutomation(existing(id).id).catch((err: unknown) => {
+    const row = existing(id);
+    requireReadableKey();
+    void fireCommandAutomation(row.id).catch((err: unknown) => {
       console.error('command automation run failed:', err);
     });
     return view(existing(id));

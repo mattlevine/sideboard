@@ -5,6 +5,7 @@
  * you when the chat cannot take it. There is no back-off: a check keeps its own
  * interval however often it fails.
  */
+import { randomUUID } from 'node:crypto';
 import { updateAdvancedSettings, caffeinateWhileSchedulesEnabled } from '../store/app-settings.js';
 import {
   claimCommandRun,
@@ -19,7 +20,13 @@ import {
   type CommandAutomation,
   type CommandRunClaim,
 } from '../store/command-automations.js';
-import { keepCommandKeys, readCommandKeys, redactKeys, setCommandKeys } from '../store/command-keys.js';
+import {
+  commandSecrets,
+  keepCommandKeys,
+  readCommandKeys,
+  redactKeys,
+  setCommandKeys,
+} from '../store/command-keys.js';
 import { takeCommandRunRequests } from '../store/command-run-requests.js';
 import { removePreviousVersion, savePreviousVersion } from '../store/command-versions.js';
 import { promptAutomation, removePromptAutomation } from '../store/schedule-command.js';
@@ -27,13 +34,15 @@ import {
   checkCommandDraft,
   checkKeys,
   commandSealMatches,
+  commandSealProblem,
   hasCommandSealKey,
   type CommandDefinition,
   type CommandDraft,
   type CommandEnvPin,
 } from '../store/command-definition.js';
 import { isThisProcessDesktopHost } from '../store/desktop-host.js';
-import { removeCommandReports, saveCommandReport } from '../store/command-reports.js';
+import { removeCommandReports,
+  commandMessageDigest, saveCommandReport } from '../store/command-reports.js';
 import { savedEnvKeysFor } from '../store/env-scope.js';
 import { findThreadByRef } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
@@ -52,7 +61,7 @@ import { dropState, holdsState, restoreState } from './command-state.js';
 
 export const COMMAND_INTERRUPTED_ERROR = 'Sideboard quit or stalled while this command was running.';
 export const COMMAND_CHANGED_ERROR =
-  'Changed outside Sideboard. Open it and save it to approve it again.';
+  'Changed outside Sideboard, or saved with an earlier key. Open it and save it to approve it again.';
 export const COMMAND_TARGET_GONE_ERROR = 'The chat it reports to is archived or gone.';
 
 const SET_TIMEOUT_MAX = 2_147_483_647;
@@ -105,7 +114,7 @@ export function isCommandRunning(id: string): boolean {
 
 /** Why this automation cannot run right now; null when it can. */
 export function commandBlocked(row: CommandAutomation): string | null {
-  return hasCommandSealKey() && !commandSealMatches(row) ? COMMAND_CHANGED_ERROR : null;
+  return commandSealProblem() ?? (hasCommandSealKey() && !commandSealMatches(row) ? COMMAND_CHANGED_ERROR : null);
 }
 
 /** The chat is archived or gone. The automation still runs; its output waits in Needs you. */
@@ -171,9 +180,13 @@ export function keepAwakeFor(enabled: boolean): void {
 
 /** Save what the person confirmed. Desktop only: it needs the seal key. */
 export function commitCommandAutomation(prepared: PreparedCommand, id?: string | null): CommandAutomation {
+  const target = id ?? randomUUID();
+  // Keys first: a crash after the row is saved must not leave it without them.
+  setCommandKeys(target, prepared.keyValues);
   const row =
-    id && !getCommandAutomation(id) ? convertPrompt(prepared, id) : saveCommandDefinition(prepared.definition, prepared, id);
-  setCommandKeys(row.id, prepared.keyValues);
+    id && !getCommandAutomation(id)
+      ? convertPrompt(prepared, id)
+      : saveCommandDefinition(prepared.definition, prepared, id, target);
   pruneCommandKeys(row.id, row.keyNames);
   keepAwakeFor(row.enabled);
   armCommandAutomations();
@@ -220,9 +233,9 @@ interface Delivery {
  * the next run or launch.
  */
 async function deliver(row: CommandAutomation): Promise<Delivery> {
-  const keys = readCommandKeys(row.id);
   // A cut-off attempt's file is still as the command wrote it.
-  const entries = readOutbox(row.id).map((entry) => ({ ...entry, output: redactKeys(entry.output, keys) }));
+  const secrets = commandSecrets(readCommandKeys(row.id));
+  const entries = readOutbox(row.id).map((entry) => ({ ...entry, output: redactKeys(entry.output, secrets) }));
   const text = outboxMessage(row.name, entries);
   if (!text) {
     removeOutboxEntries(entries);
@@ -244,6 +257,7 @@ async function deliver(row: CommandAutomation): Promise<Delivery> {
       sentTo,
       reason,
       text: outboxMessage(row.name, entries, Number.POSITIVE_INFINITY)!,
+      ...(sentTo ? { digest: commandMessageDigest(text) } : {}),
     });
   } catch (err) {
     // The chat has it. Otherwise nothing does yet: keep it to send next time.
@@ -269,7 +283,7 @@ async function runAttempts(
   const keys = Object.fromEntries(row.keyNames.map((name) => [name, saved[name]!]));
   const env = { ...(await deps.env(envThread(row), row.cwd, row.envKeys)), ...row.variables, ...keys };
   const { attempts, last, stateError: restoreError } = await runCommandAttempts(
-    { ...row, env, keys },
+    { ...row, env, secrets: commandSecrets(keys, env) },
     startedAt.getTime(),
     {
       signal,
@@ -350,7 +364,7 @@ export async function fireCommandAutomation(
 ): Promise<CommandAutomation> {
   const row = getCommandAutomation(id);
   if (!row) throw new Error(`Automation not found: ${id}`);
-  if (!hasCommandSealKey()) throw new Error('Command automations run only in Sideboard.app.');
+  if (!hasCommandSealKey()) throw new Error(commandSealProblem() ?? 'Command automations run only in Sideboard.app.');
   if (running.has(row.id) || (row.pendingRun && claimIsLive(row, row.pendingRun))) return row;
   await holding(row.id, async (signal) => {
     if (row.pendingRun) await settleInterrupted(row, row.pendingRun);
@@ -418,7 +432,7 @@ function armOne(row: CommandAutomation): void {
       return;
     }
   }
-  if (!row.enabled || !row.nextRunAt) return;
+  if (!hasCommandSealKey() || !row.enabled || !row.nextRunAt) return;
   const due = new Date(row.nextRunAt).getTime();
   if (Number.isNaN(due)) return;
   setTimer(row.id, due - Date.now(), () => {
@@ -435,7 +449,9 @@ function armOne(row: CommandAutomation): void {
 
 /** Set timers and settle cut-off runs. Desktop host only; safe to call any number of times. */
 export function armCommandAutomations(): void {
-  if (!isThisProcessDesktopHost() || !hasCommandSealKey()) return;
+  // With a key that cannot be read nothing runs, but cut-off output still reaches the person.
+  const keyed = hasCommandSealKey();
+  if (!isThisProcessDesktopHost() || (!keyed && !commandSealProblem())) return;
   const rows = listCommandAutomations();
   const live = new Set(rows.map((row) => row.id));
   for (const id of [...timers.keys()]) if (!live.has(id)) clearTimer(id);
@@ -446,7 +462,7 @@ export function armCommandAutomations(): void {
       // One bad row does not stop the others.
     }
   }
-  for (const id of takeCommandRunRequests()) {
+  for (const id of keyed ? takeCommandRunRequests() : []) {
     if (live.has(id)) void fireCommandAutomation(id).catch(() => scheduleRearm());
   }
 }
