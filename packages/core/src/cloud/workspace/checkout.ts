@@ -1,5 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { identityConfig } from '../git-identity.js';
+import type { GitIdentity } from '../mirror-wire.js';
 
 /**
  * The first boot of a workspace volume clones its repo (docs/system/self-hosted-cloud.md
@@ -20,7 +22,7 @@ export function needsClone(checkoutDir: string): boolean {
   return !existsSync(join(checkoutDir, '.git')) && (!existsSync(checkoutDir) || readdirSync(checkoutDir).length === 0);
 }
 
-export function cloneArgv(input: { repo: string; branch: string; checkoutDir: string; gitBase?: string }): string[] {
+export function cloneArgv(input: { repo: string; branch: string; checkoutDir: string; gitBase?: string; identity?: GitIdentity }): string[] {
   const helper = '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=${GH_TOKEN:-$GITHUB_TOKEN}"; }; f';
   const base = input.gitBase ?? DEFAULT_GIT_BASE;
   const scope = /^https?:\/\/[^/]+/.exec(base)?.[0];
@@ -31,6 +33,8 @@ export function cloneArgv(input: { repo: string; branch: string; checkoutDir: st
     '-c',
     `credential.${scope ? `${scope}.` : ''}helper=${helper}`,
     'clone',
+    // Into the new checkout's own config (git-identity.ts).
+    ...identityConfig(input.identity ?? {}).flatMap(([key, held]) => (held === undefined ? [] : ['--config', `${key}=${held}`])),
     ...(input.branch ? ['--branch', input.branch] : []),
     '--',
     `${base}${input.repo}.git`,

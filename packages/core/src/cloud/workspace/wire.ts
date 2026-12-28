@@ -2,6 +2,7 @@ import type { LogEntry } from '../revocation-log.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import type { Autonomy } from '../../types/thread.js';
 import type { EnvDelivery } from '../env-files/wire.js';
+import type { GitIdentity } from '../mirror-wire.js';
 import type { CloudHarnessId } from '../harnesses.js';
 
 /**
@@ -258,7 +259,7 @@ export const LEASE_RENEW_MS = 60_000;
 
 // ── Launch env (POST /v1/launch-env) ────────────────────────────────────────
 
-export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string };
+export type LaunchEnvRequest = { workspaceId: string; chatId: string; harness: string; /** The `setup` launch that clones: the only one handed `gitIdentity`. */ clone?: true };
 export type LaunchEnvResponse = {
   launchId: string;
   env: Record<string, string>;
@@ -281,6 +282,8 @@ export type LaunchEnvResponse = {
    * the Mac has none.
    */
   envFiles?: EnvDelivery;
+  /** A `clone` request: what the Mac commits with in this project (git-identity.ts), written by the clone. */
+  gitIdentity?: GitIdentity;
 };
 
 /** What a launch bearer resolves to. S3's broker reads this; it never reads the token itself. */

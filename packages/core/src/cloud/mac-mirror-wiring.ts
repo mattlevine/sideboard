@@ -19,6 +19,7 @@ import { sendMirrorCommand } from './client/mirror-client.js';
 import type { GithubView } from './github/app.js';
 import { cloudLink } from './cloud-led.js';
 import { macCloudLed } from './cloud-led-mac.js';
+import { readGitIdentity } from './git-identity.js';
 import { MacQueue } from './mac-queue.js';
 import { MacCloudRepo } from './mac-repo.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
@@ -70,6 +71,7 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
     threads: () => listThreads().filter((t) => !isRemovedWorkspace(t.repoPath) && !cloudLink(t.id)),
     repoSlug: (repoPath) => found.get(repoPath),
     projects: () => listWorkspaces().filter((w) => !isGlobalRepoPath(w.path) && !isRemovedWorkspace(w.path)).map((w) => w.path),
+    gitIdentity: readGitIdentity,
     projectName: (repoPath) => listWorkspaces().find((w) => sameWorkspacePath(w.path, repoPath))?.name ?? basename(repoPath),
     reachable: async (repoPaths, check) => {
       load();
