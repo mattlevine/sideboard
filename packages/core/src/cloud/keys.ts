@@ -86,6 +86,8 @@ export const LINE_PREFIX = {
   evidence: 'sideboard-cloud-evidence/v1',
   /** A message a device leaves for the owner Mac (queued-wire.ts). */
   queued: 'sideboard-cloud-queued/v1',
+  /** A phone asking the relay for its cloud host's pushes (cloud-protocol.ts). */
+  push: 'sideboard-cloud-push/v1',
 } as const;
 export type LinePrefix = (typeof LINE_PREFIX)[keyof typeof LINE_PREFIX];
 

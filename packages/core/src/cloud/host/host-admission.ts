@@ -1,5 +1,5 @@
 import { isKnownLogKind, type KnownLogKind } from '../revocation-log.js';
-import { RELAY_FEATURE_LOG_KINDS_OPEN } from '../../relay/cloud-protocol.js';
+import { RELAY_FEATURE_LOG_KINDS_OPEN, type CloudPushKind } from '../../relay/cloud-protocol.js';
 
 /**
  * The cloud host's admission contract (docs/system/self-hosted-cloud.md
@@ -54,6 +54,16 @@ export function admission(state: HostState, kind: string, opts: { admitted?: boo
     case 'locked':
       return { allow: false, reason: 'locked' };
   }
+}
+
+/**
+ * What a host may ask the relay to push in each state. Held, it says only its
+ * fixed "waiting" sentence, which releases nothing and opens nothing; its cards
+ * wait until a device has attested.
+ */
+export function pushAllowed(state: HostState, kind: CloudPushKind): boolean {
+  if (kind === 'waiting') return state === 'hold';
+  return state === 'serving' || state === 'draining';
 }
 
 /**

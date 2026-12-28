@@ -15,6 +15,7 @@ import { applyEffects, lockNow } from './host-effects.js';
 import type { HostOpContext } from './host-ops.js';
 import { onChannel, type ChannelMessage } from './host-channel.js';
 import { startLeadClock } from './host-lead-wiring.js';
+import { pushOf } from './host-push.js';
 import { HostJournal } from './host-journal.js';
 import { TokenBuckets } from '../../mcp/http/rate-limit.js';
 import { raiseBootCards, resolveCard } from './host-journal-ops.js';
@@ -210,6 +211,7 @@ export class CloudHost implements HostOpContext {
     );
     this.link.start();
     startLeadClock(this);
+    pushOf(this).start(this.link);
   }
 
   relayLive = (): boolean => this.registered && !this.frozen && (this.link?.live() ?? false);
@@ -394,9 +396,7 @@ export class CloudHost implements HostOpContext {
    * Tests only: behave like a SIGSTOPped process. The socket stays open and
    * the relay keeps sending; nothing is handled until {@link thaw}.
    */
-  freeze(): void {
-    this.frozen ??= [];
-  }
+  freeze(): void { this.frozen ??= []; } // prettier-ignore
 
   thaw(): void {
     const pending = this.frozen ?? [];
