@@ -144,11 +144,11 @@ const forAgents = (messages: ThreadMessage[]) => messages.filter((m) => m.origin
 
 /**
  * The messages as history of at most `maxChars`, tools as one line each: whole
- * messages, the newest kept, and how many did not fit said.
+ * messages, the newest without a gap, and how many older ones did not fit said.
  */
 export function buildTurnList(stored: ThreadMessage[], maxChars: number): string {
   const messages = forAgents(stored);
-  return budgetSeedBlocks(messages, messages.map((m) => formatMessageBlock(m, { tools: 'summary', thinking: false })), maxChars);
+  return budgetSeedBlocks(messages, messages.map((m) => formatMessageBlock(m, { tools: 'summary', thinking: false })), maxChars, true);
 }
 
 /** One transcript block for a stored message. */
@@ -210,6 +210,8 @@ function budgetSeedBlocks(
   messages: readonly ThreadMessage[],
   blocks: readonly string[],
   maxChars: number,
+  /** Stop at the first that does not fit: everything left out is then older than everything kept. */
+  unbroken = false,
 ): string {
   const keep = new Array<boolean>(blocks.length).fill(false);
   let used = 0;
@@ -219,12 +221,18 @@ function budgetSeedBlocks(
       used += blocks[i]!.length + 2;
     }
   }
+  let taken = 0;
   for (let i = blocks.length - 1; i >= 0; i--) {
     if (keep[i]) continue;
     const next = used + blocks[i]!.length + 2;
     // Skip oversized newest blocks instead of aborting — a pinned summary
     // would otherwise drop every recent turn after one fat tool dump.
-    if (next > maxChars && used > 0) continue;
+    // Unbroken, the newest is kept even beside a summary that left it no room.
+    if (next > maxChars && (unbroken ? taken > 0 : used > 0)) {
+      if (unbroken) break;
+      continue;
+    }
+    taken += 1;
     keep[i] = true;
     used = next;
   }
