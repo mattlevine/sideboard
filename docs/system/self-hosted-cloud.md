@@ -765,6 +765,8 @@ This doc does not settle which reading applies. **Decided 2026-12-14 (§15): the
 
 `deploy`, `upgrade`, `rotate` and `destroy` are human-only (§4; §24.11 changes this for the guided setup). Agents may run `plan`, `status` and `logs`.
 
+**`init` works out the orgs (2026-12-27).** `--org` and `--sprites-org` are optional. With one Fly org on the token, `--org` is that one; `personal`, which `fly orgs list` shows, is mapped to the org's real slug (Fly GraphQL `rawSlug`, the one call outside the Machines API). The Sprites org is the Fly org's slug when Sprites mints a token for it, revoked at once; otherwise nothing is written for it. Nothing is guessed. A `deploy` that fails or is interrupted (Ctrl-C, a closed terminal) revokes its host-access token.
+
 ### 9.2 Config
 
 ```toml
@@ -811,6 +813,8 @@ Secrets are never in this file. `~/.sideboard/cloud/state.json` (0600) caches re
 - **Rollback.** Migrations are forward-only. `upgrade --to <previous>` works when no schema changed; otherwise restore the snapshot.
 
 ### 9.4 Settings → Cloud
+
+**The Lead sets it up (2026-12-27).** With no host the pane leads with one button, **Set up with your Lead**, which sends the Lead a prompt to follow the `cloud-preview` setup guide; the manual steps are folded under **Set up by hand**. The guide is written for the Lead: it does every step that is not human-only itself (the Sprites org, the bundles, `init`, `status`), and hands the person one `deploy` line that runs the CLI inside Sideboard.app, so the CLI is the app's version. Today's pane and guide are this; the rest of this section and §24 are the design still to build.
 
 There is one pane with three choices: **Off**, **Sideboard Cloud** (hosted, later) and **My cloud**.
 

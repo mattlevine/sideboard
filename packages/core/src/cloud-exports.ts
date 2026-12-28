@@ -26,7 +26,7 @@ export type { CloudApprovalView } from './cloud/client/approval-view.js';
 export { deploy as cloudDeploy, finishBootstrap as cloudFinishBootstrap } from './cloud/cli/deploy.js';
 export type { CloudCliDeps } from './cloud/cli/deploy.js';
 export { adoptMachineByHand as cloudAdoptMachine, recover as cloudRecover } from './cloud/cli/recover.js';
-export { destroy as cloudDestroy, init as cloudInit, plan as cloudPlan, rotateVaultKey as cloudRotateVaultKey, status as cloudStatus } from './cloud/cli/manage.js';
+export { destroy as cloudDestroy, init as cloudInit, plan as cloudPlan, rotateVaultKey as cloudRotateVaultKey, status as cloudStatus, SPRITES_ORG_HOW } from './cloud/cli/manage.js';
 export type { CloudStatus } from './cloud/cli/manage.js';
 export { FlyHttp } from './cloud/fly/fly-http.js';
 export { resolveCloudHostImage, resolveWorkspaceImage } from './cloud/fly/images.js';

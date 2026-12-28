@@ -109,6 +109,58 @@ describe('Settings → Cloud', () => {
     expect(openExternal).toHaveBeenCalledWith('https://github.com/mattlevine/sideboard/blob/main/docs/cloud-preview.md');
   });
 
+  const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === label)!;
+
+  it('leads with the Lead: one primary button, the manual steps folded away', async () => {
+    const calls: unknown[][] = [];
+    const onClose = vi.fn();
+    const onOpenArchived = vi.fn();
+    bridge({
+      getCloudStack: async () => null,
+      ensureLeadAgent: async () => ({ id: 'lead-1' }),
+      sendToThread: async (...args: unknown[]) => void calls.push(args),
+    });
+    await show(createElement(SettingsModal, { onClose, onOpenArchived, initialNav: 'cloud' }));
+    expect([...container.querySelectorAll('.settings-body button.primary')].map((b) => b.textContent)).toEqual(['Set up with your Lead']);
+    const manual = container.querySelector('details.cloud-setup-manual')!;
+    expect([manual.querySelector('summary')!.textContent, manual.hasAttribute('open')]).toEqual(['Set up by hand', false]);
+    expect(manual.textContent).toContain('sideboard cloud deploy --workspaces');
+
+    await act(async () => button('Set up with your Lead').click());
+    expect(calls).toEqual([['lead-1', expect.stringContaining('get_setup_guide id "cloud-preview"')]]);
+    expect(onOpenArchived).toHaveBeenCalledWith('lead-1');
+  });
+
+  it('stays open and says why when there is no Lead to ask', async () => {
+    const onOpenArchived = vi.fn();
+    bridge({ getCloudStack: async () => null, ensureLeadAgent: async () => Promise.reject(new Error('No agent can orchestrate yet')) });
+    await show(createElement(SettingsModal, { onClose: () => {}, onOpenArchived, initialNav: 'cloud' }));
+    await act(async () => button('Set up with your Lead').click());
+    expect(container.textContent).toContain('No agent can orchestrate yet');
+    expect(onOpenArchived).not.toHaveBeenCalled();
+  });
+
+  it('with a host, points to the Lead without sending anything, and shortens the image to its digest', async () => {
+    const image = `sideboard-cloud-host-bundle@sha256:7810142c${'ab'.repeat(28)}`;
+    const sendToThread = vi.fn(async () => {});
+    const onOpenArchived = vi.fn();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    bridge({ getCloudStack: async () => ({ ...stack, image }), ensureLeadAgent: async () => ({ id: 'lead-1' }), sendToThread });
+    await show(createElement(SettingsModal, { onClose: () => {}, onOpenArchived, initialNav: 'cloud' }));
+    expect(container.textContent).not.toContain('Change it with sideboard cloud in a terminal');
+    await act(async () => button('ask your Lead').click());
+    expect(onOpenArchived).toHaveBeenCalledWith('lead-1');
+    expect(sendToThread).not.toHaveBeenCalled();
+
+    expect(container.textContent).not.toContain(image);
+    const short = button('sha256:7810142c…');
+    expect(short.title).toContain(image);
+    await act(async () => short.click());
+    expect(writeText).toHaveBeenCalledWith(image);
+    expect(short.textContent).toBe('Copied');
+  });
+
   it('has no switch left in Settings → Advanced', async () => {
     bridge({ getCloudStack: async () => null });
     await show(createElement(SettingsModal, { onClose: () => {}, initialNav: 'advanced' }));

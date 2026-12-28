@@ -4,12 +4,26 @@ Cloud workspaces run agents on your own cloud host, in your own Fly account, so 
 
 The design, threat model and checklists are in [system/self-hosted-cloud.md](system/self-hosted-cloud.md). Workspaces run on [Fly Sprites](https://docs.fly.io/sprites/) (§21).
 
+## The short way: your Lead
+
+**Settings → Cloud → Set up with your Lead.** The Lead does the steps it can: it finds your org slugs, builds the bundles, writes the stack file and checks the result. It asks you for your logins, one `deploy` command to paste into a terminal, the approval and your sign-ins. The rest of this page is the same setup by hand, and the security limits, which apply either way.
+
 ## What you need
 
 - **A Fly account, logged in on this Mac.** Install `flyctl`, then run `fly auth login`. A dedicated Fly org for the stack is recommended: `init` warns if you use `personal`, because a stolen host token could reach that org's private network.
-- **Sprites on that Fly account**, and your **Sprites org slug**. It is not always the Fly org name. It is shown in the Sprites dashboard.
+- **Sprites on that Fly account**, and your **Sprites org slug**. It is not always the Fly org name, and `fly orgs list` shows `personal` for the personal org, which is not its slug. This prints it as `org.name`:
+
+  ```bash
+  fly sprites api -o <fly-org> /v1/sprites
+  ```
 - **Sideboard signed in under Settings → Remote.** The cloud host enrolls on that account and talks to your devices through its relay, end to end encrypted.
-- **The `sideboard` CLI, at the same version as Sideboard.app.** `npm i -g @sideboard-ai/cli` installs it, but npm can be behind the app (check `sideboard --version`). If it is, run the CLI from the same checkout you build the bundles from: `pnpm install`, `pnpm --filter "@sideboard-ai/cli..." build`, then `node packages/cli/dist/index.js cloud …` wherever this page says `sideboard cloud …`.
+- **The `sideboard` CLI, at the same version as Sideboard.app.** The app ships one. Use it wherever this page says `sideboard`:
+
+  ```bash
+  alias sideboard='/Applications/Sideboard.app/Contents/Resources/node/bin/node /Applications/Sideboard.app/Contents/Resources/sideboard-mcp/cli-dist/index.js'
+  ```
+
+  `npm i -g @sideboard-ai/cli` also installs it, but npm can be behind the app (check `sideboard --version`).
 - **A Claude subscription** (Pro, Max, Team or Enterprise). Cloud agents run Claude on it: you paste one `claude setup-token` into Settings → Cloud ([Sign in to Claude](#sign-in-to-claude)). No Anthropic API key is used.
 - **For Codex, a ChatGPT plan.** Cloud agents run Codex on it: you sign in from Settings → Cloud ([Sign in to ChatGPT](#sign-in-to-chatgpt)). No OpenAI API key is used. The browser sign-in needs the `codex` CLI on this Mac; without it, use a code.
 - **A GitHub account that can own an App** and install it on the repos you want in the cloud (for an organization's repos, the right to create an App in it). No GitHub token is needed. See [Connect GitHub](#connect-github).
@@ -38,7 +52,7 @@ There is nothing to turn on. **Settings → Cloud** is there for everyone, and s
    sideboard cloud init --name <name> --org <fly-org> --sprites-org <sprites-org>
    ```
 
-   `<name>` is 3–22 lowercase letters, digits or dashes. It names `<name>-host` and every Sprite of the stack. This writes `~/.sideboard/cloud/stack.toml` and prints the plan and the estimate. `sideboard cloud plan` prints them again and changes nothing.
+   `<name>` is 3–22 lowercase letters, digits or dashes. It names `<name>-host` and every Sprite of the stack. If your Fly token has one org, you can leave out `--org`; `--org personal` works too. Without `--sprites-org`, `init` uses the Fly org's slug when Sprites accepts it. This writes `~/.sideboard/cloud/stack.toml` and prints the plan and the estimate. `sideboard cloud plan` prints them again and changes nothing.
 
 3. **Deploy, in a terminal** (agents cannot run it):
 
@@ -52,13 +66,13 @@ There is nothing to turn on. **Settings → Cloud** is there for everyone, and s
    - **Or ask your orchestrator** to turn copying on or off (since 2026-12-27). It asks you to confirm on a card, and once it is on, Needs you and a notification say what goes and how to stop it. A project set to **Keep on this Mac** is never sent either way.
    - The sheet lists your Settings → Environment keys and MCP servers. MCP servers are shared unless you check **This Mac only**. Keys are off. Claude and Codex need none of them: they run on your sign-ins. **Do not add a GitHub token.** One named or shaped like a GitHub token is never given to a workspace.
    - Any other key you check must be marked **Cloud-only key**. It goes to the cloud host's vault and is released into each workspace's environment. During the preview, a workspace gets only keys marked cloud-only.
-5. **`deploy` finishes on its own.** After the approval it builds the workspace template from your bundle, mints the stack's Sprites tokens, and gives them to the host. If you approve after it stopped waiting, or approve a new key later, run `sideboard cloud deploy --workspaces` again.
+5. **`deploy` finishes on its own.** After the approval it builds the workspace template from your bundle, mints the stack's Sprites tokens, and gives them to the host. It ends with **Deploy complete** and what to do next. If you approve after it stopped waiting, or approve a new key later, run `sideboard cloud deploy --workspaces` again. A `deploy` that fails or that you interrupt revokes the short-lived Sprites token it made for reaching the host.
 6. **Know what stays in sync.** An approved key follows Settings → Environment: when you change its value here, the next sync updates the Connector in place or pushes a new vault version, without asking again.
    - **Keeping the keys here** means local agents get them too (above).
    - **Deleting them here** keeps the cloud's copies, still listed under Settings → Remote → Cloud, where Revoke works. But a key with the same name added here later, even a different one, goes to the cloud at the next sync without asking ([#629](https://github.com/mattlevine/sideboard/issues/629)). Delete one only if you won't reuse that name for another key, or revoke the cloud copy first.
    - **Revoking** a key under Settings → Remote → Cloud ends it in the cloud for good. A new value you add here under the same name, such as the replacement for a leaked key, stays on this Mac. It cannot reach the cloud yet ([#629](https://github.com/mattlevine/sideboard/issues/629)), so after you revoke and rotate a key, cloud workspaces lose that access until you destroy the stack and deploy again.
 
-`sideboard cloud status` shows health, the code, the relay state and any problem.
+`sideboard cloud status` shows health, the code, the relay state and any problem. It also lists a Sprites token named `flyctl` if you have run `fly sprites …`: `fly` makes that one for itself from your login.
 
 ## Sign in to Claude
 

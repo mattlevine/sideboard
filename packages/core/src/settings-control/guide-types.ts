@@ -10,8 +10,11 @@ export type StepCheck = { status: StepStatus; detail: string };
 export type GuideAction =
   /** Propose with set_setting; the person's answer on the card applies it. */
   | { kind: 'setting'; changes: Array<{ key: string; value: string | number | boolean }> }
-  /** The person does it: on a pane or approval sheet (secrets, sign-ins, approvals), or in their own terminal. */
-  | { kind: 'person'; link: string; command?: string };
+  /**
+   * The person does it: on a pane or approval sheet (secrets, sign-ins, approvals), or in their own terminal.
+   * With `agentRuns`, the command is not human-only and the agent runs it itself.
+   */
+  | { kind: 'person'; link: string; command?: string; agentRuns?: boolean };
 
 export type GuideStep = {
   id: string;

@@ -125,7 +125,7 @@ export {
   whichOnPath,
 } from './install.js';
 export type { AgentSetupInfo, AgentSetupKind, AgentSetupActionResult } from './install.js';
-export { getCliVersions, invalidateInstalledCliVersions, cliUpdateLabel } from './cli-update.js';
+export { getCliVersions, invalidateInstalledCliVersions, cliUpdateLabel, isOutdated } from './cli-update.js';
 export type { CliUpdateId, CliVersionRow, CliVersionsSnapshot, ClaudeAutoUpdateBlock } from './cli-update.js';
 
 const adapters: Record<AgentKind, AgentAdapter> = {

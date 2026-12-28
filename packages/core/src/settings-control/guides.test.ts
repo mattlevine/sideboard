@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const REPO = join(import.meta.dirname, '../../../..');
 import { agentUnavailableMessage } from '../detect/detect.js';
 import type { AppSettings } from '../store/app-settings.js';
 import { setupGuideForAgent } from './agent-api.js';
+import { bundledCliCommand } from './bundled-cli.js';
+import { cloudGuide } from './guide-cloud.js';
 import { checkSetupGuide, cloudSnapshot, findSetupGuide, sameResource, SETUP_GUIDES, type CloudSnapshot, type GuideContext } from './guides.js';
 import { findSetting } from './registry.js';
 
@@ -89,7 +92,7 @@ describe('setup guides', () => {
     const guide = findSetupGuide('cloud-preview')!;
     const step = (copying: boolean) => checkSetupGuide(guide, ctx({ cloud: () => cloud({ copying }) })).then((g) => g.steps.find((s) => s.id === 'copy-chats')!);
     expect(await step(false)).toMatchObject({ optional: true, status: 'todo', action: { kind: 'setting', changes: [{ key: 'cloud.copyChats', value: true }] } });
-    expect((await step(false)).how).toMatch(/offer this.*When the person says yes, call set_setting/);
+    expect((await step(false)).how).toMatch(/offer this[\s\S]*When the person says yes, call set_setting/);
     expect((await step(true)).status).toBe('done');
   });
 
@@ -152,5 +155,65 @@ describe('setup guides', () => {
     const list = await setupGuideForAgent({});
     expect('guides' in list && list.guides.map((g) => g.id)).toEqual(['cloud-preview', 'ai-assistant', 'agents']);
     expect(await setupGuideForAgent({ id: 'nope' })).toEqual({ error: expect.stringMatching(/No guide nope/) });
+  });
+});
+
+describe('the cloud guide is one the Lead can act on', () => {
+  const BUNDLED = "'/Applications/Side board.app/Contents/Resources/node/bin/node' '/Applications/Side board.app/Contents/Resources/sideboard-mcp/cli-dist/index.js'";
+  const how = (cli: string | null, id: string) => cloudGuide(cli).steps.find((s) => s.id === id)!.how;
+
+  it('says how the Lead finds the Sprites slug, builds, and writes the stack file', () => {
+    const init = how(BUNDLED, 'init');
+    expect(init).toContain('fly sprites api -o <fly-org> /v1/sprites');
+    expect(init).toContain('org.name');
+    expect(init).toContain(BUNDLED);
+    expect(init).toContain('git checkout --detach v<cli version>');
+    expect(how(null, 'init')).toContain('check `<cli> --version` against the app');
+    expect(cloudGuide(BUNDLED).steps.map((s) => s.how).join(' ')).not.toMatch(/dashboard shows|in the Sprites dashboard/);
+  });
+
+  it('hands the person one deploy line, with the bundles and this app’s CLI, then checks up after it', () => {
+    const deploy = cloudGuide(BUNDLED).steps.find((s) => s.id === 'deploy')!;
+    const line = `SIDEBOARD_SPRITES_BUNDLE=$HOME/sideboard-workspace-bundle.tgz SIDEBOARD_SPRITES_HOST_BUNDLE=$HOME/sideboard-cloud-host-bundle.tgz ${BUNDLED} cloud deploy --workspaces`;
+    expect(deploy.action).toMatchObject({ command: line });
+    expect(deploy.how).toContain(`\`${line}\``);
+    expect(deploy.how).toContain('cloud status');
+    expect(deploy.how).toContain('/v1/tokens/<id> -X DELETE');
+  });
+
+  it('revokes nothing until the person has seen the deploy finish', () => {
+    const deploy = how(BUNDLED, 'deploy');
+    expect(deploy).toContain('You cannot see their terminal');
+    expect(deploy.indexOf('revoke none before they have seen "Deploy complete"')).toBeGreaterThan(0);
+    expect(deploy.indexOf('revoke none before')).toBeLessThan(deploy.indexOf('-X DELETE'));
+  });
+
+  it('lists what a lid test needs: copying on, the phone added, one turn run in the cloud', () => {
+    expect(how(BUNDLED, 'approve')).toContain('Start copying');
+    const workspace = how(BUNDLED, 'workspace');
+    expect(workspace).toContain('Before any lid test');
+    expect(workspace).toContain('Chat copying is on');
+    expect(workspace).toContain('Add this phone');
+    expect(workspace).toContain('One turn has run directly in the cloud');
+    expect(cloudGuide(BUNDLED).summary).toContain('Before any lid test');
+  });
+
+  it('fits a tool result, with the longest commands', async () => {
+    const checked = await checkSetupGuide(cloudGuide(BUNDLED), ctx());
+    expect(JSON.stringify(checked).length).toBeLessThan(7_000);
+  });
+
+  it('finds the CLI inside the app from its MCP server or its resources, and none elsewhere', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sideboard-cli-'));
+    const resources = join(root, 'Resources');
+    for (const file of ['node/bin/node', 'sideboard-mcp/cli-dist/index.js']) {
+      mkdirSync(join(resources, file, '..'), { recursive: true });
+      writeFileSync(join(resources, file), '');
+    }
+    const want = `${join(resources, 'node/bin/node')} ${join(resources, 'sideboard-mcp/cli-dist/index.js')}`;
+    expect(bundledCliCommand({ resources: null, script: join(resources, 'sideboard-mcp/core-dist/mcp/run-stdio.js') })).toBe(want);
+    expect(bundledCliCommand({ resources, script: undefined })).toBe(want);
+    expect(bundledCliCommand({ resources: root, script: '/repo/packages/core/dist/mcp/run-stdio.js' })).toBeNull();
+    rmSync(root, { recursive: true, force: true });
   });
 });
