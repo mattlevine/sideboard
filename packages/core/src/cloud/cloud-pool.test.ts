@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCloudWorkspace, lockCloud, workspaceOp } from './client/client-flows.js';
 import { openCards } from './host/host-journal-ops.js';
 import { startedMs } from './host/host-pool.js';
@@ -233,6 +233,22 @@ describe('the workspace pool on Fly (S2b)', () => {
     spent = 0;
     await p.pool.meter();
     expect(await p.pool.wake(a!)).toBe(true);
+
+    // A start admitted under the limit and held up until it is reached starts nothing, and earns no lease.
+    await p.pool.stop(a!, 'test');
+    expect(p.pool.mayRenewLease(machine)).toBe(true);
+    const read = p.fly.getMachine.bind(p.fly);
+    vi.spyOn(p.fly, 'getMachine').mockImplementationOnce(async (...args) => {
+      spent = 2100;
+      await p.pool.meter();
+      return read(...args);
+    });
+    const starts = vi.spyOn(p.fly, 'startMachine');
+    expect(await p.pool.wake(a!)).toBe(false);
+    expect(starts).not.toHaveBeenCalled();
+    expect(audits(stack, 'wake-cancelled').at(-1)!.data.reason).toMatch(/spend limit/);
+    expect(p.pool.mayRenewLease(machine)).toBe(false);
+    expect(p.pool.mayRenewLease(stack.host.machines.byWorkspace(b!)!.machineId!)).toBe(true);
   });
 
   it('metered time is the sum of started intervals in Fly’s events, in any order and from the month’s start (S2 check 26, partial: the arithmetic only; a host frozen and restored mid-run is not exercised)', async () => {

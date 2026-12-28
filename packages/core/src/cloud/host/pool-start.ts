@@ -1,5 +1,6 @@
 import { FlyHttpError } from '../fly/fly-http.js';
 import { monthStart, type WorkspacePoolManager } from './host-pool.js';
+import { overWorkspaceLimit } from './pool-cost.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /** A wake that may no longer start its machine (Lock, hold, the budget stop, a revoke, `stopAll`). */
@@ -8,8 +9,9 @@ export class WakeCancelled extends Error {}
 /**
  * Why a wake begun now may not start this row's machine, asked right before
  * every start attempt and again after one: Lock, hold, the monthly budget
- * stop, a `stopAll` (Lock, the budget) since the wake began, or a revoke of
- * the machine's project (or of every project) since then. Null: it may.
+ * stop, the workspace's own spend limit, a `stopAll` (Lock, the budget) since
+ * the wake began, or a revoke of the machine's project (or of every project)
+ * since then. Null: it may.
  */
 export function wakeGate(pool: WorkspacePoolManager, row: WorkspaceRow): () => string | null {
   const epoch = pool.stopEpoch;
@@ -19,6 +21,8 @@ export function wakeGate(pool: WorkspacePoolManager, row: WorkspaceRow): () => s
     if (pool.host.locked) return 'locked';
     if (pool.host.hostState !== 'serving') return 'the cloud host is in hold';
     if (pool.budgetStopped === monthStart(pool.now())) return 'the monthly machine-hour budget is reached';
+    const spent = row.machineId ? overWorkspaceLimit(pool, row.machineId, monthStart(pool.now())) : null;
+    if (spent) return spent;
     if (pool.stopEpoch !== epoch) return 'every machine was stopped while this wake waited';
     if (revokes() !== revoked) return 'a key this project uses was revoked while this wake waited';
     return null;

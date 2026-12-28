@@ -4,7 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { MacCloudStatus } from '@sideboard-ai/core';
 import { cloudNeedsYou } from '../lib/cloud-status';
-import { IDLE_NOTICE, MIRROR_NOTICE } from './CloudMirror';
+import { idleNotice, MIRROR_NOTICE } from './CloudMirror';
 import { NeedsYouCloudCopy } from './NeedsYouCloudCopy';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,7 +39,7 @@ describe('Needs you: the cloud can’t take over yet', () => {
     const t = await mount(true);
     expect(container.textContent).toContain('Your cloud can’t take over yet');
     expect(container.textContent).toContain(MIRROR_NOTICE);
-    expect(container.textContent).toContain(IDLE_NOTICE);
+    expect(container.textContent).toContain(idleNotice(false));
     expect(container.textContent).toContain('if your GitHub App reaches them: app.');
     expect(t.setCloudMirror).not.toHaveBeenCalled();
     await act(async () => t.button('Start copying').click());
@@ -66,7 +66,7 @@ describe('Needs you: copying is on, and idle workspaces were never asked about',
     expect(cloudNeedsYou(status('idle'))).toBe(true);
     const yes = await mount('idle');
     expect(container.textContent).toContain('Let your cloud start idle chats?');
-    expect(container.textContent).toContain(IDLE_NOTICE);
+    expect(container.textContent).toContain(idleNotice(true));
     expect(yes.setCloudMirror).not.toHaveBeenCalled();
     await act(async () => yes.button('Copy idle workspaces').click());
     expect(yes.setCloudMirror).toHaveBeenCalledWith({ idle: true });

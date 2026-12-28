@@ -4,7 +4,7 @@ import { SIGN_IN_LABELS } from '../sign-in.js';
 import type { MirrorChatEntry } from '../mirror-wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { TakeoverRefused, type LeadRecord, type LeadTakeover, type TakeoverProgress } from './host-lead.js';
-import { askedChats, claimAsked, deliverAsked, releaseAsked } from './host-asked.js';
+import { askedChats, claimAsked, claimedAsked, deliverAsked, releaseAsked } from './host-asked.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
 import type { WorkspacePoolManager } from './host-pool.js';
@@ -54,6 +54,7 @@ export function hostTakeover(host: CloudHost): LeadTakeover {
       chats: (workspaceId) => askedChats(host, workspaceId),
       claim: (workspaceId, chatIds) => claimAsked(host, workspaceId, chatIds),
       release: (workspaceId) => releaseAsked(host, workspaceId),
+      claimed: () => claimedAsked(host),
       deliver: (workspaceId, target, current) => deliverAsked(host, workspaceId, target, current),
     },
   };

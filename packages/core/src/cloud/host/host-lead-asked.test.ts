@@ -22,6 +22,7 @@ function lease(take: (progress: TakeoverProgress) => Promise<void> = async (p) =
         chats: () => waiting,
         claim: (_id, chats) => void log.push(`claim ${chats.join()}`),
         release: () => void log.push('release'),
+        claimed: () => [],
         deliver: async (_id, target) => (log.push(`deliver ${target}`), sends),
       },
     },

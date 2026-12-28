@@ -144,7 +144,7 @@ export class MacLead {
       // Not while the cloud holds only an earlier turn's files.
       if (!this.filesCurrent(c.id, c.running)) continue;
       if (!this.watchdog?.alive()) continue;
-      out.set(key, { id: c.id, epoch: row.epoch, path: c.path, ...readyForAsk(c, this.deps.idleFilesAt?.(c.id)) });
+      out.set(key, { id: c.id, epoch: row.epoch, path: c.path, ...readyForAsk(c, this.deps.idleFilesAt?.(c.id, c.chats)) });
     }
     return out;
   }

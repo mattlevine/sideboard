@@ -11,15 +11,19 @@ import { listThreads, readThread, writeThread } from '../store/thread-store.js';
 import { removeClient } from './client/client-flows.js';
 import { enqueue, sendOp } from './client/client-outbox.js';
 import { queueForMac, readQueue } from './client/queue-client.js';
-import { deliverAsked } from './host/host-asked.js';
+import { claimAsked, deliverAsked } from './host/host-asked.js';
+import { HostLead, type LeadFile } from './host/host-lead.js';
 import { leadOf } from './host/host-lead-wiring.js';
 import { macOnline, mirrorState } from './host/host-mirror-ops.js';
 import { queued, saveQueued } from './host/host-queue.js';
+import { hostTakeover, poolOf } from './host/host-takeover.js';
+import { LEAD_TIMES } from './lead/wire.js';
+import { planQuestionsSignature } from '../plan/ask-user.js';
 import { MacHandback, type HandbackIO } from './lead/mac-handback.js';
 import { allowIdleCopies } from './mac-mirror-settings.js';
 import { handbackRequest } from './lead/mac-lead-wiring.js';
 import { MacQueue } from './mac-queue.js';
-import { signQueuedMessage, type QueuedMessage } from './queued-wire.js';
+import { questionBinding, signQueuedMessage, type QueuedMessage } from './queued-wire.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 import { agentMessage, mirrorMac, userMessage } from './testing/mirror-mac.js';
@@ -47,8 +51,11 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
     vi.unstubAllEnvs();
   });
 
-  /** A Mac workspace with a finished turn and an edit not on GitHub, copied to the host. */
-  async function setup() {
+  const QUESTIONS = [{ question: 'How many?', options: [{ label: 'Four' }, { label: 'Five' }] }];
+  const ASKED_AT = '2026-12-25T10:02:00.000Z';
+
+  /** A Mac workspace with a finished turn and an edit not on GitHub, copied to the host. `asks`: the turn ended on a question. */
+  async function setup({ asks = false } = {}) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-asked-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const hub = join(root, 'hub', 'owner', 'repo.git');
@@ -78,6 +85,7 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
 
     const chat = env.chat(repo, { title: 'Fix it', worktreePath: checkout, branchName: 'feature', sessionId: SESSION });
     env.say(chat, userMessage('fix the thing'), agentMessage('Done.'));
+    if (asks) env.say(chat, { role: 'agent', text: '', ts: ASKED_AT, parts: [{ type: 'tool', id: 'q1', name: 'ask_user', input: { questions: QUESTIONS }, status: 'done' }] } as never);
     writeThread(chat);
     const sessionDir = join(env.dir, 'claude', 'projects', claudeProjectDirName(realpathSync(checkout)));
     mkdirSync(sessionDir, { recursive: true });
@@ -104,7 +112,7 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
         },
         changed: () => undefined,
       });
-    const say = (text: string) => queueForMac(phone, { chatId: chat.id, text });
+    const say = (text: string, ask?: string) => queueForMac(phone, { chatId: chat.id, text, ...(ask ? { ask } : {}) });
     const sent = async (text: string) => (await readQueue(phone)).find((i) => i.message.text === text)!;
     const away = () => lead.tick(6 * 60_000, true);
     /** The Mac's connection ends: the host says why of a waiting message only then. */
@@ -244,6 +252,8 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
     expect(t.lead.record(t.workspaceId)).toMatchObject({ leader: 'mac' });
 
     saveQueued(stack.host, []);
+    // The Mac is heard again, so the host's own clock takes nothing before the phone is removed.
+    t.beat();
     await t.say('from a lost phone');
     await removeClient(t.mac, t.phone.device.publicKey);
     await until(() => stack.host.state.removed.includes(t.phone.device.publicKey), 5000, 'removed');
@@ -265,5 +275,80 @@ describe('a message to an idle chat while the Mac is away', { timeout: 120_000 }
     expect(why).toMatch(/cloud workspaces/);
     // Still the Mac's to take.
     expect(queued(stack.host)[0]).not.toHaveProperty('by');
+  });
+
+  it('keeps a message that may have run through a retry that finds the workspace offline', async () => {
+    const t = await setup();
+    t.beat();
+    await t.say('ship it');
+    const workspaces = poolOf(stack.host)!.workspaces;
+    const real = workspaces.forward.bind(workspaces);
+    let sends = 0;
+    // Taken by the workspace with the answer lost; then not reached; then turned away by this host's own gate.
+    const forward = vi.spyOn(workspaces, 'forward').mockImplementation(async (...args) => {
+      sends += 1;
+      if (sends === 1) {
+        await real(...args);
+        return { state: 'unknown' };
+      }
+      return sends === 2 ? { state: 'owner-offline' } : { state: 'refused', outcome: { reason: 'archiving' } };
+    });
+    const { target, host } = await t.start();
+    const send = () => deliverAsked(stack.host, t.workspaceId, target, () => true);
+    while (sends < 3) expect(await send()).toBe(false);
+    expect(queued(stack.host)[0]).toMatchObject({ state: 'waiting', by: 'cloud', tried: true });
+    expect(queued(stack.host)[0]).not.toHaveProperty('cloudNo');
+    await t.macQueue().drain();
+    expect(t.macRan).toEqual([]);
+
+    // The workspace's own receipt settles it: one run.
+    forward.mockRestore();
+    await t.delivered('ship it');
+    await until(() => host.store.chat(t.chat.id)?.turns.some((turn) => turn.state === 'done') === true, 20_000, 'the cloud turn');
+    expect(userSaid(host, t.chat.id)).toEqual(['fix the thing', 'ship it']);
+  });
+
+  it('puts the queue and the lead right after a restart between the two writes', async () => {
+    const t = await setup();
+    t.beat();
+    await t.say('ship it');
+    await t.say('and tell me');
+    // This host has had its own first look, so only the restarted one below puts things right.
+    t.lead.tick(1, true);
+    // Both ways round: claimed with the lead not yet written, and led by the Mac again with a sent one still claimed.
+    claimAsked(stack.host, t.workspaceId, [t.chat.id]);
+    saveQueued(stack.host, queued(stack.host).map((i) => (i.message.text === 'and tell me' ? { ...i, tried: true as const } : i)));
+    await t.macQueue().drain();
+    expect(t.macRan).toEqual([]);
+
+    const restarted = new HostLead({
+      load: () => stack.host.store.leadFile<LeadFile>(),
+      save: (file) => stack.host.store.saveLeadFile(file),
+      takeover: hostTakeover(stack.host),
+      times: LEAD_TIMES,
+      now: stack.host.now,
+      audit: () => undefined,
+    });
+    restarted.tick(1000, true);
+    expect(queued(stack.host).map((i) => [i.state, i.by])).toEqual([['waiting', undefined], ['held', undefined]]);
+    await t.macQueue().drain();
+    // The one a send had left for is the person's to send again.
+    expect(t.macRan).toEqual(['ship it']);
+  });
+
+  it('takes one answer to a question, however many passes later the next one comes', async () => {
+    const t = await setup({ asks: true });
+    t.beat();
+    const binding = questionBinding(ASKED_AT, 'q1', planQuestionsSignature(QUESTIONS as never));
+    await t.say('Four', binding);
+    const { target, host } = await t.start();
+    await t.delivered('Four');
+    // The Mac is away, so the copy of the chat here still shows the question.
+    await t.say('Five', binding);
+    for (let i = 0; i < 3; i++) await deliverAsked(stack.host, t.workspaceId, target, () => true);
+    expect(userSaid(host, t.chat.id)).toEqual(['fix the thing', 'Four']);
+    expect(await t.sent('Five')).toMatchObject({ state: 'waiting' });
+    await t.lidShut();
+    expect((await t.sent('Five')).why).toBe('that question already has an answer');
   });
 });

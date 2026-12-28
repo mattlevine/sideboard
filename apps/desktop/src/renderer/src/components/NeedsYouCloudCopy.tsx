@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CloudMirrorChange, CloudMirrorView, MacCloudStatus } from '@sideboard-ai/core';
-import { IDLE_NOTICE, MIRROR_NOTICE, mirrorProjectsText } from './CloudMirror';
+import { idleNotice, MIRROR_NOTICE, mirrorProjectsText } from './CloudMirror';
 
 /**
  * Three cards about copying to the cloud (docs/system/self-hosted-cloud.md
@@ -36,7 +36,7 @@ export function NeedsYouCloudCopy({ status }: { status: MacCloudStatus | null })
               <strong>Let your cloud start idle chats?</strong>
             </div>
             <div className="settings-hint">With this Mac off, a message to an idle chat waits for it, until you say yes here.</div>
-            <div className="settings-hint">{IDLE_NOTICE}</div>
+            <div className="settings-hint">{idleNotice(true)}</div>
             <div className="settings-hint">{mirrorProjectsText(view)} To leave a project out, use Settings → Cloud → Your chats in your cloud first.</div>
           </div>
           <div className="connector-request-actions">
@@ -65,7 +65,7 @@ export function NeedsYouCloudCopy({ status }: { status: MacCloudStatus | null })
               : 'You confirmed your orchestrator’s card. To stop, press Stop and delete the copy here or in Settings → Cloud → Your chats in your cloud, or ask your orchestrator.'}
           </div>
           <div className="settings-hint">{MIRROR_NOTICE}</div>
-          {ask ? <div className="settings-hint">{IDLE_NOTICE}</div> : null}
+          {ask ? <div className="settings-hint">{idleNotice(false)}</div> : null}
           <div className="settings-hint">
             {mirrorProjectsText(view)} To leave a project out, use Settings → Cloud → Your chats in your cloud{ask ? ' first' : ''}.
           </div>

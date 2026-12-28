@@ -40,7 +40,7 @@ export type MacLeadDeps = {
   /** When the cloud last held a workspace's files as they are (`mac-mirror-files.ts`). Null: never. */
   filesAt?: (workspaceId: string) => number | null;
   /** The same for one with nothing running. `off`: the person has not let idle workspaces be copied. */
-  idleFilesAt?: (workspaceId: string) => number | 'off' | null;
+  idleFilesAt?: (workspaceId: string, chats: readonly Thread[]) => number | 'off' | null;
   /** Takes work back from the cloud (mac-handback.ts). Absent: what the cloud leads stays there. */
   handback?: MacHandback;
 };

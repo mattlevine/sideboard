@@ -52,15 +52,30 @@ function answersTheQuestion(host: CloudHost, item: QueuedItem, chat: MirrorChatE
   return Boolean(pending) && questionBinding(messages.at(-1)?.ts, pending!.id, pending!.signature) === item.message.ask;
 }
 
+const askingOf = ({ message }: HostQueued) => `${message.chatId} ${message.ask}`;
+
+/**
+ * The askings an answer already went to, the Mac or the cloud: each stays
+ * answered for as long as the queue keeps that message, across passes and
+ * restarts. The mirrored chat still shows the question while the Mac is away.
+ */
+function consumed(items: HostQueued[]): Set<string> {
+  const went = (i: HostQueued) => !i.cloudNo && i.state !== 'refused' && i.state !== 'dropped' && (i.by === 'cloud' || Boolean(i.seen) || i.state === 'delivered');
+  return new Set(items.filter((i) => i.message.ask && went(i)).map(askingOf));
+}
+
 /**
  * The messages the cloud holds or may take for a workspace, oldest first. One
  * it may not take holds back the later ones of its chat, so they stay in order.
  */
 function takeable(host: CloudHost, workspaceId: string): { item: HostQueued; chat: MirrorChatEntry }[] {
   const blocked = new Set<string>();
+  /** Chats with an earlier message still open: it may be what answers, so no later answer is taken. */
   const answered = new Set<string>();
+  const items = queued(host);
+  const used = consumed(items);
   const out: { item: HostQueued; chat: MirrorChatEntry }[] = [];
-  for (const item of queued(host)) {
+  for (const item of items) {
     const chatId = item.message.chatId;
     if (!open(item) || blocked.has(chatId)) continue;
     const found = chatOf(host, chatId);
@@ -68,7 +83,7 @@ function takeable(host: CloudHost, workspaceId: string): { item: HostQueued; cha
     const taken = item.by === 'cloud' && item.ws === workspaceId;
     const may =
       taken ||
-      (item.state === 'waiting' && !item.seen && !item.cloudNo && CLOUD_AGENTS.has(found.chat.agent) && fresh(host, item) && fromThePerson(host, item) && !(item.message.ask && answered.has(chatId)) && answersTheQuestion(host, item, found.chat));
+      (item.state === 'waiting' && !item.seen && !item.cloudNo && CLOUD_AGENTS.has(found.chat.agent) && fresh(host, item) && fromThePerson(host, item) && !(item.message.ask && (answered.has(chatId) || used.has(askingOf(item)))) && answersTheQuestion(host, item, found.chat));
     answered.add(chatId);
     if (!may) blocked.add(chatId);
     else out.push({ item, chat: found.chat });
@@ -108,6 +123,9 @@ export function releaseAsked(host: CloudHost, workspaceId: string): void {
   if (items.some((i) => i.ws === workspaceId && open(i))) saveQueued(host, items.map((i) => (i.ws === workspaceId && open(i) ? released(i) : i)));
 }
 
+/** The workspaces the queue still keeps open messages from the Mac for. */
+export const claimedAsked = (host: CloudHost): string[] => [...new Set(queued(host).flatMap((i) => (open(i) && i.by === 'cloud' && i.ws ? [i.ws] : [])))];
+
 /**
  * Send a cloud-led workspace what waits for its chats. `current`: the cloud
  * still leads it. False when something could not go yet, to be tried again.
@@ -131,6 +149,8 @@ export async function deliverAsked(host: CloudHost, workspaceId: string, target:
       change(host, id, (i) => ({ ...i, state: 'refused', reason: 'that device was removed', changedAt: host.now() }));
       continue;
     }
+    // An earlier send of it got no answer: it may have run there already.
+    const unsure = item.tried === true;
     // On disk before it goes: after a restart it is sent again under the same id, or left to the person.
     change(host, id, (i) => ({ ...i, by: 'cloud', ws: workspaceId, tried: true }));
     const payload = { chatId, text: item.note ? `${text}\n\n${item.note}` : text, askedBy: 'person' };
@@ -139,12 +159,13 @@ export async function deliverAsked(host: CloudHost, workspaceId: string, target:
     if (sent.state === 'applied') {
       change(host, id, ({ tried: _tried, ...i }) => ({ ...i, state: 'delivered', changedAt: host.now() }));
       host.audit('mac-message-ran', { id, client: device });
-    } else if (sent.state === 'refused') {
+    } else if (sent.state === 'refused' && (!unsure || sent.type === 'op-result')) {
       const why = String((sent.outcome as { reason?: unknown } | undefined)?.reason ?? 'your cloud workspace did not take it').slice(0, 200);
       change(host, id, ({ by: _by, ws: _ws, tried: _tried, ...i }) => ({ ...i, cloudNo: why }));
     } else {
-      // Never reached: the Mac may have it if it is back first. Unanswered: the cloud keeps it.
-      if (sent.state === 'owner-offline') change(host, id, ({ by: _by, ws: _ws, tried: _tried, ...i }) => i);
+      // Never reached, now or before: the Mac may have it if it is back first. Else the cloud keeps it: after an
+      // unanswered send, only the workspace's own receipt says it did not run, not this host's gate or a lost machine.
+      if (sent.state === 'owner-offline' && !unsure) change(host, id, ({ by: _by, ws: _ws, tried: _tried, ...i }) => i);
       return false;
     }
   }
@@ -158,6 +179,7 @@ export function explainQueued(host: CloudHost, item: HostQueued): Pick<QueuedIte
   if (!found) return { why: 'it is not copied to your cloud' };
   if (item.seen) return { why: 'your Mac already has it' };
   if (item.cloudNo) return { why: item.cloudNo };
+  if (item.message.ask && consumed(queued(host)).has(askingOf(item))) return { why: 'that question already has an answer' };
   if (!fresh(host, item)) return { why: 'it is more than a day old, so your Mac asks you first' };
   if (!CLOUD_AGENTS.has(found.chat.agent)) return { why: 'only Claude and Codex chats run in your cloud' };
   const lead = leadOf(host);

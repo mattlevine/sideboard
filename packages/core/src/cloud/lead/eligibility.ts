@@ -39,6 +39,8 @@ export type Claim = {
    * can run it.
    */
   quietSince: number | null;
+  /** Its chats a message could start in the cloud: what the host must hold first. */
+  chats: Thread[];
 };
 
 /** The chats of exactly this checkout: a sibling worktree of the same repo is another workspace. */
@@ -62,12 +64,13 @@ export function claimOf(
   else if (running.length > 0 && facts.localModel) stays = 'its model is served by this Mac';
   const idle = !stays && !facts.localModel && chats.every((t) => t.status !== 'running' && t.status !== 'queued' && !t.queue?.length);
   const quietSince = idle ? Math.max(0, ...chats.map((t) => Date.parse(t.updatedAt) || 0)) : null;
-  return { id: workspace.id, path: workspace.path, running, stays, quietSince };
+  return { id: workspace.id, path: workspace.path, running, stays, quietSince, chats: chats.filter((t) => CLOUD_HARNESSES.has(t.agent)) };
 }
 
 /**
- * Said of an idle workspace once the cloud holds its files as they were after
- * anything that happened in it. `off`: the person has not let them be copied.
+ * Said of an idle workspace once the cloud holds its chats and sessions as they
+ * are, and its files as they were after anything that happened in it
+ * (`filesAt`). `off`: the person has not let them be copied.
  */
 export function readyForAsk(claim: Claim, filesAt: number | 'off' | null | undefined): { ready?: true; noIdle?: true } {
   if (claim.quietSince === null) return {};

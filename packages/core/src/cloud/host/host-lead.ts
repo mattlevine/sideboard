@@ -73,6 +73,8 @@ export type LeadTakeover = {
     claim(workspaceId: string, chatIds: string[]): void;
     /** The Mac leads again: what did not run is its own. */
     release(workspaceId: string): void;
+    /** The workspaces whose messages are still kept from the Mac. */
+    claimed(): string[];
     /** Send the cloud workspace what waits. False: not all of it could go yet. */
     deliver(workspaceId: string, target: string, current: () => boolean): Promise<boolean>;
   };
@@ -117,6 +119,8 @@ export class HostLead {
   private readonly undelivered = new Map<string, number>();
   private file: LeadFile;
   private silence = 0;
+  /** The queue has been put right with the leads once, since this host started. */
+  private reconciled = false;
   /** Shorter after the Mac said it stopped, until it is heard again. */
   private limit: number;
 
@@ -252,6 +256,7 @@ export class HostLead {
       this.silence = 0;
       return;
     }
+    this.reconcile();
     // What the cloud already leads is tried again whether or not the Mac is back: it stays paused.
     this.retry(elapsed);
     this.silence += elapsed;
@@ -270,6 +275,18 @@ export class HostLead {
       } else delete record.asked;
       this.take(id, record);
     }
+  }
+
+  /**
+   * A claim on the queue and the lead are written one after the other, so a
+   * restart between them can leave messages kept from a Mac that leads: they
+   * are its own again. Only the lead file says who leads.
+   */
+  private reconcile(): void {
+    const asks = this.opts.takeover?.asks;
+    if (this.reconciled || !asks) return;
+    for (const id of asks.claimed()) if (this.leaderOf(id) !== 'cloud') asks.release(id);
+    this.reconciled = true;
   }
 
   /** What waits for chats the cloud leads goes to their workspace, once each. */

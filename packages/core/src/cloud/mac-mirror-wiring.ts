@@ -193,7 +193,7 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
   };
   let unwatch: (() => void) | null = null;
   /** F11: who leads each mirrored workspace. */
-  const lead = macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), idleFilesAt: (id) => (idleAllowed() ? mirror.filesAt(id) : 'off'), configHome: source.configHome, returned: (ids) => mirror.resend(ids), changed });
+  const lead = macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), idleFilesAt: (id, chats) => (idleAllowed() ? mirror.idleCopyAt(id, chats) : 'off'), configHome: source.configHome, returned: (ids) => mirror.resend(ids), changed });
   /** C2: the chats the cloud runs that this Mac shows. */
   const led = macCloudLed({ client, changed, handedOver: (id, gone) => handedOver(dir(), id, gone), returns: bornReturns({ offer: (job) => lead.pickup(job), recover: () => lead.recover() }), limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
   return {
