@@ -11,8 +11,8 @@ import type { Proc, ProcessOps } from './process-tree.js';
 import type { Watchdog } from './watchdog-client.js';
 
 /**
- * A give-back whose answer comes too late for the watchdog to resume on. This
- * Mac's coordinator, its fence and the cloud host's record of who leads, with
+ * A give-back whose answer comes too late for the watchdog to resume on, or is
+ * followed by the next before the resume is recorded. This Mac's coordinator, its fence and the cloud host's record of who leads, with
  * the clock, the processes and the messages between them held by the test.
  */
 
@@ -26,7 +26,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function mac() {
+/** `slow`: what is slow after the give-back, the first answer or the watchdog's record of the resume. */
+async function mac(slow: 'answer' | 'record' = 'answer') {
   vi.stubEnv('ANTHROPIC_BASE_URL', '');
   vi.stubEnv('OPENAI_BASE_URL', '');
   const dir = mkdtempSync(join(tmpdir(), 'mac-lead-resume-'));
@@ -52,7 +53,10 @@ async function mac() {
     command: () => '',
   };
 
+  /** Set: the record on disk stays as it is, whatever the watchdog has done since. */
+  let unwritten = false;
   const paused = (entries: unknown) => {
+    if (unwritten) return;
     const file = pausedPath(dir);
     writeFileSync(`${file}.tmp`, JSON.stringify({ v: 1, paused: entries }));
     renameSync(`${file}.tmp`, file);
@@ -151,7 +155,13 @@ async function mac() {
     expect(resumed).toEqual([false]);
     expect(proc.stat).toBe('T');
   };
-  await lateAnswer();
+  const unrecordedResume = async () => {
+    unwritten = true;
+    await beat();
+    expect(resumed).toEqual([true]);
+    expect(proc.stat).toBe('S');
+  };
+  await (slow === 'answer' ? lateAnswer() : unrecordedResume());
 
   return {
     host,
@@ -209,5 +219,16 @@ describe('F11: a give-back the watchdog was too late to resume on', () => {
     expect(t.stat()).toBe('ended');
     expect(t.stops).toEqual(['chat1']);
     expect(t.notes[0]).toContain('your cloud led this workspace in between');
+  });
+});
+
+describe('F11: a give-back the watchdog has resumed on and not yet recorded', () => {
+  it('leaves the turn running when the next answer arrives first', async () => {
+    const t = await mac('record');
+    await t.beat(); // the record still says paused under the old number, and the host has dropped `resume`
+    expect(t.host.record(WS)?.resume).toBeUndefined();
+    expect(t.stat()).toBe('S');
+    expect(t.stops).toEqual([]);
+    expect(t.notes).toEqual([]);
   });
 });

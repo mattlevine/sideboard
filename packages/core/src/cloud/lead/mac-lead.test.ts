@@ -26,6 +26,8 @@ import { startWatchdog, watchdogRunnerPath } from './watchdog-client.js';
 
 const TIMES = { pauseAfterMs: 2000, takeoverAfterMs: 5000, stoppedTakeoverMs: 1000, beatMs: 200, settleMs: 300, returnAfterMs: 800 };
 const WS = 'a'.repeat(32);
+/** How often the app ticks here; once a second outside tests. */
+const TICK_MS = 50;
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -106,13 +108,19 @@ async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: ()
       note: (_id, text) => void notes.push(text),
       adopt: () => void (adopted += 1),
     },
-    startWatchdog: (events) => startWatchdog(events, watchdogRunnerPath(dirname(fileURLToPath(import.meta.url))), tsx),
+    startWatchdog: async (events) => {
+      const dog = await startWatchdog(events, watchdogRunnerPath(dirname(fileURLToPath(import.meta.url))), tsx);
+      // 30 of the app's ticks without a word is a dead watchdog, and it speaks each second. Counting
+      // every TICK_MS would make that 1.5 s, and a slow one would end the turn: count once a second.
+      let ticks = 0;
+      return { ...dog, tick: () => void (++ticks % (1000 / TICK_MS) === 0 && dog.tick()) };
+    },
     ...(opts.filesAt ? { filesAt: opts.filesAt } : {}),
     times: TIMES,
     handback,
   });
   let lead = app();
-  lead.start(50);
+  lead.start(TICK_MS);
   cleanups.push(() => lead.stop());
   /** A follow-up in this chat's queue, flagged as the person's, as the desktop, phone, Slack and cloud all write it. */
   const followUp = () => {
@@ -143,7 +151,7 @@ async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: ()
       lead.stop();
       updateFence((file) => void (file.app = null), dir);
       lead = app();
-      lead.start(50);
+      lead.start(TICK_MS);
     },
     offers,
     /** The work reached the Mac: the host gives it the lead back. */
