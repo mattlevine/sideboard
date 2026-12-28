@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { toB64url } from '../encoding.js';
-import type { EnvDelivery } from '../env-files/wire.js';
 import type { VaultItem } from './host-store.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { MCP_ID } from './mcp-broker.js';
@@ -12,7 +11,7 @@ import { ledgerTainted, writeLedgerTaint } from './host-taint.js';
 import { mergedRows, type LiveState } from './host-rows.js';
 import { applyWorkspaceEntry, type CloudRow } from '../workspace-rows.js';
 import type { CloudHost } from './cloud-host.js';
-import type { ControlConnection, MachineRecord } from './router.js';
+import type { ControlConnection, LaunchRelease, MachineRecord } from './router.js';
 import { signLease } from './launch-bearers.js';
 import { addGithubPlaceholder } from '../github/credentials.js';
 import { releasableItems, slotOwnerOf } from './launch-release.js';
@@ -140,7 +139,7 @@ export class HostWorkspaces {
   /** Bumped by every revoke: a launch that began before it is cancelled, whatever it awaited meanwhile. */
   private revokeEpoch = 0;
 
-  async releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest, launchId: string): Promise<{ env: Record<string, string>; released: string[]; mcpServers: ResolvedMcpServer[]; envFiles?: EnvDelivery } | { refused: string }> {
+  async releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest, launchId: string): Promise<LaunchRelease | { refused: string }> {
     const host = this.host;
     if (host.locked) return { refused: 'locked' };
     const row = host.machines.byMachine(machine.machineId);
@@ -199,7 +198,7 @@ export class HostWorkspaces {
     const current = files();
     const envFiles = current && (current.files.length === 0 || plannedFiles > 0) ? current : undefined;
     host.audit('launch-released', { machine: machine.machineId, workspace: row.workspaceId, project: row.project, chat: req.chatId.slice(0, 64), names, withheld: now.withheld, envFiles: envFiles?.files.length ?? 0, launch: launchId });
-    return { env, released: names, mcpServers, ...(envFiles ? { envFiles } : {}) };
+    return { env, released: names, mcpServers, ...(envFiles ? { envFiles } : {}), ...mirrorState(host).mirror.launchIdentity(row, req.harness) };
   }
 
   /** §7 eligibility for a snapshot or suspend: any taint anywhere, or anything unreadable, means no. */

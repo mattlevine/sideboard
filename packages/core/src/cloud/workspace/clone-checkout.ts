@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { gitIdentity } from '../git-identity.js';
 import type { AgentSpawner } from './agent-spawner.js';
 import { cloneArgv, needsClone } from './checkout.js';
 import { waitForGithubTrust } from './github-ca.js';
@@ -62,7 +63,7 @@ export async function cloneCheckout(deps: CloneDeps): Promise<'cloned' | 'failed
     launchId = launch.launchId;
     const proc = deps.spawner.spawn({
       // A takeover's branch may not be on GitHub yet: the default one, and the handoff moves to it.
-      argv: cloneArgv({ repo: boot.repo, branch: boot.handoff ? '' : boot.branch, checkoutDir, ...(deps.gitBase ? { gitBase: deps.gitBase } : {}) }),
+      argv: cloneArgv({ repo: boot.repo, branch: boot.handoff ? '' : boot.branch, checkoutDir, identity: gitIdentity(launch.gitIdentity), ...(deps.gitBase ? { gitBase: deps.gitBase } : {}) }),
       env: { ...(deps.baseEnv ?? {}), ...launch.env, ...(await waitForGithubTrust(deps.githubTrustDir, deps.say)), GIT_TERMINAL_PROMPT: '0' },
       // Not the store (0700 sideboard): the agent clones from the volume's root.
       cwd: dirname(checkoutDir),
