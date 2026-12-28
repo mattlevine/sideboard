@@ -51,16 +51,22 @@ export function missingIdentity(identity: GitIdentity): string | null {
   return missing.length ? `git ${missing.join(' and ')} (your Mac has none set for this repository: ask the person before setting one, and do not take it from earlier commits)` : null;
 }
 
-/** Into the cloud checkout's own config, as uid `agent`. With one missing, git there may not make one up. */
+/**
+ * Into the cloud checkout's own config, as uid `agent`. What the Mac does not
+ * have is taken out: a reused checkout holds an earlier takeover's. With one
+ * missing, git there may not make one up.
+ */
 export async function writeGitIdentity(checkoutDir: string, identity: GitIdentity): Promise<boolean> {
-  const set: [string, string][] = [
-    ...(identity.name ? [['user.name', identity.name] as [string, string]] : []),
-    ...(identity.email ? [['user.email', identity.email] as [string, string]] : []),
-    ...(identity.name && identity.email ? [] : [['user.useConfigOnly', 'true'] as [string, string]]),
+  const wanted: [string, string | undefined][] = [
+    ['user.name', identity.name],
+    ['user.email', identity.email],
+    ['user.useConfigOnly', identity.name && identity.email ? undefined : 'true'],
   ];
-  for (const [key, held] of set) {
-    const done = await mgit({ gitDir: '' }, ['config', '--local', '--replace-all', key, held], { cwd: checkoutDir, reject: false });
-    if (done.exitCode !== 0) return false;
+  for (const [key, held] of wanted) {
+    const args = held === undefined ? ['--unset-all', key] : ['--replace-all', key, held];
+    const done = await mgit({ gitDir: '' }, ['config', '--local', ...args], { cwd: checkoutDir, reject: false });
+    // 5: there was none to take out.
+    if (done.exitCode !== 0 && !(held === undefined && done.exitCode === 5)) return false;
   }
   return true;
 }

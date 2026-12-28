@@ -300,4 +300,39 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     await until(() => told().length === 2, 20_000, 'told to go on');
     expect(told()[1]).toContain('git user.name and user.email (your Mac has none set for this repository: ask the person before setting one');
   });
+
+  it('drops from a reused workspace the name or email the Mac no longer has', async () => {
+    const t = await setup();
+    let target = '';
+    const take = async (epoch: number) => {
+      await t.env.pass();
+      await t.takeover.take(t.workspaceId(), { ...t.record(), epoch }, progress((id) => (target = id)));
+      await until(() => t.pool.hostFor(target)!.store.chat(t.chat.id)?.turns.at(-1)?.state === 'done', 20_000, 'the cloud turn');
+    };
+    const giveBack = async () => {
+      const stops = () => stack.host.store.audit().filter((e) => e.event === 'machine-stopped' && e.data.workspace === target).length;
+      const before = stops();
+      t.takeover.release!(target);
+      // Until the stop has ended: a start would cross it.
+      await until(() => stops() > before, 10_000, 'stopped');
+    };
+    const onTheMac = (config: string) => writeFileSync(process.env.GIT_CONFIG_GLOBAL!, config);
+
+    await take(2);
+    const first = target;
+    const volume = t.pool.volumeFor(first)!;
+    expect(cloudCommit(volume)).toContain('<person@example.invalid>');
+
+    await giveBack();
+    onTheMac('[user]\n\tname = Mac Person\n');
+    await take(4);
+    expect(target).toBe(first);
+    expect(() => cloudCommit(volume)).toThrow(/no email was given and auto-detection is disabled/);
+
+    await giveBack();
+    onTheMac('');
+    await take(6);
+    expect(() => cloudCommit(volume)).toThrow(/auto-detection is disabled/);
+    expect(readFileSync(join(volume, 'checkout', '.git', 'config'), 'utf8')).not.toMatch(/^\s*(name|email)\s*=/m);
+  });
 });

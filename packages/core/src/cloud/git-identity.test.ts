@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { gitIdentity, readGitIdentity } from './git-identity.js';
+import { gitIdentity, readGitIdentity, writeGitIdentity } from './git-identity.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -45,6 +45,20 @@ describe('the git identity a takeover carries', () => {
   it('takes no name from the account where git may not', async () => {
     const repo = mac('[user]\n\temail = person@example.invalid\n\tuseConfigOnly = true\n');
     expect(await readGitIdentity(repo)).toEqual({ email: 'person@example.invalid' });
+  });
+
+  it('leaves a checkout written before with only what it is given now', async () => {
+    const repo = mac('');
+    const local = () => execFileSync('git', ['config', '--local', '--list'], { cwd: repo, encoding: 'utf8' }).split('\n').filter((l) => l.startsWith('user.'));
+    const both = { name: 'Mac Person', email: 'person@example.invalid' };
+    expect(await writeGitIdentity(repo, both)).toBe(true);
+    expect(local()).toEqual(['user.name=Mac Person', 'user.email=person@example.invalid']);
+    expect(await writeGitIdentity(repo, { name: 'Mac Person' })).toBe(true);
+    expect(local()).toEqual(['user.name=Mac Person', 'user.useconfigonly=true']);
+    expect(await writeGitIdentity(repo, {})).toBe(true);
+    expect(local()).toEqual(['user.useconfigonly=true']);
+    expect(await writeGitIdentity(repo, both)).toBe(true);
+    expect(local()).toEqual(['user.name=Mac Person', 'user.email=person@example.invalid']);
   });
 
   it('keeps only strings a git config can hold', () => {
