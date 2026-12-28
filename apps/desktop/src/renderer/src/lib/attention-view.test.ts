@@ -1,5 +1,7 @@
+// @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Thread } from '@sideboard-ai/core';
 import { countAttention } from './home-board';
@@ -205,8 +207,19 @@ describe('desktop attention view', () => {
       ],
       rollup: { workspaces: 0, orchestrators: 1, blocked: 1, running: 0, idle: 0, urgency: 'blocked' }, parentId: null, depth: 0,
     };
-    const html = (stateOf?: (e: { id: string }) => { attention: 'failed' | 'idle'; cause: 'error' | 'none'; reason: string }) =>
-      renderToStaticMarkup(createElement(OrgChart, { node, reportsTo: null, onSelect: () => undefined, ...(stateOf ? { stateOf } : {}) } as never));
+    // Rows are drawn once the Sub-orchestrators list is opened, so this one needs a real DOM.
+    vi.unstubAllGlobals();
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const html = (stateOf?: (e: { id: string }) => { attention: 'failed' | 'idle'; cause: 'error' | 'none'; reason: string }) => {
+      const el = document.createElement('div');
+      const root = createRoot(el);
+      act(() => root.render(createElement(OrgChart, { node, reportsTo: null, onSelect: () => undefined, ...(stateOf ? { stateOf } : {}) } as never)));
+      act(() => el.querySelector<HTMLButtonElement>('.child-list-toggle')!.click());
+      const drawn = el.innerHTML;
+      act(() => root.unmount());
+      return drawn;
+    };
+    expect(html()).toContain('org-row');
     // The fleet's "blocked" (an orchestrator-only wake) is not drawn as needs input.
     expect(html()).not.toContain('is-needs_input');
     expect(html(() => ({ attention: 'failed', cause: 'error', reason: 'boom' }))).toContain('is-failed');

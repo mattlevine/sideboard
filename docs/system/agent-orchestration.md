@@ -244,7 +244,7 @@ A steer sent before the open prompt is answered is appended to it, so the agent 
 When they differ:
 
 - **The open prompt has not started** (a queued wake): the person's message runs first, on its own. The wake keeps its queue slot and runs after.
-- **It is running and unanswered**: the message interrupts it, as any steer does, and keeps its own transcript row. The agent is handed the unanswered prompt again ahead of the message, in that one turn.
+- **It is running and unanswered**: the message interrupts it, as any steer does, and keeps its own transcript row. The agent is handed the unanswered prompt again ahead of the message, in that one turn. The chat stores it (`Thread.unansweredPrompt`) until that agent has started, so a restart keeps it. A second steer joins the one already interrupting. A message sent in queue mode is not joined: the steer interrupts and runs ahead of it.
 - **Sideboard's or an agent's words meeting a person's prompt** wait behind it. They never jump it.
 
 ## Where to change what

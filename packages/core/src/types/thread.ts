@@ -216,7 +216,7 @@ export interface Thread extends PrAlertFields {
    */
   queueAttachments?: ThreadAttachment[][]; queuedWake?: import('./queued-wake.js').QueuedWake | null; // child → parent news folded into one `queue` item (orchestrator/queued-wake.ts)
   /** Aligned with `queue`: true for a message the person sent. While one is queued, this chat does not wait for a turn slot (store/person-turn.ts). */
-  queuePerson?: boolean[];
+  queuePerson?: boolean[]; unansweredPrompt?: { prompt: string; message: string } | null; // a steer interrupted `prompt` unanswered; the queued `message` carries it (orchestrator/steer-author.ts)
   lastError?: string | null;
   stop?: { kind: 'stop' | 'crash'; reason: string; at: string } | null; // why it stopped: Stop / stop_chat / archive, or crash cleanup. Cleared on the next status.
   /** Live agent pid, and its `ps` lstart so Stop skips a recycled pid. */

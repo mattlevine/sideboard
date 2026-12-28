@@ -27,7 +27,7 @@ import { followUpBehavior, type FollowUpBehavior } from '../store/app-settings.j
 import { isOrchestratorThread } from '../store/global-workspace.js';
 import type { OrchestratorEvent, Thread, ThreadAttachment, ThreadMessage } from '../types/thread.js';
 import { buildQueuedWake, type WakeNotice } from './queued-wake.js';
-import { isSideboardPrompt, mayJoinSteer } from './steer-author.js';
+import { mayJoinSteer } from './steer-author.js';
 
 /** `join` waits behind a running turn. Settings still use `queue` or `steer`. */
 export type SendFollowUp = FollowUpBehavior | 'join';
@@ -132,8 +132,6 @@ export type EnqueueSendHost = {
   activeTurns: { has(id: string): boolean };
   startingTurns: { has(id: string): boolean };
   openSteerPrompt: Map<string, OpenSteerDraft>;
-  /** An interrupted turn's unanswered prompt, for the next turn to carry (`steer-author.ts`). */
-  unansweredPrompt: Map<string, string>;
   reusedUserPrompt: Set<string>;
   crashContinued: { delete(id: string): void };
   jobContinueCount: { delete(id: string): void };
@@ -300,15 +298,16 @@ export async function enqueueThreadSend(
     let unanswered = open != null && !foreign && !isCardMessage(open) ? open : null;
     // The queue slot a joined prompt lives in.
     let slot = 0;
-    if (foreign && !waits && inFlightEarly && draft) {
-      // An earlier message of theirs is already waiting for this turn to stop:
-      // join that one, so the two run in the order they were sent.
-      const waiting = fromPerson ? (current.queuePerson?.lastIndexOf(true) ?? -1) : -1;
-      if (waiting >= 0 && waiting < current.queue.length && !isSideboardPrompt(current.queue[waiting]!)) {
-        unanswered = current.queue[waiting]!;
-        slot = waiting;
-      } else {
-        host.unansweredPrompt.set(current.id, open);
+    // This steer interrupts a turn it may not join: that turn's prompt is carried over.
+    const interrupts = foreign && !waits && inFlightEarly && draft != null;
+    if (interrupts && fromPerson && current.unansweredPrompt?.prompt === open) {
+      // Their earlier steer is already interrupting this turn: join that one, so
+      // the two run in the order they were sent. A queue-mode message is not it:
+      // this steer interrupts and runs ahead of that, as any steer does.
+      const at = current.queue.indexOf(current.unansweredPrompt.message);
+      if (at >= 0 && current.queuePerson?.[at]) {
+        unanswered = current.queue[at]!;
+        slot = at;
       }
     }
     const joinsWaiting = foreign && unanswered != null;
@@ -339,6 +338,7 @@ export async function enqueueThreadSend(
         const queuePerson = alignQueuePerson(queue.length, current.queuePerson);
         queuePerson[slot] ||= fromPerson; // a person's text joined onto it makes it theirs
         const patch: Partial<Thread> = { queue, queueAttachments, queuePerson: packQueuePerson(queuePerson) };
+        if (joinsWaiting) patch.unansweredPrompt = { prompt: open!, message: combined };
         if (explicit === undefined && consumed.consumed.length > 0) {
           patch.attachments = consumed.attachments;
         }
@@ -382,6 +382,7 @@ export async function enqueueThreadSend(
       inFlight || current.queue.length > 0,
     );
     const patch: Partial<Thread> = queued;
+    if (interrupts) patch.unansweredPrompt = { prompt: open!, message: promptToQueue };
     if (explicit === undefined && consumed.consumed.length > 0) {
       patch.attachments = consumed.attachments;
     }

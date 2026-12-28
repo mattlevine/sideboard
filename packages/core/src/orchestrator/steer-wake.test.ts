@@ -142,6 +142,59 @@ describe('a person’s steer beside a child wake', () => {
     expect(readThread(chat.id)!.queue).toEqual([]);
   });
 
+  it('lets a steer interrupt when their waiting message was sent in queue mode', async () => {
+    slowExit = true;
+    const chat = lead();
+    await orch.send(chat.id, '', { wake: [notice] });
+    await started(1);
+
+    await asPerson(() => orch.send(chat.id, 'after this turn', { followUp: 'queue' }));
+    expect(readThread(chat.id)!.status).toBe('running');
+    await personSends(chat.id, 'now');
+    expect(readThread(chat.id)!.status).toBe('stopped');
+    turns[0]!.end();
+    await started(2);
+    expect(turns[1]!.prompt).toContain(WAKE);
+    expect(turns[1]!.prompt).not.toContain('after this turn');
+    turns[1]!.end();
+    await started(3);
+    expect(turns[2]!.prompt).not.toContain(WAKE);
+    expect(userRows(chat.id)).toEqual([WAKE, 'now', 'after this turn']);
+  });
+
+  it('still tells the agent the unanswered wake after a restart', async () => {
+    // As the interrupt left it on disk; `orch` is a new process that never saw the steer.
+    const chat = lead({
+      queue: [QUESTION],
+      queuePerson: [true],
+      status: 'queued',
+      unansweredPrompt: { prompt: WAKE, message: QUESTION },
+    });
+
+    orch.adoptPersistedQueues();
+    await started(1);
+    expect(turns[0]!.prompt.indexOf(WAKE)).toBeGreaterThanOrEqual(0);
+    expect(turns[0]!.prompt.indexOf(WAKE)).toBeLessThan(turns[0]!.prompt.indexOf(QUESTION));
+    await vi.waitFor(() => expect(readThread(chat.id)!.unansweredPrompt).toBeNull());
+    expect(userRows(chat.id)).toEqual([QUESTION]);
+  });
+
+  it('keeps the unanswered wake for the retry when the agent does not start', async () => {
+    const chat = lead({
+      queue: [QUESTION],
+      queuePerson: [true],
+      status: 'queued',
+      unansweredPrompt: { prompt: WAKE, message: QUESTION },
+    });
+    spawnAgentTurn.mockRejectedValueOnce(new Error('spawn failed'));
+
+    orch.adoptPersistedQueues();
+    await started(1);
+    expect(spawnAgentTurn).toHaveBeenCalledTimes(2);
+    expect(turns[0]!.prompt).toContain(WAKE);
+    await vi.waitFor(() => expect(readThread(chat.id)!.unansweredPrompt).toBeNull());
+  });
+
   it('keeps a Sideboard notice behind the person’s queued message', async () => {
     const chat = lead({ queue: [QUESTION], queuePerson: [true], status: 'queued' });
 

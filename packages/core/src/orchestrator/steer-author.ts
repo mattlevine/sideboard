@@ -5,6 +5,7 @@
  * keeps showing it as unsent and the transcript files it under that prompt.
  */
 import { isJobContinuePrompt } from '../mcp/wait-for-job.js';
+import { readThread, updateThread } from '../store/thread-store.js';
 
 /** A prompt Sideboard wrote itself: a child wake or notice, or a continue turn. */
 export function isSideboardPrompt(text: string): boolean {
@@ -32,16 +33,18 @@ export function mayJoinSteer(input: {
 /**
  * A person's message interrupted a turn that had not answered. The transcript
  * keeps the two as separate rows; the agent gets the unanswered prompt again,
- * ahead of the message, in case its session never took it.
+ * ahead of the message, in case its session never took it. It is kept on the
+ * chat (`Thread.unansweredPrompt`), so a restart still tells the agent.
+ * `unanswered` is what the chat held when this turn started: a turn never
+ * carries its own prompt.
  */
-export function withUnansweredPrompt(
-  held: Map<string, string>,
-  threadId: string,
-  /** What was held when this turn started; a turn never carries its own prompt. */
-  unanswered: string | undefined,
-  agentPrompt: string,
-): string {
+export function withUnansweredPrompt(unanswered: string | undefined, agentPrompt: string): string {
   if (unanswered === undefined) return agentPrompt;
-  if (held.get(threadId) === unanswered) held.delete(threadId);
   return `Not answered yet, because the message after it interrupted that turn:\n\n${unanswered}\n\n---\n\n${agentPrompt}`;
+}
+
+/** The agent process has it now. A spawn that failed leaves it for the next turn. */
+export function settleUnansweredPrompt(threadId: string, delivered: string | undefined): void {
+  if (delivered === undefined) return;
+  if (readThread(threadId)?.unansweredPrompt?.prompt === delivered) updateThread(threadId, { unansweredPrompt: null });
 }
