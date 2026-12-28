@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLOUD_ORCHESTRATOR_GOAL } from '../brightsy/cloud-connect-constants.js';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToolDescriptions } from '../agents/prompt-budget.js';
@@ -369,16 +369,13 @@ describe('coordinator-prompt', () => {
     const root = mkdtempSync(join(tmpdir(), 'sb-global-cwd-'));
     process.env.SIDEBOARD_APP_DATA = root;
     try {
-      const cwd = ensureGlobalCoordinatorCwd({
-        orchestratorThreadId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-      });
+      const cwd = ensureGlobalCoordinatorCwd();
       const claude = readFileSync(join(cwd, 'CLAUDE.md'), 'utf8');
       const agents = readFileSync(join(cwd, 'AGENTS.md'), 'utf8');
       expect(claude).toBe('@AGENTS.md\n');
       expect(agents).toContain('# Sideboard Orchestration');
       expect(agents).toContain('oversees worktree agents');
       expect(agents).toContain('which is normal');
-      expect(agents).toContain('parentChatId="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"');
       expect(agents).toContain(COORDINATOR_TOOL_PLAYBOOK);
       expect(agents).toContain('Account defaults for create_workspace: agent=');
       expect(agents).toContain('## New repos');
@@ -386,20 +383,6 @@ describe('coordinator-prompt', () => {
       // Every boundary, once, in the file the agent actually loads.
       for (const [, phrase] of BOUNDARIES) expect(count(agents, phrase)).toBe(1);
       expect(agents).not.toContain('Typical flow');
-
-      // The older all-caps id line still seeds the id on a reconcile rewrite.
-      writeFileSync(
-        join(cwd, 'AGENTS.md'),
-        'YOUR orchestration chat id is `bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee`.\n',
-      );
-      ensureGlobalCoordinatorCwd();
-      expect(readFileSync(join(cwd, 'AGENTS.md'), 'utf8')).toContain('bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee');
-      ensureGlobalCoordinatorCwd({ orchestratorThreadId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' });
-
-      // reconcile-style rewrite without an id must keep the prior uuid
-      ensureGlobalCoordinatorCwd();
-      const agents2 = readFileSync(join(cwd, 'AGENTS.md'), 'utf8');
-      expect(agents2).toContain('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
     } finally {
       if (prev === undefined) delete process.env.SIDEBOARD_APP_DATA;
       else process.env.SIDEBOARD_APP_DATA = prev;

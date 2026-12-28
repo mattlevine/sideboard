@@ -142,7 +142,7 @@ const ORCH_ID = '00000000-0000-4000-8000-000000000001';
  *
  * One representative variant each:
  * - coordinator.agents-md: the AGENTS.md `ensureGlobalCoordinatorCwd` writes for
- *   a desktop orchestration chat with an id, default settings, no projects.
+ *   a desktop orchestration chat, default settings, no projects.
  * - coordinator.system-prompt: desktop audience, one GitHub workspace.
  * - coordinator.turn-reminder: top-level orchestrator, goal set, no peer notes.
  * - lead.turn-block: the lead agent's extra lines on that reminder in full
@@ -167,7 +167,7 @@ const ORCH_ID = '00000000-0000-4000-8000-000000000001';
  */
 export function renderPromptSurfaces(): Record<PromptSurfaceId, string> {
   const agentsMd = readFileSync(
-    join(ensureGlobalCoordinatorCwd({ orchestratorThreadId: ORCH_ID }), 'AGENTS.md'),
+    join(ensureGlobalCoordinatorCwd(), 'AGENTS.md'),
     'utf8',
   );
   const issueOpts = { linear: true, abletime: true, github: true } as const;

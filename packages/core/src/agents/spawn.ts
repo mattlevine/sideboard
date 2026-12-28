@@ -100,11 +100,7 @@ export async function spawnAgentTurn(
     const { ensureGlobalCoordinatorCwd } = await import(
       '../orchestrator/coordinator-prompt.js'
     );
-    ensureGlobalCoordinatorCwd(
-      isOrchestratorThread(thread)
-        ? { orchestratorThreadId: thread.id }
-        : undefined,
-    );
+    ensureGlobalCoordinatorCwd();
   }
   if (isOrchestratorThread(thread)) {
     assertOrchestratorCapableAgent(thread.agent);
