@@ -13,6 +13,7 @@ import { isRemovedWorkspace, listWorkspaces, sameWorkspacePath } from '../store/
 import type { Thread } from '../types/thread.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { limitSeenWorkspaces, type SpritesMacDeps } from './cli/sprites-mac.js';
+import { leadHold } from './lead/fence-file.js';
 import { macLead } from './lead/mac-lead-wiring.js';
 import type { LeadView } from './lead/mac-lead-types.js';
 import { sendMirrorCommand } from './client/mirror-client.js';
@@ -27,7 +28,7 @@ import { MacCloudRepo } from './mac-repo.js';
 import { MacMirror, type MirrorSource } from './mac-mirror.js';
 import { leftOutLine } from './env-files/wire.js';
 import { readEnvSent } from './mac-mirror-env.js';
-import { claimCopyingNotice, clearCopyingNotice, copyingNotice, copyingUndecided, isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
+import { allowIdleCopies, claimCopyingNotice, clearCopyingNotice, copyingNotice, copyingUndecided, idleCopiesAllowed, idleCopiesUndecided, isKeptOnThisMac, markProjectsSeen, readMirrorSettings, setKeptOnThisMac, startMirroring, stopMirroring, unseenProjects } from './mac-mirror-settings.js';
 import { readMacCloudState } from './mac-state.js';
 
 /** The mirror as the desktop runs it (docs/system/self-hosted-cloud.md §25.7, F12): this Mac's chats, projects and accounts. */
@@ -71,6 +72,7 @@ export function macMirrorSource(client: () => CloudClient | null, dir: () => str
     // A project removed from the sidebar is not on the live list either.
     // A chat the cloud runs is the cloud's to show (cloud-led.ts): a copy of it would list it twice.
     threads: () => listThreads().filter((t) => !isRemovedWorkspace(t.repoPath) && !cloudLink(t.id)),
+    held: (checkout) => leadHold(checkout, dir()) !== null,
     repoSlug: (repoPath) => found.get(repoPath),
     projects: () => listWorkspaces().filter((w) => !isGlobalRepoPath(w.path) && !isRemovedWorkspace(w.path)).map((w) => w.path),
     gitIdentity: readGitIdentity,
@@ -142,6 +144,8 @@ export type CloudMirrorChange = {
   seen?: string[];
   /** The person saw that an agent turned copying on. */
   noticed?: boolean;
+  /** Their answer to the words about idle workspaces. Start says yes to them too. */
+  idle?: boolean;
 };
 
 export type CloudMirrorView = {
@@ -149,6 +153,8 @@ export type CloudMirrorView = {
   on: boolean;
   /** Turned off, and the host's copy not yet deleted. */
   stopping: boolean;
+  /** Idle workspaces' files are copied too, so a message can start one. */
+  idle: boolean;
   /** `github`: it has a GitHub remote, so it can be copied. `reached`: the host has said its GitHub App reaches it. */
   projects: { path: string; name: string; kept: boolean; github: boolean; reached: boolean }[];
   /** Projects sent for the first time that the person has not been told of yet. */
@@ -181,17 +187,27 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
       return sendMirrorCommand(c, command, { check });
     },
   });
+  const idleAllowed = () => {
+    const approved = host();
+    return approved !== null && idleCopiesAllowed(dir(), approved);
+  };
   let unwatch: (() => void) | null = null;
   /** F11: who leads each mirrored workspace. */
-  const lead = macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), configHome: source.configHome, returned: (ids) => mirror.resend(ids), changed });
+  const lead = macLead({ client, dir, workspaces: () => mirror.workspaces(), filesAt: (id) => mirror.filesAt(id), idleFilesAt: (id, chats) => (idleAllowed() ? mirror.idleCopyAt(id, chats) : 'off'), configHome: source.configHome, returned: (ids) => mirror.resend(ids), changed });
   /** C2: the chats the cloud runs that this Mac shows. */
   const led = macCloudLed({ client, changed, handedOver: (id, gone) => handedOver(dir(), id, gone), returns: bornReturns({ offer: (job) => lead.pickup(job), recover: () => lead.recover(), failed: (job, why) => lead.failed(job, why) }), limit: sprites && ((ids) => limitSeenWorkspaces(dir(), sprites(), ids)) });
   return {
     queue,
-    /** The approved host was never told yes or no about copying: without a yes the cloud can continue nothing. */
-    ask: (): boolean => {
+    /**
+     * The approved host was never told yes or no about copying: without a yes
+     * the cloud can continue nothing. `idle`: copying is on, and the person was
+     * never asked about idle workspaces (§25.3).
+     */
+    ask: (): boolean | 'idle' => {
       const approved = host();
-      return approved !== null && copyingUndecided(dir(), approved);
+      if (approved === null) return false;
+      if (copyingUndecided(dir(), approved)) return true;
+      return idleCopiesUndecided(dir(), approved) && !copyingNotice(dir(), approved) ? 'idle' : false;
     },
     /** An agent turned copying on, and the person has not seen that said. */
     notice: (): boolean => {
@@ -235,6 +251,7 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
       return {
         on: on && !settings.off,
         stopping: on && settings.off === true,
+        idle: idleCopiesAllowed(dir(), approved),
         projects: await Promise.all(
           listWorkspaces()
             .filter((w) => !isGlobalRepoPath(w.path))
@@ -253,9 +270,14 @@ export function macMirror(client: () => CloudClient | null, dir: () => string, c
         clearCopyingNotice(dir());
         changed?.();
       }
-      if (!change.start && !change.stop && !change.keep) return;
+      if (!change.start && !change.stop && !change.keep && change.idle === undefined) return;
       if (change.keep) setKeptOnThisMac(dir(), change.keep.path, change.keep.kept);
-      if (change.start) startMirroring(dir(), approved);
+      // The app's button, under the words about idle workspaces too.
+      if (change.start) {
+        startMirroring(dir(), approved);
+        allowIdleCopies(dir(), approved, true);
+      }
+      if (change.idle !== undefined) allowIdleCopies(dir(), approved, change.idle);
       if (change.stop) stopMirroring(dir(), approved);
       void mirror.changed();
       changed?.();

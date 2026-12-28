@@ -141,14 +141,16 @@ export class CloudChats {
   install(chatId: string, title: string, record: HandoffChat['record']): void {
     this.scope(() => {
       const fresh = this.ensure(chatId, title);
-      if (!record) return;
+      // With no record to say what the Mac gives it, it gets Default permissions.
+      if (!record) return writeThread({ ...fresh, autonomy: 'default' });
       const { boot, checkoutDir } = this.opts.spawn;
       const carried = installChatRecord(
         { version: CHAT_RECORD_VERSION, chatId, fields: record.fields, messages: record.messages as RecordMessage[] },
         { worktreePath: checkoutDir, repoPath: checkoutDir, autonomy: cloudAutonomy(boot) },
       );
-      const { queue: _queue, queueAttachments: _attached, queuePerson: _person, agentBlock: _block, autonomy: _autonomy, agent: _agent, acpHarness: _acp, ...kept } = carried;
-      writeThread({ ...fresh, ...kept, ...chatAgent(boot.harness), id: chatId, status: 'idle' });
+      const { queue: _queue, queueAttachments: _attached, queuePerson: _person, agentBlock: _block, autonomy, agent: _agent, acpHarness: _acp, ...kept } = carried;
+      // Each chat its own setting from the Mac, never above the workspace's (`installChatRecord`), whoever else shares it.
+      writeThread({ ...fresh, ...kept, ...chatAgent(boot.harness), autonomy: autonomy ?? 'default', id: chatId, status: 'idle' });
     });
   }
 

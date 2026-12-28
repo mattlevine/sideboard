@@ -13,7 +13,7 @@ import { maskTokens } from './github/credentials.js';
 import { listMac, listProjectId, listProjectName, listWorkspaceId } from './list-ids.js';
 import { MacMirrorEnv, writeEnvSent, type EnvTarget } from './mac-mirror-env.js';
 import { MacMirrorFiles, type FilesTarget } from './mac-mirror-files.js';
-import { isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
+import { idleCopiesAllowed, isKeptOnThisMac, noteProjectsSent, readMirrorSettings, writeMirrorSettings } from './mac-mirror-settings.js';
 import type { MirroredWorkspace } from './lead/eligibility.js';
 import { MIRROR_CHAT_ID, type GitIdentity, type MirrorCommand, type MirrorProject, type MirrorHave, type MirrorWorkspace } from './mirror-wire.js';
 
@@ -40,6 +40,8 @@ export type MirrorSource = {
   reachable(repoPaths: string[], check: () => void): Promise<Set<string>>;
   /** The folder a chat's harness keeps sessions under (its account's). */
   configHome(thread: Thread): string;
+  /** The cloud leads this checkout, or may (F11). */
+  held?(checkout: string): boolean;
 };
 
 export type MirrorProgress = { chats: number; syncedAt: number | null; error: string | null };
@@ -61,6 +63,8 @@ const RETRY_FAILED_MS = 60_000;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+/** A chat as last looked at: it goes again when any of these changed. */
+const signatureOf = (thread: Thread) => `${thread.updatedAt}|${thread.status}|${thread.sessionId ?? ''}`;
 const masked = <T>(value: T): T => JSON.parse(maskTokens(JSON.stringify(value))) as T;
 /** Byte for byte: a token is ASCII, and stars are as long as what they replace. */
 const maskedBytes = (bytes: Buffer): Buffer => Buffer.from(maskTokens(bytes.toString('latin1')), 'latin1');
@@ -78,6 +82,8 @@ export class MacMirror {
   private checkouts: MirroredWorkspace[] | null = null;
   private listAt = 0;
   private readonly chats = new Map<string, Sent>();
+  /** Each chat as the host last took it whole, record and session. Kept through a lost session, like the files. */
+  private readonly whole = new Map<string, string>();
   /** Session files the host turned away, by chat, session and path: not sent again in this run. */
   private readonly refused = new Set<string>();
   /** Chats back from the cloud, whose host copy of the session starts over (F11). */
@@ -92,8 +98,8 @@ export class MacMirror {
   private relist = false;
   private readonly env: MacMirrorEnv;
   private readonly files: MacMirrorFiles;
-  /** Checkouts with a turn the cloud could continue, as of the last list. */
-  private busy: FilesTarget[] = [];
+  /** Workspaces whose files the cloud keeps, as of the last list: running ones first. */
+  private copied: FilesTarget[] = [];
   private progress: MirrorProgress = { chats: 0, syncedAt: null, error: null };
   /** As of the last pass. */
   private missing: NotCopied[] = [];
@@ -137,6 +143,7 @@ export class MacMirror {
     for (const id of chatIds) {
       this.returned.add(id);
       this.chats.delete(id);
+      this.whole.delete(id);
       for (const key of [...this.refused, ...this.sizes.keys()]) if (key.startsWith(`${id}/`)) void (this.refused.delete(key), this.sizes.delete(key));
     }
   }
@@ -161,6 +168,15 @@ export class MacMirror {
   /** F11: when the host last held this workspace's files as they were here. */
   filesAt(workspaceId: string): number | null {
     return this.files.at(workspaceId);
+  }
+
+  /**
+   * §25.3: when the host last held this workspace's files, if it also holds
+   * each of these chats of it, record and session, as they are now. Null: not
+   * yet, so a message must not start it there.
+   */
+  idleCopyAt(workspaceId: string, chats: readonly Thread[]): number | null {
+    return chats.every((t) => this.whole.get(t.id) === signatureOf(t)) ? this.files.at(workspaceId) : null;
   }
 
   status(): MirrorProgress {
@@ -217,6 +233,7 @@ export class MacMirror {
       this.noteMissing(host ? this.opts.source.threads() : [], () => COPYING_OFF);
       this.checkouts = [];
       this.files.forget();
+      this.whole.clear();
       this.identities.clear();
       this.progress = { chats: 0, syncedAt: null, error: null };
       return;
@@ -232,6 +249,7 @@ export class MacMirror {
       if (latest.off) writeMirrorSettings(dir, { v: 1, keep: latest.keep, ...(latest.declined ? { declined: latest.declined } : {}) });
       this.reset();
       this.files.forget();
+      this.whole.clear();
       writeEnvSent(dir, []);
       this.files.keep(new Set());
       this.progress = { chats: 0, syncedAt: null, error: null };
@@ -260,11 +278,12 @@ export class MacMirror {
     const envError = await this.env.send(targets, (command) => this.send(command), (err) => err instanceof Changed);
     // F11: what a takeover continues from.
     this.files.keep(new Set((this.checkouts ?? []).map((c) => c.id)));
-    const filesError = await this.files.send(this.busy, (command) => this.send(command), (err) => err instanceof Changed);
+    const filesError = await this.files.send(this.copied, (command) => this.send(command), (err) => err instanceof Changed);
     // A chat that left the list was deleted on the host: if it comes back, ask again what is held.
     const listed = new Set(threads.map((t) => t.id));
     this.sent = listed;
     for (const id of this.chats.keys()) if (!listed.has(id)) this.chats.delete(id);
+    for (const id of this.whole.keys()) if (!listed.has(id)) this.whole.delete(id);
 
     for (const id of this.failed.keys()) if (!listed.has(id)) this.failed.delete(id);
 
@@ -273,7 +292,7 @@ export class MacMirror {
     for (const thread of threads) {
       // Several failures in one pass is the connection, not the chats: stop.
       if (budget <= 0 || failures >= 3 || this.relist) break;
-      const signature = `${thread.updatedAt}|${thread.status}|${thread.sessionId ?? ''}`;
+      const signature = signatureOf(thread);
       if (this.chats.get(thread.id)?.signature === signature && thread.status !== 'running') continue;
       const failed = this.failed.get(thread.id);
       if (failed?.signature === signature && this.now() - failed.at < RETRY_FAILED_MS) continue;
@@ -285,6 +304,7 @@ export class MacMirror {
         if (err instanceof Changed) throw err;
         failures += 1;
         this.chats.delete(thread.id);
+        this.whole.delete(thread.id);
         this.failed.set(thread.id, { signature, at: this.now(), why: err instanceof Error ? err.message : String(err) });
       }
     }
@@ -298,7 +318,10 @@ export class MacMirror {
     for (const thread of threads) repos.set(thread.repoPath, [...(repos.get(thread.repoPath) ?? []), thread]);
     const mac = listMac();
     const checkouts: MirroredWorkspace[] = (this.checkouts = []);
-    this.busy = [];
+    const copied: FilesTarget[] = (this.copied = []);
+    // Nothing of an idle workspace's files goes before the person said yes to that.
+    const host = this.opts.host();
+    const idleToo = host !== null && idleCopiesAllowed(this.opts.dir(), host);
     return [...repos.entries()]
       .sort(([a], [b]) => listProjectName(a).localeCompare(listProjectName(b)))
       .flatMap(([repoPath, of]) => {
@@ -311,7 +334,13 @@ export class MacMirror {
           // Its own checkout: a linked worktree is one, the project's main checkout is not.
           const own = path && normalizeWorktreePath(path) !== normalizeWorktreePath(repoPath) ? path : null;
           targets.push({ workspaceId: id, project: listProjectName(repoPath), title, checkout: own, signature: group.map((t) => `${t.updatedAt}|${t.status}`).join() });
-          if (own && group.some((t) => t.status === 'running' && (t.agent === 'claude' || t.agent === 'codex'))) this.busy.push({ workspaceId: id, checkout: own });
+          const cloudRuns = group.filter((t) => t.agent === 'claude' || t.agent === 'codex');
+          const running = cloudRuns.some((t) => t.status === 'running');
+          if (running && own) copied.unshift({ workspaceId: id, checkout: own });
+          else if (idleToo && cloudRuns.length && path) {
+            const idle = group.map((t) => `${t.updatedAt}|${t.status}`).join();
+            copied.push({ workspaceId: id, checkout: own, idle, ...(this.opts.source.held?.(path) ? { hold: true as const } : {}) });
+          }
           return {
             id,
             mac: mac.name,
@@ -382,7 +411,11 @@ export class MacMirror {
     }
     budget = await this.sendSession(thread, have, budget);
     // Out of budget part way: the signature stays open, so the next pass goes on.
-    this.chats.set(thread.id, { signature: budget > 0 && !this.relist ? signature : '', have });
+    const all = budget > 0 && !this.relist;
+    this.chats.set(thread.id, { signature: all ? signature : '', have });
+    // A session file the host did not take leaves its copy short.
+    if (all && ![...this.refused].some((key) => key.startsWith(`${thread.id}/${thread.sessionId}/`))) this.whole.set(thread.id, signature);
+    else this.whole.delete(thread.id);
     return budget;
   }
 

@@ -22,8 +22,14 @@ export type PhoneChatRef = { chatId: string; title: string } & ({ kind: 'mac'; m
  * once the host has stopped listing it. `unsent`: still in this phone's outbox.
  * `lost`: the host no longer knows of it, so it may or may not have gone.
  */
-/** `cloud`: the workspace it went to. `dismissed`: read and put away, and kept so the host's copy does not bring it back. */
-export type PhoneSend = { id: string; chatId: string; cloud?: string; text: string; at: number; state: 'unsent' | 'lost' | QueuedState; reason?: string; dismissed?: boolean };
+/**
+ * `cloud`: the workspace it went to. `dismissed`: read and put away, and kept so the host's copy does not bring it back.
+ * `by`, `why`, `soon`: what the host says of one left for the Mac ({@link QueuedItem}).
+ */
+export type PhoneSend = { id: string; chatId: string; cloud?: string; text: string; at: number; state: 'unsent' | 'lost' | QueuedState; reason?: string; dismissed?: boolean } & Pick<QueuedItem, 'by' | 'why' | 'soon'>;
+
+/** What the host says of a held one, as a saved copy keeps it. */
+const hostSays = ({ state, reason, by, why, soon }: QueuedItem) => ({ state, ...(reason ? { reason } : {}), ...(by ? { by } : {}), ...(why ? { why } : {}), ...(soon ? { soon } : {}) });
 
 /** A message the person sent that the chat does not show yet. `failed`: it can be dismissed. */
 export type PhoneOutgoing = { id: string; text: string; note: string; failed: boolean };
@@ -43,7 +49,10 @@ export function phoneSends(kept: PhoneSend[], state: Outbox, queue: QueuedItem[]
     if (send.dismissed) return [send];
     const { reason, ...bare } = send;
     const hosted = queue?.find((i) => i.message.id === send.id);
-    if (hosted) return [{ ...bare, state: hosted.state, ...(hosted.reason ? { reason: hosted.reason } : {}) }];
+    if (hosted) {
+      const { by: _by, why: _why, soon: _soon, ...fresh } = bare;
+      return [{ ...fresh, ...hostSays(hosted) }];
+    }
     const op = state.ops.find((o) => o.op.opId === send.id);
     if (op) return [now - op.op.createdAt >= OP_RETRY_MS ? { ...bare, state: 'dropped', reason: TOO_OLD } : { ...bare, state: 'unsent', ...(reason ? { reason } : {}) }];
     if (final(send.state)) return [send];
@@ -73,11 +82,13 @@ function note(send: PhoneSend, transmitted: boolean): string {
     case 'unsent':
       return send.reason ? `Not sent yet: ${send.reason}. It will be tried again.` : transmitted ? 'Sending. Not confirmed yet.' : NOT_SENT;
     case 'waiting':
-      return 'Waiting for your Mac.';
+      if (send.by) return 'Your cloud is starting on it.';
+      if (send.why) return `Waiting for your Mac. Your cloud is not running it: ${send.why}.`;
+      return send.soon ? 'Waiting for your Mac. Your cloud runs it if the Mac stays away.' : 'Waiting for your Mac.';
     case 'held':
       return 'Your Mac will ask before sending this.';
     case 'delivered':
-      return 'Delivered to your Mac.';
+      return send.by ? 'Running in your cloud.' : 'Delivered to your Mac.';
     case 'lost':
       return 'Not confirmed: your cloud no longer has it. Check the chat before sending it again.';
     default:
@@ -93,7 +104,7 @@ export function phoneOutgoing(ref: PhoneChatRef, state: Outbox, queue: QueuedIte
   // What the host and the outbox hold without a saved copy here (another install of this key).
   for (const item of queue) {
     const m = item.message;
-    if (m.chatId === ref.chatId && !all.has(m.id)) all.set(m.id, { id: m.id, chatId: m.chatId, text: m.text, at: m.at, state: item.state, ...(item.reason ? { reason: item.reason } : {}) });
+    if (m.chatId === ref.chatId && !all.has(m.id)) all.set(m.id, { id: m.id, chatId: m.chatId, text: m.text, at: m.at, ...hostSays(item) });
   }
   for (const { op } of state.ops) {
     const message = (op.payload as { message?: { chatId?: string; text?: string } }).message;

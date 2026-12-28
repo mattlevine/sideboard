@@ -15,7 +15,7 @@ import { adoptMachines, type AdoptList } from './pool-adopt.js';
 import { acknowledgeArchive, destroyWorkspaceOf, recreateWorkspaceOf, requestArchive, serveArchive } from './pool-archive.js';
 import { isStopEvent, lastIndex, MachineStates, meteredMs, orderEvents, PoolStateFile, rolledUpMonths, startedMs, usageCheckpoints, type PersistedReservation } from './pool-meter.js';
 import { raiseCard } from './host-journal-ops.js';
-import { closeCapNotices, closeLastMonthNotices, liftBudgetIfUnder, meterCost, raiseCapNotice } from './pool-cost.js';
+import { closeCapNotices, closeLastMonthNotices, liftBudgetIfUnder, meterCost, overWorkspaceLimit, raiseCapNotice } from './pool-cost.js';
 import type { HostWorkspaces, WorkspaceHooks } from './host-workspaces.js';
 import { stopUnanswered } from './owed-kill.js';
 import type { WorkspaceRow } from './machine-registry.js';
@@ -40,8 +40,8 @@ import type { WorkspaceRow } from './machine-registry.js';
  * the Fly label `sideboard-op` (§18.3).
  */
 
-/** `maxMonthlyCents`: the dollar budget, for a compute that prices its own usage (Sprites, §21.9; pool-cost.ts). */
-export type PoolLimits = { maxRunning: number; maxMachines: number; sizes: string[]; maxMachineHours: number; maxCreatesPerHour: number; maxMonthlyCents?: number };
+/** `maxMonthlyCents` and `maxWorkspaceCents`: the month's dollar budget and each workspace's limit, for a compute that prices its own usage (§21.9; pool-cost.ts). */
+export type PoolLimits = { maxRunning: number; maxMachines: number; sizes: string[]; maxMachineHours: number; maxCreatesPerHour: number; maxMonthlyCents?: number; maxWorkspaceCents?: number };
 
 export type PoolConfig = {
   stack: string;
@@ -355,7 +355,7 @@ export class WorkspacePoolManager {
     if (this.host.locked || !this.ready) return false;
     // In hold the host has not been attested since it booted; leases wait like everything else (§2.7).
     if (this.host.hostState !== 'serving') return false;
-    if (this.budgetStopped === monthStart(this.now())) return false;
+    if (this.budgetStopped === monthStart(this.now()) || overWorkspaceLimit(this, machineId, monthStart(this.now()))) return false;
     if (this.unreconciled.size > 0) return false;
     return Boolean(machineId);
   }

@@ -10,6 +10,7 @@ import { appendMessage, listThreads, updateThread } from '../store/thread-store.
 import { createThread } from '../threads/create.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { hostTakeover } from './host/host-takeover.js';
+import { allowIdleCopies } from './mac-mirror-settings.js';
 import { startCloudStack, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { mirrorMac, userMessage } from './testing/mirror-mac.js';
@@ -81,8 +82,17 @@ describe('a workspace made by New workspace on the Mac', { timeout: 120_000 }, (
     const [listed] = mirrored().directory().workspaces;
     expect(listed).toMatchObject({ repo: 'owner/repo', branch: made.branchName });
     expect(listed!.chats.map((c) => c.chatId)).toEqual([made.id]);
-    // Idle: no files are copied, and there is nothing for a takeover to continue.
+    // Idle, and copying is on without a yes to idle workspaces: none of its changes go.
+    writeFileSync(join(checkout, 'draft.txt'), 'not committed, nothing running\n');
+    appendMessage(made.id, userMessage('a note to myself'));
+    await env.pass();
     expect(mirrored().filesSet(listed!.id)).toBeNull();
+    expect(env.sent.filter((c) => c.cmd === 'files')).toEqual([]);
+
+    // The yes: they go with nothing running, so a message could start it in the cloud.
+    allowIdleCopies(env.settingsDir, 'host-1', true);
+    await env.pass();
+    expect(mirrored().filesSet(listed!.id)).toMatchObject({ header: expect.anything() });
 
     // A turn starts in it, edits a file and keeps a session.
     writeFileSync(join(checkout, 'new.txt'), 'from the turn\n');
@@ -100,5 +110,6 @@ describe('a workspace made by New workspace on the Mac', { timeout: 120_000 }, (
     const cloud = join(pool.volumeFor(row!.workspaceId)!, 'checkout');
     expect(git(cloud, 'branch', '--show-current')).toBe(made.branchName);
     expect(readFileSync(join(cloud, 'new.txt'), 'utf8')).toBe('from the turn\n');
+    expect(readFileSync(join(cloud, 'draft.txt'), 'utf8')).toBe('not committed, nothing running\n');
   });
 });

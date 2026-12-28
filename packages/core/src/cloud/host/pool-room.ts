@@ -1,6 +1,7 @@
 import { ledgerFind } from '../host-ledger.js';
 import { isWorkspaceSize } from '../fly/fly-workspaces.js';
 import { monthStart, type WorkspacePoolManager } from './host-pool.js';
+import { overWorkspaceLimit } from './pool-cost.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /**
@@ -38,6 +39,8 @@ export function startRefusal(pool: WorkspacePoolManager, machineId: string, ahea
   const wait = held(pool);
   if (wait) return wait;
   if (overBudget(pool)) return cap('max_machine_hours', 'Monthly machine-hour budget reached');
+  const spent = overWorkspaceLimit(pool, machineId, monthStart(pool.now()));
+  if (spent) return no(spent);
   return full(pool, machineId, ahead);
 }
 

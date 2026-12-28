@@ -4,6 +4,7 @@ import { SIGN_IN_LABELS } from '../sign-in.js';
 import type { MirrorChatEntry } from '../mirror-wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { TakeoverRefused, type LeadRecord, type LeadTakeover, type TakeoverProgress } from './host-lead.js';
+import { askedChats, claimAsked, claimedAsked, deliverAsked, releaseAsked } from './host-asked.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
 import type { WorkspacePoolManager } from './host-pool.js';
@@ -42,6 +43,18 @@ export const CONTINUE_PROMPT =
 const continuePrompt = (left: string[] | undefined): string =>
   left?.length ? `${CONTINUE_PROMPT}\n\nNot copied from your Mac, so missing or out of date here: ${left.join('; ')}.` : CONTINUE_PROMPT;
 
+export const OVER_GRANTS = 'its cloud workspace is from an older release and would give this chat more permissions than your Mac does';
+
+/**
+ * A workspace built by this release runs each chat as the Mac has it. One of an
+ * earlier release, kept for the work in it, runs every chat with the
+ * workspace's own permissions, so it takes none the Mac gives fewer.
+ */
+export function overGrants({ pool }: Pool, row: WorkspaceRow, chatIds: string[]): boolean {
+  const full = (chatId: string) => mirrorState(pool.host).mirror.handoff(chatId).record?.fields.autonomy === 'full';
+  return row.image !== pool.config.image && row.autonomy === 'full' && !chatIds.every(full);
+}
+
 const harnessOf = (chat: MirrorChatEntry) => (chat.agent === 'claude' || chat.agent === 'codex' ? chat.agent : null);
 
 export function hostTakeover(host: CloudHost): LeadTakeover {
@@ -49,6 +62,13 @@ export function hostTakeover(host: CloudHost): LeadTakeover {
     blocker: (workspaceId, running, ahead = 0) => blocker(host, workspaceId, running, ahead),
     take: (workspaceId, record, progress) => continueWorkspace(host, workspaceId, record, progress),
     release: (target) => release(host, target),
+    asks: {
+      chats: (workspaceId) => askedChats(host, workspaceId),
+      claim: (workspaceId, chatIds) => claimAsked(host, workspaceId, chatIds),
+      release: (workspaceId) => releaseAsked(host, workspaceId),
+      claimed: () => claimedAsked(host),
+      deliver: (workspaceId, target, current) => deliverAsked(host, workspaceId, target, current),
+    },
   };
 }
 
@@ -70,6 +90,8 @@ function blocker(host: CloudHost, workspaceId: string, running: string[], ahead:
   const files = mirror.filesState(workspaceId);
   if (!files?.snapshotId) return files?.why || 'its files have not reached your cloud yet';
   if (!chats.every((c) => mirror.hasRecord(c.chatId))) return 'its chat has not reached your cloud yet';
+  const own = earlier(attached, workspaceId, service);
+  if (own && overGrants(attached, own, running)) return OVER_GRANTS;
   return noRoom(attached, workspaceId, service, ahead);
 }
 
@@ -169,8 +191,10 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
   const { pool, workspaces } = attached;
   const { mirror } = mirrorState(host);
   const workspace = mirror.workspace(workspaceId);
-  const running = workspace?.chats.filter((c) => record.running.includes(c.chatId)) ?? [];
-  const harness = running[0] ? harnessOf(running[0]) : null;
+  // An idle one is taken for the chats a message waits for; the messages follow once it is in.
+  const wanted = record.running.length ? record.running : (record.asked ?? []);
+  const chats = workspace?.chats.filter((c) => wanted.includes(c.chatId)) ?? [];
+  const harness = chats[0] ? harnessOf(chats[0]) : null;
   if (!workspace?.repo || !harness) throw new Error('it is not copied to your cloud');
 
   const key = `${hashName(workspaceId).slice(0, 20)}-${record.epoch}`;
@@ -186,7 +210,7 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
       branch: workspace.branch,
       title: workspace.title,
       harness,
-      autonomy: mirror.handoff(running[0]!.chatId).record?.fields.autonomy === 'full' ? 'full' : 'default',
+      autonomy: mirror.handoff(chats[0]!.chatId).record?.fields.autonomy === 'full' ? 'full' : 'default',
       // Before anything runs there: the Mac may only be cut off, so what writes outside is narrowed.
       takenOver: true,
       takenFrom: hashName(workspaceId),
@@ -227,7 +251,7 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
 
   const owner = `workspace:${target}`;
   let told = record.sent === true;
-  for (const chat of running) {
+  for (const chat of record.running.length ? chats : []) {
     const payload = { chatId: chat.chatId, title: chat.title, text: continuePrompt(files?.left) };
     const op = { opId: `lead-send-${key}-${hashName(chat.chatId).slice(0, 12)}`, kind: 'send', target: owner, principal: PRINCIPAL, payload };
     progress?.sent(true);

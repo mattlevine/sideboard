@@ -39,6 +39,8 @@ export type MacLeadDeps = {
   changed?: () => void;
   /** When the cloud last held a workspace's files as they are (`mac-mirror-files.ts`). Null: never. */
   filesAt?: (workspaceId: string) => number | null;
+  /** The same for one with nothing running. `off`: the person has not let idle workspaces be copied. */
+  idleFilesAt?: (workspaceId: string, chats: readonly Thread[]) => number | 'off' | null;
   /** Takes work back from the cloud (mac-handback.ts). Absent: what the cloud leads stays there. */
   handback?: MacHandback;
 };
@@ -70,7 +72,7 @@ export type LeadView = {
 };
 
 /** What the beat says it fences, by checkout: the number each is armed on. */
-export type Armed = Map<string, { id: string; epoch: number; path: string }>;
+export type Armed = Map<string, { id: string; epoch: number; path: string; ready?: true; noIdle?: true }>;
 
 /** A beat, or the word that this Mac stopped: each listed workspace, its running chats, and the number it is armed on. */
 export function leadCommand(boot: string, claims: Claim[], armed: Armed, seq: number): { boot: string; seq: number; rid: string; workspaces: LeadCommand['workspaces'] } {
@@ -80,7 +82,7 @@ export function leadCommand(boot: string, claims: Claim[], armed: Armed, seq: nu
     rid: `${boot}-${seq}`,
     workspaces: claims.map((c) => {
       const held = armed.get(fenceKey(c.path));
-      return { id: c.id, running: c.stays ? [] : c.running.map((t) => t.id), ...(held ? { armed: held.epoch } : {}) };
+      return { id: c.id, running: c.stays ? [] : c.running.map((t) => t.id), ...(held ? { armed: held.epoch } : {}), ...(held?.ready ? { ready: true as const } : {}), ...(held?.noIdle ? { noIdle: true as const } : {}) };
     }),
   };
 }

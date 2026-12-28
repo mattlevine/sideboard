@@ -265,6 +265,9 @@ describe('the dollar budget and usage (§21.9)', () => {
     // 10 awake idle minutes: about half a cent, mostly storage writes (§21.9).
     expect(cents).toBeGreaterThan(0.3);
     expect(cents).toBeLessThan(0.8);
+    // Each Sprite's own part of that reading, which its limit is judged by.
+    expect(s.compute.machineCents(ws)).toBeCloseTo(cents, 5);
+    expect(s.compute.machineCents('no-such-sprite')).toBe(0);
     expect(rowCents({ sprite: 'x', cpuSec: 3600, memoryByteSec: 0, hotStorageByteSec: 0, writeRequests: 0, lastRecordedAt: 0 })).toBeCloseTo(3.85, 5);
     s.fake.usage.get(ws)!.at = s.fake.now() - 10 * 60_000; // the platform stopped reporting
     await expect(s.compute.monthCents('', 0)).rejects.toThrow(/stale/);
@@ -348,6 +351,10 @@ describe('the audits (§21.12)', () => {
     // stack.toml's idle_stop reaches the host's pool (§21.24c); before, the host always fell back to six minutes.
     expect(JSON.parse(secrets.SIDEBOARD_CLOUD_SPRITES!).idleStopMs).toBe(15 * 60_000);
     expect(parseSpritesEnv(secrets.SIDEBOARD_CLOUD_SPRITES)?.config.idleStopMs).toBe(15 * 60_000);
+    // Each workspace's spend limit goes ahead of time: the host holds it for one made while this Mac is away (§21.9).
+    expect(parseSpritesEnv(secrets.SIDEBOARD_CLOUD_SPRITES)?.limits.maxWorkspaceCents).toBe(config.sprites.spendLimitCents);
+    // A Mac that predates it sends none, and the host invents none.
+    expect(parseSpritesEnv(JSON.stringify({ stack: 'sbsp', release: '1', templateCheckpoint: 'v1' }))?.limits).not.toHaveProperty('maxWorkspaceCents');
     // No credential in any service's env: the API returns that in plain text and a checkpoint holds it.
     for (const svc of ['http', 'link']) expect(JSON.stringify(server.fake.plane.serviceDef('sbsp-host', svc) ?? {})).not.toMatch(/fm2_|SIDEBOARD_CLOUD_SPRITES_/);
     expect(server.fake.get('sbsp-host').services.get('link')?.running).toBe(true);

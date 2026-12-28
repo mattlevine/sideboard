@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudClient } from './client/cloud-client.js';
 import { MacCloudAgent } from './mac-agent.js';
+import { startFromAgent } from './mac-mirror-settings.js';
 import { macMirror, macMirrorSource, watchLeftChats } from './mac-mirror-wiring.js';
 import { updateMacCloudState } from './mac-state.js';
 import { createEmptyThread, updateThread, writeThread } from '../store/thread-store.js';
@@ -113,6 +114,39 @@ describe('the Mac’s mirror wiring', { timeout: 30_000 }, () => {
     expect(await mirror.view()).toMatchObject({ on: false, stopping: true });
     updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'another-host', relayAckAt: 2 } }), dir);
     expect(await mirror.view()).toMatchObject({ on: false, stopping: false });
+  });
+
+  it('asks someone already copying about idle workspaces, and takes only a yes from the app', async () => {
+    const dir = temp();
+    updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'e1', relayAckAt: 1 } }), dir);
+    const mirror = macMirror(() => null, () => dir);
+    // An agent's card turns copying on: it does not say idle workspaces, so that is still to ask.
+    startFromAgent(dir, 'e1');
+    expect(await mirror.view()).toMatchObject({ on: true, idle: false });
+    // One card at a time: what that card turned on is said first.
+    expect(mirror.ask()).toBe(false);
+    mirror.change({ noticed: true });
+    expect(mirror.ask()).toBe('idle');
+
+    mirror.change({ idle: false });
+    expect(mirror.ask()).toBe(false);
+    expect(await mirror.view()).toMatchObject({ on: true, idle: false });
+    mirror.change({ idle: true });
+    expect(await mirror.view()).toMatchObject({ on: true, idle: true });
+
+    // Stopping forgets the yes: turned on again by a card, it is asked again.
+    mirror.change({ stop: true });
+    startFromAgent(dir, 'e1');
+    mirror.change({ noticed: true });
+    expect(mirror.ask()).toBe('idle');
+    // The app's own button says both.
+    mirror.change({ start: true });
+    expect(await mirror.view()).toMatchObject({ on: true, idle: true });
+    expect(mirror.ask()).toBe(false);
+
+    // Another host is another question.
+    updateMacCloudState((s) => ({ ...s, ownerBound: { entryId: 'e2', relayAckAt: 2 } }), dir);
+    expect(mirror.ask()).toBe(true);
   });
 
   it('is run by the desktop agent once the host is approved', async () => {

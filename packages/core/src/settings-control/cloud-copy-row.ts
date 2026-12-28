@@ -26,7 +26,7 @@ export const CLOUD_COPY_SETTING: SettingDef = {
   label: 'Copy chats to your cloud',
   short: 'chats copied to your cloud host',
   description:
-    'Copies chats in projects not set to Keep on this Mac, encrypted, to the approved cloud host, so the phone reads them with this Mac off and the cloud can continue a turn. Off deletes the host’s copy.',
+    'Copies chats in projects not set to Keep on this Mac, encrypted, to the approved cloud host, so the phone reads them with this Mac off and the cloud can continue a turn, or start a chat the phone writes to (idle workspaces’ changed files go only after the person also allows it in the app). Off deletes the host’s copy.',
   kind: 'boolean',
   writable: true,
   read: (s) => {
