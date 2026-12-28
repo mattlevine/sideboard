@@ -82,7 +82,7 @@ export function cloudGuide(bundled: string | null): SetupGuide {
         id: 'workspace',
         title: 'Create a cloud workspace',
         how: [
-          'create_workspace with host "cloud", or the person picks New workspace → ⋯ → Where: Cloud. It starts from a pushed branch; a pull request starts from its head branch. Claude or Codex.',
+          'create_workspace with host "cloud", sourceType "branch" and a pushed branch as sourceRef (New workspace in the Mac app always creates on the Mac). A PR number is refused: for a pull request pass its head branch. One from a fork cannot start this way. It runs Claude, whatever agent you pass.',
           'Before any lid test, all three, or do not suggest closing the lid:',
           '1. Chat copying is on (the copy-chats step).',
           '2. Their phone is added: paired under Settings → Remote, then they open on it the Mac that deployed the host and tap Add this phone.',

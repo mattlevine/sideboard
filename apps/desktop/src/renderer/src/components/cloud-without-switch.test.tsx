@@ -2,11 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { CreateModal } from './CreateModal';
 import { SettingsModal } from './SettingsModal';
 
 // Cloud has no preview switch: Settings → Cloud is there for everyone and says how to set a
-// host up, and New workspace offers Where: Cloud only once this Mac approved one.
+// host up. New workspace never asks where a workspace lives (create-modal-closes.test.tsx).
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -42,33 +41,6 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   document.body.innerHTML = '';
-});
-
-const buttons = () => [...document.body.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '');
-
-describe('New workspace → ··· → Where', () => {
-  async function openMore(stack: { approved: boolean } | null) {
-    bridge({ getCloudStack: async () => stack });
-    await show(createElement(CreateModal, { onClose: () => {}, onCreated: () => {} }));
-    await act(async () => document.body.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!.click());
-    expect(buttons()).toContain('Orchestration'); // the menu is open
-  }
-
-  it.each([
-    ['there is no cloud host', null],
-    ['a cloud host is not approved yet', { approved: false }],
-  ])('offers no Cloud while %s', async (_name, stack) => {
-    await openMore(stack);
-    expect(buttons()).not.toContain('Cloud');
-    expect(document.body.textContent).not.toContain('Where');
-  });
-
-  it('offers This Mac or Cloud once a cloud host is approved', async () => {
-    await openMore({ approved: true });
-    expect(document.body.textContent).toContain('Where');
-    expect(buttons()).toContain('✓ This Mac');
-    expect(buttons()).toContain('Cloud');
-  });
 });
 
 describe('Settings → Cloud', () => {
