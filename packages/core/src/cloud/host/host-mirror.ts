@@ -6,7 +6,7 @@ import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { CHAT_RECORD_FIELDS } from '../../mirror/chat-record.js';
 import type { ThreadMessage, ThreadStatus } from '../../types/thread.js';
 import { isProjectId } from './project-ids.js';
-import { MIRROR_CHAT_ID, type MirrorChatEntry, type MirrorCommand, type MirrorHave, type MirrorListPage, type MirrorFilesSet, type MirrorProject, type MirrorTranscript, type MirrorWorkspace } from '../mirror-wire.js';
+import { MIRROR_CHAT_ID, type MirrorChatEntry, type MirrorCommand, type MirrorHave, type MirrorListPage, type MirrorFilesSet, type GitIdentity, type MirrorProject, type MirrorTranscript, type MirrorWorkspace } from '../mirror-wire.js';
 import { transcriptPage } from '../workspace/transcript-page.js';
 import { pageItems } from './host-journal.js';
 import { isShort, SessionCopies } from './host-mirror-session.js';
@@ -42,6 +42,9 @@ const filesOf = (workspaceId: string) => `f/${hashName(workspaceId)}`;
 
 /** Whether there are files, or why the Mac could not send them. */
 export type FilesState = { snapshotId: string | null; why?: string };
+
+/** The Mac's `listProjectId`; a workspace from the phone (C11) or a takeover (host-takeover.ts) may be named by it already. */
+const projectIdOf = (project: string) => (isProjectId(project) ? project : hashName(project));
 
 /** Every chat a list names, however long it is: what it leaves out is deleted even when the list is refused. */
 function namedChats(raw: unknown): Set<string> {
@@ -79,7 +82,7 @@ function readProjects(raw: unknown): MirrorProject[] {
   if (!Array.isArray(raw)) return [];
   return raw.slice(0, MAX_WORKSPACES).flatMap((p: Partial<MirrorProject>) =>
     typeof p?.id === 'string' && typeof p.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(p.repo)
-      ? [{ id: text(p.id, 64), name: text(p.name), repo: p.repo }]
+      ? [{ id: text(p.id, 64), name: text(p.name), repo: p.repo, ...(p.identity ? { identity: gitIdentity(p.identity) } : {}) }]
       : [],
   );
 }
@@ -120,6 +123,22 @@ export class HostMirror {
   /** A mirrored project by the Mac's id for it, for a create from the phone (C11). */
   project(id: string): MirrorProject | null {
     return this.directory().projects?.find((p) => p.id === id) ?? null;
+  }
+
+  /**
+   * What the Mac commits with in the project a new cloud workspace clones, from
+   * its last list. Nothing held (kept on this Mac, not reached, none set) is
+   * `{}`: the clone then may not make one up.
+   */
+  identityFor(machine: { project: string; repo: string }): GitIdentity {
+    const id = projectIdOf(machine.project);
+    const held = this.directory().projects?.find((p) => p.id === id && p.repo.toLowerCase() === machine.repo.toLowerCase());
+    return gitIdentity(held?.identity);
+  }
+
+  /** For the clone alone (clone-checkout.ts), not for setup run again. In no audit line. */
+  launchIdentity(row: { project: string; repo: string; kind?: unknown }, req: { harness: string; clone?: unknown }): { gitIdentity?: GitIdentity } {
+    return req.harness === 'setup' && req.clone === true && !row.kind ? { gitIdentity: this.identityFor(row) } : {};
   }
 
   /** Delete every chat, workspace and project not named: its files, and its row in the list held. */
@@ -246,8 +265,7 @@ export class HostMirror {
    * so nothing on the machine is written or removed.
    */
   envFor(machine: { project: string; repo: string; branch: string }): EnvDelivery | null {
-    // The Mac's `listProjectId`; a workspace from the phone (C11) or a takeover (host-takeover.ts) may be named by it already.
-    const projectId = isProjectId(machine.project) ? machine.project : hashName(machine.project);
+    const projectId = projectIdOf(machine.project);
     for (const w of this.directory().workspaces) {
       if (w.projectId !== projectId || w.branch !== machine.branch || w.repo?.toLowerCase() !== machine.repo.toLowerCase()) continue;
       const held = this.files.json<EnvDelivery>(envOf(w.id));
@@ -262,7 +280,8 @@ export class HostMirror {
     const rows = workspaces.map((w) => ({ ...w, leader: 'mac' as const, macOnline, syncedAt: at }));
     const start = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
     const page = pageItems(rows.slice(start))[0] ?? [];
-    const first = start === 0 ? { projects: projects ?? [] } : {};
+    // A device that reads the list has no use for the Mac's name and email.
+    const first = start === 0 ? { projects: (projects ?? []).map(({ identity: _, ...p }) => p) } : {};
     return { rows: page, next: start + page.length < rows.length ? start + page.length : null, macOnline, ...first };
   }
 

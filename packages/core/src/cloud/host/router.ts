@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { EnvDelivery } from '../env-files/wire.js';
+import type { GitIdentity } from '../mirror-wire.js';
 import type { ResolvedMcpServer } from '../../store/mcp-servers.js';
 import { TokenBuckets } from '../../mcp/http/rate-limit.js';
 import { identityCertificate, peerIdentityKey } from '../identity-tls.js';
@@ -65,6 +66,9 @@ export type ProxiedHandler = (req: IncomingMessage, res: ServerResponse, ctx: { 
 
 export type GithubHandler = (req: IncomingMessage, res: ServerResponse, ctx: { machine: MachineRecord; path: string }) => void;
 
+/** What one launch is handed, when it is not refused. */
+export type LaunchRelease = { env: Record<string, string>; released: string[]; mcpServers: ResolvedMcpServer[]; envFiles?: EnvDelivery; gitIdentity?: GitIdentity };
+
 export interface RouterHost {
   readonly identity: { secretKey: string; publicKey: string };
   now(): number;
@@ -74,7 +78,7 @@ export interface RouterHost {
   /** Look a machine up by the hash of its token. */
   machineByTokenHash(tokenHash: string): MachineRecord | null;
   /** What this launch may have (§2.5 per-project release), and its MCP servers. The router has already made the launch id. */
-  releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest, launchId: string): Promise<{ env: Record<string, string>; released: string[]; mcpServers: ResolvedMcpServer[]; envFiles?: EnvDelivery } | { refused: string }>;
+  releaseLaunchEnv(machine: MachineRecord, req: LaunchEnvRequest, launchId: string): Promise<LaunchRelease | { refused: string }>;
   /** Every `/mcp/` request, after the machine checks (S3's broker). */
   mcpHandle(req: IncomingMessage, res: ServerResponse, ctx: { workspace: string; machine: MachineRecord }): void | Promise<void>;
   /** A workspace host connected (or reconnected) its control channel. */
@@ -434,7 +438,7 @@ export class WorkspaceRouter {
       return this.refuse(res, 403, release.refused, { route: 'launch-env', machine: machine.machineId, workspace: machine.workspaceId });
     }
     this.host.audit('launch-env-released', { machine: machine.machineId, workspace: machine.workspaceId, project: machine.project, launch: binding.launchId, names: release.released, mcp: release.mcpServers.map((s) => s.id) });
-    const out: LaunchEnvResponse = { launchId: binding.launchId, env: release.env, released: release.released, bearer, mcpServers: release.mcpServers, ...(release.envFiles ? { envFiles: release.envFiles } : {}) };
+    const out: LaunchEnvResponse = { launchId: binding.launchId, env: release.env, released: release.released, bearer, mcpServers: release.mcpServers, ...(release.envFiles ? { envFiles: release.envFiles } : {}), ...(release.gitIdentity ? { gitIdentity: release.gitIdentity } : {}) };
     send(res, 200, out as unknown as Record<string, unknown>);
   }
 
