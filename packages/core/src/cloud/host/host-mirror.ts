@@ -8,7 +8,7 @@ import { isProjectId } from './project-ids.js';
 import { MIRROR_CHAT_ID, type MirrorChatEntry, type MirrorCommand, type MirrorHave, type MirrorListPage, type MirrorFilesSet, type MirrorProject, type MirrorTranscript, type MirrorWorkspace } from '../mirror-wire.js';
 import { transcriptPage } from '../workspace/transcript-page.js';
 import { pageItems } from './host-journal.js';
-import { SessionCopies } from './host-mirror-session.js';
+import { isShort, SessionCopies } from './host-mirror-session.js';
 import { hashName, type MirrorFiles } from './host-mirror-store.js';
 
 /**
@@ -181,7 +181,7 @@ export class HostMirror {
     if (command.cmd === 'chunk') {
       if (command.harness !== 'claude' && command.harness !== 'codex') throw new MirrorRefusal('no session files for that agent');
       const chunk = { path: String(command.path), offset: command.offset, bytes: Buffer.from(String(command.data), 'base64'), prefixSha256: String(command.prefixSha256) };
-      return this.sessions.accept(dirOf(chatId), command.harness, String(command.sessionId), chunk);
+      return this.sessions.accept(dirOf(chatId), command.harness, String(command.sessionId), chunk, command.end);
     }
     throw new MirrorRefusal('unknown mirror command');
   }
@@ -230,11 +230,11 @@ export class HostMirror {
     return this.files.list(dirOf(chatId)).includes('record');
   }
 
-  /** What another machine needs to carry a chat on: its record, and its session files whole. */
+  /** What another machine needs to carry a chat on: its record, and its session files, or none unless all of it is here. */
   handoff(chatId: string): { record: Record_ | null; session: { harness: 'claude' | 'codex'; sessionId: string; files: { path: string; data: string }[] } | null } {
     const record = this.record(chatId);
     const index = this.sessions.index(dirOf(chatId));
-    if (!index || (index.harness !== 'claude' && index.harness !== 'codex') || record?.fields.sessionId !== index.sessionId) return { record, session: null };
+    if (!index || (index.harness !== 'claude' && index.harness !== 'codex') || record?.fields.sessionId !== index.sessionId || isShort(index)) return { record, session: null };
     const files = Object.entries(index.files).map(([path, held]) => ({ path, data: this.sessions.content(dirOf(chatId), path, held).toString('base64') }));
     return { record, session: { harness: index.harness, sessionId: index.sessionId, files } };
   }

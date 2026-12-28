@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { resumeNoteMessage, resumeNoteText } from '../../mirror/resume-fallback.js';
 import { HANDOFF_MAX_PARTS, type HandoffChat, type HandoffPackage } from '../handoff-wire.js';
 import type { AgentSpawner } from './agent-spawner.js';
 import { cloneNote } from './clone-checkout.js';
@@ -135,9 +136,7 @@ export class Handoff {
     const known = this.deps.store.chat(chat.chatId);
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId) || (known && !again)) return;
     const title = String(chat.title).slice(0, 200);
-    // Used before, and the Mac's session did not arrive: the one here is behind, so the chat goes on from its history.
-    const behind = again && chat.record && !(chat.session && sessions.includes(chat.session.sessionId));
-    this.deps.chats.install(chat.chatId, title, behind ? { ...chat.record!, fields: { ...chat.record!.fields, sessionId: null } } : chat.record);
+    this.deps.chats.install(chat.chatId, title, resumable(chat, again, sessions));
     this.deps.forward(
       this.deps.store.commit(() => {
         const entry: Chat = known ? { ...known, title, state: 'open', queue: [] } : { chatId: chat.chatId, title, state: 'open', owner: null, turns: [], queue: [], createdAt: this.deps.now() };
@@ -146,6 +145,20 @@ export class Handoff {
       }),
     );
   }
+}
+
+/**
+ * The chat to install. Its record names a session; when that one did not arrive
+ * whole, or a workspace used before still holds an older one, the name is
+ * dropped: the next turn starts from the chat's history, and the chat says so.
+ */
+function resumable(chat: HandoffChat, again: boolean, sessions: string[]): HandoffChat['record'] {
+  const { record, session } = chat;
+  if (!record || (session?.files.length && sessions.includes(session.sessionId))) return record;
+  const named = typeof record.fields.sessionId === 'string';
+  if (!named && !again) return record;
+  const messages = named ? [...record.messages, resumeNoteMessage(resumeNoteText('your cloud did not get the whole of it'))] : record.messages;
+  return { fields: { ...record.fields, sessionId: null }, messages };
 }
 
 export const agentHome = (deps: { baseEnv: Record<string, string>; checkoutDir: string }) => deps.baseEnv.HOME ?? dirname(deps.checkoutDir);

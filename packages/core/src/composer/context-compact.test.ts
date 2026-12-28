@@ -5,6 +5,7 @@ import {
   applyForwardOccupancy,
   appendCompactedMessages,
   buildSessionSeed,
+  buildTurnList,
   compactArchiveProse,
   estimateOccupancyTokens,
   estimateThreadChars,
@@ -623,5 +624,30 @@ describe('context compact', () => {
     const next = applyForwardOccupancy(messages);
     expect(next[2]?.usage?.lastRequestTokens).toBe(estimateOccupancyTokens(next));
     expect(next[2]?.usage?.lastRequestTokens).toBeLessThan(900_000);
+  });
+});
+
+describe('buildTurnList', () => {
+  const at = '2026-01-01T00:00:00.000Z';
+  const said = (role: ThreadMessage['role'], text: string): ThreadMessage => ({ role, text, ts: at });
+  const turns = [said('agent', 'oldest and small'), said('agent', `too big ${'x'.repeat(2000)}`), said('agent', 'newer and small'), said('agent', 'newest')];
+
+  it('stops at the first message that does not fit, so what is left out is all older', () => {
+    const list = buildTurnList(turns, 1000);
+    expect(list).not.toContain('oldest and small');
+    expect(list).not.toContain('too big');
+    expect(list.indexOf('(2 older messages omitted')).toBeLessThan(list.indexOf('newer and small'));
+    expect(list).toContain('newest');
+  });
+
+  it('keeps a summary, and the newest message even when it alone is too long', () => {
+    const list = buildTurnList([said('summary', 'what came before'), said('agent', 'older'), said('agent', `newest ${'x'.repeat(2000)}`)], 1000);
+    expect(list).toContain('what came before');
+    expect(list).toContain(`newest ${'x'.repeat(2000)}`);
+    expect(list).toContain('(1 older message omitted');
+  });
+
+  it('leaves the history of a new session as it was, with what fits from further back', () => {
+    expect(buildSessionSeed(turns, { maxChars: 1000 })).toContain('oldest and small');
   });
 });

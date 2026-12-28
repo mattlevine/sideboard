@@ -17,7 +17,19 @@ import { hashName, type MirrorFiles } from './host-mirror-store.js';
 
 /** `parts`: the bytes each part file holds. A part written just before a crash may hold more; the extra is never read. */
 type HeldFile = { size: number; sha256: string; parts: number[] };
-export type SessionIndex = { harness: MirrorHarness; sessionId: string; files: Record<string, HeldFile> };
+/** `refused`: files whose last piece was turned away. `ends`: how many bytes the Mac said each file has. */
+export type SessionIndex = { harness: MirrorHarness; sessionId: string; files: Record<string, HeldFile>; refused?: string[]; ends?: Record<string, number> };
+
+/**
+ * Whether the copy holds less of the conversation than the Mac does: such a
+ * copy is not handed to a machine, which would resume it as if it were whole.
+ * Only transcripts count. Claude rewrites a subagent's `.meta.json` when it
+ * finishes, which the append-only copy refuses and no resume needs.
+ */
+export function isShort(index: SessionIndex): boolean {
+  const transcript = (path: string) => path.endsWith('.jsonl');
+  return (index.refused ?? []).some(transcript) || Object.entries(index.ends ?? {}).some(([path, end]) => transcript(path) && (index.files[path]?.size ?? 0) < end);
+}
 
 /** A small last part is rewritten with what follows, so a long chat does not become thousands of files. */
 const PART_BYTES = 512 * 1024;
@@ -89,8 +101,30 @@ export class SessionCopies {
     return createHash('sha256').update(this.content(chat, path, held));
   }
 
-  async accept(chat: string, harness: MirrorHarness, sessionId: string, chunk: UploadChunk): Promise<ChunkResult> {
+  async accept(chat: string, harness: MirrorHarness, sessionId: string, chunk: UploadChunk, end?: number): Promise<ChunkResult> {
     assertSessionId(sessionId);
+    const result = await this.append(chat, harness, sessionId, chunk);
+    if (sessionAcceptOptions(harness, sessionId).allow(chunk.path)) this.note(chat, harness, sessionId, chunk.path, result.status === 'refused', end);
+    return result;
+  }
+
+  /** What {@link isShort} reads, kept beside what is held (also when nothing of the session was). */
+  private note(chat: string, harness: MirrorHarness, sessionId: string, path: string, refused: boolean, end?: number): void {
+    let index = this.index(chat);
+    if (index && (index.harness !== harness || index.sessionId !== sessionId)) {
+      this.drop(chat);
+      index = null;
+    }
+    index ??= { harness, sessionId, files: {} };
+    const before = JSON.stringify([index.refused, index.ends]);
+    const turned = [...(index.refused ?? []).filter((p) => p !== path), ...(refused ? [path] : [])];
+    if (turned.length) index.refused = turned;
+    else delete index.refused;
+    if (Number.isSafeInteger(end) && end! >= 0) index.ends = { ...index.ends, [path]: end! };
+    if (JSON.stringify([index.refused, index.ends]) !== before) this.files.writeJson(indexName(chat), index);
+  }
+
+  private async append(chat: string, harness: MirrorHarness, sessionId: string, chunk: UploadChunk): Promise<ChunkResult> {
     const opts: AcceptOptions = sessionAcceptOptions(harness, sessionId, this.onRefused);
     if (!isSafeRelativePath(chunk.path) || !opts.allow(chunk.path)) return refuse('bad path', chunk.path);
     if (!Number.isSafeInteger(chunk.offset) || chunk.offset < 0 || !/^[0-9a-f]{64}$/.test(chunk.prefixSha256)) return refuse('bad chunk');
