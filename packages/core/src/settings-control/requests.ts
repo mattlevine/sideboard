@@ -32,7 +32,8 @@ import {
 import { readThread } from '../store/thread-store.js';
 import { readTurnLiveParts } from '../store/turn-live.js';
 import type { Thread } from '../types/thread.js';
-import { loadAppSettings, saveAppSettings, type AppSettings } from '../store/app-settings.js';
+import { loadAppSettings, type AppSettings } from '../store/app-settings.js';
+import { saveSettingsAndCloudCopy } from './cloud-copy-row.js';
 import {
   coerceSettingValue,
   findSetting,
@@ -183,6 +184,8 @@ export function createSettingsRequest(input: SettingsRequestInput): CreateSettin
     }
     if (!def.writable) return { ok: false, error: `${def.key} changes only with another setting (see its description).` };
     if (asked.some((a) => a.key === def.key)) return { ok: false, error: `${def.key} appears twice.` };
+    const unavailable = def.unavailable?.();
+    if (unavailable) return { ok: false, error: `${def.key}: ${unavailable}` };
     const coerced = coerceSettingValue(def, proposed.value);
     if (!coerced.ok) return { ok: false, error: coerced.error };
     asked.push({ key: def.key, value: coerced.value });
@@ -408,7 +411,7 @@ function resolveLocked(input: Parameters<typeof resolveSettingsAnswer>[0]): Sett
   writeRequests(requests);
   let saveError = '';
   try {
-    (input.save ?? saveAppSettings)(next);
+    (input.save ?? saveSettingsAndCloudCopy)(next);
   } catch (err) {
     saveError = err instanceof Error ? err.message : String(err);
   }

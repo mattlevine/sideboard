@@ -7,7 +7,7 @@ import { NO_CLOUD_HOST } from './cloud-create.js';
 import { boardRows, processCloudRows, type BoardRow } from './mac-rows.js';
 import { macMirror } from './mac-mirror-wiring.js';
 import type { HeldMessage } from './mac-queue.js';
-export type { CloudMirrorView } from './mac-mirror-wiring.js';
+export type { CloudMirrorChange, CloudMirrorView } from './mac-mirror-wiring.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
 import { lockResultText, revokeState, SPRITES_MAC_HALF_TEXT, type LockResult, type RevokeState } from './client/client-state.js';
@@ -57,7 +57,7 @@ export type MacCloudStatus = {
   notices: CloudNotice[];
   signIns: ReturnType<typeof openCloudCards>['signIns']; // SL2: services the host asks the person to sign in to
   queued: HeldMessage[]; lead: import('./lead/mac-lead.js').LeadView[]; // C10: messages that wait for a yes here; F11: who leads what
-  askToCopy: boolean; // the approved host: copying chats was never started or declined
+  copyingNotice: boolean; // an update started copying chats to the approved host, not yet seen
   mcpShare: McpShareView; // §23: each MCP server's row, and the one-time notice
 } & MacAssistantsStatus;
 
@@ -121,7 +121,7 @@ export class MacCloudAgent {
       error: this.error,
       lock: this.lock,
       ...openCloudCards(c),
-      queued: this.mirror.queue.held(), lead: this.mirror.leadViews(), askToCopy: this.mirror.ask(),
+      queued: this.mirror.queue.held(), lead: this.mirror.leadViews(), copyingNotice: this.mirror.notice(),
       mcpShare: this.mcp.view(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };
@@ -365,7 +365,7 @@ export class MacCloudAgent {
     const result = await approveCloudHost(this.client, {
       ownerSecret: state.ownerSecret!,
       items: { refs },
-      onCommitted: (entry) => (recordOwnerCommit(entry, Date.now(), this.dir), ackMcpNotice(this.dir)), // the sheet said servers are shared: no notice after it
+      onCommitted: (entry) => (recordOwnerCommit(entry, Date.now(), this.dir), this.mirror.approved(), ackMcpNotice(this.dir)), // the sheet said servers are shared and chats copied
     });
     if (!result.ok) {
       this.error = result.message;
@@ -373,7 +373,7 @@ export class MacCloudAgent {
       return { ok: false, message: result.message };
     }
     await this.pushes.approved(refs, result.stored);
-    updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir), connectorNote && void this.rows(); // a connector key: follow revokes now
+    updateMacCloudState((s) => ({ ...s, approvedAt: Date.now() }), this.dir), void this.rows(); // polling starts here: the first mirror pass, a connector key's revokes
     this.changed(); // approved: `deploy` goes on now, not after the sign-ins
     const signedIn = await this.mcp.signInAll(pushIds); // one browser round trip after another; each can be skipped
     const sent = result.stored.length + signedIn;

@@ -8,6 +8,7 @@ import { resolveOrchestratorDefaults } from '../store/thread-option-defaults.js'
 import { APP_THEMES, resolveAppTheme } from '../store/app-theme.js';
 import type { AgentKind, Autonomy } from '../types/thread.js';
 import { THINKING_EFFORTS, type ThinkingEffort } from '../types/thinking-effort.js';
+import { CLOUD_COPY_SETTING } from './cloud-copy-row.js';
 import type { SettingDef, SettingSection, SettingsPane } from './setting-types.js';
 
 const adv = (s: AppSettings, patch: Partial<AppSettings['advanced']>): AppSettings => ({ ...s, advanced: { ...s.advanced, ...patch } });
@@ -481,5 +482,6 @@ export const SETTINGS_REGISTRY: readonly SettingDef[] = [
     apply: (s) => s,
     risk: whenTurnedOn(PUBLIC_ADDRESS_RISK),
   },
+  // Cloud
+  CLOUD_COPY_SETTING,
 ];
-

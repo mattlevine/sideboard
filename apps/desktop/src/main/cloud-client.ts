@@ -10,7 +10,6 @@ import { holdRestartFor } from './app-menu';
  */
 let agent: MacCloudAgent | null = null;
 let notified = false;
-let askedToCopy = false;
 let windowGetter: () => BrowserWindow | null = () => null;
 let leadLeft = false;
 
@@ -59,10 +58,9 @@ function start(getWindow: () => BrowserWindow | null): void {
       if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
         new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();
       }
-      // F11: an approved host takes nothing over until chats are copied to it.
-      if (status.askToCopy && !askedToCopy && Notification.isSupported()) {
-        askedToCopy = true;
-        new Notification({ title: 'Your cloud can’t take over yet', body: 'See Needs you to start copying your chats to it.' }).show();
+      // F12: a host approved before approving started copying starts it now; said once.
+      if (status.copyingNotice && Notification.isSupported() && agent?.mirror.claimNotice()) {
+        new Notification({ title: 'Your chats are now copied to your cloud', body: 'To stop: Settings → Cloud → Stop copying. See Needs you.' }).show();
       }
       if (status.view.kind === 'approve' && !notified && Notification.isSupported()) {
         notified = true;
@@ -162,13 +160,14 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   // Asked after a Revoke: it resolves once every workspace has answered, or been stopped for not answering.
   ipcMain.handle('getCloudRevokeNote', (_e, id: unknown, version: unknown) => agent?.signIn.revokeNote(String(id), Number(version)).catch(() => '') ?? '');
   ipcMain.handle('revokeCloudSecret', (_e, id: string, version: number) => (agent ? agent.revoke(String(id), Number(version)) : 'not-recorded'));
-  // F12: nothing is copied to the cloud host until the person starts it here, after reading what goes.
+  // F12: copying starts when the person approves the host; here they stop it, turn it on, or keep a project back.
   ipcMain.handle('getCloudMirror', () => agent?.mirror.view() ?? null);
   ipcMain.handle('setCloudMirror', (_e, change: unknown) => {
-    const c = (change ?? {}) as { start?: unknown; stop?: unknown; keep?: { path?: unknown; kept?: unknown }; seen?: unknown };
+    const c = (change ?? {}) as { start?: unknown; stop?: unknown; keep?: { path?: unknown; kept?: unknown }; seen?: unknown; noticed?: unknown };
     agent?.mirror.change({
       ...(c.start === true ? { start: true } : {}),
       ...(c.stop === true ? { stop: true } : {}),
+      ...(c.noticed === true ? { noticed: true } : {}),
       ...(typeof c.keep?.path === 'string' ? { keep: { path: c.keep.path, kept: c.keep.kept === true } } : {}),
       ...(Array.isArray(c.seen) ? { seen: c.seen.filter((p): p is string => typeof p === 'string') } : {}),
     });

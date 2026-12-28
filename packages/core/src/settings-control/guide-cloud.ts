@@ -33,7 +33,7 @@ export const CLOUD_GUIDE: SetupGuide = {
     {
       id: 'approve',
       title: 'Approve the cloud host on this Mac',
-      how: 'Needs you → Approve your cloud host, when the code matches. Then the person signs in under Settings → Cloud themselves: for Claude they run claude setup-token and paste what it prints under Claude; for Codex they press Sign in to ChatGPT. No turn starts until then, and no API key stands in. Never ask for a key or token in chat. Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.',
+      how: 'Needs you → Approve your cloud host, when the code matches. Approving also starts copying chats in projects not set to Keep on this Mac to it (setting cloud.copyChats turns that off or on). Then the person signs in under Settings → Cloud themselves: for Claude they run claude setup-token and paste what it prints under Claude; for Codex they press Sign in to ChatGPT. No turn starts until then, and no API key stands in. Never ask for a key or token in chat. Then the GitHub App, needed for any push and to read a private repo: call set_up_cloud_github (the person only presses Create and Install on GitHub) and check with get_cloud_github; or the person uses Settings → Cloud → GitHub. One App per repo owner.',
       action: { kind: 'person', link: settingsPaneLink('cloud') },
       check: (ctx) =>
         ctx.cloud()?.approved ? done('This Mac approved the cloud host.') : todo('Waiting for the person to approve the host on this Mac.'),

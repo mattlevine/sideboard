@@ -29,7 +29,7 @@ export function settingsPaneLink(pane: SettingsPane): string {
 }
 
 /** Sections group settings for `get_settings({ section })`. */
-export const SETTING_SECTIONS = ['appearance', 'notifications', 'agents', 'git', 'advanced', 'assistants'] as const;
+export const SETTING_SECTIONS = ['appearance', 'notifications', 'agents', 'git', 'advanced', 'assistants', 'cloud'] as const;
 export type SettingSection = (typeof SETTING_SECTIONS)[number];
 
 export type SettingValue = string | number | boolean;
@@ -62,6 +62,8 @@ export type SettingDef = {
    * that needs a choice can finish.
    */
   explicit?: (settings: AppSettings) => boolean;
+  /** Why it cannot be changed right now (nothing there to change), or null. */
+  unavailable?: () => string | null;
   /** Pure: the settings after this change, with whatever the Settings window resets or turns on with it. */
   apply: (settings: AppSettings, value: SettingValue) => AppSettings;
   /** Text only: the stored form, shown on the card before it is approved. */

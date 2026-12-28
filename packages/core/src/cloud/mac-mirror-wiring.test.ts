@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudClient } from './client/cloud-client.js';
 import { MacCloudAgent } from './mac-agent.js';
 import { macMirror, macMirrorSource, watchLeftChats } from './mac-mirror-wiring.js';
+import { readMirrorSettings } from './mac-mirror-settings.js';
 import { updateMacCloudState } from './mac-state.js';
 import { createEmptyThread, updateThread, writeThread } from '../store/thread-store.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -100,6 +101,16 @@ describe('the Mac’s mirror wiring', { timeout: 30_000 }, () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('shows a deployed host before approval, where a project can be kept back', async () => {
+    const dir = temp();
+    const mirror = macMirror(() => null, () => dir);
+    updateMacCloudState((s) => ({ ...s, relay: { deviceId: 'd1', relayUrl: 'ws://relay', origin: 'https://relay' } }), dir);
+    mirror.change({ keep: { path: '/repos/secret', kept: true } });
+    mirror.change({ start: true });
+    expect(await mirror.view()).toMatchObject({ approved: false, on: false, stopping: false });
+    expect(readMirrorSettings(dir)).toEqual({ v: 1, keep: ['/repos/secret'] });
+  });
+
   it('shows nothing without an approved host, and keeps the person’s choices', async () => {
     const dir = temp();
     const mirror = macMirror(() => null, () => dir);
@@ -115,7 +126,7 @@ describe('the Mac’s mirror wiring', { timeout: 30_000 }, () => {
     expect(await mirror.view()).toMatchObject({ on: false, stopping: false });
   });
 
-  it('is run by the desktop agent once the host is approved', async () => {
+  it('starts copying when the person approves the host, with no restart and no second step', async () => {
     const dir = temp();
     stack = await startCloudStack();
     const s = stack;
@@ -127,12 +138,15 @@ describe('the Mac’s mirror wiring', { timeout: 30_000 }, () => {
     const pass = vi.spyOn(agent.mirror, 'pass');
     await agent.start();
     expect(pass).not.toHaveBeenCalled();
-    expect(agent.status().askToCopy).toBe(false);
+    expect(await agent.mirror.view()).toMatchObject({ approved: false, on: false });
     await agent.approve([]);
-    // Needs you asks: until the answer is yes, a takeover has nothing to continue.
-    expect(agent.status().askToCopy).toBe(true);
-    agent.stop();
-    await agent.start();
+    expect(await agent.mirror.view()).toMatchObject({ approved: true, on: true });
+    // The sheet said so: no notice after it.
+    expect(agent.status().copyingNotice).toBe(false);
     await until(() => pass.mock.calls.length > 0, 5000, 'a mirror pass');
+    // The host took the list: a pass reached it.
+    await vi.waitFor(async () => expect((await agent!.mirror.view())?.syncedAt).toBeTruthy(), { timeout: 10_000 });
+    agent.mirror.change({ stop: true });
+    expect(await agent.mirror.view()).toMatchObject({ on: false });
   });
 });

@@ -23,7 +23,7 @@ import { MIRROR_CHAT_ID, type MirrorCommand, type MirrorProject, type MirrorHave
  * as they grow. A pass runs after each catch-up with the cloud host.
  *
  * What goes: open chats of projects the cloud can reach and that are not kept
- * on this Mac, after the person started mirroring. GitHub, Fly and Sprites
+ * on this Mac, while copying is on. GitHub, Fly and Sprites
  * tokens quoted in a chat or a session are starred out first.
  */
 
@@ -207,7 +207,7 @@ export class MacMirror {
     this.relist = false;
     const dir = this.opts.dir();
     const settings = readMirrorSettings(dir);
-    // With no host, or before the person said yes to this one, nothing is sent.
+    // With no host, or with copying never started for this one, nothing is sent.
     const host = this.opts.host();
     if (!host || !settings.toldAt || settings.host !== host) {
       this.noteMissing(host ? this.opts.source.threads() : [], () => COPYING_OFF);
@@ -223,7 +223,8 @@ export class MacMirror {
       await this.send({ cmd: 'directory', workspaces: [] });
       // Read again: Start or Keep may have been pressed while the delete was on its way.
       const latest = readMirrorSettings(dir);
-      if (latest.off) writeMirrorSettings(dir, { v: 1, keep: latest.keep, ...(latest.declined ? { declined: latest.declined } : {}) });
+      const declined = latest.declined ?? latest.host; // a Stop written by an older version names none
+      if (latest.off) writeMirrorSettings(dir, { v: 1, keep: latest.keep, ...(declined ? { declined } : {}) });
       this.reset();
       this.files.forget();
       writeEnvSent(dir, []);

@@ -9,7 +9,7 @@ import { CloudMirror, MIRROR_NOTICE } from './CloudMirror';
 let container: HTMLElement;
 let root: Root;
 
-const off = { on: false, stopping: false, firstSent: [] as { path: string; name: string }[], envFiles: [] as { workspaceId: string; project: string; title: string; sent: string[]; left: string[] }[], chats: 0, syncedAt: null, error: null, projects: [
+const off = { approved: true, on: false, stopping: false, firstSent: [] as { path: string; name: string }[], envFiles: [] as { workspaceId: string; project: string; title: string; sent: string[]; left: string[] }[], chats: 0, syncedAt: null, error: null, projects: [
   { path: '/repos/app', name: 'app', kept: false, github: true, reached: true },
   { path: '/repos/site', name: 'site', kept: false, github: true, reached: false },
   { path: '/repos/notes', name: 'notes', kept: false, github: false, reached: false },
@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 describe('Settings → Cloud → Your chats', () => {
-  it('says what goes up before anything does, and starts only on the button', async () => {
+  it('says what goes up, keeps a project back, and turns copying on again', async () => {
     const setCloudMirror = vi.fn(async (change: { start?: boolean }) => (change.start ? { ...off, on: true, chats: 2, syncedAt: 1 } : off));
     (window as unknown as { sideboard: unknown }).sideboard = {
       getCloudMirror: async () => off,
@@ -37,21 +37,37 @@ describe('Settings → Cloud → Your chats', () => {
     };
     await act(async () => root.render(createElement(CloudMirror)));
     expect(container.textContent).toContain(MIRROR_NOTICE);
-    expect(container.textContent).toContain('Nothing has been sent.');
+    expect(container.textContent).toContain('Copying is off.');
     // Every project that could go: the host has not been asked which it reaches.
-    expect(container.textContent).toContain('if your GitHub App reaches them: app, site.');
+    expect(container.textContent).toContain('Turning copying on sends the open chats of these projects, if your GitHub App reaches them: app, site.');
     expect(setCloudMirror).not.toHaveBeenCalled();
 
     const keep = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
     await act(async () => keep.click());
     expect(setCloudMirror).toHaveBeenLastCalledWith({ keep: { path: '/repos/app', kept: true } });
 
-    const start = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Start copying')!;
+    const start = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Turn on copying')!;
     await act(async () => start.click());
     expect(setCloudMirror).toHaveBeenLastCalledWith({ start: true });
     expect(container.textContent).toContain('2 chats');
     expect(container.textContent).toContain('Copied to your cloud: app.');
-    expect(container.textContent).toContain('Stop and delete the copy');
+    const stop = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Stop copying')!;
+    await act(async () => stop.click());
+    expect(setCloudMirror).toHaveBeenLastCalledWith({ stop: true });
+  });
+
+  it('takes Keep on this Mac before the host is approved, with nothing to turn on', async () => {
+    (window as unknown as { sideboard: unknown }).sideboard = {
+      getCloudMirror: async () => ({ ...off, approved: false }),
+      setCloudMirror: vi.fn(),
+      getCloudStatus: async () => null,
+      onCloudChanged: () => () => {},
+    };
+    await act(async () => root.render(createElement(CloudMirror)));
+    expect(container.textContent).toContain('Copying starts when you approve your cloud host.');
+    expect(container.textContent).toContain('Approving your cloud host sends the open chats of these projects');
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(4);
+    expect([...container.querySelectorAll('button')]).toEqual([]);
   });
 
   it('names the env files that went and what was left out', async () => {

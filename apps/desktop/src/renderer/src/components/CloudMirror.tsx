@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { CloudMirrorView } from '@sideboard-ai/core';
+import type { CloudMirrorChange, CloudMirrorView } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
 import '../styles/cloud-assistants.css';
 
-/** What goes up, said before anything does (docs/system/self-hosted-cloud.md §25.7, T14). */
+/** What goes up (docs/system/self-hosted-cloud.md §25.7, T14). */
 export const MIRROR_NOTICE =
   'Your open chats are copied to your cloud host, so your phone can read them while this Mac is off and your cloud can continue a turn when this Mac sleeps: messages, tool output and agent session files. ' +
   'While a turn runs, that workspace’s changed files and unpushed commits are copied too. ' +
   'They can quote your code and anything a command printed, including secrets; only GitHub, Fly and Sprites tokens are starred out. ' +
   'The env files of those workspaces are copied too (.env files and what the workspace copies), with their secrets; GitHub, Fly and Sprites tokens, VPN configs and private keys are left out. ' +
   'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +
-  'Archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
+  'Stop copying, archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
 
 export function mirrorStatusText(view: Pick<CloudMirrorView, 'stopping' | 'chats' | 'syncedAt' | 'error'>): string {
   if (view.stopping) return 'Stopping: the copy is deleted when your cloud host is next reachable';
@@ -20,19 +20,20 @@ export function mirrorStatusText(view: Pick<CloudMirrorView, 'stopping' | 'chats
 }
 
 /**
- * Which projects are copied, so that a list the host widened shows. Before the
- * yes the host has been asked nothing, so it is every project that could go.
+ * Which projects are copied, so that a list the host widened shows. While off
+ * the host has been asked nothing, so it is every project that could go.
  */
-export function mirrorProjectsText(view: Pick<CloudMirrorView, 'on' | 'projects'>): string {
+export function mirrorProjectsText(view: Pick<CloudMirrorView, 'approved' | 'on' | 'projects'>): string {
   const names = view.projects.filter((p) => !p.kept && (view.on ? p.reached : p.github)).map((p) => p.name);
   if (view.on) return names.length ? `Copied to your cloud: ${names.join(', ')}.` : 'No project is being copied yet.';
-  return names.length ? `Start copying sends the open chats of these projects, if your GitHub App reaches them: ${names.join(', ')}.` : 'No project would be copied: none left has a GitHub remote.';
+  const when = view.approved ? 'Turning copying on' : 'Approving your cloud host';
+  return names.length ? `${when} sends the open chats of these projects, if your GitHub App reaches them: ${names.join(', ')}.` : 'No project would be copied: none left has a GitHub remote.';
 }
 
 /**
- * Settings → Cloud → Your chats (F12). Off until the person has read what is
- * sent and started it. Each project has "Keep on this Mac": nothing of it, not
- * its name, goes to the cloud.
+ * Settings → Cloud → Your chats (F12). Approving the cloud host starts copying;
+ * "Stop copying" ends it and deletes the copy. Each project has "Keep on this
+ * Mac", shown before approval too: nothing of it, not its name, goes to the cloud.
  */
 export function CloudMirror() {
   const status = useCloudStatus();
@@ -45,7 +46,7 @@ export function CloudMirror() {
     return () => clearInterval(timer);
   }, [reload]);
   if (!view) return null;
-  const change = (c: { start?: boolean; stop?: boolean; keep?: { path: string; kept: boolean }; seen?: string[] }) => void window.sideboard.setCloudMirror(c).then(setView);
+  const change = (c: CloudMirrorChange) => void window.sideboard.setCloudMirror(c).then(setView);
   return (
     <div className="settings-section settings-section-card">
       <div className="settings-section-title">Your chats in your cloud</div>
@@ -87,16 +88,18 @@ export function CloudMirror() {
           </div>
         ))}
         <div className="settings-mac-row">
-          <span className="settings-hint">{view.on || view.stopping ? mirrorStatusText(view) : 'Nothing has been sent.'}</span>
+          <span className="settings-hint">
+            {view.on || view.stopping ? mirrorStatusText(view) : view.approved ? 'Copying is off.' : 'Copying starts when you approve your cloud host.'}
+          </span>
           {view.on ? (
             <button type="button" onClick={() => change({ stop: true })}>
-              Stop and delete the copy
+              Stop copying
             </button>
-          ) : (
+          ) : view.approved ? (
             <button type="button" onClick={() => change({ start: true })}>
-              Start copying
+              Turn on copying
             </button>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

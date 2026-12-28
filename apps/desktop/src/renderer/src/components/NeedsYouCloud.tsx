@@ -10,6 +10,10 @@ import { NeedsYouCloudSignIns } from './NeedsYouCloudSignIns';
 import { NeedsYouCloudAssistants } from './NeedsYouCloudAssistants';
 import { CloudMcpApprovalList, NeedsYouCloudMcp } from './CloudMcpShare';
 
+/** Approving is the yes to copying, so the sheet says it (docs/system/self-hosted-cloud.md T14). */
+export const APPROVE_COPIES_CHATS =
+  'Approving also copies your chats, encrypted, to this host, except in projects set to Keep on this Mac (Settings → Cloud).';
+
 /**
  * "Approve your cloud host" above the Needs you inbox
  * (docs/system/self-hosted-cloud.md §2.3, §6.2). Approve exists only when the
@@ -99,6 +103,7 @@ function CloudApproval({ status }: { status: MacCloudStatus | null }) {
             Code <span className="connector-code">{view.code}</span> · deploy printed{' '}
             <span className="connector-code">{view.execCode}</span>
           </div>
+          <div className="settings-hint">{APPROVE_COPIES_CHATS}</div>
           <CloudMcpApprovalList status={status} />
           {candidates.some((c) => c.kind !== 'mcp') ? (
             <div className="cloud-approve-items">
