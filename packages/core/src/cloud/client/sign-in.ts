@@ -40,7 +40,7 @@ async function sendSignIn(client: CloudClient | null, kind: 'sign-in' | 'sign-in
     if (reply.type === 'held') return { ok: false, message: 'Your cloud host is waiting for one of your devices. Try again in a moment.' };
     if (reply.state === 'applied') return { ok: true, message: done };
     const reason = String((reply.outcome as { reason?: unknown } | undefined)?.reason ?? reply.state);
-    if (reason.startsWith('unknown operation kind') || reason === 'invalid sign-in') return { ok: false, message: 'Your cloud host is from an earlier release. Deploy it again, then add the sign-in.' };
+    if (reason.startsWith('unknown operation kind') || reason === 'invalid sign-in') return { ok: false, message: 'Your cloud host is from an earlier release. Run sideboard cloud upgrade, then add the sign-in.' };
     return { ok: false, message: `Your cloud host refused: ${reason}` };
   } catch {
     // The answer was lost, which says nothing about the sign-in: the host's receipt does.
