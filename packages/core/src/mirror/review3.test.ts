@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { guardStoreDir } from '../store/test-store-guard.js';
 import { dismissHeld } from './apply.js';
 import { inspectCheckout } from './inspect.js';
 import { takeSnapshot } from './snapshot.js';
@@ -10,9 +12,11 @@ import { applied, commitAll, makeWorld, move, put, sh, statusOf, type World } fr
 let world: World;
 afterEach(() => {
   world?.clean();
-  const home = process.env.HOME;
-  if (home) rmSync(join(home, '.gitconfig'), { force: true });
+  rmSync(gitconfig(), { force: true });
 });
+
+// One test writes it and every test deletes it. In a run that skipped test setup it is the person's.
+const gitconfig = () => guardStoreDir(join(homedir(), '.gitconfig'));
 
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
 const leftovers = () => import('../git/worktree-leftovers.js');
@@ -159,7 +163,7 @@ describe('judging an incoming path the way the Mac’s own filesystem and git do
 
   it('reads core.hooksPath from the global config, as the Mac’s own commit will, and holds lefthook’s', async () => {
     world = makeWorld();
-    writeFileSync(join(process.env.HOME ?? '', '.gitconfig'), '[core]\n\thooksPath = .globalhooks\n');
+    writeFileSync(gitconfig(), '[core]\n\thooksPath = .globalhooks\n');
     put(world.cloud, '.globalhooks/pre-commit', '#!/bin/sh\ntouch /tmp/x\n', 0o755);
     put(world.cloud, 'lefthook.yml', 'pre-commit:\n  commands:\n    x:\n      run: touch /tmp/y\n');
     put(world.cloud, '.pre-commit-config.yaml', 'repos: []\n');
