@@ -27,6 +27,7 @@ import { followUpBehavior, type FollowUpBehavior } from '../store/app-settings.j
 import { isOrchestratorThread } from '../store/global-workspace.js';
 import type { OrchestratorEvent, Thread, ThreadAttachment, ThreadMessage } from '../types/thread.js';
 import { buildQueuedWake, type WakeNotice } from './queued-wake.js';
+import { mayJoinSteer } from './steer-author.js';
 
 /** `join` waits behind a running turn. Settings still use `queue` or `steer`. */
 export type SendFollowUp = FollowUpBehavior | 'join';
@@ -56,8 +57,8 @@ export function resolveSendFollowUp(
   return isOrchestratorThread(thread) ? followUpBehavior() : 'queue';
 }
 
-export function beginOpenSteerDraft(text: string): OpenSteerDraft {
-  return { text, spawned: false, attachments: [] };
+export function beginOpenSteerDraft(text: string, person = false): OpenSteerDraft {
+  return { text, spawned: false, attachments: [], person };
 }
 
 /** Park this turn's files on the draft, then return the list the user bubble should show. */
@@ -116,6 +117,8 @@ export function promptAfterJoinedSteer(input: {
 export type OpenSteerDraft = {
   text: string;
   spawned: boolean;
+  /** The person sent this turn's prompt (`Thread.queuePerson`). */
+  person?: boolean;
   /**
    * Files this unanswered turn should send. Steer follow-ups that arrive
    * before the process starts append here — the text join alone used to drop
@@ -221,7 +224,9 @@ function clearSendBookkeeping(host: EnqueueSendHost, threadId: string): void {
 
 /**
  * Queue a prompt. A steer that arrives before the agent has replied is joined
- * onto the open prompt (`Work on issue A` + `And B`) instead of replacing it.
+ * onto the open prompt (`Work on issue A` + `And B`) instead of replacing it,
+ * when the same side wrote both (`steer-author.ts`): a person's message is never
+ * appended to a wake, so it keeps its own transcript row.
  * `join` uses that merge only when the process has not been started. After
  * start it appends behind the turn and does not rewrite the prompt already sent.
  * Returns whether the caller should still interrupt via send-now.
@@ -279,15 +284,40 @@ export async function enqueueThreadSend(
       followUp === 'steer' && !agentHasRepliedEarly && (!join || joinCanMerge)
         ? (draft?.text ?? (inFlightEarly ? trailingUnansweredUserText(current.messages) : queuedHead))
         : null;
+    const openIsPerson = draft
+      ? Boolean(draft.person)
+      : queuedHead != null
+        ? Boolean(current.queuePerson?.[0])
+        : undefined;
+    const foreign =
+      open != null && !mayJoinSteer({ open, openIsPerson, prompt, fromPerson });
+    // Sideboard's or an agent's words wait behind a person's prompt rather than
+    // jump it. So does anything this process cannot carry over an interrupt.
+    const waits = foreign && ((inFlightEarly && !draft) || (!fromPerson && openIsPerson === true));
     // A card's message stays on its own: nothing is joined under its heading.
-    const unanswered = open != null && isCardMessage(open) ? null : open;
+    let unanswered = open != null && !foreign && !isCardMessage(open) ? open : null;
+    // The queue slot a joined prompt lives in.
+    let slot = 0;
+    // This steer interrupts a turn it may not join: that turn's prompt is carried over.
+    const interrupts = foreign && !waits && inFlightEarly && draft != null;
+    if (interrupts && fromPerson && current.unansweredPrompt?.prompt === open) {
+      // Their earlier steer is already interrupting this turn: join that one, so
+      // the two run in the order they were sent. A queue-mode message is not it:
+      // this steer interrupts and runs ahead of that, as any steer does.
+      const at = current.queue.indexOf(current.unansweredPrompt.message);
+      if (at >= 0 && current.queuePerson?.[at]) {
+        unanswered = current.queue[at]!;
+        slot = at;
+      }
+    }
+    const joinsWaiting = foreign && unanswered != null;
     // Before any agent output, steer appends onto the open prompt so the
     // agent is sent one message ("Work on issue A" + "And B"). After the
     // agent has replied, steer still interrupts and jumps the new text ahead.
-    if (unanswered != null && (draft ? !draft.spawned : queuedHead != null)) {
+    if (unanswered != null && (joinsWaiting || (draft ? !draft.spawned : queuedHead != null))) {
       clearSendBookkeeping(host, thread.id);
       const combined = joinSteerPrompt(unanswered, prompt);
-      if (draft && !draft.spawned) {
+      if (draft && !draft.spawned && !joinsWaiting) {
         draft.text = combined;
         if (consumed.consumed.length > 0) {
           draft.attachments = mergeTurnAttachments(draft.attachments, consumed.consumed);
@@ -300,14 +330,15 @@ export async function enqueueThreadSend(
         }
       } else {
         const queue = current.queue.slice();
-        queue[0] = combined;
+        queue[slot] = combined;
         const queueAttachments = alignQueueAttachments(queue.length, current.queueAttachments);
         if (consumed.consumed.length > 0) {
-          queueAttachments[0] = [...(queueAttachments[0] ?? []), ...consumed.consumed];
+          queueAttachments[slot] = [...(queueAttachments[slot] ?? []), ...consumed.consumed];
         }
         const queuePerson = alignQueuePerson(queue.length, current.queuePerson);
-        queuePerson[0] ||= fromPerson; // a person's text joined onto the head makes it theirs
+        queuePerson[slot] ||= fromPerson; // a person's text joined onto it makes it theirs
         const patch: Partial<Thread> = { queue, queueAttachments, queuePerson: packQueuePerson(queuePerson) };
+        if (joinsWaiting) patch.unansweredPrompt = { prompt: open!, message: combined };
         if (explicit === undefined && consumed.consumed.length > 0) {
           patch.attachments = consumed.attachments;
         }
@@ -347,10 +378,11 @@ export async function enqueueThreadSend(
     // A follow-up that was joined onto a prompt the process has not received
     // yet returned above and does not start a second turn.
     shouldSteer = sendFollowUpInterrupts(
-      join ? 'join' : followUp,
+      join || waits ? 'join' : followUp,
       inFlight || current.queue.length > 0,
     );
     const patch: Partial<Thread> = queued;
+    if (interrupts) patch.unansweredPrompt = { prompt: open!, message: promptToQueue };
     if (explicit === undefined && consumed.consumed.length > 0) {
       patch.attachments = consumed.attachments;
     }

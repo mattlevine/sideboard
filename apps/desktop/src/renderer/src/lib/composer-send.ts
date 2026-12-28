@@ -3,6 +3,7 @@ import type { AgentDecision, ThreadAttachment } from '@sideboard-ai/core';
 import { needsYouDecisionText, needsYouPlanApproveText } from '@sideboard/home-board';
 import {
   joinSteerPrompt,
+  matchingUserCount,
   openUserText,
   userSendSeen,
   type OptimisticUserSend,
@@ -114,12 +115,7 @@ function restoreComposerIfEmpty(input: ComposerSendInput, text: string) {
 function beginPendingSend(input: ComposerSendInput, text: string, attachments: ThreadAttachment[] = []) {
   if (input.pendingPlanQuestions) input.setDismissedPlanQuestionsId(input.pendingPlanQuestions.signature);
   if (joiningOpenPrompt(input, text)) {
-    const seen = input.messages.reduce(
-      (count, message) =>
-        count +
-        (message.role === 'user' && message.origin !== 'continue' && message.text === text ? 1 : 0),
-      0,
-    );
+    const seen = matchingUserCount(input.messages, text);
     input.setPendingFollowUps((prev) => [
       ...prev,
       {
@@ -137,12 +133,7 @@ function beginPendingSend(input: ComposerSendInput, text: string, attachments: T
     input.pendingInTranscript && input.pendingUser != null && input.pendingUser !== text && !input.agentReplying;
   const queueing = (input.followUpBusy && !input.steeringFollowUp) || preserveInFlight;
   if (queueing) {
-    const seen = input.messages.reduce(
-      (count, message) =>
-        count +
-        (message.role === 'user' && message.origin !== 'continue' && message.text === text ? 1 : 0),
-      0,
-    );
+    const seen = matchingUserCount(input.messages, text);
     input.setPendingFollowUps((prev) => [
       ...prev,
       {

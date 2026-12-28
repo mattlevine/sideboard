@@ -214,6 +214,7 @@ import {
   reuseJoinedUserBubble,
   seedOpenSteerAttachments,
 } from './enqueue-thread-send.js';
+import { settleUnansweredPrompt, withUnansweredPrompt } from './steer-author.js';
 import {
   moveQueuedItemToFront,
   prependQueuedItem,
@@ -331,6 +332,7 @@ export class Orchestrator {
    * any agent output are joined onto this text instead of starting a second bubble.
    */
   private readonly openSteerPrompt = new Map<string, ReturnType<typeof beginOpenSteerDraft>>();
+  private readonly personTurns = new Set<string>(); // the turn about to start is a person's prompt
   /** Next runTurn should keep the user bubble already rewritten to this prompt. */
   private readonly reusedUserPrompt = new Set<string>();
   /** Last sync thread-file read for false-stop heal (throttled per thread). */
@@ -1280,6 +1282,7 @@ export class Orchestrator {
         if (!taken) break;
         // Everything in the wake was already known: no turn for it.
         if (taken.prompt === null) continue;
+        if (taken.person && !cloudLink(threadId)) this.personTurns.add(threadId); // for `runTurn`'s open draft
         await (cloudLink(threadId) ? sendToCloud(threadId, taken.prompt, Boolean(thread.queuePerson?.[0])) : this.runTurn(threadId, taken.prompt)); // C2
       }
     } finally {
@@ -1289,6 +1292,7 @@ export class Orchestrator {
   }
 
   private async runTurn(threadId: string, prompt: string): Promise<void> {
+    const person = this.personTurns.delete(threadId); // first: no early return leaves it for a later turn
     const existing = readThread(threadId);
     if (!existing || existing.status === 'archived') return;
     if (existing.externalHost) return void updateThread(threadId, prependQueuedItem(existing.queue, existing.queueAttachments, prompt, [], existing.queuePerson));
@@ -1307,13 +1311,14 @@ export class Orchestrator {
     this.runningCount += 1;
     if (isOrchestratorThread(thread)) this.orchestratorTurns.add(threadId);
     const turnStartedAt = Date.now();
+    const unanswered = existing.unansweredPrompt?.prompt; // read now: one set during this turn is the next turn's
     // Mark before setStatus so concurrent reconcile (or MCP) won't reclaim us.
     this.startingTurns.add(threadId);
     this.emit({ type: 'status_changed', threadId, status: 'running' });
     this.emit({ type: 'turn_started', threadId, prompt });
 
     try {
-    this.openSteerPrompt.set(threadId, beginOpenSteerDraft(typeof prompt === 'string' ? prompt : ''));
+    this.openSteerPrompt.set(threadId, beginOpenSteerDraft(typeof prompt === 'string' ? prompt : '', person));
     // Pre-spawn work stays inside this try/finally: a throw there once left
     // startingTurns set forever, so later sends never spawned an agent.
     try {
@@ -1406,7 +1411,7 @@ export class Orchestrator {
 
       const stderrTail: string[] = [];
       traceTurn('runTurn.beforeSpawn', { threadId, agent: fresh.agent });
-      const promptForAgent = composed.promptForAgent();
+      const promptForAgent = withUnansweredPrompt(unanswered, composed.promptForAgent());
       const handle = await this.spawnTurn(
         fresh,
         {
@@ -1454,6 +1459,7 @@ export class Orchestrator {
       this.activeTurns.set(threadId, handle);
       this.startingTurns.delete(threadId);
       peerNotes?.deliver();
+      settleUnansweredPrompt(threadId, unanswered);
       if (typeof handle.pid === 'number' && handle.pid > 0) {
         updateThread(threadId, {
           agentPid: handle.pid,

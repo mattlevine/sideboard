@@ -17,6 +17,7 @@ import {
   openUserText,
   steerJoinLanded,
   unlandedUserTexts,
+  userSendSeen,
 } from './visible-follow-up-queue';
 
 describe('splitTurnQueue', () => {
@@ -618,5 +619,40 @@ describe('attachmentsOnPendingBubble', () => {
         queue: [],
       }),
     ).toEqual(img);
+  });
+});
+
+describe('a send stored as the last lines of a joined row', () => {
+  // The open prompt came from the phone; this composer sent only the addition.
+  const before = [{ role: 'user', text: 'Work on issue A' }];
+  const joined = [
+    { role: 'user', text: 'Work on issue A\nAnd B' },
+    { role: 'agent', text: 'on it' },
+  ];
+
+  it('is delivered, not left pending at the bottom', () => {
+    const sent = [{ text: 'And B', ...userSendSeen('And B', before) }];
+    expect(unlandedUserTexts(sent, joined)).toEqual([]);
+    expect(
+      shouldDropStalePendingUser({
+        text: 'And B',
+        messages: joined,
+        queue: [],
+        status: 'idle',
+        threadMoved: true,
+        ...userSendSeen('And B', before),
+      }),
+    ).toBe(true);
+    expect(unlandedFollowUps([{ id: '1', text: 'And B', seen: 0 }], [], joined)).toEqual([]);
+  });
+
+  it('does not count a row that already ended with that line', () => {
+    const sent = [{ text: 'And B', ...userSendSeen('And B', joined) }];
+    expect(unlandedUserTexts(sent, joined)).toEqual(sent);
+  });
+
+  it('spends one joined row on one of two equal sends', () => {
+    const sent = { text: 'And B', ...userSendSeen('And B', before) };
+    expect(unlandedUserTexts([sent, sent], joined)).toEqual([sent]);
   });
 });
