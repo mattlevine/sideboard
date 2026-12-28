@@ -1,6 +1,6 @@
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import { createCloudWorkspace, workspaceOp } from '../../packages/core/src/cloud/client/client-flows';
-import { newOpId } from '../../packages/core/src/cloud/client/client-outbox';
+import { newOpId, RestrictedError } from '../../packages/core/src/cloud/client/client-outbox';
 import { OP_RETRY_MS } from '../../packages/core/src/cloud/client/client-state';
 import type { CloudHarnessId } from '../../packages/core/src/cloud/harnesses';
 import type { PhoneMirrorCache } from './phone-cloud-mirror';
@@ -28,6 +28,8 @@ export type PhoneNewChat = {
   at: number;
   /** Why it did not start: shown until dismissed. */
   failed?: string;
+  /** Why the last try to send it did not go: it is tried again. */
+  waiting?: string;
 };
 
 export type PhoneNewChatInput = Pick<PhoneNewChat, 'projectId' | 'project' | 'repo' | 'branch' | 'harness' | 'text'>;
@@ -44,6 +46,7 @@ async function drive(client: CloudClient, mirror: PhoneMirrorCache): Promise<voi
   for (const entry of mirror.starting()) {
     if (entry.failed) continue;
     const { chatId, createOpId, sendOpId, projectId, repo, branch, harness, text } = entry;
+    let waiting: string | undefined;
     try {
       // The host gave up on the message and says so in Needs you and the chat: that notice is the one.
       if (Object.values(client.state.rows ?? {}).some((r) => r.unsent?.[chatId])) {
@@ -72,9 +75,12 @@ async function drive(client: CloudClient, mirror: PhoneMirrorCache): Promise<voi
       const sent = answered(sendOpId);
       if (sent?.view === 'applied') await without(chatId);
       else if (sent) await fail(chatId, sent.note ?? 'the message was not confirmed');
-    } catch {
-      // The outbox may hold it (a session that dropped): the next pass goes on.
+    } catch (err) {
+      // The outbox may hold it (a session that dropped): the next pass goes on. An audit break is said by the session.
+      if (!(err instanceof RestrictedError)) waiting = err instanceof Error ? err.message : String(err);
     }
+    if (mirror.starting().some((e) => e.chatId === chatId && e.waiting !== waiting))
+      await mirror.updateStarting((now) => now.map((e) => (e.chatId === chatId ? { ...e, waiting } : e)));
   }
 }
 

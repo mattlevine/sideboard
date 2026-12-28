@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleShee
 import { CLOUD_HARNESSES, SHIPPED_HARNESSES, type CloudHarnessId } from '../../packages/core/src/cloud/harnesses';
 import { dismissCloudNewChat, startCloudChat } from './phone-cloud';
 import type { PhoneCloudView } from './phone-cloud-core';
+import { phoneStartingText } from './phone-cloud-why';
 import { palette, styles } from './styles';
 
 /**
@@ -57,7 +58,7 @@ export function PhoneCloudNew({ relayUrl, sessionTokens, view }: { relayUrl: str
           <View style={styles.rowMain}>
             <Text style={styles.rowTitle} numberOfLines={1}>{chat.text}</Text>
             <Text style={chat.failed ? styles.error : styles.hint}>
-              {chat.project} · {chat.failed ? `Did not start: ${chat.failed}` : 'Starting in your cloud…'}
+              {chat.project} · {phoneStartingText(chat, view.blocked)}
             </Text>
           </View>
           {chat.failed ? (

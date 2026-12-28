@@ -1,6 +1,7 @@
 import { CloudClient, type CloudClientEvent, type WebSocketLike } from '../../packages/core/src/cloud/client/cloud-client';
 import { lockCloud } from '../../packages/core/src/cloud/client/client-flows';
 import { refreshRows } from '../../packages/core/src/cloud/client/client-journal';
+import type { ResumeStep } from '../../packages/core/src/cloud/client/client-resume';
 import {
   emptyClientState,
   lockResultText,
@@ -9,10 +10,11 @@ import {
 import { generateSigningKeyPair } from '../../packages/core/src/cloud/keys';
 import { acceptCloudEnrolled } from '../../packages/core/src/remote/phone-cloud-reply';
 import { phoneChatActions, phoneCloudActions, phoneMirrorActions, afterRefresh } from './phone-cloud-actions';
-import { findOwnerPairing, hasPairing, listCloudHosts, type PhoneCloudRow } from './phone-cloud-hosts';
-import { phoneMirrorCache, type PhoneMirrorStorage, type PhoneMirrorView } from './phone-cloud-mirror';
-import { compactAudit, copy, emptyStored, withoutCache, type Stored } from './phone-cloud-stored';
-import { offCloud, offForGood, phoneCloudPlaces, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudPlace, type PhoneCloudWorkspace } from './phone-cloud-view';
+import { askCloudHosts, findOwnerPairing, hasPairing, ownerFirst, type PhoneCloudRow } from './phone-cloud-hosts';
+import { phoneMirrorCache, type PhoneMirrorStorage } from './phone-cloud-mirror';
+import { compactAudit, copy, emptyStored, enrolledStored, withoutCache, type Stored } from './phone-cloud-stored';
+import { HOST_NOT_LISTED, HOST_OFFLINE, KEY_CHANGED, phoneConnectWhy, phoneSessionWhy, RELAY_REFUSED, RELAY_SILENT, withQueuedWhy } from './phone-cloud-why';
+import { offCloud, offForGood, phoneCloudPlaces, phoneCloudWorkspaces, type PhoneCloudNotice, type PhoneCloudView } from './phone-cloud-view';
 
 /**
  * This phone as a client of the person's self-hosted cloud host
@@ -37,26 +39,7 @@ export type PhoneCloudDeps = {
 
 export type { PhoneCloudRow };
 
-export type PhoneCloudView = {
-  deviceId: string | null;
-  hostLabel: string;
-  notice: PhoneCloudNotice | null;
-  /** The notice is only the relay's word, and this phone is still checking. */
-  unproven: boolean;
-  enrollPending: boolean;
-  offerDismissed: string | null;
-  /** A session is open with a host that is online. */
-  connected: boolean;
-  /** The last time this phone was in step with its host. */
-  syncedAt: number | null;
-  workspaces: PhoneCloudWorkspace[];
-  /** Each cloud workspace's repo and open chats, for the one list (C9). */
-  places: Record<string, PhoneCloudPlace>;
-  /** The Mac's workspaces and chats, from the host's copy (F12). */
-  mirror: PhoneMirrorView;
-  /** Sends saved and not yet confirmed (C10): an open chat reads them again when this changes. */
-  pending: number;
-};
+export type { PhoneCloudView };
 
 const KEY = 'sideboard.cloud-client';
 const SECRET_KEY = 'sideboard.cloud-client.device-secret';
@@ -84,6 +67,8 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
   let generation = 0;
   let locking = false;
   let shown = '';
+  /** Why the last try to reach the host failed. In memory: a new process finds out on its first pass. */
+  let blocked: string | null = null;
   const changeListeners = new Set<() => void>();
   const enrolledListeners = new Set<() => void>();
   /** `cleared`: the saved list was deleted. `unpaired`: and no Mac is paired, so nothing may reconnect. */
@@ -95,7 +80,14 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     return () => void set.delete(listener);
   }
 
+  function setBlocked(why: string | null): void {
+    if (blocked === why) return;
+    blocked = why;
+    notify();
+  }
+
   function view(): PhoneCloudView {
+    const why = readError ?? (cache.notice === 'key-changed' ? KEY_CHANGED : blocked);
     return {
       deviceId: cache.deviceId,
       hostLabel: cache.hostLabel,
@@ -107,8 +99,9 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       syncedAt: cache.syncedAt,
       workspaces: phoneCloudWorkspaces(cache.state.rows ?? {}),
       places: phoneCloudPlaces(cache.state.rows ?? {}),
-      mirror: mirror.view(),
+      mirror: withQueuedWhy(mirror.view(), cache.state.ops ?? []),
       pending: cache.state.ops?.length ?? 0,
+      ...(why ? { blocked: why } : {}),
     };
   }
 
@@ -201,6 +194,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
   /** Delete the saved list. `unproven`: only the relay said why, so the phone keeps its key and pin and keeps trying. */
   function clearSaved(notice: PhoneCloudNotice | null, { unproven = false, why = 'cleared' as 'cleared' | 'unpaired' } = {}): void {
     dropClient();
+    blocked = null;
     void mirror.clear();
     cache = { ...cache, notice, unproven, syncedAt: null, offerDismissed: null, state: withoutCache(cache.state) };
     // The host itself said so: an "Add" tapped meanwhile would send the key it refuses.
@@ -255,7 +249,9 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
   function clientFor(relayUrl: string, sessionTokens: string[]): CloudClient {
     if (readError) throw new Error(readError);
     if (!cache.deviceId) throw new Error('This phone is not on your cloud host yet.');
-    const credentials = `${relayUrl}\n${[...sessionTokens].sort().join(',')}`;
+    const tokens = ownerFirst(cache.ownerPairing, sessionTokens);
+    // The first token is the one the relay attaches with: learning the owner makes a new client.
+    const credentials = `${relayUrl}\n${tokens[0] ?? ''}\n${[...tokens].sort().join(',')}`;
     if (live && credentials !== liveCredentials) dropClient();
     if (live) return live;
     liveCredentials = credentials;
@@ -276,7 +272,7 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     client = new CloudClient({
       relayUrl,
       deviceId: cache.deviceId,
-      credentials: { sessionTokens },
+      credentials: { sessionTokens: tokens },
       store,
       openSocket: deps.openSocket,
       mode: 'enrolled',
@@ -300,9 +296,16 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
     await hydrate();
     if (readError || !cache.deviceId || !cache.state.device || sessionTokens.length === 0 || offForGood(cache)) return null;
     const client = clientFor(relayUrl, sessionTokens);
-    await client.resume();
-    await refreshRows(client);
-    await mirror.sync(client);
+    try {
+      await client.resume();
+      await refreshRows(client);
+      await mirror.sync(client);
+    } catch (err) {
+      // One closed under it (the app left the screen) says nothing about the host.
+      if (client === live) setBlocked(phoneConnectWhy(err, client.resumeStep));
+      throw err;
+    }
+    if (client === live) setBlocked(phoneSessionWhy(client));
     notify();
     return client;
   }
@@ -315,9 +318,12 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
   async function refresh(relayUrl: string, sessionTokens: string[]): Promise<PhoneCloudRow[] | null> {
     await hydrate();
     if (sessionTokens.length === 0) return null;
-    const hosts = await listCloudHosts(deps.openSocket, relayUrl, sessionTokens);
+    const answer = await askCloudHosts(deps.openSocket, relayUrl, ownerFirst(cache.ownerPairing, sessionTokens));
+    const hosts = answer === 'refused' ? null : answer;
     const deviceId = cache.deviceId;
     if (!hosts || !deviceId) {
+      // An open session is not undone by one listing that failed.
+      if (deviceId && !(live?.role && live.hostOnline)) setBlocked(answer === 'refused' ? RELAY_REFUSED : RELAY_SILENT);
       notify();
       return hosts;
     }
@@ -342,20 +348,27 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
       }
       // Nothing to connect to: show the saved list now rather than wait out a handshake.
       if (!mine.online) {
+        setBlocked(HOST_OFFLINE);
         notify();
         return hosts;
       }
     }
+    let step: ResumeStep | null = null;
     try {
       // Connected already: only the journal moves. The same guards as the client's own resume.
       if (live?.role && !live.hold && !live.restricted && live.features?.journal) {
+        step = 'journal';
         await live.catchUp();
         await refreshRows(live);
         await mirror.sync(live);
+        setBlocked(null);
+        step = 'outbox';
         await afterRefresh(live, mirror);
       } else await openSession(relayUrl, sessionTokens);
-    } catch {
-      // Unreachable or refused: the notice (if any) is set, and the next pass tries again.
+    } catch (err) {
+      // Unreachable or refused: the notice (if any) is set, and the next pass tries again. `openSession` says why itself.
+      if (!mine) setBlocked(HOST_NOT_LISTED);
+      else if (step) setBlocked(phoneConnectWhy(err, step));
     }
     notify();
     return hosts;
@@ -424,23 +437,10 @@ export function createPhoneCloud(deps: PhoneCloudDeps) {
         sealed,
       );
       if (!next) return true;
-      // No device id with the same pin: this phone lost its key and is added to the same host again.
-      const sameHost = next.pinnedHostKey === cache.state.pinnedHostKey && (cache.deviceId === null || next.deviceId === cache.deviceId);
       dropClient();
-      // Another host, or another key: nothing learned from the old one carries over.
-      const state = sameHost ? cache.state : { ...emptyClientState(), device: cache.state.device, counter: cache.state.counter };
-      if (!sameHost) void mirror.clear();
-      cache = {
-        ...cache,
-        deviceId: next.deviceId,
-        enrollPending: false,
-        requestId: null,
-        notice: null,
-        unproven: false,
-        ownerPairing: next.deviceId === cache.deviceId ? cache.ownerPairing : null,
-        syncedAt: sameHost ? cache.syncedAt : null,
-        state: { ...state, pinnedHostKey: next.pinnedHostKey, bootstrapKey: next.bootstrapKey },
-      };
+      const added = enrolledStored(cache, next);
+      if (!added.sameHost) void mirror.clear();
+      cache = added.cache;
       void persist();
       notify();
       for (const listener of enrolledListeners) listener();
