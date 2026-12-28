@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: pressing Save, Create or Send twice while dictating could do it twice.** You could get two automations, two workspaces or the same chat message sent twice.
+- **Fixed: closing the automation or New workspace dialog right after Save or Create still saved it** while dictation was stopping. Closing it now saves and creates nothing.
 - **New workspace no longer asks where it lives.** The **Where: This Mac / Cloud** choice is gone; a workspace is made on this Mac, and a copied project's running turn still continues in your cloud if the Mac goes offline. To start one directly in the cloud, ask your Lead.
 - **Fixed: New workspace stayed open and empty after creating in the cloud,** although the workspace had been made.
 - **Fixed: pressing Create while dictating dropped the prompt.** The new chat now starts with what you said.

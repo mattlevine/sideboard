@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { AutomationEditor } from './AutomationEditor';
+import { SchedulesSettings } from './SchedulesSettings';
 import { emptyForm, type FormState } from './automation-form';
 
 // Saving while dictating sends what was said. The dictation hook is real; the
@@ -13,6 +14,7 @@ import { emptyForm, type FormState } from './automation-form';
 /** What the speech helper does once it is told to stop. */
 let helperOnStop: { text: string; thenTakesMs: number };
 let say: (text: string) => void;
+let createSchedule: ReturnType<typeof vi.fn>;
 let container: HTMLElement;
 let root: Root;
 
@@ -20,7 +22,11 @@ function installBridge() {
   // The hook also calls stop on mount, when there is nothing to wind down.
   let running = false;
   let stopped: Promise<void> | null = null;
+  createSchedule = vi.fn(async () => {});
   const all: Record<string, unknown> = {
+    createSchedule,
+    listSchedules: async () => [],
+    getThreads: async () => [],
     askMicrophoneAccess: async () => true,
     startLiveDictation: async () => {
       running = true;
@@ -140,5 +146,88 @@ describe('Saving an automation while dictation is running', () => {
     await createWhileDictating();
 
     expect(calls.onSave.mock.calls).toEqual([['Triage new issues and label them']]);
+  });
+});
+
+const button = (label: string) =>
+  [...container.querySelectorAll('button')].find((b) => b.textContent === label);
+
+/** The editor in its real dialog, with a typed prompt and the mic on. */
+async function dictateIntoNewAutomation(typed = 'Triage new issues') {
+  helperOnStop = { text: 'and label them', thenTakesMs: 400 };
+  act(() => root.render(createElement(SchedulesSettings)));
+  await wait(0);
+  await click(button('New automation'));
+  await wait(0);
+  const prompt = container.querySelector<HTMLTextAreaElement>('.automations-editor textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(prompt, typed);
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(container.querySelector('.dictation-mic'));
+  await wait(50);
+  expect(container.querySelector('.dictation-mic')?.getAttribute('aria-pressed')).toBe('true');
+}
+
+const cancels: Array<[string, () => Promise<void>]> = [
+  ['Cancel', () => click(button('Cancel'))],
+  [
+    'Escape',
+    async () => {
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      });
+    },
+  ],
+  ['a click outside', () => click(container.querySelector('.modal-backdrop'))],
+];
+
+describe('While Create waits for dictation to stop', () => {
+  it('creates one automation when Create is pressed twice', async () => {
+    await dictateIntoNewAutomation();
+    await click(button('Create'));
+    await wait(5);
+    await click(button('Create'));
+    await wait(1_000);
+
+    expect(createSchedule.mock.calls).toEqual([
+      [expect.objectContaining({ prompt: 'Triage new issues and label them' })],
+    ]);
+  });
+
+  it('lets Create be pressed again after a save that failed', async () => {
+    await dictateIntoNewAutomation();
+    createSchedule.mockRejectedValueOnce(new Error('disk full'));
+    await click(button('Create'));
+    await wait(1_000);
+    await click(button('Create'));
+    await wait(1_000);
+
+    expect(createSchedule).toHaveBeenCalledTimes(2);
+  });
+
+  describe.each(cancels)('closing the editor with %s', (_label, cancel) => {
+    // Before the last words arrive, and after them with the helper still busy.
+    it.each([5, 200])('saves nothing %d ms after Create', async (ms) => {
+      await dictateIntoNewAutomation();
+      await click(button('Create'));
+      await wait(ms);
+      await cancel();
+      expect(container.querySelector('.automations-editor')).toBeNull();
+      await wait(1_000);
+
+      expect(createSchedule).not.toHaveBeenCalled();
+    });
+  });
+
+  it('shows no prompt error after the editor is cancelled', async () => {
+    await dictateIntoNewAutomation('');
+    await click(button('Create'));
+    await wait(5);
+    await click(button('Cancel'));
+    await wait(1_000);
+
+    expect(createSchedule).not.toHaveBeenCalled();
+    expect(container.querySelector('.settings-error')).toBeNull();
   });
 });

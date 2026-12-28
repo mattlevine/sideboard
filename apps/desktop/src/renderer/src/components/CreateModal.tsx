@@ -197,6 +197,16 @@ export function CreateModal({
     resetKey: mode,
     disabled: busy,
   });
+  // Submit waits for dictation to stop. Until then a second Create does nothing,
+  // and a dialog closed in the meantime creates nothing.
+  const stoppingRef = useRef(false);
+  const closedRef = useRef(false);
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+    };
+  }, []);
   const [createDragOver, setCreateDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -407,7 +417,10 @@ export function CreateModal({
   }
 
   async function submit() {
-    const dictated = await dictation.stop();
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    const dictated = await dictation.stop().finally(() => (stoppingRef.current = false));
+    if (closedRef.current) return;
     const firstPrompt = (dictated ?? composerRef.current).trim();
     if (mode !== 'orchestration' && !repoPath) {
       setError('Add a project first');

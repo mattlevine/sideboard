@@ -19,6 +19,8 @@ type SendGate = {
 
 export type ComposerSendInput = {
   dictationStop: () => Promise<string | null | undefined>;
+  /** Set while a send waits for dictation to stop: the draft is already going. */
+  stoppingRef: MutableRefObject<boolean>;
   promptRef: MutableRefObject<string>;
   setPrompt: Dispatch<SetStateAction<string>>;
   setCursor: (cursor: number) => void;
@@ -268,7 +270,10 @@ export async function submitPlanAnswer(input: ComposerSendInput, message: string
 
 /** Send the composer text, joining an early steer onto the prompt still in flight. */
 export async function runComposerSend(input: ComposerSendInput): Promise<void> {
-  const dictated = await input.dictationStop();
+  // A second Enter while dictation stops would send the same draft twice.
+  if (input.stoppingRef.current) return;
+  input.stoppingRef.current = true;
+  const dictated = await input.dictationStop().finally(() => (input.stoppingRef.current = false));
   const text = (dictated ?? input.promptRef.current).trim();
   if (!text) return;
   rememberOptimistic(input, text);
