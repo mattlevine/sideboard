@@ -8,7 +8,7 @@ import { withProject, type CreateResult } from './pool-create.js';
 export function createAsked(pool: WorkspacePoolManager, opId: string, asked: CreateSpec, principal?: string): Promise<CreateResult> {
   if (asked?.kind === undefined) return pool.create(opId, withProject(pool, forMac(pool, asked, principal)));
   const chat = orchestrationCreate(asked);
-  return 'refused' in chat ? Promise.resolve({ state: 'refused', outcome: { reason: chat.refused } }) : pool.create(opId, chat.spec);
+  return 'refused' in chat ? Promise.resolve({ state: 'refused', outcome: { reason: chat.refused } }) : pool.create(opId, forMac(pool, chat.spec, principal));
 }
 
 /**

@@ -6,8 +6,9 @@ import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
+import { isOrchestratorThread } from '../store/orchestrator-thread.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
-import { CLOUD_HEADING_PREFIX } from '../threads/injected-notices.js';
+import { CLOUD_HEADING_PREFIX, CLOUD_TEXT_PREFIX, pendingInjectedNotices } from '../threads/injected-notices.js';
 import { bornReturns, releaseBornChats } from './born-return.js';
 import { createCloudWorkspace, resumeSession, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { newOpId } from './client/client-outbox.js';
@@ -28,7 +29,7 @@ import { DirectSpawner } from './workspace/workspace-host.js';
 
 /**
  * Work created in the cloud while the Mac was away comes to the Mac when it is
- * back (docs/system/self-hosted-cloud.md §25.3). Real git, relay, host,
+ * back (docs/system/self-hosted-cloud.md §25.3, §26.6). Real git, relay, host,
  * workspace host, Mac thread store and worktrees; a fake Fly and a stand-in
  * agent. What needs a device: the phone's sheet and a real model's turn.
  */
@@ -46,7 +47,7 @@ const fs = require('fs'), path = require('path'), { execFileSync } = require('ch
 const say = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
 const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args]);
 say({ type: 'system', subtype: 'init', session_id: '${SESSION}' });
-if (!fs.existsSync('committed-there.txt')) {
+if (fs.existsSync('.git') && !fs.existsSync('committed-there.txt')) {
   fs.writeFileSync('committed-there.txt', 'by the cloud\\n');
   git('add', 'committed-there.txt');
   git('commit', '-q', '-m', 'cloud work');
@@ -243,6 +244,34 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     expect(lead.record(mirrorId)!.target).toBe(workspaceId);
     expect(row(workspaceId).forMac).toBeFalsy();
     expect(row(workspaceId).returned).toBeFalsy();
+  });
+
+  it('brings an orchestration chat over with its session, to run here, and labels what was read there', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t, { kind: 'orchestration', project: '', repo: '', branch: '', title: 'Plan it' });
+    expect(row(workspaceId)).toMatchObject({ kind: 'orchestration', forMac: true });
+
+    const m = macBack(t, { ...t.adopt, orchestration: localAdoptDeps.orchestration! });
+    await eventually(async () => (await m.pass(), readThread(chatId) !== null && cloudLink(chatId) === null), 'the return');
+
+    const thread = readThread(chatId)!;
+    expect(isOrchestratorThread(thread)).toBe(true);
+    expect(thread.status).toBe('idle');
+    expect(thread.sessionId).toBe(SESSION);
+    const session = join(t.env.dir, 'claude', 'projects', claudeProjectDirName(realpathSync(thread.worktreePath)), `${SESSION}.jsonl`);
+    expect(readFileSync(session, 'utf8')).toContain('a cloud turn');
+    const said = thread.messages.map((msg) => msg.text);
+    expect(said[0]!.startsWith(CLOUD_HEADING_PREFIX)).toBe(true);
+    expect(said.filter((text) => text.includes('Done in the cloud.'))).toHaveLength(1);
+    // The next turn here has a shell, and is told where the history came from.
+    const told = pendingInjectedNotices([...thread.messages, { role: 'user', text: 'go on' }]);
+    expect(told).toEqual([expect.stringContaining(CLOUD_TEXT_PREFIX)]);
+    expect(Object.values(m.back.cards())).toEqual([]);
+    expect(row(workspaceId)).toMatchObject({ returned: expect.any(Number) });
+    expect(row(workspaceId).takenFrom).toBeUndefined();
+    await m.pass();
+    expect(listThreads()).toHaveLength(1);
   });
 
   it('queues on the Mac what was still on its way to the cloud, and says what never got there', async () => {

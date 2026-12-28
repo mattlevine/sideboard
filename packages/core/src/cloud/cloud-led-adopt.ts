@@ -10,6 +10,7 @@ import type { AgentKind, Thread } from '../types/thread.js';
 import { agentMayRead, chatStartedBy } from './asked-by.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { cloudLink, cloudLinks, linkCloudChat, noteUnsent } from './cloud-led.js';
+import { idFor } from './born-return.js';
 import { recordCloudChat } from './cloud-led-worktree.js';
 import { macCloudDir } from './mac-state.js';
 import { visibleRows, type CloudChatView, type CloudRow } from './workspace-rows.js';
@@ -34,7 +35,7 @@ export type AdoptDeps = {
   /** Another chat in the workspace's worktree. */
   tab(input: { from: string; title: string; agent: AgentKind; id?: string }): Thread;
   /** An orchestration chat's record: no project and no worktree. */
-  orchestration?(input: { title: string; agent: AgentKind }): Thread;
+  orchestration?(input: { title: string; agent: AgentKind; id?: string }): Thread;
 };
 
 export const localAdoptDeps: AdoptDeps = {
@@ -53,7 +54,7 @@ export const localAdoptDeps: AdoptDeps = {
     return from(branch || 'default').catch((err) => (branch ? from('default') : Promise.reject(err)));
   },
   tab: ({ from, title, agent, id }) => createChatTab({ fromThreadId: from, title, agent, ...(id ? { id } : {}) }),
-  orchestration: ({ title, agent }) => createGlobalChat({ title, agent }),
+  orchestration: ({ title, agent, id }) => createGlobalChat({ title, agent, ...(id ? { id } : {}) }),
 };
 
 /** After a failure (the agent not installed, a fetch that failed), tried again this much later. */
@@ -104,9 +105,10 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
   for (const { row, chat } of wanted) {
     const startedBy = chatStartedBy(row.startedBy, chat.startedBy);
     if (row.kind === 'orchestration') {
-      // §26.6: nothing to check out. It opens as an orchestration chat whose turns run in the cloud.
+      // §26.6: nothing to check out. It opens as an orchestration chat whose turns run in the cloud, until
+      // one started with this Mac away is taken back (born-return.ts).
       try {
-        const thread = (deps.orchestration ?? localAdoptDeps.orchestration!)({ title: agentMayRead(startedBy) ? chat.title || row.title || 'Orchestration' : 'Orchestration (assistant)', agent: agentOf(row) });
+        const thread = (deps.orchestration ?? localAdoptDeps.orchestration!)({ title: agentMayRead(startedBy) ? chat.title || row.title || 'Orchestration' : 'Orchestration (assistant)', agent: agentOf(row), ...idFor(row, chat.chatId) });
         linkCloudChat(thread.id, { workspaceId: row.workspaceId, chatId: chat.chatId, startedBy });
         noteUnsent(thread.id, row.unsent?.[chat.chatId], Boolean(row.chats[chat.chatId]));
       } catch {
@@ -123,8 +125,7 @@ export async function adoptCloudWorkspaces(client: CloudClient, failed: Map<stri
     const title = agentMayRead(startedBy) ? chat.title || row.title || 'Cloud chat' : `Cloud chat (assistant) · ${row.repo}`;
     try {
       const from = holder.get(row.workspaceId);
-      // Under the cloud's own id when this Mac is to take it back, so both sides' lists name it once.
-      const id = row.forMac && /^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId) ? { id: chat.chatId } : {};
+      const id = idFor(row, chat.chatId);
       // Nothing has run for a chat the workspace never had: no folder until it is opened. One to take back gets
       // its folder when it comes, after the fetch there.
       const later = !from && (Boolean(id.id) || before.has(row.workspaceId) || !row.chats[chat.chatId]);

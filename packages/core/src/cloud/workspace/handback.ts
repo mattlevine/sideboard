@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { deliveredEnv } from '../env-files/place.js';
 import { handoffParts, HANDOFF_MAX_PARTS, type HandbackPackage } from '../handoff-wire.js';
 import type { HandbackAnswer } from '../handback-wire.js';
@@ -27,6 +29,8 @@ export type HandbackDeps = {
   storeDir: string;
   spawner: AgentSpawner;
   baseEnv: Record<string, string>;
+  /** An orchestration workspace (§26.6): chats and sessions only. */
+  noCheckout?: boolean | undefined;
   /** Tests: the program that reads the files. */
   argv?: string[] | undefined;
   store: WorkspaceStore;
@@ -96,15 +100,18 @@ export class Handback {
   private async collect(forMac: boolean): Promise<HandbackPackage> {
     const taken = this.deps.taken();
     // Created here for the Mac: everything since the clone is the work it takes back.
-    const born = !taken && forMac ? clonedAt(this.deps.storeDir) : null;
+    const born = !taken && forMac ? (this.deps.noCheckout ? ('no-checkout' as const) : clonedAt(this.deps.storeDir)) : null;
     if (!taken && forMac && !born) throw new Error('this cloud workspace has no record of where it was cloned from, so it stays here');
     // Nothing was ever taken over here: its files are not the Mac's work, and must not be read as changes to it.
     if (!taken && !born) return { v: 1, files: null, chats: [], from: null };
     const chats = this.deps.store.allChats().flatMap((c) => this.deps.chats.exportChat(c.chatId) ?? []);
+    const { checkoutDir } = this.deps;
     const job: ExportJob = {
-      checkoutDir: this.deps.checkoutDir,
+      // Without a checkout, where its turns ran (cloud-spawn.ts), which names their sessions.
+      checkoutDir: born === 'no-checkout' && !existsSync(checkoutDir) ? dirname(checkoutDir) : checkoutDir,
+      ...(born === 'no-checkout' ? { noCheckout: true as const } : {}),
       home: agentHome(this.deps),
-      have: taken ? taken.head : born!.head,
+      have: taken ? taken.head : born === 'no-checkout' ? null : born!.head,
       delivered: deliveredEnv(this.deps.storeDir),
       sessions: chats.flatMap((c) => (c.harness && c.sessionId ? [{ harness: c.harness, sessionId: c.sessionId }] : [])),
     };

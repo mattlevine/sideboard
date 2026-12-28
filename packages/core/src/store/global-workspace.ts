@@ -101,6 +101,8 @@ export function orchestrationTitleNeedsSoccerNickname(
 }
 
 export interface CreateGlobalChatOpts {
+  /** The id a cloud chat already has, which the Mac keeps (§25.3). */
+  id?: string;
   title?: string;
   /** Omit to use Settings → Default orchestrator agent. */
   agent?: AgentKind;
@@ -176,6 +178,7 @@ export function createGlobalChat(opts: CreateGlobalChatOpts): Thread {
     ...(opts.subOrchestrator ? { subOrchestrator: true } : {}),
     status: 'idle',
   });
+  if (opts.id) thread.id = opts.id;
   writeThread(thread);
   return thread;
 }
