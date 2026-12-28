@@ -83,7 +83,7 @@ export function formatNotifyOrchestratorPrompt(input: {
       'Help if this is your child; otherwise briefly tell the user. Do not send_to_chat a check-in.',
     ],
     report: [
-      'sent a report; nothing is marked blocked',
+      'sent a report',
       'Tell the user what matters from it. Do not send_to_chat a check-in.',
     ],
   }[input.reason];

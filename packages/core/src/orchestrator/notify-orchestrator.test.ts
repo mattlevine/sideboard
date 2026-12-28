@@ -111,7 +111,7 @@ describe('notify_orchestrator', () => {
       });
       expect(result).toEqual({ ok: true, parentThreadId: parent.id });
       expect(sends[0]!.opts).toMatchObject({ wake: [{ childId: child.id, kind: 'report' }] });
-      expect(sends[0]!.prompt).toContain('sent a report; nothing is marked blocked');
+      expect(sends[0]!.prompt).toContain('sent a report.');
       expect(sends[0]!.prompt).not.toContain('is blocked');
     }
   });
