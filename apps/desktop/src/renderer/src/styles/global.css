@@ -14263,10 +14263,6 @@ body:has(.update-banner) .team-toast-stack {
   font-size: var(--text-sm);
 }
 
-.create-errors p.create-notice {
-  color: var(--muted);
-}
-
 .create-footer {
   padding: 8px 12px 12px;
   container-type: inline-size;

@@ -77,8 +77,6 @@ export interface RemoteAccountIpc {
   openCloudChat(threadId: string): Promise<import('../cloud/cloud-led-worktree.js').CloudChatOpen>;
   /** A message the cloud did not get: send it again, or take it out of the chat. */
   settleCloudSend(threadId: string, opId: string, what: 'retry' | 'discard' | 'cancel'): Promise<void>;
-  /** Where: Cloud (§9.4): a workspace on the cloud host from a pushed branch. Only the project, repo, branch and title leave this Mac. */
-  createCloudWorkspace(input: { repoPath: string; sourceType: 'branch' | 'pr' | 'ticket'; sourceRef: string; title?: string; prompt?: string; agent?: string; acpHarness?: string | null; attachments?: number; autonomy?: 'default' | 'full'; planMode?: boolean }): Promise<{ ok: true; workspaceId: string; note?: string } | { ok: false; reason: string }>;
   /** The titles, documents and notes a cloud chat showed, read from the chat (§26.1). */
   readCloudShown(workspaceId: string, chatId: string, want: import('../cloud/mac-docs.js').CloudShownIds): Promise<import('../cloud/mac-docs.js').CloudShownText>;
   /** S2d: cloud workspace rows on the board, from the cloud host's journal. */

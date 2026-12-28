@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { app, ipcMain, Notification, powerMonitor, shell, type BrowserWindow } from 'electron';
-import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudLeadSend, getOrchestrator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
+import { cloudStackView, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudLeadSend, getOrchestrator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 import { holdRestartFor } from './app-menu';
 
 /**
@@ -84,7 +84,7 @@ function start(getWindow: () => BrowserWindow | null): void {
     },
   });
   setPhoneCloudEnroller((publicKey, label) => agent!.enrollPhone(publicKey, label));
-  // Where: Cloud and the Lead's create_workspace host:"cloud" both end here (§9.4).
+  // The Lead's create_workspace host:"cloud" and the phone's New workspace on this Mac end here (§9.4).
   setCloudWorkspaceCreator((spec, opts) => agent!.createWorkspace(spec, opts));
   // F11: a cloud worker wakes its Lead as a Mac worker does.
   setCloudLeadSend((threadId, prompt, opts) => getOrchestrator().send(threadId, prompt, opts));
@@ -214,26 +214,6 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   );
   ipcMain.handle('runCloudSetup', (_e, ws: unknown) => (agent ? agent.mirror.repo.runSetup(String(ws)) : noHost));
   ipcMain.handle('confirmCloudOnly', (_e, ids: unknown) => (agent ? agent.confirmCloudOnly(strings(ids)) : []));
-  ipcMain.handle('createCloudWorkspace', async (_e, input: { repoPath?: unknown; sourceType?: unknown; sourceRef?: unknown; title?: unknown; prompt?: unknown; agent?: unknown; acpHarness?: unknown; attachments?: unknown; autonomy?: unknown; planMode?: unknown }) => {
-    const sourceType = input?.sourceType === 'pr' || input?.sourceType === 'ticket' ? input.sourceType : 'branch';
-    return createCloudFromDraft(
-      {
-        ...(typeof input?.prompt === 'string' ? { prompt: input.prompt } : {}),
-        ...(typeof input?.agent === 'string' ? { agent: input.agent } : {}),
-        ...(typeof input?.acpHarness === 'string' ? { acpHarness: input.acpHarness } : {}),
-        attachments: typeof input?.attachments === 'number' ? input.attachments : 0,
-        ...(input?.autonomy === 'default' || input?.autonomy === 'full' ? { autonomy: input.autonomy } : {}),
-        ...(input?.planMode === true ? { planMode: true } : {}),
-      },
-      () =>
-        cloudSpecFor({
-          repoPath: String(input?.repoPath ?? ''),
-          sourceType,
-          sourceRef: String(input?.sourceRef ?? 'default'),
-          ...(typeof input?.title === 'string' ? { title: input.title } : {}),
-        }),
-    );
-  });
   registerLead();
   start(getWindow);
 }
