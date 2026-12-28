@@ -401,7 +401,12 @@ export function ThreadPanel({
   promptRef.current = prompt;
   const dictation = useSpeechDictation({
     getValue: () => promptRef.current,
-    setValue: setPrompt,
+    // Send reads the ref as soon as dictation stops, which can be before React
+    // has rendered the last words.
+    setValue: (next) => {
+      promptRef.current = next;
+      setPrompt(next);
+    },
     resetKey: thread.id,
   });
   useEffect(() => {

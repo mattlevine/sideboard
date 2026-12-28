@@ -59,7 +59,9 @@ export function AutomationEditor({
 
   async function save() {
     const dictated = dictation.listening ? await dictation.stop() : undefined;
-    const prompt = (dictated ?? form.prompt).trim();
+    // Stopping can add words to the composer and resolve with nothing, so read
+    // what the composer holds now, not the text of the render that was clicked.
+    const prompt = (dictated ?? promptRef.current).trim();
     if (!prompt && form.kind !== 'ticket-assigned') {
       onError('Prompt is required');
       return;
