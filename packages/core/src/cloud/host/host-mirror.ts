@@ -5,7 +5,7 @@ import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { CHAT_RECORD_FIELDS } from '../../mirror/chat-record.js';
 import type { ThreadMessage, ThreadStatus } from '../../types/thread.js';
 import { isProjectId } from './project-ids.js';
-import { MIRROR_CHAT_ID, type MirrorChatEntry, type MirrorCommand, type MirrorHave, type MirrorListPage, type MirrorFilesSet, type MirrorProject, type MirrorTranscript, type MirrorWorkspace, type MacOnlyProject } from '../mirror-wire.js';
+import { MIRROR_CHAT_ID, type MirrorChatEntry, type MirrorCommand, type MirrorHave, type MirrorListPage, type MirrorFilesSet, type MirrorProject, type MirrorTranscript, type MirrorWorkspace } from '../mirror-wire.js';
 import { transcriptPage } from '../workspace/transcript-page.js';
 import { pageItems } from './host-journal.js';
 import { isShort, SessionCopies } from './host-mirror-session.js';
@@ -27,7 +27,7 @@ const STATUSES: ThreadStatus[] = ['idle', 'queued', 'running', 'stopped', 'error
 /** A command the host will not apply; its message goes to the Mac. */
 export class MirrorRefusal extends Error {}
 
-type Directory = { workspaces: MirrorWorkspace[]; at: number; projects?: MirrorProject[]; macOnly?: MacOnlyProject[] };
+type Directory = { workspaces: MirrorWorkspace[]; at: number; projects?: MirrorProject[] };
 type Record_ = { fields: Record<string, unknown>; messages: ThreadMessage[] };
 
 const text = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -83,14 +83,6 @@ function readProjects(raw: unknown): MirrorProject[] {
   );
 }
 
-/** The Mac's projects the cloud cannot carry, clipped. */
-function readMacOnly(raw: unknown): MacOnlyProject[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.slice(0, MAX_WORKSPACES).flatMap((p: Partial<MacOnlyProject>) =>
-    typeof p?.id === 'string' && (p.why === 'no-repo' || p.why === 'no-access') ? [{ id: text(p.id, 64), name: text(p.name), why: p.why }] : [],
-  );
-}
-
 export class HostMirror {
   readonly sessions: SessionCopies;
   private known: Directory | null = null;
@@ -130,7 +122,7 @@ export class HostMirror {
   }
 
   /** Delete every chat, workspace and project not named: its files, and its row in the list held. */
-  private forget(named: Set<string>, workspaceIds: Set<string>, projectIds: Set<string>, macOnlyIds: Set<string>): void {
+  private forget(named: Set<string>, workspaceIds: Set<string>, projectIds: Set<string>): void {
     const listed = new Set([...workspaceIds].map(hashName));
     for (const kind of ['e', 'f']) for (const name of this.files.list(kind)) if (!listed.has(name)) this.files.remove(`${kind}/${name}`);
     const keep = new Set([...named].map(hashName));
@@ -142,18 +134,16 @@ export class HostMirror {
     const held = this.directory();
     const workspaces = held.workspaces.map((w) => ({ ...w, chats: w.chats.filter((c) => named.has(c.chatId)) })).filter((w) => w.chats.length > 0);
     const projects = (held.projects ?? []).filter((p) => projectIds.has(p.id));
-    const macOnly = held.macOnly?.filter((p) => macOnlyIds.has(p.id));
-    const next = { workspaces, at: held.at, ...(held.projects ? { projects } : {}), ...(macOnly ? { macOnly } : {}) };
+    const next = { workspaces, at: held.at, ...(held.projects ? { projects } : {}) };
     if (JSON.stringify(next) !== JSON.stringify(held)) this.writeDirectory(next);
   }
 
   /** Removals first, whatever becomes of the new list: a full mirror, or a list over the limits, still lets go. */
-  private setDirectory(raw: unknown, rawProjects?: unknown, rawMacOnly?: unknown): void {
+  private setDirectory(raw: unknown, rawProjects?: unknown): void {
     const chats = namedChats(raw);
     const projects = readProjects(rawProjects);
-    const macOnly = readMacOnly(rawMacOnly);
-    this.forget(chats, new Set((raw as Partial<MirrorWorkspace>[]).flatMap((w) => (typeof w?.id === 'string' ? [w.id.slice(0, 64)] : []))), new Set(projects.map((p) => p.id)), new Set(macOnly.map((p) => p.id)));
-    this.writeDirectory({ workspaces: readDirectory(raw), at: this.now(), projects, ...(Array.isArray(rawMacOnly) ? { macOnly } : {}) });
+    this.forget(chats, new Set((raw as Partial<MirrorWorkspace>[]).flatMap((w) => (typeof w?.id === 'string' ? [w.id.slice(0, 64)] : []))), new Set(projects.map((p) => p.id)));
+    this.writeDirectory({ workspaces: readDirectory(raw), at: this.now(), projects });
   }
 
   private have(chatId: string): MirrorHave {
@@ -169,7 +159,7 @@ export class HostMirror {
   /** One write from the Mac. Only a chat the list names is stored. */
   async apply(command: MirrorCommand): Promise<unknown> {
     if (command.cmd === 'directory') {
-      this.setDirectory(command.workspaces, command.projects, command.macOnly);
+      this.setDirectory(command.workspaces, command.projects);
       return null;
     }
     if (command.cmd === 'env') return this.setEnv(String(command.workspaceId), command.files, command.left);
@@ -267,11 +257,11 @@ export class HostMirror {
 
   /** One page of the list, under the frame caps. */
   list(offset: number, macOnline: boolean): MirrorListPage {
-    const { workspaces, at, projects, macOnly } = this.directory();
+    const { workspaces, at, projects } = this.directory();
     const rows = workspaces.map((w) => ({ ...w, leader: 'mac' as const, macOnline, syncedAt: at }));
     const start = Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
     const page = pageItems(rows.slice(start))[0] ?? [];
-    const first = start === 0 ? { projects: projects ?? [], ...(macOnly ? { macOnly } : {}), orchestration: true as const } : {};
+    const first = start === 0 ? { projects: projects ?? [], orchestration: true as const } : {};
     return { rows: page, next: start + page.length < rows.length ? start + page.length : null, macOnline, ...first };
   }
 

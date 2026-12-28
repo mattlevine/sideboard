@@ -5,7 +5,6 @@ import { lockCloud } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
 import { readMirrorList, readMirrorPage, sendMirrorCommand } from './client/mirror-client.js';
 import { mirrorState } from './host/host-mirror-ops.js';
-import { listProjectId } from './list-ids.js';
 import { hashName } from './host/host-mirror-store.js';
 import { setKeptOnThisMac, stopMirroring } from './mac-mirror-settings.js';
 import { canary, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
@@ -136,47 +135,6 @@ describe('F12: the mirror store on the host', { timeout: 60_000 }, () => {
     await env.pass();
     expect((await readMirrorList(phone)).rows).toEqual([]);
     expect(env.sent.filter((c) => c.cmd !== 'directory')).toEqual([]);
-  });
-
-  it('names the projects the cloud cannot carry, so the phone can say they need the Mac, and never a kept one', async () => {
-    const secret = `proj-${canary()}`;
-    let projects: string[] = [];
-    const slugs = new Map<string, string>();
-    const { mac, phone, env } = await setup({ projects: () => projects, repoSlug: (path) => slugs.get(path) });
-    const [synced, noApp, noRepo, kept] = ['synced', 'no-app', 'no-repo', secret].map((name) => env.project(name)) as [string, string, string, string];
-    projects = [synced, noApp, noRepo, kept];
-    slugs.set(synced, 'owner/synced').set(noApp, 'owner/no-app').set(kept, 'owner/kept');
-    env.unreachable.add(noApp).add(noRepo);
-    setKeptOnThisMac(env.settingsDir, kept, true);
-    await env.pass();
-
-    const list = await readMirrorList(phone);
-    expect(list.projects.map((p) => p.name)).toEqual(['synced']);
-    expect(list.macOnly).toEqual([
-      { id: listProjectId(noApp), name: 'no-app', why: 'no-access' },
-      { id: listProjectId(noRepo), name: 'no-repo', why: 'no-repo' },
-    ]);
-    expect(JSON.stringify([env.sent, list])).not.toContain(secret);
-
-    // Keeping one takes its name back, and stopping takes the whole list.
-    setKeptOnThisMac(env.settingsDir, noApp, true);
-    await env.pass();
-    expect((await readMirrorList(phone)).macOnly?.map((p) => p.name)).toEqual(['no-repo']);
-    mac.close();
-    expect((await readMirrorList(phone)).macOnly?.map((p) => p.name)).toEqual(['no-repo']);
-  });
-
-  it('forgets those names on stopping', async () => {
-    let projects: string[] = [];
-    const { phone, env } = await setup({ projects: () => projects });
-    const local = env.project('local-only');
-    projects = [local];
-    env.unreachable.add(local);
-    await env.pass();
-    expect((await readMirrorList(phone)).macOnly).toHaveLength(1);
-    stopMirroring(env.settingsDir);
-    await env.pass();
-    expect((await readMirrorList(phone)).macOnly).toBeUndefined();
   });
 
   it('keeps nothing readable on the host’s disk', async () => {

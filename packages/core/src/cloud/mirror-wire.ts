@@ -60,16 +60,9 @@ export type MirrorRow = MirrorWorkspace & {
 /** A mirror snapshot's bundles (§25.1), base64: what a takeover builds a checkout from (F11). */
 export type MirrorFilesSet = { header: BundleHeader; snapshot: string; commits: string | null; /** What the snapshot names and does not carry, a line each. */ left?: string[] };
 
-/**
- * A project the cloud cannot carry: it has no GitHub repository, or the host's GitHub App does
- * not reach it. Only its name goes, so the phone can list it as needing the Mac. Never one kept
- * on this Mac.
- */
-export type MacOnlyProject = { id: string; name: string; why: 'no-repo' | 'no-access' };
-
 export type MirrorCommand =
   /** Everything that is mirrored: the host deletes its copy of any chat not named. */
-  | { cmd: 'directory'; workspaces: MirrorWorkspace[]; projects?: MirrorProject[]; macOnly?: MacOnlyProject[] }
+  | { cmd: 'directory'; workspaces: MirrorWorkspace[]; projects?: MirrorProject[] }
   /** C4: all of one listed workspace's env files, and what was left out of them (§25.5). */
   | { cmd: 'env'; workspaceId: string; files: EnvFile[]; left: LeftOut[] }
   /** F11: the files of a listed workspace with a turn running; null, with why, when they cannot be sent. */
@@ -95,9 +88,7 @@ export type MirrorHave = {
 
 /** `now`: the host's clock, which `syncedAt` is in. */
 export type MirrorListPage = { rows: MirrorRow[]; next: number | null; macOnline: boolean; now?: number; projects?: MirrorProject[];
-  /** Absent: the host or the Mac is older than this list. On the first page only, as `projects` is. */
-  macOnly?: MacOnlyProject[];
-  /** §26.6: this host creates orchestration chats. On the first page only too. */
+  /** §26.6: this host creates orchestration chats. On the first page only, as `projects` is. */
   orchestration?: true };
 
 export type MirrorTranscript = {
