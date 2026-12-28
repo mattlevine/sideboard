@@ -14,7 +14,7 @@ Sideboard is where a developer runs a fleet of coding agents — any agent, on a
 
 Seven parts:
 
-1. **A lead agent you talk to.** One standing agent per person that takes requests from anywhere, triages what comes in, plans, follows up, remembers, and reports. It manages rather than does the work: a single change goes to a workspace and a multi-step workstream to a sub-orchestrator, each with a goal, why and done-when. It works while you sleep.
+1. **A lead agent you talk to.** One standing agent per person that takes requests from anywhere, triages what comes in, plans, follows up, remembers, and reports. It manages rather than does the work: a single change goes to a workspace, and a multi-step workstream to a sub-orchestrator with a goal, why and done-when. It works while you sleep.
 2. **Any agent, the best agent.** Claude Code, Codex, OpenCode, Grok Build, Copilot, Antigravity, and whatever ships next. Sideboard measures which one does which kind of task best for this person, routes to it, and switches when one hits a limit or fails.
 3. **Runs anywhere, always on.** This Mac, a Mac mini, a Linux box, or Sideboard Cloud: agents Sideboard runs on its own machines and bills for, like any SaaS. Closing the laptop does not stop anything. Every screen is a client of the same fleet.
 4. **Proof, not trust.** Every change arrives with evidence: tests run, before and after images or a recording of the running app, and a check against the change's Done-when. A second agent reviews only where the data shows it catches misses. A person decides from evidence, on any screen.
@@ -85,7 +85,7 @@ Audit the injected prompts, the orchestrator playbook, and the self-improvement 
 
 ### 6. The lead agent
 
-The lead is the person's stand-in and the app's home. Opening Sideboard lands on it, and the person talks to it instead of starting orchestrations. It always exists (one per person on this Mac, named by a person-only record, not by a chat's title or goal), keeps a role and a memory the person can read, edit, and undo, and acts. It manages rather than does the work: a single change goes to a workspace and a multi-step workstream to a sub-orchestrator, each with a goal, why and done-when. It keeps triage, decisions, merges, the plan, and status, answers its workers, and checks finished work. It reports outcomes and what needs the person, and answers status only when asked. Workers merge, post, deploy, and add images when their prompt or the person says to.
+The lead is the person's stand-in and the app's home. Opening Sideboard lands on it, and the person talks to it instead of starting orchestrations. It always exists (one per person on this Mac, named by a person-only record, not by a chat's title or goal), keeps a role and a memory the person can read, edit, and undo, and acts. It manages rather than does the work: a single change goes to a workspace, and a multi-step workstream to a sub-orchestrator with a goal, why and done-when. It keeps triage, decisions, merges, the plan, and status, answers its workers, and checks finished work. It reports outcomes and what needs the person, and answers status only when asked. Workers merge, post, deploy, and add images when their prompt or the person says to.
 
 Slices, in order:
 
