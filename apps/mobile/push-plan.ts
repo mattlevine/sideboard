@@ -42,6 +42,18 @@ export function parseCloudPushData(data: unknown): { id: string; kind: 'needs_yo
 }
 
 /**
+ * What an alert does while the app is open. A cloud alert is shown: no screen
+ * here lists the host's budget or cap notices, and the relay has already
+ * answered "sent", so hiding it would lose it. A Mac's chat alert stays hidden.
+ */
+export const notificationHandler = {
+  handleNotification: async (notification: { request: { content: { data?: unknown } } }) => {
+    const show = parseCloudPushData(notification.request.content.data) !== null;
+    return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
+  },
+};
+
+/**
  * What to tell the relay about cloud alerts. They follow the Macs' alert
  * switches: on while this phone is on a cloud host and any Mac may alert it,
  * off once that stops being true for a host it asked before.

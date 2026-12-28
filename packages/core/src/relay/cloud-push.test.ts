@@ -16,6 +16,8 @@ describe('relay cloud pushes', () => {
   let now: number;
   let sent: CloudPushMessage[][];
   let fail: Error | null;
+  let hang: boolean;
+  let open: () => CloudPush;
   let locked: boolean;
   let enrolled: string[];
   let push: CloudPush;
@@ -25,6 +27,7 @@ describe('relay cloud pushes', () => {
     now = 1_000_000;
     sent = [];
     fail = null;
+    hang = false;
     locked = false;
     enrolled = [];
     const store = {
@@ -33,13 +36,16 @@ describe('relay cloud pushes', () => {
       evidence: () => ({ enrolledKeys: enrolled }),
       accountFor: () => 'a',
     } as unknown as RelayCloudStore;
-    push = new CloudPush(join(dir, 'relay.sqlite'), store, {
-      send: async (messages) => {
-        if (fail) throw fail;
-        sent.push(messages);
-      },
-      now: () => now,
-    });
+    open = () =>
+      new CloudPush(join(dir, 'relay.sqlite'), store, {
+        send: async (messages) => {
+          if (fail) throw fail;
+          if (hang) return new Promise<never>(() => {});
+          sent.push(messages);
+        },
+        now: () => now,
+      });
+    push = open();
   });
   afterEach(() => {
     push.close();
@@ -69,9 +75,23 @@ describe('relay cloud pushes', () => {
     expect(await push.send(DEVICE, 'waiting', 'w1')).toBe('limited');
     now += 10 * 60_000 + 1;
     expect(await push.send(DEVICE, 'needs_you', 'n10')).toBe('sent');
+    // A second restart soon after the first: quiet for 15 minutes at most.
     expect(await push.send(DEVICE, 'waiting', 'w1')).toBe('limited');
-    now += 6 * 3_600_000;
+    now += 5 * 60_000;
     expect(await push.send(DEVICE, 'waiting', 'w1')).toBe('sent');
+  });
+
+  it('sends an unanswered id again after a relay restart, and not an answered one', async () => {
+    register();
+    expect(await push.send(DEVICE, 'needs_you', 'answered')).toBe('sent');
+    hang = true;
+    void push.send(DEVICE, 'needs_you', 'mid-send');
+    push.close();
+    hang = false;
+    push = open();
+    expect(await push.send(DEVICE, 'needs_you', 'answered')).toBe('duplicate');
+    expect(await push.send(DEVICE, 'needs_you', 'mid-send')).toBe('sent');
+    expect(sent).toHaveLength(2);
   });
 
   it('counts asks apart from notices, and shows both as the same alert', async () => {

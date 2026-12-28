@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { cloudPushPlan, parseCloudPushData, parsePushData, sessionTokensForPush } from '../../../../apps/mobile/push-plan.ts';
+import { cloudPushPlan, notificationHandler, parseCloudPushData, parsePushData, sessionTokensForPush } from '../../../../apps/mobile/push-plan.ts';
 import { cloudPushMessage } from './push.js';
 
 describe('phone push plan', () => {
@@ -35,6 +35,19 @@ describe('phone push plan', () => {
     // An app from before cloud alerts reads it as nothing to open.
     expect(parsePushData(data)).toBeNull();
     expect(parseCloudPushData({ deviceId: 'mac-1', chatId: 'chat-1234', kind: 'needs_you' })).toBeNull();
+  });
+
+  it('shows a cloud alert with the app open, and not a chat alert', async () => {
+    const shown = (data: unknown) => notificationHandler.handleNotification({ request: { content: { data } } });
+    for (const kind of ['needs_you', 'ask', 'waiting'] as const) {
+      const { data } = cloudPushMessage({ to: 'ExponentPushToken[abcdefgh]', id: 'i'.repeat(22), kind });
+      expect(await shown(data)).toEqual({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false });
+    }
+    for (const data of [{ deviceId: 'mac-1', chatId: 'chat-1234', kind: 'needs_you' }, undefined]) {
+      expect(await shown(data)).toEqual({ shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false });
+    }
+    const app = readFileSync(new URL('../../../../apps/mobile/push.ts', import.meta.url), 'utf8');
+    expect(app).toContain('setNotificationHandler(notificationHandler)');
   });
 
   it('reads the enrolled key from where the cloud client saves it', () => {

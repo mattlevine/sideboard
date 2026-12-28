@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { AppState } from 'react-native';
 import type { WebSocketLike } from '../../packages/core/src/cloud/client/cloud-client';
 import { hydratePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, phoneCloudEnrolledFor, phoneCloudReadError } from './phone-cloud';
-import { cloudPushPlan, hostedPushRelay, isExpoPushToken, parseCloudPushData, parsePushData, registerCloudPush, sessionTokensForPush } from './push-plan';
+import { cloudPushPlan, hostedPushRelay, isExpoPushToken, notificationHandler, parseCloudPushData, parsePushData, registerCloudPush, sessionTokensForPush } from './push-plan';
 
 export { hostedPushRelay };
 
@@ -74,7 +74,7 @@ function useCloudPush(relayUrl: string, tokens: string): void {
 
 /**
  * Registers this phone with Sideboard's relay and opens the chat from a tap.
- * A foreground alert is suppressed; the system shows it once the app is backgrounded.
+ * With the app open only a cloud alert is shown (push-plan.ts `notificationHandler`).
  */
 export function usePhonePush(opts: {
   relayUrl: string;
@@ -124,15 +124,7 @@ export function usePhonePush(opts: {
     void import('expo-notifications')
       .then((Notifications) => {
         if (cancelled) return;
-        Notifications.setNotificationHandler({
-          handleNotification: async () => ({
-            shouldShowAlert: false,
-            shouldShowBanner: false,
-            shouldShowList: false,
-            shouldPlaySound: false,
-            shouldSetBadge: false,
-          }),
-        });
+        Notifications.setNotificationHandler(notificationHandler);
         const openFrom = (response: { notification: { request: { content: { data?: unknown } } } } | null) => {
           if (!response) return;
           const data = response.notification.request.content.data;

@@ -29,7 +29,8 @@ export const CLOUD_PUSH_LIMITS: Record<CloudPushKind, readonly { max: number; wi
     { max: 10, windowMs: 10 * 60_000 },
     { max: 60, windowMs: 24 * 3_600_000 },
   ],
-  waiting: [{ max: 1, windowMs: 6 * 3_600_000 }],
+  // Short: each restart of a held host should say so. Long enough that a crash loop cannot flood.
+  waiting: [{ max: 1, windowMs: 15 * 60_000 }],
 };
 /** Sent ids are kept this long, so a host that lost an answer and asks again alerts nobody twice. */
 const KEEP_MS = 30 * 24 * 3_600_000;
@@ -64,9 +65,12 @@ export class CloudPush {
         push_id TEXT NOT NULL,
         kind TEXT NOT NULL,
         sent_at INTEGER NOT NULL,
+        answered INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (device_id, push_id)
       );
     `);
+    // Left unanswered by a relay that stopped mid-send: not known to have gone, so the host's next ask sends it.
+    this.db.exec('DELETE FROM cloud_push_sent WHERE answered = 0');
   }
 
   close(): void {
@@ -139,11 +143,13 @@ export class CloudPush {
       await this.opts.send(tokens.map((to) => cloudPushMessage({ to, id, kind })));
     } catch (err) {
       this.opts.onLog?.(`push: ${err instanceof Error ? err.message : String(err)}`);
-      if (err instanceof ExpoRejected) return 'sent';
-      // Expo took nothing: the id is free again and the host asks later.
-      this.db.prepare('DELETE FROM cloud_push_sent WHERE device_id = ? AND push_id = ?').run(deviceId, id);
-      return 'retry';
+      if (!(err instanceof ExpoRejected)) {
+        // Expo took nothing: the id is free again and the host asks later.
+        this.db.prepare('DELETE FROM cloud_push_sent WHERE device_id = ? AND push_id = ?').run(deviceId, id);
+        return 'retry';
+      }
     }
+    this.db.prepare('UPDATE cloud_push_sent SET answered = 1 WHERE device_id = ? AND push_id = ?').run(deviceId, id);
     return 'sent';
   }
 

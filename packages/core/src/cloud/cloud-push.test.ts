@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { registerCloudPush } from '../../../../apps/mobile/push-plan.ts';
 import { connect, type Sock } from '../relay/cloud-test-socket.js';
 import { enrollRemoteCloudHost } from '../relay/cloud-http.js';
+import { startRelayServer } from '../relay/server.js';
 import { EXPO_PUSH_URL } from '../remote/push.js';
 import { lockCloud, removeClient } from './client/client-flows.js';
 import type { CloudClient } from './client/cloud-client.js';
@@ -27,17 +28,24 @@ function fakeExpo() {
   const sent: Sent[] = [];
   const raw: string[] = [];
   let failing = 0;
+  let hanging = 0;
+  let hung = 0;
   const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url) !== EXPO_PUSH_URL) return fetch(url, init);
     if (failing > 0) {
       failing -= 1;
       return new Response('down', { status: 503 });
     }
+    if (hanging > 0) {
+      hanging -= 1;
+      hung += 1;
+      return new Promise<Response>(() => {});
+    }
     raw.push(String(init?.body));
     sent.push(...(JSON.parse(String(init?.body)) as Sent[]));
     return new Response(JSON.stringify({ data: [] }), { status: 200 });
   }) as typeof fetch;
-  return { sent, raw, fetchImpl, failNext: (n: number) => void (failing = n) };
+  return { sent, raw, fetchImpl, failNext: (n: number) => void (failing = n), hangNext: () => void (hanging = 1), hung: () => hung };
 }
 
 function grepTree(dir: string, needle: string): string[] {
@@ -51,18 +59,18 @@ function grepTree(dir: string, needle: string): string[] {
 describe('the cloud host pushes to its owner’s phone', () => {
   let stack: CloudStack;
   const sockets: Sock[] = [];
-  const closers: (() => void)[] = [];
+  const closers: (() => unknown)[] = [];
   afterEach(async () => {
     for (const s of sockets.splice(0)) s.close();
     await stack?.close();
-    for (const close of closers.splice(0)) close();
+    for (const close of closers.splice(0)) await close();
   });
 
   /** A bound host that is serving, with one enrolled phone that asked for alerts. */
-  async function withPhone() {
+  async function withPhone(via?: () => Promise<string>) {
     const expo = fakeExpo();
     stack = await startCloudStack({ fetchImpl: expo.fetchImpl });
-    await stack.startHost({ pushTimes: FAST });
+    await stack.startHost({ pushTimes: FAST, ...(via ? { relayUrl: await via() } : {}) });
     await until(() => stack.host.relayMerged);
     const { mac } = await approveAsOwner(stack);
     const phone = await addPhone(stack, mac);
@@ -74,6 +82,28 @@ describe('the cloud host pushes to its owner’s phone', () => {
     registerCloudPush({ openSocket: openWs, relayUrl: stack.relayUrl, deviceId: stack.deviceId, secretKey: phone.device.secretKey, token: TOKEN, on: true, sessionTokens: [stack.phoneSession], ...over });
 
   const card = (askId: string, words = 'Monthly spend budget reached') => raiseCard(stack.host, { askId, kind: 'notice', fields: { title: words, project: words } });
+
+  /** Stands between the host and a relay, so a test can change what the host reaches. */
+  async function relayProxy(target: () => string, fromRelay: (msg: string) => string = (msg) => msg) {
+    const fromHost: string[] = [];
+    const proxy = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    proxy.on('connection', (down) => {
+      const up = new WebSocket(target());
+      const early: string[] = [];
+      down.on('message', (data) => {
+        fromHost.push((JSON.parse(String(data)) as { type: string }).type);
+        if (up.readyState === up.OPEN) up.send(String(data));
+        else early.push(String(data));
+      });
+      up.on('open', () => early.splice(0).forEach((m) => up.send(m)));
+      up.on('message', (data) => down.send(fromRelay(String(data))));
+      down.on('close', () => up.close());
+      up.on('close', () => down.close());
+    });
+    closers.push(() => proxy.close());
+    await new Promise((r) => proxy.once('listening', r));
+    return { url: `ws://127.0.0.1:${(proxy.address() as { port: number }).port}`, fromHost, drop: () => proxy.clients.forEach((c) => c.terminate()) };
+  }
 
   it('sends exactly one push for one budget card, with nothing from the card in it', async () => {
     const { expo } = await withPhone();
@@ -111,6 +141,27 @@ describe('the cloud host pushes to its owner’s phone', () => {
     await settle();
     expect(expo.sent).toHaveLength(1);
   });
+
+  it('still alerts when the relay is redeployed before Expo answers', async () => {
+    let target = '';
+    let proxy!: Awaited<ReturnType<typeof relayProxy>>;
+    const { expo } = await withPhone(async () => {
+      target = stack.relayUrl;
+      proxy = await relayProxy(() => target);
+      return proxy.url;
+    });
+    expo.hangNext();
+    card('budget-100-1');
+    await until(() => expo.hung() === 1);
+    // The new relay opens the same database; the old one never answers again.
+    const next = await startRelayServer({ skipSocketMode: true, port: 0, host: '127.0.0.1', accountsPath: stack.accountsPath, fetchImpl: expo.fetchImpl });
+    closers.push(() => next.close());
+    target = stack.relayUrl.replace(`:${stack.relay.port}/`, `:${next.port}/`);
+    proxy.drop();
+    await until(() => expo.sent.length > 0, 10_000, 'the host to ask the new relay');
+    await settle();
+    expect(expo.sent).toHaveLength(1);
+  }, 20_000);
 
   it('refuses another stack’s host, and a phone asking for another stack', async () => {
     const { expo, phone } = await withPhone();
@@ -195,33 +246,18 @@ describe('the cloud host pushes to its owner’s phone', () => {
   it('says nothing to a relay that does not send pushes', async () => {
     const expo = fakeExpo();
     stack = await startCloudStack({ fetchImpl: expo.fetchImpl });
-    // An older relay, played by a proxy that drops `features` and records what the host sends.
-    const fromHost: string[] = [];
-    const proxy = new WebSocketServer({ port: 0, host: '127.0.0.1' });
-    proxy.on('connection', (down) => {
-      const up = new WebSocket(stack.relayUrl);
-      const early: string[] = [];
-      down.on('message', (data) => {
-        fromHost.push((JSON.parse(String(data)) as { type: string }).type);
-        if (up.readyState === up.OPEN) up.send(String(data));
-        else early.push(String(data));
-      });
-      up.on('open', () => early.splice(0).forEach((m) => up.send(m)));
-      up.on('message', (data) => {
-        const { features: _features, ...msg } = JSON.parse(String(data)) as Record<string, unknown>;
-        down.send(JSON.stringify(msg));
-      });
-      down.on('close', () => up.close());
-      up.on('close', () => down.close());
+    // An older relay: a proxy that drops `features` and records what the host sends.
+    const proxy = await relayProxy(() => stack.relayUrl, (msg) => {
+      const { features: _features, ...rest } = JSON.parse(msg) as Record<string, unknown>;
+      return JSON.stringify(rest);
     });
-    closers.push(() => proxy.close());
-    await new Promise((r) => proxy.once('listening', r));
-    await stack.startHost({ relayUrl: `ws://127.0.0.1:${(proxy.address() as { port: number }).port}`, pushTimes: { ...FAST, heldAfterMs: 10 } });
+    await stack.startHost({ relayUrl: proxy.url, pushTimes: { ...FAST, heldAfterMs: 10 } });
     await until(() => stack.host.relayMerged);
     const { mac } = await approveAsOwner(stack);
     await addPhone(stack, mac);
     card('budget-80-1');
     await settle();
-    expect(fromHost).not.toContain('cloud_push');
+    expect(proxy.fromHost).toContain('host_register');
+    expect(proxy.fromHost).not.toContain('cloud_push');
   });
 });
