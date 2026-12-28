@@ -92,6 +92,15 @@ Every cloud behavior hangs off this Mac having a host (`packages/core/src/cloud/
 - Mermaid runs with `securityLevel: 'strict'` on the desktop and the phone, at the same version (`apps/mobile/mermaid-view.tsx` names it). The phone diagram view refuses navigation itself.
 - Markdown documents (file and artifact previews) do not fetch remote images. Images in diagram labels still load, as do images in chat and PR descriptions.
 
+## Tests never touch the real store
+
+A test run must not read or write the person's store, settings, or anything else under their home that the app reads. A run started at the repo root once skipped test setup and wrote junk projects, workspaces, and chats into the live store (2026-12-28). Two layers:
+
+1. **Setup loads however vitest starts.** The root `vitest.config.ts` runs each project's own config, so `packages/core/src/test-setup.ts` (throwaway `HOME`, chat env dropped) loads from the root, a project folder, a folder below one, or a folder with no config. Under `--pool=threads`, where `homedir()` does not follow `HOME`, setup stops the file.
+2. **The store refuses.** Under a test runner (`VITEST`, `NODE_TEST_CONTEXT`, `JEST_WORKER_ID`), the app data folder, `~/sideboard`, the cloud and mirror folders, and the git auth folder resolve only inside the OS temp folder; anything else throws before it is touched (`store/test-store-guard.ts`). This covers a run that skips layer 1 (`--config`, a script of its own). The app outside a test runner is unaffected.
+
+`scripts/check-test-isolation.mjs` (CI) proves both against a stand-in home, and fails when a tracked test file is in no root project. Layer 2 covers Sideboard's own folders only: another tool's config (`~/.claude`, `~/.codex`, `~/.cursor`) depends on layer 1. A macOS framework that asks the account record for the home, not `HOME` (WebKit's cache in the phone shell test), is outside both.
+
 ## Secrets
 
 - Phone pairing and relay account tokens stay on this Mac. Never log or send raw tokens to the renderer, MCP tool results, or git.

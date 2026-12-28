@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_RPC_NATIVE_ENV } from '../agent-rpc/protocol.js';
 import {
@@ -39,9 +41,11 @@ describe('agentRpcOwnsPilotTools / injectedSideboardMcpEnv', () => {
   });
 
   it('builds the worktree env and only sets the native flag when asked', () => {
-    vi.stubEnv('SIDEBOARD_APP_DATA', '/tmp/sb-app-data');
+    // In the throwaway home: the store refuses a folder outside the temp dir.
+    const appData = join(homedir(), 'sb-app-data');
+    vi.stubEnv('SIDEBOARD_APP_DATA', appData);
     const plain = injectedSideboardMcpEnv({ threadId: 't1' });
-    expect(plain.SIDEBOARD_APP_DATA).toBe('/tmp/sb-app-data');
+    expect(plain.SIDEBOARD_APP_DATA).toBe(appData);
     expect(plain[SIDEBOARD_MCP_PROFILE_ENV]).toBe('worktree');
     expect(plain[SIDEBOARD_THREAD_ID_ENV]).toBe('t1');
     expect(plain.SIDEBOARD_ORCHESTRATOR_THREAD_ID).toBeUndefined();

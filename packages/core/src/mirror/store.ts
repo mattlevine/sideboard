@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { guardStoreDir } from '../store/test-store-guard.js';
 import { enqueueByKey } from '../util/enqueue-by-key.js';
 import { mgit, mgitLine, type GitCtx } from './git.js';
 
@@ -14,7 +15,7 @@ import { mgit, mgitLine, type GitCtx } from './git.js';
 export type StoreKind = 'mirror' | 'leftovers';
 
 export function mirrorRoot(): string {
-  return process.env.SIDEBOARD_MIRROR_DIR?.trim() || join(homedir(), '.sideboard', 'mirror');
+  return guardStoreDir(process.env.SIDEBOARD_MIRROR_DIR?.trim() || join(homedir(), '.sideboard', 'mirror'));
 }
 
 function kindRoot(kind: StoreKind): string {
