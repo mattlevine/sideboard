@@ -9,6 +9,7 @@ import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { sessionAcceptOptions } from '../../mirror/session-accept.js';
 import { adoptSession, pushSession } from '../../mirror/session-adopt.js';
 import { isSessionPath, listSessionFiles, sessionRoot } from '../../mirror/session-files.js';
+import { CLOUD_STOP_NOTE } from '../../orchestrator/stop-reason.js';
 import { cloudLink, setOutgoing } from '../cloud-led.js';
 import { withOutgoing } from '../cloud-led-outgoing.js';
 import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX, isResumeNote } from '../../threads/injected-notices.js';
@@ -128,8 +129,8 @@ export type CloudRan = { chatId: string; outcome: 'completed' | 'failed' | 'canc
 /** Messages that waited in the cloud: queued here only once the cloud has given them up. */
 export type ReturnedQueue = { chatId: string; texts: string[] };
 
-/** What one chat's return left to do once the lead is back. */
-type TakenChat = { ran: CloudRan | null; queued: string[] };
+/** What one chat's return left to do once the lead is back. `held`: it was stopped there. */
+type TakenChat = { ran: CloudRan | null; queued: string[]; held?: boolean };
 
 /** A turn this Mac cut off ran to its end in the cloud, so the chat no longer reads stopped here. */
 function endedAs(last: HandoffChat['last'], queued: boolean): Partial<Thread> {
@@ -162,7 +163,9 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<T
   const ended = ran.length > 0 || (failed && added.length > 0);
 
   const waiting = (patch.queue ?? chat.queued ?? []).filter((text) => !thread.queue.includes(text));
-  if (added.length === 0) return waiting.length ? { ran: null, queued: waiting } : null;
+  // Stopped there: it stays stopped. Of a chat both sides ran, only one with something waiting from there.
+  const held = chat.parked === true && (!input.kept || waiting.length > 0);
+  if (added.length === 0) return waiting.length || held ? { ran: null, queued: waiting, held } : null;
 
   const at = clock(input.since ?? Date.now());
   // A session this Mac has stays its own: the cloud's is taken only as more of it (or where there is none).
@@ -189,7 +192,7 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<T
     ...(ended && (thread.status === 'stopped' || thread.status === 'error') ? endedAs(chat.last, false) : {}),
   });
   const outcome: CloudRan | null = ended ? { chatId: thread.id, outcome: failed ? 'failed' : chat.last === 'stopped' ? 'canceled' : 'completed' } : null;
-  return { ran: outcome, queued: waiting };
+  return { ran: outcome, queued: waiting, held };
 }
 
 /**
@@ -206,7 +209,7 @@ function takeBornChat(thread: Thread, chat: HandoffChat, patch: Partial<Thread>,
   for (const opId of arrived) setOutgoing(thread.id, opId, null);
   // Stopped there: what waits behind waits for the next send, as it did there.
   const stopped = chat.parked === true || chat.last === 'stopped';
-  const why = failed ? 'The turn failed in your cloud.' : stopped ? 'Stopped in your cloud' : null;
+  const why = failed ? 'The turn failed in your cloud.' : stopped ? CLOUD_STOP_NOTE : null;
   updateThread(thread.id, {
     messages,
     sessionId: usable ? chat.session!.sessionId : null,
@@ -220,28 +223,33 @@ function takeBornChat(thread: Thread, chat: HandoffChat, patch: Partial<Thread>,
 }
 
 /** The chats' messages and sessions, in now. What is left to do once the lead is back is returned. */
-export async function applyReturnedChats(input: ReturnedChatsInput): Promise<{ ran: CloudRan[]; queued: ReturnedQueue[] }> {
+export async function applyReturnedChats(input: ReturnedChatsInput): Promise<{ ran: CloudRan[]; queued: ReturnedQueue[]; held: string[] }> {
   const ran: CloudRan[] = [];
   const queued: ReturnedQueue[] = [];
+  const held: string[] = [];
   for (const chat of input.chats) {
     const one = await takeChat(input, chat);
     if (one?.ran) ran.push(one.ran);
     if (one?.queued.length) queued.push({ chatId: chat.chatId, texts: one.queued });
+    if (one?.held) held.push(chat.chatId);
   }
-  return { ran, queued };
+  return { ran, queued, held };
 }
 
 /**
  * Once the cloud has given the lead back: what waited there is queued here,
- * ahead of what was typed here, once. A chat with something queued goes on.
+ * ahead of what was typed here, once. A chat with something queued goes on,
+ * unless it was stopped there (`held`): then it waits for the next send.
  */
-export function queueReturned(queued: ReturnedQueue[], chatIds: string[]): void {
+export function queueReturned(queued: ReturnedQueue[], chatIds: string[], held: string[] = []): void {
   const byChat = new Map(queued.map((q) => [q.chatId, q.texts]));
   for (const id of new Set([...chatIds, ...byChat.keys()])) {
     const thread = readThread(id);
     if (!thread) continue;
     const waiting = (byChat.get(id) ?? []).filter((text) => !thread.queue.includes(text));
-    if (waiting.length === 0 && thread.queue.length === 0) continue;
+    // A chat stopped there arrives stopped, whether or not anything waits.
+    const stop = held.includes(id) && thread.status !== 'running' && thread.status !== 'archived';
+    if (!stop && waiting.length === 0 && thread.queue.length === 0) continue;
     const flags = alignQueuePerson(thread.queue.length, thread.queuePerson);
     updateThread(id, {
       ...(waiting.length
@@ -251,7 +259,11 @@ export function queueReturned(queued: ReturnedQueue[], chatIds: string[]): void 
             queuePerson: packQueuePerson([...waiting.map(() => true), ...flags]),
           }
         : {}),
-      ...(thread.status === 'idle' ? { status: 'queued' as const } : {}),
+      ...(stop
+        ? { status: 'stopped' as const, lastError: CLOUD_STOP_NOTE, stop: { kind: 'stop' as const, reason: CLOUD_STOP_NOTE, at: new Date().toISOString() } }
+        : thread.status === 'idle'
+          ? { status: 'queued' as const }
+          : {}),
     });
   }
 }

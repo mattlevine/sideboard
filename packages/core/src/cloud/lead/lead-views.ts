@@ -88,5 +88,11 @@ export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes
     if (!listed.has(key)) views.push({ path: card.path, state: 'returned', at: card.since, note: card.note, paths: card.paths, release: card.release });
     listed.add(key);
   }
+  // A cloud-made return that keeps failing: the cloud still runs it (`cloud`), and there is nothing to press (`pending`).
+  for (const s of handback?.unfinished() ?? []) {
+    if (listed.has(fenceKey(s.path))) continue;
+    views.push({ path: s.path, state: 'cloud', at: null, note: `It was started there and has not come back yet: ${s.why}`, pending: true });
+    listed.add(fenceKey(s.path));
+  }
   return [...views, ...notes.others(listed)];
 }

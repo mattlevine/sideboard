@@ -7,6 +7,7 @@ import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
 import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
 import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
 import { LeadNotes, leadViews } from './lead-views.js';
+import { liftFence } from './lift-fence.js';
 import { PausedResume } from './paused-resume.js';
 import { Reach } from './reach.js';
 import { recoverFence } from './recover.js';
@@ -360,10 +361,8 @@ export class MacLead {
       this.watchdog?.send({ t: 'release', key });
     }
     if (!entry || entry.state === 'armed') return paused !== undefined;
-    updateFence((file) => void delete file.workspaces[key], this.deps.dir());
-    // Back from the cloud: a return whose answer was lost finishes now, and what it queued goes on.
-    void this.deps.handback?.settle(path).then(() => this.deps.turns.adopt());
-    return true;
+    // Back from the cloud.
+    return liftFence(this.deps, key, path, () => this.rows.get(row.id)?.leader === 'mac') || paused !== undefined;
   }
 
   private clearFence(): void {
