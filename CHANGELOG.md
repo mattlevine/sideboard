@@ -24,6 +24,7 @@ Cloud workspaces are still early and run in your own Fly account. Redeploy an ex
 - **Closing the lid can move work to the cloud.** A cloud host that was approved and never told whether to copy chats now asks in Needs you, a running chat the cloud has no copy of says why, and a usage read that failed no longer stops the takeover (#761).
 - **Agents can start in a Sprites cloud workspace.** `sudo` refused every agent process there: clone, setup and turns. A takeover now reuses a workspace only if this release made it (#763).
 - **`sideboard cloud deploy` on Sprites no longer says the host never started** while it is running (#758).
+- **A message sent while the agent was busy no longer stays grey** after the agent has answered it. A message you steer no longer joins a prompt written by a worker or by Sideboard (#760).
 
 ## [0.1.400] - 2026-12-27
 
