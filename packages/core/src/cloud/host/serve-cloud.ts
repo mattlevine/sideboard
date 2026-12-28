@@ -6,6 +6,7 @@ import { FlyHttp } from '../fly/fly-http.js';
 import { isWorkspaceSize, type WorkspaceFlyApi } from '../fly/fly-workspaces.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
 import { ADOPT_ENV, parseAdoptEnv } from './pool-adopt.js';
+import { DEFAULT_MAX_RUNNING, MAX_RUNNING_CEILING } from '../pool-limits.js';
 import { parseSpritesEnv, SPRITES_SECRET_ENV, startSpritesPool, type SpritesServe } from '../sprites/serve-sprites.js';
 import type { SpritesApi } from '../sprites/sprites-api.js';
 import { startConnectorFromEnv, type ConnectorRunner } from './connector-launch.js';
@@ -69,7 +70,7 @@ export function parseWorkspacesEnv(raw: string | undefined): WorkspacesEnv | nul
       preview: true,
     },
     limits: {
-      maxRunning: int(l.maxRunning, 1, 20) ?? 3,
+      maxRunning: int(l.maxRunning, 1, MAX_RUNNING_CEILING.machines) ?? DEFAULT_MAX_RUNNING,
       maxMachines: int(l.maxMachines, 1, 50) ?? 10,
       sizes: Array.isArray(l.sizes) ? l.sizes.filter((x): x is string => typeof x === 'string' && isWorkspaceSize(x)) : ['medium', 'large'],
       maxMachineHours: int(l.maxMachineHours, 1, 5000) ?? 300,

@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { CloudHost } from '../host/cloud-host.js';
 import { WorkspacePoolManager, type PoolConfig, type PoolLimits } from '../host/host-pool.js';
 import type { HostWorkspaces } from '../host/host-workspaces.js';
+import { DEFAULT_MAX_RUNNING, MAX_RUNNING_CEILING } from '../pool-limits.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
 import { ChangeWatcher } from './changefeed.js';
 import { applyConnectors, connectorItemId, connectorLaunchEnv, connectorsFor, type ConnectorKind, type ProjectConnector } from './connectors.js';
@@ -81,7 +82,7 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
       connectors: Object.fromEntries([...new Set([...Object.keys(connectors), ''])].map((p) => [p, connectorLaunchEnv(connectorsFor(connectors, p)).gateway])),
     },
     limits: {
-      maxRunning: int(l.maxRunning, 1, 10) ?? 3,
+      maxRunning: int(l.maxRunning, 1, MAX_RUNNING_CEILING.sprites) ?? DEFAULT_MAX_RUNNING,
       maxMachines: int(l.maxMachines, 1, 50) ?? 10,
       sizes: ['large'],
       maxMachineHours: int(l.maxMachineHours, 1, 5000) ?? 300,
