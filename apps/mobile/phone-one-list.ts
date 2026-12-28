@@ -1,3 +1,4 @@
+import { copyKey } from '../../packages/core/src/cloud/cloud-copies';
 import type { MirrorChatEntry, MirrorProject, MirrorRow } from '../../packages/core/src/cloud/mirror-wire';
 import type { PhoneMacProject } from './phone-cloud-mirror';
 import type { PhoneNewChat } from './phone-cloud-new';
@@ -12,7 +13,8 @@ import type { PhoneChatRef } from './phone-cloud-chat';
  * core's tests run it.
  */
 
-export type ListChat = { id: string; title: string; status: string; preview: string; updatedAt: string; agent?: string };
+/** `cloud`: the cloud has this chat's work, so it is read and written in that cloud workspace. */
+export type ListChat = { id: string; title: string; status: string; preview: string; updatedAt: string; agent?: string; cloud?: string };
 
 export type ListWorktree = {
   id?: string;
@@ -73,15 +75,17 @@ export function phoneAdd(synced: boolean, connected: boolean, macOnline: boolean
 export type LiveList<P> = { projects: P[]; cloudHost: string | null; mac: string; staleSince?: number };
 
 /** Where a live list came from, and when. */
-export type PhoneLiveFrom = { deviceId: string | null; cloudHost: string | null; at: number; staleSince?: number };
+export type PhoneLiveFrom = { deviceId: string | null; cloudHost: string | null; at: number; staleSince?: number; /** Cloud copies with no entry of their own (`workspaceId/chatId`). */ cloudRetired?: string[] };
 
 /**
  * A sidebar is the Mac's only when it came out of the E2E session, which the
  * Mac always uses. The relay can write anything else: rows that would show as
  * live, or a `cloudHost` that would mark saved chats gone. Null: apply nothing.
  */
-export function phoneLiveFrom(control: { cloudHost?: unknown }, sealed: boolean, deviceId: string | null, at: number): PhoneLiveFrom | null {
-  return sealed ? { deviceId, cloudHost: typeof control.cloudHost === 'string' ? control.cloudHost : null, at } : null;
+export function phoneLiveFrom(control: { cloudHost?: unknown; cloudRetired?: unknown }, sealed: boolean, deviceId: string | null, at: number): PhoneLiveFrom | null {
+  if (!sealed) return null;
+  const cloudRetired = Array.isArray(control.cloudRetired) ? control.cloudRetired.filter((k): k is string => typeof k === 'string') : [];
+  return { deviceId, cloudHost: typeof control.cloudHost === 'string' ? control.cloudHost : null, at, ...(cloudRetired.length ? { cloudRetired } : {}) };
 }
 
 /**
@@ -145,7 +149,7 @@ export function mergePhoneList<P extends ListProject>(input: {
   connected: boolean;
   /** When the cloud workspace rows were last caught up. */
   syncedAt: number | null;
-  mirror: { rows: MirrorRow[]; macOnline?: boolean; gone?: Record<string, number>; notSent?: string[]; projects?: MirrorProject[]; macProjects?: PhoneMacProject[]; starting?: PhoneNewChat[] };
+  mirror: { rows: MirrorRow[]; macOnline?: boolean; gone?: Record<string, number>; notSent?: string[]; projects?: MirrorProject[]; macProjects?: PhoneMacProject[]; starting?: PhoneNewChat[]; cloudRetired?: string[] };
   cloud: PhoneCloudWorkspace[];
   places: Record<string, PhoneCloudPlace>;
   now?: number;
@@ -160,20 +164,36 @@ export function mergePhoneList<P extends ListProject>(input: {
   };
   const listed = new Set<string>();
   const unsent = new Set(mirror.notSent);
-  // A chat the cloud took over shows once, as the cloud has it: not the Mac's row for it, live or saved (F11).
-  const inCloud = new Set(input.cloud.flatMap((w) => input.places[w.id]?.chatIds ?? []));
-  const taken = new Set(mirror.rows.flatMap((r) => (r.leader === 'cloud' ? r.chats.flatMap((c) => (inCloud.has(c.chatId) ? [c.chatId] : [])) : [])));
+  // A chat is one row, the Mac's, live or saved; the cloud's copy of it only says what the cloud is doing.
+  const retired = new Set(mirror.cloudRetired);
+  const copies = new Map<string, { workspaceId: string; chat: PhoneCloudPlaceChat; kept: boolean }[]>();
+  for (const { id } of input.cloud) {
+    const place = input.places[id];
+    for (const chat of place?.chats ?? []) {
+      if (!retired.has(copyKey(id, chat.id))) copies.set(chat.id, [...(copies.get(chat.id) ?? []), { workspaceId: id, chat, kept: place!.kept === true }]);
+    }
+  }
+  const leadTarget = new Map(mirror.rows.flatMap((r) => (r.leader === 'cloud' && r.target ? r.chats.map((c) => [c.chatId, r.target!] as const) : [])));
+  const withCloud = (row: ListChat): ListChat => {
+    const target = leadTarget.get(row.id);
+    const all = copies.get(row.id) ?? [];
+    const copy = all.find((c) => c.workspaceId === target) ?? all.find((c) => cloudState(c.chat));
+    if (!copy) return row;
+    const state = cloudState(copy.chat);
+    // Opened there when the cloud leads it, or a kept copy has something to finish.
+    const there = copy.workspaceId === target || (copy.kept && state);
+    return {
+      ...row,
+      ...(there ? { cloud: copy.workspaceId } : {}),
+      ...(state ? { preview: unsent.has(row.id) ? NOT_SENT : `Cloud · ${state}`, status: connected && copy.chat.running ? 'running' : row.status } : {}),
+    };
+  };
   // With the link to the Mac lost, its rows are what it last said, not what is so now.
   const liveWhere = live?.staleSince === undefined ? live?.mac : `${live.mac} · not connected, as of ${phoneAsOf(live.staleSince, now)}`;
   for (const project of live?.projects ?? []) {
     for (const id of listedChatIds([project])) listed.add(id);
-    const worktrees = project.worktrees.flatMap((w) => {
-      const chats = w.chats.filter((c) => !taken.has(c.id));
-      return chats.length === 0 && w.chats.length > 0 ? [] : [{ ...w, chats, where: liveWhere }];
-    });
-    add({ ...project, worktrees });
+    add({ ...project, worktrees: project.worktrees.map((w) => ({ ...w, chats: w.chats.map(withCloud), where: liveWhere })) });
   }
-  for (const id of taken) listed.delete(id);
 
   if (!live || !isMirrorSource(live, host, mirror.rows)) {
     const offer = (project: ListProject, synced: boolean) => (project.add = phoneAdd(synced, connected, mirror.macOnline === true));
@@ -187,7 +207,7 @@ export function mergePhoneList<P extends ListProject>(input: {
     });
     for (const row of mirror.rows) {
       // Gone: the Mac's live list stopped naming it after this copy was made (archived, deleted).
-      const chats = row.chats.filter((c) => !listed.has(c.chatId) && !taken.has(c.chatId) && !((mirror.gone?.[c.chatId] ?? -1) >= row.syncedAt));
+      const chats = row.chats.filter((c) => !listed.has(c.chatId) && !((mirror.gone?.[c.chatId] ?? -1) >= row.syncedAt));
       if (chats.length === 0) continue;
       for (const c of chats) listed.add(c.chatId);
       const at = phoneAsOf(row.syncedAt, now);
@@ -198,7 +218,7 @@ export function mergePhoneList<P extends ListProject>(input: {
       // Why the cloud is not continuing it, when it has said (a sign-in, no room).
       const where = row.why ? `${leads} · ${row.leader === 'cloud' ? 'not running yet' : 'your cloud can’t continue it'}: ${row.why}` : leads;
       const project = byId.get(row.projectId) ?? add({ id: row.projectId, name: row.project, path: '', ...(row.repo ? { repo: row.repo } : {}), worktrees: [] });
-      project.worktrees.push({ id: row.id, label: row.title || 'Untitled', where, readOnly: true, chats: chats.map((c) => mirrorChat(c, connected && row.macOnline, unsent.has(c.chatId))) });
+      project.worktrees.push({ id: row.id, label: row.title || 'Untitled', where, readOnly: true, chats: chats.map((c) => withCloud(mirrorChat(c, connected && row.macOnline, unsent.has(c.chatId)))) });
     }
   }
 
@@ -208,17 +228,20 @@ export function mergePhoneList<P extends ListProject>(input: {
   for (const workspace of input.cloud) {
     const place = input.places[workspace.id];
     if (place?.orchestration) continue; // under Orchestration (`phoneCloudOrchestration`)
-    const chats = place?.chatIds ?? [];
-    // A copy kept to finish what stopped there is listed though its chats are the Mac's: it is where that is done.
-    if (!place?.kept && chats.length > 0 && chats.every((id) => listed.has(id))) continue;
+    // Only chats no row above stands for: a copy of a chat listed there is that chat, not another.
+    const all = place?.chatIds ?? [];
+    const own = all.filter((id) => !listed.has(id) && !retired.has(copyKey(workspace.id, id)));
+    // With no chat there is no agent: it is listed nowhere.
+    if (own.length === 0 && (all.length > 0 || place?.chats)) continue;
     const repo = place?.repo?.toLowerCase() ?? '';
     const project =
       (repo ? (out.find((p) => p.repo?.toLowerCase() === repo) ?? byId.get(repos.get(repo) ?? '')) : undefined) ??
       byId.get(`repo:${repo}`) ??
       add({ id: `repo:${repo}`, name: cloudProjectName(place?.repo, out), path: '', ...(place?.repo ? { repo: place.repo } : {}), worktrees: [] });
-    const rows = (place?.chats ?? []).filter((c) => place?.kept || !listed.has(c.id)).map((c) => cloudChat(c, connected, unsent.has(c.id)));
+    const rows = (place?.chats ?? []).filter((c) => own.includes(c.id)).map((c) => cloudChat(c, connected, unsent.has(c.id)));
     const kept = place?.kept ? ' · kept to finish what stopped there' : '';
-    project.worktrees.push({ id: workspace.id, cloud: workspace.id, label: workspace.title, where: `Your cloud${kept} · ${workspace.meta}${saved}`, readOnly: true, chats: rows });
+    const meta = workspace.meta ? ` · ${workspace.meta}` : '';
+    project.worktrees.push({ id: workspace.id, cloud: workspace.id, label: workspace.title, where: `Your cloud${kept}${meta}${saved}`, readOnly: true, chats: rows });
   }
 
   // One still starting is listed in its project, which is listed for it if nothing else would.
@@ -239,6 +262,11 @@ export function phoneStillStarting(starting: PhoneNewChat[] | undefined, places:
   return (starting ?? []).filter((entry) => (entry.failed && !entry.unsure) || !there.has(entry.chatId));
 }
 
+/** What the cloud is doing with a chat, when that is something: the only time it is said. */
+function cloudState(chat: PhoneCloudPlaceChat): 'Waiting on you' | 'Working' | null {
+  return chat.preview === 'Waiting on you' ? 'Waiting on you' : chat.running ? 'Working' : null;
+}
+
 function cloudChat(chat: PhoneCloudPlaceChat, connected: boolean, notSent: boolean): ListChat {
   const at = new Date(chat.updatedAt);
   return { id: chat.id, title: chat.title, updatedAt: (Number.isNaN(at.getTime()) ? new Date(0) : at).toISOString(), status: connected && chat.running ? 'running' : 'idle', preview: notSent ? NOT_SENT : chat.preview };
@@ -254,12 +282,14 @@ export function phoneCloudOrchestration(input: {
   notSent?: string[];
   cloud: PhoneCloudWorkspace[];
   places: Record<string, PhoneCloudPlace>;
+  cloudRetired?: string[];
 }): (ListChat & { cloud: string })[] {
   const unsent = new Set(input.notSent);
+  const retired = new Set(input.cloudRetired);
   return input.cloud.flatMap((w) => {
     const place = input.places[w.id];
     if (!place?.orchestration) return [];
-    return (place.chats ?? []).map((c) => ({ ...cloudChat(c, input.connected, unsent.has(c.id)), cloud: w.id }));
+    return (place.chats ?? []).filter((c) => !retired.has(copyKey(w.id, c.id))).map((c) => ({ ...cloudChat(c, input.connected, unsent.has(c.id)), cloud: w.id }));
   });
 }
 

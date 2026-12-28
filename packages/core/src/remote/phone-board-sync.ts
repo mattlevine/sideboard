@@ -119,7 +119,7 @@ export function phoneBoardKey(sidebar: PhoneSidebar): string {
     .map((pr) => [pr.repoPath, String(pr.number), pr.title, pr.url, pr.chatId ?? ''].join('\t'))
     .join('\n');
   const reviewsKey = `${sidebar.reviewsReady ? '1' : '0'}\t${sidebar.reviewsError ?? ''}\n${reviews}`;
-  return `${orchestration}\n===\n${projects}\n===\n${defaultsKey}\n===\n${reviewsKey}`;
+  return `${orchestration}\n===\n${projects}\n===\n${defaultsKey}\n===\n${reviewsKey}\n===\n${(sidebar.cloudRetired ?? []).join(',')}`;
 }
 
 export function isPhoneBoardEvent(event: OrchestratorEvent): boolean {

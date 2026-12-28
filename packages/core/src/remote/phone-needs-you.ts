@@ -23,6 +23,8 @@ export function needsYouFields(thread: Thread, prOwner: boolean): Pick<PhoneChat
     return { attention, needsYou: true, blockedReason: reason, proof: true, doneWhen: { at, misses } };
   }
   if (attention === 'failed') return { attention, needsYou: true, blockedReason: reason };
+  // A cloud question is a card the phone already reads from the cloud; a note or an upgrade is the Mac's to act on.
+  if (cause === 'cloud' && thread.cloud?.waits !== 'question') return { attention, needsYou: true, blockedReason: `${reason} (on your Mac)` };
   const block = attention === 'needs_input' ? personNeedsYouBlock(thread) : null;
   if (!block) return { attention };
   const turnImage = latestTurnImagePath(thread.messages, thread.worktreePath);

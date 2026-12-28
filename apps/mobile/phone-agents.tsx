@@ -416,8 +416,8 @@ export function PhoneAgentsScreen({
                       key={chat.id}
                       chat={chatUnderWorktreeLabel(chat, worktree.badge)}
                       onOpen={() => onOpenChat(chat.id)}
-                      onArchive={worktree.readOnly ? undefined : () => onArchiveChat(chat.id)}
-                      {...(worktree.readOnly ? {} : answerHere(chat))}
+                      onArchive={worktree.readOnly || chat.cloud ? undefined : () => onArchiveChat(chat.id)}
+                      {...(worktree.readOnly || chat.cloud ? {} : answerHere(chat))}
                     />
                   ))}
                 </View>

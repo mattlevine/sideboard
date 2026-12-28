@@ -21,6 +21,7 @@ import { WorktreeNestedChats } from './WorktreeNestedChats';
 import { IssueBlockedLine, WorktreePrBadge } from './WorktreePrBadges';
 import { workspacePrBadge } from '../lib/pr-viewer';
 import { WorkspaceTagEditor, WorkspaceTags } from './WorkspaceTags';
+import { CloudMark } from './CloudMark';
 
 function TagIcon() {
   return (
@@ -300,6 +301,7 @@ export function WorktreeSidebarRow({
               <span className="thread-title-text">{parentTitle}</span>
               {titleAction}
               {primary.cowboy ? <span className="board-badge">cowboy</span> : null}
+              <CloudMark state={state} />
               {orch ? null : <WorktreePrBadge badge={prBadge} />}
             </div>
             <IssueBlockedLine group={group} />

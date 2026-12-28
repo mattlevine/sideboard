@@ -10,6 +10,7 @@ import { ChatCard } from './BoardChatCard';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
 import { WorkspaceTags } from './WorkspaceTags';
 import { IssueBlockedLine } from './WorktreePrBadges';
+import { CloudMark } from './CloudMark';
 
 /**
  * One workspace on the Board. The first line is its state: the attention word
@@ -123,6 +124,7 @@ export function WorktreeCard({
             <span className={`board-card-status-word is-${state.attention}`} title={attentionText(state)}>
               {statusWord}
             </span>
+            <CloudMark state={state} />
             {badge ? (
               <span className={`board-badge ${badge.mod}`} title={badge.title}>
                 {badge.label}

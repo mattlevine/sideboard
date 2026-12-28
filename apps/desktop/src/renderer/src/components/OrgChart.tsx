@@ -4,9 +4,10 @@ import type { ChatAttention } from '../lib/home-board';
 import { orgRollupBadge, type OrgTreeNode, type OrgUrgency } from '../lib/org-chart';
 import { attentionText } from '../lib/attention-view';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
+import { CloudMark } from './CloudMark';
 
 type OrgEntry = { id: string; urgency: OrgUrgency; status: string; blockedReason?: string | null };
-type OrgState = Pick<ChatAttention, 'attention' | 'cause' | 'reason'>;
+type OrgState = Pick<ChatAttention, 'attention' | 'cause' | 'reason' | 'cloud'>;
 
 /**
  * Without the chats at hand, the fleet's fields: an errored entry failed; a
@@ -123,6 +124,7 @@ function OrchestratorRow({
         >
           <ThreadStatusIcon state={state} />
           <span className="org-name">{name}</span>
+          <CloudMark state={state} />
           {goal ? <span className="org-goal">{goal}</span> : null}
         </button>
         <RollupBadge node={node} />
@@ -174,6 +176,7 @@ function OrgWorkspaceRow({ ws, onSelect }: { ws: OrgTreeNode['workspaces'][numbe
       >
         <ThreadStatusIcon state={state} />
         <span className="org-name">{ws.title}</span>
+        <CloudMark state={state} />
         {ws.chatIds.length > 1 ? <span className="thread-meta">{ws.chatIds.length} agents</span> : null}
       </button>
     </li>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { PhoneProject } from './phone-agents';
-import { onPhoneCloudChange, phoneCloudOwners, phoneCloudView, sawPhoneCloudLive, sawPhoneCloudProjects } from './phone-cloud';
+import { onPhoneCloudChange, phoneCloudOwners, phoneCloudView, sawPhoneCloudLive, sawPhoneCloudProjects, sawPhoneCloudRetired } from './phone-cloud';
 import type { PhoneChatRef } from './phone-cloud-chat';
 import { PhoneCloudChat } from './phone-cloud-mirror-view';
 import { offForGood } from './phone-cloud-view';
@@ -46,6 +46,7 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl, onMove
     if (!host || !connected || !isMirrorSource(live(), host, view.mirror.rows)) return;
     sawPhoneCloudLive(listedChatIds(projects), from!.at, listedChatIds(projects.filter((p) => p.kept)));
     sawPhoneCloudProjects(projects);
+    sawPhoneCloudRetired(from!.cloudRetired ?? []);
   }, [host, connected, from, projects, view.mirror.rows]);
 
   const shown = open && phoneLeadRef(open, view);
@@ -56,7 +57,7 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl, onMove
     onMoved(shown.chatId);
   };
   const offline = host !== null && !connected;
-  const orchestration = host ? phoneCloudOrchestration({ connected: view.connected, notSent: view.mirror.notSent, cloud: view.workspaces, places: view.places }) : [];
+  const orchestration = host ? phoneCloudOrchestration({ connected: view.connected, notSent: view.mirror.notSent, cloud: view.workspaces, places: view.places, cloudRetired: view.mirror.cloudRetired }) : [];
 
   return {
     projects: merged,
@@ -76,12 +77,12 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl, onMove
     /** The link to the relay dropped: what the Mac last said may no longer be so. */
     dropped: () => setFrom((now) => now && { ...now, staleSince: now.staleSince ?? Date.now() }),
     lost: () => setFrom(null),
-    /** Open a mirrored or cloud chat; false for a chat the connected Mac has. */
+    /** Open a mirrored or cloud chat; false for a chat the connected Mac has and the cloud does not. */
     open: (chatId: string): boolean => {
-      const rows: ListWorktree[] = host ? merged.flatMap((p) => p.worktrees as ListWorktree[]).filter((w) => w.readOnly) : [];
+      const rows: ListWorktree[] = host ? merged.flatMap((p) => p.worktrees as ListWorktree[]).filter((w) => w.readOnly || w.chats.some((c) => c.id === chatId && c.cloud)) : [];
       const row = rows.find((w) => w.chats.some((c) => c.id === chatId));
       const chat = row?.chats.find((c) => c.id === chatId) ?? orchestration.find((c) => c.id === chatId);
-      const cloud = orchestration.find((c) => c.id === chatId)?.cloud ?? row?.cloud;
+      const cloud = chat?.cloud ?? row?.cloud;
       if (chat) setOpen(cloud ? { kind: 'cloud', workspaceId: cloud, chatId, title: chat.title } : { kind: 'mac', chatId, title: chat.title });
       return chat !== undefined;
     },

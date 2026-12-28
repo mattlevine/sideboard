@@ -38,6 +38,7 @@ function WorkspaceCard({ ws, onOpen }: { ws: OrgChartWorkspace; onOpen: (id: str
       >
         <Dot status={ws.status} title={ws.blockedReason} />
         <span className="orgc-title">{ws.title}</span>
+        {only?.cloud || (!only && ws.cloud) ? <span className="board-badge cloud-mark">Cloud</span> : null}
         {ws.agents.length > 1 ? <span className="orgc-agent">{ws.agents.length} agents</span> : null}
         {only?.agent ? <span className="orgc-agent-kind">{only.agent}</span> : null}
       </button>
@@ -59,6 +60,7 @@ function WorkspaceCard({ ws, onOpen }: { ws: OrgChartWorkspace; onOpen: (id: str
               >
                 <Dot status={a.status} />
                 <span className="orgc-agent-title">{a.title}</span>
+                {a.cloud ? <span className="board-badge cloud-mark">Cloud</span> : null}
                 {a.agent ? <span className="orgc-agent-kind">{a.agent}</span> : null}
               </button>
             </li>
@@ -94,6 +96,7 @@ function OrchestratorCard({
             <span className="orgc-card-top">
               <Dot status={card.status} title={card.blockedReason} />
               <span className="orgc-title">{card.title}</span>
+              {card.cloud ? <span className="board-badge cloud-mark">Cloud</span> : null}
               {card.rollup ? (
                 <span className="orgc-rollup" title={card.rollup.title}>
                   {card.rollup.text}

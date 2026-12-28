@@ -25,7 +25,7 @@ export type PhoneMirrorStorage = {
 export type PhoneMacProject = { id?: string; name: string };
 
 /** `gone`: by chat id, the host time the Mac's live list was found without it. `notSent`: chats with a message that was not. */
-export type PhoneMirrorView = { rows: MirrorRow[]; macOnline: boolean; gone?: Record<string, number>; notSent?: string[]; projects?: MirrorProject[]; macProjects?: PhoneMacProject[]; starting?: PhoneNewChat[]; oldHost?: true; orchestration?: true };
+export type PhoneMirrorView = { rows: MirrorRow[]; macOnline: boolean; gone?: Record<string, number>; notSent?: string[]; projects?: MirrorProject[]; macProjects?: PhoneMacProject[]; starting?: PhoneNewChat[]; oldHost?: true; orchestration?: true; /** From the Mac's live list: cloud copies with no entry of their own. */ cloudRetired?: string[] };
 
 /** How many chats' newest pages are kept: a page is at most 180 KB. */
 export const CACHED_CHATS = 12;
@@ -58,7 +58,7 @@ export function withOlderPage(shown: ShownChat, page: ShownChat): ShownChat {
 }
 
 /** `clock`: the host's time less this phone's. */
-type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[]; gone?: Record<string, number>; clock?: number; projects?: MirrorProject[]; macProjects?: PhoneMacProject[]; oldHost?: true; orchestration?: true };
+type Saved = { rows: MirrorRow[]; macOnline: boolean; chats: string[]; gone?: Record<string, number>; clock?: number; projects?: MirrorProject[]; macProjects?: PhoneMacProject[]; oldHost?: true; orchestration?: true; cloudRetired?: string[] };
 const empty = (): Saved => ({ rows: [], macOnline: false, chats: [] });
 
 /** `createWaitMs`: how long a create waits for its answer, when a test shortens it (phone-cloud-new.ts). */
@@ -118,7 +118,7 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
 
     view: (): PhoneMirrorView => {
       const notSent = [...new Set(sends.filter((s) => !s.dismissed && (s.state === 'refused' || s.state === 'dropped' || s.state === 'lost')).map((s) => s.chatId))];
-      return { rows: saved.rows, macOnline: saved.macOnline, gone: saved.gone, ...(notSent.length ? { notSent } : {}), ...(saved.projects?.length ? { projects: saved.projects } : {}), ...(saved.macProjects?.length ? { macProjects: saved.macProjects } : {}), ...(saved.orchestration ? { orchestration: true as const } : {}), ...(starting.length ? { starting } : {}), ...(saved.oldHost ? { oldHost: true as const } : {}) };
+      return { rows: saved.rows, macOnline: saved.macOnline, gone: saved.gone, ...(notSent.length ? { notSent } : {}), ...(saved.projects?.length ? { projects: saved.projects } : {}), ...(saved.macProjects?.length ? { macProjects: saved.macProjects } : {}), ...(saved.orchestration ? { orchestration: true as const } : {}), ...(starting.length ? { starting } : {}), ...(saved.oldHost ? { oldHost: true as const } : {}), ...(saved.cloudRetired?.length ? { cloudRetired: saved.cloudRetired } : {}) };
     },
 
     sends: (): PhoneSend[] => sends,
@@ -172,6 +172,14 @@ export function phoneMirrorCache(storage: PhoneMirrorStorage, changed: () => voi
       const kept = Object.fromEntries(Object.entries(gone).sort(([, a], [, b]) => b - a).slice(0, GONE_KEPT));
       if (JSON.stringify(kept) === JSON.stringify(saved.gone ?? {})) return;
       saved = { ...saved, gone: kept };
+      void saveList();
+      changed();
+    },
+
+    /** The cloud copies that Mac lists nowhere, kept so they stay unlisted with it off. */
+    sawRetired(keys: string[]): void {
+      if (!loaded || JSON.stringify(keys) === JSON.stringify(saved.cloudRetired ?? [])) return;
+      saved = { ...saved, cloudRetired: keys };
       void saveList();
       changed();
     },

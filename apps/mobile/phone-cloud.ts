@@ -60,6 +60,7 @@ export const dismissCloudNewChat = cloud.dismissNewChat;
 export const cancelCloudNewChat = cloud.cancelNewChat;
 export const sawPhoneCloudLive = cloud.sawLive;
 export const sawPhoneCloudProjects = cloud.sawProjects;
+export const sawPhoneCloudRetired = cloud.sawRetired;
 export const phoneAssistants = cloud.assistants;
 export const revokeAssistantFromPhone = cloud.revokeAssistant;
 export const onPhoneCloudChange = cloud.onChange;

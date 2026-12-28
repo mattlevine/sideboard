@@ -1,4 +1,4 @@
-import type { CompletionCheck, Thread } from '@sideboard-ai/core';
+import type { CompletionCheck, Thread, ThreadCloud } from '@sideboard-ai/core';
 import {
   ATTENTION_LABEL,
   ATTENTION_ORDER,
@@ -153,8 +153,10 @@ export function orgCardAttention(
 }
 
 /** What kind of thing a Needs you row is, inside its group (the group says the state). */
-export function needsYouKindLabel(source: AttentionCause, check?: Pick<CompletionCheck, 'criteria'> | null): string {
+export function needsYouKindLabel(source: AttentionCause, check?: Pick<CompletionCheck, 'criteria'> | null, waits?: ThreadCloud['waits']): string {
   switch (source) {
+    case 'cloud':
+      return waits === 'script' ? 'Script' : waits === 'update' ? 'Update' : 'Question';
     case 'permission':
       return 'Permission';
     case 'plan':

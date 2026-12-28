@@ -1,4 +1,5 @@
 export * from './types/thread.js';
+export * from './types/thread-cloud.js';
 export * from './types/completion-check.js';
 export type { PeerNote } from './types/peer-note.js';
 export type { ExternalOrchestratorHost } from './types/external-host.js';

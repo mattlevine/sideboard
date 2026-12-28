@@ -13,6 +13,7 @@ import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.j
 import { approveAsOwner } from './testing/flows.js';
 import { agentMessage, mirrorMac, userMessage } from './testing/mirror-mac.js';
 import { startPool } from './testing/pool-stack.js';
+import { applyWorkspaceEntry, type CloudRow } from './workspace-rows.js';
 
 /**
  * F11, a takeover end to end (docs/system/self-hosted-cloud.md §25.3): the
@@ -217,6 +218,10 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     t.takeover.release!(first);
     await stopped(first);
     expect(stack.host.machines.byWorkspace(first)!.image).toBe(t.pool.pool.config.image);
+    // Said in the journal, so a device that has caught up stops listing the copy.
+    const journaled: Record<string, CloudRow> = {};
+    for (const e of stack.host.journal.all()) applyWorkspaceEntry(journaled, e);
+    expect(journaled[first]?.returned).toBe(true);
 
     t.pool.pool.config.image = 'the-next-release';
     let second = '';

@@ -1,4 +1,5 @@
 import { cloudLink } from '../cloud/cloud-led.js';
+import { retiredCloudCopies } from '../cloud/mac-chat-cloud.js';
 import { randomUUID } from 'node:crypto';
 import { defaultAcpHarness } from '../agents/acp-harness.js';
 import { classifyWorktreeListBadges, groupHomeBoardWorktrees, needsYouReviewRows, issueBlockedByIds, prNonOwnerIds, type Attention } from '../board/home-board.js';
@@ -277,6 +278,8 @@ export interface PhoneProject {
 
 /** Desktop left sidebar: orchestration chats, then projects and their worktrees. */
 export interface PhoneSidebar {
+  /** `workspaceId/chatId` of cloud copies with no entry of their own (mac-chat-cloud.ts). */
+  cloudRetired?: string[];
   orchestration: PhoneChatSummary[];
   projects: PhoneProject[];
   /** Account settings for a new orchestration chat and a new worktree agent. */
@@ -581,11 +584,13 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
 
 function summarize(thread: Thread, viewer?: PhoneHeaderViewer, /** failing CI belongs to a sibling (`prNonOwnerIds`) */ nonOwners: ReadonlySet<string> = prNonOwnerIds(listThreads())): PhoneChatSummary {
   const pr = phonePrPill(thread, viewer ?? phoneHeaderViewer(thread));
+  // The cloud is doing this chat's work ("One entry per agent"): a state said on its one row.
+  const cloud = thread.cloud?.waits ? 'Cloud · Waiting on you' : thread.cloud?.working ? 'Cloud · Working' : null;
   return {
     id: thread.id,
     title: thread.title?.trim() || 'Untitled',
     status: thread.status,
-    preview: previewOf(thread),
+    preview: cloud ?? previewOf(thread),
     updatedAt: thread.updatedAt,
     agent: thread.agent,
     ...(thread.agent === 'acp'
@@ -657,7 +662,9 @@ export function listPhoneSidebar(viewerLogin = phoneViewerLogin()): PhoneSidebar
   const reviewFields = phoneReviewPrFields();
   const reviews = reviewFields.reviews && needsYouReviewRows(reviewFields.reviews, threads, listed).map(({ label: _label, ...pr }) => pr);
   const cloudHost = listCloudHost();
-  return { orchestration, projects, leadSupported: true, ...(cloudHost ? { cloudHost } : {}), defaults: phoneAccountDefaults(), ...reviewFields, ...(reviews ? { reviews } : {}) };
+  // Cloud copies that are no chat's work any more: the phone lists none of them beside these rows.
+  const cloudRetired = retiredCloudCopies();
+  return { orchestration, projects, leadSupported: true, ...(cloudHost ? { cloudHost } : {}), ...(cloudRetired.length ? { cloudRetired } : {}), defaults: phoneAccountDefaults(), ...reviewFields, ...(reviews ? { reviews } : {}) };
 }
 
 export { listPhoneHistory } from './phone-history.js';

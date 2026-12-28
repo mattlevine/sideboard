@@ -640,14 +640,14 @@ describe('C8: what the phone offers and lists', () => {
     expect(
       phoneCloudWorkspaces({
         a: row('a', 1, { asks: { q: ask } }),
-        b: row('b', 3, { title: 'Fix it', chats: { c: chat } }),
+        b: row('b', 3, { title: 'Fix it', machine: 'started', chats: { c: chat } }),
         c: row('c', 2, { lifecycle: 'archived' }),
         d: row('d', 0),
       }),
     ).toEqual([
       { id: 'b', title: 'Fix it', meta: 'Working' },
       { id: 'a', title: 'a', meta: 'Waiting on you' },
-      { id: 'd', title: 'd', meta: 'Stopped' },
+      { id: 'd', title: 'd', meta: '' }, // a machine that is down says nothing about the work
     ]);
   });
 });
