@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { app, ipcMain, Notification, powerMonitor, shell, type BrowserWindow } from 'electron';
 import { cloudSpecFor, cloudStackView, createCloudFromDraft, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudLeadSend, getOrchestrator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 import { holdRestartFor } from './app-menu';
@@ -11,6 +12,7 @@ import { holdRestartFor } from './app-menu';
 let agent: MacCloudAgent | null = null;
 let notified = false;
 let askedToCopy = false;
+const toldUncontinued = new Set<string>();
 let windowGetter: () => BrowserWindow | null = () => null;
 let leadLeft = false;
 
@@ -63,6 +65,13 @@ function start(getWindow: () => BrowserWindow | null): void {
       if (status.askToCopy && !askedToCopy && Notification.isSupported()) {
         askedToCopy = true;
         new Notification({ title: 'Your cloud can’t take over yet', body: 'See Needs you to start copying your chats to it.' }).show();
+      }
+      // F11: a takeover that was given back is also a banner, but only until the app restarts or a turn starts there.
+      for (const lead of status.lead ?? []) {
+        const key = `${lead.path}:${lead.why}`;
+        if (!lead.failed || toldUncontinued.has(key) || !Notification.isSupported()) continue;
+        toldUncontinued.add(key);
+        new Notification({ title: `Your cloud couldn’t continue ${basename(lead.path)}`, body: `${lead.why}. It is still with this Mac.` }).show();
       }
       if (status.view.kind === 'approve' && !notified && Notification.isSupported()) {
         notified = true;

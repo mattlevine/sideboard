@@ -22,6 +22,8 @@ export type WorkspaceRow = MachineRecord & {
   createdAt: number;
   /** The `opId` of the create, also a Fly label, so a retried create finds the machine (§18.3). */
   createOpId: string | null;
+  /** What the machine was made from (on Sprites, the release template): it runs that release's code for as long as it lives. */
+  image?: string;
   /** The mode resolved when the workspace was made; its recovery reuses it. */
   autonomy?: Autonomy;
   /** The harness its chats run (H0); a row from before it is read as unknown, never as Claude. */

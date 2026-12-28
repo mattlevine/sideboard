@@ -280,3 +280,12 @@ export type LaunchBinding = {
 export function isWorkspaceId(value: unknown): value is string {
   return typeof value === 'string' && /^ws_[A-Za-z0-9_-]{8,40}$/.test(value);
 }
+
+/**
+ * The Node the sudo rule names, spelled out: `process.execPath` is the resolved
+ * file, which on a Sprite is mise's copy behind this link, and sudo refuses it.
+ */
+export const AGENT_NODE = '/usr/local/bin/node';
+export const AGENT_EXEC = '/app/dist/agent-exec.js';
+/** The one command the workspace host may run as `agent`: the sudoers rule, in the image and in the Sprite template. */
+export const AGENT_COMMAND = ['/usr/bin/setpriv', '--no-new-privs', '--', AGENT_NODE, AGENT_EXEC] as const;
