@@ -158,7 +158,7 @@ export async function pruneWakeForDigest(threadId: string, delivered: ReadonlySe
 export async function takeQueuedPrompt(
   threadId: string,
   opts: { emit: Emit },
-): Promise<{ prompt: string | null; attachments: ThreadAttachment[] } | null> {
+): Promise<{ prompt: string | null; attachments: ThreadAttachment[]; person: boolean } | null> {
   return withThreadLock(threadId, async () => {
     const latest = readThread(threadId);
     const shifted = latest ? shiftQueuedItem(latest.queue, latest.queueAttachments, latest.queuePerson) : null;
@@ -175,7 +175,11 @@ export async function takeQueuedPrompt(
       ...(wake ? wakeQueueEditPatch(latest, 0) : {}),
     });
     opts.emit({ type: 'queue_changed', threadId, queue: shifted.queue });
-    return { prompt: wake ? (pruned?.text ?? null) : shifted.prompt, attachments: shifted.attachments };
+    return {
+      prompt: wake ? (pruned?.text ?? null) : shifted.prompt,
+      attachments: shifted.attachments,
+      person: Boolean(latest.queuePerson?.[0]),
+    };
   });
 }
 

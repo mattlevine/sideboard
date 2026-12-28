@@ -201,16 +201,22 @@ export function userSendSeen(
   };
 }
 
+/**
+ * A stored user row holds `text`: it is the row, or its last lines, where a
+ * steer joined it onto an open prompt this composer did not send (from the
+ * phone, say). Take `seen` with the same test, at send time.
+ */
+function holdsSentText(message: TranscriptMessage, text: string): boolean {
+  if (message.role !== 'user' || message.origin === 'continue') return false;
+  const stored = message.text ?? '';
+  return stored === text || (Boolean(text) && stored.endsWith(`\n${text}`));
+}
+
 export function unlandedUserTexts<T extends OptimisticUserSend>(
   optimistic: T[],
   messages: TranscriptMessage[],
 ): T[] {
-  const counts = new Map<string, number>();
-  for (const message of messages) {
-    if (message.role !== 'user' || message.origin === 'continue') continue;
-    const text = message.text ?? '';
-    counts.set(text, (counts.get(text) ?? 0) + 1);
-  }
+  const claimed = new Map<string, number>();
   const joinCounts = new Map<string, number>();
   const out: T[] = [];
   for (const item of optimistic) {
@@ -224,9 +230,9 @@ export function unlandedUserTexts<T extends OptimisticUserSend>(
       joinCounts.set(item.text, joins - 1);
       continue;
     }
-    const now = counts.get(item.text) ?? 0;
-    if (now > item.seen) {
-      counts.set(item.text, now - 1);
+    const taken = claimed.get(item.text) ?? 0;
+    if (matchingUserCount(messages, item.text) - taken > item.seen) {
+      claimed.set(item.text, taken + 1);
       continue;
     }
     out.push(item);
@@ -270,14 +276,8 @@ export function pendingSnapshotChanged(prev: PendingSnapshot, next: PendingSnaps
   return false;
 }
 
-function matchingUserCount(messages: TranscriptMessage[], text: string): number {
-  let count = 0;
-  for (const message of messages) {
-    if (message.role === 'user' && message.origin !== 'continue' && message.text === text) {
-      count += 1;
-    }
-  }
-  return count;
+export function matchingUserCount(messages: TranscriptMessage[], text: string): number {
+  return messages.filter((message) => holdsSentText(message, text)).length;
 }
 
 /**
@@ -365,10 +365,7 @@ export function pendingTranscriptTexts(input: {
       const exact = matchingUserCount(input.messages, text);
       return joins > (tracked.seenJoins ?? tracked.seen) || exact > tracked.seen;
     }
-    return (
-      input.messages.some((message) => message.role === 'user' && message.text === text) ||
-      steerJoinLanded(text, input.messages)
-    );
+    return matchingUserCount(input.messages, text) > 0 || steerJoinLanded(text, input.messages);
   };
   const open = openUserText(input.messages);
   // Same text as the bubble already on screen, unless a later copy is still
@@ -439,17 +436,15 @@ export function unlandedFollowUps(
 ): PendingFollowUp[] {
   const queued = new Map<string, number>();
   for (const text of queue) queued.set(text, (queued.get(text) ?? 0) + 1);
-  const landed = new Map<string, number>();
-  for (const message of messages) {
-    if (message.role !== 'user' || message.origin === 'continue') continue;
-    const text = message.text ?? '';
-    landed.set(text, (landed.get(text) ?? 0) + 1);
-  }
+  const claimed = new Map<string, number>();
   const out: PendingFollowUp[] = [];
   for (const item of pending) {
-    const now = landed.get(item.text) ?? 0;
-    if (now > (item.seen ?? 0) || followUpJoinLanded(item, messages)) {
-      if (now > (item.seen ?? 0)) landed.set(item.text, now - 1);
+    const taken = claimed.get(item.text) ?? 0;
+    // The open row already ended with this line when the chip was sent: it is not this send.
+    const before = holdsSentText({ role: 'user', text: item.openText }, item.text) ? 1 : 0;
+    const landed = matchingUserCount(messages, item.text) - taken > Math.max(item.seen ?? 0, before);
+    if (landed || followUpJoinLanded(item, messages)) {
+      if (landed) claimed.set(item.text, taken + 1);
       continue;
     }
     const inQueue = queued.get(item.text) ?? 0;
