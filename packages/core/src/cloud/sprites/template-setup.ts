@@ -69,6 +69,7 @@ test -f /app/dist/service.js && test -f /app/dist/sprites-supervisor.js && test 
 mkdir -p /work "${SPRITE_BOOT_DIR}" && chmod 0755 /work "${SPRITE_BOOT_DIR}"
 printf '%s\\n' 'Defaults:sideboard !use_pty, !lecture, env_reset' 'sideboard ALL=(agent) NOPASSWD: ${AGENT_COMMAND.join(' ')}' > /etc/sudoers.d/sideboard
 chmod 0440 /etc/sudoers.d/sideboard && visudo -cf /etc/sudoers.d/sideboard >/dev/null
+(PATH=/usr/local/bin:/usr/bin:/bin; command -v git >/dev/null) || { echo "git not found" >&2; exit 1; }
 # The rule is used here once, as the workspace host uses it: a template whose agents cannot start fails the deploy, not the first turn.
 printf '%s\\n' '{"argv":["git","--version"],"env":{"PATH":"/usr/local/bin:/usr/bin:/bin"},"cwd":"/"}' | (cd / && setpriv --reuid=sideboard --regid=sideboard --clear-groups -- sudo -n -u agent -- ${AGENT_COMMAND.join(' ')}) >/dev/null || { echo "the workspace host cannot run commands as agent" >&2; exit 1; }
 printf '#!/bin/sh\\nexec /usr/local/bin/node /app/dist/rekey.js "$@"\\n' > /usr/local/bin/sideboard-rekey

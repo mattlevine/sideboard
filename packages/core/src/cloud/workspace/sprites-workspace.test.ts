@@ -413,5 +413,8 @@ describe('the platform policy and the template (§21.3, §21.5)', () => {
     expect(script).toMatch(/installs\/node\/\*\/bin\/node/);
     // It uses the sudo rule once, as the host does, before the template is saved.
     expect(script).toContain(`sudo -n -u agent -- ${AGENT_COMMAND.join(' ')}) >/dev/null || {`);
+    // That run is `git --version`, so a missing git is said as itself first, not as a broken rule.
+    expect(script.indexOf('echo "git not found"')).toBeGreaterThan(0);
+    expect(script.indexOf('echo "git not found"')).toBeLessThan(script.indexOf('cannot run commands as agent'));
   });
 });

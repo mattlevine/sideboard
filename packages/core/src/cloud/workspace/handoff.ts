@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { HANDOFF_MAX_PARTS, type HandoffChat, type HandoffPackage } from '../handoff-wire.js';
 import type { AgentSpawner } from './agent-spawner.js';
+import { cloneNote } from './clone-checkout.js';
 import type { CloudChats } from './cloud-chats.js';
 import type { ApplyAnswer, ApplyJob } from './handoff-apply.js';
 import type { HostToWorkspace, WorkspaceEvent } from './wire.js';
@@ -144,17 +145,6 @@ export class Handoff {
         return { events: [['row', this.deps.row(entry)]] };
       }),
     );
-  }
-}
-
-/** Why the clone failed, from its log on the volume: git's `fatal:` line, else the last one. */
-function cloneNote(storeDir: string): string {
-  try {
-    const lines = readFileSync(join(storeDir, 'setup.log'), 'utf8').trim().split('\n').map((l) => l.replace(/^\S+Z /, ''));
-    const why = lines.filter((l) => l.startsWith('fatal:')).at(-1) ?? lines.at(-1);
-    return why ? `: ${why.slice(0, 250)}` : '';
-  } catch {
-    return '';
   }
 }
 
