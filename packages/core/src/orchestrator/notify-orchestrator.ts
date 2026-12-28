@@ -14,7 +14,7 @@ import {
 
 export { SIDEBOARD_THREAD_ID_ENV };
 
-export type NotifyOrchestratorReason = 'input-required' | 'blocked';
+export type NotifyOrchestratorReason = 'input-required' | 'blocked' | 'report';
 
 export const MAX_NOTIFY_ORCHESTRATOR_MESSAGE_CHARS = 1_500;
 
@@ -73,14 +73,20 @@ export function formatNotifyOrchestratorPrompt(input: {
   message: string;
 }): string {
   const body = clampMessage(input.message) || '(no details)';
-  const state =
-    input.reason === 'input-required'
-      ? 'is input-required (waiting for the user in that chat)'
-      : 'is blocked';
-  const next =
-    input.reason === 'input-required'
-      ? waitingChildNext('Wait for the user in that chat. Do not send_to_chat a check-in.')
-      : 'Help if this is your child; otherwise briefly tell the user. Do not send_to_chat a check-in.';
+  const [state, next] = {
+    'input-required': [
+      'is input-required (waiting for the user in that chat)',
+      waitingChildNext('Wait for the user in that chat. Do not send_to_chat a check-in.'),
+    ],
+    blocked: [
+      'is blocked',
+      'Help if this is your child; otherwise briefly tell the user. Do not send_to_chat a check-in.',
+    ],
+    report: [
+      'sent a report; nothing is marked blocked',
+      'Tell the user what matters from it. Do not send_to_chat a check-in.',
+    ],
+  }[input.reason];
   return [
     `Sideboard: ${childWorktreeLabel(input.child, input.via)} ${state}.`,
     body,

@@ -45,7 +45,7 @@ export type FleetThread = Pick<
   | 'agentBlock'
   | 'dismissedQuestionSignature'
   | 'lastError'
-> & {
+> & Partial<Pick<Thread, 'prUrl' | 'prState'>> & {
   quotaContinuedFromId?: string | null;
   quotaContinuationIds?: string[];
   subOrchestrator?: boolean;

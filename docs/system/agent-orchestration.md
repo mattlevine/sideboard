@@ -41,10 +41,17 @@ Herdr marks `blocked` only when an agent is waiting on a person (approval, quest
 |--------|------|
 | `ask_user` | an unanswered question is in the turn (includes AskUserQuestion; not only when it was the last tool) |
 | `plan` | Plan mode and the turn called `present_plan` or ExitPlanMode |
-| `reported` | the agent called `notify_orchestrator` (blocked) — coordinator attention via `blockedReason` / roster; not human Needs you or the worktree left-sidebar ask mark |
+| `reported` | the agent called `notify_orchestrator` with `reason: blocked` — coordinator attention via `blockedReason` / roster; not human Needs you or the worktree left-sidebar ask mark |
 | `permission` | the agent is waiting on a tool permission |
 
-`Thread.agentBlock.reason` is the short why. The sidebar, board, and phone desktop list highlight an `ask_user` only while that question is on screen in the agent (not the mid-turn stamp, and not after the user skips or answers). A later tool in the same turn does not take the picker down — `ask_user` returns immediately, so the model often keeps going before the person can answer. Person blocks (`ask_user`, `plan`, `permission`, `decision`) last until the next user message starts a turn (or the ask is answered/skipped). A `reported` notify wakes the parent orchestrator and sets `blockedReason` for coordinator APIs / the Agents roster, but does **not** join human **Needs you** or the worktree left-sidebar ask mark — that path is a request to the coordinator, not to the user. The phone list shows **Needs you** for person blocks, and the workspace mark turns amber when nothing in that workspace is still running. `wait_for_turn` / `get_turn_result` / `list_chats` / `get_chat` / `list_board` include `blockedReason`. Process `status` stays `idle` or `running` — blocked is attention, not liveness.
+`Thread.agentBlock.reason` is the short why. The sidebar, board, and phone desktop list highlight an `ask_user` only while that question is on screen in the agent (not the mid-turn stamp, and not after the user skips or answers). A later tool in the same turn does not take the picker down — `ask_user` returns immediately, so the model often keeps going before the person can answer. Person blocks (`ask_user`, `plan`, `permission`, `decision`) last until the next user message starts a turn (or the ask is answered/skipped). A `blocked` notify wakes the parent orchestrator and sets `blockedReason` for coordinator APIs / the Agents roster, but does **not** join human **Needs you** or the worktree left-sidebar ask mark — that path is a request to the coordinator, not to the user. The phone list shows **Needs you** for person blocks, and the workspace mark turns amber when nothing in that workspace is still running. `wait_for_turn` / `get_turn_result` / `list_chats` / `get_chat` / `list_board` include `blockedReason`. Process `status` stays `idle` or `running` — blocked is attention, not liveness.
+
+**Blocked means something is still waiting** (decided 2026-12-28). The lead answers "what's going on?" from `list_org`, `list_chats` and `wait_for_turn`, and a finished report used to read as blocked until someone sent that worker another message.
+
+- **A report is not a block.** `notify_orchestrator` with no `reason`, or `done`, wakes the parent and marks nothing. `done` also takes back that chat's own earlier `blocked` report; a report with no reason leaves it.
+- **A settled report expires.** Once the chat's pull request merged or closed, a `reported` block that was never declared `blocked` (stamped before this rule, when every report was) no longer counts (`unsettledAgentBlock`, `board/agent-block-view.ts`). Board cards and the roster read the same value.
+- **Still blocked:** an unanswered question (`ask_user` or `input-required`), plan approval, a permission prompt, a decision, an errored chat, and a declared `blocked` report, on a merged pull request too. A declared report stays until the next message to that chat, or a `done` report, even if the merge is what resolved it.
+- **Cloud chats are unchanged.** A cloud worker's note marks nothing, so it never reads as blocked in the fleet, but a note with no reason still tells its Lead it "is blocked" ([self-hosted-cloud.md](self-hosted-cloud.md) §26.1).
 
 A2A also has `rejected` and `auth-required`. No Sideboard source yet — do not invent them.
 
@@ -100,7 +107,7 @@ Worktree MCP `notify_orchestrator` wakes the parent Global chat so the coordinat
 | Trigger | reason |
 |---------|--------|
 | Child calls `ask_user` | `input-required` (automatic; questions only, not options) |
-| Child calls `notify_orchestrator` | `blocked` (default) or `input-required` |
+| Child calls `notify_orchestrator` | a report (no reason, or `done`), `blocked`, or `input-required` |
 | Child stop/error/broken | existing halt notice — not this tool |
 | Child turn completed, failed, or stopped | coalesced turn-end wake (Staying in sync, below) — not this tool |
 
@@ -141,7 +148,7 @@ Why this shape, from Orca (stablyai/orca at `dc7e472`): orchestration mail is qu
 
 Worktree MCP `list_peers` / `send_to_peer` (≤3 terse tools). `list_peers` returns sibling chats on the same checkout (`fork_chat` / Review tab) and other worktree agents on the same orchestration plan — ids, titles, status, agent, scope, and `sideboard://chat` links, without transcripts. `send_to_peer` steers an information-only prompt onto one peer (`followUp: 'steer'`; never a merge). A queued note waits for the peer's turn to end, and a peer in a long wait (PR merge, CI watch, `wait_for_job` loop) never ends it, so the note was never read. Sideboard cannot hand a note to an agent mid-turn, so stopping the turn and resuming with the note is the only delivery. Steer keeps the peer's queue, and notes sent before the peer replies join into one prompt. The note tells the peer to continue the interrupted work (restarting any wait) and not to answer with `send_to_peer` unless the sender needs a reply, so peers do not ping-pong. Use only when that sibling actually needs the note — not automatic on every merge.
 
-`notify_orchestrator` (either reason) does not steer the coordinator: a coordinator in a long `wait_for_turn` loop on another child gets it in that wait's `events` (Coalesced wakes, above), and one doing other work reads it after the turn. `send_to_chat` keeps `join` (force_stop steers and clears the queue) because the coordinator polls its own child with `wait_for_turn`. `ask_git` follows Settings → Follow-up (default steer); child-halt notices, listener, and GitHub-edge wakes queue.
+`notify_orchestrator` (any reason) does not steer the coordinator: a coordinator in a long `wait_for_turn` loop on another child gets it in that wait's `events` (Coalesced wakes, above), and one doing other work reads it after the turn. `send_to_chat` keeps `join` (force_stop steers and clears the queue) because the coordinator polls its own child with `wait_for_turn`. `ask_git` follows Settings → Follow-up (default steer); child-halt notices, listener, and GitHub-edge wakes queue.
 
 Helpers: `packages/core/src/mcp/peer-tools.ts`.
 

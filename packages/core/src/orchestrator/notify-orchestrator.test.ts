@@ -24,6 +24,8 @@ import {
   SIDEBOARD_THREAD_ID_ENV,
   waitingChildNext,
 } from './notify-orchestrator.js';
+import { stampNotifyBlock } from './agent-block.js';
+import { buildFleet } from './fleet.js';
 import { updateDefaultsSettings } from '../store/app-settings.js';
 
 describe('notify_orchestrator', () => {
@@ -88,6 +90,44 @@ describe('notify_orchestrator', () => {
     expect(sends[0]!.prompt).toContain('Waiting on VPN.');
     expect(sends[0]!.prompt).toContain('not a user command');
     expect(expandCanonicalGitRequest(sends[0]!.prompt)).toBe(sends[0]!.prompt);
+  });
+
+  it('a finished report wakes the parent and marks nothing blocked', async () => {
+    const { parent, child } = orchParent();
+    const urgency = () => buildFleet([readThread(parent.id)!, readThread(child.id)!])[0]!.rollup;
+    for (const reason of [undefined, 'done'] as const) {
+      const sends: Array<{ prompt: string; opts: { wake?: unknown[] } }> = [];
+      const sent = stampNotifyBlock(child.id, reason, 'PR #1 merged.');
+      expect(sent).toBe('report');
+      expect(readThread(child.id)!.agentBlock ?? null).toBeNull();
+      expect(urgency()).toMatchObject({ blocked: 0, idle: 1 });
+      const result = await notifyOrchestrator({
+        child,
+        reason: sent,
+        message: 'PR #1 merged.',
+        send: async (_id, prompt, opts) => {
+          sends.push({ prompt, opts });
+        },
+      });
+      expect(result).toEqual({ ok: true, parentThreadId: parent.id });
+      expect(sends[0]!.opts).toMatchObject({ wake: [{ childId: child.id, kind: 'report' }] });
+      expect(sends[0]!.prompt).toContain('sent a report; nothing is marked blocked');
+      expect(sends[0]!.prompt).not.toContain('is blocked');
+    }
+  });
+
+  it('only a done report takes back the blocked one, and never a question', () => {
+    const { child } = orchParent();
+    const source = () => readThread(child.id)!.agentBlock?.source ?? null;
+    stampNotifyBlock(child.id, 'blocked', 'Waiting on VPN.');
+    expect(readThread(child.id)!.agentBlock).toMatchObject({ source: 'reported', explicit: true });
+    stampNotifyBlock(child.id, undefined, 'Also: docs are stale.');
+    expect(source()).toBe('reported');
+    stampNotifyBlock(child.id, 'done', 'VPN is back; finished.');
+    expect(source()).toBeNull();
+    stampNotifyBlock(child.id, 'input-required', 'Which base branch?');
+    stampNotifyBlock(child.id, 'done', 'Finished the rest.');
+    expect(source()).toBe('ask_user');
   });
 
   it('dedupes input-required so ask_user plus an explicit call do not double-wake', async () => {

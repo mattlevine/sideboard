@@ -1,11 +1,12 @@
 import { askBlockStillWaiting } from '../plan/ask-user.js';
 import type { AgentBlock, AgentBlockSource } from '../types/agent-block.js';
 import type { Thread } from '../types/thread.js';
+import { isClosedPrState, isMergedPrState } from './pr-state.js';
 
 type AgentBlockThread = Pick<
   Thread,
   'status' | 'agentBlock' | 'dismissedQuestionSignature'
-> & {
+> & Partial<Pick<Thread, 'prUrl' | 'prState'>> & {
   messages?: Array<{ role: string; ts?: string; origin?: string }>;
 };
 
@@ -44,6 +45,22 @@ export function isDismissedAskUserBlock(
 }
 
 /**
+ * The stored block, minus a report its pull request settled: once the PR merged
+ * or closed, a reported block that was never declared `blocked` (one stamped
+ * when every report was) waits on nothing. Whatever names a block to an
+ * orchestrator reads this, not `agentBlock`.
+ */
+export function unsettledAgentBlock(
+  thread: Partial<Pick<Thread, 'agentBlock' | 'prUrl' | 'prState'>>,
+): AgentBlock | null {
+  const block = thread.agentBlock ?? null;
+  if (block?.source !== 'reported' || block.explicit) return block;
+  const ended =
+    isMergedPrState(thread.prUrl, thread.prState) || isClosedPrState(thread.prUrl, thread.prState);
+  return ended ? null : block;
+}
+
+/**
  * Blocked highlight. Errors and archived chats keep their own status.
  * An ask_user stamp lands when the tool is called — before the picker is on
  * screen — so hide it while the turn is in flight unless `onScreen` (the
@@ -58,7 +75,7 @@ export function visibleAgentBlock(thread: AgentBlockThread): AgentBlock | null {
   ) {
     return null;
   }
-  const block = thread.agentBlock;
+  const block = unsettledAgentBlock(thread);
   if (!block?.reason?.trim()) return null;
   if (isDismissedAskUserBlock(block, thread.dismissedQuestionSignature)) return null;
   if (block.source === 'ask_user') {

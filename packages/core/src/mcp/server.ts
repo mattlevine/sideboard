@@ -717,10 +717,10 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
           .max(1500)
           .describe('What it should know'),
         reason: z
-          .enum(['input-required', 'blocked'])
+          .enum(['input-required', 'blocked', 'done'])
           .optional()
           .describe(
-            'blocked (default): you need the orchestrator, not the person. input-required: you wait on the user here.',
+            'blocked: you need the orchestrator, not the person. input-required: you wait on the user here. Omit, or done: a report, marks nothing blocked.',
           ),
       },
       async ({ message, reason }) => {
@@ -741,7 +741,7 @@ export async function createSideboardMcpServer(opts: { profile?: 'external' } = 
           return mcpJson({
             ok: true,
             parentThreadId: result.parentThreadId,
-            reason: reason ?? 'blocked',
+            reason: reason ?? 'report',
             ...(result.deduped ? { deduped: true } : {}),
           });
         } catch (err) {
