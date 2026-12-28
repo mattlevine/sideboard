@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatRemoteTag } from '../git/remote-forge.js';
 import { resolveGithubRepoSlug, resolveOriginRemote } from '../git/worktree.js';
@@ -248,13 +248,6 @@ function safeLeadTurnBlock(thread: { id: string; sessionId?: string | null }): s
   }
 }
 
-/**
- * Write the fleet playbook to AGENTS.md in the global synthetic cwd. CLAUDE.md
- * is `@AGENTS.md` so Claude imports that file and Cursor does not load a
- * second copy (it always reads both filenames).
- * When `orchestratorThreadId` is set, embed that uuid so Codex/Claude resume
- * cannot invent a stale parentChatId.
- */
 /** The playbook for this Mac: today's waiting-child line, or the answer_ask one while the Settings switch is on. */
 export function coordinatorToolPlaybook(answersAsks: boolean): string {
   return answersAsks
@@ -270,9 +263,16 @@ function safeAnswersAsks(): boolean {
   }
 }
 
-export function ensureGlobalCoordinatorCwd(opts?: {
-  orchestratorThreadId?: string | null;
-}): string {
+/**
+ * Write the fleet playbook to AGENTS.md in the global synthetic cwd. CLAUDE.md
+ * is `@AGENTS.md` so Claude imports that file and Cursor does not load a
+ * second copy (it always reads both filenames).
+ *
+ * Every Global chat runs in this one directory, so nothing here may be about a
+ * single chat: another chat would read it as its own. A chat's id reaches it
+ * through {@link coordinatorTurnReminder} and the injected MCP env.
+ */
+export function ensureGlobalCoordinatorCwd(): string {
   const dir = globalAgentCwd();
   try {
     mkdirSync(dir, { recursive: true });
@@ -281,34 +281,10 @@ export function ensureGlobalCoordinatorCwd(opts?: {
     return dir;
   }
   const reposDir = sideboardReposDir();
-  // Reconcile / createGlobalChat call this without an id — preserve any id
-  // already written for the active orch so Codex resume keeps seeing it.
-  // Case-insensitive so a file written by an older build ("YOUR …") still matches.
-  let orchId = opts?.orchestratorThreadId?.trim() || '';
-  if (!orchId) {
-    try {
-      const existing = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
-      const m = existing.match(
-        /YOUR orchestration chat id is `([0-9a-f-]{36})`/i,
-      );
-      if (m?.[1]) orchId = m[1];
-    } catch {
-      // no prior file
-    }
-  }
-  const parentBlock = orchId
-    ? [
-        '',
-        `## This chat's id`,
-        '',
-        `Your orchestration chat id is \`${orchId}\`. Pass parentChatId="${orchId}" on create_workspace, or omit it.`,
-      ]
-    : [];
   const body = [
     '# Sideboard Orchestration',
     '',
     'You are a Sideboard orchestrator that oversees worktree agents. This is a synthetic, empty cwd, not a git worktree, which is normal.',
-    ...parentBlock,
     '',
     coordinatorToolPlaybook(safeAnswersAsks()),
     '',
