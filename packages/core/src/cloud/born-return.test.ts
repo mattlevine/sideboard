@@ -7,9 +7,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../store/thread-store.js';
-import { CLOUD_HEADING_PREFIX } from '../threads/injected-notices.js';
+import { CLOUD_HEADING_PREFIX, pendingInjectedNotices } from '../threads/injected-notices.js';
 import { bornReturns, releaseBornChats } from './born-return.js';
-import { createCloudWorkspace, resumeSession, workspaceOp, type CloudWorkspaceSpec } from './client/client-flows.js';
+import { createCloudWorkspace, resumeSession, stopCloudTurn, workspaceOp, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { newOpId } from './client/client-outbox.js';
 import { cloudLink, linkCloudChat } from './cloud-led.js';
 import { localAdoptDeps, type AdoptDeps } from './cloud-led-adopt.js';
@@ -37,6 +37,9 @@ import { DirectSpawner } from './workspace/workspace-host.js';
 
 vi.mock('../detect/detect.js', async (actual) => ({ ...(await actual<typeof import('../detect/detect.js')>()), requireAgent: vi.fn(async () => ({ kind: 'claude', installed: true, authenticated: true })) }));
 
+// The stand-in cloud shares this process, so the stop it makes of its chats at the end of a return would find the
+// Mac's links and mark what the Mac sent as stopped. A workspace machine has none, and no test here stops on the Mac.
+vi.mock('./cloud-led.js', async (actual) => ({ ...(await actual<typeof import('./cloud-led.js')>()), stopInCloud: vi.fn() }));
 // The real one, so a test can stop a return part-way through.
 vi.mock('./lead/handback-chats.js', async (actual) => {
   const real = await actual<typeof import('./lead/handback-chats.js')>();
@@ -50,13 +53,18 @@ const program = (name: string) => [process.execPath, '--import', tsx, fileURLToP
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
-/** The cloud's agent: commits, leaves a change and new files, keeps its session and answers. */
-const AGENT = `
+/**
+ * The cloud's agent: commits, leaves a change and new files, keeps its session and answers. A file in `marks`
+ * makes it hang (`hang`), or commit on a branch of its own (`branch`).
+ */
+const agent = (marks: string) => `
 const fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
 const say = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
 const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args]);
 say({ type: 'system', subtype: 'init', session_id: '${SESSION}' });
+if (fs.existsSync(${JSON.stringify(join(marks, 'hang'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
 if (!fs.existsSync('committed-there.txt')) {
+  if (fs.existsSync(${JSON.stringify(join(marks, 'branch'))})) git('checkout', '-q', '-b', 'agent/idea');
   fs.writeFileSync('committed-there.txt', 'by the cloud\\n');
   git('add', 'committed-there.txt');
   git('commit', '-q', '-m', 'cloud work');
@@ -74,10 +82,10 @@ say({ type: 'result', subtype: 'success', result: 'Done in the cloud.', session_
 const spec = (extra: Partial<CloudWorkspaceSpec> = {}): CloudWorkspaceSpec => ({ project: 'app', repo: 'owner/repo', branch: 'main', title: 'Build it', harness: 'claude', askedBy: 'person', ...extra });
 
 /** Real git and export programs; only `claude` itself is stood in. */
-function claudeStandIn(): AgentSpawner {
+function claudeStandIn(marks: string): AgentSpawner {
   const real = new DirectSpawner();
   return {
-    spawn: (spec) => real.spawn(basename(spec.argv[0]!) === 'claude' ? { ...spec, argv: [process.execPath, '-e', AGENT] } : spec),
+    spawn: (spec) => real.spawn(basename(spec.argv[0]!) === 'claude' ? { ...spec, argv: [process.execPath, '-e', agent(marks)] } : spec),
     killAll: () => real.killAll(),
   };
 }
@@ -133,7 +141,7 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
       gitBase: `file://${join(root, 'hub')}/`,
       handoffArgv: program('handoff-apply-main'),
       handbackArgv: program('handback-export-main'),
-      spawner: claudeStandIn(),
+      spawner: claudeStandIn(root),
       limits: { maxRunning: 8, maxCreatesPerHour: 20 },
     });
     closers.push(() => pool.close());
@@ -243,6 +251,8 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     const said = thread.messages.map((msg) => msg.text);
     expect(said[0]!.startsWith(CLOUD_HEADING_PREFIX)).toBe(true);
     expect(said.filter((text) => text === 'build it')).toHaveLength(1);
+    // Nothing of a returned workspace chat is put into its next turn: the cloud's heading is shown, told to no turn.
+    expect(pendingInjectedNotices([...thread.messages, { role: 'user', text: 'go on' }])).toEqual([]);
     expect(said.filter((text) => text.includes('Done in the cloud.'))).toHaveLength(1);
     expect(listThreads().filter((other) => other.worktreePath === checkout)).toHaveLength(1);
     expect(m.released).toHaveBeenCalled();
@@ -300,8 +310,92 @@ describe('work created in the cloud while the Mac was away', { timeout: 180_000 
     expect(readThread(thread.id)!.queue).toEqual(['one more']);
   });
 
+  /**
+   * A message from the phone into a chat the workspace has. Not for one this Mac has linked: the stand-in cloud
+   * shares this process, so it would read the Mac's link and send it on rather than run it.
+   */
+  async function sendThere(t: Setup, workspaceId: string, chatId: string, text: string) {
+    expect((await workspaceOp(t.phone, workspaceId, 'send', { chatId, text, askedBy: 'person' }, { opId: newOpId() })).view).toBe('applied');
+  }
+  const turnThere = (t: Setup, workspaceId: string, chatId: string) => t.pool.hostFor(workspaceId)!.store.chat(chatId)!.turns.at(-1)!;
+
+  /** The Mac's own record of a message it sent into a cloud-run chat, as it stands until the transcript shows it. */
+  function sentFromHere(chatId: string, text: string, state: 'sending' | 'sent') {
+    const link = cloudLink(chatId)!;
+    const { messages } = readThread(chatId)!;
+    const at = messages.findIndex((m) => m.text === text);
+    const ts = at < 0 ? new Date().toISOString() : messages[at]!.ts;
+    if (at < 0) updateThread(chatId, { messages: [...messages, { role: 'user', text, ts }] });
+    linkCloudChat(chatId, { ...link, outgoing: [...(link.outgoing ?? []), { opId: newOpId(), text, ts, askedBy: 'person', state, after: at < 0 ? messages.length : at }] });
+  }
+
   const local = (chatId: string) => readThread(chatId) !== null && cloudLink(chatId) === null;
   const said = (chatId: string) => readThread(chatId)!.messages.map((msg) => msg.text);
+
+  it('does not queue again a message the cloud ran before its receipt came back', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    await sendThere(t, workspaceId, chatId, 'one more');
+    await eventually(() => t.pool.hostFor(workspaceId)!.store.chat(chatId)!.turns.length === 2 && turnThere(t, workspaceId, chatId).state === 'done', 'the second turn');
+
+    // The Mac's own record of it: sent from here, and the cloud's receipt not back yet.
+    const m = macBack(t, t.adopt, { before: async () => sentFromHere(chatId, 'one more', 'sending') });
+    await eventually(async () => (await m.pass(), m.offered.length > 0), 'the return');
+    await m.settled();
+    expect(cloudLink(chatId)).toBeNull();
+    expect(readThread(chatId)).toMatchObject({ queue: [], status: 'idle' });
+    expect(said(chatId).filter((text) => text === 'one more')).toHaveLength(1);
+  });
+
+  it('keeps a stopped chat stopped, so what was queued behind waits for the next send', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    writeFileSync(join(root, 'hang'), '');
+    await sendThere(t, workspaceId, chatId, 'take your time');
+    await eventually(() => turnThere(t, workspaceId, chatId).state === 'running', 'the turn that hangs');
+    await sendThere(t, workspaceId, chatId, 'and then this');
+    await stopCloudTurn(t.phone, workspaceId, chatId, turnThere(t, workspaceId, chatId).turnId);
+    await eventually(() => turnThere(t, workspaceId, chatId).state === 'stopped', 'the stop');
+    rmSync(join(root, 'hang'));
+
+    // The queued one is this Mac's own send too: taken there, not run.
+    const m = macBack(t, t.adopt, { before: async () => sentFromHere(chatId, 'and then this', 'sent') });
+    await eventually(async () => (await m.pass(), m.offered.length > 0), 'the return');
+    await m.settled();
+    expect(cloudLink(chatId)).toBeNull();
+    expect(readThread(chatId)).toMatchObject({ status: 'stopped', queue: ['and then this'], stop: { kind: 'stop' } });
+    expect(said(chatId)).not.toContain('and then this');
+  });
+
+  it('leaves a tab archived on the Mac archived when its history comes back', async () => {
+    const t = await setup();
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    const idle = macBack(t, t.adopt, { wait: true });
+    await eventually(async () => (await idle.pass(), cloudLink(chatId) !== null), 'the first chat');
+    const second = await addChat(t, workspaceId, 'and this');
+    await eventually(async () => (await idle.pass(), cloudLink(second) !== null), 'the second chat');
+    updateThread(second, { status: 'archived' });
+
+    const m = macBack(t);
+    await eventually(async () => (await m.pass(), local(chatId) && cloudLink(second) === null), 'the return');
+    expect(readThread(second)!.status).toBe('archived');
+    expect(said(second)).toContain('and this');
+  });
+
+  it('names the branch the cloud’s agent made on every tab of the checkout', async () => {
+    const t = await setup();
+    writeFileSync(join(root, 'branch'), '');
+    lidShut(t);
+    const { chatId, workspaceId } = await createFrom(t);
+    const second = await addChat(t, workspaceId, 'and this');
+    const m = macBack(t);
+    await eventually(async () => (await m.pass(), local(chatId) && local(second)), 'the return');
+    expect(git(readThread(chatId)!.worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('agent/idea');
+    expect([chatId, second].map((id) => readThread(id)!.branchName)).toEqual(['agent/idea', 'agent/idea']);
+  });
 
   it('takes on a chat added after the first was, and brings both back', async () => {
     const t = await setup();

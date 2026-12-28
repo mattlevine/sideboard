@@ -264,6 +264,15 @@ export function phoneCloudOrchestration(input: {
 }
 
 /**
+ * Whether the sheet on a chat that moved to the Mac gives way to the Mac's live
+ * view. Only the Mac this cloud host copies has that chat, not another one the
+ * phone is connected to; and never over something typed and not yet sent.
+ */
+export function phoneHandsOver(shown: PhoneChatRef, live: LiveList<ListProject> | null, host: string, rows: MirrorRow[], typed: { draft: string; busy: boolean }): boolean {
+  return shown.kind === 'mac' && shown.moved === true && live !== null && !typed.busy && !typed.draft.trim() && isMirrorSource(live, host, rows);
+}
+
+/**
  * A chat is read and written on the side that leads it (F11), so one already on
  * screen follows the lead. Until the cloud's workspace lists the chat, a
  * message for it still waits for the Mac.

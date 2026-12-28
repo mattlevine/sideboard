@@ -11,6 +11,7 @@ import { cloudLinks, unlinkCloudChat, type CloudLink } from './cloud-led.js';
 import { buildCloudWorktree } from './cloud-led-worktree.js';
 import type { ClonedAt, HandoffChat } from './handoff-wire.js';
 import { chatsIn } from './lead/eligibility.js';
+import type { ReturnedQueue } from './lead/handback-chats.js';
 import type { HandbackJob } from './lead/mac-handback.js';
 import type { CloudRow } from './workspace-rows.js';
 
@@ -116,18 +117,19 @@ export function mirrorIdFor(path: string): string | undefined {
 const HEADING = `${CLOUD_HEADING_PREFIX}. This chat was started in your cloud while this Mac was away. What follows ran there; from here on it runs on this Mac.`;
 
 /** The text is in the chat already; what did not reach the cloud is said, or queued here. */
-function localize(threadId: string, link: CloudLink): void {
+function localize(threadId: string, link: CloudLink, there: string[]): void {
   const thread = readThread(threadId);
   if (!thread) return;
   const dropped = new Set([...(link.drop ?? []), ...(link.stop?.cancel ?? [])]);
-  const late = (link.outgoing ?? []).filter((e) => (e.state === 'waiting' || e.state === 'sending') && !dropped.has(e.opId));
+  // Not run: not yet delivered, or taken into the queue there (`there`), which comes back with the chat.
+  const late = (link.outgoing ?? []).filter((e) => !dropped.has(e.opId) && (e.state === 'waiting' || e.state === 'sending' || (e.state === 'sent' && !e.answer && there.includes(e.text))));
   const queuedAt = new Set(late.map((e) => e.ts));
   let messages: ThreadMessage[] = thread.messages.filter((m) => !(m.role === 'user' && queuedAt.has(m.ts)));
   if (messages[0] && !messages[0].text.startsWith(CLOUD_HEADING_PREFIX)) messages = [{ role: 'agent', text: HEADING, ts: messages[0].ts }, ...messages];
   const lost = (link.outgoing ?? []).filter((e) => e.state === 'failed').map((e) => e.text);
   const note = `${CLOUD_HEADING_PREFIX}: not delivered, so it has not run. Send it again if you still want it:\n\n${lost.join('\n\n')}`;
   if (lost.length && !messages.some((m) => m.text === note)) messages.push({ role: 'agent', text: note, ts: new Date().toISOString() });
-  const add = late.filter((e) => !thread.queue.includes(e.text));
+  const add = late.filter((e) => !thread.queue.includes(e.text) && !there.includes(e.text));
   const flags = alignQueuePerson(thread.queue.length, thread.queuePerson);
   updateThread(threadId, {
     messages,
@@ -143,11 +145,11 @@ function localize(threadId: string, link: CloudLink): void {
 }
 
 /** Its work is on this Mac and the cloud has given it up: its chats are this Mac's from here on. */
-export function releaseBornChats(workspaceId: string): void {
+export function releaseBornChats(workspaceId: string, queued: ReturnedQueue[] = []): void {
   for (const [threadId, link] of Object.entries(cloudLinks())) {
     if (link.workspaceId !== workspaceId) continue;
     // The text first: a crash between the two does this again, and adds nothing twice.
-    localize(threadId, link);
+    localize(threadId, link, queued.find((q) => q.chatId === threadId)?.texts ?? []);
     unlinkCloudChat(threadId);
   }
 }

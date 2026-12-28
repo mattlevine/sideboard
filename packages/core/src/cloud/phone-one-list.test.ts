@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
-import { isMirrorSource, listedChatIds, mergePhoneList, phoneCloudOrchestration, phoneHostOffline, phoneLeadRef, phoneLiveFrom, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
+import { isMirrorSource, listedChatIds, mergePhoneList, phoneCloudOrchestration, phoneHandsOver, phoneHostOffline, phoneLeadRef, phoneLiveFrom, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
 import { phoneCloudPlaces, phoneCloudWorkspaces } from '../../../../apps/mobile/phone-cloud-view.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { listPhoneSidebar } from '../remote/phone-chats.js';
@@ -394,6 +394,26 @@ describe('F11: an open chat follows the lead', () => {
     expect(merged.flatMap((p) => p.worktrees.map((w) => w.id))).toEqual(['ws_3']);
     const open = { kind: 'cloud', workspaceId: 'ws_1', chatId: 'c1', title: 'One' } as const;
     expect(phoneLeadRef(open, { mirror: { rows: [] }, workspaces, places })).toEqual({ kind: 'mac', chatId: 'c1', title: 'One', moved: true });
+  });
+});
+
+describe('a chat open on a cloud copy moves to its Mac', () => {
+  const moved = { kind: 'mac', chatId: 'c1', title: 'One', moved: true } as const;
+  const live = (cloudHost: string | null, chatId = 'other') => ({ cloudHost, mac: 'Studio', projects: [{ name: 'app', path: '/app', worktrees: [{ label: 'main', chats: [{ id: chatId, title: 'x', status: 'idle', preview: '', updatedAt: '' }] }] }] });
+  const nothing = { draft: '  ', busy: false };
+
+  it('to the live chat of the Mac this cloud host copies, not of another the phone is on', () => {
+    expect(phoneHandsOver(moved, live('h'), 'h', [], nothing)).toBe(true);
+    // An older Mac does not name its cloud host: it is the one whose chats the copy has.
+    expect(phoneHandsOver(moved, live(null, 'c9'), 'h', [{ chats: [{ chatId: 'c9' }] } as unknown as MirrorRow], nothing)).toBe(true);
+    expect(phoneHandsOver(moved, live('another'), 'h', [], nothing)).toBe(false);
+    expect(phoneHandsOver(moved, null, 'h', [], nothing)).toBe(false);
+    expect(phoneHandsOver({ kind: 'mac', chatId: 'c1', title: 'One' }, live('h'), 'h', [], nothing)).toBe(false);
+  });
+
+  it('only once nothing typed there is left unsent or on its way', () => {
+    expect(phoneHandsOver(moved, live('h'), 'h', [], { draft: 'half a sentence', busy: false })).toBe(false);
+    expect(phoneHandsOver(moved, live('h'), 'h', [], { draft: '', busy: true })).toBe(false);
   });
 });
 
