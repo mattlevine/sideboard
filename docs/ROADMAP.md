@@ -6,7 +6,7 @@ Inputs: the code as it is today, 30 days of this Mac's chat history (`sideboard 
 
 Revised 2026-12-14 against Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (2026-12-08): give agents the goal, the reason, and what done looks like; remove structure the model no longer needs; keep what enforces a boundary or what measurement shows helps.
 
-Updated 2026-12-27 with what shipped on main through #753.
+Updated 2026-12-28 with what merged on main through #781, and which of it v0.1.401 releases.
 
 ## What Sideboard should be
 
@@ -14,7 +14,7 @@ Sideboard is where a developer runs a fleet of coding agents — any agent, on a
 
 Seven parts:
 
-1. **A lead agent you talk to.** One standing agent per person that takes requests from anywhere, triages what comes in, plans, follows up, remembers, and reports. It does small work itself and delegates when that is worth it, splitting work by the context each part needs. Sub-orchestrators are one option, not the way work is divided. It works while you sleep.
+1. **A lead agent you talk to.** One standing agent per person that takes requests from anywhere, triages what comes in, plans, follows up, remembers, and reports. It manages rather than does the work: a single change goes to a workspace and a multi-step workstream to a sub-orchestrator, each with a goal, why and done-when. It works while you sleep.
 2. **Any agent, the best agent.** Claude Code, Codex, OpenCode, Grok Build, Copilot, Antigravity, and whatever ships next. Sideboard measures which one does which kind of task best for this person, routes to it, and switches when one hits a limit or fails.
 3. **Runs anywhere, always on.** This Mac, a Mac mini, a Linux box, or Sideboard Cloud: agents Sideboard runs on its own machines and bills for, like any SaaS. Closing the laptop does not stop anything. Every screen is a client of the same fleet.
 4. **Proof, not trust.** Every change arrives with evidence: tests run, before and after images or a recording of the running app, and a check against the change's Done-when. A second agent reviews only where the data shows it catches misses. A person decides from evidence, on any screen.
@@ -26,11 +26,13 @@ It keeps getting better on its own: a replay suite measures every prompt and ski
 
 ## Where it is today
 
+**Released:** v0.1.401 (2026-12-27) is the latest Mac release. Of what merged after #753, it holds #751, #755, #756, #758–#763 and #765. **Merged, not released:** #764 and #767–#781. The release tag does not build the iOS app, so a phone change also needs an iOS build. An existing cloud host takes new code through `sideboard cloud upgrade` (#773), which is not released either.
+
 | Part | Today | Best in class elsewhere |
 |-|-|-|
-| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs (held while no Mac is online, #671), Brief me on demand, guided setup; it answers its workers' plain questions and hears the Done-when verdict on the workspaces it owns (#677); no email, and it does not act on reviews yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
+| 1. Lead agent | The lead is home: role, memory with Undo, phone and own Slack DMs (held while no Mac is online, #671), Brief me on demand, guided setup; it answers its workers' plain questions and hears the Done-when verdict on the workspaces it owns (#677); it manages rather than works, sending single changes to workspaces and workstreams to sub-orchestrators (#756); no email, and it does not act on reviews yet | Claude Duet (proactive), Orca Bots (role, memory, triggers) |
 | 2. Any agent | Seven harnesses (Gemini CLI removed, #695); Brightsy chats edit files, run commands and use Sideboard's tools (#696); quota failover by account or agent; cost per turn recorded; every turn starts with time elapsed and spend, and what is left under a plan cap when one is set (#673); agent CLI versions in Settings, and Claude Code updates itself when idle (#667); no routing | Orca (27 harnesses, mid-chat switch), Emdash (34) |
-| 3. Anywhere | This Mac, kept awake by a connected phone. The relay holds Slack messages while no Mac is online (#671; not yet tried on the production relay with a sleeping Mac). A self-hosted cloud preview, shown to everyone (#687; Settings → Cloud says how to set it up): `sideboard cloud` deploys a cloud host and workspaces on Fly Sprites in the person's own Fly account. Those workspaces run Claude on the person's Claude plan sign-in or Codex on their ChatGPT sign-in, with the web open (#694, #701, #736, #737). With the Mac off, the phone shows one list of them and the Mac's copied chats, reads, sends and answers, starts a new cloud chat, and stops a cloud turn; what it sends a Mac chat waits for the Mac, and the cloud takes over a silent Mac's running work (#709, #712, #714, #715, #739, #743, #744) | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
+| 3. Anywhere | This Mac, kept awake by a connected phone. The relay holds Slack messages while no Mac is online (#671; not yet tried on the production relay with a sleeping Mac). A self-hosted cloud preview, shown to everyone (#687; Settings → Cloud says how to set it up): `sideboard cloud` deploys a cloud host and workspaces on Fly Sprites in the person's own Fly account. Those workspaces run Claude on the person's Claude plan sign-in or Codex on their ChatGPT sign-in, with the web open (#694, #701, #736, #737). With the Mac off, the phone shows one list of them and the Mac's copied chats, reads, sends and answers, starts a new cloud chat, and stops a cloud turn; what it sends a Mac chat waits for the Mac, and the cloud takes over a silent Mac's running work (#709, #712, #714, #715, #739, #743, #744). Merged, not released: one New workspace and New orchestration with the Mac on or off (#772, #777), work started while the Mac is off moves to the Mac when it is back (#779, #781), and `sideboard cloud upgrade` (#773) | T3 Code linked environments, Orca SSH / VPS / WSL, Codex / Claude / Conductor clouds |
 | 4. Proof | Before/after window capture on UI slices, a different harness reviews by default, pairs in the desktop Proof tab, on the phone with Approve and Send back, and on the draft PR (#543, #548, #559, #570). A briefed PR gets one completion check against its Done-when, with the verdict on the Proof tab and phone; one left to the person is on Needs you (#666, #672), to send back or accept there (#680) | Warp (agent video per change), Impeccable Loop |
 | 5. Attention | Needs you on desktop Home and phone, Done-when rows answered in place (#680), push alerts, dictation | Impeccable Loop (cards, draw, Touch ID), Orca Activity inbox |
 | 6. Triggers | Schedules, ticket-assigned, GitHub wakes, Slack, repo listeners; six separate systems | Orca Bots (Gmail, Calendar, webhooks, cloud-held) |
@@ -59,7 +61,7 @@ Removed 2026-12-14, see Decided. The number stays so later item numbers do not m
 
 **Done when** none of these shows up for two weeks.
 
-**Shipped:** `wait_for_job` returns within its hold (#539, 2026-12-12); a Cursor turn that ends early resumes once (#545, 2026-12-12); `history signals` no longer counts a deliberate stop or the tool call it cut off as a failure (#640, 2026-12-17). Also reliability work: child → parent wakes fold into one queued wake per orchestrator (#612), and child notices go into the parent's wait, never a steer (#644); a due automation fires once per occurrence (#655, 2026-12-19); a ticket-assigned poll waits a full interval after it finishes (#663, 2026-12-20); trimming a chat from History keeps its recorded spend (#676, 2026-12-24); a person's message starts without waiting for a turn slot, and orchestrator turns hold none (#679, 2026-12-24); a cloud security test that failed on some CI runners is fixed (#682, 2026-12-24). The two-week watch runs to 2026-12-31.
+**Shipped:** `wait_for_job` returns within its hold (#539, 2026-12-12); a Cursor turn that ends early resumes once (#545, 2026-12-12); `history signals` no longer counts a deliberate stop or the tool call it cut off as a failure (#640, 2026-12-17). Also reliability work: child → parent wakes fold into one queued wake per orchestrator (#612), and child notices go into the parent's wait, never a steer (#644); a due automation fires once per occurrence (#655, 2026-12-19); a ticket-assigned poll waits a full interval after it finishes (#663, 2026-12-20); trimming a chat from History keeps its recorded spend (#676, 2026-12-24); a person's message starts without waiting for a turn slot, and orchestrator turns hold none (#679, 2026-12-24); a cloud security test that failed on some CI runners is fixed (#682, 2026-12-24); a failed Keychain read no longer replaces the vault key (#751, 2026-12-27); a sent message no longer stays grey after the agent answered it (#760, 2026-12-27); dictation no longer drops the last words or submits twice (#775, #776, 2026-12-28, not released). The two-week watch runs to 2026-12-31.
 
 ### 4. Proof on every change
 
@@ -83,7 +85,7 @@ Audit the injected prompts, the orchestrator playbook, and the self-improvement 
 
 ### 6. The lead agent
 
-The lead is the person's stand-in and the app's home. Opening Sideboard lands on it, and the person talks to it instead of starting orchestrations. It always exists (one per person on this Mac, named by a person-only record, not by a chat's title or goal), keeps a role and a memory the person can read, edit, and undo, and acts: it triages, does small work itself, and delegates when that is worth it, splitting work by the context each part needs. It answers its workers and checks finished work. Sub-orchestrators are an option it can choose, not the way work is divided. It reports outcomes and what needs the person, and answers status only when asked. Workers merge, post, deploy, and add images when their prompt or the person says to.
+The lead is the person's stand-in and the app's home. Opening Sideboard lands on it, and the person talks to it instead of starting orchestrations. It always exists (one per person on this Mac, named by a person-only record, not by a chat's title or goal), keeps a role and a memory the person can read, edit, and undo, and acts. It manages rather than does the work: a single change goes to a workspace and a multi-step workstream to a sub-orchestrator, each with a goal, why and done-when. It keeps triage, decisions, merges, the plan, and status, answers its workers, and checks finished work. It reports outcomes and what needs the person, and answers status only when asked. Workers merge, post, deploy, and add images when their prompt or the person says to.
 
 Slices, in order:
 
@@ -96,11 +98,13 @@ Also shipped (2026-12-16, #625): the lead's guided setup. It reads settings and 
 
 Also shipped (2026-12-24, #680): a Done-when row on Needs you asks what to do and is answered there, on desktop and phone: send back to fix, or accept as is.
 
+Also shipped (2026-12-27, v0.1.400): a top-level orchestrator, the lead included, is told it is a manager and to delegate anything over a few minutes of tool calls (#756); sub-orchestrators start collapsed in the org chart (#755).
+
 **Done when** a week of inbound work is triaged, done or delegated, and reported on without the person opening a chat to start it.
 
 ### 7. Always on, any machine
 
-1. The desktop becomes a client of any host (`sideboard serve`), listed by host.
+1. The desktop becomes a client of any host (`sideboard serve`). There is one list of workspaces and the person never picks where one lives: the Mac leads, and the cloud carries synced projects only while the Mac is offline ([self-hosted-cloud.md §25.9](system/self-hosted-cloud.md)).
 2. A Linux host.
 3. **Your cloud, then Sideboard Cloud.** Self-hosted first (decided 2026-12-14): the person deploys cloud workspaces on Fly Sprites in their own Fly account with `sideboard cloud` ([system/self-hosted-cloud.md](system/self-hosted-cloud.md)), one stack per person. It is a preview until its security slices pass, shown to everyone with no switch (decided 2026-12-24). The preview runs Claude on the person's Claude plan sign-in and Codex on their ChatGPT sign-in (#736, #737); with no sign-in there is no turn, even with an API key present. Sideboard Cloud later runs the same stack on Sideboard's machines and bills for the compute like any SaaS: a Sideboard account, a plan or metered usage, and a payment method. A cloud workspace shows on the same board, queue, and phone as a local one.
 4. The relay holds inbound events while a host sleeps.
@@ -135,8 +139,16 @@ Step 3 progress (first shown behind a preview switch, #626, 2026-12-16; the swit
 - F11: the Mac fences itself, the cloud host records who leads, the cloud takes over a silent Mac's running work, and the work comes back to the Mac when it returns (#742, #744, #745). The leftovers: a cloud worker wakes its Lead, env files a cloud workspace changed come back through Release, and the phone reads and sends on the side that leads (#746).
 - Security: what a cloud turn asks, notes for the Mac, approval cards, an undelivered first message and a chat's auto title stay out of the cloud host's journal (#726, #740, #749, #752); app cards and artifacts ask before sending a message or opening a link, and the phone's card webview is locked down (#725, #730, #732, #733, #734, #738).
 - The Mac reconnects again when the cloud host restarts during a reconnect (#748).
+- Released in v0.1.401: the Lead walks the person through cloud setup, and Settings → Cloud leads with it (#759); `cloud deploy` on Sprites sees the host start (#758); the phone shows the cloud host inside the Mac that deployed it, once it has an iOS build (#762).
+- Released in v0.1.401: fixes from the first two lid-close tests, on 2026-12-27, neither of which ran a cloud turn. Copying had never been started and nothing said so (#761); then no command could run as the agent on a Sprite (#763). A late give-back answer no longer ends the paused turn (#765).
+- Merged, not released: the Lead can turn copying chats to the cloud on or off, on a card the person confirms (#764); a partial session is not resumed and never shortens the Mac's (#767, with its tests in #768).
+- Merged, not released: New workspace on the desktop no longer asks where (#772), and the phone has one New workspace and New orchestration with the Mac on or off (#777), including an orchestration chat started in the cloud (#770). The Lead can still create a workspace directly in the cloud. A new cloud chat that has not started says why on the phone (#769).
+- Merged, not released: a workspace or orchestration chat the person creates while the Mac is off moves to the Mac when it is back (#779, #781).
+- Merged, not released: cloud commits carry the Mac's git name and email, after a takeover (#771) and in a new cloud workspace (#778).
+- Merged, not released: `sideboard cloud upgrade` moves an existing host to a new release (#773), and messages to the owner of an older host name it (#780).
+- Open: follow-ups to work returning to the Mac (#782), and clearer actions on the takeover banner (#783).
 
-Stop reaches a running cloud turn, in a Mac chat and on the phone. A Mac chat the cloud is not running still cannot be stopped from the phone with the Mac off. The cloud takes over a silent Mac's running work and hands it back when the Mac returns (F11). The mirror and these phone screens have not been tried on a real Fly host or phone.
+Stop reaches a running cloud turn, in a Mac chat and on the phone. A Mac chat the cloud is not running still cannot be stopped from the phone with the Mac off. The cloud takes over a silent Mac's running work and hands it back when the Mac returns (F11). No passing lid-close test is recorded, and the return of work created in the cloud (#779, #781) has not been tried on a real Fly or Sprites machine.
 
 Step 4 shipped for Slack only (#671, 2026-12-23): the relay holds a DM or @mention while no Mac is online, in memory, up to 20 per person for 24 hours. It has not been tried on the production relay with a sleeping Mac.
 
