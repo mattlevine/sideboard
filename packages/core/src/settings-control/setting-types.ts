@@ -64,6 +64,8 @@ export type SettingDef = {
   explicit?: (settings: AppSettings) => boolean;
   /** Why it cannot be changed right now (nothing there to change), or null. */
   unavailable?: () => string | null;
+  /** The cloud host a change acts on. The card records it: answered under another host, it is stale. */
+  host?: () => string | null;
   /** Pure: the settings after this change, with whatever the Settings window resets or turns on with it. */
   apply: (settings: AppSettings, value: SettingValue) => AppSettings;
   /** Text only: the stored form, shown on the card before it is approved. */

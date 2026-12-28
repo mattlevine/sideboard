@@ -37,17 +37,22 @@ export const CLOUD_COPY_SETTING: SettingDef = {
   },
   apply: (s, v) => ({ ...s, cloudCopy: v === true }) as Staged,
   unavailable: () => (approvedHost() ? null : 'This Mac has no approved cloud host, so there is nothing to copy to.'),
+  host: approvedHost,
   risk: (from, to) =>
     from !== true && to === true
       ? 'Chats, tool output, changed files and env files, secrets included, are copied to your cloud host. Whoever controls your Fly account or the host can read them.'
       : null,
 };
 
-/** The card's one save: the app settings, then the copying choice when the card changes it. */
-export function saveSettingsAndCloudCopy(next: AppSettings): void {
+/**
+ * The card's one save: the app settings, then the copying choice for `host`.
+ * `host` is the one the card recorded, and is there only when the card shows
+ * this row: a row asked for that changes nothing is staged too, and writing it
+ * would record a choice the person never saw.
+ */
+export function saveSettingsAndCloudCopy(next: AppSettings, host?: string): void {
   const { cloudCopy, ...settings } = next as Staged;
   saveAppSettings(settings);
-  const host = approvedHost();
   if (cloudCopy === undefined || !host) return;
   (cloudCopy ? startFromAgent : stopMirroring)(macCloudDir(), host);
 }

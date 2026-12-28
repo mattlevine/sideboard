@@ -15,8 +15,12 @@ export function NeedsYouCloudCopy({ status }: { status: MacCloudStatus | null })
   const [answered, setAnswered] = useState<typeof card>(null);
   useEffect(() => {
     if (!card) return setAnswered(null);
-    void window.sideboard.getCloudMirror?.().then(setView);
-  }, [card]);
+    const reload = () => void window.sideboard.getCloudMirror?.().then(setView);
+    reload();
+    // What is copied is known only after a pass, which pushes no status: ask again while the card is up.
+    const timer = setInterval(reload, 5000);
+    return () => clearInterval(timer);
+  }, [card, status]);
   if (!card || answered === card || !view) return null;
   const answer = (change: CloudMirrorChange) => {
     setAnswered(card);

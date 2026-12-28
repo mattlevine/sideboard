@@ -50,6 +50,8 @@ export type SettingsRequest = {
   asked: Array<{ key: string; value: SettingValue }>;
   /** Every setting that differs before → after: the asked ones and what follows from them. */
   changes: SettingChange[];
+  /** For rows on the card that act on a cloud host (`SettingDef.host`): which one, when it was made. */
+  hosts?: Record<string, string>;
   question: PlanQuestion;
   applyLabel: string;
   keepLabel: string;

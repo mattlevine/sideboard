@@ -72,6 +72,26 @@ describe('Needs you: an agent turned copying on', () => {
     expect(container.textContent).toBe('');
   });
 
+  it('keeps its project list current', async () => {
+    vi.useFakeTimers();
+    try {
+      let reached: string[] = [];
+      const getCloudMirror = async () => ({ ...view, on: true, projects: ['app', 'web'].map((name) => ({ path: `/repos/${name}`, name, kept: false, github: true, reached: reached.includes(name) })) });
+      (window as unknown as { sideboard: unknown }).sideboard = { getCloudMirror, setCloudMirror: vi.fn() };
+      const show = () => act(async () => root.render(createElement(NeedsYouCloudCopy, { status: status(false, true) })));
+      await show();
+      expect(container.textContent).toContain('No project is being copied yet.');
+      reached = ['app'];
+      await show(); // a status push
+      expect(container.textContent).toContain('Copied to your cloud: app.');
+      reached = ['app', 'web'];
+      await act(async () => void (await vi.advanceTimersByTimeAsync(5000))); // a pass, which pushes nothing
+      expect(container.textContent).toContain('Copied to your cloud: app, web.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('stops copying from the notice', async () => {
     const t = await mount(false, true);
     await act(async () => t.button('Stop and delete the copy').click());
