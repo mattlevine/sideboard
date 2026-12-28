@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **On the phone, New workspace and New orchestration work with your Mac off.** **New chat in your cloud** is gone: you use the same **+** as with the Mac on, and never choose where it runs. With the Mac off, a project that syncs starts in your cloud and your Mac picks it up when it is back; one that does not reads **Needs your Mac**; cloud orchestration chats are listed under Orchestration instead of a project called **Cloud**. A **+** waiting on a Mac that stopped answering now stops and says so. The phone part comes with the next iOS build; orchestration needs your cloud host redeployed and a Mac update.
 - **New workspace no longer asks where it lives.** The **Where: This Mac / Cloud** choice is gone; a workspace is made on this Mac, and a copied project's running turn still continues in your cloud if the Mac goes offline. To start one directly in the cloud, ask your Lead.
 - **Fixed: New workspace stayed open and empty after creating in the cloud,** although the workspace had been made.
 - **Fixed: pressing Create while dictating dropped the prompt.** The new chat now starts with what you said.

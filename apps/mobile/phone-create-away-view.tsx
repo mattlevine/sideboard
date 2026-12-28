@@ -54,7 +54,7 @@ export function PhoneAwayAgents({ options, onChange }: { options: ComposerOption
 }
 
 const local = StyleSheet.create({
-  block: { paddingHorizontal: 16, gap: 8, flex: 1, minHeight: 0 },
+  block: { paddingHorizontal: 16, paddingTop: 8, gap: 8, flex: 1, minHeight: 0 },
   label: { color: palette.muted, fontSize: 12, fontWeight: '600' },
   input: { borderWidth: 1, borderColor: palette.border, borderRadius: 10, color: palette.text, fontSize: 15, paddingHorizontal: 10, paddingVertical: 8 },
   hint: { color: palette.muted, fontSize: 12, lineHeight: 16 },

@@ -141,7 +141,7 @@ A public repo reads without the App. Cloning a private repo, and any push, needs
 
 ## Workspaces and your cloud
 
-You do not choose where a workspace lives. **New workspace** creates it on this Mac. Once you [start copying](#deploy), its project's chats are copied to your cloud, unless the project is set to **Keep on this Mac**.
+You do not choose where a workspace lives. **New workspace** creates it on this Mac, from the Mac or from your phone. Once you [start copying](#deploy), its project's chats are copied to your cloud, unless the project is set to **Keep on this Mac**.
 
 **If this Mac goes offline while a Claude or Codex turn is running,** your cloud continues it in a fresh workspace on the same branch, with your files and the chat, and hands it back when the Mac returns. A workspace with nothing running is not started in the cloud: your phone lists it, and a message you send it waits for this Mac.
 
@@ -153,7 +153,12 @@ You do not choose where a workspace lives. **New workspace** creates it on this 
 
 It shows under **Cloud workspaces** in Needs you. Its questions and approvals wait there and on your phone. It stops when idle.
 
-**Your phone, with this Mac off.** Add it once: pair it (Settings → Remote), open this Mac on the phone, and tap **Add this phone**. It then lists your cloud workspaces with the Mac off, and keeps that list for when nothing answers. Reading a chat from the phone is not built yet.
+**Your phone, with this Mac off.** Add it once: pair it (Settings → Remote), open this Mac on the phone, and tap **Add this phone**. It then lists your workspaces and chats with the Mac off, and keeps that list for when nothing answers.
+
+- **New workspace and New orchestration work as they do with the Mac on.** A project whose chats are copied starts from a branch on GitHub, with Claude or Codex and a first message. This Mac picks it up when it is back.
+- A project that is not copied (**Keep on this Mac**, or one the GitHub App does not reach) reads **Needs your Mac**.
+- An orchestration chat started this way runs Claude. It can plan and search the web, but cannot open workspaces or reach your other chats.
+- PRs, issues, attachments, Plan mode and dictation need this Mac.
 
 **Your MCP servers are shared with your cloud.** The servers under Settings → Connectors → MCP servers, those you add later included, can be called from cloud workspaces, so a cloud agent can read whatever they read. It asks before a destructive call. Keys and sign-ins stay on the cloud host and never reach a workspace. A server that signs in opens the browser a second time, for the cloud's own sign-in; Skip it and Share later if you like.
 

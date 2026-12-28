@@ -103,7 +103,7 @@ export function phoneCloudStatusText(view: { connected: boolean; syncedAt: numbe
 
 export type PhoneCloudOffer = { text: string; action: string | null; dismissable: boolean; cancelable?: boolean };
 
-export const PHONE_CLOUD_OFFER_TEXT = 'Add this phone now, while your Mac is on. It can then list your cloud workspaces with the Mac off.';
+export const PHONE_CLOUD_OFFER_TEXT = 'Add this phone now, while your Mac is on. It can then show your chats and start work with the Mac off.';
 export const PHONE_CLOUD_PENDING_TEXT = 'Adding this phone. If nothing happens, open the Mac that set up your cloud.';
 
 /**

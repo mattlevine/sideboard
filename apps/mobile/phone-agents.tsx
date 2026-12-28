@@ -242,7 +242,9 @@ export function PhoneAgentsScreen({
                 />
               ) : null}
             </View>
-            {orchestrationAway === 'needs-mac' ? <Text style={styles.meta}>{NEEDS_MAC_TEXT}</Text> : null}
+            {orchestrationAway === 'needs-mac' ? (
+              <Text style={styles.meta}>{cloud?.oldHost ? NEEDS_MAC_TEXT : `${NEEDS_MAC_TEXT}. To start one with it off, update your cloud host.`}</Text>
+            ) : null}
             {orchestrationAway === 'mac-on' ? <Text style={styles.meta}>{MAC_ON_TEXT}</Text> : null}
             {!offline && phoneNoLeadYet(orchestration, query, leadSupported) ? (
               <Text style={styles.meta}>No Lead yet. Tap + and your first goal starts it.</Text>
@@ -334,7 +336,7 @@ export function PhoneAgentsScreen({
         {cloud?.oldHost && offline ? (
           <Text style={styles.meta}>Update your cloud host to start work with your Mac off: run sideboard cloud deploy on your Mac.</Text>
         ) : null}
-        {projects.some((project) => project.add === 'mac-on') ? <Text style={styles.meta}>{MAC_ON_TEXT}</Text> : null}
+        {orchestrationAway !== 'mac-on' && projects.some((project) => project.add === 'mac-on') ? <Text style={styles.meta}>{MAC_ON_TEXT}</Text> : null}
         {projects.length === 0 ? (
           <Text style={styles.meta}>{filtering ? 'Nothing matched' : 'No projects yet'}</Text>
         ) : null}
