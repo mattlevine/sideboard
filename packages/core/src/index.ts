@@ -38,6 +38,7 @@ export {
   sliceRunLogOutput,
 } from './store/run-log.js';
 export * from './store/schedules.js';
+export * from './command-automation-exports.js';
 export * from './order/order.js';
 export { armSchedules, fireSchedule, formatScheduledPrompt } from './orchestrator/schedule-runner.js';
 export { armGithubEdgeWatch } from './orchestrator/github-edge-watch.js';

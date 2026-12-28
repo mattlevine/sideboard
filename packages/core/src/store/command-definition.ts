@@ -1,0 +1,157 @@
+/**
+ * What a command automation is, what a person may save, and the seal that says
+ * the desktop app saved it (docs/system/safety.md, Command automations).
+ */
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { computeNextRunAt, normalizeWhen, parseDurationMs, type ScheduleWhen } from './schedule-when.js';
+
+export const COMMAND_TIMEOUT_DEFAULT_MINUTES = 10;
+export const COMMAND_TIMEOUT_MAX_MINUTES = 60;
+/** Short enough to read in full in the confirm dialog. */
+export const COMMAND_MAX_CHARS = 2000;
+const COMMAND_MAX_LINES = 20;
+const NAME_MAX_CHARS = 80;
+const MIN_EVERY_MS = 60_000;
+
+/** Control, bidi and zero-width characters: they can make a command read as another. */
+const HIDDEN_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+
+/** The fields a person confirms. Everything here is sealed. */
+export interface CommandDefinition {
+  name: string;
+  /** Run with `/bin/sh -c`, exactly as written. */
+  command: string;
+  /** Absolute working folder. */
+  cwd: string;
+  /** The chat that receives output. */
+  threadId: string;
+  when: ScheduleWhen;
+  /** Per attempt. */
+  timeoutMinutes: number;
+  enabled: boolean;
+}
+
+/** What the person (or a proposing agent) typed. */
+export interface CommandDraft {
+  name?: string | null;
+  command: string;
+  cwd: string;
+  threadId: string;
+  when: ScheduleWhen;
+  timeoutMinutes?: number | null;
+  enabled?: boolean;
+}
+
+export function checkCommand(raw: string): string {
+  const command = String(raw ?? '').trim();
+  if (!command) throw new Error('A command is required');
+  if (HIDDEN_CHARS.test(command)) {
+    throw new Error('The command has hidden or control characters. Type it again.');
+  }
+  if (command.length > COMMAND_MAX_CHARS || command.split('\n').length > COMMAND_MAX_LINES) {
+    throw new Error(
+      `A command is at most ${COMMAND_MAX_CHARS} characters and ${COMMAND_MAX_LINES} lines. Put longer logic in a script.`,
+    );
+  }
+  return command;
+}
+
+export function checkFolder(raw: string, home: string = homedir()): string {
+  const typed = String(raw ?? '').trim();
+  const cwd = typed === '~' || typed.startsWith('~/') ? join(home, typed.slice(1)) : typed;
+  if (!cwd || !isAbsolute(cwd) || HIDDEN_CHARS.test(cwd) || /[\n\t]/.test(cwd)) {
+    throw new Error('The working folder must be a full path, such as ~/scripts');
+  }
+  let folder = false;
+  try {
+    folder = statSync(cwd).isDirectory();
+  } catch {
+    folder = false;
+  }
+  if (!folder) throw new Error(`No such folder: ${cwd}`);
+  return cwd;
+}
+
+export function checkCommandWhen(raw: ScheduleWhen): ScheduleWhen {
+  const when = normalizeWhen(raw);
+  if (when.kind === 'ticket-assigned') throw new Error('A command runs on a clock, not on a ticket');
+  if (when.kind === 'every' && (parseDurationMs(when.every) ?? 0) < MIN_EVERY_MS) {
+    throw new Error('Run a command at most once a minute (5m, 1h, 1d)');
+  }
+  computeNextRunAt(when);
+  return when;
+}
+
+export function commandName(name: string | null | undefined, command: string): string {
+  const line = (name?.trim() || command.split('\n', 1)[0]!)
+    .replace(new RegExp(HIDDEN_CHARS, 'g'), '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!line) return 'Command automation';
+  return line.length > NAME_MAX_CHARS ? `${line.slice(0, NAME_MAX_CHARS - 1).trimEnd()}…` : line;
+}
+
+export function checkCommandDraft(draft: CommandDraft): CommandDefinition {
+  const command = checkCommand(draft.command);
+  const threadId = String(draft.threadId ?? '').trim();
+  if (!threadId) throw new Error('Pick the chat that receives the output');
+  const timeoutMinutes = draft.timeoutMinutes ?? COMMAND_TIMEOUT_DEFAULT_MINUTES;
+  if (!Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > COMMAND_TIMEOUT_MAX_MINUTES) {
+    throw new Error(`The time limit is 1 to ${COMMAND_TIMEOUT_MAX_MINUTES} minutes`);
+  }
+  return {
+    name: commandName(draft.name, command),
+    command,
+    cwd: checkFolder(draft.cwd),
+    threadId,
+    when: checkCommandWhen(draft.when),
+    timeoutMinutes,
+    enabled: draft.enabled !== false,
+  };
+}
+
+let sealKey: Buffer | null = null;
+
+/** Set by the desktop app only. A process without it can neither save nor run a command automation. */
+export function setCommandSealKey(key: Buffer | null): void {
+  sealKey = key && key.length >= 32 ? key : null;
+}
+
+export function hasCommandSealKey(): boolean {
+  return sealKey != null;
+}
+
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    return `{${Object.keys(rec)
+      .filter((key) => rec[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stable(rec[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+export type SealedFields = CommandDefinition & { id: string; envKeys: string[] };
+
+function sealedText(row: SealedFields): string {
+  const { id, name, command, cwd, threadId, when, timeoutMinutes, enabled, envKeys } = row;
+  return stable({ v: 1, id, name, command, cwd, threadId, when, timeoutMinutes, enabled, envKeys });
+}
+
+export function sealCommand(row: SealedFields): string {
+  if (!sealKey) throw new Error('Command automations are changed only in Sideboard.app.');
+  return createHmac('sha256', sealKey).update(sealedText(row)).digest('hex');
+}
+
+export function commandSealMatches(row: SealedFields & { seal: string }): boolean {
+  if (!sealKey) return false;
+  const want = Buffer.from(sealCommand(row), 'hex');
+  const got = Buffer.from(String(row.seal ?? ''), 'hex');
+  return want.length === got.length && timingSafeEqual(want, got);
+}

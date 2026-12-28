@@ -39,6 +39,7 @@ import {
   type AgentKind,
 } from '@sideboard-ai/core';
 import { refuseInAgentShell } from './agent-shell-guard.js';
+import { printCommandAutomations } from './command-automations.js';
 import { registerHistoryCommand } from './history-command.js';
 import { registerReplayCommand } from './replay-command.js';
 import { registerCloudCommand } from './cloud-command.js';
@@ -734,9 +735,10 @@ async function main(): Promise<void> {
     .command('ls')
     .description('List automations')
     .action(() => {
+      const commands = printCommandAutomations();
       const rows = listSchedules();
       if (rows.length === 0) {
-        console.log(chalk.dim('No automations'));
+        if (!commands) console.log(chalk.dim('No automations'));
         return;
       }
       for (const row of rows) {

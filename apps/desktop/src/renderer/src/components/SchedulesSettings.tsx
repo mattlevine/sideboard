@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ScheduledTask, ScheduleWhen, Thread } from '@sideboard-ai/core';
+import type { ScheduledTask, Thread } from '@sideboard-ai/core';
 import { threadDisplayLabel } from '@sideboard/worktree-labels';
 import { AutomationEditor } from './AutomationEditor';
+import { CommandAutomationEditor } from './CommandAutomationEditor';
+import { CommandAutomationRows } from './CommandAutomationRows';
+import { newCommand, type CommandEditing } from './command-form';
 import {
   emptyForm,
   formFromScheduleThis,
@@ -13,43 +16,14 @@ import {
   AUTOMATION_NESTED_ESCAPE_SELECTOR,
   automationEditorShouldCloseOnEscape,
 } from '../lib/automation-escape';
+import { formatNext, formatWhen } from '../lib/automation-format';
+import { useCommandAutomations, useCommandProposals } from '../lib/command-automations-status';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
 import { DEFAULTS_LOAD_ERROR, loadOrchestratorDefaults, type ThreadDefaults } from '../lib/thread-defaults';
 
 export interface ScheduleThisRequest {
   nonce: number;
   prefill: ScheduleThisPrefill;
-}
-
-function formatWhen(when: ScheduleWhen): string {
-  if (when.kind === 'once') {
-    const d = new Date(when.at);
-    return Number.isNaN(d.getTime()) ? `once ${when.at}` : `once ${d.toLocaleString()}`;
-  }
-  if (when.kind === 'every') return `every ${when.every}`;
-  if (when.kind === 'ticket-assigned') return 'when a ticket is assigned to me';
-  if (when.kind === 'weekly') {
-    const key = [...when.days].sort((a, b) => a - b).join(',');
-    const days =
-      key === '0,1,2,3,4,5,6'
-        ? 'daily'
-        : key === '1,2,3,4,5'
-          ? 'weekdays'
-          : key === '0,6'
-            ? 'weekends'
-            : [...when.days]
-                .sort((a, b) => a - b)
-                .map((day) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day] ?? String(day))
-                .join(', ');
-    const tz = when.tz ? ` (${when.tz})` : '';
-    return `${days} at ${when.time}${tz}`;
-  }
-  return when.tz ? `cron ${when.expr} (${when.tz})` : `cron ${when.expr}`;
-}
-
-function formatNext(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
 const FALLBACK_DEFAULTS: ThreadDefaults = {
@@ -80,6 +54,10 @@ export function SchedulesSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const commands = useCommandAutomations();
+  const proposals = useCommandProposals();
+  const [commandEditing, setCommandEditing] = useState<CommandEditing | null>(null);
+  const closeCommand = useCallback(() => setCommandEditing(null), []);
   const defaultsRef = useRef(defaults);
   defaultsRef.current = defaults;
 
@@ -306,7 +284,12 @@ export function SchedulesSettings({
     }
   }
 
-  const empty = rows.length === 0;
+  const empty = rows.length === 0 && commands.length === 0 && proposals.length === 0;
+  const newCommandButton = (
+    <button type="button" disabled={busy} onClick={() => setCommandEditing(newCommand())}>
+      New command
+    </button>
+  );
 
   return (
     <div className={`settings-body${empty ? ' is-empty' : ''}`}>
@@ -318,18 +301,20 @@ export function SchedulesSettings({
           </div>
           <h3>No automations yet</h3>
           <p>
-            Schedule a prompt on a timer, or open a workspace when a ticket is assigned to
-            you.
+            Schedule a prompt or a command on a timer, or open a workspace when a ticket is
+            assigned to you.
           </p>
           <div className="chat-empty-action">
             <button type="button" className="primary" disabled={busy} onClick={() => void openCreate()}>
               New automation
             </button>
+            {newCommandButton}
           </div>
         </div>
       ) : (
       <div className="settings-section settings-section-card automations-list-card">
         <div className="automations-toolbar">
+          {newCommandButton}
           <button type="button" className="primary" disabled={busy} onClick={() => void openCreate()}>
             New
           </button>
@@ -339,6 +324,13 @@ export function SchedulesSettings({
           sleeping Mac waits until wake, so a quiet stretch is not a failed run.
         </p>
         <div className="settings-history-list" role="list">
+          <CommandAutomationRows
+            rows={commands}
+            proposals={proposals}
+            chatLabel={threadLabel}
+            onEdit={setCommandEditing}
+            onOpenThread={onOpenThread}
+          />
           {rows.map((row) => (
               <div
                 key={row.id}
@@ -409,6 +401,9 @@ export function SchedulesSettings({
             ))}
         </div>
       </div>
+      )}
+      {commandEditing && (
+        <CommandAutomationEditor editing={commandEditing} threads={targetThreads} onClose={closeCommand} />
       )}
       {showForm && (
         <div

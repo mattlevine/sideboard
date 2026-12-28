@@ -12,6 +12,12 @@ import {
   type ScheduledTask,
   type ScheduleWhen,
 } from '../store/schedules.js';
+import {
+  COMMAND_PERSON_ONLY,
+  commandAutomationRefusal,
+  listCommandAutomations,
+} from '../store/command-automations.js';
+import { proposeCommandAutomation } from '../store/command-proposals.js';
 import { fireSchedule } from '../orchestrator/schedule-runner.js';
 import { mcpJson } from './issue-list.js';
 
@@ -124,6 +130,16 @@ function createdHint(schedule: ScheduledTask): string {
   return `Fires while Sideboard.app is running.${fresh}${awake}`;
 }
 
+/** Command automations as agents see them: read only. */
+function commandRows() {
+  return listCommandAutomations().map(({ seal: _seal, pendingRun: _pendingRun, envKeys: _envKeys, ...row }) => row);
+}
+
+function refuseCommand(id: string) {
+  const why = commandAutomationRefusal(id);
+  return why ? fail(new Error(why)) : null;
+}
+
 /**
  * Local schedule tools (worktree + orchestration). Jobs persist in
  * schedules.json and fire from the desktop host via send / startOrchestration.
@@ -135,7 +151,11 @@ export function registerScheduleTools(server: McpServer): void {
     {},
     async () => {
       try {
-        return text({ schedules: listSchedules() });
+        const commands = commandRows();
+        return text({
+          schedules: listSchedules(),
+          ...(commands.length ? { commandAutomations: commands, note: COMMAND_PERSON_ONLY } : {}),
+        });
       } catch (err) {
         return fail(err);
       }
@@ -144,9 +164,11 @@ export function registerScheduleTools(server: McpServer): void {
 
   server.tool(
     'create_schedule',
-    'Create a local automation: when due, it sends prompt to chatId, or to a new Global orchestration chat (archived after the run unless archiveChat=false). Pass one of at, every, time, or cron. Fires only while Sideboard.app runs; a future job keeps the Mac awake.',
+    'Create a local automation: when due, it sends prompt to chatId, or to a new Global orchestration chat (archived after the run unless archiveChat=false). Pass one of at, every, time, or cron. Fires only while Sideboard.app runs; a future job keeps the Mac awake. With command and cwd it only proposes a no-model command automation, which the person confirms in Sideboard.',
     {
-      prompt: z.string(),
+      prompt: z.string().optional(),
+      command: z.string().optional().describe('Shell command to propose instead of a prompt'),
+      cwd: z.string().optional().describe('Absolute working folder for command'),
       name: z.string().optional(),
       at: z.string().optional().describe('ISO datetime, one-shot'),
       every: z.string().optional().describe('Interval: 15m, 1h, 6h, 1d'),
@@ -190,9 +212,23 @@ export function registerScheduleTools(server: McpServer): void {
             ),
           );
         }
+        if (args.command !== undefined) {
+          const proposal = proposeCommandAutomation({
+            name: args.name,
+            command: args.command,
+            cwd: args.cwd ?? '',
+            threadId,
+            when,
+            proposedBy: resolveScheduleThreadId('self'),
+          });
+          return text({
+            proposal,
+            hint: 'Proposed, not scheduled. Ask the person to open Sideboard → Automations, review it and confirm. Nothing runs until they do.',
+          });
+        }
         const schedule = createSchedule({
           name: args.name,
-          prompt: args.prompt,
+          prompt: args.prompt ?? '',
           when,
           threadId,
           agent: args.agent,
@@ -242,6 +278,8 @@ export function registerScheduleTools(server: McpServer): void {
     },
     async (args) => {
       try {
+        const refused = refuseCommand(args.id);
+        if (refused) return refused;
         const when = whenFromUpdate(args.id, args);
         let threadId: string | null | undefined;
         const rawChatId = args.chatId ?? args.threadId;
@@ -278,6 +316,8 @@ export function registerScheduleTools(server: McpServer): void {
     { id: z.string() },
     async ({ id }) => {
       try {
+        const refused = refuseCommand(id);
+        if (refused) return refused;
         deleteSchedule(id);
         return text({ ok: true, id });
       } catch (err) {
@@ -292,6 +332,8 @@ export function registerScheduleTools(server: McpServer): void {
     { id: z.string() },
     async ({ id }) => {
       try {
+        const refused = refuseCommand(id);
+        if (refused) return refused;
         if (!getSchedule(id)) {
           return fail(new Error(`Automation not found: ${id}`));
         }

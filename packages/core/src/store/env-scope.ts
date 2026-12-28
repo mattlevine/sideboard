@@ -242,3 +242,12 @@ export function threadChildEnv(
 ): NodeJS.ProcessEnv {
   return projectChildEnv(thread.repoPath || thread.worktreePath, extra);
 }
+
+/** Names of the saved keys a process at `path` gets. */
+export function savedEnvKeysFor(path: string | null | undefined): string[] {
+  const scope = savedEnvScope(path);
+  return Object.entries(scope.settings.environment)
+    .filter(([key, value]) => value && scope.allows(key))
+    .map(([key]) => key)
+    .sort();
+}

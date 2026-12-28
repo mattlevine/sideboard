@@ -27,7 +27,7 @@ import {
 } from '../hook/nested-electron-env.js';
 import { mergeAgentGitAuthEnv, resolveAgentGitAuthEnv } from '../git/git-auth-mode.js';
 import { isCodexSecretEnvKey } from './codex-mcp-profile.js';
-import { isCardMessage } from '../mcp-ui/frame-confirm.js';
+import { isQuotedPrompt } from '../composer/script-output.js';
 
 export type InjectedMcpServer = {
   name: string;
@@ -151,7 +151,7 @@ function toolInputUsesBrightsyDatasource(
 }
 
 function messageUsedBrightsyMcp(msg: ThreadMessage): boolean {
-  if (msg.role === 'user' && !isCardMessage(msg.text) && promptMentionsBrightsy(msg.text)) return true;
+  if (msg.role === 'user' && !isQuotedPrompt(msg.text) && promptMentionsBrightsy(msg.text)) return true;
   for (const part of msg.parts ?? []) {
     if (part.type !== 'tool') continue;
     if (isBrightsyMcpToolName(part.name)) return true;

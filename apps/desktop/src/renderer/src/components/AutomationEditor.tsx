@@ -3,13 +3,13 @@ import type { Thread } from '@sideboard-ai/core';
 import { threadDisplayLabel } from '@sideboard/worktree-labels';
 import type { ComposerDraftOptions } from './ComposerOptionsToolbar';
 import { AutomationPrompt } from './AutomationPrompt';
+import { CadenceFields } from './CadenceFields';
 import { DictationPermissionDialog } from './DictationPermissionDialog';
 import { GLOBAL_WORKSPACE_ID } from '../lib/global-workspace';
 import { useSpeechDictation } from '../lib/use-speech-dictation';
 import { orchestratorAgent, type FormState } from './automation-form';
 
 const EVERY_OPTIONS = ['15m', '1h', '6h', '1d'] as const;
-const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 function linkRepoPath(thread: Thread | undefined): string | undefined {
   const path = thread?.repoPath?.trim();
@@ -151,116 +151,7 @@ export function AutomationEditor({
           on also enables Settings → Advanced → When a ticket is assigned to me.
         </p>
       )}
-      {form.kind === 'once' && (
-        <label className="settings-field">
-          When
-          <input
-            className="settings-history-search"
-            type="datetime-local"
-            value={form.atLocal}
-            onChange={(e) => setForm((f) => ({ ...f, atLocal: e.target.value }))}
-          />
-        </label>
-      )}
-      {form.kind === 'every' && (
-        <label className="settings-field">
-          Interval
-          <select
-            className="settings-select"
-            value={form.every}
-            onChange={(e) => setForm((f) => ({ ...f, every: e.target.value }))}
-          >
-            {EVERY_OPTIONS.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {form.kind === 'weekly' && (
-        <>
-          <label className="settings-field">
-            Time
-            <input
-              className="settings-history-search"
-              type="time"
-              value={form.time}
-              onChange={(e) => setForm((f) => ({ ...f, time: e.target.value }))}
-            />
-          </label>
-          <div className="settings-field">
-            Days
-            <div className="automation-day-row" role="group" aria-label="Days">
-              {WEEKDAY_LABELS.map((label, day) => (
-                <button
-                  key={label}
-                  type="button"
-                  className={form.days.includes(day) ? 'is-on' : ''}
-                  aria-pressed={form.days.includes(day)}
-                  onClick={() =>
-                    setForm((f) => ({
-                      ...f,
-                      days: f.days.includes(day)
-                        ? f.days.filter((value) => value !== day)
-                        : [...f.days, day],
-                    }))
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="automation-day-presets">
-              <button
-                type="button"
-                className="settings-inline-btn"
-                onClick={() => setForm((f) => ({ ...f, days: [0, 1, 2, 3, 4, 5, 6] }))}
-              >
-                Daily
-              </button>
-              <button
-                type="button"
-                className="settings-inline-btn"
-                onClick={() => setForm((f) => ({ ...f, days: [1, 2, 3, 4, 5] }))}
-              >
-                Weekdays
-              </button>
-              <button
-                type="button"
-                className="settings-inline-btn"
-                onClick={() => setForm((f) => ({ ...f, days: [0, 6] }))}
-              >
-                Weekends
-              </button>
-            </div>
-          </div>
-        </>
-      )}
-      {form.kind === 'cron' && (
-        <label className="settings-field">
-          Cron (5-field)
-          <input
-            className="settings-history-search"
-            value={form.cron}
-            onChange={(e) => setForm((f) => ({ ...f, cron: e.target.value }))}
-            placeholder="0 9 * * *"
-            spellCheck={false}
-          />
-        </label>
-      )}
-      {(form.kind === 'cron' || form.kind === 'weekly') && (
-        <label className="settings-field">
-          Timezone
-          <input
-            className="settings-history-search"
-            value={form.tz}
-            onChange={(e) => setForm((f) => ({ ...f, tz: e.target.value }))}
-            placeholder="America/Los_Angeles"
-            spellCheck={false}
-          />
-        </label>
-      )}
+      <CadenceFields form={form} everyOptions={EVERY_OPTIONS} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
       {form.kind !== 'ticket-assigned' && (
       <label className="settings-field">
         Target

@@ -2305,6 +2305,49 @@ body.resizing-panels webview {
   cursor: default;
 }
 
+.automations-toolbar > button + button,
+.automations-panel .chat-empty-action button + button {
+  margin-left: 8px;
+}
+
+.automation-command {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.automation-proposal {
+  border-style: dashed;
+}
+
+.automation-proposal-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 8px;
+}
+
+.automations-editor .automation-command-input {
+  font-family: var(--mono);
+}
+
+.automations-editor textarea.automation-command-input {
+  min-height: 64px;
+}
+
+.automations-field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+}
+
 .schedule-this-row {
   display: flex;
   justify-content: flex-end;

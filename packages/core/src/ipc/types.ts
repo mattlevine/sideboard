@@ -92,11 +92,12 @@ import type { RemoteHostStatus, SlackListenStatus } from './listen-status.js';
 export type { RemoteHostStatus, SlackListenStatus };
 import type { SlackOrgIpc } from './slack-org.js';
 import type { AttentionIpc } from './attention-api.js';
+import type { CommandAutomationApi } from './command-types.js';
 import type { WorktreeOpener, WorktreeOpenerId } from './worktree-opener.js';
 export type { WorktreeOpener, WorktreeOpenerId };
 export interface IpcApi
   extends McpUiIpc, GitHostIpcApi, SlackOrgIpc, OrderIpc, RemoteAccountIpc, ConnectorIpc, LeadSettingsIpc, AgentCliIpc, HistorySearchIpc,
-    ListenersIpc, WindowDragIpc, WorktreeFilesIpc, McpServersIpc, AttentionIpc {
+    ListenersIpc, WindowDragIpc, WorktreeFilesIpc, McpServersIpc, AttentionIpc, CommandAutomationApi {
   detectAgents(): Promise<AgentStatus[]>;
   /** Install recipe + docs for Settings → Agents. */
   getAgentSetupInfo(agent: AgentKind): Promise<AgentSetupInfo>;

@@ -89,10 +89,35 @@ async function captureWindow(win: ComputerUseWindow): Promise<{ png: Buffer; sca
   }
 }
 
-function postEvent(event: ComputerUseInput): void {
+let holds = 0;
+let lastPostedAt = 0;
+
+/**
+ * Refuse computer-use input until released. Held while a dialog asks the person
+ * for something no agent may answer, such as saving a command automation.
+ */
+export function holdComputerUse(): () => void {
+  holds += 1;
+  let held = true;
+  return () => {
+    if (held) holds -= 1;
+    held = false;
+  };
+}
+
+/** True when computer use clicked or typed at or after `at`. */
+export function computerUsePostedSince(at: number): boolean {
+  return lastPostedAt >= at;
+}
+
+export function postEvent(event: ComputerUseInput): void {
+  if (holds > 0) {
+    throw new Error('Sideboard is asking the person to confirm. Computer use cannot answer it.');
+  }
   if (!systemPreferences.isTrustedAccessibilityClient(false)) {
     throw new Error(ALLOW_CONTROL);
   }
+  lastPostedAt = Date.now();
   postComputerUseEvent(event);
 }
 

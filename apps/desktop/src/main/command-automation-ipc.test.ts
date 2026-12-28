@@ -1,0 +1,155 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { commandAutomationsPath, createEmptyThread, listCommandAutomations, writeThread } from '@sideboard-ai/core';
+import { COMPUTER_USE_REFUSAL, registerCommandAutomationIpc } from './command-automation-ipc';
+import { initCommandSealKey } from './command-automation-key';
+import { postEvent } from './computer-use-bridge';
+
+type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>;
+type Asked = { detail: string; message: string; defaultId: number; cancelId: number; buttons: string[] };
+
+const electron = vi.hoisted(() => ({
+  handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
+  showMessageBox: vi.fn(),
+  encryption: true,
+}));
+
+vi.mock('electron', () => ({
+  ipcMain: { handle: (name: string, handler: Handler) => electron.handlers.set(name, handler) },
+  dialog: { showMessageBox: electron.showMessageBox },
+  safeStorage: {
+    isEncryptionAvailable: () => electron.encryption,
+    encryptString: (text: string) => Buffer.from(`enc:${[...text].reverse().join('')}`),
+    decryptString: (data: Buffer) => [...data.toString().slice(4)].reverse().join(''),
+  },
+  BrowserWindow: class {},
+  desktopCapturer: {},
+  screen: {},
+  shell: {},
+  systemPreferences: { isTrustedAccessibilityClient: () => true },
+}));
+vi.mock('./cg-events', () => ({ postComputerUseEvent: vi.fn() }));
+
+const call = (name: string, ...args: unknown[]) => electron.handlers.get(name)!({}, ...args) as Promise<unknown>;
+const answer = (response: number) => electron.showMessageBox.mockResolvedValueOnce({ response });
+const asked = () => electron.showMessageBox.mock.calls.at(-1)![0] as Asked;
+
+let dir = '';
+let chatId = '';
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'sb-command-ipc-'));
+  vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'app-data'));
+  electron.encryption = true;
+  electron.showMessageBox.mockReset();
+  registerCommandAutomationIpc(() => null, () => {});
+  const chat = createEmptyThread({
+    title: 'Alerts',
+    sourceType: 'orchestration',
+    sourceRef: 'Alerts',
+    branchName: 'global',
+    worktreePath: dir,
+    repoPath: dir,
+    agent: 'claude',
+  });
+  writeThread(chat);
+  chatId = chat.id;
+  initCommandSealKey();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const draft = () => ({
+  command: 'sh check.sh',
+  cwd: dir,
+  threadId: chatId,
+  when: { kind: 'every', every: '5m' },
+});
+
+const save = async () => {
+  answer(1);
+  await call('saveCommandAutomation', draft());
+  return listCommandAutomations()[0]!;
+};
+
+describe('confirming a command automation', () => {
+  it('writes nothing until the person presses the action, with Cancel as the default', async () => {
+    answer(0);
+    expect(await call('saveCommandAutomation', draft())).toEqual({ saved: false });
+    expect(existsSync(commandAutomationsPath())).toBe(false);
+    expect(asked()).toMatchObject({ defaultId: 0, cancelId: 0, buttons: ['Cancel', 'Save'] });
+    expect(asked().detail).toContain('sh check.sh');
+    expect(asked().detail).toContain(`Folder: ${dir}`);
+    expect(asked().detail).toContain(`Output goes to: Alerts (chat ${chatId.slice(0, 8)})`);
+    expect(asked().detail).toContain('every 5m');
+
+    const row = await save();
+    expect(row).toMatchObject({ command: 'sh check.sh', cwd: dir, threadId: chatId, enabled: true });
+  });
+
+  it('asks before turning off and before deleting', async () => {
+    const { id } = await save();
+    answer(0);
+    await call('setCommandAutomationEnabled', id, false);
+    answer(0);
+    await call('deleteCommandAutomation', id);
+    expect(listCommandAutomations()).toMatchObject([{ id, enabled: true }]);
+    answer(1);
+    await call('deleteCommandAutomation', id);
+    expect(listCommandAutomations()).toEqual([]);
+  });
+
+  it('refuses computer use while the dialog is open', async () => {
+    let during: unknown;
+    electron.showMessageBox.mockImplementationOnce(async () => {
+      try {
+        postEvent({ type: 'click', x: 1, y: 1 });
+      } catch (err) {
+        during = err;
+      }
+      return { response: 0 };
+    });
+    await call('saveCommandAutomation', draft());
+    expect(String(during)).toContain('Computer use cannot answer it');
+    // Released once the person has answered.
+    expect(() => postEvent({ type: 'click', x: 1, y: 1 })).not.toThrow();
+  });
+
+  it('refuses a change computer use just clicked for', async () => {
+    postEvent({ type: 'click', x: 1, y: 1 });
+    await expect(call('saveCommandAutomation', draft())).rejects.toThrow(COMPUTER_USE_REFUSAL);
+    expect(electron.showMessageBox).not.toHaveBeenCalled();
+    expect(existsSync(commandAutomationsPath())).toBe(false);
+  });
+});
+
+describe('the seal key', () => {
+  it('is kept encrypted and read back', async () => {
+    // Past the previous test's computer-use click.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
+    const path = join(dir, 'app-data', 'command-seal.key');
+    const stored = readFileSync(path, 'utf8');
+    expect(stored).toMatch(/^enc:[0-9a-f]{64}$/);
+    await save();
+    expect(initCommandSealKey()).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe(stored);
+    const [row] = (await call('listCommandAutomations')) as Array<{ blocked: string | null }>;
+    expect(row!.blocked).toBeNull();
+    expect(row).not.toHaveProperty('seal');
+  });
+
+  it('saves nothing when this Mac cannot keep it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 120_000 });
+    electron.encryption = false;
+    expect(initCommandSealKey()).toBe(false);
+    answer(1);
+    await expect(call('saveCommandAutomation', draft())).rejects.toThrow('only in Sideboard.app');
+    expect(existsSync(commandAutomationsPath())).toBe(false);
+  });
+});

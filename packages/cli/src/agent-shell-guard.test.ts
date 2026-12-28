@@ -4,6 +4,7 @@ import { refuseInAgentShell } from './agent-shell-guard.js';
 
 vi.mock('@sideboard-ai/core', () => ({
   getSchedule: (id: string) => (id === 'job' ? { threadId: 'theirs' } : null),
+  commandAutomationRefusal: (id: string) => (id === 'cmd' ? 'only the person' : null),
   refusedInAgentShell: (ref: string) => (ref === 'theirs' ? 'agents cannot read it' : null),
 }));
 
@@ -33,6 +34,12 @@ describe('the CLI from an agent’s shell', () => {
   it('refuses every command that names a cloud chat the agent may not touch, before it runs', () => {
     for (const argv of [['send', 'theirs', 'hi'], ['send', 'hi', '--to', 'mine,theirs'], ['stop', 'theirs'], ['rm', 'theirs'], ['schedule', 'add', '--thread', 'theirs'], ['schedule', 'run', 'job'], ['schedule', 'enable', 'job']]) {
       expect(run(argv), argv.join(' ')).toEqual({ ran: false, refused: 'agents cannot read it' });
+    }
+  });
+
+  it('refuses to change or run a command automation', () => {
+    for (const verb of ['run', 'enable', 'disable']) {
+      expect(run(['schedule', verb, 'cmd']), verb).toEqual({ ran: false, refused: 'only the person' });
     }
   });
 
