@@ -21,29 +21,68 @@ export function isSessionQuotaLimit(text: string): boolean {
   );
 }
 
-/** Best-effort parse of “resets 7:10pm (America/Los_Angeles)” / “resets in 2 hours”. */
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTH = `(${MONTHS.join('|')})[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?`;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Claude: “resets 7:10pm (America/Los_Angeles)”, “resets 7pm”. */
+const RESETS_CLOCK = /resets\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?/i;
+
+/** A longer window with a date: “resets Jan 3, 5pm”, “resets Jan 3 at 5:00pm (Europe/London)”. */
+const RESETS_DATE = new RegExp(
+  `resets\\s+(?:on\\s+)?${MONTH}(?:,?\\s+(\\d{4}))?(?:,\\s*|\\s+at\\s+|\\s+)` +
+    `(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)(?:\\s*\\(([^)]+)\\))?`,
+  'i',
+);
+
+/**
+ * Codex, in this computer's time zone: “try again at 8:58 AM” when the window
+ * ends today, else “try again at Jan 3rd, 2027 8:58 AM” (codex-rs
+ * `format_retry_timestamp`).
+ */
+const TRY_AGAIN_AT = new RegExp(
+  `try again at\\s+(?:${MONTH},?\\s+(\\d{4}),?\\s+)?(\\d{1,2}):(\\d{2})\\s*(am|pm)`,
+  'i',
+);
+
+function hour24(hour12: string, ampm: string): number {
+  return (Number(hour12) % 12) + (ampm.toLowerCase() === 'pm' ? 12 : 0);
+}
+
+/** Best-effort parse of when a limit resets; null when the message does not say. */
 export function parseSessionQuotaResetAt(
   text: string,
   now: Date = new Date(),
 ): Date | null {
-  const absolute = text.match(
-    /resets\s+(?:at\s+)?(\d{1,2}):(\d{2})\s*(am|pm)(?:\s*\(([^)]+)\))?/i,
-  );
-  if (absolute) {
-    const hour12 = Number(absolute[1]);
-    const minute = Number(absolute[2]);
-    const ampm = absolute[3]!.toLowerCase();
-    const timeZone = absolute[4]?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
-    let hour = hour12 % 12;
-    if (ampm === 'pm') hour += 12;
+  const clock = text.match(RESETS_CLOCK);
+  if (clock) {
+    const hour = hour24(clock[1]!, clock[3]!);
+    const minute = Number(clock[2] ?? 0);
+    const timeZone = clock[4]?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
     const at = zonedWallTimeToUtc(now, hour, minute, timeZone);
     if (!at) return null;
     // If that clock time already passed today (in-zone), use tomorrow.
     if (at.getTime() <= now.getTime() + 30_000) {
-      const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-      return zonedWallTimeToUtc(tomorrow, hour, minute, timeZone);
+      return zonedWallTimeToUtc(new Date(now.getTime() + DAY_MS), hour, minute, timeZone);
     }
     return at;
+  }
+
+  const dated = text.match(RESETS_DATE);
+  if (dated) {
+    const [, month, day, year, hour12, minute, ampm, zone] = dated;
+    const timeZone = zone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const on = (y: number) =>
+      zonedDateToUtc(
+        { year: y, month: MONTHS.indexOf(month!.toLowerCase()) + 1, date: Number(day) },
+        hour24(hour12!, ampm!),
+        Number(minute ?? 0),
+        timeZone,
+      );
+    if (year) return on(Number(year));
+    const at = on(now.getFullYear());
+    // No year and already well past: the window ends next year.
+    return at && at.getTime() < now.getTime() - DAY_MS ? on(now.getFullYear() + 1) : at;
   }
 
   const relative = text.match(
@@ -54,13 +93,51 @@ export function parseSessionQuotaResetAt(
     const unit = relative[2]!.toLowerCase();
     const ms =
       unit.startsWith('day')
-        ? n * 24 * 60 * 60 * 1000
+        ? n * DAY_MS
         : unit.startsWith('hour')
           ? n * 60 * 60 * 1000
           : n * 60 * 1000;
     return new Date(now.getTime() + ms);
   }
 
+  const retry = text.match(TRY_AGAIN_AT);
+  if (retry) {
+    const [, month, day, year, hour12, minute, ampm] = retry;
+    const hour = hour24(hour12!, ampm!);
+    if (month) {
+      return new Date(
+        Number(year),
+        MONTHS.indexOf(month.toLowerCase()),
+        Number(day),
+        hour,
+        Number(minute),
+      );
+    }
+    const at = new Date(now);
+    at.setHours(hour, Number(minute), 0, 0);
+    // Codex drops the seconds, so the minute it names can already have started.
+    // A bare time is always today: never read it as tomorrow.
+    return at.getTime() > now.getTime() ? at : new Date(now.getTime() + 60_000);
+  }
+
+  return null;
+}
+
+/**
+ * A provider's own limit line. Anchored to the start of the line, so a failed
+ * turn whose text only quotes such a message is not read as a limit.
+ */
+const LIMIT_NOTICE =
+  /^(?:(?:exit \d+|error|[\w ]+ (?:run|startup) failed):\s*)*(?:you(?:['’]ve| have)? hit your (?:[\w-]+ ){0,2}limit\b|claude(?: ai)? usage limit reached\b)/i;
+
+/** The last usage-limit line in a failed turn's error output, or null. */
+export function sessionLimitNotice(text: string): string | null {
+  for (const line of text.split('\n').reverse()) {
+    const trimmed = line.trim();
+    if (trimmed.length <= 600 && LIMIT_NOTICE.test(trimmed) && isSessionQuotaLimit(trimmed)) {
+      return trimmed;
+    }
+  }
   return null;
 }
 
@@ -87,11 +164,26 @@ function zonedWallTimeToUtc(
         .filter((p) => p.type !== 'literal')
         .map((p) => [p.type, p.value]),
     ) as { year: string; month: string; day: string };
-    const year = Number(parts.year);
-    const month = Number(parts.month);
-    const date = Number(parts.day);
-    if (![year, month, date].every((n) => Number.isFinite(n))) return null;
+    return zonedDateToUtc(
+      { year: Number(parts.year), month: Number(parts.month), date: Number(parts.day) },
+      hour,
+      minute,
+      timeZone,
+    );
+  } catch {
+    return null;
+  }
+}
 
+/** Same, for a calendar date already known in `timeZone` (`month` is 1–12). */
+function zonedDateToUtc(
+  { year, month, date }: { year: number; month: number; date: number },
+  hour: number,
+  minute: number,
+  timeZone: string,
+): Date | null {
+  if (![year, month, date].every((n) => Number.isFinite(n))) return null;
+  try {
     const utcGuess = Date.UTC(year, month - 1, date, hour, minute, 0);
     const dtf = new Intl.DateTimeFormat('en-US', {
       timeZone,

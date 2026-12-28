@@ -251,6 +251,7 @@ import {
   orchestratorSessionPoisonedByBuiltins,
 } from '../store/global-workspace.js';
 import { releaseCaffeinateHoldForThread } from '../store/caffeinate-hold.js';
+import { clearAgentLimit, noteAgentLimit } from '../store/agent-limits.js';
 import { armGithubEdgeWatch } from './github-edge-watch.js';
 import { armListenerWatch } from './listener-watch.js';
 
@@ -1626,12 +1627,15 @@ export class Orchestrator {
         }
         this.emit(turnFinishedEvent(threadId, exitCode, this.stoppedTurns.has(threadId), readThread(threadId)?.lastError));
         if (exitCode === 0) {
+          clearAgentLimit(readThread(threadId), turnStartedAt);
           this.crashContinued.delete(threadId);
           if (!this.isolated) this.maybeEnqueueJobContinue(threadId, chatText, parts);
           settleChildReportAfterTurn(readThread(threadId), chatText, (id, prompt) => this.send(id, prompt, { followUp: 'queue' })); // child → parent: never steer
           if (!this.isolated) completionCheckAfterTurn(threadId, this.queueCheckTurn, () => this.getPrMeta(threadId), this.childWakes.doneWhenChecked); // find a background PR, or re-check a correction
         } else {
           const blob = [chatText, detail].filter(Boolean).join('\n');
+          // Raw stderr too: `detail` is clipped and can lose the reset time.
+          noteAgentLimit(readThread(threadId), [detail, ...stderrTail].join('\n'));
           const failedOver = await isolateQuotaFailover(() =>
             this.maybeHandleOrchestrationQuotaFailover(threadId, blob),
           );
@@ -1670,6 +1674,7 @@ export class Orchestrator {
           this.emit({ type: 'status_changed', threadId, status: 'error' });
         }
         this.emit(turnFinishedEvent(threadId, 1, this.stoppedTurns.has(threadId), readThread(threadId)?.lastError));
+        noteAgentLimit(readThread(threadId), message);
         const failedOver = await isolateQuotaFailover(() =>
           this.maybeHandleOrchestrationQuotaFailover(threadId, message),
         );

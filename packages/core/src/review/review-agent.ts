@@ -1,5 +1,6 @@
 import { agentKindLabel } from '../agents/agent-label.js';
 import { requireAgent } from '../detect/detect.js';
+import { activeAgentLimit, type AgentLimit } from '../store/agent-limits.js';
 import { crossAgentReviewEnabled } from '../store/app-settings.js';
 import { listThreads } from '../store/thread-store.js';
 import { sameWorktreePath } from '../threads/chat-tabs.js';
@@ -9,7 +10,8 @@ import { REVIEW_TAB_TITLE } from './review-write-gate.js';
 /**
  * Which agent runs a Review. A different agent than the one that wrote the
  * changes catches different mistakes, so Review picks another installed,
- * signed-in agent by default (Settings → Advanced turns it off).
+ * signed-in agent by default (Settings → Advanced turns it off). An agent at
+ * its usage limit is passed over until the limit resets.
  */
 
 export interface ReviewAgentRef {
@@ -83,26 +85,54 @@ export function reviewAuthor(from: AuthorThread, chats: AuthorThread[]): ReviewA
   return refOf(first ?? from);
 }
 
+/** “Codex is at its usage limit until 8:58 AM” */
+function limitPhrase(label: string, limit: AgentLimit, now: Date): string {
+  if (!limit.resetKnown) return `${label} recently hit its usage limit and gave no reset time`;
+  const until = new Date(limit.until);
+  const time = until.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const day =
+    until.toDateString() === now.toDateString()
+      ? ''
+      : `${until.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, `;
+  return `${label} is at its usage limit until ${day}${time}`;
+}
+
 /**
  * Pick the reviewer for `author`: the first available agent in
- * {@link reviewerOrder}, else the author's own agent with a note saying so.
+ * {@link reviewerOrder} that is not at its usage limit, else the author's own
+ * agent with a note saying so.
  */
 export async function selectReviewAgent(input: {
   author: ReviewAgentRef;
   isAvailable: (agent: AgentKind) => Promise<boolean>;
+  /** The usage limit an agent is at now, if any. */
+  limitFor?: (ref: ReviewAgentRef) => AgentLimit | null;
+  now?: Date;
 }): Promise<ReviewerChoice> {
-  const { author } = input;
+  const { author, limitFor = () => null, now = new Date() } = input;
   const authorLabel = agentKindLabel(author.agent, author.acpHarness);
+  const limited: string[] = [];
+  const why = () => limited.map((phrase) => ` ${phrase}.`).join('');
   for (const agent of reviewerOrder(author.agent)) {
     if (!(await input.isAvailable(agent))) continue;
+    const limit = limitFor({ agent });
+    if (limit) {
+      limited.push(limitPhrase(agentKindLabel(agent), limit, now));
+      continue;
+    }
     return {
       agent,
-      note: `Reviewing on ${agentKindLabel(agent)}, a different agent from ${authorLabel}, which wrote these changes.`,
+      note: `Reviewing on ${agentKindLabel(agent)}, a different agent from ${authorLabel}, which wrote these changes.${why()}`,
     };
   }
+  const reason = limited.length
+    ? `no other agent is available.${why()}`
+    : 'no other agent is installed and signed in.';
+  const own = limitFor(author);
+  const warning = own ? ` ${limitPhrase(authorLabel, own, now)}, so this review may fail.` : '';
   return {
     ...author,
-    note: `Reviewing on ${authorLabel}, the agent that wrote these changes: no other agent is installed and signed in.`,
+    note: `Reviewing on ${authorLabel}, the agent that wrote these changes: ${reason}${warning}`,
   };
 }
 
@@ -143,5 +173,6 @@ export async function chooseReviewAgent(
   return selectReviewAgent({
     author: reviewAuthor(from, [...siblings, ...archivedWorkspaceChats(from)]),
     isAvailable: agentSignedIn,
+    limitFor: (ref) => activeAgentLimit(ref),
   });
 }
