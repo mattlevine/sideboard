@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -118,7 +118,7 @@ describe('a new chat that has not started says why', { timeout: 90_000 }, () => 
     expect(t.row(app)).toBe('Not started yet: the relay did not answer.');
   });
 
-  it('says the audit copy does not match, which nothing sends past', async () => {
+  it('says the audit copy does not match, and that removing the phone loses the message', async () => {
     const t = await setup();
     t.app.close();
     const saved = JSON.parse(t.storage.map.get('sideboard.cloud-client')!) as { state: { auditTip: { seq: number; hash: string } } };
@@ -129,8 +129,34 @@ describe('a new chat that has not started says why', { timeout: 90_000 }, () => 
     await t.start(app);
     await t.refresh(app);
     expect(t.row(app)).toContain('audit history doesn’t match this phone’s copy');
-    expect(t.row(app)).toContain('Remove this phone in Settings → Cloud on your Mac');
+    expect(t.row(app)).toContain('this message and anything else not yet sent from this phone will be lost');
     expect(t.chat(app)?.failed).toBeUndefined();
+  });
+
+  it('does not send the person to remove the phone when the host’s own audit log is damaged', async () => {
+    const t = await setup();
+    stack!.stopHost();
+    const file = join(stack!.dataDir, 'audit.jsonl');
+    const lines = readFileSync(file, 'utf8').trim().split('\n');
+    const mid = Math.floor(lines.length / 2);
+    const entry = JSON.parse(lines[mid]!) as { data: Record<string, unknown> };
+    lines[mid] = JSON.stringify({ ...entry, data: { ...entry.data, altered: true } });
+    writeFileSync(file, `${lines.join('\n')}\n`);
+    await stack!.startHost();
+    await until(() => stack!.host.relayMerged, 5000, 'host back');
+    const damaged = 'your cloud host’s own audit log is damaged';
+    await eventually(async () => (await t.refresh(), Boolean(t.app.view().blocked?.includes(damaged))), 'the damaged log');
+    await t.start();
+    expect(t.row()).toContain(damaged);
+    expect(t.row()).toContain('Removing this phone would not fix it, and would lose this message');
+
+    // A phone added afresh, as removing and adding would, is told the same.
+    const storage = memory();
+    const secure = memory();
+    const again = createPhoneCloud({ storage, secure, randomBytes: (n) => new Uint8Array(randomBytes(n)), openSocket: openWs });
+    closers.push(() => again.close());
+    await enrol(again, t.mac);
+    await eventually(async () => (await t.refresh(again), Boolean(again.view().blocked?.includes(damaged))), 'the added phone');
   });
 
   it('reaches the cloud when another account’s pairing is listed first', async () => {
@@ -147,13 +173,12 @@ describe('a new chat that has not started says why', { timeout: 90_000 }, () => 
     expect(t.chat(app)?.failed).toMatch(/no workspaces yet/);
   });
 
-  it('says why when the Sprites create is not confirmed', async () => {
-    const t = await setup();
+  /** A Sprites pool with no create left: the fork is refused, and the host cannot say the machine was not made. */
+  async function spentSpritesPool(t: Awaited<ReturnType<typeof setup>>) {
     const server = await startFakeSprites();
     closers.push(() => server.close());
     const admin = new SpritesHttp(server.fake.orgToken(), server.url);
     const template = await ensureTemplate(admin, { stack: 'sbsp', release: '1', policy: [{ action: 'deny', domain: '*' }] });
-    // A fork token with no create left: the fork is refused, and the host cannot say the machine was not made.
     const tokens = await mintStackTokens(admin, { stack: 'sbsp', release: '1', maxSprites: 0 });
     seedSignIn(stack!.host);
     const { pool } = startSpritesPool(
@@ -172,11 +197,36 @@ describe('a new chat that has not started says why', { timeout: 90_000 }, () => 
     t.mac.close();
     // The pool refuses creates outright until it has read the platform once.
     await eventually(() => pool.ready, 'the pool');
+    return { pool, projectId: t.app.view().mirror.projects![0]!.id };
+  }
 
-    await t.start(t.app, t.tokens, t.app.view().mirror.projects![0]!.id);
+  it('says why when the Sprites create is not confirmed', async () => {
+    const t = await setup();
+    const { projectId } = await spentSpritesPool(t);
+    await t.start(t.app, t.tokens, projectId);
     await eventually(async () => (await t.refresh(), Boolean(t.chat()?.waiting)), 'why');
     expect(t.row()).toMatch(/^Not started yet: the new workspace was not confirmed \(.*sprite_create_limit/);
     expect(t.chat()?.failed).toBeUndefined();
+  });
+
+  it('says why when the host’s answer comes after the phone stopped waiting', async () => {
+    const t = await setup();
+    const { pool, projectId } = await spentSpritesPool(t);
+    const create = pool.create.bind(pool);
+    // Longer than a replay waits for a reply (10 s).
+    pool.create = async (...args) => (await new Promise((r) => setTimeout(r, 13_000)), create(...args));
+    // Asked for with the relay away, so the create is queued and the next pass replays it.
+    t.app.close();
+    t.net.down = true;
+    const app = t.launch();
+    await t.start(app, t.tokens, projectId);
+    await eventually(() => app.view().pending === 1, 'the queued create');
+    t.net.down = false;
+    await t.refresh(app);
+    expect(t.row(app)).toBe('Not started yet: your cloud host has not answered.');
+    // No further pass, so nothing is sent again: only the late reply can change the row.
+    await eventually(() => t.row(app).includes('sprite_create_limit'), 'the late reply', 8000);
+    expect(t.chat(app)?.failed).toBeUndefined();
   });
 
   it('says something after a long silence, and what an older operation ahead of it waits on', () => {

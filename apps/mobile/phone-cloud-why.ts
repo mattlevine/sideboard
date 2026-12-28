@@ -1,6 +1,6 @@
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
 import type { ResumeStep } from '../../packages/core/src/cloud/client/client-resume';
-import { AUDIT_BREAK_TEXT, type OutboxOp } from '../../packages/core/src/cloud/client/client-state';
+import type { AuditBreak, OutboxOp } from '../../packages/core/src/cloud/client/client-state';
 import type { PhoneMirrorView } from './phone-cloud-mirror';
 
 /**
@@ -16,8 +16,13 @@ export const HOST_OFFLINE = 'your cloud host is offline';
 export const HOST_SILENT = 'your cloud host has not answered';
 export const HOST_HELD = 'your cloud host is waiting for one of your devices to check in';
 export const KEY_CHANGED = 'your cloud host’s key changed, so this phone did not connect';
-/** Only removing the phone and adding it again starts its copy over. */
-export const AUDIT_BROKEN = `${AUDIT_BREAK_TEXT.replace(/^Y/, 'y').replace('your copy', 'this phone’s copy').replace(/\.$/, '')} Remove this phone in Settings → Cloud on your Mac, then add it again`;
+/** The host's history no longer matches this phone's copy. Only removing the phone starts that copy over, with all it has not sent. */
+export const AUDIT_MISMATCH =
+  'your cloud host’s audit history doesn’t match this phone’s copy (it was rolled back or rewritten), so nothing is sent. Removing this phone in Settings → Cloud on your Mac and adding it again starts over, but this message and anything else not yet sent from this phone will be lost';
+/** The host's own log no longer checks out, which every phone is told, a newly added one too (host-audit-ops.ts). */
+export const AUDIT_DAMAGED = 'your cloud host’s own audit log is damaged, so nothing is sent. Removing this phone would not fix it, and would lose this message';
+
+const auditWhy = (brk: AuditBreak | null): string => (brk?.reason === 'corrupt' ? AUDIT_DAMAGED : AUDIT_MISMATCH);
 
 /** A message from the connection or from a queued operation, as a reason. */
 const KNOWN: [RegExp, string][] = [
@@ -48,7 +53,7 @@ export function phoneConnectWhy(err: unknown, step: ResumeStep): string {
 
 /** A resume that ended without an error can still be unable to send. */
 export function phoneSessionWhy(client: CloudClient): string | null {
-  if (client.restricted) return AUDIT_BROKEN;
+  if (client.restricted) return auditWhy(client.state.auditBreak);
   if (!client.role) return 'the connection to your cloud host closed';
   return client.hold ? HOST_HELD : null;
 }
