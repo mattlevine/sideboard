@@ -40,8 +40,13 @@ const templateGuest: ExecHandler = (s, argv) => (s.name.startsWith('matt-ws') &&
 /** A host on 0.1.392 with cloud workspaces, approved by this Mac. */
 async function approved() {
   /** Set to make the host's setup scripts fail, as a full disk would. */
-  const fault = { setup: false };
-  const c = await cliOnSprites(track, (s, argv, user) => (fault.setup && s.name === HOST && argv[0] === 'sh' && argv.length === 2 ? { exitCode: 1, stdout: '', stderr: 'disk full' } : templateGuest(s, argv, user)));
+  const fault = { setup: false, turn: false, turnOnBuild: false };
+  const c = await cliOnSprites(track, (s, argv, user) => {
+    if (fault.setup && s.name === HOST && argv[0] === 'sh' && argv.length === 2) return { exitCode: 1, stdout: '', stderr: 'disk full' };
+    if (fault.turn && s.name === HOST && argv[1] === '-e') return { exitCode: 0, stdout: JSON.stringify([{ title: 'Fix login', turns: 1, creating: false }]), stderr: '' };
+    if (fault.turnOnBuild && s.name.startsWith('matt-ws') && argv[0] === 'sh') fault.turn = true;
+    return templateGuest(s, argv, user);
+  });
   const sprite = () => c.server.fake.sprites.get(HOST)!;
   const link = () => sprite().services.get(HOST_LINK_SERVICE)!;
   const realFetch = c.deps.relay.fetchImpl ?? fetch;
@@ -69,7 +74,99 @@ const env = (c: Awaited<ReturnType<typeof approved>>) => JSON.parse(c.sprite().d
 const installed = (c: Awaited<ReturnType<typeof approved>>) => c.sprite().disk.get(`/app${APP_MARK}`);
 const releaseInToml = (dir: string) => /^release\s*=\s*"([^"]+)"/m.exec(readFileSync(stackConfigPath(dir), 'utf8'))![1];
 
+const stackRoots = (c: Awaited<ReturnType<typeof approved>>) => [...c.server.fake.tokens.values()].filter((t) => t.description.startsWith('sideboard matt stack root'));
+const liveRoots = (c: Awaited<ReturnType<typeof approved>>) => stackRoots(c).filter((t) => !t.revoked);
+const sprites = (c: Awaited<ReturnType<typeof approved>>) => readMacCloudState(c.dir).stack!.sprites as { root?: string; template?: string; pendingRevoke?: string[]; cutoverRoots?: string[] };
+const restartsOf = (c: Awaited<ReturnType<typeof approved>>) => c.server.fake.calls.filter((x) => x.op.includes(`/services/${HOST_LINK_SERVICE}`) && !x.op.startsWith('GET ')).length;
+
 describe('sideboard cloud upgrade on a Sprite host', () => {
+  it('a turn started while the workspace template is built is not restarted over', async () => {
+    const c = await approved();
+    c.host.bundle = NEW_BUNDLE;
+    c.fault.turnOnBuild = true;
+    let afterSwitch = -1;
+    const switchHost = c.fly.switchHost.bind(c.fly);
+    c.fly.switchHost = async (...args) => {
+      const out = await switchHost(...args);
+      afterSwitch = restartsOf(c);
+      return out;
+    };
+    await expect(upgrade(c.deps, { release: NEW })).rejects.toThrow(/1 cloud turn is running[\s\S]*the cloud host already runs 0\.1\.393/);
+    expect(restartsOf(c)).toBe(afterSwitch);
+    expect(env(c).secrets.SIDEBOARD_CLOUD_SPRITES).toContain('0.1.392');
+    expect(liveRoots(c).map((t) => t.id)).toEqual([sprites(c).root]);
+    expect(sprites(c).cutoverRoots ?? []).toEqual([]);
+    c.fault.turn = c.fault.turnOnBuild = false;
+    expect(await upgrade(c.deps, { release: NEW })).toMatchObject({ host: 'current' });
+    expect(sprites(c).template).toBe(templateName('matt', NEW));
+    expect(env(c).secrets.SIDEBOARD_CLOUD_SPRITES).toContain('0.1.393');
+  }, 60_000);
+
+  it('runs cut off right after minting a stack root do not block the next one or leave live tokens', async () => {
+    const c = await approved();
+    c.host.bundle = NEW_BUNDLE;
+    const real = c.deps.sprites!;
+    c.deps.sprites = {
+      ...real,
+      mintOrgToken: async (...args) => {
+        await real.mintOrgToken(...args);
+        throw new Error('interrupted');
+      },
+    };
+    for (let i = 0; i < 3; i++) await expect(upgrade(c.deps, { release: NEW })).rejects.toThrow('interrupted');
+    expect(liveRoots(c)).toHaveLength(4);
+    c.deps.sprites = real;
+    expect(await upgrade(c.deps, { release: NEW })).toMatchObject({ workspaces: true });
+    expect(c.stack.out).toContain('Revoking 3 stack root tokens an interrupted run left behind.');
+    expect(liveRoots(c).map((t) => t.id)).toEqual([sprites(c).root]);
+    expect(sprites(c).pendingRevoke).toEqual([]);
+  }, 60_000);
+
+  it('a root a cut-off cutover may have left on the host is kept until another replaces it', async () => {
+    const c = await approved();
+    c.server.fake.orgToken('sideboard matt stack root 00000000');
+    const left = stackRoots(c).at(-1)!;
+    updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), sprites: { ...(s.stack!.sprites as object), cutoverRoots: [left.id] } } }), c.dir);
+    c.host.bundle = NEW_BUNDLE;
+    await upgrade(c.deps, { release: NEW });
+    expect(c.stack.out.join('\n')).not.toContain('an interrupted run left behind');
+    expect(liveRoots(c).map((t) => t.id)).toEqual([sprites(c).root]);
+    expect(sprites(c).cutoverRoots).toEqual([]);
+  }, 60_000);
+
+  it('a host that stays down after the workspace restart gets its old settings and code back', async () => {
+    const c = await approved();
+    c.host.bundle = NEW_BUNDLE;
+    c.server.fake.plane.startFails = () => installed(c) === bundleDigest(NEW_BUNDLE) && env(c).secrets.SIDEBOARD_CLOUD_SPRITES!.includes('0.1.393');
+    await expect(upgrade(c.deps, { release: NEW })).rejects.toThrow(/did not come up on 0\.1\.393[\s\S]*back on 0\.1\.392 and running\. New cloud workspaces use 0\.1\.392 again\./);
+    expect(c.link().running).toBe(true);
+    expect(installed(c)).toBe(bundleDigest(Buffer.from('host bundle')));
+    expect(sprites(c).template).toBe(templateName('matt', '0.1.392'));
+    expect(releaseInToml(c.dir)).toBe('0.1.392');
+    expect(readMacCloudState(c.dir).stack!.upgrade).toBeUndefined();
+    expect(liveRoots(c).map((t) => t.id)).toEqual([sprites(c).root]);
+    c.server.fake.plane.startFails = () => false;
+    expect(await upgrade(c.deps, { release: NEW })).toMatchObject({ host: 'upgraded' });
+    expect(sprites(c).template).toBe(templateName('matt', NEW));
+  }, 90_000);
+
+  it('recovers a host an unfinished upgrade left with its service stopped', async () => {
+    const c = await approved();
+    c.host.bundle = BAD_BUNDLE;
+    c.server.fake.plane.startFails = () => installed(c) === bundleDigest(BAD_BUNDLE);
+    const revertHost = c.fly.revertHost.bind(c.fly);
+    c.fly.revertHost = async () => {
+      throw new Error('the connection dropped');
+    };
+    await expect(upgrade(c.deps, { release: NEW })).rejects.toThrow(/back failed too/);
+    expect(c.link().running).toBe(false);
+    c.fly.revertHost = revertHost;
+    c.host.bundle = NEW_BUNDLE;
+    expect(await upgrade(c.deps, { release: NEW })).toMatchObject({ host: 'upgraded' });
+    expect(c.link().running).toBe(true);
+    expect(installed(c)).toBe(bundleDigest(NEW_BUNDLE));
+  }, 90_000);
+
   it('keeps the Sprite, its vault key, tokens, device id and data, and builds the new release’s workspace template', async () => {
     const c = await approved();
     c.sprite().disk.set('/data/vault.json', 'sealed');

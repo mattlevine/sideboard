@@ -31,6 +31,8 @@ export type CloudCliDeps = {
   resolveWorkspaceImage?: (release: string) => Promise<string>;
   /** `upgrade`: how long a restarted host has to come back (default {@link HOST_START_WAIT_S}). */
   startWaitS?: number;
+  /** `upgrade` sets it: run right before a step that restarts the host, or commits settings its restart picks up. It throws to refuse. */
+  beforeHostRestart?: () => Promise<void>;
   /** Sprites (§21.3, cli/deploy-sprites.ts): the person's Fly login, the Sprites API and the workspace bundle. */
   sprites?: import('./deploy-sprites.js').SpritesDeployDeps;
 };
@@ -69,7 +71,7 @@ export const HOST_START_WAIT_S = 300;
 const HOST_START_TICK_S = 15;
 
 /** Wait for the cloud host to start, saying so while it does. */
-export async function waitHostStarted(deps: CloudCliDeps, app: string, machineId: string, version?: string, seconds = HOST_START_WAIT_S): Promise<void> {
+export async function waitHostStarted(deps: CloudCliDeps, app: string, machineId: string, version?: string, seconds = deps.startWaitS ?? HOST_START_WAIT_S): Promise<void> {
   deps.out(`Waiting for the cloud host to start (up to ${seconds} s)…`);
   let waited = 0;
   const tick = setInterval(() => deps.out(`Still waiting for the cloud host (${(waited += HOST_START_TICK_S)} s)…`), HOST_START_TICK_S * 1000);
@@ -122,7 +124,7 @@ export function noteSecretsVersion(deps: CloudCliDeps, version: number | undefin
  * What the machine was given is recorded only after the update succeeds, so a
  * failed update is redone by the next `deploy` or `status`.
  */
-export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, opts: { force?: boolean } = {}): Promise<void> {
+export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, opts: { force?: boolean; checked?: boolean } = {}): Promise<void> {
   const app = hostAppName(config.name);
   const machine = await hostMachine(deps, config);
   if (!machine) return;
@@ -132,6 +134,7 @@ export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, o
   const have = want ? await deps.fly.getMachineEnv(app, machine.id) : {};
   const envDiffers = want !== null && Object.entries(want).some(([k, v]) => have[k] !== v);
   if (!opts.force && !envDiffers && target <= num(state.stack?.machineSecretsVersion)) return;
+  if (!opts.checked) await deps.beforeHostRestart?.();
   const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined);
   await waitHostStarted(deps, app, machine.id, version);
   updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
@@ -140,7 +143,8 @@ export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, o
 /** After a secrets change: record its version, then update the machine. */
 export async function restartWithPending(deps: CloudCliDeps, config: StackConfig, version: number | undefined): Promise<void> {
   noteSecretsVersion(deps, version);
-  await convergeMachine(deps, config, { force: true });
+  // Whoever changed the secrets asked `beforeHostRestart` before committing to it.
+  await convergeMachine(deps, config, { force: true, checked: true });
 }
 
 /**

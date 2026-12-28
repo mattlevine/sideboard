@@ -177,7 +177,7 @@ describe('sideboard cloud upgrade on a Fly Machines host', () => {
     const { s, deps } = await approved();
     busyAnswers(s, turn);
     let from = s.fly.calls.length;
-    await expect(upgrade(deps, { release: NEW })).rejects.toThrow(/1 cloud turn is running \(“Fix login”\)\. So nothing was changed\. Wait for it to finish, or run sideboard cloud upgrade --force: turns keep running through the restart, but their MCP servers and GitHub pushes fail/);
+    await expect(upgrade(deps, { release: NEW })).rejects.toThrow(/1 cloud turn is running \(“Fix login”\)\. So nothing was changed\. Wait for it to finish, or run sideboard cloud upgrade --force: running turns can be terminated \(a workspace the restarted host turns away, and any workspace whose host stays away for 5 minutes, stops itself/);
     expect(calls(s, from).filter((m) => /Host$|^restartMachine/.test(m))).toEqual([]);
     busyAnswers(s, [], turn);
     from = s.fly.calls.length;
@@ -204,6 +204,84 @@ describe('sideboard cloud upgrade on a Fly Machines host', () => {
     hostMachine(s).state = 'stopped';
     await expect(upgrade(deps, { release: NEW })).rejects.toThrow(/The cloud host is stopped, so nothing was changed/);
     expect(calls(s, from).filter((m) => /Host$|^restartMachine|^setSecrets|^create/.test(m))).toEqual([]);
+  }, 60_000);
+
+  /** The host exits after the restart that gives new workspaces their image, for as long as `dies` says. */
+  function diesOnWorkspaceRestart(s: CliStack, dies: () => boolean) {
+    const restart = s.fly.restartMachine.bind(s.fly);
+    s.fly.restartMachine = async (...args) => {
+      const out = await restart(...args);
+      if (dies()) s.fly.hooks.stop?.(args[0], hostMachine(s));
+      return out;
+    };
+    return () => void (s.fly.restartMachine = restart);
+  }
+  const workspaceImage = (s: CliStack) => JSON.parse(hostMachine(s).spec.env.SIDEBOARD_CLOUD_WORKSPACES!).image as string;
+
+  it('a host that exits after the workspace restart is not a success: it is put back, and a rerun upgrades it', async () => {
+    const { s, deps } = await approved({ workspaces: true });
+    const fixed = diesOnWorkspaceRestart(s, () => hostMachine(s).image === IMAGES[NEW]);
+    await expect(upgrade({ ...deps, startWaitS: 1 }, { release: NEW })).rejects.toThrow(/did not come up on 0\.1\.393: it did not reconnect to your relay\. The cloud host is back on 0\.1\.392 and running\. New cloud workspaces use 0\.1\.392 again\./);
+    expect(hostMachine(s).image).toBe(TEST_IMAGE);
+    expect(workspaceImage(s)).toContain('@sha256:cd');
+    expect(releaseInToml(s)).toBe(OLD);
+    expect(readMacCloudState(s.dir).stack!.upgrade).toBeUndefined();
+    expect((await status(deps)).problems).toEqual([]);
+    fixed();
+    expect(await upgrade(deps, { release: NEW })).toMatchObject({ host: 'upgraded' });
+    expect(workspaceImage(s)).toContain('@sha256:ce');
+  }, 60_000);
+
+  it('when the way back fails too, the upgrade stays pending and a rerun does not call the host current', async () => {
+    const { s, deps } = await approved({ workspaces: true });
+    const revertHost = s.fly.revertHost.bind(s.fly);
+    const fixed = diesOnWorkspaceRestart(s, () => hostMachine(s).image === IMAGES[NEW]);
+    s.fly.revertHost = async () => {
+      throw new Error('the connection dropped');
+    };
+    await expect(upgrade({ ...deps, startWaitS: 1 }, { release: NEW })).rejects.toThrow(/Putting 0\.1\.392 back failed too \(the connection dropped\)/);
+    expect(readMacCloudState(s.dir).stack!.upgrade).toBeDefined();
+    fixed();
+    s.fly.revertHost = revertHost;
+    expect(await upgrade(deps, { release: NEW })).toMatchObject({ host: 'upgraded' });
+    expect(running(s).binding).toBe('bound');
+    expect(workspaceImage(s)).toContain('@sha256:ce');
+    expect(readMacCloudState(s.dir).stack!.upgrade).toBeUndefined();
+  }, 60_000);
+
+  it('asks about running turns again right before the workspace restart, a secrets restart and a rollback', async () => {
+    const { s, deps } = await approved({ workspaces: true });
+    // None before the upgrade or the switch; one by the time the workspaces are moved.
+    busyAnswers(s, [], [], turn);
+    let from = s.fly.calls.length;
+    await expect(upgrade(deps, { release: NEW })).rejects.toThrow(/So new cloud workspaces still use the old release until you run sideboard cloud upgrade again \(the cloud host already runs 0\.1\.393\)/);
+    expect(calls(s, from).filter((m) => /^restartMachine|^setSecrets/.test(m))).toEqual([]);
+
+    // A secrets change that never reached the host, with the host otherwise current.
+    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), secretsVersion: Number(st.stack?.machineSecretsVersion ?? 0) + 100 } }), s.dir);
+    busyAnswers(s, turn);
+    from = s.fly.calls.length;
+    await expect(upgrade(deps, { release: NEW })).rejects.toThrow(/1 cloud turn is running/);
+    expect(calls(s, from).filter((m) => /Host$|^restartMachine|^setSecrets/.test(m))).toEqual([]);
+  }, 60_000);
+
+  it('does not roll an earlier upgrade back over a running turn', async () => {
+    const { s, deps } = await diedMidSwitch();
+    busyAnswers(s, turn);
+    const from = s.fly.calls.length;
+    await expect(upgrade(deps, { release: '0.1.394' })).rejects.toThrow(/1 cloud turn is running/);
+    expect(calls(s, from).filter((m) => /Host$|^restartMachine/.test(m))).toEqual([]);
+  }, 60_000);
+
+  it('recovers a host an unfinished upgrade left stopped, though a deliberately stopped one is left alone', async () => {
+    const { s, deps } = await diedMidSwitch();
+    s.fly.hooks.stop?.('matt-host', hostMachine(s));
+    hostMachine(s).state = 'stopped';
+    expect(await upgrade(deps, { release: NEW })).toMatchObject({ host: 'upgraded' });
+    expect(s.out).toContain('The cloud host is stopped and an upgrade did not finish on it: carrying on.');
+    expect(hostMachine(s)).toMatchObject({ state: 'started', image: IMAGES[NEW] });
+    expect(running(s).binding).toBe('bound');
+    expect(readMacCloudState(s.dir).stack!.upgrade).toBeUndefined();
   }, 60_000);
 
   it('deploy on a newer stack.toml names the upgrade command and moves neither the host nor the workspaces', async () => {

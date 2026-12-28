@@ -250,7 +250,7 @@ export function registerCloudCommand(program: Command, io: CloudCliIo = defaultC
     .command('upgrade')
     .description('Move your cloud host to this release, keeping its keys, approval, data and workspaces (human-only)')
     .option('--to <release>', 'another release than this CLI’s')
-    .option('--force', 'go ahead while cloud turns run: they lose MCP servers and GitHub pushes until their next turn')
+    .option('--force', 'go ahead while cloud turns run: they can be terminated, and any that survive lose MCP servers and GitHub pushes until their next turn')
     .action((opts: { to?: string; force?: boolean }) =>
       run(async () => {
         humanOnly('upgrade');

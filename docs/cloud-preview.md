@@ -181,12 +181,13 @@ It shows under **Cloud workspaces** in Needs you. Its questions and approvals wa
 
 **It interrupts:**
 
-- The cloud host restarts, so phones and Macs lose it for a moment. A restarted host serves once one of your devices has checked it: keep Sideboard open.
-- It **refuses while a cloud turn is running** or a workspace is being made, and names them. `--force` goes ahead: turns keep running, but their MCP servers and GitHub pushes fail until their next turn, approvals waiting on the host are dropped, and a workspace being made may have to be made again.
+- The cloud host restarts, more than once, so phones and Macs lose it for a moment each time. A restarted host serves, and renews your workspaces, only once one of your devices has checked it: **keep Sideboard open until the command ends and a little after.**
+- It **refuses while a cloud turn is running** or a workspace is being made, and names them. It asks again before every restart, so it can stop part way; run it again once the turn ends.
+- **`--force` can terminate running turns.** A workspace runs on a 5-minute lease from your host. It stops itself, and everything running in it, if the new host turns it away (a workspace made before 0.1.400) or if the host stays away for 5 minutes, a failed or slow upgrade included. A turn that survives loses its MCP servers and GitHub pushes until its next turn, approvals waiting on the host are dropped, and a workspace being made may have to be made again. The same 5 minutes apply to any long outage of the host, with or without `--force`.
 
 **Workspaces that already exist keep the release they were made with.** New ones use the new release. A workspace made before 0.1.400 speaks an older protocol, so a newer host turns it away. Its disk is kept.
 
-**If it fails,** it puts the old release back and says so. Run the same command again. A run that was cut off part way is finished by the next one.
+**If it fails,** and the host does not come back, it puts the old release back, the settings of new workspaces included, and says so. Run the same command again. A run that was cut off part way is finished by the next one, also when it left the host stopped.
 
 ## What to expect
 
