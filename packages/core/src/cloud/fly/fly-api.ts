@@ -28,6 +28,9 @@ export type FlyMachineSpec = {
 
 export type FlyExecResult = { stdout: string; stderr: string; exitCode: number };
 
+/** One release of the cloud host: the pinned image (on Sprites, the bundle's digest) and its version. */
+export type HostCode = { image: string; release: string };
+
 export interface FlyApi {
   /**
    * `deploy` only, for an app that already exists: finish a setup an earlier create left incomplete (the Sprites
@@ -62,6 +65,16 @@ export interface FlyApi {
   restartMachine(app: string, id: string, minSecretsVersion?: number, env?: Record<string, string>): Promise<string | undefined>;
   /** The machine's env (no secrets live there): how a second Mac learns the relay device id. */
   getMachineEnv(app: string, id: string): Promise<Record<string, string>>;
+  /**
+   * `upgrade` (cli/upgrade.ts), on the machine `deploy` made: its disk, secrets and env stay.
+   * `stageHost` puts `to` on the host without changing what runs; `switchHost` restarts it on `to`;
+   * `revertHost` restarts it on `from`, the code that ran before the switch to `to`, however far that got.
+   * Each is safe to repeat.
+   * Both restarts return the new machine version, as `restartMachine` does.
+   */
+  stageHost(app: string, id: string, to: HostCode): Promise<void>;
+  switchHost(app: string, id: string, to: HostCode): Promise<string | undefined>;
+  revertHost(app: string, id: string, from: HostCode, to: HostCode): Promise<string | undefined>;
   /** With `version`, waits for that machine version, not the one being replaced. */
   waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number, version?: string): Promise<void>;
   /** The Machines exec endpoint, over TLS to Fly, with the person's token. Not logs. */

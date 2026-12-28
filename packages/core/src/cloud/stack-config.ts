@@ -242,3 +242,14 @@ export function writeStackConfig(config: StackConfig, dir = macCloudDir()): void
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(stackConfigPath(dir), formatStackConfig(config), { mode: 0o600 });
 }
+
+/** `upgrade` records the release the host now runs: that one line changes, and the person's file stays theirs. */
+export function setStackRelease(release: string, dir = macCloudDir()): void {
+  const path = stackConfigPath(dir);
+  const text = readFileSync(path, 'utf8');
+  const table = text.search(/^\s*\[/m);
+  const top = table < 0 ? text : text.slice(0, table);
+  const next = top.replace(/^(\s*release\s*=\s*)(["'])[^"'\n]*\2/m, `$1${JSON.stringify(release)}`) + text.slice(top.length);
+  if (parseStackConfig(next, { teardown: true }).release !== release) throw new Error(`Could not set release = "${release}" in ${path}; set it there by hand.`);
+  if (next !== text) writeFileSync(path, next, { mode: 0o600 });
+}

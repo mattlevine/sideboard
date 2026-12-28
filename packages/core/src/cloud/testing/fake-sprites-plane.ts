@@ -42,8 +42,11 @@ export class FakeServicePlane {
     const s = this.f.get(name);
     const svc = s.services.get(service);
     if (!svc) throw new FakeSpritesError(404, { error: 'service not found' });
-    svc.running = s.status === 'running';
+    svc.running = s.status === 'running' && !this.startFails?.(s, service);
   }
+
+  /** A service whose process does not stay up (a bad build): tests of `upgrade`'s way back. */
+  startFails: ((sprite: FakeSprite, service: string) => boolean) | null = null;
 
   deleteService(t: FakeToken, name: string, service: string): void {
     this.f.check(t, 'services', name);

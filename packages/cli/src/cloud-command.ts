@@ -13,7 +13,9 @@ import {
   cloudRotateFlyToken,
   cloudRotateVaultKey,
   cloudStatus,
+  cloudUpgrade,
   cloudWorkspacesStatus,
+  compareReleases,
   FlyctlTokens,
   FlyHttp,
   hostAccessDescription,
@@ -40,8 +42,8 @@ import { CLI_VERSION } from './version.js';
  * `sideboard cloud` (docs/system/self-hosted-cloud.md §9.1): the self-hosted
  * cloud host on Fly. The stack uses this Mac's relay and its signed-in account
  * (Settings → Remote). Fly calls use the person's own token: FLY_API_TOKEN, or
- * `fly auth token`. `deploy`, `rotate` and `destroy` are human-only: they run
- * only from a terminal, never from an agent or a tool.
+ * `fly auth token`. `deploy`, `upgrade`, `rotate` and `destroy` are human-only:
+ * they run only from a terminal, never from an agent or a tool.
  */
 
 function defaultFlyToken(): string {
@@ -245,6 +247,18 @@ export function registerCloudCommand(program: Command, io: CloudCliIo = defaultC
       })(),
     );
   cloud
+    .command('upgrade')
+    .description('Move your cloud host to this release, keeping its keys, approval, data and workspaces (human-only)')
+    .option('--to <release>', 'another release than this CLI’s')
+    .option('--force', 'go ahead while cloud turns run: they can be terminated, and any that survive lose MCP servers and GitHub pushes until their next turn')
+    .action((opts: { to?: string; force?: boolean }) =>
+      run(async () => {
+        humanOnly('upgrade');
+        await cloudUpgrade(deps(), { release: opts.to ?? CLI_VERSION, force: Boolean(opts.force) });
+        return 'Upgrade complete.';
+      })(),
+    );
+  cloud
     .command('status')
     .description('Health, the pairing code re-read through Fly exec, relay state; finishes an interrupted approval')
     .option('--json', 'print JSON')
@@ -262,7 +276,8 @@ export function registerCloudCommand(program: Command, io: CloudCliIo = defaultC
           io.out(`Workspaces token expires ${ws.tokenExpiresAt ? new Date(ws.tokenExpiresAt).toISOString().slice(0, 10) : 'unknown'}`);
           for (const p of ws.peers) io.out(`WireGuard peer ${p.name} (${p.region})${p.flagged ? ' — not the stack’s; remove it' : ''}`);
         }
-        io.out(`${s.app}: ${s.machine ? s.machine.state : 'no machine'} · release ${s.release}`);
+        io.out(`${s.app}: ${s.machine ? s.machine.state : 'no machine'} · release ${s.hostRelease ?? s.release}`);
+        if (s.hostRelease && compareReleases(s.hostRelease, CLI_VERSION) < 0) io.out(`Your cloud host is behind this CLI (${CLI_VERSION}): run sideboard cloud upgrade.`);
         if (s.code) io.out(`Code ${s.code}${s.keyMatches === false ? ' (does NOT match the key this Mac pinned)' : ''}`);
         if (s.relay) io.out(`Relay: ${s.relay.online ? 'online' : 'offline'}, ${s.relay.ownerBound ? 'approved' : 'waiting for approval'}`);
         io.out(`Owner secret: ${s.ownerSecret}`);

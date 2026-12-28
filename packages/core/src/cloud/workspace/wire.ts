@@ -81,6 +81,8 @@ import type { CloudHarnessId } from '../harnesses.js';
  * them back on `handback`, which an older one would not answer.
  */
 export const STACK_PROTOCOL = 9;
+/** The first release that speaks it: `cloud upgrade` warns that older workspaces are turned away. Change both together. */
+export const STACK_PROTOCOL_SINCE = '0.1.400';
 /**
  * What a workspace is when it is not a repository's: an orchestration chat (§26.6), with no
  * checkout, no shell and no file tools. A workspace host says in `hello` that it knows this kind,

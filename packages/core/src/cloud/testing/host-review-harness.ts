@@ -56,11 +56,12 @@ export async function cliOnSprites(track: Track, first?: ExecHandler) {
   const identity = generateSigningKeyPair().publicKey;
   server.fake.onExec((_s, argv) => (argv.join(' ') === 'cat /data/identity.pub' ? { exitCode: 0, stdout: `${identity}\n`, stderr: '' } : null));
   writeStackConfig(defaultStackConfig({ name: 'matt', release: '0.1.392', org: 'sideboard-stack', spritesOrg: ORG }), stack.dir);
-  const bundle = Buffer.from('host bundle');
-  const fly = new SpritesHostFly({ stack: 'matt', flyOrg: 'sideboard-stack', spendLimitCents: 2000, spritesOrg: ORG, birth: macBirthRecord(stack.dir), admin: () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription('matt')), hostBundle: async () => bundle });
+  /** The host bundle this Mac has: a test changes it to stand for another release's build. */
+  const host = { bundle: Buffer.from('host bundle') };
+  const fly = new SpritesHostFly({ stack: 'matt', flyOrg: 'sideboard-stack', spendLimitCents: 2000, spritesOrg: ORG, birth: macBirthRecord(stack.dir), admin: () => orgSession(async (d) => server.fake.orgToken(d), (t) => new SpritesHttp(t, server.url), hostAccessDescription('matt')), hostBundle: async () => host.bundle });
   track(() => fly.close());
-  const deps: CloudCliDeps = { ...stack.deps, fly, resolveImage: async () => hostBundleImage(bundle), sprites: spritesDeps(server) };
-  return { stack, server, fly, deps, execs, dir: stack.dir, admin: new SpritesHttp(server.fake.orgToken(), server.url) };
+  const deps: CloudCliDeps = { ...stack.deps, fly, resolveImage: async () => hostBundleImage(host.bundle), sprites: spritesDeps(server) };
+  return { stack, server, fly, deps, execs, host, dir: stack.dir, admin: new SpritesHttp(server.fake.orgToken(), server.url) };
 }
 
 /** A host Sprite created and set up through the adapter, with nothing else deployed (no root, no template). */

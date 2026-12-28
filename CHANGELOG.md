@@ -9,13 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Fixed: pressing Save, Create or Send twice while dictating could do it twice.** You could get two automations, two workspaces or the same chat message sent twice.
 - **Fixed: closing the automation or New workspace dialog right after Save or Create still saved it** while dictation was stopping. Closing it now saves and creates nothing.
+- **You can move your cloud host to a new release.** `sideboard cloud upgrade` keeps the host's keys, your approval, its data and your workspaces, and puts the old release back if the new one does not come up. It refuses while a cloud turn is running; `--force` goes ahead, and can terminate that turn. `deploy` now names this command when your host runs another release, and `sideboard cloud status` says when the host is behind. Workspaces that already exist keep the release they were made with. See [Upgrade to a new release](docs/cloud-preview.md#upgrade-to-a-new-release).
 - **New workspace no longer asks where it lives.** The **Where: This Mac / Cloud** choice is gone; a workspace is made on this Mac, and a copied project's running turn still continues in your cloud if the Mac goes offline. To start one directly in the cloud, ask your Lead.
 - **Fixed: New workspace stayed open and empty after creating in the cloud,** although the workspace had been made.
 - **Fixed: pressing Create while dictating dropped the prompt.** The new chat now starts with what you said.
 - **Fixed: saving an automation or sending a chat message while dictating could drop your last words.** What is saved or sent now matches what you said.
-- **A new chat in your cloud that has not started says why.** The phone's row names what is in the way (the relay, your cloud host, or a create it could not confirm) instead of **Starting in your cloud…** with no end, and a phone paired with Macs on two accounts now reaches the host. The phone part comes with the next iOS build; redeploy your cloud host for the create reason.
+- **A new chat in your cloud that has not started says why.** The phone's row names what is in the way (the relay, your cloud host, or a create it could not confirm) instead of **Starting in your cloud…** with no end, and a phone paired with Macs on two accounts now reaches the host. The phone part comes with the next iOS build; run `sideboard cloud upgrade` for the create reason.
 - **Your orchestrator can turn copying your chats to the cloud on or off.** It asks you to confirm on a card; once it is on, Needs you says what goes and how to stop it. **Start copying** works as before, and **Keep on this Mac** still leaves a project out. After you approve a cloud host, the Mac now keeps in step with it without a restart.
-- **Commits made after your cloud takes over are yours.** The cloud copy gets the git name and email your Mac commits with in that project. If your Mac has none, none is made up: the agent is told to ask you. Needs a Mac update and a redeploy of your cloud host.
+- **Commits made after your cloud takes over are yours.** The cloud copy gets the git name and email your Mac commits with in that project. If your Mac has none, none is made up: the agent is told to ask you. Needs a Mac update and `sideboard cloud upgrade`.
 
 ## [0.1.401] - 2026-12-27
 

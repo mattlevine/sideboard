@@ -1,8 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FlyHttpError } from '../fly/fly-http.js';
-import { type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume } from '../fly/fly-api.js';
+import { type FlyApi, type FlyExecResult, type FlyMachine, type FlyMachineSpec, type FlyMachineState, type FlyVolume, type HostCode } from '../fly/fly-api.js';
 import { FLY_EVENTS_LIMIT, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 
 /**
@@ -378,6 +379,41 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
 
   private versions = 0;
 
+  /** The host process on an app's machines exits, as in a crash; each machine's state is left as it was. */
+  crashHost(app: string) {
+    for (const m of this.apps.get(app)?.machines ?? []) this.hooks.stop?.(app, m);
+  }
+
+  /** Images that never come up (`upgrade`): the machine says started and no host runs, as in a crash loop. */
+  readonly brokenImages = new Set<string>();
+
+  async stageHost(app: string, id: string, to: HostCode) {
+    this.record('stageHost', app, { id, ...to });
+  }
+
+  async switchHost(app: string, id: string, to: HostCode) {
+    this.record('switchHost', app, { id, ...to });
+    return this.runImage(app, id, to);
+  }
+
+  async revertHost(app: string, id: string, from: HostCode) {
+    this.record('revertHost', app, { id, ...from });
+    return this.runImage(app, id, from);
+  }
+
+  private async runImage(app: string, id: string, to: HostCode) {
+    const machine = this.app(app).machines.find((m) => m.id === id);
+    if (!machine) throw new Error('Fly: machine not found');
+    machine.image = to.image;
+    machine.metadata = { ...machine.metadata, 'sideboard-release': to.release };
+    machine.spec = { ...machine.spec, image: to.image, metadata: machine.metadata };
+    this.hooks.stop?.(app, machine);
+    const dir = this.brokenImages.has(to.image) ? undefined : await this.hooks.boot?.(app, machine, this.envFor(app, machine.spec));
+    if (dir) this.volumeDirs.set(id, dir);
+    machine.state = 'started';
+    return `v${++this.versions}`;
+  }
+
   async waitMachine(app: string, id: string, state: FlyMachineState, timeoutSeconds: number, version?: string) {
     this.record('waitMachine', app, { id, state, ...(version ? { version } : {}) });
     // Like Fly's `wait`: block until the machine is in that state, or answer 408.
@@ -400,6 +436,8 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
       if (existsSync(file)) return { stdout: readFileSync(file, 'utf8'), stderr: '', exitCode: 0 };
       return { stdout: '', stderr: 'No such file', exitCode: 1 };
     }
+    // `node -e <script> <data dir>`: run for real against the volume (upgrade's running-turns check).
+    if (cmd[0]?.endsWith('/node') && cmd[1] === '-e' && cmd[3] === '/data' && dir) return { stdout: execFileSync(process.execPath, ['-e', cmd[2]!, dir], { encoding: 'utf8' }), stderr: '', exitCode: 0 };
     return { stdout: '', stderr: 'unsupported in the fake', exitCode: 127 };
   }
 

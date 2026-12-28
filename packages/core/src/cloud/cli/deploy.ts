@@ -29,6 +29,14 @@ export type CloudCliDeps = {
   /** S2b: token mint, list and revoke through flyctl, and the workspace image for a release. */
   tokens?: FlyTokens;
   resolveWorkspaceImage?: (release: string) => Promise<string>;
+  /** `upgrade`: how long a restarted host has to come back (default {@link HOST_START_WAIT_S}). */
+  startWaitS?: number;
+  /** `upgrade` sets it: run right before a step that restarts the host, or commits settings its restart picks up. It throws to refuse. */
+  beforeHostRestart?: () => Promise<void>;
+  /** The command a message names to finish what this run started. Unset: `deploy --workspaces`. */
+  finishWith?: string;
+  /** Called once the workspace settings are on the host, whether or not its restart then works. */
+  onSettingsWritten?: () => void;
   /** Sprites (§21.3, cli/deploy-sprites.ts): the person's Fly login, the Sprites API and the workspace bundle. */
   sprites?: import('./deploy-sprites.js').SpritesDeployDeps;
 };
@@ -67,12 +75,12 @@ export const HOST_START_WAIT_S = 300;
 const HOST_START_TICK_S = 15;
 
 /** Wait for the cloud host to start, saying so while it does. */
-export async function waitHostStarted(deps: CloudCliDeps, app: string, machineId: string, version?: string): Promise<void> {
-  deps.out(`Waiting for the cloud host to start (up to ${HOST_START_WAIT_S} s)…`);
+export async function waitHostStarted(deps: CloudCliDeps, app: string, machineId: string, version?: string, seconds = deps.startWaitS ?? HOST_START_WAIT_S): Promise<void> {
+  deps.out(`Waiting for the cloud host to start (up to ${seconds} s)…`);
   let waited = 0;
   const tick = setInterval(() => deps.out(`Still waiting for the cloud host (${(waited += HOST_START_TICK_S)} s)…`), HOST_START_TICK_S * 1000);
   try {
-    await deps.fly.waitMachine(app, machineId, 'started', HOST_START_WAIT_S, version);
+    await deps.fly.waitMachine(app, machineId, 'started', seconds, version);
   } finally {
     clearInterval(tick);
   }
@@ -93,7 +101,7 @@ export async function readIdentityKey(deps: CloudCliDeps, app: string, machineId
     }
     await wait(deps, 1000);
   }
-  throw new Error('The cloud host did not write its identity key. Check sideboard cloud logs host.');
+  throw new Error('The cloud host did not write its identity key. Run sideboard cloud status, then deploy again.');
 }
 
 async function relayRow(deps: CloudCliDeps, deviceId: string) {
@@ -120,7 +128,7 @@ export function noteSecretsVersion(deps: CloudCliDeps, version: number | undefin
  * What the machine was given is recorded only after the update succeeds, so a
  * failed update is redone by the next `deploy` or `status`.
  */
-export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, opts: { force?: boolean } = {}): Promise<void> {
+export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, opts: { force?: boolean; checked?: boolean } = {}): Promise<void> {
   const app = hostAppName(config.name);
   const machine = await hostMachine(deps, config);
   if (!machine) return;
@@ -130,6 +138,7 @@ export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, o
   const have = want ? await deps.fly.getMachineEnv(app, machine.id) : {};
   const envDiffers = want !== null && Object.entries(want).some(([k, v]) => have[k] !== v);
   if (!opts.force && !envDiffers && target <= num(state.stack?.machineSecretsVersion)) return;
+  if (!opts.checked) await deps.beforeHostRestart?.();
   const version = await deps.fly.restartMachine(app, machine.id, target || undefined, envDiffers ? want! : undefined);
   await waitHostStarted(deps, app, machine.id, version);
   updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
@@ -138,7 +147,8 @@ export async function convergeMachine(deps: CloudCliDeps, config: StackConfig, o
 /** After a secrets change: record its version, then update the machine. */
 export async function restartWithPending(deps: CloudCliDeps, config: StackConfig, version: number | undefined): Promise<void> {
   noteSecretsVersion(deps, version);
-  await convergeMachine(deps, config, { force: true });
+  // Whoever changed the secrets asked `beforeHostRestart` before committing to it.
+  await convergeMachine(deps, config, { force: true, checked: true });
 }
 
 /**
@@ -168,9 +178,8 @@ export async function finishBootstrap(deps: CloudCliDeps, config: StackConfig): 
 
 export const isVaultKeyName = (name: string) => /^SIDEBOARD_CLOUD_VAULT_KEY(?:_\d+)?$/.test(name);
 
-/** S2b, opt-in (`deploy --workspaces`): after approval, the workspaces app and its token. */
-async function maybeWorkspaces(deps: CloudCliDeps, config: StackConfig, wanted: boolean | undefined): Promise<void> {
-  if (!wanted) return;
+/** The cloud workspaces half of `deploy --workspaces` and `upgrade`, for either provider. */
+export async function convergeStackWorkspaces(deps: CloudCliDeps, config: StackConfig): Promise<void> {
   if (config.workspaces.provider === 'sprites') {
     if (!deps.sprites) throw new Error('Cloud workspaces on Sprites need the Sprites setup on this Mac.');
     if (!config.sprites.org) throw new Error('No Sprites org yet: run sideboard cloud init again with --sprites-org <slug> (`fly sprites api -o <fly-org> /v1/sprites` shows it as org.name), or set [sprites] org in stack.toml.');
@@ -206,6 +215,13 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
 
   let state = readMacCloudState(deps.dir);
   let machine = await hostMachine(deps, config);
+  // A host on another release keeps it (`upgrade` moves it), and workspaces never move ahead of their host.
+  let behind = false;
+  const maybeWorkspaces = async () => {
+    if (!opts.workspaces) return;
+    if (!behind) return convergeStackWorkspaces(deps, config);
+    deps.out('Cloud workspaces were left as they are too: run sideboard cloud upgrade.');
+  };
   // A second Mac re-pairs a host it did not deploy: it learns the device from the machine's env.
   if (!state.relay?.deviceId && machine) {
     if (!opts.rePair) throw new Error(`${app} already has a cloud host this Mac did not deploy. Run sideboard cloud deploy --re-pair here (before approval), or destroy it.`);
@@ -282,8 +298,11 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
     updateMacCloudState((s) => ({ ...s, stack: { ...(s.stack ?? {}), machineSecretsVersion: target } }), deps.dir);
   } else {
     await convergeMachine(deps, config);
+    const runs = machine.metadata['sideboard-release'] ?? '';
+    behind = Boolean(runs) && runs !== config.release;
     if (machine.image !== image) {
-      deps.out(`Your cloud host runs ${machine.image}; stack.toml asks for ${config.release}. Upgrading comes with sideboard cloud upgrade; nothing changed.`);
+      const what = behind ? `runs release ${runs}; stack.toml asks for ${config.release}` : `runs another build of release ${config.release}`;
+      deps.out(`Your cloud host ${what}. Its code was not changed: run sideboard cloud upgrade.`);
     }
   }
   // What is recorded is what the machine runs, never a release it was not given.
@@ -299,14 +318,14 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
   if (readMacCloudState(deps.dir).ownerBound) {
     deps.out(`Your cloud host is approved (${code}).`);
     await finishBootstrap(deps, config);
-    await maybeWorkspaces(deps, config, opts.workspaces);
+    await maybeWorkspaces();
     return { code, approved: true };
   }
   deps.out(`Approve when your Mac shows ${code}`);
   const until = (deps.now ?? Date.now)() + (opts.waitForApprovalMs ?? 10 * 60_000);
   while ((deps.now ?? Date.now)() < until) {
     if ((await finishBootstrap(deps, config)) === 'done') {
-      await maybeWorkspaces(deps, config, opts.workspaces);
+      await maybeWorkspaces();
       return { code, approved: true };
     }
     await wait(deps, 2000);
