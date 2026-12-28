@@ -294,7 +294,7 @@ export async function composeLocalTurn(deps: ComposeDeps, turn: TurnRequest): Pr
     let coordinatorDirective: string | null = null;
     if (isOrchestration) {
       if (isGlobalThread(fresh)) {
-        ensureGlobalCoordinatorCwd({ orchestratorThreadId: fresh.id });
+        ensureGlobalCoordinatorCwd();
       }
       if (!fresh.sessionId) {
         const inventory = await enrichWorkspacesWithGithub(deps.listWorkspaces());
