@@ -44,6 +44,8 @@ function macOnline(host: CloudHost, state: State): boolean {
   return connected && host.now() - state.heard < MAC_ONLINE_MS;
 }
 
+export const ownerMacOnline = (host: CloudHost): boolean => macOnline(host, mirrorState(host));
+
 /** An error's kind, never its message: a parse error quotes what it was reading. */
 const kindOf = (err: unknown) => (err instanceof Error ? ((err as NodeJS.ErrnoException).code ?? err.name) : 'error');
 

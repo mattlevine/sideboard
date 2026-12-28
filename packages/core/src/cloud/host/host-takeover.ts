@@ -196,7 +196,8 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
     target = String(created.outcome.workspaceId);
   } else {
     if (made?.kept) attached.workspaces.journalRow(target, { kept: false });
-    host.machines.update(target, { returned: undefined, kept: undefined, takenOver: true });
+    if (made?.returned || made?.forMac) attached.workspaces.journalRow(target, { returned: false, forMac: false });
+    host.machines.update(target, { returned: undefined, kept: undefined, forMac: undefined, takenOver: true });
   }
   progress?.made(target);
   // One copy leads it: any other of this Mac workspace takes no new work, so nothing is sent to an old one.

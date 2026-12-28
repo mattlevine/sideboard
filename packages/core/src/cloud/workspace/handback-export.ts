@@ -16,6 +16,8 @@ import type { MirrorFilesSet } from '../mirror-wire.js';
 
 export type ExportJob = {
   checkoutDir: string;
+  /** No repository there (§26.6): only the sessions are read. */
+  noCheckout?: true;
   /** The agent's home: where the CLIs keep sessions, and the mirror store. */
   home: string;
   /** The Mac's commit the takeover started from: it has everything up to there. */
@@ -54,7 +56,7 @@ export async function exportHandback(job: ExportJob): Promise<ExportAnswer> {
   mkdirSync(join(job.home, '.sideboard'), { recursive: true, mode: 0o700 });
   const tmp = mkdtempSync(join(job.home, '.sideboard', 'out-'));
   try {
-    const files = await exportFiles(job, tmp);
+    const files = job.noCheckout ? null : await exportFiles(job, tmp);
     const sessions: HandoffSession[] = [];
     for (const wanted of job.sessions) {
       // One that cannot be read leaves its chat to go on from its history.
@@ -62,7 +64,7 @@ export async function exportHandback(job: ExportJob): Promise<ExportAnswer> {
       if (session) sessions.push(session);
     }
     // Env files that cannot be read are said, never left out quietly: what changed in them stays in the cloud copy.
-    const env = await exportEnv(job.checkoutDir, job.delivered).then((files) => ({ files }), (err: unknown) => ({ files: [], error: (err instanceof Error ? err.message : String(err)).slice(0, 200) }));
+    const env = await (job.noCheckout ? Promise.resolve([]) : exportEnv(job.checkoutDir, job.delivered)).then((files) => ({ files }), (err: unknown) => ({ files: [], error: (err instanceof Error ? err.message : String(err)).slice(0, 200) }));
     return { ok: true, files, sessions, env: env.files, ...('error' in env ? { envError: env.error } : {}) };
   } finally {
     rmSync(tmp, { recursive: true, force: true });

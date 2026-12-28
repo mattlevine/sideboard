@@ -264,6 +264,25 @@ export function phoneCloudOrchestration(input: {
 }
 
 /**
+ * Whether the sheet on a chat that moved to the Mac gives way to the Mac's live
+ * view. Only the Mac this cloud host copies has that chat, not another one the
+ * phone is connected to; and never over something typed and not yet sent.
+ */
+export function phoneHandsOver(shown: PhoneChatRef, live: LiveList<ListProject> | null, host: string, rows: MirrorRow[], typed: { draft: string; busy: boolean; plan: boolean }): boolean {
+  return shown.kind === 'mac' && shown.moved === true && live !== null && !typed.busy && !typed.plan && !typed.draft.trim() && isMirrorSource(live, host, rows);
+}
+
+/**
+ * The sheet's Plan switch. `pick`: what the person set for the next message; `row`: what the cloud chat says now;
+ * `was`: what it last said. A message to the Mac carries no Plan setting, so a chat that moved there with the switch
+ * on holds its send until the person turns it off: a plan asked for is not acted on.
+ */
+export function phonePlan(kind: PhoneChatRef['kind'], pick: boolean | null, row: boolean | undefined, was: boolean): { on: boolean; held: boolean } {
+  const on = pick ?? row ?? was;
+  return { on, held: kind === 'mac' && on };
+}
+
+/**
  * A chat is read and written on the side that leads it (F11), so one already on
  * screen follows the lead. Until the cloud's workspace lists the chat, a
  * message for it still waits for the Mac.
@@ -271,6 +290,8 @@ export function phoneCloudOrchestration(input: {
 export function phoneLeadRef(ref: PhoneChatRef, view: { mirror: { rows: MirrorRow[] }; workspaces: PhoneCloudWorkspace[]; places: Record<string, PhoneCloudPlace> }): PhoneChatRef {
   const row = view.mirror.rows.find((r) => r.chats.some((c) => c.chatId === ref.chatId));
   // A copy kept to finish what stopped there is its own place: what is opened in it stays in it.
+  // Its work went back to the Mac, and the host has no copy of this chat (an orchestration chat has none).
+  if (!row && ref.kind === 'cloud' && view.places[ref.workspaceId]?.returned) return { kind: 'mac', chatId: ref.chatId, title: ref.title, moved: true };
   if (!row || (ref.kind === 'cloud' && view.places[ref.workspaceId]?.kept)) return ref;
   if (row.leader === 'cloud') {
     // Only the workspace that leads it, never an older copy that also has the chat.

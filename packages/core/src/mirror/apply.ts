@@ -81,6 +81,8 @@ export interface ApplyOptions {
   hold?: boolean;
   /** Held paths the person has released. */
   allowHeld?: string[];
+  /** The sender's branch that stands for this side's own: HEAD then moves on the branch checked out here. */
+  ownBranch?: string;
   /**
    * Restoring an archive's saved work: HEAD and the branch stay where they are, and the saved changes land on
    * top of the checkout as they were measured from the commit that was HEAD when they were saved.
@@ -213,6 +215,7 @@ async function attempt(path: string, opts: ApplyOptions, which: 'incoming' | 'un
   const own = await snapshotLocked(co, { storePath: opts.storePath, keepIndex: true, limits, byName: !restore } satisfies TakeOptions);
   if (!own.ok) return { status: 'failed', reason: own.reason, detail: own.detail };
   const mine: Snap = { ...(await readSnapshot(store, own.snapshot.id)), workFull: own.snapshot.workFull, stagedFull: own.snapshot.stagedFull, unmergedFull: own.snapshot.unmergedFull };
+  if (opts.ownBranch && incoming.manifest.branch === `refs/heads/${opts.ownBranch}`) incoming = { ...incoming, manifest: { ...incoming.manifest, branch: mine.manifest.branch } };
   try {
     if (which === 'undo' && !opts.force) {
       const post = await readRef(store, REFS.undoPost);

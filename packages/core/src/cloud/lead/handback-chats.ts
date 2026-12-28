@@ -9,6 +9,8 @@ import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { sessionAcceptOptions } from '../../mirror/session-accept.js';
 import { adoptSession, pushSession } from '../../mirror/session-adopt.js';
 import { isSessionPath, listSessionFiles, sessionRoot } from '../../mirror/session-files.js';
+import { cloudLink, setOutgoing } from '../cloud-led.js';
+import { withOutgoing } from '../cloud-led-outgoing.js';
 import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX, isResumeNote } from '../../threads/injected-notices.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
 import type { Thread, ThreadMessage } from '../../types/thread.js';
@@ -29,6 +31,8 @@ export type ReturnedChatsInput = {
   kept: boolean;
   /** When the cloud took over. */
   since: number | null;
+  /** Created in the cloud for this Mac (§25.3): what is here is a copy of the cloud's, not a history of its own. */
+  born?: boolean;
   /** A folder for session copies that lost. */
   asideDir: string;
   configHome: (thread: Thread) => string;
@@ -105,6 +109,9 @@ async function takeSession(input: ReturnedChatsInput, thread: Thread, session: H
 function chatFor(input: ReturnedChatsInput, chat: HandoffChat): Thread | null {
   const prior = readThread(chat.chatId);
   if (prior) return prior;
+  // Of a workspace created in the cloud, each chat was taken on here as it appeared (`bornWaits`): one that is
+  // not here was archived there, or deleted here, and is not made again.
+  if (input.born) return null;
   const sibling = chatsIn(listThreads(), input.path)[0];
   if (!sibling || !/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId)) return null;
   const { title, sourceType, sourceRef, branchName, worktreePath, repoPath, agent, autonomy } = { ...sibling, title: chat.title.slice(0, 200) };
@@ -146,6 +153,7 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<T
     { version: CHAT_RECORD_VERSION, chatId: chat.chatId, fields: chat.record.fields, messages: record },
     { worktreePath: thread.worktreePath, repoPath: thread.repoPath, autonomy: thread.autonomy },
   );
+  if (input.born) return takeBornChat(thread, chat, patch, usable);
   const mine = new Set(messageIds(thread.messages));
   const added = (patch.messages ?? []).filter((_, i) => !mine.has(record[i]!.id));
   const ran = added.filter((m) => m.role === 'agent' && !isResumeNote(m.text));
@@ -182,6 +190,33 @@ async function takeChat(input: ReturnedChatsInput, chat: HandoffChat): Promise<T
   });
   const outcome: CloudRan | null = ended ? { chatId: thread.id, outcome: failed ? 'failed' : chat.last === 'stopped' ? 'canceled' : 'completed' } : null;
   return { ran: outcome, queued: waiting };
+}
+
+/**
+ * A chat of a workspace created in the cloud: the Mac's record of it is the cloud's pages, so the cloud's record
+ * takes its place (at the same positions, so a page read meanwhile changes nothing), with its session.
+ */
+function takeBornChat(thread: Thread, chat: HandoffChat, patch: Partial<Thread>, usable: boolean): TakenChat | null {
+  const waiting = (patch.queue ?? chat.queued ?? []).filter((text) => !thread.queue.includes(text));
+  const failed = chat.last === 'failed' || chat.last === 'killed';
+  if (!patch.messages?.length) return waiting.length ? { ran: null, queued: waiting } : null;
+  const { messages, arrived } = withOutgoing(patch.messages, cloudLink(thread.id)?.outgoing ?? []);
+  // Sent from here and in the cloud's transcript, so it ran there, whether or not its receipt is back. Off the link
+  // now, or releasing the chat would queue it to run again (born-return.ts).
+  for (const opId of arrived) setOutgoing(thread.id, opId, null);
+  // Stopped there: what waits behind waits for the next send, as it did there.
+  const stopped = chat.parked === true || chat.last === 'stopped';
+  const why = failed ? 'The turn failed in your cloud.' : stopped ? 'Stopped in your cloud' : null;
+  updateThread(thread.id, {
+    messages,
+    sessionId: usable ? chat.session!.sessionId : null,
+    ...(typeof patch.planMode === 'boolean' ? { planMode: patch.planMode } : {}),
+    // Archived here stays archived: its history comes back, and the tab does not.
+    ...(thread.status === 'archived'
+      ? {}
+      : { status: stopped ? ('stopped' as const) : failed ? ('error' as const) : ('idle' as const), lastError: why, stop: stopped ? { kind: 'stop' as const, reason: why!, at: new Date().toISOString() } : null }),
+  });
+  return { ran: null, queued: waiting };
 }
 
 /** The chats' messages and sessions, in now. What is left to do once the lead is back is returned. */

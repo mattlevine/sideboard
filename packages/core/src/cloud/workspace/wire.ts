@@ -227,7 +227,8 @@ export type HostToWorkspace =
   /** F11: one part of a takeover's files and chats (handoff-wire.ts). The last is answered with a `reply` to `id`. */
   | { type: 'handoff'; id: string; takeover: string; part: number; parts: number; data: string }
   /** F11: the work going back to the Mac (handback.ts), answered with a `reply` to `id` (handback-wire.ts `HandbackAnswer`). */
-  | { type: 'handback'; id: string; step: 'build' | 'part' | 'done'; stop?: boolean; package?: string; part?: number }
+  /** `born`: it was created in the cloud for the Mac, so its commits are counted from its clone. */
+  | { type: 'handback'; id: string; step: 'build' | 'part' | 'done'; stop?: boolean; born?: boolean; package?: string; part?: number }
   | { type: 'op-status'; id: string; ops: { opId: string; owner: string }[] }
   /** Ask for events the host never journaled (it crashed between commit and journal). */
   | { type: 'replay'; wgen: string; afterSeq: number }

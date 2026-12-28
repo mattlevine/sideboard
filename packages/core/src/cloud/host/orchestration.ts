@@ -1,13 +1,26 @@
 import { GLOBAL_WORKSPACE_ID } from '../../store/orchestrator-thread.js';
+import { ownerMacOnline } from './host-mirror-ops.js';
 import type { CreateSpec, WorkspacePoolManager } from './host-pool.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import { withProject, type CreateResult } from './pool-create.js';
 
 /** What a device's create asks for: a project's workspace, or a chat with a kind of its own. */
-export function createAsked(pool: WorkspacePoolManager, opId: string, asked: CreateSpec): Promise<CreateResult> {
-  if (asked?.kind === undefined) return pool.create(opId, withProject(pool, asked));
+export function createAsked(pool: WorkspacePoolManager, opId: string, asked: CreateSpec, principal?: string): Promise<CreateResult> {
+  if (asked?.kind === undefined) return pool.create(opId, withProject(pool, forMac(pool, asked, principal)));
   const chat = orchestrationCreate(asked);
-  return 'refused' in chat ? Promise.resolve({ state: 'refused', outcome: { reason: chat.refused } }) : pool.create(opId, chat.spec);
+  return 'refused' in chat ? Promise.resolve({ state: 'refused', outcome: { reason: chat.refused } }) : pool.create(opId, forMac(pool, chat.spec, principal));
+}
+
+/**
+ * The person's create from another device while the owner Mac is away is the
+ * Mac's to take back (docs/system/self-hosted-cloud.md §25.3). Never the Mac's
+ * own create (an agent's `host: "cloud"`) or an assistant's. Only this host sets
+ * it: what a device sent is dropped.
+ */
+function forMac(pool: WorkspacePoolManager, spec: CreateSpec, principal: string | undefined): CreateSpec {
+  const { forMac: _sent, ...rest } = spec;
+  const away = spec.askedBy === 'person' && principal !== undefined && principal !== pool.host.state.owner && !ownerMacOnline(pool.host);
+  return away ? { ...rest, forMac: true } : rest;
 }
 
 /**

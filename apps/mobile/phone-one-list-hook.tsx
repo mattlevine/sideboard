@@ -4,18 +4,20 @@ import { onPhoneCloudChange, phoneCloudOwners, phoneCloudView, sawPhoneCloudLive
 import type { PhoneChatRef } from './phone-cloud-chat';
 import { PhoneCloudChat } from './phone-cloud-mirror-view';
 import { offForGood } from './phone-cloud-view';
-import { isMirrorSource, listedChatIds, mergePhoneList, phoneAdd, phoneCloudOrchestration, phoneLeadRef, phoneStillStarting, type ListWorktree, type PhoneLiveFrom } from './phone-one-list';
+import { isMirrorSource, listedChatIds, mergePhoneList, phoneAdd, phoneCloudOrchestration, phoneHandsOver, phoneLeadRef, phoneStillStarting, type ListWorktree, type PhoneLiveFrom } from './phone-one-list';
 
 /**
  * The one list for the app (phone-one-list.ts, C9): which live list is current,
  * the merge with the cloud host's view, and a chat opened from the cloud (C10). On no
  * cloud host the Mac's projects pass through unchanged.
  */
-export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
+export function usePhoneOneList({ projects, desktops, activeId, relayUrl, onMoved }: {
   projects: PhoneProject[];
   desktops: { deviceId: string; deviceLabel: string; online: boolean | null; sessionToken: string }[];
   activeId: string | null;
   relayUrl: string;
+  /** A chat open on a cloud copy is now its Mac's own: open its live view. */
+  onMoved: (chatId: string) => void;
 }) {
   const [view, setView] = useState(phoneCloudView);
   /** Where `projects` came from. Cleared when that Mac goes off: its live list is over. */
@@ -47,6 +49,12 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
   }, [host, connected, from, projects, view.mirror.rows]);
 
   const shown = open && phoneLeadRef(open, view);
+  // Asked by the sheet, which holds what is typed in it.
+  const handOver = (typed: { draft: string; busy: boolean; plan: boolean }) => {
+    if (!shown || !host || !phoneHandsOver(shown, connected ? live() : null, host, view.mirror.rows, typed)) return;
+    setOpen(null);
+    onMoved(shown.chatId);
+  };
   const offline = host !== null && !connected;
   const orchestration = host ? phoneCloudOrchestration({ connected: view.connected, notSent: view.mirror.notSent, cloud: view.workspaces, places: view.places }) : [];
 
@@ -78,7 +86,7 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl }: {
       return chat !== undefined;
     },
     modal: shown ? (
-      <PhoneCloudChat key={shown.chatId} chat={shown} relayUrl={relayUrl} sessionTokens={desktops.map((d) => d.sessionToken)} view={view} onClose={() => setOpen(null)} />
+      <PhoneCloudChat key={shown.chatId} chat={shown} relayUrl={relayUrl} sessionTokens={desktops.map((d) => d.sessionToken)} view={view} onClose={() => setOpen(null)} handOver={handOver} />
     ) : null,
   };
 }

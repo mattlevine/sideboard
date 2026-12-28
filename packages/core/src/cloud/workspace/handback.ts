@@ -1,20 +1,25 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { deliveredEnv } from '../env-files/place.js';
 import { handoffParts, HANDOFF_MAX_PARTS, type HandbackPackage } from '../handoff-wire.js';
 import type { HandbackAnswer } from '../handback-wire.js';
 import type { AgentSpawner } from './agent-spawner.js';
+import { clonedAt } from './clone-checkout.js';
 import type { CloudChats } from './cloud-chats.js';
 import type { ExportAnswer, ExportJob } from './handback-export.js';
 import { agentHome, runAsAgent, type Taken } from './handoff.js';
 import type { HostToWorkspace } from './wire.js';
-import type { WorkspaceStore } from './workspace-store.js';
+import type { Chat, WorkspaceStore } from './workspace-store.js';
 
 /**
  * A workspace giving its work back to the person's Mac
  * (docs/system/self-hosted-cloud.md §25.3, F11): the files and sessions as
  * they are between turns, and each chat with what is still queued. The package
  * is good only while nothing here has moved since it was made; once the Mac
- * says it is in, the queues go, so nothing here runs what now runs there.
+ * says it is in, the queues are emptied, so nothing here runs what now runs
+ * there. What was in them is kept: the reply that says so can be lost before the
+ * host records the return, and the next package must still carry them.
  */
 
 export const HANDBACK_EXPORT = '/app/dist/handback-export.js';
@@ -26,6 +31,8 @@ export type HandbackDeps = {
   storeDir: string;
   spawner: AgentSpawner;
   baseEnv: Record<string, string>;
+  /** An orchestration workspace (§26.6): chats and sessions only. */
+  noCheckout?: boolean | undefined;
   /** Tests: the program that reads the files. */
   argv?: string[] | undefined;
   store: WorkspaceStore;
@@ -60,7 +67,7 @@ export class Handback {
       return { ok: true, package: msg.package ?? '', parts: this.made?.parts.length ?? 0, data };
     }
     if (msg.step === 'done') return { ok: true, current: this.done(msg.package ?? '') };
-    this.building ??= this.build(msg.stop === true).finally(() => (this.building = null));
+    this.building ??= this.build(msg.stop === true, msg.born === true).finally(() => (this.building = null));
     return this.building;
   }
 
@@ -69,7 +76,7 @@ export class Handback {
     return JSON.stringify(this.deps.store.allChats().map((c) => [c.chatId, c.turns.length, this.deps.chats.queued(c.chatId)]));
   }
 
-  private async build(stop: boolean): Promise<HandbackAnswer> {
+  private async build(stop: boolean, born: boolean): Promise<HandbackAnswer> {
     if (this.deps.working()) {
       if (!stop) return { ok: true, busy: true };
       this.deps.stopTurns();
@@ -81,7 +88,7 @@ export class Handback {
     this.deps.busy(true);
     try {
       const mark = this.mark();
-      const pkg = await this.collect();
+      const pkg = await this.collect(born);
       const parts = handoffParts(pkg);
       if (parts.length > HANDOFF_MAX_PARTS) return { ok: false, error: 'the chats and files there are too large to bring back' };
       const id = createHash('sha256').update(parts.join('')).digest('hex').slice(0, 32);
@@ -92,15 +99,21 @@ export class Handback {
     }
   }
 
-  private async collect(): Promise<HandbackPackage> {
+  private async collect(forMac: boolean): Promise<HandbackPackage> {
     const taken = this.deps.taken();
+    // Created here for the Mac: everything since the clone is the work it takes back.
+    const born = !taken && forMac ? (this.deps.noCheckout ? ('no-checkout' as const) : clonedAt(this.deps.storeDir)) : null;
+    if (!taken && forMac && !born) throw new Error('this cloud workspace has no record of where it was cloned from, so it stays here');
     // Nothing was ever taken over here: its files are not the Mac's work, and must not be read as changes to it.
-    if (!taken) return { v: 1, files: null, chats: [], from: null };
+    if (!taken && !born) return { v: 1, files: null, chats: [], from: null };
     const chats = this.deps.store.allChats().flatMap((c) => this.deps.chats.exportChat(c.chatId) ?? []);
+    const { checkoutDir } = this.deps;
     const job: ExportJob = {
-      checkoutDir: this.deps.checkoutDir,
+      // Without a checkout, where its turns ran (cloud-spawn.ts), which names their sessions.
+      checkoutDir: born === 'no-checkout' && !existsSync(checkoutDir) ? dirname(checkoutDir) : checkoutDir,
+      ...(born === 'no-checkout' ? { noCheckout: true as const } : {}),
       home: agentHome(this.deps),
-      have: taken.head,
+      have: taken ? taken.head : born === 'no-checkout' ? null : born!.head,
       delivered: deliveredEnv(this.deps.storeDir),
       sessions: chats.flatMap((c) => (c.harness && c.sessionId ? [{ harness: c.harness, sessionId: c.sessionId }] : [])),
     };
@@ -108,23 +121,41 @@ export class Handback {
     if (!answer.ok) throw new Error(answer.error ?? 'the files could not be read');
     return {
       v: 1,
-      from: taken.from,
+      from: taken?.from ?? null,
+      ...(born ? { born } : {}),
       files: answer.files,
       ...(answer.env?.length ? { env: answer.env } : {}),
       ...(answer.envError ? { envError: answer.envError.slice(0, 200) } : {}),
       chats: chats.map((c) => {
-        const last = this.deps.store.chat(c.chatId)?.turns.at(-1)?.state;
-        return { chatId: c.chatId, title: c.title, record: c.record, queued: c.queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
+        const chat = this.deps.store.chat(c.chatId);
+        const last = chat?.turns.at(-1)?.state;
+        const queued = chat ? this.waiting(chat, c.queued) : c.queued;
+        // The Mac reads the queue from the record's fields first.
+        const record = queued.length ? { ...c.record, fields: { ...c.record.fields, queue: queued } } : c.record;
+        return { ...(chat?.state === 'archived' ? { archived: true as const } : {}), ...(this.deps.chats.parked(c.chatId) ? { parked: true as const } : {}), chatId: c.chatId, title: c.title, record, queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
       }),
     };
+  }
+
+  /** What still waits to run for this chat: what an earlier return took out of its queue, then what is in it. */
+  private waiting(chat: Chat, queued: string[]): string[] {
+    // A newer takeover replaced the chats with the Mac's: what was taken before it has run there since.
+    const given = chat.given?.since === this.takeover() ? chat.given.texts : [];
+    return [...given, ...queued.filter((text) => !given.includes(text))];
+  }
+
+  private takeover(): string {
+    return this.deps.taken()?.takeover ?? '';
   }
 
   /** The Mac applied it: true when nothing moved here since. */
   private done(id: string): boolean {
     if (!this.made || this.made.package !== id || this.deps.working() || this.made.mark !== this.mark()) return false;
     for (const chat of this.deps.store.allChats()) {
-      this.deps.chats.stop(chat.chatId, { clearQueue: true });
-      if (chat.queue.length) this.deps.store.commit(() => (this.deps.store.upsertChat({ ...chat, queue: [] }), { events: [] }));
+      const texts = this.waiting(chat, this.deps.chats.queued(chat.chatId));
+      // Kept first, emptied second: a stop between the two leaves them in both, and they are sent once.
+      if (texts.length || chat.queue.length) this.deps.store.commit(() => (this.deps.store.upsertChat({ ...chat, queue: [], given: { since: this.takeover(), texts } }), { events: [] }));
+      this.deps.chats.emptyQueue(chat.chatId);
     }
     return true;
   }

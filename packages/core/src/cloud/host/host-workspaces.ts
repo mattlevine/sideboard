@@ -100,7 +100,7 @@ export class HostWorkspaces {
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
     };
     host.machines.onChange = (row, patch) =>
-      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state, machineId: row.machineId, repo: row.repo, branch: row.branch, harness: row.harness, askedBy: row.askedBy, lead: row.lead, kind: row.kind } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
+      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state, machineId: row.machineId, repo: row.repo, branch: row.branch, harness: row.harness, askedBy: row.askedBy, lead: row.lead, kind: row.kind, forMac: row.forMac } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
     host.workspaceHooks = {
       revoked: (items) => this.onRevoked(items),
       lock: () => this.onLock(),

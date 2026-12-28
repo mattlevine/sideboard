@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
-import { isMirrorSource, listedChatIds, mergePhoneList, phoneHostOffline, phoneLeadRef, phoneLiveFrom, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
+import { isMirrorSource, listedChatIds, mergePhoneList, phoneCloudOrchestration, phoneHandsOver, phoneHostOffline, phoneLeadRef, phoneLiveFrom, phonePlan, type ListProject } from '../../../../apps/mobile/phone-one-list.ts';
+import { phoneCloudPlaces, phoneCloudWorkspaces } from '../../../../apps/mobile/phone-cloud-view.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { listPhoneSidebar } from '../remote/phone-chats.js';
 import { generateHostSecretKey, generatePhoneToken, HostChannel, hostPublicKey, PhoneChannel } from '../remote/phone-e2ee.js';
@@ -16,6 +17,7 @@ import { listMac, listProjectId, listWorkspaceId } from './list-ids.js';
 import { setKeptOnThisMac } from './mac-mirror-settings.js';
 import { updateMacCloudState } from './mac-state.js';
 import type { MirrorRow } from './mirror-wire.js';
+import type { CloudRow } from './workspace-rows.js';
 import { openWs, startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 import { approveAsOwner } from './testing/flows.js';
 import { mirrorMac } from './testing/mirror-mac.js';
@@ -378,6 +380,52 @@ describe('F11: an open chat follows the lead', () => {
   it('stays for a chat the cloud does not list yet, and one that was never the Mac’s', () => {
     expect(phoneLeadRef(mac, view('cloud', []))).toBe(mac);
     expect(phoneLeadRef(cloud, { mirror: { rows: [] }, workspaces: [], places: {} })).toBe(cloud);
+  });
+
+  it('lists no copy whose work went back to the Mac, and moves a chat open on one over to the Mac', () => {
+    const row = (workspaceId: string, chatId: string, extra: Partial<CloudRow> = {}) =>
+      ({ workspaceId, machineId: 'm', title: chatId, repo: 'owner/app', lifecycle: 'live', machine: 'stopped', updatedAt: 1, asks: {}, chats: { [chatId]: { chatId, title: chatId, turn: null, archived: false, owner: null, queued: 0 } }, ...extra }) as CloudRow;
+    // An orchestration chat the host holds no copy of, and a workspace not copied yet.
+    const rows = { ws_1: row('ws_1', 'c1', { kind: 'orchestration', returned: true }), ws_2: row('ws_2', 'c2', { returned: true }), ws_3: row('ws_3', 'c3') };
+    const [workspaces, places] = [phoneCloudWorkspaces(rows), phoneCloudPlaces(rows)];
+    expect(workspaces.map((w) => w.id)).toEqual(['ws_3']);
+    expect(phoneCloudOrchestration({ connected: true, cloud: workspaces, places })).toEqual([]);
+    const merged = mergePhoneList({ live: null, host: 'h', connected: true, syncedAt: 1, mirror: { rows: [] }, cloud: workspaces, places });
+    expect(merged.flatMap((p) => p.worktrees.map((w) => w.id))).toEqual(['ws_3']);
+    const open = { kind: 'cloud', workspaceId: 'ws_1', chatId: 'c1', title: 'One' } as const;
+    expect(phoneLeadRef(open, { mirror: { rows: [] }, workspaces, places })).toEqual({ kind: 'mac', chatId: 'c1', title: 'One', moved: true });
+  });
+});
+
+describe('a chat open on a cloud copy moves to its Mac', () => {
+  const moved = { kind: 'mac', chatId: 'c1', title: 'One', moved: true } as const;
+  const live = (cloudHost: string | null, chatId = 'other') => ({ cloudHost, mac: 'Studio', projects: [{ name: 'app', path: '/app', worktrees: [{ label: 'main', chats: [{ id: chatId, title: 'x', status: 'idle', preview: '', updatedAt: '' }] }] }] });
+  const nothing = { draft: '  ', busy: false, plan: false };
+
+  it('to the live chat of the Mac this cloud host copies, not of another the phone is on', () => {
+    expect(phoneHandsOver(moved, live('h'), 'h', [], nothing)).toBe(true);
+    // An older Mac does not name its cloud host: it is the one whose chats the copy has.
+    expect(phoneHandsOver(moved, live(null, 'c9'), 'h', [{ chats: [{ chatId: 'c9' }] } as unknown as MirrorRow], nothing)).toBe(true);
+    expect(phoneHandsOver(moved, live('another'), 'h', [], nothing)).toBe(false);
+    expect(phoneHandsOver(moved, null, 'h', [], nothing)).toBe(false);
+    expect(phoneHandsOver({ kind: 'mac', chatId: 'c1', title: 'One' }, live('h'), 'h', [], nothing)).toBe(false);
+  });
+
+  it('only once nothing typed there is left unsent or on its way', () => {
+    expect(phoneHandsOver(moved, live('h'), 'h', [], { ...nothing, draft: 'half a sentence' })).toBe(false);
+    expect(phoneHandsOver(moved, live('h'), 'h', [], { ...nothing, busy: true })).toBe(false);
+  });
+
+  it('holds what is typed with Plan on, which a message to the Mac cannot carry, until the person turns it off', () => {
+    // Set for the next message, or what the cloud chat last said: either way it is still on once the chat moved.
+    for (const [pick, was] of [[true, false], [null, true]] as const) {
+      expect(phonePlan('cloud', pick, was, was)).toEqual({ on: true, held: false });
+      expect(phonePlan('mac', pick, undefined, was)).toEqual({ on: true, held: true });
+    }
+    expect(phonePlan('mac', false, undefined, true)).toEqual({ on: false, held: false });
+    expect(phonePlan('mac', null, undefined, false)).toEqual({ on: false, held: false });
+    // Nor does the sheet give way to the Mac's live view, whose composer knows nothing of the switch.
+    expect(phoneHandsOver(moved, live('h'), 'h', [], { ...nothing, plan: true })).toBe(false);
   });
 });
 

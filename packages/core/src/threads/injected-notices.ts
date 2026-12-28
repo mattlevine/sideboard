@@ -26,9 +26,12 @@ export const CLOUD_ALSO_PREFIX = 'Your cloud also continued this chat';
 /** Heads the messages a chat brought back from the cloud (F11). Shown, and told to no turn. */
 export const CLOUD_HEADING_PREFIX = 'From your cloud';
 
+/** Tells a chat started in the cloud, at its next turn here, that its history was written there (§26.6). */
+export const CLOUD_TEXT_PREFIX = 'This chat ran in your cloud';
+
 /** Any Sideboard-injected notice (not the agent's own reply). The next turn is told these again. */
 export function isInjectedNoticeText(text: string): boolean {
-  return isSlackExternalReplyText(text) || text.startsWith(CUT_OFF_NOTE_PREFIX) || text.startsWith(CLOUD_ALSO_PREFIX);
+  return isSlackExternalReplyText(text) || text.startsWith(CUT_OFF_NOTE_PREFIX) || text.startsWith(CLOUD_ALSO_PREFIX) || text.startsWith(CLOUD_TEXT_PREFIX);
 }
 
 /** Quota failover lines Sideboard appends. They are not a billed agent turn. */
