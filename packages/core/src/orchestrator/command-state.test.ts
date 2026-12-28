@@ -49,18 +49,18 @@ import {
 } from './command-runner.js';
 import { holdsState } from './command-state.js';
 
-// Stand-in scripts that record what they have "seen" in a file, as a real check does.
+// Stand-in scripts that record their progress in a file.
 
 let dir = '';
 let chatId = '';
-let seen = '';
+let progress = '';
 let sent: string[] = [];
 let sendFails = false;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'sb-command-state-'));
   vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'app-data'));
-  seen = join(dir, 'seen');
+  progress = join(dir, 'progress');
   setCommandSealKey(randomBytes(32));
   setCommandRunHooks({
     findThread: (id) => findThreadByRef(id),
@@ -72,9 +72,9 @@ beforeEach(() => {
     attempt: (opts) => runCommandAttempt({ ...opts, killGraceMs: 200 }),
   });
   const chat = createEmptyThread({
-    title: 'Alerts',
+    title: 'Reports',
     sourceType: 'orchestration',
-    sourceRef: 'Alerts',
+    sourceRef: 'Reports',
     branchName: 'global',
     worktreePath: dir,
     repoPath: dir,
@@ -102,19 +102,19 @@ function create(script: string, over: Partial<CommandDraft> = {}) {
       command: 'sh check.sh',
       cwd: dir,
       threadId: chatId,
-      stateFiles: ['seen'],
+      stateFiles: ['progress'],
       when: { kind: 'every', every: '5m' },
       ...over,
     }),
   );
 }
 
-/** Says what is new once, and remembers it in `seen`. `after` runs between the two. */
+/** Says what is new once, and remembers it in `progress`. `after` runs between the two. */
 const findsOnce = (after = 'true') =>
-  `if grep -q item seen 2>/dev/null; then echo OK; else echo item > seen; ${after}; echo "new item"; fi\n`;
+  `if grep -q item progress 2>/dev/null; then echo OK; else echo item > progress; ${after}; echo "new item"; fi\n`;
 
 const row = (id: string) => getCommandAutomation(id)!;
-const state = () => (existsSync(seen) ? readFileSync(seen, 'utf8') : null);
+const state = () => (existsSync(progress) ? readFileSync(progress, 'utf8') : null);
 
 describe('state files', () => {
   it('puts them back before the retry, so a crash after saving does not hide the finding', async () => {
@@ -128,19 +128,19 @@ describe('state files', () => {
   });
 
   it('puts them back, with their time, when both attempts fail', async () => {
-    writeFileSync(seen, 'before\n');
+    writeFileSync(progress, 'before\n');
     const then = new Date('2026-01-02T03:04:05Z');
-    utimesSync(seen, then, then);
-    const automation = create('echo after > seen; echo partial; exit 3\n');
+    utimesSync(progress, then, then);
+    const automation = create('echo after > progress; echo partial; exit 3\n');
     await fireCommandAutomation(automation.id);
     expect(state()).toBe('before\n');
-    expect(statSync(seen).mtime.toISOString()).toBe(then.toISOString());
+    expect(statSync(progress).mtime.toISOString()).toBe(then.toISOString());
     expect(sent[0]).toContain('partial');
     expect(holdsState(automation.id)).toBe(false);
   });
 
   it('removes a state file that did not exist before a failed run', async () => {
-    const automation = create('echo item > seen; exit 1\n');
+    const automation = create('echo item > progress; exit 1\n');
     await fireCommandAutomation(automation.id);
     expect(state()).toBeNull();
   });
@@ -155,8 +155,8 @@ describe('state files', () => {
   });
 
   it('puts them back at launch after a quit that cut off the run', async () => {
-    writeFileSync(seen, 'old\n');
-    const automation = create('echo item > seen; touch wrote; sleep 30\n');
+    writeFileSync(progress, 'old\n');
+    const automation = create('echo item > progress; touch wrote; sleep 30\n');
     const cut = fireCommandAutomation(automation.id);
     await vi.waitFor(() => expect(existsSync(join(dir, 'wrote'))).toBe(true));
     stopCommandRuns();
@@ -206,15 +206,15 @@ describe('state files', () => {
 
   it('does not run when a state file cannot be copied', async () => {
     const automation = create('touch ran; echo OK\n');
-    symlinkSync(join(dir, 'check.sh'), seen);
+    symlinkSync(join(dir, 'check.sh'), progress);
     await fireCommandAutomation(automation.id);
     expect(existsSync(join(dir, 'ran'))).toBe(false);
     expect(row(automation.id).runs[0]!.error).toContain('Not a plain file');
   });
 
   it('puts them back when the automation is deleted mid-run', async () => {
-    writeFileSync(seen, 'old\n');
-    const automation = create('echo item > seen; touch wrote; sleep 30\n');
+    writeFileSync(progress, 'old\n');
+    const automation = create('echo item > progress; touch wrote; sleep 30\n');
     const run = fireCommandAutomation(automation.id).catch(() => null);
     await vi.waitFor(() => expect(existsSync(join(dir, 'wrote'))).toBe(true));
     deleteCommandAutomation(automation.id);
@@ -226,10 +226,10 @@ describe('state files', () => {
   it('takes only plain files outside Sideboard’s own data', () => {
     mkdirSync(join(dir, 'folder'));
     symlinkSync(join(dir, 'check.sh'), join(dir, 'link'));
-    expect(checkStateFiles(['seen', ' seen ', ''], dir)).toEqual([seen]);
+    expect(checkStateFiles(['progress', ' progress ', ''], dir)).toEqual([progress]);
     expect(() => checkStateFiles(['folder'], dir)).toThrow(/plain file/);
     expect(() => checkStateFiles(['link'], dir)).toThrow(/plain file/);
-    expect(() => checkStateFiles(['missing/seen'], dir)).toThrow(/No such folder/);
+    expect(() => checkStateFiles(['missing/progress'], dir)).toThrow(/No such folder/);
     expect(() => checkStateFiles([join(appDataDir(), 'command-automations.json')], dir)).toThrow(/data folder/);
   });
 });

@@ -54,9 +54,9 @@ beforeEach(() => {
   electron.showMessageBox.mockReset();
   registerCommandAutomationIpc(() => null, () => {});
   const chat = createEmptyThread({
-    title: 'Alerts',
+    title: 'Reports',
     sourceType: 'orchestration',
-    sourceRef: 'Alerts',
+    sourceRef: 'Reports',
     branchName: 'global',
     worktreePath: dir,
     repoPath: dir,
@@ -94,7 +94,7 @@ describe('confirming a command automation', () => {
     expect(asked()).toMatchObject({ defaultId: 0, cancelId: 0, buttons: ['Cancel', 'Save'] });
     expect(asked().detail).toContain('sh check.sh');
     expect(asked().detail).toContain(`Folder: ${dir}`);
-    expect(asked().detail).toContain(`Output goes to: Alerts (chat ${chatId.slice(0, 8)})`);
+    expect(asked().detail).toContain(`Output goes to: Reports (chat ${chatId.slice(0, 8)})`);
     expect(asked().detail).toContain('every 5m');
 
     const row = await save();
@@ -103,9 +103,9 @@ describe('confirming a command automation', () => {
 
   it('names the state files it will rewrite, and seals them', async () => {
     answer(1);
-    await call('saveCommandAutomation', { ...draft(), stateFiles: ['seen.json'] });
-    expect(asked().detail).toContain(`State files, rewritten to undo a run that did not finish: ${join(dir, 'seen.json')}`);
-    expect(listCommandAutomations()[0]!.stateFiles).toEqual([join(dir, 'seen.json')]);
+    await call('saveCommandAutomation', { ...draft(), stateFiles: ['progress.json'] });
+    expect(asked().detail).toContain(`State files, rewritten to undo a run that did not finish: ${join(dir, 'progress.json')}`);
+    expect(listCommandAutomations()[0]!.stateFiles).toEqual([join(dir, 'progress.json')]);
   });
 
   it('asks before turning off and before deleting', async () => {

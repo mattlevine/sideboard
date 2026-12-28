@@ -116,7 +116,7 @@ export function CommandAutomationEditor({
               className="settings-history-search automation-command-input automation-state-input"
               value={form.stateFiles}
               onChange={(e) => patch({ stateFiles: e.target.value })}
-              placeholder="seen.json, one per line"
+              placeholder="progress.json, one per line"
               spellCheck={false}
               rows={1}
             />

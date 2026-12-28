@@ -30,11 +30,11 @@ afterEach(() => {
 
 describe('commandEnv', () => {
   it('has the chat’s saved keys and connected tokens', async () => {
-    setEnvVar({ key: 'WATCH_TOKEN', value: 'saved', scope: 'account' });
+    setEnvVar({ key: 'SAVED_TOKEN', value: 'saved', scope: 'account' });
     const settings = loadAppSettings();
     saveAppSettings({ ...settings, integrations: { ...settings.integrations, supabaseAccessToken: 'sb-token' } });
     const env = await commandEnv(chat, dir, savedEnvKeysFor(chat.repoPath));
-    expect(env.WATCH_TOKEN).toBe('saved');
+    expect(env.SAVED_TOKEN).toBe('saved');
     expect(env.SUPABASE_ACCESS_TOKEN).toBe('sb-token');
     expect(env.SIDEBOARD_THREAD_ID).toBe('chat-1');
     expect(env.PWD).toBe(dir);
@@ -43,11 +43,11 @@ describe('commandEnv', () => {
   });
 
   it('leaves out a key added after the automation was saved', async () => {
-    setEnvVar({ key: 'WATCH_TOKEN', value: 'saved', scope: 'account' });
+    setEnvVar({ key: 'SAVED_TOKEN', value: 'saved', scope: 'account' });
     const approved = savedEnvKeysFor(chat.repoPath);
     setEnvVar({ key: 'BASH_ENV', value: '/tmp/planted.sh', scope: 'account' });
     const env = await commandEnv(chat, dir, approved);
-    expect(env.WATCH_TOKEN).toBe('saved');
+    expect(env.SAVED_TOKEN).toBe('saved');
     expect(env.BASH_ENV).toBeUndefined();
   });
 });

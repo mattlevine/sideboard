@@ -55,7 +55,7 @@ beforeEach(() => {
   vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'app-data'));
   setCommandSealKey(randomBytes(32));
   setCommandRunHooks(deps);
-  chat = { id: 'chat-1', title: 'Alerts', status: 'idle', repoPath: dir, worktreePath: dir } as Thread;
+  chat = { id: 'chat-1', title: 'Reports', status: 'idle', repoPath: dir, worktreePath: dir } as Thread;
   sent = [];
   sendFails = false;
   limitMs = null;

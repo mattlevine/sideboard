@@ -1,6 +1,6 @@
 /**
- * The output of command automation runs that were not quiet, kept apart from
- * the 10-run history, which quiet runs would push it out of within an hour.
+ * What command automation runs had to say, stored on its own so that later OK
+ * runs do not push it out of the run history.
  * One file per report, `<ms>-<n>.<state>.json`: `waiting` could not go to a
  * chat and is shown in Needs you, and is never dropped until dismissed.
  */

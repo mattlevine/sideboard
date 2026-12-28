@@ -210,7 +210,7 @@ interface Delivery {
   /** A chat id, `needs-you`, or null when there was nothing to say. */
   sentTo: string | null;
   error: string | null;
-  /** The output is where the person will see it, so the state copy can go. */
+  /** The output has been delivered, so the state copy can go. */
   saved: boolean;
 }
 

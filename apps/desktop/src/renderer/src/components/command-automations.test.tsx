@@ -54,7 +54,7 @@ beforeEach(() => {
   const all: Record<string, unknown> = {
     listSchedules: async () => [],
     getThreads: async () => [
-      { id: 'chat-1', title: 'Alerts', sourceType: 'orchestration', status: 'idle', userSetTitle: true, branchName: 'global', worktreePath: '/tmp/global' },
+      { id: 'chat-1', title: 'Reports', sourceType: 'orchestration', status: 'idle', userSetTitle: true, branchName: 'global', worktreePath: '/tmp/global' },
     ],
     listCommandAutomations: async () => rows,
     listCommandProposals: async () => proposals,
@@ -97,7 +97,7 @@ describe('command automations in the app', () => {
     const text = container.textContent ?? '';
     expect(text).toContain('Nightly check');
     expect(text).toContain('sh check.sh');
-    expect(text).toContain('command, no model · reports to Alerts');
+    expect(text).toContain('command, no model · reports to Reports');
     expect(text).toContain('Reported');
   });
 

@@ -40,9 +40,9 @@ beforeEach(() => {
   vi.stubEnv('SIDEBOARD_APP_DATA', join(dir, 'app-data'));
   setCommandSealKey(randomBytes(32));
   const chat = createEmptyThread({
-    title: 'Alerts',
+    title: 'Reports',
     sourceType: 'orchestration',
-    sourceRef: 'Alerts',
+    sourceRef: 'Reports',
     branchName: 'global',
     worktreePath: dir,
     repoPath: dir,
@@ -143,18 +143,18 @@ describe('variables and keys', () => {
   it('reads ~ in a state file as the HOME the command is given', () => {
     const home = join(dir, 'proof-home');
     mkdirSync(home);
-    const automation = create('echo OK\n', { variables: { HOME: home }, stateFiles: ['~/seen'] });
-    expect(automation.stateFiles).toEqual([join(home, 'seen')]);
+    const automation = create('echo OK\n', { variables: { HOME: home }, stateFiles: ['~/progress'] });
+    expect(automation.stateFiles).toEqual([join(home, 'progress')]);
   });
 });
 
 describe('a prompt automation becoming a command', () => {
   const prompt = () =>
-    createSchedule({ createdBy: 'ui', name: 'Watch', prompt: 'Run the check', when: { kind: 'every', every: '5m' }, threadId: chatId });
+    createSchedule({ createdBy: 'ui', name: 'Report', prompt: 'Run the check', when: { kind: 'every', every: '5m' }, threadId: chatId });
 
   it('changes in place, and Restore goes back and forth', () => {
     const before = prompt();
-    save(before.id, draft('echo OK\n', { name: 'Watch' }));
+    save(before.id, draft('echo OK\n', { name: 'Report' }));
     expect(listSchedules()).toEqual([]);
     expect(row(before.id)).toMatchObject({ id: before.id, command: 'sh check.sh' });
     expect(listPreviousKinds()).toEqual({ [before.id]: 'prompt' });

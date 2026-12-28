@@ -74,9 +74,9 @@ describe('script output in a chat', () => {
   it('keeps its own message when a steer arrives before it has started', async () => {
     const output = `${SCRIPT_OUTPUT_LABEL}\nAutomation: Check\n\nnew item`;
     const thread = createEmptyThread({
-      title: 'Alerts',
+      title: 'Reports',
       sourceType: 'orchestration',
-      sourceRef: 'Alerts',
+      sourceRef: 'Reports',
       branchName: 'global',
       worktreePath: join(dataDir, 'wt'),
       repoPath: join(dataDir, 'repo'),

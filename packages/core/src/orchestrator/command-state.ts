@@ -1,8 +1,8 @@
 /**
- * Set-aside copies of a command automation's state files. A script records what
- * it has seen there, so a run that crashes, is cut off or cannot be reported
- * gets them put back and the next run finds the same things again. The copy is
- * kept until the output is in the chat or Needs you.
+ * Set-aside copies of a command automation's state files. A script records its
+ * progress there, so after a run that crashes, is cut off or cannot be reported
+ * they are put back and the next run finds the same things again. A copy is
+ * dropped only once the output has been delivered.
  */
 import {
   chmodSync,

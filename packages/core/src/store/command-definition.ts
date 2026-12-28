@@ -40,7 +40,7 @@ export interface CommandDefinition {
    * Sideboard puts them back after a run that did not finish or could not report.
    */
   stateFiles: string[];
-  /** Names and values that are not secret. */
+  /** Plain environment variables. Keys are stored apart. */
   variables: Record<string, string>;
   /** Names of this automation's keys. Their values are kept encrypted, apart. */
   keyNames: string[];
