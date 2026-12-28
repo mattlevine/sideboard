@@ -379,6 +379,11 @@ export class FakeFly implements FlyApi, WorkspaceFlyApi {
 
   private versions = 0;
 
+  /** The host process on an app's machines exits, as in a crash; each machine's state is left as it was. */
+  crashHost(app: string) {
+    for (const m of this.apps.get(app)?.machines ?? []) this.hooks.stop?.(app, m);
+  }
+
   /** Images that never come up (`upgrade`): the machine says started and no host runs, as in a crash loop. */
   readonly brokenImages = new Set<string>();
 

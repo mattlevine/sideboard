@@ -211,7 +211,7 @@ describe('sideboard cloud upgrade on a Fly Machines host', () => {
     const restart = s.fly.restartMachine.bind(s.fly);
     s.fly.restartMachine = async (...args) => {
       const out = await restart(...args);
-      if (dies()) s.fly.hooks.stop?.(args[0], hostMachine(s));
+      if (dies()) s.fly.crashHost(args[0]);
       return out;
     };
     return () => void (s.fly.restartMachine = restart);
@@ -275,7 +275,7 @@ describe('sideboard cloud upgrade on a Fly Machines host', () => {
 
   it('recovers a host an unfinished upgrade left stopped, though a deliberately stopped one is left alone', async () => {
     const { s, deps } = await diedMidSwitch();
-    s.fly.hooks.stop?.('matt-host', hostMachine(s));
+    s.fly.crashHost('matt-host');
     hostMachine(s).state = 'stopped';
     expect(await upgrade(deps, { release: NEW })).toMatchObject({ host: 'upgraded' });
     expect(s.out).toContain('The cloud host is stopped and an upgrade did not finish on it: carrying on.');
