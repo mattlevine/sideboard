@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **On the phone, your cloud host is part of the Mac that deployed it.** “Choose a desktop” no longer lists it as another desktop: that Mac’s row says whether the cloud is ready or running while the Mac is off, opens your chats either way, and holds the cloud’s sign-ins, secrets and Lock. Comes with the next iOS build.
+
 ## [0.1.400] - 2026-12-27
 
 ### Security

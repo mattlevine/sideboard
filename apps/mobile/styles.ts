@@ -176,6 +176,12 @@ export const styles = StyleSheet.create({
     gap: 8,
   },
   rowMain: { flex: 1 },
+  /** A desktop row with a Cloud part under it. */
+  rowStacked: { flexDirection: 'column', alignItems: 'stretch' },
+  rowLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cloudPart: { borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 8, gap: 8 },
+  cloudToggle: { alignSelf: 'flex-start', paddingVertical: 4 },
+  cloudItem: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
   rowTitle: { color: palette.text, fontSize: 16, fontWeight: '600' },
   titleFlex: { flex: 1 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },

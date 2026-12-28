@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { setCloudRandom } from '../../packages/core/src/cloud/keys';
 import type { WebSocketLike } from '../../packages/core/src/cloud/client/cloud-client';
 import { createPhoneCloud, type PhoneCloudView } from './phone-cloud-core';
+import { phoneCloudOwnerStore } from './phone-cloud-owners';
 
 export type { PhoneCloudRow, PhoneCloudView } from './phone-cloud-core';
 
@@ -27,6 +28,7 @@ const cloud = createPhoneCloud({
   openSocket: (url) => new WebSocket(url) as unknown as WebSocketLike,
 });
 
+export const phoneCloudOwners = phoneCloudOwnerStore({ getItem: (key) => AsyncStorage.getItem(key), setItem: (key, value) => AsyncStorage.setItem(key, value) });
 export const hydratePhoneCloud = cloud.hydrate;
 export const phoneCloudReadError = cloud.readError;
 export const phoneCloudEnrolledFor = cloud.enrolledFor;
