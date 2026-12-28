@@ -31,7 +31,7 @@ The design, threat model and checklists are in [system/self-hosted-cloud.md](sys
 
 ## Where it is in the app
 
-There is nothing to turn on. **Settings → Cloud** is there for everyone, and says how to set a host up until you have one. **Where: This Mac / Cloud** appears in New workspace (under ⋯) once this Mac has approved a cloud host. A Mac with no cloud host does nothing for the cloud: no connection, no polling, no copies. Nothing is deployed until you run the commands below.
+There is nothing to turn on. **Settings → Cloud** is there for everyone, and says how to set a host up until you have one. New workspace looks the same with a host as without one: it always creates on this Mac. A Mac with no cloud host does nothing for the cloud: no connection, no polling, no copies. Nothing is deployed until you run the commands below.
 
 ## Deploy
 
@@ -139,21 +139,21 @@ A public repo reads without the App. Cloning a private repo, and any push, needs
 
 **To disconnect,** use **Remove** beside the App, then delete it on GitHub (Settings → Developer settings → GitHub Apps, on the account or organization that owns it).
 
-## Create a cloud workspace
+## Workspaces and your cloud
 
-New workspace → ⋯ → **Where: Cloud**. Pick a **branch** that is pushed to GitHub, write the first message, and Create. The workspace is a fresh clone of that branch on your cloud host. Nothing local goes with it: no uncommitted changes, attachments, chats or env. Claude or Codex only.
+You do not choose where a workspace lives. **New workspace** creates it on this Mac. Once you [start copying](#deploy), its project's chats are copied to your cloud, unless the project is set to **Keep on this Mac**.
 
-- **A pull request starts from its head branch.** The host does not start from a PR itself yet (that is Fork to cloud, later). A PR from a fork is refused, because its branch is on the fork. The same name on your repo, often `main`, is other code.
-- **Plan mode:** turn Plan on in New workspace (it applies to the prompt, so add one), or with the **Plan** switch in a cloud chat on the phone. The agent plans and waits for Approve. The Mac has no chat pane for a cloud chat yet, so after the first message the switch is on the phone.
+**If this Mac goes offline while a Claude or Codex turn is running,** your cloud continues it in a fresh workspace on the same branch, with your files and the chat, and hands it back when the Mac returns. A workspace with nothing running is not started in the cloud: your phone lists it, and a message you send it waits for this Mac.
+
+**Starting one directly in the cloud.** Ask your Lead, which can use `create_workspace` with `host: "cloud"` and a branch pushed to GitHub. The workspace is a fresh clone of that branch. Nothing local goes with it: no uncommitted changes, attachments, chats or env. Claude or Codex only.
+
 - **The agent has the permissions the same chat would have on this Mac.** Full autonomy runs without asking; Default permissions accepts edits and the tools this Mac pre-approves. The workspace keeps that mode. A workspace an assistant connector creates uses this Mac's default.
 - **This Mac does not need the agent signed in.** The harness runs in the cloud on your cloud sign-ins.
-- **Creating from this Mac sets the workspace's spend limit at once**, before its first turn. That needs your Fly login on this Mac. It sets the limit on the new workspace's own Sprite and checks that it took. If it could not, the notice says so: run `sideboard cloud status`. A workspace created from the phone gets its limit at the next `sideboard cloud status` or `deploy --workspaces`.
+- **Creating from this Mac sets the workspace's spend limit at once**, before its first turn. That needs your Fly login on this Mac. It sets the limit on the new workspace's own Sprite and checks that it took. If it could not, run `sideboard cloud status`. A workspace created from the phone gets its limit at the next `sideboard cloud status` or `deploy --workspaces`.
 
 It shows under **Cloud workspaces** in Needs you. Its questions and approvals wait there and on your phone. It stops when idle.
 
 **Your phone, with this Mac off.** Add it once: pair it (Settings → Remote), open this Mac on the phone, and tap **Add this phone**. It then lists your cloud workspaces with the Mac off, and keeps that list for when nothing answers. Reading a chat from the phone is not built yet.
-
-The Lead can create one too, with `create_workspace`, `host: "cloud"` and a branch.
 
 **Your MCP servers are shared with your cloud.** The servers under Settings → Connectors → MCP servers, those you add later included, can be called from cloud workspaces, so a cloud agent can read whatever they read. It asks before a destructive call. Keys and sign-ins stay on the cloud host and never reach a workspace. A server that signs in opens the browser a second time, for the cloud's own sign-in; Skip it and Share later if you like.
 

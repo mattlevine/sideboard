@@ -824,6 +824,8 @@ There is one pane with three choices: **Off**, **Sideboard Cloud** (hosted, late
 - **Elsewhere:**
   - "Also in my cloud" switches in Environment, Connectors and CLI keys.
   - **Keep on this Mac** in a project's settings (§25). There is no This Mac or Cloud choice.
+
+**New workspace has no Where (built on the desktop, 2026-12-27).** The person never chooses where a workspace lives: the desktop's New workspace always creates on this Mac, with or without a cloud host. The cloud carries a copied project's work only while the Mac is offline (§25.7 says how far that goes today).
   - The page is not behind a preview switch (decided 2026-12-24, §15.5), though S4 and S5 are not built.
 
 ## 10. Cost on Fly (monthly, USD, one stack per person)
@@ -1349,8 +1351,8 @@ This is slice F1 of the first-class design (#678, §26.1). Its open question, wh
   - `destroy` also deletes the workspaces app after the same ownership check, and revokes the token.
   - The release workflow publishes `ghcr.io/<owner>/sideboard-workspace:<version>` with a provenance attestation, like the cloud host image.
   - **Settled for §16 S1c's open question:** Fly documents creating, listing and revoking tokens only through flyctl, so these three run flyctl with the person's login. Everything else is the Machines API.
-- **Where: Cloud.** One path on the Mac: `cloud/cloud-create.ts`.
-  - The New workspace dialog gets "Where: This Mac / Cloud" in its More menu, shown only while `advanced.cloudWorkspacesPreview` is on. (To be removed: §26.5.)
+- **A create in the cloud from the Mac.** One path: `cloud/cloud-create.ts`.
+  - The New workspace dialog had "Where: This Mac / Cloud" in its More menu. **Removed 2026-12-27** (§9.4). Its cloud create left the dialog open and empty after succeeding, because only the Mac create closed it.
   - The Lead's `create_workspace host: "cloud"` goes through agent RPC `cloud.createWorkspace`, the desktop's method, rather than a new MCP capability.
   - The phone's New workspace offered a Cloud chip, sending `host: "cloud"` to the Mac. C11 (§25.7) replaced it with the phone's own create; the Mac still takes the command from an older app.
   - All three build the spec from the project's GitHub `origin`, and the payload may hold only `{project, repo, branch, title, harness, size?, pr?}`: anything else is refused.
@@ -4058,7 +4060,7 @@ Then they wait, and a cloud workspace opens on the project they started from, wi
 | Make a fine-grained GitHub token and paste it | Two clicks on GitHub: create their app, install it (§24.2) |
 | Compare a pairing code and press Approve | Automatic (D11) |
 | Run `deploy` again after approving | The same run continues |
-| New workspace → Where: Cloud, pick a branch | The first one is made: the current project's default branch |
+| Ask the Lead for a first cloud workspace on a branch | The first one is made: the current project's default branch |
 
 A project with no GitHub remote cannot have a cloud workspace; setup then ends on the pane and says so. The app can tell that the card is in: until then `fly tokens create sprites` fails with 402 and names the billing page (`fly.io/organizations/<slug>/checkout`), so the sheet retries it.
 
@@ -4904,6 +4906,16 @@ It lists no cloud workspaces or chats, cannot read, send or stop, and the worksp
 - **The Cloud part** of the row says any notice, offers **Add this phone**, and folds away what the cloud holds (Revoke) and **Lock my cloud**. All of it works with the Mac off. A sign-in shows as **Claude sign-in** or **ChatGPT sign-in**, not the variable it travels in. A phone waiting to be added says **Open <Mac> on this phone to finish adding it**, and tapping it chooses that Mac.
 - **Which Mac deployed it.** The host's owner binding names the Mac's cloud signing key, and the relay's host list names no Mac, so neither can be matched to a pairing. The phone takes it from what it already hears sealed: the `cloudHost` on a Mac's sidebar (sent only by the Mac whose approval the host holds), saved apart from the saved list; until then, the Mac name in the host's copy of the chats, when exactly one pairing has it. A name match is shown and never saved: the deploying Mac may not be paired here and have a namesake that is, so the host can show under that namesake until the deploying Mac is paired. After a Lock, a host known only by name stands alone. When neither gives a paired Mac, the host stands alone and says which Mac deployed it, or that this phone cannot tell. A phone never added that has not reached that Mac since this change is in that last case until it does.
 
+**As built (one kind of workspace on the desktop, 2026-12-27).** New workspace and New orchestration on the desktop create on the Mac and nowhere else. What the cloud then carries, checked from the Mac's own create against a fake Fly (`cloud/cloud-mac-new-workspace.test.ts`):
+
+- **Needs:** an approved host with copying on, the project not **Keep on this Mac**, and a GitHub repository the host's App reaches.
+- **Listed at once.** An idle new workspace and its chat are on the host's list after one mirror pass. No files are copied for it.
+- **A turn running when the Mac drops is continued** (F11): a new cloud workspace on the same branch, pushed or not, with the files, the chat and the session. Claude and Codex only.
+- **An idle one is not started in the cloud.** A message sent to it from the phone waits for the Mac (C10). §25.3's "it starts only when something asks" is **not built** for a Mac workspace.
+- **Orchestration chats, the Lead included, are not carried at all today:** the mirror leaves out chats with no project folder (§26.6 is not built).
+
+The phone's own create with the Mac off (C11) is unchanged here; making the phone match is a later slice.
+
 ### 25.8 More than one Mac
 
 The person wrote "macbooks". Any number of the person's Macs mirror through the one cloud host. Design only; nothing here is built.
@@ -5117,7 +5129,7 @@ Nothing a cloud turn calls runs anything on the Mac: the tool server is in the w
 
 **Where it shows.** The Mac's Needs you list shows the whole ask (every question, the command behind a permission prompt, the plan) and counts it in the badge. The phone does the same from the cloud host with the Mac off. **Not built:** a push notification with the Mac off (F9), a typed "Other" answer on either card (a message takes the question back and is read instead), and a cloud chat pane on the Mac (C2).
 
-**Plan mode.** A turn in Plan mode is read-only and `present_plan` and `ExitPlanMode` wait for the person. An approved plan is carried out in the same turn. Claude leaves plan mode and goes on. Codex fixes its sandbox when its process starts, so the read-only process ends and the launch resumes its session in a second one that can write (`workspace/continued-process.ts`): one turn, one reply, and Stop ends either. A Mac chat starts a new turn for this. An approval that arrives after the turn stopped waiting is the chat's next message, for both. The `send` operation takes `planMode`: New workspace with Where: Cloud sends it with the prompt (with no prompt there is nothing to carry it, so the create is refused), a cloud chat on the phone has a **Plan** switch, and a chat that moves here keeps its mode (F11). The Mac has no chat pane for a cloud chat (C2), so there the switch is the New workspace one. A turn's journal entries carry the chat's mode, and the phone shows its switch only for a chat that reports one: a workspace from before this would drop the flag and act. For the same reason the Mac asks for a create in Plan mode only of a host that says journal 2 or later in its signed features, and otherwise says to update.
+**Plan mode.** A turn in Plan mode is read-only and `present_plan` and `ExitPlanMode` wait for the person. An approved plan is carried out in the same turn. Claude leaves plan mode and goes on. Codex fixes its sandbox when its process starts, so the read-only process ends and the launch resumes its session in a second one that can write (`workspace/continued-process.ts`): one turn, one reply, and Stop ends either. A Mac chat starts a new turn for this. An approval that arrives after the turn stopped waiting is the chat's next message, for both. The `send` operation takes `planMode`: a create in the cloud sends it with the prompt (with no prompt there is nothing to carry it, so the create is refused), a cloud chat on the phone has a **Plan** switch, and a chat that moves here keeps its mode (F11). The Mac has no chat pane for a cloud chat (C2), and since 2026-12-27 its New workspace creates only on the Mac, so from the Mac there is no switch for a cloud chat. A turn's journal entries carry the chat's mode, and the phone shows its switch only for a chat that reports one: a workspace from before this would drop the flag and act. For the same reason the Mac asks for a create in Plan mode only of a host that says journal 2 or later in its signed features, and otherwise says to update.
 
 **Permission rules.** A repository sets them in `.sideboard/settings.toml`, in Claude's rule syntax:
 
@@ -5265,7 +5277,7 @@ Kept as they were:
 | Gone | State |
 |---|---|
 | C1 (This Mac \| Cloud), C3's Where grouping, F13 and its gate (cloud by default), F10 (cloud to Mac), F8 (terminals), C7 (archive script on a machine), S2c and §20's fork | **Never built** |
-| From #685 and before: the **Where** item in New workspace, `create-in-cloud.ts`, the `host` option of `create_workspace`, the phone's **Cloud** chip, the Cloud workspaces section of Needs you | **Built, and to be removed:** a few hundred lines of UI. The create operation under them stays, for work started while the Mac is off |
+| From #685 and before: the **Where** item in New workspace, `create-in-cloud.ts`, the `host` option of `create_workspace`, the phone's **Cloud** chip, the Cloud workspaces section of Needs you | **Where** and `create-in-cloud.ts` are removed (2026-12-27), and C11 replaced the chip. The `host` option and the Needs you section are **still to be removed.** The create operation under them stays, for work started while the Mac is off |
 | F1's chat records on the workspace disk as the only copy | **Built and kept;** they become one copy of the mirrored chat |
 | Cloud host, vault, broker, pool, budgets, pairing (S1–S3b, SP-a to SP-e), pinned CLIs and launch (SL0, SL1), #687 | **All kept** |
 | In progress: #688 (GitHub App), #691, #692, #693 (partial replies) | **All still needed**, #688 and #693 more than before |
