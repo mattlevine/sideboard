@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed: an older cloud host was answered with the wrong command.** The phone, Settings → Cloud and the agent's GitHub setup told you to run `sideboard cloud deploy`, which does not change the code of a host that exists. They now say `sideboard cloud upgrade`.
 - **On the phone, New workspace and New orchestration work with your Mac off.** **New chat in your cloud** is gone: you use the same **+** as with the Mac on, and never choose where it runs. With the Mac off, a project that syncs starts in your cloud and your Mac picks it up when it is back; one that does not reads **Needs your Mac**; cloud orchestration chats are listed under Orchestration instead of a project called **Cloud**. Your cloud is only asked while the Mac is off: a request saved with no network does not start once the Mac is back, and one still waiting has **Cancel** (**Show all** first to copy a long one). A **+** waiting on a Mac that stopped answering now stops and says so. The phone part comes with the next iOS build; orchestration needs your cloud host redeployed and a Mac update.
 - **Fixed: pressing Save, Create or Send twice while dictating could do it twice.** You could get two automations, two workspaces or the same chat message sent twice.
 - **Fixed: closing the automation or New workspace dialog right after Save or Create still saved it** while dictation was stopping. Closing it now saves and creates nothing.

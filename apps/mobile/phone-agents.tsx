@@ -334,7 +334,7 @@ export function PhoneAgentsScreen({
           </View>
         ) : null}
         {cloud?.oldHost && offline ? (
-          <Text style={styles.meta}>Update your cloud host to start work with your Mac off: run sideboard cloud deploy on your Mac.</Text>
+          <Text style={styles.meta}>Update your cloud host to start work with your Mac off: run sideboard cloud upgrade on your Mac.</Text>
         ) : null}
         {projects.length === 0 ? (
           <Text style={styles.meta}>{filtering ? 'Nothing matched' : 'No projects yet'}</Text>
