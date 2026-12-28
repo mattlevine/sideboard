@@ -216,6 +216,9 @@ import {
   hasEnabledCommandAutomations,
   commandAutomationsPath,
   commandProposalsPath,
+  commandRunRequestsPath,
+  keepCommandKeys,
+  removePreviousVersion,
   stopCommandRuns,
   updateAdvancedSettings,
   saveEnvironmentPatch,
@@ -806,7 +809,7 @@ function setupSchedulesWatcher(): void {
   const dir = dirname(file);
   const name = basename(file);
   mkdirSync(dir, { recursive: true });
-  const names = new Set([name, basename(commandAutomationsPath()), basename(commandProposalsPath())]);
+  const names = new Set([name, ...[commandAutomationsPath(), commandProposalsPath(), commandRunRequestsPath()].map((p) => basename(p))]);
   const watcher = watch(dir, { ignoreInitial: true, depth: 0 });
   let armTimer: ReturnType<typeof setTimeout> | null = null;
   const notify = (changed: string) => {
@@ -1505,6 +1508,8 @@ function registerIpc(): void {
   );
   ipcMain.handle('deleteSchedule', (_e, id: string) => {
     deleteSchedule(id);
+    removePreviousVersion(id);
+    keepCommandKeys(id, new Set());
     syncCaffeinate();
   });
   ipcMain.handle('runSchedule', async (_e, id: string) => {

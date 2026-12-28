@@ -37,7 +37,8 @@ export function AutomationsView({
               Clock jobs send a prompt to a chat, or start a new Global chat. A ticket assigned
               to you can open a workspace (Settings → Advanced), the same way as choosing that
               issue with no extra prompt. That does not merge. A command automation runs a command
-              with no model and sends anything but a single OK line to a chat you pick.
+              with no model and sends anything but one OK line to a chat you pick. Agents only propose
+              those.
               Sideboard must be running. Creating or enabling a future job turns on
               Settings → Advanced → Caffeinate while automations are enabled so the Mac can stay
               awake until due. A sleeping Mac waits until wake, so a quiet stretch is not a failed

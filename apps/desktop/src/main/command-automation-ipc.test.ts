@@ -2,7 +2,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { commandAutomationsPath, createEmptyThread, listCommandAutomations, writeThread } from '@sideboard-ai/core';
+import {
+  commandAutomationsPath,
+  createEmptyThread,
+  createSchedule,
+  listCommandAutomations,
+  listSchedules,
+  proposeCommandChange,
+  writeThread,
+} from '@sideboard-ai/core';
 import { COMPUTER_USE_REFUSAL, registerCommandAutomationIpc } from './command-automation-ipc';
 import { initCommandSealKey } from './command-automation-key';
 import { postEvent } from './computer-use-bridge';
@@ -133,6 +141,58 @@ describe('confirming a command automation', () => {
     await expect(call('saveCommandAutomation', draft())).rejects.toThrow(COMPUTER_USE_REFUSAL);
     expect(electron.showMessageBox).not.toHaveBeenCalled();
     expect(existsSync(commandAutomationsPath())).toBe(false);
+  });
+});
+
+describe('variables, keys and earlier versions', () => {
+  // Past the computer-use click of the tests above.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 30_000 });
+  });
+
+  it('names variables and keys in the dialog, never a key value', async () => {
+    answer(1);
+    await call('saveCommandAutomation', {
+      ...draft(),
+      variables: { PROJECT: 'stand-in' },
+      keys: [{ name: 'SERVICE_KEY', value: 'stand-in-secret-1' }],
+    });
+    expect(asked().detail).toContain('Variables: PROJECT=stand-in');
+    expect(asked().detail).toContain('Keys for this command only: SERVICE_KEY (new value)');
+    expect(asked().detail).not.toContain('stand-in-secret-1');
+    const views = await call('listCommandAutomations');
+    expect(JSON.stringify(views)).not.toContain('stand-in-secret-1');
+  });
+
+  it('lists what a proposal would change, and what saving it changes', async () => {
+    const { id } = await save();
+    proposeCommandChange(id, { command: 'sh other.sh' });
+    const [proposal] = (await call('listCommandProposals')) as Array<{ lines: string[]; targetName: string }>;
+    expect(proposal).toMatchObject({ targetName: 'sh check.sh', lines: ['Command: sh check.sh → sh other.sh'] });
+    answer(0);
+    await call('saveCommandAutomation', { ...draft(), command: 'sh other.sh', name: 'sh check.sh' }, id);
+    expect(asked().detail).toContain('• Command: sh check.sh → sh other.sh');
+    expect(listCommandAutomations()[0]!.command).toBe('sh check.sh');
+  });
+
+  it('turns a prompt automation into a command and restores the prompt, asking both times', async () => {
+    const prompt = createSchedule({ createdBy: 'ui', prompt: 'Run the check', when: { kind: 'every', every: '5m' }, threadId: chatId });
+    answer(1);
+    await call('saveCommandAutomation', draft(), prompt.id);
+    expect(asked().detail).toContain('A prompt automation becomes a command');
+    // A field the prompt never had is not a change from "none".
+    expect(asked().detail).not.toContain('none →');
+    expect(listSchedules()).toEqual([]);
+    expect(await call('listRestorableAutomations')).toEqual({ [prompt.id]: 'prompt' });
+
+    answer(0);
+    expect(await call('restoreAutomation', prompt.id)).toEqual({ saved: false });
+    expect(listCommandAutomations()).toHaveLength(1);
+    answer(1);
+    await call('restoreAutomation', prompt.id);
+    expect(asked().detail).toContain('Run the check');
+    expect(listCommandAutomations()).toEqual([]);
+    expect(listSchedules()).toMatchObject([{ id: prompt.id, prompt: 'Run the check' }]);
   });
 });
 

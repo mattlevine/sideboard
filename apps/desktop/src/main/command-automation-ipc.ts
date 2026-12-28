@@ -6,12 +6,17 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import {
   armCommandAutomations,
+  automationFields,
   caffeinateWhileSchedulesEnabled,
   commandBlocked,
   commandChatGone,
   commitCommandAutomation,
+  commitRestore,
+  cutMiddle,
   deleteCommandAutomation,
+  describeCommandChanges,
   dismissCommandReports,
+  findThreadByRef,
   fireCommandAutomation,
   formatScheduleWhen,
   getCommandAutomation,
@@ -19,8 +24,10 @@ import {
   listCommandAutomations,
   listCommandProposals,
   listCommandReports,
+  listPreviousKinds,
   onCommandRunsChanged,
   prepareCommandAutomation,
+  prepareRestore,
   removeCommandProposal,
   setCommandEnabled,
   updateAdvancedSettings,
@@ -28,8 +35,11 @@ import {
   type CommandAutomation,
   type CommandAutomationView,
   type CommandDraft,
+  type CommandProposalView,
+  type CommandReport,
   type CommandSaveResult,
   type PreparedCommand,
+  type PreparedRestore,
 } from '@sideboard-ai/core';
 import { computerUsePostedSince, holdComputerUse } from './computer-use-bridge';
 
@@ -74,40 +84,103 @@ export async function confirmWithPerson(input: {
 }
 
 /** Agents can rename chats: one line, short, and the id beside it. */
-function chatName(chat: PreparedCommand['chat']): string {
+function chatName(chat: { id: string; title?: string | null }): string {
   const title = (chat.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   return title ? `${title} (chat ${chat.id.slice(0, 8)})` : `chat ${chat.id.slice(0, 8)}`;
 }
 
-/** Everything that is sealed, in words. */
-export function commandDetail(prepared: PreparedCommand): string {
-  const { definition, envKeys, chat } = prepared;
-  const keys = envKeys.length ? `, with ${envKeys.join(', ')} from Settings → Environment` : '';
+type Described = Pick<PreparedCommand, 'definition' | 'envKeys'> & {
+  chat: { id: string; title?: string | null };
+  keyValues?: Record<string, string>;
+};
+
+/** Everything that is sealed, in words. Key values are never shown. */
+export function commandDetail(prepared: Described, changes: string[] = []): string {
+  const { definition, envKeys, chat, keyValues = {} } = prepared;
+  const saved = envKeys.length ? `, with ${envKeys.join(', ')} from Settings → Environment` : '';
+  const variables = Object.entries(definition.variables).map(([key, value]) => `${key}=${value}`);
+  const keys = definition.keyNames.map((name) => (keyValues[name] ? `${name} (new value)` : name));
   return [
+    ...(changes.length ? ['Changes:', ...changes.map((line) => `• ${line}`), ''] : []),
     definition.command,
     '',
     `Folder: ${definition.cwd}`,
+    ...(variables.length ? [`Variables: ${variables.join(', ')}`] : []),
+    ...(keys.length ? [`Keys for this command only: ${keys.join(', ')}`] : []),
     ...(definition.stateFiles.length
       ? [`State files, rewritten to undo a run that did not finish: ${definition.stateFiles.join(', ')}`]
       : []),
     `Runs: ${formatScheduleWhen(definition.when)}${definition.enabled ? '' : ' (saved turned off)'}`,
     `Time limit: ${definition.timeoutMinutes} minutes, retried once`,
     `Output goes to: ${chatName(chat)}`,
-    `Environment: that chat’s shell environment${keys}.`,
+    `Environment: that chat’s shell environment${saved}.`,
     '',
-    'It runs on this Mac with no model and no approval per run. Whoever can edit the files it runs can change what it does.',
+    'It runs on this Mac without a shell, with no model and no approval per run. Whoever can edit the files it runs can change what it does.',
   ].join('\n');
 }
 
+/** What a save would change, for an automation that already exists. */
+function changesFor(id: string | null | undefined, prepared: PreparedCommand): string[] {
+  const current = id ? automationFields(id) : null;
+  if (!current) return [];
+  if (current.kind === 'command') return describeCommandChanges(current.fields, prepared.definition);
+  // Only what the prompt automation had: the command's own fields are all listed below.
+  const had = Object.fromEntries(Object.entries(prepared.definition).filter(([key]) => key in current.fields));
+  return [
+    'A prompt automation becomes a command: no model. Restore brings the prompt back.',
+    ...describeCommandChanges(current.fields, had),
+  ];
+}
+
+/** A prompt is the person's or an agent's text: enough of it to recognise. */
+function restoreDetail(restore: PreparedRestore): string {
+  const { version } = restore;
+  if (version.kind === 'command') {
+    const { row } = version;
+    const chat = findThreadByRef(row.threadId) ?? { id: row.threadId };
+    return commandDetail({ definition: row, envKeys: row.envKeys, chat });
+  }
+  const { prompt, when, threadId, enabled } = version.schedule;
+  const chat = threadId ? (findThreadByRef(threadId) ?? { id: threadId }) : null;
+  return [
+    'The previous version is a prompt automation, run by an agent:',
+    '',
+    prompt.length > 1500 ? `${prompt.slice(0, 1500)}…` : prompt,
+    '',
+    `Runs: ${formatScheduleWhen(when)}${enabled ? '' : ' (turned off)'}`,
+    `Sends to: ${chat ? chatName(chat) : 'a new chat each run'}`,
+  ].join('\n');
+}
+
+/** The window shows the first and last part of a very long result. */
+const shortened = (report: CommandReport, max: number): CommandReport => ({
+  ...report,
+  text: cutMiddle(report.text, max, 'the file in Sideboard’s data folder has all of it'),
+});
+
 function view(row: CommandAutomation): CommandAutomationView {
   const { seal: _seal, pendingRun: _pendingRun, ...rest } = row;
+  const waiting = waitingCommandReports(row.id);
   return {
     ...rest,
     running: isCommandRunning(row.id),
     blocked: commandBlocked(row),
     chatGone: commandChatGone(row),
-    waiting: waitingCommandReports(row.id),
+    waiting: { count: waiting.count, latest: waiting.latest ? shortened(waiting.latest, 16 * 1024) : null },
   };
+}
+
+/** Each proposal beside what it would replace. */
+function proposals(): CommandProposalView[] {
+  return listCommandProposals().map((proposal) => {
+    const target = proposal.targetId ? automationFields(proposal.targetId) : null;
+    return {
+      ...proposal,
+      targetName: target?.name ?? null,
+      draft: { ...target?.fields, ...proposal.changes },
+      lines: target ? describeCommandChanges(target.fields, proposal.changes) : [],
+    };
+  });
 }
 
 function existing(id: string): CommandAutomation {
@@ -122,9 +195,12 @@ export function registerCommandAutomationIpc(
 ): void {
   onCommandRunsChanged(changed);
   ipcMain.handle('listCommandAutomations', () => listCommandAutomations().map(view));
-  ipcMain.handle('listCommandProposals', () => listCommandProposals());
+  ipcMain.handle('listCommandProposals', () => proposals());
+  ipcMain.handle('listRestorableAutomations', () => listPreviousKinds());
   ipcMain.handle('dismissCommandProposal', (_e, id: string) => removeCommandProposal(id));
-  ipcMain.handle('listCommandReports', (_e, id: string) => listCommandReports(existing(id).id));
+  ipcMain.handle('listCommandReports', (_e, id: string) =>
+    listCommandReports(existing(id).id).map((report) => shortened(report, 64 * 1024)),
+  );
   ipcMain.handle('dismissCommandReports', (_e, id: string) => {
     dismissCommandReports(existing(id).id);
     changed();
@@ -132,13 +208,13 @@ export function registerCommandAutomationIpc(
   ipcMain.handle(
     'saveCommandAutomation',
     async (_e, draft: CommandDraft, id?: string | null, proposalId?: string | null): Promise<CommandSaveResult> => {
-      const prepared = prepareCommandAutomation(draft);
+      const prepared = prepareCommandAutomation(draft, id);
       const saved = await confirmWithPerson({
         window: window(),
         message: id
           ? `Save changes to “${prepared.definition.name}”?`
           : `Run “${prepared.definition.name}” automatically?`,
-        detail: commandDetail(prepared),
+        detail: commandDetail(prepared, changesFor(id, prepared)),
         action: 'Save',
       });
       if (!saved) return { saved };
@@ -148,7 +224,7 @@ export function registerCommandAutomationIpc(
       return { saved };
     },
   );
-  ipcMain.handle('setCommandAutomationEnabled', async (_e, id: string, enabled: boolean): Promise<CommandSaveResult> => {
+  ipcMain.handle('setCommandAutomationEnabled', async (_e, id: string, enabled: boolean, proposalId?: string | null): Promise<CommandSaveResult> => {
     const row = existing(id);
     const saved = await confirmWithPerson({
       window: window(),
@@ -158,12 +234,13 @@ export function registerCommandAutomationIpc(
     });
     if (!saved) return { saved };
     setCommandEnabled(row.id, enabled);
+    if (proposalId) removeCommandProposal(proposalId);
     if (enabled && !caffeinateWhileSchedulesEnabled()) updateAdvancedSettings({ caffeinateWhileSchedules: true });
     armCommandAutomations();
     changed();
     return { saved };
   });
-  ipcMain.handle('deleteCommandAutomation', async (_e, id: string): Promise<CommandSaveResult> => {
+  ipcMain.handle('deleteCommandAutomation', async (_e, id: string, proposalId?: string | null): Promise<CommandSaveResult> => {
     const row = existing(id);
     const saved = await confirmWithPerson({
       window: window(),
@@ -173,6 +250,25 @@ export function registerCommandAutomationIpc(
     });
     if (!saved) return { saved };
     deleteCommandAutomation(row.id);
+    if (proposalId) removeCommandProposal(proposalId);
+    changed();
+    return { saved };
+  });
+  ipcMain.handle('restoreAutomation', async (_e, id: string): Promise<CommandSaveResult> => {
+    const restore = prepareRestore(id);
+    const saved = await confirmWithPerson({
+      window: window(),
+      message: `Restore the previous version of “${restore.name}”?`,
+      detail: restoreDetail(restore),
+      action: 'Restore',
+    });
+    if (!saved) return { saved };
+    // Checked again: it may have started running while the dialog was open.
+    const now = prepareRestore(id);
+    if (JSON.stringify(now.version) !== JSON.stringify(restore.version)) {
+      throw new Error('The previous version changed while you were reading. Nothing was restored.');
+    }
+    commitRestore(now);
     changed();
     return { saved };
   });

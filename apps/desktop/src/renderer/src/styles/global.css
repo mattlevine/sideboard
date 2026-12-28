@@ -2346,6 +2346,18 @@ body.resizing-panels webview {
   min-height: 0;
 }
 
+.automation-key-row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr auto;
+  gap: 8px;
+}
+
+.automation-changes ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
 /* The editor is taller than a small window: its buttons stay in reach. */
 .automations-editor .command-editor-actions {
   position: sticky;

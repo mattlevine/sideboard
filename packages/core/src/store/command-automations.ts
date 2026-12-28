@@ -15,11 +15,14 @@ import {
   type CommandEnvPin,
   type SealedFields,
 } from './command-definition.js';
+import { keepCommandKeys } from './command-keys.js';
+import { readPreviousVersion, savePreviousVersion } from './command-versions.js';
 import { appDataDir } from './paths.js';
 import { writePrivateFile } from './private-file.js';
 import { normalizeRunList } from './schedule-task-normalize.js';
 import { computeNextRunAt, normalizeWhen } from './schedule-when.js';
 import type { ScheduleRunRecord } from './schedules.js';
+import type { CommandAttemptRecord } from '../orchestrator/command-run.js';
 
 const RUN_HISTORY_LIMIT = 10;
 
@@ -35,6 +38,10 @@ export interface CommandRunClaim {
   child: { pid: number; startedAt: string | null } | null;
 }
 
+export interface CommandRunRecord extends ScheduleRunRecord {
+  attempts?: CommandAttemptRecord[];
+}
+
 export interface CommandAutomation extends SealedFields {
   seal: string;
   /** Null once a one-time run has been claimed. */
@@ -42,7 +49,7 @@ export interface CommandAutomation extends SealedFields {
   lastRunAt: string | null;
   lastError: string | null;
   /** Newest first. `threadId` is set when that run reported: a chat, or `needs-you`. */
-  runs: ScheduleRunRecord[];
+  runs: CommandRunRecord[];
   pendingRun: CommandRunClaim | null;
   createdAt: string;
   updatedAt: string;
@@ -56,6 +63,19 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
 const textOrNull = (value: unknown): string | null => text(value) || null;
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+
+const record = (value: unknown): Record<string, string> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, String(entry)]))
+    : {};
+
+function runList(raw: unknown): CommandRunRecord[] {
+  const rows = Array.isArray(raw) ? (raw as CommandRunRecord[]) : [];
+  return normalizeRunList(raw, RUN_HISTORY_LIMIT).map((run) => {
+    const attempts = rows.find((row) => row?.at === run.at)?.attempts;
+    return Array.isArray(attempts) ? { ...run, attempts } : run;
+  });
+}
 
 /** Sealed fields are read as written, so any other edit shows as a seal mismatch. */
 function normalizeRow(raw: unknown): CommandAutomation | null {
@@ -80,6 +100,8 @@ function normalizeRow(raw: unknown): CommandAutomation | null {
     when,
     timeoutMinutes: Number(row.timeoutMinutes),
     stateFiles: strings(row.stateFiles),
+    variables: record(row.variables),
+    keyNames: strings(row.keyNames),
     envKeys: strings(row.envKeys),
     project: text(row.project),
     enabled: row.enabled === true,
@@ -87,7 +109,7 @@ function normalizeRow(raw: unknown): CommandAutomation | null {
     nextRunAt: textOrNull(row.nextRunAt),
     lastRunAt: textOrNull(row.lastRunAt),
     lastError: textOrNull(row.lastError),
-    runs: normalizeRunList(row.runs, RUN_HISTORY_LIMIT),
+    runs: runList(row.runs),
     pendingRun: claim && typeof claim.pid === 'number' && text(claim.at) ? claim : null,
     createdAt: text(row.createdAt),
     updatedAt: text(row.updatedAt),
@@ -131,23 +153,32 @@ export function hasEnabledCommandAutomations(): boolean {
   return listCommandAutomations().some((row) => row.enabled && (row.nextRunAt || row.pendingRun));
 }
 
-export const COMMAND_PERSON_ONLY =
-  'That is a command automation. Only the person changes or runs it, in Sideboard → Automations.';
-
-/** Why a schedule tool or CLI command may not touch `id`; null when it is not a command automation. */
-export function commandAutomationRefusal(id: string): string | null {
-  return getCommandAutomation(id) ? COMMAND_PERSON_ONLY : null;
-}
-
 function requireSealKey(): void {
   if (!hasCommandSealKey()) throw new Error('Command automations are changed only in Sideboard.app.');
 }
 
-/** Create, or replace the definition of `id`. The caller has the person's confirmation. */
+/** The sealed fields of a row or definition, and nothing else. */
+export function sealedFields(row: SealedFields): SealedFields {
+  const { id, name, command, cwd, stateFiles, variables, keyNames, threadId, when, timeoutMinutes, enabled, envKeys, project } =
+    row;
+  return { id, name, command, cwd, stateFiles, variables, keyNames, threadId, when, timeoutMinutes, enabled, envKeys, project };
+}
+
+/** Everything a version is, apart from being turned on: that alone is not a new version. */
+function versionText(row: SealedFields): string {
+  return JSON.stringify({ ...sealedFields(row), enabled: true });
+}
+
+/**
+ * Create, or replace the definition of `id`. The caller has the person's
+ * confirmation. `newId` gives a new row an id, for an automation that was a
+ * prompt until now.
+ */
 export function saveCommandDefinition(
   definition: CommandDefinition,
   pin: CommandEnvPin,
   id?: string | null,
+  newId?: string,
 ): CommandAutomation {
   requireSealKey();
   const rows = readRows();
@@ -155,12 +186,16 @@ export function saveCommandDefinition(
   if (id && idx < 0) throw new Error(`Automation not found: ${id}`);
   const prev = idx >= 0 ? rows[idx]! : null;
   const now = new Date();
-  const sealed: SealedFields = {
+  const sealed = sealedFields({
     ...definition,
-    id: prev?.id ?? randomUUID(),
+    id: prev?.id ?? newId ?? randomUUID(),
     envKeys: [...pin.envKeys].sort(),
     project: pin.project,
-  };
+  });
+  // Only a version the person confirmed is worth going back to.
+  if (prev && commandSealMatches(prev) && versionText(prev) !== versionText(sealed)) {
+    savePreviousVersion(prev.id, { kind: 'command', row: { ...sealedFields(prev), seal: prev.seal } });
+  }
   const reschedule =
     !prev ||
     JSON.stringify(prev.when) !== JSON.stringify(definition.when) ||
@@ -179,7 +214,15 @@ export function saveCommandDefinition(
   if (prev) rows[idx] = row;
   else rows.push(row);
   writeRows(rows);
+  pruneCommandKeys(row.id, row.keyNames);
   return row;
+}
+
+/** Keep the values the current or the previous version names. */
+export function pruneCommandKeys(id: string, current: readonly string[]): void {
+  const previous = readPreviousVersion(id);
+  const old = previous?.kind === 'command' ? previous.row.keyNames : [];
+  keepCommandKeys(id, new Set([...current, ...old]));
 }
 
 /** Turn on or off. Refused for a row changed elsewhere: resealing it would approve the change. */
@@ -238,11 +281,12 @@ export function noteCommandChild(id: string, child: CommandRunClaim['child']): v
 
 export function recordCommandRun(
   id: string,
-  result: { at: Date; sentTo: string | null; error: string | null },
+  result: { at: Date; sentTo: string | null; error: string | null; attempts?: CommandAttemptRecord[] },
 ): CommandAutomation | null {
   const at = result.at.toISOString();
-  const entry: ScheduleRunRecord = { at, threadId: result.sentTo };
+  const entry: CommandRunRecord = { at, threadId: result.sentTo };
   if (result.error) entry.error = result.error;
+  if (result.attempts?.length) entry.attempts = result.attempts;
   return editRunFields(id, (prev) => ({
     lastRunAt: at,
     lastError: result.error,

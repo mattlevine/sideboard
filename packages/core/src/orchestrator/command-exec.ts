@@ -1,23 +1,26 @@
 /**
- * One attempt at a command automation: `/bin/sh -c` in its own process group,
- * stdout and stderr in one stream, capped, with a time limit.
+ * One attempt at a command automation: the program run without a shell, in its
+ * own process group, with standard output and error written by the command
+ * itself into one file, so nothing is lost if Sideboard stops.
  */
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { appendFileSync, closeSync, openSync, readFileSync, statSync } from 'node:fs';
+import { splitCommand } from '../store/command-argv.js';
+import { PRIVATE_FILE_MODE } from '../store/private-file.js';
 
-const HEAD_BYTES = 6_000;
-const TAIL_BYTES = 2_000;
+/** A command that prints more than this is stopped. */
+export const OUTPUT_LIMIT_BYTES = 10 * 1024 * 1024;
 /** After a time limit's SIGTERM. */
 const KILL_GRACE_MS = 5_000;
-/** Wait for the output pipe once the command exited: a background child may hold it. */
-const DRAIN_MS = 2_000;
+const SIZE_CHECK_MS = 500;
 
-/** Quiet means the whole output is one line starting with OK. */
+/** Quiet means the whole output is one line: `OK`, or one starting `OK `. */
 export function isQuietOutput(output: string): boolean {
-  return /^OK[^\r\n]*(\r?\n)?$/.test(output);
+  return /^OK( [^\r\n]*)?(\r?\n)?$/.test(output);
 }
 
 export interface AttemptResult {
-  /** `exit<code>`, `timeout`, `signal` or `spawn`. */
+  /** `exit<code>`, `timeout`, `overflow`, `signal` or `spawn`. */
   status: string;
   /** Exited 0 within its time. */
   ok: boolean;
@@ -45,93 +48,94 @@ export function runCommandAttempt(opts: {
   cwd: string;
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
-  /** Raw output as it arrives, up to the cap. */
-  onOutput?: (chunk: Buffer) => void;
+  /** Receives the output as it is printed. */
+  outFile: string;
   onStart?: (pid: number) => void;
   /** Aborted to stop the command now. */
   signal?: AbortSignal;
   killGraceMs?: number;
-  drainMs?: number;
+  limitBytes?: number;
 }): Promise<AttemptResult> {
+  const limit = opts.limitBytes ?? OUTPUT_LIMIT_BYTES;
   return new Promise((resolve) => {
-    let head = Buffer.alloc(0);
-    let tail = Buffer.alloc(0);
-    let total = 0;
-    let timedOut = false;
+    let stopped: 'timeout' | 'overflow' | null = null;
     let done = false;
-    let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+    let child: ChildProcess | null = null;
     const timers: ReturnType<typeof setTimeout>[] = [];
+    let sizeCheck: ReturnType<typeof setInterval> | null = null;
 
-    const output = (): string => {
-      const omitted = total - head.length - tail.length;
-      if (omitted <= 0) return Buffer.concat([head, tail]).toString('utf8');
-      return `${head.toString('utf8')}\n… ${omitted} bytes left out …\n${tail.toString('utf8')}`;
+    const stop = (): void => {
+      if (child?.pid) killCommandTree(child.pid);
     };
-
-    const finish = (status: string, text = output()): void => {
+    const finish = (status: string): void => {
       if (done) return;
       done = true;
       for (const timer of timers) clearTimeout(timer);
+      if (sizeCheck) clearInterval(sizeCheck);
       opts.signal?.removeEventListener('abort', stop);
-      const ok = status === 'exit0';
-      resolve({ status, ok, quiet: ok && total <= head.length + tail.length && isQuietOutput(text), output: text });
-    };
-
-    const child = spawn('/bin/sh', ['-c', `exec 2>&1\n${opts.command}`], {
-      cwd: opts.cwd,
-      env: opts.env,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const stop = (): void => {
-      if (child.pid) killCommandTree(child.pid);
-    };
-
-    const take = (chunk: Buffer): void => {
-      const room = HEAD_BYTES + TAIL_BYTES - total;
-      if (room > 0) opts.onOutput?.(chunk.subarray(0, room));
-      total += chunk.length;
-      const toHead = Math.max(0, HEAD_BYTES - head.length);
-      if (toHead) head = Buffer.concat([head, chunk.subarray(0, toHead)]);
-      if (chunk.length > toHead) {
-        tail = Buffer.concat([tail, chunk.subarray(toHead)]);
-        if (tail.length > TAIL_BYTES) tail = Buffer.from(tail.subarray(tail.length - TAIL_BYTES));
+      let output = '';
+      try {
+        output = readFileSync(opts.outFile).subarray(0, limit).toString('utf8');
+      } catch {
+        // Deleted mid-run.
       }
+      const ok = status === 'exit0';
+      resolve({ status, ok, quiet: ok && isQuietOutput(output), output });
     };
-    child.stdout?.on('data', take);
-    child.stderr?.on('data', take);
-
-    const statusOfExit = (): string => {
-      if (timedOut) return 'timeout';
-      return exit?.code != null ? `exit${exit.code}` : 'signal';
+    const fail = (err: unknown): void => {
+      try {
+        appendFileSync(opts.outFile, `Could not start the command: ${err instanceof Error ? err.message : String(err)}`);
+      } catch {
+        // The status says it.
+      }
+      finish('spawn');
     };
 
+    try {
+      const [program, ...args] = splitCommand(opts.command);
+      const fd = openSync(opts.outFile, 'a', PRIVATE_FILE_MODE);
+      try {
+        child = spawn(program!, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', fd, fd] });
+      } finally {
+        closeSync(fd);
+      }
+    } catch (err) {
+      fail(err);
+      return;
+    }
+
+    let exited = false;
     child.on('error', (err) => {
-      if (exit) return;
-      finish('spawn', `Could not start the command: ${err.message}`);
+      if (!exited) fail(err);
     });
     child.on('exit', (code, signal) => {
-      exit = { code, signal };
-      timers.push(
-        setTimeout(() => {
-          stop();
-          child.stdout?.destroy();
-          child.stderr?.destroy();
-          finish(statusOfExit());
-        }, opts.drainMs ?? DRAIN_MS),
-      );
-    });
-    child.on('close', () => {
-      if (exit) finish(statusOfExit());
+      exited = true;
+      // Anything it left running in its group would keep writing.
+      try {
+        if (child?.pid) process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // Nothing left.
+      }
+      finish(stopped ?? (code != null ? `exit${code}` : signal ? 'signal' : 'exit1'));
     });
 
     timers.push(
       setTimeout(() => {
-        timedOut = true;
-        if (child.pid) killCommandTree(child.pid, 'SIGTERM');
+        stopped = 'timeout';
+        if (child?.pid) killCommandTree(child.pid, 'SIGTERM');
         timers.push(setTimeout(stop, opts.killGraceMs ?? KILL_GRACE_MS));
       }, opts.timeoutMs),
     );
+    sizeCheck = setInterval(() => {
+      try {
+        if (statSync(opts.outFile).size > limit) {
+          stopped = 'overflow';
+          stop();
+        }
+      } catch {
+        // Deleted mid-run.
+      }
+    }, SIZE_CHECK_MS);
     opts.signal?.addEventListener('abort', stop, { once: true });
     if (child.pid) opts.onStart?.(child.pid);
     if (opts.signal?.aborted) stop();

@@ -5,9 +5,12 @@ export {
   waitingCommandReports,
   type CommandReport,
 } from './store/command-reports.js';
+export { listPreviousKinds, removePreviousVersion } from './store/command-versions.js';
+export { commandRunRequestsPath, requestCommandRun } from './store/command-run-requests.js';
+export { promptAutomation } from './store/schedule-command.js';
+export { keepCommandKeys } from './store/command-keys.js';
+export { commitRestore, prepareRestore, type PreparedRestore } from './orchestrator/command-restore.js';
 export {
-  COMMAND_PERSON_ONLY,
-  commandAutomationRefusal,
   commandAutomationsPath,
   getCommandAutomation,
   hasEnabledCommandAutomations,
@@ -22,9 +25,16 @@ export {
   type CommandDraft,
 } from './store/command-definition.js';
 export {
+  automationFields,
+  COMMAND_PROPOSED_HINT,
   commandProposalsPath,
+  describeCommandChanges,
   listCommandProposals,
+  proposeCommandAutomation,
+  proposeCommandChange,
+  proposeCommandDelete,
   removeCommandProposal,
+  type CommandChanges,
   type CommandProposal,
 } from './store/command-proposals.js';
 export {
@@ -40,4 +50,10 @@ export {
   stopCommandRuns,
   type PreparedCommand,
 } from './orchestrator/command-runner.js';
-export type { CommandAutomationApi, CommandAutomationView, CommandSaveResult } from './ipc/command-types.js';
+export { cutMiddle } from './orchestrator/command-outbox.js';
+export type {
+  CommandAutomationApi,
+  CommandAutomationView,
+  CommandProposalView,
+  CommandSaveResult,
+} from './ipc/command-types.js';

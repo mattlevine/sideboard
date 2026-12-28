@@ -4,7 +4,7 @@ import { threadDisplayLabel } from '@sideboard/worktree-labels';
 import { AutomationEditor } from './AutomationEditor';
 import { CommandAutomationEditor } from './CommandAutomationEditor';
 import { CommandAutomationRows } from './CommandAutomationRows';
-import { newCommand, type CommandEditing } from './command-form';
+import { commandFromPrompt, newCommand, type CommandEditing } from './command-form';
 import {
   emptyForm,
   formFromScheduleThis,
@@ -17,7 +17,12 @@ import {
   automationEditorShouldCloseOnEscape,
 } from '../lib/automation-escape';
 import { formatNext, formatWhen } from '../lib/automation-format';
-import { useCommandAutomations, useCommandProposals } from '../lib/command-automations-status';
+import {
+  reloadCommandAutomations,
+  useCommandAutomations,
+  useCommandProposals,
+  useRestorable,
+} from '../lib/command-automations-status';
 import type { ScheduleThisPrefill } from '../lib/schedule-this';
 import { DEFAULTS_LOAD_ERROR, loadOrchestratorDefaults, type ThreadDefaults } from '../lib/thread-defaults';
 
@@ -56,6 +61,7 @@ export function SchedulesSettings({
   const [showForm, setShowForm] = useState(false);
   const commands = useCommandAutomations();
   const proposals = useCommandProposals();
+  const restorable = useRestorable();
   const [commandEditing, setCommandEditing] = useState<CommandEditing | null>(null);
   const closeCommand = useCallback(() => setCommandEditing(null), []);
   const defaultsRef = useRef(defaults);
@@ -220,6 +226,19 @@ export function SchedulesSettings({
     }
   }
 
+  async function restore(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await window.sideboard.restoreAutomation(id);
+      await Promise.all([reload(), reloadCommandAutomations()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleEnabled(row: ScheduledTask) {
     setBusy(true);
     setError(null);
@@ -327,6 +346,7 @@ export function SchedulesSettings({
           <CommandAutomationRows
             rows={commands}
             proposals={proposals}
+            restorable={restorable}
             chatLabel={threadLabel}
             onEdit={setCommandEditing}
             onOpenThread={onOpenThread}
@@ -364,6 +384,17 @@ export function SchedulesSettings({
                 <button type="button" className="settings-history-restore" disabled={busy} onClick={() => void toggleEnabled(row)}>
                   {row.enabled ? 'Disable' : 'Enable'}
                 </button>
+                {restorable[row.id] && (
+                  <button
+                    type="button"
+                    className="settings-history-restore"
+                    disabled={busy}
+                    title={`Go back to the previous ${restorable[row.id]} version`}
+                    onClick={() => void restore(row.id)}
+                  >
+                    Restore
+                  </button>
+                )}
                 <button type="button" className="settings-history-restore" disabled={busy} onClick={() => void runNow(row.id)}>
                   Run now
                 </button>
@@ -429,6 +460,12 @@ export function SchedulesSettings({
               onSave={save}
               onCancel={closeForm}
               onError={setError}
+              onMakeCommand={() => {
+                const task = rows.find((row) => row.id === editingId);
+                if (!task) return;
+                closeForm();
+                setCommandEditing(commandFromPrompt(task));
+              }}
             />
           </div>
         </div>

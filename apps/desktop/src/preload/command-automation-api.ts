@@ -5,8 +5,11 @@ export const commandAutomationApi: CommandAutomationApi = {
   listCommandAutomations: () => ipcRenderer.invoke('listCommandAutomations'),
   listCommandProposals: () => ipcRenderer.invoke('listCommandProposals'),
   saveCommandAutomation: (draft, id, proposalId) => ipcRenderer.invoke('saveCommandAutomation', draft, id, proposalId),
-  setCommandAutomationEnabled: (id, enabled) => ipcRenderer.invoke('setCommandAutomationEnabled', id, enabled),
-  deleteCommandAutomation: (id) => ipcRenderer.invoke('deleteCommandAutomation', id),
+  setCommandAutomationEnabled: (id, enabled, proposalId) =>
+    ipcRenderer.invoke('setCommandAutomationEnabled', id, enabled, proposalId),
+  deleteCommandAutomation: (id, proposalId) => ipcRenderer.invoke('deleteCommandAutomation', id, proposalId),
+  listRestorableAutomations: () => ipcRenderer.invoke('listRestorableAutomations'),
+  restoreAutomation: (id) => ipcRenderer.invoke('restoreAutomation', id),
   runCommandAutomation: (id) => ipcRenderer.invoke('runCommandAutomation', id),
   dismissCommandProposal: (id) => ipcRenderer.invoke('dismissCommandProposal', id),
   listCommandReports: (id) => ipcRenderer.invoke('listCommandReports', id),

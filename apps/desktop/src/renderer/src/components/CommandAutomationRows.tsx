@@ -1,21 +1,25 @@
 import { useState } from 'react';
-import type { CommandAutomationView, CommandProposal } from '@sideboard-ai/core';
+import type { CommandAutomationView, CommandProposalView } from '@sideboard-ai/core';
 import { formatNext, formatWhen } from '../lib/automation-format';
 import { reloadCommandAutomations } from '../lib/command-automations-status';
 import { errorText } from '../lib/ipc-error';
+import { CommandProposals } from './CommandProposals';
 import { CommandReports } from './CommandReports';
-import { editCommand, reviewProposal, type CommandEditing } from './command-form';
+import { editCommand, type CommandEditing } from './command-form';
 
 /** Command automations in the Automations list, with agent proposals above them. */
 export function CommandAutomationRows({
   rows,
   proposals,
+  restorable,
   chatLabel,
   onEdit,
   onOpenThread,
 }: {
   rows: CommandAutomationView[];
-  proposals: CommandProposal[];
+  proposals: CommandProposalView[];
+  /** Automations with a previous version, and what kind it is. */
+  restorable: Record<string, 'command' | 'prompt'>;
   chatLabel: (id: string) => string;
   onEdit: (editing: CommandEditing) => void;
   onOpenThread?: (threadId: string) => Promise<void> | void;
@@ -39,28 +43,14 @@ export function CommandAutomationRows({
   return (
     <>
       {error && <div className="settings-error">{error}</div>}
-      {proposals.map((proposal) => (
-        <div key={proposal.id} className="settings-history-row automation-proposal" role="listitem">
-          <div className="automation-proposal-text">
-            <span className="settings-history-title">Proposed by an agent: {proposal.name}</span>
-            <span className="settings-history-meta">
-              {formatWhen(proposal.when)} · {proposal.cwd} · would report to {proposal.threadId ? chatLabel(proposal.threadId) : 'a chat you pick'}
-            </span>
-            <code className="automation-command">{proposal.command}</code>
-          </div>
-          <button type="button" className="settings-history-restore" disabled={busy} onClick={() => onEdit(reviewProposal(proposal))}>
-            Review
-          </button>
-          <button
-            type="button"
-            className="settings-history-restore"
-            disabled={busy}
-            onClick={() => void act(() => window.sideboard.dismissCommandProposal(proposal.id))}
-          >
-            Dismiss
-          </button>
-        </div>
-      ))}
+      <CommandProposals
+        proposals={proposals}
+        rows={rows}
+        chatLabel={chatLabel}
+        busy={busy}
+        act={act}
+        onEdit={onEdit}
+      />
       {rows.map((row) => (
         <div key={row.id} className="settings-history-row" role="listitem">
           <button type="button" className="settings-history-open" onClick={() => onEdit(editCommand(row))} title="Edit automation">
@@ -81,6 +71,17 @@ export function CommandAutomationRows({
           >
             {row.enabled ? 'Disable' : 'Enable'}
           </button>
+          {restorable[row.id] && (
+            <button
+              type="button"
+              className="settings-history-restore"
+              disabled={busy || row.running}
+              title={`Go back to the previous ${restorable[row.id]} version`}
+              onClick={() => void act(() => window.sideboard.restoreAutomation(row.id))}
+            >
+              Restore
+            </button>
+          )}
           <button
             type="button"
             className="settings-history-restore"

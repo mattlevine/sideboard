@@ -26,6 +26,7 @@ export function AutomationEditor({
   onSave,
   onCancel,
   onError,
+  onMakeCommand,
 }: {
   form: FormState;
   setForm: (next: FormState | ((form: FormState) => FormState)) => void;
@@ -35,6 +36,8 @@ export function AutomationEditor({
   onSave: (prompt: string) => Promise<void>;
   onCancel: () => void;
   onError: (message: string) => void;
+  /** Change this prompt automation into a command automation. */
+  onMakeCommand?: () => void;
 }) {
   const promptRef = useRef(form.prompt);
   promptRef.current = form.prompt;
@@ -210,6 +213,11 @@ export function AutomationEditor({
         >
           Cancel
         </button>
+        {editingId && onMakeCommand && form.kind !== 'ticket-assigned' && (
+          <button type="button" disabled={busy} onClick={onMakeCommand}>
+            Change to a command…
+          </button>
+        )}
       </div>
       <DictationPermissionDialog error={dictation.error} onDismiss={dictation.clearError} />
     </div>

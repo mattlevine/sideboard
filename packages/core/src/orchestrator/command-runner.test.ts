@@ -28,6 +28,7 @@ import {
   stopCommandRuns,
   type CommandRunDeps,
 } from './command-runner.js';
+import { listCommandReports } from '../store/command-reports.js';
 
 // The commands here are stand-in shell scripts written for each rule.
 
@@ -46,7 +47,7 @@ const deps: Partial<CommandRunDeps> = {
   },
   env: async () => ({ PATH: process.env.PATH }),
   attempt: (opts) =>
-    runCommandAttempt({ ...opts, killGraceMs: 200, drainMs: 200, ...(limitMs ? { timeoutMs: limitMs } : {}) }),
+    runCommandAttempt({ ...opts, killGraceMs: 200, ...(limitMs ? { timeoutMs: limitMs } : {}) }),
 };
 
 beforeEach(() => {
@@ -93,7 +94,9 @@ describe('what is quiet and what is sent', () => {
     const row = create('echo "OK 3 projects checked"\n');
     await fireCommandAutomation(row.id);
     expect(sent).toEqual([]);
-    expect(runs(row.id)).toEqual([{ at: expect.any(String), threadId: null }]);
+    expect(runs(row.id)).toEqual([
+      { at: expect.any(String), threadId: null, attempts: [{ status: 'exit0', output: 'OK 3 projects checked' }] },
+    ]);
     expect(readOutbox(row.id)).toEqual([]);
   });
 
@@ -109,7 +112,7 @@ describe('what is quiet and what is sent', () => {
     expect(sent[0]!.message.startsWith(SCRIPT_OUTPUT_LABEL)).toBe(true);
     expect(sent[0]!.message).toContain(expected);
     expect(readFileSync(join(dir, 'count'), 'utf8')).toBe('run\n');
-    expect(runs(row.id)[0]).toEqual({ at: expect.any(String), threadId: chat.id });
+    expect(runs(row.id)[0]).toEqual({ at: expect.any(String), threadId: chat.id, attempts: [{ status: 'exit0' }] });
   });
 
   it('keeps what a crashed attempt printed when the retry says OK', async () => {
@@ -154,14 +157,24 @@ describe('what is quiet and what is sent', () => {
     expect(sent[0]!.message).toContain('port 22 open');
   }, 20_000);
 
-  it('caps long output and keeps both ends', async () => {
-    const row = create('echo FIRST; yes filler | head -c 100000; echo LAST\n');
+  it('cuts the middle past 64 KB, says so, and keeps all of it in history', async () => {
+    const row = create('echo FIRST; yes filler | head -c 100000; echo MIDDLE; yes filler | head -c 100000; echo LAST\n');
     await fireCommandAutomation(row.id);
     const message = sent[0]!.message;
-    expect(message.length).toBeLessThan(9_000);
+    expect(Buffer.byteLength(message)).toBeLessThan(65 * 1024);
     expect(message).toContain('FIRST');
     expect(message).toContain('LAST');
-    expect(message).toContain('bytes left out');
+    expect(message).not.toContain('MIDDLE');
+    expect(message).toContain('KB cut from the middle');
+    const [report] = listCommandReports(row.id);
+    expect(report!.text).toContain('MIDDLE');
+    expect(report!.text.length).toBeGreaterThan(200_000);
+  });
+
+  it.each(['OKAY', 'OK: all', 'ok'])('does not take %j for quiet', async (line) => {
+    const row = create(`echo "${line}"\n`);
+    await fireCommandAutomation(row.id);
+    expect(sent[0]!.message).toContain(line);
   });
 
   it('fences output so it cannot close its own block', async () => {

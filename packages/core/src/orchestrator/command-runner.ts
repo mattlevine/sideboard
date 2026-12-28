@@ -13,13 +13,19 @@ import {
   getCommandAutomation,
   listCommandAutomations,
   noteCommandChild,
+  pruneCommandKeys,
   recordCommandRun,
   saveCommandDefinition,
   type CommandAutomation,
   type CommandRunClaim,
 } from '../store/command-automations.js';
+import { keepCommandKeys, readCommandKeys, redactKeys, setCommandKeys } from '../store/command-keys.js';
+import { takeCommandRunRequests } from '../store/command-run-requests.js';
+import { removePreviousVersion, savePreviousVersion } from '../store/command-versions.js';
+import { promptAutomation, removePromptAutomation } from '../store/schedule-command.js';
 import {
   checkCommandDraft,
+  checkKeys,
   commandSealMatches,
   hasCommandSealKey,
   type CommandDefinition,
@@ -33,16 +39,16 @@ import { findThreadByRef } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
 import { isPidAlive, isSameAgentProcess, pidStartedAt } from './agent-pid.js';
 import { commandEnv } from './command-env.js';
-import { killCommandTree, runCommandAttempt, type AttemptResult } from './command-exec.js';
+import { killCommandTree, runCommandAttempt } from './command-exec.js';
+import { describeFailure, runCommandAttempts, tryRestore, type CommandAttemptRecord } from './command-run.js';
 import {
   addOutboxNote,
-  openAttempt,
   outboxMessage,
   readOutbox,
   removeOutbox,
   removeOutboxEntries,
 } from './command-outbox.js';
-import { dropState, holdState, holdsState, restoreState } from './command-state.js';
+import { dropState, holdsState, restoreState } from './command-state.js';
 
 export const COMMAND_INTERRUPTED_ERROR = 'Sideboard quit or stalled while this command was running.';
 export const COMMAND_CHANGED_ERROR =
@@ -122,27 +128,54 @@ function envThread(row: CommandAutomation): Thread {
 export interface PreparedCommand extends CommandEnvPin {
   definition: CommandDefinition;
   chat: Thread;
+  /** Key values the person typed. Never shown back. */
+  keyValues: Record<string, string>;
 }
 
-export function prepareCommandAutomation(draft: CommandDraft): PreparedCommand {
+/** `id` is the automation being changed, which may still be a prompt automation. */
+export function prepareCommandAutomation(draft: CommandDraft, id?: string | null): PreparedCommand {
   const definition = checkCommandDraft(draft);
   const chat = deps.findThread(definition.threadId);
   if (!chat || chat.status === 'archived') throw new Error(COMMAND_TARGET_GONE_ERROR);
   const project = chat.repoPath || chat.worktreePath || '';
+  const keyValues = checkKeys(draft.keys).values;
+  const saved = id ? readCommandKeys(id) : {};
+  const missing = definition.keyNames.find((name) => !keyValues[name] && !saved[name]);
+  if (missing) throw new Error(`Type a value for the key ${missing}`);
   return {
     definition: { ...definition, threadId: chat.id },
     envKeys: savedEnvKeysFor(project),
     project,
     chat,
+    keyValues,
   };
+}
+
+/**
+ * Change a prompt automation into a command automation on the same id. The
+ * prompt is kept as the version to restore.
+ */
+function convertPrompt(prepared: PreparedCommand, id: string): CommandAutomation {
+  const prompt = promptAutomation(id);
+  if (!prompt) throw new Error(`Automation not found: ${id}`);
+  if (prompt.pendingRun) throw new Error('It is running. Try again when it finishes.');
+  savePreviousVersion(id, { kind: 'prompt', schedule: prompt });
+  const row = saveCommandDefinition(prepared.definition, prepared, null, id);
+  removePromptAutomation(id);
+  return row;
+}
+
+export function keepAwakeFor(enabled: boolean): void {
+  if (enabled && !caffeinateWhileSchedulesEnabled()) updateAdvancedSettings({ caffeinateWhileSchedules: true });
 }
 
 /** Save what the person confirmed. Desktop only: it needs the seal key. */
 export function commitCommandAutomation(prepared: PreparedCommand, id?: string | null): CommandAutomation {
-  const row = saveCommandDefinition(prepared.definition, prepared, id);
-  if (row.enabled && !caffeinateWhileSchedulesEnabled()) {
-    updateAdvancedSettings({ caffeinateWhileSchedules: true });
-  }
+  const row =
+    id && !getCommandAutomation(id) ? convertPrompt(prepared, id) : saveCommandDefinition(prepared.definition, prepared, id);
+  setCommandKeys(row.id, prepared.keyValues);
+  pruneCommandKeys(row.id, row.keyNames);
+  keepAwakeFor(row.enabled);
   armCommandAutomations();
   return row;
 }
@@ -164,6 +197,8 @@ export function deleteCommandAutomation(id: string): void {
   clearTimer(id);
   removeOutbox(id);
   removeCommandReports(id);
+  keepCommandKeys(id, new Set());
+  removePreviousVersion(id);
   // A running command puts its own state back once it has exited.
   if (!run) discardState(id);
   recovered.delete(id);
@@ -185,7 +220,9 @@ interface Delivery {
  * the next run or launch.
  */
 async function deliver(row: CommandAutomation): Promise<Delivery> {
-  const entries = readOutbox(row.id);
+  const keys = readCommandKeys(row.id);
+  // A cut-off attempt's file is still as the command wrote it.
+  const entries = readOutbox(row.id).map((entry) => ({ ...entry, output: redactKeys(entry.output, keys) }));
   const text = outboxMessage(row.name, entries);
   if (!text) {
     removeOutboxEntries(entries);
@@ -216,26 +253,9 @@ async function deliver(row: CommandAutomation): Promise<Delivery> {
   return { sentTo: sentTo ?? COMMAND_NEEDS_YOU, error: null, saved: true };
 }
 
-function describeFailure(result: AttemptResult, row: CommandAutomation): string {
-  if (result.status === 'timeout') return `ran past its ${row.timeoutMinutes} minute limit`;
-  if (result.status === 'signal') return 'was stopped by a signal';
-  if (result.status === 'spawn') return 'did not start';
-  return `exited ${result.status.replace(/^exit/, '')}`;
-}
+type RunResult = { sentTo: string | null; error: string | null; attempts?: CommandAttemptRecord[] };
 
-/** Restore without stopping the run: the copy is kept when this fails. */
-function tryRestore(id: string): string | null {
-  try {
-    restoreState(id);
-    return null;
-  } catch (err) {
-    return message(err);
-  }
-}
-
-type RunResult = { sentTo: string | null; error: string | null };
-
-/** Up to two attempts, then the send. Null when stopped by quit or delete. */
+/** The run, then the send. Null when stopped by quit or delete. */
 async function runAttempts(
   row: CommandAutomation,
   startedAt: Date,
@@ -243,51 +263,28 @@ async function runAttempts(
 ): Promise<RunResult | null> {
   const blocked = commandBlocked(row);
   if (blocked) return { sentTo: null, error: `${blocked} The command was not run.` };
-  const env = await deps.env(envThread(row), row.cwd, row.envKeys);
-  // A copy left by a run that was never reported goes back before a new one is taken.
-  try {
-    restoreState(row.id);
-    holdState(row.id, row.stateFiles);
-  } catch (err) {
-    return { sentTo: null, error: `${message(err)} The command was not run.` };
-  }
-  const stamp = startedAt.getTime();
-  let last: AttemptResult | null = null;
-  let printed = false;
-  let stateError: string | null = null;
-  for (let attempt = 1; attempt <= 2 && !signal.aborted; attempt += 1) {
-    const file = openAttempt(row.id, stamp, attempt);
-    last = await deps.attempt({
-      command: row.command,
-      cwd: row.cwd,
-      env,
-      timeoutMs: row.timeoutMinutes * 60_000,
-      onOutput: (chunk) => file.append(chunk),
-      onStart: (pid) => noteCommandChild(row.id, { pid, startedAt: pidStartedAt(pid) }),
+  const saved = readCommandKeys(row.id);
+  const missing = row.keyNames.find((name) => !saved[name]);
+  if (missing) return { sentTo: null, error: `The key ${missing} is not saved. The command was not run.` };
+  const keys = Object.fromEntries(row.keyNames.map((name) => [name, saved[name]!]));
+  const env = { ...(await deps.env(envThread(row), row.cwd, row.envKeys)), ...row.variables, ...keys };
+  const { attempts, last, stateError: restoreError } = await runCommandAttempts(
+    { ...row, env, keys },
+    startedAt.getTime(),
+    {
       signal,
-    });
-    // On quit the file stays as cut off, for the next launch to send.
-    if (signal.aborted) break;
-    file.finish(last.status, last.output, last.quiet);
-    printed ||= !last.quiet && last.output.length > 0;
-    if (last.ok) break;
-    // A crash must not leave anything marked as seen.
-    stateError = tryRestore(row.id);
-  }
+      attempt: deps.attempt,
+      onStart: (pid) => noteCommandChild(row.id, { pid, startedAt: pidStartedAt(pid) }),
+    },
+  );
   if (signal.reason === 'deleted') discardState(row.id);
   if (signal.aborted || !last) return null;
-  if (!printed) {
-    if (!last.ok) {
-      addOutboxNote(row.id, stamp, `The script did not finish: it ${describeFailure(last, row)} and printed nothing.`);
-    } else if (!last.quiet) {
-      addOutboxNote(row.id, stamp, 'The script finished but printed nothing, not even OK.');
-    }
-  }
+  let stateError = restoreError;
   const sent = await deliver(row);
   if (!sent.saved) stateError = tryRestore(row.id);
   else if (!stateError) dropState(row.id);
-  const failure = last.ok ? null : `Both attempts failed: the last one ${describeFailure(last, row)}.`;
-  return { sentTo: sent.sentTo, error: [failure, sent.error, stateError].filter(Boolean).join(' ') || null };
+  const failure = last.ok ? null : `Both attempts failed: the last one ${describeFailure(last, row.timeoutMinutes)}.`;
+  return { sentTo: sent.sentTo, error: [failure, sent.error, stateError].filter(Boolean).join(' ') || null, attempts };
 }
 
 /** A claim nobody is finishing: the app quit, crashed or hung mid-run. */
@@ -360,7 +357,7 @@ export async function fireCommandAutomation(
     const startedAt = new Date();
     const claimed = claimCommandRun(row.id, startedAt, opts.dueAt != null ? new Date(opts.dueAt) : null);
     if (!claimed) return;
-    let result: { sentTo: string | null; error: string | null } | null;
+    let result: RunResult | null;
     try {
       result = await runAttempts(claimed, startedAt, signal);
     } catch (err) {
@@ -448,6 +445,9 @@ export function armCommandAutomations(): void {
     } catch {
       // One bad row does not stop the others.
     }
+  }
+  for (const id of takeCommandRunRequests()) {
+    if (live.has(id)) void fireCommandAutomation(id).catch(() => scheduleRearm());
   }
 }
 

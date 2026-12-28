@@ -4,7 +4,7 @@ import { refuseInAgentShell } from './agent-shell-guard.js';
 
 vi.mock('@sideboard-ai/core', () => ({
   getSchedule: (id: string) => (id === 'job' ? { threadId: 'theirs' } : null),
-  commandAutomationRefusal: (id: string) => (id === 'cmd' ? 'only the person' : null),
+  getCommandAutomation: (id: string) => (id === 'cmd' ? { threadId: 'theirs' } : null),
   refusedInAgentShell: (ref: string) => (ref === 'theirs' ? 'agents cannot read it' : null),
 }));
 
@@ -21,6 +21,7 @@ function run(argv: string[]): { ran: boolean; refused: string | null } {
   schedule.command('run').argument('<id>').action(action);
   schedule.command('enable').argument('<id>').action(action);
   schedule.command('disable').argument('<id>').action(action);
+  schedule.command('propose').argument('[id]').option('--thread <id>').action(action);
   program.command('project').command('rm').argument('<path>').action(action);
   try {
     program.parse(argv, { from: 'user' });
@@ -37,10 +38,12 @@ describe('the CLI from an agent’s shell', () => {
     }
   });
 
-  it('refuses to change or run a command automation', () => {
-    for (const verb of ['run', 'enable', 'disable']) {
-      expect(run(['schedule', verb, 'cmd']), verb).toEqual({ ran: false, refused: 'only the person' });
+  it('guards the chat a command automation reports to, and one a proposal names', () => {
+    for (const argv of [['schedule', 'run', 'cmd'], ['schedule', 'propose', '--thread', 'theirs']]) {
+      expect(run(argv), argv.join(' ')).toEqual({ ran: false, refused: 'agents cannot read it' });
     }
+    // Turning one off only proposes, and sends nothing to the chat.
+    expect(run(['schedule', 'disable', 'cmd'])).toEqual({ ran: true, refused: null });
   });
 
   it('leaves the rest alone', () => {

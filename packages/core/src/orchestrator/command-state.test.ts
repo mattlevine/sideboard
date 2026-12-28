@@ -69,7 +69,7 @@ beforeEach(() => {
       sent.push(message);
     },
     env: async () => ({ PATH: process.env.PATH }),
-    attempt: (opts) => runCommandAttempt({ ...opts, killGraceMs: 200, drainMs: 200 }),
+    attempt: (opts) => runCommandAttempt({ ...opts, killGraceMs: 200 }),
   });
   const chat = createEmptyThread({
     title: 'Alerts',

@@ -4,6 +4,7 @@ import { threadDisplayLabel } from '@sideboard/worktree-labels';
 import { errorText } from '../lib/ipc-error';
 import { reloadCommandAutomations } from '../lib/command-automations-status';
 import { CadenceFields } from './CadenceFields';
+import { CommandKeys } from './CommandKeys';
 import {
   COMMAND_EVERY_OPTIONS,
   draftFromCommandForm,
@@ -66,10 +67,23 @@ export function CommandAutomationEditor({
       >
         {error && <div className="settings-error">{error}</div>}
         <div className="automations-editor">
-          <h3 id="command-editor-title">{editing.id ? 'Edit command automation' : 'New command automation'}</h3>
+          <h3 id="command-editor-title">
+            {editing.fromPrompt ? 'Change to a command' : editing.id ? 'Edit command automation' : 'New command automation'}
+          </h3>
+          {editing.changes?.length ? (
+            <div className="automation-changes">
+              An agent proposes these changes. Nothing changes until you save.
+              <ul>
+                {editing.changes.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <p className="settings-hint">
-            Runs a command on a schedule with no model. One line starting with OK, and exit 0, is
-            quiet. Anything else goes to the chat you pick. A crash or a time limit is retried once.
+            Runs a command on a schedule with no model. Quiet means exit 0 and one line that is OK or
+            starts with “OK ”. Anything else goes to the chat you pick. A crash or a time limit is
+            retried once.
           </p>
           <label className="settings-field">
             Command
@@ -81,6 +95,10 @@ export function CommandAutomationEditor({
               spellCheck={false}
               rows={2}
             />
+            <span className="settings-hint">
+              A program and its arguments. There is no shell, so no pipes or $VARIABLES: put those in a
+              script. Python needs -u, or what it printed is lost if it is killed.
+            </span>
           </label>
           <label className="settings-field">
             Working folder
@@ -107,6 +125,18 @@ export function CommandAutomationEditor({
               limit, or a result that could not be delivered, so nothing is marked seen and lost.
             </span>
           </label>
+          <label className="settings-field">
+            Variables (optional, not secret)
+            <textarea
+              className="settings-history-search automation-command-input automation-state-input"
+              value={form.variables}
+              onChange={(e) => patch({ variables: e.target.value })}
+              placeholder="NAME=value, one per line"
+              spellCheck={false}
+              rows={1}
+            />
+          </label>
+          <CommandKeys keys={form.keys} onChange={(keys) => patch({ keys })} />
           <label className="settings-field">
             Send output to
             <select
