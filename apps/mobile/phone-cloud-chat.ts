@@ -162,6 +162,6 @@ const RESEND_AFTER_MS = 60_000;
 /** Judged by the oldest operation of each target: what waits behind a stuck one does not count. */
 export function phoneReplayDue(state: Pick<CloudClientState, 'ops'>, now = Date.now()): boolean {
   const heads = new Map<string, CloudClientState['ops'][number]>();
-  for (const item of state.ops) if (!heads.has(item.op.target)) heads.set(item.op.target, item);
+  for (const item of state.ops) if (!item.byCaller && !heads.has(item.op.target)) heads.set(item.op.target, item);
   return [...heads.values()].some((o) => !o.lastSentAt || now - o.lastSentAt >= RESEND_AFTER_MS);
 }

@@ -85,8 +85,8 @@ type CloudClientRow = { owner: boolean; removed: boolean };
 /** Whether a phone is on the cloud host, and how to add one (§25.7, C8). Every client but this Mac is a phone today. */
 export function cloudPhoneText(clients: CloudClientRow[]): string {
   return clients.some((c) => !c.owner && !c.removed)
-    ? 'Your phone is added: it can list your cloud workspaces while this Mac is off. Remove it under Settings → Remote.'
-    : 'Add your phone now, while this Mac is on. Pair it under Settings → Remote, open this Mac on the phone, then tap Add this phone. It can then list your cloud workspaces with this Mac off.';
+    ? 'Your phone is added: it can show your chats and start work while this Mac is off. Remove it under Settings → Remote.'
+    : 'Add your phone now, while this Mac is on. Pair it under Settings → Remote, open this Mac on the phone, then tap Add this phone. It can then show your chats and start work with this Mac off.';
 }
 
 /** The last step of setup: the offer to add a phone, once the host is approved. */

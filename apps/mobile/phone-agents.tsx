@@ -6,7 +6,7 @@ import {
   type CreateMode,
 } from './chat-ui';
 import { FilterGlyph, ProjectGlyph, WorktreeStatusIcon, worktreeStatusKind } from './sidebar-icons';
-import { phoneOrgIndent } from './sidebar-filter';
+import { filterPhoneOrchestration, phoneOrgIndent } from './sidebar-filter';
 import { phoneNoLeadYet } from './phone-lead';
 import {
   AddButton,
@@ -21,6 +21,10 @@ import { PhoneReviewPrRow, type PhoneReviewPr } from './phone-prompts';
 import type { PhoneDoneWhenChoice } from './phone-done-when';
 import { usePhoneCloudAskCount } from './phone-cloud-asks-view';
 import { chatUnderWorktreeLabel } from './phone-display';
+import { MAC_ON_TEXT, NEEDS_MAC_TEXT } from './phone-create-away';
+import type { PhoneNewChat } from './phone-cloud-new';
+import type { PhoneAdd } from './phone-one-list';
+import { PhoneStartingRows } from './phone-starting-rows';
 import { palette, styles } from './styles';
 
 export type PhoneWorktree = {
@@ -35,6 +39,9 @@ export type PhoneWorktree = {
   readOnly?: boolean;
 };
 
+/** The cloud's part of the list: its orchestration chats, and what is still starting. */
+export type PhoneAgentsCloud = { orchestration: PhoneChat[]; starting: PhoneNewChat[]; blocked?: string; oldHost: boolean };
+
 export type PhoneProject = {
   id?: string;
   name: string;
@@ -42,6 +49,9 @@ export type PhoneProject = {
   repo?: string;
   kept?: boolean;
   worktrees: PhoneWorktree[];
+  /** Set for a project no connected Mac has (phone-one-list.ts). */
+  add?: PhoneAdd;
+  starting?: PhoneNewChat[];
 };
 
 /** Blocked chats for the Needs you list. Tag filters do not hide them. */
@@ -102,6 +112,8 @@ export function PhoneAgentsScreen({
   create,
   cloudAsks,
   offline = false,
+  cloud,
+  orchestrationAway,
 }: {
   deviceLabel: string;
   error: string | null;
@@ -145,7 +157,12 @@ export function PhoneAgentsScreen({
   cloudAsks?: ReactNode;
   /** No Mac is connected and the list is the cloud host's: nothing only a Mac does is offered. */
   offline?: boolean;
+  cloud?: PhoneAgentsCloud;
+  /** New orchestration with no Mac connected; undefined asks the Mac. */
+  orchestrationAway?: PhoneAdd;
 }) {
+  const cloudOrchestration = filterPhoneOrchestration(cloud?.orchestration ?? [], query);
+  const startingOrchestration = cloud?.starting ?? [];
   const cloudAskCount = usePhoneCloudAskCount();
   const tagsOn = filterOpen || tagFilters.length > 0;
   const shownChats = (offline ? [] : needsYou).filter((chat) =>
@@ -211,22 +228,32 @@ export function PhoneAgentsScreen({
         {reviewsError && !offline ? <Text style={[styles.meta, styles.error]}>{reviewsError}</Text> : null}
         {waiting ? <Text style={styles.meta}>Checking GitHub…</Text> : null}
         {quiet ? <Text style={styles.meta}>{quiet}</Text> : null}
-        {showOrchestration && !offline ? (
+        {showOrchestration || cloudOrchestration.length > 0 || startingOrchestration.length > 0 ? (
           <>
             <View style={[styles.sectionRow, styles.projectsHead]}>
               <Text style={styles.sectionLabel}>Orchestration</Text>
-              <AddButton
-                compact
-                label="Ask the Lead"
-                hint="Send your Lead a new goal"
-                busy={pendingAdd === 'orchestration'}
-                onPress={() => onOpenCreate({ kind: 'orchestration' })}
-              />
+              {!orchestrationAway || orchestrationAway === 'away' ? (
+                <AddButton
+                  compact
+                  label={orchestrationAway ? 'New orchestration' : 'Ask the Lead'}
+                  hint={orchestrationAway ? 'New orchestration' : 'Send your Lead a new goal'}
+                  busy={pendingAdd === 'orchestration'}
+                  onPress={() => onOpenCreate({ kind: 'orchestration' })}
+                />
+              ) : null}
             </View>
-            {phoneNoLeadYet(orchestration, query, leadSupported) ? (
+            {orchestrationAway === 'needs-mac' ? (
+              <Text style={styles.meta}>{cloud?.oldHost ? NEEDS_MAC_TEXT : `${NEEDS_MAC_TEXT}. To start one with it off, update your cloud host.`}</Text>
+            ) : null}
+            {orchestrationAway === 'mac-on' ? <Text style={styles.meta}>{MAC_ON_TEXT}</Text> : null}
+            {!offline && phoneNoLeadYet(orchestration, query, leadSupported) ? (
               <Text style={styles.meta}>No Lead yet. Tap + and your first goal starts it.</Text>
             ) : null}
-            {orchestration.map((chat) => (
+            <PhoneStartingRows chats={startingOrchestration} blocked={cloud?.blocked} />
+            {cloudOrchestration.map((chat) => (
+              <ChatRow key={chat.id} chat={chat} onOpen={() => onOpenChat(chat.id)} />
+            ))}
+            {(offline ? [] : orchestration).map((chat) => (
               <ChatRow
                 key={chat.id}
                 chat={chat}
@@ -306,6 +333,9 @@ export function PhoneAgentsScreen({
             ) : null}
           </View>
         ) : null}
+        {cloud?.oldHost && offline ? (
+          <Text style={styles.meta}>Update your cloud host to start work with your Mac off: run sideboard cloud deploy on your Mac.</Text>
+        ) : null}
         {projects.length === 0 ? (
           <Text style={styles.meta}>{filtering ? 'Nothing matched' : 'No projects yet'}</Text>
         ) : null}
@@ -318,16 +348,19 @@ export function PhoneAgentsScreen({
                   {project.name}
                 </Text>
               </View>
-              {project.path && !offline ? (
+              {(project.add ? project.add === 'away' : project.path && !offline) ? (
                 <AddButton
                   compact
                   label="New workspace"
                   hint={`New workspace in ${project.name}`}
-                  busy={pendingAdd === `project:${project.path}`}
-                  onPress={() => onOpenCreate({ kind: 'project', repoPath: project.path, name: project.name })}
+                  busy={Boolean(project.path) && pendingAdd === `project:${project.path}`}
+                  onPress={() => onOpenCreate({ kind: 'project', repoPath: project.path, projectId: project.id, name: project.name })}
                 />
               ) : null}
             </View>
+            {project.add === 'needs-mac' ? <Text style={styles.meta}>{NEEDS_MAC_TEXT}</Text> : null}
+            {project.add === 'mac-on' ? <Text style={styles.meta}>{MAC_ON_TEXT}</Text> : null}
+            <PhoneStartingRows chats={project.starting ?? []} blocked={cloud?.blocked} />
             {project.worktrees.map((worktree) => {
               const anchor = worktree.chats[0];
               return (
