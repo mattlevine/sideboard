@@ -6,6 +6,7 @@ import { mgit, type GitCtx } from '../mirror/git.js';
 import { inspectCheckout, type Checkout } from '../mirror/inspect.js';
 import { takeSnapshot } from '../mirror/snapshot.js';
 import type { SnapshotInfo } from '../mirror/types.js';
+import { missingIdentity, readGitIdentity } from './git-identity.js';
 import { maskTokens } from './github/credentials.js';
 import { MIRROR_COMMAND_CHARS, type MirrorCommand } from './mirror-wire.js';
 
@@ -123,7 +124,10 @@ export class MacMirrorFiles {
     const taken = await takeSnapshot(co, { storePath });
     if (!taken.ok) return this.none(workspaceId, taken.reason === 'too-large' ? 'its files are too large to copy' : 'its files could not be read on your Mac', send);
     const { snapshot } = taken;
-    if (this.sent.get(workspaceId) === snapshot.id) return void this.confirmed.set(workspaceId, at);
+    // A takeover commits as the person, so a changed name or email is sent again too.
+    const identity = await readGitIdentity(target.checkout);
+    const as = `${snapshot.id} ${JSON.stringify(identity)}`;
+    if (this.sent.get(workspaceId) === as) return void this.confirmed.set(workspaceId, at);
     if (await holdsNewToken(co, storePath, snapshot)) return this.none(workspaceId, 'a changed file holds a GitHub, Fly or Sprites token', send);
     const out = mkdtempSync(join(tmpdir(), 'sb-lead-files-'));
     try {
@@ -131,13 +135,14 @@ export class MacMirrorFiles {
       const bundle = await createBundles(co, snapshot, { storePath, outDir: out, acked: null, lastingOnly: true });
       const bytes = statSync(bundle.snapshotBundle).size + (bundle.commitBundle ? statSync(bundle.commitBundle).size : 0);
       if (bytes > MAX_BUNDLE_BYTES) return await this.none(workspaceId, 'its changes are too large to copy', send);
-      const left = leftOut(snapshot);
+      const missing = identity && missingIdentity(identity);
+      const left = [...leftOut(snapshot), ...(missing ? [missing] : [])];
       await send({
         cmd: 'files',
         workspaceId,
-        files: { header: bundle.header, snapshot: readFileSync(bundle.snapshotBundle).toString('base64'), commits: bundle.commitBundle ? readFileSync(bundle.commitBundle).toString('base64') : null, ...(left.length ? { left } : {}) },
+        files: { header: bundle.header, snapshot: readFileSync(bundle.snapshotBundle).toString('base64'), commits: bundle.commitBundle ? readFileSync(bundle.commitBundle).toString('base64') : null, ...(left.length ? { left } : {}), ...(identity ? { identity } : {}) },
       });
-      this.sent.set(workspaceId, snapshot.id);
+      this.sent.set(workspaceId, as);
       this.confirmed.set(workspaceId, at);
     } finally {
       rmSync(out, { recursive: true, force: true });

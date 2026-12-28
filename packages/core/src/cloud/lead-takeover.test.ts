@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { CONTINUE_PROMPT, hostTakeover } from './host/host-takeover.js';
@@ -27,6 +27,17 @@ const APPLY = [process.execPath, '--import', pathToFileURL(createRequire(import.
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
+/** The Mac's git identity, in a global config of the test's own: the computer's is not read. */
+const PERSON = '[user]\n\tname = Mac Person\n\temail = person@example.invalid\n';
+
+/** A commit in the cloud copy as an agent there makes one: nothing supplies who. */
+function cloudCommit(volume: string): string {
+  const env = { PATH: process.env.PATH ?? '', HOME: join(volume, 'home'), GIT_CONFIG_NOSYSTEM: '1' };
+  const run = (...args: string[]) => execFileSync('git', args, { cwd: join(volume, 'checkout'), env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  run('commit', '-q', '--allow-empty', '-m', 'from the cloud');
+  return run('log', '-1', '--format=%an <%ae> / %cn <%ce>');
+}
+
 const progress = (made: (target: string) => void = () => {}) => ({ made, sent: () => {} });
 
 describe('F11: a takeover', { timeout: 120_000 }, () => {
@@ -35,11 +46,15 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
   afterEach(async () => {
     for (const close of closers.splice(0).reverse()) await close();
     await stack?.close();
+    vi.unstubAllEnvs();
   });
 
-  async function setup(limits: { maxRunning?: number; maxMachines?: number } = {}) {
+  async function setup(limits: { maxRunning?: number; maxMachines?: number } = {}, globalConfig = PERSON) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-takeover-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+    writeFileSync(join(root, 'gitconfig'), globalConfig);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(root, 'gitconfig'));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
     // GitHub: a bare repo with one commit on main.
     const hub = join(root, 'hub', 'owner', 'repo.git');
     mkdirSync(hub, { recursive: true });
@@ -255,5 +270,69 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     const again = () => t.pool.hostFor(target)!.store.messages(t.chat.id).filter((m) => m.role === 'user').map((m) => m.text);
     await until(() => again().length === 2, 20_000, 'told to go on');
     expect(again()).toEqual(['fix the thing', `${CONTINUE_PROMPT}\n\nNot copied from your Mac, so missing or out of date here: huge.bin (too large to copy).`]);
+  });
+
+  it('authors commits there as the Mac would, the repo’s config over the person’s', async () => {
+    const t = await setup();
+    git(t.repo, 'config', 'user.email', 'work@example.invalid');
+    await t.env.pass();
+    await t.takeover.take(t.workspaceId(), t.record(), progress());
+    const [row] = stack.host.machines.all();
+    const volume = t.pool.volumeFor(row!.workspaceId)!;
+    expect(cloudCommit(volume)).toBe('Mac Person <work@example.invalid> / Mac Person <work@example.invalid>');
+    expect(JSON.stringify(stack.host.store.audit())).not.toContain('@example.invalid');
+
+    // Changed on the Mac with no file changed: the cloud host still hears of it.
+    git(t.repo, 'config', 'user.name', 'Work Name');
+    await t.env.pass();
+    expect(mirrorState(stack.host).mirror.filesSet(t.workspaceId())!.identity).toEqual({ name: 'Work Name', email: 'work@example.invalid' });
+  });
+
+  it('makes no name or email up when the Mac has none, and tells the agent that goes on', async () => {
+    const t = await setup({}, '');
+    await t.env.pass();
+    let target = '';
+    await t.takeover.take(t.workspaceId(), t.record(), progress((id) => (target = id)));
+    const volume = t.pool.volumeFor(target)!;
+    expect(() => cloudCommit(volume)).toThrow(/auto-detection is disabled/);
+    expect(readFileSync(join(volume, 'checkout', '.git', 'config'), 'utf8')).not.toMatch(/^\s*(name|email)\s*=/m);
+    const told = () => t.pool.hostFor(target)!.store.messages(t.chat.id).filter((m) => m.role === 'user').map((m) => m.text);
+    await until(() => told().length === 2, 20_000, 'told to go on');
+    expect(told()[1]).toContain('git user.name and user.email (your Mac has none set for this repository: ask the person before setting one');
+  });
+
+  it('drops from a reused workspace the name or email the Mac no longer has', async () => {
+    const t = await setup();
+    let target = '';
+    const take = async (epoch: number) => {
+      await t.env.pass();
+      await t.takeover.take(t.workspaceId(), { ...t.record(), epoch }, progress((id) => (target = id)));
+      await until(() => t.pool.hostFor(target)!.store.chat(t.chat.id)?.turns.at(-1)?.state === 'done', 20_000, 'the cloud turn');
+    };
+    const giveBack = async () => {
+      const stops = () => stack.host.store.audit().filter((e) => e.event === 'machine-stopped' && e.data.workspace === target).length;
+      const before = stops();
+      t.takeover.release!(target);
+      // Until the stop has ended: a start would cross it.
+      await until(() => stops() > before, 10_000, 'stopped');
+    };
+    const onTheMac = (config: string) => writeFileSync(process.env.GIT_CONFIG_GLOBAL!, config);
+
+    await take(2);
+    const first = target;
+    const volume = t.pool.volumeFor(first)!;
+    expect(cloudCommit(volume)).toContain('<person@example.invalid>');
+
+    await giveBack();
+    onTheMac('[user]\n\tname = Mac Person\n');
+    await take(4);
+    expect(target).toBe(first);
+    expect(() => cloudCommit(volume)).toThrow(/no email was given and auto-detection is disabled/);
+
+    await giveBack();
+    onTheMac('');
+    await take(6);
+    expect(() => cloudCommit(volume)).toThrow(/auto-detection is disabled/);
+    expect(readFileSync(join(volume, 'checkout', '.git', 'config'), 'utf8')).not.toMatch(/^\s*(name|email)\s*=/m);
   });
 });

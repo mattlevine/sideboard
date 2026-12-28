@@ -28,6 +28,12 @@ import { heldProjectPath } from './project-ids.js';
 
 export type CreateResult = { state: 'applied' | 'refused' | 'unknown'; outcome: Record<string, unknown> };
 
+/** No receipt, so the device asks again; until then this is all it can tell the person. */
+const notConfirmed = (err: unknown): CreateResult => ({
+  state: 'unknown',
+  outcome: { reason: `the new workspace was not confirmed (${(err instanceof Error ? err.message : String(err)).slice(0, 160)})` },
+});
+
 const pendingTokens = new WeakMap<WorkspacePoolManager, Map<string, string>>();
 
 function tokensOf(pool: WorkspacePoolManager): Map<string, string> {
@@ -70,9 +76,9 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
   let prior: FlyMachine | null;
   try {
     prior = await pool.byOpLabel(opId);
-  } catch {
-    // Fly could not say whether an earlier attempt made it: create nothing.
-    return { state: 'unknown', outcome: { reason: 'Fly did not answer; retry to check' } };
+  } catch (err) {
+    // The provider could not say whether an earlier attempt made it: create nothing.
+    return notConfirmed(err);
   }
   if (prior) {
     if (existing) {
@@ -202,6 +208,6 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
     }
     pool.markReservationUnknown(key);
     host.audit('create-unknown', { workspace: row.workspaceId, opId, error: (err as Error).message.slice(0, 160) });
-    return { state: 'unknown', outcome: { reason: 'Fly did not answer; retry to check' } };
+    return notConfirmed(err);
   }
 }
