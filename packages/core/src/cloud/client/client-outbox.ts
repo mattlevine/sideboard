@@ -189,17 +189,26 @@ export async function sendOp(client: OutboxClient, item: OutboxOp, timeoutMs = 1
     client.onTransmit?.(item.op.opId, 'written');
     reply = await sent;
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    throw new QueuedError(item.op.opId, reason);
+    throw stillQueued(client, item, err instanceof Error ? err.message : String(err));
   }
-  if (reply.type === 'held') throw new QueuedError(item.op.opId, 'held');
+  if (reply.type === 'held') throw stillQueued(client, item, 'held');
   const done = settle(client, item, String(reply.state ?? ''), reply.outcome);
   // No receipt yet (an ambiguous create, a workspace that did not wake): it stays queued, and the retry reaches the owner.
-  if (!done) throw new QueuedError(item.op.opId, String((reply.outcome as { reason?: unknown } | undefined)?.reason ?? reply.state));
+  if (!done) throw stillQueued(client, item, String((reply.outcome as { reason?: unknown } | undefined)?.reason ?? reply.state));
   return done;
 }
 
 export const PUSH_UNSETTLED = 'push needs reconciling';
+
+/** Keep why on the saved operation: a replay has no caller to tell. */
+function stillQueued(client: OutboxClient, item: OutboxOp, reason: string): QueuedError {
+  // Not one a late reply already finished, or one that is never saved (Stop).
+  if (client.state.ops.includes(item)) {
+    item.why = reason;
+    client.save();
+  }
+  return new QueuedError(item.op.opId, reason);
+}
 
 /** An operation's answer from its owner: finished (refused or applied), or null while there is no receipt. */
 function settle(client: OutboxClient, item: OutboxOp, state: string, raw: unknown): OpDone | null {

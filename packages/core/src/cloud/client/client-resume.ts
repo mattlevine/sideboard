@@ -1,19 +1,29 @@
 import { replayOutbox } from './client-outbox.js';
 import type { CloudClient } from './cloud-client.js';
 
+export type ResumeStep = 'connect' | 'session' | 'sync' | 'attest' | 'audit' | 'journal' | 'outbox';
+
 /**
  * The reconnect order (§19.1 R1): handshake with capabilities; log merge;
  * attest if in hold; audit; journal; and only then the outbox.
  */
 async function resumeOnce(client: CloudClient): Promise<void> {
+  // `resumeStep`: where a resume that fails got to, for a device to say (the phone's starting row).
+  client.resumeStep = 'connect';
   await client.reattach();
   await client.flushOutbox();
+  client.resumeStep = 'session';
   if (!client.role) await client.openSession();
+  client.resumeStep = 'sync';
   await client.sync();
+  client.resumeStep = 'attest';
   if (client.hold) await client.attest();
+  client.resumeStep = 'audit';
   await client.continueAudit();
   if (client.restricted) return;
+  client.resumeStep = 'journal';
   if (client.features?.journal) await client.catchUp();
+  client.resumeStep = 'outbox';
   await replayOutbox(client);
 }
 

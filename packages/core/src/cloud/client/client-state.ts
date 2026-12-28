@@ -52,6 +52,8 @@ export type OutboxOp = {
   attempts: number;
   /** The cloud host identity the operation was made for. */
   hostIdentity: string;
+  /** Why it is still queued after it was last sent. */
+  why?: string;
 };
 
 /** What a device shows for an operation (§18.3). */
