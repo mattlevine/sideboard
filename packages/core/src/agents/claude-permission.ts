@@ -154,12 +154,16 @@ export async function claudePermissionResult(input: {
   const threadId = input.threadId.trim();
   if (!threadId) return deny('Sideboard could not tell which chat to ask.');
   if (input.options.signal?.aborted) return deny('The turn was cancelled.');
+  let client: AgentRpcClient | null = null;
   const call =
     input.call ??
     (input.rpc
-      ? (method: string, params: unknown) => new AgentRpcClient(input.rpc!).call(method, params)
+      ? (method: string, params: unknown) => (client = new AgentRpcClient(input.rpc!)).call(method, params)
       : null);
   if (!call) return deny('Sideboard has no permission prompt for this turn.');
+  // This ask's socket keeps the turn's runner alive, and the chat "running", until it closes.
+  const close = (): void => client?.close();
+  input.options.signal?.addEventListener('abort', close, { once: true });
   try {
     const raw = await call('permission.ask', {
       threadId,
@@ -177,7 +181,11 @@ export async function claudePermissionResult(input: {
     if (input.options.signal?.aborted) return deny('The turn was cancelled.');
     return fromAnswer(raw);
   } catch (err) {
+    if (input.options.signal?.aborted) return deny('The turn was cancelled.');
     const message = err instanceof Error ? err.message : String(err);
     return deny(message || 'Sideboard could not ask for permission.');
+  } finally {
+    input.options.signal?.removeEventListener('abort', close);
+    close();
   }
 }
