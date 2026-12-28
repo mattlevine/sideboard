@@ -408,7 +408,7 @@ function NeedsYouRow({
       <div className="needs-you-kicker">
         {row.orchestrator ? <span className="needs-you-orchestrator">Orchestrator</span> : null}
         <span className={`needs-you-kind is-${row.attention}`}>{needsYouKindLabel(row.source, row.thread.completionCheck, row.thread.cloud?.waits)}</span>
-        {row.source === 'cloud' ? <span className="board-badge cloud-mark">Cloud</span> : null}
+        {row.source === 'cloud' && !row.thread.cloud?.here ? <span className="board-badge cloud-mark">Cloud</span> : null}
         <span className="needs-you-sep" aria-hidden>·</span>
         <span>{relativeAge(row.at, Date.now())}</span>
         <button type="button" className="needs-you-open" {...previewProps} onClick={open}>

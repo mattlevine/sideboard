@@ -23,8 +23,9 @@ export type ListedCloudRow = CloudRow & {
   waitingNotes?: CloudNote[];
   /** By chat id, the chat of this Mac a copy is (mac-rows.ts). */
   own?: Record<string, string>;
-  /** Chats no chat of this Mac stands for. */
+  /** Chats no chat of this Mac stands for; `working`: those of them a turn is running in. */
   alone?: string[];
+  working?: string[];
 };
 const ROWS_POLL_MS = 5000;
 const readRows = () => window.sideboard.listCloudRows?.();

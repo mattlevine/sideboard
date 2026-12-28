@@ -22,6 +22,11 @@ export type MacCopyChat = { archived: boolean; running: boolean; worktreePath: s
 export type MacCloudCopies = {
   /** Copies that are a chat of this Mac and still in use, by thread id. */
   own: Map<string, { workspaceId: string; chatId: string; cloud: ThreadCloud | null }>;
+  /**
+   * Run-script notes no copy above shows: the cloud handed that work back or is done with it. The request stays with
+   * the chat here, or it would be lost with the copy.
+   */
+  left: { threadId: string; workspaceId: string; chatId: string; noteId: string; reason: string; at: number }[];
   /** Chats no chat here stands for, as `workspaceId/chatId`: the copy is the only one. */
   alone: Set<string>;
   /** Copies that are no one's entry and never ask: handed back, stopped, or their chat here is archived or deleted. */
@@ -29,6 +34,7 @@ export type MacCloudCopies = {
 };
 
 const line = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 200);
+const scriptAsk = (note: CloudNote) => line(`Asks to run ${note.script} on this Mac`);
 
 function askText(a: CloudAskView): string {
   const c = a.content;
@@ -46,18 +52,20 @@ export function macCloudCopies(input: {
   /** Notes still waiting on this Mac (C5). */
   notes: (row: CloudRow) => CloudNote[];
 }): MacCloudCopies {
-  const out: MacCloudCopies = { own: new Map(), alone: new Set(), retired: new Set() };
+  const out: MacCloudCopies = { own: new Map(), left: [], alone: new Set(), retired: new Set() };
   const linked = new Map(Object.entries(input.links).map(([threadId, l]) => [copyKey(l.workspaceId, l.chatId), threadId]));
   const newest = new Map<string, number>();
+  // A chat taken over keeps its id; one this Mac took on from the cloud is linked.
+  const threadOf = (row: CloudRow, chatId: string) => linked.get(copyKey(row.workspaceId, chatId)) ?? (input.chat(chatId) ? chatId : null);
+  const open = (threadId: string) => input.chat(threadId)?.archived === false;
   for (const row of Object.values(input.rows)) {
     const ids = row.lifecycle === 'archived' || (row.returned && !row.kept) ? [] : copyChatIds(row);
     for (const chatId of Object.keys(row.chats)) if (!ids.includes(chatId)) out.retired.add(copyKey(row.workspaceId, chatId));
     const notes = ids.length ? input.notes(row) : [];
     for (const [i, chatId] of ids.entries()) {
       const key = copyKey(row.workspaceId, chatId);
-      // A chat taken over keeps its id; one this Mac took on from the cloud is linked.
       const link = linked.get(key);
-      const threadId = link ?? (input.chat(chatId) ? chatId : null);
+      const threadId = threadOf(row, chatId);
       if (!threadId) {
         out.alone.add(key);
         continue;
@@ -75,10 +83,11 @@ export function macCloudCopies(input: {
       }
       // A note whose chat the row does not list is the first chat's to show.
       const note = notes.find((n) => n.chatId === chatId || (i === 0 && !ids.includes(n.chatId)));
+      const kind = asks[0]?.content?.kind;
       const waits: Pick<ThreadCloud, 'waits' | 'reason'> & { at?: number } = asks[0]
-        ? { waits: 'question', reason: askText(asks[0]), at: asks[0].at }
+        ? { waits: kind === 'plan' || kind === 'permission' ? kind : 'question', reason: askText(asks[0]), at: asks[0].at }
         : note
-          ? { waits: 'script', reason: line(`Asks to run ${note.script} on this Mac`), at: note.at }
+          ? { waits: 'script', reason: scriptAsk(note), at: note.at }
           : row.upgrade && i === 0
             ? { waits: 'update', reason: 'Cannot run until your cloud host is upgraded' }
             : {};
@@ -92,6 +101,20 @@ export function macCloudCopies(input: {
       if (had && (had.cloud ? !cloud : !cloud && (newest.get(threadId) ?? 0) >= row.updatedAt)) continue;
       newest.set(threadId, row.updatedAt);
       out.own.set(threadId, { workspaceId: row.workspaceId, chatId, cloud });
+    }
+  }
+  // After every copy is placed: what a note's own copy does not show goes to a chat here, without the cloud.
+  for (const row of Object.values(input.rows)) {
+    if (row.lifecycle === 'archived') continue;
+    const ids = row.returned && !row.kept ? [] : copyChatIds(row);
+    for (const note of input.notes(row)) {
+      const home = ids.includes(note.chatId) ? note.chatId : ids[0];
+      if (home && out.alone.has(copyKey(row.workspaceId, home))) continue;
+      const shown = home ? out.own.get(threadOf(row, home) ?? '') : undefined;
+      if (shown?.workspaceId === row.workspaceId && shown.chatId === home) continue;
+      const chatId = [note.chatId, ...ids, ...Object.keys(row.chats)].find((id) => open(threadOf(row, id) ?? ''));
+      if (!chatId) continue;
+      out.left.push({ threadId: threadOf(row, chatId)!, workspaceId: row.workspaceId, chatId, noteId: note.noteId, reason: scriptAsk(note), at: note.at });
     }
   }
   return out;
@@ -134,12 +157,19 @@ export function retiredCloudCopies(dir = macCloudDir()): string[] {
 
 /** Same state: the time alone is not a change, so a record is not rewritten every pass. */
 const same = (a: ThreadCloud | null | undefined, b: ThreadCloud | null) =>
-  (a?.workspaceId ?? null) === (b?.workspaceId ?? null) && a?.chatId === b?.chatId && a?.working === b?.working && a?.waits === b?.waits && a?.reason === b?.reason;
+  (a?.workspaceId ?? null) === (b?.workspaceId ?? null) && a?.chatId === b?.chatId && a?.working === b?.working && a?.here === b?.here && a?.waits === b?.waits && a?.reason === b?.reason;
 
 /** Put each chat's cloud state on its record, and take it off those the cloud is done with. True when something changed. */
 export function writeChatCloud(dir: string, copies: MacCloudCopies): boolean {
   const before = readWritten(dir);
   const want = new Map([...copies.own].flatMap(([id, own]) => (own.cloud ? [[id, own.cloud] as const] : [])));
+  for (const { threadId, workspaceId, chatId, reason, at } of copies.left) {
+    const had = want.get(threadId);
+    if (had?.waits) continue;
+    const ask = { waits: 'script' as const, reason, at: new Date(at).toISOString() };
+    // Another copy may still be working on the chat: then it keeps the Cloud mark.
+    want.set(threadId, had ? { ...had, ...ask } : { workspaceId, chatId, here: true, ...ask });
+  }
   let changed = false;
   for (const id of new Set([...before.marked, ...want.keys()])) {
     const thread = readThread(id);

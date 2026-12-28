@@ -52,16 +52,16 @@ export function CloudCards({ row, chatIds, onDone }: { row: ListedCloudRow; chat
   );
 }
 
-/** The part of a row that belongs to one chat of this Mac. Null: the row has no copy of it. */
-export function chatCloudRow(rows: readonly ListedCloudRow[], threadId: string): { row: ListedCloudRow; chatId: string } | null {
-  for (const row of rows) {
+/** The part of each row that belongs to one chat of this Mac: usually one, two when an older copy still holds a note. */
+export function chatCloudRows(rows: readonly ListedCloudRow[], threadId: string): { row: ListedCloudRow; chatId: string }[] {
+  return rows.flatMap((row) => {
     const own = row.own ?? {};
     const chatId = Object.keys(own).find((id) => own[id] === threadId);
-    if (!chatId) continue;
+    if (!chatId) return [];
     // A note whose chat is not listed is the first chat's to show.
     const first = Object.keys(own)[0] === chatId;
     const mine = (id: string) => id === chatId || (first && !own[id] && !row.alone?.includes(id));
-    return {
+    return [{
       chatId,
       row: {
         ...row,
@@ -69,20 +69,21 @@ export function chatCloudRow(rows: readonly ListedCloudRow[], threadId: string):
         answered: Object.fromEntries(Object.entries(row.answered).filter(([askId]) => row.asks[askId]?.chatId === chatId)),
         waitingNotes: (row.waitingNotes ?? []).filter((n) => mine(n.chatId)),
       },
-    };
-  }
-  return null;
+    }];
+  });
 }
 
 /** The cloud's cards on the chat they belong to: in its chat pane and on its Needs you card. */
 export function ChatCloudCards({ threadId, fallback = null }: { threadId: string; fallback?: React.ReactNode }) {
   const status = useCloudStatus();
   const { rows, refresh } = useCloudRows(status);
-  const found = status?.view.kind === 'none' ? chatCloudRow(rows, threadId) : null;
-  if (!found) return <>{fallback}</>;
+  const found = status?.view.kind === 'none' ? chatCloudRows(rows, threadId) : [];
+  if (found.length === 0) return <>{fallback}</>;
   return (
     <div className="chat-cloud-cards">
-      <CloudCards row={found.row} chatIds={[found.chatId]} onDone={refresh} />
+      {found.map(({ row, chatId }) => (
+        <CloudCards key={row.workspaceId} row={row} chatIds={[chatId]} onDone={refresh} />
+      ))}
     </div>
   );
 }

@@ -14,7 +14,8 @@ export function NeedsYouCloudSetup({ workspaceId, setup, machine, onDone }: { wo
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const label = setupLabel(setup);
-  if (!label) return null;
+  // A finished setup leaves nothing to do, and would sit above the composer of every chat the cloud runs.
+  if (!label || setup === 'setup-done') return null;
   const run = () => {
     setBusy(true);
     void window.sideboard

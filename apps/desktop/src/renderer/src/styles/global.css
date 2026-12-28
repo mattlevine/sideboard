@@ -12457,6 +12457,43 @@ body:has(.update-banner) .team-toast-stack {
   max-height: 40vh;
   overflow-y: auto;
 }
+.chat-cloud-cards:empty {
+  display: none;
+}
+
+.cloud-only-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px 4px 20px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.cloud-only-row:hover {
+  background: var(--bg-hover);
+}
+.cloud-only-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-only-state {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.cloud-only-detail {
+  padding: 2px 8px 8px 20px;
+}
 
 .board-badge.is-draft {
   border-style: dashed;

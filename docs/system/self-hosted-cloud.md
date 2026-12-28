@@ -5099,23 +5099,27 @@ What can block it:
 
 ### 25.10 One entry per agent (decided by the person 2026-12-28)
 
-An agent is one chat, mirrored between the Mac and the cloud. Where its work runs is not a second agent, so no surface lists a cloud copy beside (or instead of) the chat. **Cloud** is a state on that one chat, said only while the cloud is working on it or waiting on the person. A copy that stopped or was handed back never asks for anything. Before this, the Mac's Needs you listed every cloud workspace that was not archived, so six stopped copies read as six agents.
+An agent is one chat, mirrored between the Mac and the cloud. Where its work runs is not a second agent, so no surface lists a cloud copy beside (or instead of) the chat. **Cloud** is a state on that one chat, said only while the cloud is working on it or waiting on the person. A copy that stopped or was handed back never asks for anything itself. Before this, the Mac's Needs you listed every cloud workspace that was not archived, so six stopped copies read as six agents.
 
 **The rule**, one for the Mac, the phone and the Lead's list (`cloud/cloud-copies.ts`, `cloud/mac-chat-cloud.ts`):
 
 | The cloud copy | Entry of its own | What it asks |
 |---|---|---|
-| Returned (and not `kept`), no chat and nothing unsent, or its Mac chat is archived or deleted | none | nothing |
+| Returned (and not `kept`), no chat and nothing unsent, or its Mac chat is archived or deleted | none | nothing; an open run-script note moves to the Mac chat, if there is one |
 | Stands for a chat on this Mac (the same chat id, or a link in `led-chats.json`) | none | questions, notes for this Mac, presented documents and the upgrade line are on that chat |
-| Only in the cloud, with a chat | listed once, marked Cloud | in Needs you only while it has something to answer |
+| Only in the cloud, with a chat | listed once, idle, working or waiting | in Needs you only while it has something to answer |
 
 A copy that is not linked counts for a Mac chat only while it is working, the cloud leads that checkout (F11), or it is `kept` with a question open. Otherwise it is an old copy.
 
-- **The Mac** writes what the cloud is doing onto the chat's record, `Thread.cloud` (`working`, or `waits`: question, script, update; `mac-agent.ts`), and `chatAttention` reads it ([attention.md](attention.md)). So Needs you, the sidebar, the org chart, the Board, the dock badge, notifications and the phone's live list all show the same one row. The cards (answer, setup, note, documents) sit on that chat, in Needs you and in the chat. The field is not mirrored to the host. The retired copies are written beside it (`<cloud dir>/chat-cloud.json`) and go to the phone with the live list (`cloudRetired`).
-- **The phone** keeps the Mac's row, live or saved, with the cloud leading or not. A chat the cloud leads is read and written in the cloud workspace from that row, which then offers no archive or inline answer of the Mac's copy. A workspace is listed only for chats no row stands for, never for one with no chat.
+**A script request outlives its copy.** "Run `e2e` on your Mac" is for the Mac, and handback does not carry it into the chat. So an open note on a copy that is handed back, idle or `kept` stays with the Mac chat until it is run or dismissed, as a `script` wait marked `here`: Needs you and the badge count it, and nothing says Cloud.
+
+- **The Mac** writes what the cloud is doing onto the chat's record, `Thread.cloud` (`working`, or `waits`: question, plan, permission, script, update; `here` for a request left behind; `mac-agent.ts`), and `chatAttention` reads it ([attention.md](attention.md)). So Needs you, the sidebar, the org chart, the Board, the dock badge, notifications and the phone's live list all show the same one row. The cards (answer, setup, note, documents) sit on that chat, in Needs you and in the chat. A finished setup has no card. The field is not mirrored to the host. The retired copies are written beside it (`<cloud dir>/chat-cloud.json`) and go to the phone with the live list (`cloudRetired`).
+- **Only in your cloud.** Work no chat here stands for (its project is not on this Mac, or its chat was not made here) has its own sidebar group, **Only in your cloud**, whatever it is doing; opening a row shows its cards. It has no chat view on the Mac: it is read and replied to from the phone.
+- **The phone** keeps the Mac's row, live or saved, with the cloud leading or not. A chat the cloud leads is read and written in the cloud workspace from that row, which then offers no archive or inline answer of the Mac's copy. A workspace is listed only for chats no row stands for, never for one with no chat. A `kept` copy is opened from the same row (**Finish in your cloud**): the row itself stays the Mac's, since `kept` lasts until a later takeover.
+- **The Mac's retired list is only as new as its last word.** A later takeover reuses the same workspace and chat ids, possibly with the Mac off. So the phone ignores `cloudRetired` for a copy with an open question or a running turn, one the Mac's row says the cloud leads, and one that is `kept`; and its Needs you asks are never filtered by it.
 - **The host** journals `returned` wherever it sets it (`release`, and "one copy leads it" in `host-takeover.ts`), and at start says it for copies marked before it did, so a device that has caught up hears it. Needs `sideboard cloud upgrade`.
 - **Nothing is deleted.** A copy listed nowhere stays in the cloud as it was.
-- **Not covered:** cloud-only work whose project is not on this Mac, while idle, is listed nowhere on the Mac until it has something to answer. A `kept` copy that only holds other commits or files (no question, no turn) is not offered on the phone.
+- **Old hosts.** Until `sideboard cloud upgrade`, the host does not journal `returned`, so a question left open on a handed-back copy of a chat still here can show on the phone. After the upgrade it does not.
 
 ## 26. The cloud side (2026-12-24)
 

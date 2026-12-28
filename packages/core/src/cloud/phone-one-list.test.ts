@@ -315,6 +315,29 @@ describe('C9: merging the sources', () => {
     expect(rowsOf(merged).map((w) => w.id)).toEqual(['w-live']);
   });
 
+  it('shows a copy the Mac retired once the cloud is doing something with it again: returned, then taken over again', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: '' }];
+    const shown = (rows: MirrorRow[], preview: string, running: boolean) =>
+      chatsOf(mergePhoneList({ ...base, live: null, mirror: { rows, cloudRetired: ['ws1/a'] }, cloud, places: { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [placeChat('a', preview, running)] } } }));
+    const rows = [mirrorRow('w1', ['a'])];
+    expect(shown(rows, 'Waiting on you', false)).toMatchObject([{ id: 'a', preview: 'Cloud · Waiting on you' }]);
+    expect(shown(rows, 'Working', true)).toMatchObject([{ id: 'a', preview: 'Cloud · Working' }]);
+    // The Mac's row says the cloud leads it again: read and written there, idle or not.
+    expect(shown([mirrorRow('w1', ['a'], { leader: 'cloud', target: 'ws1' })], 'Tap to open', false)).toMatchObject([{ id: 'a', cloud: 'ws1' }]);
+    expect(shown(rows, 'Tap to open', false)[0]).not.toHaveProperty('cloud');
+  });
+
+  it('opens a kept copy from the Mac’s one row, whether or not the Mac listed it as retired', () => {
+    const cloud = [{ id: 'ws1', title: 'Cloud', meta: '' }];
+    const places = { ws1: { repo: 'owner/app', chatIds: ['a'], chats: [placeChat('a')], kept: true } };
+    for (const macList of [null, live('h', 'a')]) {
+      const listed = chatsOf(mergePhoneList({ ...base, live: macList, mirror: { rows: [mirrorRow('w1', ['a'])], cloudRetired: ['ws1/a'] }, cloud, places }));
+      expect(listed).toMatchObject([{ id: 'a', keptCopy: 'ws1' }]);
+      // The row itself stays the Mac's.
+      expect(listed[0]).not.toHaveProperty('cloud');
+    }
+  });
+
   it('lists cloud-only work with a chat once', () => {
     const cloud = [{ id: 'ws1', title: 'Cloud only', meta: 'Working' }];
     const places = { ws1: { repo: 'owner/app', chatIds: ['only'], chats: [placeChat('only', 'Working', true)] } };

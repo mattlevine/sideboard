@@ -71,6 +71,10 @@ export function usePhoneOneList({ projects, desktops, activeId, relayUrl, onMove
       starting: host ? phoneStillStarting(view.mirror.starting, view.places).filter((c) => c.kind === 'orchestration') : [],
       blocked: view.blocked,
       oldHost: host !== null && view.mirror.oldHost === true,
+      openKept: (chatId: string) => {
+        const chat = merged.flatMap((p) => p.worktrees as ListWorktree[]).flatMap((w) => w.chats).find((c) => c.id === chatId);
+        if (chat?.keptCopy) setOpen({ kind: 'cloud', workspaceId: chat.keptCopy, chatId, title: chat.title });
+      },
     },
     /** A Mac's live list arrived (`phoneLiveFrom`: sealed ones only). */
     saw: setFrom,

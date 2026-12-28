@@ -13,8 +13,11 @@ import type { PhoneChatRef } from './phone-cloud-chat';
  * core's tests run it.
  */
 
-/** `cloud`: the cloud has this chat's work, so it is read and written in that cloud workspace. */
-export type ListChat = { id: string; title: string; status: string; preview: string; updatedAt: string; agent?: string; cloud?: string };
+/**
+ * `cloud`: the cloud has this chat's work, so it is read and written in that cloud workspace.
+ * `keptCopy`: the cloud also keeps a copy to finish what stopped there, opened by its own action on this row.
+ */
+export type ListChat = { id: string; title: string; status: string; preview: string; updatedAt: string; agent?: string; cloud?: string; keptCopy?: string };
 
 export type ListWorktree = {
   id?: string;
@@ -165,26 +168,28 @@ export function mergePhoneList<P extends ListProject>(input: {
   const listed = new Set<string>();
   const unsent = new Set(mirror.notSent);
   // A chat is one row, the Mac's, live or saved; the cloud's copy of it only says what the cloud is doing.
-  const retired = new Set(mirror.cloudRetired);
+  const leadTarget = new Map(mirror.rows.flatMap((r) => (r.leader === 'cloud' && r.target ? r.chats.map((c) => [c.chatId, r.target!] as const) : [])));
+  const hidden = phoneHiddenCopy(mirror.cloudRetired, leadTarget);
   const copies = new Map<string, { workspaceId: string; chat: PhoneCloudPlaceChat; kept: boolean }[]>();
   for (const { id } of input.cloud) {
     const place = input.places[id];
     for (const chat of place?.chats ?? []) {
-      if (!retired.has(copyKey(id, chat.id))) copies.set(chat.id, [...(copies.get(chat.id) ?? []), { workspaceId: id, chat, kept: place!.kept === true }]);
+      if (!hidden(id, chat, place!.kept === true)) copies.set(chat.id, [...(copies.get(chat.id) ?? []), { workspaceId: id, chat, kept: place!.kept === true }]);
     }
   }
-  const leadTarget = new Map(mirror.rows.flatMap((r) => (r.leader === 'cloud' && r.target ? r.chats.map((c) => [c.chatId, r.target!] as const) : [])));
   const withCloud = (row: ListChat): ListChat => {
     const target = leadTarget.get(row.id);
     const all = copies.get(row.id) ?? [];
     const copy = all.find((c) => c.workspaceId === target) ?? all.find((c) => cloudState(c.chat));
-    if (!copy) return row;
-    const state = cloudState(copy.chat);
-    // Opened there when the cloud leads it, or a kept copy has something to finish.
-    const there = copy.workspaceId === target || (copy.kept && state);
+    const state = copy ? cloudState(copy.chat) : null;
+    // Opened there when the cloud leads it, or a kept copy is busy with it.
+    const there = copy && (copy.workspaceId === target || (copy.kept && state)) ? copy.workspaceId : undefined;
+    const kept = all.find((c) => c.kept && c.workspaceId !== there)?.workspaceId;
+    const base = kept ? { ...row, keptCopy: kept } : row;
+    if (!copy) return base;
     return {
-      ...row,
-      ...(there ? { cloud: copy.workspaceId } : {}),
+      ...base,
+      ...(there ? { cloud: there } : {}),
       ...(state ? { preview: unsent.has(row.id) ? NOT_SENT : `Cloud · ${state}`, status: connected && copy.chat.running ? 'running' : row.status } : {}),
     };
   };
@@ -230,7 +235,7 @@ export function mergePhoneList<P extends ListProject>(input: {
     if (place?.orchestration) continue; // under Orchestration (`phoneCloudOrchestration`)
     // Only chats no row above stands for: a copy of a chat listed there is that chat, not another.
     const all = place?.chatIds ?? [];
-    const own = all.filter((id) => !listed.has(id) && !retired.has(copyKey(workspace.id, id)));
+    const own = all.filter((id) => !listed.has(id) && !hidden(workspace.id, place?.chats?.find((c) => c.id === id) ?? { id }, place?.kept === true));
     // With no chat there is no agent: it is listed nowhere.
     if (own.length === 0 && (all.length > 0 || place?.chats)) continue;
     const repo = place?.repo?.toLowerCase() ?? '';
@@ -262,8 +267,19 @@ export function phoneStillStarting(starting: PhoneNewChat[] | undefined, places:
   return (starting ?? []).filter((entry) => (entry.failed && !entry.unsure) || !there.has(entry.chatId));
 }
 
+/**
+ * A copy the Mac said is no one's entry (`cloudRetired`). That list is as old as the Mac's last word, and a later
+ * takeover reuses the same workspace and chat ids, so what the cloud says now wins: a copy with an open question or
+ * a running turn, one the Mac's row says the cloud leads, and one kept to finish something are all shown.
+ */
+function phoneHiddenCopy(cloudRetired: string[] | undefined, leadTarget = new Map<string, string>()) {
+  const retired = new Set(cloudRetired);
+  return (workspaceId: string, chat: { id: string; preview?: string; running?: boolean }, kept: boolean) =>
+    retired.has(copyKey(workspaceId, chat.id)) && !kept && leadTarget.get(chat.id) !== workspaceId && !cloudState(chat);
+}
+
 /** What the cloud is doing with a chat, when that is something: the only time it is said. */
-function cloudState(chat: PhoneCloudPlaceChat): 'Waiting on you' | 'Working' | null {
+function cloudState(chat: { preview?: string; running?: boolean }): 'Waiting on you' | 'Working' | null {
   return chat.preview === 'Waiting on you' ? 'Waiting on you' : chat.running ? 'Working' : null;
 }
 
@@ -285,11 +301,11 @@ export function phoneCloudOrchestration(input: {
   cloudRetired?: string[];
 }): (ListChat & { cloud: string })[] {
   const unsent = new Set(input.notSent);
-  const retired = new Set(input.cloudRetired);
+  const hidden = phoneHiddenCopy(input.cloudRetired);
   return input.cloud.flatMap((w) => {
     const place = input.places[w.id];
     if (!place?.orchestration) return [];
-    return (place.chats ?? []).filter((c) => !retired.has(copyKey(w.id, c.id))).map((c) => ({ ...cloudChat(c, input.connected, unsent.has(c.id)), cloud: w.id }));
+    return (place.chats ?? []).filter((c) => !hidden(w.id, c, place.kept === true)).map((c) => ({ ...cloudChat(c, input.connected, unsent.has(c.id)), cloud: w.id }));
   });
 }
 

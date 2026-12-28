@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ANSWER_WAITING, PhoneAskFeed } from '../../../../apps/mobile/phone-cloud-asks.ts';
+import { mergePhoneList } from '../../../../apps/mobile/phone-one-list.ts';
 import { createPhoneCloud, type PhoneCloud } from '../../../../apps/mobile/phone-cloud-core.ts';
 import { dispatchPhoneCloud, setPhoneCloudEnroller } from '../remote/phone-cloud.js';
 import { addClient, answerWorkspaceAsk, resumeSession, workspaceOp } from './client/client-flows.js';
@@ -63,7 +64,7 @@ describe('C12: questions in Needs you', { timeout: 120_000 }, () => {
       return { agent, result };
     };
     const shown = () => feed.turns().map((t) => ({ place: t.place, header: t.ask.header, options: t.ask.options, answered: t.answered }));
-    return { mac, second, app, m, feed, ask, shown };
+    return { mac, ws, second, app, m, feed, ask, shown };
   }
 
   async function enrol(app: PhoneCloud, mac: CloudClient) {
@@ -94,6 +95,32 @@ describe('C12: questions in Needs you', { timeout: 120_000 }, () => {
     await t.second.catchUp();
     expect(cloudTurnAsks(t.second).map((a) => a.answered)).toEqual([expect.stringMatching(/^Answered on your phone at .+: Apple$/)]);
     expect(openTurnAsks(cloudTurnAsks(t.second))).toEqual([]);
+    agent.finish();
+  });
+
+  it('shows the question and the chat of a copy returned, then taken over again, with the Mac off', async () => {
+    const t = await setup();
+    const listed = async () => {
+      await t.app.refresh(stack!.relayUrl, [stack!.phoneSession]);
+      const view = t.app.view();
+      const list = mergePhoneList({ live: null, host: view.deviceId!, connected: view.connected, syncedAt: view.syncedAt, mirror: view.mirror, cloud: view.workspaces, places: view.places });
+      return list.flatMap((p) => p.worktrees.flatMap((w) => w.chats.map((c) => [c.id, c.preview])));
+    };
+    // The work went back to the Mac, whose list told this phone the copy is no one's entry.
+    t.ws.workspaces.journalRow(t.m.workspaceId, { chatId: 'c', queued: 0 });
+    t.ws.workspaces.journalRow(t.m.workspaceId, { returned: true });
+    await t.app.hydrate();
+    t.app.sawRetired([`${t.m.workspaceId}/c`]);
+    expect(await listed()).toEqual([]);
+
+    // The Mac goes away and the cloud takes the same workspace and chat again.
+    t.ws.workspaces.journalRow(t.m.workspaceId, { returned: false });
+    const { agent } = await t.ask();
+    await t.feed.start();
+    await until(() => openTurnAsks(t.feed.turns()).length === 1, 10_000, 'in Needs you');
+    await until(async () => (await listed()).some(([, preview]) => preview === 'Waiting on you'), 10_000, 'listed');
+    expect(t.app.view().mirror.cloudRetired).toEqual([`${t.m.workspaceId}/c`]);
+    expect(await listed()).toEqual([['c', 'Waiting on you']]);
     agent.finish();
   });
 

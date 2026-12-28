@@ -585,7 +585,7 @@ function parsePhoneCreate(value: object): PhoneControlRequest | 'invalid' {
 function summarize(thread: Thread, viewer?: PhoneHeaderViewer, /** failing CI belongs to a sibling (`prNonOwnerIds`) */ nonOwners: ReadonlySet<string> = prNonOwnerIds(listThreads())): PhoneChatSummary {
   const pr = phonePrPill(thread, viewer ?? phoneHeaderViewer(thread));
   // The cloud is doing this chat's work ("One entry per agent"): a state said on its one row.
-  const cloud = thread.cloud?.waits ? 'Cloud · Waiting on you' : thread.cloud?.working ? 'Cloud · Working' : null;
+  const cloud = thread.cloud?.here ? null : thread.cloud?.waits ? 'Cloud · Waiting on you' : thread.cloud?.working ? 'Cloud · Working' : null;
   return {
     id: thread.id,
     title: thread.title?.trim() || 'Untitled',

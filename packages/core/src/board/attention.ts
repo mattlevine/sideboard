@@ -247,7 +247,7 @@ export function chatAttention(thread: AttentionThread, ctx: AttentionContext = {
   }
 
   const cloud = thread.cloud;
-  if (cloud?.waits) return { attention: 'needs_input', cause: 'cloud', reason: attentionOneLine(cloud.reason ?? ''), at: cloud.at, cloud: true };
+  if (cloud?.waits) return { attention: 'needs_input', cause: 'cloud', reason: attentionOneLine(cloud.reason ?? ''), at: cloud.at, ...(cloud.here ? {} : { cloud: true as const }) };
   if (cloud?.working) return { attention: 'working', cause: 'running', reason: '', at: cloud.at, cloud: true };
 
   if (thread.status === 'error' || thread.status === 'broken') {

@@ -1,5 +1,4 @@
 import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-client';
-import { copyKey } from '../../packages/core/src/cloud/cloud-copies';
 import { replayOutbox } from '../../packages/core/src/cloud/client/client-outbox';
 import { phoneReplayDue } from './phone-cloud-chat';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, type CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
@@ -75,8 +74,6 @@ export class PhoneAskFeed {
     private readonly open: () => Promise<CloudClient | null>,
     private readonly everyMs = PHONE_ASK_REFRESH_MS,
     private readonly retry = PHONE_ASK_RETRY,
-    /** Cloud copies the Mac lists nowhere (`workspaceId/chatId`): they ask nothing here either. */
-    private readonly retired: () => readonly string[] = () => [],
   ) {
     this.watcher = new McpAskWatcher(() => this.client, () => this.refresh(), everyMs);
   }
@@ -175,17 +172,12 @@ export class PhoneAskFeed {
 
   /** C12: what cloud turns ask, and what another device just answered. */
   turns(): CloudTurnAsk[] {
-    return this.live(this.turnAsks);
+    return this.turnAsks;
   }
 
   /** C11: first messages that were never delivered. */
   unsent(): CloudUnsentItem[] {
-    return this.live(this.unsentItems);
-  }
-
-  private live<T extends { workspaceId: string; chatId: string }>(items: T[]): T[] {
-    const retired = new Set(this.retired());
-    return items.filter((i) => !retired.has(copyKey(i.workspaceId, i.chatId)));
+    return this.unsentItems;
   }
 
   /** The person's answer to a turn, signed with this phone's key. It wakes a stopped workspace. */

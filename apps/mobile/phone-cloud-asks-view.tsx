@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { consentScopeText, consentVerificationText } from '../../packages/core/src/cloud/client/assistants';
 import { AppState, Linking, Pressable, Text, View } from 'react-native';
 import type { CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
-import { closePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, openPhoneCloudSession, phoneCloudView } from './phone-cloud';
+import { closePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, openPhoneCloudSession } from './phone-cloud';
 import { openTurnAsks } from '../../packages/core/src/cloud/client/turn-asks';
 import { PhoneAskFeed, phoneAskRows } from './phone-cloud-asks';
 import { PhoneCloudTurnAsks } from './phone-cloud-turn-asks-view';
@@ -35,7 +35,7 @@ function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
   if (!feed || key !== feedKey) {
     feed?.stop();
     feedKey = key;
-    feed = new PhoneAskFeed(() => openPhoneCloudSession(relayUrl, sessionTokens), undefined, undefined, () => phoneCloudView().mirror.cloudRetired ?? []);
+    feed = new PhoneAskFeed(() => openPhoneCloudSession(relayUrl, sessionTokens));
     feed.subscribe(() => {
       for (const count of counters) count(waiting(feed));
     });
