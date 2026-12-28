@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { acceptEnvFiles } from '../env-files/accept.js';
 import type { EnvDelivery, LeftOut } from '../env-files/wire.js';
+import { gitIdentity } from '../git-identity.js';
 import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { CHAT_RECORD_FIELDS } from '../../mirror/chat-record.js';
 import type { ThreadMessage, ThreadStatus } from '../../types/thread.js';
@@ -205,7 +206,7 @@ export class HostMirror {
     const state: FilesState = files ? { snapshotId: files.header.snapshotId } : { snapshotId: null, why: text(why) };
     try {
       const left = Array.isArray(files?.left) ? files.left.filter((l): l is string => typeof l === 'string').slice(0, 40).map((l) => l.slice(0, 300)) : [];
-      if (files) this.files.writeJson(`${filesOf(workspaceId)}/set`, { header: files.header, snapshot: files.snapshot, commits: files.commits, ...(left.length ? { left } : {}) });
+      if (files) this.files.writeJson(`${filesOf(workspaceId)}/set`, { header: files.header, snapshot: files.snapshot, commits: files.commits, ...(left.length ? { left } : {}), ...(files.identity ? { identity: gitIdentity(files.identity) } : {}) });
       this.files.writeJson(`${filesOf(workspaceId)}/state`, state);
     } catch (err) {
       this.files.remove(filesOf(workspaceId));
