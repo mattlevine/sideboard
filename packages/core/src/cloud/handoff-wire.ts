@@ -17,6 +17,8 @@ export type HandoffChat = {
   session: HandoffSession | null;
   /** Coming back: the messages still waiting in the cloud's queue. */
   queued?: string[];
+  /** Coming back: stopped there, so what is queued waits for the next send. */
+  parked?: true;
   /** Coming back: archived there. */
   archived?: true;
   /** Coming back: how its last turn there ended. */

@@ -2,12 +2,15 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissHeld, applyIncoming } from '../../mirror/apply.js';
 import type { AuditFn } from '../../mirror/refusal-audit.js';
+import { listThreads } from '../../store/thread-store.js';
 import type { Thread } from '../../types/thread.js';
 import type { HandbackPackage } from '../handoff-wire.js';
 import type { HandbackCommand } from '../handback-wire.js';
 import { fenceKey, leadDir } from './fence-file.js';
+import { syncThreadBranchFromGit } from '../../threads/sync-branch.js';
 import { alignToClone, bornWaits, mirrorIdFor, releaseBornChats } from '../born-return.js';
 import { wakeReturnedChat } from '../lead-wake.js';
+import { chatsIn } from './eligibility.js';
 import { applyReturnedChats, queueReturned, unparkCut } from './handback-chats.js';
 import { dropEnv, releaseEnv, stageEnv } from './handback-env.js';
 import { applyReturnedFiles, readApplied, type ReturnedFiles } from './handback-files.js';
@@ -238,6 +241,9 @@ export class MacHandback {
     };
     // Saved before the chats: a retry never sets the merge base back.
     writeReturn(this.io.dir(), key, record);
+    // A branch the cloud's agent made is followed by the checkout, so its chats (and Apply into main) name it too.
+    const here = job.chatOnly ? undefined : chatsIn(listThreads(), job.path)[0];
+    if (here) await syncThreadBranchFromGit(here.id);
 
     const chats = await applyReturnedChats({ path: job.path, chats: pkg.chats, ...(job.born ? { born: true } : {}), kept: job.kept, since: job.since, asideDir: join(leadDir(this.io.dir()), 'aside', String(job.epoch)), configHome: this.io.configHome, audit: this.io.audit });
     // Only this package's: what an earlier try saw queued there may have run there since. The saved one serves only `gone`.
@@ -269,7 +275,7 @@ export class MacHandback {
       // Said first: once the links go, this record is all that says what is left to do (`recover`).
       writeReturn<ReturnedCard>(this.io.dir(), key, { ...record, accepted: true });
       // From here they are this Mac's chats, so what is queued for them runs here.
-      releaseBornChats(record.workspaceId);
+      releaseBornChats(record.workspaceId, record.queued);
     }
     queueReturned(record.queued, record.chats);
     // Queued once: a finish done again must not queue what has run since.

@@ -9,7 +9,7 @@ import { refusalAudit, type AuditFn } from '../../mirror/refusal-audit.js';
 import { sessionAcceptOptions } from '../../mirror/session-accept.js';
 import { adoptSession, pushSession } from '../../mirror/session-adopt.js';
 import { isSessionPath, listSessionFiles, sessionRoot } from '../../mirror/session-files.js';
-import { cloudLink } from '../cloud-led.js';
+import { cloudLink, setOutgoing } from '../cloud-led.js';
 import { withOutgoing } from '../cloud-led-outgoing.js';
 import { CLOUD_ALSO_PREFIX, CLOUD_HEADING_PREFIX, isResumeNote } from '../../threads/injected-notices.js';
 import { createEmptyThread, listThreads, readThread, updateThread, writeThread } from '../../store/thread-store.js';
@@ -200,12 +200,21 @@ function takeBornChat(thread: Thread, chat: HandoffChat, patch: Partial<Thread>,
   const waiting = (patch.queue ?? chat.queued ?? []).filter((text) => !thread.queue.includes(text));
   const failed = chat.last === 'failed' || chat.last === 'killed';
   if (!patch.messages?.length) return waiting.length ? { ran: null, queued: waiting } : null;
+  const { messages, arrived } = withOutgoing(patch.messages, cloudLink(thread.id)?.outgoing ?? []);
+  // Sent from here and in the cloud's transcript, so it ran there, whether or not its receipt is back. Off the link
+  // now, or releasing the chat would queue it to run again (born-return.ts).
+  for (const opId of arrived) setOutgoing(thread.id, opId, null);
+  // Stopped there: what waits behind waits for the next send, as it did there.
+  const stopped = chat.parked === true || chat.last === 'stopped';
+  const why = failed ? 'The turn failed in your cloud.' : stopped ? 'Stopped in your cloud' : null;
   updateThread(thread.id, {
-    messages: withOutgoing(patch.messages, cloudLink(thread.id)?.outgoing ?? []).messages,
+    messages,
     sessionId: usable ? chat.session!.sessionId : null,
     ...(typeof patch.planMode === 'boolean' ? { planMode: patch.planMode } : {}),
-    status: failed ? 'error' : 'idle',
-    lastError: failed ? 'The turn failed in your cloud.' : null,
+    // Archived here stays archived: its history comes back, and the tab does not.
+    ...(thread.status === 'archived'
+      ? {}
+      : { status: stopped ? ('stopped' as const) : failed ? ('error' as const) : ('idle' as const), lastError: why, stop: stopped ? { kind: 'stop' as const, reason: why!, at: new Date().toISOString() } : null }),
   });
   return { ran: null, queued: waiting };
 }

@@ -127,7 +127,7 @@ export class Handback {
       chats: chats.map((c) => {
         const chat = this.deps.store.chat(c.chatId);
         const last = chat?.turns.at(-1)?.state;
-        return { ...(chat?.state === 'archived' ? { archived: true as const } : {}), chatId: c.chatId, title: c.title, record: c.record, queued: c.queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
+        return { ...(chat?.state === 'archived' ? { archived: true as const } : {}), ...(this.deps.chats.parked(c.chatId) ? { parked: true as const } : {}), chatId: c.chatId, title: c.title, record: c.record, queued: c.queued, ...(last ? { last } : {}), session: answer.sessions.find((s) => s.sessionId === c.sessionId) ?? null };
       }),
     };
   }
