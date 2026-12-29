@@ -30,8 +30,8 @@ export function automationTemplateScript(bundle: TemplateBundle, o: { vercelVers
 export DEBIAN_FRONTEND=noninteractive
 echo "${bundle.sha256}  ${bundle.path}" | sha256sum -c - >/dev/null
 for i in 1 2 3; do apt-get update -q >/tmp/apt-update.log 2>&1 && break; [ "$i" = 3 ] && { tail -5 /tmp/apt-update.log >&2; echo "apt-get update failed" >&2; exit 1; }; sleep 5; done
-apt-get install -y -q --no-install-recommends nftables util-linux procps python3 ca-certificates >/tmp/apt-install.log 2>&1 || { tail -5 /tmp/apt-install.log >&2; echo "apt-get install failed" >&2; exit 1; }
-for tool in nft setpriv mount umount mountpoint; do command -v "$tool" >/dev/null || { echo "$tool is missing after the install" >&2; exit 1; }; done
+apt-get install -y -q --no-install-recommends nftables iproute2 util-linux procps python3 ca-certificates >/tmp/apt-install.log 2>&1 || { tail -5 /tmp/apt-install.log >&2; echo "apt-get install failed" >&2; exit 1; }
+for tool in nft ss find setsid timeout setpriv mount umount mountpoint; do command -v "$tool" >/dev/null || { echo "$tool is missing after the install" >&2; exit 1; }; done
 [ -x /usr/bin/python3 ] && [ -x /usr/bin/setpriv ] || { echo "python3 or setpriv is missing" >&2; exit 1; }
 NODE="$(ls -d /usr/local/share/mise/installs/node/*/bin/node 2>/dev/null | sort -V | tail -1)"; [ -n "$NODE" ] || NODE="$(command -v node)"
 [ "$NODE" = /usr/local/bin/node ] || ln -sf "$(readlink -f "$NODE")" /usr/local/bin/node

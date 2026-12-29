@@ -28,6 +28,8 @@ export const SANDBOX = {
   app: '/app/dist/automation-run.js',
   node: '/usr/local/bin/node',
   work: '/run/sideboard-automation',
+  /** Root's alone: a detached run's output, which the host asks for (host/automation-exec.ts). */
+  exec: '/run/sideboard-automation-exec',
   /** The run user's passwd home: a link to the Mac's home folder, made each run. */
   homeLink: '/run/sideboard-automation/home',
   notifications: '/run/sideboard-automation/notifications',
@@ -69,6 +71,33 @@ export function checkHome(home: string): void {
 const under = (home: string, path: string) => path.startsWith(`${home}/`);
 
 /**
+ * A state file is data: what a run writes there goes back to the Mac, so none
+ * may be anything that runs. The Mac refuses these when files are named; the
+ * machine does not take its word.
+ */
+const CODE_EXTENSIONS = new Set(
+  (
+    'app applescript awk bash bat bin c cc cjs class clj cmd command cpp csh cts dll dylib egg elf erl ex exe exs ' +
+    'fish go h jar java js jsx kt kts ksh lua m mjs mk mm mts nix node php pl plist pm ps1 psm1 pth py pyc pyd pyo pyw pyz r rb ' +
+    'rs scala scpt sed sh so swift tcl tool ts tsx vbs wasm whl workflow zip zsh'
+  ).split(' '),
+);
+const CODE_NAMES = new Set(
+  (
+    'makefile dockerfile rakefile gemfile justfile package.json .gitconfig .envrc .zshrc .zshenv .zprofile .zlogin .zlogout ' +
+    '.bashrc .bash_profile .bash_login .bash_logout .profile .kshrc .cshrc .tcshrc .login'
+  ).split(' '),
+);
+
+/** Why this cannot be a state file; null when it can hold data only. */
+export function stateFileProblem(path: string, bytes?: Buffer): string | null {
+  const name = posix.basename(path).toLowerCase();
+  if (CODE_EXTENSIONS.has(posix.extname(name).slice(1)) || CODE_NAMES.has(name)) return `A state file holds data only, not code: ${path}`;
+  if (bytes?.subarray(0, 2).toString() === '#!') return `A state file cannot be a script: ${path}`;
+  return null;
+}
+
+/**
  * Refused before anything is written: every file named by the grant, under the
  * Mac's home folder, every source file present, no name twice, within the size
  * caps. The Mac checks the same when it names files; this is the machine's own.
@@ -84,6 +113,8 @@ export function checkBundle(bundle: AutomationBundle, opts: { home?: (home: stri
   if (named.length > MAX_FILES || bundle.files.length > MAX_FILES) throw new Error(`At most ${MAX_FILES} files.`);
   for (const p of named) if (!isPlainAbsolutePath(p) || !under(g.home, p)) throw new Error(`${JSON.stringify(p)} is not a file in the home folder.`);
   if (new Set(named).size !== named.length) throw new Error('A file is named twice.');
+  const code = g.stateFiles.map((p) => stateFileProblem(p)).find(Boolean);
+  if (code) throw new Error(code);
   const clash = named.find((p) => named.some((other) => under(p, other)) || p === g.cwd || under(p, g.cwd));
   if (clash) throw new Error(`${clash} is named both as a file and as a folder.`);
   const seen = new Set<string>();
@@ -92,7 +123,10 @@ export function checkBundle(bundle: AutomationBundle, opts: { home?: (home: stri
     const list = f.role === 'source' ? g.sourceFiles : f.role === 'state' ? g.stateFiles : [];
     if (!list.includes(f.path) || seen.has(f.path)) throw new Error(`${JSON.stringify(f.path)} is not a file this automation names.`);
     seen.add(f.path);
-    if (typeof f.bytes !== 'string' || !/^[A-Za-z0-9_-]*$/.test(f.bytes) || !Number.isFinite(f.mtimeMs) || f.mtimeMs < 0) throw new Error(`${f.path} is malformed.`);
+    // A time before 1970 is allowed: refusing one a script set would stop the automation for good.
+    if (typeof f.bytes !== 'string' || !/^[A-Za-z0-9_-]*$/.test(f.bytes) || !Number.isFinite(f.mtimeMs)) throw new Error(`${f.path} is malformed.`);
+    const script = f.role === 'state' ? stateFileProblem(f.path, Buffer.from(f.bytes, 'base64url')) : null;
+    if (script) throw new Error(script);
     bytes[f.role] += Buffer.byteLength(f.bytes, 'base64url');
   }
   const missing = g.sourceFiles.find((p) => !seen.has(p));

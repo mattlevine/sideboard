@@ -19,7 +19,7 @@ import {
   type Stats,
 } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
-import { MAX_NOTIFICATIONS, NOTIFICATION_BYTES, STATE_LIMIT_BYTES } from '../automation/sandbox.js';
+import { MAX_NOTIFICATIONS, NOTIFICATION_BYTES, STATE_LIMIT_BYTES, stateFileProblem } from '../automation/sandbox.js';
 import type { AutomationBundle, AutomationFile, AutomationGrant } from '../automation/types.js';
 
 export type RunUser = { uid: number; gid: number };
@@ -63,7 +63,9 @@ export function layOut(bundle: AutomationBundle, user: RunUser): void {
     writeFileSync(file.path, bytes, { flag: 'wx', mode });
     chmodSync(file.path, mode);
     if (file.role === 'state') chownSync(file.path, user.uid, user.gid);
-    utimesSync(file.path, file.mtimeMs / 1000, file.mtimeMs / 1000);
+    // Node reads a negative time as now.
+    const mtime = Math.max(0, file.mtimeMs) / 1000;
+    utimesSync(file.path, mtime, mtime);
   }
 }
 
@@ -85,7 +87,10 @@ function readStateFile(grant: AutomationGrant, path: string, user: RunUser, room
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.uid !== user.uid || stat.nlink !== 1) throw new Error(`${path} is not a plain file the run wrote`);
     if (stat.size > room) throw new Error(`the state files are over ${STATE_LIMIT_BYTES / 1024 / 1024} MB together`);
-    return { path, role: 'state', mtimeMs: stat.mtimeMs, bytes: readFileSync(fd).toString('base64url') };
+    const bytes = readFileSync(fd);
+    const problem = stateFileProblem(path, bytes);
+    if (problem) throw new Error(problem);
+    return { path, role: 'state', mtimeMs: Math.max(0, stat.mtimeMs), bytes: bytes.toString('base64url') };
   } finally {
     closeSync(fd);
   }

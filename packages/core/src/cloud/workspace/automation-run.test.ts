@@ -30,6 +30,8 @@ if (mode === 'write-self') {
   catch (e) { console.log('refused: ' + e.code); }
   process.exit(0);
 }
+if (mode === 'code') { fs.writeFileSync(state, '#!/bin/sh\\necho hi\\n'); console.log('OK'); process.exit(0); }
+if (mode === 'old') { fs.utimesSync(state, new Date(-86400000), new Date(-86400000)); console.log('OK'); process.exit(0); }
 if (mode === 'link') { fs.rmSync(state); fs.symlinkSync(__filename, state); console.log('OK'); process.exit(0); }
 fs.writeFileSync(state, JSON.stringify(seen.concat('item')));
 if (mode === 'alert') cp.execFileSync('osascript', ['-e', 'display notification "disk almost full"']);
@@ -75,7 +77,7 @@ function bundle(home: string, variables: Record<string, string> = {}): Automatio
     grant: {
       id: 'a1',
       name: 'Disk watch',
-      when: { kind: 'interval', minutes: 30 },
+      when: { kind: 'every', every: '30m' },
       chatId: 'c1',
       command: `"${process.execPath}" check.cjs`,
       cwd: join(home, 'watch'),
@@ -148,6 +150,22 @@ describe('a cloud automation run', () => {
     expect(result.state).toBeNull();
     expect(result.quiet).toBe(false);
     expect(result.attempts.at(-1)!.output).toContain('The state files were not kept');
+  });
+
+  it('keeps no state the run turned into a script', async () => {
+    const result = await run(standIn(), { MODE: 'code' });
+    expect(result).toMatchObject({ state: null, quiet: false, counted: true });
+    expect(result.attempts.at(-1)!.output).toContain('A state file cannot be a script');
+  });
+
+  it('reads a time before 1970 as 1970, going in and coming out', async () => {
+    const s = standIn();
+    expect((await run(s, { MODE: 'old' })).state![0]!.mtimeMs).toBe(0);
+    const again = standIn();
+    const b = bundle(again.home);
+    b.grant.command = '/bin/echo OK';
+    b.files[1]!.mtimeMs = -86_400_000;
+    expect((await runInSandbox({ bundle: b, env: {} }, again.machine)).state![0]!.mtimeMs).toBe(0);
   });
 
   it('answers on one marked line, with the request gone before the command runs', async () => {

@@ -89,7 +89,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     // Cloud automations (nothing until the host lists them): their template, which the fork token names too.
     const automationTemplate = await ensureAutomationSetup(admin, s, config, deps.out);
     const tokens = await mintStackTokens(admin, { stack: config.name, release: config.release, maxSprites: config.sprites.maxSprites, projectTemplates: [...Object.values(projectTemplates), ...(automationTemplate ? [automationTemplate] : [])].map((t) => t.name) });
-    const automations = await automationHostConfig(admin, config, automationTemplate);
+    const automations = await automationHostConfig(admin, config, automationTemplate, deps.out);
     children = [tokens.fork.id, tokens.host.id, tokens.usage.id, ...automations.tokens.map((t) => t.id)];
     const app = hostAppName(config.name);
     await ensureLinkGrant(admin, config.name);

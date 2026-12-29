@@ -12,6 +12,7 @@ import { shippedHostFeatures } from '../host/host-options.js';
 import { automationTemplateScript, DEFAULT_VERCEL_VERSION, isVercelVersion } from '../sprites/automation-template.js';
 import { ensureAutomationTemplate, mintAutomationToken, type Template } from '../sprites/provision.js';
 import type { MintedToken, SpritesApi } from '../sprites/sprites-api.js';
+import { automationTemplateName } from '../sprites/naming.js';
 import { uploadBundle } from '../sprites/template-setup.js';
 import type { StackConfig } from '../stack-config.js';
 
@@ -34,9 +35,25 @@ export function macVercelVersion(run: () => string = () => execFileSync('vercel'
   }
 }
 
-/** The automations' template, or null while the feature is off. */
+const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
+
+/** Automations are beside the workspaces: their setup failing never stops the workspaces' deploy. */
+const skipped = (out: (line: string) => void, err: unknown): void => out(`Cloud automations were not set up, so they will not run until another deploy succeeds: ${reason(err)}`);
+
+/** The automations' template, or null: the feature is off, or making it failed. */
 export async function ensureAutomationSetup(admin: SpritesApi, deps: AutomationDeployDeps, config: StackConfig, out: (line: string) => void): Promise<Template | null> {
   if (!automationsListed((deps.hostFeatures ?? shippedHostFeatures)())) return null;
+  try {
+    return await makeTemplate(admin, deps, config, out);
+  } catch (err) {
+    skipped(out, err);
+    // Not left running on what did not finish.
+    await admin.stopSprite(automationTemplateName(config.name, config.release), { cold: true }).catch(() => {});
+    return null;
+  }
+}
+
+async function makeTemplate(admin: SpritesApi, deps: AutomationDeployDeps, config: StackConfig, out: (line: string) => void): Promise<Template> {
   let version = await (deps.vercelVersion ? deps.vercelVersion() : Promise.resolve(macVercelVersion()));
   if (!version) {
     version = DEFAULT_VERCEL_VERSION;
@@ -60,10 +77,17 @@ export async function ensureAutomationSetup(admin: SpritesApi, deps: AutomationD
   return template;
 }
 
-/** The host's secret and settings for automations, and the token id to record. Nothing while the feature is off. */
-export async function automationHostConfig(admin: SpritesApi, config: StackConfig, template: Template | null) {
-  if (!template) return { env: {}, secrets: {} as Record<string, string>, tokens: [] as MintedToken[] };
-  const token = await mintAutomationToken(admin, config.name);
+/** The host's secret and settings for automations, and the token id to record. Nothing without a template. */
+export async function automationHostConfig(admin: SpritesApi, config: StackConfig, template: Template | null, out: (line: string) => void) {
+  const none = { env: {}, secrets: {} as Record<string, string>, tokens: [] as MintedToken[] };
+  if (!template) return none;
+  let token: MintedToken;
+  try {
+    token = await mintAutomationToken(admin, config.name);
+  } catch (err) {
+    skipped(out, err);
+    return none;
+  }
   return {
     env: { automations: { template: template.name, checkpoint: template.checkpoint, maxMonthlyCents: config.limits.maxAutomationMonthlyCents, maxSpriteCents: config.sprites.spendLimitCents } },
     secrets: { SIDEBOARD_CLOUD_SPRITES_AUTOMATION_TOKEN: token.token } as Record<string, string>,

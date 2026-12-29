@@ -32,7 +32,11 @@ automation template (`<stack>-ws-tpl-…-auto`). It is not a workspace:
   update`, a child of the stack root, so Lock's revoke ends it. It cannot create
   or fork; the fork token does that, and names the template.
 - **A new template** for each release or Vercel CLI version. A Sprite made from
-  an older checkpoint is destroyed and forked again.
+  another template or checkpoint is destroyed and forked again. The host records
+  both: checkpoint ids are counted per Sprite, so two releases' are both `v1`.
+- **`deploy` never depends on it.** If the automation template or token cannot be
+  made, `deploy` says so and finishes the workspaces; automations do not run
+  until a later deploy succeeds.
 
 ## A firing
 
@@ -41,21 +45,32 @@ automation template (`<stack>-ws-tpl-…-auto`). It is not a workspace:
 1. Refuse when the feature is off, the host is locked or not serving, the same
    automation is running, or a budget says no.
 2. Fork or reuse the Sprite, hold it awake, write the request to `/dev/shm`.
-3. Exec `/app/dist/automation-run.js` as root. It removes the request, then:
-   - ends anything an earlier run left, and fences the run user off the platform
-     (`sprite.internal`, the 6PN, private and metadata addresses). The control
-     socket is closed to all but root. It fails closed;
-   - mounts fresh `tmpfs` over the Mac's home folder, `/tmp`, `/var/tmp` and its
-     own work folder, so nothing is left from the last run and nothing reaches
-     the disk;
+3. Start `/app/dist/automation-run.js` as root, **detached**, its output in a
+   memory folder of root's (`host/automation-exec.ts`), and look for it with
+   short execs. The platform kills a command after 10 minutes at most and
+   refuses a longer `timeout_ms`; a firing can take longer. The machine ends the
+   run at its own limit. The host looks only while the run may go on, since an
+   exec wakes a stopped Sprite.
+4. In the machine, the runner removes the request, then:
+   - ends anything an earlier run left, and fences the run user off the platform:
+     `sprite.internal`, the 6PN, private and metadata addresses, and every port
+     the platform listens on, under any of this machine's own addresses (all of
+     `127.0.0.0/8`, `::1`, the mapped forms). The machine's nameservers are the
+     exception. The control socket is closed to all but root. It fails closed;
+   - mounts fresh `tmpfs` over the Mac's home folder, `/tmp`, `/var/tmp`,
+     `/run/lock`, `/dev/shm` and its own work folder, and takes "anyone may
+     write" off whatever else on disk has it. So the run can leave nothing for
+     the next one, and nothing it writes reaches the disk;
    - lays the files out at **the same absolute paths**, so `~` means the same.
      Source files are root's and read-only, in sticky folders: the run can add a
      file beside them, not change or rename them. State files belong to the run
-     user and keep their modification times;
+     user and keep their modification times (one before 1970 reads as 1970);
    - runs the command as `sideboard-run` with no new privileges, with the Mac's
      two attempts and state put back after a crash. Processes are ended after
      each attempt.
-4. Stop the Sprite **cold**, whatever happened.
+5. Stop the Sprite **cold**, whatever happened. A cleanup that fails does not
+   lose the result. An automation deleted while its first Sprite was being made
+   has it destroyed, and a minute's sweep stops any Sprite running with no run.
 
 The result (`AutomationRunResult`):
 
@@ -64,7 +79,8 @@ The result (`AutomationRunResult`):
   refused during the run (`withRefusals`), which also uncounts it.
 - **state**: the named state files, from a counted run only. 5 MB together. A
   state file that is a link, a pipe or not the run's own is not read, and the
-  run says so.
+  run says so. State is data: a code extension or a `#!` line is refused, going
+  into the machine and coming out (`stateFileProblem`).
 - **notifications**: each call of the `osascript` stand-in, so a script that
   raises a notification after saving what it saw still reports it. They are
   untrusted text.
@@ -114,10 +130,15 @@ Sprites and their template, deleted ones included.
 
 - The template script on the real image: `apt`, `npm`, where its `node` is, and
   that no model CLI survives there.
-- The fence against the platform as it is: `sprite.internal`'s port, the control
-  socket, the 6PN.
-- `tmpfs` mounts inside a Sprite, and that exec sees the `/dev/shm` file the
-  files API wrote.
+- **That a detached process outlives the exec that started it** and runs on under
+  the keep-awake lease. The docs imply it; if it does not, every firing ends "did
+  not finish in time" or "the machine restarted".
+- That a later exec sees the `tmpfs` mounts the runner and the start made, and
+  the `/dev/shm` file the files API wrote.
+- The fence against the platform as it is: `sprite.internal`'s port, its
+  listeners, its nameserver, the control socket, the 6PN.
+- What else on its disk anyone may write to, and how long looking takes on a
+  disk served over the network.
 - That a cold stop leaves no memory, and that exec returns a result with 5 MB of
   state.
 - How late usage rows are, so how far past a budget a run can go.

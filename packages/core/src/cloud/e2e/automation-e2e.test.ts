@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SANDBOX } from '../automation/sandbox.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationFile, type AutomationRunResult } from '../automation/types.js';
+import { START_SCRIPT } from '../host/automation-exec.js';
 import { lockNow } from '../host/host-effects.js';
 import { AutomationRunRefused, startAutomations, type AutomationSandboxes } from '../host/host-automation-run.js';
 import { openCards } from '../host/host-journal-ops.js';
@@ -71,6 +72,8 @@ async function buildTemplate(dir: string): Promise<void> {
   const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex');
   const out = await must(['exec', '-i', builder, 'sh', '-c', 'cat > /root/setup.sh && sh /root/setup.sh'], automationTemplateScript({ path: '/tmp/bundle.tgz', sha256 }, { vercelVersion: VERCEL }));
   expect(out).toContain('automation-template-ready');
+  // What a platform image could leave on disk for anyone to write to.
+  await must(['exec', builder, 'sh', '-c', 'mkdir -m 1777 /var/spool/shared && touch /var/spool/shared/notes && chmod 666 /var/spool/shared/notes']);
   await must(['commit', builder, TEMPLATE_IMAGE]);
   await must(['rm', '-f', builder]);
 }
@@ -81,12 +84,15 @@ const running = async (name: string) => (await docker(['inspect', '-f', '{{.Stat
 /** The automation's Sprite as a container: the disk survives a stop, mounts and processes do not. */
 async function machine(sprite: string): Promise<string> {
   const name = `${TAG}-${sprite.slice(-12)}`;
-  if (!containers.has(name)) {
+  if (await running(name)) return name;
+  if (containers.has(name)) await must(['start', name]);
+  else {
     await must(['run', '-d', '--init', '--name', name, '--cap-add', 'SYS_ADMIN', '--cap-add', 'NET_ADMIN', '--security-opt', 'apparmor=unconfined', TEMPLATE_IMAGE, 'sleep', 'infinity']);
     containers.add(name);
-  } else if (!(await running(name))) await must(['start', name]);
-  // Root's listener on a private address (the machine's own), which the run user must not reach there.
-  await must(['exec', '-d', name, 'python3', '-m', 'http.server', '8000', '--bind', '0.0.0.0']);
+  }
+  // Stands in for a platform listener: root's, on every address, up before any run.
+  await must(['exec', '-d', name, 'python3', '-m', 'http.server', '8000', '--bind', '::']);
+  await must(['exec', name, 'sh', '-c', 'for i in $(seq 50); do ss -Hltn | grep -q ":8000 " && exit 0; sleep 0.1; done; exit 1']);
   return name;
 }
 
@@ -101,8 +107,8 @@ function onDocker(api: SpritesApi): SpritesApi {
     },
     exec: async (name, argv) => {
       const container = await machine(name);
-      const path = argv[argv.length - 1]!;
-      await must(['exec', '-i', container, 'sh', '-c', 'umask 077; cat > "$0"', path], files.get(`${name}:${path}`)!);
+      // The files API's write, carried into the container as the run starts.
+      if (argv[2] === START_SCRIPT) await must(['exec', '-i', container, 'sh', '-c', 'umask 077; cat > "$0"', argv[4]!], files.get(`${name}:${argv[4]}`)!);
       const r = await docker(['exec', '-u', '0', container, ...argv]);
       return { exitCode: r.code, stdout: r.stdout, stderr: r.stderr };
     },
@@ -132,12 +138,21 @@ def refused(act):
         return False
     except OSError:
         return True
-def reaches(host):
+def reaches(host, port=8000):
     try:
-        socket.create_connection((host, 8000), 2).close()
+        socket.create_connection((host, port), 2).close()
         return True
     except OSError:
         return False
+def own_server():
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    return reaches("127.0.0.1", server.getsockname()[1])
+def writable_on_disk():
+    found = subprocess.run(["find", "/", "-xdev", "-writable", "!", "-type", "l"], capture_output=True, text=True).stdout.split()
+    return [p for p in found if not os.path.ismount(p)]
+LEFT = [os.path.expanduser("~/watch/left"), "/tmp/left", "/var/tmp/left", "/run/lock/left", "/dev/shm/left"]
 def alive(pid):
     try:
         return "State:\\tZ" not in open("/proc/%s/status" % pid).read()
@@ -160,15 +175,17 @@ if mode == "look":
         "script": os.path.abspath(__file__), "cwd": os.getcwd(), "home": os.path.expanduser("~"), "uid": os.getuid(),
         "scriptMtime": os.stat(__file__).st_mtime, "stateMtime": os.stat(state).st_mtime,
         "writeRefused": refused(lambda: open(__file__, "w")), "renameRefused": refused(lambda: os.rename(__file__, __file__ + ".old")),
-        "left": os.path.exists(os.path.expanduser("~/watch/left")) or os.path.exists("/tmp/left"),
+        "left": [p for p in LEFT if os.path.exists(p)],
+        "writableOnDisk": writable_on_disk(),
         "models": [t for t in ${JSON.stringify(MODEL_CLIS)} if shutil.which(t)],
         "signIns": [p for p in ["~/.claude", "~/.claude.json", "~/.codex", "~/.config/gh", "~/.gitconfig"] if os.path.exists(os.path.expanduser(p))],
         "env": sorted(os.environ),
         "vercel": subprocess.run(["vercel", "--version"], capture_output=True, text=True).stdout.strip().split("\\n")[-1],
-        "private": reaches(socket.gethostbyname(socket.gethostname())), "loopback": reaches("127.0.0.1"),
+        "platform": [h for h in [socket.gethostbyname(socket.gethostname()), "127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1", "0.0.0.0"] if reaches(h)],
+        "ownServer": own_server(),
     }))
-    open(os.path.expanduser("~/watch/left"), "w").write("x")
-    open("/tmp/left", "w").write("x")
+    for p in LEFT:
+        open(p, "w").write("x")
 json.dump(seen + ["item"], open(state, "w"))
 if mode == "alert":
     subprocess.run(["/usr/bin/osascript", "-e", 'display notification "disk almost full"'], check=True)
@@ -185,7 +202,7 @@ function bundle(mode = '', id = 'a1'): AutomationBundle {
   const cursor = `${HOME}/watch/state/cursor`;
   return {
     version: 'v1',
-    grant: { id, name: 'Disk watch', when: { kind: 'interval', minutes: 30 }, chatId: 'c1', command: script, cwd: `${HOME}/watch`, home: HOME, variables: { MODE: mode }, keyNames: [], timeoutMinutes: 3, sourceFiles: [script], stateFiles: [seen, cursor], limits: { maxRequestsPerRun: 10 }, safeToRunTwice: true },
+    grant: { id, name: 'Disk watch', when: { kind: 'every', every: '30m' }, chatId: 'c1', command: script, cwd: `${HOME}/watch`, home: HOME, variables: { MODE: mode }, keyNames: [], timeoutMinutes: 3, sourceFiles: [script], stateFiles: [seen, cursor], limits: { maxRequestsPerRun: 10 }, safeToRunTwice: true },
     files: [file(script, 'source', WATCH), file(seen, 'state', '["first"]'), file(cursor, 'state', '7')],
   };
 }
@@ -221,6 +238,7 @@ describe.skipIf(!RUN)('a cloud automation in a Linux machine', () => {
       usage: new SpritesHttp(tokens.usage.token, server.url),
       now: () => server.fake.now(),
       tickMs: 3_600_000,
+      pollMs: 500,
     })!;
   }, 600_000);
 
@@ -244,7 +262,7 @@ describe.skipIf(!RUN)('a cloud automation in a Linux machine', () => {
     for (const c of containers) expect(await running(c)).toBe(false);
   };
 
-  it('has the Mac’s paths and times, a script it cannot write, no model or sign-in, no private network, and stops', async () => {
+  it('has the Mac’s paths and times, a script it cannot write, nothing writable on disk, no model, sign-in or platform listener, and stops', async () => {
     const { result, saw } = await look();
     expect(saw).toMatchObject({
       script: `${HOME}/watch/check.py`,
@@ -255,12 +273,13 @@ describe.skipIf(!RUN)('a cloud automation in a Linux machine', () => {
       stateMtime: MADE / 1000,
       writeRefused: true,
       renameRefused: true,
-      left: false,
+      left: [],
+      writableOnDisk: [],
       models: [],
       signIns: [],
       vercel: VERCEL,
-      private: false,
-      loopback: true,
+      platform: [],
+      ownServer: true,
     });
     expect((saw.env as string[]).filter((n) => /ANTHROPIC|OPENAI|CLAUDE|CODEX|GH_|GITHUB|SIDEBOARD_CLOUD|MCP/.test(n))).toEqual([]);
     expect(server.fake.get(name).labels).toEqual([automationLabel(STACK)]);
@@ -271,7 +290,7 @@ describe.skipIf(!RUN)('a cloud automation in a Linux machine', () => {
     expect(result.state![1]).toEqual(bundle().files[2]);
     await stopped();
     // Nothing of that run is in the next one.
-    expect((await look()).saw.left).toBe(false);
+    expect((await look()).saw.left).toEqual([]);
   }, 120_000);
 
   it('is quiet on one OK line, and a recorded notification alerts', async () => {

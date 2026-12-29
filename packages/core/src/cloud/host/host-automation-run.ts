@@ -1,17 +1,18 @@
 /**
  * One firing in the cloud (docs/system/cloud-automations-sandbox.md): the host
  * forks the automation's own Sprite from the automation template, starts it,
- * hands the machine the bundle, reads one result and stops it cold. The host
+ * hands the machine the bundle, waits for one result and stops it cold. The host
  * runs no script code; it stores bytes and drives the Sprite. Nothing here runs
  * unless the host lists `AUTOMATIONS_FEATURE`.
  */
 import { randomBytes } from 'node:crypto';
-import { ATTEMPT_OUTPUT_BYTES, automationsListed, checkBundle, MAX_NOTIFICATIONS, NOTIFICATION_BYTES, RESULT_MARKER, SANDBOX, STATE_LIMIT_BYTES, type SandboxRequest, type SandboxResponse } from '../automation/sandbox.js';
+import { ATTEMPT_OUTPUT_BYTES, automationsListed, checkBundle, MAX_NOTIFICATIONS, NOTIFICATION_BYTES, RESULT_MARKER, STATE_LIMIT_BYTES, type SandboxRequest, type SandboxResponse } from '../automation/sandbox.js';
 import type { AutomationBundle, AutomationRunResult } from '../automation/types.js';
 import { workspacePolicy } from '../sprites/egress.js';
 import { isStackLabel } from '../sprites/connectors.js';
 import { automationLabel, automationPrefix, automationSpriteName } from '../sprites/naming.js';
 import { isNotFound, type SpritesApi } from '../sprites/sprites-api.js';
+import { runDetached } from './automation-exec.js';
 import type { CloudHost } from './cloud-host.js';
 import { AutomationBudget, AutomationStateFile, type AutomationBudgetOptions } from './pool-automation.js';
 
@@ -41,6 +42,8 @@ export type AutomationSandboxOptions = {
   usage?: SpritesApi;
   now?: () => number;
   tickMs?: number;
+  /** The longest wait between two looks at a run that is going. */
+  pollMs?: number;
 };
 
 export type RunOptions = {
@@ -55,6 +58,7 @@ const RUN_EXTRA_MS = 3 * 60_000;
 /** Inside the claim's 25 minutes (the design's run limit). */
 const RUN_LIMIT_MS = 23 * 60_000;
 const HOLD_EXTRA_MS = 2 * 60_000;
+const POLL_MS = 5_000;
 
 const text = (v: unknown, max: number): string => String(typeof v === 'string' ? v : '').slice(0, max);
 
@@ -93,6 +97,10 @@ export class AutomationSandboxes {
   /** Automation id → its Sprite, while a run is going. */
   private readonly running = new Map<string, string>();
   private readonly cancelled = new Map<string, string>();
+  /** Deleted while its run was going: the run removes what it made after that. */
+  private readonly deleted = new Set<string>();
+  /** Sprites being stopped: a run waits, or the stop could land on it. */
+  private readonly stopping = new Map<string, Promise<boolean>>();
   private readonly now: () => number;
   private timer: NodeJS.Timeout | null = null;
 
@@ -141,10 +149,12 @@ export class AutomationSandboxes {
     const name = automationSpriteName(this.o.stack, id);
     this.running.set(id, name);
     this.cancelled.delete(id);
+    this.deleted.delete(id);
     let started = false;
     let cleanup: void | (() => Promise<void> | void) = undefined;
     try {
       this.gate(id);
+      await this.stopping.get(name);
       const refusal = await this.budget.refusal(name);
       if (refusal) throw new AutomationRunRefused(refusal.code, refusal.reason);
       this.gate(id);
@@ -160,10 +170,9 @@ export class AutomationSandboxes {
       const path = `/dev/shm/sideboard-automation-${randomBytes(12).toString('hex')}.json`;
       const request: SandboxRequest = { bundle, env };
       await this.o.api.writeFile(name, path, JSON.stringify(request), '0600');
+      const output = await runDetached(this.o.api, name, { request: path, limitMs: execMs, pollMs: this.o.pollMs ?? POLL_MS, now: this.now, check: () => this.gate(id) });
       this.gate(id);
-      const exec = await this.o.api.exec(name, [SANDBOX.node, '--no-warnings', SANDBOX.app, path], { user: 'root', timeoutMs: execMs });
-      this.gate(id);
-      const result = parseResult(exec.stdout, bundle);
+      const result = parseResult(output, bundle);
       this.host.audit('automation-run-end', { automation: id, counted: result.counted, quiet: result.quiet, attempts: result.attempts.length });
       return result;
     } catch (err) {
@@ -173,28 +182,36 @@ export class AutomationSandboxes {
       this.host.audit('automation-run-refused', { automation: id, code: refused.code });
       throw refused;
     } finally {
+      // A result, or the reason there is none, is never lost to what follows it.
       try {
         if (cleanup) await cleanup();
-      } finally {
-        if (started) await this.stopSprite(name);
-        this.running.delete(id);
-        if (started) void this.budget.read().catch(() => {});
+      } catch (err) {
+        this.audit('automation-cleanup-failed', name, err);
       }
+      if (started) await this.stopSprite(name);
+      if (this.deleted.has(id)) await this.removeSprite(name).catch((err: unknown) => this.audit('automation-delete-failed', name, err));
+      this.running.delete(id);
+      if (started) void this.budget.read().catch(() => {});
     }
+  }
+
+  private audit(event: string, sprite: string, err: unknown): void {
+    this.host.audit(event, { sprite, error: String((err as Error).message ?? err).slice(0, 120) });
   }
 
   /** The automation's Sprite from the current template, carrying its own label and no other. */
   private async ensureSprite(id: string, name: string): Promise<void> {
     let sprite = await this.o.api.getSprite(name);
-    // A new release or Vercel version: the old one goes.
-    if (sprite && this.file.state.sprites[name]?.checkpoint !== this.o.checkpoint) {
+    // A new release or Vercel version: the old one goes. Checkpoint ids count per Sprite, so two templates share them.
+    const from = this.file.state.sprites[name];
+    if (sprite && (from?.template !== this.o.template || from.checkpoint !== this.o.checkpoint)) {
       await this.o.api.destroySprite(name);
       sprite = null;
     }
     if (!sprite) {
       await this.o.fork.forkSprite(this.o.template, this.o.checkpoint, name);
       await this.o.api.setPolicy(name, workspacePolicy());
-      this.file.state.sprites[name] = { id, checkpoint: this.o.checkpoint };
+      this.file.state.sprites[name] = { id, template: this.o.template, checkpoint: this.o.checkpoint };
       this.file.save();
       sprite = await this.o.api.getSprite(name);
     }
@@ -205,14 +222,22 @@ export class AutomationSandboxes {
   }
 
   /** Cold: memory, the run folder and every process end with it. A failure is retried by the sweep. */
-  private async stopSprite(name: string): Promise<boolean> {
+  private stopSprite(name: string): Promise<boolean> {
+    const stop: Promise<boolean> = this.stopCold(name).finally(() => {
+      if (this.stopping.get(name) === stop) this.stopping.delete(name);
+    });
+    this.stopping.set(name, stop);
+    return stop;
+  }
+
+  private async stopCold(name: string): Promise<boolean> {
     try {
       await this.o.api.releaseKeepAwake(name).catch(() => {});
       await this.o.api.stopSprite(name, { cold: true });
       return true;
     } catch (err) {
       if (isNotFound(err)) return true;
-      this.host.audit('automation-stop-failed', { sprite: name, error: String((err as Error).message ?? err).slice(0, 120) });
+      this.audit('automation-stop-failed', name, err);
       return false;
     }
   }
@@ -242,8 +267,12 @@ export class AutomationSandboxes {
 
   /** Delete an automation's Sprite. */
   async destroy(id: string): Promise<void> {
-    const name = automationSpriteName(this.o.stack, id);
+    if (this.running.has(id)) this.deleted.add(id);
     await this.stop(id, 'deleted');
+    await this.removeSprite(automationSpriteName(this.o.stack, id));
+  }
+
+  private async removeSprite(name: string): Promise<void> {
     await this.o.api.destroySprite(name).catch((err: unknown) => {
       if (!isNotFound(err)) throw err;
     });
@@ -254,8 +283,9 @@ export class AutomationSandboxes {
   /** Every minute: a Sprite running with no run behind it is stopped (a host restart, a failed stop), and the budget is read. */
   async sweep(): Promise<void> {
     if (!automationsListed(this.host.features) || Object.keys(this.file.state.sprites).length === 0) return;
-    const busy = new Set(this.running.values());
-    for (const s of await this.automationSprites()) if (s.status === 'running' && !busy.has(s.name)) await this.stopSprite(s.name);
+    // Asked again before each stop: a run may have started since the list, or during the last stop.
+    const busy = (name: string) => [...this.running.values()].includes(name);
+    for (const s of await this.automationSprites()) if (s.status === 'running' && !busy(s.name)) await this.stopSprite(s.name);
     await this.budget.read();
   }
 }

@@ -24,14 +24,14 @@ afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c();
 });
 
-async function deployed(sprites: Record<string, unknown> = {}) {
+async function deployed(sprites: Record<string, unknown> = {}, setupFails = false) {
   const server: FakeSpritesServer = await startFakeSprites();
   cleanup.push(() => server.close());
   server.fake.onExec(rekeyHandler());
   const setups: string[] = [];
   server.fake.onExec((s, argv) => {
     const script = argv[0] === 'sh' ? (argv[2] ?? '') : '';
-    if (script.includes('automation-template-ready')) return (setups.push(s.name), { exitCode: 0, stdout: 'automation-template-ready\n', stderr: '' });
+    if (script.includes('automation-template-ready')) return (setups.push(s.name), setupFails ? { exitCode: 1, stdout: '', stderr: 'installing the Vercel CLI failed' } : { exitCode: 0, stdout: 'automation-template-ready\n', stderr: '' });
     return /sha256sum|base64 -d/.test(script) && !/host-ready|env-ready|sideboard-cloud-host/.test(script) ? { exitCode: 0, stdout: 'template-ready\n', stderr: '' } : null;
   });
   server.fake.onExec(hostGuest());
@@ -45,12 +45,13 @@ async function deployed(sprites: Record<string, unknown> = {}) {
   await fly.createApp({ name: 'sbsp-host', org: 'personal', network: 'sbsp-cloud' });
   await fly.createMachine('sbsp-host', { name: 'sbsp-host', region: 'iad', image: hostBundleImage(bundle), env: { SIDEBOARD_CLOUD_LABEL: 'sbsp' }, guest: { cpuKind: 'shared', cpus: 1, memoryMb: 256 }, mount: { volume: 'host_data', path: '/data' }, metadata: { 'sideboard-stack': 'sbsp', 'sideboard-role': 'host', 'sideboard-release': '0.9.1' }, services: [], restart: 'always' });
   const { mintOrgToken } = await import('../sprites/sprites-http.js');
+  const out: string[] = [];
   const deps = {
     fly,
     relay: { origin: '', relayUrl: '', accountToken: '' },
     resolveImage: async () => '',
     dir,
-    out: () => {},
+    out: (line: string) => out.push(line),
     sprites: {
       flyLoginToken: async () => server.fake.flyLogin,
       mintOrgToken: (_fly: string, _org: string, description: string) => mintOrgToken(server.fake.flyLogin, ORG, description, server.url),
@@ -61,7 +62,7 @@ async function deployed(sprites: Record<string, unknown> = {}) {
   };
   await convergeSpritesWorkspaces(deps as never, config);
   const env = () => JSON.parse(server.fake.get('sbsp-host').disk.get(HOST_ENV_PATH)!) as { env: Record<string, string>; secrets: Record<string, string> };
-  return { server, setups, env };
+  return { server, setups, env, out };
 }
 
 describe('deploy and cloud automations', () => {
@@ -84,7 +85,19 @@ describe('deploy and cloud automations', () => {
     const spec = [...d.server.fake.tokens.values()].find((t) => t.token === token)!.spec!;
     expect(spec.namePrefix).toBe('sbsp-ws-a-');
     const raw = d.env().secrets.SIDEBOARD_CLOUD_SPRITES ?? d.env().env.SIDEBOARD_CLOUD_SPRITES!;
-    expect(parseSpritesEnv(raw).automations).toEqual({ template, checkpoint: 'v1', maxMonthlyCents: 2000, maxSpriteCents: 2000 });
+    expect(parseSpritesEnv(raw)!.automations).toEqual({ template, checkpoint: 'v1', maxMonthlyCents: 2000, maxSpriteCents: 2000 });
+  });
+
+  it('deploys the workspaces anyway when the automation template fails, and says so', async () => {
+    const d = await deployed({ hostFeatures: () => ({ ...shippedHostFeatures(), [AUTOMATIONS_FEATURE]: true }), vercelVersion: async () => '59.10.0' }, true);
+    expect(d.out.join('\n')).toContain('Cloud automations were not set up, so they will not run until another deploy succeeds: the automation template setup failed: installing the Vercel CLI failed');
+    const secrets = d.env().secrets;
+    expect(secrets.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN).toBeTruthy();
+    expect(secrets.SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN).toBeTruthy();
+    expect(secrets.SIDEBOARD_CLOUD_SPRITES_AUTOMATION_TOKEN).toBeUndefined();
+    const template = d.server.fake.get(automationTemplateName('sbsp', '0.9.1'));
+    expect([template.status, template.checkpoints]).toEqual(['cold', []]);
+    expect(JSON.parse(secrets.SIDEBOARD_CLOUD_SPRITES ?? d.env().env.SIDEBOARD_CLOUD_SPRITES!).automations).toBeUndefined();
   });
 
   it('keeps the automation budget in stack.toml only when it is not the default', () => {

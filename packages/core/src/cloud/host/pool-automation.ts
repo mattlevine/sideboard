@@ -18,7 +18,7 @@ import { monthStart } from './host-pool.js';
 export const DEFAULT_AUTOMATION_MONTHLY_CENTS = 2000;
 
 /** What the host keeps about automations across a restart: which template each Sprite came from, and the month's notices. */
-export type AutomationState = { v: 1; sprites: Record<string, { id: string; checkpoint: string }>; stopped: number | null; warned80: number | null };
+export type AutomationState = { v: 1; sprites: Record<string, { id: string; template: string; checkpoint: string }>; stopped: number | null; warned80: number | null };
 
 export class AutomationStateFile {
   state: AutomationState = { v: 1, sprites: {}, stopped: null, warned80: null };

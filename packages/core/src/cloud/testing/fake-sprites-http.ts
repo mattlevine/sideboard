@@ -173,7 +173,9 @@ async function route(fake: FakeSprites, method: string, path: string, query: URL
   }
   if (sub === 'keep-awake' && method === 'DELETE') return (fake.check(t, 'start', name), (fake.get(name).keepAwakeUntil = 0), { status: 204 });
   if (sub === 'exec' && method === 'POST') {
-    const b = json() as { argv?: string[]; user?: string };
+    const b = json() as { argv?: string[]; user?: string; timeout_ms?: number };
+    // The documented cap (read 2026-12-28): a longer limit is refused, not shortened.
+    if ((b.timeout_ms ?? 0) > 600_000) return { status: 400, json: { error: { code: 'timeout_ms_too_large', message: 'timeout_ms is at most 600000' } } };
     const r = fake.exec(t, name, b.argv ?? [], b.user ?? 'sprite');
     if (fake.execLatencyMs) await new Promise((res) => setTimeout(res, fake.execLatencyMs));
     return { status: 200, ndjson: [{ accepted: 'exec', argv: b.argv }, { type: 'exec', exit_status: r.exitCode, stdout: r.stdout, stderr: r.stderr }] };

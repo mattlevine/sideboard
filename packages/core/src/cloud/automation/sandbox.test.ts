@@ -4,7 +4,7 @@ import { automationSpriteName, automationTemplateName, automationTokenSpec, host
 import { automationTemplateScript } from '../sprites/automation-template.js';
 import type { UsageRow } from '../sprites/sprites-api.js';
 import { verdict } from '../testing/nft-eval.js';
-import { automationRuleset } from '../workspace/automation-machine.js';
+import { automationRuleset, listenerPorts, nameservers } from '../workspace/automation-machine.js';
 import { automationsListed, checkBundle, SANDBOX, withRefusals } from './sandbox.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from './types.js';
 
@@ -13,7 +13,7 @@ import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } 
 const home = '/Users/sam';
 const bundle = (grant: Partial<AutomationBundle['grant']> = {}, files?: AutomationBundle['files']): AutomationBundle => ({
   version: 'v1',
-  grant: { id: 'a1', name: 'Disk watch', when: { kind: 'interval', minutes: 30 }, chatId: 'c1', command: '/usr/bin/python3 check.py', cwd: `${home}/watch`, home, variables: {}, keyNames: [], timeoutMinutes: 5, sourceFiles: [`${home}/watch/check.py`], stateFiles: [`${home}/watch/seen.json`], limits: { maxRequestsPerRun: 10 }, safeToRunTwice: true, ...grant },
+  grant: { id: 'a1', name: 'Disk watch', when: { kind: 'every', every: '30m' }, chatId: 'c1', command: '/usr/bin/python3 check.py', cwd: `${home}/watch`, home, variables: {}, keyNames: [], timeoutMinutes: 5, sourceFiles: [`${home}/watch/check.py`], stateFiles: [`${home}/watch/seen.json`], limits: { maxRequestsPerRun: 10 }, safeToRunTwice: true, ...grant },
   files: files ?? [{ path: `${home}/watch/check.py`, role: 'source', mtimeMs: 1, bytes: 'cHJpbnQ' }],
 });
 
@@ -30,12 +30,21 @@ describe('an automation bundle', () => {
       [{ stateFiles: ['/etc/passwd'] }],
       [{ stateFiles: [`${home}/watch/check.py`] }],
       [{ stateFiles: [`${home}/watch`] }],
+      // A state file is data: nothing that runs, by its name or by how it starts.
+      ...['check.sh', 'helper.PY', 'mod.pyc', 'x.pth', 'lib.so', 'page.php', 'package.json', '.zshrc', 'Makefile'].map((n): [Partial<AutomationBundle['grant']>] => [{ stateFiles: [`${home}/watch/${n}`] }]),
+      [{}, [{ path: `${home}/watch/check.py`, role: 'source', mtimeMs: 1, bytes: 'aGk' }, { path: `${home}/watch/seen.json`, role: 'state', mtimeMs: 1, bytes: Buffer.from('#!/bin/sh\n').toString('base64url') }]],
       [{}, []],
       [{}, [{ path: `${home}/.ssh/key`, role: 'source', mtimeMs: 1, bytes: 'aGk' }]],
       [{}, [{ path: `${home}/watch/check.py`, role: 'state', mtimeMs: 1, bytes: 'aGk' }]],
       [{}, [{ path: `${home}/watch/check.py`, role: 'source', mtimeMs: 1, bytes: '../' }]],
     ];
     for (const [grant, files] of bad) expect(() => checkBundle(bundle(grant, files)), JSON.stringify([grant, files])).toThrow();
+  });
+
+  it('takes a file time from before 1970, so one a script set does not stop the automation', () => {
+    const b = bundle();
+    b.files.push({ path: `${home}/watch/seen.json`, role: 'state', mtimeMs: -5000, bytes: 'aGk' });
+    expect(() => checkBundle(b)).not.toThrow();
   });
 
   it('runs only where the host lists the feature', () => {
@@ -68,19 +77,36 @@ describe('automation Sprites', () => {
   });
 
   it('reach the public web and nothing of the platform’s as the run user', () => {
-    const rules = automationRuleset({ uid: SANDBOX.uid, dialPort: 44199, flyPort: 44200 });
+    const rules = automationRuleset({ uid: SANDBOX.uid, ports: { tcp: [44199, 44200, 8000], udp: [5353] }, resolvers: ['127.0.0.1', 'fdaa::3'] });
     const run = (daddr: string, dport: number, more: object = {}) => verdict(rules, { uid: SANDBOX.uid, daddr, dport, proto: 'tcp', ...more });
     // sprite.internal by its original address and by the port it is sent to, the 6PN, private and metadata addresses.
     expect(run('127.0.0.1', 44199, { origDaddr: '198.18.0.2', origDport: 80 })).toBe('drop');
     expect(run('198.18.0.7', 80)).toBe('drop');
     expect(run('127.0.0.1', 44199)).toBe('drop');
     expect(run('::1', 44200)).toBe('drop');
+    // Every platform listener, on every name this machine has: all of 127/8, the mapped form, its own other addresses.
+    for (const daddr of ['127.0.0.2', '127.255.255.254', '::ffff:127.0.0.1', '::ffff:127.0.0.9']) for (const port of [44199, 44200, 8000]) expect(run(daddr, port), `${daddr}:${port}`).toBe('drop');
+    expect(run('3.231.209.127', 8000, { oif: 'lo' })).toBe('drop');
+    expect(run('3.231.209.127', 8000)).toBe('accept');
+    expect(run('127.0.0.9', 5353, { proto: 'udp' })).toBe('drop');
+    expect(run('127.0.0.9', 8000, { proto: 'udp' })).toBe('accept');
+    // The nameservers and nothing else of theirs.
+    expect(run('127.0.0.1', 53, { proto: 'udp' })).toBe('accept');
+    expect(run('fdaa::3', 53, { proto: 'udp' })).toBe('accept');
     expect(run('fdaa::3', 443)).toBe('drop');
+    expect(run('10.0.0.1', 53, { proto: 'udp' })).toBe('drop');
     expect(run('10.0.0.1', 443)).toBe('drop');
     expect(run('169.254.169.254', 80)).toBe('drop');
     expect(run('3.231.209.127', 443)).toBe('accept');
+    // The run's own servers.
     expect(run('127.0.0.1', 8080)).toBe('accept');
     expect(verdict(rules, { uid: 0, daddr: '198.18.0.7', dport: 80, proto: 'tcp' })).toBe('accept');
+  });
+
+  it('takes every listener’s port, whatever address it is on, and the machine’s nameservers', () => {
+    const ss = ['udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*', 'tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*', 'tcp LISTEN 0 4096 [::]:8080 [::]:*', 'tcp LISTEN 0 4096 [::ffff:127.0.0.1]:9000 *:*', 'tcp LISTEN 0 4096 *:9001 *:*', ''].join('\n');
+    expect(listenerPorts(ss)).toEqual({ tcp: [22, 8080, 9000, 9001], udp: [53] });
+    expect(nameservers('search internal\nnameserver 127.0.0.1\nnameserver fdaa::3\nnameserver broken\n')).toEqual(['127.0.0.1', 'fdaa::3']);
   });
 
   it('are built with the pinned Vercel CLI and no model CLI, from a pinned bundle', () => {
