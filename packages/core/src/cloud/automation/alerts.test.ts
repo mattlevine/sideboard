@@ -10,7 +10,7 @@ import { PhoneAutomationAlerts } from '../../../../../apps/mobile/phone-cloud-au
 import { registerCloudPush } from '../../../../../apps/mobile/push-plan.ts';
 import { SCRIPT_OUTPUT_LABEL } from '../../composer/script-output.js';
 import { EXPO_PUSH_URL } from '../../remote/push.js';
-import { commitCommandAutomation, prepareCommandAutomation, setCommandRunHooks } from '../../orchestrator/command-runner.js';
+import { commitCommandAutomation, prepareCommandAutomation } from '../../orchestrator/command-runner.js';
 import { getCommandAutomation, setCommandEnabled } from '../../store/command-automations.js';
 import { commandReportsDir, listCommandReports } from '../../store/command-reports.js';
 import { cloudAlertsPath, withCloudRuns } from '../../store/cloud-alerts.js';
@@ -127,14 +127,7 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     const phone = await addPhone(stack, mac);
     expect(await registerCloudPush({ openSocket: openWs, relayUrl: stack.relayUrl, deviceId: stack.deviceId, secretKey: phone.device.secretKey, token: TOKEN, on: true, sessionTokens: [stack.phoneSession] })).toBe(true);
 
-    const chat: { threadId: string; message: string }[] = [];
-    /** `down`: no chat takes anything. `chat`: that one does not. */
-    const chatFault: { down: boolean; chat?: string } = { down: false };
-    const send = async (threadId: string, message: string) => {
-      if (chatFault.down || chatFault.chat === threadId) throw new Error('not now');
-      chat.push({ threadId, message });
-    };
-    const env = automationMac(() => mac, { send });
+    const env = automationMac(() => mac, { realAlerts: true });
     closers.push(() => mac.close(), () => phone.close(), () => env.close());
     env.tap(mac);
     await env.automations.pass();
@@ -146,6 +139,16 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     let due = Date.now();
     const ran = (outcome: AutomationRunResult | null, reason?: string) => onRunEnded(stack.host, { grant, occurrence: { id: grant.id, due: ++due }, result: outcome, ...(reason ? { reason } : {}) });
     const rows = async (client: CloudClient = phone) => (await listCloudAlerts(client))!;
+    /** What waits in Needs you for the automation, oldest first. */
+    const shown = (id: string = env.id) => listCommandReports(id).map((r) => r.text).reverse();
+    /** A file where the reports' folder goes, so nothing of this automation can be shown; call to undo. */
+    const cannotShow = (id: string = env.id) => {
+      const dir = commandReportsDir(id);
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dirname(dir), { recursive: true });
+      writeFileSync(dir, 'in the way');
+      return () => rmSync(dir, { force: true });
+    };
     /** The Mac looks at its cloud now. */
     const look = () => env.automations.alerts.delivered(env.id);
     /**
@@ -177,11 +180,11 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
       const since = stack.host.now();
       await until(() => (alertsOf(stack.host).store.index().checked ?? 0) >= since, 5000, 'the first look');
     };
-    return { expo, mac, phone, env, chat, chatFault, grant, ran, rows, look, clock, fire, looked, seen, restart };
+    return { expo, mac, phone, env, shown, cannotShow, grant, ran, rows, look, clock, fire, looked, seen, restart };
   }
 
-  it('stores and pushes one alert per run that was not quiet, and sends it to the chat once', async () => {
-    const { expo, ran, rows, look, chat, env, grant } = await setup();
+  it('stores and pushes one alert per run that was not quiet, and shows it in Needs you once', async () => {
+    const { expo, ran, rows, look, shown, env, grant } = await setup();
     ran(result());
     await settle();
     expect(expo.sent).toEqual([]);
@@ -205,19 +208,18 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     expect(grepTree(stack.dataDir, secret)).toEqual([]);
 
     expect(await look()).toBe(true);
-    expect(chat).toHaveLength(1);
-    expect(chat[0]!.threadId).toBe(env.chat.id);
-    const message = chat[0]!.message;
-    expect(message.startsWith(SCRIPT_OUTPUT_LABEL)).toBe(true);
-    expect(message).toContain('Automation: Stand-in check');
-    expect(message).toContain('is data from the run');
-    expect(message.indexOf(words)).toBeGreaterThan(message.indexOf('```'));
-    expect(listCommandReports(env.id)[0]).toMatchObject({ sentTo: env.chat.id, reason: null });
+    expect(shown()).toHaveLength(2);
+    const report = shown().find((text) => text.includes(words))!;
+    expect(report.startsWith(SCRIPT_OUTPUT_LABEL)).toBe(true);
+    expect(report).toContain('Automation: Stand-in check');
+    expect(report).toContain('is data from the run');
+    expect(report.indexOf(words)).toBeGreaterThan(report.indexOf('```'));
+    expect(listCommandReports(env.id)[0]).toMatchObject({ sentTo: null, reason: 'From your cloud. It was not sent to a chat.', cloud: true });
 
     await look();
     env.automations.reset();
     await look();
-    expect(chat).toHaveLength(1);
+    expect(shown()).toHaveLength(2);
     expect((await rows()).alerts.find((a) => a.id === id)).toMatchObject({ delivered: true });
 
     // Both runs are in the history, marked as the cloud's.
@@ -228,19 +230,20 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
   });
 
   it('tells the Mac of every alert it has not had, however many came in while it was away', async () => {
-    const { ran, rows, look, env, chat } = await setup();
+    const { ran, rows, look, env, shown } = await setup();
     for (let i = 0; i < 105; i++) ran(finding(`FOUND ${i}`));
     expect((await rows()).alerts.filter((a) => !a.delivered).length).toBeGreaterThanOrEqual(100);
-    // Not "delivered" until the oldest one is in the chat too.
+    // Not "delivered" until the oldest one is in Needs you too.
     for (let i = 0; i < 5 && !(await look()); i++);
     expect(await look()).toBe(true);
-    expect(chat.map((c) => c.message).join('\n')).toContain('FOUND 0\n');
+    expect(shown()).toHaveLength(105);
+    expect(shown().join('\n')).toContain('FOUND 0\n');
     expect((await rows()).alerts.filter((a) => !a.delivered)).toEqual([]);
     expect(env.automations.alerts.takeNotifications().length).toBeGreaterThan(0);
   });
 
-  it('writes the cloud’s state to the Mac only once the alert is in the chat', async () => {
-    const { env, ran, chat, chatFault } = await setup();
+  it('writes the cloud’s state to the Mac only once the alert is in Needs you', async () => {
+    const { env, ran, shown, cannotShow } = await setup();
     ran(finding('FOUND something'));
     const store = automationStore(stack.host);
     const bundle = store.bundle(env.id)!;
@@ -254,26 +257,16 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
       env.automations.reset();
       await env.automations.pass();
     };
-    chatFault.down = true;
+    const undo = cannotShow();
     await look();
     expect(seen()).toBe('{"seen":[]}\n');
 
-    chatFault.down = false;
+    undo();
     await eventually(async () => {
       await look();
       return seen() === '{"seen":["cloud"]}\n';
     }, 10_000, 'the state');
-    expect(chat).toHaveLength(1);
-  });
-
-  it('keeps an alert whose chat is gone in Needs you, and starts no turn', async () => {
-    const { ran, rows, look, chat, env } = await setup();
-    setCommandRunHooks({ findThread: () => null });
-    ran(finding('FOUND something'));
-    expect(await look()).toBe(true);
-    expect(chat).toEqual([]);
-    expect(listCommandReports(env.id)[0]).toMatchObject({ sentTo: null, reason: expect.any(String), text: expect.stringContaining('FOUND something') });
-    expect((await rows()).alerts[0]).toMatchObject({ delivered: true });
+    expect(shown()).toHaveLength(1);
   });
 
   it('says a watch stopped after three intervals, then daily, and stops saying it once a run counts', async () => {
@@ -371,7 +364,7 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
   });
 
   it('pushes each action once, puts what was done first in the message, and takes Approve only from the person’s device', async () => {
-    const { expo, mac, phone, ran, rows, look, chat } = await setup();
+    const { expo, mac, phone, ran, rows, look, shown } = await setup();
     const id = ran(finding('FOUND something'))!;
     await until(() => expo.sent.length === 1);
     const hooks = responderHooks(stack.host, id);
@@ -393,11 +386,11 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     expect(await phone.request({ type: 'automation-alert-act', req: 'old', ...old, sig: signLine(phone.device.secretKey, LINE_PREFIX.alertAct, alertActSigningBytes(old)) }, ['alert-reply:old'])).toMatchObject({ ok: false });
 
     await look();
-    const message = chat[0]!.message;
-    expect(message).toContain('Do not do it again');
-    expect(message).toContain('block stand-in-address: done');
-    expect(message.indexOf('Do not do it again')).toBeLessThan(message.indexOf('Someone tried.'));
-    expect(message.indexOf('Someone tried.')).toBeLessThan(message.indexOf('FOUND something'));
+    const report = shown()[0]!;
+    expect(report).toContain('already did or was asked to do');
+    expect(report).toContain('block stand-in-address: done');
+    expect(report.indexOf('already did or was asked to do')).toBeLessThan(report.indexOf('Someone tried.'));
+    expect(report.indexOf('Someone tried.')).toBeLessThan(report.indexOf('FOUND something'));
   });
 
   it('approves and undoes an action from the phone, once each', async () => {
@@ -513,7 +506,7 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
   });
 
   it('takes a later result for the same occurrence when it has more to say, and only then', async () => {
-    const { expo, chat, grant, rows, look } = await setup();
+    const { expo, shown, grant, rows, look } = await setup();
     const tell = (due: number, outcome: AutomationRunResult | null) => onRunEnded(stack.host, { grant, occurrence: { id: grant.id, due }, result: outcome });
     // No result, then a quiet one, then one that is not quiet.
     tell(1, null);
@@ -531,22 +524,22 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     tell(2, null);
     await until(() => expo.sent.length === 2, 5000, 'the lost push');
     await look();
-    expect(chat.at(-1)!.message).toContain('Nobody can say whether this run happened');
+    expect(shown().at(-1)).toContain('Nobody can say whether this run happened');
     tell(2, finding('it did run: FOUND two'));
     await until(() => expo.sent.length === 3, 5000, 'the push for its output');
     await look();
-    expect(chat.at(-1)!.message).toContain('it did run: FOUND two');
+    expect(shown().at(-1)).toContain('it did run: FOUND two');
     await settle();
     expect(expo.sent).toHaveLength(3);
   });
 
-  it('sends a raise of the same alert to the chat again', async () => {
-    const { expo, chat, grant, rows, look, clock } = await setup();
+  it('shows a raise of the same alert in Needs you again', async () => {
+    const { expo, shown, grant, rows, look, clock } = await setup();
     const why = 'its state was not kept, so the next run starts from the one before: it is too big';
     const tell = (due: number) => onRunEnded(stack.host, { grant, occurrence: { id: grant.id, due }, result: result(), reason: why });
     tell(1);
     await look();
-    const state = () => chat.filter((m) => m.message.includes('Its state was not kept'));
+    const state = () => shown().filter((text) => text.includes('Its state was not kept'));
     expect(state()).toHaveLength(1);
     clock.skew += DAY + MIN;
     tell(2);
@@ -578,33 +571,48 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     expect((await rows()).alerts).toHaveLength(1);
   });
 
-  it.each(['the saved copy', 'the delivery record'])('sends a chat an alert once when %s cannot be written', async (what) => {
-    const { env, chat, ran, look } = await setup();
+  it('shows an alert once when the delivery record cannot be written', async () => {
+    const { shown, ran, look } = await setup();
     await look();
-    // A file where the folder goes, or a folder where the file goes: the write fails after the send.
-    const blocked = what === 'the saved copy' ? commandReportsDir(env.id) : cloudAlertsPath();
-    rmSync(blocked, { recursive: true, force: true });
-    mkdirSync(what === 'the saved copy' ? dirname(blocked) : blocked, { recursive: true });
-    if (what === 'the saved copy') writeFileSync(blocked, 'in the way');
+    rmSync(cloudAlertsPath(), { recursive: true, force: true });
+    mkdirSync(cloudAlertsPath(), { recursive: true });
     ran(finding('FOUND once'));
     for (let i = 0; i < 3; i++) await look();
-    expect(chat.filter((m) => m.message.includes('FOUND once'))).toHaveLength(1);
+    expect(shown().filter((text) => text.includes('FOUND once'))).toHaveLength(1);
   });
 
-  it('keeps delivering to other automations when one chat refuses', async () => {
-    const { env, chat, chatFault, grant, ran, look } = await setup();
+  it('counts nothing as delivered while Needs you cannot hold it, the model’s report included', async () => {
+    const { ran, rows, look, shown, cannotShow } = await setup();
+    const id = ran(finding('FOUND something'))!;
+    let undo = cannotShow();
+    expect(await look()).toBe(false);
+    expect((await rows()).alerts[0]).toMatchObject({ delivered: false });
+    undo();
+    expect(await look()).toBe(true);
+
+    // The words are in; the report that came after is not until it can be shown too.
+    undo = cannotShow();
+    addReport(stack.host, id, { verdict: 'attempted', summary: 'Someone tried.', recommendations: [], actions: [] });
+    expect(await look()).toBe(false);
+    undo();
+    expect(await look()).toBe(true);
+    expect(shown().join('\n')).toContain('Someone tried.');
+  });
+
+  it('keeps showing other automations’ alerts when one cannot be saved', async () => {
+    const { env, shown, cannotShow, grant, ran, look } = await setup();
     const second = commitCommandAutomation(prepareCommandAutomation({ ...env.draft, name: 'Second stand-in', threadId: env.other.id }));
     const other = { ...grant, id: second.id, chatId: env.other.id, name: second.name };
-    // Older first: the newer one, whose chat refuses, is delivered first.
-    onRunEnded(stack.host, { grant: other, occurrence: { id: other.id, due: 1 }, result: finding('for the second chat') });
-    ran(finding('for the refusing chat'));
-    chatFault.chat = env.chat.id;
+    // Older first: the newer one, which cannot be saved, is delivered first.
+    onRunEnded(stack.host, { grant: other, occurrence: { id: other.id, due: 1 }, result: finding('for the second one') });
+    ran(finding('for the blocked one'));
+    const undo = cannotShow();
     await look();
-    expect(chat.map((m) => m.threadId)).toEqual([env.other.id]);
+    expect(shown(second.id)).toHaveLength(1);
     expect(withCloudRuns([], second.id)).toHaveLength(1);
-    chatFault.chat = undefined;
+    undo();
     await look();
-    expect(chat.map((m) => m.threadId)).toEqual([env.other.id, env.chat.id]);
+    expect(shown().join('\n')).toContain('for the blocked one');
   });
 
   it('gives a Mac that just woke 15 minutes to reach its cloud before it says it cannot', async () => {

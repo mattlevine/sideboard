@@ -18,7 +18,7 @@ import { canary } from './cloud-stack.js';
  * Every message it sends is kept for canary searches. Set `SIDEBOARD_APP_DATA`
  * to a throwaway folder first.
  */
-export function automationMac(client: () => CloudClient | null, opts: { send?: (threadId: string, message: string) => Promise<unknown>; command?: string; script?: string } = {}) {
+export function automationMac(client: () => CloudClient | null, opts: { realAlerts?: boolean; command?: string; script?: string } = {}) {
   const appData = mkdtempSync(join(tmpdir(), 'automation-mac-'));
   const previous = process.env.SIDEBOARD_APP_DATA;
   process.env.SIDEBOARD_APP_DATA = join(appData, 'app');
@@ -56,11 +56,10 @@ export function automationMac(client: () => CloudClient | null, opts: { send?: (
   /** Added to the real clock, so a test can let 10 seconds go by. */
   const clock = { skew: 0 };
   const now = () => Date.now() + clock.skew;
-  /** What the alerts side would answer: whether the cloud's alerts are all in the chat. */
+  /** What the alerts side would answer: whether the cloud's alerts are all in Needs you. */
   const alerts: { delivered: boolean | (() => boolean) } = { delivered: false };
   const delivered = () => (typeof alerts.delivered === 'function' ? alerts.delivered() : alerts.delivered);
-  // With a stand-in chat, the real alerts side answers.
-  const automations = macCloudRuns({ client, dir: () => cloudDir, now, pollMs: 1_000_000_000, ...(opts.send ? { send: opts.send } : { alertsDelivered: delivered }) });
+  const automations = macCloudRuns({ client, dir: () => cloudDir, now, pollMs: 1_000_000_000, ...(opts.realAlerts ? {} : { alertsDelivered: delivered }) });
 
   const sent: AppMessage[] = [];
   /** Throws to lose a command before it leaves. */

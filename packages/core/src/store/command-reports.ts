@@ -2,7 +2,8 @@
  * What command automation runs had to say, stored on its own so that later OK
  * runs do not push it out of the run history.
  * One file per report, `<ms>-<n>.<state>.json`: `waiting` could not go to a
- * chat and is shown in Needs you, and is never dropped until dismissed.
+ * chat, or came from the cloud (show only), and is shown in Needs you, and is
+ * never dropped until dismissed.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,6 +24,8 @@ export interface CommandReport {
   text: string;
   /** Of the message as sent, to find this again if the chat drops it unread. */
   digest?: string;
+  /** From a run in the person's cloud: shown only, never sent to a chat. */
+  cloud?: true;
 }
 
 type ReportState = 'sent' | 'waiting' | 'seen';

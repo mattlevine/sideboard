@@ -21,7 +21,7 @@ The host records, with its set:
 
 Before the Mac runs the automation, and when it comes back, it:
 
-1. Asks whether the cloud's alerts for it are delivered (`alertsDelivered`, answered by the Mac's [alerts](cloud-automations-alerts.md), which first delivers what it can). **Until that answers yes, nothing is read or written.**
+1. Asks whether the cloud's alerts for it are delivered (`alertsDelivered`, answered by the Mac's [alerts](cloud-automations-alerts.md), which first shows in Needs you what it can). **Until that answers yes, nothing is read or written.**
 2. Reads the set (`automation-state`, in parts) and asks again, so the answer covers every run that made it.
 3. Writes it, only if all of this holds:
    - the automation still names exactly the approved state files;
