@@ -78,6 +78,26 @@ describe('Needs you → automations that keep failing', () => {
     expect(container.textContent).toContain('an older stand-in report');
   });
 
+  it('adds a new cloud report to the open list', async () => {
+    const report = (id: string, text: string) => ({ id, at: '2026-12-17T16:00:00.000Z', sentTo: null, reason: 'From your cloud.', cloud: true, text });
+    const kept = [report('2-0', 'the second stand-in report'), report('1-0', 'the first stand-in report')];
+    // No run on this Mac: only the waiting reports change.
+    const row = () => ({ id: 'auto-1', name: 'Stand-in check', enabled: true, runs: [], lastRunAt: null, waiting: { count: kept.length, latest: kept[0] } });
+    Object.assign(window.sideboard, {
+      listCommandAutomations: async () => [row()],
+      listCommandProposals: async () => [],
+      listRestorableAutomations: async () => ({}),
+      listCommandReports: async () => [...kept],
+    });
+    await act(async () => root.render(createElement(NeedsYouAutomations)));
+    await act(async () => reloadCommandAutomations());
+    await act(async () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Kept output')!.click());
+    kept.unshift(report('3-0', 'the third stand-in report'));
+    kept.push(report('0-0', 'a row only the refetched list holds'));
+    await act(async () => reloadCommandAutomations());
+    expect(container.textContent).toContain('a row only the refetched list holds');
+  });
+
   it('keeps an otherwise empty inbox from reading "Nothing needs you"', () => {
     const cloud = { view: { kind: 'none' }, asks: [], notices: [] } as unknown as MacCloudStatus;
     const base = { reviewsReady: true, reviewsError: null, rows: 0, reviews: 0, connectorPending: 0, mcpSignIns: 0, cloud, cloudRows: [] };

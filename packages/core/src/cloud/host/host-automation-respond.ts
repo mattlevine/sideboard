@@ -167,7 +167,7 @@ function answer(host: CloudHost, job: Job, report: ResponderReport): true {
   return true;
 }
 
-/** An alert has no response: the card, the chat and the push say why. */
+/** An alert has no response: the card, Needs you and the push say why. */
 function unanswered(host: CloudHost, job: Job, why: NoResponseWhy, actions = recordsOf(host, job), account = actionLine(actions)): true {
   addReport(host, job.alertId, noResponseReport(why, account, actions), noResponsePush(host, job.automationId, why));
   finish(host, job);

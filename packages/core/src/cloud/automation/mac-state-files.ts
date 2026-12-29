@@ -30,7 +30,7 @@ export type MacStateDeps = {
   running?: (id: string) => boolean;
   /**
    * Whether every alert the cloud host holds for this automation, asked now, is
-   * in the Mac chat or Needs you. Until something answers, nothing is written.
+   * in Needs you on this Mac. Until something answers, nothing is written.
    */
   alertsDelivered?: (id: string) => boolean | Promise<boolean>;
   privateDirs: () => string[];

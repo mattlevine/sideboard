@@ -4,7 +4,7 @@ import { formatNext } from '../lib/automation-format';
 import { errorText } from '../lib/ipc-error';
 
 /** The output of runs that were not quiet, kept longer than the run history. */
-export function CommandReports({ id, lastRunAt }: { id: string; lastRunAt: string | null }) {
+export function CommandReports({ id, lastRunAt, newest }: { id: string; lastRunAt: string | null; newest: string | undefined }) {
   const [open, setOpen] = useState(false);
   const [reports, setReports] = useState<CommandReport[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +23,8 @@ export function CommandReports({ id, lastRunAt }: { id: string; lastRunAt: strin
     return () => {
       live = false;
     };
-  }, [open, id, lastRunAt]);
+    // A cloud report arrives with no run on this Mac, so the newest waiting one says there is more.
+  }, [open, id, lastRunAt, newest]);
 
   return (
     <div className="automation-reports">

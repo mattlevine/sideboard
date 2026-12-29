@@ -61,7 +61,7 @@ export interface CloudAlertList {
 /**
  * `dismiss` hides this raise. `pause` stops the automation's cloud runs until
  * the Mac turns it on again. `approve` and `undo` act on one responder record.
- * `delivered` is the owner Mac's word that the chat has the alert.
+ * `delivered` is the owner Mac's word that Needs you has the alert.
  */
 export type CloudAlertAct = 'dismiss' | 'pause' | 'approve' | 'undo' | 'delivered';
 

@@ -98,7 +98,7 @@ export function CommandAutomationRows({
           >
             Delete
           </button>
-          <CommandReports id={row.id} lastRunAt={row.lastRunAt} />
+          <CommandReports id={row.id} lastRunAt={row.lastRunAt} newest={row.waiting.latest?.id} />
           {row.runs.length > 0 && (
             <ol className="automation-runs">
               {row.runs.map((run, index) => (

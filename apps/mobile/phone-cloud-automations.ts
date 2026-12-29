@@ -15,7 +15,7 @@ import type { PhoneAlertAction, PhoneCloudAlert } from './phone-cloud-alerts';
 const SHOWN = 20;
 const TEXT_CHARS = 4000;
 
-const cut = (text: string, max = TEXT_CHARS): string => (text.length > max ? `${text.slice(0, max)}\n… cut here; the rest is in the chat on your Mac.` : text);
+const cut = (text: string, max = TEXT_CHARS): string => (text.length > max ? `${text.slice(0, max)}\n… cut here; the rest is in Needs you on your Mac.` : text);
 
 const STATE: Record<ResponderActionRecord['state'], string> = {
   done: 'Done',

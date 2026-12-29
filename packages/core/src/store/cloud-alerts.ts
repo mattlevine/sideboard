@@ -14,7 +14,7 @@ import type { ScheduleRunRecord } from './schedules.js';
 export type CloudAlertNotice = Pick<CloudAlertRow, 'id' | 'automationId' | 'name' | 'kind' | 'raised' | 'title'> & { text: string };
 
 export interface CloudAlertsFile {
-  /** `<id>@<raised>`, or `<id>:report`: in Needs you, whatever the host has heard. */
+  /** `<id>@<raised>`, `<id>:report` or `<id>:actions:<hash>`: in Needs you, whatever the host has heard. */
   delivered: string[];
   runs: CloudRunRow[];
   notices: CloudAlertNotice[];
