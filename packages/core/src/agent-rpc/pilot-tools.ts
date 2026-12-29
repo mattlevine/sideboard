@@ -1,6 +1,6 @@
 import { COMPUTER_USE_ACTIONS, COMPUTER_USE_DESCRIPTION, COMPUTER_USE_FIELDS } from '../computer-use/computer-use.js';
 import { EVIDENCE_SIDES } from '../computer-use/evidence.js';
-import { listRunningDetachedJobs } from '../mcp/wait-for-job.js';
+import { isDetachedJobRunning } from '../mcp/wait-for-job.js';
 import { AgentRpcClient } from './client.js';
 import {
   alreadyWaitingJobResult,
@@ -244,7 +244,7 @@ export function createPilotRpcExecutors(
       // tool read-only so Claude runs them at once): only the first holds.
       // A finished job goes through, so it is never reported as running.
       const first = !holding.has(id);
-      if (!first && listRunningDetachedJobs(opts.cwd).includes(id)) {
+      if (!first && isDetachedJobRunning(opts.cwd, id)) {
         return jsonToolResult(alreadyWaitingJobResult(id));
       }
       if (first) holding.add(id);

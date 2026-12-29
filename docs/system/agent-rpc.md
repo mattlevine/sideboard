@@ -83,7 +83,9 @@ Claude runs tools one at a time unless they are read-only, so the Claude SDK
 `wait_for_job` sets `readOnlyHint` (MCP `wait_for_job` and `wait_for_turn`
 already do): the batch runs at once. The executors hold for the first call and
 answer each other call on that running job right away, reading no log lines, so
-the turn is held once. A harness that sends a batch one call at a time still
+the turn is held once. Those replies carry `duplicate: true`: they are not a
+reading of the job, so a reader picking its status (the log pane) skips them.
+A harness that sends a batch one call at a time still
 holds once per call.
 
 Follow-up: the Lead's settings tools (`get_settings`, `set_setting`,

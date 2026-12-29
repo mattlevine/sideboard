@@ -139,6 +139,7 @@ export function alreadyWaitingJobResult(id: string): WaitForJobResult {
     ok: false,
     failed: false,
     status: 'running',
+    duplicate: true,
     id,
     delta: '',
     progress: 'Another wait_for_job call is already waiting on this job.',

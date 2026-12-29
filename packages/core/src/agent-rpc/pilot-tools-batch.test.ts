@@ -59,7 +59,7 @@ describe('a batch of wait_for_job calls on one job', () => {
       const batch = Array.from({ length: 5 }, () => waitFor(exec, 'pack'));
       const rest = await Promise.all(batch.slice(1));
       for (const r of rest) {
-        expect(r).toMatchObject({ stillRunning: true, id: 'pack', delta: '' });
+        expect(r).toMatchObject({ stillRunning: true, duplicate: true, id: 'pack', delta: '' });
         expect(r.hint).toMatch(/Wait once/);
       }
       appendFileSync(join(jobDir('pack'), 'log'), 'built\n');
@@ -67,6 +67,47 @@ describe('a batch of wait_for_job calls on one job', () => {
       writeFileSync(join(jobDir('pack'), 'pid'), '0\n');
       expect(await batch[0]).toMatchObject({ stillRunning: false, ok: true, delta: 'built' });
       expect(holds).toBe(1);
+    } finally {
+      exec.close();
+    }
+  });
+
+  it('marks only the repeats as duplicates when the job fails during the hold', async () => {
+    startJob('pack');
+    holdMs = 10_000;
+    const exec = createPilotRpcExecutors({ cwd: dir, rpc });
+    try {
+      const batch = [waitFor(exec, 'pack'), waitFor(exec, 'pack')];
+      expect(await batch[1]).toMatchObject({ duplicate: true });
+      // Dies with no exit file.
+      writeFileSync(join(jobDir('pack'), 'pid'), '0\n');
+      const held = await batch[0];
+      expect(held).toMatchObject({ stillRunning: false, failed: true, status: 'failed' });
+      expect(held.duplicate).toBeUndefined();
+    } finally {
+      exec.close();
+    }
+  });
+
+  it('checks only the job asked about', async () => {
+    startJob('pack');
+    // Another job whose pid cannot be read (EISDIR).
+    mkdirSync(join(jobDir('broken'), 'pid'), { recursive: true });
+    const exec = createPilotRpcExecutors({ cwd: dir, rpc });
+    try {
+      const both = await Promise.all([waitFor(exec, 'pack'), waitFor(exec, 'pack')]);
+      expect(both[1]).toMatchObject({ duplicate: true });
+    } finally {
+      exec.close();
+    }
+  });
+
+  it('passes a repeat through when its own pid cannot be read', async () => {
+    mkdirSync(join(jobDir('broken'), 'pid'), { recursive: true });
+    const exec = createPilotRpcExecutors({ cwd: dir, rpc });
+    try {
+      const both = await Promise.all([waitFor(exec, 'broken'), waitFor(exec, 'broken')]);
+      for (const r of both) expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/EISDIR/) });
     } finally {
       exec.close();
     }
