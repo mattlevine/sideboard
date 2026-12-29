@@ -7,6 +7,7 @@ import { NO_CLOUD_HOST } from './cloud-create.js';
 import { boardRows, processCloudRows, type BoardRow } from './mac-rows.js';
 import { markOnChat, readMacCopies, writeChatCloud } from './mac-chat-cloud.js';
 import { macMirror } from './mac-mirror-wiring.js';
+import { macAutomations } from './automation/mac-wiring.js';
 export type { CloudMirrorChange, CloudMirrorView } from './mac-mirror-wiring.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
@@ -63,6 +64,7 @@ export class MacCloudAgent {
   /** §23: MCP servers are shared with the cloud by default. */
   readonly mcp = new MacMcpShare({ client: () => this.client, dir: () => this.dir, pushes: this.pushes, signIn: () => this.opts.openUrl && { openUrl: this.opts.openUrl, ...this.opts.mcpSignIn }, changed: () => this.changed() });
   readonly signIn = macSignIns(() => this.client, () => this.changed());
+  readonly automations = macAutomations(() => this.client, () => this.dir);
   /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
   readonly github = macGithubApp(() => this.client, () => this.opts.openUrl);
   readonly docs = macCloudDocs(() => this.client);
@@ -222,7 +224,7 @@ export class MacCloudAgent {
   }
 
   private following: Promise<void> | null = null; // the relay forgot this device (a phone Lock): the Sprites half, once
-  private followForgotten = () => void (this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac).then((t) => void (t && ((this.error = t), this.changed()))).finally(() => (this.following = null)));
+  private followForgotten = () => void (this.automations.forgot(), (this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac).then((t) => void (t && ((this.error = t), this.changed()))).finally(() => (this.following = null))));
 
   private rowsTimer: ReturnType<typeof setInterval> | null = null;
 

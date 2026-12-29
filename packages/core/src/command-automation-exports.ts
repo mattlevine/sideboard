@@ -65,3 +65,4 @@ export type {
   CommandProposalView,
   CommandSaveResult,
 } from './ipc/command-types.js';
+export { setCloudAutomationSource, type CloudAutomationSource } from './cloud/automation/mac-wiring.js';

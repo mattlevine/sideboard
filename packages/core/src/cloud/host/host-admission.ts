@@ -68,9 +68,10 @@ export function pushAllowed(state: HostState, kind: CloudPushKind): boolean {
 
 /**
  * The owner Mac's heartbeat counts as work already admitted: a draining host
- * that refused it would pause a Mac that is online (§25.3).
+ * that refused it would pause a Mac that is online (§25.3). So does its
+ * automations' beat and claim, or it would hold a firing for the same reason.
  */
-export const isHeartbeat = (type: string): boolean => type === 'lead-beat' || type === 'lead-stopped';
+export const isHeartbeat = (type: string): boolean => type === 'lead-beat' || type === 'lead-stopped' || type.startsWith('automation-');
 
 /** What an E2E message asks admission for. Anything not listed is an unknown kind, and denied. */
 export function admissionKindOf(type: string): string {
@@ -111,6 +112,10 @@ export function admissionKindOf(type: string): string {
     case 'lead-take':
     case 'lead-part':
     case 'lead-done':
+    // F17: the owner Mac's automations' beat, and its claim before each firing.
+    case 'automation-beat':
+    case 'automation-stopped':
+    case 'automation-claim':
       return 'op';
     case 'op-status':
       return 'op-status';

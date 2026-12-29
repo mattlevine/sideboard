@@ -33,4 +33,6 @@ export type CloudHostOptions = {
   pushTimes?: Partial<import('./host-push.js').PushTimes>;
   /** S4: where GitHub is and how long a merge waits (tests point at a fake). */
   github?: import('../github/proxy.js').GithubProxyOptions;
+  /** F17: what lets this host run automations. Only then does it list `AUTOMATIONS_FEATURE`. */
+  automations?: import('./host-automation-wiring.js').HostAutomations;
 };
