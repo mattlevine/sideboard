@@ -14,7 +14,17 @@ import type { ResponderActionRecord, ResponderTools, ResponderValueType } from '
 import { appearsIn, protectedReason, valueTypeReason, type ResponderGuard } from '../automation/responder-values.js';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import type { HostState } from './host-admission.js';
-import { responderConfig, responderEntries, responderKeys, saveResponderConfig, saveResponderEntry, type ResponderEntry, type ResponderKeys } from './host-responder-store.js';
+import {
+  allResponderKeys,
+  responderConfig,
+  responderEntries,
+  responderKeys,
+  saveResponderConfig,
+  saveResponderEntry,
+  takeResponderLookup,
+  type ResponderEntry,
+  type ResponderKeys,
+} from './host-responder-store.js';
 import type { CloudHostStore } from './host-store.js';
 
 /** The parts of a `CloudHost` this needs. */
@@ -57,24 +67,51 @@ export const responderOn = (host: ResponderHost): boolean => host.opts.lists?.in
 const newRecordId = (): string => `ra${randomBytes(12).toString('hex')}`;
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-/** Long vault values are keys too. */
-function vaultSecrets(store: CloudHostStore): string[] {
-  return store
-    .vault()
-    .items.filter((i) => (i.kind === 'env' || i.kind === 'cli' || i.kind === 'connector') && i.value.length >= 16)
-    .map((i) => i.value);
+/** What must not be shown, or sent as a value. */
+interface Held {
+  keyIds: string[];
+  /** Responder and run keys, hidden even when cut short. */
+  keys: Secret[];
+  /** Long vault values, hidden whole. */
+  vault: Secret[];
 }
 
-function guardFor(host: ResponderHost, keys: ResponderKeys, other: readonly string[]): ResponderGuard {
+function heldBy(host: ResponderHost, given: ResponderKeys, other: readonly string[]): Held {
+  const all = [given, ...allResponderKeys(host.store)].flatMap((keys) => Object.entries(keys));
   return {
-    keyIds: Object.values(keys).flatMap((k) => (k.id ? [k.id] : [])),
-    // Six and up, as `redactKeys` hides: what is hidden in a record must never be what was sent.
-    secrets: [...Object.values(keys).map((k) => k.secret), ...other, ...vaultSecrets(host.store)].filter((s) => s.length >= 6),
+    keyIds: all.flatMap(([, k]) => (k.id ? [k.id] : [])),
+    keys: [...all.map(([name, k]): Secret => [name, k.secret]), ...other.map((v): Secret => ['of this automation', v])],
+    vault: host.store
+      .vault()
+      .items.filter((i) => (i.kind === 'env' || i.kind === 'cli' || i.kind === 'connector') && i.value.length >= 16)
+      .map((i): Secret => [i.name, i.value]),
   };
 }
 
-const redact = (text: string, keys: ResponderKeys, other: readonly string[] = []): string =>
-  redactKeys(text, [...Object.entries(keys).map(([name, k]): Secret => [name, k.secret]), ...other.map((v): Secret => ['of this automation', v])]);
+/** Six and up, as `redactKeys` hides. */
+const guardOf = (held: Held): ResponderGuard => ({ keyIds: held.keyIds, secrets: [...held.keys, ...held.vault].map(([, v]) => v).filter((v) => v.length >= 6) });
+
+/** The shortest piece of a key that is hidden on its own: a vendor may echo one cut short. */
+const PIECE = 12;
+
+function redact(text: string, held: Held): string {
+  const whole = redactKeys(text, [...held.keys, ...held.vault]);
+  const pieces = new Set<string>();
+  for (const [, value] of held.keys) for (let i = 0; i + PIECE <= value.length; i++) pieces.add(value.slice(i, i + PIECE));
+  let out = '';
+  let hiddenTo = 0;
+  for (let i = 0; i < whole.length; i++) {
+    if (pieces.has(whole.slice(i, i + PIECE))) {
+      if (i > hiddenTo || hiddenTo === 0) out += '[key]';
+      hiddenTo = i + PIECE;
+    }
+    if (i >= hiddenTo) out += whole[i];
+  }
+  return out;
+}
+
+/** A value redaction would change is never sent: the record holds what was sent. */
+const holdsKey = (value: string, held: Held): boolean => guardOf(held).secrets.some((s) => s.includes(value) || value.includes(s)) || redact(value, held) !== value;
 
 /** The response fields an undo names, or null when one is missing. */
 function undoFields(action: ResponderHostAction, response: unknown): Record<string, unknown> | null {
@@ -98,7 +135,7 @@ interface Ctx {
   host: ResponderHost;
   hooks: ResponderHooks;
   keys: ResponderKeys;
-  other: readonly string[];
+  held: Held;
 }
 
 /** Keep the entry and tell whoever pushes. The answer is a copy: a caller cannot change the log. */
@@ -154,7 +191,7 @@ async function perform(ctx: Ctx, entry: ResponderEntry): Promise<ResponderAction
   } else {
     // It may have acted: an undo that needs nothing from the answer stays open to the person.
     entry.result = sent.unknown ? undoFields(action, null) : null;
-    const why = redact(sent.why, ctx.keys, ctx.other);
+    const why = redact(sent.why, ctx.held);
     entry.record = { ...entry.record, detail: sent.unknown ? `${why}; it may still have happened` : why, canUndo: sent.unknown && undoable(action, entry.result) };
   }
   try {
@@ -180,13 +217,13 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
   const config: ResponderHostConfig = parseResponderConfig(structuredClone(run.config));
   const { automationId, output } = run;
   saveResponderConfig(host.store, automationId, config);
-  const other = run.otherSecrets ?? [];
-  const ctx: Ctx = { host, hooks: run, keys: structuredClone(run.keys), other };
+  const keys = structuredClone(run.keys);
+  const held = heldBy(host, keys, run.otherSecrets ?? []);
+  const ctx: Ctx = { host, hooks: run, keys, held };
   const alert = run.alert ?? createHash('sha256').update(output).digest('hex').slice(0, 32);
-  const guard = guardFor(host, ctx.keys, other);
+  const guard = guardOf(held);
   /** Answers of lookups made about a value that was in the output. */
   const answers: string[] = [];
-  const looked = new Map<string, number>();
   const made = new Map<string, Promise<ResponderActionRecord>>();
   const mine: string[] = [];
 
@@ -200,19 +237,21 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
     const type = typeof value === 'string' ? valueTypeReason(found.value, value) : 'not a value';
     if (type) return no(`refused: ${type}`);
     if (!inEvidence(found.value, value)) return no('refused: that value is not in the output or in a lookup about it');
-    if (guard.secrets.some((s) => s.includes(value) || value.includes(s))) return no('refused: it is part of a key this host holds');
-    const used = looked.get(found.name) ?? 0;
-    if (used >= found.maxPerAlert) return no('refused: that lookup has reached its limit for this alert');
-    looked.set(found.name, used + 1);
+    if (holdsKey(value, held)) return no('refused: it is part of a key this host holds');
+    if (!takeResponderLookup(host.store, [automationId, alert, found.name], found.maxPerAlert, host.now())) {
+      return no('refused: that lookup has reached its limit for this alert');
+    }
     let request: ReturnType<typeof buildRequest>;
     try {
       request = buildRequest(found.run, { value, record: '' }, ctx.keys[found.keyName]?.secret ?? '');
     } catch (err) {
-      return no(redact(err instanceof Error ? err.message : String(err), ctx.keys, other));
+      return no(redact(err instanceof Error ? err.message : String(err), held));
     }
     const sent = await sendRequest(request, LOOKUP_MAX_BYTES, run.send);
-    if (!sent.ok) return no(redact(sent.why, ctx.keys, other));
-    const text = redact(sent.text, ctx.keys, other);
+    // Held or locked while the answer was on its way: it goes nowhere.
+    if (!responderOn(host)) return no(NOT_RUNNING);
+    if (!sent.ok) return no(redact(sent.why, held));
+    const text = redact(sent.text, held);
     // One step only: what a lookup about a looked-up value says is not evidence.
     if (appearsIn(output, found.value, value)) answers.push(text);
     return { ok: true, text };
@@ -224,9 +263,9 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
     const entry: ResponderEntry = {
       record: {
         id: newRecordId(),
-        action: clip(action?.name ?? redact(name, ctx.keys, other), 64),
-        value: clip(redact(value, ctx.keys, other), 200),
-        reason: clip(redact(reason, ctx.keys, other), 500),
+        action: clip(action?.name ?? redact(name, held), 64),
+        value: clip(redact(value, held), 200),
+        reason: clip(redact(reason, held), 500),
         at: host.now(),
         state: 'refused',
         detail: null,
@@ -251,7 +290,7 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
     const type = valueTypeReason(action.value, value);
     if (type) return settle('refused', type);
     if (!inEvidence(action.value, value)) return settle('refused', 'that value is not in the output or in a lookup about it');
-    const shielded = protectedReason(config.protected, guard, action.value, value);
+    const shielded = holdsKey(value, held) ? 'it is part of a key this host holds' : protectedReason(config.protected, guard, action.value, value);
     if (shielded) return settle('refused', shielded);
     if (!ctx.keys[action.keyName]) return settle('refused', `the key \`${action.keyName}\` is not on this host`);
     const waiting = all.find((e) => e.record.state === 'asking' && e.record.value === value && JSON.stringify(e.action) === JSON.stringify(action));
@@ -309,7 +348,8 @@ export function responderControls(host: ResponderHost, hooks: ResponderHooks = {
     if (!responderOn(host)) throw new Error(NOT_RUNNING);
     const entry = responderEntries(host.store).find((e) => e.record.id === recordId);
     if (!entry) throw new Error('there is no record of that id');
-    return { entry, ctx: { host, hooks, keys: responderKeys(host.store, entry.automationId), other: [] } };
+    const keys = responderKeys(host.store, entry.automationId);
+    return { entry, ctx: { host, hooks, keys, held: heldBy(host, keys, []) } };
   };
 
   return {
@@ -328,7 +368,9 @@ export function responderControls(host: ResponderHost, hooks: ResponderHooks = {
       const why =
         !config || !action || JSON.stringify(current) !== JSON.stringify(action)
           ? 'the action changed since it was asked'
-          : (valueTypeReason(action.value, entry.record.value) ?? protectedReason(config.protected, guardFor(host, ctx.keys, []), action.value, entry.record.value));
+          : holdsKey(entry.record.value, ctx.held)
+            ? 'it is part of a key this host holds'
+            : (valueTypeReason(action.value, entry.record.value) ?? protectedReason(config.protected, guardOf(ctx.held), action.value, entry.record.value));
       if (why) {
         entry.record = { ...entry.record, state: 'refused', detail: why };
         return keep(ctx, entry);
@@ -345,7 +387,7 @@ export function responderControls(host: ResponderHost, hooks: ResponderHooks = {
       try {
         const action = entry.action;
         const failed = (detail: string): ResponderActionRecord => {
-          entry.record = { ...entry.record, detail: `undo failed: ${redact(detail, ctx.keys)}` };
+          entry.record = { ...entry.record, detail: `undo failed: ${redact(detail, ctx.held)}` };
           return keep(ctx, entry);
         };
         const key = ctx.keys[action.keyName]?.secret ?? '';
@@ -355,7 +397,13 @@ export function responderControls(host: ResponderHost, hooks: ResponderHooks = {
           if (action.undoFind) {
             const found = await sendRequest(buildRequest(action.undoFind.request, slots, key), ACTION_MAX_BYTES, hooks.send);
             if (!found.ok) return failed(found.why);
-            const list = dig(JSON.parse(found.text), action.undoFind.list);
+            let answered: unknown;
+            try {
+              answered = JSON.parse(found.text);
+            } catch {
+              return failed('the read before it did not answer with JSON'); // its text could echo the key
+            }
+            const list = dig(answered, action.undoFind.list);
             if (!Array.isArray(list)) return failed('the read before it has no list to look in');
             const where = Object.entries(action.undoFind.where).map(([field, v]) => [field, fillText(v, slots)] as const);
             const matches = list.filter((item) => where.every(([field, v]) => dig(item, field) === v));
@@ -367,8 +415,10 @@ export function responderControls(host: ResponderHost, hooks: ResponderHooks = {
           return failed(err instanceof Error ? err.message : String(err));
         }
         if (!responderOn(host)) throw new Error(NOT_RUNNING);
+        entry.record = { ...entry.record, detail: 'undo sent; the outcome is not known' };
+        saveResponderEntry(host.store, entry, host.now()); // throws: then nothing is sent
         const sent = await sendRequest(request, ACTION_MAX_BYTES, hooks.send);
-        if (!sent.ok) return failed(sent.why);
+        if (!sent.ok) return failed(sent.unknown ? `${sent.why}; it may still have happened` : sent.why);
         entry.record = { ...entry.record, state: 'undone', detail: null, canUndo: false };
         return keep(ctx, entry);
       } finally {

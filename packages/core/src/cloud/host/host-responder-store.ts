@@ -26,7 +26,8 @@ export type ResponderEntry = {
   result: Record<string, unknown> | null;
 };
 
-type LogFile = { entries: ResponderEntry[]; configs: Record<string, ResponderHostConfig> };
+type Lookups = Record<string, { count: number; at: number }>;
+type LogFile = { entries: ResponderEntry[]; configs: Record<string, ResponderHostConfig>; lookups?: Lookups };
 
 /** Entries kept per automation, past what is waiting and what still counts toward a day's cap. */
 export const RESPONDER_LOG_KEPT = 500;
@@ -42,6 +43,9 @@ function automation(id: string): string {
 export function responderKeys(store: CloudHostStore, automationId: string): ResponderKeys {
   return store.readSealed<Record<string, ResponderKeys>>(RESPONDER_KEYS_FILE)?.[automation(automationId)] ?? {};
 }
+
+/** Every automation's responder keys: none of them is ever acted on or shown, whichever run this is. */
+export const allResponderKeys = (store: CloudHostStore): ResponderKeys[] => Object.values(store.readSealed<Record<string, ResponderKeys>>(RESPONDER_KEYS_FILE) ?? {});
 
 /** Replace one automation's responder keys; an empty set removes them. */
 export function setResponderKeys(store: CloudHostStore, automationId: string, keys: ResponderKeys): void {
@@ -78,6 +82,21 @@ export function saveResponderEntry(store: CloudHostStore, entry: ResponderEntry,
   if (at >= 0) log.entries[at] = entry;
   else log.entries = trim([...log.entries, entry], entry.automationId, now);
   store.writeSealed(RESPONDER_LOG_FILE, log);
+}
+
+/**
+ * Take one of an alert's lookups, or false when it has had `max`. Counted on
+ * disk before the request, so a restart does not give them back.
+ */
+export function takeResponderLookup(store: CloudHostStore, key: [automationId: string, alert: string, name: string], max: number, now: number): boolean {
+  const log = readLog(store);
+  const lookups = Object.fromEntries(Object.entries(log.lookups ?? {}).filter(([, l]) => l.at > now - DAY_MS));
+  const id = JSON.stringify(key);
+  const count = lookups[id]?.count ?? 0;
+  if (count >= max) return false;
+  log.lookups = { ...lookups, [id]: { count: count + 1, at: now } };
+  store.writeSealed(RESPONDER_LOG_FILE, log);
+  return true;
 }
 
 /** The latest config of an automation: what an approval is checked against. */

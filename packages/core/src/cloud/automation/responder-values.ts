@@ -8,12 +8,16 @@ import { BlockList, isIP } from 'node:net';
 import { isForbiddenAddress } from '../workspace/egress-policy.js';
 import type { ResponderConfig, ResponderValueType } from './responder-types.js';
 
-/** IPv6 spellings that carry an IPv4 address: the protected list could not see through them. */
-function carriesV4(address: string): boolean {
-  const mapped = new BlockList();
-  mapped.addSubnet('::ffff:0:0', 96, 'ipv6');
-  return address.includes('.') || mapped.check(address, 'ipv6');
-}
+/**
+ * Public IPv6 is global unicast, `2000::/3`; nothing outside it passes. That
+ * also refuses every IPv4-in-IPv6 form, which the protected list could not see
+ * through (6to4 and Teredo inside it are refused by `isForbiddenAddress`).
+ */
+const globalV6 = new BlockList();
+globalV6.addSubnet('2000::', 3, 'ipv6');
+/** The old 6to4 relay range, which `isForbiddenAddress` lets through. */
+const relayV4 = new BlockList();
+relayV4.addSubnet('192.88.99.0', 24, 'ipv4');
 
 /**
  * An account or key id: letters, digits, `_` and `-`, at least 6 long, with a
@@ -28,7 +32,8 @@ export function valueTypeReason(type: ResponderValueType, value: string): string
     const kind = isIP(value);
     if (!kind || value.includes('%')) return 'not one IP address';
     if (isForbiddenAddress(value)) return 'not a public address';
-    if (kind === 6 && carriesV4(value)) return 'an IPv4 address written as IPv6';
+    if (kind === 6 && (value.includes('.') || !globalV6.check(value, 'ipv6'))) return 'not a public address';
+    if (kind === 4 && relayV4.check(value, 'ipv4')) return 'not a public address';
     return null;
   }
   if (type !== 'account' && type !== 'key') return 'an unknown value type';

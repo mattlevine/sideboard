@@ -21,10 +21,10 @@ When an automation's cloud run is not quiet, a model may read the output and ask
 
 Everything else in a request is the person's. A check that fails means no request.
 
-- **Type.** An address is one public IPv4 or IPv6 address: no range, zone or IPv4 written as IPv6. Private, loopback, link-local, carrier-grade NAT, multicast and reserved ranges never pass, whatever the protected list says. An account or key id is 6 to 128 of letters, digits, `_` and `-`, with a digit and no `--`.
+- **Type.** An address is one public IPv4 or IPv6 address: no range, zone or IPv4 written as IPv6. Private, loopback, link-local, carrier-grade NAT, multicast and reserved IPv4 ranges never pass, and of IPv6 only global unicast (`2000::/3`) does, whatever the protected list says. An account or key id is 6 to 128 of letters, digits, `_` and `-`, with a digit and no `--`.
 - **Evidence.** The value is in the run's output as a whole token, in the same spelling, or in the answer to a lookup about a value that is in the output. One step: what a lookup about a looked-up value says is not evidence.
-- **Protected.** The config's addresses and CIDR ranges, accounts and keys (ids compare without case or dashes), the vendor ids of the responder's own keys, and any value that is part of a key the host holds. A list entry that cannot be read refuses every address.
-- **Caps.** `maxPerAlert` and `maxPerDay` per action, counted from the log, so a restart does not reset them. Over a cap, and in `mode: ask`, the action waits for the person. At most 10 wait and 20 refusals are kept per alert. A second ask for something already waiting, or already asked in this run, sends nothing.
+- **Protected.** The config's addresses and CIDR ranges, accounts and keys (ids compare without case or dashes), the vendor ids of every automation's responder keys, and any value that is part of, or holds a piece of, a key the host holds. A list entry that cannot be read refuses every address.
+- **Caps.** `maxPerAlert` and `maxPerDay` per action, and `maxPerAlert` per lookup, counted on the host's disk, so a restart does not reset them. Over a cap, and in `mode: ask`, the action waits for the person. At most 10 wait and 20 refusals are kept per alert. A second ask for something already waiting, or already asked in this run, sends nothing.
 
 A lookup's answer can itself carry text an outsider wrote (a profile field, say). A value planted there passes evidence; the protected list, the caps and undo are what bound it.
 
@@ -39,9 +39,9 @@ A lookup's answer can itself carry text an outsider wrote (a profile field, say)
 
 ## Keys and the log
 
-`responder-keys.json` and `responder-log.json` on the host's volume, sealed under the vault key, re-sealed by a vault-key rotation and wiped by Lock. A responder key is **not a vault item**, so no launch, machine or automation run can be given it. Keys are removed from lookup answers, reasons and errors, and a vendor's error text is not kept at all.
+`responder-keys.json` and `responder-log.json` on the host's volume, sealed under the vault key, re-sealed by a vault-key rotation and wiped by Lock. A responder key is **not a vault item**, so no launch, machine or automation run can be given it. Keys (and any 12-character piece of one) and long vault values are removed from lookup answers and reasons, and a vendor's error text is not kept at all. A key echoed back encoded would not be recognised.
 
-The log is written before a request leaves. An action whose answer never came is `failed` with "it may still have happened", and counts toward the caps. `approve` passes mode and caps, not the protected list as it stands now, and not an action that changed since it was asked. `onRecord` is where the host's push for each record goes; nothing is wired to it yet.
+The log is written before a request leaves, an undo's too. An action whose answer never came, or was a redirect after a write, is `failed` with "it may still have happened", and counts toward the caps. `approve` passes mode and caps, not the protected list as it stands now, and not an action that changed since it was asked. `onRecord` is where the host's push for each record goes; nothing is wired to it yet.
 
 ## `undoFind`
 

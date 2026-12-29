@@ -158,6 +158,21 @@ describe('acting', () => {
     expect(calls).toEqual([]);
   });
 
+  it('never acts on another automation’s responder key, or a value holding a piece of a key', async () => {
+    setResponderKeys(store, 'auto2', { other: { secret: 'other-secret-987654321', id: 'key_other0002' } });
+    const disable = { ...block, name: 'disable', value: 'key', undo: null };
+    const responder = run({ config: config({ actions: [disable] }), output: `key_other0002 key_resp0001 zz-${KEY.slice(0, 14)}` });
+    for (const value of ['key_other0002', 'key_resp0001', `zz-${KEY.slice(0, 14)}`]) {
+      expect((await responder.tools.act('disable', value, 'x')).state, value).toBe('refused');
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('calls a redirect after a write possibly done', async () => {
+    answer = () => new Response(null, { status: 303, headers: { location: '/done' } });
+    expect((await run().tools.act('block', '203.0.113.5', 'x')).detail).toContain('may still have happened');
+  });
+
   it('throws on a config that does not pass, before anything is sent', () => {
     expect(() => run({ config: config({ mode: 'whatever' }) })).toThrow(/Responder config refused/);
   });
@@ -244,6 +259,27 @@ describe('lookups', () => {
     expect(await responder.tools.act('ban', found, 'x')).toMatchObject({ state: 'done', canUndo: false });
   });
 
+  it('hides a key echoed cut short, and vault values', async () => {
+    const vaulted = 'vault-value-abcdef123456';
+    store.saveVault({ v: 1, items: [{ id: 'env::T', project: '', name: 'T', kind: 'env', version: 1, value: vaulted, cloudOnly: true }] });
+    answer = () => Response.json({ a: KEY.slice(0, -1), b: vaulted });
+    const responder = run();
+    expect((await responder.tools.lookup('logins', '203.0.113.5')).text).toBe('{"a":"[key]","b":"[key T]"}');
+    expect((await responder.tools.act('block', '203.0.113.5', `saw ${vaulted}`)).reason).toBe('saw [key T]');
+  });
+
+  it('keeps its count across a restart, and returns nothing to a host held meanwhile', async () => {
+    const one = config({ lookups: [{ ...logins, maxPerAlert: 1 }] });
+    expect((await run({ config: one }).tools.lookup('logins', '203.0.113.5')).ok).toBe(true);
+    expect((await run({ config: one }).tools.lookup('logins', '203.0.113.5')).ok).toBe(false);
+    answer = () => {
+      state = 'hold';
+      return Response.json({ accounts: [] });
+    };
+    expect(await run().tools.lookup('logins', '203.0.113.6')).toEqual({ ok: false, text: 'the responder is not running on this host' });
+    expect(calls).toHaveLength(2);
+  });
+
   it('never shows the key, and takes no evidence from a failed or oversized answer', async () => {
     answer = () => Response.json({ echo: `Bearer ${KEY}` });
     expect((await run().tools.lookup('logins', '203.0.113.5')).text).toBe('{"echo":"Bearer [key vendor]"}');
@@ -297,6 +333,18 @@ describe('the person', () => {
     expect(calls).toHaveLength(1);
     land(Response.json({}));
     expect((await acting).state).toBe('done');
+  });
+
+  it('has the undo on record before it leaves, and says when it may have happened', async () => {
+    const done = await run().tools.act('block', '203.0.113.5', 'x');
+    let during: string | null = null;
+    answer = () => {
+      during = responderEntries(store, AUTO)[0]!.record.detail;
+      throw new Error('socket hang up');
+    };
+    const after = await responderControls(host, { send }).undo(done.id);
+    expect(during).toBe('undo sent; the outcome is not known');
+    expect(after.detail).toContain('may still have happened');
   });
 
   it('keeps an undo that failed open', async () => {

@@ -102,7 +102,8 @@ export async function sendRequest(
     status = res.status;
     if (status >= 300 && status < 400) {
       await res.body?.cancel().catch(() => {});
-      return { ok: false, unknown: false, why: `the server answered with a redirect (${status}), which is not followed` };
+      // A 303 often follows a write that was made.
+      return { ok: false, unknown: request.init.method !== 'GET', why: `the server answered with a redirect (${status}), which is not followed` };
     }
     // The status only: a vendor's error text can echo the key, and a cut echo would slip past redaction.
     if (!res.ok) {
