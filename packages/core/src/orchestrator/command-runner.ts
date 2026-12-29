@@ -1,9 +1,8 @@
 /**
- * Runs command automations: on their own clock, in the desktop app only, with
- * no model. A run that crashes or times out is retried once; whatever either
- * attempt printed, other than one OK line, goes to the named chat, or to Needs
- * you when the chat cannot take it. There is no back-off: a check keeps its own
- * interval however often it fails.
+ * Runs command automations on their own clock, in the desktop app only, with no model. A crashed or timed-out run is
+ * retried once; whatever either attempt printed, other than one OK line, goes to the named chat, or to Needs you when
+ * it cannot. There is no back-off: a check keeps its interval however often it fails. One the cloud also runs asks
+ * first (schedule-gate.ts).
  */
 import { randomUUID } from 'node:crypto';
 import { updateAdvancedSettings, caffeinateWhileSchedulesEnabled } from '../store/app-settings.js';
@@ -17,6 +16,7 @@ import {
   pruneCommandKeys,
   recordCommandRun,
   saveCommandDefinition,
+  skipCommandRun,
   type CommandAutomation,
   type CommandRunClaim,
 } from '../store/command-automations.js';
@@ -57,7 +57,8 @@ import {
   removeOutbox,
   removeOutboxEntries,
 } from './command-outbox.js';
-import { dropState, holdsState, restoreState } from './command-state.js';
+import { GATE_ENDED_ERROR, scheduleGate } from './schedule-gate.js';
+import { cloudStateHooks, dropReportedState, dropState, holdsState, restoreState } from './command-state.js';
 
 export const COMMAND_INTERRUPTED_ERROR = 'Sideboard quit or stalled while this command was running.';
 export const COMMAND_CHANGED_ERROR =
@@ -296,13 +297,13 @@ async function runAttempts(
   let stateError = restoreError;
   const sent = await deliver(row);
   if (!sent.saved) stateError = tryRestore(row.id);
-  else if (!stateError) dropState(row.id);
+  else if (!stateError) dropReportedState(row.id, last.ok);
   const failure = last.ok ? null : `Both attempts failed: the last one ${describeFailure(last, row.timeoutMinutes)}.`;
   return { sentTo: sent.sentTo, error: [failure, sent.error, stateError].filter(Boolean).join(' ') || null, attempts };
 }
 
 /** A claim nobody is finishing: the app quit, crashed or hung mid-run. */
-async function settleInterrupted(row: CommandAutomation, claim: CommandRunClaim): Promise<void> {
+async function settleInterrupted(row: CommandAutomation, claim: CommandRunClaim, why = COMMAND_INTERRUPTED_ERROR): Promise<void> {
   const child = claim.child;
   if (child?.startedAt && isSameAgentProcess(child.pid, child.startedAt, isPidAlive(child.pid))) {
     killCommandTree(child.pid);
@@ -314,13 +315,13 @@ async function settleInterrupted(row: CommandAutomation, claim: CommandRunClaim)
     held && !stateError
       ? 'Its state files were put back, so the next run looks again.'
       : 'It may have saved what it saw without reporting it.';
-  addOutboxNote(row.id, at.getTime(), `${COMMAND_INTERRUPTED_ERROR} ${about}`);
+  addOutboxNote(row.id, at.getTime(), `${why} ${about}`);
   const sent = await deliver(row);
   if (sent.saved && !stateError) dropState(row.id);
   recordCommandRun(row.id, {
     at,
     sentTo: sent.sentTo,
-    error: [COMMAND_INTERRUPTED_ERROR, sent.error, stateError].filter(Boolean).join(' '),
+    error: [why, sent.error, stateError].filter(Boolean).join(' '),
   });
 }
 
@@ -368,16 +369,30 @@ export async function fireCommandAutomation(
   if (running.has(row.id) || (row.pendingRun && claimIsLive(row, row.pendingRun))) return row;
   await holding(row.id, async (signal) => {
     if (row.pendingRun) await settleInterrupted(row, row.pendingRun);
+    const dueAt = opts.dueAt != null ? new Date(opts.dueAt) : null;
+    // Only one the cloud also runs waits here: for the rest there is no gate and no await.
+    const gate = scheduleGate(row.id);
+    const turn = gate ? await gate.claim(row.id, { manual: dueAt == null }) : null;
+    if (turn?.skip) skipCommandRun(row.id, new Date(), dueAt);
+    if (!turn || turn.run) await cloudStateHooks()?.beforeRun(row.id);
+    if (signal.aborted || (turn && !turn.run)) return void (signal.reason === 'deleted' && turn?.run?.done(false));
+    // Paused or removed while the claim waited: nothing runs here, and the claim is closed.
+    if (turn && row.enabled && !getCommandAutomation(row.id)?.enabled) return void turn.run?.done(false);
     const startedAt = new Date();
-    const claimed = claimCommandRun(row.id, startedAt, opts.dueAt != null ? new Date(opts.dueAt) : null);
-    if (!claimed) return;
+    const claimed = claimCommandRun(row.id, startedAt, dueAt);
+    const ended = turn?.run?.ended;
+    if (!claimed) return void turn?.run?.done(false);
     let result: RunResult | null;
     try {
-      result = await runAttempts(claimed, startedAt, signal);
+      result = await runAttempts(claimed, startedAt, ended ? AbortSignal.any([signal, ended]) : signal);
     } catch (err) {
       result = { sentTo: null, error: err instanceof Error ? err.message : String(err) };
     }
+    const cut = !result && ended?.aborted && !signal.aborted ? getCommandAutomation(row.id) : null;
     if (result) recordCommandRun(row.id, { at: startedAt, ...result });
+    else if (cut?.pendingRun) await settleInterrupted(cut, cut.pendingRun, GATE_ENDED_ERROR);
+    // A quit leaves it for the next launch to report.
+    if (signal.reason !== 'quit') turn?.run?.done(result?.attempts?.at(-1)?.status === 'exit0');
   });
   return getCommandAutomation(row.id) ?? row;
 }
@@ -408,6 +423,12 @@ function scheduleRearm(): void {
   }, MIN_ARM_DELAY_MS);
 }
 
+/** When its timer may fire it: the host's time for one the cloud shares, else its own. NaN: not at all. */
+function dueTime(row: CommandAutomation): number {
+  const own = row.nextRunAt ? new Date(row.nextRunAt).getTime() : Number.NaN;
+  return scheduleGate(row.id)?.dueAt(row.id, own) ?? own;
+}
+
 function armOne(row: CommandAutomation): void {
   clearTimer(row.id);
   if (running.has(row.id)) return;
@@ -432,13 +453,14 @@ function armOne(row: CommandAutomation): void {
       return;
     }
   }
-  if (!hasCommandSealKey() || !row.enabled || !row.nextRunAt) return;
-  const due = new Date(row.nextRunAt).getTime();
+  if (!hasCommandSealKey() || !row.enabled) return;
+  const due = dueTime(row);
   if (Number.isNaN(due)) return;
   setTimer(row.id, due - Date.now(), () => {
     const live = getCommandAutomation(row.id);
-    if (!live?.enabled || !live.nextRunAt) return;
-    const next = new Date(live.nextRunAt).getTime();
+    if (!live?.enabled) return;
+    const next = dueTime(live);
+    if (Number.isNaN(next)) return;
     if (next > Date.now() + MIN_ARM_DELAY_MS || live.pendingRun || running.has(live.id)) {
       armOne(live);
       return;

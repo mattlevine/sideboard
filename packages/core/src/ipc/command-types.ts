@@ -1,10 +1,14 @@
 /** Command automations over the desktop IPC. There is no agent surface for any write here. */
 import type { CommandAutomation } from '../store/command-automations.js';
+import type { CloudAutomationApi } from './cloud-automation-types.js';
 import type { CommandDraft } from '../store/command-definition.js';
 import type { CommandChanges, CommandProposal } from '../store/command-proposals.js';
 import type { CommandReport } from '../store/command-reports.js';
+import type { HistoryRun } from '../store/cloud-alerts.js';
 
-export interface CommandAutomationView extends Omit<CommandAutomation, 'seal' | 'pendingRun'> {
+export interface CommandAutomationView extends Omit<CommandAutomation, 'seal' | 'pendingRun' | 'runs'> {
+  /** This Mac's runs and the cloud's, newest first. */
+  runs: Array<CommandAutomation['runs'][number] & Pick<HistoryRun, 'cloud' | 'alert'>>;
   running: boolean;
   /** Why it cannot run now: changed outside Sideboard. */
   blocked: string | null;
@@ -28,7 +32,7 @@ export interface CommandSaveResult {
   saved: boolean;
 }
 
-export interface CommandAutomationApi {
+export interface CommandAutomationApi extends CloudAutomationApi {
   listCommandAutomations(): Promise<CommandAutomationView[]>;
   listCommandProposals(): Promise<CommandProposalView[]>;
   /** Which automations have a previous version, by id, and what kind it is. */

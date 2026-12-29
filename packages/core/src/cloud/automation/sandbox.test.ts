@@ -5,6 +5,7 @@ import { automationTemplateScript } from '../sprites/automation-template.js';
 import type { UsageRow } from '../sprites/sprites-api.js';
 import { verdict } from '../testing/nft-eval.js';
 import { automationRuleset, listenerPorts, nameservers } from '../workspace/automation-machine.js';
+import { shippedHostLists } from '../host/host-options.js';
 import { automationsListed, checkBundle, SANDBOX, withRefusals } from './sandbox.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from './types.js';
 
@@ -49,8 +50,8 @@ describe('an automation bundle', () => {
 
   it('runs only where the host lists the feature', () => {
     expect(automationsListed(null)).toBe(false);
-    expect(automationsListed({ proto: 1 } as never)).toBe(false);
-    expect(automationsListed({ [AUTOMATIONS_FEATURE]: true } as never)).toBe(true);
+    expect(automationsListed(shippedHostLists())).toBe(false);
+    expect(automationsListed([AUTOMATIONS_FEATURE])).toBe(true);
   });
 
   it('does not count a run the host refused a request from', () => {

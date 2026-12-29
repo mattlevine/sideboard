@@ -53,6 +53,8 @@ export type HostOpContext = {
   readonly connectorItems?: { id: string; name: string; project: string }[];
   /** S3b: Settings → Cloud → Assistants (connector.ts). */
   readonly connector?: { view(): import('./connector.js').AssistantsView };
+  /** How the host was started: what it can do beyond the handshake's features. */
+  readonly opts?: { lists?: readonly string[] };
   /** S4: the person's GitHub App, without its key. */
   readonly github?: { view(): import('../github/app.js').GithubView; check(asked: unknown[]): Promise<import('../github/app.js').GithubView> };
 };

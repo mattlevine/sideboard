@@ -59,9 +59,12 @@ export {
   type PreparedCommand,
 } from './orchestrator/command-runner.js';
 export { cutMiddle } from './orchestrator/command-outbox.js';
+export { withCloudRuns, type HistoryRun } from './store/cloud-alerts.js';
 export type {
   CommandAutomationApi,
   CommandAutomationView,
   CommandProposalView,
   CommandSaveResult,
 } from './ipc/command-types.js';
+export { setCloudAutomationSource, type CloudAutomationSource } from './cloud/automation/mac-wiring.js';
+export { macZone, zonedGrant, zonedWhen } from './cloud/automation/schedule-zone.js';

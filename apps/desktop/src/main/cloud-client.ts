@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import { app, ipcMain, Notification, powerMonitor, shell, type BrowserWindow } from 'electron';
 import { cloudStackView, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudLeadSend, getOrchestrator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 import { holdRestartFor } from './app-menu';
+import { notifyCloudRuns, registerCloudAutomationIpc } from './cloud-automation-ipc';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -16,12 +17,29 @@ const toldUncontinued = new Set<string>();
 let windowGetter: () => BrowserWindow | null = () => null;
 let leadLeft = false;
 
-/** F11: a quit or a restart first stops what the watchdog fences and tells the cloud host. Null: nothing to wait for. */
+/** A quit waits this long at most for an automation's files to reach the cloud host. */
+const AUTOMATION_QUIT_MS = 5000;
+
+/**
+ * F11: a quit or a restart first stops what the watchdog fences and tells the
+ * cloud host. F17: it also sends what changed in an automation's files. Null:
+ * nothing to wait for.
+ */
 function leadBeforeQuit(reason: 'quit' | 'restart'): Promise<void> | null {
   const lead = agent?.mirror.lead;
-  if (leadLeft || !lead?.fencing()) return null;
+  const automations = agent?.automations;
+  const cloudRuns = agent?.cloudRuns;
+  const fencing = lead?.fencing() === true;
+  const firing = automations?.active() === true;
+  const unsent = cloudRuns?.pending() === true;
+  if (leadLeft || (!fencing && !firing && !unsent)) return null;
   leadLeft = true;
-  return lead.quit(reason);
+  const sent = unsent
+    ? Promise.race([cloudRuns.flush().catch(() => undefined), new Promise((done) => setTimeout(done, AUTOMATION_QUIT_MS))])
+    : null;
+  // A pending stop goes first: told this Mac has stopped, the host could fire what was just deleted.
+  const stopped = Promise.resolve(sent).then(() => automations?.quit(reason));
+  return Promise.all([fencing ? lead!.quit(reason) : null, stopped]).then(() => undefined);
 }
 
 /** F11: the person typed a message here, which on a Mac cut off from its cloud means keep working here. */
@@ -31,8 +49,14 @@ export function typedInCheckout(worktreePath: string | null | undefined): void {
 
 /** F11 (docs/system/self-hosted-cloud.md §25.3): sleep, wake, quit, restart, and "Continue without cloud work". */
 function registerLead(): void {
-  powerMonitor.on('suspend', () => void agent?.mirror.lead.sleep());
-  powerMonitor.on('resume', () => void agent?.mirror.lead.wake());
+  powerMonitor.on('suspend', () => {
+    void Promise.all([agent?.mirror.lead.sleep(), agent?.automations.sleep()]);
+    void agent?.cloudRuns.flush().catch(() => undefined);
+  });
+  powerMonitor.on('resume', () => {
+    agent?.cloudRuns.wake();
+    void Promise.all([agent?.mirror.lead.wake(), agent?.automations.wake()]);
+  });
   app.on('before-quit', (event) => {
     const left = leadBeforeQuit('quit');
     if (!left) return;
@@ -57,6 +81,7 @@ function start(getWindow: () => BrowserWindow | null): void {
     openUrl: (url: string) => shell.openExternal(url),
     onChange: (status: MacCloudStatus) => {
       getWindow()?.webContents.send('cloud:changed', status);
+      notifyCloudRuns(agent);
       // §23: told once, even if Needs you is never opened.
       if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
         new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();
@@ -94,6 +119,8 @@ function start(getWindow: () => BrowserWindow | null): void {
   // S3b (§17.3): the Lead's adopt_chat ends here too.
   setCloudChatAdopter((input) => agent!.assistants.adoptChat(input));
   setCloudChatLister(() => agent!.assistants.chats());
+  // F17: before anything is armed, so a catch-up at launch already asks the cloud.
+  agent.automations.start();
   void agent.start();
   void agent.mirror.lead.start();
 }
@@ -217,6 +244,7 @@ export function registerCloudClientIpc(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('runCloudSetup', (_e, ws: unknown) => (agent ? agent.mirror.repo.runSetup(String(ws)) : noHost));
   ipcMain.handle('confirmCloudOnly', (_e, ids: unknown) => (agent ? agent.confirmCloudOnly(strings(ids)) : []));
   registerLead();
+  registerCloudAutomationIpc(() => agent, getWindow);
   start(getWindow);
 }
 

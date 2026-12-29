@@ -4,6 +4,7 @@ import { threadDisplayLabel } from '@sideboard/worktree-labels';
 import { errorText } from '../lib/ipc-error';
 import { reloadCommandAutomations } from '../lib/command-automations-status';
 import { CadenceFields } from './CadenceFields';
+import { CloudRuns } from './CloudRuns';
 import { CommandKeys } from './CommandKeys';
 import {
   COMMAND_EVERY_OPTIONS,
@@ -208,6 +209,7 @@ export function CommandAutomationEditor({
             </button>
           </div>
         </div>
+        {editing.id && !editing.fromPrompt ? <CloudRuns id={editing.id} /> : null}
       </div>
     </div>
   );

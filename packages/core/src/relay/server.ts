@@ -80,6 +80,8 @@ export interface RelayServerOptions {
   slackTokenKey?: string;
   /** Clock for cloud tombstones and evidence challenges (§19.1 R7). Tests move it; production uses `Date.now`. */
   cloudClock?: () => number;
+  /** How often missed cloud check-ins are looked for, and the grace after a start (tests). */
+  cloudDeadman?: { sweepMs?: number; graceMs?: number };
   /** Cloud log caps and the hub's timings; tests make them small. Production uses the defaults. */
   cloudLimits?: { maxEntries?: number; maxPerDevice?: number };
   cloudHubTimings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
@@ -136,6 +138,7 @@ export async function startRelayServer(
         send: (messages) => sendExpoPushes(messages, opts.fetchImpl ?? fetch),
         onLog: log,
         ...(opts.cloudClock ? { now: opts.cloudClock } : {}),
+        ...(opts.cloudDeadman ? { deadman: opts.cloudDeadman } : {}),
       })
     : null;
   const edgeExpiry = new EdgeExpiry();

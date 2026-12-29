@@ -68,9 +68,11 @@ export function pushAllowed(state: HostState, kind: CloudPushKind): boolean {
 
 /**
  * The owner Mac's heartbeat counts as work already admitted: a draining host
- * that refused it would pause a Mac that is online (§25.3).
+ * that refused it would pause a Mac that is online (§25.3). So does its
+ * automations' beat and claim, or it would hold a firing for the same reason.
  */
-export const isHeartbeat = (type: string): boolean => type === 'lead-beat' || type === 'lead-stopped';
+export const isHeartbeat = (type: string): boolean =>
+  ['lead-beat', 'lead-stopped', 'automation-beat', 'automation-stopped', 'automation-claim'].includes(type);
 
 /** What an E2E message asks admission for. Anything not listed is an unknown kind, and denied. */
 export function admissionKindOf(type: string): string {
@@ -100,10 +102,17 @@ export function admissionKindOf(type: string): string {
     // C10: the messages waiting for the Mac, and a cloud chat's page (waking nothing).
     case 'mirror-queue':
     case 'workspace-page':
+    // What the host holds of the Mac's automations, and their state going back.
+    case 'automation-list':
+    // F17: what the host raised about the automations.
+    case 'automation-alerts':
+    case 'automation-alert':
+    case 'automation-state':
       return 'resume';
     case 'op':
     case 'mirror-part':
     case 'mirror-queue-set':
+    case 'automation-part':
     // F11: the owner Mac's heartbeat, and its word that it stopped.
     case 'lead-beat':
     case 'lead-stopped':
@@ -111,6 +120,12 @@ export function admissionKindOf(type: string): string {
     case 'lead-take':
     case 'lead-part':
     case 'lead-done':
+    // F17: the owner Mac's automations' beat, and its claim before each firing.
+    case 'automation-beat':
+    case 'automation-stopped':
+    case 'automation-claim':
+    // And a device's answer to an alert.
+    case 'automation-alert-act':
       return 'op';
     case 'op-status':
       return 'op-status';

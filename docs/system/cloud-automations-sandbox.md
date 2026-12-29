@@ -5,9 +5,9 @@ Where a command automation runs when it runs in the person's own cloud
 is involved: the machine runs the program, the same way the Mac does
 (`orchestrator/command-run.ts`), and hands back what it printed.
 
-**Off.** Nothing here runs, and `deploy` builds nothing for it, until the host's
-features list `AUTOMATIONS_FEATURE` (`cloud/automation/types.ts`). No release
-lists it yet.
+**Off.** Nothing here runs, and `deploy` builds nothing for it, until the host
+lists `AUTOMATIONS_FEATURE` ([one switch](cloud-automations-run.md#one-switch)).
+No release lists it yet.
 
 ## The machine
 
@@ -40,11 +40,13 @@ automation template (`<stack>-ws-tpl-…-auto`). It is not a workspace:
 
 ## A firing
 
-`AutomationSandboxes.run(bundle, env)` (`cloud/host/host-automation-run.ts`):
+`AutomationSandboxes.run(bundle, env)` (`cloud/host/host-automation-run.ts`),
+called by [the run path](cloud-automations-run.md):
 
 1. Refuse when the feature is off, the host is locked or not serving, the same
    automation is running, or a budget says no.
-2. Fork or reuse the Sprite, hold it awake, write the request to `/dev/shm`.
+2. Wait for one of four places, fork or reuse the Sprite (one left running is
+   stopped first), hold it awake, write the request to `/dev/shm`.
 3. Start `/app/dist/automation-run.js` as root, **detached**, its output in a
    memory folder of root's (`host/automation-exec.ts`), and look for it with
    short execs. The platform kills a command after 10 minutes at most and
@@ -103,19 +105,6 @@ Sprites and their template, deleted ones included.
   out (`workspaceCents`), and they are not in `max_running`, `max_machines` or
   the machine-hours.
 - A usage reading that cannot be trusted starts no automation.
-
-## For the slices that use it
-
-- **Keys and the proxy.** `RunOptions.prepare` is called once the Sprite runs
-  and before the exec, to pin it for the host link; what it returns is called
-  before the stop. In the machine, `SandboxSidecar` (`runInSandbox`,
-  `automationMain`) stands up beside the run and may add to its variables. The
-  Sprite also needs a link grant for its label; the workspaces' grant does not
-  cover it.
-- **Pause, delete, revoke.** `stop(id, reason)` and `destroy(id)`.
-- **Turning it on.** `shippedHostFeatures()` lists the feature, and
-  `parseFeatures` (`cloud/channel.ts`) must keep it: features are signed, so a
-  client that drops the field cannot verify the host.
 
 ## Checks
 

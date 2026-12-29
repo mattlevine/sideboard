@@ -57,6 +57,18 @@ export function expoPushMessage(input: {
 
 export type CloudPushMessage = Omit<ExpoPushMessage, 'data'> & { data: { cloud: string; kind: 'needs_you' | 'waiting' } };
 
+/** The whole of what a cloud push says, by kind. Every other kind reads as `needs_you`. */
+const CLOUD_SENTENCES: Partial<Record<CloudPushKind, string>> = {
+  waiting: 'Your cloud is waiting. Open Sideboard to resume',
+  alert: 'An automation has an alert',
+  stopped: 'An automation stopped running',
+  behind: 'An automation in your cloud is behind your Mac',
+  version: 'Your cloud is running a new version of an automation',
+  action: 'Your cloud has an action for you to check',
+  unanswered: 'An alert has no response',
+  missed: 'Your cloud missed an automation check',
+};
+
 /**
  * A push from the person's cloud host: a fixed title and sentence, and an
  * opaque id. No name, finding or count goes through Expo or Apple.
@@ -65,7 +77,7 @@ export function cloudPushMessage(input: { to: string; id: string; kind: CloudPus
   return {
     to: input.to,
     title: 'Sideboard',
-    body: input.kind === 'waiting' ? 'Your cloud is waiting. Open Sideboard to resume' : 'Your cloud needs you',
+    body: CLOUD_SENTENCES[input.kind] ?? 'Your cloud needs you',
     data: { cloud: input.id, kind: input.kind === 'waiting' ? 'waiting' : 'needs_you' },
     sound: 'default',
     priority: 'high',

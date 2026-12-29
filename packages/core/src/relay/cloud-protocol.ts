@@ -42,13 +42,25 @@ export type CloudHostRow = {
 export const RELAY_FEATURE_CLOUD_PUSH = 'cloud-push';
 
 /**
+ * `registered.features`: this relay also takes an automation's push kinds and
+ * `cloud_deadline` (relay/deadman.ts). A host sends neither to one without it.
+ */
+export const RELAY_FEATURE_CLOUD_ALERTS = 'cloud-alerts';
+
+/**
  * Why a cloud host wants its owner's phone: a notice of its own is in Needs
  * you (`needs_you`), an agent or a visitor asks for an answer (`ask`), or the
  * host restarted and waits in hold (`waiting`). `ask` reads the same on the
  * phone and has its own limit, so asks cannot use up the notices' share. The
  * relay writes the sentence; a host sends only the kind and an opaque id.
+ *
+ * The automations' kinds: a run had an alert, one stopped running, the cloud is
+ * behind the Mac's files or took new ones, the responder has an action to check
+ * or gave no response. `missed` is the relay's own (deadman.ts): no host sends it.
  */
-export type CloudPushKind = 'needs_you' | 'ask' | 'waiting';
+export type CloudPushKind = CloudHostPushKind | 'missed';
+export type CloudHostPushKind = 'needs_you' | 'ask' | 'waiting' | 'alert' | 'stopped' | 'behind' | 'version' | 'action' | 'unanswered';
+const HOST_PUSH_KINDS: readonly string[] = ['needs_you', 'ask', 'waiting', 'alert', 'stopped', 'behind', 'version', 'action', 'unanswered'] satisfies CloudHostPushKind[];
 
 /** A push id: random, so it says nothing about what it stands for. */
 export const CLOUD_PUSH_ID = /^[A-Za-z0-9_-]{22}$/;
@@ -82,7 +94,9 @@ export type CloudHostMessage =
   | { type: 'cloud_log_fetch' }
   | { type: 'cloud_log_append'; entries: unknown[] }
   | { type: 'cloud_ledger_put'; ledger: string }
-  | { type: 'cloud_push'; kind: CloudPushKind; id: string };
+  | { type: 'cloud_push'; kind: CloudHostPushKind; id: string }
+  /** When to expect this host's next check-in, from now; null: nothing to watch. */
+  | { type: 'cloud_deadline'; within: number | null };
 
 /** Client (Mac in its client role, or phone) → relay */
 export type CloudClientMessage =
@@ -232,7 +246,11 @@ export function parseCloudMessage(raw: string): CloudInboundMessage | 'invalid' 
     case 'cloud_push': {
       const id = str(parsed.id, 64);
       const kind = parsed.kind;
-      return CLOUD_PUSH_ID.test(id) && (kind === 'needs_you' || kind === 'ask' || kind === 'waiting') ? { type, kind, id } : 'invalid';
+      return CLOUD_PUSH_ID.test(id) && typeof kind === 'string' && HOST_PUSH_KINDS.includes(kind) ? { type, kind: kind as CloudHostPushKind, id } : 'invalid';
+    }
+    case 'cloud_deadline': {
+      const within = parsed.within;
+      return within === null || (typeof within === 'number' && Number.isFinite(within) && within > 0) ? { type, within } : 'invalid';
     }
     case 'cloud_push_register': {
       const deviceId = str(parsed.deviceId, 80);

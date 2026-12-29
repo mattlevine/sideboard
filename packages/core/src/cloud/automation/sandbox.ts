@@ -4,12 +4,14 @@
  * inside the machine, and which bundles may be laid out there.
  */
 import { posix } from 'node:path';
-import type { HostFeatures } from '../channel.js';
+import { stateFileProblem } from './state-file-rule.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from './types.js';
 
-/** Nothing of automations runs, and `deploy` builds nothing for them, unless the host's features list this. */
-export function automationsListed(features: HostFeatures | null | undefined): boolean {
-  return (features as Record<string, unknown> | null | undefined)?.[AUTOMATIONS_FEATURE] === true;
+export { stateFileProblem };
+
+/** Nothing of automations runs, and `deploy` builds nothing for them, unless the host lists this (host-options.ts). */
+export function automationsListed(lists: readonly string[] | null | undefined): boolean {
+  return lists?.includes(AUTOMATIONS_FEATURE) === true;
 }
 
 /** Per attempt, at most (the design's limit for a cloud automation). */
@@ -52,8 +54,14 @@ line=$({ printf '%s ' "$@"; if [ ! -t 0 ]; then head -c ${NOTIFICATION_BYTES}; f
 printf '%s\\n' "$line" >> "$f"
 `;
 
-/** What the host writes into the machine: the bundle, and the run's placeholders and CA variables. */
-export type SandboxRequest = { bundle: AutomationBundle; env: Record<string, string> };
+/** Where the machine's vendor proxy sends requests: the cloud host's router, over the stack's automation grant. */
+export type SandboxLink = { host: string; port: number; pin: string };
+
+/** Where root keeps the run's key and machine token, between the host's pin and the run that reads them once. */
+export const PIN_DIR = '/dev/shm/sideboard-automation-pin';
+
+/** What the host writes into the machine: the bundle, the run's placeholders and CA variables, and for keys the link. */
+export type SandboxRequest = { bundle: AutomationBundle; env: Record<string, string>; link?: SandboxLink };
 export type SandboxResponse = { ok: true; result: AutomationRunResult } | { ok: false; error: string };
 
 /** Folders the machine needs for itself: no home folder may be, or be under, one of these. */
@@ -69,33 +77,6 @@ export function checkHome(home: string): void {
 }
 
 const under = (home: string, path: string) => path.startsWith(`${home}/`);
-
-/**
- * A state file is data: what a run writes there goes back to the Mac, so none
- * may be anything that runs. The Mac refuses these when files are named; the
- * machine does not take its word.
- */
-const CODE_EXTENSIONS = new Set(
-  (
-    'app applescript awk bash bat bin c cc cjs class clj cmd command cpp csh cts dll dylib egg elf erl ex exe exs ' +
-    'fish go h jar java js jsx kt kts ksh lua m mjs mk mm mts nix node php pl plist pm ps1 psm1 pth py pyc pyd pyo pyw pyz r rb ' +
-    'rs scala scpt sed sh so swift tcl tool ts tsx vbs wasm whl workflow zip zsh'
-  ).split(' '),
-);
-const CODE_NAMES = new Set(
-  (
-    'makefile dockerfile rakefile gemfile justfile package.json .gitconfig .envrc .zshrc .zshenv .zprofile .zlogin .zlogout ' +
-    '.bashrc .bash_profile .bash_login .bash_logout .profile .kshrc .cshrc .tcshrc .login'
-  ).split(' '),
-);
-
-/** Why this cannot be a state file; null when it can hold data only. */
-export function stateFileProblem(path: string, bytes?: Buffer): string | null {
-  const name = posix.basename(path).toLowerCase();
-  if (CODE_EXTENSIONS.has(posix.extname(name).slice(1)) || CODE_NAMES.has(name)) return `A state file holds data only, not code: ${path}`;
-  if (bytes?.subarray(0, 2).toString() === '#!') return `A state file cannot be a script: ${path}`;
-  return null;
-}
 
 /**
  * Refused before anything is written: every file named by the grant, under the

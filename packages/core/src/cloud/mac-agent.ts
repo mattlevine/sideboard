@@ -7,6 +7,8 @@ import { NO_CLOUD_HOST } from './cloud-create.js';
 import { boardRows, processCloudRows, type BoardRow } from './mac-rows.js';
 import { markOnChat, readMacCopies, writeChatCloud } from './mac-chat-cloud.js';
 import { macMirror } from './mac-mirror-wiring.js';
+import { macCloudRuns } from './automation/mac-automations.js';
+import { macAutomations } from './automation/mac-wiring.js';
 export type { CloudMirrorChange, CloudMirrorView } from './mac-mirror-wiring.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
@@ -63,9 +65,11 @@ export class MacCloudAgent {
   /** §23: MCP servers are shared with the cloud by default. */
   readonly mcp = new MacMcpShare({ client: () => this.client, dir: () => this.dir, pushes: this.pushes, signIn: () => this.opts.openUrl && { openUrl: this.opts.openUrl, ...this.opts.mcpSignIn }, changed: () => this.changed() });
   readonly signIn = macSignIns(() => this.client, () => this.changed());
+  readonly automations = macAutomations(() => this.client, () => this.dir);
   /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
   readonly github = macGithubApp(() => this.client, () => this.opts.openUrl);
   readonly docs = macCloudDocs(() => this.client);
+  readonly cloudRuns = macCloudRuns({ client: () => this.client, dir: () => this.dir, changed: () => this.changed() }); // F17
 
   constructor(
     private readonly opts: {
@@ -103,7 +107,7 @@ export class MacCloudAgent {
       view: cloudApprovalView({ ownerBound: Boolean(state.ownerBound), execKey: state.execKey ?? null, hasOwnerSecret: Boolean(state.ownerSecret), relayKey: this.relayKey, mismatch: this.mismatch }),
       error: this.error,
       lock: this.lock,
-      ...openCloudCards(c),
+      ...this.cloudRuns.withAlerts(openCloudCards(c)),
       queued: this.mirror.queue.held(), lead: markOnChat(this.mirror.leadViews(), this.mirror.lead.stalled()), askToCopy: this.mirror.ask(), copyingNotice: this.mirror.notice(),
       mcpShare: this.mcp.view(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
@@ -197,7 +201,7 @@ export class MacCloudAgent {
         // The host restarted (an unset secret, a rotation, an upgrade): resume on our own.
         if (event.kind === 'host-online' && event.online) void this.reconnect();
         if (event.kind === 'forgotten') this.followForgotten();
-        if (event.kind === 'session-open') this.mirror.reset();
+        if (event.kind === 'session-open') this.mirror.reset(), this.cloudRuns.reset();
         this.changed();
       },
     });
@@ -222,7 +226,7 @@ export class MacCloudAgent {
   }
 
   private following: Promise<void> | null = null; // the relay forgot this device (a phone Lock): the Sprites half, once
-  private followForgotten = () => void (this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac).then((t) => void (t && ((this.error = t), this.changed()))).finally(() => (this.following = null)));
+  private followForgotten = () => void (this.automations.forgot(), this.cloudRuns.hostGone(), (this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac).then((t) => void (t && ((this.error = t), this.changed()))).finally(() => (this.following = null))));
 
   private rowsTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -302,7 +306,7 @@ export class MacCloudAgent {
 
   stop(): void {
     this.asks.stop();
-    this.mirror.stop();
+    this.mirror.stop(), this.cloudRuns.stop();
     this.pushes.stop();
     this.unwatchMcp?.();
     this.unwatchMcp = null;
@@ -481,7 +485,7 @@ export class MacCloudAgent {
     if (!this.client) throw new Error('No cloud host on this Mac.');
     const startedAt = Date.now();
     if (!this.client.isOpen()) await this.client.connect().catch(() => undefined);
-    const result = await lockCloud(this.client, { startedAt });
+    const result = await lockCloud(this.client, { startedAt }).finally(() => this.cloudRuns.hostGone());
     // This Mac ends the Sprites credentials itself (Fly login: root, Connectors, running workspaces), so its outcome
     // replaces the phone's "when your Mac next connects" line. A failure is kept for the next Lock to retry.
     this.lock = { ...result, text: lockResultText(result).filter((l) => l !== SPRITES_MAC_HALF_TEXT) };

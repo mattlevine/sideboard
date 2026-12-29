@@ -35,6 +35,7 @@ import {
   waitingCommandReports,
   type CommandAutomation,
   type CommandAutomationView,
+  withCloudRuns,
   type CommandDraft,
   type CommandProposalView,
   type CommandReport,
@@ -86,7 +87,7 @@ export async function confirmWithPerson(input: {
 }
 
 /** Agents can rename chats: one line, short, and the id beside it. */
-function chatName(chat: { id: string; title?: string | null }): string {
+export function chatName(chat: { id: string; title?: string | null }): string {
   const title = (chat.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   return title ? `${title} (chat ${chat.id.slice(0, 8)})` : `chat ${chat.id.slice(0, 8)}`;
 }
@@ -184,6 +185,7 @@ function view(row: CommandAutomation): CommandAutomationView {
     blocked: commandBlocked(row),
     chatGone: commandChatGone(row),
     waiting: { count: waiting.count, latest: waiting.latest ? shortened(waiting.latest, 16 * 1024) : null },
+    runs: withCloudRuns(row.runs, row.id),
   };
 }
 

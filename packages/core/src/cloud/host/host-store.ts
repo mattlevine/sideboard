@@ -102,7 +102,7 @@ export function vaultKeyId(key: Buffer): string {
 export const RESPONDER_KEYS_FILE = 'responder-keys.json';
 export const RESPONDER_LOG_FILE = 'responder-log.json';
 
-const SEALED_FILES = ['identity.key', 'relay.key', 'relay-pending.key', 'vault.json', 'mirror.key', RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE] as const;
+const SEALED_FILES = ['identity.key', 'relay.key', 'relay-pending.key', 'vault.json', 'mirror.key', 'automation.key', RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE] as const;
 
 export class CloudHostStore {
   private vaultKey: Buffer;
@@ -353,7 +353,16 @@ export class CloudHostStore {
    * destroys the only way to read the copy.
    */
   mirrorKey(): Buffer {
-    const file = this.path('mirror.key');
+    return this.dataKey('mirror.key');
+  }
+
+  /** The same for the automations and their keys (host/host-automation-store.ts). */
+  automationKey(): Buffer {
+    return this.dataKey('automation.key');
+  }
+
+  private dataKey(name: 'mirror.key' | 'automation.key'): Buffer {
+    const file = this.path(name);
     if (existsSync(file)) return Buffer.from(openJsonWithKey<{ key: string }>(readFileSync(file, 'utf8'), this.vaultKey).key, 'base64');
     const key = randomBytes(32);
     this.put(file, sealJsonWithKey({ key: key.toString('base64') }, this.vaultKey));
@@ -377,11 +386,11 @@ export class CloudHostStore {
     return this.closed;
   }
 
-  /** Lock my cloud: the vault, every credential this host holds, and its copy of the Mac's chats are deleted. */
+  /** Lock my cloud: the vault, every credential this host holds, and its copies of the Mac's chats and automations are deleted. */
   wipeSecrets(): void {
     if (!this.closed) {
-      for (const name of ['vault.json', 'relay.key', 'relay-pending.key', 'mirror.key', 'lead.json', RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE]) rmSync(this.path(name), { force: true });
-      rmSync(this.path('mirror'), { recursive: true, force: true });
+      for (const name of ['vault.json', 'relay.key', 'relay-pending.key', 'mirror.key', 'automation.key', 'lead.json', 'automation-claims.json', RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE]) rmSync(this.path(name), { force: true });
+      for (const dir of ['mirror', 'automations']) rmSync(this.path(dir), { recursive: true, force: true });
       this.vaultChanged();
     }
   }

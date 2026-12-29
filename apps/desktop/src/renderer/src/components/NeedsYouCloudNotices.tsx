@@ -25,10 +25,11 @@ export function NeedsYouCloudNotices({ notices }: { notices: readonly CloudNotic
             </div>
             <div className="settings-hint">
               From your cloud host.{isLimitNotice(n.askId) ? ' Settings → Cloud shows the limits, set in ~/.sideboard/cloud/stack.toml.' : ''}
+              {n.text ? ` ${n.text}` : ''}
             </div>
           </div>
           <div className="connector-request-actions">
-            <button type="button" onClick={() => dismissNotice(n.askId, notices)}>
+            <button type="button" onClick={() => dismissNotice(n, notices)}>
               Dismiss
             </button>
           </div>

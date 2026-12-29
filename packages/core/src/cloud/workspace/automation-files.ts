@@ -90,20 +90,22 @@ function readStateFile(grant: AutomationGrant, path: string, user: RunUser, room
     const bytes = readFileSync(fd);
     const problem = stateFileProblem(path, bytes);
     if (problem) throw new Error(problem);
-    return { path, role: 'state', mtimeMs: Math.max(0, stat.mtimeMs), bytes: bytes.toString('base64url') };
+    // Whole milliseconds, as the host's store takes them; the disk keeps finer.
+    return { path, role: 'state', mtimeMs: Math.max(0, Math.round(stat.mtimeMs)), bytes: bytes.toString('base64url') };
   } finally {
     closeSync(fd);
   }
 }
 
-/** The named state files as one set, or why there is none. A file the run removed is left out. */
+/** The named state files as one set, or why there is none: the set is kept whole or not at all. */
 export function collectState(grant: AutomationGrant, user: RunUser): { files: AutomationFile[] } | { problem: string } {
   const files: AutomationFile[] = [];
   let room = STATE_LIMIT_BYTES;
   try {
     for (const path of grant.stateFiles) {
       const file = readStateFile(grant, path, user, room);
-      if (!file) continue;
+      // Every one was there at the start.
+      if (!file) throw new Error(`the run removed ${path}`);
       room -= Buffer.byteLength(file.bytes, 'base64url');
       files.push(file);
     }

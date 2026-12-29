@@ -12,7 +12,6 @@ import type { SpritesApi } from '../sprites/sprites-api.js';
 const SHORT_EXEC_MS = 60_000;
 /** Past the machine's own limit, before the host gives up on it. */
 const GRACE_MS = 60_000;
-const POLL_FAILURES = 5;
 
 export const STARTED = 'SIDEBOARD-AUTOMATION-STARTED';
 export const RUNNING = 'SIDEBOARD-AUTOMATION-RUNNING';
@@ -55,11 +54,11 @@ export async function runDetached(api: SpritesApi, name: string, o: DetachedRun)
   const run = posix.basename(o.request, '.json');
   const root = { user: 'root', timeoutMs: SHORT_EXEC_MS };
   o.check();
-  const deadline = o.now() + o.limitMs + GRACE_MS;
+  const began = o.now();
+  const deadline = began + o.limitMs + GRACE_MS;
   const started = await api.exec(name, ['sh', '-c', START_SCRIPT, 'sideboard-automation', o.request, String(Math.ceil(o.limitMs / 1000))], root);
   if (started.exitCode !== 0 || !started.stdout.includes(STARTED)) throw new Error(`the run did not start: ${(started.stderr || started.stdout).slice(-200)}`);
   let wait = Math.min(1000, o.pollMs);
-  let failures = 0;
   for (;;) {
     await new Promise((r) => setTimeout(r, wait));
     wait = Math.min(wait * 2, o.pollMs);
@@ -67,16 +66,18 @@ export async function runDetached(api: SpritesApi, name: string, o: DetachedRun)
     let out: string;
     try {
       out = (await api.exec(name, ['sh', '-c', POLL_SCRIPT, 'sideboard-automation', run], root)).stdout;
-      failures = 0;
     } catch (err) {
-      // One lost answer does not lose a run that is still going.
-      if (++failures >= POLL_FAILURES || o.now() > deadline) throw err;
+      // Lost answers do not lose a run that is still going, or has a result waiting: asked again until the deadline.
+      if (o.now() > deadline) throw err;
       continue;
     }
     const done = new RegExp(`\\n${DONE} (\\d+)\\n$`).exec(out);
     if (done) {
-      // `timeout -s KILL`: the run was ended at its limit.
-      if (done[1] === '137') break;
+      // Killed: by `timeout -s KILL` at the limit, or before it by something else, which is memory as a rule.
+      if (done[1] === '137') {
+        if (o.now() - began < o.limitMs - 5_000) throw new Error('the run was killed before its time was up, likely out of memory');
+        break;
+      }
       return out;
     }
     if (out.trim() === GONE) throw new Error('the machine restarted during the run');

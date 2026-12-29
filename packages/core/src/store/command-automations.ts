@@ -142,6 +142,11 @@ export function listCommandAutomations(): CommandAutomation[] {
   }
 }
 
+/** Throws when the file cannot be read, so a caller never takes that for "all deleted". */
+export function listCommandAutomationsStrict(): CommandAutomation[] {
+  return readRows();
+}
+
 export function getCommandAutomation(id: string): CommandAutomation | null {
   const key = id.trim();
   if (!key) return null;
@@ -267,17 +272,24 @@ function editRunFields(
  * next run moves first, so a crash never runs the same occurrence again.
  */
 export function claimCommandRun(id: string, at: Date, dueAt: Date | null): CommandAutomation | null {
-  return editRunFields(id, (prev) => {
-    let nextRunAt: string | null = null;
-    if (prev.when.kind !== 'once') {
-      const from = dueAt && dueAt.getTime() > at.getTime() ? dueAt : at;
-      const next = computeNextRunAt(prev.when, from);
-      const clock = prev.when.kind === 'cron' || prev.when.kind === 'weekly';
-      const stored = prev.nextRunAt ? new Date(prev.nextRunAt).getTime() : 0;
-      nextRunAt = clock && stored > next.getTime() ? prev.nextRunAt : next.toISOString();
-    }
-    return { nextRunAt, pendingRun: { at: at.toISOString(), pid: process.pid, child: null } };
-  });
+  return editRunFields(id, (prev) => ({
+    nextRunAt: nextRunAfter(prev, at, dueAt),
+    pendingRun: { at: at.toISOString(), pid: process.pid, child: null },
+  }));
+}
+
+/** The cloud took this occurrence: move on to the next, with nothing run here. */
+export function skipCommandRun(id: string, at: Date, dueAt: Date | null): void {
+  editRunFields(id, (prev) => ({ nextRunAt: nextRunAfter(prev, at, dueAt) }));
+}
+
+function nextRunAfter(prev: CommandAutomation, at: Date, dueAt: Date | null): string | null {
+  if (prev.when.kind === 'once') return null;
+  const from = dueAt && dueAt.getTime() > at.getTime() ? dueAt : at;
+  const next = computeNextRunAt(prev.when, from);
+  const clock = prev.when.kind === 'cron' || prev.when.kind === 'weekly';
+  const stored = prev.nextRunAt ? new Date(prev.nextRunAt).getTime() : 0;
+  return clock && stored > next.getTime() ? prev.nextRunAt : next.toISOString();
 }
 
 export function noteCommandChild(id: string, child: CommandRunClaim['child']): void {

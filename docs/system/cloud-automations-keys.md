@@ -2,7 +2,7 @@
 
 An automation is a command that runs on a schedule. When it runs in a person's own cloud, the machine it runs on never holds its keys. It holds placeholders; the cloud host puts the real key into each request and lets through only the requests below. This builds on the GitHub placeholder injection in [self-hosted-cloud.md](self-hosted-cloud.md) §2.5.
 
-**Status:** the key path is built and tested in process against fake vendors. Nothing opens a run yet: the machine that runs an automation, the key store and the switch that turns automations on are separate work.
+**Status:** the key path is built and joined to the run ([cloud-automations-run.md](cloud-automations-run.md)), tested against fake vendors, and off.
 
 ## The path of a request
 
@@ -26,8 +26,8 @@ The host sends none of the sandbox's headers, and none of its path or query stri
 | Supabase `POST /v1/projects/{ref}/database/query` | A named project. `read_only: true`. The version's SQL text, exactly. No parameters, no disabled statement timeout |
 | Supabase `GET …/config/auth` | A named project. The answer is cut to the approved fields; a failed read passes no body |
 | Supabase `GET …/analytics/endpoints/logs` | A named project. The version's `sql`. Both ends of the window, with time zones, no wider than approved |
-| Vercel `POST /v2/observability/query` and `POST /metrics/v1` | The approved team. The version's metric, filter, grouping and row limit. The window no wider than approved, except as [below](#time-windows) |
-| Vercel lookups the CLI makes first | The team, a project by name or id, a metric's schema. Read only, and cut to the id and name for the team and project |
+| Vercel `POST /v2/observability/query` and `POST /metrics/v1` | The approved team, and any project it names approved. The version's metric, filter, grouping and row limit. The window no wider than approved, except as [below](#time-windows) |
+| Vercel lookups the CLI makes first | The team, an approved project by name or id, a metric's schema. Read only, and cut to the id and name for the team and project |
 | Vercel `GET /v2/user` | Answered by the host. No vendor request, so no email or billing details reach the run |
 | Anything else | Refused |
 
@@ -65,13 +65,12 @@ const { refused, queries: sent } = run.close();
 - `run.env` has a placeholder under each of the grant's key names, plus `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `NODE_EXTRA_CA_CERTS`. It goes **over** the grant's variables, so a certificate path written for the Mac does not survive.
 - The key names are `SUPABASE_ACCESS_TOKEN` and `VERCEL_TOKEN`. A grant with any other key, or with one of these as a plain variable, does not open: the host has no rules for it.
 - `machineId` is optional. Without it the first machine to present a placeholder keeps the run.
-- Set `automation: true` in the machine's `WorkspaceBoot`. Its row must have no repository. The egress proxy then carries the two vendor hosts to the host and does not reach GitHub at all.
-- The certificate files are written when the egress proxy starts, under `WORKSPACE_PATHS.vendorCaBundle` and `vendorCaExtra`. Start the command after they exist.
+- An automation's machine has no egress service: the runner starts the proxy for the run and writes the certificate files in its work folder ([the link](cloud-automations-run.md#the-machines-link-to-the-host)).
 - Placeholders stop working at `close()`, or after twice the grant's time limit plus 5 minutes. A time limit counts as 10 minutes at most, so never later than 25 minutes after the run opened.
 
 ## The switch
 
-No route answers and no run opens unless the host lists `AUTOMATIONS_FEATURE`: `host.features.automations === true`. No shipped host does. Whoever turns it on must also teach `parseFeatures` in `cloud/channel.ts` the field, and send it only to clients that parse it: the features are covered by the signed handshake, so a client that drops an unknown field rejects the host.
+No route answers and no run opens unless the host lists `AUTOMATIONS_FEATURE` ([one switch](cloud-automations-run.md#one-switch)).
 
 ## Placeholders
 

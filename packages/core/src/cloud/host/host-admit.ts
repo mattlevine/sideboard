@@ -3,6 +3,7 @@ import type { HostAuth } from '../channel.js';
 import { effectiveLogHash } from '../revocation-log.js';
 import { ledgerTailFrom, verifyLedgerEntry } from '../host-ledger.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { welcomeFeatures } from './host-automation-wiring.js';
 
 /**
  * Who may open a session (docs/system/self-hosted-cloud.md §2.3). The client's
@@ -38,7 +39,7 @@ export function admitClient(host: CloudHost, channel: string, row: HostSessionRo
     row.role = 'binding';
     row.client = auth.client;
     row.session.accept();
-    host.reply(channel, { type: 'welcome', role: 'binding', binding: host.binding, boot: host.boot });
+    host.reply(channel, { type: 'welcome', role: 'binding', binding: host.binding, boot: host.boot, ...welcomeFeatures(host) });
     return;
   }
   if (host.binding !== 'bound') return refuse(host, channel, auth, 'waiting for approval');
@@ -59,5 +60,6 @@ export function admitClient(host: CloudHost, channel: string, row: HostSessionRo
     // Only entries after the client's own checkpoint, and none if this host does not contain it (rolled back).
     ledgerTail: ledgerTailFrom(host.ledger, row.ledgerHead),
     auditHead: host.auditHead,
+    ...welcomeFeatures(host),
   });
 }

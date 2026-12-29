@@ -2368,6 +2368,49 @@ body.resizing-panels webview {
   background: var(--bg-elevated);
 }
 
+.automation-cloud-runs {
+  /* Clears the editor's sticky buttons, which pull up by the modal's padding. */
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.automation-cloud-runs .settings-error {
+  margin: 0;
+}
+
+.automation-responder {
+  margin-top: 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.automation-responder h4 {
+  margin: 8px 0 0;
+}
+
+.automation-responder-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.automation-responder-request {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* A select is a little shorter than the input beside it. */
+.automation-responder-request select {
+  flex: 1;
+}
+
 .automations-field-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);

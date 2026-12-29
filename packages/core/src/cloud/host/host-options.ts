@@ -24,8 +24,9 @@ export type CloudHostOptions = {
   /** R6 features; `null` plays a host from before R6 (tests). */
   features?: HostFeatures | null;
   /**
-   * What this host can run that `features` has no field for, e.g.
-   * `AUTOMATIONS_FEATURE` (cloud/automation/types.ts). Unset: none of it runs.
+   * What this host can run that `features` has no field for, by name; `welcome`
+   * says them. Unset: `shippedHostLists()`. `AUTOMATIONS_FEATURE` here is the one
+   * switch for cloud automations: claims, upload, sandbox, keys and `deploy`.
    */
   lists?: readonly string[];
   /** S3: how long an `mcp-write` call waits for a person (default 10 minutes; tests shorten it). */
@@ -39,11 +40,21 @@ export type CloudHostOptions = {
   pushTimes?: Partial<import('./host-push.js').PushTimes>;
   /** S4: where GitHub is and how long a merge waits (tests point at a fake). */
   github?: import('../github/proxy.js').GithubProxyOptions;
+  /** F17: what runs automations, instead of the Sprites path (host-automation-path.ts). Nothing without the switch. */
+  automations?: import('./host-automation-wiring.js').HostAutomations;
+  /**
+   * F17: a run ended, or never ran; the alerts' place. Called again until it
+   * returns without throwing, so a run it has seen may come twice.
+   */
+  onRunEnded?: (end: import('./host-automation-results.js').AutomationRunEnded) => void | Promise<void>;
 };
 
 /**
- * What a host of this release tells its clients it can do. Cloud automations
- * are off until this lists `AUTOMATIONS_FEATURE`: the host then runs them, and
- * `deploy` builds their template (docs/system/cloud-automations-sandbox.md).
+ * What a host of this release lists. Cloud automations are off until this holds
+ * `AUTOMATIONS_FEATURE` (docs/system/cloud-automations-sandbox.md).
  */
+export const shippedHostLists = (): readonly string[] => [];
+export const hostListsOf = (opts: Pick<CloudHostOptions, 'lists'>): readonly string[] => opts.lists ?? shippedHostLists();
+
+/** What a host of this release tells its clients it can do, in the signed handshake. */
 export const shippedHostFeatures = (): HostFeatures => ({ proto: 1, journal: 2, logKinds: [...KNOWN_LOG_KINDS], connector: true });
