@@ -93,10 +93,16 @@ try {
   rmSync(report, { force: true });
 }
 
+/** A failure's first line. A timeout's is only `Error: STACK_TRACE_ERROR`, so it is said in words. */
+const reason = (t) => {
+  const line = String(t.failureMessages?.[0] ?? '').split('\n')[0];
+  return line.includes('STACK_TRACE_ERROR') ? `timed out after ${Math.round(t.duration ?? 0)} ms` : line.slice(0, 300);
+};
+
 // A failure the tables cannot show (an untagged test, a file that did not load) is named here.
 for (const file of results.testResults ?? []) {
   if (file.status === 'failed' && !(file.assertionResults ?? []).some((t) => t.status === 'failed')) console.error(`FAILED FILE ${file.name.replace(`${ROOT}/`, '')}: ${String(file.message ?? '').slice(0, 300)}`);
-  for (const t of file.assertionResults ?? []) if (t.status === 'failed') console.error(`FAILED ${file.name.replace(`${ROOT}/`, '')} > ${t.fullName ?? t.title}: ${String(t.failureMessages?.[0] ?? '').split('\n')[0].slice(0, 300)}`);
+  for (const t of file.assertionResults ?? []) if (t.status === 'failed') console.error(`FAILED ${file.name.replace(`${ROOT}/`, '')} > ${t.fullName ?? t.title}: ${reason(t)}`);
 }
 
 const TAG_S1 = /\(checks? ([0-9][0-9 ,and]*?)(?:,\s*([^)]*))?\)/gi;

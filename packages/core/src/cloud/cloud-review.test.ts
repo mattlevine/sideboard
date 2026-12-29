@@ -274,7 +274,9 @@ describe('S1b review fixes', () => {
     expect(result.elapsedMs).toBeGreaterThanOrEqual(Date.now() - started - 50);
   });
 
-  it('pages the whole audit log on resume and reports a host edit (finding 8) (check 12)', async () => {
+  // Over 1,200 audit entries are over 1,200 file writes: half a second alone, past the default 5 s when the whole
+  // suite runs on a busy CI runner. A request that gets no answer still fails, by the client's own 10 s limit.
+  it('pages the whole audit log on resume and reports a host edit (finding 8) (check 12)', { timeout: 30_000 }, async () => {
     stack = await startCloudStack();
     const { mac } = await approveAsOwner(stack);
     for (let round = 0; round < 3; round++) {
