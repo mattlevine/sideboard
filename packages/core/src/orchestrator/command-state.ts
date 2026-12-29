@@ -111,3 +111,28 @@ export function restoreState(id: string): void {
 export function dropState(id: string): void {
   rmSync(commandStateDir(id), { recursive: true, force: true });
 }
+
+/**
+ * The owner Mac's side of state that also lives in the person's cloud
+ * (docs/system/cloud-automations-state.md). Nothing is set where no cloud is.
+ */
+export type CloudStateHooks = {
+  /** Before this Mac runs it: what the cloud saw is written here first. Never throws, and is bounded. */
+  beforeRun(id: string): Promise<void>;
+  /** A run that counted, its output delivered. */
+  counted(id: string): void;
+};
+
+let cloud: CloudStateHooks | null = null;
+
+export function setCloudStateHooks(next: CloudStateHooks | null): void {
+  cloud = next;
+}
+
+export const cloudStateHooks = (): CloudStateHooks | null => cloud;
+
+/** The run's output is with the person: its copy goes, and a counted run's state may go to the cloud. */
+export function dropReportedState(id: string, counted: boolean): void {
+  dropState(id);
+  if (counted) cloud?.counted(id);
+}

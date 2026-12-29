@@ -4,7 +4,7 @@
  * only: the relay sees none of it. A command goes in parts (`automation-part`),
  * the list is read with `automation-list`.
  */
-import type { SignedGrant, SignedSet } from './grant.js';
+import type { FileHash, SignedGrant, SignedSet } from './grant.js';
 import type { AutomationFile } from './types.js';
 
 export type AutomationCommand =
@@ -17,7 +17,27 @@ export type AutomationCommand =
   | { cmd: 'seen'; id: string; version: string }
   | { cmd: 'pause'; id: string; paused: boolean }
   /** `at`: when. No approval from before it is taken again. */
-  | { cmd: 'remove'; id: string; at: number };
+  | { cmd: 'remove'; id: string; at: number }
+  /** The state after a Mac run that counted, `ago` ms ago. A state the cloud saved since then is kept instead. */
+  | { cmd: 'state'; id: string; files: AutomationFile[]; ago: number }
+  /** The Mac has written the cloud's state number `seq` into its own folder. */
+  | { cmd: 'took'; id: string; seq: number };
+
+/**
+ * The state set the host holds, read by the owner Mac in parts
+ * (`automation-state`, docs/system/cloud-automations-state.md).
+ */
+export interface CloudStateSet {
+  /** Who saved it last. Only the cloud's is ever written to the Mac. */
+  from: 'mac' | 'cloud';
+  /** Rises with each set saved. */
+  seq: number;
+  /** The set the cloud started from: what the Mac sent, or last took. */
+  base: FileHash[];
+  /** `sourcesDigest` of the files of every cloud run since `base`. */
+  sources: string[];
+  files: AutomationFile[];
+}
 
 /** Sent as the Mac's version when a named file cannot be read. */
 export const UNREADABLE_VERSION = 'unreadable';
@@ -40,6 +60,8 @@ export interface HostAutomationRow {
   ready: boolean;
   /** Why not: what the host does not hold. */
   missing: string[];
+  /** The number of the state set the cloud saved and the Mac has not taken; null or absent: none. */
+  cloudState?: number | null;
 }
 
 /** The cloud runs something else than the Mac has: a set that never arrived, or one it could not take. */
