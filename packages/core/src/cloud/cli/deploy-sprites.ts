@@ -51,7 +51,7 @@ export type SpritesDeployDeps = {
   bundle(release: string): Promise<Buffer>;
   /** `fly wireguard list <org>`, for the `sprites-*` peer check. */
   wireguardList?(flyOrg: string): Promise<string>;
-} & Pick<AutomationDeployDeps, 'vercelVersion' | 'hostFeatures'>;
+} & Pick<AutomationDeployDeps, 'vercelVersion' | 'hostLists'>;
 
 const BUNDLE_PATH = '/tmp/sideboard-workspace.tgz';
 

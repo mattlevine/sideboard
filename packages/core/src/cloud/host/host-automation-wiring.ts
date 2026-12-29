@@ -3,8 +3,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { AUTOMATIONS_FEATURE, type AutomationGrant, type AutomationOccurrence, type AutomationRunResult } from '../automation/types.js';
 import { automationReplyType, type AutomationTimes } from '../automation/wire.js';
 import type { AppMessage } from '../channel.js';
+import { automationsListed } from '../automation/sandbox.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { hostListsOf } from './host-options.js';
 import { HostAutomationLead, type AutomationClaimsFile, type AutomationOutcome } from './host-automation-lead.js';
 
 /**
@@ -50,7 +52,7 @@ export function automationLeadOf(host: CloudHost): HostAutomationLead | null {
 
 /** What `welcome` says this host can do. An older app ignores it. */
 export function welcomeFeatures(host: CloudHost): { features?: string[] } {
-  return host.opts.automations ? { features: [AUTOMATIONS_FEATURE] } : {};
+  return !host.locked && automationsListed(hostListsOf(host.opts)) ? { features: [AUTOMATIONS_FEATURE] } : {};
 }
 
 export function tickAutomations(host: CloudHost, elapsed: number): void {

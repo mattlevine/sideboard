@@ -117,7 +117,7 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
         ...(o.github ? { github: o.github } : {}),
         ...(o.pushTimes ? { pushTimes: o.pushTimes } : {}),
         ...o.lead,
-        ...(o.automations ? { lists: ['automations'] } : {}),
+        ...(o.automations || o.lead?.automations ? { lists: ['automations'] } : {}),
         exit: () => {
           host.stop();
           o.onCrash?.();

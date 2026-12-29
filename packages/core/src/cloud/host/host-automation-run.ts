@@ -12,6 +12,7 @@ import { workspacePolicy } from '../sprites/egress.js';
 import { isStackLabel } from '../sprites/connectors.js';
 import { automationLabel, automationPrefix, automationSpriteName } from '../sprites/naming.js';
 import { isNotFound, type SpritesApi } from '../sprites/sprites-api.js';
+import { hostListsOf } from './host-options.js';
 import { runDetached } from './automation-exec.js';
 import type { CloudHost } from './cloud-host.js';
 import { AutomationBudget, AutomationStateFile, type AutomationBudgetOptions } from './pool-automation.js';
@@ -125,7 +126,7 @@ export class AutomationSandboxes {
   }
 
   private gate(id: string): void {
-    if (!automationsListed(this.host.features)) throw new AutomationRunRefused('off', 'this host does not run automations');
+    if (!automationsListed(hostListsOf(this.host.opts))) throw new AutomationRunRefused('off', 'this host does not run automations');
     if (this.host.locked) throw new AutomationRunRefused('locked', 'your cloud is locked');
     // Hold (§2.7) starts no machine until one of the person's devices has checked the host.
     if (this.host.hostState !== 'serving') throw new AutomationRunRefused('not-serving', 'your cloud host is not serving yet');
@@ -282,7 +283,7 @@ export class AutomationSandboxes {
 
   /** Every minute: a Sprite running with no run behind it is stopped (a host restart, a failed stop), and the budget is read. */
   async sweep(): Promise<void> {
-    if (!automationsListed(this.host.features) || Object.keys(this.file.state.sprites).length === 0) return;
+    if (!automationsListed(hostListsOf(this.host.opts)) || Object.keys(this.file.state.sprites).length === 0) return;
     // Asked again before each stop: a run may have started since the list, or during the last stop.
     const busy = (name: string) => [...this.running.values()].includes(name);
     for (const s of await this.automationSprites()) if (s.status === 'running' && !busy(s.name)) await this.stopSprite(s.name);
@@ -296,7 +297,7 @@ const runners = new WeakMap<CloudHost, AutomationSandboxes>();
 export const automationsOf = (host: CloudHost): AutomationSandboxes | null => runners.get(host) ?? null;
 
 export function startAutomations(host: CloudHost, opts: AutomationSandboxOptions): AutomationSandboxes | null {
-  if (!automationsListed(host.features)) return null;
+  if (!automationsListed(hostListsOf(host.opts))) return null;
   const runner = new AutomationSandboxes(host, opts);
   runners.set(host, runner);
   runner.start();

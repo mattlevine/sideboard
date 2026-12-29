@@ -102,7 +102,7 @@ export async function startAutomationEnv(opts: { listed?: boolean } = {}) {
   expect((await approveAsOwner(stack, [])).result.ok).toBe(true);
   await until(() => !stack.host.hold, 5000, 'attested');
   // Set after the clients connected: turning it on over the wire is the last slice's (the keys doc).
-  if (opts.listed !== false) Object.assign(stack.host.features!, { automations: true });
+  if (opts.listed !== false) Object.assign(stack.host.opts, { lists: ['automations'] });
   const keys = { ...KEYS };
   provideAutomationKeys(stack.host, { keys: { keyValue: (_id, name) => keys[name] }, upstream: vendors.upstream });
   const { port } = await stack.host.router.listen({ port: 0, host: '127.0.0.1' });

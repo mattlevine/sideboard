@@ -4,8 +4,9 @@
  * only a host that lists `automations` (`CloudHostOptions.lists`) answers: no host does yet.
  */
 import type { AppMessage } from '../channel.js';
-import { AUTOMATIONS_FEATURE } from '../automation/types.js';
+import { automationsListed } from '../automation/sandbox.js';
 import type { AutomationCommand } from '../automation/upload-wire.js';
+import { hostListsOf } from './host-options.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
 
@@ -23,7 +24,7 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
     pendings.delete(row);
     host.reply(channel, { type: 'error', op: message.type, message: reason });
   };
-  if (!host.opts.lists?.includes(AUTOMATIONS_FEATURE)) return fail('unknown operation');
+  if (!automationsListed(hostListsOf(host.opts))) return fail('unknown operation');
   if (row.client !== host.state.owner) {
     host.audit('op-refused', { op: message.type, client: row.client, reason: 'only the owner Mac sends automations' });
     return fail('only the owner Mac sends automations');

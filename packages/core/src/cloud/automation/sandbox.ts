@@ -4,12 +4,11 @@
  * inside the machine, and which bundles may be laid out there.
  */
 import { posix } from 'node:path';
-import type { HostFeatures } from '../channel.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from './types.js';
 
-/** Nothing of automations runs, and `deploy` builds nothing for them, unless the host's features list this. */
-export function automationsListed(features: HostFeatures | null | undefined): boolean {
-  return (features as Record<string, unknown> | null | undefined)?.[AUTOMATIONS_FEATURE] === true;
+/** Nothing of automations runs, and `deploy` builds nothing for them, unless the host lists this (host-options.ts). */
+export function automationsListed(lists: readonly string[] | null | undefined): boolean {
+  return lists?.includes(AUTOMATIONS_FEATURE) === true;
 }
 
 /** Per attempt, at most (the design's limit for a cloud automation). */

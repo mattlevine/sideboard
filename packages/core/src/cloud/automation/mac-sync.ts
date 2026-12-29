@@ -156,7 +156,7 @@ export class MacAutomationSync {
   private async run(): Promise<void> {
     const client = this.deps.client();
     if (!client?.role || client.hold || !client.hostKey) return;
-    if (this.supported === null) await this.ask(client);
+    if (this.supported === null) this.ask(client);
     if (!this.supported) return;
     if (setCloudRunsHost(client.hostKey)) this.deps.changed?.(); // the record file may have gone
     if (!this.manages()) return;
@@ -186,9 +186,8 @@ export class MacAutomationSync {
   }
 
   /** The host says whether it runs automations; until it does, nothing about them is sent or shown. */
-  private async ask(client: CloudClient): Promise<void> {
-    const reply = await client.request({ type: 'status' }, ['status']);
-    this.supported = Array.isArray(reply.features) && reply.features.includes(AUTOMATIONS_FEATURE);
+  private ask(client: CloudClient): void {
+    this.supported = client.hostLists.includes(AUTOMATIONS_FEATURE);
     if (setCloudRunsHost(this.supported ? client.hostKey : null)) this.deps.changed?.();
   }
 

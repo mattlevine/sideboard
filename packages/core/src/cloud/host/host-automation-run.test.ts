@@ -14,7 +14,6 @@ import { lockNow } from './host-effects.js';
 import { DONE, GONE, POLL_SCRIPT, RUNNING, START_SCRIPT, STARTED } from './automation-exec.js';
 import { AutomationRunRefused, parseResult, startAutomations, type AutomationSandboxes } from './host-automation-run.js';
 import { openCards } from './host-journal-ops.js';
-import { shippedHostFeatures } from './host-options.js';
 
 /**
  * A firing on the host (docs/system/cloud-automations-sandbox.md): the real
@@ -44,8 +43,8 @@ async function setup(opts: { features?: boolean; usage?: boolean; maxSpriteCents
   cleanup.push(() => stack.close());
   await approveAsOwner(stack);
   await until(() => stack.host.hostState === 'serving', 5000, 'host serving');
-  // The gate, as the last slice leaves it: set after the client's session, which signs the features it knows.
-  if (opts.features !== false) Object.assign(stack.host, { features: { ...shippedHostFeatures(), [AUTOMATIONS_FEATURE]: true } });
+  // The one switch, turned on as the last slice leaves it.
+  if (opts.features !== false) Object.assign(stack.host.opts, { lists: [AUTOMATIONS_FEATURE] });
 
   const server: FakeSpritesServer = await startFakeSprites();
   cleanup.push(() => server.close());
