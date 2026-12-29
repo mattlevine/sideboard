@@ -165,8 +165,7 @@ export class MacLead {
       .filter(([key]) => fence.workspaces[key]?.state !== 'kept')
       .map(([key, w]) => ({ key, epoch: w.epoch, path: w.path, roots: this.rootsOf(key) }));
     const signature = JSON.stringify(workspaces);
-    // Also when an entry has been lifted since: the same set as was sent still has to be on record.
-    if (signature === this.sentArm && workspaces.every((w) => fence.workspaces[w.key])) return;
+    if (signature === this.sentArm && workspaces.every((w) => fence.workspaces[w.key])) return; // unless one was lifted since
     this.sentArm = signature;
     this.watchdog?.send({ t: 'arm', workspaces });
     updateFence((file) => {
@@ -395,8 +394,7 @@ export class MacLead {
     for (const entry of Object.values(file.workspaces)) if (entry.state === 'armed') this.cutOff(entry.path, 'the watchdog that fences this Mac stopped');
     this.acked = new Map();
     this.unanswered.clear();
-    // The cloud may have taken one over, its answer still on the way: as after a restart, nothing
-    // starts there until the host says who leads. Held first, before the pause record goes.
+    // The cloud may have taken one: held, as after a restart, until the host says who leads.
     updateFence((f) => {
       for (const entry of Object.values(f.workspaces)) if (entry.state === 'armed') Object.assign(entry, { state: 'unconfirmed', roots: [] });
     }, dir);
