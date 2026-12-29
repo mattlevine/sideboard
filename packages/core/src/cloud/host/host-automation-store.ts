@@ -31,6 +31,7 @@ import type {
   AutomationRunResult,
 } from '../automation/types.js';
 import {
+  NEWER_SET,
   STALE_APPROVAL,
   UNREADABLE_VERSION,
   type AutomationCommand,
@@ -132,6 +133,25 @@ export class HostAutomationStore {
     return this.files.json<Record<string, string>>(`${dir}/keys`)?.[name] ?? null;
   }
 
+  /** The approval held, whether or not it can run now. */
+  grant(id: string): AutomationGrant | null {
+    return this.grantAt(this.dir(id))?.grant ?? null;
+  }
+
+  /** The run path's own records, encrypted beside the automations and gone with Lock. `null` deletes. */
+  note<T>(name: string): T | null {
+    return this.files.json<T>(name);
+  }
+
+  setNote(name: string, value: unknown): void {
+    if (value === null) this.files.remove(name);
+    else this.write(name, value);
+  }
+
+  noteNames(folder: string): string[] {
+    return this.files.list(folder).map((file) => `${folder}/${file}`);
+  }
+
   /** The state after a counted run in the cloud: all of the approved state files, as one set. */
   putState(id: string, files: AutomationFile[], sources: string[] = [UNKNOWN_SOURCES]): void {
     const dir = this.dir(id);
@@ -161,6 +181,20 @@ export class HostAutomationStore {
     return null;
   }
 
+  /** Why {@link keepRun} would not keep a counted run's state, or null. */
+  stateProblem(grant: AutomationGrant, state: AutomationFile[] | null): string | null {
+    if (!grant.stateFiles.length) return null;
+    // The machine could not keep them, and the run's output says why.
+    if (!state) return 'the run’s output says why';
+    try {
+      checkFiles(grant, state, 'state');
+    } catch (err) {
+      if (err instanceof AutomationRefusal) return err.message;
+      throw err;
+    }
+    return null;
+  }
+
   /** The set as the owner Mac reads it, or null. No keys. */
   stateSet(id: string): CloudStateSet | null {
     const held = this.stateAt(this.dir(id));
@@ -178,6 +212,11 @@ export class HostAutomationStore {
       const row = this.rowAt(`a/${name}`);
       return row ? [row] : [];
     });
+  }
+
+  /** The newest time taken for any approval, set or stop, removed automations included. The Mac signs past it. */
+  newest(): number {
+    return Math.max(0, ...Object.values(this.floors()).flatMap((floor) => [floor.approvedAt, floor.setAt]));
   }
 
   /** One command from the owner Mac; the automation's row after it, or null when it is gone. */
@@ -278,7 +317,7 @@ export class HostAutomationStore {
       throw new AutomationRefusal('this set of files is not signed by the owner Mac for this approval');
     }
     if (signed.at <= (this.floor(grant.id)?.setAt ?? 0)) {
-      throw new AutomationRefusal('your cloud host already has a newer set of these files');
+      throw new AutomationRefusal(NEWER_SET);
     }
     return { set: { version, files: sources }, setAt: signed.at };
   }

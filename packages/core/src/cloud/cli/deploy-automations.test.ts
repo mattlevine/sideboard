@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
-import { shippedHostFeatures } from '../host/host-options.js';
 import { hostAccessDescription, hostBundleImage, memoryBirthRecord, orgSession, SpritesHostFly } from '../sprites/host-fly.js';
 import { HOST_ENV_PATH } from '../sprites/host-sprite.js';
 import { automationLabel, automationTemplateName } from '../sprites/naming.js';
@@ -74,7 +73,7 @@ describe('deploy and cloud automations', () => {
   });
 
   it('once listed: a template with its own label, a token of its own and the budget, which the host reads', async () => {
-    const d = await deployed({ hostFeatures: () => ({ ...shippedHostFeatures(), [AUTOMATIONS_FEATURE]: true }), vercelVersion: async () => '59.10.0' });
+    const d = await deployed({ hostLists: () => [AUTOMATIONS_FEATURE], vercelVersion: async () => '59.10.0' });
     const template = automationTemplateName('sbsp', '0.9.1');
     expect(d.setups).toEqual([template]);
     const sprite = d.server.fake.get(template);
@@ -89,7 +88,7 @@ describe('deploy and cloud automations', () => {
   });
 
   it('deploys the workspaces anyway when the automation template fails, and says so', async () => {
-    const d = await deployed({ hostFeatures: () => ({ ...shippedHostFeatures(), [AUTOMATIONS_FEATURE]: true }), vercelVersion: async () => '59.10.0' }, true);
+    const d = await deployed({ hostLists: () => [AUTOMATIONS_FEATURE], vercelVersion: async () => '59.10.0' }, true);
     expect(d.out.join('\n')).toContain('Cloud automations were not set up, so they will not run until another deploy succeeds: the automation template setup failed: installing the Vercel CLI failed');
     const secrets = d.env().secrets;
     expect(secrets.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN).toBeTruthy();

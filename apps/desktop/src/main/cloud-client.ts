@@ -37,7 +37,9 @@ function leadBeforeQuit(reason: 'quit' | 'restart'): Promise<void> | null {
   const sent = unsent
     ? Promise.race([cloudRuns.flush().catch(() => undefined), new Promise((done) => setTimeout(done, AUTOMATION_QUIT_MS))])
     : null;
-  return Promise.all([fencing ? lead!.quit(reason) : null, automations?.quit(reason), sent]).then(() => undefined);
+  // A pending stop goes first: told this Mac has stopped, the host could fire what was just deleted.
+  const stopped = Promise.resolve(sent).then(() => automations?.quit(reason));
+  return Promise.all([fencing ? lead!.quit(reason) : null, stopped]).then(() => undefined);
 }
 
 /** F11: the person typed a message here, which on a Mac cut off from its cloud means keep working here. */

@@ -10,7 +10,6 @@ import { START_SCRIPT } from '../host/automation-exec.js';
 import { lockNow } from '../host/host-effects.js';
 import { AutomationRunRefused, startAutomations, type AutomationSandboxes } from '../host/host-automation-run.js';
 import { openCards } from '../host/host-journal-ops.js';
-import { shippedHostFeatures } from '../host/host-options.js';
 import { automationTemplateScript, MODEL_CLIS } from '../sprites/automation-template.js';
 import { workspacePolicy } from '../sprites/egress.js';
 import { automationLabel, automationSpriteName, workspaceSpriteName } from '../sprites/naming.js';
@@ -221,7 +220,7 @@ describe.skipIf(!RUN)('a cloud automation in a Linux machine', () => {
     await approveAsOwner(stack);
     await until(() => stack.host.hostState === 'serving', 5000, 'host serving');
     // The gate, as the slice that turns automations on leaves it.
-    Object.assign(stack.host, { features: { ...shippedHostFeatures(), [AUTOMATIONS_FEATURE]: true } });
+    Object.assign(stack.host.opts, { lists: [AUTOMATIONS_FEATURE] });
     server = await startFakeSprites();
     const admin = new SpritesHttp(server.fake.orgToken(), server.url);
     await ensureTemplate(admin, { stack: STACK, release: '1', policy: workspacePolicy() });

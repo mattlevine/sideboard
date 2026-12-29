@@ -167,7 +167,7 @@ function describeLimits(limits: AutomationLimits): string[] {
           `Supabase: projects ${supabase.projects.join(', ')}; read-only SQL and logs over at most ${supabase.maxWindowMinutes} minutes; setting fields ${supabase.settingFields.join(', ') || 'none'}`,
         ]
       : []),
-    ...(vercel ? [`Vercel: team ${vercel.teamId}; metrics over at most ${vercel.maxWindowMinutes} minutes`] : []),
+    ...(vercel ? [`Vercel: team ${vercel.teamId}; projects ${vercel.projects.join(', ')}; metrics over at most ${vercel.maxWindowMinutes} minutes. A platform query over the whole team still covers every project in it.`] : []),
     `At most ${limits.maxRequestsPerRun} requests in a run`,
   ];
 }
@@ -261,10 +261,13 @@ export function commitCloudRuns(
     throw new Error('The automation changed while you were reading. Nothing was approved.');
   }
   const previous = cloudRunsRecord(grant.id);
-  const approval = signGrant(signing.device, { grant, host: signing.host, at: signing.now ?? Date.now() });
+  // Later than the approval before it too, stopped or not: the host may never have had that one.
+  const at = Math.max(signing.now ?? Date.now(), (previous?.signedAt ?? 0) + 1);
+  const approval = signGrant(signing.device, { grant, host: signing.host, at });
   putCloudRunsRecord({
     id: grant.id,
     approval,
+    signedAt: at,
     seal: sealCloudApproval(approval.sig),
     keyExpiry: prepared.keyExpiry,
     removed: false,

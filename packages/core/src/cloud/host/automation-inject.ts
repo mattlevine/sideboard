@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import http, { type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import https from 'node:https';
-import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationGrant, type AutomationQuery } from '../automation/types.js';
+import { automationsListed } from '../automation/sandbox.js';
+import { type AutomationBundle, type AutomationGrant, type AutomationQuery } from '../automation/types.js';
 import { readBody, Refused } from '../github/http.js';
 import { hostName, PLACEHOLDER_PREFIX, ROUTES, WORKSPACE_PATHS } from '../workspace/wire.js';
 import { vendorTrustEnv } from '../workspace/automation-intercept.js';
+import { hostListsOf } from './host-options.js';
 import { AUTOMATION_KEY_NAMES, VENDORS, vendorOfKey, type AutomationVendor } from './automation-rules.js';
 import type { Upstream, Verdict } from './automation-verdict.js';
 import type { CloudHost } from './cloud-host.js';
@@ -72,7 +74,7 @@ const pinKey = (q: AutomationQuery) => JSON.stringify([q.kind, q.project, q.text
 
 /** The host says it runs automations; until it does, no route here answers. */
 export function hostListsAutomations(host: CloudHost): boolean {
-  return (host.features as Record<string, unknown> | null)?.[AUTOMATIONS_FEATURE] === true;
+  return automationsListed(hostListsOf(host.opts));
 }
 
 class AutomationRuns {

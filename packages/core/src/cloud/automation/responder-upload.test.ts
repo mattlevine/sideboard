@@ -166,6 +166,18 @@ describe('F17: the responder, from the Mac to the cloud host', { timeout: 60_000
     expect(responderKeys(stack.host.store, env.id).FIREWALL).toEqual({ secret: secrets.FIREWALL });
   });
 
+  it('leaves alone a responder another copy of Sideboard on this Mac approved', async () => {
+    const { env, draft } = await setup();
+    await approve(env, draft);
+    const mine = process.env.SIDEBOARD_APP_DATA;
+    process.env.SIDEBOARD_APP_DATA = `${mine}-another`;
+    env.sent.length = 0;
+    await env.automations.pass();
+    process.env.SIDEBOARD_APP_DATA = mine;
+    expect(env.commands()).toEqual([]);
+    expect(responderRows(stack.host)).toHaveLength(1);
+  });
+
   it('takes a new or changed vendor id only with the key typed beside it', async () => {
     const { env, draft, secrets } = await setup();
     await approve(env, draft);

@@ -41,7 +41,7 @@ export function grant(over: Partial<AutomationGrant> = {}): AutomationGrant {
     stateFiles: [],
     limits: {
       supabase: { projects: [PROJECT], settingFields: ['site_url', 'disable_signup'], maxWindowMinutes: 60 },
-      vercel: { teamId: TEAM, maxWindowMinutes: 120 },
+      vercel: { teamId: TEAM, projects: ['prj_1'], maxWindowMinutes: 120 },
       maxRequestsPerRun: 20,
     },
     safeToRunTwice: true,
@@ -56,7 +56,7 @@ export type Seen = { vendor: 'supabase' | 'vercel'; method: string; url: string;
 type Answer = { status?: number; body: unknown; headers?: Record<string, string> };
 
 /** Both vendors on one server: what arrives is kept, and `answers` overrides by path. */
-async function fakeVendors() {
+export async function fakeVendors() {
   const seen: Seen[] = [];
   const answers = new Map<string, Answer>();
   /** Paths that are never answered. */
@@ -102,7 +102,7 @@ export async function startAutomationEnv(opts: { listed?: boolean } = {}) {
   expect((await approveAsOwner(stack, [])).result.ok).toBe(true);
   await until(() => !stack.host.hold, 5000, 'attested');
   // Set after the clients connected: turning it on over the wire is the last slice's (the keys doc).
-  if (opts.listed !== false) Object.assign(stack.host.features!, { automations: true });
+  if (opts.listed !== false) Object.assign(stack.host.opts, { lists: ['automations'] });
   const keys = { ...KEYS };
   provideAutomationKeys(stack.host, { keys: { keyValue: (_id, name) => keys[name] }, upstream: vendors.upstream });
   const { port } = await stack.host.router.listen({ port: 0, host: '127.0.0.1' });

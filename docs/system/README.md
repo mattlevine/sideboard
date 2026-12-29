@@ -14,9 +14,10 @@ Canonical instructions for agents working **on this repository** (not for Sidebo
 | [deploy.md](deploy.md) | Marketing site + relay on Fly |
 | [dependency-security.md](dependency-security.md) | Vulnerable dependencies: what was updated, what was left and why, and how to scan the lockfile and images |
 | [self-hosted-cloud.md](self-hosted-cloud.md) | Self-hosted cloud workspaces (cloud host + workspace machines on Fly), approved 2026-12-14: threat model, decisions, slices with security checklists. §21 (proposed 2026-12-15): workspaces on Fly Sprites, with phase 0 evidence. §25–§26 (2026-12-24, design only): one workspace and chat, mirrored between the Mac and the cloud; the cloud leads only while the Mac is offline |
-| [cloud-automations-grant.md](cloud-automations-grant.md) | Cloud runs of a command automation: the approval, what is sent, the host's copy. No host runs them yet |
-| [cloud-automations-responder-setup.md](cloud-automations-responder-setup.md) | Cloud automations: how the person sets up and approves the responder on the Mac, and how its config and keys reach the host. Not turned on |
-| [cloud-automations-keys.md](cloud-automations-keys.md) | Cloud automations: the machine holds placeholders, what the host lets through to each vendor, what counts as refused, and the calls for code that runs one. Not turned on |
+| [cloud-automations-grant.md](cloud-automations-grant.md) | Cloud runs of a command automation: the approval, what is sent, the host's copy |
+| [cloud-automations-run.md](cloud-automations-run.md) | Cloud automations: how a claim becomes a run and a record, the one switch, the machine's link to the host, stopping, versions, and `onRunEnded`. Off |
+| [cloud-automations-responder-setup.md](cloud-automations-responder-setup.md) | Cloud automations: how the person sets up and approves the responder on the Mac, and how its config and keys reach the host. Off |
+| [cloud-automations-keys.md](cloud-automations-keys.md) | Cloud automations: the machine holds placeholders, what the host lets through to each vendor, what counts as refused, and the calls for code that runs one. Off |
 | [cloud-push.md](cloud-push.md) | Phone pushes from the cloud host: what is sent, how a phone is bound to the host, delivery, hold, old and new versions |
 | [cloud-automations-claims.md](cloud-automations-claims.md) | Cloud automations: whether the Mac or the cloud fires each occurrence, claims, takeover times, the run limit, and what happens when the two cannot talk |
 | [cloud-security-review.md](cloud-security-review.md) | Local S5 cloud review, accepted risks, Docker evidence, scans and remaining live checks |

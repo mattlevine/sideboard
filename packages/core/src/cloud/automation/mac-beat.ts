@@ -131,6 +131,8 @@ export class MacAutomationBeat implements ScheduleGate {
 
   /** Before firing. Waits `claimWaitMs` at most, a fresh answer after a launch or a wake included. */
   async claim(id: string, { manual }: { manual: boolean }): Promise<GateAnswer> {
+    // Run now is the person at this Mac: a sleep notice with no resume after it does not hold that back.
+    if (manual && this.asleep) void this.wake();
     const epoch = this.noticeSleep();
     const safe = this.grant(id)?.safeToRunTwice === true;
     const began = this.now();

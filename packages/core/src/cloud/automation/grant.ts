@@ -25,6 +25,7 @@ export const WINDOW_MINUTES_MAX = 7 * 24 * 60;
 export const CLOUD_KEY_FOR = { supabase: 'SUPABASE_ACCESS_TOKEN', vercel: 'VERCEL_TOKEN' } as const;
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const VERCEL_PROJECT = /^prj_[A-Za-z0-9]{1,64}$/;
 const FIELD = /^[A-Za-z0-9_.]{1,100}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 export const AUTOMATION_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -72,7 +73,9 @@ export function checkLimits(raw: AutomationLimits, keyNames: readonly string[]):
   if (raw.vercel) {
     const teamId = String(raw.vercel.teamId ?? '').trim();
     if (!NAME.test(teamId)) throw new Error('Name the Vercel team id');
-    out.vercel = { teamId, maxWindowMinutes: count(raw.vercel.maxWindowMinutes, WINDOW_MINUTES_MAX, 'The Vercel time window') };
+    const projects = names(raw.vercel.projects ?? [], VERCEL_PROJECT, 50, 'Vercel project ids');
+    if (!projects.length) throw new Error('Name the Vercel project ids (prj_…)');
+    out.vercel = { teamId, projects, maxWindowMinutes: count(raw.vercel.maxWindowMinutes, WINDOW_MINUTES_MAX, 'The Vercel time window') };
   }
   for (const [vendor, key] of Object.entries(CLOUD_KEY_FOR) as Array<['supabase' | 'vercel', string]>) {
     const listed = keyNames.includes(key);

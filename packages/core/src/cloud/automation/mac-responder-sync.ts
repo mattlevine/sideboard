@@ -47,10 +47,14 @@ export class MacResponderSync {
     return readResponderRecords().some((record) => record.removed);
   }
 
-  /** `held`: the host has the automation, so it can take its responder. */
-  async run(client: CloudClient, held: (id: string) => boolean): Promise<void> {
+  /**
+   * `held`: the host has the automation, so it can take its responder.
+   * `manages`: this copy of Sideboard approved the cloud runs, so a responder
+   * it has no record of is its to turn off. Another copy leaves those alone.
+   */
+  async run(client: CloudClient, held: (id: string) => boolean, manages: boolean): Promise<void> {
     const records = new Map(readResponderRecords().map((record) => [record.id, record]));
-    for (const id of new Set([...records.keys(), ...this.rows.keys()])) {
+    for (const id of new Set([...records.keys(), ...(manages ? this.rows.keys() : [])])) {
       const before = this.problems.get(id);
       try {
         await this.one(client, id, records.get(id) ?? null, held);

@@ -12,7 +12,8 @@ import { parseResponderConfig, SLOT, type ResponderHostAction, type ResponderHos
 import { ACTION_MAX_BYTES, buildRequest, dig, fillText, LOOKUP_MAX_BYTES, sendRequest, type ResponderSend, type Slots } from '../automation/responder-request.js';
 import type { ResponderActionRecord, ResponderTools, ResponderValueType } from '../automation/responder-types.js';
 import { appearsIn, protectedReason, sameValue, valueTypeReason, type ResponderGuard } from '../automation/responder-values.js';
-import { AUTOMATIONS_FEATURE } from '../automation/types.js';
+import { automationsListed } from '../automation/sandbox.js';
+import { hostListsOf } from './host-options.js';
 import type { HostState } from './host-admission.js';
 import {
   allResponderKeys,
@@ -68,7 +69,7 @@ const NOT_RUNNING = 'the responder is not running on this host';
 const UNKNOWN_OUTCOME = 'sent; the outcome is not known';
 
 /** Listed by the host, and serving: not held, locked, draining or stopped. */
-export const responderOn = (host: ResponderHost): boolean => host.opts.lists?.includes(AUTOMATIONS_FEATURE) === true && host.hostState === 'serving';
+export const responderOn = (host: ResponderHost): boolean => automationsListed(hostListsOf(host.opts)) && host.hostState === 'serving';
 
 const newRecordId = (): string => `ra${randomBytes(12).toString('hex')}`;
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}…` : text);

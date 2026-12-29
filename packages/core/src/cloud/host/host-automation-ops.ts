@@ -4,11 +4,15 @@
  * only a host that lists `automations` (`CloudHostOptions.lists`) answers: no host does yet.
  */
 import type { AppMessage } from '../channel.js';
-import { AUTOMATIONS_FEATURE } from '../automation/types.js';
+import { automationsListed } from '../automation/sandbox.js';
+import { grantHash } from '../automation/grant.js';
+import type { AutomationGrant } from '../automation/types.js';
 import { MIRROR_PART_CHARS } from '../mirror-wire.js';
-import type { AutomationCommand } from '../automation/upload-wire.js';
+import type { AutomationCommand, HostAutomationRow } from '../automation/upload-wire.js';
 import { isResponderCommand } from '../automation/responder-setup.js';
+import { hostListsOf } from './host-options.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { automationsOf } from './host-automation-run.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
 import { applyResponderCommand, removeResponder, responderRows } from './host-responder-setup.js';
 
@@ -25,12 +29,22 @@ export const isCloudRunsOp = (type: string): boolean =>
 /** A state set being read, cut once so its parts belong together. */
 const reading = new WeakMap<HostSessionRow, { id: string; text: string }>();
 
+/** A pause, a delete and a changed approval reach a run that is going, and a delete its machine. */
+function stopForCommand(host: CloudHost, command: AutomationCommand, before: AutomationGrant | null, row: HostAutomationRow | null): void {
+  const runner = automationsOf(host);
+  if (!runner) return;
+  const failed = (err: unknown) => host.say(`automation stop failed: ${err instanceof Error ? err.name : 'error'}`);
+  if (command.cmd === 'remove') void runner.destroy(String(command.id)).catch(failed);
+  else if (command.cmd === 'pause' && command.paused === true) void runner.stop(String(command.id), 'paused').catch(failed);
+  else if (command.cmd === 'put' && row && (row.paused || (before && grantHash(before) !== row.grantHash))) void runner.stop(row.id, row.paused ? 'paused' : 'its approval changed').catch(failed);
+}
+
 export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
   const fail = (reason: string) => {
     pendings.delete(row);
     host.reply(channel, { type: 'error', op: message.type, message: reason });
   };
-  if (!host.opts.lists?.includes(AUTOMATIONS_FEATURE)) return fail('unknown operation');
+  if (!automationsListed(hostListsOf(host.opts))) return fail('unknown operation');
   if (row.client !== host.state.owner) {
     host.audit('op-refused', { op: message.type, client: row.client, reason: 'only the owner Mac sends automations' });
     return fail('only the owner Mac sends automations');
@@ -43,7 +57,8 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   };
   if (message.type === 'automation-list') {
     try {
-      host.reply(channel, { type: 'automation-rows', rows: automationStore(host).rows(), responders: responderRows(host) });
+      const store = automationStore(host);
+      host.reply(channel, { type: 'automation-rows', rows: store.rows(), newest: store.newest(), responders: responderRows(host) });
     } catch (err) {
       broke(err);
     }
@@ -83,9 +98,16 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   pendings.delete(row);
   try {
     const command = JSON.parse(pending.parts.join('')) as AutomationCommand;
-    const result = isResponderCommand(command) ? applyResponderCommand(host, command) : automationStore(host).apply(command);
-    // A removed automation takes its responder with it.
-    if (command.cmd === 'remove') removeResponder(host, String(command.id), command.at);
+    const before = command.cmd === 'put' ? automationStore(host).grant(String(command.approval?.grant?.id)) : null;
+    let result;
+    if (isResponderCommand(command)) result = applyResponderCommand(host, command);
+    else {
+      const row = automationStore(host).apply(command);
+      stopForCommand(host, command, before, row);
+      // A removed automation takes its responder with it.
+      if (command.cmd === 'remove') removeResponder(host, String(command.id), command.at);
+      result = row;
+    }
     host.reply(channel, { type: 'automation-ok', id, part, result });
   } catch (err) {
     broke(err);

@@ -4,6 +4,7 @@
  * tables, counting who fired each occurrence.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteCommandAutomation } from '../../orchestrator/command-runner.js';
 import { setCommandEnabled } from '../../store/command-automations.js';
 import { AutomationWorld, MIN, SLOT, type Side } from '../testing/automation-world.js';
 
@@ -356,6 +357,17 @@ describe('the claim', { timeout: 60_000 }, () => {
     // The claim is closed, so the cloud does not fire it in the Mac's place.
     await w.until(2, 3 * MIN);
     expect(w.fired(2, 2)).toEqual([[]]);
+  });
+
+  it('closes the claim of one deleted while its claim waited, so the host hears of it', async () => {
+    const w = start({ safeToRunTwice: false });
+    await w.until(1, MIN);
+    w.claimDelayMs = 5000;
+    await w.until(2, 2000);
+    deleteCommandAutomation(w.id);
+    await w.until(2, 30_000);
+    expect(w.fired(2, 2)).toEqual([[]]);
+    expect(w.outcomes.at(-1)).toMatchObject({ by: 'mac', outcome: 'failed' });
   });
 
   it('leaves a clock schedule with no time zone to the Mac, which fires it as before', async () => {
