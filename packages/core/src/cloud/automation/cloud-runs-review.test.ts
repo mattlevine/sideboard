@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { deleteCommandAutomation } from '../../orchestrator/command-runner.js';
 import { setCommandEnabled } from '../../store/command-automations.js';
+import { setCommandSealProblem } from '../../store/command-definition.js';
 import { cloudRunsPath } from '../../store/schedule-cloud.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { sendInParts } from '../client/mirror-client.js';
@@ -61,6 +62,80 @@ describe('F17: old approvals, lost records and stops', { timeout: 60_000 }, () =
     expect(cmds(env).filter((c) => c === 'put')).toHaveLength(1);
     expect(Object.keys(held()).sort()).toEqual(['check.py', 'helper.py', 'seen.json']);
     expect(env.automations.view(env.id)?.status).toContain('Approve its cloud runs again');
+
+    // What is edited after the restore is still told to the host.
+    env.write('helper.py', 'VALUE = 2\n');
+    await env.automations.pass();
+    expect(row().macVersion).not.toBe(row().version);
+    expect(env.automations.view(env.id)).toMatchObject({ state: 'behind' });
+  });
+
+  it('takes a narrower approval and a new one after a stop once a clock that ran ahead is put right', async () => {
+    const { env } = await setup();
+    env.write('extra.py', 'EXTRA = 1\n');
+    env.clock.skew += 30 * 86_400_000;
+    await env.approve({ ...env.cloudDraft, sourceFiles: ['check.py', 'helper.py', 'extra.py'] });
+    const wider = readFileSync(cloudRunsPath(), 'utf8');
+    env.write('helper.py', 'VALUE = 2\n');
+    await env.automations.pass();
+
+    env.clock.skew = 0;
+    await env.approve();
+    // The edit seen while the clock was ahead goes 10 seconds on, not a month on.
+    env.clock.skew += 11_000;
+    await env.automations.pass();
+    expect(held()).toEqual({ 'check.py': expect.any(String), 'helper.py': 'VALUE = 2\n', 'seen.json': expect.any(String) });
+    expect(row().ready).toBe(true);
+
+    const narrow = readFileSync(cloudRunsPath(), 'utf8');
+    writeFileSync(cloudRunsPath(), wider);
+    await env.automations.pass();
+    expect(Object.keys(held())).not.toContain('extra.py');
+
+    writeFileSync(cloudRunsPath(), narrow);
+    env.automations.stopRuns(env.id);
+    await env.automations.pass();
+    expect(store().rows()).toEqual([]);
+    await env.approve();
+    expect(row().ready).toBe(true);
+  });
+
+  it('does not send a set again that the host calls old', async () => {
+    const { env } = await setup();
+    await env.approve();
+    env.write('helper.py', 'VALUE = 2\n');
+    await env.automations.pass();
+    // A later set the host takes after this Mac last heard from it.
+    const path = join(stack.host.store.dir, 'automation-floor.json');
+    const floors = JSON.parse(readFileSync(path, 'utf8')) as Record<string, { setAt: number }>;
+    for (const floor of Object.values(floors)) floor.setAt = Date.now() + 86_400_000;
+    writeFileSync(path, JSON.stringify(floors));
+    env.clock.skew += 11_000;
+    env.sent.length = 0;
+    for (let i = 0; i < 3; i += 1) await env.automations.pass();
+    expect(cmds(env).filter((c) => c === 'version' || c === 'keys')).toEqual(['version']);
+    expect(env.automations.view(env.id)?.status).toContain('newer set');
+  });
+
+  it('stops, pauses and deletes after the data folder’s path changed', async () => {
+    const { env } = await setup();
+    await env.approve();
+    updateMacCloudState((s) => ({ ...s, automationsHome: '/Users/example/moved' }), env.cloudDir);
+    setCommandEnabled(env.id, false);
+    expect(env.automations.pending()).toBe(true);
+    await env.automations.pass();
+    expect(row().paused).toBe(true);
+    env.automations.stopRuns(env.id);
+    await env.automations.pass();
+    expect(store().rows()).toEqual([]);
+  });
+
+  it('says why it paused when the app key cannot be read', async () => {
+    const { env } = await setup();
+    await env.approve();
+    setCommandSealProblem('Sideboard cannot read its app key.');
+    await env.automations.pass();
+    expect(env.automations.view(env.id)?.status).toBe('Paused in your cloud. Sideboard cannot read its app key.');
   });
 
   it('takes back no stopped approval, and a new one after the stop works', async () => {

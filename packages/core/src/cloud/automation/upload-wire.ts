@@ -22,6 +22,9 @@ export type AutomationCommand =
 /** Sent as the Mac's version when a named file cannot be read. */
 export const UNREADABLE_VERSION = 'unreadable';
 
+/** The host's refusal of a set signed no later than one it took. The Mac does not send that one again either. */
+export const NEWER_SET = 'your cloud host already has a newer set of these files';
+
 /** The host's refusal of an approval it has moved past. The Mac does not send that one again. */
 export const STALE_APPROVAL = 'your cloud host has taken a newer approval, or a stop, since this one';
 

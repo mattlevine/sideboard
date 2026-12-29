@@ -36,7 +36,8 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   };
   if (message.type === 'automation-list') {
     try {
-      host.reply(channel, { type: 'automation-rows', rows: automationStore(host).rows() });
+      const store = automationStore(host);
+      host.reply(channel, { type: 'automation-rows', rows: store.rows(), newest: store.newest() });
     } catch (err) {
       broke(err);
     }

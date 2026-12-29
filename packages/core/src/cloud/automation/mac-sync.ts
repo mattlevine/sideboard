@@ -6,7 +6,7 @@
  * behind. The host's copy of anything not approved here is paused or removed.
  */
 import { listCommandAutomationsStrict, type CommandAutomation } from '../../store/command-automations.js';
-import { cloudApprovalSealMatches, commandSealMatches } from '../../store/command-definition.js';
+import { cloudApprovalSealMatches, commandSealMatches, commandSealProblem } from '../../store/command-definition.js';
 import { readCommandKeys } from '../../store/command-keys.js';
 import { appDataDir } from '../../store/paths.js';
 import { dropCloudRunsRecord, readCloudRuns, setCloudRunsHost, type CloudRunsRecord } from '../../store/schedule-cloud.js';
@@ -18,7 +18,7 @@ import { grantHash, hashOfFile, signSet, verifyGrant, versionOf } from './grant.
 import { asUpload, privateDirs, readGrantFiles } from './mac-grant.js';
 import { namedFileStamp } from './named-files.js';
 import { AUTOMATIONS_FEATURE, type AutomationFile, type AutomationGrant } from './types.js';
-import { STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from './upload-wire.js';
+import { NEWER_SET, STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from './upload-wire.js';
 
 export const STILL_MS = 10_000;
 
@@ -54,8 +54,10 @@ export class MacAutomationSync {
   private readonly cache = new Map<string, Sources>();
   /** In memory only: key values are never written or hashed to disk, so each start sends them once. */
   private readonly sentKeys = new Map<string, string>();
-  /** Signatures of approvals the host has moved past, so one is not uploaded again and again. */
-  private readonly stale = new Set<string>();
+  /** What the host refused as old, so it is not uploaded again and again: an approval, or one set under it. */
+  private readonly refused = new Set<string>();
+  /** The newest time the host holds. Null until it has said. */
+  private newest: number | null = null;
   readonly problems = new Map<string, string>();
   private chain: Promise<unknown> = Promise.resolve();
   private queued: Promise<void> | null = null;
@@ -70,6 +72,23 @@ export class MacAutomationSync {
     return this.deps.stillMs ?? STILL_MS;
   }
 
+  /**
+   * The time to sign with: now, or just past the newest the host holds, so a
+   * clock that was ahead does not get everything refused until it is caught up.
+   * Null until the host has said what it holds.
+   */
+  signTime(): number | null {
+    return this.newest === null ? null : this.next();
+  }
+
+  private next(): number {
+    return Math.max(this.now(), (this.newest ?? 0) + 1);
+  }
+
+  private saw(...times: number[]): void {
+    this.newest = Math.max(this.newest ?? 0, ...times.filter((at) => Number.isSafeInteger(at)));
+  }
+
   /** A new session: ask the host again what it holds. */
   reset(): void {
     this.supported = null;
@@ -81,6 +100,7 @@ export class MacAutomationSync {
   hostGone(): void {
     this.reset();
     this.rows.clear();
+    this.newest = null; // another host has its own
     setCloudRunsHost(null);
     this.deps.changed?.();
   }
@@ -107,10 +127,10 @@ export class MacAutomationSync {
   /** Whether a quit has anything to tell the host first. Reads the files now. */
   pending(): boolean {
     const client = this.deps.client();
-    if (!client?.role || client.hold || !this.supported || !this.manages()) return false;
+    if (!client?.role || client.hold || !this.supported) return false;
     try {
       const records = readCloudRuns().rows;
-      if ([...this.rows.keys()].some((id) => !records.some((record) => record.id === id))) return true;
+      if (this.manages() && [...this.rows.keys()].some((id) => !records.some((record) => record.id === id))) return true;
       const automations = new Map(listCommandAutomationsStrict().map((row) => [row.id, row]));
       return records.some((record) => this.owes(client, record, automations.get(record.id) ?? null));
     } catch {
@@ -123,12 +143,16 @@ export class MacAutomationSync {
     const held = this.rows.get(record.id) ?? null;
     const grant = this.approved(client, record);
     if (held && held.paused !== this.toPause(held, row, grant)) return true;
-    if (!grant || this.stale.has(record.approval!.sig)) return false;
-    if (!held || held.grantHash !== grantHash(grant) || held.approvedAt !== record.approval!.at) return true;
+    if (!grant) return false;
+    const { sig, at } = record.approval!;
+    const stale = this.refused.has(sig);
+    if (!stale && (!held || held.grantHash !== grantHash(grant) || held.approvedAt !== at)) return true;
+    if (!held) return false;
     try {
       const now = this.sources(record.id, grant);
       if (now.version !== held.macVersion) return true;
-      return now.version !== held.version && this.isStill(record.id, now);
+      const unsent = !stale && !this.refused.has(`${sig} ${now.version}`) && now.version !== held.version;
+      return unsent && this.isStill(record.id, now);
     } catch {
       return held.macVersion !== UNREADABLE_VERSION;
     }
@@ -159,7 +183,6 @@ export class MacAutomationSync {
     if (this.supported === null) await this.ask(client);
     if (!this.supported) return;
     if (setCloudRunsHost(client.hostKey)) this.deps.changed?.(); // the record file may have gone
-    if (!this.manages()) return;
     if (!this.listed) await this.list(client);
     const records = readCloudRuns().rows;
     const automations = new Map(listCommandAutomationsStrict().map((row) => [row.id, row]));
@@ -178,9 +201,10 @@ export class MacAutomationSync {
 
   /** Rows this Mac has no record of (the file was lost): their keys must not stay on the host. */
   private async removeUnknown(client: CloudClient): Promise<void> {
+    if (!this.manages()) return;
     for (const id of [...this.rows.keys()]) {
       if (readCloudRuns().rows.some((record) => record.id === id)) continue;
-      await this.send(client, id, { cmd: 'remove', id, at: this.now() });
+      await this.send(client, id, { cmd: 'remove', id, at: this.next() });
       this.forget(id);
     }
   }
@@ -196,6 +220,7 @@ export class MacAutomationSync {
     const reply = await client.request({ type: 'automation-list' }, ['automation-rows', 'held']);
     if (reply.type === 'held') throw new Error('your cloud host is waiting for one of your devices');
     this.rows = new Map((reply.rows as HostAutomationRow[]).map((row) => [row.id, row]));
+    this.saw(Number(reply.newest));
     this.listed = true;
     this.deps.changed?.();
   }
@@ -208,6 +233,8 @@ export class MacAutomationSync {
       const row = (await sendInParts(client, { type: 'automation-part', ok: 'automation-ok' }, parts)) as HostAutomationRow | null;
       if (row) this.rows.set(id, row);
       else this.rows.delete(id);
+      if (row) this.saw(row.approvedAt, row.setAt);
+      if (command.cmd === 'remove') this.saw(command.at);
       this.deps.changed?.();
     } catch (err) {
       this.listed = false; // what the host holds is not known now
@@ -228,7 +255,8 @@ export class MacAutomationSync {
         const was = last?.get(path);
         // A file dated ahead of the clock says nothing: it is timed from when this Mac first saw it.
         const dated = changedMs <= clock;
-        const changedAt = was && was.sha256 !== sha256 ? clock : (was?.changedAt ?? (dated ? 0 : clock));
+        // Never later than now: a change seen while the clock was ahead must not wait for it to catch up.
+        const changedAt = Math.min(clock, was && was.sha256 !== sha256 ? clock : (was?.changedAt ?? (dated ? 0 : clock)));
         if (clock - Math.max(changedAt, dated ? changedMs : 0) < this.still) still = false;
         return [path, { sha256, changedAt }];
       }),
@@ -262,7 +290,7 @@ export class MacAutomationSync {
     const held = this.rows.get(id) ?? null;
     if (record.removed || !row) {
       // Sent even when the host holds nothing: an approval from before it is then refused.
-      await this.send(client, id, { cmd: 'remove', id, at: this.now() });
+      await this.send(client, id, { cmd: 'remove', id, at: this.next() });
       dropCloudRunsRecord(id);
       this.forget(id);
       return;
@@ -271,14 +299,13 @@ export class MacAutomationSync {
     const grant = this.approved(client, record);
     const paused = held ? this.toPause(held, row, grant) : !row.enabled;
     if (held && held.paused !== paused) await this.send(client, id, { cmd: 'pause', id, paused });
-    if (!grant) throw new Error('Approve its cloud runs again');
+    if (!grant) throw new Error(commandSealProblem() ?? 'Approve its cloud runs again');
     const approval = record.approval!;
-    if (this.stale.has(approval.sig)) throw new Error(`Approve its cloud runs again: ${STALE_APPROVAL}`);
     let now: Sources;
     try {
       now = this.sources(id, grant);
     } catch (err) {
-      const since = this.unreadableSince.get(id) ?? this.now();
+      const since = Math.min(this.now(), this.unreadableSince.get(id) ?? this.now());
       this.unreadableSince.set(id, since);
       // A file being replaced is missing for a moment: only say so once it stays that way.
       if (held && held.macVersion !== UNREADABLE_VERSION && this.now() - since >= this.still) {
@@ -288,36 +315,44 @@ export class MacAutomationSync {
     }
     this.unreadableSince.delete(id);
     const still = this.isStill(id, now);
-    // Later than any set the host took, even if this Mac's clock went back.
-    const sign = () => {
-      const at = Math.max(this.now(), (this.rows.get(id)?.setAt ?? 0) + 1);
-      return signSet(client.device, { id, version: now.version, host: client.hostKey!, at });
+    const sign = () => signSet(client.device, { id, version: now.version, host: client.hostKey!, at: this.next() });
+    // One upload of a set. What the host calls old is not sent again.
+    const oneSet = `${approval.sig} ${now.version}`;
+    const upload = async (command: AutomationCommand) => {
+      try {
+        await this.send(client, id, command);
+      } catch (err) {
+        const why = err instanceof Error ? err.message : '';
+        if (why.includes(STALE_APPROVAL)) this.refused.add(approval.sig);
+        if (why.includes(NEWER_SET)) this.refused.add(oneSet);
+        throw err;
+      }
     };
+    const stale = () => new Error(`Approve its cloud runs again: ${STALE_APPROVAL}`);
 
     const current = this.rows.get(id);
     if (!current || current.grantHash !== grantHash(grant) || current.approvedAt !== approval.at) {
       // A new approval: the whole automation, with its state and keys.
-      if (held && held.version !== now.version && held.macVersion !== now.version) {
+      if (held && held.macVersion !== now.version) {
         await this.send(client, id, { cmd: 'seen', id, version: now.version });
       }
+      // Its edits are still told to the host above, so the cloud shows as behind.
+      if (this.refused.has(approval.sig)) throw stale();
+      if (this.refused.has(oneSet)) throw new Error(NEWER_SET);
       if (!still || this.deps.running?.(id)) return;
       const state = asUpload(readGrantFiles(grant, 'state', privateDirs(this.deps.dir())));
       const keys = this.keysFor(grant);
       const missing = grant.keyNames.find((name) => !keys[name]);
       if (missing && !held) throw new Error(`Add a value for the key ${missing}`);
-      try {
-        await this.send(client, id, { cmd: 'put', approval, set: sign(), files: [...now.files, ...state], keys, paused });
-      } catch (err) {
-        if (err instanceof Error && err.message.includes(STALE_APPROVAL)) this.stale.add(approval.sig);
-        throw err;
-      }
+      await upload({ cmd: 'put', approval, set: sign(), files: [...now.files, ...state], keys, paused });
       this.sentKeys.set(id, JSON.stringify(keys));
       return;
     }
     const holding = this.rows.get(id)!;
     if (holding.macVersion !== now.version) await this.send(client, id, { cmd: 'seen', id, version: now.version });
     if (holding.version !== now.version && still) {
-      await this.send(client, id, { cmd: 'version', set: sign(), files: now.files });
+      if (this.refused.has(oneSet)) throw new Error(NEWER_SET);
+      await upload({ cmd: 'version', set: sign(), files: now.files });
     }
     const keys = this.keysFor(grant);
     const text = JSON.stringify(keys);

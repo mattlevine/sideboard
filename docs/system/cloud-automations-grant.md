@@ -20,13 +20,13 @@ The grant (`cloud/automation/types.ts`) is the automation as saved (name, schedu
 
 The approval is signed with the Mac's device key for one cloud host, and sealed with the key the desktop app alone holds. No agent tool, agent RPC method or CLI command loads that key, so none can make an approval this Mac will send. The record (`automation-cloud.json`) is checked on every pass: an edited approval sends nothing and pauses the host's copy. Only the Mac that set up the cloud is offered the dialog.
 
-**An older approval never comes back.** An old copy of the record still carries a valid signature and seal, so the host decides: for each automation it keeps when the newest approval it took was made, and when the newest set was signed. A remove records its own time. An approval from before either is refused, and so is any set not signed later than the last, so an upload sent twice does nothing. These times are in `automation-floor.json`, outside what **Lock** wipes.
+**An older approval never comes back.** An old copy of the record still carries a valid signature and seal, so the host decides: for each automation it keeps when the newest approval it took was made, and when the newest set was signed. A remove records its own time. An approval from before either is refused, and so is any set not signed later than the last, so an upload sent twice does nothing. These times are in `automation-floor.json`, outside what **Lock** wipes. The host sends the newest of them with its list, and the Mac signs an approval, a set or a stop with the later of its clock and just past that time, so a clock that was ahead and then put right does not get new ones refused. The Mac approves nothing before it has that time, and does not send again what the host refused as old.
 
 The host can check only the device signature. A process that can read this Mac's device key could talk to the host as this Mac. That is the cloud's existing trust in a paired device ([self-hosted-cloud.md](self-hosted-cloud.md)).
 
 Stopping cloud runs needs no approval. Neither does pausing: turning the automation off pauses the cloud copy. An edit made outside Sideboard can pause it, and only a row the person saved resumes it. A quit sends a pause, a delete or a stop that has not gone yet.
 
-The Mac removes the host's copy, keys included, of any automation it has no record of, so a lost or unreadable record file cannot strand one. Only the copy of Sideboard that approved does this (`automationsHome` in the cloud state names its app data folder): a second one on the same Mac, such as a development build, has no records and leaves the host alone.
+The Mac removes the host's copy, keys included, of any automation it has no record of, so a lost or unreadable record file cannot strand one. Only the copy of Sideboard that approved does this (`automationsHome` in the cloud state names its app data folder): a second one on the same Mac, such as a development build, has no records and leaves the host alone. Stop, pause and delete of an automation on record do not depend on that path.
 
 ## Upload and new versions
 

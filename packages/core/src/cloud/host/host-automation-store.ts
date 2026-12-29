@@ -24,7 +24,7 @@ import {
 } from '../automation/grant.js';
 import { stateNameProblem } from '../automation/named-files.js';
 import type { AutomationBundle, AutomationFile, AutomationFileRole, AutomationGrant } from '../automation/types.js';
-import { STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from '../automation/upload-wire.js';
+import { NEWER_SET, STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from '../automation/upload-wire.js';
 import type { SignedGrant } from '../automation/grant.js';
 import { fromB64url } from '../encoding.js';
 import { writeAtomic } from './audit-files.js';
@@ -126,6 +126,11 @@ export class HostAutomationStore {
     });
   }
 
+  /** The newest time taken for any approval, set or stop, removed automations included. The Mac signs past it. */
+  newest(): number {
+    return Math.max(0, ...Object.values(this.floors()).flatMap((floor) => [floor.approvedAt, floor.setAt]));
+  }
+
   /** One command from the owner Mac; the automation's row after it, or null when it is gone. */
   apply(command: AutomationCommand): HostAutomationRow | null {
     if (command.cmd === 'put') return this.put(command);
@@ -210,7 +215,7 @@ export class HostAutomationStore {
       throw new AutomationRefusal('this set of files is not signed by the owner Mac for this approval');
     }
     if (signed.at <= (this.floor(grant.id)?.setAt ?? 0)) {
-      throw new AutomationRefusal('your cloud host already has a newer set of these files');
+      throw new AutomationRefusal(NEWER_SET);
     }
     return { set: { version, files: sources }, setAt: signed.at };
   }
