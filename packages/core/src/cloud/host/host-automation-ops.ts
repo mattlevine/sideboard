@@ -5,9 +5,12 @@
  */
 import type { AppMessage } from '../channel.js';
 import { automationsListed } from '../automation/sandbox.js';
-import type { AutomationCommand } from '../automation/upload-wire.js';
+import { grantHash } from '../automation/grant.js';
+import type { AutomationGrant } from '../automation/types.js';
+import type { AutomationCommand, HostAutomationRow } from '../automation/upload-wire.js';
 import { hostListsOf } from './host-options.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { automationsOf } from './host-automation-run.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
 
 /** One command's text: the source and state caps as base64, with room for the rest. */
@@ -18,6 +21,16 @@ const pendings = new WeakMap<HostSessionRow, Pending>();
 
 /** The upload's messages. Named one by one: the firing claims are `automation-*` too, and they pass a draining host. */
 export const isCloudRunsOp = (type: string): boolean => type === 'automation-list' || type === 'automation-part';
+
+/** A pause, a delete and a changed approval reach a run that is going, and a delete its machine. */
+function stopForCommand(host: CloudHost, command: AutomationCommand, before: AutomationGrant | null, row: HostAutomationRow | null): void {
+  const runner = automationsOf(host);
+  if (!runner) return;
+  const failed = (err: unknown) => host.say(`automation stop failed: ${err instanceof Error ? err.name : 'error'}`);
+  if (command.cmd === 'remove') void runner.destroy(String(command.id)).catch(failed);
+  else if (command.cmd === 'pause' && command.paused === true) void runner.stop(String(command.id), 'paused').catch(failed);
+  else if (command.cmd === 'put' && row && (row.paused || (before && grantHash(before) !== row.grantHash))) void runner.stop(row.id, row.paused ? 'paused' : 'its approval changed').catch(failed);
+}
 
 export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
   const fail = (reason: string) => {
@@ -60,7 +73,10 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   }
   pendings.delete(row);
   try {
-    const result = automationStore(host).apply(JSON.parse(pending.parts.join('')) as AutomationCommand);
+    const command = JSON.parse(pending.parts.join('')) as AutomationCommand;
+    const before = command.cmd === 'put' ? automationStore(host).grant(String(command.approval?.grant?.id)) : null;
+    const result = automationStore(host).apply(command);
+    stopForCommand(host, command, before, result);
     host.reply(channel, { type: 'automation-ok', id, part, result });
   } catch (err) {
     broke(err);

@@ -51,8 +51,14 @@ line=$({ printf '%s ' "$@"; if [ ! -t 0 ]; then head -c ${NOTIFICATION_BYTES}; f
 printf '%s\\n' "$line" >> "$f"
 `;
 
-/** What the host writes into the machine: the bundle, and the run's placeholders and CA variables. */
-export type SandboxRequest = { bundle: AutomationBundle; env: Record<string, string> };
+/** Where the machine's vendor proxy sends requests: the cloud host's router, over the stack's automation grant. */
+export type SandboxLink = { host: string; port: number; pin: string };
+
+/** Where root keeps the run's key and machine token, between the host's pin and the run that reads them once. */
+export const PIN_DIR = '/dev/shm/sideboard-automation-pin';
+
+/** What the host writes into the machine: the bundle, the run's placeholders and CA variables, and for keys the link. */
+export type SandboxRequest = { bundle: AutomationBundle; env: Record<string, string>; link?: SandboxLink };
 export type SandboxResponse = { ok: true; result: AutomationRunResult } | { ok: false; error: string };
 
 /** Folders the machine needs for itself: no home folder may be, or be under, one of these. */

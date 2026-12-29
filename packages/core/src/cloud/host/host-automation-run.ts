@@ -6,7 +6,7 @@
  * unless the host lists `AUTOMATIONS_FEATURE`.
  */
 import { randomBytes } from 'node:crypto';
-import { ATTEMPT_OUTPUT_BYTES, automationsListed, checkBundle, MAX_NOTIFICATIONS, NOTIFICATION_BYTES, RESULT_MARKER, STATE_LIMIT_BYTES, type SandboxRequest, type SandboxResponse } from '../automation/sandbox.js';
+import { ATTEMPT_OUTPUT_BYTES, automationsListed, checkBundle, MAX_NOTIFICATIONS, NOTIFICATION_BYTES, RESULT_MARKER, STATE_LIMIT_BYTES, type SandboxLink, type SandboxRequest, type SandboxResponse } from '../automation/sandbox.js';
 import type { AutomationBundle, AutomationRunResult } from '../automation/types.js';
 import { workspacePolicy } from '../sprites/egress.js';
 import { isStackLabel } from '../sprites/connectors.js';
@@ -53,6 +53,8 @@ export type RunOptions = {
    * pin it for the host link. What it returns is called before the Sprite stops.
    */
   prepare?: (sprite: { name: string; api: SpritesApi }) => Promise<void | (() => Promise<void> | void)>;
+  /** Given to the machine when the run holds keys. */
+  link?: SandboxLink;
 };
 
 const RUN_EXTRA_MS = 3 * 60_000;
@@ -60,6 +62,8 @@ const RUN_EXTRA_MS = 3 * 60_000;
 const RUN_LIMIT_MS = 23 * 60_000;
 const HOLD_EXTRA_MS = 2 * 60_000;
 const POLL_MS = 5_000;
+/** Runs going at once: the platform shares a limit on running machines with the workspaces. The rest wait their turn. */
+export const AUTOMATION_RUNS_AT_ONCE = 4;
 
 const text = (v: unknown, max: number): string => String(typeof v === 'string' ? v : '').slice(0, max);
 
@@ -102,6 +106,8 @@ export class AutomationSandboxes {
   private readonly deleted = new Set<string>();
   /** Sprites being stopped: a run waits, or the stop could land on it. */
   private readonly stopping = new Map<string, Promise<boolean>>();
+  private slots = 0;
+  private readonly waiting = new Set<() => void>();
   private readonly now: () => number;
   private timer: NodeJS.Timeout | null = null;
 
@@ -152,9 +158,12 @@ export class AutomationSandboxes {
     this.cancelled.delete(id);
     this.deleted.delete(id);
     let started = false;
+    let slot = false;
     let cleanup: void | (() => Promise<void> | void) = undefined;
     try {
       this.gate(id);
+      await this.takeSlot(id);
+      slot = true;
       await this.stopping.get(name);
       const refusal = await this.budget.refusal(name);
       if (refusal) throw new AutomationRunRefused(refusal.code, refusal.reason);
@@ -169,7 +178,7 @@ export class AutomationSandboxes {
       cleanup = await opts.prepare?.({ name, api: this.o.api });
       // In memory, and removed by the machine before the command starts.
       const path = `/dev/shm/sideboard-automation-${randomBytes(12).toString('hex')}.json`;
-      const request: SandboxRequest = { bundle, env };
+      const request: SandboxRequest = { bundle, env, ...(opts.link ? { link: opts.link } : {}) };
       await this.o.api.writeFile(name, path, JSON.stringify(request), '0600');
       const output = await runDetached(this.o.api, name, { request: path, limitMs: execMs, pollMs: this.o.pollMs ?? POLL_MS, now: this.now, check: () => this.gate(id) });
       this.gate(id);
@@ -192,8 +201,29 @@ export class AutomationSandboxes {
       if (started) await this.stopSprite(name);
       if (this.deleted.has(id)) await this.removeSprite(name).catch((err: unknown) => this.audit('automation-delete-failed', name, err));
       this.running.delete(id);
+      if (slot) this.freeSlot();
       if (started) void this.budget.read().catch(() => {});
     }
+  }
+
+  /** A place among the runs going; one that is stopped while it waits leaves the line. */
+  private async takeSlot(id: string): Promise<void> {
+    while (this.slots >= AUTOMATION_RUNS_AT_ONCE) {
+      await new Promise<void>((resolve) => this.waiting.add(resolve));
+      this.gate(id);
+    }
+    this.slots++;
+  }
+
+  private freeSlot(): void {
+    this.slots--;
+    this.wake();
+  }
+
+  private wake(): void {
+    const waiting = [...this.waiting];
+    this.waiting.clear();
+    for (const next of waiting) next();
   }
 
   private audit(event: string, sprite: string, err: unknown): void {
@@ -209,6 +239,8 @@ export class AutomationSandboxes {
       await this.o.api.destroySprite(name);
       sprite = null;
     }
+    // Never two runs on one machine: one left running (a stop that failed, a host restart) is stopped first.
+    if (sprite && sprite.status !== 'cold' && !(await this.stopSprite(name))) throw new AutomationRunRefused('sprite', 'the machine of an earlier run could not be stopped');
     if (!sprite) {
       await this.o.fork.forkSprite(this.o.template, this.o.checkpoint, name);
       await this.o.api.setPolicy(name, workspacePolicy());
@@ -253,12 +285,14 @@ export class AutomationSandboxes {
     const name = this.running.get(id);
     if (!name) return;
     this.cancelled.set(id, reason);
+    this.wake();
     await this.stopSprite(name);
   }
 
   /** Lock and the automations' own budget: every automation Sprite that is running, at once. Returns how many. */
   async stopAll(reason: string): Promise<number> {
     for (const id of this.running.keys()) this.cancelled.set(id, reason);
+    this.wake();
     const listed = await this.automationSprites().catch(() => []);
     const names = new Set([...this.running.values(), ...listed.filter((s) => s.status === 'running').map((s) => s.name)]);
     const stopped = (await Promise.all([...names].map((n) => this.stopSprite(n)))).filter(Boolean).length;

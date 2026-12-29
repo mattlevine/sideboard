@@ -111,6 +111,25 @@ export class HostAutomationStore {
     return this.files.json<Record<string, string>>(`${dir}/keys`)?.[name] ?? null;
   }
 
+  /** The approval held, whether or not it can run now. */
+  grant(id: string): AutomationGrant | null {
+    return this.grantAt(this.dir(id))?.grant ?? null;
+  }
+
+  /** The run path's own records, encrypted beside the automations and gone with Lock. `null` deletes. */
+  note<T>(name: string): T | null {
+    return this.files.json<T>(name);
+  }
+
+  setNote(name: string, value: unknown): void {
+    if (value === null) this.files.remove(name);
+    else this.write(name, value);
+  }
+
+  noteNames(folder: string): string[] {
+    return this.files.list(folder).map((file) => `${folder}/${file}`);
+  }
+
   /** The state after a counted run in the cloud: all of the approved state files, as one set. */
   putState(id: string, files: AutomationFile[]): void {
     const dir = this.dir(id);

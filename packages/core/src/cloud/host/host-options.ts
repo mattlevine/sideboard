@@ -42,6 +42,11 @@ export type CloudHostOptions = {
   github?: import('../github/proxy.js').GithubProxyOptions;
   /** F17: what runs automations, instead of the Sprites path (host-automation-path.ts). Nothing without the switch. */
   automations?: import('./host-automation-wiring.js').HostAutomations;
+  /**
+   * F17: a run ended, or never ran; the alerts' place. Called again until it
+   * returns without throwing, so a run it has seen may come twice.
+   */
+  onRunEnded?: (end: import('./host-automation-results.js').AutomationRunEnded) => void | Promise<void>;
 };
 
 /**

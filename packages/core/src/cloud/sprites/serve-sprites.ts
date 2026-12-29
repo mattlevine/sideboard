@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { CloudHost } from '../host/cloud-host.js';
 import { WorkspacePoolManager, type PoolConfig, type PoolLimits } from '../host/host-pool.js';
 import type { HostWorkspaces } from '../host/host-workspaces.js';
+import { connectAutomationRuns } from '../host/host-automation-path.js';
 import { startAutomations } from '../host/host-automation-run.js';
 import { DEFAULT_AUTOMATION_MONTHLY_CENTS } from '../host/pool-automation.js';
 import { DEFAULT_MAX_RUNNING, MAX_RUNNING_CEILING } from '../pool-limits.js';
@@ -153,7 +154,10 @@ export function startSpritesPool(
   const pool = new WorkspacePoolManager(host, workspaces, compute, env.config, env.limits);
   pool.start();
   // Beside the pool, not in it: its own token, Sprites and budget. Nothing starts unless the host lists the feature.
-  if (env.automations && tokens.automation) startAutomations(host, { stack: env.stack, ...env.automations, api: api(tokens.automation), fork: forkApi, ...(usageApi ? { usage: usageApi } : {}) });
+  if (env.automations && tokens.automation) {
+    const runner = startAutomations(host, { stack: env.stack, ...env.automations, api: api(tokens.automation), fork: forkApi, ...(usageApi ? { usage: usageApi } : {}) });
+    if (runner) connectAutomationRuns(host, { runner, stack: env.stack, link: { host: hostLinkAddress(env.stack), port: ROUTER_PORT } });
+  }
   // The `link` service's endpoint (§21.24): the grant decides who may connect; the per-boot key decides who a peer is.
   void host.router.listen({ port: opts.routerPort ?? ROUTER_PORT, host: opts.routerHost ?? '::', handshakeTimeoutMs: LINK_HANDSHAKE_TIMEOUT_MS }).then(
     ({ port }) => log(`workspace link on :${port} (${hostLinkAddress(env.stack)})`),

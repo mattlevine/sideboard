@@ -174,12 +174,19 @@ describe('a firing on the host', () => {
     const s = await setup();
     Object.assign(s.machine, { lost: 2 });
     expect(await code(s.runner.run(bundle(), {}))).toBe('ran');
-    Object.assign(s.machine, { lost: 5 });
+    // Many lost answers in a row do not throw a result away; only the run's deadline does.
+    Object.assign(s.machine, { lost: 12 });
+    expect(await code(s.runner.run(bundle(), {}))).toBe('ran');
+    Object.assign(s.machine, { lost: 1000, onLook: () => s.fake.tick(5 * 60_000) });
     expect(await code(s.runner.run(bundle(), {}))).toBe('run');
     Object.assign(s.machine, { lost: 0, stillRunning: 1000, onLook: () => s.fake.tick(5 * 60_000) });
     await expect(s.runner.run(bundle(), {})).rejects.toThrow('did not finish in time');
+    // Killed well before its time is up: memory, not the clock.
     Object.assign(s.machine, { stillRunning: 0, onLook: () => {}, exit: 137 });
+    await expect(s.runner.run(bundle(), {})).rejects.toThrow('likely out of memory');
+    Object.assign(s.machine, { onLook: () => s.fake.tick(60 * 60_000) });
     await expect(s.runner.run(bundle(), {})).rejects.toThrow('did not finish in time');
+    s.machine.onLook = () => {};
     Object.assign(s.machine, { exit: 0, gone: true });
     await expect(s.runner.run(bundle(), {})).rejects.toThrow('restarted during the run');
     expect(s.fake.get(automationSpriteName(STACK, 'a1')).status).toBe('cold');

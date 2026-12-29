@@ -71,6 +71,8 @@ export type AutomationOutcome = {
   missedByMac: boolean;
   /** A cloud run that returned one. */
   result?: AutomationRunResult;
+  /** Why there is none, where the host knows. */
+  reason?: string;
 };
 
 export type HostAutomationOptions = {
@@ -237,17 +239,17 @@ export class HostAutomationLead {
         .then(() => this.opts.run({ id, due }))
         .then(
           (result) => this.settle(id, run, result.counted ? 'counted' : 'failed', result),
-          () => this.settle(id, run, 'failed'),
+          (err: unknown) => this.settle(id, run, 'failed', undefined, err instanceof Error ? err.message : String(err)),
         );
     };
   }
 
-  private settle(id: string, run: string, outcome: AutomationRunEnd, result?: AutomationRunResult): void {
+  private settle(id: string, run: string, outcome: AutomationRunEnd, result?: AutomationRunResult, reason?: string): void {
     this.running.delete(run);
     const tracked = this.file.automations[id];
     // Its claim had ended: it is already recorded.
     if (tracked?.claim?.run !== run) return;
-    this.end(id, tracked, outcome, this.sync(), result);
+    this.end(id, tracked, outcome, this.sync(), result, reason);
     this.opts.save(this.file);
   }
 
@@ -263,11 +265,11 @@ export class HostAutomationLead {
   private expire(id: string, tracked: Tracked, grants: Map<string, AutomationGrant>): void {
     if (tracked.claim && this.opts.now() >= tracked.claim.until) {
       this.opts.audit('automation-run-limit', { automation: id });
-      this.end(id, tracked, 'failed', grants);
+      this.end(id, tracked, 'failed', grants, undefined, 'it was not done within its time limit');
     }
   }
 
-  private end(id: string, tracked: Tracked, outcome: AutomationRunEnd, grants: Map<string, AutomationGrant>, result?: AutomationRunResult): void {
+  private end(id: string, tracked: Tracked, outcome: AutomationRunEnd, grants: Map<string, AutomationGrant>, result?: AutomationRunResult, reason?: string): void {
     const claim = tracked.claim!;
     delete tracked.claim;
     tracked.freed = this.opts.now();
@@ -277,7 +279,7 @@ export class HostAutomationLead {
     // Safe to run twice: a one-time job runs again. A repeating one is covered by its next occurrence.
     if (lost && !alert && grant?.when.kind === 'once' && claim.due !== null) tracked.due = claim.due;
     if (lost) this.opts.audit('automation-run-lost', { automation: id, by: claim.by });
-    this.record({ id, run: claim.run, due: claim.due, by: claim.by, outcome: alert ? 'failed' : outcome, alert, missedByMac: claim.missed === true, ...(result ? { result } : {}) });
+    this.record({ id, run: claim.run, due: claim.due, by: claim.by, outcome: alert ? 'failed' : outcome, alert, missedByMac: claim.missed === true, ...(result ? { result } : {}), ...(reason ? { reason: reason.slice(0, 300) } : {}) });
   }
 
   private record(outcome: AutomationOutcome): void {
