@@ -34,6 +34,8 @@ export type AlertTimes = {
   repeatMs: number;
   /** No watch is stopped sooner than this after it last counted. */
   stoppedMinMs: number;
+  /** A gap this long between two looks of one process is time the host did not run. */
+  gapMs: number;
   /** The relay is told to expect the next check-in within this. */
   deadlineMs: number;
 };
@@ -43,6 +45,7 @@ export const ALERT_TIMES: AlertTimes = {
   behindAfterMs: 5 * 60_000,
   repeatMs: 24 * 3_600_000,
   stoppedMinMs: 15 * 60_000,
+  gapMs: 5 * 60_000,
   deadlineMs: 15 * 60_000,
 };
 
@@ -96,7 +99,8 @@ const NEEDS_PERSON = /budget|spend limit/i;
 class HostAlerts {
   readonly store: HostAlertStore;
   private checked = Number.NEGATIVE_INFINITY;
-  private servingSince: number | null = null;
+  /** Started, or back from a hold, since the last look. */
+  private resumed = true;
   /** Pushes for the change being made. */
   private pushes: CloudHostPushKind[] = [];
 
@@ -122,15 +126,18 @@ class HostAlerts {
   /** A new alert, or the same key raised again. Returns its id. */
   private raise(
     index: AlertIndex,
-    input: { key: string; kind: CloudAlertKind; grant: AutomationGrant; title: string; text: string; repeatMs?: number },
+    input: { key: string; kind: CloudAlertKind; grant: AutomationGrant; title: string; text: string; repeatMs?: number; again?: boolean },
   ): string {
     const now = this.host.now();
     const held = index.alerts.find((a) => a.key === input.key);
     if (held) {
       this.store.writeBody(held.id, { ...this.store.body(held.id), text: input.text });
-      // Once per occurrence; a lasting state again after a day.
-      if (input.repeatMs === undefined || now - held.at < input.repeatMs) return held.id;
-      Object.assign(held, { at: now, raised: newAlertId() });
+      // Once per occurrence, unless it has more to say; a lasting state again after a day.
+      if (!input.again && (input.repeatMs === undefined || now - held.at < input.repeatMs)) return held.id;
+      // New to every device and to the Mac, which has not had this raise.
+      Object.assign(held, { at: now, raised: newAlertId(), delivered: false });
+      index.alerts.splice(index.alerts.indexOf(held), 1);
+      index.alerts.unshift(held);
       this.pushes.push(input.kind);
       return held.id;
     }
@@ -161,9 +168,10 @@ class HostAlerts {
     index.alerts = index.alerts.filter((a) => a.automationId !== automationId || a.kind !== kind);
   }
 
-  private counted(index: AlertIndex, automationId: string): void {
+  private counted(index: AlertIndex, automationId: string, grant: AutomationGrant | undefined): void {
     const watch = index.watch[automationId];
-    index.watch[automationId] = { ...watch, since: this.host.now(), counted: true, problem: null };
+    const ran = grant?.when.kind === 'once' ? { ran: grant.when.at } : {};
+    index.watch[automationId] = { ...watch, ...ran, since: this.host.now(), down: 0, counted: true, problem: null };
     this.clear(index, automationId, 'stopped');
   }
 
@@ -177,26 +185,28 @@ class HostAlerts {
     const key = `${grant.id}:${occurrence.due}`;
     const alertId = this.update((index) => {
       if (result?.counted && reason) this.stateNotKept(index, grant, reason);
-      // Told again when its state turns out not to be keepable: the run is on record already.
+      // Told again, when its state turns out not to be keepable or with a result it did not have.
+      const loud = result === null ? 0 : result.quiet ? 1 : 2;
       const before = index.runs.find((r) => r.run === key);
-      if (before) {
+      if (before && loud <= before.loud) {
         if (reason) before.error = reason;
         return before.alertId;
       }
+      if (before) index.runs.splice(index.runs.indexOf(before), 1);
       const now = this.host.now();
       const ok = result !== null && result.counted && result.refused.length === 0;
       const status = result?.attempts.at(-1)?.status;
       const why = ok ? null : reason || (result?.refused.length ? 'Your cloud refused a request it made.' : status ? `The last attempt ended with ${status}.` : 'It did not run.');
       index.watch[grant.id] ??= { since: now };
-      if (ok) this.counted(index, grant.id);
+      if (ok) this.counted(index, grant.id, grant);
       else index.watch[grant.id]!.problem = why;
       if (!result && NEEDS_PERSON.test(why ?? '')) this.stopped(index, grant, why!, this.times.repeatMs);
       // Not quiet: stored and pushed, before any model has read it. A lost run has its alert already.
       const id =
         result && !result.quiet
-          ? this.raise(index, { key, kind: 'alert', grant, title: `${grant.name} has an alert`, text: runText(result) })
+          ? this.raise(index, { key, kind: 'alert', grant, title: `${grant.name} has an alert`, text: runText(result), again: before !== undefined })
           : (index.alerts.find((a) => a.key === key)?.id ?? null);
-      index.runs.unshift({ run: key, automationId: grant.id, at: now, ok, quiet: result?.quiet ?? false, error: why ?? reason ?? null, alertId: id });
+      index.runs.unshift({ run: key, automationId: grant.id, at: now, ok, quiet: result?.quiet ?? false, error: why ?? reason ?? null, alertId: id, loud });
       return id;
     });
     if (alertId && report) this.addReport(alertId, report);
@@ -214,7 +224,7 @@ class HostAlerts {
       .watched()
       .find((w) => w.grant.id === outcome.id);
     this.update((index) => {
-      if (outcome.outcome === 'counted') return this.counted(index, outcome.id);
+      if (outcome.outcome === 'counted') return this.counted(index, outcome.id, found?.grant);
       const watch = (index.watch[outcome.id] ??= { since: this.host.now() });
       if (outcome.by === 'mac') watch.problem = 'The last run on your Mac did not succeed.';
       // Nobody can say it ran and it may not run again: the person is told (claims doc).
@@ -263,21 +273,25 @@ class HostAlerts {
 
   tick(): void {
     if (this.host.hostState !== 'serving') {
-      this.servingSince = null;
+      this.resumed = true;
       return;
     }
     const now = this.host.now();
-    this.servingSince ??= now;
     if (now - this.checked < this.times.checkMs) return;
     this.checked = now;
-    this.check(now, this.servingSince);
+    this.check(now, this.resumed);
+    this.resumed = false;
   }
 
-  private check(now: number, servingSince: number): void {
+  private check(now: number, resumed: boolean): void {
     const times = this.times;
     const store = automationStore(this.host);
     const rows = store.watched();
     this.update((index) => {
+      const gap = index.checked === undefined ? 0 : now - index.checked;
+      // After a start or a hold, all of it; otherwise only a gap no tick of its own leaves.
+      const down = resumed || gap > times.gapMs ? Math.max(0, gap - times.checkMs) : 0;
+      index.checked = now;
       for (const id of Object.keys(index.watch)) {
         if (rows.some((r) => r.grant.id === id)) continue;
         delete index.watch[id];
@@ -295,10 +309,24 @@ class HostAlerts {
         }
         if (watch.paused) {
           delete watch.paused;
-          watch.since = now;
+          Object.assign(watch, { since: now, down: 0 });
         }
+        // A new schedule starts the count again, and what was said of the old one goes.
+        const when = JSON.stringify(grant.when);
+        if (watch.when !== undefined && watch.when !== when) {
+          Object.assign(watch, { since: now, down: 0, problem: null });
+          delete watch.counted;
+          this.clear(index, grant.id, 'stopped');
+        }
+        watch.when = when;
         // Time the host was held or down is not time the watch failed: the held push and the relay say that.
-        const due = stoppedAt(grant.when, Math.max(watch.since, servingSince), watch.counted === true, times.stoppedMinMs);
+        const once = grant.when.kind === 'once' ? grant.when.at : null;
+        const from = once === null ? watch.since : Math.max(new Date(once).getTime(), watch.since);
+        if (down > 0) watch.down = (watch.down ?? 0) + Math.max(0, now - Math.max(now - down, from));
+        const lost = watch.down ?? 0;
+        const done = once === null ? watch.counted === true : watch.ran === once;
+        const at = stoppedAt(grant.when, once === null ? watch.since + lost : watch.since, done, times.stoppedMinMs);
+        const due = at === null || once === null ? at : at + lost;
         if (due !== null && now >= due) this.stopped(index, grant, watch.problem ?? 'Nothing has reported a run.', times.repeatMs);
 
         this.behind(index, watch, row);

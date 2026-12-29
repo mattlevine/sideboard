@@ -35,7 +35,7 @@ function list(host: CloudHost): CloudAlertList {
   const owed = new Set([...findings.filter((a) => !a.delivered).slice(-LISTED), ...findings.filter((a) => a.hasReport && !a.reportDelivered).slice(-LISTED)]);
   return {
     alerts: index.alerts.filter((a, i) => i < LISTED || a.kind !== 'alert' || owed.has(a)).map((a) => store.row(a)),
-    runs: index.runs.slice(0, LISTED_RUNS),
+    runs: index.runs.slice(0, LISTED_RUNS).map(({ loud: _loud, ...run }) => run),
     paused: watched.filter((w) => w.phonePaused).map((w) => w.grant.id),
     running: watched.filter((w) => !w.paused && !w.phonePaused).map((w) => w.grant.id),
   };
@@ -71,7 +71,9 @@ async function act(host: CloudHost, row: HostSessionRow, message: AppMessage): P
     if (client !== host.state.owner) return { ok: false, message: 'only the owner Mac receives alerts' };
     store.update((index) => {
       const held = index.alerts.find((a) => a.id === alertId);
-      if (held) Object.assign(held, record === 'report' ? { reportDelivered: true } : { delivered: true });
+      if (held && record === 'report') held.reportDelivered = true;
+      // Of the raise the Mac took: one raised since is still to come.
+      else if (held && held.raised === String(message.raised ?? '')) held.delivered = true;
     });
     return { ok: true, message: '' };
   }

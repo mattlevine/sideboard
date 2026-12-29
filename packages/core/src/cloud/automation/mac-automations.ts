@@ -179,6 +179,8 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
       const raised = alerts.notices().map((n): CloudNotice => ({ askId: `automation-${n.id}`, title: n.title, raised: n.raised, text: n.text }));
       return { ...cards, notices: [...cards.notices, ...raised] };
     },
+    /** The Mac woke: it has not had a chance to reach its cloud yet. */
+    wake: (): void => alerts.wake(),
     /** A new session: ask the host again, and keep looking at the named files. */
     reset: (): void => {
       sync.reset();

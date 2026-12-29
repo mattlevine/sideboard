@@ -37,6 +37,8 @@ export type CloudAlertNotification = { title: string; body: string };
 export const ALERTS_EVERY_MS = 15_000;
 /** The Mac is on and has not reached its cloud for this long: it says so, then daily. */
 const UNREACHED_MS = 15 * 60_000;
+/** Looked at every few seconds: a gap this long was a sleep, with or without a wake to say so. */
+const SLEPT_MS = 2 * 60_000;
 const UNREACHED_AGAIN_MS = 24 * 3_600_000;
 /** One message holds about this much; what is over goes in the next. */
 const MESSAGE_BYTES = 96 * 1024;
@@ -84,6 +86,10 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   let looked = Number.NEGATIVE_INFINITY;
   let reached: number | null = null;
   let toldUnreached = Number.NEGATIVE_INFINITY;
+  let ticked: number | null = null;
+  /** What a chat or Needs you took in this process, in case that cannot be written down: not sent again for it. */
+  const taken = new Set<string>();
+  const had = (file: CloudAlertsFile) => new Set([...file.delivered, ...taken]);
   const notifications: CloudAlertNotification[] = [];
 
   /** As with the sync (mac-sync.ts): a Mac that set the host up, and the one copy of Sideboard that approved. */
@@ -99,10 +105,19 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
     deps.changed?.();
   }
 
+  /** Awake again: the 15 minutes start over, so it has had its chance to reconnect. */
+  function wake(): void {
+    reached = null;
+    looked = Number.NEGATIVE_INFINITY;
+  }
+
+  /** A raise of an alert's words: raised again, they are owed again. */
+  const textKey = (row: Pick<CloudAlertRow, 'id' | 'raised'>) => `${row.id}@${row.raised}`;
+
   /** Which of an alert's two parts this Mac has not delivered yet. Null: none. */
   function owing(row: CloudAlertRow, delivered: Set<string>): { text: boolean; report: boolean } | null {
     if (row.kind !== 'alert') return null;
-    const text = !row.delivered && !delivered.has(row.id);
+    const text = !row.delivered && !delivered.has(textKey(row));
     const report = row.hasReport && !row.reportDelivered && !delivered.has(`${row.id}:report`);
     return text || report ? { text, report } : null;
   }
@@ -111,8 +126,8 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   async function acknowledge(client: CloudClient, list: CloudAlertList, delivered: Set<string>): Promise<void> {
     for (const row of list.alerts) {
       if (row.kind !== 'alert') continue;
-      const ack = (record: string) => actOnCloudAlert(client, { act: 'delivered', alertId: row.id, record, raised: '' });
-      if (!row.delivered && delivered.has(row.id)) await ack('');
+      const ack = (record: string) => actOnCloudAlert(client, { act: 'delivered', alertId: row.id, record, raised: row.raised });
+      if (!row.delivered && delivered.has(textKey(row))) await ack('');
       if (row.hasReport && !row.reportDelivered && delivered.has(`${row.id}:report`)) await ack('report');
     }
   }
@@ -122,7 +137,7 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
     const automation = getCommandAutomation(automationId);
     // Deleted here: the alert stays on the host and the phone.
     if (!automation || automation.id !== automationId) return;
-    const delivered = new Set(file.delivered);
+    const delivered = had(file);
     const owed: Owed[] = [];
     const keys: string[] = [];
     let size = 0;
@@ -134,7 +149,7 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
       size += Buffer.byteLength(block(next));
       if (owed.length && size > MESSAGE_BYTES) break;
       owed.push(next);
-      if (parts.text) keys.push(row.id);
+      if (parts.text) keys.push(textKey(row));
       if (parts.report || (parts.text && row.hasReport)) keys.push(`${row.id}:report`);
     }
     if (!owed.length) return;
@@ -142,17 +157,27 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
     // The chat is this Mac's own record of the person's choice, never the host's.
     const reason = commandBlocked(automation) ?? (commandChatGone(automation) ? COMMAND_TARGET_GONE_ERROR : null);
     if (!reason) await send(automation.threadId, text);
-    saveCommandReport(automationId, {
-      at: new Date(owed[0]!.alert.at).toISOString(),
-      sentTo: reason ? null : automation.threadId,
-      reason,
-      text,
-      ...(reason ? {} : { digest: commandMessageDigest(text) }),
-    });
-    noteCommandReportsChanged();
-    // On disk before the host hears it: a lost reply never sends the chat the same alert twice.
-    file.delivered.push(...keys);
-    writeCloudAlerts(file);
+    const keep = () => {
+      saveCommandReport(automationId, {
+        at: new Date(owed[0]!.alert.at).toISOString(),
+        sentTo: reason ? null : automation.threadId,
+        reason,
+        text,
+        ...(reason ? {} : { digest: commandMessageDigest(text) }),
+      });
+      noteCommandReportsChanged();
+    };
+    // In Needs you the saved copy is the delivery: without it, it is tried again.
+    if (reason) keep();
+    for (const key of keys) taken.add(key);
+    try {
+      if (!reason) keep();
+      // On disk before the host hears it: a lost reply never sends the chat the same alert twice.
+      file.delivered.push(...keys);
+      writeCloudAlerts(file);
+    } catch {
+      // The chat has it, and `taken` remembers that: nothing here is a reason to send it again.
+    }
     notifications.push({ title: 'From your cloud', body: `“${automation.name}” had an alert while this Mac was away.` });
   }
 
@@ -208,13 +233,16 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
     followPauses(list.paused);
     const file = readCloudAlerts();
     const before = JSON.stringify(file);
-    const delivered = new Set(file.delivered);
+    const delivered = had(file);
     const owed = new Map<string, CloudAlertRow[]>();
     for (const row of list.alerts) {
       if (owing(row, delivered)) owed.set(row.automationId, [...(owed.get(row.automationId) ?? []), row]);
     }
-    for (const [automationId, rows] of owed) await deliver(client, automationId, rows, file);
-    await acknowledge(client, list, new Set(file.delivered));
+    for (const [automationId, rows] of owed) {
+      // One chat that takes nothing holds back only its own; it is tried again at the next look.
+      await deliver(client, automationId, rows, file).catch(() => undefined);
+    }
+    await acknowledge(client, list, had(file));
     file.notices = await notices(client, list.alerts, file);
     const runsChanged = JSON.stringify(file.runs) !== JSON.stringify(list.runs);
     file.runs = list.runs;
@@ -239,10 +267,14 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   return {
     /** Call often: it looks every 15 seconds. */
     async pass(): Promise<void> {
+      const at = now();
+      if (ticked !== null && at - ticked > SLEPT_MS) wake();
+      ticked = at;
       if (now() - looked < (deps.everyMs ?? ALERTS_EVERY_MS)) return;
       looked = now();
       await queued().catch(() => undefined);
     },
+    wake,
     /** A new session: look at once. */
     reset(): void {
       looked = Number.NEGATIVE_INFINITY;
@@ -260,11 +292,11 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
         const list = await listCloudAlerts(client);
         if (!list) return false;
         const file = readCloudAlerts();
-        const seen = new Set(file.delivered);
+        const seen = had(file);
         const shown = new Set(file.notices.map((n) => `${n.id}@${n.raised}`));
         // A finding is in as a message; a stopped, behind or new-version alert as a notice.
         return list.alerts.every(
-          (a) => a.automationId !== automationId || (a.kind === 'alert' ? a.delivered || seen.has(a.id) : shown.has(`${a.id}@${a.raised}`)),
+          (a) => a.automationId !== automationId || (a.kind === 'alert' ? a.delivered || seen.has(textKey(a)) : shown.has(textKey(a))),
         );
       } catch {
         return false;

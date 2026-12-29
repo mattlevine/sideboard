@@ -3,27 +3,28 @@
  * (docs/system/cloud-automations-alerts.md), over the real relay, cloud host,
  * owner Mac and phone. Stand-in scripts, names and canary strings only.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PhoneAutomationAlerts } from '../../../../../apps/mobile/phone-cloud-automations.ts';
 import { registerCloudPush } from '../../../../../apps/mobile/push-plan.ts';
 import { SCRIPT_OUTPUT_LABEL } from '../../composer/script-output.js';
 import { EXPO_PUSH_URL } from '../../remote/push.js';
-import { setCommandRunHooks } from '../../orchestrator/command-runner.js';
+import { commitCommandAutomation, prepareCommandAutomation, setCommandRunHooks } from '../../orchestrator/command-runner.js';
 import { getCommandAutomation, setCommandEnabled } from '../../store/command-automations.js';
-import { listCommandReports } from '../../store/command-reports.js';
-import { withCloudRuns } from '../../store/cloud-alerts.js';
+import { commandReportsDir, listCommandReports } from '../../store/command-reports.js';
+import { cloudAlertsPath, withCloudRuns } from '../../store/cloud-alerts.js';
 import { actOnCloudAlert, getCloudAlert, listCloudAlerts } from '../client/alerts-client.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { addReport, alertsOf, onAutomationOutcome, onRunEnded, responderHooks, stoppedAt } from '../host/host-automation-alerts.js';
-import { automationStore } from '../host/host-automation-store.js';
+import { automationStore, HostAutomationStore } from '../host/host-automation-store.js';
 import { MirrorFiles } from '../host/host-mirror-store.js';
 import { runTestedVersion, type Attempt } from '../host/host-automation-version.js';
 import { createResponder } from '../host/host-responder.js';
 import { responderKeys, setResponderKeys } from '../host/host-responder-store.js';
 import { LINE_PREFIX, signLine } from '../keys.js';
 import { automationMac } from '../testing/automation-mac.js';
+import { macCloudAlerts } from './mac-alerts.js';
 import { canary, openWs, startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from '../testing/flows.js';
 import { alertActSigningBytes } from './alert-wire.js';
@@ -98,7 +99,7 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     await stack?.close();
   });
 
-  async function setup(opts: { deadman?: { sweepMs: number; graceMs: number }; deadlineMs?: number; responderSend?: ResponderSend } = {}) {
+  async function setup(opts: { deadman?: { sweepMs: number; graceMs: number }; deadlineMs?: number; gapMs?: number; responderSend?: ResponderSend } = {}) {
     const expo = fakeExpo();
     stack = await startCloudStack({ fetchImpl: expo.fetchImpl, ...(opts.deadman ? { cloudDeadman: opts.deadman } : {}) });
     const clock = { skew: 0 };
@@ -113,7 +114,8 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
             // Nothing fires by itself here: each test ends runs through the host's own entry point.
             store: { list: () => [] },
             run: async () => result(),
-            alertTimes: { checkMs: 0, ...(opts.deadlineMs ? { deadlineMs: opts.deadlineMs } : {}) },
+            // A test jumps the clock to pass time with the host running, not to stop it.
+            alertTimes: { checkMs: 0, gapMs: 30 * DAY, ...(opts.gapMs ? { gapMs: opts.gapMs } : {}), ...(opts.deadlineMs ? { deadlineMs: opts.deadlineMs } : {}) },
             ...(opts.responderSend ? { responderSend: opts.responderSend } : {}),
           },
         },
@@ -126,10 +128,10 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     expect(await registerCloudPush({ openSocket: openWs, relayUrl: stack.relayUrl, deviceId: stack.deviceId, secretKey: phone.device.secretKey, token: TOKEN, on: true, sessionTokens: [stack.phoneSession] })).toBe(true);
 
     const chat: { threadId: string; message: string }[] = [];
-    /** `down`: the chat takes nothing. */
-    const chatFault = { down: false };
+    /** `down`: no chat takes anything. `chat`: that one does not. */
+    const chatFault: { down: boolean; chat?: string } = { down: false };
     const send = async (threadId: string, message: string) => {
-      if (chatFault.down) throw new Error('not now');
+      if (chatFault.down || chatFault.chat === threadId) throw new Error('not now');
       chat.push({ threadId, message });
     };
     const env = automationMac(() => mac, { send });
@@ -157,7 +159,25 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     };
     /** The watch has looked at least once since now. */
     const looked = () => settle();
-    return { expo, mac, phone, env, chat, chatFault, grant, ran, rows, look, clock, fire, looked };
+    /** The watch has written down a look at the clock as it is now. */
+    const seen = () => until(() => (alertsOf(stack.host).store.index().checked ?? 0) >= stack.host.now() - 1000, 5000, 'the watch to look');
+    /** The host process stops and starts again, the clock having moved by `awayMs` while it was off. */
+    const restart = async (awayMs = 0) => {
+      await seen();
+      stack.stopHost();
+      clock.skew += awayMs;
+      await start();
+      // It holds, watching nothing, until the owner Mac has attested the new boot.
+      const back = stack.client({ store: { load: () => mac.state, save: () => undefined }, autoResume: true });
+      closers.push(() => back.close());
+      await back.connect();
+      await back.resume();
+      await until(() => stack.host.hostState === 'serving', 5000, 'serving');
+      // Its first look, before the test moves the clock again.
+      const since = stack.host.now();
+      await until(() => (alertsOf(stack.host).store.index().checked ?? 0) >= since, 5000, 'the first look');
+    };
+    return { expo, mac, phone, env, chat, chatFault, grant, ran, rows, look, clock, fire, looked, seen, restart };
   }
 
   it('stores and pushes one alert per run that was not quiet, and sends it to the chat once', async () => {
@@ -434,6 +454,183 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     await settle();
     // One push for the record, however often it changed.
     expect(expo.bodies()).toEqual(['An automation has an alert', 'Your cloud has an action for you to check']);
+  });
+
+  it('counts the time a watch was up across restarts, so restarting does not keep it quiet', async () => {
+    const { expo, clock, restart } = await setup();
+    // Six minutes, a restart, six more, a restart: never 15 minutes in one process.
+    for (let i = 0; i < 2; i++) {
+      clock.skew += 6 * MIN;
+      await restart();
+    }
+    await settle();
+    expect(expo.sent).toEqual([]);
+    clock.skew += 4 * MIN;
+    await until(() => expo.sent.length === 1, 5000, 'the stopped push');
+    expect(expo.bodies()).toEqual(['An automation stopped running']);
+  });
+
+  it('does not count the time the host was off, or frozen, against a watch', async () => {
+    const { expo, clock, restart, seen } = await setup({ gapMs: 40 * MIN });
+    await seen();
+    // Off for an hour.
+    await restart(60 * MIN);
+    await settle();
+    expect(expo.sent).toEqual([]);
+    clock.skew += 10 * MIN;
+    await seen();
+    // Frozen for an hour, the same process.
+    clock.skew += 60 * MIN;
+    await settle();
+    expect(expo.sent).toEqual([]);
+    clock.skew += 6 * MIN;
+    await until(() => expo.sent.length === 1, 5000, 'the stopped push');
+    expect(expo.bodies()).toEqual(['An automation stopped running']);
+  });
+
+  it('reports a one-time job approved again with a new time, after the old one ran', async () => {
+    const { expo, grant, clock, seen } = await setup();
+    let when = { kind: 'once' as const, at: new Date(stack.host.now() + MIN).toISOString() };
+    const watched = HostAutomationStore.prototype.watched;
+    const spy = vi.spyOn(HostAutomationStore.prototype, 'watched').mockImplementation(function (this: HostAutomationStore) {
+      return watched.call(this).map((row) => ({ ...row, grant: { ...row.grant, when } }));
+    });
+    closers.push(() => spy.mockRestore());
+    await seen();
+    onRunEnded(stack.host, { grant: { ...grant, when }, occurrence: { id: grant.id, due: 1 }, result: result() });
+    clock.skew += 60 * MIN;
+    await seen();
+    await settle();
+    expect(expo.sent).toEqual([]);
+
+    when = { kind: 'once', at: new Date(stack.host.now() + MIN).toISOString() };
+    await seen();
+    await settle();
+    expect(expo.sent).toEqual([]);
+    clock.skew += 20 * MIN;
+    await until(() => expo.sent.length === 1, 5000, 'the stopped push');
+    expect(expo.bodies()).toEqual(['An automation stopped running']);
+  });
+
+  it('takes a later result for the same occurrence when it has more to say, and only then', async () => {
+    const { expo, chat, grant, rows, look } = await setup();
+    const tell = (due: number, outcome: AutomationRunResult | null) => onRunEnded(stack.host, { grant, occurrence: { id: grant.id, due }, result: outcome });
+    // No result, then a quiet one, then one that is not quiet.
+    tell(1, null);
+    tell(1, result());
+    expect((await rows()).runs).toMatchObject([{ ok: true, quiet: true, alertId: null }]);
+    const id = tell(1, finding('LATE finding'))!;
+    await until(() => expo.sent.length === 1, 5000, 'the push');
+    // Quieter after louder says nothing.
+    tell(1, result());
+    tell(1, null);
+    expect((await rows()).runs).toMatchObject([{ ok: true, quiet: false, alertId: id }]);
+
+    // A run nobody could account for, then what it did: pushed again, and the Mac gets the output.
+    onAutomationOutcome(stack.host, { id: grant.id, run: 'lost-run', due: 2, by: 'cloud', outcome: 'unknown', alert: true } as Parameters<typeof onAutomationOutcome>[1]);
+    tell(2, null);
+    await until(() => expo.sent.length === 2, 5000, 'the lost push');
+    await look();
+    expect(chat.at(-1)!.message).toContain('Nobody can say whether this run happened');
+    tell(2, finding('it did run: FOUND two'));
+    await until(() => expo.sent.length === 3, 5000, 'the push for its output');
+    await look();
+    expect(chat.at(-1)!.message).toContain('it did run: FOUND two');
+    await settle();
+    expect(expo.sent).toHaveLength(3);
+  });
+
+  it('sends a raise of the same alert to the chat again', async () => {
+    const { expo, chat, grant, rows, look, clock } = await setup();
+    const why = 'its state was not kept, so the next run starts from the one before: it is too big';
+    const tell = (due: number) => onRunEnded(stack.host, { grant, occurrence: { id: grant.id, due }, result: result(), reason: why });
+    tell(1);
+    await look();
+    const state = () => chat.filter((m) => m.message.includes('Its state was not kept'));
+    expect(state()).toHaveLength(1);
+    clock.skew += DAY + MIN;
+    tell(2);
+    const [alert] = (await rows()).alerts.filter((a) => a.title.endsWith('did not keep its state'));
+    expect(alert!.delivered).toBe(false);
+    await look();
+    expect(state()).toHaveLength(2);
+    await eventually(async () => (await rows()).alerts.every((a) => a.kind !== 'alert' || a.delivered), 5000, 'the host told');
+    expect(expo.bodies().filter((b) => b === 'An automation has an alert')).toHaveLength(2);
+  });
+
+  it('leaves no stray words behind a list of alerts it could not save', async () => {
+    const { grant, rows } = await setup();
+    const folder = join(stack.host.store.dir, 'automations', 'alerts');
+    const files = () => readdirSync(folder, { recursive: true }).length;
+    const end = { grant, occurrence: { id: grant.id, due: 11 }, result: finding('FOUND something') };
+    const before = files();
+    const write = MirrorFiles.prototype.writeJson;
+    const full = vi.spyOn(MirrorFiles.prototype, 'writeJson').mockImplementation(function (this: MirrorFiles, ...args: Parameters<typeof write>) {
+      if (args[0] === 'index') throw new Error('no space left');
+      return write.apply(this, args);
+    });
+    for (let i = 0; i < 3; i++) expect(() => onRunEnded(stack.host, end)).toThrow('no space left');
+    const during = files();
+    full.mockRestore();
+    expect(during).toBe(before);
+    onRunEnded(stack.host, end);
+    expect(files()).toBe(before + 1);
+    expect((await rows()).alerts).toHaveLength(1);
+  });
+
+  it.each(['the saved copy', 'the delivery record'])('sends a chat an alert once when %s cannot be written', async (what) => {
+    const { env, chat, ran, look } = await setup();
+    await look();
+    // A file where the folder goes, or a folder where the file goes: the write fails after the send.
+    const blocked = what === 'the saved copy' ? commandReportsDir(env.id) : cloudAlertsPath();
+    rmSync(blocked, { recursive: true, force: true });
+    mkdirSync(what === 'the saved copy' ? dirname(blocked) : blocked, { recursive: true });
+    if (what === 'the saved copy') writeFileSync(blocked, 'in the way');
+    ran(finding('FOUND once'));
+    for (let i = 0; i < 3; i++) await look();
+    expect(chat.filter((m) => m.message.includes('FOUND once'))).toHaveLength(1);
+  });
+
+  it('keeps delivering to other automations when one chat refuses', async () => {
+    const { env, chat, chatFault, grant, ran, look } = await setup();
+    const second = commitCommandAutomation(prepareCommandAutomation({ ...env.draft, name: 'Second stand-in', threadId: env.other.id }));
+    const other = { ...grant, id: second.id, chatId: env.other.id, name: second.name };
+    // Older first: the newer one, whose chat refuses, is delivered first.
+    onRunEnded(stack.host, { grant: other, occurrence: { id: other.id, due: 1 }, result: finding('for the second chat') });
+    ran(finding('for the refusing chat'));
+    chatFault.chat = env.chat.id;
+    await look();
+    expect(chat.map((m) => m.threadId)).toEqual([env.other.id]);
+    expect(withCloudRuns([], second.id)).toHaveLength(1);
+    chatFault.chat = undefined;
+    await look();
+    expect(chat.map((m) => m.threadId)).toEqual([env.other.id, env.chat.id]);
+  });
+
+  it('gives a Mac that just woke 15 minutes to reach its cloud before it says it cannot', async () => {
+    const { env } = await setup();
+    env.automations.stop();
+    let time = Date.now();
+    const alerts = macCloudAlerts({ client: () => null, dir: () => env.cloudDir, now: () => time, everyMs: 0 });
+    const after = async (ms: number) => {
+      time += ms;
+      await alerts.pass();
+      return alerts.takeNotifications().map((n) => n.title);
+    };
+    const minutes = async (count: number) => {
+      const said: string[] = [];
+      for (let i = 0; i < count; i++) said.push(...(await after(MIN)));
+      return said;
+    };
+    await after(0);
+    expect(await minutes(10)).toEqual([]);
+    // Asleep overnight, with no word of the wake.
+    expect(await after(8 * 60 * MIN)).toEqual([]);
+    expect(await minutes(14)).toEqual([]);
+    // Told of a wake: the count starts over.
+    alerts.wake();
+    expect(await minutes(15)).toEqual([]);
+    expect(await minutes(1)).toEqual(['This Mac cannot reach your cloud']);
   });
 
   it('pushes only once an alert is saved, however often a failed save is tried again', async () => {

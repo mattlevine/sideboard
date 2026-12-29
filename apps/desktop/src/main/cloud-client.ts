@@ -53,7 +53,10 @@ function registerLead(): void {
     void Promise.all([agent?.mirror.lead.sleep(), agent?.automations.sleep()]);
     void agent?.cloudRuns.flush().catch(() => undefined);
   });
-  powerMonitor.on('resume', () => void Promise.all([agent?.mirror.lead.wake(), agent?.automations.wake()]));
+  powerMonitor.on('resume', () => {
+    agent?.cloudRuns.wake();
+    void Promise.all([agent?.mirror.lead.wake(), agent?.automations.wake()]);
+  });
   app.on('before-quit', (event) => {
     const left = leadBeforeQuit('quit');
     if (!left) return;

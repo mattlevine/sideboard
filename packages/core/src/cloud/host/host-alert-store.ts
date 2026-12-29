@@ -27,7 +27,12 @@ type Body = { text: string; report: ResponderReport | null };
 export type Watch = {
   /** When a run last counted, or when the automation was first watched or resumed. */
   since: number;
+  /** Time since then that the host did not run: it is no failure of the watch. */
+  down?: number;
   counted?: true;
+  /** The schedule being watched, and the time a one-time job ran for. */
+  when?: string;
+  ran?: string;
   paused?: true;
   /** Why the last run did not count. */
   problem?: string | null;
@@ -38,10 +43,15 @@ export type Watch = {
   files?: Record<string, string>;
 };
 
+/** `loud`: how much the run had to say. 0 no result, 1 quiet, 2 not quiet. */
+export type RunRecord = CloudRunRow & { loud: number };
+
 export type AlertIndex = {
   alerts: AlertRecord[];
-  runs: CloudRunRow[];
+  runs: RunRecord[];
   watch: Record<string, Watch>;
+  /** When the watch last looked. A long gap since then is time the host was not running. */
+  checked?: number;
 };
 
 /** Alerts and runs kept per automation, besides alerts the Mac has not had. */
@@ -73,11 +83,26 @@ export class HostAlertStore {
   update<T>(change: (index: AlertIndex) => T): T {
     const index = this.index();
     const before = JSON.stringify(index);
-    const out = change(index);
-    this.trim(index);
-    // Past the cap too: an alert is never lost to the size of older ones.
-    if (JSON.stringify(index) !== before) this.files.writeJson('index', index, true);
+    const held = new Set(index.alerts.map((a) => a.id));
+    let out: T;
+    try {
+      out = change(index);
+      this.trim(index);
+      // Past the cap too: an alert is never lost to the size of older ones.
+      if (JSON.stringify(index) !== before) this.files.writeJson('index', index, true);
+    } catch (err) {
+      // The list reads as before, so words written for a row it never got belong to nothing.
+      for (const a of index.alerts) if (!held.has(a.id)) this.removeBody(a.id);
+      throw err;
+    }
+    // Only now: a list that could not be saved still names them.
+    for (const a of index.alerts) held.delete(a.id);
+    for (const id of held) this.removeBody(id);
     return out;
+  }
+
+  private removeBody(id: string): void {
+    this.files.remove(`b-${safe(id)}`);
   }
 
   body(id: string): Body {
@@ -107,9 +132,7 @@ export class HostAlertStore {
       const owed = a.kind === 'alert' && !a.delivered && ++undelivered <= UNDELIVERED_MAX;
       const n = (seen.get(a.automationId) ?? 0) + 1;
       seen.set(a.automationId, n);
-      if (owed || n <= KEPT_PER_AUTOMATION) return true;
-      this.files.remove(`b-${safe(a.id)}`);
-      return false;
+      return owed || n <= KEPT_PER_AUTOMATION;
     });
     const runs = new Map<string, number>();
     const loud = new Map<string, number>();
