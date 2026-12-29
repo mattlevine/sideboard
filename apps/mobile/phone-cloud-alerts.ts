@@ -13,9 +13,16 @@ export type PhoneCloudAlert = {
   id: string;
   title: string;
   text: string;
-  /** One more thing to do with it, beside Dismiss. No notice has one. */
-  action?: { label: string; run: () => Promise<{ ok: boolean; message: string }> };
+  /** Things that were done, one line each, with their own buttons (an Undo). No notice has any. */
+  items?: { id: string; text: string; actions?: PhoneAlertAction[] }[];
+  /** The card's own buttons (Approve, Pause), under its text. No notice has any. */
+  actions?: PhoneAlertAction[];
+  /** For a kind whose Dismiss must tell the host: replaces hiding it on this phone. */
+  dismiss?: PhoneAlertAction;
 };
+
+/** One button. `id` is unique in its list; the message it returns shows under it, done or not. */
+export type PhoneAlertAction = { id: string; label: string; run: () => Promise<{ ok: boolean; message: string }> };
 
 /** The same wording as the Mac (NeedsYouCloudNotices.tsx), which is where the limits are. */
 export function phoneNoticeAlerts(notices: readonly CloudNotice[]): PhoneCloudAlert[] {

@@ -263,7 +263,8 @@ export class PhoneAskFeed {
       turnKey(turns) === turnKey(this.turnAsks) &&
       unsentKey(unsent) === unsentKey(this.unsentItems) &&
       need(signIns) === need(this.signInAsks) &&
-      alerts.map((a) => a.id).join(',') === this.alertItems.map((a) => a.id).join(',') &&
+      // Everything a card shows (its buttons' functions drop out), so one that changes under its id draws again.
+      JSON.stringify(alerts) === JSON.stringify(this.alertItems) &&
       ids(next) === ids(this.asks) && ids(assistants.consents) === ids(this.assistantAsks.consents) && ids(assistants.writes) === ids(this.assistantAsks.writes);
     this.asks = next;
     this.assistantAsks = assistants;

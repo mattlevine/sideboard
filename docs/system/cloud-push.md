@@ -21,7 +21,16 @@ The push carries no words, so a tap opens the list and the words come over the s
 
 Needs you lists the host's notices after everything that needs an answer (`phone-cloud-alerts.ts`): the title, "From your cloud host." (a budget or cap notice also says where the limits are, on the Mac), and **Dismiss**. Dismiss hides one on this phone only; the host keeps the card. The phone forgets a dismissed id once the host no longer lists it, so a card the host raises again under the same id shows again. An open notice keeps Needs you from reading "Nothing needs you".
 
-A later alert kind (an automation's alert, an automation that stopped) maps its card to the same `PhoneCloudAlert`: `id`, `title`, `text`, and optionally one `action` beside Dismiss. Its words stay out of the push.
+A later alert kind (an automation's alert, an automation that stopped) maps its card to the same `PhoneCloudAlert`:
+
+| Field | What it is |
+|---|---|
+| `id`, `title`, `text` | The card |
+| `items` | Optional: things that were done, one line each, each with its own buttons (an Undo) |
+| `actions` | Optional: the card's own buttons (Approve, Pause) |
+| `dismiss` | Optional: a Dismiss that tells the host, in place of hiding the card on this phone |
+
+Each button has an `id`, a `label` and a `run` that returns `{ ok, message }`; the message shows under that button. No kind has buttons yet. A kind whose card changes under one id (an item undone) also adds what changes to the watcher's key (`McpAskWatcher` in `mcp-asks.ts`), which today sees only new and resolved ids. Its words stay out of the push.
 
 ## What has to ship before an alert arrives
 
