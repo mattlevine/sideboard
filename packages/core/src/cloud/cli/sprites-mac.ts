@@ -7,7 +7,7 @@ import { deleteCheckpointsWhileRunning } from '../sprites/lock-order.js';
 import type { HostBirthRecord } from '../sprites/host-fly.js';
 import { deleteLinkGrant, readStackOwnership, stackOwnership, type HostBirth, type Ownership, type OwnershipRecord, type StackKey } from '../sprites/host-sprite.js';
 import { applySpendLimits } from '../sprites/mac-ops.js';
-import { hostSpriteName, stackPrefix, workspacePrefix } from '../sprites/naming.js';
+import { hostSpriteName, isRunSprite, stackPrefix } from '../sprites/naming.js';
 import { withOrgSession } from '../sprites/org-session.js';
 import { revokeTokens } from '../sprites/provision.js';
 import { isNotFound, type Sprite, type SpritesApi } from '../sprites/sprites-api.js';
@@ -299,7 +299,7 @@ export async function lockSpritesStack(dir: string, deps: SpritesMacDeps = defau
     const stopped: string[] = [];
     const stopFailed: string[] = [];
     for (const s of await admin.listSprites()) {
-      if (!s.name.startsWith(workspacePrefix(config.name)) || s.status !== 'running') continue;
+      if (!isRunSprite(config.name, s.name) || s.status !== 'running') continue;
       await deleteCheckpointsWhileRunning(admin, s.name, 15_000);
       await admin.stopSprite(s.name, { cold: true }).then(
         () => stopped.push(s.name),

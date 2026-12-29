@@ -1,6 +1,6 @@
 import { deleteStackConnectors } from './connectors.js';
 import { isSessionToken, liveSessionIds } from './org-session.js';
-import { parseWorkspaceSpriteName, recoveryName, recoveryTokenSpec, workspacePrefix } from './naming.js';
+import { isRunSprite, parseWorkspaceSpriteName, recoveryName, recoveryTokenSpec } from './naming.js';
 import { revokeTokens } from './provision.js';
 import type { Sprite, SpritesApi } from './sprites-api.js';
 import { SpritesHttp } from './sprites-http.js';
@@ -23,7 +23,7 @@ export async function applySpendLimits(admin: SpritesApi, stack: string, cents: 
   const set: string[] = [];
   const ok: string[] = [];
   for (const s of await admin.listSprites()) {
-    if (!s.name.startsWith(workspacePrefix(stack))) continue;
+    if (!isRunSprite(stack, s.name)) continue;
     if (s.spendLimitCents === cents) ok.push(s.name);
     else (await admin.updateSprite(s.name, { spendLimitCents: cents }), set.push(s.name));
   }
@@ -64,7 +64,7 @@ export function spritesPeers(wireguardList: string): string[] {
 
 /** T14: a workspace's URL stays private (`sprite`, admins only). Anything else is flagged by `status`. */
 export function urlPosture(sprites: Sprite[], stack: string): { name: string; auth: string; privateAccess: string }[] {
-  return sprites.filter((s) => s.name.startsWith(workspacePrefix(stack)) && (s.url.auth !== 'sprite' || s.url.privateAccess !== 'admins')).map((s) => ({ name: s.name, auth: s.url.auth, privateAccess: s.url.privateAccess }));
+  return sprites.filter((s) => isRunSprite(stack, s.name) && (s.url.auth !== 'sprite' || s.url.privateAccess !== 'admins')).map((s) => ({ name: s.name, auth: s.url.auth, privateAccess: s.url.privateAccess }));
 }
 
 /**

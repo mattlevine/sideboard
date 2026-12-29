@@ -1,5 +1,5 @@
 import { HARNESS_REGISTRY } from '../harness-pins.js';
-import { forkTokenSpec, hostTokenSpec, projectLabel, projectTemplateName, stackLabel, templateName, usageTokenSpec } from './naming.js';
+import { automationLabel, automationTemplateName, automationTokenSpec, forkTokenSpec, hostTokenSpec, projectLabel, projectTemplateName, stackLabel, templateName, usageTokenSpec } from './naming.js';
 import type { MintedToken, NetworkRule, SpritesApi } from './sprites-api.js';
 
 /**
@@ -81,6 +81,37 @@ export async function ensureProjectTemplate(admin: SpritesApi, o: { stack: strin
   await admin.stopSprite(name, { cold: true });
   return { name, checkpoint: cp.id };
 }
+
+/**
+ * The release's automation template (docs/system/cloud-automations-sandbox.md): made from nothing, not forked from the
+ * workspace template, and never carrying the stack's label, so no stack-wide Connector reaches an automation's Sprite.
+ * Its one checkpoint's comment holds the Vercel CLI version, so a Mac that updates the CLI gets it rebuilt.
+ */
+export async function ensureAutomationTemplate(admin: SpritesApi, o: { stack: string; release: string; vercelVersion: string; policy: NetworkRule[]; setupPolicy?: NetworkRule[]; prepare?: (name: string) => Promise<void> }): Promise<Template> {
+  const name = automationTemplateName(o.stack, o.release);
+  const comment = `release ${o.release} vercel ${o.vercelVersion}`;
+  if (await admin.getSprite(name)) {
+    const cp = (await admin.listCheckpoints(name)).find((c) => c.comment === comment);
+    if (cp) return { name, checkpoint: cp.id };
+  } else {
+    await admin.createSprite({ name, config: { autoIdle: TEMPLATE_IDLE } });
+  }
+  await admin.updateSprite(name, { config: { autoIdle: TEMPLATE_IDLE }, labels: [automationLabel(o.stack)] });
+  try {
+    if (o.prepare) {
+      await admin.setPolicy(name, o.setupPolicy ?? TEMPLATE_SETUP_POLICY);
+      await o.prepare(name);
+    }
+  } finally {
+    await admin.setPolicy(name, o.policy);
+  }
+  const cp = await admin.createCheckpoint(name, comment);
+  await admin.stopSprite(name, { cold: true });
+  return { name, checkpoint: cp.id };
+}
+
+/** The host's token for the automations' Sprites, a child of the stack root like the others. */
+export const mintAutomationToken = (admin: SpritesApi, stack: string): Promise<MintedToken> => admin.mintToken(automationTokenSpec(stack));
 
 export async function mintStackTokens(admin: SpritesApi, o: { stack: string; release: string; maxSprites: number; projectTemplates?: string[] }): Promise<StackTokens> {
   const fork = await admin.mintToken(forkTokenSpec(o.stack, o.release, o.maxSprites, o.projectTemplates));

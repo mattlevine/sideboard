@@ -7,9 +7,10 @@ import { isWorkspaceSize, type WorkspaceFlyApi } from '../fly/fly-workspaces.js'
 import { ROUTER_PORT } from '../workspace/wire.js';
 import { ADOPT_ENV, parseAdoptEnv } from './pool-adopt.js';
 import { DEFAULT_MAX_RUNNING, MAX_RUNNING_CEILING } from '../pool-limits.js';
-import { parseSpritesEnv, SPRITES_SECRET_ENV, startSpritesPool, type SpritesServe } from '../sprites/serve-sprites.js';
+import { AUTOMATION_SECRET_ENV, parseSpritesEnv, SPRITES_SECRET_ENV, startSpritesPool, type SpritesServe } from '../sprites/serve-sprites.js';
 import type { SpritesApi } from '../sprites/sprites-api.js';
 import { startConnectorFromEnv, type ConnectorRunner } from './connector-launch.js';
+import { automationsOf } from './host-automation-run.js';
 
 /**
  * `sideboard serve --cloud`: the cloud host process (docs/system/self-hosted-cloud.md
@@ -39,7 +40,7 @@ import { startConnectorFromEnv, type ConnectorRunner } from './connector-launch.
  * Every secret is read once and removed from `process.env`.
  */
 
-const SECRET_ENV = ['SIDEBOARD_CLOUD_ENROLL_TOKEN', 'SIDEBOARD_CLOUD_OWNER_SECRET', 'SIDEBOARD_CLOUD_FLY_TOKEN', ...SPRITES_SECRET_ENV] as const;
+const SECRET_ENV = ['SIDEBOARD_CLOUD_ENROLL_TOKEN', 'SIDEBOARD_CLOUD_OWNER_SECRET', 'SIDEBOARD_CLOUD_FLY_TOKEN', AUTOMATION_SECRET_ENV, ...SPRITES_SECRET_ENV] as const;
 
 export type WorkspacesEnv = { config: PoolConfig; limits: PoolLimits };
 
@@ -118,7 +119,7 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   const workspacesEnv = parseWorkspacesEnv(env.SIDEBOARD_CLOUD_WORKSPACES);
   const adopt = parseAdoptEnv(env[ADOPT_ENV]);
   const spritesEnv = parseSpritesEnv(env.SIDEBOARD_CLOUD_SPRITES);
-  const spritesTokens = { host: env.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN?.trim() || '', fork: env.SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN?.trim() || '', usage: env.SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN?.trim() || undefined };
+  const spritesTokens = { host: env.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN?.trim() || '', fork: env.SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN?.trim() || '', usage: env.SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN?.trim() || undefined, automation: env[AUTOMATION_SECRET_ENV]?.trim() || undefined };
   for (const key of SECRET_ENV) delete env[key];
   for (const k of keys) delete env[k.name];
 
@@ -164,6 +165,7 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
     connector,
     stop: () => {
       sprites?.watcher.close();
+      automationsOf(host)?.close();
       connector?.close();
       pool?.close();
       workspaces?.close();
