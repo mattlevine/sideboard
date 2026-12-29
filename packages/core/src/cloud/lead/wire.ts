@@ -68,6 +68,11 @@ export type LeadRow = {
   leader: Leader;
   /** The host could continue this workspace now: the Mac may arm it. */
   armable: boolean;
+  /**
+   * Not now, and only because the pool is running all it may (`why` says so):
+   * the Mac may arm it, and it is continued once a slot frees.
+   */
+  queued?: true;
   /** Why it could not, in words for the person. */
   why?: string;
   /** When the cloud took over, by the host's clock. */
@@ -113,6 +118,7 @@ export function parseLeadState(value: unknown): LeadRow[] {
         epoch: r.epoch,
         leader: r.leader,
         armable: r.armable === true,
+        ...(r.queued === true ? { queued: true as const } : {}),
         ...(typeof r.why === 'string' ? { why: r.why.slice(0, 200) } : {}),
         ...(typeof r.since === 'number' ? { since: r.since } : {}),
         ...(isEpoch(r.resume) ? { resume: r.resume } : {}),

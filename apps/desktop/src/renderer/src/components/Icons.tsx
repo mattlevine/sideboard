@@ -52,6 +52,28 @@ export function PlusIcon({ size }: { size?: number }) {
   );
 }
 
+const CLOUD = 'M4.6 12.5h6.8a2.8 2.8 0 0 0 .5-5.55 4 4 0 0 0-7.8 0A2.8 2.8 0 0 0 4.6 12.5z';
+
+/** A cloud struck through: the cloud will not take this turn over. */
+export function CloudOffIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d={CLOUD} />
+      <path d="M2.5 2.5l11 11" />
+    </StrokeIcon>
+  );
+}
+
+/** A cloud with clock hands: queued for cloud takeover. */
+export function CloudQueuedIcon({ size }: { size?: number }) {
+  return (
+    <StrokeIcon size={size}>
+      <path d={CLOUD} />
+      <path d="M8 6.6v2.8h2" />
+    </StrokeIcon>
+  );
+}
+
 /** Model / agent chip in the composer. SVG, not a text glyph: ✦ and ▦ fell back to a
  *  filled square that read as a second Stop button. */
 export function ModelChipIcon({ size = 12 }: { size?: number }) {

@@ -43,4 +43,26 @@ describe('the cloud takeover banner', () => {
       expect(cloudLeadBanner(view(more))).toMatchObject({ stopCloud: false, continueHere: false });
     }
   });
+
+  it('has no banner for a turn running here, only an icon that carries the reason', () => {
+    const why = 'sign in to Claude for your cloud (Settings → Cloud)';
+    expect(cloudLeadBanner(view({ state: 'uncovered', why }))).toMatchObject({ icon: 'off', text: `No cloud takeover: ${why}.` });
+    const full = '3 cloud workspaces are already running';
+    const queued = cloudLeadBanner(view({ state: 'uncovered', why: full, queued: true }));
+    expect(queued).toMatchObject({ icon: 'queued', stopCloud: false, continueHere: false });
+    expect(queued.text).toBe(`Queued for cloud takeover: ${full}. If this Mac drops, your cloud continues this once a slot frees up.`);
+  });
+
+  it('keeps the banner for a takeover that failed', () => {
+    const failed = cloudLeadBanner(view({ state: 'uncovered', why: 'your cloud workspace did not start', failed: true }));
+    expect(failed.icon).toBeUndefined();
+    expect(failed.text).toBe('Your cloud couldn’t continue this: your cloud workspace did not start. It is still with this Mac.');
+  });
+
+  it('lets a paused turn that is queued go on here at once', () => {
+    const banner = cloudLeadBanner(view({ state: 'paused', why: '3 cloud workspaces are already running', queued: true }));
+    expect(banner).toMatchObject({ continueHere: true, stopCloud: false });
+    expect(banner.text).toContain('This was queued there (3 cloud workspaces are already running)');
+    expect(banner.text).toContain('You can also go on here now.');
+  });
 });

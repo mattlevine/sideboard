@@ -101,7 +101,7 @@ import { PlanQuestionsPanel } from './PlanQuestionsPanel';
 import { ToolPermissionBar, toolPermissionFromThread } from './ToolPermissionBar';
 import { PlanApprovalCard } from './PlanApprovalCard';
 import { PlanReadyBar } from './PlanReadyBar';
-import { CloudLeadBar } from './CloudLeadBar';
+import { CloudLeadBar, CloudLeadIcon } from './CloudLeadBar';
 import { ChatCloudCards } from './CloudCards';
 import {
   isPlanAwaitingApproval,
@@ -2793,6 +2793,7 @@ export function ThreadPanel({
               pending={pendingPlanQuestions}
               busy={busy}
               onDismiss={() => skipAskUser(pendingPlanQuestions.signature)}
+              corner={<CloudLeadIcon worktreePath={thread.worktreePath} />}
               onSubmit={(message) => {
                 void submitPlanAnswer(composerSendInput(), message);
               }}
@@ -2887,6 +2888,7 @@ export function ThreadPanel({
                 }
               }}
             />
+            <CloudLeadIcon worktreePath={thread.worktreePath} />
             {!composerExpanded && <span className="composer-focus-hint">⌘L to focus</span>}
             {!composerExpanded && (
               <DictationMicButton
