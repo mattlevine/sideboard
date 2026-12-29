@@ -8,14 +8,14 @@ A run that is not quiet becomes one stored alert per occurrence, pushed once wit
 
 | Entry point | Who calls it |
 |---|---|
-| `onRunEnded(host, {grant, occurrence, result, reason, report?})` | The [run path](cloud-automations-run.md#when-a-run-ends-or-never-ran), for a cloud run, before its state is kept: a throw is retried. `result` null: it never ran, and `reason` says why. A second telling adds no second alert, and nothing is pushed until the alert is saved, so a failing disk does not push on every try. Returns the alert's id |
+| `onRunEnded(host, {grant, occurrence, result, reason, report?})` | The [run path](cloud-automations-run.md#when-a-run-ends-or-never-ran), for a cloud run, before its state is kept: a throw is retried. `result` null: it never ran, and `reason` says why. The same occurrence told again is ignored unless it has more to say (a result where there was none, or one that is not quiet after a quiet one). Nothing is pushed until the alert is saved, so a failing disk does not push on every try, and words written for a list that could not be saved are removed. Returns the alert's id |
 | `onAutomationOutcome(host, outcome)` | The claims: a run that counted, on either side, and a lost run that may not be repeated |
 | `responderHooks(host, alertId)` | Give to `createResponder`: each new record lands on the card and pushes once, by record id. Refusals are not listed or pushed |
 | `addReport(host, alertId, report or null)` | Whoever made the model call |
 
 ## The watch
 
-Looked at each minute while the host is serving. Time held or down does not count against a watch.
+Looked at each minute while the host is serving. The host writes down when it last looked; after a start or a hold, and after any gap over five minutes, the time since is taken off each watch. Restarts alone take off nothing more, so they cannot keep a stopped watch quiet. A new schedule (a one-time job approved with another time) starts the watch again.
 
 | Alert | When | Again |
 |---|---|---|
@@ -33,7 +33,7 @@ The budget refusal is recognised by the words of `reason`: a run's end has no co
 
 A dead host cannot push, so the relay does. A serving host with a watched automation tells the relay to expect it again within 15 minutes, each minute (`cloud_deadline`, to a relay that says `cloud-alerts`). Past that the relay pushes "Your cloud missed an automation check", then daily, at most 14 times. Deadlines are in the relay database, so a redeploy loses none; after a start an overdue one waits 5 minutes for its host. A held host says nothing about deadlines, so a held host is also reported this way, beside its own `waiting` push.
 
-The Mac does not send deadlines. A Mac that is on and has not reached its cloud for 15 minutes shows its own notification, then daily.
+The Mac does not send deadlines. A Mac that is on and has not reached its cloud for 15 minutes shows its own notification, then daily. A wake starts those 15 minutes again.
 
 ## What a device may do
 
@@ -50,7 +50,7 @@ Messages are `automation-alerts`, `automation-alert` and `automation-alert-act`.
 
 Only the copy of Sideboard that approved. Each automation's undelivered alerts go as **one message into the chat this Mac has for that automation** (never an id from the host), which starts a turn there, or queues behind one. The message is marked as script output, so nothing in it is read as typed text, a file mention, a command or a goal. It lists first what was already done, then the report, then the output, each fenced as data. A report that arrives later is a second message. With the chat gone or the automation unable to post, it waits in Needs you and starts no turn.
 
-What is delivered is written on the Mac (`cloud-alerts.json`) before the host is told, so a lost reply does not send it twice. `macCloudRuns(...).alerts.delivered(id)` delivers what it can, asks the host and answers whether every alert the host holds for an automation has reached a chat or Needs you (a finding as a message, the others as notices); false when the host cannot say. The cloud's [state](cloud-automations-state.md) is written to the Mac only after it. So beside the newest 100 the host always lists what the Mac has not had (up to 100, oldest first) and every stopped, behind and new-version alert.
+What is delivered is written on the Mac (`cloud-alerts.json`) before the host is told, so a lost reply does not send it twice. A chat that took a message is not sent it again when writing that down fails (until Sideboard restarts, at most once more). Delivery is per raise: an alert raised again (state still not kept, or output for a run nobody could account for) is owed again, and goes to the chat again. A chat that refuses holds back only its own automation. `macCloudRuns(...).alerts.delivered(id)` delivers what it can, asks the host and answers whether every alert the host holds for an automation has reached a chat or Needs you (a finding as a message, the others as notices); false when the host cannot say. The cloud's [state](cloud-automations-state.md) is written to the Mac only after it. So beside the newest 100 the host always lists what the Mac has not had (up to 100, oldest first) and every stopped, behind and new-version alert.
 
 Stopped, behind and new-version alerts show in Needs you with their words, and notify once per raise. Run history marks cloud runs **Cloud**.
 
