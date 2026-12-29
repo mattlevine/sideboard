@@ -196,7 +196,7 @@ It shows under **Cloud workspaces** in Needs you. Its questions and approvals wa
 
 ## What to expect
 
-- **Cost.** The host is a Sprite that never sleeps: about $12–16 a month, mostly the memory it uses ([§21.24](system/self-hosted-cloud.md)). A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget, Needs you shows a notice from your cloud (Dismiss hides it on this Mac). At 100% the host stops every running workspace until the month turns, and Needs you says so. A per-workspace spend limit is set only from the Mac (above).
+- **Cost.** The host is a Sprite that never sleeps: about $12–16 a month, mostly the memory it uses ([§21.24](system/self-hosted-cloud.md)). A sleeping workspace costs about $0.28 a month, and an awake one about $0.03–$0.08 an hour. Each workspace's spend limit is $20, and the stack's monthly budget $30 (`stack.toml`). At 80% of the budget, Needs you shows a notice from your cloud (Dismiss hides it on that Mac or phone; the phone lists notices from the next iOS build). At 100% the host stops every running workspace until the month turns, and Needs you says so. A per-workspace spend limit is set only from the Mac (above).
 - **How many run at once.** 6 cloud workspaces, then the next waits. Change `max_running` under `[limits]` in `~/.sideboard/cloud/stack.toml` (1 to 10), then run `sideboard cloud deploy --workspaces`.
 - **Web access is open.** A cloud agent reaches any public website, as an agent on your Mac does, over HTTP and HTTPS, by name, on ports 80 and 443. There is no allowlist. Read [what that exposes](#open-web-access).
 

@@ -1,6 +1,6 @@
 # Phone pushes from the cloud host
 
-The cloud host alerts its owner's phone with the Mac off. First cloud slice of F17 (automations in your cloud). Code: `relay/cloud-push.ts`, `cloud/host/host-push.ts`, `apps/mobile/push.ts` and `push-plan.ts`. Rules of the stack: [self-hosted-cloud.md](self-hosted-cloud.md).
+The cloud host alerts its owner's phone with the Mac off. First cloud slice of F17 (automations in your cloud). Code: `relay/cloud-push.ts`, `cloud/host/host-push.ts`, `apps/mobile/push.ts`, `push-plan.ts` and `phone-cloud-alerts.ts`. Rules of the stack: [self-hosted-cloud.md](self-hosted-cloud.md).
 
 ## What is sent
 
@@ -13,7 +13,23 @@ A fixed title (`Sideboard`), one of two fixed sentences, and a random id. No nam
 
 A cloud turn's own question does not push.
 
-With the app open the phone still shows a cloud alert, with sound (`notificationHandler` in `push-plan.ts`). A Mac's chat alert stays hidden. No phone screen lists the host's budget or cap notices yet; that has to land before the iOS build that gets these pushes.
+With the app open the phone still shows a cloud alert, with sound (`notificationHandler` in `push-plan.ts`). A Mac's chat alert stays hidden.
+
+## What the phone shows
+
+The push carries no words, so a tap opens the list and the words come over the sealed session with the host. A cold start lands on **Choose a desktop**, which lists the cloud's cards under the Macs; a chat or history goes back to the list, and a list already scrolled goes to the top.
+
+Needs you lists the host's notices after everything that needs an answer (`phone-cloud-alerts.ts`): the title, "From your cloud host." (a budget or cap notice also says where the limits are, on the Mac), and **Dismiss**. Dismiss hides one on this phone only; the host keeps the card. The phone forgets a dismissed id once the host no longer lists it, so a card the host raises again under the same id shows again. An open notice keeps Needs you from reading "Nothing needs you".
+
+A later alert kind (an automation's alert, an automation that stopped) maps its card to the same `PhoneCloudAlert`: `id`, `title`, `text`, and optionally one `action` beside Dismiss. Its words stay out of the push.
+
+## What has to ship before an alert arrives
+
+No setting or flag holds these alerts off. Each of these does, until it is done:
+
+1. **The relay.** It advertises `cloud-push` to a host only once it runs this code. The code is in `packages/core/src/relay`, so a release that changed neither `site/` nor `apps/relay/` still needs the Fly deploy ([deploy.md](deploy.md)).
+2. **The iOS build.** Only a build with the alert screen sends `cloud_push_register`.
+3. **The cloud host.** 0.1.402 or later (`sideboard cloud upgrade`).
 
 ## How a phone is bound
 

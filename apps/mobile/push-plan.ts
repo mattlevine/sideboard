@@ -42,9 +42,9 @@ export function parseCloudPushData(data: unknown): { id: string; kind: 'needs_yo
 }
 
 /**
- * What an alert does while the app is open. A cloud alert is shown: no screen
- * here lists the host's budget or cap notices, and the relay has already
- * answered "sent", so hiding it would lose it. A Mac's chat alert stays hidden.
+ * What an alert does while the app is open. A cloud alert is shown: what it is
+ * about is only in Needs you, which may not be the screen in front, and the
+ * relay has already answered "sent". A Mac's chat alert stays hidden.
  */
 export const notificationHandler = {
   handleNotification: async (notification: { request: { content: { data?: unknown } } }) => {

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Your phone shows your cloud’s notices, and can be alerted with your Mac off.** Needs you on the phone lists what your cloud host has to say (a monthly budget at 80% or reached, a limit hit, an archive waiting for a device), with **Dismiss**, and tapping a cloud alert opens the list. The alert itself says only that your cloud needs you: no names, amounts or notice text go through Apple or Expo. Needs the next iOS build and `sideboard cloud upgrade`.
 - **The hourly create limit now queues your workspace for takeover too.** When your cloud has created all the workspaces it may this hour (`max_creates_per_hour`, 6 by default), a turn on your Mac waits in line and your cloud continues it once the limit allows, as it already did when the cloud was full. Before, it was never picked up. The limit itself is unchanged, and waiting creates nothing. A workspace your cloud only has to wake is not held by it. Needs a Mac update and the new cloud host (`sideboard cloud upgrade`).
 
 ## [0.1.402] - 2026-12-28

@@ -81,16 +81,18 @@ export async function answerMcpAsk(client: CloudClient | null, askId: string, de
 
 /**
  * Every open card of this boot a person answers here (S3's mcp-write, S3b's consent, merge and archive),
- * the sign-ins asked for, and what cloud turns ask (C12): open, or answered on another device.
+ * the sign-ins asked for, the host's notices, and what cloud turns ask (C12): open, or answered on another device.
  */
 const key = (client: CloudClient) =>
   client.state.cards
     .filter((c) => !c.resolvedBy && c.boot === client.boot && ['mcp-write', 'connector-consent', 'merge', 'archive', 'sign-in'].includes(c.kind))
     .map((c) => c.askId)
+    // Notices of any boot: nothing to answer, but Needs you lists them.
+    .concat(openNotices(client).map((n) => n.askId))
     .concat(cloudTurnAsks(client).map((t) => `${t.ask.askId}:${t.ask.content ? 1 : 0}:${t.answered ?? ''}`))
     .join(',');
 
-/** Catches up on the journal while a session is open, and reports when the open asks change. */
+/** Catches up on the journal while a session is open, and reports when the open asks or notices change. */
 export class McpAskWatcher {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
