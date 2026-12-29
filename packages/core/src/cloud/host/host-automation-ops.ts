@@ -1,0 +1,67 @@
+/**
+ * The automation messages on the cloud host
+ * (docs/system/cloud-automations-grant.md). Only the owner Mac sends them, and
+ * only a host that lists `automations` (`CloudHostOptions.lists`) answers: no host does yet.
+ */
+import type { AppMessage } from '../channel.js';
+import { AUTOMATIONS_FEATURE } from '../automation/types.js';
+import type { AutomationCommand } from '../automation/upload-wire.js';
+import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { AutomationRefusal, automationStore } from './host-automation-store.js';
+
+/** One command's text: the source and state caps as base64, with room for the rest. */
+const COMMAND_MAX_CHARS = 24 * 1024 * 1024;
+
+type Pending = { id: string; parts: string[]; size: number };
+const pendings = new WeakMap<HostSessionRow, Pending>();
+
+/** The upload's messages. Named one by one: the firing claims are `automation-*` too, and they pass a draining host. */
+export const isCloudRunsOp = (type: string): boolean => type === 'automation-list' || type === 'automation-part';
+
+export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
+  const fail = (reason: string) => {
+    pendings.delete(row);
+    host.reply(channel, { type: 'error', op: message.type, message: reason });
+  };
+  if (!host.opts.lists?.includes(AUTOMATIONS_FEATURE)) return fail('unknown operation');
+  if (row.client !== host.state.owner) {
+    host.audit('op-refused', { op: message.type, client: row.client, reason: 'only the owner Mac sends automations' });
+    return fail('only the owner Mac sends automations');
+  }
+  // An error's kind, never its message: a parse error quotes what it was reading.
+  const broke = (err: unknown) => {
+    if (err instanceof AutomationRefusal) return fail(err.message);
+    host.say(`automation op failed: ${err instanceof Error ? err.name : 'error'}`);
+    fail('the automation could not be stored');
+  };
+  if (message.type === 'automation-list') {
+    try {
+      host.reply(channel, { type: 'automation-rows', rows: automationStore(host).rows() });
+    } catch (err) {
+      broke(err);
+    }
+    return;
+  }
+  if (message.type !== 'automation-part') return fail('unknown operation');
+  const id = typeof message.id === 'string' ? message.id.slice(0, 64) : '';
+  const part = Number(message.part);
+  const pending = part === 0 ? { id, parts: [], size: 0 } : pendings.get(row);
+  if (!pending || pending.id !== id || pending.parts.length !== part || typeof message.text !== 'string') {
+    return fail('a part is missing');
+  }
+  pending.parts.push(message.text);
+  pending.size += message.text.length;
+  if (pending.size > COMMAND_MAX_CHARS) return fail('too large to send');
+  if (message.last !== true) {
+    pendings.set(row, pending);
+    host.reply(channel, { type: 'automation-ok', id, part });
+    return;
+  }
+  pendings.delete(row);
+  try {
+    const result = automationStore(host).apply(JSON.parse(pending.parts.join('')) as AutomationCommand);
+    host.reply(channel, { type: 'automation-ok', id, part, result });
+  } catch (err) {
+    broke(err);
+  }
+}

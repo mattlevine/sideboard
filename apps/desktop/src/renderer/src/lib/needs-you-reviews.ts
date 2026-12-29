@@ -17,6 +17,7 @@ import {
 import { useConnectorPending } from './connector-status';
 import { useMcpSignInsNeeded } from './mcp-servers-status';
 import { useFailingAutomations } from './schedules-status';
+import { useCloudKeyWarnings } from './cloud-key-warnings';
 
 const POLL_MS = 60_000;
 
@@ -78,7 +79,7 @@ export function useNeedsYouSignInCount(): number {
   const cloudRows = useCloudRowList();
   // Cloud questions are listed once the host is approved (NeedsYouCloudRows).
   const cloudAsks = cloud?.view.kind === 'none' ? openCloudQuestions(cloudRows) : 0;
-  return useConnectorPending().length + useMcpSignInsNeeded().length + useFailingAutomations().length + (cloudNeedsYou(cloud) ? 1 : 0) + cloudAsks;
+  return useConnectorPending().length + useMcpSignInsNeeded().length + useFailingAutomations().length + useCloudKeyWarnings().length + (cloudNeedsYou(cloud) ? 1 : 0) + cloudAsks;
 }
 
 /** Chats waiting on you, pull requests waiting on your review, and the sign-in rows — the sidebar badge. */

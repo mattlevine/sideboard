@@ -39,6 +39,8 @@ export type MacCloudState = {
    * cuts the approval short; or, if the desktop died mid-way, a while after the commit.
    */
   approvedAt?: number;
+  /** The app data folder that approved cloud automations: only it pauses or removes the host's copies (F17). */
+  automationsHome?: string;
   /** Resource ids, release, digests: written by the CLI (S1c). */
   stack?: Record<string, unknown>;
   client: Omit<CloudClientState, 'device'>;

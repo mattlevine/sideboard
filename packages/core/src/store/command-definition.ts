@@ -246,6 +246,19 @@ function stable(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
+/** Marks a cloud approval this app made: its signing key alone is not enough to make one. */
+export function sealCloudApproval(signature: string): string {
+  if (!sealKey) throw new Error('Cloud runs are approved only in Sideboard.app.');
+  return createHmac('sha256', sealKey).update(`cloud-runs:${signature}`).digest('hex');
+}
+
+export function cloudApprovalSealMatches(signature: string, seal: unknown): boolean {
+  if (!sealKey) return false;
+  const want = Buffer.from(sealCloudApproval(signature), 'hex');
+  const got = Buffer.from(String(seal ?? ''), 'hex');
+  return want.length === got.length && timingSafeEqual(want, got);
+}
+
 /** What the desktop app adds at save time. */
 export interface CommandEnvPin {
   /** Saved Settings → Environment keys the command may see. */

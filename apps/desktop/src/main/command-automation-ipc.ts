@@ -86,7 +86,7 @@ export async function confirmWithPerson(input: {
 }
 
 /** Agents can rename chats: one line, short, and the id beside it. */
-function chatName(chat: { id: string; title?: string | null }): string {
+export function chatName(chat: { id: string; title?: string | null }): string {
   const title = (chat.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   return title ? `${title} (chat ${chat.id.slice(0, 8)})` : `chat ${chat.id.slice(0, 8)}`;
 }

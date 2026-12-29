@@ -71,7 +71,8 @@ export function pushAllowed(state: HostState, kind: CloudPushKind): boolean {
  * that refused it would pause a Mac that is online (§25.3). So does its
  * automations' beat and claim, or it would hold a firing for the same reason.
  */
-export const isHeartbeat = (type: string): boolean => type === 'lead-beat' || type === 'lead-stopped' || type.startsWith('automation-');
+export const isHeartbeat = (type: string): boolean =>
+  ['lead-beat', 'lead-stopped', 'automation-beat', 'automation-stopped', 'automation-claim'].includes(type);
 
 /** What an E2E message asks admission for. Anything not listed is an unknown kind, and denied. */
 export function admissionKindOf(type: string): string {
@@ -101,10 +102,13 @@ export function admissionKindOf(type: string): string {
     // C10: the messages waiting for the Mac, and a cloud chat's page (waking nothing).
     case 'mirror-queue':
     case 'workspace-page':
+    // What the host holds of the Mac's automations.
+    case 'automation-list':
       return 'resume';
     case 'op':
     case 'mirror-part':
     case 'mirror-queue-set':
+    case 'automation-part':
     // F11: the owner Mac's heartbeat, and its word that it stopped.
     case 'lead-beat':
     case 'lead-stopped':

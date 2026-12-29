@@ -3,6 +3,7 @@ import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { admission, admissionKindOf, isHeartbeat } from './host-admission.js';
 import { handleAuditOp } from './host-audit-ops.js';
 import { handleAutomationOp } from './host-automation-wiring.js';
+import { handleCloudRunsOp, isCloudRunsOp } from './host-automation-ops.js';
 import { handleWorkspacePage } from './host-chats.js';
 import { handleJournalOp } from './host-journal-ops.js';
 import { handleLeadOp } from './host-lead-wiring.js';
@@ -43,6 +44,7 @@ export function dispatch(host: CloudHost, channel: string, row: HostSessionRow, 
     if (message.type.startsWith('mirror-')) return handleMirrorOp(host, channel, row, message);
     if (message.type === 'workspace-page') return handleWorkspacePage(host, channel, row, message);
     if (message.type.startsWith('lead-')) return handleLeadOp(host, channel, row, message);
+    if (isCloudRunsOp(message.type)) return handleCloudRunsOp(host, channel, row, message);
     if (message.type.startsWith('automation-')) return handleAutomationOp(host, channel, row, message);
     switch (kind) {
       case 'audit':
