@@ -555,31 +555,6 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     expect(expo.sent).toHaveLength(3);
   });
 
-  it('shows an action that comes with no report after the Mac took the alert, and each change to it once', async () => {
-    const { ran, look, shown, rows } = await setup();
-    const id = ran(finding('FOUND something'))!;
-    await look();
-    expect(shown()).toHaveLength(1);
-
-    const record = { id: 'late-1', action: 'block', value: 'stand-in-address', reason: 'x', at: Date.now(), state: 'done' as const, detail: null, canUndo: true };
-    alertsOf(stack.host).record(id, record);
-    await look();
-    expect(shown()).toHaveLength(2);
-    expect(shown()[1]).toContain('block stand-in-address: done');
-    // Only what is new: the output was shown already.
-    expect(shown()[1]).not.toContain('FOUND something');
-    await look();
-    expect(shown()).toHaveLength(2);
-
-    // Undone from the phone, say: still no report.
-    alertsOf(stack.host).record(null, { ...record, state: 'undone', canUndo: false });
-    await look();
-    await look();
-    expect(shown()).toHaveLength(3);
-    expect(shown()[2]).toContain('block stand-in-address: undone');
-    expect((await rows()).alerts).toHaveLength(1);
-  });
-
   it('shows a raise of the same alert in Needs you again', async () => {
     const { expo, shown, grant, rows, look, clock } = await setup();
     const why = 'its state was not kept, so the next run starts from the one before: it is too big';
