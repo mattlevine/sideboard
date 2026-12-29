@@ -4,13 +4,13 @@ import type { OrchestratorEvent, Thread } from '../../types/thread.js';
 import { chatsIn, claimOf, isMacOnlyTool, readyForAsk, servedByThisMac, type Claim } from './eligibility.js';
 import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
 import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
-import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
+import { systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
 import { LeadNotes, leadViews } from './lead-views.js';
 import { cutOffTurns, quitWhy } from './cut-off.js';
 import { liftFence } from './lift-fence.js';
 import { PausedResume } from './paused-resume.js';
 import { Reach } from './reach.js';
-import { recoverFence } from './recover.js';
+import { endPaused, recoverFence } from './recover.js';
 import { leadCommand, type Armed, type LeadTurns, type LeadView, type MacLeadDeps } from './mac-lead-types.js';
 import type { Watchdog } from './watchdog-client.js';
 import { LEAD_TIMES, type LeadRow, type LeadStopReason, type LeadTimes } from './wire.js';
@@ -392,8 +392,7 @@ export class MacLead {
     const dir = this.deps.dir();
     const file = readFence(dir);
     for (const entry of Object.values(file.workspaces)) if (entry.state === 'armed') this.cutOff(entry.path, 'the watchdog that fences this Mac stopped');
-    const paused = Object.values(pausedNow(dir)).flatMap((p) => p.procs);
-    if (paused.length) kill(this.ops, paused, new Set([process.pid]));
+    endPaused(this.ops, dir);
     this.acked = new Map();
     this.unanswered.clear();
     updateFence((f) => {

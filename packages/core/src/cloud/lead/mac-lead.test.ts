@@ -11,7 +11,7 @@ import { TakeoverRefused } from '../host/host-lead.js';
 import { leadOf } from '../host/host-lead-wiring.js';
 import { startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { approveAsOwner } from '../testing/flows.js';
-import { fenceKey, leadBlocks, leadHold, readFence, updateFence } from './fence-file.js';
+import { fenceKey, leadBlocks, leadHold, pausedNow, readFence, updateFence } from './fence-file.js';
 import type { MacHandback } from './mac-handback.js';
 import { MacLead } from './mac-lead.js';
 import { leadLink } from './mac-lead-wiring.js';
@@ -511,5 +511,55 @@ describe('F11: only something the person does now lifts the fence', () => {
     await until(() => members(t.turn).length === 0, 10_000, 'the paused turn is ended, never resumed');
     expect(t.stops).toEqual(['chat1']);
     expect(t.notes[0]).toContain('your cloud took over');
+  }, 60_000);
+});
+
+describe('F11: a pause record goes with the processes it names', () => {
+  /** Armed again, and a few more beats answered: what is still shown now stays. */
+  async function settled(t: Awaited<ReturnType<typeof mac>>) {
+    await t.armed();
+    const sent = t.sent();
+    await until(() => t.sent() > sent + 3, 10_000, 'beats after it armed again');
+  }
+
+  /** The turn is over, and the host knows: what is paused from here on has no processes. */
+  async function idle(t: Awaited<ReturnType<typeof mac>>) {
+    kill(systemProcessOps, [{ pid: t.turn, started: null }]);
+    t.thread.status = 'stopped';
+    const sent = t.sent();
+    await until(() => t.sent() > sent + 2 && t.record()?.running.length === 0, 10_000, 'the host hears it is idle');
+  }
+
+  it.each(['a turn running', 'nothing running'])('holds and shows nothing after a restart with %s, once the host says this Mac leads', async (what) => {
+    const t = await mac();
+    await t.armed();
+    if (what === 'nothing running') await idle(t);
+    await t.lead.quit('restart');
+    expect(pausedNow(t.dir)[fenceKey(t.checkout)]).toMatchObject({ why: 'asleep' });
+    t.thread.status = 'stopped';
+    const chat = t.followUp();
+    t.relaunch();
+    await settled(t);
+    expect(t.lead.views()).toEqual([]);
+    expect(pausedNow(t.dir)).toEqual({});
+    expect(leadBlocks(chat, t.dir)).toBe(false);
+    expect(members(t.turn)).toEqual([]);
+    expect(t.taken).toEqual([]);
+  }, 60_000);
+
+  it.each(['a turn running', 'nothing running'])('holds and shows nothing after a watchdog that died while paused with %s', async (what) => {
+    const t = await mac();
+    await t.armed();
+    if (what === 'nothing running') await idle(t);
+    t.offline(true);
+    await until(() => t.lead.views().length === 1, 10_000, 'paused and recorded');
+    const first = readFence(t.dir).watchdog!.pid;
+    process.kill(first, 'SIGKILL');
+    await until(() => (readFence(t.dir).watchdog?.pid ?? first) !== first && members(t.turn).length === 0, 10_000, 'replaced, with what was paused ended');
+    t.offline(false);
+    await settled(t);
+    expect(t.lead.views()).toEqual([]);
+    expect(pausedNow(t.dir)).toEqual({});
+    expect(leadHold(t.checkout, t.dir)).toBeNull();
   }, 60_000);
 });

@@ -1,5 +1,17 @@
+import { rmSync } from 'node:fs';
 import { kill, type ProcessOps, type ProcRef } from './process-tree.js';
-import { pausedNow, readFence, updateFence } from './fence-file.js';
+import { pausedNow, pausedPath, readFence, updateFence } from './fence-file.js';
+
+/**
+ * Ends what a watchdog that is gone left paused, with whatever else is named,
+ * and only then its records. No later watchdog reads them, so one left behind
+ * would hold and show its checkout as paused for good.
+ */
+export function endPaused(ops: ProcessOps, dir: string, also: ProcRef[] = []): void {
+  const refs = [...Object.values(pausedNow(dir)).flatMap((p) => p.procs), ...also];
+  if (refs.length) kill(ops, refs, new Set([process.pid]));
+  rmSync(pausedPath(dir), { force: true });
+}
 
 /**
  * After a quit or a crash (docs/system/self-hosted-cloud.md §25.3, F11): the old
@@ -10,11 +22,7 @@ export function recoverFence(ops: ProcessOps, dir: string, hasHost: boolean): vo
   const file = readFence(dir);
   if (file.app && alive(ops, file.app)) return; // another Sideboard runs, or this one already does
   if (file.watchdog) kill(ops, [file.watchdog]);
-  const orphans = [
-    ...Object.values(pausedNow(dir)).flatMap((p) => p.procs),
-    ...Object.values(file.workspaces).flatMap((w) => (w.state === 'armed' ? w.roots.filter((r) => r.started !== null) : [])),
-  ];
-  if (orphans.length) kill(ops, orphans, new Set([process.pid]));
+  endPaused(ops, dir, Object.values(file.workspaces).flatMap((w) => (w.state === 'armed' ? w.roots.filter((r) => r.started !== null) : [])));
   updateFence((f) => {
     f.watchdog = null;
     for (const [key, entry] of Object.entries(f.workspaces)) {
