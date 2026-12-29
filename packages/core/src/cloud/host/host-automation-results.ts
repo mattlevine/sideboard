@@ -5,7 +5,7 @@
  * restarts in between tells it after. `onRunEnded` is called here and nowhere
  * else.
  */
-import type { AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
+import type { AutomationBundle, AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import type { AutomationRunEnd } from '../automation/wire.js';
 import type { CloudHost } from './cloud-host.js';
 import type { AutomationOutcome } from './host-automation-lead.js';
@@ -22,9 +22,19 @@ export type AutomationRunEnded = {
   reason: string | null;
   by: 'mac' | 'cloud';
   outcome: AutomationRunEnd;
+  /** Why the state of a counted cloud run could not be kept, so the next run may report the same again. */
+  stateProblem?: string;
 };
 
-type Kept = { run: string; ended: AutomationRunEnded; stateKept?: true };
+/** `ran`: what the cloud run was given, until its state is kept. */
+type Kept = { run: string; ended: AutomationRunEnded; ran?: AutomationBundle };
+
+/** The bundle each cloud run's result came from, until the run is written down. */
+const bundles = new WeakMap<AutomationRunResult, AutomationBundle>();
+
+export function ranBundle(result: AutomationRunResult, bundle: AutomationBundle): void {
+  bundles.set(result, bundle);
+}
 
 const FOLDER = 'r';
 /** Runs already told, so hearing of one again after a restart tells nothing. */
@@ -58,27 +68,35 @@ export function keepRunEnd(host: CloudHost, outcome: AutomationOutcome, approved
     by: outcome.by,
     outcome: outcome.outcome,
   };
-  store.setNote(noteName(outcome.run), { run: outcome.run, ended } satisfies Kept);
-  keepState(host, { run: outcome.run, ended });
+  const ran = outcome.by === 'cloud' && outcome.result ? bundles.get(outcome.result) : undefined;
+  const kept: Kept = { run: outcome.run, ended, ...(ran ? { ran } : {}) };
+  store.setNote(noteName(outcome.run), kept);
+  keepState(host, kept);
   // After the claim that ended it is on disk too.
   queueMicrotask(() => void tellRunEnds(host));
 }
 
 /**
- * A counted cloud run's state, for the next run to start from. Once: a newer
- * run's state must not give way to an older one still waiting to be told.
+ * The state store is told of the cloud run (keepRun): its source files, and, if
+ * it counted, its state for the next run and for the Mac. Once: a newer run's
+ * state must not give way to an older one still waiting to be told.
  */
 function keepState(host: CloudHost, kept: Kept): void {
-  const { run, ended } = kept;
-  if (kept.stateKept || ended.by !== 'cloud' || ended.outcome !== 'counted' || !ended.result?.state) return;
+  const { run, ended, ran } = kept;
+  if (!ran || !ended.result) return;
   const store = automationStore(host);
+  let problem: string | null;
   try {
-    store.putState(ended.grant.id, ended.result.state);
+    problem = store.keepRun(ran, { counted: ended.outcome === 'counted', state: ended.result.state });
   } catch (err) {
-    // Approved again with other files, or removed: the run's state is not this approval's.
-    host.audit('automation-state-not-kept', { automation: ended.grant.id, run, error: (err instanceof Error ? err.name : 'error').slice(0, 60) });
+    problem = err instanceof Error ? err.name : 'error';
   }
-  store.setNote(noteName(run), { ...kept, stateKept: true } satisfies Kept);
+  if (problem) {
+    host.audit('automation-state-not-kept', { automation: ended.grant.id, run, error: problem.slice(0, 120) });
+    ended.stateProblem = problem.slice(0, 300);
+  }
+  delete kept.ran;
+  store.setNote(noteName(run), kept);
 }
 
 const telling = new WeakSet<CloudHost>();

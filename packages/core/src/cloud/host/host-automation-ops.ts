@@ -7,6 +7,7 @@ import type { AppMessage } from '../channel.js';
 import { automationsListed } from '../automation/sandbox.js';
 import { grantHash } from '../automation/grant.js';
 import type { AutomationGrant } from '../automation/types.js';
+import { MIRROR_PART_CHARS } from '../mirror-wire.js';
 import type { AutomationCommand, HostAutomationRow } from '../automation/upload-wire.js';
 import { hostListsOf } from './host-options.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
@@ -20,7 +21,11 @@ type Pending = { id: string; parts: string[]; size: number };
 const pendings = new WeakMap<HostSessionRow, Pending>();
 
 /** The upload's messages. Named one by one: the firing claims are `automation-*` too, and they pass a draining host. */
-export const isCloudRunsOp = (type: string): boolean => type === 'automation-list' || type === 'automation-part';
+export const isCloudRunsOp = (type: string): boolean =>
+  type === 'automation-list' || type === 'automation-part' || type === 'automation-state';
+
+/** A state set being read, cut once so its parts belong together. */
+const reading = new WeakMap<HostSessionRow, { id: string; text: string }>();
 
 /** A pause, a delete and a changed approval reach a run that is going, and a delete its machine. */
 function stopForCommand(host: CloudHost, command: AutomationCommand, before: AutomationGrant | null, row: HostAutomationRow | null): void {
@@ -51,6 +56,22 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   if (message.type === 'automation-list') {
     try {
       host.reply(channel, { type: 'automation-rows', rows: automationStore(host).rows() });
+    } catch (err) {
+      broke(err);
+    }
+    return;
+  }
+  if (message.type === 'automation-state') {
+    const id = typeof message.id === 'string' ? message.id.slice(0, 64) : '';
+    const part = Number(message.part);
+    try {
+      const held = part === 0 ? { id, text: JSON.stringify(automationStore(host).stateSet(id)) } : reading.get(row);
+      if (!held || held.id !== id || !Number.isSafeInteger(part) || part < 0) return fail('a part is missing');
+      const last = (part + 1) * MIRROR_PART_CHARS >= held.text.length;
+      if (last) reading.delete(row);
+      else reading.set(row, held);
+      const text = held.text.slice(part * MIRROR_PART_CHARS, (part + 1) * MIRROR_PART_CHARS);
+      host.reply(channel, { type: 'automation-state', rid: message.rid, id, part, last, text });
     } catch (err) {
       broke(err);
     }

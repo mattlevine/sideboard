@@ -56,7 +56,10 @@ export function automationMac(client: () => CloudClient | null, opts: { command?
   /** Added to the real clock, so a test can let 10 seconds go by. */
   const clock = { skew: 0 };
   const now = () => Date.now() + clock.skew;
-  const automations = macCloudRuns({ client, dir: () => cloudDir, now, pollMs: 1_000_000_000 });
+  /** What the alerts side would answer: whether the cloud's alerts are all in the chat. */
+  const alerts: { delivered: boolean | (() => boolean) } = { delivered: false };
+  const delivered = () => (typeof alerts.delivered === 'function' ? alerts.delivered() : alerts.delivered);
+  const automations = macCloudRuns({ client, dir: () => cloudDir, now, pollMs: 1_000_000_000, alertsDelivered: delivered });
 
   const sent: AppMessage[] = [];
   /** Throws to lose a command before it leaves. */
@@ -104,6 +107,7 @@ export function automationMac(client: () => CloudClient | null, opts: { command?
     other,
     clock,
     now,
+    alerts,
     automations,
     sent,
     fault,

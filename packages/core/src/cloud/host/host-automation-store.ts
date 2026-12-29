@@ -22,13 +22,34 @@ import {
   verifySet,
   versionOf,
 } from '../automation/grant.js';
-import { stateNameProblem } from '../automation/named-files.js';
-import type { AutomationBundle, AutomationFile, AutomationFileRole, AutomationGrant } from '../automation/types.js';
-import { STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from '../automation/upload-wire.js';
+import { stateFileProblem } from '../automation/state-file-rule.js';
+import type {
+  AutomationBundle,
+  AutomationFile,
+  AutomationFileRole,
+  AutomationGrant,
+  AutomationRunResult,
+} from '../automation/types.js';
+import {
+  STALE_APPROVAL,
+  UNREADABLE_VERSION,
+  type AutomationCommand,
+  type CloudStateSet,
+  type HostAutomationRow,
+} from '../automation/upload-wire.js';
 import type { SignedGrant } from '../automation/grant.js';
 import { fromB64url } from '../encoding.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost } from './cloud-host.js';
+import {
+  cloudState,
+  macState,
+  ranWith,
+  sameState,
+  takenState,
+  UNKNOWN_SOURCES,
+  type HostStateRecord,
+} from './host-automation-state.js';
 import { hashName, MirrorFiles } from './host-mirror-store.js';
 
 export const AUTOMATIONS_MAX = 50;
@@ -60,7 +81,7 @@ function checkFiles(grant: AutomationGrant, raw: unknown, role: AutomationFileRo
     if (total > (role === 'source' ? SOURCE_BYTES_MAX : STATE_BYTES_MAX)) {
       throw new AutomationRefusal(`the ${role} files are too large`);
     }
-    if (role === 'state' && (stateNameProblem(f.path) || (bytes[0] === 0x23 && bytes[1] === 0x21))) {
+    if (role === 'state' && stateFileProblem(f.path, bytes)) {
       throw new AutomationRefusal('a state file holds data only');
     }
     return { path: f.path, role, mtimeMs: f.mtimeMs, bytes: f.bytes };
@@ -98,7 +119,7 @@ export class HostAutomationStore {
     const grant = this.readyGrant(dir);
     const set = grant && this.files.json<SetRecord>(`${dir}/set`);
     if (!grant || !set) return null;
-    const state = this.files.json<AutomationFile[]>(`${dir}/state`) ?? [];
+    const state = this.stateAt(dir)?.files ?? [];
     return { grant, version: set.version, files: [...set.files, ...state] };
   }
 
@@ -131,11 +152,44 @@ export class HostAutomationStore {
   }
 
   /** The state after a counted run in the cloud: all of the approved state files, as one set. */
-  putState(id: string, files: AutomationFile[]): void {
+  putState(id: string, files: AutomationFile[], sources: string[] = [UNKNOWN_SOURCES]): void {
     const dir = this.dir(id);
     const grant = this.grantAt(dir)?.grant;
     if (!grant) throw new AutomationRefusal('no such automation');
-    this.write(`${dir}/state`, checkFiles(grant, files, 'state'));
+    this.write(`${dir}/state`, cloudState(this.stateAt(dir), checkFiles(grant, files, 'state'), sources, this.host.now()));
+  }
+
+  /**
+   * After every cloud run that gave a result, with the bundle it ran: keeps the
+   * state of a counted one. Returns why that state could not be kept, or null.
+   * A set the Mac replaced during the run stays: this run says nothing of it.
+   */
+  keepRun(bundle: AutomationBundle, result: Pick<AutomationRunResult, 'counted' | 'state'>): string | null {
+    const dir = this.dir(bundle.grant.id);
+    const held = this.stateAt(dir);
+    if (!this.grantAt(dir) || !held || !sameState(held, bundle)) return null;
+    const ran = ranWith(held, bundle);
+    this.write(`${dir}/state`, ran);
+    if (!result.counted || !result.state) return null;
+    try {
+      this.putState(bundle.grant.id, result.state, ran.sources);
+    } catch (err) {
+      if (err instanceof AutomationRefusal) return err.message;
+      throw err;
+    }
+    return null;
+  }
+
+  /** The set as the owner Mac reads it, or null. No keys. */
+  stateSet(id: string): CloudStateSet | null {
+    const held = this.stateAt(this.dir(id));
+    if (!held) return null;
+    const { at: _at, ...set } = held;
+    return set;
+  }
+
+  private stateAt(dir: string): HostStateRecord | null {
+    return this.files.json<HostStateRecord>(`${dir}/state`);
   }
 
   rows(): HostAutomationRow[] {
@@ -170,6 +224,17 @@ export class HostAutomationStore {
       const version = String(command.version);
       if (version !== UNREADABLE_VERSION && !/^[A-Za-z0-9_-]{43}$/.test(version)) throw new AutomationRefusal('not a version');
       this.write(`${dir}/grant`, { ...record, macVersion: version });
+    } else if (command.cmd === 'state') {
+      const files = checkFiles(found.grant, command.files, 'state');
+      const held = this.stateAt(dir);
+      const ago = Number.isFinite(command.ago) ? Math.max(0, command.ago) : 0;
+      // A state the cloud saved after the Mac's run is the newer one.
+      if (held?.from !== 'cloud' || held.at <= this.host.now() - ago) {
+        this.write(`${dir}/state`, macState(held, files, this.host.now()));
+      }
+    } else if (command.cmd === 'took') {
+      const taken = takenState(this.stateAt(dir), command.seq);
+      if (taken) this.write(`${dir}/state`, taken);
     } else if (command.cmd === 'keys') {
       const keys = this.files.json<Record<string, string>>(`${dir}/keys`) ?? {};
       this.write(`${dir}/keys`, pickKeys(found.grant, { ...keys, ...command.keys }));
@@ -200,8 +265,11 @@ export class HostAutomationStore {
     }
     const { set, setAt } = this.checkSet(command.set, grant, command.files);
     // The host's own state is the newer once it has one for these files; otherwise the Mac's, complete.
-    const held = this.files.json<AutomationFile[]>(`${dir}/state`);
-    const state = held && same(held.map((f) => f.path), grant.stateFiles) ? held : checkFiles(grant, command.files, 'state');
+    const held = this.stateAt(dir);
+    const state =
+      held && same(held.files.map((f) => f.path), grant.stateFiles)
+        ? held
+        : macState(held, checkFiles(grant, command.files, 'state'), this.host.now());
     const before = this.files.json<Record<string, string>>(`${dir}/keys`) ?? {};
     const keys = pickKeys(grant, { ...before, ...command.keys });
     if (grant.keyNames.some((name) => !keys[name])) throw new AutomationRefusal('a key has no value');
@@ -269,7 +337,7 @@ export class HostAutomationStore {
   /** What the host does not hold for this approval. */
   private missing(dir: string, grant: AutomationGrant): string[] {
     const set = this.files.json<SetRecord>(`${dir}/set`);
-    const state = this.files.json<AutomationFile[]>(`${dir}/state`) ?? [];
+    const state = this.stateAt(dir)?.files ?? [];
     const keys = this.files.json<Record<string, string>>(`${dir}/keys`) ?? {};
     return [
       ...(set && set.version === versionOf(grant, sourceHashes(set.files)) ? [] : ['set of the files']),
@@ -300,7 +368,13 @@ export class HostAutomationStore {
       paused,
       ready: !paused && missing.length === 0,
       missing,
+      cloudState: this.cloudSeq(dir),
     };
+  }
+
+  private cloudSeq(dir: string): number | null {
+    const held = this.stateAt(dir);
+    return held?.from === 'cloud' ? held.seq : null;
   }
 
   private write(name: string, value: unknown): void {

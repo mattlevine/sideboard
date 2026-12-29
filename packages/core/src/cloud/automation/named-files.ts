@@ -6,7 +6,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, type Stats } from 'node:fs';
 import { isAbsolute, posix } from 'node:path';
-import { isCodeName } from './state-names.js';
+import { stateFileProblem } from './state-file-rule.js';
 import type { AutomationFileRole } from './types.js';
 
 export class NamedFileError extends Error {}
@@ -28,12 +28,7 @@ export function namedPathProblem(path: unknown, home: string): string | null {
 }
 
 /** Null when the name can hold data only. */
-export function stateNameProblem(path: string): string | null {
-  if (isCodeName(path)) {
-    return `A state file holds data only, not code: ${path}`;
-  }
-  return null;
-}
+export const stateNameProblem = (path: string): string | null => stateFileProblem(path);
 
 export interface NamedFile {
   path: string;

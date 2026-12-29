@@ -211,6 +211,8 @@ describe('F17: one firing, end to end', { timeout: 120_000 }, () => {
     // The next run starts from the state this one left.
     const state = automationStore(stack.host).bundle(onMac.id)!.files.filter((f) => f.role === 'state');
     expect(state.map((f) => JSON.parse(Buffer.from(f.bytes, 'base64url').toString()))).toEqual([{ seen: [200] }]);
+    // And the Mac can take it back: the cloud's set, with the source files that made it.
+    expect(automationStore(stack.host).stateSet(onMac.id)).toMatchObject({ from: 'cloud', sources: [expect.not.stringMatching(/^unknown$/)] });
     expect(stack.relayLog.join('\n')).not.toContain(onMac.token);
   });
 });

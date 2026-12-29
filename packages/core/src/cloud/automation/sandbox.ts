@@ -4,8 +4,10 @@
  * inside the machine, and which bundles may be laid out there.
  */
 import { posix } from 'node:path';
-import { isCodeName } from './state-names.js';
+import { stateFileProblem } from './state-file-rule.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from './types.js';
+
+export { stateFileProblem };
 
 /** Nothing of automations runs, and `deploy` builds nothing for them, unless the host lists this (host-options.ts). */
 export function automationsListed(lists: readonly string[] | null | undefined): boolean {
@@ -75,13 +77,6 @@ export function checkHome(home: string): void {
 }
 
 const under = (home: string, path: string) => path.startsWith(`${home}/`);
-
-/** Why this cannot be a state file; null when it can hold data only. */
-export function stateFileProblem(path: string, bytes?: Buffer): string | null {
-  if (isCodeName(path)) return `A state file holds data only, not code: ${path}`;
-  if (bytes?.subarray(0, 2).toString() === '#!') return `A state file cannot be a script: ${path}`;
-  return null;
-}
 
 /**
  * Refused before anything is written: every file named by the grant, under the

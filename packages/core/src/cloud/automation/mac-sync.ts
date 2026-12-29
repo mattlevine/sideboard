@@ -4,23 +4,42 @@
  * files and nothing else. A changed set goes, signed, once it has been still
  * for 10 seconds; its hash goes at once, so a set that never arrives shows as
  * behind. The host's copy of anything not approved here is paused or removed.
+ * State goes both ways through `mac-state-files.ts`.
  */
 import { listCommandAutomationsStrict, type CommandAutomation } from '../../store/command-automations.js';
 import { cloudApprovalSealMatches, commandSealMatches } from '../../store/command-definition.js';
 import { readCommandKeys } from '../../store/command-keys.js';
 import { appDataDir } from '../../store/paths.js';
-import { dropCloudRunsRecord, putCloudRunsRecord, readCloudRuns, setCloudRunsHost, type CloudRunsRecord } from '../../store/schedule-cloud.js';
+import {
+  cloudRunsRecord,
+  dropCloudRunsRecord,
+  putCloudRunsRecord,
+  readCloudRuns,
+  setCloudRunsHost,
+  type CloudRunsRecord,
+} from '../../store/schedule-cloud.js';
 import type { CloudClient } from '../client/cloud-client.js';
-import { sendInParts } from '../client/mirror-client.js';
+import { readMirrorReply, sendInParts } from '../client/mirror-client.js';
 import { readMacCloudState } from '../mac-state.js';
 import { MIRROR_PART_CHARS } from '../mirror-wire.js';
 import { grantHash, hashOfFile, signSet, verifyGrant, versionOf } from './grant.js';
 import { asUpload, privateDirs, readGrantFiles } from './mac-grant.js';
+import { MacStateFiles, type MacStateDeps, type StateLink, type StateTurn } from './mac-state-files.js';
 import { namedFileStamp } from './named-files.js';
 import { AUTOMATIONS_FEATURE, type AutomationFile, type AutomationGrant } from './types.js';
-import { STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from './upload-wire.js';
+import {
+  STALE_APPROVAL,
+  UNREADABLE_VERSION,
+  type AutomationCommand,
+  type CloudStateSet,
+  type HostAutomationRow,
+} from './upload-wire.js';
 
 export const STILL_MS = 10_000;
+/** How long a run about to start waits for the cloud's state. */
+export const BEFORE_RUN_MS = 30_000;
+/** Far past the largest set, so a host cannot feed parts for ever. */
+const STATE_PARTS_MAX = 100;
 
 export interface MacSyncDeps {
   client: () => CloudClient | null;
@@ -31,6 +50,8 @@ export interface MacSyncDeps {
   stillMs?: number;
   /** A run of this automation is going on this Mac, so its state is mid-write. */
   running?: (id: string) => boolean;
+  /** As {@link MacStateDeps.alertsDelivered}: until something answers, no state is written here. */
+  alertsDelivered?: MacStateDeps['alertsDelivered'];
   changed?: () => void;
 }
 
@@ -59,8 +80,17 @@ export class MacAutomationSync {
   readonly problems = new Map<string, string>();
   private chain: Promise<unknown> = Promise.resolve();
   private queued: Promise<void> | null = null;
+  readonly state: MacStateFiles;
 
-  constructor(private readonly deps: MacSyncDeps) {}
+  constructor(private readonly deps: MacSyncDeps) {
+    this.state = new MacStateFiles({
+      now: () => this.now(),
+      running: deps.running,
+      alertsDelivered: deps.alertsDelivered,
+      privateDirs: () => privateDirs(deps.dir()),
+      changed: () => deps.changed?.(),
+    });
+  }
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
@@ -75,6 +105,7 @@ export class MacAutomationSync {
     this.supported = null;
     this.listed = false;
     this.sentKeys.clear();
+    this.state.reset();
   }
 
   /** Locked, or the host was removed: nothing about it is shown until a host says again that it runs automations. */
@@ -97,6 +128,59 @@ export class MacAutomationSync {
     });
     this.chain = this.queued.catch(() => undefined);
     return this.queued;
+  }
+
+  /**
+   * Before this Mac runs it: what it has yet to send goes, and what the cloud
+   * saw is written here. Never longer than {@link BEFORE_RUN_MS}, and it never
+   * stops the run: with nothing written, the Mac runs on its own state.
+   */
+  beforeRun(id: string, waitMs = BEFORE_RUN_MS): Promise<void> {
+    const client = this.deps.client();
+    if (!client?.role || client.hold || !client.hostKey || !client.isOpen() || !client.hostOnline) return Promise.resolve();
+    const stop = new AbortController();
+    const work = this.chain.then(async () => {
+      if (stop.signal.aborted || !this.manages()) return;
+      if (this.supported === null) await this.ask(client);
+      const record = cloudRunsRecord(id);
+      const grant = this.supported && record && !record.removed ? this.approved(client, record) : null;
+      if (grant) await this.syncState(client, grant, { claimed: true, signal: stop.signal });
+    });
+    this.chain = work.catch(() => undefined);
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        stop.abort();
+        resolve();
+      };
+      const timer = setTimeout(done, waitMs);
+      void work.then(done, (err: unknown) => {
+        this.problems.set(id, err instanceof Error ? err.message : String(err));
+        done();
+      });
+    });
+  }
+
+  private async syncState(client: CloudClient, grant: AutomationGrant, turn: StateTurn = {}): Promise<void> {
+    if (!grant.stateFiles.length) return;
+    const { id } = grant;
+    const link: StateLink = { send: (command) => this.send(client, id, command), fetch: () => this.fetchState(client, id) };
+    await this.state.send(grant, link, turn);
+    // Before a run the host is asked afresh: its rows may be from before the cloud ran.
+    const held = this.rows.get(id)?.cloudState ?? undefined;
+    if (turn.claimed) await this.state.takeBack(grant, link, turn);
+    else if (held !== undefined) await this.state.takeBack(grant, link, { held });
+  }
+
+  private async fetchState(client: CloudClient, id: string): Promise<CloudStateSet | null> {
+    let text = '';
+    for (let part = 0; part < STATE_PARTS_MAX; part += 1) {
+      const reply = await readMirrorReply(client, { type: 'automation-state', id, part }, 'automation-state');
+      if (reply.id !== id || reply.part !== part || typeof reply.text !== 'string') throw new Error('an answer to another request');
+      text += reply.text;
+      if (reply.last === true) return JSON.parse(text) as CloudStateSet | null;
+    }
+    throw new Error('your cloud host sent a state that does not end');
   }
 
   /** Before a sleep or a quit: what is still goes now, and of what is not, only its hash. */
@@ -123,6 +207,7 @@ export class MacAutomationSync {
     const held = this.rows.get(record.id) ?? null;
     const grant = this.approved(client, record);
     if (held && held.paused !== this.toPause(held, row, grant)) return true;
+    if (held && grant && this.state.unsent(record.id)) return true;
     if (!grant || this.stale.has(record.approval!.sig)) return false;
     if (!held || held.grantHash !== grantHash(grant) || held.approvedAt !== record.approval!.at) return true;
     try {
@@ -335,6 +420,7 @@ export class MacAutomationSync {
       await this.send(client, id, { cmd: 'keys', id, keys });
       this.sentKeys.set(id, text);
     }
+    await this.syncState(client, grant);
   }
 
   /** The approved key names only, from this automation's own keys. */
@@ -349,5 +435,6 @@ export class MacAutomationSync {
     this.sentKeys.delete(id);
     this.unreadableSince.delete(id);
     this.problems.delete(id);
+    this.state.forget(id);
   }
 }

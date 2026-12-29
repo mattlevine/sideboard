@@ -1,9 +1,8 @@
 /**
- * Runs command automations: on their own clock, in the desktop app only, with
- * no model. A run that crashes or times out is retried once; whatever either
- * attempt printed, other than one OK line, goes to the named chat, or to Needs
- * you when the chat cannot take it. There is no back-off: a check keeps its own
- * interval however often it fails. One the cloud also runs asks first (schedule-gate.ts).
+ * Runs command automations on their own clock, in the desktop app only, with no model. A crashed or timed-out run is
+ * retried once; whatever either attempt printed, other than one OK line, goes to the named chat, or to Needs you when
+ * it cannot. There is no back-off: a check keeps its interval however often it fails. One the cloud also runs asks
+ * first (schedule-gate.ts).
  */
 import { randomUUID } from 'node:crypto';
 import { updateAdvancedSettings, caffeinateWhileSchedulesEnabled } from '../store/app-settings.js';
@@ -59,7 +58,7 @@ import {
   removeOutboxEntries,
 } from './command-outbox.js';
 import { GATE_ENDED_ERROR, scheduleGate } from './schedule-gate.js';
-import { dropState, holdsState, restoreState } from './command-state.js';
+import { cloudStateHooks, dropReportedState, dropState, holdsState, restoreState } from './command-state.js';
 
 export const COMMAND_INTERRUPTED_ERROR = 'Sideboard quit or stalled while this command was running.';
 export const COMMAND_CHANGED_ERROR =
@@ -298,7 +297,7 @@ async function runAttempts(
   let stateError = restoreError;
   const sent = await deliver(row);
   if (!sent.saved) stateError = tryRestore(row.id);
-  else if (!stateError) dropState(row.id);
+  else if (!stateError) dropReportedState(row.id, last.ok);
   const failure = last.ok ? null : `Both attempts failed: the last one ${describeFailure(last, row.timeoutMinutes)}.`;
   return { sentTo: sent.sentTo, error: [failure, sent.error, stateError].filter(Boolean).join(' ') || null, attempts };
 }
@@ -375,7 +374,8 @@ export async function fireCommandAutomation(
     const gate = scheduleGate(row.id);
     const turn = gate ? await gate.claim(row.id, { manual: dueAt == null }) : null;
     if (turn?.skip) skipCommandRun(row.id, new Date(), dueAt);
-    if (turn && (!turn.run || signal.aborted)) return void (signal.reason === 'deleted' && turn.run?.done(false));
+    if (!turn || turn.run) await cloudStateHooks()?.beforeRun(row.id);
+    if (signal.aborted || (turn && !turn.run)) return void (signal.reason === 'deleted' && turn?.run?.done(false));
     // Paused or removed while the claim waited: nothing runs here, and the claim is closed.
     if (turn && row.enabled && !getCommandAutomation(row.id)?.enabled) return void turn.run?.done(false);
     const startedAt = new Date();

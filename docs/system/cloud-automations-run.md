@@ -75,8 +75,9 @@ asks, once for real. A change to the approval starts again.
 
 ## When a run ends, or never ran
 
-The host writes down what ended, encrypted, before anything else; then keeps a
-counted cloud run's state; then calls `CloudHostOptions.onRunEnded`:
+The host writes down what ended, encrypted, before anything else; then tells the
+state store of a cloud run ([`keepRun`](cloud-automations-state.md): its source
+files, and a counted run's state); then calls `CloudHostOptions.onRunEnded`:
 
 ```ts
 onRunEnded?: (end: {
@@ -86,6 +87,7 @@ onRunEnded?: (end: {
   reason: string | null;                     // null for a counted run
   by: 'mac' | 'cloud';
   outcome: 'counted' | 'failed' | 'unknown';
+  stateProblem?: string;                     // a counted run whose state could not be kept
 }) => void | Promise<void>;
 ```
 

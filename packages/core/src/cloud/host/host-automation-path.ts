@@ -13,6 +13,7 @@ import { automationSpriteName } from '../sprites/naming.js';
 import { openAutomationRun, provideAutomationKeys, type AutomationUpstream } from './automation-inject.js';
 import type { CloudHost } from './cloud-host.js';
 import { pinAutomationMachine } from './host-automation-machines.js';
+import { ranBundle } from './host-automation-results.js';
 import { AutomationRunRefused, type AutomationSandboxes } from './host-automation-run.js';
 import { automationStore } from './host-automation-store.js';
 import { runTestedVersion, type Attempt } from './host-automation-version.js';
@@ -80,5 +81,8 @@ async function attemptRun(host: CloudHost, options: AutomationPathOptions, bundl
     throw err;
   }
   const report = keys.close();
-  return { result: withRefusals(result, report.refused), queries: report.queries };
+  const refused = withRefusals(result, report.refused);
+  // A test run's state is thrown away, so only a real run's is written down.
+  if (queries !== 'record') ranBundle(refused, bundle);
+  return { result: refused, queries: report.queries };
 }
