@@ -11,7 +11,7 @@ Cloud runs are a section on a saved command automation. The person names the fil
 The grant (`cloud/automation/types.ts`) is the automation as saved (name, schedule, chat, command, folder, variables, key names, time limit, state files) plus the source files and limits. It does not cover file contents: an edit to a named file is sent without asking. A cron or weekly schedule is sent with the Mac's time zone at approval ([why](cloud-automations-claims.md#time-zones)). Anything else waits for a new approval: another file, command, variable, key, vendor project or chat. A variable named after a vendor key (`SUPABASE_ACCESS_TOKEN`, `VERCEL_TOKEN`) is refused: variables are sent and shown as they are, and the host [refuses such a run](cloud-automations-keys.md).
 
 - **Files** are named one by one, by full path, under the home folder. Refused: a folder, a pattern, a symlink or a path through one, a hard link, anything in a credential or autorun folder (`.ssh`, `.aws`, `.gnupg`, `.git`, `.sideboard`, keychains, launch agents), and Sideboard's data folders. Nothing is listed or searched, so a file beside a named one is never read.
-- **State files** are written back to the Mac later, so they hold data only: no code or shell startup names, no `#!`, not executable, and never also a source file. They must exist before approval.
+- **State files** are [written back to the Mac](cloud-automations-state.md), so they hold data only ([what that allows](cloud-automations-state.md#what-may-be-a-state-file)): not executable, and never also a source file. They must exist before approval.
 - **Keys** are the automation's own, and only `SUPABASE_ACCESS_TOKEN` and `VERCEL_TOKEN`: the host has no rule for any other. Each needs its vendor's limits and an expiry date.
 - **Caps:** 50 files of each kind, 5 MB of sources, 5 MB of state, a 10 minute time limit, at most one run every 5 minutes.
 - **Expiry:** from 14 days before a key's date, Needs you and a notification say so, until the cloud is locked or removed.
@@ -37,7 +37,7 @@ A **version** is the hash of the grant and the source files' contents. The Mac l
 - A changed set is signed and sent once it has been unchanged for 10 seconds. A file dated ahead of the clock is timed from when the Mac first saw it. A new approval also waits for a run on this Mac to end, since it reads the state files.
 - Its hash goes at once. On sleep or quit, a set that is not still yet sends only that. Either way the host knows it is **behind**: the version it holds is not the Mac's.
 - A named file that cannot be read for 10 seconds is reported as `unreadable`, so the copy shows as behind.
-- The state files go with a new approval only. Once the host holds a state set for the same file list it keeps its own.
+- The state files go with a new approval, and [after each Mac run that counted](cloud-automations-state.md). A new approval for the same file list keeps the host's set.
 - Key values are sent when they change, and once per app start. The Mac writes no hash of them.
 
 ## The host's copy
@@ -51,12 +51,12 @@ Later parts read it through `automationStore(host)` in `cloud/host/host-automati
 | `list()` | the grants that are ready |
 | `bundle(id)` | the current version with the latest state, no key values |
 | `keyValue(id, name)` | one approved key, or null |
-| `putState(id, files)` | keeps a run's state: exactly the approved state files |
+| `keepRun(bundle, result)` | after a run: records its source files and keeps a counted run's [state](cloud-automations-state.md) |
+| `putState(id, files)` | keeps a state set: exactly the approved state files |
 
 ## Not here yet
 
 - Running anything on the host, and its test run of a new version before using it.
-- State going back to the Mac, and the Mac's newer state going up.
 - A pause from the phone. The host's `paused` is the Mac's wish and the Mac sets it back, so a phone pause needs its own flag.
 - Joining this to the firing claims ([cloud-automations-claims.md](cloud-automations-claims.md#what-the-rest-of-the-feature-plugs-in)): `setCloudAutomationSource` is not called, and nothing passes `automationStore(host)` as `CloudHostOptions.automations`. The Mac's list has to stay right while the host is unreachable.
 - One switch. The upload answers to `CloudHostOptions.lists`, the claims to `CloudHostOptions.automations`, the key path to `features.automations`. The slice that turns automations on sets all three or makes them one.
