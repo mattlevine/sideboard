@@ -221,7 +221,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     await env.approve({
       ...env.cloudDraft,
       sourceFiles: ['check.py', 'helper.py', 'extra.py'],
-      limits: { ...env.cloudDraft.limits, vercel: { teamId: 'team_example', maxWindowMinutes: 60 } },
+      limits: { ...env.cloudDraft.limits, vercel: { teamId: 'team_example', projects: ['prj_example'], maxWindowMinutes: 60 } },
       keyExpiry: { ...env.cloudDraft.keyExpiry, VERCEL_TOKEN: '2099-01-01' },
     });
     expect(store().list()[0]!.command).toBe('python3 -u check.py --all');

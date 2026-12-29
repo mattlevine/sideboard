@@ -25,6 +25,11 @@ export interface CloudRunsRecord {
   removed: boolean;
   /** Expiry warnings already raised, as `KEY:date`. */
   warned: string[];
+  /**
+   * The grant the host last said it can run: what this Mac asks the host for
+   * before firing, the host reachable or not. Kept while a stop is unsent.
+   */
+  hostGrant?: SignedGrant['grant'] | null;
 }
 
 export interface CloudRunsFile {
@@ -60,6 +65,7 @@ export function readCloudRuns(): CloudRunsFile {
         keyExpiry: row.keyExpiry ?? {},
         removed: row.removed === true,
         warned: Array.isArray(row.warned) ? row.warned : [],
+        ...(row.hostGrant ? { hostGrant: row.hostGrant } : {}),
       })),
   };
 }

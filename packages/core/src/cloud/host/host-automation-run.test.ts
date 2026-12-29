@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RESULT_MARKER, type SandboxRequest } from '../automation/sandbox.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from '../automation/types.js';
 import { workspacePolicy } from '../sprites/egress.js';
@@ -12,9 +12,8 @@ import type { SpritesApi } from '../sprites/sprites-api.js';
 import { approveAsOwner } from '../testing/flows.js';
 import { lockNow } from './host-effects.js';
 import { DONE, GONE, POLL_SCRIPT, RUNNING, START_SCRIPT, STARTED } from './automation-exec.js';
-import { AutomationRunRefused, parseResult, startAutomations, type AutomationSandboxes } from './host-automation-run.js';
+import { AUTOMATION_RUNS_AT_ONCE, AutomationRunRefused, parseResult, startAutomations, type AutomationSandboxes } from './host-automation-run.js';
 import { openCards } from './host-journal-ops.js';
-import { shippedHostFeatures } from './host-options.js';
 
 /**
  * A firing on the host (docs/system/cloud-automations-sandbox.md): the real
@@ -44,8 +43,8 @@ async function setup(opts: { features?: boolean; usage?: boolean; maxSpriteCents
   cleanup.push(() => stack.close());
   await approveAsOwner(stack);
   await until(() => stack.host.hostState === 'serving', 5000, 'host serving');
-  // The gate, as the last slice leaves it: set after the client's session, which signs the features it knows.
-  if (opts.features !== false) Object.assign(stack.host, { features: { ...shippedHostFeatures(), [AUTOMATIONS_FEATURE]: true } });
+  // The one switch, turned on as the last slice leaves it.
+  if (opts.features !== false) Object.assign(stack.host.opts, { lists: [AUTOMATIONS_FEATURE] });
 
   const server: FakeSpritesServer = await startFakeSprites();
   cleanup.push(() => server.close());
@@ -175,12 +174,19 @@ describe('a firing on the host', () => {
     const s = await setup();
     Object.assign(s.machine, { lost: 2 });
     expect(await code(s.runner.run(bundle(), {}))).toBe('ran');
-    Object.assign(s.machine, { lost: 5 });
+    // Many lost answers in a row do not throw a result away; only the run's deadline does.
+    Object.assign(s.machine, { lost: 12 });
+    expect(await code(s.runner.run(bundle(), {}))).toBe('ran');
+    Object.assign(s.machine, { lost: 1000, onLook: () => s.fake.tick(5 * 60_000) });
     expect(await code(s.runner.run(bundle(), {}))).toBe('run');
     Object.assign(s.machine, { lost: 0, stillRunning: 1000, onLook: () => s.fake.tick(5 * 60_000) });
     await expect(s.runner.run(bundle(), {})).rejects.toThrow('did not finish in time');
+    // Killed well before its time is up: memory, not the clock.
     Object.assign(s.machine, { stillRunning: 0, onLook: () => {}, exit: 137 });
+    await expect(s.runner.run(bundle(), {})).rejects.toThrow('likely out of memory');
+    Object.assign(s.machine, { onLook: () => s.fake.tick(60 * 60_000) });
     await expect(s.runner.run(bundle(), {})).rejects.toThrow('did not finish in time');
+    s.machine.onLook = () => {};
     Object.assign(s.machine, { exit: 0, gone: true });
     await expect(s.runner.run(bundle(), {})).rejects.toThrow('restarted during the run');
     expect(s.fake.get(automationSpriteName(STACK, 'a1')).status).toBe('cold');
@@ -192,6 +198,62 @@ describe('a firing on the host', () => {
     await expect(s.runner.run(bundle(), {}, { prepare: async () => cleanupFails })).resolves.toEqual(QUIET);
     expect(s.fake.get(automationSpriteName(STACK, 'a1')).status).toBe('cold');
     expect(s.stack.host.store.audit().filter((e) => e.event === 'automation-cleanup-failed')).toHaveLength(1);
+    expect(await code(s.runner.run(bundle(), {}))).toBe('ran');
+  });
+
+  it('stops a machine left running before it fires, and does not fire if the stop fails', async () => {
+    const s = await setup();
+    const name = automationSpriteName(STACK, 'a1');
+    await s.runner.run(bundle(), {});
+    s.fake.get(name).status = 'running';
+    const stop = vi.spyOn(SpritesHttp.prototype, 'stopSprite').mockRejectedValue(new Error('no answer'));
+    try {
+      await expect(s.runner.run(bundle(), {})).rejects.toThrow('could not be stopped');
+      expect(s.requests).toHaveLength(1);
+    } finally {
+      stop.mockRestore();
+    }
+    await s.runner.run(bundle(), {});
+    expect(s.requests).toHaveLength(2);
+    expect(s.fake.get(name).status).toBe('cold');
+  });
+
+  it('runs a few automations at once, and the rest when one is done', async () => {
+    const s = await setup();
+    const held = gate();
+    let going = 0;
+    const prepare = async () => {
+      going++;
+      await held.opened;
+    };
+    const ids = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'];
+    const runs = ids.map((id) => s.runner.run(bundle(id), {}, { prepare }));
+    await until(() => going === AUTOMATION_RUNS_AT_ONCE, 5000, 'the first ones going');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(going).toBe(AUTOMATION_RUNS_AT_ONCE);
+    // One still in line leaves it when it is stopped.
+    const last = expect(runs[5]).rejects.toThrow('stopped: paused');
+    await s.runner.stop('b6', 'paused');
+    await last;
+    held.open();
+    await Promise.all(runs.slice(0, 5));
+    expect(going).toBe(5);
+  });
+
+  it('holds a firing to every stop asked since it began, between its runs and while one shuts down', async () => {
+    const s = await setup();
+    // A new version's test run, then its real run: one firing, one mark.
+    const since = s.runner.mark('a1');
+    const prepare = async () => () => s.runner.stop('a1', 'its approval changed');
+    expect(await code(s.runner.run(bundle(), {}, { since, prepare }))).toBe('ran');
+    await expect(s.runner.run(bundle(), {}, { since })).rejects.toThrow('stopped: its approval changed');
+    expect(s.requests).toHaveLength(1);
+    // The next firing begins after it.
+    const next = s.runner.mark('a1');
+    expect(await code(s.runner.run(bundle(), {}, { since: next }))).toBe('ran');
+    // Nothing going at all when it is asked.
+    await s.runner.stop('a1', 'paused');
+    await expect(s.runner.run(bundle(), {}, { since: next })).rejects.toThrow('stopped: paused');
     expect(await code(s.runner.run(bundle(), {}))).toBe('ran');
   });
 

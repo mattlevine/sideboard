@@ -51,7 +51,7 @@ export type SpritesDeployDeps = {
   bundle(release: string): Promise<Buffer>;
   /** `fly wireguard list <org>`, for the `sprites-*` peer check. */
   wireguardList?(flyOrg: string): Promise<string>;
-} & Pick<AutomationDeployDeps, 'vercelVersion' | 'hostFeatures'>;
+} & Pick<AutomationDeployDeps, 'vercelVersion' | 'hostLists'>;
 
 const BUNDLE_PATH = '/tmp/sideboard-workspace.tgz';
 
@@ -92,7 +92,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     const automations = await automationHostConfig(admin, config, automationTemplate, deps.out);
     children = [tokens.fork.id, tokens.host.id, tokens.usage.id, ...automations.tokens.map((t) => t.id)];
     const app = hostAppName(config.name);
-    await ensureLinkGrant(admin, config.name);
+    await ensureLinkGrant(admin, config.name, { automations: !!automationTemplate });
     const spritesEnv = {
       stack: config.name,
       release: config.release,

@@ -61,7 +61,11 @@ function slotFor(client: () => CloudClient | null, dir: () => string): Slot {
     request: async (message, replyTypes, timeoutMs) => {
       const c = open();
       if (!c) throw new Error('your cloud host is not connected');
-      const reply = await c.request(message, replyTypes, timeoutMs);
+      const reply = await c.request(message, replyTypes, timeoutMs).catch((err: unknown) => {
+        // A half-open connection answers nothing and never says it closed: give it up, as the lead beat does.
+        if (err instanceof Error && err.message.endsWith('timed out')) c.close();
+        throw err;
+      });
       return reply.type === 'held' ? 'held' : parseAutomationReply(reply);
     },
     hostGone: () => {

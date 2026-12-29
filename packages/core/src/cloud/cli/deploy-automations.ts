@@ -7,8 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import { refuseOtherRelease } from '../bundle-release.js';
 import { automationsListed } from '../automation/sandbox.js';
-import type { HostFeatures } from '../channel.js';
-import { shippedHostFeatures } from '../host/host-options.js';
+import { shippedHostLists } from '../host/host-options.js';
 import { automationTemplateScript, DEFAULT_VERCEL_VERSION, isVercelVersion } from '../sprites/automation-template.js';
 import { ensureAutomationTemplate, mintAutomationToken, type Template } from '../sprites/provision.js';
 import type { MintedToken, SpritesApi } from '../sprites/sprites-api.js';
@@ -21,7 +20,7 @@ export type AutomationDeployDeps = {
   /** This Mac's Vercel CLI version, or null when it has none (default: `vercel --version`). */
   vercelVersion?: () => Promise<string | null>;
   /** Tests: the features of the host being deployed. */
-  hostFeatures?: () => HostFeatures;
+  hostLists?: () => readonly string[];
 };
 
 const BUNDLE_PATH = '/tmp/sideboard-automation.tgz';
@@ -42,7 +41,7 @@ const skipped = (out: (line: string) => void, err: unknown): void => out(`Cloud 
 
 /** The automations' template, or null: the feature is off, or making it failed. */
 export async function ensureAutomationSetup(admin: SpritesApi, deps: AutomationDeployDeps, config: StackConfig, out: (line: string) => void): Promise<Template | null> {
-  if (!automationsListed((deps.hostFeatures ?? shippedHostFeatures)())) return null;
+  if (!automationsListed((deps.hostLists ?? shippedHostLists)())) return null;
   try {
     return await makeTemplate(admin, deps, config, out);
   } catch (err) {

@@ -13,6 +13,7 @@ import { appDataDir } from '../../store/paths.js';
 import {
   cloudRunsRecord,
   dropCloudRunsRecord,
+  putCloudRunsRecord,
   readCloudRuns,
   setCloudRunsHost,
   type CloudRunsRecord,
@@ -269,7 +270,7 @@ export class MacAutomationSync {
   private async run(): Promise<void> {
     const client = this.deps.client();
     if (!client?.role || client.hold || !client.hostKey) return;
-    if (this.supported === null) await this.ask(client);
+    if (this.supported === null) this.ask(client);
     if (!this.supported) return;
     if (setCloudRunsHost(client.hostKey)) this.deps.changed?.(); // the record file may have gone
     // Only the Mac that set up the cloud is answered: another would be refused, and audited, every pass.
@@ -288,6 +289,17 @@ export class MacAutomationSync {
       if (this.problems.get(record.id) !== before) this.deps.changed?.();
     }
     await this.removeUnknown(client);
+    this.remember();
+  }
+
+  /** Writes down which grant the host can run for each, for the claims (mac-source.ts). */
+  private remember(): void {
+    for (const record of readCloudRuns().rows) {
+      const held = this.rows.get(record.id);
+      const can = held?.ready && !held.paused ? held.grantHash : null;
+      const grant = [record.approval?.grant, record.hostGrant].find((g) => g && can && grantHash(g) === can) ?? null;
+      if (JSON.stringify(grant) !== JSON.stringify(record.hostGrant ?? null)) putCloudRunsRecord({ ...record, hostGrant: grant });
+    }
   }
 
   /** Rows this Mac has no record of (the file was lost): their keys must not stay on the host. */
@@ -301,9 +313,8 @@ export class MacAutomationSync {
   }
 
   /** The host says whether it runs automations; until it does, nothing about them is sent or shown. */
-  private async ask(client: CloudClient): Promise<void> {
-    const reply = await client.request({ type: 'status' }, ['status']);
-    this.supported = Array.isArray(reply.features) && reply.features.includes(AUTOMATIONS_FEATURE);
+  private ask(client: CloudClient): void {
+    this.supported = client.hostLists.includes(AUTOMATIONS_FEATURE);
     if (setCloudRunsHost(this.supported ? client.hostKey : null)) this.deps.changed?.();
   }
 

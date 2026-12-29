@@ -14,6 +14,7 @@ import { withAppDataDir } from '../../store/paths.js';
 import { ATTEMPT_OUTPUT_BYTES, checkBundle, RESULT_MARKER, SANDBOX, type SandboxRequest, type SandboxResponse } from '../automation/sandbox.js';
 import type { AutomationAttempt, AutomationGrant, AutomationRunResult } from '../automation/types.js';
 import { collectState, layOut, ownStateFiles, readNotifications, type RunUser } from './automation-files.js';
+import { makePin, realVendorNet, takePin, vendorSidecar, type VendorNet } from './automation-keys.js';
 import { endUserProcesses, prepareMachine } from './automation-machine.js';
 
 /** What the run needs of the machine. {@link realMachine} is the Sprite's; a test stands in. */
@@ -40,8 +41,8 @@ export const realMachine = (): SandboxMachine => ({
 });
 
 /**
- * The keys proxy (another part of automations) stands here: it may add to the
- * run's variables, and stays up until the run ends.
+ * The keys proxy stands here (automation-keys.ts): it may add to the run's
+ * variables, and stays up until the run ends.
  */
 export type SandboxSidecar = (env: Record<string, string>, grant: AutomationGrant) => Promise<{ env: Record<string, string>; close(): Promise<void> | void }>;
 
@@ -125,15 +126,23 @@ export async function runInSandbox(request: SandboxRequest, machine: SandboxMach
   }
 }
 
-/** `node automation-run.js <request file>`, as root: the file is removed before anything runs, the result is one marked line. */
-export async function automationMain(argv: string[], sidecar?: SandboxSidecar, machine?: SandboxMachine): Promise<void> {
+/**
+ * `node automation-run.js <request file>`, as root: the file is removed before anything runs, the result is one marked line.
+ * `--pin <sprite>` first, when the run holds keys (automation-keys.ts).
+ */
+export async function automationMain(argv: string[], sidecar?: SandboxSidecar, machine: SandboxMachine = realMachine(), net: VendorNet = realVendorNet()): Promise<void> {
+  if (argv[0] === '--pin') {
+    process.stdout.write(`${makePin(argv[1] ?? '', net)}\n`);
+    return;
+  }
   let response: SandboxResponse;
   try {
     const path = argv[0];
     if (!path) throw new Error('no request file');
     const request = JSON.parse(readFileSync(path, 'utf8')) as SandboxRequest;
     rmSync(path, { force: true });
-    response = { ok: true, result: await runInSandbox(request, machine ?? realMachine(), sidecar) };
+    const pin = takePin(net);
+    response = { ok: true, result: await runInSandbox(request, machine, sidecar ?? vendorSidecar(request.link, pin, machine.work, net)) };
   } catch (err) {
     response = { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

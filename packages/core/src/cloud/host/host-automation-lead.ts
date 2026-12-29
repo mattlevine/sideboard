@@ -49,6 +49,8 @@ type Tracked = {
   owed?: number;
   /** When the last claim ended. */
   freed?: number;
+  /** An occurrence that fell due while the host was out of touch: the Mac may have run it, so the host does not. */
+  unsure?: number;
 };
 
 export type AutomationClaimsFile = {
@@ -58,6 +60,8 @@ export type AutomationClaimsFile = {
   automations: Record<string, Tracked>;
   /** Runs whose end is known, so hearing of one again changes nothing. */
   ended: string[];
+  /** When the host was last on the relay (kept to about half a minute), and whether it was firing then. */
+  live?: { at: number; leading: boolean };
 };
 
 export type AutomationOutcome = {
@@ -71,6 +75,8 @@ export type AutomationOutcome = {
   missedByMac: boolean;
   /** A cloud run that returned one. */
   result?: AutomationRunResult;
+  /** Why there is none, where the host knows. */
+  reason?: string;
 };
 
 export type HostAutomationOptions = {
@@ -86,6 +92,9 @@ export type HostAutomationOptions = {
 };
 
 const ENDED_KEPT = 500;
+/** How often the time of being in touch is written down: a restart is counted from it. */
+const LIVE_KEPT_MS = 30_000;
+const UNSURE = 'it fell due while your cloud was out of touch, and may have run on your Mac';
 /** A one-time job first seen this long past its time was the Mac's to run. */
 const ONCE_GRACE_MS = 2 * 60_000;
 
@@ -103,6 +112,8 @@ export class HostAutomationLead {
   private limit: number;
   /** The Mac fell silent: the cloud fires until it is heard again, whether or not the relay is there. */
   private leading = false;
+  /** Off the relay since `file.live.at`: a new process starts that way. In hold but on the relay is not off it. */
+  private out = true;
 
   constructor(private readonly opts: HostAutomationOptions) {
     this.times = { ...AUTOMATION_TIMES, ...opts.times };
@@ -164,6 +175,8 @@ export class HostAutomationLead {
     this.heard(command.boot, command.seq, limit);
     // Oldest first: each takes the occurrence before the next one's.
     for (const report of [...command.runs].sort((a, b) => b.ago - a.ago)) this.report(command.boot, command.seq, report, grants);
+    // It has now said what it ran, so nothing is in doubt.
+    for (const tracked of Object.values(this.file.automations)) delete tracked.unsure;
     const now = this.opts.now();
     for (const [id, tracked] of Object.entries(this.file.automations)) {
       const claim = tracked.claim;
@@ -187,6 +200,8 @@ export class HostAutomationLead {
     if (!serving) {
       this.silence = this.connected = 0;
       this.leading = false;
+      if (!live) this.out = true;
+      else if (this.inTouch(this.file.live?.leading ?? false)) this.opts.save(this.file);
       return;
     }
     this.silence = live ? this.silence + elapsed : 0;
@@ -194,6 +209,8 @@ export class HostAutomationLead {
     const silent = live && this.silence >= this.limit;
     if (silent) this.leading = true;
     const before = JSON.stringify(this.file);
+    if (live) this.inTouch(this.leading);
+    else this.out = true;
     const grants = this.sync();
     const fire: Array<[string, number, boolean, boolean]> = [];
     for (const [id, tracked] of Object.entries(this.file.automations)) {
@@ -206,10 +223,11 @@ export class HostAutomationLead {
       if (tracked.owed !== undefined) {
         if (live || this.leading) fire.push([id, tracked.owed, false, true]);
       } else if (tracked.due !== null && now >= tracked.due) {
-        if (this.leading) fire.push([id, tracked.due, false, false]);
+        if (this.leading && tracked.unsure === tracked.due) this.skip(id, tracked, grants);
+        else if (this.leading) fire.push([id, tracked.due, false, false]);
         // Counted while connected: after an outage the Mac has this long to say what it ran.
         // From the due time, or from when an earlier run let go of it if that was later.
-        else if (live && this.connected >= this.times.missedAfterMs && now - Math.max(tracked.due, tracked.freed ?? 0) >= this.times.missedAfterMs) fire.push([id, tracked.due, true, false]);
+        else if (live && tracked.unsure !== tracked.due && this.connected >= this.times.missedAfterMs && now - Math.max(tracked.due, tracked.freed ?? 0) >= this.times.missedAfterMs) fire.push([id, tracked.due, true, false]);
       }
     }
     if (fire.length === 0) {
@@ -220,6 +238,38 @@ export class HostAutomationLead {
     // On disk before any of them starts.
     this.opts.save(this.file);
     for (const start of started) start();
+  }
+
+  /**
+   * On the relay. Just back on it: what fell due meanwhile may have run on a
+   * Mac that then went off, unless the cloud was already firing. One not safe to
+   * run twice is then the Mac's to claim and nobody else's. True: to be saved.
+   */
+  private inTouch(leading: boolean): boolean {
+    const now = this.opts.now();
+    const last = this.file.live;
+    let marked = false;
+    if (this.out && last && !last.leading) {
+      const grants = this.sync();
+      for (const [id, tracked] of Object.entries(this.file.automations)) {
+        if (grants.get(id)?.safeToRunTwice !== false || tracked.due === null || tracked.due <= last.at || tracked.due > now) continue;
+        tracked.unsure = tracked.due;
+        marked = true;
+      }
+    }
+    this.out = false;
+    if (!marked && last && now - last.at < LIVE_KEPT_MS && last.leading === leading) return false;
+    this.file.live = { at: now, leading };
+    return true;
+  }
+
+  /** The cloud's to fire, and it cannot know the Mac did not: recorded as never run, and the person told. */
+  private skip(id: string, tracked: Tracked, grants: Map<string, AutomationGrant>): void {
+    const due = tracked.due!;
+    delete tracked.unsure;
+    this.advance(tracked, grants.get(id)!, due, this.opts.now());
+    this.opts.audit('automation-skipped-unsure', { automation: id });
+    this.record({ id, run: `cloud-${randomBytes(12).toString('hex')}`, due, by: 'cloud', outcome: 'unknown', alert: true, missedByMac: false, reason: UNSURE });
   }
 
   private take(id: string, due: number, missed: boolean, owed: boolean, grants: Map<string, AutomationGrant>): () => void {
@@ -237,17 +287,17 @@ export class HostAutomationLead {
         .then(() => this.opts.run({ id, due }))
         .then(
           (result) => this.settle(id, run, result.counted ? 'counted' : 'failed', result),
-          () => this.settle(id, run, 'failed'),
+          (err: unknown) => this.settle(id, run, 'failed', undefined, err instanceof Error ? err.message : String(err)),
         );
     };
   }
 
-  private settle(id: string, run: string, outcome: AutomationRunEnd, result?: AutomationRunResult): void {
+  private settle(id: string, run: string, outcome: AutomationRunEnd, result?: AutomationRunResult, reason?: string): void {
     this.running.delete(run);
     const tracked = this.file.automations[id];
     // Its claim had ended: it is already recorded.
     if (tracked?.claim?.run !== run) return;
-    this.end(id, tracked, outcome, this.sync(), result);
+    this.end(id, tracked, outcome, this.sync(), result, reason);
     this.opts.save(this.file);
   }
 
@@ -263,11 +313,11 @@ export class HostAutomationLead {
   private expire(id: string, tracked: Tracked, grants: Map<string, AutomationGrant>): void {
     if (tracked.claim && this.opts.now() >= tracked.claim.until) {
       this.opts.audit('automation-run-limit', { automation: id });
-      this.end(id, tracked, 'failed', grants);
+      this.end(id, tracked, 'failed', grants, undefined, 'it was not done within its time limit');
     }
   }
 
-  private end(id: string, tracked: Tracked, outcome: AutomationRunEnd, grants: Map<string, AutomationGrant>, result?: AutomationRunResult): void {
+  private end(id: string, tracked: Tracked, outcome: AutomationRunEnd, grants: Map<string, AutomationGrant>, result?: AutomationRunResult, reason?: string): void {
     const claim = tracked.claim!;
     delete tracked.claim;
     tracked.freed = this.opts.now();
@@ -277,7 +327,7 @@ export class HostAutomationLead {
     // Safe to run twice: a one-time job runs again. A repeating one is covered by its next occurrence.
     if (lost && !alert && grant?.when.kind === 'once' && claim.due !== null) tracked.due = claim.due;
     if (lost) this.opts.audit('automation-run-lost', { automation: id, by: claim.by });
-    this.record({ id, run: claim.run, due: claim.due, by: claim.by, outcome: alert ? 'failed' : outcome, alert, missedByMac: claim.missed === true, ...(result ? { result } : {}) });
+    this.record({ id, run: claim.run, due: claim.due, by: claim.by, outcome: alert ? 'failed' : outcome, alert, missedByMac: claim.missed === true, ...(result ? { result } : {}), ...(reason ? { reason: reason.slice(0, 300) } : {}) });
   }
 
   private record(outcome: AutomationOutcome): void {
@@ -406,7 +456,8 @@ export class HostAutomationLead {
     );
     const runs = reports.map((r): AutomationRunState => {
       if (this.file.automations[r.id]?.claim?.run === r.run) return { run: r.run, state: 'held' };
-      return { run: r.run, state: r.end ? 'done' : this.file.ended.includes(r.run) ? 'ended' : 'open' };
+      // With the list unreadable, an end may not have been taken in: the Mac says it again.
+      return { run: r.run, state: r.end && !this.unreadable ? 'done' : this.file.ended.includes(r.run) ? 'ended' : 'open' };
     });
     return { automations, runs };
   }

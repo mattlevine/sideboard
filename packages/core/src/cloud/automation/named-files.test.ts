@@ -57,7 +57,7 @@ describe('named files', () => {
   it('takes data only as a state file', () => {
     const state = (path: string) => read(path, { role: 'state' });
     expect(state(at('sub/seen.json')).bytes.toString()).toBe('{}\n');
-    for (const name of ['a.py', 'a.sh', 'a.JS', 'a.command', 'Makefile', '.zshrc']) {
+    for (const name of ['a.py', 'a.sh', 'a.JS', 'a.command', 'Makefile', '.zshrc', 'a.php', 'a.kts', 'a.mm', 'a.zip', 'package.json', '.gitconfig']) {
       expect(stateNameProblem(at(name))).toMatch(/data only/);
     }
     expect(() => state(at('check.py'))).toThrow(/data only/);
