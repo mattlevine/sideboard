@@ -25,6 +25,8 @@ export type ResponderEntry = {
   sentAt: number | null;
   /** The response fields the undo reads. */
   result: Record<string, unknown> | null;
+  /** The request left and no answer says what came of it. */
+  unsure?: true;
 };
 
 type Lookups = Record<string, { count: number; at: number }>;

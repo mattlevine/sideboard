@@ -3,7 +3,7 @@
  * (docs/system/cloud-automations-responder-setup.md). A tool is a ready-made
  * template with its few fields, or a request written out.
  */
-import { ResponderConfigError, type ResponderHostAction, type ResponderHostConfig, type ResponderUndoFind } from './responder-config.js';
+import { ResponderConfigError, type ResponderHostAction, type ResponderHostConfig, type ResponderInForce, type ResponderUndoFind } from './responder-config.js';
 import { supabaseAccountBan, supabaseAccountLookup, vercelAddressBlock } from './responder-templates.js';
 import type { ResponderConfig, ResponderLookup, ResponderRequest, ResponderValueType } from './responder-types.js';
 import { canonicalJson } from '../encoding.js';
@@ -33,8 +33,9 @@ export type ResponderToolDraft =
       run: ResponderRequestDraft;
       /** Null: it cannot be undone. */
       undo: ResponderRequestDraft | null;
-      /** Kept from a saved config; the form has no fields for it. */
+      /** Kept from a saved config; the form has no fields for these two. */
       undoFind?: ResponderUndoFind;
+      inForce?: ResponderInForce;
     })
   | (Caps & { kind: 'lookup'; name: string; description: string; value: ResponderValueType; run: ResponderRequestDraft });
 
@@ -140,6 +141,7 @@ function toolOf(draft: ResponderToolDraft): { action: ResponderHostAction } | { 
           run: request(draft.run),
           undo: draft.undo ? request(draft.undo) : null,
           ...(draft.undoFind && draft.undo ? { undoFind: draft.undoFind } : {}),
+          ...(draft.inForce ? { inForce: draft.inForce } : {}),
         },
       };
     case 'lookup':
@@ -230,6 +232,7 @@ export function toolDraftsOf(config: ResponderHostConfig): ResponderToolDraft[] 
           run: requestDraft(a.run),
           undo: a.undo ? requestDraft(a.undo) : null,
           ...(a.undoFind ? { undoFind: a.undoFind } : {}),
+          ...(a.inForce ? { inForce: a.inForce } : {}),
         },
     ),
     ...config.lookups.map(

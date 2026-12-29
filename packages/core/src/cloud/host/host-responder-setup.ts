@@ -27,14 +27,7 @@ import type { CloudHost } from './cloud-host.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
 import { hashName } from './host-mirror-store.js';
 import { responderOn } from './host-responder.js';
-import {
-  endResponder,
-  responderKeys,
-  responderSetups,
-  saveResponderSetup,
-  setResponderKeys,
-  type ResponderKeys,
-} from './host-responder-store.js';
+import { endResponder, responderEntries, responderKeys, responderSetups, saveResponderSetup, setResponderKeys, type ResponderKeys } from './host-responder-store.js';
 
 type Floor = { approvedAt: number; removed: boolean };
 
@@ -49,6 +42,9 @@ function setFloor(host: CloudHost, id: string, floor: Floor): void {
   if (host.store.stopped || host.locked) throw new AutomationRefusal('your cloud host is stopped or locked');
   writeAtomic(floorPath(host), JSON.stringify({ ...floors(host), [hashName(id)]: floor }));
 }
+
+/** The newest time taken for any responder approval or turn-off. The Mac signs past it. */
+export const responderNewest = (host: CloudHost): number => Math.max(0, ...Object.values(floors(host)).map((floor) => floor.approvedAt));
 
 const owner = (host: CloudHost) => ({ signer: host.state.owner ?? '', host: host.identity.publicKey });
 
@@ -66,9 +62,14 @@ function missingFrom(host: CloudHost, id: string): string[] {
   return setup.keys.filter((k) => !keys[k.name]).map((k) => `value for ${k.name}`);
 }
 
+/** As many as one confirmation can show. */
+const IN_FORCE_LISTED = 20;
+
 function row(host: CloudHost, id: string): HostResponderRow {
   const missing = missingFrom(host, id);
-  return { id, approvedAt: responderSetups(host.store)[id]?.at ?? 0, ready: missing.length === 0, missing };
+  const held = responderEntries(host.store, id).filter((e) => e.record.canUndo).reverse();
+  const inForce = held.slice(0, IN_FORCE_LISTED).map((e) => ({ action: e.record.action, value: e.record.value }));
+  return { id, approvedAt: responderSetups(host.store)[id]?.at ?? 0, ready: missing.length === 0, missing, inForce, inForceMore: held.length - inForce.length };
 }
 
 export const responderRows = (host: CloudHost): HostResponderRow[] => Object.keys(responderSetups(host.store)).map((id) => row(host, id));

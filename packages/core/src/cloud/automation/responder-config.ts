@@ -20,7 +20,17 @@ export interface ResponderUndoFind {
   where: Record<string, string>;
 }
 
-export type ResponderHostAction = ResponderAction & { undoFind?: ResponderUndoFind };
+/**
+ * A read that says whether what an action did still holds, for one that leaves
+ * no thing of its own to look up: the field at `until` is a time still to come.
+ * An action with `undoFind` needs none, since that read finds what it made.
+ */
+export interface ResponderInForce {
+  request: ResponderRequest;
+  until: string;
+}
+
+export type ResponderHostAction = ResponderAction & { undoFind?: ResponderUndoFind; inForce?: ResponderInForce };
 export type ResponderHostConfig = Omit<ResponderConfig, 'actions'> & { actions: ResponderHostAction[] };
 
 /**
@@ -184,7 +194,7 @@ function lookup(raw: unknown): ResponderLookup {
 }
 
 export function parseResponderAction(raw: unknown): ResponderHostAction {
-  const a = object(raw, ['name', 'description', 'value', 'run', 'undo', 'undoFind', 'keyName', 'maxPerAlert', 'maxPerDay'], 'an action');
+  const a = object(raw, ['name', 'description', 'value', 'run', 'undo', 'undoFind', 'inForce', 'keyName', 'maxPerAlert', 'maxPerDay'], 'an action');
   const at = `action ${String(a.name)}`;
   described(a, at);
   need(count(a.maxPerDay), `${at} maxPerDay is not a whole number`);
@@ -206,6 +216,11 @@ export function parseResponderAction(raw: unknown): ResponderHostAction {
       for (const part of [field, value]) need(part.length <= FIND_TEXT_MAX && !PADDING.test(part), `${at} undoFind where is too long or padded out`);
       slots(value, ['value', 'record'], `${at} undoFind where`);
     }
+  }
+  if (a.inForce !== undefined) {
+    const check = object(a.inForce, ['request', 'until'], `${at} inForce`);
+    need(request(check.request, ['GET'], ['value', 'record'], `${at} inForce`).includes('value'), `${at} inForce does not use {value}`);
+    need(typeof check.until === 'string' && check.until.length <= FIND_TEXT_MAX && /^[A-Za-z0-9_.]+$/.test(check.until), `${at} inForce names no field`);
   }
   return a as unknown as ResponderHostAction;
 }

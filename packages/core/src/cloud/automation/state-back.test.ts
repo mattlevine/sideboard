@@ -1,10 +1,12 @@
-import { chmodSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync } from 'node:fs';
+import { chmodSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { commitCommandAutomation, fireCommandAutomation, prepareCommandAutomation, setCommandRunHooks } from '../../orchestrator/command-runner.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
+import { appDataDir } from '../../store/paths.js';
 import { automationStore } from '../host/host-automation-store.js';
 import { updateMacCloudState } from '../mac-state.js';
+import { MacStateFiles } from './mac-state-files.js';
 import { automationMac } from '../testing/automation-mac.js';
 import { startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { approveAsOwner } from '../testing/flows.js';
@@ -101,6 +103,19 @@ describe('F17: state goes back to the Mac', { timeout: 60_000 }, () => {
     await env.automations.pass();
     expect(env.commands().map((c) => c.cmd)).not.toContain('state');
     expect(inCloud(env)).toBe(before);
+  });
+
+  it('clears the half-written files a hard stop left, and nothing else', async () => {
+    const env = await setup();
+    const temp = join(env.folder, '.sideboard-cloud-0123456789abcdef');
+    const mine = join(env.folder, 'notes-of-mine');
+    env.write('.sideboard-cloud-0123456789abcdef', 'half');
+    env.write('notes-of-mine', 'mine');
+    // As written down before the files were made; the second name is not one of ours.
+    writeFileSync(join(appDataDir(), 'automation-state.json'), JSON.stringify({ [env.id]: { temps: [temp, mine] } }));
+    new MacStateFiles({ client: () => null, dir: () => env.cloudDir } as unknown as ConstructorParameters<typeof MacStateFiles>[0]);
+    expect(readdirSync(env.folder).sort()).toEqual(['check.py', 'helper.py', 'notes-of-mine', 'seen.json']);
+    expect(readFileSync(join(appDataDir(), 'automation-state.json'), 'utf8')).not.toContain('temps');
   });
 
   it('writes what the cloud saw before the Mac runs again, keeping its time and mode', async () => {

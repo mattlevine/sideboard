@@ -84,7 +84,7 @@ export function NeedsYouAutomations() {
               {item.kind === 'command' && item.row.waiting.latest ? (
                 <pre className="automation-report-text">{item.row.waiting.latest.text}</pre>
               ) : null}
-              {item.kind === 'command' && item.row.waiting.count > 1 ? <CommandReports id={id} lastRunAt={item.row.lastRunAt} /> : null}
+              {item.kind === 'command' && item.row.waiting.count > 1 ? <CommandReports id={id} lastRunAt={item.row.lastRunAt} newest={item.row.waiting.latest?.id} /> : null}
               {error && error.id === id ? <div className="settings-error">{error.message}</div> : null}
             </div>
             <div className="connector-request-actions">

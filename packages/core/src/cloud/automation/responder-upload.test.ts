@@ -138,7 +138,7 @@ describe('F17: the responder, from the Mac to the cloud host', { timeout: 60_000
     const prepared = env.automations.prepareResponder(env.id, { ...draft, tools, keys: { ...draft.keys } });
     expect(prepared.question).toBe('Let an AI in your cloud read the alerts of “Stand-in check” and ask you to act?');
     expect(prepared.detail).toContain('Automation: “Stand-in check”');
-    expect(prepared.detail).toContain('Before undo: GET https://api.example.com/retired');
+    expect(prepared.detail).toContain('Before undo, and before sending it again: GET https://api.example.com/retired');
     expect(prepared.detail).toContain('one item of "data.rows" in that answer where "subject" is "{value}" and "origin" is "stand-in"');
     expect(env.automations.prepareResponder(env.id, { ...draft, mode: 'act' }).question).toContain('act on the alerts of “Stand-in check” by itself');
   });
@@ -348,6 +348,24 @@ describe('F17: the responder, from the Mac to the cloud host', { timeout: 60_000
     expect(responderFor(stack.host, env.id)).toBeNull();
     await expect(replay(mac, second)).rejects.toThrow(/newer approval/);
     expect(env.automations.responderView(env.id)).toMatchObject({ state: 'off', savedKeys: [] });
+  });
+
+  it('takes approvals again after this Mac’s clock ran a day ahead and was put back', async () => {
+    const { env, draft } = await setup();
+    env.clock.skew += 86_400_000;
+    await approve(env, draft);
+    env.clock.skew -= 86_400_000;
+    await approve(env, protecting(draft));
+    expect(responderFor(stack.host, env.id)!.config.protected.addresses).toContain('203.0.113.0/24');
+    // Off, and on again, on the clock that is now behind what the host has seen.
+    env.automations.stopResponder(env.id);
+    await env.automations.pass();
+    expect(responderFor(stack.host, env.id)).toBeNull();
+    // As after the app starts again: nothing this copy saw is left, so only the host's list says how new it was.
+    env.automations.hostGone();
+    await env.automations.pass();
+    await approve(env, draft);
+    expect(responderFor(stack.host, env.id)).not.toBeNull();
   });
 
   it('takes nothing this Mac’s person did not sign', async () => {

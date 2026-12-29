@@ -17,7 +17,7 @@ The host records, with its set:
 - **What the cloud started from:** the set the Mac last sent, or last took.
 - **Which source files** every cloud run since then used.
 
-[The run path](cloud-automations-run.md#when-a-run-ends-or-never-ran) calls `keepRun(bundle, result)` for every cloud run that gave a result, after the run's end has been handled. It records the source files, and keeps the state of a counted run: all of the approved files or none. A run whose set the Mac replaced while it went changes nothing. `putState` with no word of the source files makes a set the Mac never writes.
+[The run path](cloud-automations-run.md#when-a-run-ends-or-never-ran) calls `keepRun(bundle, result)` for every cloud run that gave a result, after the run's end has been handled: its alert is stored in the cloud before its state is saved, so state the Mac takes was always reported. The responder's call does not hold it up. It records the source files, and keeps the state of a counted run: all of the approved files or none. A run whose set the Mac replaced while it went changes nothing. `putState` with no word of the source files makes a set the Mac never writes.
 
 Before the Mac runs the automation, and when it comes back, it:
 
@@ -30,7 +30,7 @@ Before the Mac runs the automation, and when it comes back, it:
    - what arrives is exactly those files, data only, within 5 MB.
 4. Tells the host (`took`), so the cloud's next run starts from it.
 
-Writing: each file goes beside its own and is renamed over it, keeping the cloud's modification time and the Mac's permissions. No folder or file is created that was not there. Nothing waits between the last check and the last rename, so no run starts in between. The old set is held as for a run, so a crash partway puts it back at the next launch.
+Writing: each file goes beside its own and is renamed over it, keeping the cloud's modification time and the Mac's permissions. No folder or file is created that was not there. Nothing waits between the last check and the last rename, so no run starts in between. The old set is held as for a run, so a crash partway puts it back at the next launch. The names of the files being written are noted first (`automation-state.json`), and ones a hard stop left behind (`.sideboard-cloud-…`) are removed at the next start.
 
 A run about to start waits at most 30 seconds for all this. Whatever happens, it then runs, on the Mac's own state.
 

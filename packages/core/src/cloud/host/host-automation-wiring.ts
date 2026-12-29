@@ -6,8 +6,11 @@ import type { AppMessage } from '../channel.js';
 import { automationsListed } from '../automation/sandbox.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import type { ResponderModel } from '../automation/responder-model.js';
 import type { ResponderSend } from '../automation/responder-request.js';
-import { onAutomationOutcome, tickAlerts, type AlertTimes } from './host-automation-alerts.js';
+import { tickAlerts, type AlertTimes } from './host-automation-alerts.js';
+import { retryLostRuns, tellOutcome } from './host-automation-lost.js';
+import { respondDue, setResponderSeams } from './host-automation-respond.js';
 import { hostListsOf } from './host-options.js';
 import { keepRunEnd, tellRunEnds } from './host-automation-results.js';
 import { HostAutomationLead, type AutomationClaimsFile, type AutomationOutcome } from './host-automation-lead.js';
@@ -26,8 +29,10 @@ export type HostAutomations = {
   ended?: (outcome: AutomationOutcome) => void;
   times?: Partial<AutomationTimes>;
   alertTimes?: Partial<AlertTimes>;
-  /** Tests stand in a vendor for an approved or undone action. */
+  /** Tests stand in a vendor for the responder's actions and lookups. */
   responderSend?: ResponderSend;
+  /** Tests stand in the responder's model. */
+  responderModel?: ResponderModel;
 };
 
 const leads = new WeakMap<CloudHost, HostAutomationLead>();
@@ -36,6 +41,8 @@ const provided = new WeakMap<CloudHost, HostAutomations>();
 /** What runs automations on this host, set before its first tick. */
 export function setHostAutomations(host: CloudHost, automations: HostAutomations): void {
   provided.set(host, automations);
+  const { responderSend: send, responderModel: model } = automations;
+  setResponderSeams(host, { ...(send ? { send } : {}), ...(model ? { model } : {}) });
 }
 
 export function automationLeadOf(host: CloudHost): HostAutomationLead | null {
@@ -54,11 +61,7 @@ export function automationLeadOf(host: CloudHost): HostAutomationLead | null {
       run: (occurrence) => automations.run(occurrence),
       // The alerts hear every end first: their watch, and a lost run that may not be repeated.
       ended: (outcome) => {
-        try {
-          onAutomationOutcome(host, outcome);
-        } catch (err) {
-          host.say(`automation alerts: ${err instanceof Error ? err.name : 'error'}`);
-        }
+        tellOutcome(host, outcome);
         keepRunEnd(host, outcome, () => automations.store.list());
         automations.ended?.(outcome);
       },
@@ -82,6 +85,8 @@ export function tickAutomations(host: CloudHost, elapsed: number): void {
     if (!lead) return;
     lead.tick(elapsed, host.hostState === 'serving', host.relayLive());
     tickAlerts(host);
+    retryLostRuns(host);
+    respondDue(host);
     void tellRunEnds(host).catch((err: unknown) => host.say(`automation run ends: ${err instanceof Error ? err.message : String(err)}`));
   } catch (err) {
     host.say(`automation clock: ${err instanceof Error ? err.message : String(err)}`);

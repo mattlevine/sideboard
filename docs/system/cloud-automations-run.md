@@ -81,7 +81,10 @@ The host does three things, in this order:
 
 1. writes down what ended, encrypted;
 2. stores a cloud run's [alert](cloud-automations-alerts.md) and history row,
-   then calls `CloudHostOptions.onRunEnded` if whoever started the host set one;
+   which pushes it, owes a run that was not quiet the
+   [responder's call](cloud-automations-responder.md#after-a-run) without waiting
+   for it, then calls `CloudHostOptions.onRunEnded` if whoever started the host
+   set one;
 3. once that has succeeded, tells the state store of a cloud run
    ([`keepRun`](cloud-automations-state.md): the source files of the version that
    ran, and a counted run's state).

@@ -47,7 +47,7 @@ import {
   setCommandRunHooks,
   stopCommandRuns,
 } from './command-runner.js';
-import { holdsState } from './command-state.js';
+import { beforeCloudRun, dropReportedState, holdsState, setCloudStateHooks } from './command-state.js';
 
 // Stand-in scripts that record their progress in a file.
 
@@ -294,5 +294,25 @@ describe('kept output', () => {
     expect(texts[0]).toBe(`delivered ${COMMAND_REPORT_LIMIT + 2}`);
     expect(texts).toContain('unseen');
     expect(texts).not.toContain('delivered 0');
+  });
+});
+
+describe('the cloud’s part of a command run', () => {
+  afterEach(() => setCloudStateHooks(null));
+
+  it('stops and fails no run when it throws', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setCloudStateHooks({
+      beforeRun: () => {
+        throw new Error('cannot read');
+      },
+      counted: () => {
+        throw new Error('cannot write');
+      },
+    });
+    await expect(beforeCloudRun('auto-1')).resolves.toBeUndefined();
+    expect(() => dropReportedState('auto-1', true)).not.toThrow();
+    expect(said).toHaveBeenCalledTimes(2);
+    said.mockRestore();
   });
 });

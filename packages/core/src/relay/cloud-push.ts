@@ -45,6 +45,11 @@ export const CLOUD_PUSH_LIMITS: Record<CloudPushKind, readonly { max: number; wi
     { max: 60, windowMs: 24 * 3_600_000 },
   ],
   unanswered: [{ max: 20, windowMs: 24 * 3_600_000 }],
+  // Why there is none. The host sends the cap once a day for each automation.
+  unanswered_cap: [{ max: 20, windowMs: 24 * 3_600_000 }],
+  unanswered_key: [{ max: 20, windowMs: 24 * 3_600_000 }],
+  unanswered_declined: [{ max: 20, windowMs: 24 * 3_600_000 }],
+  unanswered_time: [{ max: 20, windowMs: 24 * 3_600_000 }],
   // A host that comes and goes is not news every time.
   missed: [
     { max: 1, windowMs: 15 * 60_000 },

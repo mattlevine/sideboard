@@ -59,8 +59,8 @@ export const RELAY_FEATURE_CLOUD_ALERTS = 'cloud-alerts';
  * or gave no response. `missed` is the relay's own (deadman.ts): no host sends it.
  */
 export type CloudPushKind = CloudHostPushKind | 'missed';
-export type CloudHostPushKind = 'needs_you' | 'ask' | 'waiting' | 'alert' | 'stopped' | 'behind' | 'version' | 'action' | 'unanswered';
-const HOST_PUSH_KINDS: readonly string[] = ['needs_you', 'ask', 'waiting', 'alert', 'stopped', 'behind', 'version', 'action', 'unanswered'] satisfies CloudHostPushKind[];
+export type CloudHostPushKind = 'needs_you' | 'ask' | 'waiting' | 'alert' | 'stopped' | 'behind' | 'version' | 'action' | 'unanswered' | 'unanswered_cap' | 'unanswered_key' | 'unanswered_declined' | 'unanswered_time';
+const HOST_PUSH_KINDS: readonly string[] = ['needs_you', 'ask', 'waiting', 'alert', 'stopped', 'behind', 'version', 'action', 'unanswered', 'unanswered_cap', 'unanswered_key', 'unanswered_declined', 'unanswered_time'] satisfies CloudHostPushKind[];
 
 /** A push id: random, so it says nothing about what it stands for. */
 export const CLOUD_PUSH_ID = /^[A-Za-z0-9_-]{22}$/;

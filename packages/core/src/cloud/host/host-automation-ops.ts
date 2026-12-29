@@ -12,9 +12,10 @@ import type { AutomationCommand, HostAutomationRow } from '../automation/upload-
 import { isResponderCommand } from '../automation/responder-setup.js';
 import { hostListsOf } from './host-options.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { stopResponding } from './host-automation-respond.js';
 import { automationsOf } from './host-automation-run.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
-import { applyResponderCommand, removeResponder, responderRows } from './host-responder-setup.js';
+import { applyResponderCommand, removeResponder, responderNewest, responderRows } from './host-responder-setup.js';
 
 /** One command's text: the source and state caps as base64, with room for the rest. */
 const COMMAND_MAX_CHARS = 24 * 1024 * 1024;
@@ -31,6 +32,10 @@ const reading = new WeakMap<HostSessionRow, { id: string; text: string }>();
 
 /** A pause, a delete and a changed approval reach a run that is going, and a delete its machine. */
 function stopForCommand(host: CloudHost, command: AutomationCommand, before: AutomationGrant | null, row: HostAutomationRow | null): void {
+  // The responder too: a pause or a delete stops a call that is going, and drops what is owed.
+  if (command.cmd === 'remove') stopResponding(host, String(command.id), true);
+  else if (command.cmd === 'pause' && command.paused === true) stopResponding(host, String(command.id));
+  else if (command.cmd === 'put' && row?.paused) stopResponding(host, row.id);
   const runner = automationsOf(host);
   if (!runner) return;
   const failed = (err: unknown) => host.say(`automation stop failed: ${err instanceof Error ? err.name : 'error'}`);
@@ -58,7 +63,7 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   if (message.type === 'automation-list') {
     try {
       const store = automationStore(host);
-      host.reply(channel, { type: 'automation-rows', rows: store.rows(), newest: store.newest(), responders: responderRows(host) });
+      host.reply(channel, { type: 'automation-rows', rows: store.rows(), newest: Math.max(store.newest(), responderNewest(host)), responders: responderRows(host) });
     } catch (err) {
       broke(err);
     }
@@ -100,7 +105,11 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
     const command = JSON.parse(pending.parts.join('')) as AutomationCommand;
     const before = command.cmd === 'put' ? automationStore(host).grant(String(command.approval?.grant?.id)) : null;
     let result;
-    if (isResponderCommand(command)) result = applyResponderCommand(host, command);
+    if (isResponderCommand(command)) {
+      result = applyResponderCommand(host, command);
+      // No row after it: the responder was turned off.
+      if (!result) stopResponding(host, String((command as { id?: unknown }).id));
+    }
     else {
       const row = automationStore(host).apply(command);
       stopForCommand(host, command, before, row);

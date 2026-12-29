@@ -17,6 +17,7 @@ import type { AppMessage } from '../channel.js';
 import { LINE_PREFIX, verifyLine } from '../keys.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { alertsOf } from './host-automation-alerts.js';
+import { responderSeams, stopResponding } from './host-automation-respond.js';
 import { automationsOf } from './host-automation-run.js';
 import { automationStore } from './host-automation-store.js';
 import { hostListsOf } from './host-options.js';
@@ -64,6 +65,7 @@ async function act(host: CloudHost, row: HostSessionRow, message: AppMessage): P
   if (kind === 'pause') {
     if (!automationStore(host).pauseFromPhone(alert.automationId)) return { ok: false, message: 'Your cloud no longer holds that automation.' };
     host.audit('automation-paused-by-device', { client, id: alert.automationId });
+    stopResponding(host, alert.automationId);
     await automationsOf(host)?.stop(alert.automationId, 'paused');
     return { ok: true, message: 'Paused. Turn it on again from your Mac.' };
   }
@@ -90,7 +92,7 @@ async function act(host: CloudHost, row: HostSessionRow, message: AppMessage): P
     return { ok: false, message: 'Your cloud could not check that this came from your device.' };
   }
   if (!alert.actions.some((r) => r.id === record)) return { ok: false, message: 'That action is not on this alert.' };
-  const send = host.opts.automations?.responderSend;
+  const { send } = responderSeams(host);
   const controls = responderControls(host, { onRecord: (r) => alertsOf(host).record(null, r), ...(send ? { send } : {}) });
   let done;
   try {

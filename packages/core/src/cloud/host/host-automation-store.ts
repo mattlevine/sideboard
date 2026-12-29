@@ -127,6 +127,12 @@ export class HostAutomationStore {
     });
   }
 
+  /** Held under the owner's approval and paused by neither the Mac nor a phone. */
+  isOn(id: string): boolean {
+    const found = this.grantAt(this.dir(id));
+    return !!found && !found.record.paused && !found.record.phonePaused;
+  }
+
   /** A phone's Pause. False when the host does not hold the automation. */
   pauseFromPhone(id: string): boolean {
     const dir = this.dir(id);

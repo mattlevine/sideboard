@@ -84,6 +84,11 @@ export function supabaseAccountBan(opts: Caps & { projectRef: string; legacyServ
     maxPerDay: opts.maxPerDay ?? 5,
     run: request('876000h'),
     undo: request('none'),
+    // The read carries the same key and no body: a banned account has `banned_until` to come.
+    inForce: {
+      request: { method: 'GET', url, headers: { apikey: '{key}', ...(opts.legacyServiceRole ? { authorization: 'Bearer {key}' } : {}) }, body: null },
+      until: 'banned_until',
+    },
   });
 }
 

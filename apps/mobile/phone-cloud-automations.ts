@@ -15,7 +15,7 @@ import type { PhoneAlertAction, PhoneCloudAlert } from './phone-cloud-alerts';
 const SHOWN = 20;
 const TEXT_CHARS = 4000;
 
-const cut = (text: string, max = TEXT_CHARS): string => (text.length > max ? `${text.slice(0, max)}\n… cut here; the rest is in the chat on your Mac.` : text);
+const cut = (text: string, max = TEXT_CHARS): string => (text.length > max ? `${text.slice(0, max)}\n… cut here; the rest is in Needs you on your Mac.` : text);
 
 const STATE: Record<ResponderActionRecord['state'], string> = {
   done: 'Done',
@@ -29,6 +29,8 @@ function words(alert: CloudAlert): string {
   if (!alert.report) return cut(alert.text);
   const { summary, recommendations } = alert.report;
   const report = [summary, ...recommendations.map((r) => `• ${r}`)].join('\n');
+  // The host's own words: no model wrote them.
+  if (alert.report.noResponse) return `${cut(report, 1500)}\n\nOutput:\n${cut(alert.text)}`;
   return `A model’s report, which may repeat an outsider’s words:\n${cut(report, 1500)}\n\nOutput:\n${cut(alert.text)}`;
 }
 

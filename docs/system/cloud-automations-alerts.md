@@ -4,14 +4,14 @@ What happens after a command automation runs in the person's cloud. **Not turned
 
 ## The host raises, not a model
 
-A run that is not quiet becomes one stored alert per occurrence, pushed once with a fixed sentence, before any model reads it. A model's report and its actions are added to that alert afterwards. No report pushes "An alert has no response".
+A run that is not quiet becomes one stored alert per occurrence, pushed once with a fixed sentence, before any model reads it. A model's report and its actions are added to that alert afterwards. Where there is no report, the alert says [why](cloud-automations-responder.md#no-response) and the push is one of a few fixed sentences.
 
 | Entry point | Who calls it |
 |---|---|
 | `onRunEnded(host, {grant, occurrence, result, reason, report?})` | The [run path](cloud-automations-run.md#when-a-run-ends-or-never-ran), for a cloud run, before its state is kept: a throw is retried. `result` null: it never ran, and `reason` says why. The same occurrence told again is ignored unless it has more to say (a result where there was none, or one that is not quiet after a quiet one). Nothing is pushed until the alert is saved, so a failing disk does not push on every try, and words written for a list that could not be saved are removed. Returns the alert's id |
-| `onAutomationOutcome(host, outcome)` | The claims: a run that counted, on either side, and a lost run that may not be repeated |
+| `onAutomationOutcome(host, outcome)` | The claims: a run that counted, on either side, and a lost run that may not be repeated. That word of a lost run is the only one the person gets, so one the list cannot take is kept (ids and times, `automation-lost.json`) and tried at each tick |
 | `responderHooks(host, alertId)` | Give to `createResponder`: each new record lands on the card and pushes once, by record id. Refusals are not listed or pushed |
-| `addReport(host, alertId, report or null)` | Whoever made the model call |
+| `addReport(host, alertId, report or null)` | The [responder's call](cloud-automations-responder.md#after-a-run) |
 
 ## The watch
 
@@ -50,7 +50,7 @@ Messages are `automation-alerts`, `automation-alert` and `automation-alert-act`.
 
 **Show only** (decided 2026-12-29). Nothing from the cloud host starts an agent turn on the Mac: not a run's output, not a model's report, not an alert. The text is untrusted, and a chat cannot hold a message its agent will not read (a later turn, a fork or a handoff reads the transcript), so it never goes into a chat at all. The person reads it and decides what to do. A command automation run by the Mac still [starts its turn](cloud-automations-run.md) as before.
 
-Only the copy of Sideboard that approved. Each undelivered alert is saved as its own [report](../../packages/core/src/store/command-reports.ts) waiting in Needs you, under its automation: what was already done, then the report, then the output, each fenced as data. A model report that arrives later is a second one. The card shows the newest, **Kept output** shows the rest, and a Mac notification says they are there. `mac-alerts.ts` has no way to message a chat.
+Only the copy of Sideboard that approved. An action added or changed with no report to carry it (the response was stopped, or it was approved or undone since) is saved as a report too. Each undelivered alert is saved as its own [report](../../packages/core/src/store/command-reports.ts) waiting in Needs you, under its automation: what was already done, then the report, then the output, each fenced as data. A model report that arrives later is a second one. The card shows the newest, **Kept output** shows the rest, and a Mac notification says they are there. `mac-alerts.ts` has no way to message a chat.
 
 **Delivered means shown.** The saved report is the delivery: until it is saved nothing is marked, and it is tried again. What is shown is written on the Mac (`cloud-alerts.json`) before the host is told, so a lost reply does not show it twice. When writing that down fails, the report is not saved again (until Sideboard restarts, at most once more). Delivery is per raise: an alert raised again (state still not kept, or output for a run nobody could account for) is owed, and shown, again. One automation whose reports cannot be saved holds back only its own. `macCloudRuns(...).alerts.delivered(id)` shows what it can, asks the host and answers whether every alert the host holds for an automation, and its model report, is in Needs you (a finding as a report, the others as notices); false when the host cannot say. The cloud's [state](cloud-automations-state.md) is written to the Mac only after it. So beside the newest 100 the host always lists what the Mac has not had (up to 100, oldest first) and every stopped, behind and new-version alert.
 

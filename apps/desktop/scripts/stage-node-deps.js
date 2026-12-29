@@ -75,15 +75,27 @@ function walkToPackageJson(entry, name) {
   return null;
 }
 
+/**
+ * The name the package installed as `name` calls itself: an `npm:` alias in the
+ * dependent's package.json (`"a": "npm:b@^1"`) installs `b` under `a`.
+ */
+function installedName(name, fromFile) {
+  const pkg = path.basename(fromFile) === 'package.json' ? readPkg(path.dirname(fromFile)) : null;
+  const spec = pkg?.dependencies?.[name] ?? pkg?.optionalDependencies?.[name];
+  const alias = /^npm:(@?[^@]+)(?:@|$)/.exec(spec ?? '');
+  return alias ? alias[1] : name;
+}
+
 /** Resolve `name`'s package.json as Node would from `fromFile` (the dependent). */
 function resolvePkgJson(name, fromFile) {
+  const own = installedName(name, fromFile);
   let dir = path.dirname(fromFile);
   for (let i = 0; i < 32; i++) {
     const candidate = path.join(dir, 'node_modules', ...name.split('/'), 'package.json');
     if (fs.existsSync(candidate)) {
       try {
         const pkg = JSON.parse(fs.readFileSync(candidate, 'utf8'));
-        if (pkg.name === name) return fs.realpathSync(candidate);
+        if (pkg.name === own) return fs.realpathSync(candidate);
       } catch {
         /* keep walking */
       }
@@ -95,7 +107,7 @@ function resolvePkgJson(name, fromFile) {
 
   const req = createRequire(fromFile);
   try {
-    const found = walkToPackageJson(req.resolve(name), name);
+    const found = walkToPackageJson(req.resolve(name), own);
     if (found) return found;
   } catch (err) {
     if (name.startsWith('@cursor/sdk-')) return null;

@@ -40,6 +40,7 @@ export interface ToolForm {
   canUndo: boolean;
   undo: RequestForm;
   undoFind: Extract<ResponderToolDraft, { kind: 'action' }>['undoFind'];
+  inForce: Extract<ResponderToolDraft, { kind: 'action' }>['inForce'];
 }
 
 export interface KeyForm {
@@ -105,6 +106,7 @@ export function newTool(kind: ToolKind): ToolForm {
     canUndo: false,
     undo: blankRequest('POST'),
     undoFind: undefined,
+    inForce: undefined,
   };
 }
 
@@ -156,6 +158,7 @@ function toolForm(tool: ResponderToolDraft): ToolForm {
     canUndo: !!tool.undo,
     undo: tool.undo ? requestForm(tool.undo) : form.undo,
     undoFind: tool.undoFind,
+    inForce: tool.inForce,
   };
 }
 
@@ -178,6 +181,7 @@ function toolDraft(t: ToolForm): ResponderToolDraft {
         maxPerDay,
         undo: t.canUndo ? requestDraft(t.undo) : null,
         ...(t.canUndo && t.undoFind ? { undoFind: t.undoFind } : {}),
+        ...(t.inForce ? { inForce: t.inForce } : {}),
       };
     default:
       return { kind: 'lookup', ...caps, ...written };

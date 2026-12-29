@@ -1,6 +1,6 @@
 # Cloud automations: setting up the responder
 
-The responder is an AI in the person's cloud that may respond when an automation's cloud run is not quiet. This is how the person configures it on the Mac, approves it, and how the config and keys reach the cloud host. **Nothing calls a model or acts yet**, and nothing shows until a host lists `automations`, which none does ([what a cloud run needs](cloud-automations-grant.md)). What the host lets an action or lookup do is in [responder actions](cloud-automations-actions.md).
+The responder is an AI in the person's cloud that may respond when an automation's cloud run is not quiet. This is how the person configures it on the Mac, approves it, and how the config and keys reach the cloud host. **Off:** nothing shows, calls a model or acts until a host lists `automations`, which none does ([what a cloud run needs](cloud-automations-grant.md)). What the host lets an action or lookup do is in [responder actions](cloud-automations-actions.md), and when the model is asked in [after a run](cloud-automations-responder.md#after-a-run).
 
 ## What the person sets
 
@@ -26,7 +26,7 @@ The person approves in a native dialog that names the automation and lists the m
 
 **An older approval never comes back.** The host keeps, per automation, when the newest approval it took was made (`responder-floor.json`, outside what Lock wipes). Anything older is refused, and so is the last one again once it is turned off.
 
-**Turning it off** needs no approval. This Mac's copy of the keys goes at once and the host's with the next pass, so Undo stops working for what it did: undo that at the vendor. When the host hears it, a run already going sends nothing more and cannot write its config back, and every action still waiting is refused for good. The time it was turned off goes, signed, with each later approval, so a host that never heard the turn-off applies it before taking the new one. Stopping or removing the automation's cloud runs turns it off too, and the Mac turns off any responder on the host that it has no record of.
+**Turning it off** needs no approval. This Mac's copy of the keys goes at once and the host's with the next pass, so Undo stops working for what it did: undo that at the vendor. The keys are not kept longer for Undo's sake. Instead the person is asked first, in a native dialog that lists what the host says is still in force (at most 20, and how many more), or says the host could not be asked. Stop cloud runs asks the same. Deleting the automation and Lock do not list them. When the host hears it, a run already going sends nothing more and cannot write its config back, and every action still waiting is refused for good. The time it was turned off goes, signed, with each later approval, so a host that never heard the turn-off applies it before taking the new one. Stopping or removing the automation's cloud runs turns it off too, and the Mac turns off any responder on the host that it has no record of.
 
 ## Upload and the host's copy
 
@@ -42,8 +42,6 @@ The signed setup and its config are in the responder's sealed log, the keys in `
 
 ## Not here yet
 
-- The model call, and calling it after a run.
-- A run's action records landing on its [alert](cloud-automations-alerts.md), with their pushes: the model call gives `responderHooks(host, alertId)` to `createResponder`. The card's Approve and Undo are built.
 - A warning on the phone for an expiring key: Needs you and a notification on the Mac say so from 14 days before.
 
 ## Not verified

@@ -7,6 +7,7 @@
  * also keeps the cloud's run history, follows a phone's Pause, and says when
  * the cloud cannot be reached.
  */
+import { createHash } from 'node:crypto';
 import { SCRIPT_OUTPUT_LABEL } from '../../composer/script-output.js';
 import { armCommandAutomations } from '../../orchestrator/command-runner.js';
 import { cutMiddle, fenced } from '../../orchestrator/command-outbox.js';
@@ -53,7 +54,8 @@ function block(alert: CloudAlert, reportOnly: boolean): string {
   if (alert.report) {
     const { verdict, summary, recommendations } = alert.report;
     const report = [`Verdict: ${verdict}`, summary, ...recommendations.map((r) => `- ${r}`)].join('\n');
-    parts.push(`A model’s report, which may repeat text an outsider wrote:\n${fenced(cutMiddle(report, 8 * 1024, 'your cloud has all of it'))}`);
+    const from = alert.report.noResponse ? 'From your cloud host. No model answered' : 'A model’s report, which may repeat text an outsider wrote';
+    parts.push(`${from}:\n${fenced(cutMiddle(report, 8 * 1024, 'your cloud has all of it'))}`);
   }
   if (!reportOnly) parts.push(`Output:\n${fenced(cutMiddle(alert.text, PER_ALERT_BYTES, 'your cloud has all of it'))}`);
   return parts.join('\n\n');
@@ -105,12 +107,21 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   /** A raise of an alert's words: raised again, they are owed again. */
   const textKey = (row: Pick<CloudAlertRow, 'id' | 'raised'>) => `${row.id}@${row.raised}`;
 
-  /** Which of an alert's two parts this Mac has not delivered yet. Null: none. */
-  function owing(row: CloudAlertRow, delivered: Set<string>): { text: boolean; report: boolean } | null {
+  /** The actions on an alert and how each stands. One added or changed: they are owed again. */
+  const actionsKey = (row: Pick<CloudAlertRow, 'id' | 'actions'>) =>
+    `${row.id}:actions:${createHash('sha256').update(row.actions.map((a) => `${a.id}=${a.state}`).join()).digest('hex').slice(0, 16)}`;
+
+  /**
+   * Which parts of an alert this Mac has not delivered yet. Null: none. An
+   * action can come with no report after it: the response was stopped, or the
+   * person approved or undid one later.
+   */
+  function owing(row: CloudAlertRow, delivered: Set<string>): { text: boolean; report: boolean; actions: boolean } | null {
     if (row.kind !== 'alert') return null;
     const text = !row.delivered && !delivered.has(textKey(row));
     const report = row.hasReport && !row.reportDelivered && !delivered.has(`${row.id}:report`);
-    return text || report ? { text, report } : null;
+    const actions = row.actions.length > 0 && !delivered.has(actionsKey(row));
+    return text || report || actions ? { text, report, actions } : null;
   }
 
   /** Tell the host what Needs you already has, so it stops counting it as owed. */
@@ -142,11 +153,17 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
           at: new Date(alert.at).toISOString(),
           sentTo: null,
           reason: SHOWN_ONLY,
-          text: alertReport(automation.name, alert, !parts.text),
+          // Only the actions are new: the report has been shown.
+          text: alertReport(automation.name, parts.text || parts.report ? alert : { ...alert, report: null }, !parts.text),
           cloud: true,
         });
         saved++;
-        const keys = [...(parts.text ? [textKey(row)] : []), ...(parts.report || row.hasReport ? [`${row.id}:report`] : [])];
+        const keys = [
+          ...(parts.text ? [textKey(row)] : []),
+          ...(parts.report || row.hasReport ? [`${row.id}:report`] : []),
+          // What was shown, which may be newer than the row.
+          ...(alert.actions.length ? [actionsKey(alert)] : []),
+        ];
         for (const key of keys) taken.add(key);
         try {
           // On disk before the host hears it: a lost reply never shows the same alert twice.

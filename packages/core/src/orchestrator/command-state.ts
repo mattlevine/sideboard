@@ -117,7 +117,7 @@ export function dropState(id: string): void {
  * (docs/system/cloud-automations-state.md). Nothing is set where no cloud is.
  */
 export type CloudStateHooks = {
-  /** Before this Mac runs it: what the cloud saw is written here first. Never throws, and is bounded. */
+  /** Before this Mac runs it: what the cloud saw is written here first. Bounded. */
   beforeRun(id: string): Promise<void>;
   /** A run that counted, its output delivered. */
   counted(id: string): void;
@@ -131,8 +131,24 @@ export function setCloudStateHooks(next: CloudStateHooks | null): void {
 
 export const cloudStateHooks = (): CloudStateHooks | null => cloud;
 
+// Every command run passes through these two, so nothing in the cloud's side may stop or fail one.
+const cloudFailed = (err: unknown) => console.error('command automation cloud state:', err instanceof Error ? err.message : err);
+
+export async function beforeCloudRun(id: string): Promise<void> {
+  try {
+    await cloud?.beforeRun(id);
+  } catch (err) {
+    cloudFailed(err);
+  }
+}
+
 /** The run's output is with the person: its copy goes, and a counted run's state may go to the cloud. */
 export function dropReportedState(id: string, counted: boolean): void {
   dropState(id);
-  if (counted) cloud?.counted(id);
+  if (!counted) return;
+  try {
+    cloud?.counted(id);
+  } catch (err) {
+    cloudFailed(err);
+  }
 }

@@ -7,6 +7,7 @@
  * key, which no agent tool or CLI command loads.
  */
 import type { CloudResponderView } from '../../ipc/cloud-responder-types.js';
+import { plainText } from './responder-report.js';
 import { canonicalJson, sha256B64url, utf8 } from '../encoding.js';
 import { cloudApprovalSealMatches, hasCommandSealKey, sealCloudApproval } from '../../store/command-definition.js';
 import { cloudRunsRecord } from '../../store/schedule-cloud.js';
@@ -18,7 +19,7 @@ import {
   setResponderSecrets,
   type ResponderRecord,
 } from '../../store/schedule-responder.js';
-import type { ResponderUndoFind } from './responder-config.js';
+import type { ResponderInForce, ResponderUndoFind } from './responder-config.js';
 import type { ResponderRequest } from './responder-types.js';
 import { keyWarningsFor, type CloudKeyWarning } from './mac-grant.js';
 import { blankResponderDraft, configFromDraft, toolDraftsOf, type ResponderDraft } from './responder-draft.js';
@@ -101,8 +102,16 @@ function describeRequest(label: string, request: ResponderRequest): string[] {
 function describeFind(find: ResponderUndoFind): string[] {
   const where = Object.entries(find.where).map(([field, value]) => `${JSON.stringify(field)} is ${JSON.stringify(value)}`);
   return [
-    ...describeRequest('Before undo: ', find.request),
+    ...describeRequest('Before undo, and before sending it again: ', find.request),
     `    Undo acts on the one item of ${JSON.stringify(find.list)} in that answer where ${where.join(' and ')}`,
+  ];
+}
+
+/** The read made before the same action is called in force or sent again. */
+function describeInForce(check: ResponderInForce): string[] {
+  return [
+    ...describeRequest('Before sending it again: ', check.request),
+    `    It is still in force while ${JSON.stringify(check.until)} in that answer is a time to come`,
   ];
 }
 
@@ -126,6 +135,7 @@ export function responderDetail(name: string, setup: ResponderSetup, expiry: Rec
       `    ${a.description}`,
       ...describeRequest('', a.run),
       ...(a.undoFind ? describeFind(a.undoFind) : []),
+      ...(a.inForce ? describeInForce(a.inForce) : []),
       ...(a.undo ? describeRequest('Undo: ', a.undo) : ['    It cannot be undone.']),
     ]),
     '',
@@ -216,6 +226,29 @@ export function commitResponder(
   setResponderSecrets(setup.id, prepared.secrets);
   const seal = sealCloudApproval(sealed(approval.sig, prepared.secrets));
   putResponderRecord({ id: setup.id, approval, seal, keyExpiry: prepared.keyExpiry, removed: false });
+}
+
+/**
+ * What turning the responder off gives up, for the person to read first. `row`:
+ * what the host said just now; null: it holds no responder; undefined: it could
+ * not be asked.
+ */
+export function turnOffQuestion(name: string, row: HostResponderRow | null | undefined): { question: string; detail: string } {
+  const word = (text: string) => plainText(text, 80).replace(/\s+/g, ' ');
+  const inForce = row === null ? [] : row?.inForce;
+  const held = !inForce
+    ? 'Your cloud host could not be asked what is still in force. Whatever is can no longer be undone from Sideboard after this: undo it at the vendor.'
+    : inForce.length === 0
+      ? 'Your cloud host says nothing it did is waiting for an Undo.'
+      : [
+          'These actions are still in force, and can no longer be undone from Sideboard after this. Press Cancel to Undo them first, or undo them at the vendor later:',
+          ...inForce.map((a) => `• ${word(a.action)} ${word(a.value)}`),
+          ...(row?.inForceMore ? [`… and ${row.inForceMore} more`] : []),
+        ].join('\n');
+  return {
+    question: `Turn off the responder of “${shownName(name)}”?`,
+    detail: `Its keys are deleted from this Mac and from your cloud host.\n\n${held}`,
+  };
 }
 
 /** Turn it off: no approval needed. This Mac's keys go now, the host's copy with the next pass. */
