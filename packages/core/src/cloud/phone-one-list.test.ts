@@ -598,6 +598,8 @@ describe('F11: why a Mac’s workspace is not covered by the cloud, on its row',
   it('says queued when the cloud is only full, and why it cannot continue otherwise', () => {
     const full = '3 cloud workspaces are already running';
     expect(where({ why: full, queued: true })).toContain(`· queued for your cloud: ${full}`);
+    const hourly = '6 cloud workspaces were created in the last hour';
+    expect(where({ why: hourly, queued: true })).toContain(`· queued for your cloud: ${hourly}`);
     expect(where({ why: 'it has no GitHub repository' })).toContain('· your cloud can’t continue it: it has no GitHub repository');
   });
 });

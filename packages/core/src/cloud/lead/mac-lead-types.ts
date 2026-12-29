@@ -58,8 +58,10 @@ export type LeadView = {
   why?: string;
   /** `why` is what stopped a takeover that was tried. */
   failed?: boolean;
-  /** `why` is only that the cloud is full: it continues this once a slot frees. */
+  /** `why` is only a limit that passes by itself: the cloud continues this once it allows. */
   queued?: boolean;
+  /** With `queued`: it is the hourly create limit, not that the cloud is full. */
+  hourly?: boolean;
   /** Why the work is not back yet, or what came of bringing it back. */
   note?: string;
   paths?: string[];

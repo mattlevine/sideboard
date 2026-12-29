@@ -8,7 +8,9 @@ import type { LeadRow } from './wire.js';
 /** A reason has to stay this long before it is said: at a turn's start the copy is still on its way. */
 export const UNCOVERED_AFTER_MS = 60_000;
 
-type Reason = { path: string; why: string; since: number; queued?: boolean };
+type Reason = { path: string; why: string; since: number; queued?: boolean; hourly?: boolean };
+/** What the host last said of one, for the person. */
+type Word = { why: string; queued: boolean; hourly?: boolean };
 
 /** Why the cloud did not, or would not, continue a checkout's turn. In memory: the host says it again. */
 export class LeadNotes {
@@ -18,7 +20,7 @@ export class LeadNotes {
   /** A turn runs here that the cloud could not take. */
   private readonly uncovered = new Map<string, Reason>();
   /** The host's word on a checkout the cloud leads, or one that is paused. */
-  private readonly said = new Map<string, { id: string; why: string; queued: boolean }>();
+  private readonly said = new Map<string, Word & { id: string }>();
 
   constructor(private readonly now: () => number) {}
 
@@ -33,7 +35,8 @@ export class LeadNotes {
       const key = fenceKey(claim.path);
       const row = rows.get(claim.id);
       const fenced = row?.queued === true && armed(claim.path);
-      if (row?.why) this.said.set(key, { id: claim.id, why: row.why, queued: fenced });
+      const hourly = fenced && row?.hourly === true;
+      if (row?.why) this.said.set(key, { id: claim.id, why: row.why, queued: fenced, hourly });
       else this.said.delete(key);
       if (row?.failed && !this.told.has(`${claim.id}:${row.epoch}`)) {
         this.told.add(`${claim.id}:${row.epoch}`);
@@ -43,7 +46,7 @@ export class LeadNotes {
       const why = row?.leader === 'mac' && claim.running.length ? (row.armable ? missing : (missing ?? row.why ?? null)) : null;
       const prior = this.uncovered.get(key);
       if (!why) this.uncovered.delete(key);
-      else this.uncovered.set(key, { path: claim.path, why, since: prior?.why === why ? prior.since : this.now(), ...(fenced && !missing ? { queued: true } : {}) });
+      else this.uncovered.set(key, { path: claim.path, why, since: prior?.why === why ? prior.since : this.now(), ...(fenced && !missing ? { queued: true, ...(hourly ? { hourly } : {}) } : {}) });
     }
   }
 
@@ -65,9 +68,9 @@ export class LeadNotes {
     this.said.clear();
   }
 
-  word(key: string): { why: string; queued: boolean } | undefined {
+  word(key: string): Word | undefined {
     const said = this.said.get(key);
-    return said && { why: said.why, queued: said.queued };
+    return said && { why: said.why, queued: said.queued, ...(said.hourly ? { hourly: true } : {}) };
   }
 
   /** Checkouts that run here normally and still have something to say. */
@@ -75,7 +78,7 @@ export class LeadNotes {
     const out: LeadView[] = [];
     for (const [key, r] of this.failed) if (!listed.has(key)) out.push({ path: r.path, state: 'uncovered', at: null, why: r.why, failed: true });
     for (const [key, r] of this.uncovered) {
-      if (!listed.has(key) && !this.failed.has(key) && this.now() - r.since >= UNCOVERED_AFTER_MS) out.push({ path: r.path, state: 'uncovered', at: null, why: r.why, ...(r.queued ? { queued: true } : {}) });
+      if (!listed.has(key) && !this.failed.has(key) && this.now() - r.since >= UNCOVERED_AFTER_MS) out.push({ path: r.path, state: 'uncovered', at: null, why: r.why, ...(r.queued ? { queued: true } : {}), ...(r.hourly ? { hourly: true } : {}) });
     }
     return out;
   }
@@ -101,7 +104,7 @@ export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes
     const quiet = state === 'cloud' && handback?.working(e.path) === true;
     const note = (state === 'cloud' || state === 'kept') && !quiet ? handback?.why(e.path) : undefined;
     const stuck = state === 'cloud' && handback?.stuck(e.path) === true;
-    return [{ path: e.path, state, at, ...(why ? { why } : {}), ...(state === 'paused' && !begun && word?.queued ? { queued: true } : {}), ...(note ? { note } : {}), ...(begun ? { starting: true } : {}), ...(stuck ? { stuck: true } : {}) }];
+    return [{ path: e.path, state, at, ...(why ? { why } : {}), ...(state === 'paused' && !begun && word?.queued ? { queued: true, ...(word.hourly ? { hourly: true } : {}) } : {}), ...(note ? { note } : {}), ...(begun ? { starting: true } : {}), ...(stuck ? { stuck: true } : {}) }];
   });
   const listed = new Set(views.map((v) => fenceKey(v.path)));
   for (const [key, card] of Object.entries(cards)) {

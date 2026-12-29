@@ -41,7 +41,7 @@ const allStopped = (pid: number) => members(pid).length >= 3 && members(pid).eve
 const noneStopped = (pid: number) => members(pid).length >= 3 && members(pid).every((p) => !p.stat.startsWith('T'));
 
 /** `take`: the takeover itself, which may take its time (a retry, a slow machine). */
-async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: () => number | null; take?: () => Promise<void>; full?: () => boolean } = {}) {
+async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: () => number | null; take?: () => Promise<void>; full?: () => boolean; hourly?: boolean } = {}) {
   const offers: Array<{ workspaceId: string; epoch: number; kept: boolean; now?: boolean }> = [];
   const unreached: string[] = [];
   let stuck = false;
@@ -63,8 +63,8 @@ async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: ()
       leadTimes: TIMES,
       leadTickMs: 50,
       ...(opts.canContinue === false ? {} : { leadTakeover: {
-        blocker: () => (opts.full?.() ? '3 cloud workspaces are already running' : null),
-        onlyRoom: () => opts.full?.() === true,
+        blocker: () => (!opts.full?.() ? null : opts.hourly ? '6 cloud workspaces were created in the last hour' : '3 cloud workspaces are already running'),
+        onlyRoom: () => (opts.full?.() !== true ? false : opts.hourly ? 'hourly' : true),
         take: (id) => {
           taken.push({ id, wasPaused: allStopped(turn) });
           if (opts.refuses) throw new TakeoverRefused(opts.refuses);
@@ -322,6 +322,21 @@ describe('F11: queued for a full cloud', () => {
     expect(t.taken).toEqual([]);
     full = false;
     await until(() => t.taken.length === 1, 10_000, 'taken over');
+  }, 60_000);
+});
+
+describe('F11: queued for the hourly create limit', () => {
+  it('tells this Mac which limit, pauses like any queued turn, and speaks of no slot on quit', async () => {
+    const t = await mac({ full: () => true, hourly: true });
+    await t.armed();
+    t.offline(true);
+    await until(() => allStopped(t.turn) && t.lead.views().length === 1, 10_000, 'paused');
+    expect(t.lead.views()).toMatchObject([{ state: 'paused', queued: true, hourly: true, why: '6 cloud workspaces were created in the last hour' }]);
+    t.offline(false);
+    await until(() => noneStopped(t.turn), 10_000, 'resumed');
+    await t.lead.quit('quit');
+    expect(t.notes.at(-1)).toContain('your cloud continues it if its limits allow before you open Sideboard again');
+    expect(t.notes.at(-1)).not.toContain('slot');
   }, 60_000);
 });
 

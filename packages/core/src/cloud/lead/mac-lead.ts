@@ -451,7 +451,7 @@ export class MacLead {
       this.watchdog?.send({ t: 'sleep' });
       if (reason === 'quit') {
         for (const [key, w] of armed) {
-          this.cutOff(w.path, quitWhy(this.rows.get(w.id)?.queued));
+          this.cutOff(w.path, quitWhy(this.rows.get(w.id)));
           this.watchdog?.send({ t: 'release', key });
         }
       }
