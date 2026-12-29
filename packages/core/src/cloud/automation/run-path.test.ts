@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { START_SCRIPT, STARTED, POLL_SCRIPT, RUNNING, DONE } from '../host/automation-exec.js';
 import type { AutomationRunEnded } from '../host/host-automation-results.js';
 import { automationStore } from '../host/host-automation-store.js';
+import { sourcesDigest } from './grant.js';
 import { HostWorkspaces } from '../host/host-workspaces.js';
 import { workspacePolicy } from '../sprites/egress.js';
 import { automationSpriteName } from '../sprites/naming.js';
@@ -208,11 +209,13 @@ describe('F17: one firing, end to end', { timeout: 120_000 }, () => {
     for (const text of [...atMachine, ...kept, JSON.stringify(end)]) expect(text).not.toContain(onMac.token);
     expect(sprite.status).toBe('cold');
 
+    // And the Mac can take it back: the cloud's set, with the source files that made it.
+    // Kept after the alerts' handler was told, a moment later.
+    await until(() => automationStore(stack.host).stateSet(onMac.id)?.from === 'cloud', 5000, 'the state kept');
+    expect(automationStore(stack.host).stateSet(onMac.id)!.sources).toEqual([sourcesDigest(automationStore(stack.host).bundle(onMac.id)!.files)]);
     // The next run starts from the state this one left.
     const state = automationStore(stack.host).bundle(onMac.id)!.files.filter((f) => f.role === 'state');
     expect(state.map((f) => JSON.parse(Buffer.from(f.bytes, 'base64url').toString()))).toEqual([{ seen: [200] }]);
-    // And the Mac can take it back: the cloud's set, with the source files that made it.
-    expect(automationStore(stack.host).stateSet(onMac.id)).toMatchObject({ from: 'cloud', sources: [expect.not.stringMatching(/^unknown$/)] });
     expect(stack.relayLog.join('\n')).not.toContain(onMac.token);
   });
 });

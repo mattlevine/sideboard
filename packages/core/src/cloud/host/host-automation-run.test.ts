@@ -240,6 +240,23 @@ describe('a firing on the host', () => {
     expect(going).toBe(5);
   });
 
+  it('holds a firing to every stop asked since it began, between its runs and while one shuts down', async () => {
+    const s = await setup();
+    // A new version's test run, then its real run: one firing, one mark.
+    const since = s.runner.mark('a1');
+    const prepare = async () => () => s.runner.stop('a1', 'its approval changed');
+    expect(await code(s.runner.run(bundle(), {}, { since, prepare }))).toBe('ran');
+    await expect(s.runner.run(bundle(), {}, { since })).rejects.toThrow('stopped: its approval changed');
+    expect(s.requests).toHaveLength(1);
+    // The next firing begins after it.
+    const next = s.runner.mark('a1');
+    expect(await code(s.runner.run(bundle(), {}, { since: next }))).toBe('ran');
+    // Nothing going at all when it is asked.
+    await s.runner.stop('a1', 'paused');
+    await expect(s.runner.run(bundle(), {}, { since: next })).rejects.toThrow('stopped: paused');
+    expect(await code(s.runner.run(bundle(), {}))).toBe('ran');
+  });
+
   it('leaves no Sprite behind when the automation is deleted during its first fork', async () => {
     const s = await setup();
     const name = automationSpriteName(STACK, 'a1');

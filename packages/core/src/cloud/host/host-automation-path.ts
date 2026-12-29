@@ -45,6 +45,8 @@ export function connectAutomationRuns(host: CloudHost, options: AutomationPathOp
 async function fire(host: CloudHost, options: AutomationPathOptions, { id }: AutomationOccurrence): Promise<AutomationRunResult> {
   const store = automationStore(host);
   const { runner } = options;
+  // Taken with the bundle: a stop after this, between the test and the run too, ends the firing.
+  const since = runner.mark(id);
   const bundle = store.bundle(id);
   if (!bundle) throw new AutomationRunRefused('off', 'this automation is not ready to run in your cloud');
   let over = false;
@@ -60,7 +62,7 @@ async function fire(host: CloudHost, options: AutomationPathOptions, { id }: Aut
       // Between a test and the run: the time may be up, or the person may have stopped it.
       if (over) throw new AutomationRunRefused('stopped', OVER_LIMIT);
       if (!store.bundle(id)) throw new AutomationRunRefused('stopped', 'stopped before it ran');
-      return attemptRun(host, options, run, queries);
+      return attemptRun(host, options, run, queries, since);
     };
     return await runTestedVersion({ store, bundle, attempt, now: host.now });
   } finally {
@@ -69,13 +71,13 @@ async function fire(host: CloudHost, options: AutomationPathOptions, { id }: Aut
 }
 
 /** One run in the machine, with placeholders for as long as it goes. */
-async function attemptRun(host: CloudHost, options: AutomationPathOptions, bundle: AutomationBundle, queries: Parameters<Attempt>[1]) {
+async function attemptRun(host: CloudHost, options: AutomationPathOptions, bundle: AutomationBundle, queries: Parameters<Attempt>[1], since: number) {
   const keys = openAutomationRun(host, { bundle, queries, machineId: automationSpriteName(options.stack, bundle.grant.id) });
   let result: AutomationRunResult;
   try {
     const link = { ...options.link, pin: host.identity.publicKey };
     const held = bundle.grant.keyNames.length > 0;
-    result = await options.runner.run(bundle, keys.env, held ? { link, prepare: (sprite) => pinAutomationMachine(host, sprite) } : {});
+    result = await options.runner.run(bundle, keys.env, held ? { since, link, prepare: (sprite) => pinAutomationMachine(host, sprite) } : { since });
   } catch (err) {
     keys.close();
     throw err;

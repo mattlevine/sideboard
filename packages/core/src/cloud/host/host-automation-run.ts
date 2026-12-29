@@ -50,6 +50,8 @@ export type AutomationSandboxOptions = {
 };
 
 export type RunOptions = {
+  /** {@link AutomationSandboxes.mark} from when the firing began: a stop since then refuses the run. */
+  since?: number;
   /**
    * The keys slice's: called once the Sprite is running and before the run, to
    * pin it for the host link. What it returns is called before the Sprite stops.
@@ -103,7 +105,8 @@ export class AutomationSandboxes {
   readonly budget: AutomationBudget;
   /** Automation id → its Sprite, while a run is going. */
   private readonly running = new Map<string, string>();
-  private readonly cancelled = new Map<string, string>();
+  /** Stops asked for, by automation, whether or not a run was going. A firing is held to the count it began with. */
+  private readonly stops = new Map<string, { count: number; reason: string }>();
   /** Deleted while its run was going: the run removes what it made after that. */
   private readonly deleted = new Set<string>();
   /** Sprites being stopped: a run waits, or the stop could land on it. */
@@ -133,13 +136,21 @@ export class AutomationSandboxes {
     if (this.timer) clearInterval(this.timer);
   }
 
-  private gate(id: string): void {
+  /** Where an automation's stops stand. A firing takes it once, and hands it to each of its runs. */
+  mark(id: string): number {
+    return this.stops.get(id)?.count ?? 0;
+  }
+
+  private halt(id: string, reason: string): void {
+    this.stops.set(id, { count: this.mark(id) + 1, reason });
+  }
+
+  private gate(id: string, since: number): void {
     if (!automationsListed(hostListsOf(this.host.opts))) throw new AutomationRunRefused('off', 'this host does not run automations');
     if (this.host.locked) throw new AutomationRunRefused('locked', 'your cloud is locked');
     // Hold (§2.7) starts no machine until one of the person's devices has checked the host.
     if (this.host.hostState !== 'serving') throw new AutomationRunRefused('not-serving', 'your cloud host is not serving yet');
-    const stopped = this.cancelled.get(id);
-    if (stopped) throw new AutomationRunRefused('stopped', `stopped: ${stopped}`);
+    if (this.mark(id) !== since) throw new AutomationRunRefused('stopped', `stopped: ${this.stops.get(id)!.reason}`);
   }
 
   /**
@@ -157,39 +168,39 @@ export class AutomationSandboxes {
     if (this.running.has(id)) throw new AutomationRunRefused('busy', 'a run of this automation is going');
     const name = automationSpriteName(this.o.stack, id);
     this.running.set(id, name);
-    this.cancelled.delete(id);
+    const since = opts.since ?? this.mark(id);
     this.deleted.delete(id);
     let started = false;
     let slot = false;
     let cleanup: void | (() => Promise<void> | void) = undefined;
     try {
-      this.gate(id);
-      await this.takeSlot(id);
+      this.gate(id, since);
+      await this.takeSlot(id, since);
       slot = true;
       await this.stopping.get(name);
       const refusal = await this.budget.refusal(name);
       if (refusal) throw new AutomationRunRefused(refusal.code, refusal.reason);
-      this.gate(id);
+      this.gate(id, since);
       await this.ensureSprite(id, name);
-      this.gate(id);
+      this.gate(id, since);
       const execMs = Math.min(2 * timeoutMinutes * 60_000 + RUN_EXTRA_MS, RUN_LIMIT_MS);
       started = true;
       await this.o.api.keepAwake(name, execMs + HOLD_EXTRA_MS);
       this.host.audit('automation-run-start', { automation: id, sprite: name });
-      this.gate(id);
+      this.gate(id, since);
       cleanup = await opts.prepare?.({ name, api: this.o.api });
       // In memory, and removed by the machine before the command starts.
       const path = `/dev/shm/sideboard-automation-${randomBytes(12).toString('hex')}.json`;
       const request: SandboxRequest = { bundle, env, ...(opts.link ? { link: opts.link } : {}) };
       await this.o.api.writeFile(name, path, JSON.stringify(request), '0600');
-      const output = await runDetached(this.o.api, name, { request: path, limitMs: execMs, pollMs: this.o.pollMs ?? POLL_MS, now: this.now, check: () => this.gate(id) });
-      this.gate(id);
+      const output = await runDetached(this.o.api, name, { request: path, limitMs: execMs, pollMs: this.o.pollMs ?? POLL_MS, now: this.now, check: () => this.gate(id, since) });
+      this.gate(id, since);
       const result = parseResult(output, bundle);
       this.host.audit('automation-run-end', { automation: id, counted: result.counted, quiet: result.quiet, attempts: result.attempts.length });
       return result;
     } catch (err) {
       // A Lock or a stop ends the exec under us: say that, not what the dying Sprite said.
-      if (started) this.gate(id);
+      if (started) this.gate(id, since);
       const refused = err instanceof AutomationRunRefused ? err : new AutomationRunRefused(started ? 'run' : 'sprite', String((err as Error).message ?? err).slice(0, 300));
       this.host.audit('automation-run-refused', { automation: id, code: refused.code });
       throw refused;
@@ -209,10 +220,10 @@ export class AutomationSandboxes {
   }
 
   /** A place among the runs going; one that is stopped while it waits leaves the line. */
-  private async takeSlot(id: string): Promise<void> {
+  private async takeSlot(id: string, since: number): Promise<void> {
     while (this.slots >= AUTOMATION_RUNS_AT_ONCE) {
       await new Promise<void>((resolve) => this.waiting.add(resolve));
-      this.gate(id);
+      this.gate(id, since);
     }
     this.slots++;
   }
@@ -284,16 +295,16 @@ export class AutomationSandboxes {
 
   /** Stop one automation's run (a pause, a delete, a revoked key). */
   async stop(id: string, reason: string): Promise<void> {
+    this.halt(id, reason);
     const name = this.running.get(id);
     if (!name) return;
-    this.cancelled.set(id, reason);
     this.wake();
     await this.stopSprite(name);
   }
 
   /** Lock and the automations' own budget: every automation Sprite that is running, at once. Returns how many. */
   async stopAll(reason: string): Promise<number> {
-    for (const id of this.running.keys()) this.cancelled.set(id, reason);
+    for (const id of this.running.keys()) this.halt(id, reason);
     this.wake();
     const listed = await this.automationSprites().catch(() => []);
     const names = new Set([...this.running.values(), ...listed.filter((s) => s.status === 'running').map((s) => s.name)]);

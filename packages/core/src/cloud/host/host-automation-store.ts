@@ -180,6 +180,20 @@ export class HostAutomationStore {
     return null;
   }
 
+  /** Why {@link keepRun} would not keep a counted run's state, or null. */
+  stateProblem(grant: AutomationGrant, state: AutomationFile[] | null): string | null {
+    if (!grant.stateFiles.length) return null;
+    // The machine could not keep them, and the run's output says why.
+    if (!state) return 'the run’s output says why';
+    try {
+      checkFiles(grant, state, 'state');
+    } catch (err) {
+      if (err instanceof AutomationRefusal) return err.message;
+      throw err;
+    }
+    return null;
+  }
+
   /** The set as the owner Mac reads it, or null. No keys. */
   stateSet(id: string): CloudStateSet | null {
     const held = this.stateAt(this.dir(id));

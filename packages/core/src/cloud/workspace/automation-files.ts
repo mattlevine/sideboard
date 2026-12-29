@@ -97,14 +97,15 @@ function readStateFile(grant: AutomationGrant, path: string, user: RunUser, room
   }
 }
 
-/** The named state files as one set, or why there is none. A file the run removed is left out. */
+/** The named state files as one set, or why there is none: the set is kept whole or not at all. */
 export function collectState(grant: AutomationGrant, user: RunUser): { files: AutomationFile[] } | { problem: string } {
   const files: AutomationFile[] = [];
   let room = STATE_LIMIT_BYTES;
   try {
     for (const path of grant.stateFiles) {
       const file = readStateFile(grant, path, user, room);
-      if (!file) continue;
+      // Every one was there at the start.
+      if (!file) throw new Error(`the run removed ${path}`);
       room -= Buffer.byteLength(file.bytes, 'base64url');
       files.push(file);
     }

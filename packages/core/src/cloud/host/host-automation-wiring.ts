@@ -7,7 +7,7 @@ import { automationsListed } from '../automation/sandbox.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { hostListsOf } from './host-options.js';
-import { keepRunEnd, resumeRunEnds, tellRunEnds } from './host-automation-results.js';
+import { keepRunEnd, tellRunEnds } from './host-automation-results.js';
 import { HostAutomationLead, type AutomationClaimsFile, type AutomationOutcome } from './host-automation-lead.js';
 
 /**
@@ -69,7 +69,6 @@ export function tickAutomations(host: CloudHost, elapsed: number): void {
   try {
     const lead = automationLeadOf(host);
     if (!lead) return;
-    resumeRunEnds(host);
     lead.tick(elapsed, host.hostState === 'serving', host.relayLive());
     void tellRunEnds(host).catch((err: unknown) => host.say(`automation run ends: ${err instanceof Error ? err.message : String(err)}`));
   } catch (err) {

@@ -1,9 +1,10 @@
 /**
  * The end of a run, and of one that never ran, on the cloud host
- * (docs/system/cloud-automations-claims.md). What ended is written down,
- * encrypted, before the state is kept and before anyone is told, so a host that
- * restarts in between tells it after. `onRunEnded` is called here and nowhere
- * else.
+ * (docs/system/cloud-automations-run.md). In this order, across retries and
+ * restarts: what ended is written down, encrypted; `onRunEnded` is told (that
+ * is where an alert is stored); and only once it has succeeded is a cloud run's
+ * state kept. State saved first would let the Mac take it as reported when no
+ * alert exists. `onRunEnded` is called here and nowhere else.
  */
 import type { AutomationBundle, AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import type { AutomationRunEnd } from '../automation/wire.js';
@@ -18,16 +19,19 @@ export type AutomationRunEnded = {
   occurrence: AutomationOccurrence;
   /** Null when there is none: it never ran, or nobody can say what it did. */
   result: AutomationRunResult | null;
-  /** Why it did not count. Null for a counted run. */
+  /** Why it did not count, or why a counted cloud run's state is not kept. Null when there is nothing to say. */
   reason: string | null;
   by: 'mac' | 'cloud';
   outcome: AutomationRunEnd;
-  /** Why the state of a counted cloud run could not be kept, so the next run may report the same again. */
-  stateProblem?: string;
 };
 
-/** `ran`: what the cloud run was given, until its state is kept. */
-type Kept = { run: string; ended: AutomationRunEnded; ran?: AutomationBundle };
+/** `told`: `onRunEnded` has it. `ran`: what the cloud run was given, until the state store has heard of it. */
+type Kept = { run: string; ended: AutomationRunEnded; told?: true; ran?: AutomationBundle };
+
+const FOLDER = 'r';
+/** Runs already told, so hearing of one again after a restart tells nothing. */
+const TOLD = `${FOLDER}/told`;
+const TOLD_KEPT = 100;
 
 /** The bundle each cloud run's result came from, until the run is written down. */
 const bundles = new WeakMap<AutomationRunResult, AutomationBundle>();
@@ -35,11 +39,6 @@ const bundles = new WeakMap<AutomationRunResult, AutomationBundle>();
 export function ranBundle(result: AutomationRunResult, bundle: AutomationBundle): void {
   bundles.set(result, bundle);
 }
-
-const FOLDER = 'r';
-/** Runs already told, so hearing of one again after a restart tells nothing. */
-const TOLD = `${FOLDER}/told`;
-const TOLD_KEPT = 100;
 
 function reasonFor(outcome: AutomationOutcome): string | null {
   if (outcome.outcome === 'counted') return null;
@@ -69,52 +68,50 @@ export function keepRunEnd(host: CloudHost, outcome: AutomationOutcome, approved
     outcome: outcome.outcome,
   };
   const ran = outcome.by === 'cloud' && outcome.result ? bundles.get(outcome.result) : undefined;
+  // Asked now, so the reason is on the record from its first telling.
+  if (ran && outcome.outcome === 'counted') {
+    const problem = store.stateProblem(ran.grant, outcome.result!.state);
+    if (problem) stateNotKept(host, ended, outcome.run, problem);
+  }
+  // A newer counted run is the one whose state can still be kept: older ones let go of their files.
+  if (ran && outcome.outcome === 'counted') dropOlderState(host, outcome.id);
   const kept: Kept = { run: outcome.run, ended, ...(ran ? { ran } : {}) };
-  store.setNote(noteName(outcome.run), kept);
-  keepState(host, kept);
-  // After the claim that ended it is on disk too.
-  queueMicrotask(() => void tellRunEnds(host));
-}
-
-/**
- * The state store is told of the cloud run (keepRun): its source files, and, if
- * it counted, its state for the next run and for the Mac. Once: a newer run's
- * state must not give way to an older one still waiting to be told.
- */
-function keepState(host: CloudHost, kept: Kept): void {
-  const { run, ended, ran } = kept;
-  if (!ran || !ended.result) return;
-  const store = automationStore(host);
-  let problem: string | null;
   try {
-    problem = store.keepRun(ran, { counted: ended.outcome === 'counted', state: ended.result.state });
+    store.setNote(noteName(outcome.run), kept);
   } catch (err) {
-    problem = err instanceof Error ? err.name : 'error';
+    if (!ran) throw err;
+    // No room for the files: the record matters more, and the next run repeats from the older state.
+    stateNotKept(host, ended, outcome.run, (err as Error).message);
+    store.setNote(noteName(outcome.run), { run: outcome.run, ended } satisfies Kept);
   }
-  if (problem) {
-    host.audit('automation-state-not-kept', { automation: ended.grant.id, run, error: problem.slice(0, 120) });
-    ended.stateProblem = problem.slice(0, 300);
-  }
-  delete kept.ran;
-  store.setNote(noteName(run), kept);
+  // After the claim that ended it is on disk too.
+  queueMicrotask(() => void tellRunEnds(host).catch(said(host)));
 }
 
-const telling = new WeakSet<CloudHost>();
-const resumed = new WeakSet<CloudHost>();
+const said = (host: CloudHost) => (err: unknown) => host.say(`automation run ends: ${err instanceof Error ? err.message : String(err)}`);
 
-/** State a restart left unkept. Once per process, before its first run. */
-export function resumeRunEnds(host: CloudHost): void {
-  if (resumed.has(host) || host.locked) return;
-  resumed.add(host);
+function stateNotKept(host: CloudHost, ended: AutomationRunEnded, run: string, problem: string): void {
+  host.audit('automation-state-not-kept', { automation: ended.grant.id, run, error: problem.slice(0, 120) });
+  ended.reason = `its state was not kept, so the next run starts from the one before: ${problem}`.slice(0, 300);
+}
+
+function dropOlderState(host: CloudHost, id: string): void {
   const store = automationStore(host);
   for (const name of store.noteNames(FOLDER)) {
     if (name === TOLD) continue;
     const kept = store.note<Kept>(name);
-    if (kept) keepState(host, kept);
+    if (!kept?.ran || kept.ended.grant.id !== id) continue;
+    delete kept.ran;
+    store.setNote(name, kept);
   }
 }
 
-/** Tell what has not been told. One that cannot be told is kept, and tried again at the next tick. */
+const telling = new WeakSet<CloudHost>();
+
+/**
+ * Tell what has not been told, then keep its state. One that fails at either is
+ * kept and tried again at the next tick, and after a restart.
+ */
 export async function tellRunEnds(host: CloudHost): Promise<void> {
   if (telling.has(host) || host.locked || host.store.stopped) return;
   telling.add(host);
@@ -122,19 +119,41 @@ export async function tellRunEnds(host: CloudHost): Promise<void> {
     const store = automationStore(host);
     for (const name of store.noteNames(FOLDER)) {
       if (name === TOLD) continue;
-      const kept = store.note<Kept>(name);
-      if (!kept) continue;
       try {
-        await host.opts.onRunEnded?.(kept.ended);
+        await tellOne(host, name);
       } catch (err) {
         host.say(`an automation's run end was not told: ${err instanceof Error ? err.message : String(err)}`);
-        continue;
       }
-      if (host.locked || host.store.stopped) return;
-      store.setNote(TOLD, [...(store.note<string[]>(TOLD) ?? []), kept.run].slice(-TOLD_KEPT));
-      store.setNote(name, null);
     }
   } finally {
     telling.delete(host);
   }
+}
+
+async function tellOne(host: CloudHost, name: string): Promise<void> {
+  const store = automationStore(host);
+  let kept = store.note<Kept>(name);
+  if (!kept) return;
+  if (!kept.told) {
+    await host.opts.onRunEnded?.(kept.ended);
+    if (host.locked || host.store.stopped) return;
+    // Read again: a newer run may have taken this one's files while it was being told.
+    kept = store.note<Kept>(name);
+    if (!kept) return;
+    kept.told = true;
+    store.setNote(name, kept);
+  }
+  if (kept.ran && kept.ended.result) {
+    const problem = store.keepRun(kept.ran, { counted: kept.ended.outcome === 'counted', state: kept.ended.result.state });
+    // A reason the record does not have yet: it is told again with it.
+    if (problem && !kept.ended.reason) {
+      stateNotKept(host, kept.ended, kept.run, problem);
+      delete kept.told;
+      delete kept.ran;
+      store.setNote(name, kept);
+      return;
+    }
+  }
+  store.setNote(TOLD, [...(store.note<string[]>(TOLD) ?? []), kept.run].slice(-TOLD_KEPT));
+  store.setNote(name, null);
 }

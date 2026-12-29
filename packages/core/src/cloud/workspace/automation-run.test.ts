@@ -33,6 +33,7 @@ if (mode === 'write-self') {
 if (mode === 'code') { fs.writeFileSync(state, '#!/bin/sh\\necho hi\\n'); console.log('OK'); process.exit(0); }
 if (mode === 'old') { fs.utimesSync(state, new Date(-86400000), new Date(-86400000)); console.log('OK'); process.exit(0); }
 if (mode === 'link') { fs.rmSync(state); fs.symlinkSync(__filename, state); console.log('OK'); process.exit(0); }
+if (mode === 'remove') { fs.rmSync(state); console.log('OK'); process.exit(0); }
 fs.writeFileSync(state, JSON.stringify(seen.concat('item')));
 if (mode === 'alert') cp.execFileSync('osascript', ['-e', 'display notification "disk almost full"']);
 if (mode === 'crash') { console.log('saw ' + seen.length + ' before'); process.exit(1); }
@@ -152,6 +153,12 @@ describe('a cloud automation run', () => {
     expect(result.state).toBeNull();
     expect(result.quiet).toBe(false);
     expect(result.attempts.at(-1)!.output).toContain('The state files were not kept');
+  });
+
+  it('keeps no state when the run removed a state file, and says so', async () => {
+    const result = await run(standIn(), { MODE: 'remove' });
+    expect(result).toMatchObject({ state: null, quiet: false, counted: true });
+    expect(result.attempts.at(-1)!.output).toContain('The state files were not kept: the run removed ');
   });
 
   it('keeps no state the run turned into a script', async () => {

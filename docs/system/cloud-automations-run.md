@@ -54,6 +54,8 @@ there. With a vendor key and no link or pin, the run does not start.
 - **Pause, delete, a new approval:** the command that arrives stops the run; a
   delete also destroys the machine.
 - **Lock** and the automations' budget stop every automation machine.
+- **A stop counts for the whole firing**, one that lands between a version's test
+  run and its real run, or while a run is shutting down, included.
 - **A key is read for each request**, so an automation that is paused, removed
   or locked away gets no further one.
 - **25 minutes.** The host stops the run 15 seconds short of the claim's limit,
@@ -75,25 +77,36 @@ asks, once for real. A change to the approval starts again.
 
 ## When a run ends, or never ran
 
-The host writes down what ended, encrypted, before anything else; then tells the
-state store of a cloud run ([`keepRun`](cloud-automations-state.md): its source
-files, and a counted run's state); then calls `CloudHostOptions.onRunEnded`:
+The host does three things, in this order:
+
+1. writes down what ended, encrypted;
+2. calls `CloudHostOptions.onRunEnded`, which is where an alert gets stored;
+3. once that has succeeded, tells the state store of a cloud run
+   ([`keepRun`](cloud-automations-state.md): the source files of the version that
+   ran, and a counted run's state).
+
+State saved before the alert would let the Mac take the run as reported when no
+alert exists. So a handler that throws is asked again at the next tick, and no
+state is kept meanwhile; a restart at any point carries on from the record. A
+run that fires in between starts from the older state and may report the same
+again, which is the way round to be wrong.
 
 ```ts
 onRunEnded?: (end: {
   grant: AutomationGrant;
   occurrence: { id: string; due: number };   // a run by hand: when it ended
   result: AutomationRunResult | null;        // null: it never ran, or nobody can say
-  reason: string | null;                     // null for a counted run
+  reason: string | null;                     // why it did not count, or why its state is not kept
   by: 'mac' | 'cloud';
   outcome: 'counted' | 'failed' | 'unknown';
-  stateProblem?: string;                     // a counted run whose state could not be kept
 }) => void | Promise<void>;
 ```
 
-It is called from one place. A host that restarts before telling tells it
-after; one that throws is asked again at the next tick. A run is told once.
-Nothing is plugged into it yet.
+It is called from one place, **at least once**: a host that stops between the
+call and writing that it succeeded calls again. A counted run whose state cannot
+be kept (a state file the run removed, among others) has a `reason` from the
+first call; one the state store finds only afterwards is told a second time
+with it. Nothing is plugged into it yet.
 
 ## The Mac's side
 
