@@ -171,7 +171,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
 
   it('names the time zone of a clock schedule, which the host cannot guess', async () => {
     const { env } = await setup();
-    commitCommandAutomation(prepareCommandAutomation({ ...env.draft, when: { kind: 'cron', cron: '0 9 * * *' } }, env.id), env.id);
+    commitCommandAutomation(prepareCommandAutomation({ ...env.draft, when: { kind: 'cron', expr: '0 9 * * *' } }, env.id), env.id);
     await env.approve();
     expect(store().list()[0]!.when).toMatchObject({ kind: 'cron', tz: macZone() });
     expect(env.automations.view(env.id)).toMatchObject({ state: 'ready', changes: [] });

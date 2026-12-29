@@ -200,9 +200,11 @@ describe('F17: old approvals, lost records and stops', { timeout: 60_000 }, () =
     updateMacCloudState((s) => ({ ...s, ownerBound: undefined }), env.cloudDir);
     expect(() => env.automations.prepare(env.id, env.cloudDraft)).toThrow(/Only the Mac that set up your cloud/);
   });
+});
 
-  it('takes no upload on a host that waits for a device, though the firing claims pass', () => {
-    const passes = (type: string) => admission('hold', admissionKindOf(type), { admitted: isHeartbeat(type) }).allow;
+describe('F17: the upload is not a heartbeat', () => {
+  it('takes no upload on a draining host, though the firing claims pass', () => {
+    const passes = (type: string) => admission('draining', admissionKindOf(type), { admitted: isHeartbeat(type) }).allow;
     expect(['automation-part', 'automation-list'].map(passes)).toEqual([false, false]);
     expect(passes('automation-claim')).toBe(true);
   });
