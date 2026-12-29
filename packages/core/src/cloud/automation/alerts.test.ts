@@ -16,7 +16,7 @@ import { listCommandReports } from '../../store/command-reports.js';
 import { withCloudRuns } from '../../store/cloud-alerts.js';
 import { actOnCloudAlert, getCloudAlert, listCloudAlerts } from '../client/alerts-client.js';
 import type { CloudClient } from '../client/cloud-client.js';
-import { addReport, onAutomationOutcome, onRunEnded, responderHooks, stoppedAt } from '../host/host-automation-alerts.js';
+import { addReport, alertsOf, onAutomationOutcome, onRunEnded, responderHooks, stoppedAt } from '../host/host-automation-alerts.js';
 import { automationStore } from '../host/host-automation-store.js';
 import { createResponder } from '../host/host-responder.js';
 import { responderKeys, setResponderKeys } from '../host/host-responder-store.js';
@@ -130,6 +130,8 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     await env.automations.pass();
     await env.approve();
     const grant: AutomationGrant = automationStore(stack.host).list()[0]!;
+    // The watch counts from when it first sees an automation: before a test moves the clock.
+    await until(() => Boolean(alertsOf(stack.host).store.index().watch[grant.id]), 5000, 'the watch to see it');
 
     let due = Date.now();
     const ran = (outcome: AutomationRunResult | null, reason?: string) => onRunEnded(stack.host, { grant, occurrence: { id: grant.id, due: ++due }, result: outcome, ...(reason ? { reason } : {}) });
