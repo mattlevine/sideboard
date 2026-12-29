@@ -5,7 +5,11 @@
  * each AES-256-GCM under its own key. The host stores bytes; it runs none of
  * them. Only the owner Mac writes. Anything that does not match the owner's
  * signature is not ready, and a host that is not serving releases no key.
+ *
+ * `automation-floor.json` holds how new the newest approval and set were, per
+ * automation. It outlives a remove and Lock, so an older one never comes back.
  */
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   CLOUD_FILES_MAX,
@@ -20,9 +24,10 @@ import {
 } from '../automation/grant.js';
 import { stateNameProblem } from '../automation/named-files.js';
 import type { AutomationBundle, AutomationFile, AutomationFileRole, AutomationGrant } from '../automation/types.js';
-import { UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from '../automation/upload-wire.js';
+import { STALE_APPROVAL, UNREADABLE_VERSION, type AutomationCommand, type HostAutomationRow } from '../automation/upload-wire.js';
 import type { SignedGrant } from '../automation/grant.js';
 import { fromB64url } from '../encoding.js';
+import { writeAtomic } from './audit-files.js';
 import type { CloudHost } from './cloud-host.js';
 import { hashName, MirrorFiles } from './host-mirror-store.js';
 
@@ -34,6 +39,7 @@ export class AutomationRefusal extends Error {}
 
 type GrantRecord = { approval: SignedGrant; macVersion: string; paused: boolean };
 type SetRecord = { version: string; files: AutomationFile[] };
+type Floor = { approvedAt: number; setAt: number; removed: boolean };
 
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().every((v, i) => v === [...b].sort()[i]);
 
@@ -126,6 +132,9 @@ export class HostAutomationStore {
     const id = command.cmd === 'version' ? String(command.set?.id) : String(command.id);
     const dir = this.dir(id);
     if (command.cmd === 'remove') {
+      const floor = this.floor(id);
+      const at = Number.isSafeInteger(command.at) ? command.at : 0;
+      this.setFloor(id, { approvedAt: Math.max(floor?.approvedAt ?? 0, at), setAt: floor?.setAt ?? 0, removed: true });
       this.files.remove(dir);
       this.host.audit('automation-removed', { id: id.slice(0, 64) });
       return null;
@@ -146,7 +155,9 @@ export class HostAutomationStore {
       const keys = this.files.json<Record<string, string>>(`${dir}/keys`) ?? {};
       this.write(`${dir}/keys`, pickKeys(found.grant, { ...keys, ...command.keys }));
     } else if (command.cmd === 'version') {
-      const set = this.checkSet(command.set, found.grant, command.files);
+      const { set, setAt } = this.checkSet(command.set, found.grant, command.files);
+      const floor = this.floor(id) ?? { approvedAt: record.approval.at, removed: false };
+      this.setFloor(id, { ...floor, setAt });
       this.write(`${dir}/set`, set);
       this.write(`${dir}/grant`, { ...record, macVersion: set.version });
       this.host.audit('automation-version', { id: found.grant.id });
@@ -163,13 +174,20 @@ export class HostAutomationStore {
     if (!this.files.json(`${dir}/grant`) && this.rows().length >= AUTOMATIONS_MAX) {
       throw new AutomationRefusal(`your cloud host holds at most ${AUTOMATIONS_MAX} automations`);
     }
-    const set = this.checkSet(command.set, grant, command.files);
+    const at = command.approval.at;
+    const floor = this.floor(grant.id);
+    if (floor && (at < floor.approvedAt || (at === floor.approvedAt && floor.removed))) {
+      throw new AutomationRefusal(STALE_APPROVAL);
+    }
+    const { set, setAt } = this.checkSet(command.set, grant, command.files);
     // The host's own state is the newer once it has one for these files; otherwise the Mac's, complete.
     const held = this.files.json<AutomationFile[]>(`${dir}/state`);
     const state = held && same(held.map((f) => f.path), grant.stateFiles) ? held : checkFiles(grant, command.files, 'state');
     const before = this.files.json<Record<string, string>>(`${dir}/keys`) ?? {};
     const keys = pickKeys(grant, { ...before, ...command.keys });
     if (grant.keyNames.some((name) => !keys[name])) throw new AutomationRefusal('a key has no value');
+    // First, so a stop partway never leaves an older approval or set acceptable.
+    this.setFloor(grant.id, { approvedAt: at, setAt, removed: false });
     this.write(`${dir}/keys`, keys);
     this.write(`${dir}/state`, state);
     this.write(`${dir}/set`, set);
@@ -184,14 +202,35 @@ export class HostAutomationStore {
   }
 
   /** The source files of one upload, under the owner's signature over exactly these contents. */
-  private checkSet(raw: unknown, grant: AutomationGrant, files: unknown): SetRecord {
+  private checkSet(raw: unknown, grant: AutomationGrant, files: unknown): { set: SetRecord; setAt: number } {
     const signed = verifySet(raw, this.owner());
     const sources = checkFiles(grant, files, 'source');
     const version = versionOf(grant, sourceHashes(sources));
     if (!signed || signed.id !== grant.id || signed.version !== version) {
       throw new AutomationRefusal('this set of files is not signed by the owner Mac for this approval');
     }
-    return { version, files: sources };
+    if (signed.at <= (this.floor(grant.id)?.setAt ?? 0)) {
+      throw new AutomationRefusal('your cloud host already has a newer set of these files');
+    }
+    return { set: { version, files: sources }, setAt: signed.at };
+  }
+
+  private floorPath(): string {
+    return join(this.host.store.dir, 'automation-floor.json');
+  }
+
+  private floors(): Record<string, Floor> {
+    const path = this.floorPath();
+    return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, Floor>) : {};
+  }
+
+  private floor(id: string): Floor | null {
+    return this.floors()[hashName(id)] ?? null;
+  }
+
+  private setFloor(id: string, floor: Floor): void {
+    if (this.host.store.stopped || this.host.locked) return;
+    writeAtomic(this.floorPath(), JSON.stringify({ ...this.floors(), [hashName(id)]: floor }));
   }
 
   private owner(): { signer: string; host: string } {
@@ -235,6 +274,8 @@ export class HostAutomationStore {
     return {
       id: record.approval.grant.id,
       grantHash: grantHash(record.approval.grant),
+      approvedAt: record.approval.at,
+      setAt: this.floor(record.approval.grant.id)?.setAt ?? 0,
       version: this.files.json<SetRecord>(`${dir}/set`)?.version ?? null,
       macVersion: record.macVersion ?? null,
       paused,

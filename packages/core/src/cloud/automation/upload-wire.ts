@@ -16,14 +16,21 @@ export type AutomationCommand =
   /** The version on the Mac now, sent or not. */
   | { cmd: 'seen'; id: string; version: string }
   | { cmd: 'pause'; id: string; paused: boolean }
-  | { cmd: 'remove'; id: string };
+  /** `at`: when. No approval from before it is taken again. */
+  | { cmd: 'remove'; id: string; at: number };
 
 /** Sent as the Mac's version when a named file cannot be read. */
 export const UNREADABLE_VERSION = 'unreadable';
 
+/** The host's refusal of an approval it has moved past. The Mac does not send that one again. */
+export const STALE_APPROVAL = 'your cloud host has taken a newer approval, or a stop, since this one';
+
 export interface HostAutomationRow {
   id: string;
   grantHash: string;
+  /** When the held approval was made, and when the newest set taken was signed (0: none). */
+  approvedAt: number;
+  setAt: number;
   /** The set the cloud runs. */
   version: string | null;
   /** What the Mac last said it has. */

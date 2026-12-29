@@ -224,7 +224,7 @@ export class MacCloudAgent {
   }
 
   private following: Promise<void> | null = null; // the relay forgot this device (a phone Lock): the Sprites half, once
-  private followForgotten = () => void (this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac).then((t) => void (t && ((this.error = t), this.changed()))).finally(() => (this.following = null)));
+  private followForgotten = () => void (this.automations.hostGone(), this.following ??= followForgottenDevice(this.dir, this.opts.spritesMac).then((t) => void (t && ((this.error = t), this.changed()))).finally(() => (this.following = null)));
 
   private rowsTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -485,6 +485,7 @@ export class MacCloudAgent {
     const startedAt = Date.now();
     if (!this.client.isOpen()) await this.client.connect().catch(() => undefined);
     const result = await lockCloud(this.client, { startedAt });
+    this.automations.hostGone();
     // This Mac ends the Sprites credentials itself (Fly login: root, Connectors, running workspaces), so its outcome
     // replaces the phone's "when your Mac next connects" line. A failure is kept for the next Lock to retry.
     this.lock = { ...result, text: lockResultText(result).filter((l) => l !== SPRITES_MAC_HALF_TEXT) };

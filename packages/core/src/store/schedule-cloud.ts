@@ -38,7 +38,14 @@ export function cloudRunsPath(): string {
 export function readCloudRuns(): CloudRunsFile {
   const path = cloudRunsPath();
   if (!existsSync(path)) return { supportedHost: null, rows: [] };
-  const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<CloudRunsFile>;
+  // Unreadable JSON holds no approval: it reads as a lost file, so the host's copies are removed.
+  let parsed: Partial<CloudRunsFile> = {};
+  const text = readFileSync(path, 'utf8');
+  try {
+    parsed = (JSON.parse(text) ?? {}) as Partial<CloudRunsFile>;
+  } catch {
+    // Falls through as empty.
+  }
   return {
     supportedHost: typeof parsed.supportedHost === 'string' ? parsed.supportedHost : null,
     rows: (Array.isArray(parsed.rows) ? parsed.rows : [])

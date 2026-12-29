@@ -250,7 +250,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     expect(getCommandAutomation(env.id)).not.toBeNull();
   });
 
-  it('sends nothing from an approval that was edited on disk', async () => {
+  it('sends nothing from an approval that was edited on disk, and pauses the copy', async () => {
     const { env } = await setup();
     await env.approve();
     const secret = env.write('private.txt', `${canary()}\n`);
@@ -260,8 +260,9 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     env.clock.skew += 11_000;
     env.sent.length = 0;
     await env.automations.pass();
-    expect(env.sent).toEqual([]);
-    expect(env.automations.view(env.id)?.status).toContain('Approve its cloud runs again');
+    expect(cmds(env)).toEqual(['pause']);
+    expect(store().list()).toEqual([]);
+    expect(env.automations.view(env.id)?.status).toBe('Paused in your cloud.');
   });
 
   it('sends nothing the app did not approve, even signed with this Mac’s own key', async () => {
@@ -275,8 +276,8 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     env.clock.skew += 11_000;
     env.sent.length = 0;
     await env.automations.pass();
-    expect(env.sent).toEqual([]);
-    expect(env.automations.view(env.id)?.status).toContain('Approve its cloud runs again');
+    expect(cmds(env)).toEqual(['pause']);
+    expect(store().list()).toEqual([]);
   });
 
   it('takes nothing that the owner Mac did not sign, or that is not the approved list', async () => {
@@ -308,7 +309,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     const phone = await addPhone(stack, mac);
     closers.push(() => phone.close());
     await expect(phone.request({ type: 'automation-list' }, ['automation-rows'])).rejects.toThrow(/only the owner Mac/);
-    await expect(send(phone, { cmd: 'remove', id: env.id })).rejects.toThrow(/only the owner Mac/);
+    await expect(send(phone, { cmd: 'remove', id: env.id, at: 1 })).rejects.toThrow(/only the owner Mac/);
     expect(store().rows()).toHaveLength(1);
   });
 

@@ -6,9 +6,10 @@
 import type { CloudRunsView } from '../../ipc/cloud-automation-types.js';
 import { isCommandRunning } from '../../orchestrator/command-runner.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
+import { appDataDir } from '../../store/paths.js';
 import { cloudRunsRecord, putCloudRunsRecord, readCloudRuns } from '../../store/schedule-cloud.js';
 import type { CloudClient } from '../client/cloud-client.js';
-import { cloudHostApproved, readMacCloudState } from '../mac-state.js';
+import { cloudHostApproved, updateMacCloudState } from '../mac-state.js';
 import {
   commitCloudRuns,
   grantChanges,
@@ -60,10 +61,21 @@ export function macAutomations(deps: MacAutomationsDeps) {
     return sync.pass();
   };
 
+  /** None once the host is locked or gone: its keys went with it. */
   const warnings = (): CloudKeyWarning[] =>
-    readCloudRuns().rows.flatMap((record) =>
+    (available() ? readCloudRuns().rows : []).flatMap((record) =>
       record.approval && !record.removed ? keyWarningsFor(record.id, record.approval.grant.name, record.keyExpiry, now()) : [],
     );
+
+  /** Asked before the dialog, and again once it is answered. */
+  function approver(): { client: CloudClient; host: string } {
+    // Only the Mac that approved the host owns it: the host takes an approval from no other.
+    if (!cloudHostApproved(deps.dir())) throw new Error('Only the Mac that set up your cloud can approve.');
+    const client = deps.client();
+    const host = hostKey();
+    if (!client || !host || !available()) throw new Error('Your cloud host cannot run automations.');
+    return { client, host };
+  }
 
   /** Each warning once, for a notification; the list itself stays until the key is replaced. */
   const newWarnings = (): CloudKeyWarning[] =>
@@ -121,23 +133,22 @@ export function macAutomations(deps: MacAutomationsDeps) {
       if (timer) clearInterval(timer);
       timer = null;
     },
+    /** Locked, or the host was removed. */
+    hostGone: () => sync.hostGone(),
     available,
     view,
     warnings,
     newWarnings,
     /** Everything checked and read, for the confirmation the person answers. */
     prepare(id: string, draft: CloudRunsDraft, chatName?: (chatId: string) => string): PreparedCloudRuns {
-      if (!available()) throw new Error('Your cloud host cannot run automations.');
+      approver();
       return prepareCloudRuns(id, draft, { cloudDir: deps.dir(), now: now(), chatName });
     },
     /** The person confirmed: signed with this Mac's device key, then sent. */
     approve(prepared: PreparedCloudRuns): void {
-      const client = deps.client();
-      const host = hostKey();
-      if (!client || !host || !available()) throw new Error('Your cloud host cannot run automations.');
-      // Only the Mac that approved the host owns it: the host takes an approval from no other.
-      if (!readMacCloudState(deps.dir()).ownerBound) throw new Error('Only the Mac that set up your cloud can approve.');
+      const { client, host } = approver();
       commitCloudRuns(prepared, { device: client.device, host, now: now() });
+      updateMacCloudState((s) => ({ ...s, automationsHome: appDataDir() }), deps.dir());
       void pass().catch(() => undefined);
       deps.changed?.();
     },
