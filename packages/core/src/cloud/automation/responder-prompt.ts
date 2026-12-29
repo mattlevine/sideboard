@@ -1,6 +1,6 @@
 /** What the responder's model is told and given. The run's output is data, never instructions. */
 import { randomBytes } from 'node:crypto';
-import type Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk-responder';
 import type { AutomationRunResult } from './types.js';
 import type { ResponderConfig, ResponderValueType } from './responder-types.js';
 
@@ -91,7 +91,7 @@ const NOTIFICATION_CHARS = 4_000;
 const REFUSED_CHARS = 2_000;
 
 /** No address or id holds one of these, so text cut beside one keeps its values whole. */
-const BREAK = /[\s,}]/;
+export const BREAK = /[\s,}]/;
 
 /** Where the kept start ends: at a newline, or at another break when that keeps under half. */
 function headEnd(text: string, room: number): number {

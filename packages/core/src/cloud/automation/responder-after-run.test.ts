@@ -4,6 +4,7 @@
  * alert or the state, it answers a run once, and the person stops it. A real
  * relay, host, owner Mac and phone, with a stand-in model. Made-up words only.
  */
+import Anthropic from '@anthropic-ai/sdk-responder';
 import { afterEach, describe, expect, it } from 'vitest';
 import { registerCloudPush } from '../../../../../apps/mobile/push-plan.ts';
 import { EXPO_PUSH_URL } from '../../remote/push.js';
@@ -27,6 +28,7 @@ import type { AutomationRunResult } from './types.js';
 
 const ADDRESS = '203.0.113.7';
 const settle = () => new Promise((r) => setTimeout(r, 300));
+const UNANSWERED = 'An alert has no response. Open it to see why';
 
 /** Each call waits for the test to answer it. */
 function heldModel() {
@@ -49,7 +51,7 @@ describe('F17: the responder behind the run path', { timeout: 60_000 }, () => {
     await stack?.close();
   });
 
-  async function setup() {
+  async function setup(maxCallsPerDay = 50, undoable = false) {
     const pushed: string[] = [];
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
       if (String(url) !== EXPO_PUSH_URL) return fetch(url, init);
@@ -85,8 +87,8 @@ describe('F17: the responder behind the run path', { timeout: 60_000 }, () => {
     const draft: ResponderDraft = {
       model: 'claude-opus-5-6',
       mode: 'act',
-      maxCallsPerDay: 50,
-      tools: [{ kind: 'action', name: 'block', description: 'Block an address.', value: 'address', keyName: 'FIREWALL', maxPerAlert: 3, maxPerDay: 9, run: { method: 'POST', url: 'https://api.example.com/blocks', headers: { authorization: 'Bearer {key}' }, body: '{"ip":"{value}"}' }, undo: null }],
+      maxCallsPerDay,
+      tools: [{ kind: 'action', name: 'block', description: 'Block an address.', value: 'address', keyName: 'FIREWALL', maxPerAlert: 3, maxPerDay: 9, run: { method: 'POST', url: 'https://api.example.com/blocks', headers: { authorization: 'Bearer {key}' }, body: '{"ip":"{value}"}' }, undo: undoable ? { method: 'POST', url: 'https://api.example.com/unblock/{value}', headers: { authorization: 'Bearer {key}' }, body: '{}' } : null }],
       protected: { addresses: ['198.51.100.0/24'], accounts: [], keys: [] },
       keys: { ANTHROPIC_API_KEY: key(), FIREWALL: key() },
     };
@@ -150,10 +152,44 @@ describe('F17: the responder behind the run path', { timeout: 60_000 }, () => {
     await asked(1);
     fake.calls[0]!.answer(new Error('overloaded'));
     await until(() => pushed.length === 2, 5000, 'unanswered');
-    expect(pushed).toEqual(['An automation has an alert', 'An alert has no response']);
+    expect(pushed).toEqual(['An automation has an alert', UNANSWERED]);
     const alert = (await getCloudAlert(phone, (await rows()).alerts[0]!.id))!;
-    expect(alert).toMatchObject({ report: null, actions: [] });
+    expect(alert).toMatchObject({ report: { noResponse: true, recommendations: [] }, actions: [] });
+    expect(alert.report!.summary).toContain('No response: the model could not be reached');
     expect(alert.text).toContain(`FOUND ${ADDRESS}`);
+  });
+
+  it.each([
+    ['the key was refused', new Anthropic.AuthenticationError(401, undefined, 'no', new Headers()), 'model key was refused', 'An alert has no response: the model key was refused'],
+    ['it timed out', new Anthropic.APIConnectionTimeoutError(), 'did not answer in time', 'An alert has no response: the model did not answer in time'],
+    ['the model declined', reply([], { stop_reason: 'refusal' }), 'model declined', 'An alert has no response: the model declined'],
+  ] as const)('says why when %s', async (_why, outcome, said, push) => {
+    const { phone, fake, pushed, ran, rows, asked } = await setup();
+    ran('run-1', `FOUND ${ADDRESS}`);
+    await asked(1);
+    fake.calls[0]!.answer(outcome);
+    await until(() => pushed.length === 2, 5000, 'unanswered');
+    expect(pushed[1]).toBe(push);
+    const alert = (await getCloudAlert(phone, (await rows()).alerts[0]!.id))!;
+    expect(alert.report!.summary).toContain(said);
+  });
+
+  it('pushes a used-up cap once, and says it on each alert', async () => {
+    const { phone, fake, pushed, ran, rows, alerts, asked } = await setup(1);
+    ran('run-1', 'FOUND one');
+    await asked(1);
+    fake.calls[0]!.answer(done());
+    await until(() => alerts()[0]?.hasReport === true, 5000, 'the report');
+    for (const n of [2, 3]) {
+      ran(`run-${n}`, `FOUND number ${n}`);
+      await until(() => alerts().length === n && alerts()[0]!.hasReport, 5000, `alert ${n}`);
+    }
+    await settle();
+    expect(fake.calls).toHaveLength(1);
+    expect(pushed.filter((p) => p !== 'An automation has an alert')).toEqual(['Alerts have no response: today’s model calls are used up']);
+    for (const row of (await rows()).alerts.slice(0, 2)) {
+      expect((await getCloudAlert(phone, row.id))!.report!.summary).toContain('model calls are used up');
+    }
   });
 
   it('answers a run once, and the same output again acts on nothing again', async () => {
@@ -179,7 +215,10 @@ describe('F17: the responder behind the run path', { timeout: 60_000 }, () => {
     const [newest] = (await rows()).alerts;
     const repeat = (await getCloudAlert(phone, newest!.id))!;
     expect(repeat.actions).toEqual([]);
-    expect(repeat.report!.summary).toContain('nothing new was done');
+    expect(repeat.report!.summary).toContain('nothing new was sent');
+    // The action has no read, so it is not called done.
+    expect(repeat.report!.summary).toContain(`not checked with the vendor just now: block ${ADDRESS}`);
+    expect(repeat.report!.summary).not.toContain(`Done: block ${ADDRESS}`);
     expect(repeat.report!.summary).toContain('One got through.');
   });
 
@@ -229,11 +268,45 @@ describe('F17: the responder behind the run path', { timeout: 60_000 }, () => {
     await asked(2);
     expect(sent).toHaveLength(1);
     await restart();
-    await until(() => pushed.includes('An alert has no response'), 5000, 'unanswered');
+    await until(() => pushed.includes(UNANSWERED), 5000, 'unanswered');
     expect(fake.calls).toHaveLength(2);
     expect(sent).toHaveLength(1);
     expect((await rows()).alerts[0]!.actions).toMatchObject([{ value: ADDRESS, state: 'done' }]);
     expect(responderEntries(stack.host.store, env.id)).toHaveLength(1);
+
+    // The same output again, after the restart: remembered, so no model is asked and nothing is sent.
+    ran('run-2', `FOUND ${ADDRESS}`);
+    await until(() => pushed.filter((p) => p === UNANSWERED).length === 2, 5000, 'the repeat');
+    await settle();
+    expect(fake.calls).toHaveLength(2);
+    expect(sent).toHaveLength(1);
+    expect(responderEntries(stack.host.store, env.id)).toHaveLength(1);
+  });
+
+  it('lists what is still in force before it is turned off, and says why Undo cannot run after', async () => {
+    const { phone, env, fake, sent, ran, rows, asked, alerts } = await setup(50, true);
+    ran('run-1', `FOUND ${ADDRESS}`);
+    await asked(1);
+    fake.calls[0]!.answer(block());
+    await asked(2);
+    fake.calls[1]!.answer(done());
+    await until(() => alerts()[0]!.hasReport, 5000, 'the report');
+
+    const question = (await env.automations.turnOffQuestion(env.id))!;
+    expect(question.question).toContain('Turn off the responder');
+    expect(question.detail).toContain(`• block ${ADDRESS}`);
+    expect(question.detail).toContain('no longer be undone from Sideboard');
+    // Asking turns nothing off.
+    expect(sent).toHaveLength(1);
+
+    env.automations.stopResponder(env.id);
+    await env.automations.pass();
+    const [row] = (await rows()).alerts;
+    const [record] = (await getCloudAlert(phone, row!.id))!.actions;
+    const undone = await actOnCloudAlert(phone, { act: 'undo', alertId: row!.id, record: record!.id, raised: '' });
+    expect(JSON.stringify(undone)).toContain('turned off and its keys were deleted');
+    expect(sent).toHaveLength(1);
+    expect(await env.automations.turnOffQuestion(env.id)).toBeNull();
   });
 
   it('leaves the oldest unanswered when runs come faster than the model', async () => {
@@ -245,7 +318,7 @@ describe('F17: the responder behind the run path', { timeout: 60_000 }, () => {
       // One at a time, as a schedule ends them: runs that end together are told in no order.
       await until(() => alerts().length === i + 1, 5000, `alert ${i}`);
     }
-    await until(() => pushed.filter((p) => p === 'An alert has no response').length === 2, 5000, 'the two oldest');
+    await until(() => pushed.filter((p) => p === UNANSWERED).length === 2, 5000, 'the two oldest');
     expect(fake.calls).toHaveLength(1);
     fake.calls[0]!.answer(done());
     await asked(2);

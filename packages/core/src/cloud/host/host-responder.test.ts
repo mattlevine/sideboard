@@ -57,6 +57,13 @@ const block = {
   maxPerAlert: 2,
   maxPerDay: 3,
 };
+/** `block`, with a read that says whether it is in force. */
+const checked = {
+  ...block,
+  inForce: { request: { method: 'GET', url: 'https://api.example.com/blocked/{value}', headers: { authorization: 'Bearer {key}' }, body: null }, until: 'until' },
+};
+const inForceAnswer = (call: Call): Response => Response.json(call.method === 'GET' ? { until: '2099-01-01T00:00:00Z' } : { id: `rule_${calls.length}` });
+const sends = () => calls.filter((c) => c.method !== 'GET');
 const logins = {
   name: 'logins',
   description: 'Accounts an address signed in to.',
@@ -205,33 +212,37 @@ describe('acting', () => {
   });
 
   it('answers with a block still in force instead of sending a second, until it is undone', async () => {
-    const first = await run().tools.act('block', '203.0.113.5', 'x');
-    const later = run({ config: config({ actions: [{ ...block, description: 'Reworded.', maxPerDay: 9 }] }), output: 'again 203.0.113.5' });
-    expect(await later.tools.act('block', '203.0.113.5', 'y')).toEqual(first);
+    answer = inForceAnswer;
+    const as = (over: Record<string, unknown> = {}) => config({ actions: [{ ...checked, ...over }] });
+    const first = await run({ config: as() }).tools.act('block', '203.0.113.5', 'x');
+    const later = run({ config: as({ description: 'Reworded.', maxPerDay: 9 }), output: 'again 203.0.113.5' });
+    const held = { ...first, detail: 'already in force, checked with the vendor just now, so nothing new was sent' };
+    expect(await later.tools.act('block', '203.0.113.5', 'y')).toEqual(held);
     expect(later.records()).toEqual([first]);
-    expect(calls).toHaveLength(1);
+    expect(sends()).toHaveLength(1);
     await responderControls(host, { send }).undo(first.id);
-    const again = await run({ output: 'once more 203.0.113.5' }).tools.act('block', '203.0.113.5', 'x');
+    const again = await run({ config: as(), output: 'once more 203.0.113.5' }).tools.act('block', '203.0.113.5', 'x');
     expect(again).toMatchObject({ state: 'done' });
     expect(again.id).not.toBe(first.id);
-    expect(calls).toHaveLength(3);
+    expect(sends()).toHaveLength(3);
     // Somewhere else to send it is a different block.
     const elsewhere = { ...block, run: { ...block.run, url: 'https://other.example.com/blocks' } };
     await run({ config: config({ actions: [elsewhere] }) }).tools.act('block', '203.0.113.5', 'x');
-    expect(calls).toHaveLength(4);
+    expect(sends()).toHaveLength(4);
   });
 
   it('sends one block for a run that overlaps another, or spells the address differently', async () => {
     let land: (res: Response) => void = () => {};
     answer = () => new Promise<Response>((done) => (land = done));
     const output = 'from 2001:db8::5, also written 2001:DB8::5';
-    const one = run({ output }).tools.act('block', '2001:db8::5', 'x');
-    const two = await run({ output, alert: 'other' }).tools.act('block', '2001:DB8::5', 'x');
+    const one = run({ config: config({ actions: [checked] }), output }).tools.act('block', '2001:db8::5', 'x');
+    const two = await run({ config: config({ actions: [checked] }), output, alert: 'other' }).tools.act('block', '2001:DB8::5', 'x');
     expect(two).toMatchObject({ value: '2001:db8::5', detail: 'sent; the outcome is not known' });
     land(Response.json({ id: 'rule_1' }));
     const sent = await one;
-    expect(await run({ output }).tools.act('block', '2001:DB8::5', 'x')).toEqual(sent);
-    expect(calls).toHaveLength(1);
+    answer = inForceAnswer;
+    expect(await run({ config: config({ actions: [checked] }), output }).tools.act('block', '2001:DB8::5', 'x')).toMatchObject({ id: sent.id, state: 'done' });
+    expect(sends()).toHaveLength(1);
   });
 
   it('leaves a ban undoable when the host stops before the answer, and has said so', async () => {

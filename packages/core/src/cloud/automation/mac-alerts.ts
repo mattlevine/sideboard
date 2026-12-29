@@ -61,7 +61,8 @@ function block({ alert, reportOnly }: Owed): string {
   if (alert.report) {
     const { verdict, summary, recommendations } = alert.report;
     const report = [`Verdict: ${verdict}`, summary, ...recommendations.map((r) => `- ${r}`)].join('\n');
-    parts.push(`A model’s report, which may repeat text an outsider wrote:\n${fenced(cutMiddle(report, 8 * 1024, 'your cloud has all of it'))}`);
+    const from = alert.report.noResponse ? 'From your cloud host. No model answered' : 'A model’s report, which may repeat text an outsider wrote';
+    parts.push(`${from}:\n${fenced(cutMiddle(report, 8 * 1024, 'your cloud has all of it'))}`);
   }
   if (!reportOnly) parts.push(`Output:\n${fenced(cutMiddle(alert.text, PER_ALERT_BYTES, 'your cloud has all of it'))}`);
   return parts.join('\n\n');

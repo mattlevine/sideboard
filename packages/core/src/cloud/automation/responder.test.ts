@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from '@anthropic-ai/sdk-responder';
 import { respondToRun } from './responder.js';
 import { createResponderMemory, type ResponderMemoryState } from './responder-memory.js';
 import { modelSettings } from './responder-model.js';
@@ -155,7 +155,7 @@ describe('respondToRun', () => {
     expect(tokens.requests).toHaveLength(1);
     const hung = { requests: [], model: () => new Promise<never>(() => {}) };
     expect(await respondToRun(testInput(hung, { limits: { ms: 20 } }))).toMatchObject({
-      kind: 'no-response', reason: 'limit',
+      kind: 'no-response', reason: 'time',
     });
   });
 
@@ -164,7 +164,7 @@ describe('respondToRun', () => {
     const out = await respondToRun(testInput(scripted(reply([block()])), { tools, limits: { ms: 20 } }));
     expect(out).toMatchObject({
       kind: 'no-response',
-      reason: 'limit',
+      reason: 'time',
       actions: [{ state: 'failed', canUndo: false, detail: expect.stringContaining('may or may not') }],
     });
   });
@@ -173,7 +173,8 @@ describe('respondToRun', () => {
     ['no key', { apiKey: null }, scripted(reply([report()])), 'key'],
     ['a refused key', {}, scripted(new Anthropic.AuthenticationError(401, undefined, `bad ${MODEL_KEY}`, new Headers())), 'key'],
     ['a failing API', {}, scripted(new Error(`overloaded ${MODEL_KEY}`)), 'model'],
-    ['a refusal', {}, scripted(reply([], { stop_reason: 'refusal' })), 'model'],
+    ['a refusal', {}, scripted(reply([], { stop_reason: 'refusal' })), 'declined'],
+    ['a request that timed out', {}, scripted(new Anthropic.APIConnectionTimeoutError()), 'time'],
     ['a cut-off reply', {}, scripted(reply([block()], { stop_reason: 'max_tokens' })), 'limit'],
     ['a cap of none', { config: testConfig({ maxCallsPerDay: 0 }) }, scripted(reply([report()])), 'cap'],
   ])('gives no response for %s, without the key in the detail', async (_, over, fake, reason) => {

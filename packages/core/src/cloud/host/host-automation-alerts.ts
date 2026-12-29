@@ -235,8 +235,11 @@ class HostAlerts {
     });
   }
 
-  /** The responder's report, or null when it gave none. */
-  addReport(alertId: string, report: ResponderReport | null): void {
+  /**
+   * The responder's report, or the host's own word that there is none. `push`:
+   * what to push with it. A null report is the bare push.
+   */
+  addReport(alertId: string, report: ResponderReport | null, push: CloudHostPushKind | null = null): void {
     if (!report) {
       if (this.store.index().alerts.some((a) => a.id === alertId)) pushOf(this.host).alert('unanswered');
       return;
@@ -248,16 +251,23 @@ class HostAlerts {
       Object.assign(alert, { hasReport: true, reportDelivered: false });
       return true;
     });
-    if (known) for (const record of report.actions) this.record(alertId, record);
+    if (!known) return;
+    for (const record of report.actions) this.record(alertId, record);
+    if (push) pushOf(this.host).alert(push);
   }
 
   /**
-   * One action record, new or changed. `alertId` null: whichever alert holds it
-   * (an Approve or Undo). A record is pushed once, however often it is reported.
+   * One action record, new or changed. `alertId` null: every alert that holds it
+   * (an Approve, an Undo, or what the vendor said). A record is pushed once,
+   * however often it is reported.
    */
   record(alertId: string | null, record: ResponderActionRecord): void {
     this.update((index) => {
-      const alert = index.alerts.find((a) => (alertId === null ? a.actions.some((r) => r.id === record.id) : a.id === alertId));
+      if (alertId === null) {
+        for (const alert of index.alerts) alert.actions = alert.actions.map((r) => (r.id === record.id ? { ...record } : r));
+        return;
+      }
+      const alert = index.alerts.find((a) => a.id === alertId);
       if (!alert) return;
       const at = alert.actions.findIndex((r) => r.id === record.id);
       if (at >= 0) {
@@ -391,11 +401,13 @@ export const onRunEnded = (host: CloudHost, ended: RunEnded): string | null => a
 
 export const onAutomationOutcome = (host: CloudHost, outcome: AutomationOutcome): void => alertsOf(host).onOutcome(outcome);
 
-export const addReport = (host: CloudHost, alertId: string, report: ResponderReport | null): void => alertsOf(host).addReport(alertId, report);
+export const addReport = (host: CloudHost, alertId: string, report: ResponderReport | null, push: CloudHostPushKind | null = null): void =>
+  alertsOf(host).addReport(alertId, report, push);
 
 /** Give these to `createResponder` for one alert: its records land on the card, pushed once each. */
 export const responderHooks = (host: CloudHost, alertId: string) => ({
   onRecord: (record: ResponderActionRecord): void => alertsOf(host).record(alertId, record),
+  onChange: (record: ResponderActionRecord): void => alertsOf(host).record(null, record),
 });
 
 /** Called each tick of a host that runs automations. */

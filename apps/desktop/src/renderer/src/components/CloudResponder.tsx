@@ -235,8 +235,8 @@ export function CloudResponder({ id }: { id: string }) {
           </div>
           {view.approvedAt ? (
             <p className="settings-hint">
-              Turning it off deletes its keys from this Mac and your cloud, so it can no longer undo what it did: undo
-              that at the vendor.
+              Turning it off deletes its keys from this Mac and your cloud, so it can no longer undo what it did. You are
+              asked first, with what is still in force.
             </p>
           ) : null}
         </>

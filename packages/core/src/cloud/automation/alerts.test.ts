@@ -681,7 +681,7 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     const id = ran(finding('FOUND something'))!;
     addReport(stack.host, id, null);
     await until(() => expo.sent.length === 2);
-    expect(expo.bodies()).toEqual(['An automation has an alert', 'An alert has no response']);
+    expect(expo.bodies()).toEqual(['An automation has an alert', 'An alert has no response. Open it to see why']);
   });
 
   it('says it is behind your Mac after five minutes, and names what changed once a new version runs', async () => {

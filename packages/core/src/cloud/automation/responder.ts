@@ -5,7 +5,7 @@
  * docs/system/cloud-automations-responder.md.
  */
 import { randomBytes } from 'node:crypto';
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from '@anthropic-ai/sdk-responder';
 import type { AutomationRunResult } from './types.js';
 import type { ResponderActionRecord, ResponderConfig, ResponderTools } from './responder-types.js';
 import { outputHash, type JudgedOutput, type ResponderFailure, type ResponderMemory } from './responder-memory.js';
@@ -127,7 +127,7 @@ async function judge(input: RespondInput, actions: ResponderActionRecord[]): Pro
   else input.signal?.addEventListener('abort', stop, { once: true });
   // A stop from outside is not a time limit, and nothing is remembered of it unless it had acted.
   const ended = (): Judgement =>
-    input.signal?.aborted ? failed('stopped', 'It was stopped.', 'free') : failed('limit', 'The time limit was reached.', 'later');
+    input.signal?.aborted ? failed('stopped', 'It was stopped.', 'free') : failed('time', 'The time limit was reached.', 'later');
   const started = Date.now();
   // Set when the model is given less than the whole of the output or of a lookup.
   const read = { leftOut: first.truncated };
@@ -157,14 +157,15 @@ async function judge(input: RespondInput, actions: ResponderActionRecord[]): Pro
       } catch (error) {
         if (clock.signal.aborted) return ended();
         const refusedKey = error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError;
+        const slow = error instanceof Anthropic.APIConnectionTimeoutError;
         // Any API error may pass: an outage, a rate limit, a key or an account put right.
-        return failed(refusedKey ? 'key' : 'model', describe(error, apiKey), 'later');
+        return failed(refusedKey ? 'key' : slow ? 'time' : 'model', describe(error, apiKey), 'later');
       }
       const u = reply.usage;
       tokens += u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + u.output_tokens;
 
       const stop = reply.stop_reason;
-      if (stop === 'refusal') return failed('model', 'The model declined to answer.', 'never');
+      if (stop === 'refusal') return failed('declined', 'The model declined to answer.', 'never');
       if (stop === 'max_tokens' || stop === 'model_context_window_exceeded') {
         return failed('limit', 'The model ran out of room before it finished.', 'never');
       }

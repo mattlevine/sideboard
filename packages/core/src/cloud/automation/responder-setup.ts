@@ -62,6 +62,10 @@ export interface HostResponderRow {
   ready: boolean;
   /** Why not: what the host does not hold. */
   missing: string[];
+  /** What it did that Undo still stands for, newest first: what turning it off gives up. */
+  inForce: { action: string; value: string }[];
+  /** Further such actions, not listed. */
+  inForceMore: number;
 }
 
 export const isResponderCommand = (command: unknown): command is ResponderCommand => {

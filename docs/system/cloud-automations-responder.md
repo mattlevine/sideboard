@@ -28,7 +28,7 @@ A model can be talked into anything by text in the output, so these do not depen
 
 ## Outcomes
 
-`quiet` (no model was asked), `report`, or `no-response` with a reason: `key`, `cap`, `model` (failed, declined or unusable), `limit` (turns, tokens or time), `config` (two tools with one name, or a name a model cannot call) or `stopped` (the caller's `signal`: the person stopped it). `no-response` still lists the actions already taken. `respondToRun` does not throw.
+`quiet` (no model was asked), `report`, or `no-response` with a reason: `key` (no model key, or the API refused it), `cap` (the day's calls are used up), `model` (the call failed or gave nothing usable), `declined`, `time` (the run's time limit, or a request that timed out), `limit` (turns or tokens), `config` (two tools with one name, or a name a model cannot call), `cut` (cut off after it had acted) or `stopped` (the caller's `signal`: the person stopped it). `no-response` still lists the actions already taken. `respondToRun` does not throw.
 
 ## Bounds
 
@@ -72,9 +72,21 @@ The [run path](cloud-automations-run.md#when-a-run-ends-or-never-ran) stores and
 What is owed is kept, encrypted, in `automations/`, and Lock removes it with the rest.
 
 - **Order.** One call at a time for an automation, oldest first, and 3 at once on a host. At most 5 wait for one automation: past that the oldest is left unanswered.
-- **The report** goes on the alert (`addReport`), and each action lands on its card as it happens (`responderHooks`). A response that fails, is refused, hits a limit or cannot be set up pushes "An alert has no response", with whatever was already done on the card.
-- **Once.** A run heard of again owes nothing. The same output as an earlier run asks no model and acts on nothing: its report says so, with how that run's actions stand now (the person may have undone one), and lists no action of its own.
-- **A restart** asks again only when nothing had left and nothing was waiting for the person. Otherwise the alert gets the records and goes unanswered.
+- **The report** goes on the alert (`addReport`), and each action lands on its card as it happens (`responderHooks`).
+- **Once.** A run heard of again owes nothing. The same output as an earlier run asks no model and sends nothing: its report says so, and lists no action of its own. It calls an earlier action done only where [the vendor says so now](cloud-automations-actions.md#before-it-is-sent-again); otherwise it says it was not checked, or is no longer in force.
+- **A restart** asks again only when nothing had left and nothing was waiting for the person. Otherwise the alert gets the records and no response, and the output is kept as answered (its hash, as for any judged output), so the same output later is not judged or acted on again. The same holds for a response given up any other way after it had acted.
+
+### No response
+
+Where there is no report, the host writes its own in its place (`noResponse`, no model involved): why, and what had already been done. The card and the chat show it, and the push says as much as a fixed sentence can.
+
+| Why | Push |
+|---|---|
+| The day's model calls are used up | "Alerts have no response: today's model calls are used up", once a day for each automation |
+| The model key was refused | "An alert has no response: the model key was refused" |
+| The model declined | "An alert has no response: the model declined" |
+| The model did not answer in time | "An alert has no response: the model did not answer in time" |
+| Anything else (not reachable, a limit, not set up, too many waiting, cut off) | "An alert has no response. Open it to see why" |
 - **The person's stop.** Turning the responder off, Lock, pause (from either device) and delete drop the call that is going and what is owed, and nothing more is said of them. Every lookup and action asks again just before it would send. One already sent is not called back, and is on the card.
 - **A held or draining host** starts nothing, and carries on once it serves.
 

@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic from '@anthropic-ai/sdk-responder';
 
 export type ResponderModelRequest = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 export type ResponderModelReply = Anthropic.Beta.Messages.BetaMessage;

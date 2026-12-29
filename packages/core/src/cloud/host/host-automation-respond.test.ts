@@ -22,4 +22,14 @@ describe('what the responder’s model is given of a run', () => {
     expect(wholeWords('seen 203.0.113.7\nthen 203.0.1')).toBe('seen 203.0.113.7\nthen 203.0.1');
     expect(wholeWords('seen 203.0.113.7\n', true)).toBe('seen 203.0.113.7\n');
   });
+
+  it('takes no longer over one very long word', () => {
+    const word = 'a'.repeat(400_000);
+    const cut = '\n… 9 KB cut from the middle; see the alert …\n';
+    const started = performance.now();
+    expect(wholeWords(`${word} end`, true)).toBe(`${word} `);
+    expect(wholeWords(`start ${word} x${cut}${word} rest`)).toBe(`start ${word} ${cut} rest`);
+    expect(wholeWords(`${cut.repeat(2_000)}${word}`, true)).toContain('cut from the middle');
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
 });

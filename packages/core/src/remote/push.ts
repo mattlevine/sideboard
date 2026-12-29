@@ -65,7 +65,11 @@ const CLOUD_SENTENCES: Partial<Record<CloudPushKind, string>> = {
   behind: 'An automation in your cloud is behind your Mac',
   version: 'Your cloud is running a new version of an automation',
   action: 'Your cloud has an action for you to check',
-  unanswered: 'An alert has no response',
+  unanswered: 'An alert has no response. Open it to see why',
+  unanswered_cap: 'Alerts have no response: today’s model calls are used up',
+  unanswered_key: 'An alert has no response: the model key was refused',
+  unanswered_declined: 'An alert has no response: the model declined',
+  unanswered_time: 'An alert has no response: the model did not answer in time',
   missed: 'Your cloud missed an automation check',
 };
 

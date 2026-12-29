@@ -23,7 +23,9 @@ import {
   type CloudRunsDraft,
   type PreparedCloudRuns,
 } from './mac-grant.js';
-import { commitResponder, prepareResponder, responderKeyWarnings, responderView, stopResponder, type PreparedResponder } from './mac-responder.js';
+import type { HostResponderRow } from './responder-setup.js';
+import { responderRecord } from '../../store/schedule-responder.js';
+import { commitResponder, prepareResponder, responderKeyWarnings, responderView, stopResponder, turnOffQuestion, type PreparedResponder } from './mac-responder.js';
 import { MacResponderSync } from './mac-responder-sync.js';
 import { recordedCloudAutomations } from './mac-source.js';
 import { MacAutomationSync, type MacSyncDeps } from './mac-sync.js';
@@ -127,6 +129,19 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
       putCloudRunsRecord({ ...record, warned: [...record.warned, key] });
       return true;
     });
+
+  /** The host's row of one responder as it is now. Undefined: the host could not be asked. */
+  async function responderNow(id: string): Promise<HostResponderRow | null | undefined> {
+    const client = deps.client();
+    if (!client?.hostKey || !client.isOpen() || !client.hostOnline) return undefined;
+    try {
+      const reply = await client.request({ type: 'automation-list' }, ['automation-rows', 'held']);
+      if (reply.type !== 'automation-rows') return undefined;
+      return ((reply.responders as HostResponderRow[] | undefined) ?? []).find((row) => row.id === id) ?? null;
+    } catch {
+      return undefined;
+    }
+  }
 
   /** The view, saying too when the cloud's state was left where it is. */
   function view(id: string): CloudRunsView | null {
@@ -237,6 +252,11 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
       commitResponder(prepared, { device: client.device, host, now: at });
       void pass().catch(() => undefined);
       deps.changed?.();
+    },
+    /** What to ask before the responder is turned off. Null: it has none. */
+    async turnOffQuestion(id: string): Promise<{ question: string; detail: string } | null> {
+      if (!responderRecord(id)?.approval) return null;
+      return turnOffQuestion(getCommandAutomation(id)?.name ?? id, await responderNow(id));
     },
     stopResponder(id: string): void {
       stopResponder(id);

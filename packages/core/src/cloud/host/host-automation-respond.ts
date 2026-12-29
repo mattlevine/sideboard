@@ -9,9 +9,10 @@
  * no further model call, lookup or action starts.
  */
 import type { ResponderSend } from '../automation/responder-request.js';
-import { createResponderMemory, type ResponderMemory, type ResponderMemoryState } from '../automation/responder-memory.js';
+import { createResponderMemory, outputHash, remembered, type ResponderMemory, type ResponderMemoryState } from '../automation/responder-memory.js';
 import { anthropicResponderModel, type ResponderModel } from '../automation/responder-model.js';
 import { actionLine, cleanRecord } from '../automation/responder-report.js';
+import { BREAK } from '../automation/responder-prompt.js';
 import { respondToRun } from '../automation/responder.js';
 import type { ResponderActionRecord, ResponderReport, ResponderTools } from '../automation/responder-types.js';
 import { NOTIFICATION_BYTES } from '../automation/sandbox.js';
@@ -20,6 +21,7 @@ import type { CloudHost } from './cloud-host.js';
 import { addReport, alertsOf, responderHooks } from './host-automation-alerts.js';
 import { automationStore } from './host-automation-store.js';
 import { hashName } from './host-mirror-store.js';
+import { asNow, capName, earlierAccount, noResponsePush, noResponseReport, type NoResponseWhy } from './host-automation-unanswered.js';
 import { responderFor } from './host-responder-setup.js';
 import { responderEntries, responderOffs, responderSetups } from './host-responder-store.js';
 import { createResponder, responderOn, type Responder } from './host-responder.js';
@@ -38,6 +40,8 @@ type Job = {
   ran: Omit<AutomationRunResult, 'state'>;
   /** A model was asked: after a restart, an action may have left. */
   started?: true;
+  /** The output as it was judged (`outputHash`), so a repeat of it is known. */
+  hash?: string;
 };
 
 const FOLDER = 'q';
@@ -78,6 +82,20 @@ const say = (host: CloudHost, err: unknown): void => host.say(`responder: ${err 
 /** Where the machine cut output too long to keep (`cutMiddle`). */
 const CUT = /(\n… \d+ KB cut from the middle; [^\n]* …\n)/;
 
+// Scanned by hand: a pattern anchored at the end takes quadratic time over one
+// long word, and this runs on the host's event loop.
+function withoutLastWord(text: string): string {
+  let end = text.length;
+  while (end > 0 && !BREAK.test(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
+}
+
+function withoutFirstWord(text: string): string {
+  let at = 0;
+  while (at < text.length && !BREAK.test(text[at]!)) at += 1;
+  return text.slice(at);
+}
+
 /**
  * No part of a value beside a cut: half an address or id reads as a different
  * one, and only a value seen in the output is acted on.
@@ -87,8 +105,8 @@ export function wholeWords(text: string, cutAtEnd = false): string {
   return parts
     .map((part, i) => {
       if (i % 2) return part;
-      const tailless = i < parts.length - 1 || cutAtEnd ? part.replace(/[^\s,}]+$/, '') : part;
-      return i > 0 ? tailless.replace(/^[^\s,}]+/, '') : tailless;
+      const tailless = i < parts.length - 1 || cutAtEnd ? withoutLastWord(part) : part;
+      return i > 0 ? withoutFirstWord(tailless) : tailless;
     })
     .join('');
 }
@@ -117,13 +135,41 @@ function jobs(host: CloudHost): Job[] {
 
 function finish(host: CloudHost, job: Job): void {
   const store = automationStore(host);
+  noteActed(host, job);
   store.setNote(DONE, [...(store.note<string[]>(DONE) ?? []), job.run].slice(-DONE_KEPT));
   store.setNote(jobName(job.run), null);
 }
 
-/** `null`: an alert has no response, which is pushed. */
-function answer(host: CloudHost, job: Job, report: ResponderReport | null): true {
+/** This alert's records, as they stand. */
+function recordsOf(host: CloudHost, job: Job): ResponderActionRecord[] {
+  return responderEntries(host.store, job.automationId)
+    .filter((e) => e.alert === job.alertId)
+    .map((e) => cleanRecord(e.record));
+}
+
+/**
+ * A response that was cut off or given up after it had acted: the same output is
+ * remembered as answered, so it is never judged and acted on again.
+ */
+function noteActed(host: CloudHost, job: Job): void {
+  const store = automationStore(host);
+  if (!job.hash || !store.grant(job.automationId) || !mayHaveActed(host, job)) return;
+  const name = memoryName(job.automationId);
+  const state = store.note<ResponderMemoryState>(name);
+  if (state?.judged.some((j) => j.hash === job.hash && !j.retry)) return;
+  const judged = { kind: 'no-response' as const, reason: 'cut' as const, detail: 'Cut off after it had acted.', actions: recordsOf(host, job) };
+  store.setNote(name, remembered(state, job.hash, judged));
+}
+
+function answer(host: CloudHost, job: Job, report: ResponderReport): true {
   addReport(host, job.alertId, report);
+  finish(host, job);
+  return true;
+}
+
+/** An alert has no response: the card, the chat and the push say why. */
+function unanswered(host: CloudHost, job: Job, why: NoResponseWhy, actions = recordsOf(host, job), account = actionLine(actions)): true {
+  addReport(host, job.alertId, noResponseReport(why, account, actions), noResponsePush(host, job.automationId, why));
   finish(host, job);
   return true;
 }
@@ -141,7 +187,7 @@ export function oweResponse(host: CloudHost, owed: { run: string; alertId: strin
     const going = activeOf(host).get(automationId)?.run;
     const owedNow = jobs(host);
     const waiting = owedNow.filter((j) => j.automationId === automationId && j.run !== going);
-    for (const old of waiting.slice(0, Math.max(0, waiting.length - WAITING_PER_AUTOMATION + 1))) answer(host, old, null);
+    for (const old of waiting.slice(0, Math.max(0, waiting.length - WAITING_PER_AUTOMATION + 1))) unanswered(host, old, 'backlog');
     // Past the newest owed, so the order holds for two in one millisecond.
     const at = Math.max(host.now(), (owedNow.at(-1)?.at ?? 0) + 1);
     const job: Job = { run, alertId, automationId, at, offs: responderOffs(host.store, automationId), ran: givenToModel(result) };
@@ -207,7 +253,10 @@ export function stopResponding(host: CloudHost, id: string | null, deleted = fal
     for (const job of jobs(host)) {
       if ((id === null || job.automationId === id) && busy.get(job.automationId)?.run !== job.run) finish(host, job);
     }
-    if (id !== null && deleted) automationStore(host).setNote(memoryName(id), null);
+    if (id !== null && deleted) {
+      automationStore(host).setNote(memoryName(id), null);
+      automationStore(host).setNote(capName(id), null);
+    }
   } catch (err) {
     say(host, err);
   }
@@ -224,22 +273,6 @@ function attach(host: CloudHost, job: Job): void {
   for (const entry of responderEntries(host.store, job.automationId)) {
     if (entry.alert === job.alertId) alertsOf(host).record(job.alertId, entry.record);
   }
-}
-
-/**
- * The report with each action as it stands now: the person may have approved or
- * undone one since. A repeat's actions stay on the alert that made them.
- */
-function asItStands(host: CloudHost, id: string, report: ResponderReport, repeat: boolean): ResponderReport {
-  const held = new Map(responderEntries(host.store, id).map((e) => [e.record.id, e.record]));
-  const actions = report.actions.map((a) => {
-    const now = held.get(a.id);
-    return now ? cleanRecord(now) : a;
-  });
-  if (!repeat) return { ...report, actions };
-  const words = report.summary.slice(report.summary.indexOf('\n\n') + 2);
-  const earlier = `The same output as an earlier run, so nothing new was done. As that run’s actions stand: ${actionLine(actions)}`;
-  return { ...report, actions: [], summary: `${earlier}\n\n${words}` };
 }
 
 /** Kept per automation, encrypted like the alerts: it holds findings. */
@@ -271,12 +304,13 @@ async function respond(host: CloudHost, job: Job, abort: AbortController): Promi
   // Cut off partway: asking again could act twice. What left is put on the card.
   if (job.started && mayHaveActed(host, job)) {
     attach(host, job);
-    return answer(host, job, null);
+    return unanswered(host, job, 'cut');
   }
   // Set up, but something it needs is missing.
   const setup = responderFor(host, id);
-  if (!setup) return answer(host, job, null);
-  store.setNote(jobName(job.run), { ...job, started: true } satisfies Job);
+  if (!setup) return unanswered(host, job, 'setup');
+  job = { ...job, started: true, hash: outputHash({ ...job.ran, state: null }, setup.config) };
+  store.setNote(jobName(job.run), job);
 
   const go = (): boolean => {
     try {
@@ -298,9 +332,10 @@ async function respond(host: CloudHost, job: Job, abort: AbortController): Promi
       otherSecrets: (store.grant(id)?.keyNames ?? []).flatMap((name) => store.keyValue(id, name) ?? []),
       ...responderHooks(host, alertId),
       ...(send ? { send } : {}),
+      go,
     });
   } catch {
-    return answer(host, job, null);
+    return unanswered(host, job, 'setup');
   }
   if (!responder) return false;
 
@@ -323,9 +358,23 @@ async function respond(host: CloudHost, job: Job, abort: AbortController): Promi
       finish(host, job);
       return true;
     }
-    if (outcome.kind === 'report') return answer(host, job, asItStands(host, id, outcome.report, outcome.repeat));
+    if (outcome.kind === 'report') {
+      const { report } = outcome;
+      if (!outcome.repeat) return answer(host, job, { ...report, actions: asNow(host, id, report.actions) });
+      // A repeat's actions stay on the alert that made them.
+      const words = report.summary.slice(report.summary.indexOf('\n\n') + 2);
+      const earlier = await earlierAccount(host, id, report.actions, responder);
+      if (host.locked || host.store.stopped) return false;
+      return answer(host, job, { ...report, actions: [], summary: `${earlier}\n\n${words}` });
+    }
     attach(host, job);
-    if (outcome.reason !== 'stopped') return answer(host, job, null);
+    if (outcome.repeat) {
+      const earlier = await earlierAccount(host, id, outcome.actions, responder);
+      if (host.locked || host.store.stopped) return false;
+      // One remembered as stopped had acted: to a repeat of it, that is a response cut off.
+      return unanswered(host, job, outcome.reason === 'stopped' ? 'cut' : outcome.reason, [], earlier);
+    }
+    if (outcome.reason !== 'stopped') return unanswered(host, job, outcome.reason, asNow(host, id, outcome.actions));
     // The person's stop: nothing to say. A held host's: asked again once it serves.
     if (standing(host, job) === 'wait') return false;
     finish(host, job);

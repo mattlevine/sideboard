@@ -61,6 +61,8 @@ export interface ResponderActionRecord {
 
 export interface ResponderReport {
   verdict: 'got-in' | 'attempted' | 'benign' | 'watch-failing' | 'unsure';
+  /** No model wrote this: the host's own word that there is no response, and why. */
+  noResponse?: true;
   summary: string;
   recommendations: string[];
   actions: ResponderActionRecord[];

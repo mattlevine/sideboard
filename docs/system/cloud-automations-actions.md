@@ -25,9 +25,21 @@ Everything else in a request is the person's. A check that fails means no reques
 - **Evidence.** The value is in the run's output as a whole token, in the same spelling, or in the answer to a lookup about a value that is in the output. One step: what a lookup about a looked-up value says is not evidence.
 - **Protected.** The config's addresses and CIDR ranges, accounts and keys (each written as the id itself, or the config is refused; ids compare without case or dashes), the vendor ids of every automation's responder keys, and any value that is part of, or holds a piece of, a key the host holds. A list entry that cannot be read refuses every address.
 - **Caps.** `maxPerAlert` and `maxPerDay` per action, and `maxPerAlert` per lookup, counted on the host's disk, so a restart does not reset them. Over a cap, and in `mode: ask`, the action waits for the person. At most 10 wait and 20 refusals are kept per alert. A second ask for something already waiting, or already asked in this run, sends nothing.
-- **Once in force.** While an action is `done` and can still be undone, or is on its way, asking for the same request and value again (in any run, an IPv6 address in any spelling) returns that record and sends nothing, so one undo takes it back. The host does not learn of a block removed at the vendor: its record stays in force.
+- **Sent before.** While a request for the same value is on its way, asking again (in any run, an IPv6 address in any spelling) returns that record. Once it has been sent and nothing says it is not in force (`done`, or sent with no answer), the host [asks the vendor](#before-it-is-sent-again) before it says anything or sends it again.
 
 A lookup's answer can itself carry text an outsider wrote (a profile field, say). A value planted there passes evidence; the protected list, the caps and undo are what bound it.
+
+## Before it is sent again
+
+A block may have been removed by hand, and a request that timed out may have taken effect. So before the host reports an earlier send as in force, or sends the same thing again, it reads the vendor: the action's `inForce` request (still in force while the named field is a time to come), or else its `undoFind` (in force while an item matches). Both are `GET`, part of the config, and listed in the approval.
+
+| The vendor says | What happens |
+|---|---|
+| In force | Nothing is sent. The earlier record is returned, saying it was checked. One that had no answer becomes `done` |
+| Not there | The earlier record becomes `undone` (or stays `failed`), saying so. The new ask goes through mode and caps as usual |
+| Nothing usable, or there is no read | Nothing is sent. The new ask waits for the person, saying it could not be checked |
+
+Approve makes the same check, and sends nothing if the answer is "in force". An action with neither read cannot be checked, so every repeat of it waits for the person. The newest 3 earlier sends of a value are checked.
 
 ## Fixed requests
 
@@ -43,7 +55,7 @@ A lookup's answer can itself carry text an outsider wrote (a profile field, say)
 
 `responder-keys.json` and `responder-log.json` on the host's volume, sealed under the vault key, re-sealed by a vault-key rotation and wiped by Lock. A responder key is **not a vault item**, so no launch, machine or automation run can be given it. Keys (and any 12-character piece of one) and long vault values are removed from lookup answers and reasons, and a vendor's error text is not kept at all. A key echoed back encoded would not be recognised.
 
-The log is written before a request leaves, an undo's too. An action whose answer never came, or was a redirect after a write, is `failed` with "it may still have happened", and counts toward the caps. `approve` passes mode and caps, not the protected list as it stands now, and not an action that changed since it was asked. Turning the responder off refuses every action still waiting, and a run from before it sends nothing more (those refusals are not reported through `onRecord`; `records()` shows them). An action whose undo needs only the value, or looks up the rest (`undoFind`), is undoable from the moment it leaves, answered or not.
+The log is written before a request leaves, an undo's too. An action whose answer never came, or was a redirect after a write, is `failed` with "it may still have happened", and counts toward the caps. `approve` passes mode and caps, not the protected list as it stands now, and not an action that changed since it was asked. Turning the responder off refuses every action still waiting, and a run from before it sends nothing more (those refusals are not reported through `onRecord`; `records()` shows them). It deletes the keys too, so an Undo asked afterwards says it cannot run and why, and sends nothing. An action whose undo needs only the value, or looks up the rest (`undoFind`), is undoable from the moment it leaves, answered or not.
 
 `onRecord` is where the host's push for each record goes: [`responderHooks`](cloud-automations-alerts.md#the-host-raises-not-a-model) for a run, and the card's own Approve and Undo. For an undoable action it fires twice, as the request leaves and with the outcome, so a host that stops in between has already said so. An action that cannot be undone that way is reported once, when its answer comes.
 

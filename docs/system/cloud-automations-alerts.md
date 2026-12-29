@@ -4,7 +4,7 @@ What happens after a command automation runs in the person's cloud. **Not turned
 
 ## The host raises, not a model
 
-A run that is not quiet becomes one stored alert per occurrence, pushed once with a fixed sentence, before any model reads it. A model's report and its actions are added to that alert afterwards. No report pushes "An alert has no response".
+A run that is not quiet becomes one stored alert per occurrence, pushed once with a fixed sentence, before any model reads it. A model's report and its actions are added to that alert afterwards. Where there is no report, the alert says [why](cloud-automations-responder.md#no-response) and the push is one of a few fixed sentences.
 
 | Entry point | Who calls it |
 |---|---|

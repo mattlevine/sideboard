@@ -29,6 +29,8 @@ function words(alert: CloudAlert): string {
   if (!alert.report) return cut(alert.text);
   const { summary, recommendations } = alert.report;
   const report = [summary, ...recommendations.map((r) => `• ${r}`)].join('\n');
+  // The host's own words: no model wrote them.
+  if (alert.report.noResponse) return `${cut(report, 1500)}\n\nOutput:\n${cut(alert.text)}`;
   return `A model’s report, which may repeat an outsider’s words:\n${cut(report, 1500)}\n\nOutput:\n${cut(alert.text)}`;
 }
 

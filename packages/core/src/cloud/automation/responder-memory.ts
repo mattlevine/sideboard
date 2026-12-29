@@ -11,10 +11,16 @@ export type ResponderFailure =
   | 'key'
   /** The day's model calls are used up. */
   | 'cap'
-  /** The model call failed, was declined, or gave no usable report. */
+  /** The model call failed or gave no usable report. */
   | 'model'
-  /** The run of turns, tokens or time ran out. */
+  /** The model declined to answer. */
+  | 'declined'
+  /** The run of turns or tokens ran out. */
   | 'limit'
+  /** The model did not answer in time. */
+  | 'time'
+  /** A restart or a stop cut the response off after it had acted. */
+  | 'cut'
   /** The configured tool names cannot be offered to a model. */
   | 'config'
   /** The person turned it off, paused or deleted the automation, or locked the cloud. */
@@ -47,6 +53,18 @@ export interface ResponderMemoryState {
 
 const KEPT = 200;
 
+/** `state` with what happened to one output, in place of anything said of it before. */
+export function remembered(
+  state: ResponderMemoryState | null,
+  hash: string,
+  judged: JudgedOutput,
+  retry?: Remembered['retry'],
+): ResponderMemoryState {
+  const held = state ?? { day: '', calls: 0, judged: [] };
+  const entry = structuredClone({ hash, judged, retry });
+  return { ...held, judged: [...held.judged.filter((j) => j.hash !== hash), entry].slice(-KEPT) };
+}
+
 export function createResponderMemory(
   initial: ResponderMemoryState | null = null,
   save: (state: ResponderMemoryState) => void | Promise<void> = () => {},
@@ -58,8 +76,7 @@ export function createResponderMemory(
       return found ? structuredClone({ judged: found.judged, retry: found.retry }) : null;
     },
     async remember(hash, judged, retry) {
-      const entry = structuredClone({ hash, judged, retry });
-      state.judged = [...state.judged.filter((j) => j.hash !== hash), entry].slice(-KEPT);
+      state.judged = remembered(state, hash, judged, retry).judged;
       await save(structuredClone(state));
     },
     async takeCall(max, at) {

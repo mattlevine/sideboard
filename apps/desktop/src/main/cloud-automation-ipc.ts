@@ -6,14 +6,18 @@
  */
 import { ipcMain, Notification, type BrowserWindow } from 'electron';
 import { findThreadByRef, type CloudRunsDraft, type CommandSaveResult, type MacCloudAgent } from '@sideboard-ai/core';
-import { registerCloudResponderIpc } from './cloud-responder-ipc';
+import { confirmResponderOff, registerCloudResponderIpc } from './cloud-responder-ipc';
 import { chatName, confirmWithPerson } from './command-automation-ipc';
 
 export function registerCloudAutomationIpc(agent: () => MacCloudAgent | null, window: () => BrowserWindow | null): void {
   registerCloudResponderIpc(agent, window);
   ipcMain.handle('getCloudRuns', (_e, id: unknown) => agent()?.cloudRuns.view(String(id)) ?? null);
   ipcMain.handle('listCloudKeyWarnings', () => agent()?.cloudRuns.warnings() ?? []);
-  ipcMain.handle('stopCloudRuns', (_e, id: unknown) => agent()?.cloudRuns.stopRuns(String(id)));
+  ipcMain.handle('stopCloudRuns', async (_e, id: unknown) => {
+    const automations = agent()?.cloudRuns;
+    // Stopping cloud runs turns the responder off too.
+    if (automations && (await confirmResponderOff(automations, String(id), window(), 'Stop cloud runs'))) automations.stopRuns(String(id));
+  });
   ipcMain.handle('approveCloudRuns', async (_e, id: unknown, draft: CloudRunsDraft): Promise<CommandSaveResult> => {
     const automations = agent()?.cloudRuns;
     if (!automations) throw new Error('No cloud host on this Mac.');
