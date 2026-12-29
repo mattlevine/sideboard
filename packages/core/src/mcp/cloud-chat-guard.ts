@@ -1,4 +1,5 @@
 import { cloudLink, cloudLinks, HIDDEN_FROM_AGENTS, hiddenFromAgents, patchCloudLink } from '../cloud/cloud-led.js';
+import { getCommandAutomation } from '../store/command-automations.js';
 import { getSchedule } from '../store/schedules.js';
 import { findThreadByRef, listThreads } from '../store/thread-store.js';
 import type { Thread } from '../types/thread.js';
@@ -23,7 +24,7 @@ function named(tool: string, args: Record<string, unknown>): Thread[] {
   const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
   const refs = CHAT_ARGS.filter((key) => !(key === 'ref' && NOT_A_CHAT.has(tool))).map((key) => text(args[key]));
   for (const [ref, kind] of STEP_ARGS) if (args[kind] === 'workspace' || args[kind] === 'orchestration') refs.push(text(args[ref]));
-  if (SCHEDULE_TOOLS.has(tool) && text(args.id)) refs.push(getSchedule(text(args.id))?.threadId ?? '');
+  if (SCHEDULE_TOOLS.has(tool) && text(args.id)) refs.push((getSchedule(text(args.id)) ?? getCommandAutomation(text(args.id)))?.threadId ?? '');
   const threads = refs.flatMap((ref) => {
     const thread = ref ? findThreadByRef(ref) : null;
     return thread ? [thread] : [];

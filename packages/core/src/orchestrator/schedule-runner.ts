@@ -17,6 +17,7 @@ import { claimScheduleRun, noteScheduleRunChat, releaseScheduleClaim } from '../
 import { scheduleAutoFireAt } from '../store/schedule-health.js';
 import { findThreadByRef } from '../store/thread-store.js';
 import { persistPendingFileAttachments } from '../composer/stage-files.js';
+import { armCommandAutomations } from './command-runner.js';
 import type { AgentKind, Thread, ThreadOptionsPatch } from '../types/thread.js';
 import { fireTicketAssigned, resetTicketAssignWatch } from './ticket-assign-watch.js';
 
@@ -437,6 +438,7 @@ function armOne(schedule: ScheduledTask): void {
  */
 export function armSchedules(): void {
   if (!isThisProcessDesktopHost()) return;
+  armCommandAutomations();
   const rows = listSchedules();
   const live = new Set(rows.map((row) => row.id));
   for (const id of [...timers.keys()]) {

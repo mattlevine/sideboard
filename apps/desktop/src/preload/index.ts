@@ -4,6 +4,7 @@ import type { IpcApi } from '@sideboard-ai/core';
 import { attentionApi } from './attention-api';
 import { agentCliApi, connectorApi, leadSettingsApi } from './settings-apis';
 import { cloudApi } from './cloud-api';
+import { commandAutomationApi } from './command-automation-api';
 
 /** Subscribe to one main-process channel; returns the unsubscribe. */
 function listen<T>(channel: string, listener: (payload: T) => void): () => void {
@@ -107,6 +108,7 @@ const api: IpcApi = {
   listRemoteAccountMacs: () => ipcRenderer.invoke('listRemoteAccountMacs'),
   forgetRemoteAccountMac: (deviceId) => ipcRenderer.invoke('forgetRemoteAccountMac', deviceId),
   ...cloudApi,
+  ...commandAutomationApi,
   setSlackListen: (opts) => ipcRenderer.invoke('setSlackListen', opts),
   getCaffeinateHold: () => ipcRenderer.invoke('getCaffeinateHold'),
   onCaffeinateHoldChanged: (listener) => listen('caffeinate-hold:changed', listener),

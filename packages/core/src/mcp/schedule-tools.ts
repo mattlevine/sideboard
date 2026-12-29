@@ -12,6 +12,17 @@ import {
   type ScheduledTask,
   type ScheduleWhen,
 } from '../store/schedules.js';
+import { getCommandAutomation } from '../store/command-automations.js';
+import { COMMAND_PROPOSED_HINT, proposeCommandAutomation } from '../store/command-proposals.js';
+import {
+  COMMAND_NOTE,
+  commandRows,
+  commandToolFields,
+  proposeDelete,
+  proposeUpdate,
+  requestRun,
+  updatesCommand,
+} from './schedule-command-tools.js';
 import { fireSchedule } from '../orchestrator/schedule-runner.js';
 import { mcpJson } from './issue-list.js';
 
@@ -80,8 +91,9 @@ export function whenFromUpdate(id: string, args: CadenceArgs): ScheduleWhen | un
   const days = args.days?.trim();
   const tzSet = args.tz !== undefined;
   if (!at && !every && !cron && !time && !days && !tzSet) return undefined;
+  const automation = () => getCommandAutomation(id) ?? getSchedule(id);
   if ((time || days) && !at && !every && !cron) {
-    const current = getSchedule(id);
+    const current = automation();
     const weekly = current?.when.kind === 'weekly' ? current.when : null;
     if (!weekly && !(time && days)) {
       const kind = current?.when.kind ?? 'missing';
@@ -103,7 +115,7 @@ export function whenFromUpdate(id: string, args: CadenceArgs): ScheduleWhen | un
     };
   }
   if (!at && !every && !cron && !time && !days && tzSet) {
-    const current = getSchedule(id);
+    const current = automation();
     if (current?.when.kind === 'weekly' || current?.when.kind === 'cron') {
       return { ...current.when, tz: args.tz?.trim() || undefined };
     }
@@ -135,7 +147,11 @@ export function registerScheduleTools(server: McpServer): void {
     {},
     async () => {
       try {
-        return text({ schedules: listSchedules() });
+        const commands = commandRows();
+        return text({
+          schedules: listSchedules(),
+          ...(commands.length ? { commandAutomations: commands, note: COMMAND_NOTE } : {}),
+        });
       } catch (err) {
         return fail(err);
       }
@@ -144,9 +160,10 @@ export function registerScheduleTools(server: McpServer): void {
 
   server.tool(
     'create_schedule',
-    'Create a local automation: when due, it sends prompt to chatId, or to a new Global orchestration chat (archived after the run unless archiveChat=false). Pass one of at, every, time, or cron. Fires only while Sideboard.app runs; a future job keeps the Mac awake.',
+    'Create a local automation: when due, it sends prompt to chatId, or to a new Global orchestration chat (archived after the run unless archiveChat=false). Pass one of at, every, time, or cron. Fires only while Sideboard.app runs; a future job keeps the Mac awake. With command and cwd it only proposes a no-model command automation, which the person confirms in Sideboard.',
     {
-      prompt: z.string(),
+      prompt: z.string().optional(),
+      ...commandToolFields,
       name: z.string().optional(),
       at: z.string().optional().describe('ISO datetime, one-shot'),
       every: z.string().optional().describe('Interval: 15m, 1h, 6h, 1d'),
@@ -190,9 +207,25 @@ export function registerScheduleTools(server: McpServer): void {
             ),
           );
         }
+        if (args.command !== undefined) {
+          const proposal = proposeCommandAutomation(
+            {
+              name: args.name,
+              command: args.command,
+              cwd: args.cwd ?? '',
+              stateFiles: args.stateFiles,
+              variables: args.variables,
+              timeoutMinutes: args.timeoutMinutes,
+              threadId: threadId ?? undefined,
+              when,
+            },
+            resolveScheduleThreadId('self'),
+          );
+          return text({ proposal, hint: COMMAND_PROPOSED_HINT });
+        }
         const schedule = createSchedule({
           name: args.name,
-          prompt: args.prompt,
+          prompt: args.prompt ?? '',
           when,
           threadId,
           agent: args.agent,
@@ -212,9 +245,10 @@ export function registerScheduleTools(server: McpServer): void {
 
   server.tool(
     'update_schedule',
-    'Update an automation; omitted fields stay. One of at, every, or cron replaces the cadence; time and days make it weekly.',
+    'Update an automation; omitted fields stay. One of at, every, or cron replaces the cadence; time and days make it weekly. On a command automation, or with command and cwd, it only proposes the change.',
     {
       id: z.string(),
+      ...commandToolFields,
       prompt: z.string().optional(),
       name: z.string().optional(),
       at: z.string().optional(),
@@ -243,6 +277,7 @@ export function registerScheduleTools(server: McpServer): void {
     async (args) => {
       try {
         const when = whenFromUpdate(args.id, args);
+        if (updatesCommand(args.id, args)) return text(proposeUpdate(args.id, args, when));
         let threadId: string | null | undefined;
         const rawChatId = args.chatId ?? args.threadId;
         if (rawChatId !== undefined) {
@@ -274,10 +309,11 @@ export function registerScheduleTools(server: McpServer): void {
 
   server.tool(
     'delete_schedule',
-    'Delete an automation by id.',
+    'Delete an automation by id. A command automation is only proposed for deletion.',
     { id: z.string() },
     async ({ id }) => {
       try {
+        if (getCommandAutomation(id)) return text(proposeDelete(id));
         deleteSchedule(id);
         return text({ ok: true, id });
       } catch (err) {
@@ -292,6 +328,7 @@ export function registerScheduleTools(server: McpServer): void {
     { id: z.string() },
     async ({ id }) => {
       try {
+        if (getCommandAutomation(id)) return text(requestRun(id));
         if (!getSchedule(id)) {
           return fail(new Error(`Automation not found: ${id}`));
         }

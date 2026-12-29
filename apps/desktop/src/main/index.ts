@@ -78,6 +78,8 @@ import {
 import { registerConnectorIpc, stopConnectorHost, syncConnectorHost } from './connector-host';
 import { registerCloudClientIpc, typedInCheckout } from './cloud-client';
 import { initDesktopSecretVault } from './secret-vault';
+import { initCommandSealKey } from './command-automation-key';
+import { registerCommandAutomationIpc } from './command-automation-ipc';
 import {
   caffeinateIndicatorReasons,
   caffeinateIndicatorTooltip,
@@ -211,6 +213,15 @@ import {
   applyWakeOnGithubEdges,
   answerToolPermission,
   hasEnabledSchedules,
+  hasEnabledCommandAutomations,
+  commandAutomationsPath,
+  commandProposalsPath,
+  commandReportsChangedPath,
+  commandRunRequestsPath,
+  keepCommandKeys,
+  dropDuplicateAutomations,
+  removePreviousVersion,
+  stopCommandRuns,
   updateAdvancedSettings,
   saveEnvironmentPatch,
   updateBrightsySettings,
@@ -606,7 +617,7 @@ function caffeinateReasons(holdHeld: boolean) {
     slackListenRunning: slackListenIsRunning() || isRemoteHostRunning(),
     phoneConnected: readRemoteStatus().phoneConnected,
     whileSchedules: caffeinateWhileSchedulesEnabled(),
-    schedulesEnabled: hasEnabledSchedules(),
+    schedulesEnabled: hasEnabledSchedules() || hasEnabledCommandAutomations(),
   });
 }
 
@@ -800,10 +811,12 @@ function setupSchedulesWatcher(): void {
   const dir = dirname(file);
   const name = basename(file);
   mkdirSync(dir, { recursive: true });
+  const watched = [commandAutomationsPath(), commandProposalsPath(), commandRunRequestsPath(), commandReportsChangedPath()];
+  const names = new Set([name, ...watched.map((p) => basename(p))]);
   const watcher = watch(dir, { ignoreInitial: true, depth: 0 });
   let armTimer: ReturnType<typeof setTimeout> | null = null;
   const notify = (changed: string) => {
-    if (basename(changed) !== name) return;
+    if (!names.has(basename(changed))) return;
     mainWindow?.webContents.send('schedules:changed');
     if (armTimer) clearTimeout(armTimer);
     armTimer = setTimeout(() => {
@@ -888,7 +901,7 @@ function syncCaffeinate(): void {
     caffeinateWhilePhoneRemote: caffeinateWhileSlackListenEnabled(),
     agentsRunning: orch.getRuntime().running,
     caffeinateWhileRunning: caffeinateWhileRunningEnabled(),
-    schedulesEnabled: hasEnabledSchedules(),
+    schedulesEnabled: hasEnabledSchedules() || hasEnabledCommandAutomations(),
     caffeinateWhileSchedules: caffeinateWhileSchedulesEnabled(),
   });
   if (keepAwake && !caffeinateProc) {
@@ -1433,6 +1446,10 @@ function registerIpc(): void {
   ipcMain.handle('listConductor', () => orch.listConductor());
   ipcMain.handle('adoptFromConductor', (_e, id: string) => orch.adoptFromConductor(id));
   registerPersonSendIpc(orch, typedInCheckout);
+  registerCommandAutomationIpc(() => mainWindow, () => {
+    mainWindow?.webContents.send('schedules:changed');
+    syncCaffeinate();
+  });
   registerLeadSettings({ setMaxConcurrent: (n) => orch.setMaxConcurrent(n), syncCaffeinate });
   ipcMain.handle('answerToolPermission', (_e, id: string, decision: 'allow' | 'deny' | 'allow_session') => answerToolPermission(id, decision));
   ipcMain.handle('removeQueuedMessage', (_e, ref: string, index: number) =>
@@ -1494,6 +1511,8 @@ function registerIpc(): void {
   );
   ipcMain.handle('deleteSchedule', (_e, id: string) => {
     deleteSchedule(id);
+    removePreviousVersion(id);
+    keepCommandKeys(id, new Set());
     syncCaffeinate();
   });
   ipcMain.handle('runSchedule', async (_e, id: string) => {
@@ -1871,6 +1890,8 @@ app.whenReady().then(async () => {
   // loads settings. An unreadable vault comes back as `issue`; settings then
   // load without it and the app still opens.
   const vaultIssue = initDesktopSecretVault({ packaged: app.isPackaged }).issue;
+  initCommandSealKey();
+  dropDuplicateAutomations();
   if (vaultIssue) console.error('[sideboard] secret vault:', vaultIssue);
   // Before the first window: Settings → Appearance → Theme drives
   // prefers-color-scheme, native menus, and the window background.
@@ -1990,6 +2011,7 @@ app.on('will-quit', () => {
   }
   stopDesktopHost();
   stopComputerUseBridge();
+  stopCommandRuns();
   destroyUrlPreview();
   stopCloudConnectDaemon();
   stopSlackListenDaemon();
