@@ -76,7 +76,7 @@
 | Orderly (Ruler/Manager) | State, status and next action first | Short declaratives. Headings that follow the board's states. | Bureaucratic |
 | Candid (Ruler/Manager) | Says when Sideboard is the wrong fit | "Use something else if..." Limits beside claims. | Dismissive |
 | Grounded (Caregiver/Guardian) | Stays where the work is | Named facts (a routing token and ciphertext) before any adjective | Cold |
-| Protective (Caregiver/Guardian) | Protection is a checkable fact | "With no cloud host, nothing is uploaded", with the boundary named | Reassuring |
+| Protective (Caregiver/Guardian) | Protection is a checkable fact | "With no cloud host, Sideboard uploads no repo or secret", with the boundary named | Reassuring |
 | Defiant (Outlaw/Revolutionary) | Refuses to rent out the control room, calmly | One named enemy, The Rented Control Plane | Ranting |
 
 **Mechanics**
@@ -150,7 +150,7 @@
 16. Sub-orchestrators: an orchestrator can start sub-orchestrators that report to it. The org chart shows every orchestrator, its sub-orchestrators, and each workspace and agent under them.
 17. Plans: an orchestration drafts a plan with gates (a check command, CI green, an approving review, optionally from a different harness), runs it only after the person agrees, and the plan diagram stays current as gates clear and steps start.
 18. Schedules and triggers: automations, follow-ups, GitHub wakes, Slack, and repo listeners can start work while the person is away.
-19. The optional cloud preview, in the person's own Fly account, lets the phone start and continue Claude and Codex chats while the Mac is offline. Say what is copied and when, from [cloud-preview.md](../cloud-preview.md): remote MCP servers once the host is approved; open chats, changed files, unpushed commits, env files with their secrets, and the git name and email after Start copying (copying turned on by an orchestrator, or before the button covered idle workspaces, sends an idle workspace's files only after one more yes). The Mac's Claude and ChatGPT sign-ins are not copied; the person signs the cloud in separately. Call it a preview. It is a fact for setup, privacy, and Boundary pages, not a selling point.
+19. The optional cloud preview, in the person's own Fly account, lets the phone start and continue Claude and Codex chats while the Mac is offline, after they tap Add this phone once with the Mac on. Say what is copied and when, from [cloud-preview.md](../cloud-preview.md): remote MCP servers once the host is approved; open chats, changed files, unpushed commits, env files with their secrets, and the git name and email after Start copying (copying turned on by an orchestrator, or before the button covered idle workspaces, sends an idle workspace's changed files and unpushed commits only after one more yes; its env files, secrets included, are copied without it). The Mac's Claude and ChatGPT sign-ins are not copied; the person signs the cloud in separately. Call it a preview. It is a fact for setup, privacy, and Boundary pages, not a selling point.
 
 **Needs proof that does not exist yet. Leave out until it does.**
 - Who uses Sideboard, usage numbers, customer outcomes or testimonials.
@@ -186,7 +186,7 @@ Each page carries one ABT beat, one Moral line and one next action. None repeats
 **Boundary: what stays on your machine** (Guardian). Steps 3, 5, 7 and 8.
 1. One recognising line.
 2. Lead the "But" on the upload wall and on not being able to say what leaves the machine.
-3. State the checkable facts: with no cloud host, nothing is uploaded and the relay carries a routing token and ciphertext (claim 2). For the cloud preview, name what is copied and when (claim 19).
+3. State the checkable facts: with no cloud host, Sideboard uploads no repo or secret and the relay carries a routing token and ciphertext (claim 2). For the cloud preview, name what is copied and when (claim 19).
 4. Close on the reader's outcome: you can tell your security lead exactly what leaves.
 5. Moral: "A boundary anyone can read is a boundary you can trust."
 

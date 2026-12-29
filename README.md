@@ -421,9 +421,10 @@ The Sideboard phone app is the remote surface for the **same local orchestrator*
 
 **With the optional [cloud preview](docs/cloud-preview.md)** in your own Fly account, the phone can start and continue Claude and Codex chats while this Mac is offline. What goes there, and when:
 
+- **Add the phone, once:** with this Mac on, open it in the phone app and tap **Add this phone**. Pairing and **Start copying** alone do not let the phone reach the cloud while the Mac is off.
 - **When you approve the cloud host:** your remote MCP servers are shared with it, except any you mark **This Mac only**. A server that signs in asks you to sign in a second time, for the cloud. Settings → Environment keys go only if you check them and mark them cloud-only.
 - **When you press Start copying:** the open chats of projects your GitHub App reaches (messages, tool output, agent session files, which can quote secrets), the changed files and unpushed commits of those workspaces, their env files with their secrets, and the git name and email you commit with. GitHub, Fly and Sprites tokens, VPN configs, and private keys are left out of the env files. A project set to **Keep on this Mac** is not copied.
-- **If your orchestrator turned copying on,** or it was on before this button covered idle workspaces, files from idle workspaces wait for one more yes. Files from a running turn do not.
+- **If your orchestrator turned copying on,** or it was on before this button covered idle workspaces, the changed files and unpushed commits of idle workspaces wait for one more yes. Their env files, secrets included, are copied without it, and so are the files of a running turn.
 - **Sign-ins:** your Mac’s Claude and ChatGPT sign-ins are not copied. You give the cloud its own: a `claude setup-token` you paste, and a separate ChatGPT sign-in.
 
 The preview has limits, such as open web access from cloud agents. Read [what it does not protect yet](docs/cloud-preview.md#what-the-preview-does-not-protect-yet) before you set it up.
