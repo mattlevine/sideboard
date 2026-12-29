@@ -15,6 +15,8 @@ export interface CloudRunsRecord {
   /** The command automation. */
   id: string;
   approval: SignedGrant | null;
+  /** When the last approval was signed. Kept through a stop, so what follows is signed later (0: never). */
+  signedAt: number;
   /** The desktop app's mark on `approval`. */
   seal: string;
   /** Expiry date (`YYYY-MM-DD`) of each key that has one. */
@@ -53,6 +55,7 @@ export function readCloudRuns(): CloudRunsFile {
       .map((row) => ({
         id: row.id,
         approval: row.approval ?? null,
+        signedAt: Number.isSafeInteger(row.signedAt) ? row.signedAt : (row.approval?.at ?? 0),
         seal: typeof row.seal === 'string' ? row.seal : '',
         keyExpiry: row.keyExpiry ?? {},
         removed: row.removed === true,

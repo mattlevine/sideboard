@@ -278,7 +278,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     await env.automations.pass();
     expect(cmds(env)).toEqual(['pause']);
     expect(store().list()).toEqual([]);
-    expect(env.automations.view(env.id)?.status).toBe('Paused in your cloud.');
+    expect(env.automations.view(env.id)?.status).toBe('Paused in your cloud. Approve its cloud runs again');
   });
 
   it('sends nothing the app did not approve, even signed with this Mac’s own key', async () => {
