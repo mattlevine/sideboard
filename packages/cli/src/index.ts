@@ -31,14 +31,18 @@ import {
   fireSchedule,
   formatScheduleWhen,
   getSchedule,
-  listSchedules,
-  parseWeeklyDays,
   resolveScheduleThreadId,
   updateSchedule,
   type AcpHarnessId,
   type AgentKind,
 } from '@sideboard-ai/core';
 import { refuseInAgentShell } from './agent-shell-guard.js';
+import {
+  handledAsCommand,
+  printAutomations,
+  registerCommandProposals,
+  whenFromOptions,
+} from './command-automations.js';
 import { registerHistoryCommand } from './history-command.js';
 import { registerReplayCommand } from './replay-command.js';
 import { registerCloudCommand } from './cloud-command.js';
@@ -730,34 +734,8 @@ async function main(): Promise<void> {
       'Automations that trigger a chat (Sideboard.app or `sideboard serve` must be running to fire)',
     );
 
-  scheduleCmd
-    .command('ls')
-    .description('List automations')
-    .action(() => {
-      const rows = listSchedules();
-      if (rows.length === 0) {
-        console.log(chalk.dim('No automations'));
-        return;
-      }
-      for (const row of rows) {
-        const target = row.threadId ? row.threadId.slice(0, 8) : 'new chat';
-        const on = row.enabled ? chalk.green('on ') : chalk.dim('off');
-        console.log(
-          `${row.id.slice(0, 8)}  ${on}  ${formatScheduleWhen(row.when)}  next ${row.nextRunAt}  ${target}  ${row.name}`,
-        );
-        const latest = row.runs[0];
-        if (latest) {
-          const detail = latest.error ? chalk.red(latest.error) : chalk.green('ok');
-          const chat = latest.threadId ? chalk.dim(`  ${latest.threadId.slice(0, 8)}`) : '';
-          console.log(`${chalk.dim(`         last ${latest.at}  `)}${detail}${chat}`);
-          if (row.runs.length > 1) {
-            console.log(chalk.dim(`         ${row.runs.length} runs kept`));
-          }
-        } else if (row.lastError) {
-          console.log(chalk.red(`         ${row.lastError}`));
-        }
-      }
-    });
+  scheduleCmd.command('ls').description('List automations').action(printAutomations);
+  registerCommandProposals(scheduleCmd);
 
   scheduleCmd
     .command('add')
@@ -779,30 +757,8 @@ async function main(): Promise<void> {
     )
     .option('--agent <agent>', 'claude|cursor|codex|opencode (new chats only)')
     .action((opts) => {
-      const time = opts.time ? String(opts.time) : '';
-      const cadence = [opts.at, opts.every, opts.cron, time].filter(Boolean);
-      if (cadence.length !== 1) {
-        throw new Error('Pass exactly one of --at, --every, --time, or --cron');
-      }
-      if (opts.days && !time) {
-        throw new Error('--days needs --time (HH:mm), for example --time 07:30 --days weekdays');
-      }
-      const when = opts.at
-        ? { kind: 'once' as const, at: String(opts.at) }
-        : opts.every
-          ? { kind: 'every' as const, every: String(opts.every) }
-          : time
-            ? {
-                kind: 'weekly' as const,
-                time,
-                days: parseWeeklyDays(opts.days ? String(opts.days) : 'daily'),
-                tz: opts.tz ? String(opts.tz) : undefined,
-              }
-            : {
-                kind: 'cron' as const,
-                expr: String(opts.cron),
-                tz: opts.tz ? String(opts.tz) : undefined,
-              };
+      const when = whenFromOptions(opts);
+      if (!when) throw new Error('Pass exactly one of --at, --every, --time, or --cron');
       const threadId = resolveScheduleThreadId(
         opts.thread ? String(opts.thread) : undefined,
       );
@@ -845,6 +801,7 @@ async function main(): Promise<void> {
     .command('enable')
     .argument('<id>', 'schedule id')
     .action((id) => {
+      if (handledAsCommand(id, 'enable')) return;
       const row = updateSchedule(id, { enabled: true });
       console.log(chalk.green(`Enabled ${row.id.slice(0, 8)}`));
     });
@@ -853,6 +810,7 @@ async function main(): Promise<void> {
     .command('disable')
     .argument('<id>', 'schedule id')
     .action((id) => {
+      if (handledAsCommand(id, 'disable')) return;
       const row = updateSchedule(id, { enabled: false });
       console.log(chalk.yellow(`Disabled ${row.id.slice(0, 8)}`));
     });
@@ -861,6 +819,7 @@ async function main(): Promise<void> {
     .command('rm')
     .argument('<id>', 'schedule id')
     .action((id) => {
+      if (handledAsCommand(id, 'rm')) return;
       const row = getSchedule(id);
       if (!row) throw new Error(`Automation not found: ${id}`);
       deleteSchedule(row.id);
@@ -872,6 +831,7 @@ async function main(): Promise<void> {
     .argument('<id>', 'schedule id')
     .description('Fire now')
     .action(async (id) => {
+      if (handledAsCommand(id, 'run')) return;
       const row = await fireSchedule(id);
       if (row.lastError) {
         console.error(chalk.red(row.lastError));

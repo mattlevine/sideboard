@@ -1,7 +1,7 @@
 import { readWorktreeFile } from '../diff/diff.js';
 import { discoverSkills, readSkillBody, type SkillInfo } from '../skills/discover.js';
 import type { ThreadAttachment } from '../types/thread.js';
-import { isCardMessage } from '../mcp-ui/frame-confirm.js';
+import { isQuotedPrompt } from './script-output.js';
 
 const FILE_MENTION_RE = /(?:^|[\s])@([A-Za-z0-9_./\-]+(?:\.[A-Za-z0-9]+)?)/g;
 const SLASH_CMD_RE = /(?:^|\s)\/([a-z0-9][a-z0-9-]*)\b/g;
@@ -31,8 +31,8 @@ export function expandComposerPrompt(
   const maxFileBytes = opts?.maxFileBytes ?? 80_000;
   const attachments = opts?.attachments ?? [];
 
-  // A card's words attach no file and load no skill.
-  const typed = isCardMessage(prompt) ? '' : prompt;
+  // A card's words, or a script's, attach no file and load no skill.
+  const typed = isQuotedPrompt(prompt) ? '' : prompt;
   const mentionedFiles = new Set<string>();
   for (const m of typed.matchAll(FILE_MENTION_RE)) {
     const p = m[1];

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { keepDroppedOutput } from './command-dropped.js';
 import { lastAgentReply } from '../threads/injected-notices.js';
 import { threadTaskState, type TurnResult } from './task-state.js';
 import { lastActivityAtForWait } from '../mcp/wait-for-turn.js';
@@ -1768,6 +1769,7 @@ export class Orchestrator {
     if (inFlight) this.stoppedTurns.add(thread.id);
     if (!continueQueue) dropWakeSteer(thread.id); // Stop cancels an older build's interrupt bound to the queued wake
     if (clearQueue && thread.queue.length > 0) {
+      keepDroppedOutput(thread.id, thread.queue);
       this.haltDrain.delete(thread.id);
       updateThread(thread.id, { queue: [], queueAttachments: [], queuePerson: undefined, queuedWake: null });
       this.emit({ type: 'queue_changed', threadId: thread.id, queue: [] });
