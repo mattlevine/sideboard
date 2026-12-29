@@ -171,8 +171,20 @@ export class PhoneAskFeed {
 
   /** Automation alerts are not in the journal: asked of the host beside it. */
   private async refreshAutomations(): Promise<void> {
-    await this.automations.fetch(this.client);
-    this.refresh();
+    if (!(await this.automations.fetch(this.client))) return;
+    // Only the alerts are read again: a catch-up may be half applied, and the rest is the watcher's to read.
+    const alerts = this.alertsOf(phoneNoticeAlerts(this.running ? openNotices(this.client) : []));
+    if (JSON.stringify(alerts) === JSON.stringify(this.alertItems)) return;
+    this.alertItems = alerts;
+    this.asks = [...this.asks];
+    for (const listener of this.listeners) listener(this.asks);
+  }
+
+  private alertsOf(notices: PhoneCloudAlert[]): PhoneCloudAlert[] {
+    return [
+      ...(this.running ? this.automations.cards(this.client, () => this.refreshNow()) : []),
+      ...notices.filter((a) => !this.dismissed.has(dismissKey(a))),
+    ];
   }
 
   /** S3b's cards waiting on this phone. */
@@ -266,10 +278,7 @@ export class PhoneAskFeed {
     const open = phoneNoticeAlerts(this.running ? openNotices(this.client) : []);
     // Only a host this phone is caught up with can say a notice is gone.
     if (this.running && this.client?.role && !this.client.hold) this.dismissed.keep(new Set(open.map(dismissKey)));
-    const alerts = [
-      ...(this.running ? this.automations.cards(this.client, () => this.refreshNow()) : []),
-      ...open.filter((a) => !this.dismissed.has(dismissKey(a))),
-    ];
+    const alerts = this.alertsOf(open);
     const unsentKey = (a: CloudUnsentItem[]) => a.map((u) => `${u.opId}:${u.waiting}`).join(',');
     const turnKey = (a: CloudTurnAsk[]) => a.map((t) => `${t.ask.askId}:${t.ask.content ? 1 : 0}:${t.answered ?? ''}:${t.waiting}`).join(',');
     const ids = (a: { askId: string }[]) => a.map((x) => x.askId).join(',');

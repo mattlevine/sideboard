@@ -38,13 +38,17 @@ const stamp = (row: CloudAlertRow): string => `${row.raised}:${row.hasReport}:${
 export class PhoneAutomationAlerts {
   private list: CloudAlertList | null = null;
   private readonly held = new Map<string, { stamp: string; alert: CloudAlert }>();
-  private fetching: Promise<void> | null = null;
+  private fetching: Promise<boolean> | null = null;
 
-  /** Look at the host again. A host that cannot say leaves the cards as they were. */
-  fetch(client: CloudClient | null): Promise<void> {
-    if (!alertsAvailable(client)) return Promise.resolve();
+  /**
+   * Look at the host again. False when it raises no alerts. A host that cannot
+   * say leaves the cards as they were.
+   */
+  fetch(client: CloudClient | null): Promise<boolean> {
+    if (!alertsAvailable(client)) return Promise.resolve(false);
     this.fetching ??= this.read(client)
       .catch(() => undefined)
+      .then(() => true)
       .finally(() => (this.fetching = null));
     return this.fetching;
   }
