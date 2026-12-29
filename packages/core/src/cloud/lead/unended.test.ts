@@ -9,14 +9,19 @@ import { systemProcessOps, type Proc, type ProcessOps, type ProcRef } from './pr
 import { endPaused } from './recover.js';
 import { readPaused } from './watchdog.js';
 
-/** Stopped processes, of which `refusing` refuse every signal (another user's: EPERM). */
-function procs(pids: number[], refusing: Set<number>) {
-  const table = new Map<number, Proc>(pids.map((pid) => [pid, { pid, ppid: 1, pgid: pid, stat: 'T', started: `t${pid}` }]));
+/**
+ * Processes, stopped unless `stat` says otherwise, of which `refusing` refuse
+ * every signal (another user's: EPERM). Each leads its own group unless
+ * `groups` puts it in another.
+ */
+function procs(pids: number[], refusing: Set<number>, groups: Record<number, number> = {}, stat = 'T') {
+  const table = new Map<number, Proc>(pids.map((pid) => [pid, { pid, ppid: 1, pgid: groups[pid] ?? pid, stat, started: `t${pid}` }]));
   const ops: ProcessOps = {
     list: () => [...table.values()].map((p) => ({ ...p })),
     signal: (pid, signal) => {
       if (refusing.has(pid)) return false;
       if (signal === 'SIGKILL') table.delete(pid);
+      else table.get(pid)!.stat = signal === 'SIGSTOP' ? 'T' : 'S';
       return true;
     },
     command: () => '',
@@ -78,6 +83,45 @@ describe('F11: records of what is left to end', () => {
     const ops: ProcessOps = { list: () => { throw new Error('ps failed'); }, signal: () => true, command: () => '' };
     expect(() => endPaused(ops, t.dir)).toThrow('ps failed');
     expect(t.unended()).toHaveLength(1);
+  });
+
+  it('never follows the group of a recorded process that is gone: the number may be someone else’s now', () => {
+    const t = lead();
+    // 100 and all it started ended long ago. Another program got 100, led a group, and left 200 in it.
+    const p = procs([200, 300], new Set(), { 200: 100 });
+    writeFileSync(pausedPath(t.dir), JSON.stringify({ v: 1, paused: { '/w': { procs: [ref(100), { pid: 300, started: null }] } } }));
+    endPaused(p.ops, t.dir);
+    // Nor what no start time identifies.
+    expect(p.alive()).toEqual([200, 300]);
+    expect(t.unended()).toEqual([]);
+  });
+
+  it('still ends the group of a turn that was running, once, as the app that fenced it goes', () => {
+    const t = lead();
+    const p = procs([200], new Set(), { 200: 100 });
+    endPaused(p.ops, t.dir, [ref(100)]);
+    expect(p.alive()).toEqual([]);
+  });
+
+  it('keeps a pause until what it could not end is recorded', () => {
+    const refusing = new Set<number>();
+    const p = procs([10, 11], refusing, {}, 'S');
+    let full = true;
+    const kept: ProcRef[][] = [];
+    const unended = (refs: ProcRef[]) => {
+      if (full) throw new Error('no space left');
+      kept.push(refs);
+    };
+    const fence = new Fence({ ops: p.ops, now: () => ({ wall: 0, mono: 0 }), pauseAfterMs: 1000, protect: () => new Set(), changed: () => undefined, unended });
+    fence.arm([{ key: '/w', epoch: 1, path: '/w', roots: [ref(10), ref(11)] }]);
+    fence.sleep();
+    refusing.add(11);
+    expect(() => fence.release('/w')).toThrow('no space left');
+    expect(fence.pausedEntries['/w']?.procs).toContainEqual(ref(11));
+    full = false;
+    fence.release('/w');
+    expect(kept).toEqual([[ref(11)]]);
+    expect(fence.pausedEntries).toEqual({});
   });
 
   it('tells a record that cannot be read from one that is not there', () => {

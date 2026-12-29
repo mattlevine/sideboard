@@ -36,7 +36,7 @@ export function setPausedAside(paused: string): void {
   }
 }
 
-/** Tries every record again. */
+/** Tries every record again, signalling only what is still the process recorded. */
 export function endUnended(ops: ProcessOps, leadDir: string): void {
   let names: string[];
   try {
@@ -50,7 +50,7 @@ export function endUnended(ops: ProcessOps, leadDir: string): void {
     const records = readPaused(file);
     if (!records) continue;
     const refs = Object.values(records).flatMap((r) => r.procs);
-    const left = refs.length ? kill(ops, refs, new Set([process.pid])) : [];
+    const left = refs.length ? kill(ops, refs, new Set([process.pid]), true) : [];
     if (left.length) write(file, left);
     else rmSync(file, { force: true });
   }

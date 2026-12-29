@@ -52,7 +52,7 @@ async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: ()
   const child = spawn('bash', ['-c', 'set -m; sleep 60 & sleep 61 & wait'], { detached: true, stdio: 'ignore' });
   child.unref();
   const turn = child.pid!;
-  cleanups.push(() => kill(systemProcessOps, [{ pid: turn, started: null }]));
+  cleanups.push(() => void kill(systemProcessOps, [{ pid: turn, started: null }]));
   await until(() => members(turn).length >= 3, 5000, 'the turn’s commands');
 
   const taken: Array<{ id: string; wasPaused: boolean }> = [];
@@ -545,6 +545,25 @@ describe('F11: a pause record goes with the processes it names', () => {
     expect(leadBlocks(chat, t.dir)).toBe(false);
     expect(members(t.turn)).toEqual([]);
     expect(t.taken).toEqual([]);
+  }, 60_000);
+
+  it('starts nothing under a replaced watchdog until the host has said who leads', async () => {
+    const t = await mac();
+    await t.armed();
+    const chat = t.followUp();
+    t.offline(true);
+    await until(() => t.lead.views().length === 1, 10_000, 'paused and recorded');
+    // Reachable again, with the answer still on its way: it may be that the cloud took over.
+    t.silent(true);
+    t.offline(false);
+    const first = readFence(t.dir).watchdog!.pid;
+    process.kill(first, 'SIGKILL');
+    await until(() => (readFence(t.dir).watchdog?.pid ?? first) !== first && members(t.turn).length === 0, 10_000, 'replaced, with what was paused ended');
+    await wait(500);
+    expect(leadHold(t.checkout, t.dir)).toBe('unconfirmed');
+    expect(leadBlocks(chat, t.dir)).toBe(true);
+    t.silent(false);
+    await until(() => !leadBlocks(chat, t.dir) || t.entry()?.state === 'cloud', 15_000, 'the host has said who leads');
   }, 60_000);
 
   it.each(['a turn running', 'nothing running'])('holds and shows nothing after a watchdog that died while paused with %s', async (what) => {

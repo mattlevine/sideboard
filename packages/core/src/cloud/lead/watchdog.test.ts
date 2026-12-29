@@ -64,7 +64,7 @@ describe('F11: the watchdog', () => {
     dog.send({ t: 'arm', workspaces: [{ key: dir, epoch: 3, path: dir, roots: [{ pid: turn, started: null }] }] });
     await until(() => allStopped(turn), 15_000, 'paused');
     await until(() => Boolean(said[dir]), 5000, 'the app is told');
-    expect(readPaused(file)[dir]).toMatchObject({ epoch: 3, why: 'silent' });
+    expect(readPaused(file)![dir]).toMatchObject({ epoch: 3, why: 'silent' });
     dog.send({ t: 'answered', sentWall: Date.now(), ageMs: 0 });
     dog.send({ t: 'resume', key: dir, epoch: 3 });
     await until(() => noneStopped(turn) && !existsSync(file), 5000, 'resumed');
@@ -84,6 +84,6 @@ describe('F11: the watchdog', () => {
     child.stdout!.destroy();
     await until(() => exited, 20_000, 'the orphaned watchdog leaves');
     expect(allStopped(turn)).toBe(true);
-    expect(readPaused(file)[dir]?.procs.length).toBeGreaterThanOrEqual(4);
+    expect(readPaused(file)![dir]?.procs.length).toBeGreaterThanOrEqual(4);
   }, 30_000);
 });

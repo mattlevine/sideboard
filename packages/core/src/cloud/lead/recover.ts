@@ -10,7 +10,8 @@ import { endUnended, keepUnended, setPausedAside } from './unended.js';
  */
 export function endPaused(ops: ProcessOps, dir: string, also: ProcRef[] = []): void {
   setPausedAside(pausedPath(dir));
-  keepUnended(leadDir(dir), also);
+  // Turns that were running, ended now with the groups they led. From then on this too is only a record.
+  if (also.length) keepUnended(leadDir(dir), kill(ops, also, new Set([process.pid])));
   endUnended(ops, leadDir(dir));
 }
 

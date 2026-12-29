@@ -164,9 +164,10 @@ export class Fence {
     const held = this.paused.get(key);
     const w = this.armed.get(key);
     const path = held?.path ?? w?.path;
+    // First: if this throws, the pause stays, and so does its line in `paused.json`.
+    if (path !== undefined) this.endTrees([...(held?.procs ?? []), ...this.refs({ path, roots: w?.roots }, key)]);
     this.armed.delete(key);
     this.paused.delete(key);
-    if (path !== undefined) this.endTrees([...(held?.procs ?? []), ...this.refs({ path, roots: w?.roots }, key)]);
     this.seen.delete(key);
     this.opts.changed(this.pausedEntries);
   }
