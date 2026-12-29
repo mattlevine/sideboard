@@ -6,6 +6,7 @@
  * be given it.
  */
 import type { ResponderHostAction, ResponderHostConfig } from '../automation/responder-config.js';
+import type { SignedResponder } from '../automation/responder-setup.js';
 import type { ResponderActionRecord } from '../automation/responder-types.js';
 import { RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE, type CloudHostStore } from './host-store.js';
 
@@ -27,7 +28,13 @@ export type ResponderEntry = {
 };
 
 type Lookups = Record<string, { count: number; at: number }>;
-type LogFile = { entries: ResponderEntry[]; configs: Record<string, ResponderHostConfig>; lookups?: Lookups };
+type LogFile = {
+  entries: ResponderEntry[];
+  configs: Record<string, ResponderHostConfig>;
+  lookups?: Lookups;
+  /** The owner Mac's signed approvals (host-responder-setup.ts). */
+  setups?: Record<string, SignedResponder>;
+};
 
 /** Entries kept per automation, past what is waiting and what still counts toward a day's cap. */
 export const RESPONDER_LOG_KEPT = 500;
@@ -105,7 +112,27 @@ export const responderConfig = (store: CloudHostStore, automationId: string): Re
 
 export function saveResponderConfig(store: CloudHostStore, automationId: string, config: ResponderHostConfig): void {
   const log = readLog(store);
-  if (JSON.stringify(log.configs[automation(automationId)]) === JSON.stringify(config)) return;
+  // An approved setup is the only config: a run that started before a change cannot put the old one back.
+  if (log.setups?.[automation(automationId)]) return;
+  if (JSON.stringify(log.configs[automationId]) === JSON.stringify(config)) return;
   log.configs[automationId] = config;
+  store.writeSealed(RESPONDER_LOG_FILE, log);
+}
+
+export const responderSetups = (store: CloudHostStore): Record<string, SignedResponder> => readLog(store).setups ?? {};
+
+/** Replaces the config at once, so what it newly protects applies to actions already waiting. */
+export function saveResponderSetup(store: CloudHostStore, automationId: string, signed: SignedResponder): void {
+  const log = readLog(store);
+  log.setups = { ...log.setups, [automation(automationId)]: signed };
+  log.configs[automationId] = signed.setup.config;
+  store.writeSealed(RESPONDER_LOG_FILE, log);
+}
+
+export function dropResponderSetup(store: CloudHostStore, automationId: string): void {
+  const log = readLog(store);
+  if (!log.setups?.[automationId] && !log.configs[automationId]) return;
+  delete log.setups?.[automationId];
+  delete log.configs[automationId];
   store.writeSealed(RESPONDER_LOG_FILE, log);
 }

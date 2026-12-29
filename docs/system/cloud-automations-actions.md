@@ -1,6 +1,6 @@
 # Responder actions on the cloud host
 
-When an automation's cloud run is not quiet, a model may read the output and ask for a few narrow things. This is what the host lets it do. **Nothing runs yet:** every entry point needs the host to list `AUTOMATIONS_FEATURE` (`CloudHostOptions.lists`), which no host sets, and the host to be serving (not held, locked, draining or stopped). The model call, the upload of a config and keys from the Mac, and the approval screens are not built.
+When an automation's cloud run is not quiet, a model may read the output and ask for a few narrow things. This is what the host lets it do. **Nothing runs yet:** every entry point needs the host to list `AUTOMATIONS_FEATURE` (`CloudHostOptions.lists`), which no host sets, and the host to be serving (not held, locked, draining or stopped). The person [sets it up and approves it on the Mac](cloud-automations-responder-setup.md); the model call and the approval cards are not built.
 
 | File | What |
 |---|---|
@@ -8,7 +8,7 @@ When an automation's cloud run is not quiet, a model may read the output and ask
 | `cloud/automation/responder-values.ts` | Value types, evidence, protected list |
 | `cloud/automation/responder-config.ts` | What a config must pass; `undoFind` |
 | `cloud/automation/responder-request.ts` | Filling a fixed request and sending it |
-| `cloud/automation/responder-templates.ts` | Vercel address block, Supabase account ban |
+| `cloud/automation/responder-templates.ts` | Vercel address block, Supabase account ban and read |
 | `cloud/host/host-responder.ts` | `createResponder` (model), `responderControls` (person) |
 | `cloud/host/host-responder-store.ts` | Responder keys and the action log, sealed |
 
@@ -56,5 +56,7 @@ Neither has run against a real account.
 
 - **Vercel block and unblock.** `PATCH /v1/security/firewall/config` with `ip.insert` / `ip.remove`. The draft the CLI stages is a different path (`/config/draft`, published by `…/draft/activate`), which the template never calls, so it should not publish anyone's pending changes. Vercel's [spec](https://openapi.vercel.sh) says the team-wide PATCH goes straight to live and keeps a pending draft, and says neither for the project one. Also unverified: that a token may make the change, that `notes` comes back as sent from `…/config/active` (the undo depends on it), and what a second rule for one address does. Publishing a draft made before a block may remove the block.
 - **Supabase ban and unban.** `PUT /auth/v1/admin/users/{id}` with `ban_duration` `876000h` or `none` ([source](https://github.com/supabase/auth/blob/master/internal/api/admin.go)). A secret key goes in `apikey` alone ([keys](https://supabase.com/docs/guides/getting-started/api-keys)); the legacy `service_role` key also needs `Authorization`. A ban does not end an access token already issued, and the unban lifts any ban, an earlier one too.
+
+- **Supabase account read.** `GET /auth/v1/admin/users/{id}`, the same key as the ban. Its answer holds text the account's user wrote.
 
 Disabling an app's own API key has no template: write it as a request.

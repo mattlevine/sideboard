@@ -1,8 +1,10 @@
 /**
- * Ready-made responder actions (docs/system/cloud-automations-actions.md).
- * Neither has been run against a real account.
+ * Ready-made responder actions and lookups
+ * (docs/system/cloud-automations-actions.md). None has been run against a real
+ * account.
  */
 import { parseResponderAction, ResponderConfigError, type ResponderHostAction } from './responder-config.js';
+import type { ResponderLookup } from './responder-types.js';
 
 interface Caps {
   name?: string;
@@ -83,4 +85,20 @@ export function supabaseAccountBan(opts: Caps & { projectRef: string; legacyServ
     run: request('876000h'),
     undo: request('none'),
   });
+}
+
+/**
+ * Read one Supabase Auth account (`GET /auth/v1/admin/users/{id}`). Its answer
+ * can hold text the account's own user wrote.
+ */
+export function supabaseAccountLookup(opts: Pick<Caps, 'name' | 'keyName' | 'maxPerAlert'> & { projectRef: string; legacyServiceRole?: boolean }): ResponderLookup {
+  const url = `https://${id(opts.projectRef, 'projectRef', /^[a-z0-9]{8,40}$/)}.supabase.co/auth/v1/admin/users/{value}`;
+  return {
+    name: opts.name ?? 'read_account',
+    description: 'Read one Supabase Auth account: when it was made, when it last signed in, and whether it is banned.',
+    value: 'account',
+    keyName: opts.keyName,
+    maxPerAlert: opts.maxPerAlert ?? 5,
+    run: { method: 'GET', url, headers: { apikey: '{key}', ...(opts.legacyServiceRole ? { authorization: 'Bearer {key}' } : {}) }, body: null },
+  };
 }

@@ -4,6 +4,7 @@
  * config: a typo must not quietly drop a rail.
  */
 import { localMcpUrlReason } from '../mcp-address.js';
+import { MODEL_KEY } from './responder-model-key.js';
 import type { ResponderAction, ResponderConfig, ResponderLookup, ResponderRequest } from './responder-types.js';
 import { addressRange, valueTypeReason } from './responder-values.js';
 
@@ -141,6 +142,7 @@ function described(t: Record<string, unknown>, at: string): void {
   need(typeof t.description === 'string' && t.description.length <= 1000, `${at} has no description`);
   need(t.value === 'address' || t.value === 'account' || t.value === 'key', `${at} value type is unknown`);
   need(typeof t.keyName === 'string' && KEY_NAME.test(t.keyName), `${at} names no key`);
+  need(t.keyName !== MODEL_KEY, `${at} may not use the model key`);
   need(count(t.maxPerAlert), `${at} maxPerAlert is not a whole number`);
 }
 

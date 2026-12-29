@@ -32,6 +32,12 @@ export interface MacSyncDeps {
   /** A run of this automation is going on this Mac, so its state is mid-write. */
   running?: (id: string) => boolean;
   changed?: () => void;
+  /** What else goes over the same commands, in the same pass (mac-responder-sync.ts). */
+  also?: {
+    listed(responders: unknown): void;
+    run(client: CloudClient, held: (id: string) => boolean): Promise<void>;
+    owes(): boolean;
+  };
 }
 
 /** What this Mac saw of one file, and when it saw the content change. */
@@ -111,6 +117,7 @@ export class MacAutomationSync {
     try {
       const records = readCloudRuns().rows;
       if ([...this.rows.keys()].some((id) => !records.some((record) => record.id === id))) return true;
+      if (this.deps.also?.owes()) return true;
       const automations = new Map(listCommandAutomationsStrict().map((row) => [row.id, row]));
       return records.some((record) => this.owes(client, record, automations.get(record.id) ?? null));
     } catch {
@@ -174,6 +181,7 @@ export class MacAutomationSync {
       if (this.problems.get(record.id) !== before) this.deps.changed?.();
     }
     await this.removeUnknown(client);
+    await this.deps.also?.run(client, (id) => this.rows.has(id));
   }
 
   /** Rows this Mac has no record of (the file was lost): their keys must not stay on the host. */
@@ -196,6 +204,7 @@ export class MacAutomationSync {
     const reply = await client.request({ type: 'automation-list' }, ['automation-rows', 'held']);
     if (reply.type === 'held') throw new Error('your cloud host is waiting for one of your devices');
     this.rows = new Map((reply.rows as HostAutomationRow[]).map((row) => [row.id, row]));
+    this.deps.also?.listed(reply.responders);
     this.listed = true;
     this.deps.changed?.();
   }

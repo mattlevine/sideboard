@@ -6,8 +6,10 @@
 import type { AppMessage } from '../channel.js';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import type { AutomationCommand } from '../automation/upload-wire.js';
+import { isResponderCommand } from '../automation/responder-setup.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
+import { applyResponderCommand, removeResponder, responderRows } from './host-responder-setup.js';
 
 /** One command's text: the source and state caps as base64, with room for the rest. */
 const COMMAND_MAX_CHARS = 24 * 1024 * 1024;
@@ -36,7 +38,7 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   };
   if (message.type === 'automation-list') {
     try {
-      host.reply(channel, { type: 'automation-rows', rows: automationStore(host).rows() });
+      host.reply(channel, { type: 'automation-rows', rows: automationStore(host).rows(), responders: responderRows(host) });
     } catch (err) {
       broke(err);
     }
@@ -59,7 +61,10 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   }
   pendings.delete(row);
   try {
-    const result = automationStore(host).apply(JSON.parse(pending.parts.join('')) as AutomationCommand);
+    const command = JSON.parse(pending.parts.join('')) as AutomationCommand;
+    const result = isResponderCommand(command) ? applyResponderCommand(host, command) : automationStore(host).apply(command);
+    // A removed automation takes its responder with it.
+    if (command.cmd === 'remove') removeResponder(host, String(command.id), command.at);
     host.reply(channel, { type: 'automation-ok', id, part, result });
   } catch (err) {
     broke(err);

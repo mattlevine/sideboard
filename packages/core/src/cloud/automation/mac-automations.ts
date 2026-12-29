@@ -4,6 +4,7 @@
  * loop, and the key expiry warnings.
  */
 import type { CloudRunsView } from '../../ipc/cloud-automation-types.js';
+import type { CloudResponderView } from '../../ipc/cloud-responder-types.js';
 import { isCommandRunning } from '../../orchestrator/command-runner.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
 import { appDataDir } from '../../store/paths.js';
@@ -20,7 +21,10 @@ import {
   type CloudRunsDraft,
   type PreparedCloudRuns,
 } from './mac-grant.js';
+import { commitResponder, prepareResponder, responderKeyWarnings, responderView, stopResponder, type PreparedResponder } from './mac-responder.js';
+import { MacResponderSync } from './mac-responder-sync.js';
 import { MacAutomationSync, type MacSyncDeps } from './mac-sync.js';
+import type { ResponderDraft } from './responder-draft.js';
 import { isBehind } from './upload-wire.js';
 
 /** How often the named files are looked at. */
@@ -38,8 +42,9 @@ const BLANK: CloudRunsDraft = {
 };
 
 export function macCloudRuns(deps: MacAutomationsDeps) {
-  const sync = new MacAutomationSync({ running: isCommandRunning, ...deps });
   const now = () => deps.now?.() ?? Date.now();
+  const responders = new MacResponderSync({ now, changed: deps.changed });
+  const sync = new MacAutomationSync({ running: isCommandRunning, also: responders, ...deps });
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const hostKey = (): string | null => {
@@ -63,9 +68,14 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
 
   /** None once the host is locked or gone: its keys went with it. */
   const warnings = (): CloudKeyWarning[] =>
-    (available() ? readCloudRuns().rows : []).flatMap((record) =>
-      record.approval && !record.removed ? keyWarningsFor(record.id, record.approval.grant.name, record.keyExpiry, now()) : [],
-    );
+    available()
+      ? [
+          ...readCloudRuns().rows.flatMap((record) =>
+            record.approval && !record.removed ? keyWarningsFor(record.id, record.approval.grant.name, record.keyExpiry, now()) : [],
+          ),
+          ...responderKeyWarnings(now()),
+        ]
+      : [];
 
   /** Asked before the dialog, and again once it is answered. */
   function approver(): { client: CloudClient; host: string } {
@@ -134,7 +144,10 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
       timer = null;
     },
     /** Locked, or the host was removed. */
-    hostGone: () => sync.hostGone(),
+    hostGone: () => {
+      responders.clear();
+      sync.hostGone();
+    },
     available,
     view,
     warnings,
@@ -154,6 +167,30 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     },
     stopRuns(id: string): void {
       stopCloudRuns(id);
+      stopResponder(id);
+      void pass().catch(() => undefined);
+      deps.changed?.();
+    },
+    responderView(id: string): CloudResponderView | null {
+      const client = deps.client();
+      const host = hostKey();
+      if (!client || !host || !available() || getCommandAutomation(id)?.id !== id) return null;
+      const at = { signer: client.device.publicKey, host, hostRow: responders.hostRow(id), problem: responders.problems.get(id), now: now() };
+      return responderView(id, at);
+    },
+    /** Checked, for the confirmation the person answers. */
+    prepareResponder(id: string, draft: ResponderDraft): PreparedResponder {
+      approver();
+      return prepareResponder(id, draft, { now: now() });
+    },
+    approveResponder(prepared: PreparedResponder): void {
+      const { client, host } = approver();
+      commitResponder(prepared, { device: client.device, host, now: now() });
+      void pass().catch(() => undefined);
+      deps.changed?.();
+    },
+    stopResponder(id: string): void {
+      stopResponder(id);
       void pass().catch(() => undefined);
       deps.changed?.();
     },

@@ -15,7 +15,7 @@ export function CloudKeyWarnings() {
               {warning.days > 0 ? `expires in ${warning.days} days` : 'has expired'}
             </div>
             <div className="settings-hint">
-              Expiry date {warning.expires}. Add a new key to the automation and approve its cloud runs again.
+              Expiry date {warning.expires}. Add a new key to the automation and approve again.
             </div>
           </div>
         </div>

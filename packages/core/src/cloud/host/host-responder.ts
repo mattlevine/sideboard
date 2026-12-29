@@ -248,6 +248,8 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
     if (!responderOn(host)) return no(NOT_RUNNING);
     const found = config.lookups.find((l) => l.name === name);
     if (!found) return no('there is no lookup of that name');
+    const current = responderConfig(host.store, automationId)?.lookups.find((l) => l.name === name);
+    if (JSON.stringify(current) !== JSON.stringify(found)) return no('refused: the lookup changed since this run started');
     const type = typeof value === 'string' ? valueTypeReason(found.value, value) : 'not a value';
     if (type) return no(`refused: ${type}`);
     if (!inEvidence(found.value, value)) return no('refused: that value is not in the output or in a lookup about it');
@@ -301,10 +303,17 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
       return Promise.resolve(keep(ctx, entry));
     };
     if (!action) return settle('refused', 'there is no action of that name');
+    // The person's config now: a change made while this run goes can only narrow it.
+    const current = responderConfig(host.store, automationId);
+    if (JSON.stringify(current?.actions.find((a) => a.name === name)) !== JSON.stringify(action)) {
+      return settle('refused', 'the action changed since this run started');
+    }
     const type = valueTypeReason(action.value, value);
     if (type) return settle('refused', type);
     if (!inEvidence(action.value, value)) return settle('refused', 'that value is not in the output or in a lookup about it');
-    const shielded = holdsKey(value, held) ? 'it is part of a key this host holds' : protectedReason(config.protected, guard, action.value, value);
+    const shielded = holdsKey(value, held)
+      ? 'it is part of a key this host holds'
+      : (protectedReason(config.protected, guard, action.value, value) ?? protectedReason(current!.protected, guard, action.value, value));
     if (shielded) return settle('refused', shielded);
     if (!ctx.keys[action.keyName]) return settle('refused', `the key \`${action.keyName}\` is not on this host`);
     const forValue = all.filter((e) => e.record.action === action.name && sameValue(action.value, e.record.value, value));
@@ -320,7 +329,7 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
     }
     const sent = all.filter((e) => e.sentAt !== null && e.record.action === action.name);
     const why =
-      config.mode === 'ask'
+      config.mode === 'ask' || current!.mode === 'ask'
         ? 'every action waits for you'
         : sent.filter((e) => e.alert === alert).length >= action.maxPerAlert
           ? 'over the cap for one alert'
