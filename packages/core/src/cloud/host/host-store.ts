@@ -380,7 +380,7 @@ export class CloudHostStore {
   /** Lock my cloud: the vault, every credential this host holds, and its copy of the Mac's chats are deleted. */
   wipeSecrets(): void {
     if (!this.closed) {
-      for (const name of ['vault.json', 'relay.key', 'relay-pending.key', 'mirror.key', 'lead.json', RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE]) rmSync(this.path(name), { force: true });
+      for (const name of ['vault.json', 'relay.key', 'relay-pending.key', 'mirror.key', 'lead.json', 'automation-claims.json', RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE]) rmSync(this.path(name), { force: true });
       rmSync(this.path('mirror'), { recursive: true, force: true });
       this.vaultChanged();
     }
