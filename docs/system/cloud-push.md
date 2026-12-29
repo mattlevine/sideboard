@@ -4,14 +4,21 @@ The cloud host alerts its owner's phone with the Mac off. First cloud slice of F
 
 ## What is sent
 
-A fixed title (`Sideboard`), one of two fixed sentences, and a random id. No name, host label, finding or count goes through Expo or Apple. The host sends the relay only `{ kind, id }`; the relay writes the sentence. An ask goes as `ask` so it has its own limit, and reads as `needs_you` on the phone.
+A fixed title (`Sideboard`), a fixed sentence for its kind, and a random id. No name, host label, finding or count goes through Expo or Apple. The host sends the relay only `{ kind, id }`; the relay writes the sentence. An ask goes as `ask` so it has its own limit, and reads as `needs_you` on the phone.
 
 | Kind | Sentence | When |
 |---|---|---|
 | `needs_you` | Your cloud needs you | A card the host raises is new: a budget or cap notice, a sign-in, a merge or MCP write, a consent. Once per card |
 | `waiting` | Your cloud is waiting. Open Sideboard to resume | A bound host still in hold 2 minutes after start, then daily |
+| `alert` | An automation has an alert | A cloud automation run that was not quiet ([cloud-automations-alerts.md](cloud-automations-alerts.md), as are the rows below) |
+| `stopped` | An automation stopped running | Three intervals with nothing counted, or a budget refusal |
+| `behind` | An automation in your cloud is behind your Mac | The Mac's newest files have not arrived |
+| `version` | Your cloud is running a new version of an automation | The cloud took new files on its own |
+| `action` | Your cloud has an action for you to check | A new action record |
+| `unanswered` | An alert has no response | The model gave no report |
+| `missed` | Your cloud missed an automation check | The relay's own, when a host's check-in is overdue |
 
-A cloud turn's own question does not push.
+A cloud turn's own question does not push. The automation kinds need a relay that says `cloud-alerts`; to an older one the host sends `needs_you`. On the phone every kind opens as `needs_you` or `waiting`, so an app already installed takes them.
 
 With the app open the phone still shows a cloud alert, with sound (`notificationHandler` in `push-plan.ts`). A Mac's chat alert stays hidden.
 
@@ -21,9 +28,9 @@ The push carries no words, so a tap opens the list and the words come over the s
 
 Needs you lists the host's notices after everything that needs an answer (`phone-cloud-alerts.ts`): the title, "From your cloud host." (a budget or cap notice also says where the limits are, on the Mac), and **Dismiss**. Dismiss hides one on this phone only; the host keeps the card. An open notice keeps Needs you from reading "Nothing needs you".
 
-Ids are reused: a budget raised and then reached again in the same month is `spend-100-<month>` again. So the host stamps each new raise of a notice in the card's `fields` (`raised`, random), keeps the stamp while the card is open and when a boot raises it again, and the phone dismisses the id with its stamp. A new raise shows even if the app was closed through the resolve and the raise. A host too old to stamp is dismissed by id, and the phone forgets that id only when it sees a list without it. The Mac still dismisses by id alone.
+Ids are reused: a budget raised and then reached again in the same month is `spend-100-<month>` again. So the host stamps each new raise of a notice in the card's `fields` (`raised`, random), keeps the stamp while the card is open and when a boot raises it again, and the phone dismisses the id with its stamp. A new raise shows even if the app was closed through the resolve and the raise. A host too old to stamp is dismissed by id, and the phone forgets that id only when it sees a list without it. The Mac dismisses the same way, by id and stamp.
 
-A later alert kind (an automation's alert, an automation that stopped) maps its card to the same `PhoneCloudAlert`:
+An automation's alert maps to the same `PhoneCloudAlert` (`phone-cloud-automations.ts`):
 
 | Field | What it is |
 |---|---|
@@ -32,7 +39,7 @@ A later alert kind (an automation's alert, an automation that stopped) maps its 
 | `actions` | Optional: the card's own buttons (Approve, Pause) |
 | `dismiss` | Optional: a Dismiss that tells the host, in place of hiding the card on this phone |
 
-Each button has an `id`, a `label` and a `run` that returns `{ ok, message }`; the message shows under that button. No kind has buttons yet. A kind whose card changes under one id (an item undone) also adds what changes to the watcher's key (`McpAskWatcher` in `mcp-asks.ts`), which today sees only new and resolved ids. Its words stay out of the push.
+Each button has an `id`, a `label` and a `run` that returns `{ ok, message }`; the message shows under that button. Notices have no buttons of their own; automation alerts do. Those are not journal cards: the phone asks the host for them when it connects, every 5 seconds and on a pull, and after a button. Their words stay out of the push.
 
 ## What has to ship before an alert arrives
 
@@ -55,6 +62,7 @@ A phone does not pair with a cloud host at the relay: it reaches one with a Mac 
 - The host keeps a new card's push on disk (`pushes.json`: ids only) until the relay answers, and resends with the same id after a reconnect or restart. The relay remembers an answered id for 30 days.
 - An id counts as sent only once Expo has answered. A relay that stops mid-send forgets it when it starts again, so the host's resend goes out. An alert can then arrive twice; it is not dropped.
 - If Expo takes nothing, the relay frees the id and the host asks again in 10 minutes.
+- Automation kinds are counted apart, each with its own limit (`CLOUD_PUSH_LIMITS`). `missed` is at most 1 per 15 minutes and 6 per day.
 - Limits per cloud host: 10 per 10 minutes and 60 per day, counted apart for the host's notices (budget, cap, archive, sign-in) and for asks (MCP write, merge, consent), so asks cannot use up the notices' share. 1 `waiting` per 15 minutes, so a held host that restarts again says so within 25 minutes (the window plus the host's 10-minute retry). A limited push is asked again, not dropped.
 - At most 16 phones per cloud host.
 
@@ -72,6 +80,6 @@ Hold is unchanged: it releases no key and admits no operation from outside. `pus
 
 A self-hosted relay has no push: the phone registers only with Sideboard's relay.
 
-## Later
+## A host that misses its check-in
 
-A push when the host misses a promised check-in is the relay's to send: `CloudPush.send` takes a device, a kind and an id, and needs no host connected. It will need its own kind and sentence, and deadlines kept in the relay database.
+The relay sends `missed` itself: `CloudPush.send` takes a device, a kind and an id, and needs no host connected. Deadlines are kept in the relay database (`relay/deadman.ts`; [cloud-automations-alerts.md](cloud-automations-alerts.md)).

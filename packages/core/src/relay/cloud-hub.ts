@@ -7,6 +7,7 @@ import {
   CLOUD_SIGN_IN,
   MAX_CLOUD_CHANNELS,
   RELAY_FEATURE_CLOUD_PUSH,
+  RELAY_FEATURE_CLOUD_ALERTS,
   parseCloudMessage,
   type CloudClientMessage,
   type CloudHostMessage,
@@ -269,7 +270,7 @@ export class CloudRelayHub {
     this.hosts.set(msg.deviceId, { deviceId: msg.deviceId, accountId: decision.accountId, socket });
     this.hostBySocket.set(socket, msg.deviceId);
     this.opts.onAuthorized?.(socket);
-    const features = this.opts.push ? { features: [RELAY_FEATURE_CLOUD_PUSH] } : {};
+    const features = this.opts.push ? { features: [RELAY_FEATURE_CLOUD_PUSH, RELAY_FEATURE_CLOUD_ALERTS] } : {};
     send(socket, { type: 'registered', deviceId: msg.deviceId, deviceLabel: decision.deviceLabel, ...features });
     for (const row of this.channels.values()) {
       if (row.deviceId !== msg.deviceId) continue;
@@ -312,6 +313,9 @@ export class CloudRelayHub {
           ?.send(deviceId, msg.kind, msg.id)
           .catch((err) => (this.opts.onLog?.(`cloud relay error: ${err instanceof Error ? err.message : String(err)}`), 'retry' as const))
           .then((result) => send(socket, { type: 'cloud_push_ack', id: msg.id, result }));
+        return;
+      case 'cloud_deadline':
+        this.opts.push?.deadline(deviceId, msg.within);
         return;
     }
   }

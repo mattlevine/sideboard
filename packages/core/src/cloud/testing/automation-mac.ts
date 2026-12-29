@@ -18,7 +18,7 @@ import { canary } from './cloud-stack.js';
  * Every message it sends is kept for canary searches. Set `SIDEBOARD_APP_DATA`
  * to a throwaway folder first.
  */
-export function automationMac(client: () => CloudClient | null) {
+export function automationMac(client: () => CloudClient | null, opts: { send?: (threadId: string, message: string) => Promise<unknown> } = {}) {
   const appData = mkdtempSync(join(tmpdir(), 'automation-mac-'));
   const previous = process.env.SIDEBOARD_APP_DATA;
   process.env.SIDEBOARD_APP_DATA = join(appData, 'app');
@@ -56,7 +56,7 @@ export function automationMac(client: () => CloudClient | null) {
   /** Added to the real clock, so a test can let 10 seconds go by. */
   const clock = { skew: 0 };
   const now = () => Date.now() + clock.skew;
-  const automations = macCloudRuns({ client, dir: () => cloudDir, now, pollMs: 1_000_000_000 });
+  const automations = macCloudRuns({ client, dir: () => cloudDir, now, pollMs: 1_000_000_000, ...opts });
 
   const sent: AppMessage[] = [];
   /** Throws to lose a command before it leaves. */

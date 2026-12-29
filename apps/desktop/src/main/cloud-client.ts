@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import { app, ipcMain, Notification, powerMonitor, shell, type BrowserWindow } from 'electron';
 import { cloudStackView, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudLeadSend, getOrchestrator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 import { holdRestartFor } from './app-menu';
-import { notifyExpiringKeys, registerCloudAutomationIpc } from './cloud-automation-ipc';
+import { notifyCloudRuns, registerCloudAutomationIpc } from './cloud-automation-ipc';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -76,7 +76,7 @@ function start(getWindow: () => BrowserWindow | null): void {
     openUrl: (url: string) => shell.openExternal(url),
     onChange: (status: MacCloudStatus) => {
       getWindow()?.webContents.send('cloud:changed', status);
-      notifyExpiringKeys(agent);
+      notifyCloudRuns(agent);
       // §23: told once, even if Needs you is never opened.
       if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
         new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();

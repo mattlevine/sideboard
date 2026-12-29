@@ -2,6 +2,7 @@ import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-cli
 import { replayOutbox } from '../../packages/core/src/cloud/client/client-outbox';
 import { phoneReplayDue } from './phone-cloud-chat';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, openNotices, type CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
+import { PhoneAutomationAlerts } from './phone-cloud-automations';
 import { dismissedAlertStore, dismissKey, phoneNoticeAlerts, type DismissedAlerts, type PhoneCloudAlert } from './phone-cloud-alerts';
 import { openSignInAsks } from '../../packages/core/src/cloud/client/sign-in';
 import { answerWorkspaceAsk } from '../../packages/core/src/cloud/client/client-flows';
@@ -63,6 +64,7 @@ export class PhoneAskFeed {
   private turnAsks: CloudTurnAsk[] = [];
   private unsentItems: CloudUnsentItem[] = [];
   private alertItems: PhoneCloudAlert[] = [];
+  private readonly automations = new PhoneAutomationAlerts();
   private readonly listeners = new Set<(asks: CloudMcpAsk[]) => void>();
   private readonly watcher: McpAskWatcher;
   private running = false;
@@ -138,7 +140,8 @@ export class PhoneAskFeed {
       }
       this.attempt = 0;
       this.watcher.start();
-      this.resendTimer ??= setInterval(() => void this.resend(), this.everyMs);
+      void this.refreshAutomations();
+      this.resendTimer ??= setInterval(() => void Promise.all([this.resend(), this.refreshAutomations()]), this.everyMs);
     })();
     return this.connecting;
   }
@@ -162,6 +165,13 @@ export class PhoneAskFeed {
   /** Catch up now (a pull to refresh, and tests). */
   async refreshNow(): Promise<void> {
     await this.watcher.tick();
+    await this.automations.fetch(this.client);
+    this.refresh();
+  }
+
+  /** Automation alerts are not in the journal: asked of the host beside it. */
+  private async refreshAutomations(): Promise<void> {
+    await this.automations.fetch(this.client);
     this.refresh();
   }
 
@@ -185,7 +195,7 @@ export class PhoneAskFeed {
     return this.unsentItems;
   }
 
-  /** The host's notices this phone has not dismissed. */
+  /** The host's automation alerts, and its notices this phone has not dismissed. */
   alerts(): PhoneCloudAlert[] {
     return this.alertItems;
   }
@@ -256,7 +266,10 @@ export class PhoneAskFeed {
     const open = phoneNoticeAlerts(this.running ? openNotices(this.client) : []);
     // Only a host this phone is caught up with can say a notice is gone.
     if (this.running && this.client?.role && !this.client.hold) this.dismissed.keep(new Set(open.map(dismissKey)));
-    const alerts = open.filter((a) => !this.dismissed.has(dismissKey(a)));
+    const alerts = [
+      ...(this.running ? this.automations.cards(this.client, () => this.refreshNow()) : []),
+      ...open.filter((a) => !this.dismissed.has(dismissKey(a))),
+    ];
     const unsentKey = (a: CloudUnsentItem[]) => a.map((u) => `${u.opId}:${u.waiting}`).join(',');
     const turnKey = (a: CloudTurnAsk[]) => a.map((t) => `${t.ask.askId}:${t.ask.content ? 1 : 0}:${t.answered ?? ''}:${t.waiting}`).join(',');
     const ids = (a: { askId: string }[]) => a.map((x) => x.askId).join(',');

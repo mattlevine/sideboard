@@ -5,6 +5,7 @@
  */
 import type { CloudRunsView } from '../../ipc/cloud-automation-types.js';
 import { isCommandRunning } from '../../orchestrator/command-runner.js';
+import { macCloudAlerts, type MacAlertsDeps } from './mac-alerts.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
 import { appDataDir } from '../../store/paths.js';
 import { cloudRunsRecord, putCloudRunsRecord, readCloudRuns } from '../../store/schedule-cloud.js';
@@ -22,12 +23,14 @@ import {
 } from './mac-grant.js';
 import { MacAutomationSync, type MacSyncDeps } from './mac-sync.js';
 import { isBehind } from './upload-wire.js';
+import type { CloudNotice } from '../client/mcp-asks.js';
 
 /** How often the named files are looked at. */
 const POLL_MS = 2000;
 
 export interface MacAutomationsDeps extends MacSyncDeps {
   pollMs?: number;
+  send?: MacAlertsDeps['send'];
 }
 
 const BLANK: CloudRunsDraft = {
@@ -39,6 +42,7 @@ const BLANK: CloudRunsDraft = {
 
 export function macCloudRuns(deps: MacAutomationsDeps) {
   const sync = new MacAutomationSync({ running: isCommandRunning, ...deps });
+  const alerts = macCloudAlerts(deps);
   const now = () => deps.now?.() ?? Date.now();
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -53,13 +57,22 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     return host !== null && cloudHostApproved(deps.dir()) && readCloudRuns().supportedHost === host;
   };
 
-  const pass = (): Promise<void> => {
-    if (!timer) {
-      timer = setInterval(() => void sync.pass().catch(() => undefined), deps.pollMs ?? POLL_MS);
-      timer.unref?.();
-    }
-    return sync.pass();
+  /** The alerts look after the sync, whether or not it worked. */
+  const both = (): Promise<void> => {
+    const synced = sync.pass();
+    return synced.finally(() => alerts.pass());
   };
+  const watch = (): void => {
+    if (timer) return;
+    timer = setInterval(() => void both().catch(() => undefined), deps.pollMs ?? POLL_MS);
+    timer.unref?.();
+  };
+  const pass = (): Promise<void> => {
+    watch();
+    return both();
+  };
+  // Already approved: looked at from the start, so a Mac that never reaches its cloud says so.
+  if (readCloudRuns().rows.length) watch();
 
   /** None once the host is locked or gone: its keys went with it. */
   const warnings = (): CloudKeyWarning[] =>
@@ -124,9 +137,17 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     pass,
     flush: () => sync.flush(),
     pending: () => sync.pending(),
+    /** What the cloud raised: delivery to the chat, and whether it has happened. */
+    alerts,
+    /** The host's cards, with the automations it says stopped or are behind among the notices. */
+    withAlerts<C extends { notices: CloudNotice[] }>(cards: C): C {
+      const raised = alerts.notices().map((n): CloudNotice => ({ askId: `automation-${n.id}`, title: n.title, raised: n.raised, text: n.text }));
+      return { ...cards, notices: [...cards.notices, ...raised] };
+    },
     /** A new session: ask the host again, and keep looking at the named files. */
     reset: (): void => {
       sync.reset();
+      alerts.reset();
       void pass().catch(() => undefined);
     },
     stop: (): void => {

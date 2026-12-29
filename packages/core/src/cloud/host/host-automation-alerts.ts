@@ -1,0 +1,342 @@
+/**
+ * Alerts, run history and the dead watch on the cloud host
+ * (docs/system/cloud-automations-alerts.md). The host raises and pushes every
+ * alert itself, whatever a model says, and only ever pushes a kind and a random
+ * id (host-push.ts).
+ *
+ * Whoever runs a firing calls {@link onRunEnded}; the claims report every other
+ * end through {@link onAutomationOutcome}; the responder adds through
+ * {@link addReport} and {@link responderHooks}.
+ */
+import { createHash } from 'node:crypto';
+import { cutMiddle } from '../../orchestrator/command-outbox.js';
+import { computeNextRunAt, parseDurationMs, type ScheduleWhen } from '../../store/schedule-when.js';
+import type { CloudAlertKind } from '../automation/alert-wire.js';
+import { grantHash } from '../automation/grant.js';
+import type { ResponderActionRecord, ResponderReport } from '../automation/responder-types.js';
+import type { AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
+import { isBehind } from '../automation/upload-wire.js';
+import type { CloudHost } from './cloud-host.js';
+import { ALERT_TEXT_BYTES, HostAlertStore, newAlertId, type AlertIndex, type AlertRecord } from './host-alert-store.js';
+import type { AutomationOutcome } from './host-automation-lead.js';
+import { automationStore } from './host-automation-store.js';
+import { pushOf } from './host-push.js';
+
+export type AlertTimes = {
+  /** How often the watch looks. */
+  checkMs: number;
+  /** A set that has not arrived for this long is behind, not just on its way. */
+  behindAfterMs: number;
+  /** A stopped or behind alert is raised again this often while it lasts. */
+  repeatMs: number;
+  /** No watch is stopped sooner than this after it last counted. */
+  stoppedMinMs: number;
+  /** The relay is told to expect the next check-in within this. */
+  deadlineMs: number;
+};
+
+export const ALERT_TIMES: AlertTimes = {
+  checkMs: 60_000,
+  behindAfterMs: 5 * 60_000,
+  repeatMs: 24 * 3_600_000,
+  stoppedMinMs: 15 * 60_000,
+  deadlineMs: 15 * 60_000,
+};
+
+/** Actions kept on one alert. */
+const ACTIONS_MAX = 50;
+
+export type RunEnded = {
+  grant: AutomationGrant;
+  occurrence: AutomationOccurrence;
+  /** Null: it never ran, and `reason` says why. */
+  result: AutomationRunResult | null;
+  reason?: string | null;
+  report?: ResponderReport | null;
+};
+
+/**
+ * When a watch counts as stopped: three intervals after `since`, and 15 minutes
+ * at least. A one-time job, 15 minutes past due. Null: never.
+ */
+export function stoppedAt(when: ScheduleWhen, since: number, counted: boolean, minMs = ALERT_TIMES.stoppedMinMs): number | null {
+  if (when.kind === 'once') return counted ? null : Math.max(new Date(when.at).getTime(), since) + minMs;
+  if (when.kind === 'every') {
+    const every = parseDurationMs(when.every);
+    return every ? since + Math.max(3 * every, minMs) : null;
+  }
+  if (when.kind === 'ticket-assigned') return null;
+  try {
+    let at = since;
+    for (let i = 0; i < 3; i++) at = computeNextRunAt(when, new Date(at)).getTime();
+    return Math.max(at, since + minMs);
+  } catch {
+    return null;
+  }
+}
+
+/** What a run printed, as plain text. */
+function runText(result: AutomationRunResult): string {
+  const blocks = [
+    ...result.attempts.map((a, i) => `Attempt ${i + 1} (${a.status}):\n${a.output.replace(/\n$/, '')}`),
+    ...result.notifications.map((n) => `Notification:\n${n}`),
+    ...(result.refused.length ? [`Your cloud refused these requests:\n${result.refused.join('\n')}`] : []),
+  ];
+  return cutMiddle(blocks.join('\n\n'), ALERT_TEXT_BYTES, 'the rest was not kept');
+}
+
+const clock = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+/** A refusal the person has to act on: said at once, not after three intervals. */
+const NEEDS_PERSON = /budget|spend limit/i;
+
+class HostAlerts {
+  readonly store: HostAlertStore;
+  private checked = Number.NEGATIVE_INFINITY;
+  private servingSince: number | null = null;
+
+  constructor(private readonly host: CloudHost) {
+    this.store = new HostAlertStore(host);
+  }
+
+  get times(): AlertTimes {
+    return { ...ALERT_TIMES, ...this.host.opts.automations?.alertTimes };
+  }
+
+  /** A new alert, or the same key raised again. Returns its id. */
+  private raise(
+    index: AlertIndex,
+    input: { key: string; kind: CloudAlertKind; grant: AutomationGrant; title: string; text: string; repeatMs?: number },
+  ): string {
+    const now = this.host.now();
+    const held = index.alerts.find((a) => a.key === input.key);
+    if (held) {
+      this.store.writeBody(held.id, { ...this.store.body(held.id), text: input.text });
+      // Once per occurrence; a lasting state again after a day.
+      if (input.repeatMs === undefined || now - held.at < input.repeatMs) return held.id;
+      Object.assign(held, { at: now, raised: newAlertId() });
+      pushOf(this.host).alert(input.kind);
+      return held.id;
+    }
+    const record: AlertRecord = {
+      id: newAlertId(),
+      key: input.key,
+      kind: input.kind,
+      automationId: input.grant.id,
+      chatId: input.grant.chatId,
+      name: input.grant.name,
+      title: input.title,
+      at: now,
+      raised: newAlertId(),
+      dismissedRaise: null,
+      delivered: false,
+      reportDelivered: false,
+      hasReport: false,
+      actions: [],
+    };
+    // The words first: a row never names words that are not there.
+    this.store.writeBody(record.id, { text: input.text, report: null });
+    index.alerts.unshift(record);
+    pushOf(this.host).alert(input.kind);
+    return record.id;
+  }
+
+  private clear(index: AlertIndex, automationId: string, kind: CloudAlertKind): void {
+    index.alerts = index.alerts.filter((a) => a.automationId !== automationId || a.kind !== kind);
+  }
+
+  private counted(index: AlertIndex, automationId: string): void {
+    const watch = index.watch[automationId];
+    index.watch[automationId] = { ...watch, since: this.host.now(), counted: true, problem: null };
+    this.clear(index, automationId, 'stopped');
+  }
+
+  private stopped(index: AlertIndex, grant: AutomationGrant, why: string, repeatMs: number): void {
+    const watch = index.watch[grant.id];
+    const last = watch?.counted ? `No run has succeeded since ${clock(watch.since)}.` : 'No run has succeeded.';
+    this.raise(index, { key: `stopped:${grant.id}`, kind: 'stopped', grant, title: `${grant.name} stopped running`, text: `${last} ${why}`, repeatMs });
+  }
+
+  onRunEnded({ grant, occurrence, result, reason, report }: RunEnded): string | null {
+    const key = `${grant.id}:${occurrence.due}`;
+    const alertId = this.store.update((index) => {
+      const before = index.runs.find((r) => r.run === key);
+      if (before) return before.alertId;
+      const now = this.host.now();
+      const ok = result !== null && result.counted && result.refused.length === 0;
+      const status = result?.attempts.at(-1)?.status;
+      const why = ok ? null : reason || (result?.refused.length ? 'Your cloud refused a request it made.' : status ? `The last attempt ended with ${status}.` : 'It did not run.');
+      index.watch[grant.id] ??= { since: now };
+      if (ok) this.counted(index, grant.id);
+      else index.watch[grant.id]!.problem = why;
+      if (!result && NEEDS_PERSON.test(why ?? '')) this.stopped(index, grant, why!, this.times.repeatMs);
+      // Not quiet: stored and pushed, before any model has read it.
+      const id =
+        result && !result.quiet
+          ? this.raise(index, { key, kind: 'alert', grant, title: `${grant.name} has an alert`, text: runText(result) })
+          : null;
+      index.runs.unshift({ run: key, automationId: grant.id, at: now, ok, quiet: result?.quiet ?? false, error: why, alertId: id });
+      return id;
+    });
+    if (alertId && report) this.addReport(alertId, report);
+    return alertId;
+  }
+
+  onOutcome(outcome: AutomationOutcome): void {
+    const found = automationStore(this.host)
+      .watched()
+      .find((w) => w.grant.id === outcome.id);
+    this.store.update((index) => {
+      if (outcome.outcome === 'counted') return this.counted(index, outcome.id);
+      const watch = (index.watch[outcome.id] ??= { since: this.host.now() });
+      if (outcome.by === 'mac') watch.problem = 'The last run on your Mac did not succeed.';
+      // Nobody can say it ran and it may not run again: the person is told (claims doc).
+      if (!outcome.alert || !found) return;
+      const key = `${outcome.id}:${outcome.due ?? outcome.run}`;
+      const text = 'Nobody can say whether this run happened. It is not marked safe to run twice, so it is not run again.';
+      this.raise(index, { key, kind: 'alert', grant: found.grant, title: `${found.grant.name} has an alert`, text });
+    });
+  }
+
+  /** The responder's report, or null when it gave none. */
+  addReport(alertId: string, report: ResponderReport | null): void {
+    if (!report) {
+      if (this.store.index().alerts.some((a) => a.id === alertId)) pushOf(this.host).alert('unanswered');
+      return;
+    }
+    const known = this.store.update((index) => {
+      const alert = index.alerts.find((a) => a.id === alertId);
+      if (!alert) return false;
+      this.store.writeBody(alert.id, { ...this.store.body(alert.id), report });
+      Object.assign(alert, { hasReport: true, reportDelivered: false });
+      return true;
+    });
+    if (known) for (const record of report.actions) this.record(alertId, record);
+  }
+
+  /**
+   * One action record, new or changed. `alertId` null: whichever alert holds it
+   * (an Approve or Undo). A record is pushed once, however often it is reported.
+   */
+  record(alertId: string | null, record: ResponderActionRecord): void {
+    this.store.update((index) => {
+      const alert = index.alerts.find((a) => (alertId === null ? a.actions.some((r) => r.id === record.id) : a.id === alertId));
+      if (!alert) return;
+      const at = alert.actions.findIndex((r) => r.id === record.id);
+      if (at >= 0) {
+        alert.actions[at] = { ...record };
+        return;
+      }
+      // A refusal did nothing, and planted text can cause any number of them.
+      if (record.state === 'refused' || alert.actions.length >= ACTIONS_MAX) return;
+      alert.actions.push({ ...record });
+      pushOf(this.host).alert('action');
+    });
+  }
+
+  tick(): void {
+    if (this.host.hostState !== 'serving') {
+      this.servingSince = null;
+      return;
+    }
+    const now = this.host.now();
+    this.servingSince ??= now;
+    if (now - this.checked < this.times.checkMs) return;
+    this.checked = now;
+    this.check(now, this.servingSince);
+  }
+
+  private check(now: number, servingSince: number): void {
+    const times = this.times;
+    const store = automationStore(this.host);
+    const rows = store.watched();
+    this.store.update((index) => {
+      for (const id of Object.keys(index.watch)) {
+        if (rows.some((r) => r.grant.id === id)) continue;
+        delete index.watch[id];
+        for (const kind of ['stopped', 'behind', 'version'] as const) this.clear(index, id, kind);
+      }
+      for (const row of rows) {
+        const { grant } = row;
+        const watch = (index.watch[grant.id] ??= { since: now });
+        if (row.paused || row.phonePaused) {
+          watch.paused = true;
+          delete watch.behindSince;
+          this.clear(index, grant.id, 'stopped');
+          this.clear(index, grant.id, 'behind');
+          continue;
+        }
+        if (watch.paused) {
+          delete watch.paused;
+          watch.since = now;
+        }
+        // Time the host was held or down is not time the watch failed: the held push and the relay say that.
+        const due = stoppedAt(grant.when, Math.max(watch.since, servingSince), watch.counted === true, times.stoppedMinMs);
+        if (due !== null && now >= due) this.stopped(index, grant, watch.problem ?? 'Nothing has reported a run.', times.repeatMs);
+
+        if (isBehind(row)) {
+          watch.behindSince ??= now;
+          if (now - watch.behindSince >= times.behindAfterMs) {
+            const text = 'Your cloud is still running an earlier version of this automation’s files. Open Sideboard on your Mac to see why.';
+            this.raise(index, { key: `behind:${grant.id}`, kind: 'behind', grant, title: `${grant.name} in your cloud is behind your Mac`, text, repeatMs: times.repeatMs });
+          }
+        } else {
+          delete watch.behindSince;
+          this.clear(index, grant.id, 'behind');
+        }
+        this.version(index, grant, row.version);
+      }
+    });
+    // A dead host cannot say so: the relay does, when this stops arriving. Null when there is nothing to watch.
+    const watching = rows.some((r) => !r.paused && !r.phonePaused);
+    pushOf(this.host).deadline(watching ? times.deadlineMs : null);
+  }
+
+  /** The cloud took new files on its own: said each time, with the names of what changed. */
+  private version(index: AlertIndex, grant: AutomationGrant, version: string | null): void {
+    const watch = index.watch[grant.id]!;
+    const approved = grantHash(grant);
+    if (!version || (watch.version === version && watch.approved === approved)) return;
+    const bundle = automationStore(this.host).bundle(grant.id);
+    if (!bundle) return; // not ready: looked at again once it is
+    const files = Object.fromEntries(
+      bundle.files.filter((f) => f.role === 'source').map((f) => [f.path, createHash('sha256').update(f.bytes).digest('hex')]),
+    );
+    // A new approval is the person's own doing.
+    if (watch.version && watch.approved === approved) {
+      const changed = Object.keys(files).filter((path) => watch.files?.[path] !== files[path]);
+      const names = changed.map((path) => path.split('/').pop()).join(', ');
+      this.raise(index, {
+        key: `version:${grant.id}:${version}`,
+        kind: 'version',
+        grant,
+        title: `Your cloud is running a new version of ${grant.name}`,
+        text: `Changed: ${names || 'file contents'}. The approved limits did not change.`,
+      });
+    }
+    Object.assign(watch, { version, approved, files });
+  }
+}
+
+const alerts = new WeakMap<CloudHost, HostAlerts>();
+
+export function alertsOf(host: CloudHost): HostAlerts {
+  let held = alerts.get(host);
+  if (!held) alerts.set(host, (held = new HostAlerts(host)));
+  return held;
+}
+
+/** The end of one cloud firing. Returns the alert it raised, for the responder's report. */
+export const onRunEnded = (host: CloudHost, ended: RunEnded): string | null => alertsOf(host).onRunEnded(ended);
+
+export const onAutomationOutcome = (host: CloudHost, outcome: AutomationOutcome): void => alertsOf(host).onOutcome(outcome);
+
+export const addReport = (host: CloudHost, alertId: string, report: ResponderReport | null): void => alertsOf(host).addReport(alertId, report);
+
+/** Give these to `createResponder` for one alert: its records land on the card, pushed once each. */
+export const responderHooks = (host: CloudHost, alertId: string) => ({
+  onRecord: (record: ResponderActionRecord): void => alertsOf(host).record(alertId, record),
+});
+
+export function tickAlerts(host: CloudHost): void {
+  if (host.opts.automations) alertsOf(host).tick();
+}

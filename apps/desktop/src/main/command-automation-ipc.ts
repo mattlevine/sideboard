@@ -35,6 +35,7 @@ import {
   waitingCommandReports,
   type CommandAutomation,
   type CommandAutomationView,
+  withCloudRuns,
   type CommandDraft,
   type CommandProposalView,
   type CommandReport,
@@ -184,6 +185,7 @@ function view(row: CommandAutomation): CommandAutomationView {
     blocked: commandBlocked(row),
     chatGone: commandChatGone(row),
     waiting: { count: waiting.count, latest: waiting.latest ? shortened(waiting.latest, 16 * 1024) : null },
+    runs: withCloudRuns(row.runs, row.id),
   };
 }
 

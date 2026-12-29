@@ -104,8 +104,9 @@ export function CommandAutomationRows({
               {row.runs.map((run, index) => (
                 <li key={`${run.at}-${index}`} className="automation-run">
                   <span className="automation-run-when">{formatNext(run.at)}</span>
+                  {run.cloud && <span className="settings-hint">Cloud</span>}
                   <span className={run.error ? 'automation-run-bad' : 'automation-run-ok'}>
-                    {run.error ? 'Error' : run.threadId === 'needs-you' ? 'In Needs you' : run.threadId ? 'Reported' : 'OK'}
+                    {run.error ? 'Error' : run.threadId === 'needs-you' ? 'In Needs you' : run.threadId || run.alert ? 'Reported' : 'OK'}
                   </span>
                   {run.threadId && run.threadId !== 'needs-you' && (
                     <button

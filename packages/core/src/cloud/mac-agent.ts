@@ -107,7 +107,7 @@ export class MacCloudAgent {
       view: cloudApprovalView({ ownerBound: Boolean(state.ownerBound), execKey: state.execKey ?? null, hasOwnerSecret: Boolean(state.ownerSecret), relayKey: this.relayKey, mismatch: this.mismatch }),
       error: this.error,
       lock: this.lock,
-      ...openCloudCards(c),
+      ...this.cloudRuns.withAlerts(openCloudCards(c)),
       queued: this.mirror.queue.held(), lead: markOnChat(this.mirror.leadViews(), this.mirror.lead.stalled()), askToCopy: this.mirror.ask(), copyingNotice: this.mirror.notice(),
       mcpShare: this.mcp.view(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone

@@ -53,7 +53,7 @@ export function openMcpAsks(client: CloudClient | null): CloudMcpAsk[] {
 }
 
 /** A host notice (docs/cloud-preview.md): the spend or machine-hour budget at 80% or reached, a cap hit, an archive waiting for a device. Information only, nothing to sign. `raised` tells one raise of an id from the next; an older host sends none. */
-export type CloudNotice = { askId: string; title: string; raised?: string };
+export type CloudNotice = { askId: string; title: string; raised?: string; /** An automation alert's words, shown under it. */ text?: string };
 
 /** Open notices of any boot: a budget warning is still true after a restart. A device may hide one it has seen (the desktop keeps that locally). */
 export function openNotices(client: CloudClient | null): CloudNotice[] {

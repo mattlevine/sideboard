@@ -5,6 +5,8 @@ import { automationReplyType, type AutomationTimes } from '../automation/wire.js
 import type { AppMessage } from '../channel.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import type { ResponderSend } from '../automation/responder-request.js';
+import { onAutomationOutcome, tickAlerts, type AlertTimes } from './host-automation-alerts.js';
 import { HostAutomationLead, type AutomationClaimsFile, type AutomationOutcome } from './host-automation-lead.js';
 
 /**
@@ -20,6 +22,9 @@ export type HostAutomations = {
   /** Each firing's end, for history and alerts. */
   ended?: (outcome: AutomationOutcome) => void;
   times?: Partial<AutomationTimes>;
+  alertTimes?: Partial<AlertTimes>;
+  /** Tests stand in a vendor for an approved or undone action. */
+  responderSend?: ResponderSend;
 };
 
 const leads = new WeakMap<CloudHost, HostAutomationLead>();
@@ -38,7 +43,15 @@ export function automationLeadOf(host: CloudHost): HostAutomationLead | null {
         if (!host.store.stopped) writeAtomic(path, `${JSON.stringify(file)}\n`);
       },
       run: (occurrence) => automations.run(occurrence),
-      ...(automations.ended ? { ended: automations.ended } : {}),
+      // The alerts hear every end first; `ended` is whoever started the host.
+      ended: (outcome) => {
+        try {
+          onAutomationOutcome(host, outcome);
+        } catch (err) {
+          host.say(`automation alerts: ${err instanceof Error ? err.name : 'error'}`);
+        }
+        automations.ended?.(outcome);
+      },
       ...(automations.times ? { times: automations.times } : {}),
       now: host.now,
       audit: (event, data) => host.audit(event, data),
@@ -56,6 +69,7 @@ export function welcomeFeatures(host: CloudHost): { features?: string[] } {
 export function tickAutomations(host: CloudHost, elapsed: number): void {
   try {
     automationLeadOf(host)?.tick(elapsed, host.hostState === 'serving', host.relayLive());
+    tickAlerts(host);
   } catch (err) {
     host.say(`automation clock: ${err instanceof Error ? err.message : String(err)}`);
   }
