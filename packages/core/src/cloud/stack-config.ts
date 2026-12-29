@@ -44,10 +44,15 @@ export type StackConfig = {
     maxCreatesPerHour: number;
     /** The monthly dollar budget on Sprites, in cents (pool-cost.ts). */
     maxMonthlyCents: number;
+    /** Cloud automations' own monthly budget, in cents, beside the workspaces' (host/pool-automation.ts). */
+    maxAutomationMonthlyCents: number;
   };
   /** Settings in the file that no longer do anything, for `plan` and `deploy` to say. */
   notices: string[];
 };
+
+/** $20 a month (docs/system/cloud-automations-sandbox.md). */
+const DEFAULT_AUTOMATION_CENTS = 2000;
 
 export const STACK_NAME_RE = /^[a-z][a-z0-9-]{1,20}[a-z0-9]$/;
 
@@ -68,7 +73,7 @@ export function defaultStackConfig(input: { name: string; release: string; org: 
     host: { size: 'xs' },
     workspaces: { provider: input.provider ?? 'sprites', size: 'large', volumeGb: 10, idleStop: '15m', idleMode: 'stop', archiveAfter: '14d' },
     sprites: { org: input.spritesOrg ?? '', maxSprites: 50, spendLimitCents: 2000 },
-    limits: { maxRunning: DEFAULT_MAX_RUNNING, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6, maxMonthlyCents: 3000 },
+    limits: { maxRunning: DEFAULT_MAX_RUNNING, maxMachines: 10, sizes: ['medium', 'large'], maxMachineHours: 300, maxCreatesPerHour: 6, maxMonthlyCents: 3000, maxAutomationMonthlyCents: DEFAULT_AUTOMATION_CENTS },
     notices: [],
   };
 }
@@ -194,6 +199,7 @@ export function parseStackConfig(text: string, opts: StackConfigReadOptions = {}
       maxMachineHours: num(limits, 'max_machine_hours', 300, 1, 5000),
       maxCreatesPerHour: num(limits, 'max_creates_per_hour', 6, 1, 60),
       maxMonthlyCents: num(limits, 'max_monthly_cents', 3000, 100, 10_000_000),
+      maxAutomationMonthlyCents: num(limits, 'max_automation_monthly_cents', DEFAULT_AUTOMATION_CENTS, 100, 10_000_000),
     },
   };
 }
@@ -236,7 +242,7 @@ sizes                = ${list(c.limits.sizes)}
 max_machine_hours    = ${c.limits.maxMachineHours}
 max_creates_per_hour = ${c.limits.maxCreatesPerHour}
 max_monthly_cents    = ${c.limits.maxMonthlyCents}
-`;
+${c.limits.maxAutomationMonthlyCents === DEFAULT_AUTOMATION_CENTS ? '' : `max_automation_monthly_cents = ${c.limits.maxAutomationMonthlyCents}\n`}`;
 }
 
 export function readStackConfig(dir = macCloudDir(), opts: StackConfigReadOptions = {}): StackConfig | null {

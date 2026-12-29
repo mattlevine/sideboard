@@ -2,11 +2,13 @@ import { join } from 'node:path';
 import type { CloudHost } from '../host/cloud-host.js';
 import { WorkspacePoolManager, type PoolConfig, type PoolLimits } from '../host/host-pool.js';
 import type { HostWorkspaces } from '../host/host-workspaces.js';
+import { startAutomations } from '../host/host-automation-run.js';
+import { DEFAULT_AUTOMATION_MONTHLY_CENTS } from '../host/pool-automation.js';
 import { DEFAULT_MAX_RUNNING, MAX_RUNNING_CEILING } from '../pool-limits.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
 import { ChangeWatcher } from './changefeed.js';
 import { applyConnectors, connectorItemId, connectorLaunchEnv, connectorsFor, type ConnectorKind, type ProjectConnector } from './connectors.js';
-import { assertStackName, hostLinkAddress, templateName } from './naming.js';
+import { assertStackName, automationTemplateName, hostLinkAddress, templateName } from './naming.js';
 import { pinHooks } from './pin-hooks.js';
 import type { SpritesApi } from './sprites-api.js';
 import { SpritesHttp } from './sprites-http.js';
@@ -33,8 +35,13 @@ import { SpritesWorkspaceApi } from './sprites-workspaces.js';
  */
 
 export const SPRITES_SECRET_ENV = ['SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN', 'SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN'] as const;
+/** The automations' token, when `deploy` set one up (cloud-automations-sandbox.md). A secret like the three above. */
+export const AUTOMATION_SECRET_ENV = 'SIDEBOARD_CLOUD_SPRITES_AUTOMATION_TOKEN';
 
-export type SpritesEnv = { stack: string; release: string; templateCheckpoint: string; connectors: Record<string, ProjectConnector[]>; projectTemplates: Record<string, { name: string; checkpoint: string }>; config: PoolConfig; limits: PoolLimits };
+export type SpritesEnv = { stack: string; release: string; templateCheckpoint: string; connectors: Record<string, ProjectConnector[]>; projectTemplates: Record<string, { name: string; checkpoint: string }>; config: PoolConfig; limits: PoolLimits; automations?: AutomationsEnv };
+
+/** Cloud automations: their template and their own budget; absent until `deploy` built them. */
+export type AutomationsEnv = { template: string; checkpoint: string; maxMonthlyCents: number; maxSpriteCents?: number };
 
 export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
   if (!raw?.trim()) return null;
@@ -59,8 +66,19 @@ export function parseSpritesEnv(raw: string | undefined): SpritesEnv | null {
   for (const [project, t] of Object.entries((v.projectTemplates ?? {}) as Record<string, { name?: unknown; checkpoint?: unknown }>)) {
     if (typeof t?.name === 'string' && t.name.startsWith(`${templateName(stack, release)}-`) && typeof t.checkpoint === 'string' && t.checkpoint) projectTemplates[project] = { name: t.name, checkpoint: t.checkpoint };
   }
+  const a = (v.automations ?? null) as { template?: unknown; checkpoint?: unknown; maxMonthlyCents?: unknown; maxSpriteCents?: unknown } | null;
+  const automations: AutomationsEnv | null =
+    a && str(a.template) === automationTemplateName(stack, release) && str(a.checkpoint)
+      ? {
+          template: automationTemplateName(stack, release),
+          checkpoint: str(a.checkpoint)!,
+          maxMonthlyCents: int(a.maxMonthlyCents, 100, 10_000_000) ?? DEFAULT_AUTOMATION_MONTHLY_CENTS,
+          ...(int(a.maxSpriteCents, 100, 10_000_000) !== null ? { maxSpriteCents: int(a.maxSpriteCents, 100, 10_000_000)! } : {}),
+        }
+      : null;
   return {
     stack,
+    ...(automations ? { automations } : {}),
     connectors,
     projectTemplates,
     release,
@@ -103,21 +121,23 @@ export function startSpritesPool(
   host: CloudHost,
   workspaces: HostWorkspaces,
   env: SpritesEnv,
-  tokens: { host: string; fork: string; usage?: string },
+  tokens: { host: string; fork: string; usage?: string; automation?: string },
   log: (line: string) => void,
   opts: { api?: (token: string) => SpritesApi; routerPort?: number; routerHost?: string } = {},
 ): SpritesServe {
   const api = opts.api ?? ((t: string) => new SpritesHttp(t));
   const hooks = pinHooks({ machines: host.machines, router: host.router, audit: (event, data) => host.audit(event, data) });
   const hostApi = api(tokens.host);
+  const forkApi = api(tokens.fork);
+  const usageApi = tokens.usage ? api(tokens.usage) : undefined;
   const compute = new SpritesWorkspaceApi({
     stack: env.stack,
     release: env.release,
     templateCheckpoint: env.templateCheckpoint,
     projectTemplates: env.projectTemplates,
     host: hostApi,
-    fork: api(tokens.fork),
-    ...(tokens.usage ? { usage: api(tokens.usage) } : {}),
+    fork: forkApi,
+    ...(usageApi ? { usage: usageApi } : {}),
     meta: new SpritesMetaStore(join(host.store.dir, 'sprites')),
     hooks,
     // Preview (§1, §7): every launch carries raw credentials, so every workspace is tainted.
@@ -132,6 +152,8 @@ export function startSpritesPool(
   host.spritesStack = true;
   const pool = new WorkspacePoolManager(host, workspaces, compute, env.config, env.limits);
   pool.start();
+  // Beside the pool, not in it: its own token, Sprites and budget. Nothing starts unless the host lists the feature.
+  if (env.automations && tokens.automation) startAutomations(host, { stack: env.stack, ...env.automations, api: api(tokens.automation), fork: forkApi, ...(usageApi ? { usage: usageApi } : {}) });
   // The `link` service's endpoint (§21.24): the grant decides who may connect; the per-boot key decides who a peer is.
   void host.router.listen({ port: opts.routerPort ?? ROUTER_PORT, host: opts.routerHost ?? '::', handshakeTimeoutMs: LINK_HANDSHAKE_TIMEOUT_MS }).then(
     ({ port }) => log(`workspace link on :${port} (${hostLinkAddress(env.stack)})`),

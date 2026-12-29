@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASKS_FROM_ROWS, UNSENT_BESIDE_JOURNAL, WORDS_BESIDE_JOURNAL, type AppMessage } from '../channel.js';
+import { toB64url } from '../encoding.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { cardTexts, carriesWords, forgetCardText, sealCard, withCardWords, wordless } from './host-card-text.js';
 import { type JournalEntry, pageItems, type Cursor } from './host-journal.js';
@@ -176,9 +178,20 @@ function saveCards(host: CloudHost, cards: Record<string, CardSpec>): void {
   writeFileSync(cardsPath(host), `${JSON.stringify(cards)}\n`, { mode: 0o600 });
 }
 
+/**
+ * A notice says which raise of its id it is (`fields.raised`). Ids are reused
+ * (`spend-100-<month>`, after a raised budget), and a device dismisses the
+ * raise, not the id. An open card keeps its stamp; a boot re-raises it as kept.
+ */
+function stamped(card: CardSpec, open: CardSpec | undefined): CardSpec {
+  if (card.kind !== 'notice') return card;
+  const raised = open ? open.fields.raised : toB64url(randomBytes(6));
+  return raised === undefined ? card : { ...card, fields: { ...card.fields, raised } };
+}
+
 /** Raise a card for this boot. Its words are sealed first: neither file below holds them. A new one also pushes. */
 export function raiseCard(host: CloudHost, card: CardSpec): void {
-  const kept = sealCard(host, card);
+  const kept = sealCard(host, stamped(card, openCards(host)[card.askId]));
   const cards = openCards(host);
   saveCards(host, { ...cards, [kept.askId]: kept });
   host.journal.append('ask', askBody(host, kept));

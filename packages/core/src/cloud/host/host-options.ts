@@ -1,4 +1,5 @@
 import type { HostFeatures } from '../channel.js';
+import { KNOWN_LOG_KINDS } from '../revocation-log.js';
 import type { CloudHostStore } from './host-store.js';
 
 /** How a cloud host is started (cloud-host.ts). */
@@ -22,6 +23,11 @@ export type CloudHostOptions = {
   journalPageMs?: number;
   /** R6 features; `null` plays a host from before R6 (tests). */
   features?: HostFeatures | null;
+  /**
+   * What this host can run that `features` has no field for, e.g.
+   * `AUTOMATIONS_FEATURE` (cloud/automation/types.ts). Unset: none of it runs.
+   */
+  lists?: readonly string[];
   /** S3: how long an `mcp-write` call waits for a person (default 10 minutes; tests shorten it). */
   mcpAskMs?: number;
   /** F11: how the host continues a workspace it takes over. Without it, the Mac arms nothing. */
@@ -34,3 +40,10 @@ export type CloudHostOptions = {
   /** S4: where GitHub is and how long a merge waits (tests point at a fake). */
   github?: import('../github/proxy.js').GithubProxyOptions;
 };
+
+/**
+ * What a host of this release tells its clients it can do. Cloud automations
+ * are off until this lists `AUTOMATIONS_FEATURE`: the host then runs them, and
+ * `deploy` builds their template (docs/system/cloud-automations-sandbox.md).
+ */
+export const shippedHostFeatures = (): HostFeatures => ({ proto: 1, journal: 2, logKinds: [...KNOWN_LOG_KINDS], connector: true });

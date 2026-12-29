@@ -1,6 +1,6 @@
 # Phone pushes from the cloud host
 
-The cloud host alerts its owner's phone with the Mac off. First cloud slice of F17 (automations in your cloud). Code: `relay/cloud-push.ts`, `cloud/host/host-push.ts`, `apps/mobile/push.ts` and `push-plan.ts`. Rules of the stack: [self-hosted-cloud.md](self-hosted-cloud.md).
+The cloud host alerts its owner's phone with the Mac off. First cloud slice of F17 (automations in your cloud). Code: `relay/cloud-push.ts`, `cloud/host/host-push.ts`, `apps/mobile/push.ts`, `push-plan.ts` and `phone-cloud-alerts.ts`. Rules of the stack: [self-hosted-cloud.md](self-hosted-cloud.md).
 
 ## What is sent
 
@@ -13,7 +13,34 @@ A fixed title (`Sideboard`), one of two fixed sentences, and a random id. No nam
 
 A cloud turn's own question does not push.
 
-With the app open the phone still shows a cloud alert, with sound (`notificationHandler` in `push-plan.ts`). A Mac's chat alert stays hidden. No phone screen lists the host's budget or cap notices yet; that has to land before the iOS build that gets these pushes.
+With the app open the phone still shows a cloud alert, with sound (`notificationHandler` in `push-plan.ts`). A Mac's chat alert stays hidden.
+
+## What the phone shows
+
+The push carries no words, so a tap opens the list and the words come over the sealed session with the host. A cold start lands on **Choose a desktop**, which lists the cloud's cards under the Macs; a chat or history goes back to the list, a cloud chat's sheet closes (what was typed and not sent is there when the chat opens again; a message on its way is kept only if it does not go), and a list already scrolled goes to the top.
+
+Needs you lists the host's notices after everything that needs an answer (`phone-cloud-alerts.ts`): the title, "From your cloud host." (a budget or cap notice also says where the limits are, on the Mac), and **Dismiss**. Dismiss hides one on this phone only; the host keeps the card. An open notice keeps Needs you from reading "Nothing needs you".
+
+Ids are reused: a budget raised and then reached again in the same month is `spend-100-<month>` again. So the host stamps each new raise of a notice in the card's `fields` (`raised`, random), keeps the stamp while the card is open and when a boot raises it again, and the phone dismisses the id with its stamp. A new raise shows even if the app was closed through the resolve and the raise. A host too old to stamp is dismissed by id, and the phone forgets that id only when it sees a list without it. The Mac still dismisses by id alone.
+
+A later alert kind (an automation's alert, an automation that stopped) maps its card to the same `PhoneCloudAlert`:
+
+| Field | What it is |
+|---|---|
+| `id`, `title`, `text` | The card |
+| `items` | Optional: things that were done, one line each, each with its own buttons (an Undo) |
+| `actions` | Optional: the card's own buttons (Approve, Pause) |
+| `dismiss` | Optional: a Dismiss that tells the host, in place of hiding the card on this phone |
+
+Each button has an `id`, a `label` and a `run` that returns `{ ok, message }`; the message shows under that button. No kind has buttons yet. A kind whose card changes under one id (an item undone) also adds what changes to the watcher's key (`McpAskWatcher` in `mcp-asks.ts`), which today sees only new and resolved ids. Its words stay out of the push.
+
+## What has to ship before an alert arrives
+
+No setting or flag holds these alerts off. Each of these does, until it is done:
+
+1. **The relay.** It advertises `cloud-push` to a host only once it runs this code. The code is in `packages/core/src/relay`, so a release that changed neither `site/` nor `apps/relay/` still needs the Fly deploy ([deploy.md](deploy.md)).
+2. **The iOS build.** Only a build with the alert screen sends `cloud_push_register`.
+3. **The cloud host.** 0.1.402 or later sends pushes; the release after it also stamps notices (`sideboard cloud upgrade`).
 
 ## How a phone is bound
 

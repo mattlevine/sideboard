@@ -12,6 +12,7 @@ import { DirectSpawner, inputOf, type AgentProcess, type AgentSpawner, type Agen
 import { WorkspaceHost } from './workspace-host.js';
 import { AGENT_COMMAND, WORKSPACE_PATHS, type WorkspaceBoot } from './wire.js';
 import { githubTls, writeGithubTrust } from './github-ca.js';
+import { vendorTls, writeVendorTrust } from './automation-intercept.js';
 import { SPRITE_CA_ENV } from './sprites-supervisor.js';
 import { BOOT_KEY_PATH, BOOT_TOKEN_PATH, SPRITE_BOOT_DIR } from '../sprites/boot-key.js';
 import { cachedResolve, SPRITE_INTERNAL, startGatewayRoute } from './gateway-route.js';
@@ -140,8 +141,12 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
   };
   const resolvers = (process.env.SIDEBOARD_WS_RESOLVERS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   // S4: written before the proxy listens. On Sprites the platform's CA stays in both files.
-  const github = githubTls();
-  writeGithubTrust(WORKSPACE_PATHS.github, github.ca, process.env.SIDEBOARD_WS_SPRITES === '1' ? { bundle: process.env.SSL_CERT_FILE, extra: process.env.NODE_EXTRA_CA_CERTS } : {});
+  const platform = process.env.SIDEBOARD_WS_SPRITES === '1' ? { bundle: process.env.SSL_CERT_FILE, extra: process.env.NODE_EXTRA_CA_CERTS } : {};
+  // An automation machine has no GitHub: it gets a CA for its vendor hosts only, and no GitHub one.
+  const github = boot.automation ? undefined : githubTls();
+  const vendor = boot.automation ? vendorTls() : undefined;
+  if (github) writeGithubTrust(WORKSPACE_PATHS.github, github.ca, platform);
+  if (vendor) writeVendorTrust({ bundle: WORKSPACE_PATHS.vendorCaBundle, extra: WORKSPACE_PATHS.vendorCaExtra }, vendor.ca, platform);
   const dns = await startStubDns({ host: STUB_V4, port: 53, onQuery: onDns });
   const proxy = await startSniProxy({
     listenHost: SENTINEL_V4,
@@ -150,7 +155,8 @@ export async function startEgressFromEnv(): Promise<{ close(): Promise<void> }> 
     resolve: flyResolver(resolvers.length > 0 ? resolvers : undefined),
     router,
     machineToken: token,
-    github,
+    ...(github ? { github } : {}),
+    ...(vendor ? { vendor } : {}),
     onDecision: onEgress,
   });
   const timer = setInterval(() => void audit.flush(), 2000).unref();
