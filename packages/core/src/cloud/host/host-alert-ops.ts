@@ -21,7 +21,7 @@ import { automationsOf } from './host-automation-run.js';
 import { automationStore } from './host-automation-store.js';
 import { responderControls } from './host-responder.js';
 
-/** Alerts a device is told of; older ones stay on the host. */
+/** The newest alerts a device is told of, and as many again that the Mac has not had. */
 const LISTED = 100;
 const LISTED_RUNS = 200;
 
@@ -31,8 +31,10 @@ function list(host: CloudHost): CloudAlertList {
   const { store } = alertsOf(host);
   const index = store.index();
   const watched = automationStore(host).watched();
+  // What the Mac has not had is listed however old: it asks this before it takes the cloud's state.
+  const owed = new Set(index.alerts.filter((a) => a.kind === 'alert' && (!a.delivered || (a.hasReport && !a.reportDelivered))).slice(-LISTED));
   return {
-    alerts: index.alerts.slice(0, LISTED).map((a) => store.row(a)),
+    alerts: index.alerts.filter((a, i) => i < LISTED || owed.has(a)).map((a) => store.row(a)),
     runs: index.runs.slice(0, LISTED_RUNS),
     paused: watched.filter((w) => w.phonePaused).map((w) => w.grant.id),
     running: watched.filter((w) => !w.paused && !w.phonePaused).map((w) => w.grant.id),

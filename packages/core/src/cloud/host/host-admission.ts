@@ -102,11 +102,12 @@ export function admissionKindOf(type: string): string {
     // C10: the messages waiting for the Mac, and a cloud chat's page (waking nothing).
     case 'mirror-queue':
     case 'workspace-page':
-    // What the host holds of the Mac's automations.
+    // What the host holds of the Mac's automations, and their state going back.
     case 'automation-list':
     // F17: what the host raised about the automations.
     case 'automation-alerts':
     case 'automation-alert':
+    case 'automation-state':
       return 'resume';
     case 'op':
     case 'mirror-part':

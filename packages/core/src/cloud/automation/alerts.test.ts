@@ -124,7 +124,13 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     expect(await registerCloudPush({ openSocket: openWs, relayUrl: stack.relayUrl, deviceId: stack.deviceId, secretKey: phone.device.secretKey, token: TOKEN, on: true, sessionTokens: [stack.phoneSession] })).toBe(true);
 
     const chat: { threadId: string; message: string }[] = [];
-    const env = automationMac(() => mac, { send: async (threadId, message) => void chat.push({ threadId, message }) });
+    /** `down`: the chat takes nothing. */
+    const chatFault = { down: false };
+    const send = async (threadId: string, message: string) => {
+      if (chatFault.down) throw new Error('not now');
+      chat.push({ threadId, message });
+    };
+    const env = automationMac(() => mac, { send });
     closers.push(() => mac.close(), () => phone.close(), () => env.close());
     env.tap(mac);
     await env.automations.pass();
@@ -138,7 +144,7 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     const rows = async (client: CloudClient = phone) => (await listCloudAlerts(client))!;
     /** The Mac looks at its cloud now. */
     const look = () => env.automations.alerts.delivered(env.id);
-    return { expo, mac, phone, env, chat, grant, ran, rows, look, clock, start };
+    return { expo, mac, phone, env, chat, chatFault, grant, ran, rows, look, clock };
   }
 
   it('stores and pushes one alert per run that was not quiet, and sends it to the chat once', async () => {
@@ -186,6 +192,45 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     expect(history).toHaveLength(3);
     expect(history.every((run) => 'cloud' in run && run.cloud)).toBe(true);
     expect(history.filter((run) => 'alert' in run && run.alert)).toHaveLength(2);
+  });
+
+  it('tells the Mac of every alert it has not had, however many came in while it was away', async () => {
+    const { ran, rows, look, env, chat } = await setup();
+    for (let i = 0; i < 105; i++) ran(finding(`FOUND ${i}`));
+    expect((await rows()).alerts.filter((a) => !a.delivered).length).toBeGreaterThanOrEqual(100);
+    // Not "delivered" until the oldest one is in the chat too.
+    for (let i = 0; i < 5 && !(await look()); i++);
+    expect(await look()).toBe(true);
+    expect(chat.map((c) => c.message).join('\n')).toContain('FOUND 0\n');
+    expect((await rows()).alerts.filter((a) => !a.delivered)).toEqual([]);
+    expect(env.automations.alerts.takeNotifications().length).toBeGreaterThan(0);
+  });
+
+  it('writes the cloud’s state to the Mac only once the alert is in the chat', async () => {
+    const { env, ran, chat, chatFault } = await setup();
+    ran(finding('FOUND something'));
+    const store = automationStore(stack.host);
+    const bundle = store.bundle(env.id)!;
+    const state = bundle.files.find((f) => f.role === 'state')!;
+    expect(store.keepRun(bundle, { counted: true, state: [{ ...state, bytes: Buffer.from('{"seen":["cloud"]}\n').toString('base64url') }] })).toBeNull();
+
+    const seen = () => readFileSync(join(env.folder, 'seen.json'), 'utf8');
+    // The Mac comes back: a new session, so it asks the host what it holds.
+    const look = async () => {
+      env.clock.skew += 31_000;
+      env.automations.reset();
+      await env.automations.pass();
+    };
+    chatFault.down = true;
+    await look();
+    expect(seen()).toBe('{"seen":[]}\n');
+
+    chatFault.down = false;
+    await eventually(async () => {
+      await look();
+      return seen() === '{"seen":["cloud"]}\n';
+    }, 10_000, 'the state');
+    expect(chat).toHaveLength(1);
   });
 
   it('keeps an alert whose chat is gone in Needs you, and starts no turn', async () => {

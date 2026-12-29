@@ -6,6 +6,7 @@
 import type { CloudRunsView } from '../../ipc/cloud-automation-types.js';
 import { isCommandRunning } from '../../orchestrator/command-runner.js';
 import { macCloudAlerts, type MacAlertsDeps } from './mac-alerts.js';
+import { cloudStateHooks, setCloudStateHooks, type CloudStateHooks } from '../../orchestrator/command-state.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
 import { appDataDir } from '../../store/paths.js';
 import { cloudRunsRecord, putCloudRunsRecord, readCloudRuns } from '../../store/schedule-cloud.js';
@@ -41,10 +42,21 @@ const BLANK: CloudRunsDraft = {
 };
 
 export function macCloudRuns(deps: MacAutomationsDeps) {
-  const sync = new MacAutomationSync({ running: isCommandRunning, ...deps });
   const alerts = macCloudAlerts(deps);
+  // The cloud's state is written here only once its alerts are in the chat or Needs you.
+  const sync = new MacAutomationSync({ running: isCommandRunning, alertsDelivered: (id) => alerts.delivered(id), ...deps });
   const now = () => deps.now?.() ?? Date.now();
   let timer: ReturnType<typeof setInterval> | null = null;
+
+  /** What the command runner asks around each run. */
+  const hooks: CloudStateHooks = {
+    beforeRun: (id) => {
+      const record = cloudRunsRecord(id);
+      return record?.approval && !record.removed ? sync.beforeRun(id) : Promise.resolve();
+    },
+    counted: (id) => sync.state.counted(id),
+  };
+  setCloudStateHooks(hooks);
 
   const hostKey = (): string | null => {
     const client: CloudClient | null = deps.client();
@@ -68,6 +80,7 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     timer.unref?.();
   };
   const pass = (): Promise<void> => {
+    setCloudStateHooks(hooks);
     watch();
     return both();
   };
@@ -100,7 +113,14 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
       return true;
     });
 
+  /** The view, saying too when the cloud's state was left where it is. */
   function view(id: string): CloudRunsView | null {
+    const shown = runsView(id);
+    const note = shown && shown.state !== 'off' ? sync.state.note(id) : null;
+    return note ? { ...shown!, status: `${shown!.status.replace(/\.?$/, '.')} ${note}` } : shown;
+  }
+
+  function runsView(id: string): CloudRunsView | null {
     if (!available()) return null;
     const row = getCommandAutomation(id);
     if (!row || row.id !== id) return null;
@@ -153,6 +173,7 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     stop: (): void => {
       if (timer) clearInterval(timer);
       timer = null;
+      if (cloudStateHooks() === hooks) setCloudStateHooks(null);
     },
     /** Locked, or the host was removed. */
     hostGone: () => sync.hostGone(),
