@@ -55,7 +55,7 @@ export type HostOpContext = {
   /** S3b: Settings → Cloud → Assistants (connector.ts). */
   readonly connector?: { view(): import('./connector.js').AssistantsView };
   /** How the host was started: what it can do beyond the handshake's features. */
-  readonly opts?: { automations?: boolean };
+  readonly opts?: { lists?: readonly string[] };
   /** S4: the person's GitHub App, without its key. */
   readonly github?: { view(): import('../github/app.js').GithubView; check(asked: unknown[]): Promise<import('../github/app.js').GithubView> };
 };
@@ -75,7 +75,7 @@ function statusOf(ctx: HostOpContext): Record<string, unknown> {
     ledgerDiverged: ctx.ledgerDiverged,
     ownerConflict: ctx.state.ownerConflict,
     // In `status`, not the signed `ready`: an older client hashes only the features it knows.
-    ...(!ctx.locked && ctx.opts?.automations ? { features: [AUTOMATIONS_FEATURE] } : {}),
+    ...(!ctx.locked && ctx.opts?.lists?.includes(AUTOMATIONS_FEATURE) ? { features: [AUTOMATIONS_FEATURE] } : {}),
     // S3: the broker's policy and the tools each server last listed; names only.
     ...(!ctx.locked && ctx.mcpBroker ? { mcp: ctx.mcpBroker.policyView(), mcpNeedsSignIn: ctx.mcpBroker.needsSignIn() } : {}),
     // S3b: Assistants on or off, the projects a consent proposes, and the grants (names and hosts, never tokens).

@@ -1,0 +1,198 @@
+/**
+ * The checks a responder config passes before anything in it is used
+ * (docs/system/cloud-automations-actions.md). One bad part refuses the whole
+ * config: a typo must not quietly drop a rail.
+ */
+import { localMcpUrlReason } from '../mcp-address.js';
+import type { ResponderAction, ResponderConfig, ResponderLookup, ResponderRequest } from './responder-types.js';
+import { addressRange, valueTypeReason } from './responder-values.js';
+
+/**
+ * A read made just before an undo, for an API whose action response does not
+ * name what it created. The one element of `list` matching `where` is what
+ * `{result.*}` in the undo then reads.
+ */
+export interface ResponderUndoFind {
+  request: ResponderRequest;
+  /** Dot path of an array in the response. */
+  list: string;
+  where: Record<string, string>;
+}
+
+export type ResponderHostAction = ResponderAction & { undoFind?: ResponderUndoFind };
+export type ResponderHostConfig = Omit<ResponderConfig, 'actions'> & { actions: ResponderHostAction[] };
+
+/**
+ * The slots a request may hold. `{value}` is the model's, checked; `{key}` is
+ * the responder's key, in headers only; `{record}` is the host's id of the
+ * action; `{result.<field>}` is read from a response.
+ */
+export const SLOT = /\{(value|key|record|result\.[A-Za-z0-9_.]+)\}/g;
+
+type Slot = 'value' | 'record' | 'result';
+
+const METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
+const NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const KEY_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+const HEADER = /^[!#$%&'*+.^_`|~A-Za-z0-9-]+$/;
+/** Headers that change where a request goes or how it is framed. */
+const HOST_HEADERS = /^(host|content-length|transfer-encoding|connection|upgrade|te|trailer|proxy-.*|x-forwarded-.*|x-http-method-override)$/i;
+
+export class ResponderConfigError extends Error {
+  constructor(message: string) {
+    super(`Responder config refused: ${message}.`);
+    this.name = 'ResponderConfigError';
+  }
+}
+
+function need(ok: unknown, what: string): asserts ok {
+  if (!ok) throw new ResponderConfigError(what);
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const count = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10_000;
+
+function object(raw: unknown, keys: string[], at: string): Record<string, unknown> {
+  need(isRecord(raw), `${at} is not an object`);
+  for (const key of Object.keys(raw)) need(keys.includes(key), `${at} has an unknown field \`${key}\``);
+  return raw;
+}
+
+function strings(raw: unknown, at: string): string[] {
+  need(Array.isArray(raw) && raw.every((s) => typeof s === 'string' && s), `${at} is not a list of strings`);
+  return raw as string[];
+}
+
+/** The slots in a text, each one allowed here. */
+function slots(text: string, allowed: readonly Slot[], at: string): Slot[] {
+  return [...text.matchAll(SLOT)].map(([whole, name]) => {
+    const slot = name!.split('.')[0] as Slot;
+    need(allowed.includes(slot), `${at} may not hold ${whole}`);
+    return slot;
+  });
+}
+
+function urlSlots(url: unknown, allowed: readonly Slot[], at: string): Slot[] {
+  need(typeof url === 'string' && url.length <= 2000, `${at} has no url`);
+  // No brace may sit in the scheme, host or port, and nothing may be read as another separator.
+  need(/^https:\/\/[^/?#{}\\@\s]+([/?][^#\\\s]*)?$/.test(url), `${at} url is not a plain https URL with its host written out`);
+  const bare = url.replace(SLOT, 'x');
+  need(!/[{}]/.test(bare), `${at} url has an unknown slot`);
+  const why = localMcpUrlReason(bare);
+  need(!why, `${at} url is ${why}`);
+  const query = url.includes('?') ? url.slice(url.indexOf('?') + 1) : '';
+  for (const pair of query.split('&')) need(!/[{}]/.test(pair.split('=')[0]!), `${at} url has a slot in a query name`);
+  return slots(url, allowed, `${at} url`);
+}
+
+/** A body with slots is JSON, and a slot only ever sits inside one of its strings. */
+function bodySlots(body: unknown, allowed: readonly Slot[], at: string): Slot[] {
+  need(body === null || (typeof body === 'string' && body.length <= 20_000), `${at} body is not text or null`);
+  // Not `SLOT.test`: a global regex remembers where it was.
+  if (body === null || !new RegExp(SLOT.source).test(body)) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    throw new ResponderConfigError(`${at} body has a slot and is not JSON`);
+  }
+  const found: Slot[] = [];
+  const walk = (node: unknown): void => {
+    if (typeof node === 'string') {
+      found.push(...slots(node, allowed, `${at} body`));
+      // Inside SQL or a sentence the model's value is a quoted literal, never a bare word.
+      if (/\s/.test(node)) {
+        const unquoted = node.replace(/'\{(value|result\.[A-Za-z0-9_.]+)\}'/g, '');
+        need(!/\{(value|result\.[A-Za-z0-9_.]+)\}/.test(unquoted), `${at} body must write the slot as '{value}' inside a longer string`);
+      }
+    } else if (Array.isArray(node)) node.forEach(walk);
+    else if (isRecord(node)) {
+      for (const [key, value] of Object.entries(node)) {
+        need(!new RegExp(SLOT.source).test(key), `${at} body has a slot in a field name`);
+        walk(value);
+      }
+    }
+  };
+  walk(parsed);
+  return found;
+}
+
+/** A request's shape, and every slot it holds. */
+function request(raw: unknown, methods: readonly string[], allowed: readonly Slot[], at: string): Slot[] {
+  const r = object(raw, ['method', 'url', 'headers', 'body'], at);
+  need(typeof r.method === 'string' && methods.includes(r.method), `${at} method is not one of ${methods.join(', ')}`);
+  need(isRecord(r.headers), `${at} has no headers`);
+  const names = new Set<string>();
+  let keyed = false;
+  for (const [name, value] of Object.entries(r.headers)) {
+    need(HEADER.test(name) && !HOST_HEADERS.test(name) && !names.has(name.toLowerCase()), `${at} header \`${name}\` is not allowed`);
+    names.add(name.toLowerCase());
+    need(typeof value === 'string' && /^[\x20-\x7e]*$/.test(value), `${at} header \`${name}\` is not one line of plain text`);
+    const rest = value.split('{key}').join('');
+    need(!new RegExp(SLOT.source).test(rest), `${at} header \`${name}\` may hold only {key}`);
+    keyed ||= rest !== value;
+  }
+  need(keyed, `${at} sends no {key} in a header`);
+  return [...urlSlots(r.url, allowed, at), ...bodySlots(r.body, allowed, at)];
+}
+
+function described(t: Record<string, unknown>, at: string): void {
+  need(typeof t.name === 'string' && NAME.test(t.name), `${at} has no plain name`);
+  need(typeof t.description === 'string' && t.description.length <= 1000, `${at} has no description`);
+  need(t.value === 'address' || t.value === 'account' || t.value === 'key', `${at} value type is unknown`);
+  need(typeof t.keyName === 'string' && KEY_NAME.test(t.keyName), `${at} names no key`);
+  need(count(t.maxPerAlert), `${at} maxPerAlert is not a whole number`);
+}
+
+function lookup(raw: unknown): ResponderLookup {
+  const l = object(raw, ['name', 'description', 'value', 'run', 'keyName', 'maxPerAlert'], 'a lookup');
+  const at = `lookup ${String(l.name)}`;
+  described(l, at);
+  need(request(l.run, ['GET', 'POST'], ['value'], at).includes('value'), `${at} does not use {value}`);
+  return l as unknown as ResponderLookup;
+}
+
+export function parseResponderAction(raw: unknown): ResponderHostAction {
+  const a = object(raw, ['name', 'description', 'value', 'run', 'undo', 'undoFind', 'keyName', 'maxPerAlert', 'maxPerDay'], 'an action');
+  const at = `action ${String(a.name)}`;
+  described(a, at);
+  need(count(a.maxPerDay), `${at} maxPerDay is not a whole number`);
+  // An action disables; it never deletes. Undoing one may (removing a block).
+  need(request(a.run, METHODS.filter((m) => m !== 'DELETE'), ['value', 'record'], at).includes('value'), `${at} does not use {value}`);
+  need(a.undo === null || isRecord(a.undo), `${at} says neither how to undo it nor null`);
+  if (a.undo !== null) {
+    need(request(a.undo, METHODS, ['value', 'record', 'result'], `${at} undo`).some((s) => s !== 'record'), `${at} undo names nothing`);
+  }
+  if (a.undoFind !== undefined) {
+    need(a.undo !== null, `${at} has undoFind and no undo`);
+    const find = object(a.undoFind, ['request', 'list', 'where'], `${at} undoFind`);
+    request(find.request, ['GET'], ['value', 'record'], `${at} undoFind`);
+    need(typeof find.list === 'string' && /^[A-Za-z0-9_.]+$/.test(find.list), `${at} undoFind has no list`);
+    need(isRecord(find.where) && Object.keys(find.where).length > 0, `${at} undoFind matches nothing`);
+    for (const value of Object.values(find.where)) {
+      need(typeof value === 'string', `${at} undoFind where is not text`);
+      slots(value, ['value', 'record'], `${at} undoFind where`);
+    }
+  }
+  return a as unknown as ResponderHostAction;
+}
+
+/** The config as given, or a `ResponderConfigError`. */
+export function parseResponderConfig(raw: unknown): ResponderHostConfig {
+  const c = object(raw, ['model', 'actions', 'lookups', 'protected', 'maxCallsPerDay', 'mode'], 'the config');
+  need(typeof c.model === 'string' && c.model, 'it names no model');
+  need(c.mode === 'act' || c.mode === 'ask', 'mode is not `act` or `ask`');
+  need(count(c.maxCallsPerDay), 'maxCallsPerDay is not a whole number');
+  need(Array.isArray(c.actions) && c.actions.length <= 20, 'actions is not a short list');
+  need(Array.isArray(c.lookups) && c.lookups.length <= 20, 'lookups is not a short list');
+  const protect = object(c.protected, ['addresses', 'accounts', 'keys'], 'protected');
+  for (const entry of strings(protect.addresses, 'protected.addresses')) need(addressRange(entry), `protected address \`${entry}\` is not an address or range`);
+  // An entry no value could be (an email, `{uuid}`, a trailing space) would protect nothing.
+  for (const type of ['account', 'key'] as const) {
+    for (const entry of strings(protect[`${type}s`], `protected.${type}s`)) need(!valueTypeReason(type, entry), `protected ${type} \`${entry}\` is not a ${type} id`);
+  }
+  for (const list of [c.actions.map(parseResponderAction), c.lookups.map(lookup)]) {
+    need(new Set(list.map((t) => t.name)).size === list.length, 'two tools share a name');
+  }
+  return c as unknown as ResponderHostConfig;
+}

@@ -20,13 +20,13 @@ export type CloudHostOptions = {
   exit?: (code: number) => void;
   /** Spacing of catch-up pages per session (§18.6: 4 per second). */
   journalPageMs?: number;
-  /**
-   * The host takes and holds automations, and says so in `status`. No shipped
-   * host sets it until cloud runs are complete (docs/system/cloud-automations-grant.md).
-   */
-  automations?: boolean;
   /** R6 features; `null` plays a host from before R6 (tests). */
   features?: HostFeatures | null;
+  /**
+   * What this host can run that `features` has no field for, e.g.
+   * `AUTOMATIONS_FEATURE` (cloud/automation/types.ts). Unset: none of it runs.
+   */
+  lists?: readonly string[];
   /** S3: how long an `mcp-write` call waits for a person (default 10 minutes; tests shorten it). */
   mcpAskMs?: number;
   /** F11: how the host continues a workspace it takes over. Without it, the Mac arms nothing. */

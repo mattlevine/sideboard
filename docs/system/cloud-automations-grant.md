@@ -2,7 +2,7 @@
 
 A [command automation](safety.md#command-automations-only-the-person-says-what-runs) can also run on the person's own cloud host. This part is the approval, the upload and the host's copy. **The host runs nothing yet.**
 
-**Nothing shows until the host says it can.** The host lists `automations` in `features` of its `status` reply, and only with `CloudHostOptions.automations`, which no shipped host sets. Without it the Mac sends nothing and there is no **Cloud runs** section. The list is in `status`, not in the signed handshake features, because an older client checks that signature over the fields it knows.
+**Nothing shows until the host says it can.** The host lists `automations` in `features` of its `status` reply, and only when `CloudHostOptions.lists` names it, which no shipped host's does. Without it the Mac sends nothing and there is no **Cloud runs** section. The list is in `status`, not in the signed handshake features, because an older client checks that signature over the fields it knows.
 
 ## What the person approves
 

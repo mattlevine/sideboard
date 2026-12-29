@@ -1,9 +1,10 @@
 /**
  * The automation messages on the cloud host
  * (docs/system/cloud-automations-grant.md). Only the owner Mac sends them, and
- * only a host started with automations on answers: no host is yet.
+ * only a host that lists `automations` (`CloudHostOptions.lists`) answers: no host does yet.
  */
 import type { AppMessage } from '../channel.js';
+import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import type { AutomationCommand } from '../automation/upload-wire.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
@@ -19,7 +20,7 @@ export function handleAutomationOp(host: CloudHost, channel: string, row: HostSe
     pendings.delete(row);
     host.reply(channel, { type: 'error', op: message.type, message: reason });
   };
-  if (!host.opts.automations) return fail('unknown operation');
+  if (!host.opts.lists?.includes(AUTOMATIONS_FEATURE)) return fail('unknown operation');
   if (row.client !== host.state.owner) {
     host.audit('op-refused', { op: message.type, client: row.client, reason: 'only the owner Mac sends automations' });
     return fail('only the owner Mac sends automations');

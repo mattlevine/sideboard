@@ -98,7 +98,11 @@ export function vaultKeyId(key: Buffer): string {
   return createHash('sha256').update('sideboard-cloud/v1/vault-key-id\0').update(key).digest('hex').slice(0, 16);
 }
 
-const SEALED_FILES = ['identity.key', 'relay.key', 'relay-pending.key', 'vault.json', 'mirror.key', 'automation.key'] as const;
+/** The responder's own keys and its action log (host-responder-store.ts). Not vault items: no launch can hold them. */
+export const RESPONDER_KEYS_FILE = 'responder-keys.json';
+export const RESPONDER_LOG_FILE = 'responder-log.json';
+
+const SEALED_FILES = ['identity.key', 'relay.key', 'relay-pending.key', 'vault.json', 'mirror.key', 'automation.key', RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE] as const;
 
 export class CloudHostStore {
   private vaultKey: Buffer;
@@ -365,6 +369,18 @@ export class CloudHostStore {
     return key;
   }
 
+  /** A file sealed under the vault key, or null. One that does not open throws. */
+  readSealed<T>(name: typeof RESPONDER_KEYS_FILE | typeof RESPONDER_LOG_FILE): T | null {
+    const file = this.path(name);
+    return existsSync(file) ? openJsonWithKey<T>(readFileSync(file, 'utf8'), this.vaultKey) : null;
+  }
+
+  /** Throws when nothing would be written: a caller that must record before it acts then does not act. */
+  writeSealed(name: typeof RESPONDER_KEYS_FILE | typeof RESPONDER_LOG_FILE, value: unknown): void {
+    if (this.closed || this.locked()) throw new Error('this cloud host is stopped or locked; nothing is written');
+    this.put(this.path(name), sealJsonWithKey(value, this.vaultKey));
+  }
+
   /** A stopped host writes nothing (`close`). */
   get stopped(): boolean {
     return this.closed;
@@ -373,7 +389,7 @@ export class CloudHostStore {
   /** Lock my cloud: the vault, every credential this host holds, and its copies of the Mac's chats and automations are deleted. */
   wipeSecrets(): void {
     if (!this.closed) {
-      for (const name of ['vault.json', 'relay.key', 'relay-pending.key', 'mirror.key', 'automation.key', 'lead.json']) rmSync(this.path(name), { force: true });
+      for (const name of ['vault.json', 'relay.key', 'relay-pending.key', 'mirror.key', 'automation.key', 'lead.json', RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE]) rmSync(this.path(name), { force: true });
       for (const dir of ['mirror', 'automations']) rmSync(this.path(dir), { recursive: true, force: true });
       this.vaultChanged();
     }
