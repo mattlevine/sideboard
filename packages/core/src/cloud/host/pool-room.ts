@@ -8,8 +8,9 @@ import type { WorkspaceRow } from './machine-registry.js';
  * Whether the pool has room for one more (docs/system/self-hosted-cloud.md §12):
  * what an admission checks before it reserves, asked without reserving by a
  * takeover before the Mac is told the cloud could continue (§25.3, F11).
- * `ahead`: others that will want the room first. `cap`: null when the refusal
- * is not one of the person's limits.
+ * `ahead`: others that will want the room first; `adds`: those of them that need
+ * a new cloud workspace, or another machine. `cap`: null when the refusal is not
+ * one of the person's limits.
  */
 
 export type Refusal = { cap: string | null; data: Record<string, string | number | boolean | null>; title: string };
@@ -31,7 +32,15 @@ function full(pool: WorkspacePoolManager, key: string | null, ahead: number): Re
   const running = pool.runningIds();
   if (key !== null && running.has(key)) return null;
   const max = pool.limits.maxRunning;
-  return running.size + ahead >= max ? cap('max_running', `${max} cloud workspaces are already running`, { running: running.size, max }) : null;
+  if (running.size + ahead < max) return null;
+  return cap('max_running', ahead ? queueTitle(running.size, ahead) : `${max} cloud workspaces are already running`, { running: running.size, max });
+}
+
+/** Those running and those waiting are said apart: the sum is not a count of what runs. */
+function queueTitle(running: number, ahead: number): string {
+  const count = (n: number) => `${n} cloud workspace${n === 1 ? '' : 's'}`;
+  if (!running) return `${count(ahead)} ${ahead === 1 ? 'is' : 'are'} ahead in line`;
+  return `${count(running)} ${running === 1 ? 'is' : 'are'} running and ${ahead} more ${ahead === 1 ? 'is' : 'are'} ahead in line`;
 }
 
 /** Starting a machine that exists. */
@@ -45,16 +54,16 @@ export function startRefusal(pool: WorkspacePoolManager, machineId: string, ahea
 }
 
 /** Creating one. `spare`: workspaces that do not count, because they make way (or are the one being made). */
-export function createRefusal(pool: WorkspacePoolManager, size: string, key: string | null, spare: (row: WorkspaceRow) => boolean, ahead = 0): Refusal | null {
+export function createRefusal(pool: WorkspacePoolManager, size: string, key: string | null, spare: (row: WorkspaceRow) => boolean, ahead = 0, adds = { creates: ahead, machines: ahead }): Refusal | null {
   const wait = held(pool);
   if (wait) return wait;
   if (!pool.limits.sizes.includes(size) || !isWorkspaceSize(size)) return cap('sizes', `Size ${size} is not allowed (performance and GPU sizes never are)`, { size: size.slice(0, 40) });
   const { maxMachines, maxCreatesPerHour } = pool.limits;
   const live = pool.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed' && !spare(r)).length;
-  if (live + ahead >= maxMachines) return cap('max_machines', `${maxMachines} cloud workspaces exist already`, { machines: live, max: maxMachines });
+  if (live + adds.machines >= maxMachines) return cap('max_machines', `${maxMachines} cloud workspaces exist already`, { machines: live, max: maxMachines });
   const hourAgo = pool.now() - HOUR;
   const recent = ledgerFind(pool.host.ledger, 'machine').filter((e) => e.data.op === 'create' && e.time > hourAgo).length;
-  if (recent + ahead >= maxCreatesPerHour) return cap('max_creates_per_hour', `${maxCreatesPerHour} cloud workspaces were created in the last hour`, { creates: recent, max: maxCreatesPerHour });
+  if (recent + adds.creates >= maxCreatesPerHour) return cap('max_creates_per_hour', `${maxCreatesPerHour} cloud workspaces were created in the last hour`, { creates: recent, max: maxCreatesPerHour });
   if (overBudget(pool)) return cap('max_machine_hours', 'Monthly machine-hour budget reached');
   return full(pool, key, ahead);
 }

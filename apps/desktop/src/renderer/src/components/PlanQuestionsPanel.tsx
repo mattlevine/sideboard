@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   extractPendingPlanQuestions,
   formatPlanQuestionAnswers,
@@ -13,6 +13,8 @@ interface Props {
   busy?: boolean;
   onSubmit: (message: string) => void;
   onDismiss: () => void;
+  /** What the composer's input row shows that the panel, which replaces it, must too. */
+  corner?: ReactNode;
 }
 
 type DraftAnswer = {
@@ -38,6 +40,7 @@ export function PlanQuestionsPanel({
   busy = false,
   onSubmit,
   onDismiss,
+  corner,
 }: Props) {
   const questions = pending.questions;
   const [page, setPage] = useState(0);
@@ -295,19 +298,22 @@ export function PlanQuestionsPanel({
         ) : (
           <span />
         )}
-        <button
-          type="button"
-          className="plan-questions-send"
-          disabled={!allAnswered || busy}
-          title={
-            allAnswered
-              ? 'Send answers'
-              : 'Answer every question to continue'
-          }
-          onClick={submit}
-        >
-          ↑
-        </button>
+        <div className="plan-questions-actions">
+          {corner}
+          <button
+            type="button"
+            className="plan-questions-send"
+            disabled={!allAnswered || busy}
+            title={
+              allAnswered
+                ? 'Send answers'
+                : 'Answer every question to continue'
+            }
+            onClick={submit}
+          >
+            ↑
+          </button>
+        </div>
       </div>
     </div>
   );

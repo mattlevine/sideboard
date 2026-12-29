@@ -188,3 +188,150 @@ describe('F11: the cloud host’s side of who leads', () => {
     expect(lead.hear(beat(4))![0]).not.toHaveProperty('why');
   });
 });
+
+const FULL = '3 cloud workspaces are already running';
+const THIRD = 'c'.repeat(32);
+
+/** Several workspaces and a pool of `slots`, counted the way `pool-room.ts` counts: running, and those ahead. */
+function pool(slots: number) {
+  let saved: LeadFile | null = null;
+  const state = { running: 0, budget: null as string | null, asks: {} as Record<string, string[]>, creates: 0, maxCreates: Infinity };
+  const taken: string[] = [];
+  const room = (_id: string, _running: string[], ahead: number) => state.running + ahead >= slots;
+  // Asked before room, as there: the hourly create limit counts those ahead that need a new workspace.
+  const other = (ahead: number) => state.budget ?? (state.creates + ahead >= state.maxCreates ? 'created too many this hour' : null);
+  const make = () =>
+    new HostLead({
+      load: () => (saved ? structuredClone(saved) : null),
+      save: (file) => void (saved = structuredClone(file)),
+      takeover: {
+        blocker: (id, running, ahead, adds) => (running.length ? (other(adds?.creates ?? ahead) ?? (room(id, running, ahead) ? FULL : null)) : state.budget),
+        onlyRoom: (id, running, ahead, adds) => !other(adds?.creates ?? ahead) && room(id, running, ahead),
+        // Never settles: the slot it takes is the pool's from here on.
+        take: (id) => (taken.push(id), new Promise<void>(() => {})),
+        asks: { chats: (id) => state.asks[id] ?? [], claim: () => {}, release: () => {}, claimed: () => [], deliver: async () => true },
+      },
+      times: LEAD_TIMES,
+      now: () => 42,
+      audit: () => {},
+    });
+  let lead = make();
+  let seq = 0;
+  /** A beat: each workspace with its running chats, fenced from the second time a Mac hears it may. */
+  const beat = (workspaces: Record<string, { running?: string[]; armed?: number; ready?: true }>) =>
+    lead.hear({ type: 'lead-beat', boot: 'b', seq: ++seq, workspaces: Object.entries(workspaces).map(([id, w]) => ({ id, running: w.running ?? ['c1'], ...(w.armed ? { armed: w.armed } : {}), ...(w.ready ? { ready: true as const } : {}) })) })!;
+  return { state, taken, beat, tick: (ms: number) => lead.tick(ms, true), restart: () => (lead = make()), queued: (id: string) => lead.queued(id) };
+}
+
+describe('F11: a workspace the pool has no room for', () => {
+  it('is queued, and taken when a slot frees', () => {
+    const t = pool(3);
+    t.state.running = 3;
+    // Not armable yet, and the Mac may fence it all the same.
+    expect(t.beat({ [WS]: {} })).toEqual([{ id: WS, epoch: 1, leader: 'mac', armable: false, queued: true, why: FULL }]);
+    t.beat({ [WS]: { armed: 1 } });
+    expect(t.queued(WS)).toBe(true);
+    t.tick(60 * MIN);
+    expect(t.taken).toEqual([]);
+    t.state.running = 2;
+    t.tick(1000);
+    expect(t.taken).toEqual([WS]);
+    expect(t.queued(WS)).toBe(false);
+  });
+
+  it('is not queued when something else is in the way too', () => {
+    const t = pool(3);
+    t.state.running = 3;
+    t.state.budget = 'Monthly machine-hour budget reached';
+    const [row] = t.beat({ [WS]: { armed: 1 } });
+    expect(row).toEqual({ id: WS, epoch: 1, leader: 'mac', armable: false, why: 'Monthly machine-hour budget reached' });
+    t.state.running = 0;
+    t.tick(60 * MIN);
+    expect(t.taken).toEqual([]);
+  });
+
+  it('does not take a queued one while the budget is reached', () => {
+    const t = pool(1);
+    t.state.running = 1;
+    t.beat({ [WS]: { armed: 1 } });
+    t.state.running = 0;
+    t.state.budget = 'Monthly machine-hour budget reached';
+    t.tick(60 * MIN);
+    expect(t.taken).toEqual([]);
+    t.state.budget = null;
+    t.tick(1000);
+    expect(t.taken).toEqual([WS]);
+  });
+
+  it('takes them first come first served, one for each slot that frees, also after a restart', () => {
+    const t = pool(2);
+    t.state.running = 2;
+    // Heard of in this order; the later beats list them the other way round.
+    t.beat({ [OTHER]: {} });
+    t.beat({ [OTHER]: { armed: 1 }, [WS]: {} });
+    t.beat({ [WS]: { armed: 1 }, [OTHER]: { armed: 1 } });
+    t.restart();
+    t.tick(5 * MIN);
+    expect(t.taken).toEqual([]);
+    t.state.running = 1;
+    t.tick(1000);
+    t.tick(1000);
+    expect(t.taken).toEqual([OTHER]);
+    t.state.running = 0;
+    t.tick(1000);
+    expect(t.taken).toEqual([OTHER, WS]);
+  });
+
+  it('counts only those ahead of it, so one free slot covers the first and queues the rest', () => {
+    const t = pool(2);
+    t.state.running = 1;
+    t.beat({ [WS]: {}, [OTHER]: {}, [THIRD]: {} });
+    const rows = t.beat({ [WS]: { armed: 1 }, [OTHER]: { armed: 1 }, [THIRD]: { armed: 1 } });
+    expect(rows.map((r) => [r.armable, r.queued ?? false])).toEqual([[true, false], [false, true], [false, true]]);
+    t.tick(5 * MIN);
+    expect(t.taken).toEqual([WS]);
+  });
+
+  it('arms on what the whole heartbeat says, so the answer and what is kept agree', () => {
+    const t = pool(1);
+    t.state.running = 1;
+    t.state.creates = 5;
+    t.state.maxCreates = 6;
+    t.beat({ [OTHER]: {}, [WS]: {} });
+    // Behind one that needs a new workspace, the create limit is in the way too.
+    expect(t.beat({ [OTHER]: { armed: 1 }, [WS]: { armed: 1 } })[1]).not.toHaveProperty('queued');
+    // The earlier turn ended, said after the later one in the same beat.
+    const [row] = t.beat({ [WS]: { armed: 1 }, [OTHER]: { running: [], armed: 1 } });
+    expect(row).toMatchObject({ id: WS, queued: true });
+    t.state.running = 0;
+    t.tick(5 * MIN);
+    expect(t.taken).toEqual([WS]);
+  });
+
+  it('goes to the back of the line once its turn ends', () => {
+    const t = pool(1);
+    t.state.running = 1;
+    t.beat({ [WS]: { armed: 1 }, [OTHER]: { armed: 1 } });
+    t.beat({ [WS]: { running: [], armed: 1 }, [OTHER]: { armed: 1 } });
+    t.beat({ [WS]: { armed: 1 }, [OTHER]: { armed: 1 } });
+    t.state.running = 0;
+    t.tick(5 * MIN);
+    expect(t.taken).toEqual([OTHER]);
+  });
+
+  it('starts cut-off turns before messages to idle chats, and no more of those than there is room for', () => {
+    const t = pool(1);
+    t.state.running = 1;
+    t.state.asks = { [OTHER]: ['c2'], [THIRD]: ['c3'] };
+    t.beat({ [OTHER]: { running: [], armed: 1, ready: true }, [THIRD]: { running: [], armed: 1, ready: true }, [WS]: { armed: 1 } });
+    t.state.running = 0;
+    t.tick(5 * MIN);
+    expect(t.taken).toEqual([WS]);
+    const idle = pool(1);
+    idle.state.asks = { [OTHER]: ['c2'], [THIRD]: ['c3'] };
+    idle.beat({ [OTHER]: { running: [], armed: 1, ready: true }, [THIRD]: { running: [], armed: 1, ready: true } });
+    idle.tick(5 * MIN);
+    idle.tick(1000);
+    expect(idle.taken).toEqual([OTHER]);
+  });
+});

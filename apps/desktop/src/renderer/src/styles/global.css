@@ -7450,6 +7450,47 @@ button.chat-earlier-toggle:hover {
   flex: 1 1 24em;
 }
 
+.cloud-lead-icon {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  padding: 3px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+.cloud-lead-icon:hover,
+.cloud-lead-icon:focus-visible {
+  color: var(--text);
+}
+
+.cloud-lead-tip {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: -4px;
+  width: max-content;
+  max-width: min(300px, 60vw);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  z-index: 20;
+  box-shadow: var(--shadow-sm);
+}
+
+.cloud-lead-icon:hover .cloud-lead-tip,
+.cloud-lead-icon:focus-visible .cloud-lead-tip {
+  display: block;
+}
+
 .plan-ready-bar {
   display: flex;
   align-items: center;
@@ -7700,6 +7741,12 @@ button.chat-earlier-toggle:hover {
   justify-content: space-between;
   gap: 8px;
   padding-top: 2px;
+}
+
+.plan-questions-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .plan-questions-pager {

@@ -41,7 +41,7 @@ const allStopped = (pid: number) => members(pid).length >= 3 && members(pid).eve
 const noneStopped = (pid: number) => members(pid).length >= 3 && members(pid).every((p) => !p.stat.startsWith('T'));
 
 /** `take`: the takeover itself, which may take its time (a retry, a slow machine). */
-async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: () => number | null; take?: () => Promise<void> } = {}) {
+async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: () => number | null; take?: () => Promise<void>; full?: () => boolean } = {}) {
   const offers: Array<{ workspaceId: string; epoch: number; kept: boolean; now?: boolean }> = [];
   const unreached: string[] = [];
   let stuck = false;
@@ -63,7 +63,8 @@ async function mac(opts: { canContinue?: boolean; refuses?: string; filesAt?: ()
       leadTimes: TIMES,
       leadTickMs: 50,
       ...(opts.canContinue === false ? {} : { leadTakeover: {
-        blocker: () => null,
+        blocker: () => (opts.full?.() ? '3 cloud workspaces are already running' : null),
+        onlyRoom: () => opts.full?.() === true,
         take: (id) => {
           taken.push({ id, wasPaused: allStopped(turn) });
           if (opts.refuses) throw new TakeoverRefused(opts.refuses);
@@ -291,6 +292,36 @@ describe('F11: losing the cloud and coming back', () => {
     await wait(3000);
     expect(noneStopped(t.turn)).toBe(true);
     expect(leadHold(t.checkout, t.dir)).toBeNull();
+  }, 60_000);
+});
+
+describe('F11: queued for a full cloud', () => {
+  it('fences it like any other, and lets the person keep working here while it waits', async () => {
+    let full = true;
+    const t = await mac({ full: () => full });
+    await t.armed();
+    t.offline(true);
+    await until(() => allStopped(t.turn) && t.lead.views().length === 1, 10_000, 'paused');
+    expect(t.lead.views()).toMatchObject([{ state: 'paused', queued: true, why: '3 cloud workspaces are already running' }]);
+    await wait(TIMES.takeoverAfterMs);
+    expect(t.taken).toEqual([]);
+    // No need to type, or to wait for a return to fail.
+    expect(t.lead.keep(t.checkout)).toBe(true);
+    await until(() => noneStopped(t.turn), 10_000, 'resumed');
+    expect(leadHold(t.checkout, t.dir)).toBeNull();
+    expect(t.stops).toEqual([]);
+  }, 60_000);
+
+  it('hands over once a slot frees, and says on quit that it is only queued', async () => {
+    let full = true;
+    const t = await mac({ full: () => full });
+    await t.armed();
+    await t.lead.quit('quit');
+    expect(t.notes[0]).toContain('your cloud continues it if a slot frees before you open Sideboard again');
+    await wait(500);
+    expect(t.taken).toEqual([]);
+    full = false;
+    await until(() => t.taken.length === 1, 10_000, 'taken over');
   }, 60_000);
 });
 

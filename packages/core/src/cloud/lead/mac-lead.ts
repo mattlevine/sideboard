@@ -6,7 +6,7 @@ import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
 import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
 import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
 import { LeadNotes, leadViews } from './lead-views.js';
-import { cutOffTurns } from './cut-off.js';
+import { cutOffTurns, quitWhy } from './cut-off.js';
 import { liftFence } from './lift-fence.js';
 import { PausedResume } from './paused-resume.js';
 import { Reach } from './reach.js';
@@ -86,7 +86,7 @@ export class MacLead {
 
   /** Started once the host says it could continue something: with no takeover there is nothing to fence. */
   private ensureWatchdog(): Promise<void> | null {
-    if (this.watchdog || this.stopping || ![...this.rows.values()].some((r) => r.armable)) return null;
+    if (this.watchdog || this.stopping || ![...this.rows.values()].some((r) => r.armable || r.queued)) return null;
     this.launching ??= this.launch().finally(() => (this.launching = null));
     return this.launching;
   }
@@ -141,7 +141,8 @@ export class MacLead {
         out.set(key, { id: c.id, epoch: fence.workspaces[key]!.epoch, path: c.path });
         continue;
       }
-      if (c.stays || !row?.armable || row.leader !== 'mac' || state === 'kept' || state === 'cloud') continue;
+      // A queued one is fenced like any other: the cloud may take it the moment a slot frees.
+      if (c.stays || !(row?.armable || row?.queued) || row.leader !== 'mac' || state === 'kept' || state === 'cloud') continue;
       // Not while the cloud holds only an earlier turn's files.
       if (!this.filesCurrent(c.id, c.running)) continue;
       if (!this.watchdog?.alive()) continue;
@@ -275,7 +276,8 @@ export class MacLead {
     this.acked = this.unanswered.get(seq) ?? this.acked;
     for (const key of [...this.unanswered.keys()]) if (key <= seq) this.unanswered.delete(key);
     this.answered(sent);
-    this.notes.heard(claims, this.rows, (id) => (this.filesCurrent(id, claims.find((c) => c.id === id)!.running) ? null : 'this turn’s files have not reached your cloud yet'));
+    const missing = (id: string) => (this.filesCurrent(id, claims.find((c) => c.id === id)!.running) ? null : 'this turn’s files have not reached your cloud yet');
+    this.notes.heard(claims, this.rows, missing, (path) => this.acked.has(fenceKey(path)));
     const dir = this.deps.dir();
     const fence = readFence(dir);
     const claimed = new Set(claims.map((c) => fenceKey(c.path)));
@@ -449,7 +451,7 @@ export class MacLead {
       this.watchdog?.send({ t: 'sleep' });
       if (reason === 'quit') {
         for (const [key, w] of armed) {
-          this.cutOff(w.path, 'Sideboard quit, and your cloud continues it');
+          this.cutOff(w.path, quitWhy(this.rows.get(w.id)?.queued));
           this.watchdog?.send({ t: 'release', key });
         }
       }

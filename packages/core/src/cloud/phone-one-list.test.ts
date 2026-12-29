@@ -587,3 +587,17 @@ describe('C9: rows from before they carried their repo', { timeout: 60_000 }, ()
     }
   });
 });
+
+describe('F11: why a Mac’s workspace is not covered by the cloud, on its row', () => {
+  const where = (more: Partial<MirrorRow>) => {
+    const row = { id: 'w1', projectId: 'p1', project: 'app', title: 'main', mac: 'Laptop', macOnline: true, syncedAt: 0, leader: 'mac', chats: [{ chatId: 'c1', title: 'Fix it', agent: 'claude', status: 'running', updatedAt: 0 }], ...more } as unknown as MirrorRow;
+    const list = mergePhoneList({ live: null, host: 'h', connected: true, mirror: { rows: [row], notSent: [] } as never, cloud: [], places: {}, syncedAt: 0, now: 0 });
+    return rowsOf(list)[0]!.where;
+  };
+
+  it('says queued when the cloud is only full, and why it cannot continue otherwise', () => {
+    const full = '3 cloud workspaces are already running';
+    expect(where({ why: full, queued: true })).toContain(`· queued for your cloud: ${full}`);
+    expect(where({ why: 'it has no GitHub repository' })).toContain('· your cloud can’t continue it: it has no GitHub repository');
+  });
+});

@@ -3,7 +3,7 @@ import { opFingerprint } from '../op-envelope.js';
 import { SIGN_IN_LABELS } from '../sign-in.js';
 import type { MirrorChatEntry } from '../mirror-wire.js';
 import type { CloudHost } from './cloud-host.js';
-import { TakeoverRefused, type LeadRecord, type LeadTakeover, type TakeoverProgress } from './host-lead.js';
+import { TakeoverRefused, type Adds, type LeadRecord, type LeadTakeover, type TakeoverProgress } from './host-lead.js';
 import { askedChats, claimAsked, claimedAsked, deliverAsked, releaseAsked } from './host-asked.js';
 import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
@@ -59,7 +59,9 @@ const harnessOf = (chat: MirrorChatEntry) => (chat.agent === 'claude' || chat.ag
 
 export function hostTakeover(host: CloudHost): LeadTakeover {
   return {
-    blocker: (workspaceId, running, ahead = 0) => blocker(host, workspaceId, running, ahead),
+    blocker: (workspaceId, running, ahead = 0, adds) => blocker(host, workspaceId, running, ahead, adds)?.why ?? null,
+    onlyRoom: (workspaceId, running, ahead, adds) => blocker(host, workspaceId, running, ahead, adds)?.cap === 'max_running',
+    needs: (workspaceId, chatIds) => needs(host, workspaceId, chatIds),
     take: (workspaceId, record, progress) => continueWorkspace(host, workspaceId, record, progress),
     release: (target) => release(host, target),
     asks: {
@@ -72,27 +74,31 @@ export function hostTakeover(host: CloudHost): LeadTakeover {
   };
 }
 
-/** Said to the person, so each names what is missing. */
-function blocker(host: CloudHost, workspaceId: string, running: string[], ahead: number): string | null {
+/** `why` is said to the person, so each names what is missing. `cap`: the limit of theirs that refused, if one did. */
+type Blocker = { why: string; cap: string | null };
+
+/** Room is asked for last, so `cap: 'max_running'` means everything before it is in order. */
+function blocker(host: CloudHost, workspaceId: string, running: string[], ahead: number, adds?: Adds): Blocker | null {
+  const no = (why: string): Blocker => ({ why, cap: null });
   const attached = pools.get(host);
-  if (!attached) return 'your cloud host runs no workspaces';
+  if (!attached) return no('your cloud host runs no workspaces');
   const { mirror } = mirrorState(host);
   const workspace = mirror.workspace(workspaceId);
-  if (!workspace) return 'it is not copied to your cloud';
-  if (!workspace.repo) return 'it has no GitHub repository';
+  if (!workspace) return no('it is not copied to your cloud');
+  if (!workspace.repo) return no('it has no GitHub repository');
   if (running.length === 0) return null;
   const chats = workspace.chats.filter((c) => running.includes(c.chatId));
   const services = new Set(chats.map(harnessOf));
   const [service] = services;
-  if (chats.length < running.length || !service || services.has(null)) return 'only Claude and Codex chats continue in the cloud';
-  if (services.size > 1) return 'chats of two different agents are running here';
-  if (!usableSignIn(host.store.vault().items, service, new Set(host.state.revoked))) return `sign in to ${SIGN_IN_LABELS[service]} for your cloud (Settings → Cloud)`;
+  if (chats.length < running.length || !service || services.has(null)) return no('only Claude and Codex chats continue in the cloud');
+  if (services.size > 1) return no('chats of two different agents are running here');
+  if (!usableSignIn(host.store.vault().items, service, new Set(host.state.revoked))) return no(`sign in to ${SIGN_IN_LABELS[service]} for your cloud (Settings → Cloud)`);
   const files = mirror.filesState(workspaceId);
-  if (!files?.snapshotId) return files?.why || 'its files have not reached your cloud yet';
-  if (!chats.every((c) => mirror.hasRecord(c.chatId))) return 'its chat has not reached your cloud yet';
+  if (!files?.snapshotId) return no(files?.why || 'its files have not reached your cloud yet');
+  if (!chats.every((c) => mirror.hasRecord(c.chatId))) return no('its chat has not reached your cloud yet');
   const own = earlier(attached, workspaceId, service);
-  if (own && overGrants(attached, own, running)) return OVER_GRANTS;
-  return noRoom(attached, workspaceId, service, ahead);
+  if (own && overGrants(attached, own, running)) return no(OVER_GRANTS);
+  return noRoom(attached, workspaceId, service, ahead, adds);
 }
 
 /**
@@ -105,17 +111,29 @@ function earlier({ pool }: Pool, workspaceId: string, harness: string): Workspac
   return pool.host.machines.all().find((r) => r.takenFrom === from && current(r) && r.harness === harness && r.machineId && r.state !== 'archived' && r.state !== 'failed' && !r.archiving);
 }
 
+/**
+ * What a takeover of these chats needs: a new cloud workspace, against the hourly create limit, or one made before. A
+ * returned one is not counted against the machine limit until it is used again, so using it adds a machine; a kept one is counted.
+ */
+function needs(host: CloudHost, workspaceId: string, chatIds: string[]): { create: boolean; machine: boolean } {
+  const attached = pools.get(host);
+  const chat = mirrorState(host).mirror.workspace(workspaceId)?.chats.find((c) => chatIds.includes(c.chatId));
+  const service = chat && harnessOf(chat);
+  const own = attached && service ? earlier(attached, workspaceId, service) : undefined;
+  return own ? { create: false, machine: Boolean(own.returned) } : { create: true, machine: true };
+}
+
 /** Asked before the Mac is told the cloud could continue: the pool's limits, without reserving (§12). */
-function noRoom(attached: Pool, workspaceId: string, harness: string, ahead: number): string | null {
+function noRoom(attached: Pool, workspaceId: string, harness: string, ahead: number, adds?: Adds): Blocker | null {
   const { pool } = attached;
   // A workspace started now would get no lease and be stopped, with the Mac's turn paused for it.
   const { unmetered } = pool;
-  if (unmetered) return `${unmetered}, so nothing can run there yet`;
+  if (unmetered) return { why: `${unmetered}, so nothing can run there yet`, cap: null };
   const own = earlier(attached, workspaceId, harness);
   // One whose work went back to the Mac makes way for a new one.
-  const refusal = own ? startRefusal(pool, own.machineId!, ahead) : createRefusal(pool, pool.config.size, null, (r) => Boolean(r.returned), ahead);
+  const refusal = own ? startRefusal(pool, own.machineId!, ahead) : createRefusal(pool, pool.config.size, null, (r) => Boolean(r.returned), ahead, adds);
   if (!refusal) return null;
-  return refusal.title === 'locked' ? 'your cloud is locked' : refusal.title;
+  return { why: refusal.title === 'locked' ? 'your cloud is locked' : refusal.title, cap: refusal.cap };
 }
 
 /** Workspaces whose work went back to the Mac are kept until their place is wanted. */
