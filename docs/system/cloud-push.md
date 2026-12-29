@@ -17,7 +17,7 @@ With the app open the phone still shows a cloud alert, with sound (`notification
 
 ## What the phone shows
 
-The push carries no words, so a tap opens the list and the words come over the sealed session with the host. A cold start lands on **Choose a desktop**, which lists the cloud's cards under the Macs; a chat or history goes back to the list, a cloud chat's sheet closes (what was typed in it is there when the chat opens again), and a list already scrolled goes to the top.
+The push carries no words, so a tap opens the list and the words come over the sealed session with the host. A cold start lands on **Choose a desktop**, which lists the cloud's cards under the Macs; a chat or history goes back to the list, a cloud chat's sheet closes (what was typed and not sent is there when the chat opens again; a message on its way is kept only if it does not go), and a list already scrolled goes to the top.
 
 Needs you lists the host's notices after everything that needs an answer (`phone-cloud-alerts.ts`): the title, "From your cloud host." (a budget or cap notice also says where the limits are, on the Mac), and **Dismiss**. Dismiss hides one on this phone only; the host keeps the card. An open notice keeps Needs you from reading "Nothing needs you".
 

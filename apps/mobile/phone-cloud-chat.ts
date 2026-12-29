@@ -177,3 +177,32 @@ export function phoneReplayDue(state: Pick<CloudClientState, 'ops'>, now = Date.
   for (const item of state.ops) if (!item.byCaller && !heads.has(item.op.target)) heads.set(item.op.target, item);
   return [...heads.values()].some((o) => !o.lastSentAt || now - o.lastSentAt >= RESEND_AFTER_MS);
 }
+
+/** What was typed in a chat sheet that a tapped cloud push closed, by chat id, until the chat opens again. */
+const typedBeforePush = new Map<string, string>();
+
+/**
+ * One open sheet's hold on its typed text. A message on its way is not typed
+ * text any more: it is kept only if it does not go, so reopening the chat never
+ * offers to send it twice.
+ */
+export function typedInSheet(chatId: string) {
+  let sending = false;
+  let closed = false;
+  return {
+    kept: (): string => typedBeforePush.get(chatId) ?? '',
+    /** The sheet is showing it now. */
+    opened: (): void => void typedBeforePush.delete(chatId),
+    closedByPush(draft: string): void {
+      closed = true;
+      if (!sending && draft) typedBeforePush.set(chatId, draft);
+    },
+    /** Send what was typed. `run` says whether it went. */
+    async send(text: string, run: () => Promise<boolean>): Promise<void> {
+      sending = true;
+      const sent = await run().catch(() => false);
+      sending = false;
+      if (!sent && closed) typedBeforePush.set(chatId, text);
+    },
+  };
+}

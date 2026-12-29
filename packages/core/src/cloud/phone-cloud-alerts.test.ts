@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cloudPushOpened, dismissedAlertStore, dismissKey, onCloudPushOpened, phoneNoticeAlerts } from '../../../../apps/mobile/phone-cloud-alerts.ts';
 import { PhoneAskFeed } from '../../../../apps/mobile/phone-cloud-asks.ts';
+import { typedInSheet } from '../../../../apps/mobile/phone-cloud-chat.ts';
 import type { CloudClient } from './client/cloud-client.js';
 import { resumeSession } from './client/client-flows.js';
 import { openCards, raiseCard, resolveCard } from './host/host-journal-ops.js';
@@ -82,6 +83,53 @@ describe('phone notice alerts', () => {
     off();
     cloudPushOpened();
     expect(taps).toBe(1);
+  });
+});
+
+describe('text typed in a chat sheet that a tapped push closed', () => {
+  /** A send that the test lets finish. */
+  function sending(sheet: ReturnType<typeof typedInSheet>, text: string) {
+    let finish: (sent: boolean) => void = () => {};
+    const done = sheet.send(text, () => new Promise<boolean>((resolve) => (finish = resolve)));
+    return async (sent: boolean) => {
+      finish(sent);
+      await done;
+    };
+  }
+
+  it('is there when the chat opens again', () => {
+    typedInSheet('typed-1').closedByPush('half a thought');
+    const again = typedInSheet('typed-1');
+    expect(again.kept()).toBe('half a thought');
+    again.opened();
+    expect(typedInSheet('typed-1').kept()).toBe('');
+  });
+
+  it('is not offered again while it is on its way, or once it went', async () => {
+    const sheet = typedInSheet('typed-2');
+    const finish = sending(sheet, 'ship it');
+    sheet.closedByPush('ship it');
+    // Opened again before the send is done: nothing to tap Send on a second time.
+    expect(typedInSheet('typed-2').kept()).toBe('');
+    await finish(true);
+    expect(typedInSheet('typed-2').kept()).toBe('');
+  });
+
+  it('comes back when it did not go', async () => {
+    const sheet = typedInSheet('typed-3');
+    const finish = sending(sheet, 'ship it');
+    sheet.closedByPush('ship it');
+    await finish(false);
+    expect(typedInSheet('typed-3').kept()).toBe('ship it');
+  });
+
+  it('is left to the composer when the sheet stayed open', async () => {
+    const sheet = typedInSheet('typed-4');
+    await sending(sheet, 'ship it')(false);
+    expect(typedInSheet('typed-4').kept()).toBe('');
+    // After a failed send, what is in the composer is typed text again.
+    sheet.closedByPush('ship it, please');
+    expect(typedInSheet('typed-4').kept()).toBe('ship it, please');
   });
 });
 
