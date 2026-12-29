@@ -167,7 +167,7 @@ function describeLimits(limits: AutomationLimits): string[] {
           `Supabase: projects ${supabase.projects.join(', ')}; read-only SQL and logs over at most ${supabase.maxWindowMinutes} minutes; setting fields ${supabase.settingFields.join(', ') || 'none'}`,
         ]
       : []),
-    ...(vercel ? [`Vercel: team ${vercel.teamId}; metrics over at most ${vercel.maxWindowMinutes} minutes`] : []),
+    ...(vercel ? [`Vercel: team ${vercel.teamId}; projects ${vercel.projects.join(', ')}; metrics over at most ${vercel.maxWindowMinutes} minutes. A platform query over the whole team still covers every project in it.`] : []),
     `At most ${limits.maxRequestsPerRun} requests in a run`,
   ];
 }

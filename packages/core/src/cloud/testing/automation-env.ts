@@ -41,7 +41,7 @@ export function grant(over: Partial<AutomationGrant> = {}): AutomationGrant {
     stateFiles: [],
     limits: {
       supabase: { projects: [PROJECT], settingFields: ['site_url', 'disable_signup'], maxWindowMinutes: 60 },
-      vercel: { teamId: TEAM, maxWindowMinutes: 120 },
+      vercel: { teamId: TEAM, projects: ['prj_1'], maxWindowMinutes: 120 },
       maxRequestsPerRun: 20,
     },
     safeToRunTwice: true,

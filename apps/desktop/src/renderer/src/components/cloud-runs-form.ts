@@ -9,6 +9,7 @@ export interface CloudRunsFormState {
   supabaseFields: string;
   supabaseWindow: string;
   vercelTeam: string;
+  vercelProjects: string;
   vercelWindow: string;
   maxRequests: string;
 }
@@ -25,6 +26,7 @@ export function cloudRunsForm(draft: CloudRunsDraft): CloudRunsFormState {
     supabaseFields: supabase?.settingFields.join(', ') ?? '',
     supabaseWindow: String(supabase?.maxWindowMinutes ?? 60),
     vercelTeam: vercel?.teamId ?? '',
+    vercelProjects: vercel?.projects?.join(', ') ?? '',
     vercelWindow: String(vercel?.maxWindowMinutes ?? 60),
     maxRequests: String(maxRequestsPerRun),
   };
@@ -48,7 +50,7 @@ export function cloudRunsDraft(form: CloudRunsFormState, keyNames: readonly stri
           }
         : {}),
       ...(keyNames.includes('VERCEL_TOKEN')
-        ? { vercel: { teamId: form.vercelTeam.trim(), maxWindowMinutes: Number(form.vercelWindow) } }
+        ? { vercel: { teamId: form.vercelTeam.trim(), projects: list(form.vercelProjects), maxWindowMinutes: Number(form.vercelWindow) } }
         : {}),
     },
   };

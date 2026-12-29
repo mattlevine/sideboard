@@ -138,6 +138,12 @@ export function CloudRuns({ id }: { id: string }) {
       {vercel ? (
         <>
           {text('Vercel team id', 'vercelTeam', 'team_…')}
+          {text(
+            'Vercel project ids',
+            'vercelProjects',
+            'prj_…, comma separated',
+            'It may look up and query these. A platform query over the whole team still covers every project in it.',
+          )}
           {text('Longest Vercel time window (minutes)', 'vercelWindow', '60')}
         </>
       ) : null}

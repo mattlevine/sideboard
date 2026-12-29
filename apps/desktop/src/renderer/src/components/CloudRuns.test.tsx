@@ -17,7 +17,7 @@ const view: CloudRunsView = {
   approvedAt: 1,
   draft: {
     sourceFiles: ['/Users/example/scripts/check.py'],
-    limits: { maxRequestsPerRun: 20, vercel: { teamId: 'team_example', maxWindowMinutes: 30 } },
+    limits: { maxRequestsPerRun: 20, vercel: { teamId: 'team_example', projects: ['prj_example'], maxWindowMinutes: 30 } },
     safeToRunTwice: true,
     keyExpiry: { VERCEL_TOKEN: '2027-02-01' },
   },
