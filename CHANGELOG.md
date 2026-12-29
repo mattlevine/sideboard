@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.402] - 2026-12-28
+
+Cloud workspaces are still early and run in your own Fly account. Update the Mac app, then run `sideboard cloud upgrade` to move an existing cloud host to this release. The phone parts come with the next iOS build.
+
 - **An agent is one entry, wherever it is working.** A chat that continues in your cloud no longer shows up a second time as a cloud row in Needs you or on the phone. **Cloud** is a mark on that chat, only while your cloud is working on it or waiting on you, and its question, script request and documents are on the chat itself. A cloud copy that stopped, was handed back, has no chat, or belongs to a chat you archived is listed nowhere and never asks; nothing is deleted. A script your cloud agent asked your Mac to run stays on the chat after the work comes back. Work that exists only in your cloud is listed once, in the sidebar under **Only in your cloud**. A finished workspace setup no longer leaves a **Set up** line above the composer. The phone part comes with the next iOS build; run `sideboard cloud upgrade` so your host says which copies were handed back.
 - **Cloud workspaces: 6 run at once by default, up from 3.** The monthly budget, the workspace count and creates per hour are unchanged, so a busy month reaches the budget sooner. A cloud host you already have keeps the number in its `stack.toml`: set `max_running = 6` under `[limits]` in `~/.sideboard/cloud/stack.toml`, then run `sideboard cloud deploy --workspaces` (`sideboard cloud upgrade` if it says your host runs another release). On Sprites the most is 10; a higher number used to be replaced with the default without saying so, and is now refused with a message.
 - **Fixed: a cloud turn whose machine died could read as running for good,** and work started while your Mac was off would then never come back. Needs the new cloud host (`sideboard cloud upgrade`).
@@ -29,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Your orchestrator can turn copying your chats to the cloud on or off.** It asks you to confirm on a card; once it is on, Needs you says what goes and how to stop it. **Start copying** works as before, and **Keep on this Mac** still leaves a project out. After you approve a cloud host, the Mac now keeps in step with it without a restart.
 - **Commits made after your cloud takes over are yours.** The cloud copy gets the git name and email your Mac commits with in that project. If your Mac has none, none is made up: the agent is told to ask you. Needs a Mac update and `sideboard cloud upgrade`.
 - **A new cloud workspace commits as you, even with your Mac off.** Your Mac sends your cloud host the git name and email for every copied project, even one with no chats (nothing for a project kept on this Mac). If it has none, none is made up: the agent asks you. Needs a Mac update and `sideboard cloud upgrade`; workspaces that already exist are unchanged.
+- **Review skips an agent that is at its usage limit.** It picks another one and says why in its first line. Waiting for a limit to reset now works for Codex too.
+- **Fixed: an orchestrator could list a worker as blocked after it had only reported back.** A worker now reads as blocked only while something is still waiting.
+- **Fixed: an orchestration chat could take another chat's id as its own.** Needs a Mac update.
+- **Fixed: your cloud could resume a chat from a partial copy of its session.** A short copy is no longer handed over or resumed (the chat says it started from history), and your Mac's session file is never shortened or deleted when work comes back. Needs a Mac update and `sideboard cloud upgrade`.
+- **Your cloud host can alert your phone while your Mac is off,** for a budget stop, a sign-in or a consent waiting there. The alert says only that your cloud needs you or is waiting. These alerts are not on yet: they need `sideboard cloud upgrade`, the next iOS build and an update to Sideboard's relay.
+- **For contributors:** tests run from the repo root or any folder use a throwaway home folder, and under a test runner Sideboard's store opens only inside the system temp folder.
 
 ## [0.1.401] - 2026-12-27
 
