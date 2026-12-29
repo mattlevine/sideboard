@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CloudRunsDraft, CloudRunsView } from '@sideboard-ai/core';
 import { errorText } from '../lib/ipc-error';
+import { CloudResponder } from './CloudResponder';
 import { cloudRunsDraft, cloudRunsForm, type CloudRunsFormState } from './cloud-runs-form';
 
 /**
@@ -167,6 +168,7 @@ export function CloudRuns({ id }: { id: string }) {
           </button>
         ) : null}
       </div>
+      {view.approvedAt ? <CloudResponder id={id} /> : <p className="settings-hint">A responder can be set up once cloud runs are approved.</p>}
     </section>
   );
 }

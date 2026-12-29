@@ -54,6 +54,13 @@ export interface MacSyncDeps {
   /** As {@link MacStateDeps.alertsDelivered}: until something answers, no state is written here. */
   alertsDelivered?: MacStateDeps['alertsDelivered'];
   changed?: () => void;
+  /** What else goes over the same commands, in the same pass (mac-responder-sync.ts). */
+  also?: {
+    listed(responders: unknown): void;
+    /** `manages`: as for {@link MacAutomationSync.removeUnknown}, rows this copy has no record of are its to remove. */
+    run(client: CloudClient, held: (id: string) => boolean, manages: boolean): Promise<void>;
+    owes(): boolean;
+  };
 }
 
 /** What this Mac saw of one file, and when it saw the content change. */
@@ -216,6 +223,7 @@ export class MacAutomationSync {
     try {
       const records = readCloudRuns().rows;
       if (this.manages() && [...this.rows.keys()].some((id) => !records.some((record) => record.id === id))) return true;
+      if (this.deps.also?.owes()) return true;
       const automations = new Map(listCommandAutomationsStrict().map((row) => [row.id, row]));
       return records.some((record) => this.owes(client, record, automations.get(record.id) ?? null));
     } catch {
@@ -289,6 +297,7 @@ export class MacAutomationSync {
       if (this.problems.get(record.id) !== before) this.deps.changed?.();
     }
     await this.removeUnknown(client);
+    await this.deps.also?.run(client, (id) => this.rows.has(id), this.manages());
     this.remember();
   }
 
@@ -323,6 +332,7 @@ export class MacAutomationSync {
     if (reply.type === 'held') throw new Error('your cloud host is waiting for one of your devices');
     this.rows = new Map((reply.rows as HostAutomationRow[]).map((row) => [row.id, row]));
     this.saw(Number(reply.newest));
+    this.deps.also?.listed(reply.responders);
     this.listed = true;
     this.deps.changed?.();
   }
