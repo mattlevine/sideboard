@@ -5,7 +5,8 @@ import { FLY_RESOLVER, isForbiddenAddress, publicName } from './egress-policy.js
 import type { GithubTls } from './github-ca.js';
 import { githubIntercept } from './github-intercept.js';
 import { pinnedSocket, type HostTarget } from './host-link.js';
-import { isGithubHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
+import { automationIntercept } from './automation-intercept.js';
+import { isGithubHost, isVendorHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
 
 /**
  * The transparent egress proxy (docs/system/self-hosted-cloud.md §2.5), run
@@ -19,7 +20,8 @@ import { isGithubHost, MACHINE_HEADER, MCP_HOSTNAME, ROUTES } from './wire.js';
  *   the bytes through, so certificates are verified end to end by the client.
  *   The exception is GitHub's hosts (S4): TLS ends here, with this boot's own
  *   CA, and each request goes to the cloud host, which decides what reaches
- *   GitHub (github-intercept.ts).
+ *   GitHub (github-intercept.ts). On an automation machine the vendor hosts
+ *   are ended and carried the same way (automation-intercept.ts).
  * - **80:** reads the request head's `Host`. `mcp.sideboard.internal` is
  *   never resolved: the request goes over a pinned TLS connection to 8791
  *   with this machine's token added (and any the agent sent removed), and
@@ -45,6 +47,8 @@ export type SniProxyOptions = {
   machineToken: string | null;
   /** S4: this boot's certificate for github.com and api.github.com. Without it they are spliced (tests of the S2 halves). */
   github?: GithubTls;
+  /** An automation machine: its certificate for the vendor hosts. Unset everywhere else, where they are spliced. */
+  vendor?: GithubTls;
   /** Upstream ports (tests point them elsewhere). */
   upstreamTlsPort?: number;
   upstreamHttpPort?: number;
@@ -148,6 +152,11 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       ? githubIntercept({ tls: opts.github, router: opts.router, machineToken: opts.machineToken, onError: (reason) => decide({ port: opts.tlsPort, host: 'github.com', allowed: false, reason }) })
       : null;
 
+  const vendor =
+    opts.vendor && opts.router && opts.machineToken
+      ? automationIntercept({ tls: opts.vendor, router: opts.router, machineToken: opts.machineToken, onError: (reason) => decide({ port: opts.tlsPort, host: 'vendor', allowed: false, reason }) })
+      : null;
+
   const tls = net.createServer({ pauseOnConnect: false }, (client) => {
     track(client);
     let buf = Buffer.alloc(0);
@@ -181,6 +190,13 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
           decide({ port: opts.tlsPort, host: sni.host, allowed: false, reason: 'reason' in target ? target.reason : 'no cloud host to carry GitHub' });
           client.destroy();
         });
+        return;
+      }
+      // An automation's vendor hosts go to the cloud host, which holds the key; never around it.
+      if (opts.vendor && isVendorHost(sni.host)) {
+        decide({ port: opts.tlsPort, host: sni.host, allowed: Boolean(vendor), reason: vendor ? 'cloud host (vendor key)' : 'no cloud host to carry this vendor' });
+        if (vendor) vendor.take(client, buf);
+        else client.destroy();
         return;
       }
       void splice(client, buf, sni.host, opts.tlsPort, opts.upstreamTlsPort ?? 443);
@@ -218,6 +234,11 @@ export async function startSniProxy(opts: SniProxyOptions): Promise<SniProxy> {
       // Plain HTTP carries a credential where nothing checks it: GitHub is reached by HTTPS only.
       if (isGithubHost(host)) {
         decide({ port: opts.httpPort, host, allowed: false, reason: 'GitHub is reached by HTTPS only' });
+        client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
+        return;
+      }
+      if (opts.vendor && isVendorHost(host)) {
+        decide({ port: opts.httpPort, host, allowed: false, reason: 'a vendor with a key is reached by HTTPS only' });
         client.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n');
         return;
       }
