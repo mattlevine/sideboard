@@ -44,6 +44,12 @@ const UNREACHED_AGAIN_MS = 24 * 3_600_000;
 const PER_ALERT_BYTES = 48 * 1024;
 const SHOWN_ONLY = 'From your cloud. It was not sent to a chat.';
 
+/** Where the person answers an action: only the phone has Approve and Undo. */
+function onPhone(actions: CloudAlert['actions']): string | null {
+  if (actions.some((a) => a.state === 'asking')) return 'To approve what is waiting, open Needs you on your phone. There is no Approve on this Mac.';
+  return actions.some((a) => a.state === 'done' && a.canUndo) ? 'To undo, open Needs you on your phone.' : null;
+}
+
 /** One alert as the person reads it. Everything a run or a model wrote is fenced. */
 function block(alert: CloudAlert, reportOnly: boolean): string {
   const parts = [`${new Date(alert.at).toLocaleString()}, in your cloud:`];
@@ -152,7 +158,8 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
         saveCommandReport(automationId, {
           at: new Date(alert.at).toISOString(),
           sentTo: null,
-          reason: SHOWN_ONLY,
+          // Above the text, which is shown in a box that scrolls.
+          reason: [SHOWN_ONLY, onPhone(alert.actions)].filter(Boolean).join(' '),
           // Only the actions are new: the report has been shown.
           text: alertReport(automation.name, parts.text || parts.report ? alert : { ...alert, report: null }, !parts.text),
           cloud: true,
