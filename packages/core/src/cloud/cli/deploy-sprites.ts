@@ -92,7 +92,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     const automations = await automationHostConfig(admin, config, automationTemplate, deps.out);
     children = [tokens.fork.id, tokens.host.id, tokens.usage.id, ...automations.tokens.map((t) => t.id)];
     const app = hostAppName(config.name);
-    await ensureLinkGrant(admin, config.name);
+    await ensureLinkGrant(admin, config.name, { automations: !!automationTemplate });
     const spritesEnv = {
       stack: config.name,
       release: config.release,
