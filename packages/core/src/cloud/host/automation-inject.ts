@@ -3,7 +3,7 @@ import http, { type IncomingHttpHeaders, type IncomingMessage, type ServerRespon
 import https from 'node:https';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationGrant, type AutomationQuery } from '../automation/types.js';
 import { readBody, Refused } from '../github/http.js';
-import { hostName, PLACEHOLDER_PREFIX, WORKSPACE_PATHS } from '../workspace/wire.js';
+import { hostName, PLACEHOLDER_PREFIX, ROUTES, WORKSPACE_PATHS } from '../workspace/wire.js';
 import { vendorTrustEnv } from '../workspace/automation-intercept.js';
 import { AUTOMATION_KEY_NAMES, VENDORS, vendorOfKey, type AutomationVendor } from './automation-rules.js';
 import type { Upstream, Verdict } from './automation-verdict.js';
@@ -64,6 +64,8 @@ const MAX_REQUEST_BODY = 256 * 1024;
 const MAX_ANSWER = 16 * 1024 * 1024;
 const UPSTREAM_MS = 120_000;
 const MAX_REFUSED = 100;
+/** What a bearer token may hold. Anything else (a pasted line break, say) cannot be put in a header. */
+const SENDABLE_KEY = /^[\x21-\x7e]+$/;
 
 const hash = (value: string) => createHash('sha256').update(value).digest('base64url');
 const pinKey = (q: AutomationQuery) => JSON.stringify([q.kind, q.project, q.text]);
@@ -152,6 +154,12 @@ class AutomationRuns {
     return last ? all.filter((r) => r.grant.id === last) : all.filter((r) => r.machine === null);
   }
 
+  /** A test run passes only when every request was answered, so one the script dropped is listed. */
+  private gaveUp(run: Run | undefined, what: string, res: ServerResponse): void {
+    if (run && !run.pinned) this.mark(run, what, 'the script gave up before the answer');
+    res.destroy();
+  }
+
   async handle(req: IncomingMessage, res: ServerResponse, input: { machine: MachineRecord; path: string }): Promise<void> {
     const { machineId } = input.machine;
     const slash = input.path.indexOf('/');
@@ -199,9 +207,11 @@ class AutomationRuns {
       res.on('close', () => {
         if (!res.writableFinished) abort.abort();
       });
+      const url = new URL(req.url ?? '/', 'https://router.invalid');
+      // `..`, a backslash, a `#`: the path judged must be the path that was sent.
+      if (req.url?.includes('#') || url.pathname !== `${ROUTES.inject}${input.path}`) return deny(404, 'the path is not in its plain form');
       if (req.headers['content-encoding']) return deny(415, 'a compressed request cannot be checked');
       const body = await readBody(req, MAX_REQUEST_BODY);
-      const url = new URL(req.url ?? '/', 'https://router.invalid');
       const verdict: Verdict = VENDORS[held.vendor].judge({ method, path, query: url.searchParams, body }, { grant: run.grant, now: this.host.now() });
       if (!verdict.ok) return deny(403, verdict.reason);
       if ('answer' in verdict) return reply(res, 200, verdict.answer);
@@ -212,8 +222,10 @@ class AutomationRuns {
         .then(() => this.deps.keys.keyValue(run.grant.id, keyName))
         .catch(() => null);
       if (!key) return deny(403, `no ${keyName} is stored for this automation`);
+      if (!SENDABLE_KEY.test(key)) return deny(403, `the stored ${keyName} holds a space, a line break or another character that cannot be sent`);
       // The run, or the host, may have ended while the key was read.
-      if (run.report || this.host.locked || abort.signal.aborted) return deny(401, 'the run ended');
+      if (run.report || this.host.locked) return deny(401, 'the run ended');
+      if (abort.signal.aborted) return this.gaveUp(run, what, res);
       if (verdict.query) run.queries.push(verdict.query);
 
       sent = true;
@@ -237,7 +249,7 @@ class AutomationRuns {
     } catch (err) {
       req.resume();
       // The client gave up, or the run was closed (which already said so).
-      if (abort.signal.aborted) return void res.destroy();
+      if (abort.signal.aborted) return this.gaveUp(run, what, res);
       if (err instanceof Refused) return deny(err.status, err.message);
       // Failed before anything was sent: the host could not judge it, so it counts as refused.
       if (!sent) return deny(502, `the request could not be checked: ${(err as Error).message}`.slice(0, 200));

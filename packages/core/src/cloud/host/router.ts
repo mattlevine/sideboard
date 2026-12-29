@@ -45,8 +45,8 @@ import {
  * and the proxy reads the request's own `Authorization` (a launch
  * placeholder, or nothing for an anonymous read). Once an automation run is
  * opened on a host that runs automations, `automation` is mounted for the
- * vendor hosts (automation-inject.ts); it judges admission itself, so a held
- * host's refusal counts against the run. Any other `/inject/` host needs the
+ * vendor hosts (automation-inject.ts), which gets their path as written and
+ * judges both it and admission itself. Any other `/inject/` host needs the
  * launch bearer, and gets the request with both credentials removed.
  */
 
@@ -318,9 +318,14 @@ export class WorkspaceRouter {
   private async onRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'https://router.invalid');
     const path = url.pathname;
+    // A vendor host's request goes on as written, so one that would be a 404 here is still counted against its run.
+    const raw = (req.url ?? '/').split('?')[0]!;
+    if (this.mounts.automation && raw.startsWith(ROUTES.inject) && isVendorHost(raw.slice(ROUTES.inject.length).split('/')[0]!)) {
+      return this.onAutomation(req, res, raw.slice(ROUTES.inject.length));
+    }
     const route = path === ROUTES.launchEnv ? 'launch-env' : path === ROUTES.audit ? 'audit' : path.startsWith(ROUTES.mcp) ? 'mcp' : path.startsWith(ROUTES.inject) ? 'inject' : null;
     // `..` and friends are resolved away above: a path that was rewritten is not the path that was sent.
-    if (route && (req.url ?? '/').split('?')[0] !== path) {
+    if (route && raw !== path) {
       this.refuse(res, 404, 'no such route', { method: req.method ?? '', path: path.slice(0, 200) });
       req.resume();
       return;
@@ -344,12 +349,6 @@ export class WorkspaceRouter {
     }
     if (route === 'audit') return this.onAudit(req, res, machine);
     if (route === 'mcp') return this.onMcp(req, res, machine);
-    const target = path.slice(ROUTES.inject.length);
-    if (route === 'inject' && this.mounts.automation && isVendorHost(target.split('/')[0]!)) {
-      delete req.headers[MACHINE_HEADER];
-      this.mounts.automation(req, res, { machine, path: target });
-      return;
-    }
     const admitted = this.host.admission('workspace-launch');
     if (!admitted.allow) {
       this.refuse(null, 503, admitted.reason, { route, machine: machine.machineId });
@@ -359,6 +358,7 @@ export class WorkspaceRouter {
       return;
     }
     if (route === 'launch-env') return this.onLaunchEnv(req, res, machine);
+    const target = path.slice(ROUTES.inject.length);
     if (this.mounts.github && isGithubHost(target.split('/')[0]!)) {
       delete req.headers[MACHINE_HEADER];
       this.mounts.github(req, res, { machine, path: target });
@@ -380,6 +380,18 @@ export class WorkspaceRouter {
     delete req.headers.authorization;
     delete req.headers[MACHINE_HEADER];
     handler(req, res, { binding, machine, path: target });
+  }
+
+  /** The machine checks only: the handler judges admission itself, so a held host's refusal counts against the run. */
+  private onAutomation(req: IncomingMessage, res: ServerResponse, target: string): void {
+    const machine = this.authenticate(req, 'header');
+    if ('status' in machine) {
+      this.refuse(res, machine.status, machine.reason, { route: 'inject' });
+      req.resume();
+      return;
+    }
+    delete req.headers[MACHINE_HEADER];
+    this.mounts.automation!(req, res, { machine, path: target });
   }
 
   /** The broker's: the bearer, admission (S3's `mcp`), the body (streamed, its own cap) and the response (SSE allowed). */

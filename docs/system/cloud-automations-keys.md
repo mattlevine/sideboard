@@ -26,7 +26,7 @@ The host sends none of the sandbox's headers, and none of its path or query stri
 | Supabase `POST /v1/projects/{ref}/database/query` | A named project. `read_only: true`. The version's SQL text, exactly. No parameters, no disabled statement timeout |
 | Supabase `GET …/config/auth` | A named project. The answer is cut to the approved fields; a failed read passes no body |
 | Supabase `GET …/analytics/endpoints/logs` | A named project. The version's `sql`. Both ends of the window, with time zones, no wider than approved |
-| Vercel `POST /v2/observability/query` and `POST /metrics/v1` | The approved team. The version's metric, filter, grouping and row limit. The window no wider than approved |
+| Vercel `POST /v2/observability/query` and `POST /metrics/v1` | The approved team. The version's metric, filter, grouping and row limit. The window no wider than approved, except as [below](#time-windows) |
 | Vercel lookups the CLI makes first | The team, a project by name or id, a metric's schema. Read only, and cut to the id and name for the team and project |
 | Vercel `GET /v2/user` | Answered by the host. No vendor request, so no email or billing details reach the run |
 | Anything else | Refused |
@@ -35,14 +35,19 @@ The host sends none of the sandbox's headers, and none of its path or query stri
 - **The cap** counts every request the run sends to a vendor host, the CLI's lookups included. One `vercel metrics` command is four or five.
 - **Pinning is not a barrier to an edit of the script:** a new version records its own queries. A Vercel team token can also write; what keeps a run from writing is the table above, on the host.
 
+## Time windows
+
+- **Only the width is limited, not the age.** A window may reach as far back as the vendor keeps data. Its end may be at most 5 minutes ahead of the host's clock.
+- **`/metrics/v1` may be up to two buckets over,** in width and at its end: the CLI rounds both ends out to whole buckets. A bucket is at most a tenth of the approved window, or 60 seconds if that is more.
+
 ## What counts as refused
 
 `close()` returns `refused`; if it is not empty the run does not count, whatever the script printed. It holds:
 
-- every request the host did not send on, including an unknown placeholder, the wrong vendor or machine, over the cap, a missing key, and a locked or held host;
+- every request the host did not send on, including an unknown placeholder, the wrong vendor or machine, over the cap, a path that is not in plain form (`..`, a backslash, a `#`), a key that is missing or cannot be put in a header, and a locked or held host;
 - a vendor's 401 or 403, a redirect, a compressed answer, or an answer that repeats the key;
 - anything still in flight when the run closed;
-- in a test run, any other failed request too.
+- in a test run, any other failed request too, and one the script gave up on before the answer.
 
 Each refusal is also audited (`automation-refused`), without query texts. A request with no run's placeholder counts against the run on that machine; before a run has a machine, against every run that could have sent it.
 
@@ -62,7 +67,7 @@ const { refused, queries: sent } = run.close();
 - `machineId` is optional. Without it the first machine to present a placeholder keeps the run.
 - Set `automation: true` in the machine's `WorkspaceBoot`. Its row must have no repository. The egress proxy then carries the two vendor hosts to the host and does not reach GitHub at all.
 - The certificate files are written when the egress proxy starts, under `WORKSPACE_PATHS.vendorCaBundle` and `vendorCaExtra`. Start the command after they exist.
-- Placeholders stop working at `close()`, or 25 minutes after the run opened.
+- Placeholders stop working at `close()`, or after twice the grant's time limit plus 5 minutes. A time limit counts as 10 minutes at most, so never later than 25 minutes after the run opened.
 
 ## The switch
 
@@ -81,5 +86,5 @@ Not checked, and needing a real token or a Sprite:
 - what Vercel answers a **team** token for the team, project and schema lookups, and whether `vercel metrics` needs more than those with one;
 - that a scoped Supabase token is accepted on the three calls, and what `read_only: true` allows it to do;
 - which project setting a script reads: only the Auth config is allowed;
-- that the script's logs call sends both ends of the window, to the `logs` endpoint (`logs.all` now answers 410);
+- that a script's logs call sends both ends of the window, to the `logs` endpoint (`logs.all` now answers 410);
 - the CA and the two vendor hosts behind a Sprite's own egress proxy, with Linux's Python and the pinned CLI.

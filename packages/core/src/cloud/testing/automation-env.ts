@@ -61,6 +61,8 @@ async function fakeVendors() {
   const answers = new Map<string, Answer>();
   /** Paths that are never answered. */
   const hold = new Set<string>();
+  /** Held requests whose connection the host then closed. */
+  const dropped: string[] = [];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
@@ -68,7 +70,7 @@ async function fakeVendors() {
       const [, vendor, rest] = /^\/(supabase|vercel)(\/.*)$/.exec(req.url ?? '')!;
       seen.push({ vendor: vendor as Seen['vendor'], method: req.method!, url: rest!, headers: req.headers, body });
       const path = rest!.split('?')[0]!;
-      if (hold.has(path)) return;
+      if (hold.has(path)) return void res.on('close', () => dropped.push(path));
       let out: Answer = answers.get(path) ?? { body: { ok: true } };
       if (!answers.has(path)) {
         if (path.endsWith('/config/auth')) out = { body: { site_url: 'https://app.example', disable_signup: true, smtp_pass: 'smtp-secret', jwt_secret: 'jwt-secret' } };
@@ -85,6 +87,7 @@ async function fakeVendors() {
     seen,
     answers,
     hold,
+    dropped,
     upstream: { supabase: `${url}/supabase`, vercel: `${url}/vercel` },
     close: () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))),
   };
@@ -121,7 +124,7 @@ export async function startAutomationEnv(opts: { listed?: boolean } = {}) {
     cleanup.push(() => egress.close());
 
     /** One HTTPS request as a script would send it, through the proxy's certificate. */
-    const request = (host: string, method: string, path: string, input: { token?: string | null; body?: unknown; headers?: Record<string, string> } = {}) =>
+    const request = (host: string, method: string, path: string, input: { token?: string | null; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {}) =>
       new Promise<{ status: number; body: any; text: string; headers: IncomingHttpHeaders }>((resolve, reject) => {
         const text = input.body === undefined ? undefined : typeof input.body === 'string' ? input.body : JSON.stringify(input.body);
         const req = https.request(
@@ -133,6 +136,7 @@ export async function startAutomationEnv(opts: { listed?: boolean } = {}) {
             method,
             path,
             agent: false,
+            ...(input.signal ? { signal: input.signal } : {}),
             headers: { host, ...(input.token ? { authorization: `Bearer ${input.token}` } : {}), ...(text !== undefined ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(text)) } : {}), ...input.headers },
           },
           (res) => {

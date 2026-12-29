@@ -289,6 +289,57 @@ describe('an automation’s keys stay on the cloud host', () => {
     expect(await open).not.toBe(undefined);
   }, 30_000);
 
+  it('lists a request the script gave up on in a test run', async () => {
+    const { env, m } = await setup();
+    env.vendors.hold.add(sqlPath());
+    /** Send a query, and drop it once the vendor has it. */
+    const giveUp = async (run: ReturnType<AutomationEnv['open']>) => {
+      const [sent, gone] = [env.vendors.seen.length, env.vendors.dropped.length];
+      const client = new AbortController();
+      const open = m.request(SUPABASE, 'POST', sqlPath(), { token: run.env.SUPABASE_ACCESS_TOKEN, body: { query: SQL, read_only: true }, signal: client.signal }).catch(() => null);
+      await until(() => env.vendors.seen.length > sent, 5000, 'the vendor');
+      client.abort();
+      await open;
+      await until(() => env.vendors.dropped.length > gone, 5000, 'the host to let go');
+    };
+    const test = env.open('record');
+    await giveUp(test);
+    expect(test.close().refused).toEqual([expect.stringContaining('gave up before the answer')]);
+    // Later runs: the script's own exit code says what a dropped request did.
+    const live = env.open([{ kind: 'sql', project: PROJECT, text: SQL }]);
+    await giveUp(live);
+    expect(live.close().refused).toEqual([]);
+  }, 30_000);
+
+  it('lists a path the router would not take as written, against its run', async () => {
+    const { env, m } = await setup();
+    const run = env.open('record');
+    const token = run.env.SUPABASE_ACCESS_TOKEN;
+    const config = `/v1/projects/${PROJECT}/config/auth`;
+    const paths = [`/v1/x/../projects/${PROJECT}/config/auth`, `/v1/%2e%2e/v1/projects/${PROJECT}/config/auth`, `/v1\\projects\\${PROJECT}\\config\\auth`, '/v1/projects/{ref}/config/auth', `${config}#x`, `${config}?#x`, '/../../v1/audit', '/../api.vercel.com/v2/user'];
+    const out = [];
+    for (const path of paths) out.push(await m.request(SUPABASE, 'GET', path, { token }));
+    expect(out.map((r) => r.status)).toEqual(paths.map(() => 404));
+    expect(run.close().refused).toEqual(paths.map(() => expect.stringContaining('not in its plain form')));
+    expect(env.vendors.seen).toEqual([]);
+  }, 30_000);
+
+  it('refuses a stored key that cannot be put in a header, in any run', async () => {
+    const { env, m } = await setup();
+    const run = env.open([{ kind: 'sql', project: PROJECT, text: SQL }]);
+    for (const bad of [`${KEYS.SUPABASE_ACCESS_TOKEN}\n`, `${KEYS.SUPABASE_ACCESS_TOKEN} `, 'sbp_\u2019']) {
+      env.keys.SUPABASE_ACCESS_TOKEN = bad;
+      const out = await m.request(SUPABASE, 'POST', sqlPath(), { token: run.env.SUPABASE_ACCESS_TOKEN, body: { query: SQL, read_only: true } });
+      expect(out.status).toBe(403);
+      expect(out.text).not.toContain(KEYS.SUPABASE_ACCESS_TOKEN);
+    }
+    expect(env.vendors.seen).toEqual([]);
+    const report = run.close();
+    expect(report.refused).toEqual(Array(3).fill(expect.stringContaining('cannot be sent')));
+    expect(report.queries).toEqual([]);
+    expect(JSON.stringify(report)).not.toContain(KEYS.SUPABASE_ACCESS_TOKEN);
+  }, 30_000);
+
   it('releases nothing without a stored key, or while the host is locked or holding', async () => {
     const { env, m } = await setup();
     const run = env.open('record');
