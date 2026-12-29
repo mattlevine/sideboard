@@ -78,7 +78,7 @@ What is owed is kept, encrypted, in `automations/`, and Lock removes it with the
 
 ### No response
 
-Where there is no report, the host writes its own in its place (`noResponse`, no model involved): why, and what had already been done. The card and the chat show it, and the push says as much as a fixed sentence can.
+Where there is no report, the host writes its own in its place (`noResponse`, no model involved): why, and what had already been done. The card and Needs you on the Mac show it, and the push says as much as a fixed sentence can.
 
 | Why | Push |
 |---|---|

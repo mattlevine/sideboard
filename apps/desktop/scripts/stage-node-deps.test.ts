@@ -18,6 +18,19 @@ function writeJson(file: string, value: unknown) {
 }
 
 describe('stage-node-deps', () => {
+  it('stages an aliased dependency under its own folder, beside the package it is an alias of', () => {
+    const dest = mkdtempSync(join(tmpdir(), 'stage-alias-'));
+    try {
+      const destNm = join(dest, 'node_modules');
+      copyProductionDeps({ destNm, fromFile: corePkgJson, names: ['@anthropic-ai/sdk', '@anthropic-ai/sdk-responder'] });
+      const version = (name: string) => (JSON.parse(readFileSync(join(destNm, name, 'package.json'), 'utf8')) as { version: string }).version;
+      expect(version('@anthropic-ai/sdk')).toMatch(/^0\.131\./);
+      expect(version('@anthropic-ai/sdk-responder')).toMatch(/^1\./);
+    } finally {
+      rmSync(dest, { recursive: true, force: true });
+    }
+  });
+
   it('resolves execa’s get-stream@9, not the hoisted CJS 5.2.0', () => {
     const execaPkg = resolvePkgJson('execa', corePkgJson);
     const getStreamPkg = resolvePkgJson('get-stream', execaPkg);

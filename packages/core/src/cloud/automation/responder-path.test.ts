@@ -10,6 +10,9 @@ import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Orchestrator } from '../../orchestrator/orchestrator.js';
+import { listCommandReports } from '../../store/command-reports.js';
+import type { Thread } from '../../types/thread.js';
 import { registerCloudPush } from '../../../../../apps/mobile/push-plan.ts';
 import { EXPO_PUSH_URL } from '../../remote/push.js';
 import { scheduleGate, setScheduleGate } from '../../orchestrator/schedule-gate.js';
@@ -121,9 +124,10 @@ describe('F17: a run that was not quiet, end to end', { timeout: 120_000 }, () =
     expect(await registerCloudPush({ openSocket: openWs, relayUrl: stack.relayUrl, deviceId: stack.deviceId, secretKey: phone.device.secretKey, token: 'ExponentPushToken[responder-path]', on: true, sessionTokens: [stack.phoneSession] })).toBe(true);
 
     // The Mac: approves the runs and the responder, claims, and quits.
-    const chat: string[] = [];
     let here: CloudClient = mac;
-    const onMac = automationMac(() => here, { script: script(cloud.vendorPort), send: async (_thread, message) => void chat.push(message) });
+    // The one way into a chat. It only records: a cloud report must start no turn.
+    const turns = vi.spyOn(Orchestrator.prototype, 'send').mockResolvedValue({} as Thread);
+    const onMac = automationMac(() => here, { script: script(cloud.vendorPort), realAlerts: true });
     closers.push(() => mac.close(), () => phone.close(), () => onMac.close());
     cloud.mac.folder = onMac.folder;
     onMac.tap(mac);
@@ -202,7 +206,7 @@ describe('F17: a run that was not quiet, end to end', { timeout: 120_000 }, () =
       expect(expo.raw.join('')).not.toContain(secret);
     }
 
-    // The Mac comes back: the alert and its report go to the chat, then the state is written.
+    // The Mac comes back: the alert and its report wait in Needs you, then the state is written.
     rmSync(onMac.folder, { recursive: true, force: true });
     cpSync(away, onMac.folder, { recursive: true, preserveTimestamps: true });
     const seen = () => readFileSync(join(onMac.folder, 'seen.json'), 'utf8');
@@ -218,7 +222,8 @@ describe('F17: a run that was not quiet, end to end', { timeout: 120_000 }, () =
       await onMac.automations.pass();
     }
     expect(JSON.parse(seen())).toEqual({ seen: [200] });
-    const told = chat.join('\n');
+    const told = listCommandReports(onMac.id).map((r) => r.text).join('\n');
+    expect(turns).not.toHaveBeenCalled();
     expect(told).toContain('Verdict: got-in');
     expect(told).toContain(`sign-in succeeded from ${ATTACKER}`);
 
