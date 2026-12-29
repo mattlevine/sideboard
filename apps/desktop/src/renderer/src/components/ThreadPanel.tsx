@@ -2793,6 +2793,7 @@ export function ThreadPanel({
               pending={pendingPlanQuestions}
               busy={busy}
               onDismiss={() => skipAskUser(pendingPlanQuestions.signature)}
+              corner={<CloudLeadIcon worktreePath={thread.worktreePath} />}
               onSubmit={(message) => {
                 void submitPlanAnswer(composerSendInput(), message);
               }}

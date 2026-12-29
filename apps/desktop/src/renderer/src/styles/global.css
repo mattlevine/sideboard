@@ -7743,6 +7743,12 @@ button.chat-earlier-toggle:hover {
   padding-top: 2px;
 }
 
+.plan-questions-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .plan-questions-pager {
   display: flex;
   align-items: center;

@@ -18,7 +18,7 @@ export class LeadNotes {
   /** A turn runs here that the cloud could not take. */
   private readonly uncovered = new Map<string, Reason>();
   /** The host's word on a checkout the cloud leads, or one that is paused. */
-  private readonly said = new Map<string, { why: string; queued: boolean }>();
+  private readonly said = new Map<string, { id: string; why: string; queued: boolean }>();
 
   constructor(private readonly now: () => number) {}
 
@@ -28,11 +28,12 @@ export class LeadNotes {
    * is queued there.
    */
   heard(claims: { id: string; path: string; running: unknown[] }[], rows: Map<string, LeadRow>, waiting: (id: string) => string | null, armed: (path: string) => boolean): void {
+    this.forget(claims, rows);
     for (const claim of claims) {
       const key = fenceKey(claim.path);
       const row = rows.get(claim.id);
       const fenced = row?.queued === true && armed(claim.path);
-      if (row?.why) this.said.set(key, { why: row.why, queued: fenced });
+      if (row?.why) this.said.set(key, { id: claim.id, why: row.why, queued: fenced });
       else this.said.delete(key);
       if (row?.failed && !this.told.has(`${claim.id}:${row.epoch}`)) {
         this.told.add(`${claim.id}:${row.epoch}`);
@@ -44,6 +45,13 @@ export class LeadNotes {
       if (!why) this.uncovered.delete(key);
       else this.uncovered.set(key, { path: claim.path, why, since: prior?.why === why ? prior.since : this.now(), ...(fenced && !missing ? { queued: true } : {}) });
     }
+  }
+
+  /** What left the mirror list has no more to say: only what the cloud still leads does. */
+  private forget(claims: { path: string }[], rows: Map<string, LeadRow>): void {
+    const listed = new Set(claims.map((c) => fenceKey(c.path)));
+    for (const notes of [this.failed, this.uncovered]) for (const key of notes.keys()) if (!listed.has(key)) notes.delete(key);
+    for (const [key, said] of this.said) if (!listed.has(key) && rows.get(said.id)?.leader !== 'cloud') this.said.delete(key);
   }
 
   /** A new turn there: what became of the last takeover is history. */
@@ -58,7 +66,8 @@ export class LeadNotes {
   }
 
   word(key: string): { why: string; queued: boolean } | undefined {
-    return this.said.get(key);
+    const said = this.said.get(key);
+    return said && { why: said.why, queued: said.queued };
   }
 
   /** Checkouts that run here normally and still have something to say. */

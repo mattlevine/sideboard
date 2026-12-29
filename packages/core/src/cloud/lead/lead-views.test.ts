@@ -30,6 +30,20 @@ describe('F11: why the cloud would not continue a checkout', () => {
     expect(notes.others(new Set())).toEqual([]);
   });
 
+  it('drops what it said of a workspace that left the mirror list', () => {
+    let now = 1000;
+    const notes = new LeadNotes(() => now);
+    const beat = () => notes.heard(claims, rows({ why: FULL, queued: true }), none, armed);
+    beat();
+    now += UNCOVERED_AFTER_MS;
+    beat();
+    expect(notes.others(new Set())).toMatchObject([{ path: '/c/one', queued: true }]);
+    // Its project is kept on this Mac now: the next beats name only the others, and the reason for that is the mirror's to give.
+    notes.heard([{ id: 'w2', path: '/c/two', running: [] }], new Map(), none, armed);
+    expect(notes.others(new Set())).toEqual([]);
+    expect(notes.word(fenceKey('/c/one'))).toBeUndefined();
+  });
+
   it('says queued only once the host was told this Mac fences it, without waiting a minute again', () => {
     let now = 1000;
     let fenced = false;

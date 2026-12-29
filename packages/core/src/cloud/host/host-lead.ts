@@ -62,18 +62,20 @@ export type LeadFile = {
   numbers?: Record<string, number>;
 };
 
+/** Of those ahead in line: how many need a new cloud workspace, and how many add a machine to those counted now. */
+export type Adds = { creates: number; machines: number };
+
 export type LeadTakeover = {
   /**
    * Null when this host could continue the workspace now, with these chats
    * running; else why not, for the person. `ahead`: other workspaces that will
-   * want the pool's room first; `aheadCreates`: those of them that need a new
-   * cloud workspace.
+   * want the pool's room first; `adds`: what they add besides.
    */
-  blocker(workspaceId: string, running: string[], ahead: number, aheadCreates?: number): string | null;
+  blocker(workspaceId: string, running: string[], ahead: number, adds?: Adds): string | null;
   /** The blocker is that the pool is running all it may (`max_running`), and nothing else: it can wait its turn. */
-  onlyRoom?(workspaceId: string, running: string[], ahead: number, aheadCreates?: number): boolean;
-  /** Taking it would create a cloud workspace, not start one made before. Without this, it counts as one that would. */
-  creates?(workspaceId: string, chats: string[]): boolean;
+  onlyRoom?(workspaceId: string, running: string[], ahead: number, adds?: Adds): boolean;
+  /** Whether taking it creates a cloud workspace, and adds a machine to those counted. Without this, both. */
+  needs?(workspaceId: string, chats: string[]): { create: boolean; machine: boolean };
   /** The cloud leads it now: continue the chats that were running. A rejection is tried again. */
   take(workspaceId: string, record: LeadRecord, progress: TakeoverProgress): Promise<void> | void;
   /** Given back to the Mac: the cloud workspace made for it takes nothing until another takeover. */
@@ -192,19 +194,25 @@ export class HostLead {
   }
 
   /**
-   * Who wants the pool's room first, and how many of those need a new cloud
-   * workspace. `armedToo`: count those the Mac fences now that are in line
-   * before this one, not only those the cloud is already starting.
+   * Who wants the pool's room first, and what they add. `armedToo`: count those
+   * the Mac fences now that are in line before this one, not only those the
+   * cloud is already starting.
    */
-  private ahead(workspaceId: string, armedToo: boolean): [starts: number, creates: number] {
+  private ahead(workspaceId: string, armedToo: boolean): [starts: number, adds: Adds] {
     const mine = this.file.workspaces[workspaceId]?.place ?? Infinity;
-    const first = Object.entries(this.file.workspaces).filter(([id, r]) => {
-      if (id === workspaceId) return false;
-      if (r.leader === 'cloud') return r.continued === false && !r.target && (r.running.length > 0 || Boolean(r.asked?.length));
-      return armedToo && r.armed && r.running.length > 0 && (r.place ?? 0) < mine;
-    });
-    const creates = first.filter(([id, r]) => this.opts.takeover?.creates?.(id, r.running.length ? r.running : (r.asked ?? [])) ?? true);
-    return [first.length, creates.length];
+    let starts = 0;
+    const adds = { creates: 0, machines: 0 };
+    // One already given a cloud workspace is not counted: its slot and machine are the pool's by then.
+    for (const [id, r] of Object.entries(this.file.workspaces)) {
+      const chats = r.running.length ? r.running : (r.asked ?? []);
+      const first = r.leader === 'cloud' ? r.continued === false && !r.target : armedToo && r.armed && r.running.length > 0 && (r.place ?? 0) < mine;
+      if (id === workspaceId || !first || chats.length === 0) continue;
+      starts += 1;
+      const needs = this.opts.takeover?.needs?.(id, chats);
+      adds.creates += needs?.create === false ? 0 : 1;
+      adds.machines += needs?.machine === false ? 0 : 1;
+    }
+    return [starts, adds];
   }
 
   private blocker(workspaceId: string, running: string[], armedToo = true): string | null {

@@ -205,8 +205,8 @@ function pool(slots: number) {
       load: () => (saved ? structuredClone(saved) : null),
       save: (file) => void (saved = structuredClone(file)),
       takeover: {
-        blocker: (id, running, ahead, creates = ahead) => (running.length ? (other(creates) ?? (room(id, running, ahead) ? FULL : null)) : state.budget),
-        onlyRoom: (id, running, ahead, creates = ahead) => !other(creates) && room(id, running, ahead),
+        blocker: (id, running, ahead, adds) => (running.length ? (other(adds?.creates ?? ahead) ?? (room(id, running, ahead) ? FULL : null)) : state.budget),
+        onlyRoom: (id, running, ahead, adds) => !other(adds?.creates ?? ahead) && room(id, running, ahead),
         // Never settles: the slot it takes is the pool's from here on.
         take: (id) => (taken.push(id), new Promise<void>(() => {})),
         asks: { chats: (id) => state.asks[id] ?? [], claim: () => {}, release: () => {}, claimed: () => [], deliver: async () => true },

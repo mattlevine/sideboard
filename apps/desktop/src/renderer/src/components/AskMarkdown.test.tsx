@@ -63,6 +63,14 @@ describe('ask_user markdown', () => {
     for (const option of options) expect(option.split('</button>')[0]).not.toContain('<a ');
   });
 
+  it('keeps what the composer row showed, beside Send, while the panel replaces it', () => {
+    const corner = createElement('span', { className: 'cloud-lead-icon' });
+    const html = renderToStaticMarkup(
+      createElement(PlanQuestionsPanel, { pending, onSubmit: noop, onDismiss: noop, corner }),
+    );
+    expect(html).toMatch(/<div class="plan-questions-actions"><span class="cloud-lead-icon"><\/span><button[^>]*plan-questions-send/);
+  });
+
   it('renders Needs you choices and question text as markdown', () => {
     const single = renderToStaticMarkup(
       createElement(NeedsYouAsk, { questions: [question], busy: false, onSend: noop }),
