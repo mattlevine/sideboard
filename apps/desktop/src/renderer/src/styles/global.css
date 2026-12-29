@@ -2305,6 +2305,94 @@ body.resizing-panels webview {
   cursor: default;
 }
 
+.automations-toolbar > button + button,
+.automations-panel .chat-empty-action button + button {
+  margin-left: 8px;
+}
+
+.automation-command {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.automation-proposal {
+  border-style: dashed;
+}
+
+.automation-proposal-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 8px;
+}
+
+.automations-editor .automation-command-input {
+  font-family: var(--mono);
+}
+
+.automations-editor textarea.automation-command-input {
+  min-height: 64px;
+}
+
+.automations-editor textarea.automation-state-input {
+  min-height: 0;
+}
+
+.automation-key-row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr auto;
+  gap: 8px;
+}
+
+.automation-changes ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+/* The editor is taller than a small window: its buttons stay in reach. */
+.automations-editor .command-editor-actions {
+  position: sticky;
+  /* Over the modal's own 16px padding, so nothing shows through below. */
+  bottom: -16px;
+  margin-bottom: -16px;
+  padding: 8px 0 16px;
+  background: var(--bg-elevated);
+}
+
+.automations-field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+}
+
+.automation-report-text {
+  max-height: 220px;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.automation-reports {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 0 8px 6px 12px;
+}
+
 .schedule-this-row {
   display: flex;
   justify-content: flex-end;

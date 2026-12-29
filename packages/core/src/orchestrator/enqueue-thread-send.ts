@@ -9,6 +9,7 @@ import {
 } from '../composer/agent-has-replied.js';
 import { expandComposerPrompt } from '../composer/expand.js';
 import { takesCardMessage } from '../mcp-ui/card-message.js';
+import { isQuotedPrompt, isScriptOutput } from '../composer/script-output.js';
 import { CARD_MESSAGE_NOT_SENT, isCardMessage } from '../mcp-ui/frame-confirm.js';
 import {
   alignQueueAttachments,
@@ -289,13 +290,14 @@ export async function enqueueThreadSend(
       : queuedHead != null
         ? Boolean(current.queuePerson?.[0])
         : undefined;
+    // Nothing joins onto a script's output, and interrupting its turn carries it over.
     const foreign =
-      open != null && !mayJoinSteer({ open, openIsPerson, prompt, fromPerson });
+      open != null && (isScriptOutput(open) || !mayJoinSteer({ open, openIsPerson, prompt, fromPerson }));
     // Sideboard's or an agent's words wait behind a person's prompt rather than
     // jump it. So does anything this process cannot carry over an interrupt.
     const waits = foreign && ((inFlightEarly && !draft) || (!fromPerson && openIsPerson === true));
     // A card's message stays on its own: nothing is joined under its heading.
-    let unanswered = open != null && !foreign && !isCardMessage(open) ? open : null;
+    let unanswered = open != null && !foreign && !isQuotedPrompt(open) ? open : null;
     // The queue slot a joined prompt lives in.
     let slot = 0;
     // This steer interrupts a turn it may not join: that turn's prompt is carried over.

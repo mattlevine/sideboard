@@ -146,7 +146,10 @@ export function formFromTask(row: ScheduledTask, defaults: ThreadDefaults): Form
   };
 }
 
-export function whenFromForm(form: FormState): ScheduleWhen {
+/** The clock fields a prompt and a command automation share. */
+export type CadenceForm = Pick<FormState, 'kind' | 'atLocal' | 'every' | 'cron' | 'days' | 'time' | 'tz'>;
+
+export function whenFromForm(form: CadenceForm): ScheduleWhen {
   if (form.kind === 'once') {
     const at = new Date(form.atLocal);
     if (Number.isNaN(at.getTime())) throw new Error('Pick a valid date and time');

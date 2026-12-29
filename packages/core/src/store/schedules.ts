@@ -222,7 +222,7 @@ function normalizeTask(raw: ScheduledTask): ScheduledTask {
   };
 }
 
-function readAll(): ScheduledTask[] {
+export function readAll(): ScheduledTask[] {
   const path = schedulesPath();
   if (!existsSync(path)) return [];
   try {
@@ -244,7 +244,7 @@ function readAll(): ScheduledTask[] {
   }
 }
 
-function writeAll(rows: ScheduledTask[]): void {
+export function writeAll(rows: ScheduledTask[]): void {
   writePrivateFile(schedulesPath(), `${JSON.stringify(rows, null, 2)}\n`);
 }
 
