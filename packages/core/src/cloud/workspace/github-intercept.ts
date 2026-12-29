@@ -3,7 +3,7 @@ import https from 'node:https';
 import type net from 'node:net';
 import { Duplex } from 'node:stream';
 import { createSecureContext, type SecureContext, type TLSSocket } from 'node:tls';
-import type { GithubTls } from './github-ca.js';
+import type { ProxyTls } from './github-ca.js';
 import { pinnedSocket, type HostTarget } from './host-link.js';
 import { hostName, isGithubHost, MACHINE_HEADER, ROUTES } from './wire.js';
 
@@ -12,7 +12,8 @@ import { hostName, isGithubHost, MACHINE_HEADER, ROUTES } from './wire.js';
  * (docs/system/self-hosted-cloud.md §2.5, S4): the request goes over the
  * pinned 8791 connection as `/inject/<host><path>` with this machine's token,
  * and the host decides what reaches GitHub. Nothing for these names is ever
- * spliced through.
+ * spliced through. An automation machine's vendor hosts are carried the same
+ * way (automation-intercept.ts).
  */
 
 const HOP = /^(connection|keep-alive|proxy-.*|transfer-encoding|upgrade|te|trailer|expect|host|x-sideboard-machine)$/i;
@@ -23,7 +24,14 @@ export type Intercept = {
   take(client: net.Socket, first: Buffer): void;
 };
 
-export function githubIntercept(opts: { tls: GithubTls; router: HostTarget; machineToken: string; onError?: (reason: string) => void }): Intercept {
+export type InterceptOptions = { tls: ProxyTls; router: HostTarget; machineToken: string; onError?: (reason: string) => void };
+
+export function githubIntercept(opts: InterceptOptions): Intercept {
+  return carryIntercept(opts, { matches: isGithubHost, fallback: 'github.com', refused: 'not a GitHub host' });
+}
+
+/** End TLS for the names `matches` takes, and carry each request to the host's `/inject/` route. */
+export function carryIntercept(opts: InterceptOptions, names: { matches(host: string): boolean; fallback: string; refused: string }): Intercept {
   const fail = (res: ServerResponse, status: number, reason: string) => {
     opts.onError?.(reason);
     if (res.headersSent) return void res.destroy();
@@ -35,7 +43,7 @@ export function githubIntercept(opts: { tls: GithubTls; router: HostTarget; mach
     const sni = hostName((req.socket as TLSSocket & { servername?: string }).servername ?? '');
     const host = hostName((req.headers.host ?? '').replace(/:443$/, ''));
     // One connection, one name: a request for another host on it is not carried (§2.5).
-    if (host !== sni || !isGithubHost(host)) return fail(res, 421, 'the request is for another host than the connection');
+    if (host !== sni || !names.matches(host)) return fail(res, 421, 'the request is for another host than the connection');
     if (!req.url?.startsWith('/')) return fail(res, 400, 'not a path');
     let socket: TLSSocket;
     try {
@@ -77,10 +85,10 @@ export function githubIntercept(opts: { tls: GithubTls; router: HostTarget; mach
   const server = https.createServer(
     {
       // For a client that names no host; one that does gets its own name's certificate.
-      cert: opts.tls.issue('github.com'),
+      cert: opts.tls.issue(names.fallback),
       key: opts.tls.key,
       SNICallback: (servername, done) => {
-        if (!isGithubHost(servername)) return done(new Error('not a GitHub host'));
+        if (!names.matches(servername)) return done(new Error(names.refused));
         done(null, contextFor(servername));
       },
       ALPNProtocols: ['http/1.1'],
