@@ -11,7 +11,8 @@ import { GITHUB_DOMAINS } from './wire.js';
  * domains, and is trusted only inside this machine.
  */
 
-export type GithubTls = { ca: string; key: string; issue(host: string): string };
+export type ProxyTls = { ca: string; key: string; issue(host: string): string };
+export type GithubTls = ProxyTls;
 
 function derLength(n: number): Buffer {
   if (n < 0x80) return Buffer.from([n]);
@@ -58,9 +59,14 @@ function certificate(input: { subject: Buffer; issuer: Buffer; spki: Buffer; sig
 }
 
 export function githubTls(now: number = Date.now()): GithubTls {
+  return constrainedTls('Sideboard GitHub proxy (this machine only)', GITHUB_DOMAINS, now);
+}
+
+/** A new CA that can vouch for `domains` and nothing else, and the certificates made from it. */
+export function constrainedTls(commonName: string, domains: readonly string[], now: number = Date.now()): ProxyTls {
   const ca = keyPair();
   const leaf = keyPair();
-  const caName = name('Sideboard GitHub proxy (this machine only)');
+  const caName = name(commonName);
   const skid = (id: Buffer) => extension('551d0e', octets(id));
   const akid = extension('551d23', seq(tlv(0x80, ca.id)));
   const caCert = certificate({
@@ -72,7 +78,7 @@ export function githubTls(now: number = Date.now()): GithubTls {
     extensions: [
       extension('551d13', seq(TRUE, tlv(0x02, Buffer.from([0]))), true), // CA, no intermediates
       extension('551d0f', bits(Buffer.from([0x06]), 1), true), // keyCertSign, cRLSign
-      extension('551d1e', seq(tlv(0xa0, ...GITHUB_DOMAINS.map((d) => seq(dnsName(d))))), true), // name constraints: GitHub's domains and below
+      extension('551d1e', seq(tlv(0xa0, ...domains.map((d) => seq(dnsName(d))))), true), // name constraints: these domains and below
       skid(ca.id),
       akid,
     ],

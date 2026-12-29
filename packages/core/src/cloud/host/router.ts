@@ -14,6 +14,7 @@ import { LaunchBearers, machineTokenHash } from './launch-bearers.js';
 import { RefusalLog } from './refusal-log.js';
 import {
   isGithubHost,
+  isVendorHost,
   MACHINE_AUTH_SCHEME,
   MACHINE_HEADER,
   ROUTER_PORT,
@@ -42,8 +43,11 @@ import {
  * {@link WorkspaceRouter.mount}('github', …) for `/inject/github.com/…` and
  * `/inject/api.github.com/…`: the router checks the machine and admission,
  * and the proxy reads the request's own `Authorization` (a launch
- * placeholder, or nothing for an anonymous read). Any other `/inject/` host
- * needs the launch bearer, and gets the request with both credentials removed.
+ * placeholder, or nothing for an anonymous read). Once an automation run is
+ * opened on a host that runs automations, `automation` is mounted for the
+ * vendor hosts (automation-inject.ts); it judges admission itself, so a held
+ * host's refusal counts against the run. Any other `/inject/` host needs the
+ * launch bearer, and gets the request with both credentials removed.
  */
 
 /** A machine the cloud host created, as the router needs it. */
@@ -209,7 +213,7 @@ export class WorkspaceRouter {
   readonly bearers: LaunchBearers;
   private server: https.Server | null = null;
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
-  private readonly mounts: { inject?: ProxiedHandler; github?: GithubHandler } = {};
+  private readonly mounts: { inject?: ProxiedHandler; github?: GithubHandler; automation?: GithubHandler } = {};
   private readonly controls = new Map<string, ControlConnection>();
   /** Sockets an upgrade took over: the HTTP server no longer tracks them, so close() ends them itself. */
   private readonly upgraded = new Set<Duplex>();
@@ -224,9 +228,10 @@ export class WorkspaceRouter {
 
   /** S4 mounts `github`. A route with nothing mounted authenticates, then answers 503. (`mcp` is the host's broker.) */
   mount(route: 'inject', handler: ProxiedHandler): void;
-  mount(route: 'github', handler: GithubHandler): void;
-  mount(route: 'inject' | 'github', handler: ProxiedHandler | GithubHandler): void {
+  mount(route: 'github' | 'automation', handler: GithubHandler): void;
+  mount(route: 'inject' | 'github' | 'automation', handler: ProxiedHandler | GithubHandler): void {
     if (route === 'github') this.mounts.github = handler as GithubHandler;
+    else if (route === 'automation') this.mounts.automation = handler as GithubHandler;
     else this.mounts.inject = handler as ProxiedHandler;
   }
 
@@ -237,7 +242,7 @@ export class WorkspaceRouter {
       { method: 'POST', path: ROUTES.launchEnv, mounted: true },
       { method: 'POST', path: ROUTES.audit, mounted: true },
       { method: '*', path: `${ROUTES.mcp}*`, mounted: true },
-      { method: '*', path: `${ROUTES.inject}*`, mounted: Boolean(this.mounts.inject || this.mounts.github) },
+      { method: '*', path: `${ROUTES.inject}*`, mounted: Boolean(this.mounts.inject || this.mounts.github || this.mounts.automation) },
     ];
   }
 
@@ -339,6 +344,12 @@ export class WorkspaceRouter {
     }
     if (route === 'audit') return this.onAudit(req, res, machine);
     if (route === 'mcp') return this.onMcp(req, res, machine);
+    const target = path.slice(ROUTES.inject.length);
+    if (route === 'inject' && this.mounts.automation && isVendorHost(target.split('/')[0]!)) {
+      delete req.headers[MACHINE_HEADER];
+      this.mounts.automation(req, res, { machine, path: target });
+      return;
+    }
     const admitted = this.host.admission('workspace-launch');
     if (!admitted.allow) {
       this.refuse(null, 503, admitted.reason, { route, machine: machine.machineId });
@@ -348,7 +359,6 @@ export class WorkspaceRouter {
       return;
     }
     if (route === 'launch-env') return this.onLaunchEnv(req, res, machine);
-    const target = path.slice(ROUTES.inject.length);
     if (this.mounts.github && isGithubHost(target.split('/')[0]!)) {
       delete req.headers[MACHINE_HEADER];
       this.mounts.github(req, res, { machine, path: target });
