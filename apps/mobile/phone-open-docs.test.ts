@@ -98,4 +98,14 @@ describe('phone open docs', () => {
     expect(state.activeId).toBe(fileDocId('README.md'));
     expect(state.requestedId).toBeNull();
   });
+
+  it('drops a late reply that names a closed tab, so the pending tab gets its own', () => {
+    const pending = '/Users/alex/project/other/src/a.ts';
+    let state = beginOpenDoc(emptyOpenDocs(), fileDocId('src/a.ts'), 'src/a.ts');
+    state = beginOpenDoc(state, fileDocId(pending), pending);
+    state = closeOpenDoc(state, fileDocId('src/a.ts'));
+    expect(placeOpenReply(state, { ...file('src/a.ts'), requestedPath: 'src/a.ts' })).toBeNull();
+    const placed = placeOpenReply(state, { ...file('other/src/a.ts'), requestedPath: pending });
+    expect(placed).toMatchObject({ id: fileDocId('other/src/a.ts'), replacedId: fileDocId(pending) });
+  });
 });

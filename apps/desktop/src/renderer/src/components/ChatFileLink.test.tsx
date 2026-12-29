@@ -71,6 +71,18 @@ describe('a chat link to a file outside the chat’s folder', () => {
     expect(statOutsideFile).not.toHaveBeenCalled();
   });
 
+  it('keeps a deep link written with ./ inside the workspace', async () => {
+    statOutsideFile.mockResolvedValue('file'); // `/tmp/report.txt` exists, and is another file.
+    const onOpenFile = await click('[read](sideboard://file/./tmp/report.txt)', '/Users/alex/project');
+    expect(onOpenFile).toHaveBeenCalledWith('tmp/report.txt', undefined);
+    expect(statOutsideFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps an escaped # in a plain link’s name and reads the range after it', async () => {
+    const onOpenFile = await click('[read](/Users/alex/Notes%231.txt#L1)');
+    expect(onOpenFile).toHaveBeenCalledWith('/Users/alex/Notes#1.txt', { startLine: 1 });
+  });
+
   it('still opens the viewer when nothing is there, so it can say so', async () => {
     const onOpenFile = await click('[read](sideboard://file/Users/alex/gone.txt)');
     expect(onOpenFile).toHaveBeenCalledWith('/Users/alex/gone.txt', undefined);

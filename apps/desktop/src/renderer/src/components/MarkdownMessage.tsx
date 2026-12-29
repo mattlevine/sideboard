@@ -6,6 +6,7 @@ import {
   isKnownDirectoryPath,
   lineRangeFromHash,
   parseFilePathLink,
+  toWorktreeRelativePath,
   type FilePathLink,
 } from '../lib/file-path-link';
 import { parseArtifactLink, parseSideboardFileLink } from '../lib/chat-open-link';
@@ -80,15 +81,17 @@ function parseHrefFileLink(
   worktreePath?: string,
 ): FilePathLink | null {
   const deepLink = parseSideboardFileLink(url);
-  if (deepLink) return { ...deepLink, orAbsolute: true };
+  // An explicit `./` says the path is relative, so it never falls back to an absolute one.
+  if (deepLink) return { ...deepLink, orAbsolute: !/^sideboard:\/\/file\/(?:\.|%2e)(?:\/|%2f)/i.test(url) };
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
-  const href = decodeHref(url);
-  const link = parseFilePathLink(href, knownFilePaths, worktreePath);
-  if (link) return link;
+  // Split the fragment off before decoding: an escaped `#` (%23) is part of the name.
+  const hash = url.indexOf('#');
+  const path = decodeHref(hash < 0 ? url : url.slice(0, hash)).replace(/\/+$/, '');
+  if (!path.startsWith('/') || path.startsWith('//')) {
+    return parseFilePathLink(decodeHref(url), knownFilePaths, worktreePath);
+  }
   // An absolute path outside the chat's folder is still a file link.
-  if (!href.startsWith('/') || href.startsWith('//')) return null;
-  const path = href.replace(/#.*$/, '').replace(/\/+$/, '');
-  return path ? { path, ...lineRangeFromHash(href) } : null;
+  return { path: toWorktreeRelativePath(path, worktreePath) ?? path, ...lineRangeFromHash(url) };
 }
 
 function isSafeExternalUrl(href: string): boolean {
