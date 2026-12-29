@@ -374,14 +374,15 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     if (first === 'the running limit') await t.free();
     else t.clock.later = HOUR + 1000;
     expect(t.beat()).toMatchObject({ queued: true, why: first === 'the running limit' ? CREATED : '1 cloud workspaces are already running' });
-    lead.tick(1000, true);
+    // That beat was heard: the Mac has to be silent again, or nothing would be taken whatever the other limit does.
+    lead.tick(LEAD_TIMES.takeoverAfterMs, true);
+    expect(lead.cloudRuns(t.id)).toBe('now');
     expect(lead.leaderOf(t.id)).toBe('mac');
     expect(stack.host.machines.all()).toHaveLength(1);
 
     if (first === 'the running limit') t.clock.later = HOUR + 1000;
     else await t.free();
-    // That beat was heard: the Mac has to be silent again.
-    lead.tick(LEAD_TIMES.takeoverAfterMs, true);
+    lead.tick(1000, true);
     await taken(t.id);
     expect(stack.host.machines.all()).toHaveLength(2);
   });
@@ -390,7 +391,7 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     const t = await setup({ maxCreatesPerHour: 2 });
     await t.env.pass();
     const why = (ahead: number) => t.takeover.blocker(t.workspaceId(), [t.chat.id], ahead);
-    expect(why(2)).toBe('2 cloud workspaces are ahead in line');
+    expect(why(2)).toBe('2 cloud workspaces are ahead in line, and only 2 may be created in an hour');
     await busyWith(t, 'other');
     expect(why(1)).toBe('1 cloud workspace was created in the last hour and 1 more is ahead in line');
   });

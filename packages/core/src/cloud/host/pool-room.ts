@@ -47,9 +47,10 @@ function queueTitle(running: number, ahead: number): string {
 }
 
 /** As for the running limit: those that will create first are not said to have been created. */
-function createsTitle(recent: number, ahead: number): string {
+function createsTitle(recent: number, ahead: number, max: number): string {
   const count = `${recent} cloud workspace${recent === 1 ? ' was' : 's were'} created in the last hour`;
-  if (!recent) return `${ahead} cloud workspace${ahead === 1 ? ' is' : 's are'} ahead in line`;
+  // The hour is named either way: without it this reads like waiting on the running limit.
+  if (!recent) return `${ahead} cloud workspace${ahead === 1 ? ' is' : 's are'} ahead in line, and only ${max} may be created in an hour`;
   return `${count} and ${ahead} more ${ahead === 1 ? 'is' : 'are'} ahead in line`;
 }
 
@@ -75,7 +76,7 @@ export function createRefusal(pool: WorkspacePoolManager, size: string, key: str
   const hourAgo = pool.now() - HOUR;
   const recent = ledgerFind(pool.host.ledger, 'machine').filter((e) => e.data.op === 'create' && e.time > hourAgo).length;
   if (recent + adds.creates >= maxCreatesPerHour) {
-    const title = adds.creates ? createsTitle(recent, adds.creates) : `${maxCreatesPerHour} cloud workspaces were created in the last hour`;
+    const title = adds.creates ? createsTitle(recent, adds.creates, maxCreatesPerHour) : `${maxCreatesPerHour} cloud workspaces were created in the last hour`;
     return cap('max_creates_per_hour', title, { creates: recent, max: maxCreatesPerHour });
   }
   return full(pool, key, ahead);
