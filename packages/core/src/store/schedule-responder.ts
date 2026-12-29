@@ -24,6 +24,8 @@ export interface ResponderRecord {
   keyExpiry: Record<string, string>;
   /** Turned off, and the host's copy not yet deleted. */
   removed: boolean;
+  /** When it was turned off. */
+  offAt?: number;
 }
 
 export const responderRecordsPath = (): string => join(appDataDir(), 'automation-responder.json');
@@ -48,6 +50,7 @@ export function readResponderRecords(): ResponderRecord[] {
       seal: typeof row.seal === 'string' ? row.seal : '',
       keyExpiry: row.keyExpiry ?? {},
       removed: row.removed === true,
+      ...(Number.isSafeInteger(row.offAt) ? { offAt: row.offAt } : {}),
     }));
 }
 

@@ -38,6 +38,17 @@ const KEY_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 const HEADER = /^[!#$%&'*+.^_`|~A-Za-z0-9-]+$/;
 /** Headers that change where a request goes or how it is framed. */
 const HOST_HEADERS = /^(host|content-length|transfer-encoding|connection|upgrade|te|trailer|proxy-.*|x-forwarded-.*|x-http-method-override)$/i;
+/** Characters that draw nothing: a text holding one reads as another. */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+/** A host as typed: an ASCII name or a bracketed IPv6 address, and maybe a port. */
+const AUTHORITY = /^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:\d{1,5})?$/;
+/** The confirmation shows every request whole, so none may push what follows it out of sight. */
+const HEADERS_MAX = 20;
+const HEADER_NAME_MAX = 64;
+const HEADER_VALUE_MAX = 500;
+const BODY_LINES_MAX = 100;
+const BLANK_LINE = /\n[^\S\n]*\n/;
+const PADDING = /[^\S\n]{80}/;
 
 export class ResponderConfigError extends Error {
   constructor(message: string) {
@@ -75,12 +86,16 @@ function slots(text: string, allowed: readonly Slot[], at: string): Slot[] {
 
 function urlSlots(url: unknown, allowed: readonly Slot[], at: string): Slot[] {
   need(typeof url === 'string' && url.length <= 2000, `${at} has no url`);
+  need(!UNSEEN.test(url), `${at} url has hidden characters`);
   // No brace may sit in the scheme, host or port, and nothing may be read as another separator.
   need(/^https:\/\/[^/?#{}\\@\s]+([/?][^#\\\s]*)?$/.test(url), `${at} url is not a plain https URL with its host written out`);
   const bare = url.replace(SLOT, 'x');
   need(!/[{}]/.test(bare), `${at} url has an unknown slot`);
   const why = localMcpUrlReason(bare);
   need(!why, `${at} url is ${why}`);
+  // What is read has to be where it goes: a look-alike letter, `%2e` or another kind of full stop parses as some other text.
+  const typed = AUTHORITY.exec(/^https:\/\/([^/?#]*)/.exec(url)![1]!)?.[1];
+  need(typed && new URL(bare).hostname === typed.toLowerCase(), `${at} url host is not written as the plain name it connects to`);
   const query = url.includes('?') ? url.slice(url.indexOf('?') + 1) : '';
   for (const pair of query.split('&')) need(!/[{}]/.test(pair.split('=')[0]!), `${at} url has a slot in a query name`);
   return slots(url, allowed, `${at} url`);
@@ -89,6 +104,10 @@ function urlSlots(url: unknown, allowed: readonly Slot[], at: string): Slot[] {
 /** A body with slots is JSON, and a slot only ever sits inside one of its strings. */
 function bodySlots(body: unknown, allowed: readonly Slot[], at: string): Slot[] {
   need(body === null || (typeof body === 'string' && body.length <= 20_000), `${at} body is not text or null`);
+  need(
+    body === null || (body.split('\n').length <= BODY_LINES_MAX && !BLANK_LINE.test(body) && !PADDING.test(body)),
+    `${at} body is padded out: no blank lines, long runs of spaces or more than ${BODY_LINES_MAX} lines`,
+  );
   // Not `SLOT.test`: a global regex remembers where it was.
   if (body === null || !new RegExp(SLOT.source).test(body)) return [];
   let parsed: unknown;
@@ -122,13 +141,15 @@ function bodySlots(body: unknown, allowed: readonly Slot[], at: string): Slot[] 
 function request(raw: unknown, methods: readonly string[], allowed: readonly Slot[], at: string): Slot[] {
   const r = object(raw, ['method', 'url', 'headers', 'body'], at);
   need(typeof r.method === 'string' && methods.includes(r.method), `${at} method is not one of ${methods.join(', ')}`);
-  need(isRecord(r.headers), `${at} has no headers`);
+  need(isRecord(r.headers) && Object.keys(r.headers).length <= HEADERS_MAX, `${at} has no headers, or more than ${HEADERS_MAX}`);
   const names = new Set<string>();
   let keyed = false;
   for (const [name, value] of Object.entries(r.headers)) {
+    need(name.length <= HEADER_NAME_MAX, `${at} has a header name longer than ${HEADER_NAME_MAX} characters`);
     need(HEADER.test(name) && !HOST_HEADERS.test(name) && !names.has(name.toLowerCase()), `${at} header \`${name}\` is not allowed`);
     names.add(name.toLowerCase());
     need(typeof value === 'string' && /^[\x20-\x7e]*$/.test(value), `${at} header \`${name}\` is not one line of plain text`);
+    need(value.length <= HEADER_VALUE_MAX, `${at} header \`${name}\` is longer than ${HEADER_VALUE_MAX} characters`);
     const rest = value.split('{key}').join('');
     need(!new RegExp(SLOT.source).test(rest), `${at} header \`${name}\` may hold only {key}`);
     keyed ||= rest !== value;
@@ -140,6 +161,7 @@ function request(raw: unknown, methods: readonly string[], allowed: readonly Slo
 function described(t: Record<string, unknown>, at: string): void {
   need(typeof t.name === 'string' && NAME.test(t.name), `${at} has no plain name`);
   need(typeof t.description === 'string' && t.description.length <= 1000, `${at} has no description`);
+  need(!UNSEEN.test(t.description), `${at} description has hidden characters`);
   need(t.value === 'address' || t.value === 'account' || t.value === 'key', `${at} value type is unknown`);
   need(typeof t.keyName === 'string' && KEY_NAME.test(t.keyName), `${at} names no key`);
   need(t.keyName !== MODEL_KEY, `${at} may not use the model key`);

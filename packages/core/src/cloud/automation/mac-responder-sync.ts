@@ -9,6 +9,7 @@ import {
   dropResponderRecord,
   readResponderRecords,
   readResponderSecrets,
+  responderRecord,
   setResponderSecrets,
   type ResponderRecord,
 } from '../../store/schedule-responder.js';
@@ -66,8 +67,10 @@ export class MacResponderSync {
     if (!record || record.removed || !cloud?.approval || cloud.removed) {
       // Sent even when the host holds nothing: an approval from before it is then refused.
       // Later than the approval it stops, even if this Mac's clock went back.
-      const at = Math.max(this.deps.now(), (this.rows.get(id)?.approvedAt ?? 0) + 1, (record?.approval?.at ?? 0) + 1);
+      const at = Math.max(record?.offAt ?? this.deps.now(), (this.rows.get(id)?.approvedAt ?? 0) + 1, (record?.approval?.at ?? 0) + 1);
       await this.send(client, id, { cmd: 'responder-off', id, at });
+      // Approved again while that was on its way: the next pass sends it.
+      if ((responderRecord(id)?.approval?.sig ?? null) !== (record?.approval?.sig ?? null)) return;
       dropResponderRecord(id);
       setResponderSecrets(id, {});
       return;

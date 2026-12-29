@@ -31,7 +31,8 @@ A lookup's answer can itself carry text an outsider wrote (a profile field, say)
 
 ## Fixed requests
 
-- HTTPS only, the host written out, public addresses only and pinned to what resolved (`publicOnlyFetch`). No redirect is followed.
+- HTTPS only, the host written out in plain ASCII as it connects, public addresses only and pinned to what resolved (`publicOnlyFetch`). No redirect is followed. No format or default-ignorable character in a URL or description.
+- At most 20 headers (names to 64 characters, values to 500); a body has no blank line, no run of 80 spaces and at most 100 lines, so the confirmation shows what follows it.
 - `{value}` sits in a path segment, a query value, or a string inside a JSON body. It cannot sit in the host, a header, a query name or a field name. In a string that also has spaces (SQL, a sentence) it must be written `'{value}'`.
 - `{key}` goes in headers only. `{record}` is the host's id of the action. `{result.<field>}`, in an undo, is one plain field of a response.
 - An action cannot be `DELETE` (its undo can: removing a block). A lookup is `GET` or `POST`; that it only reads is the person's choice of request.
@@ -42,7 +43,7 @@ A lookup's answer can itself carry text an outsider wrote (a profile field, say)
 
 `responder-keys.json` and `responder-log.json` on the host's volume, sealed under the vault key, re-sealed by a vault-key rotation and wiped by Lock. A responder key is **not a vault item**, so no launch, machine or automation run can be given it. Keys (and any 12-character piece of one) and long vault values are removed from lookup answers and reasons, and a vendor's error text is not kept at all. A key echoed back encoded would not be recognised.
 
-The log is written before a request leaves, an undo's too. An action whose answer never came, or was a redirect after a write, is `failed` with "it may still have happened", and counts toward the caps. `approve` passes mode and caps, not the protected list as it stands now, and not an action that changed since it was asked. An action whose undo needs only the value, or looks up the rest (`undoFind`), is undoable from the moment it leaves, answered or not.
+The log is written before a request leaves, an undo's too. An action whose answer never came, or was a redirect after a write, is `failed` with "it may still have happened", and counts toward the caps. `approve` passes mode and caps, not the protected list as it stands now, and not an action that changed since it was asked. Turning the responder off refuses every action still waiting, and a run from before it sends nothing more (those refusals are not reported through `onRecord`; `records()` shows them). An action whose undo needs only the value, or looks up the rest (`undoFind`), is undoable from the moment it leaves, answered or not.
 
 `onRecord` is where the host's push for each record goes; nothing is wired to it yet. For an undoable action it fires twice, as the request leaves and with the outcome, so a host that stops in between has already said so. An action that cannot be undone that way is reported once, when its answer comes.
 

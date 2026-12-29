@@ -19,8 +19,8 @@ export const CALLS_PER_DAY_MAX = 500;
 
 const MODEL = /^claude-[a-z0-9][a-z0-9.-]{0,80}$/;
 const KEY_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
-/** Control, bidi and zero-width characters: they can make a request read as another. */
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+/** Control, format and default-ignorable characters: they can make a request read as another. */
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
 /** A key the responder holds: its name, and the vendor's id of it so it is never acted on. */
 export interface ResponderKeyRef {
@@ -44,6 +44,8 @@ export interface SignedResponder {
   /** The Mac's device key. */
   signer: string;
   at: number;
+  /** When it was last turned off before this approval, or 0. A host that missed that applies it first. */
+  off: number;
   sig: string;
 }
 
@@ -126,24 +128,44 @@ export function keyInConfig(config: ResponderHostConfig, secrets: Record<string,
   return Object.entries(secrets).find(([, value]) => value && text.includes(value))?.[0];
 }
 
-const signedBytes = (s: Pick<SignedResponder, 'setup' | 'host' | 'at'>) =>
-  utf8(canonicalJson({ v: 1, kind: 'responder', host: s.host, at: s.at, setup: s.setup }));
+/**
+ * Why these key values cannot go with this setup, or null. The Mac asks before
+ * the person is shown it, and the host again before it keeps it.
+ */
+export function secretsProblem(setup: ResponderSetup, secrets: Record<string, string>): string | null {
+  const leaked = keyInConfig(setup.config, secrets);
+  if (leaked) return `The value of ${leaked} is written into a request or a list. Put {key} where the key goes.`;
+  const values = Object.values(secrets).filter(Boolean);
+  const model = secrets[MODEL_KEY];
+  for (const { name, id } of setup.keys) {
+    // A vendor id is kept and shown as written.
+    if (id && values.some((value) => id.includes(value))) {
+      return `The vendor id of ${name} holds a key. Give the id the vendor shows for it, not the key.`;
+    }
+    if (name !== MODEL_KEY && model && secrets[name]?.includes(model)) return `${name} holds the model key. Give it a key of its own.`;
+  }
+  return null;
+}
+
+const signedBytes = (s: Pick<SignedResponder, 'setup' | 'host' | 'at' | 'off'>) =>
+  utf8(canonicalJson({ v: 1, kind: 'responder', host: s.host, at: s.at, off: s.off, setup: s.setup }));
 
 export function signResponder(
   device: { secretKey: string; publicKey: string },
-  input: { setup: ResponderSetup; host: string; at: number },
+  input: { setup: ResponderSetup; host: string; at: number; off?: number },
 ): SignedResponder {
-  return { ...input, signer: device.publicKey, sig: signLine(device.secretKey, LINE_PREFIX.automation, signedBytes(input)) };
+  const made = { ...input, off: input.off ?? 0 };
+  return { ...made, signer: device.publicKey, sig: signLine(device.secretKey, LINE_PREFIX.automation, signedBytes(made)) };
 }
 
 /** The setup, when this key signed exactly it for this host. */
 export function verifyResponder(raw: unknown, expect: { signer: string; host: string }): ResponderSetup | null {
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as SignedResponder;
-  if (s.signer !== expect.signer || s.host !== expect.host || !Number.isSafeInteger(s.at) || typeof s.sig !== 'string') return null;
+  if (s.signer !== expect.signer || s.host !== expect.host || !Number.isSafeInteger(s.at) || !Number.isSafeInteger(s.off) || typeof s.sig !== 'string') return null;
   try {
     const setup = parseResponderSetup(s.setup);
-    return verifyLine(expect.signer, LINE_PREFIX.automation, signedBytes({ setup, host: s.host, at: s.at }), s.sig) ? setup : null;
+    return verifyLine(expect.signer, LINE_PREFIX.automation, signedBytes({ setup, host: s.host, at: s.at, off: s.off }), s.sig) ? setup : null;
   } catch {
     return null;
   }

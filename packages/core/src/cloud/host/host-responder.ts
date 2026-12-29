@@ -19,9 +19,11 @@ import {
   responderConfig,
   responderEntries,
   responderKeys,
+  responderOffs,
   saveResponderConfig,
   saveResponderEntry,
   takeResponderLookup,
+  TURNED_OFF,
   type ResponderEntry,
   type ResponderKeys,
 } from './host-responder-store.js';
@@ -231,11 +233,14 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
   const config: ResponderHostConfig = parseResponderConfig(structuredClone(run.config));
   const { automationId, output } = run;
   saveResponderConfig(host.store, automationId, config);
+  const offs = responderOffs(host.store, automationId);
+  const turnedOff = (): boolean => responderOffs(host.store, automationId) !== offs;
   const keys = structuredClone(run.keys);
-  const held = heldBy(host, keys, run.otherSecrets ?? []);
-  const ctx: Ctx = { host, hooks: run, keys, held };
+  const holding = () => heldBy(host, keys, run.otherSecrets ?? []);
+  const ctx: Ctx = { host, hooks: run, keys, held: holding() };
+  /** Read afresh at each ask: a vendor id added while this run goes is not acted on either. */
+  const nowHeld = (): Held => (ctx.held = holding());
   const alert = run.alert ?? createHash('sha256').update(output).digest('hex').slice(0, 32);
-  const guard = guardOf(held);
   /** Answers of lookups made about a value that was in the output. */
   const answers: string[] = [];
   const made = new Map<string, Promise<ResponderActionRecord>>();
@@ -246,6 +251,7 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
   async function lookup(name: string, value: string): Promise<{ ok: boolean; text: string }> {
     const no = (text: string) => ({ ok: false, text });
     if (!responderOn(host)) return no(NOT_RUNNING);
+    if (turnedOff()) return no(`refused: ${TURNED_OFF}`);
     const found = config.lookups.find((l) => l.name === name);
     if (!found) return no('there is no lookup of that name');
     const current = responderConfig(host.store, automationId)?.lookups.find((l) => l.name === name);
@@ -253,6 +259,7 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
     const type = typeof value === 'string' ? valueTypeReason(found.value, value) : 'not a value';
     if (type) return no(`refused: ${type}`);
     if (!inEvidence(found.value, value)) return no('refused: that value is not in the output or in a lookup about it');
+    const held = nowHeld();
     if (holdsKey(value, held)) return no('refused: it is part of a key this host holds');
     if (!takeResponderLookup(host.store, [automationId, alert, found.name], found.maxPerAlert, host.now())) {
       return no('refused: that lookup has reached its limit for this alert');
@@ -264,8 +271,9 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
       return no(redact(err instanceof Error ? err.message : String(err), held));
     }
     const sent = await sendRequest(request, LOOKUP_MAX_BYTES, run.send);
-    // Held or locked while the answer was on its way: it goes nowhere.
+    // Held, locked or turned off while the answer was on its way: it goes nowhere.
     if (!responderOn(host)) return no(NOT_RUNNING);
+    if (turnedOff()) return no(`refused: ${TURNED_OFF}`);
     if (!sent.ok) return no(redact(sent.why, held));
     const text = redact(sent.text, held);
     // One step only: what a lookup about a looked-up value says is not evidence.
@@ -276,6 +284,7 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
   /** Decide on a new ask. Nothing here awaits before the log holds it, so caps cannot be raced. */
   function decide(name: string, value: string, reason: string): Promise<ResponderActionRecord> {
     const action = config.actions.find((a) => a.name === name) ?? null;
+    const held = nowHeld();
     const entry: ResponderEntry = {
       record: {
         id: newRecordId(),
@@ -302,6 +311,7 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
       mine.push(entry.record.id);
       return Promise.resolve(keep(ctx, entry));
     };
+    if (turnedOff()) return settle('refused', TURNED_OFF);
     if (!action) return settle('refused', 'there is no action of that name');
     // The person's config now: a change made while this run goes can only narrow it.
     const current = responderConfig(host.store, automationId);
@@ -313,7 +323,7 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
     if (!inEvidence(action.value, value)) return settle('refused', 'that value is not in the output or in a lookup about it');
     const shielded = holdsKey(value, held)
       ? 'it is part of a key this host holds'
-      : (protectedReason(config.protected, guard, action.value, value) ?? protectedReason(current!.protected, guard, action.value, value));
+      : (protectedReason(config.protected, guardOf(held), action.value, value) ?? protectedReason(current!.protected, guardOf(held), action.value, value));
     if (shielded) return settle('refused', shielded);
     if (!ctx.keys[action.keyName]) return settle('refused', `the key \`${action.keyName}\` is not on this host`);
     const forValue = all.filter((e) => e.record.action === action.name && sameValue(action.value, e.record.value, value));

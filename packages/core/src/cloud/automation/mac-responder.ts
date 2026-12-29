@@ -18,15 +18,16 @@ import {
   setResponderSecrets,
   type ResponderRecord,
 } from '../../store/schedule-responder.js';
+import type { ResponderUndoFind } from './responder-config.js';
 import type { ResponderRequest } from './responder-types.js';
 import { keyWarningsFor, type CloudKeyWarning } from './mac-grant.js';
 import { blankResponderDraft, configFromDraft, toolDraftsOf, type ResponderDraft } from './responder-draft.js';
 import {
-  keyInConfig,
   keyNamesOf,
   keyValueProblem,
   MODEL_KEY,
   parseResponderSetup,
+  secretsProblem,
   signResponder,
   verifyResponder,
   type HostResponderRow,
@@ -41,6 +42,8 @@ export interface PreparedResponder {
   /** By key name. Stays in the app's main process. */
   secrets: Record<string, string>;
   keyExpiry: Record<string, string>;
+  /** What the confirmation asks, naming the automation. */
+  question: string;
   /** Everything being approved, in words, for the confirmation. */
   detail: string;
   /** The approval this one replaces. */
@@ -68,12 +71,21 @@ export function approvedSetup(record: ResponderRecord | null, expect: { signer: 
   return setup && setup.id === record.id ? setup : null;
 }
 
-/** A responder answers cloud runs, so those are approved first. */
-function requireCloudRuns(id: string): void {
+/** A responder answers cloud runs, so those are approved first. The automation's name as approved for them. */
+function requireCloudRuns(id: string): string {
   if (!hasCommandSealKey()) throw new Error('A responder is approved only in Sideboard.app.');
   const cloud = cloudRunsRecord(id);
   if (!cloud?.approval || cloud.removed) throw new Error('Approve its cloud runs first');
+  return cloud.approval.grant.name;
 }
+
+/** A name stays on one line and hides nothing, so it cannot read as part of the dialog. */
+const shownName = (name: string): string =>
+  name
+    .replace(/[\s\p{Cc}]+/gu, ' ')
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
+    .trim()
+    .slice(0, 100);
 
 const indent = (text: string) => text.replace(/\n/g, '\n      ');
 
@@ -85,10 +97,21 @@ function describeRequest(label: string, request: ResponderRequest): string[] {
   ];
 }
 
-export function responderDetail(setup: ResponderSetup, expiry: Record<string, string>): string {
+/** Which item of the read's answer Undo then acts on. */
+function describeFind(find: ResponderUndoFind): string[] {
+  const where = Object.entries(find.where).map(([field, value]) => `${JSON.stringify(field)} is ${JSON.stringify(value)}`);
+  return [
+    ...describeRequest('Before undo: ', find.request),
+    `    Undo acts on the one item of ${JSON.stringify(find.list)} in that answer where ${where.join(' and ')}`,
+  ];
+}
+
+export function responderDetail(name: string, setup: ResponderSetup, expiry: Record<string, string>): string {
   const { config, keys } = setup;
   const listed = (label: string, entries: string[]) => `${label}: ${entries.join(', ') || 'none'}`;
   return [
+    `Automation: “${shownName(name)}”`,
+    '',
     'When a cloud run is not quiet, a model reads its output, which can hold text outsiders wrote, and may use only what is listed here.',
     '',
     `Model: ${config.model}, at most ${config.maxCallsPerDay} calls a day`,
@@ -102,7 +125,7 @@ export function responderDetail(setup: ResponderSetup, expiry: Record<string, st
       `• ${a.name}, on one ${a.value}: at most ${a.maxPerAlert} per alert and ${a.maxPerDay} per day, key ${a.keyName}`,
       `    ${a.description}`,
       ...describeRequest('', a.run),
-      ...(a.undoFind ? describeRequest('Before undo: ', a.undoFind.request) : []),
+      ...(a.undoFind ? describeFind(a.undoFind) : []),
       ...(a.undo ? describeRequest('Undo: ', a.undo) : ['    It cannot be undone.']),
     ]),
     '',
@@ -129,7 +152,7 @@ export function responderDetail(setup: ResponderSetup, expiry: Record<string, st
 
 /** Checked as it will be sent, before the person is asked. */
 export function prepareResponder(id: string, draft: ResponderDraft, opts: { now?: number } = {}): PreparedResponder {
-  requireCloudRuns(id);
+  const name = requireCloudRuns(id);
   const config = configFromDraft(draft);
   const saved = approvedKeys(responderRecord(id));
   const names = keyNamesOf(config);
@@ -151,13 +174,17 @@ export function prepareResponder(id: string, draft: ResponderDraft, opts: { now?
   });
   // Round trip drops `undefined` members, so it signs and compares the same after a save.
   const setup = parseResponderSetup(JSON.parse(JSON.stringify({ id, config, keys })));
-  const leaked = keyInConfig(setup.config, secrets);
-  if (leaked) throw new Error(`The value of ${leaked} is written into a request or a list. Put {key} where the key goes.`);
+  const problem = secretsProblem(setup, secrets);
+  if (problem) throw new Error(problem);
   return {
     setup,
     secrets,
     keyExpiry: expiry,
-    detail: responderDetail(setup, expiry),
+    question:
+      setup.config.mode === 'act'
+        ? `Let an AI in your cloud act on the alerts of “${shownName(name)}” by itself?`
+        : `Let an AI in your cloud read the alerts of “${shownName(name)}” and ask you to act?`,
+    detail: responderDetail(name, setup, expiry),
     replaces: responderRecord(id)?.approval?.sig ?? null,
   };
 }
@@ -173,9 +200,11 @@ export function commitResponder(
   if ((previous?.approval?.sig ?? null) !== prepared.replaces) {
     throw new Error('The responder changed while you were reading. Nothing was approved.');
   }
+  // A turn-off the host may not have heard of yet goes with every approval after it.
+  const off = Math.max(previous?.offAt ?? 0, previous?.approval?.off ?? 0);
   // Later than any approval or stop before it, even if this Mac's clock went back.
-  const at = Math.max(signing.now ?? Date.now(), (previous?.approval?.at ?? 0) + 1);
-  const approval = signResponder(signing.device, { setup, host: signing.host, at });
+  const at = Math.max(signing.now ?? Date.now(), (previous?.approval?.at ?? 0) + 1, off + 1);
+  const approval = signResponder(signing.device, { setup, host: signing.host, at, off });
   setResponderSecrets(setup.id, prepared.secrets);
   const seal = sealCloudApproval(sealed(approval.sig, prepared.secrets));
   putResponderRecord({ id: setup.id, approval, seal, keyExpiry: prepared.keyExpiry, removed: false });
@@ -185,7 +214,8 @@ export function commitResponder(
 export function stopResponder(id: string): void {
   const record = responderRecord(id);
   if (!record) return;
-  putResponderRecord({ id, approval: null, seal: '', keyExpiry: {}, removed: true });
+  const offAt = Math.max(Date.now(), record.offAt ?? 0, (record.approval?.at ?? 0) + 1);
+  putResponderRecord({ id, approval: null, seal: '', keyExpiry: {}, removed: true, offAt });
   setResponderSecrets(id, {});
 }
 

@@ -15,8 +15,8 @@ import { canary, startCloudStack, until, type CloudStack } from '../testing/clou
 import { approveAsOwner } from '../testing/flows.js';
 import { diskBytes } from '../testing/mirror-mac.js';
 import { commitResponder, prepareResponder } from './mac-responder.js';
-import type { ResponderDraft } from './responder-draft.js';
-import { signResponder } from './responder-setup.js';
+import type { ResponderDraft, ResponderToolDraft } from './responder-draft.js';
+import { signResponder, type SignedResponder } from './responder-setup.js';
 
 /**
  * F17 (docs/system/cloud-automations-responder-setup.md): the owner Mac's
@@ -88,6 +88,159 @@ describe('F17: the responder, from the Mac to the cloud host', { timeout: 60_000
   const protecting = (draft: ResponderDraft): ResponderDraft => ({
     ...draft,
     protected: { ...draft.protected, addresses: [...draft.protected.addresses, '203.0.113.0/24'] },
+  });
+
+  const header = { authorization: 'Bearer {key}' };
+  const revoke: ResponderToolDraft = {
+    kind: 'action',
+    name: 'revoke',
+    description: 'Retire one key.',
+    value: 'key',
+    keyName: 'FIREWALL',
+    maxPerAlert: 3,
+    maxPerDay: 3,
+    run: { method: 'POST', url: 'https://api.example.com/retired', headers: header, body: '{"id":"{value}"}' },
+    undo: null,
+  };
+  const whoami: ResponderToolDraft = {
+    kind: 'lookup',
+    name: 'seen_from',
+    description: 'What was seen from one address.',
+    value: 'address',
+    keyName: 'FIREWALL',
+    maxPerAlert: 3,
+    run: { method: 'GET', url: 'https://api.example.com/seen?ip={value}', headers: header, body: '' },
+  };
+  const acting = (draft: ResponderDraft): ResponderDraft => ({ ...draft, mode: 'act', tools: [...draft.tools, revoke, whoami] });
+  /** A vendor that counts what reaches it. */
+  function vendor() {
+    const urls: string[] = [];
+    const send = async (url: string) => {
+      urls.push(url);
+      return Response.json({ ok: true });
+    };
+    return { urls, send };
+  }
+
+  it('names the automation in what it asks, and shows which item Undo would act on', async () => {
+    const { env, draft } = await setup();
+    const tools: ResponderToolDraft[] = [
+      {
+        ...(revoke as Extract<ResponderToolDraft, { kind: 'action' }>),
+        undo: { method: 'DELETE', url: 'https://api.example.com/retired/{result.ref}', headers: header, body: '' },
+        undoFind: {
+          request: { method: 'GET', url: 'https://api.example.com/retired', headers: header, body: null },
+          list: 'data.rows',
+          where: { subject: '{value}', origin: 'stand-in' },
+        },
+      },
+    ];
+    const prepared = env.automations.prepareResponder(env.id, { ...draft, tools, keys: { ...draft.keys } });
+    expect(prepared.question).toBe('Let an AI in your cloud read the alerts of “Stand-in check” and ask you to act?');
+    expect(prepared.detail).toContain('Automation: “Stand-in check”');
+    expect(prepared.detail).toContain('Before undo: GET https://api.example.com/retired');
+    expect(prepared.detail).toContain('one item of "data.rows" in that answer where "subject" is "{value}" and "origin" is "stand-in"');
+    expect(env.automations.prepareResponder(env.id, { ...draft, mode: 'act' }).question).toContain('act on the alerts of “Stand-in check” by itself');
+  });
+
+  it('keeps no key that was typed as a vendor id or given to a tool as well', async () => {
+    const { mac, env, draft, secrets } = await setup();
+    const typed = (name: string, over: object): ResponderDraft => ({ ...draft, keys: { ...draft.keys, [name]: { ...draft.keys[name]!, ...over } } });
+    for (const vendorId of [secrets.FIREWALL, `id-${secrets.SUPABASE_SECRET_KEY}`]) {
+      expect(() => env.automations.prepareResponder(env.id, typed('FIREWALL', { vendorId }))).toThrow(/vendor id of FIREWALL holds a key/);
+    }
+    expect(() => env.automations.prepareResponder(env.id, typed('FIREWALL', { secret: secrets.ANTHROPIC_API_KEY }))).toThrow(/holds the model key/);
+
+    // The host checks the same, whatever the Mac that signed it did.
+    await approve(env, draft);
+    const put = puts(env)[0] as { approval: SignedResponder; keys: Record<string, string> };
+    const resigned = (change: (setup: SignedResponder['setup']) => void) => {
+      const next = structuredClone(put.approval.setup);
+      change(next);
+      return signResponder(mac.device, { setup: next, host: put.approval.host, at: put.approval.at + 1 });
+    };
+    const leaky = resigned((s) => (s.keys.find((k) => k.name === 'FIREWALL')!.id = secrets.FIREWALL));
+    await expect(replay(mac, { ...put, approval: leaky })).rejects.toThrow(/holds a key/);
+    const doubled = { ...put, approval: resigned(() => {}), keys: { ...put.keys, FIREWALL: secrets.ANTHROPIC_API_KEY } };
+    await expect(replay(mac, doubled)).rejects.toThrow(/holds the model key/);
+    expect(responderKeys(stack.host.store, env.id).FIREWALL).toEqual({ secret: secrets.FIREWALL });
+  });
+
+  it('stops a run already going when it is turned off, and does not let it put its config back', async () => {
+    const { env, draft } = await setup();
+    await approve(env, acting(draft));
+    const { urls, send } = vendor();
+    const run = { ...responderFor(stack.host, env.id)!, automationId: env.id, output: 'probes from 192.0.2.41, 192.0.2.42 and 192.0.2.43', send };
+    const running = createResponder(stack.host, run)!;
+    expect((await running.tools.act('block', '192.0.2.41', 'probing')).state).toBe('done');
+    expect(urls).toHaveLength(1);
+
+    env.automations.stopResponder(env.id);
+    await env.automations.pass();
+    const stopped = { state: 'refused', detail: 'the responder was turned off' };
+    expect(await running.tools.act('block', '192.0.2.42', 'probing')).toMatchObject(stopped);
+    expect(await running.tools.lookup('seen_from', '192.0.2.42')).toEqual({ ok: false, text: 'refused: the responder was turned off' });
+    // Started just after, with the config it read just before.
+    const late = createResponder(stack.host, run)!;
+    expect(responderConfig(stack.host.store, env.id)).toBeNull();
+    expect((await late.tools.act('block', '192.0.2.43', 'probing')).state).toBe('refused');
+    expect((await late.tools.lookup('seen_from', '192.0.2.43')).ok).toBe(false);
+
+    // Turned on again: the run from before the turn-off stays stopped.
+    await approve(env, acting(draft));
+    expect(await running.tools.act('block', '192.0.2.43', 'probing')).toMatchObject(stopped);
+    expect(urls).toHaveLength(1);
+  });
+
+  it.each(['the host heard of the turn-off', 'the turn-off never reached the host'])('does not bring old asks back when turned on again: %s', async (which) => {
+    const { env, draft } = await setup();
+    await approve(env, draft);
+    const { urls, send } = vendor();
+    const running = createResponder(stack.host, { ...responderFor(stack.host, env.id)!, automationId: env.id, output: 'probes from 192.0.2.51', send })!;
+    const asked = await running.tools.act('block', '192.0.2.51', 'probing');
+    expect(asked.state).toBe('asking');
+
+    if (which === 'the turn-off never reached the host') env.fault.drop = (text) => text.includes('"responder-off"');
+    env.automations.stopResponder(env.id);
+    await env.automations.pass();
+    env.fault.drop = undefined;
+    await approve(env, draft);
+
+    expect(responderRows(stack.host)).toMatchObject([{ id: env.id, ready: true }]);
+    expect(await responderControls(stack.host, { send }).approve(asked.id)).toMatchObject({ state: 'refused', detail: 'the responder was turned off' });
+    expect(urls).toEqual([]);
+  });
+
+  it('sends an approval made while the turn-off was on its way', async () => {
+    const { env, draft } = await setup();
+    await approve(env, draft);
+    let again = true;
+    env.fault.drop = (text) => {
+      if (again && text.includes('"responder-off"')) {
+        again = false;
+        env.automations.approveResponder(env.automations.prepareResponder(env.id, draft));
+      }
+      return false;
+    };
+    env.automations.stopResponder(env.id);
+    await env.automations.pass();
+    await env.automations.pass();
+    expect(responderFor(stack.host, env.id)).not.toBeNull();
+    expect(env.automations.responderView(env.id)).toMatchObject({ state: 'ready' });
+  });
+
+  it('applies a vendor id added while a run is going', async () => {
+    const { env, draft } = await setup();
+    await approve(env, acting(draft));
+    const { urls, send } = vendor();
+    const output = 'unfamiliar use of fwk_88120 and fwk_88121';
+    const running = createResponder(stack.host, { ...responderFor(stack.host, env.id)!, automationId: env.id, output, send })!;
+
+    const named = acting(draft);
+    await approve(env, { ...named, keys: { ...named.keys, FIREWALL: { ...named.keys.FIREWALL!, vendorId: 'fwk_88120' } } });
+    expect(await running.tools.act('revoke', 'fwk_88120', 'unfamiliar')).toMatchObject({ state: 'refused', detail: 'a protected key' });
+    expect(urls).toEqual([]);
+    expect((await running.tools.act('revoke', 'fwk_88121', 'unfamiliar')).state).toBe('done');
   });
 
   it('sends what was approved, and keeps the keys out of everything a run is built from', async () => {

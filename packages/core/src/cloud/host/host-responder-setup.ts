@@ -13,9 +13,9 @@ import { join } from 'node:path';
 import { AUTOMATION_ID } from '../automation/grant.js';
 import type { ResponderHostConfig } from '../automation/responder-config.js';
 import {
-  keyInConfig,
   keyValueProblem,
   MODEL_KEY,
+  secretsProblem,
   verifyResponder,
   type HostResponderRow,
   type ResponderCommand,
@@ -28,7 +28,7 @@ import { AutomationRefusal, automationStore } from './host-automation-store.js';
 import { hashName } from './host-mirror-store.js';
 import { responderOn } from './host-responder.js';
 import {
-  dropResponderSetup,
+  endResponder,
   responderKeys,
   responderSetups,
   saveResponderSetup,
@@ -73,14 +73,16 @@ function row(host: CloudHost, id: string): HostResponderRow {
 
 export const responderRows = (host: CloudHost): HostResponderRow[] => Object.keys(responderSetups(host.store)).map((id) => row(host, id));
 
-/** Turn it off: its config and keys go, and nothing waiting can be approved. The log stays. */
+/** Turn it off: its config and keys go, what was waiting is refused, and a run already going sends nothing. The log stays. */
 export function removeResponder(host: CloudHost, id: string, at: number): void {
   if (!AUTOMATION_ID.test(id)) throw new AutomationRefusal('that is not an automation id');
   const floor = floors(host)[hashName(id)];
   setFloor(host, id, { approvedAt: Math.max(floor?.approvedAt ?? 0, Number.isSafeInteger(at) ? at : 0), removed: true });
-  // Most automations have no responder: nothing to delete, and nothing to log.
-  if (!responderSetups(host.store)[id] && !Object.keys(responderKeys(host.store, id)).length) return;
-  dropResponderSetup(host.store, id);
+  const holds = !!responderSetups(host.store)[id] || Object.keys(responderKeys(host.store, id)).length > 0;
+  // Most automations never had a responder: nothing to delete, and nothing to log.
+  if (!holds && !floor) return;
+  endResponder(host.store, id);
+  if (!holds) return;
   setResponderKeys(host.store, id, {});
   host.audit('responder-removed', { id });
 }
@@ -106,9 +108,13 @@ function put(host: CloudHost, command: Extract<ResponderCommand, { cmd: 'respond
     secrets[ref.name] = value;
     keys[ref.name] = ref.id ? { secret: value, id: ref.id } : { secret: value };
   }
-  if (keyInConfig(setup.config, secrets)) throw new AutomationRefusal('a key value is written into the responder');
+  const problem = secretsProblem(setup, secrets);
+  if (problem) throw new AutomationRefusal(problem);
+  const held = responderSetups(host.store)[id];
   // First, so a stop partway never leaves an older approval acceptable.
   setFloor(host, id, { approvedAt: at, removed: false });
+  // Turned off and on again since the held approval, without this host hearing of the off.
+  if (held && command.approval.off > held.off) endResponder(host.store, id);
   // No moment holds one approval's requests with another's keys: keys out, then the config, then keys.
   setResponderKeys(host.store, id, {});
   saveResponderSetup(host.store, id, { ...command.approval, setup });

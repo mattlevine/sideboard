@@ -34,6 +34,8 @@ type LogFile = {
   lookups?: Lookups;
   /** The owner Mac's signed approvals (host-responder-setup.ts). */
   setups?: Record<string, SignedResponder>;
+  /** How often each automation's responder was turned off: a run from before the last time sends nothing. */
+  offs?: Record<string, number>;
 };
 
 /** Entries kept per automation, past what is waiting and what still counts toward a day's cap. */
@@ -41,6 +43,7 @@ export const RESPONDER_LOG_KEPT = 500;
 const DAY_MS = 24 * 3_600_000;
 const AUTOMATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 const MIN_SECRET = 8;
+export const TURNED_OFF = 'the responder was turned off';
 
 function automation(id: string): string {
   if (!AUTOMATION_ID.test(id)) throw new Error('that is not an automation id');
@@ -112,8 +115,8 @@ export const responderConfig = (store: CloudHostStore, automationId: string): Re
 
 export function saveResponderConfig(store: CloudHostStore, automationId: string, config: ResponderHostConfig): void {
   const log = readLog(store);
-  // An approved setup is the only config: a run that started before a change cannot put the old one back.
-  if (log.setups?.[automation(automationId)]) return;
+  // An approved setup is the only config: a run that started before a change, or before a turn-off, cannot put the old one back.
+  if (log.setups?.[automation(automationId)] || log.offs?.[automationId]) return;
   if (JSON.stringify(log.configs[automationId]) === JSON.stringify(config)) return;
   log.configs[automationId] = config;
   store.writeSealed(RESPONDER_LOG_FILE, log);
@@ -129,10 +132,16 @@ export function saveResponderSetup(store: CloudHostStore, automationId: string, 
   store.writeSealed(RESPONDER_LOG_FILE, log);
 }
 
-export function dropResponderSetup(store: CloudHostStore, automationId: string): void {
+export const responderOffs = (store: CloudHostStore, automationId: string): number => readLog(store).offs?.[automation(automationId)] ?? 0;
+
+/** Turned off: the config goes, and what was waiting is refused for good, so turning it on again does not bring it back. */
+export function endResponder(store: CloudHostStore, automationId: string): void {
   const log = readLog(store);
-  if (!log.setups?.[automationId] && !log.configs[automationId]) return;
-  delete log.setups?.[automationId];
+  delete log.setups?.[automation(automationId)];
   delete log.configs[automationId];
+  log.offs = { ...log.offs, [automationId]: (log.offs?.[automationId] ?? 0) + 1 };
+  log.entries = log.entries.map((e) =>
+    e.automationId === automationId && e.record.state === 'asking' ? { ...e, record: { ...e.record, state: 'refused', detail: TURNED_OFF } } : e,
+  );
   store.writeSealed(RESPONDER_LOG_FILE, log);
 }

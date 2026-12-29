@@ -17,10 +17,7 @@ export function registerCloudResponderIpc(agent: () => MacCloudAgent | null, win
     const prepared = automations.prepareResponder(String(id), draft);
     const approved = await confirmWithPerson({
       window: window(),
-      message:
-        prepared.setup.config.mode === 'act'
-          ? 'Let an AI in your cloud act on this automation’s alerts by itself?'
-          : 'Let an AI in your cloud read this automation’s alerts and ask you to act?',
+      message: prepared.question,
       detail: prepared.detail,
       action: 'Approve',
     });

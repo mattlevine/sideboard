@@ -14,17 +14,19 @@ A **Responder** part under **Cloud runs**, once cloud runs are approved. Off unt
 | Never act on | Addresses or CIDR ranges, account ids, key ids; up to 500 of each. An entry that could protect nothing is refused |
 | Keys | The model key and each key a tool names, each with an expiry date and, optionally, the vendor's id of it, as a strict key id, so it is never acted on |
 
-The person types every key. The model key is kept as `ANTHROPIC_API_KEY` among the responder's keys, and no tool may name it. These keys are not the automation's: a command never gets them, on the Mac or in the cloud. A key value found written into a request or the protected list is refused.
+The person types every key. The model key is kept as `ANTHROPIC_API_KEY` among the responder's keys, and no tool may name it or be given its value. These keys are not the automation's: a command never gets them, on the Mac or in the cloud. A key value found written into a request or the protected list is refused, and so is a vendor id that is or holds any of the keys, since a vendor id is kept and shown as written. The Mac and the host both check.
+
+A request has to read as what it does. A URL's host is a plain ASCII name (or bracketed IPv6 address), written as it connects: no look-alike letter, `%2e`, other kind of full stop or shortened address. URLs and descriptions hold no format or default-ignorable character. So that nothing is pushed out of sight in the confirmation, a request has at most 20 headers, a header name 64 characters and a value 500, and a body has no blank line, no run of 80 spaces and at most 100 lines.
 
 A form is read back out of the approved config. A tool shows as ready-made only when the template makes exactly that tool.
 
 ## Approval
 
-The person approves in a native dialog that lists the mode, every request in full, the protected list and the key names. No computer-use click answers it. The Mac signs the setup (config, key names, vendor ids) with its device key for one cloud host and seals the signature and the keys with the key only the desktop app holds, so **no agent tool, agent RPC method, CLI command or file edit can approve or widen it**. `automation-responder.json` holds the approval and expiry dates; `responder-secrets.json` holds the keys, encrypted like connector tokens. An edited record or a swapped key sends nothing, the host keeps what the person last approved, and the keys have to be typed again. The limit is the same as for cloud runs: a process that can read this Mac's device key could talk to the host as this Mac.
+The person approves in a native dialog that names the automation and lists the mode, every request in full, which item of a read Undo then acts on, the protected list and the key names. No computer-use click answers it. The Mac signs the setup (config, key names, vendor ids) with its device key for one cloud host and seals the signature and the keys with the key only the desktop app holds, so **no agent tool, agent RPC method, CLI command or file edit can approve or widen it**. `automation-responder.json` holds the approval and expiry dates; `responder-secrets.json` holds the keys, encrypted like connector tokens. An edited record or a swapped key sends nothing, the host keeps what the person last approved, and the keys have to be typed again. The limit is the same as for cloud runs: a process that can read this Mac's device key could talk to the host as this Mac.
 
 **An older approval never comes back.** The host keeps, per automation, when the newest approval it took was made (`responder-floor.json`, outside what Lock wipes). Anything older is refused, and so is the last one again once it is turned off.
 
-**Turning it off** needs no approval. This Mac's copy of the keys goes at once and the host's with the next pass, so Undo stops working for what it did: undo that at the vendor. Stopping or removing the automation's cloud runs turns it off too, and the Mac turns off any responder on the host that it has no record of.
+**Turning it off** needs no approval. This Mac's copy of the keys goes at once and the host's with the next pass, so Undo stops working for what it did: undo that at the vendor. When the host hears it, a run already going sends nothing more and cannot write its config back, and every action still waiting is refused for good. The time it was turned off goes, signed, with each later approval, so a host that never heard the turn-off applies it before taking the new one. Stopping or removing the automation's cloud runs turns it off too, and the Mac turns off any responder on the host that it has no record of.
 
 ## Upload and the host's copy
 
@@ -32,7 +34,7 @@ The commands (`responder-put`, `responder-off`) go in the automation's own `auto
 
 The signed setup and its config are in the responder's sealed log, the keys in `responder-keys.json`. Neither is a vault item or part of the automation's copy, so **nothing a run's machine is built from has them**. Lock wipes both.
 
-**A new config replaces the old at once**, so an entry that is newly protected applies to actions already waiting. A run that is already going can only be narrowed by it: an action or lookup that changed or went is refused, protected entries from both apply, and Ask wins over Act. Once a setup is approved, nothing else writes the config.
+**A new config replaces the old at once**, so an entry that is newly protected applies to actions already waiting. A run that is already going can only be narrowed by it: an action or lookup that changed or went is refused, protected entries from both apply, a newly added vendor id is not acted on, and Ask wins over Act. Once a setup is approved, nothing else writes the config.
 
 ## For the code that runs it
 
