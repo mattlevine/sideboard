@@ -45,6 +45,10 @@ function names(value: unknown, pattern: RegExp, max: number, what: string): stri
   return out;
 }
 
+/** A variable is sent and shown as it is, so none may carry a vendor key's name. The host refuses such a run. */
+export const keyAsVariable = (variables: Record<string, string>): string | undefined =>
+  (Object.values(CLOUD_KEY_FOR) as string[]).find((key) => Object.hasOwn(variables, key));
+
 /** Checked request limits. Each vendor with limits needs its key, and each key its limits. */
 export function checkLimits(raw: AutomationLimits, keyNames: readonly string[]): AutomationLimits {
   const other = keyNames.find((key) => !(Object.values(CLOUD_KEY_FOR) as string[]).includes(key));
@@ -101,6 +105,7 @@ export function parseGrant(raw: unknown): AutomationGrant | null {
   const variables = g.variables;
   if (!variables || typeof variables !== 'object' || Array.isArray(variables)) return null;
   if (!Object.entries(variables).every(([k, v]) => ENV_NAME.test(k) && typeof v === 'string' && v.length <= 2000)) return null;
+  if (keyAsVariable(variables)) return null;
   try {
     const limits = checkLimits(g.limits, keyNames);
     const clean: AutomationGrant = {

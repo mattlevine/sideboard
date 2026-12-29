@@ -17,6 +17,7 @@ import { cloudRunsRecord, putCloudRunsRecord } from '../../store/schedule-cloud.
 import { computeNextRunAt, formatScheduleWhen, parseDurationMs, type ScheduleWhen } from '../../store/schedule-when.js';
 import {
   checkLimits,
+  keyAsVariable,
   CLOUD_FILES_MAX,
   CLOUD_MIN_INTERVAL_MS,
   CLOUD_TIMEOUT_MAX_MINUTES,
@@ -224,6 +225,8 @@ export function prepareCloudRuns(
   const keys = readCommandKeys(id);
   const missing = row.keyNames.find((name) => !keys[name]);
   if (missing) throw new Error(`Add a value for the key ${missing} first`);
+  const plain = keyAsVariable(row.variables);
+  if (plain) throw new Error(`${plain} is a key: add it under Keys, not as a variable`);
   const limits = checkLimits(draft.limits, row.keyNames);
   const grant = grantFor(row, { sourceFiles, limits, safeToRunTwice: draft.safeToRunTwice === true }, home);
   const dirs = privateDirs(opts.cloudDir);

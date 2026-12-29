@@ -168,6 +168,13 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     expect(env.automations.view(env.id)?.status).toContain('link is never followed');
   });
 
+  it('refuses a vendor key that was typed as a plain variable', async () => {
+    const { env } = await setup();
+    commitCommandAutomation(prepareCommandAutomation({ ...env.draft, variables: { VERCEL_TOKEN: canary() } }, env.id), env.id);
+    await expect(env.approve()).rejects.toThrow(/VERCEL_TOKEN is a key/);
+    expect(store().list()).toEqual([]);
+  });
+
   it('waits for the person for a new command, variable, key, chat or file', async () => {
     const { env } = await setup();
     await env.approve();

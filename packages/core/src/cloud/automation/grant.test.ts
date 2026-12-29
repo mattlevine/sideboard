@@ -44,6 +44,7 @@ describe('automation grant', () => {
       { ...grant, stateFiles: ['/Users/example/scripts/check.py'] },
       { ...grant, stateFiles: ['/Users/example/scripts/other.sh'] },
       { ...grant, timeoutMinutes: 11 },
+      { ...grant, variables: { VERCEL_TOKEN: 'x' } },
     ]) {
       expect(parseGrant(wrong)).toBeNull();
     }
