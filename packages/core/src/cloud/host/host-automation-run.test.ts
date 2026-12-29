@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RESULT_MARKER, type SandboxRequest } from '../automation/sandbox.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from '../automation/types.js';
 import { workspacePolicy } from '../sprites/egress.js';
@@ -12,7 +12,7 @@ import type { SpritesApi } from '../sprites/sprites-api.js';
 import { approveAsOwner } from '../testing/flows.js';
 import { lockNow } from './host-effects.js';
 import { DONE, GONE, POLL_SCRIPT, RUNNING, START_SCRIPT, STARTED } from './automation-exec.js';
-import { AutomationRunRefused, parseResult, startAutomations, type AutomationSandboxes } from './host-automation-run.js';
+import { AUTOMATION_RUNS_AT_ONCE, AutomationRunRefused, parseResult, startAutomations, type AutomationSandboxes } from './host-automation-run.js';
 import { openCards } from './host-journal-ops.js';
 
 /**
@@ -199,6 +199,45 @@ describe('a firing on the host', () => {
     expect(s.fake.get(automationSpriteName(STACK, 'a1')).status).toBe('cold');
     expect(s.stack.host.store.audit().filter((e) => e.event === 'automation-cleanup-failed')).toHaveLength(1);
     expect(await code(s.runner.run(bundle(), {}))).toBe('ran');
+  });
+
+  it('stops a machine left running before it fires, and does not fire if the stop fails', async () => {
+    const s = await setup();
+    const name = automationSpriteName(STACK, 'a1');
+    await s.runner.run(bundle(), {});
+    s.fake.get(name).status = 'running';
+    const stop = vi.spyOn(SpritesHttp.prototype, 'stopSprite').mockRejectedValue(new Error('no answer'));
+    try {
+      await expect(s.runner.run(bundle(), {})).rejects.toThrow('could not be stopped');
+      expect(s.requests).toHaveLength(1);
+    } finally {
+      stop.mockRestore();
+    }
+    await s.runner.run(bundle(), {});
+    expect(s.requests).toHaveLength(2);
+    expect(s.fake.get(name).status).toBe('cold');
+  });
+
+  it('runs a few automations at once, and the rest when one is done', async () => {
+    const s = await setup();
+    const held = gate();
+    let going = 0;
+    const prepare = async () => {
+      going++;
+      await held.opened;
+    };
+    const ids = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'];
+    const runs = ids.map((id) => s.runner.run(bundle(id), {}, { prepare }));
+    await until(() => going === AUTOMATION_RUNS_AT_ONCE, 5000, 'the first ones going');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(going).toBe(AUTOMATION_RUNS_AT_ONCE);
+    // One still in line leaves it when it is stopped.
+    const last = expect(runs[5]).rejects.toThrow('stopped: paused');
+    await s.runner.stop('b6', 'paused');
+    await last;
+    held.open();
+    await Promise.all(runs.slice(0, 5));
+    expect(going).toBe(5);
   });
 
   it('leaves no Sprite behind when the automation is deleted during its first fork', async () => {
