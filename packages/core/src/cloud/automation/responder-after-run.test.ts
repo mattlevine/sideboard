@@ -67,7 +67,6 @@ describe('F17: the responder behind the run path', { timeout: 60_000 }, () => {
     };
     const start = async () => {
       await stack.startHost({
-        automations: true,
         pushTimes: { tickMs: 10, retryMs: 100 },
         // Nothing fires by itself: each test ends runs through the host's own entry point.
         lead: { leadTickMs: 20, automations: { store: { list: () => [] }, run: async () => finding('unused'), alertTimes: { checkMs: 0 }, responderSend: send, responderModel: fake.model } },

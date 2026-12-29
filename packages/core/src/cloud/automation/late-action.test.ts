@@ -33,7 +33,6 @@ describe('F17: an action with no report after it', { timeout: 60_000 }, () => {
   it('reaches Needs you, and each change to it once', async () => {
     stack = await startCloudStack();
     await stack.startHost({
-      automations: true,
       pushTimes: { tickMs: 10, retryMs: 100 },
       lead: { leadTickMs: 20, automations: { store: { list: () => [] }, run: async () => finding, alertTimes: { checkMs: 0 } } },
     });

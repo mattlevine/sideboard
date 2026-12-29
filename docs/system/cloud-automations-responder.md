@@ -1,6 +1,6 @@
 # Cloud automations: the responder's model call
 
-When a cloud run of an automation is not quiet, the cloud host asks a model to judge the output, respond with a few configured tools and report. This page covers that call and [when it is made](#after-a-run). **Off:** it runs only on a host that lists `automations`, which none does.
+When a cloud run of an automation is not quiet, the cloud host asks a model to judge the output, respond with a few configured tools and report. This page covers that call and [when it is made](#after-a-run). It runs only on a host that [lists `automations`](cloud-automations-run.md#one-switch), and only for an automation whose responder the person approved.
 
 Code: `packages/core/src/cloud/automation/responder*.ts`. The entry point is `respondToRun` in `responder.ts`; `cloud/host/host-automation-respond.ts` calls it after a run; the shapes it shares with other parts are in `types.ts` and `responder-types.ts`.
 
@@ -42,7 +42,7 @@ A model can be talked into anything by text in the output, so these do not depen
 | The same tool and value | once per run. A refused one, or a lookup that failed, again after another lookup has answered: the host may then have seen the value |
 | Output shown to the model | about 64,000 characters from the start and the end: whole lines where they fit, else cut only at a space, `,` or `}`, never inside a value |
 | A lookup result shown to the model | about 12,000 characters, the same way |
-| Model calls per day | `maxCallsPerDay` (days are UTC). It counts the loop's model calls; the SDK may retry one once, so a counted call can be two HTTP requests |
+| Model calls per day | `maxCallsPerDay` (days are UTC). It counts the loop's model calls; the SDK may retry one once, so a counted call can be two HTTP requests. A call the API refused for its key is given back, so a wrong key does not use up the day |
 
 Actions over `maxPerAlert` still go to `ResponderTools`, which decides whether they wait for the person.
 

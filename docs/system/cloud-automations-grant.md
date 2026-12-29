@@ -1,8 +1,8 @@
 # Cloud automations: what a cloud run needs
 
-A [command automation](safety.md#command-automations-only-the-person-says-what-runs) can also run on the person's own cloud host. This part is the approval, the upload and the host's copy; [running it](cloud-automations-run.md) is built and off.
+A [command automation](safety.md#command-automations-only-the-person-says-what-runs) can also run on the person's own cloud host. This part is the approval, the upload and the host's copy; [running it](cloud-automations-run.md) has its own page.
 
-**Nothing shows until the host says it can.** The host lists `automations` in `features` of its sealed `welcome`, and only when [the switch](cloud-automations-run.md#one-switch) is on. Without it the Mac sends nothing and there is no **Cloud runs** section.
+**Nothing shows until the host says it can.** The host lists `automations` in `features` of its sealed `welcome`, and only when [the switch](cloud-automations-run.md#one-switch) is on for that host. Without it the Mac sends nothing and there is no **Cloud runs** section.
 
 ## What the person approves
 

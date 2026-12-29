@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SANDBOX } from '../automation/sandbox.js';
-import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationFile, type AutomationRunResult } from '../automation/types.js';
+import { type AutomationBundle, type AutomationFile, type AutomationRunResult } from '../automation/types.js';
 import { START_SCRIPT } from '../host/automation-exec.js';
 import { lockNow } from '../host/host-effects.js';
 import { AutomationRunRefused, startAutomations, type AutomationSandboxes } from '../host/host-automation-run.js';
@@ -219,8 +219,6 @@ describe.skipIf(!RUN)('a cloud automation in a Linux machine', () => {
     stack = await startCloudStack();
     await approveAsOwner(stack);
     await until(() => stack.host.hostState === 'serving', 5000, 'host serving');
-    // The gate, as the slice that turns automations on leaves it.
-    Object.assign(stack.host.opts, { lists: [AUTOMATIONS_FEATURE] });
     server = await startFakeSprites();
     const admin = new SpritesHttp(server.fake.orgToken(), server.url);
     await ensureTemplate(admin, { stack: STACK, release: '1', policy: workspacePolicy() });

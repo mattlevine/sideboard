@@ -2,7 +2,7 @@
 
 An automation is a command that runs on a schedule. When it runs in a person's own cloud, the machine it runs on never holds its keys. It holds placeholders; the cloud host puts the real key into each request and lets through only the requests below. This builds on the GitHub placeholder injection in [self-hosted-cloud.md](self-hosted-cloud.md) §2.5.
 
-**Status:** the key path is built and joined to the run ([cloud-automations-run.md](cloud-automations-run.md)), tested against fake vendors, and off.
+**Status:** the key path is built and joined to the run ([cloud-automations-run.md](cloud-automations-run.md)), tested against fake vendors, not yet with a real key.
 
 ## The path of a request
 

@@ -62,8 +62,6 @@ describe('F17: one firing, end to end', { timeout: 120_000 }, () => {
     const clock = { skew: 0 };
     const ended: AutomationRunEnded[] = [];
     await stack.startHost({ now: () => Date.now() + clock.skew, lead: { leadTickMs: 50, onRunEnded: (end) => void ended.push(end) } });
-    // The one switch, which a later change turns on.
-    Object.assign(stack.host.opts, { lists: ['automations'] });
     await until(() => stack.host.relayMerged, 5000, 'merged');
 
     const cloud = await startSpriteCloud(stack, { temp, vendors: vendors.upstream });

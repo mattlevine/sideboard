@@ -4,14 +4,17 @@ How a claim becomes a run and a run becomes a record. The parts are in
 [grant](cloud-automations-grant.md), [claims](cloud-automations-claims.md),
 [sandbox](cloud-automations-sandbox.md) and [keys](cloud-automations-keys.md).
 
-**Built and off.** No shipped host lists the feature.
+**On** for a cloud host deployed or upgraded with what a run needs ([the switch](#one-switch)). Tested against fake vendors and a fake platform, not yet on a real Sprite.
 
 ## One switch
 
 `CloudHostOptions.lists` names `automations`, or nothing of this runs: no
 message is answered, no machine is made, no key is lent, and `deploy` builds no
-template, token or grant for it. Shipped hosts take `shippedHostLists()`, which
-is empty; turning it on is one entry there.
+template, token or grant for it. A release takes `shippedHostLists()`, which
+names it. `serve --cloud` leaves it out on a host that was not deployed with
+the automation template, its token and the Sprites host and fork tokens (a
+Machines stack, or a template that failed to build), and that host shows
+nothing either (`cloud/host/serve-cloud.ts`).
 
 A client learns it from `features` in the sealed `welcome`, and nowhere else.
 Older apps ignore the field, so they still connect. The signed handshake
@@ -110,7 +113,7 @@ It is called from one place, **at least once**: a host that stops between the
 call and writing that it succeeded calls again. A counted run whose state cannot
 be kept (a state file the run removed, among others) has a `reason` from the
 first call; one the state store finds only afterwards is told a second time
-with it. No shipped host sets one: alerts do not go through it.
+with it. `serve --cloud` sets none: alerts do not go through it.
 
 ## The Mac's side
 

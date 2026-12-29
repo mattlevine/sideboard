@@ -265,6 +265,24 @@ describe('respondToRun', () => {
     expect(await go('two', third)).toMatchObject({ kind: 'report' });
   });
 
+  it.each([
+    ['not accepted', Anthropic.AuthenticationError, 401],
+    ['not permitted', Anthropic.PermissionDeniedError, 403],
+  ])('keeps the day’s calls when the key is %s', async (_, Refusal, status) => {
+    let stored: ResponderMemoryState | null = null;
+    const memory = createResponderMemory(null, (state) => void (stored = state));
+    const config = testConfig({ maxCallsPerDay: 1 });
+    const go = (output: string, fake: ReturnType<typeof scripted>) =>
+      respondToRun(testInput(fake, { memory, config, run: testRun(output) }));
+    const wrong = () => scripted(new Refusal(status as 401 & 403, undefined, 'refused', new Headers()));
+    for (const output of ['one', 'two', 'three']) {
+      expect(await go(output, wrong())).toMatchObject({ kind: 'no-response', reason: 'key' });
+    }
+    expect(stored).toMatchObject({ calls: 0 });
+    // The key put right the same day: the call is still there.
+    expect(await go('four', scripted(reply([report()])))).toMatchObject({ kind: 'report' });
+  });
+
   it('sends each model the settings it takes', () => {
     expect(modelSettings('claude-opus-5-6')).toMatchObject({
       thinking: { type: 'adaptive' }, output_config: { effort: 'high' }, fallbacks: 'default',

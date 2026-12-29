@@ -1,6 +1,6 @@
 # Responder actions on the cloud host
 
-When an automation's cloud run is not quiet, a model may read the output and ask for a few narrow things. This is what the host lets it do. **Off:** every entry point needs the host to list `AUTOMATIONS_FEATURE` (`CloudHostOptions.lists`), which no host sets, and the host to be serving (not held, locked, draining or stopped). The person [sets it up and approves it on the Mac](cloud-automations-responder-setup.md), and the [model call](cloud-automations-responder.md#after-a-run) is made after the run. Approve and Undo are on the phone's [alert card](cloud-automations-alerts.md#what-a-device-may-do).
+When an automation's cloud run is not quiet, a model may read the output and ask for a few narrow things. This is what the host lets it do. Every entry point needs the host to list `AUTOMATIONS_FEATURE` (`CloudHostOptions.lists`, [one switch](cloud-automations-run.md#one-switch)) and to be serving (not held, locked, draining or stopped). The person [sets it up and approves it on the Mac](cloud-automations-responder-setup.md), and the [model call](cloud-automations-responder.md#after-a-run) is made after the run. Approve and Undo are on the phone's [alert card](cloud-automations-alerts.md#what-a-device-may-do).
 
 | File | What |
 |---|---|

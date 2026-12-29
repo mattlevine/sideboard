@@ -25,7 +25,7 @@ describe('the end of a cloud run', { timeout: 60_000 }, () => {
 
   async function setup() {
     stack = await startCloudStack();
-    await stack.startHost({ automations: true });
+    await stack.startHost();
     await until(() => stack.host.relayMerged, 5000, 'host merged');
     const { mac } = await approveAsOwner(stack);
     const env = automationMac(() => mac);
@@ -61,7 +61,7 @@ describe('the end of a cloud run', { timeout: 60_000 }, () => {
     };
     const settle = () => new Promise((r) => setTimeout(r, 0));
     const restart = async () => {
-      await stack.startHost({ automations: true });
+      await stack.startHost();
       listen();
     };
     return { env, store, bundle, state, stateFile, end, told, fail, tick, settle, restart };

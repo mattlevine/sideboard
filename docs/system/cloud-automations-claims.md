@@ -4,10 +4,10 @@ A command automation that is ready for the cloud has two places it could run:
 the owner Mac and the self-hosted cloud. This is how each firing happens once,
 on one side. It covers command automations only.
 
-**Gate.** Nothing here runs until the cloud host lists the `automations`
-feature ([one switch](cloud-automations-run.md#one-switch)), and no host lists
-it yet. The list travels in the sealed `welcome`
-message, not in the signed `ready`, so an older app ignores it. An automation
+**Gate.** Nothing here runs unless the cloud host lists the `automations`
+feature ([one switch](cloud-automations-run.md#one-switch)). The list travels in
+the sealed `welcome` message, not in the signed `ready`, so an older app ignores
+it. An automation
 that is not ready for the cloud fires as it always has: no message, no wait.
 
 ## Words

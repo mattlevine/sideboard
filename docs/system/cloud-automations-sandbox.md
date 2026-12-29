@@ -5,9 +5,9 @@ Where a command automation runs when it runs in the person's own cloud
 is involved: the machine runs the program, the same way the Mac does
 (`orchestrator/command-run.ts`), and hands back what it printed.
 
-**Off.** Nothing here runs, and `deploy` builds nothing for it, until the host
-lists `AUTOMATIONS_FEATURE` ([one switch](cloud-automations-run.md#one-switch)).
-No release lists it yet.
+Nothing here runs unless the host lists `AUTOMATIONS_FEATURE`
+([one switch](cloud-automations-run.md#one-switch)). A release does, and its
+`deploy` on a Sprites stack builds the template and token.
 
 ## The machine
 

@@ -138,7 +138,8 @@ async function judge(input: RespondInput, actions: ResponderActionRecord[]): Pro
     for (let turn = 1; turn <= limits.turns; turn++) {
       if (clock.signal.aborted) return ended();
       if (tokens >= limits.tokens) return failed('limit', 'The token limit was reached.', 'never');
-      if (!(await memory.takeCall(config.maxCallsPerDay, now()))) {
+      const taken = now();
+      if (!(await memory.takeCall(config.maxCallsPerDay, taken))) {
         return failed('cap', `The limit of ${config.maxCallsPerDay} model calls a day is used up.`, 'free');
       }
       let reply;
@@ -158,6 +159,8 @@ async function judge(input: RespondInput, actions: ResponderActionRecord[]): Pro
         if (clock.signal.aborted) return ended();
         const refusedKey = error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError;
         const slow = error instanceof Anthropic.APIConnectionTimeoutError;
+        // Nothing was judged and nothing billed, so a wrong key leaves the day's calls for the right one.
+        if (refusedKey) await memory.returnCall(taken).catch(() => {});
         // Any API error may pass: an outage, a rate limit, a key or an account put right.
         return failed(refusedKey ? 'key' : slow ? 'time' : 'model', describe(error, apiKey), 'later');
       }

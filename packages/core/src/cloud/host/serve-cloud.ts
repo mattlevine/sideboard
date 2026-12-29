@@ -148,7 +148,10 @@ export function startCloudHostFromEnv(env: NodeJS.ProcessEnv = process.env, log:
   let sprites: SpritesServe | null = null;
   if (spritesEnv && spritesTokens.host && spritesTokens.fork && !host.locked) {
     workspaces = new HostWorkspaces(host);
-    sprites = startSpritesPool(host, workspaces, spritesEnv, spritesTokens, log, serve.spritesFor ? { api: serve.spritesFor } : {});
+    sprites = startSpritesPool(host, workspaces, spritesEnv, spritesTokens, log, {
+      ...(serve.spritesFor ? { api: serve.spritesFor } : {}),
+      ...(serve.router ? { routerPort: serve.router.port, routerHost: serve.router.host } : {}),
+    });
     pool = sprites.pool;
   } else if (flyToken && workspacesEnv && !host.locked) {
     workspaces = new HostWorkspaces(host);

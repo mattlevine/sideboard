@@ -39,7 +39,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
 
   async function setup(opts: { automations?: boolean } = {}) {
     stack = await startCloudStack();
-    await stack.startHost({ automations: opts.automations !== false });
+    await stack.startHost(opts.automations === false ? { lists: [] } : {});
     await until(() => stack.host.relayMerged, 5000, 'host merged');
     const { mac } = await approveAsOwner(stack);
     const env = automationMac(() => mac);
@@ -350,7 +350,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     await env.approve();
     // A restarted host: no device has attested yet.
     mac.close();
-    await stack.startHost({ automations: true });
+    await stack.startHost();
     await until(() => stack.host.relayMerged, 5000, 'host merged');
     expect(stack.host.hostState).toBe('hold');
     expect(store().keyValue(env.id, 'SUPABASE_ACCESS_TOKEN')).toBeNull();

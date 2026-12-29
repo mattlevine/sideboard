@@ -1,6 +1,6 @@
 # Cloud automations: alerts, history and a dead watch
 
-What happens after a command automation runs in the person's cloud. **Not turned on:** all of it needs a host that lists `automations`, which no host does. Code: `cloud/host/host-automation-alerts.ts`, `host-alert-store.ts`, `host-alert-ops.ts`, `relay/deadman.ts`, `cloud/client/alerts-client.ts`, `cloud/automation/mac-alerts.ts`, `alert-wire.ts`, `apps/mobile/phone-cloud-automations.ts`. Who fires what: [cloud-automations-claims.md](cloud-automations-claims.md). The pushes: [cloud-push.md](cloud-push.md).
+What happens after a command automation runs in the person's cloud. All of it needs a host that [lists `automations`](cloud-automations-run.md#one-switch). Code: `cloud/host/host-automation-alerts.ts`, `host-alert-store.ts`, `host-alert-ops.ts`, `relay/deadman.ts`, `cloud/client/alerts-client.ts`, `cloud/automation/mac-alerts.ts`, `alert-wire.ts`, `apps/mobile/phone-cloud-automations.ts`. Who fires what: [cloud-automations-claims.md](cloud-automations-claims.md). The pushes: [cloud-push.md](cloud-push.md).
 
 ## The host raises, not a model
 
