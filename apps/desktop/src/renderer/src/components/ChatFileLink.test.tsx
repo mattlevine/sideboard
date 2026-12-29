@@ -28,15 +28,15 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function click(markdown: string) {
+async function click(markdown: string, folder = GLOBAL) {
   const onOpenFile = vi.fn();
   act(() =>
     root.render(
       createElement(MarkdownMessage, {
         text: markdown,
-        worktreePath: GLOBAL,
+        worktreePath: folder,
         onFileReferenceClick: (link) =>
-          void openWorktreePathLink({ link, threadId: 'lead', worktreePath: GLOBAL, onOpenFile }),
+          void openWorktreePathLink({ link, threadId: 'lead', worktreePath: folder, onOpenFile }),
       }),
     ),
   );
@@ -59,6 +59,16 @@ describe('a chat link to a file outside the chat’s folder', () => {
   it('keeps the line range', async () => {
     const onOpenFile = await click(`[read](sideboard://file${NOTES}#L12-L40)`);
     expect(onOpenFile).toHaveBeenCalledWith(NOTES, { startLine: 12, endLine: 40 });
+  });
+
+  it.each([
+    ['a deep link', 'sideboard://file//Users/alex/project/tmp/report.txt'],
+    ['a plain link', '/Users/alex/project/tmp/report.txt'],
+  ])('keeps %s to a missing workspace file inside the workspace', async (_name, href) => {
+    statOutsideFile.mockResolvedValue('file'); // `/tmp/report.txt` exists, and is another file.
+    const onOpenFile = await click(`[read](${href})`, '/Users/alex/project');
+    expect(onOpenFile).toHaveBeenCalledWith('tmp/report.txt', undefined);
+    expect(statOutsideFile).not.toHaveBeenCalled();
   });
 
   it('still opens the viewer when nothing is there, so it can say so', async () => {

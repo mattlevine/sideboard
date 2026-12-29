@@ -58,7 +58,10 @@ export async function openWorktreePathLink(opts: {
     }
   }
 
-  const absolute = rel == null ? link.path : link.orAbsolute ? `/${rel}` : null;
+  // Only a path that really came without its slash gets one back: `/…/wt/tmp/a`
+  // missing from the folder is not `/tmp/a`.
+  const slashless = link.orAbsolute && !link.path.startsWith('/');
+  const absolute = rel == null ? link.path : slashless ? `/${rel}` : null;
   if (kind === 'missing' && absolute?.startsWith('/')) {
     const inside = toWorktreeRelativePath(absolute, worktreePath);
     if (inside != null) {

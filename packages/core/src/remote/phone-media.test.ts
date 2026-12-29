@@ -54,6 +54,14 @@ describe('phoneOpenFileTarget', () => {
     expect(phoneOpenFileTarget(dir, 'src/a.ts')).toBe('src/a.ts');
   });
 
+  it('does not swap a missing file for another when the path had its slash', () => {
+    dir = mkdtempSync(join(tmpdir(), 'sideboard-phone-open-'));
+    writeFileSync(join(dir, 'report.txt'), 'other');
+    // A missing path in the folder whose own name spells the folder again.
+    const missing = `${dir.slice(1)}/report.txt`;
+    expect(phoneOpenFileTarget(dir, `${dir}/${missing}`)).toBe(missing);
+  });
+
   it('never leaves the folder', () => {
     dir = mkdtempSync(join(tmpdir(), 'sideboard-phone-open-'));
     // `/etc/hosts` exists on the Mac; the phone gets the in-folder path, which does not.

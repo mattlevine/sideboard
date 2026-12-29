@@ -350,7 +350,7 @@ function handlePhoneControl(
           emitControl(opts, {
             op: 'file',
             chatId: cmd.chatId,
-            path: relative,
+            path: relative, requested: cmd.path,
             content: body.content,
             encoding: 'utf8',
             view: 'diff',
@@ -385,7 +385,7 @@ function handlePhoneControl(
         emitControl(opts, {
           op: 'file',
           chatId: cmd.chatId,
-          path: relative,
+          path: relative, requested: cmd.path,
           content: preview.content,
           encoding: preview.encoding,
           ...(preview.binary ? { binary: true } : {}),

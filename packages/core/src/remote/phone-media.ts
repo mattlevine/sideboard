@@ -75,10 +75,12 @@ export function phoneWorktreeRelative(worktreePath: string, raw: string): string
  * The file an `open-file` request names, inside the chat's folder. A link such as
  * `sideboard://file/Users/…` arrives without its leading slash: when nothing is at
  * that relative path, and the absolute one is in the folder, that is the file.
+ * A path that came with its slash (or a scheme) is taken as written.
  */
 export function phoneOpenFileTarget(worktreePath: string, raw: string): string | null {
   const relative = phoneWorktreeRelative(worktreePath, raw);
-  if (!relative || existsSync(join(worktreePath, relative))) return relative;
+  const written = /^(\/|[a-z][a-z0-9+.-]*:)/i.test(raw.trim());
+  if (!relative || written || existsSync(join(worktreePath, relative))) return relative;
   const inside = phoneWorktreeRelative(worktreePath, `/${relative}`);
   return inside && existsSync(join(worktreePath, inside)) ? inside : relative;
 }
