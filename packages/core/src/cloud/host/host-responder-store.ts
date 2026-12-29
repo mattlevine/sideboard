@@ -6,6 +6,7 @@
  * be given it.
  */
 import type { ResponderHostAction, ResponderHostConfig } from '../automation/responder-config.js';
+import type { SignedResponder } from '../automation/responder-setup.js';
 import type { ResponderActionRecord } from '../automation/responder-types.js';
 import { RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE, type CloudHostStore } from './host-store.js';
 
@@ -27,13 +28,22 @@ export type ResponderEntry = {
 };
 
 type Lookups = Record<string, { count: number; at: number }>;
-type LogFile = { entries: ResponderEntry[]; configs: Record<string, ResponderHostConfig>; lookups?: Lookups };
+type LogFile = {
+  entries: ResponderEntry[];
+  configs: Record<string, ResponderHostConfig>;
+  lookups?: Lookups;
+  /** The owner Mac's signed approvals (host-responder-setup.ts). */
+  setups?: Record<string, SignedResponder>;
+  /** How often each automation's responder was turned off: a run from before the last time sends nothing. */
+  offs?: Record<string, number>;
+};
 
 /** Entries kept per automation, past what is waiting and what still counts toward a day's cap. */
 export const RESPONDER_LOG_KEPT = 500;
 const DAY_MS = 24 * 3_600_000;
 const AUTOMATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 const MIN_SECRET = 8;
+export const TURNED_OFF = 'the responder was turned off';
 
 function automation(id: string): string {
   if (!AUTOMATION_ID.test(id)) throw new Error('that is not an automation id');
@@ -105,7 +115,33 @@ export const responderConfig = (store: CloudHostStore, automationId: string): Re
 
 export function saveResponderConfig(store: CloudHostStore, automationId: string, config: ResponderHostConfig): void {
   const log = readLog(store);
-  if (JSON.stringify(log.configs[automation(automationId)]) === JSON.stringify(config)) return;
+  // An approved setup is the only config: a run that started before a change, or before a turn-off, cannot put the old one back.
+  if (log.setups?.[automation(automationId)] || log.offs?.[automationId]) return;
+  if (JSON.stringify(log.configs[automationId]) === JSON.stringify(config)) return;
   log.configs[automationId] = config;
+  store.writeSealed(RESPONDER_LOG_FILE, log);
+}
+
+export const responderSetups = (store: CloudHostStore): Record<string, SignedResponder> => readLog(store).setups ?? {};
+
+/** Replaces the config at once, so what it newly protects applies to actions already waiting. */
+export function saveResponderSetup(store: CloudHostStore, automationId: string, signed: SignedResponder): void {
+  const log = readLog(store);
+  log.setups = { ...log.setups, [automation(automationId)]: signed };
+  log.configs[automationId] = signed.setup.config;
+  store.writeSealed(RESPONDER_LOG_FILE, log);
+}
+
+export const responderOffs = (store: CloudHostStore, automationId: string): number => readLog(store).offs?.[automation(automationId)] ?? 0;
+
+/** Turned off: the config goes, and what was waiting is refused for good, so turning it on again does not bring it back. */
+export function endResponder(store: CloudHostStore, automationId: string): void {
+  const log = readLog(store);
+  delete log.setups?.[automation(automationId)];
+  delete log.configs[automationId];
+  log.offs = { ...log.offs, [automationId]: (log.offs?.[automationId] ?? 0) + 1 };
+  log.entries = log.entries.map((e) =>
+    e.automationId === automationId && e.record.state === 'asking' ? { ...e, record: { ...e.record, state: 'refused', detail: TURNED_OFF } } : e,
+  );
   store.writeSealed(RESPONDER_LOG_FILE, log);
 }

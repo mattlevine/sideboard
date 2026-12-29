@@ -1,6 +1,6 @@
 # Responder actions on the cloud host
 
-When an automation's cloud run is not quiet, a model may read the output and ask for a few narrow things. This is what the host lets it do. **Nothing runs yet:** every entry point needs the host to list `AUTOMATIONS_FEATURE` (`CloudHostOptions.lists`), which no host sets, and the host to be serving (not held, locked, draining or stopped). The model call, the upload of a config and keys from the Mac, and the approval screens are not built.
+When an automation's cloud run is not quiet, a model may read the output and ask for a few narrow things. This is what the host lets it do. **Nothing runs yet:** every entry point needs the host to list `AUTOMATIONS_FEATURE` (`CloudHostOptions.lists`), which no host sets, and the host to be serving (not held, locked, draining or stopped). The person [sets it up and approves it on the Mac](cloud-automations-responder-setup.md); the model call is not built. Approve and Undo are on the phone's [alert card](cloud-automations-alerts.md#what-a-device-may-do).
 
 | File | What |
 |---|---|
@@ -8,7 +8,7 @@ When an automation's cloud run is not quiet, a model may read the output and ask
 | `cloud/automation/responder-values.ts` | Value types, evidence, protected list |
 | `cloud/automation/responder-config.ts` | What a config must pass; `undoFind` |
 | `cloud/automation/responder-request.ts` | Filling a fixed request and sending it |
-| `cloud/automation/responder-templates.ts` | Vercel address block, Supabase account ban |
+| `cloud/automation/responder-templates.ts` | Vercel address block, Supabase account ban and read |
 | `cloud/host/host-responder.ts` | `createResponder` (model), `responderControls` (person) |
 | `cloud/host/host-responder-store.ts` | Responder keys and the action log, sealed |
 
@@ -31,7 +31,8 @@ A lookup's answer can itself carry text an outsider wrote (a profile field, say)
 
 ## Fixed requests
 
-- HTTPS only, the host written out, public addresses only and pinned to what resolved (`publicOnlyFetch`). No redirect is followed.
+- HTTPS only, the host written out in lowercase ASCII and the path as it connects, public addresses only and pinned to what resolved (`publicOnlyFetch`). No redirect is followed. No format or default-ignorable character in a URL or description.
+- At most 20 headers (names to 64 characters, values to 500); a body has no blank line, no run of 80 spaces and at most 100 lines, and an `undoFind` matches on at most 10 fields of 200 characters each, so the confirmation shows what follows.
 - `{value}` sits in a path segment, a query value, or a string inside a JSON body. It cannot sit in the host, a header, a query name or a field name. In a string that also has spaces (SQL, a sentence) it must be written `'{value}'`.
 - `{key}` goes in headers only. `{record}` is the host's id of the action. `{result.<field>}`, in an undo, is one plain field of a response.
 - An action cannot be `DELETE` (its undo can: removing a block). A lookup is `GET` or `POST`; that it only reads is the person's choice of request.
@@ -42,9 +43,9 @@ A lookup's answer can itself carry text an outsider wrote (a profile field, say)
 
 `responder-keys.json` and `responder-log.json` on the host's volume, sealed under the vault key, re-sealed by a vault-key rotation and wiped by Lock. A responder key is **not a vault item**, so no launch, machine or automation run can be given it. Keys (and any 12-character piece of one) and long vault values are removed from lookup answers and reasons, and a vendor's error text is not kept at all. A key echoed back encoded would not be recognised.
 
-The log is written before a request leaves, an undo's too. An action whose answer never came, or was a redirect after a write, is `failed` with "it may still have happened", and counts toward the caps. `approve` passes mode and caps, not the protected list as it stands now, and not an action that changed since it was asked. An action whose undo needs only the value, or looks up the rest (`undoFind`), is undoable from the moment it leaves, answered or not.
+The log is written before a request leaves, an undo's too. An action whose answer never came, or was a redirect after a write, is `failed` with "it may still have happened", and counts toward the caps. `approve` passes mode and caps, not the protected list as it stands now, and not an action that changed since it was asked. Turning the responder off refuses every action still waiting, and a run from before it sends nothing more (those refusals are not reported through `onRecord`; `records()` shows them). An action whose undo needs only the value, or looks up the rest (`undoFind`), is undoable from the moment it leaves, answered or not.
 
-`onRecord` is where the host's push for each record goes; nothing is wired to it yet. For an undoable action it fires twice, as the request leaves and with the outcome, so a host that stops in between has already said so. An action that cannot be undone that way is reported once, when its answer comes.
+`onRecord` is where the host's push for each record goes: [`responderHooks`](cloud-automations-alerts.md#the-host-raises-not-a-model) for a run, and the card's own Approve and Undo. For an undoable action it fires twice, as the request leaves and with the outcome, so a host that stops in between has already said so. An action that cannot be undone that way is reported once, when its answer comes.
 
 ## `undoFind`
 
@@ -56,5 +57,7 @@ Neither has run against a real account.
 
 - **Vercel block and unblock.** `PATCH /v1/security/firewall/config` with `ip.insert` / `ip.remove`. The draft the CLI stages is a different path (`/config/draft`, published by `…/draft/activate`), which the template never calls, so it should not publish anyone's pending changes. Vercel's [spec](https://openapi.vercel.sh) says the team-wide PATCH goes straight to live and keeps a pending draft, and says neither for the project one. Also unverified: that a token may make the change, that `notes` comes back as sent from `…/config/active` (the undo depends on it), and what a second rule for one address does. Publishing a draft made before a block may remove the block.
 - **Supabase ban and unban.** `PUT /auth/v1/admin/users/{id}` with `ban_duration` `876000h` or `none` ([source](https://github.com/supabase/auth/blob/master/internal/api/admin.go)). A secret key goes in `apikey` alone ([keys](https://supabase.com/docs/guides/getting-started/api-keys)); the legacy `service_role` key also needs `Authorization`. A ban does not end an access token already issued, and the unban lifts any ban, an earlier one too.
+
+- **Supabase account read.** `GET /auth/v1/admin/users/{id}`, the same key as the ban. Its answer holds text the account's user wrote.
 
 Disabling an app's own API key has no template: write it as a request.

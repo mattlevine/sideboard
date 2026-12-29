@@ -6,9 +6,11 @@
  */
 import { ipcMain, Notification, type BrowserWindow } from 'electron';
 import { findThreadByRef, type CloudRunsDraft, type CommandSaveResult, type MacCloudAgent } from '@sideboard-ai/core';
+import { registerCloudResponderIpc } from './cloud-responder-ipc';
 import { chatName, confirmWithPerson } from './command-automation-ipc';
 
 export function registerCloudAutomationIpc(agent: () => MacCloudAgent | null, window: () => BrowserWindow | null): void {
+  registerCloudResponderIpc(agent, window);
   ipcMain.handle('getCloudRuns', (_e, id: unknown) => agent()?.cloudRuns.view(String(id)) ?? null);
   ipcMain.handle('listCloudKeyWarnings', () => agent()?.cloudRuns.warnings() ?? []);
   ipcMain.handle('stopCloudRuns', (_e, id: unknown) => agent()?.cloudRuns.stopRuns(String(id)));
@@ -35,7 +37,7 @@ export function notifyCloudRuns(agent: MacCloudAgent | null): void {
     const when = warning.days > 0 ? `expires on ${warning.expires}` : 'has expired';
     new Notification({
       title: `A cloud automation’s key ${when}`,
-      body: `${warning.key} for “${warning.name}”. Add a new one and approve its cloud runs again.`,
+      body: `${warning.key} for “${warning.name}”. Add a new one and approve again.`,
     }).show();
   }
 }

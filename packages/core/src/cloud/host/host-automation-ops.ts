@@ -9,10 +9,12 @@ import { grantHash } from '../automation/grant.js';
 import type { AutomationGrant } from '../automation/types.js';
 import { MIRROR_PART_CHARS } from '../mirror-wire.js';
 import type { AutomationCommand, HostAutomationRow } from '../automation/upload-wire.js';
+import { isResponderCommand } from '../automation/responder-setup.js';
 import { hostListsOf } from './host-options.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { automationsOf } from './host-automation-run.js';
 import { AutomationRefusal, automationStore } from './host-automation-store.js';
+import { applyResponderCommand, removeResponder, responderRows } from './host-responder-setup.js';
 
 /** One command's text: the source and state caps as base64, with room for the rest. */
 const COMMAND_MAX_CHARS = 24 * 1024 * 1024;
@@ -56,7 +58,7 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   if (message.type === 'automation-list') {
     try {
       const store = automationStore(host);
-      host.reply(channel, { type: 'automation-rows', rows: store.rows(), newest: store.newest() });
+      host.reply(channel, { type: 'automation-rows', rows: store.rows(), newest: store.newest(), responders: responderRows(host) });
     } catch (err) {
       broke(err);
     }
@@ -97,8 +99,15 @@ export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSes
   try {
     const command = JSON.parse(pending.parts.join('')) as AutomationCommand;
     const before = command.cmd === 'put' ? automationStore(host).grant(String(command.approval?.grant?.id)) : null;
-    const result = automationStore(host).apply(command);
-    stopForCommand(host, command, before, result);
+    let result;
+    if (isResponderCommand(command)) result = applyResponderCommand(host, command);
+    else {
+      const row = automationStore(host).apply(command);
+      stopForCommand(host, command, before, row);
+      // A removed automation takes its responder with it.
+      if (command.cmd === 'remove') removeResponder(host, String(command.id), command.at);
+      result = row;
+    }
     host.reply(channel, { type: 'automation-ok', id, part, result });
   } catch (err) {
     broke(err);
