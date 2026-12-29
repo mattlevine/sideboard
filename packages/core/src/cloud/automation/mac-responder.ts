@@ -154,13 +154,16 @@ export function responderDetail(name: string, setup: ResponderSetup, expiry: Rec
 export function prepareResponder(id: string, draft: ResponderDraft, opts: { now?: number } = {}): PreparedResponder {
   const name = requireCloudRuns(id);
   const config = configFromDraft(draft);
-  const saved = approvedKeys(responderRecord(id));
+  const record = responderRecord(id);
+  const saved = approvedKeys(record);
+  const savedIds = new Map(record?.approval?.setup?.keys?.map((k) => [k.name, k.id]));
   const names = keyNamesOf(config);
   const secrets: Record<string, string> = {};
   const expiry: Record<string, string> = {};
   const keys = names.map((name) => {
     const typed = draft.keys?.[name];
-    const secret = String(typed?.secret ?? '').trim() || saved[name] || '';
+    const value = String(typed?.secret ?? '').trim();
+    const secret = value || saved[name] || '';
     if (!secret) throw new Error(`Add a value for the key ${name}`);
     const problem = keyValueProblem(secret);
     if (problem) throw new Error(`${name} is ${problem}`);
@@ -168,9 +171,14 @@ export function prepareResponder(id: string, draft: ResponderDraft, opts: { now?
     const at = Date.parse(`${date}T00:00:00`);
     if (!DATE.test(date) || Number.isNaN(at)) throw new Error(`Give the date ${name} expires`);
     if (at + DAY_MS <= (opts.now ?? Date.now())) throw new Error(`${name} expired on ${date}. Add a new key.`);
+    const vendorId = String(typed?.vendorId ?? '').trim() || null;
+    // A new key pasted as its id, with the value left blank to keep the saved one, matches no value here.
+    if (vendorId && !value && vendorId !== savedIds.get(name)) {
+      throw new Error(`To set or change the id at the vendor of ${name}, type its value again`);
+    }
     secrets[name] = secret;
     expiry[name] = date;
-    return { name, id: String(typed?.vendorId ?? '').trim() || null };
+    return { name, id: vendorId };
   });
   // Round trip drops `undefined` members, so it signs and compares the same after a save.
   const setup = parseResponderSetup(JSON.parse(JSON.stringify({ id, config, keys })));

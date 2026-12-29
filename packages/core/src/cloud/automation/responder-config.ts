@@ -40,8 +40,8 @@ const HEADER = /^[!#$%&'*+.^_`|~A-Za-z0-9-]+$/;
 const HOST_HEADERS = /^(host|content-length|transfer-encoding|connection|upgrade|te|trailer|proxy-.*|x-forwarded-.*|x-http-method-override)$/i;
 /** Characters that draw nothing: a text holding one reads as another. */
 const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
-/** A host as typed: an ASCII name or a bracketed IPv6 address, and maybe a port. */
-const AUTHORITY = /^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:\d{1,5})?$/;
+/** A host as typed: a lowercase ASCII name (a capital `I` reads as `l`) or bracketed IPv6 address, and maybe a port. */
+const AUTHORITY = /^([a-z0-9.-]+|\[[0-9a-f:]+\])(:\d{1,5})?$/;
 /** The confirmation shows every request whole, so none may push what follows it out of sight. */
 const HEADERS_MAX = 20;
 const HEADER_NAME_MAX = 64;
@@ -96,8 +96,12 @@ function urlSlots(url: unknown, allowed: readonly Slot[], at: string): Slot[] {
   const why = localMcpUrlReason(bare);
   need(!why, `${at} url is ${why}`);
   // What is read has to be where it goes: a look-alike letter, `%2e` or another kind of full stop parses as some other text.
-  const typed = AUTHORITY.exec(/^https:\/\/([^/?#]*)/.exec(url)![1]!)?.[1];
-  need(typed && new URL(bare).hostname === typed.toLowerCase(), `${at} url host is not written as the plain name it connects to`);
+  const [, authority, path] = /^https:\/\/([^/?#]*)([^?#]*)/.exec(bare)!;
+  const host = AUTHORITY.exec(authority!)?.[1];
+  const parsed = new URL(bare);
+  need(host && parsed.hostname === host, `${at} url host is not written as the plain lowercase name it connects to`);
+  // `..` in any spelling (`%2e%2e`) is resolved away before the request leaves.
+  need(parsed.pathname === (path || '/'), `${at} url path is not written as the path it connects to`);
   const query = url.includes('?') ? url.slice(url.indexOf('?') + 1) : '';
   for (const pair of query.split('&')) need(!/[{}]/.test(pair.split('=')[0]!), `${at} url has a slot in a query name`);
   return slots(url, allowed, `${at} url`);

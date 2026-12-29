@@ -114,14 +114,36 @@ describe('responder setup', () => {
     ['an ideographic full stop in the host', 'https://api\u3002example.net/k'],
     ['an encoded letter in the host', 'https://%61pi.example.net/k'],
     ['a shortened address', 'https://8.8.2056/k'],
+    ['a capital I where a small l reads', 'https://api.exampIe.net/k'],
+    ['capitals in the host', 'https://API.Example.net:8443/k'],
+    ['capitals in an IPv6 address', 'https://[2606:4700::ABCD]/k'],
     ['a soft hyphen in the host', 'https://exam\u00adple.net/k'],
     ['an unseen character in the path', 'https://api.example.net/k\u{e0041}'],
   ])('refuses a URL that reads as another: %s', (_name, url) => {
-    expect(() => setupOf(sends(url))).toThrow(/hidden|plain name it connects to/);
+    expect(() => setupOf(sends(url))).toThrow(/hidden|name it connects to/);
   });
 
-  it('takes a host written as it connects', () => {
-    for (const url of ['https://API.Example.net:8443/k', 'https://xn--bcher-kva.example/k', 'https://api.example.net/caf\u00e9']) {
+  it.each([
+    'https://api.example.net/open/%2e%2e/shut',
+    'https://api.example.net/open/.%2E/shut',
+    'https://api.example.net/open/%2e/shut',
+    'https://api.example.net/open/../shut',
+    'https://api.example.net/open/%2e%2e/{value}',
+    'https://api.example.net/open/..',
+    'https://api.example.net/caf\u00e9',
+  ])('refuses a path that is not the one it connects to: %s', (url) => {
+    expect(() => setupOf(sends(url))).toThrow(/path is not written as/);
+  });
+
+  it('takes a URL written as it connects', () => {
+    for (const url of [
+      'https://api.example.net:8443/k',
+      'https://xn--bcher-kva.example/k',
+      'https://[2606:4700::abcd]/k',
+      'https://api.example.net',
+      'https://api.example.net?k={value}',
+      'https://api.example.net/caf%C3%A9/{value}/v1.2/..x',
+    ]) {
       expect(() => setupOf(sends(url)), url).not.toThrow();
     }
   });

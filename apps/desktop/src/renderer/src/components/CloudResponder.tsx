@@ -210,7 +210,9 @@ export function CloudResponder({ id }: { id: string }) {
                     onChange={(e) => patchKey(name, { vendorId: e.target.value })}
                     spellCheck={false}
                   />
-                  <span className="settings-hint">With it, this key is never acted on.</span>
+                  <span className="settings-hint">
+                    With it, this key is never acted on.{saved ? ' To set or change it, type the value again.' : ''}
+                  </span>
                 </label>
               </fieldset>
             );

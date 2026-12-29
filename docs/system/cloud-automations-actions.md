@@ -31,7 +31,7 @@ A lookup's answer can itself carry text an outsider wrote (a profile field, say)
 
 ## Fixed requests
 
-- HTTPS only, the host written out in plain ASCII as it connects, public addresses only and pinned to what resolved (`publicOnlyFetch`). No redirect is followed. No format or default-ignorable character in a URL or description.
+- HTTPS only, the host written out in lowercase ASCII and the path as it connects, public addresses only and pinned to what resolved (`publicOnlyFetch`). No redirect is followed. No format or default-ignorable character in a URL or description.
 - At most 20 headers (names to 64 characters, values to 500); a body has no blank line, no run of 80 spaces and at most 100 lines, and an `undoFind` matches on at most 10 fields of 200 characters each, so the confirmation shows what follows.
 - `{value}` sits in a path segment, a query value, or a string inside a JSON body. It cannot sit in the host, a header, a query name or a field name. In a string that also has spaces (SQL, a sentence) it must be written `'{value}'`.
 - `{key}` goes in headers only. `{record}` is the host's id of the action. `{result.<field>}`, in an undo, is one plain field of a response.

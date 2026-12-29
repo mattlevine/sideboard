@@ -166,6 +166,26 @@ describe('F17: the responder, from the Mac to the cloud host', { timeout: 60_000
     expect(responderKeys(stack.host.store, env.id).FIREWALL).toEqual({ secret: secrets.FIREWALL });
   });
 
+  it('takes a new or changed vendor id only with the key typed beside it', async () => {
+    const { env, draft, secrets } = await setup();
+    await approve(env, draft);
+    // The values left blank keep the saved keys, as the form sends them.
+    const saved = (name: string, vendorId?: string): ResponderDraft => {
+      const keys = Object.fromEntries(Object.entries(draft.keys).map(([n, k]) => [n, { expires: k.expires, ...(k.vendorId ? { vendorId: k.vendorId } : {}) }]));
+      return { ...draft, keys: { ...keys, [name]: { expires: keys[name]!.expires, ...(vendorId ? { vendorId } : {}) } } };
+    };
+    const pasted = canary();
+    for (const name of ['FIREWALL', 'SUPABASE_SECRET_KEY']) {
+      expect(() => env.automations.prepareResponder(env.id, saved(name, pasted))).toThrow(new RegExp(`of ${name}, type its value again`));
+    }
+    // The approved id kept, or one removed, needs nothing typed.
+    expect(env.automations.prepareResponder(env.id, saved('SUPABASE_SECRET_KEY', 'key_0001abc')).setup.keys).toContainEqual({ name: 'SUPABASE_SECRET_KEY', id: 'key_0001abc' });
+    expect(env.automations.prepareResponder(env.id, saved('SUPABASE_SECRET_KEY')).setup.keys).toContainEqual({ name: 'SUPABASE_SECRET_KEY', id: null });
+    const typed = saved('FIREWALL', 'fwk_40017');
+    typed.keys.FIREWALL = { ...typed.keys.FIREWALL!, secret: secrets.FIREWALL };
+    expect(env.automations.prepareResponder(env.id, typed).setup.keys).toContainEqual({ name: 'FIREWALL', id: 'fwk_40017' });
+  });
+
   it('stops a run already going when it is turned off, and does not let it put its config back', async () => {
     const { env, draft } = await setup();
     await approve(env, acting(draft));
