@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { vercelAddressBlock } from '../automation/responder-templates.js';
+import type { ResponderActionRecord } from '../automation/responder-types.js';
 import type { CloudHost } from './cloud-host.js';
 import type { HostState } from './host-admission.js';
 import { createResponder, responderControls, type ResponderHost, type ResponderRun } from './host-responder.js';
@@ -17,6 +18,7 @@ const OUTPUT = 'failed sign-ins from 203.0.113.5 and 198.51.100.77 for acct_0001
 type Call = { method: string; url: string; body: string | null; headers: Record<string, string> };
 
 let dir: string;
+let vaultKey: Buffer;
 let store: CloudHostStore;
 let state: HostState;
 let clock: number;
@@ -87,7 +89,8 @@ const run = (over: Partial<ResponderRun> = {}) =>
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'responder-'));
-  store = new CloudHostStore(dir, randomBytes(32));
+  vaultKey = randomBytes(32);
+  store = new CloudHostStore(dir, vaultKey);
   state = 'serving';
   clock = 1_800_000_000_000;
   lists = ['automations'];
@@ -185,12 +188,13 @@ describe('acting', () => {
   });
 
   it('holds what is over the cap for the person, however the asks are raced', async () => {
-    const responder = run();
+    const responder = run({ alert: 'one' });
     const made = await Promise.all(['203.0.113.5', '203.0.113.6', '203.0.113.7'].map((v) => responder.tools.act('block', v, 'x')));
     expect(made.map((r) => r.state)).toEqual(['done', 'done', 'asking']);
     expect(made[2]!.detail).toBe('over the cap for one alert');
     // The same alert again, after a restart: the log still counts it.
-    expect(await run().tools.act('block', '203.0.113.5', 'x')).toMatchObject({ state: 'asking' });
+    const restarted = run({ alert: 'one', output: `${OUTPUT} 203.0.113.11` });
+    expect(await restarted.tools.act('block', '203.0.113.11', 'x')).toMatchObject({ state: 'asking', detail: 'over the cap for one alert' });
     // Another alert has its own count, and the day's cap is shared.
     const next = run({ output: 'again from 203.0.113.8 and 203.0.113.9' });
     expect((await next.tools.act('block', '203.0.113.8', 'x')).state).toBe('done');
@@ -198,6 +202,55 @@ describe('acting', () => {
     clock += 25 * 3_600_000;
     expect((await run({ output: 'later 203.0.113.10' }).tools.act('block', '203.0.113.10', 'x')).state).toBe('done');
     expect(calls).toHaveLength(4);
+  });
+
+  it('answers with a block still in force instead of sending a second, until it is undone', async () => {
+    const first = await run().tools.act('block', '203.0.113.5', 'x');
+    const later = run({ config: config({ actions: [{ ...block, description: 'Reworded.', maxPerDay: 9 }] }), output: 'again 203.0.113.5' });
+    expect(await later.tools.act('block', '203.0.113.5', 'y')).toEqual(first);
+    expect(later.records()).toEqual([first]);
+    expect(calls).toHaveLength(1);
+    await responderControls(host, { send }).undo(first.id);
+    const again = await run({ output: 'once more 203.0.113.5' }).tools.act('block', '203.0.113.5', 'x');
+    expect(again).toMatchObject({ state: 'done' });
+    expect(again.id).not.toBe(first.id);
+    expect(calls).toHaveLength(3);
+    // Somewhere else to send it is a different block.
+    const elsewhere = { ...block, run: { ...block.run, url: 'https://other.example.com/blocks' } };
+    await run({ config: config({ actions: [elsewhere] }) }).tools.act('block', '203.0.113.5', 'x');
+    expect(calls).toHaveLength(4);
+  });
+
+  it('sends one block for a run that overlaps another, or spells the address differently', async () => {
+    let land: (res: Response) => void = () => {};
+    answer = () => new Promise<Response>((done) => (land = done));
+    const output = 'from 2001:db8::5, also written 2001:DB8::5';
+    const one = run({ output }).tools.act('block', '2001:db8::5', 'x');
+    const two = await run({ output, alert: 'other' }).tools.act('block', '2001:DB8::5', 'x');
+    expect(two).toMatchObject({ value: '2001:db8::5', detail: 'sent; the outcome is not known' });
+    land(Response.json({ id: 'rule_1' }));
+    const sent = await one;
+    expect(await run({ output }).tools.act('block', '2001:DB8::5', 'x')).toEqual(sent);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('leaves a ban undoable when the host stops before the answer, and has said so', async () => {
+    const ban = {
+      ...block,
+      name: 'ban',
+      value: 'account',
+      run: { ...block.run, url: 'https://api.example.com/accounts/{value}/ban', body: null },
+      undo: { ...block.undo, url: 'https://api.example.com/accounts/{value}/unban' },
+    };
+    answer = () => new Promise<Response>(() => {});
+    const said: ResponderActionRecord[] = [];
+    void run({ config: config({ actions: [ban] }), onRecord: (r) => said.push(r) }).tools.act('ban', 'acct_000123', 'x');
+    expect(said).toEqual([expect.objectContaining({ state: 'failed', detail: 'sent; the outcome is not known', canUndo: true })]);
+    store.close();
+    store = new CloudHostStore(dir, vaultKey);
+    answer = () => Response.json({});
+    expect(await responderControls(host, { send }).undo(said[0]!.id)).toMatchObject({ state: 'undone' });
+    expect(calls.at(-1)).toMatchObject({ url: 'https://api.example.com/accounts/acct_000123/unban' });
   });
 
   it('stops keeping refusals and asks past a limit', async () => {

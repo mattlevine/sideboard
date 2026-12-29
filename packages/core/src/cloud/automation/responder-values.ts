@@ -58,6 +58,15 @@ export function appearsIn(text: string, type: ResponderValueType, value: string)
   return false;
 }
 
+/** The same address however it is spelled; an id only as written, since some are case sensitive. */
+export function sameValue(type: ResponderValueType, a: string, b: string): boolean {
+  if (a === b) return true;
+  if (type !== 'address' || isIP(a) !== 6 || isIP(b) !== 6) return false;
+  const one = new BlockList();
+  one.addAddress(a, 'ipv6');
+  return one.check(b, 'ipv6');
+}
+
 /** Ids compare without case or dashes, so no other spelling of a protected one gets past. */
 const plain = (id: string): string => id.toLowerCase().replace(/-/g, '');
 

@@ -75,6 +75,16 @@ describe('the config', () => {
     refused({ url: 'https://api.example.com/v1/disable-all', body: null });
   });
 
+  it('refuses a protected account or key that no value could match', () => {
+    const listed = (accounts: string[], keys: string[]) => () => parseResponderConfig(config({ protected: { addresses: [], accounts, keys } }));
+    const id = '0b0e7c1a-2222-4333-8444-555566667777';
+    for (const entry of ['owner@example.com', `${id} `, `{${id}}`, `urn:uuid:${id}`, 'administrator']) {
+      expect(listed([entry], []), entry).toThrow(/is not a account id|is not an account id/);
+      expect(listed([], [entry]), entry).toThrow(/is not a key id/);
+    }
+    expect(listed([id.toUpperCase()], ['key_team0002'])).not.toThrow();
+  });
+
   it('refuses the whole config for one bad part', () => {
     for (const over of [
       { mode: 'auto' },

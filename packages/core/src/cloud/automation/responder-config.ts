@@ -5,7 +5,7 @@
  */
 import { localMcpUrlReason } from '../mcp-address.js';
 import type { ResponderAction, ResponderConfig, ResponderLookup, ResponderRequest } from './responder-types.js';
-import { addressRange } from './responder-values.js';
+import { addressRange, valueTypeReason } from './responder-values.js';
 
 /**
  * A read made just before an undo, for an API whose action response does not
@@ -187,8 +187,10 @@ export function parseResponderConfig(raw: unknown): ResponderHostConfig {
   need(Array.isArray(c.lookups) && c.lookups.length <= 20, 'lookups is not a short list');
   const protect = object(c.protected, ['addresses', 'accounts', 'keys'], 'protected');
   for (const entry of strings(protect.addresses, 'protected.addresses')) need(addressRange(entry), `protected address \`${entry}\` is not an address or range`);
-  strings(protect.accounts, 'protected.accounts');
-  strings(protect.keys, 'protected.keys');
+  // An entry no value could be (an email, `{uuid}`, a trailing space) would protect nothing.
+  for (const type of ['account', 'key'] as const) {
+    for (const entry of strings(protect[`${type}s`], `protected.${type}s`)) need(!valueTypeReason(type, entry), `protected ${type} \`${entry}\` is not a ${type} id`);
+  }
   for (const list of [c.actions.map(parseResponderAction), c.lookups.map(lookup)]) {
     need(new Set(list.map((t) => t.name)).size === list.length, 'two tools share a name');
   }

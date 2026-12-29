@@ -11,7 +11,7 @@ import { redactKeys, type Secret } from '../../store/command-keys.js';
 import { parseResponderConfig, SLOT, type ResponderHostAction, type ResponderHostConfig } from '../automation/responder-config.js';
 import { ACTION_MAX_BYTES, buildRequest, dig, fillText, LOOKUP_MAX_BYTES, sendRequest, type ResponderSend, type Slots } from '../automation/responder-request.js';
 import type { ResponderActionRecord, ResponderTools, ResponderValueType } from '../automation/responder-types.js';
-import { appearsIn, protectedReason, valueTypeReason, type ResponderGuard } from '../automation/responder-values.js';
+import { appearsIn, protectedReason, sameValue, valueTypeReason, type ResponderGuard } from '../automation/responder-values.js';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import type { HostState } from './host-admission.js';
 import {
@@ -38,7 +38,11 @@ export interface ResponderHost {
 export interface ResponderHooks {
   /** Tests stand in a vendor. Default: public addresses only, no redirect followed. */
   send?: ResponderSend;
-  /** A record was made or changed: where the host's push for it goes. */
+  /**
+   * A record was made or changed: where the host's push for it goes. An action
+   * that can be undone without its answer is reported twice: as it leaves, and
+   * with the outcome.
+   */
   onRecord?: (record: ResponderActionRecord, automationId: string) => void;
 }
 
@@ -174,11 +178,21 @@ async function perform(ctx: Ctx, entry: ResponderEntry): Promise<ResponderAction
   }
   if (!responderOn(ctx.host)) return { ...entry.record, state: 'refused', detail: NOT_RUNNING };
   entry.sentAt = ctx.host.now();
-  entry.record = { ...entry.record, state: 'failed', detail: UNKNOWN_OUTCOME, canUndo: !!action.undoFind };
-  saveResponderEntry(ctx.host.store, entry, ctx.host.now()); // throws: then nothing is sent
+  // An undo that needs only the value, or looks up the rest, does not wait for the answer.
+  entry.result = undoFields(action, null);
+  entry.record = { ...entry.record, state: 'failed', detail: UNKNOWN_OUTCOME, canUndo: undoable(action, entry.result) };
   const busy = inFlight(ctx.host.store);
   busy.add(entry.record.id);
-  const sent = await sendRequest(request, ACTION_MAX_BYTES, ctx.hooks.send).finally(() => busy.delete(entry.record.id));
+  let sent: Awaited<ReturnType<typeof sendRequest>>;
+  try {
+    // Either throws before anything is sent. If the host stops before the answer,
+    // an undoable action has been reported by now.
+    if (entry.record.canUndo) keep(ctx, entry);
+    else saveResponderEntry(ctx.host.store, entry, ctx.host.now());
+    sent = await sendRequest(request, ACTION_MAX_BYTES, ctx.hooks.send);
+  } finally {
+    busy.delete(entry.record.id);
+  }
   if (sent.ok) {
     let response: unknown = null;
     try {
@@ -293,10 +307,16 @@ export function createResponder(host: ResponderHost, run: ResponderRun): Respond
     const shielded = holdsKey(value, held) ? 'it is part of a key this host holds' : protectedReason(config.protected, guard, action.value, value);
     if (shielded) return settle('refused', shielded);
     if (!ctx.keys[action.keyName]) return settle('refused', `the key \`${action.keyName}\` is not on this host`);
-    const waiting = all.find((e) => e.record.state === 'asking' && e.record.value === value && JSON.stringify(e.action) === JSON.stringify(action));
-    if (waiting) {
-      mine.push(waiting.record.id);
-      return Promise.resolve({ ...waiting.record });
+    const forValue = all.filter((e) => e.record.action === action.name && sameValue(action.value, e.record.value, value));
+    // Sent and still to be undone, or on its way: a second one would outlive one Undo.
+    // Matched on the request, so editing an action's words or caps does not send it again.
+    const standing = forValue.find(
+      (e) => JSON.stringify(e.action?.run) === JSON.stringify(action.run) && ((e.record.state === 'done' && e.record.canUndo) || inFlight(host.store).has(e.record.id)),
+    );
+    const existing = standing ?? forValue.find((e) => e.record.state === 'asking' && JSON.stringify(e.action) === JSON.stringify(action));
+    if (existing) {
+      mine.push(existing.record.id);
+      return Promise.resolve({ ...existing.record });
     }
     const sent = all.filter((e) => e.sentAt !== null && e.record.action === action.name);
     const why =
