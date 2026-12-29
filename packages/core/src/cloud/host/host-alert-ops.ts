@@ -32,9 +32,10 @@ function list(host: CloudHost): CloudAlertList {
   const index = store.index();
   const watched = automationStore(host).watched();
   // What the Mac has not had is listed however old: it asks this before it takes the cloud's state.
-  const owed = new Set(index.alerts.filter((a) => a.kind === 'alert' && (!a.delivered || (a.hasReport && !a.reportDelivered))).slice(-LISTED));
+  const findings = index.alerts.filter((a) => a.kind === 'alert');
+  const owed = new Set([...findings.filter((a) => !a.delivered).slice(-LISTED), ...findings.filter((a) => a.hasReport && !a.reportDelivered).slice(-LISTED)]);
   return {
-    alerts: index.alerts.filter((a, i) => i < LISTED || owed.has(a)).map((a) => store.row(a)),
+    alerts: index.alerts.filter((a, i) => i < LISTED || a.kind !== 'alert' || owed.has(a)).map((a) => store.row(a)),
     runs: index.runs.slice(0, LISTED_RUNS),
     paused: watched.filter((w) => w.phonePaused).map((w) => w.grant.id),
     running: watched.filter((w) => !w.paused && !w.phonePaused).map((w) => w.grant.id),

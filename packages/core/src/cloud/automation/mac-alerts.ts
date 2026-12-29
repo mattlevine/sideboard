@@ -259,8 +259,13 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
         if (!alertsAvailable(client)) return false;
         const list = await listCloudAlerts(client);
         if (!list) return false;
-        const seen = new Set(readCloudAlerts().delivered);
-        return !list.alerts.some((a) => a.automationId === automationId && a.kind === 'alert' && !a.delivered && !seen.has(a.id));
+        const file = readCloudAlerts();
+        const seen = new Set(file.delivered);
+        const shown = new Set(file.notices.map((n) => `${n.id}@${n.raised}`));
+        // A finding is in as a message; a stopped, behind or new-version alert as a notice.
+        return list.alerts.every(
+          (a) => a.automationId !== automationId || (a.kind === 'alert' ? a.delivered || seen.has(a.id) : shown.has(`${a.id}@${a.raised}`)),
+        );
       } catch {
         return false;
       }

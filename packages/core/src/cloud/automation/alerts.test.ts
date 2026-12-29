@@ -244,7 +244,7 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
   });
 
   it('says a watch stopped after three intervals, then daily, and stops saying it once a run counts', async () => {
-    const { expo, ran, rows, look, clock, env } = await setup();
+    const { expo, mac, ran, rows, look, clock, env } = await setup();
     ran(result({ counted: false, attempts: [{ status: 'exit 3', output: 'boom\n' } as AutomationRunResult['attempts'][number]] }));
     // A quiet failure is no alert of its own.
     expect((await rows()).alerts).toEqual([]);
@@ -265,7 +265,12 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     expect(again.id).toBe(stopped.id);
     expect(again.raised).not.toBe(stopped.raised);
 
-    await look();
+    // Not "delivered" while the Mac cannot show it in Needs you.
+    const request = mac.request.bind(mac);
+    mac.request = (message, types, ms) => (message.type === 'automation-alert' ? Promise.resolve({ type: types[0]!, alert: null }) : request(message, types, ms));
+    expect(await look()).toBe(false);
+    mac.request = request;
+    expect(await look()).toBe(true);
     expect(env.automations.withAlerts({ notices: [] }).notices).toEqual([expect.objectContaining({ askId: `automation-${stopped.id}`, raised: again.raised, text: expect.stringContaining('exit 3') })]);
 
     ran(result());
