@@ -65,7 +65,7 @@ export function buildRequest(template: ResponderRequest, slots: Slots, key: stri
 
 export type Sent =
   | { ok: true; status: number; text: string }
-  /** `sent: false`: nothing reached the vendor. `unknown`: it may or may not have acted. */
+  /** `unknown`: it may or may not have acted. */
   | { ok: false; unknown: boolean; why: string };
 
 async function readCapped(res: Response, max: number): Promise<string | null> {
