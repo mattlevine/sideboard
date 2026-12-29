@@ -6,6 +6,7 @@
 import type { CloudRunsView } from '../../ipc/cloud-automation-types.js';
 import type { CloudResponderView } from '../../ipc/cloud-responder-types.js';
 import { isCommandRunning } from '../../orchestrator/command-runner.js';
+import { cloudStateHooks, setCloudStateHooks, type CloudStateHooks } from '../../orchestrator/command-state.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
 import { appDataDir } from '../../store/paths.js';
 import { cloudRunsRecord, putCloudRunsRecord, readCloudRuns } from '../../store/schedule-cloud.js';
@@ -47,6 +48,16 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
   const sync = new MacAutomationSync({ running: isCommandRunning, also: responders, ...deps });
   let timer: ReturnType<typeof setInterval> | null = null;
 
+  /** What the command runner asks around each run. */
+  const hooks: CloudStateHooks = {
+    beforeRun: (id) => {
+      const record = cloudRunsRecord(id);
+      return record?.approval && !record.removed ? sync.beforeRun(id) : Promise.resolve();
+    },
+    counted: (id) => sync.state.counted(id),
+  };
+  setCloudStateHooks(hooks);
+
   const hostKey = (): string | null => {
     const client: CloudClient | null = deps.client();
     return client ? (client.hostKey ?? client.state.pinnedHostKey) : null;
@@ -59,6 +70,7 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
   };
 
   const pass = (): Promise<void> => {
+    setCloudStateHooks(hooks);
     if (!timer) {
       timer = setInterval(() => void sync.pass().catch(() => undefined), deps.pollMs ?? POLL_MS);
       timer.unref?.();
@@ -97,7 +109,14 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
       return true;
     });
 
+  /** The view, saying too when the cloud's state was left where it is. */
   function view(id: string): CloudRunsView | null {
+    const shown = runsView(id);
+    const note = shown && shown.state !== 'off' ? sync.state.note(id) : null;
+    return note ? { ...shown!, status: `${shown!.status.replace(/\.?$/, '.')} ${note}` } : shown;
+  }
+
+  function runsView(id: string): CloudRunsView | null {
     if (!available()) return null;
     const row = getCommandAutomation(id);
     if (!row || row.id !== id) return null;
@@ -142,6 +161,7 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     stop: (): void => {
       if (timer) clearInterval(timer);
       timer = null;
+      if (cloudStateHooks() === hooks) setCloudStateHooks(null);
     },
     /** Locked, or the host was removed. */
     hostGone: () => {

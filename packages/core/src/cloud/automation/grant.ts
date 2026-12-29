@@ -141,8 +141,16 @@ export function versionOf(grant: AutomationGrant, sources: ReadonlyArray<{ path:
 
 export const hashOfFile = (file: Pick<AutomationFile, 'bytes'>): string => sha256B64url(utf8(file.bytes));
 
-export const sourceHashes = (files: readonly AutomationFile[]): Array<{ path: string; sha256: string }> =>
-  files.filter((f) => f.role === 'source').map((f) => ({ path: f.path, sha256: hashOfFile(f) }));
+export type FileHash = { path: string; sha256: string };
+
+export const fileHashes = (files: readonly AutomationFile[]): FileHash[] =>
+  files.map((f) => ({ path: f.path, sha256: hashOfFile(f) }));
+
+export const sourceHashes = (files: readonly AutomationFile[]): FileHash[] => fileHashes(files.filter((f) => f.role === 'source'));
+
+/** One name for the contents of the source files, whatever the grant says. */
+export const sourcesDigest = (files: readonly AutomationFile[]): string =>
+  sha256B64url(utf8(canonicalJson(sourceHashes(files).sort((a, b) => (a.path < b.path ? -1 : 1)).map((f) => [f.path, f.sha256]))));
 
 /** The person's approval of one grant for one cloud host. */
 export interface SignedGrant {
