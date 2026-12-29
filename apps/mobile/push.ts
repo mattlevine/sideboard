@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { AppState } from 'react-native';
 import type { WebSocketLike } from '../../packages/core/src/cloud/client/cloud-client';
+import { cloudPushOpened } from './phone-cloud-alerts';
 import { hydratePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, phoneCloudEnrolledFor, phoneCloudReadError } from './phone-cloud';
 import { cloudPushPlan, hostedPushRelay, isExpoPushToken, notificationHandler, parseCloudPushData, parsePushData, registerCloudPush, sessionTokensForPush } from './push-plan';
 
@@ -128,8 +129,11 @@ export function usePhonePush(opts: {
         const openFrom = (response: { notification: { request: { content: { data?: unknown } } } } | null) => {
           if (!response) return;
           const data = response.notification.request.content.data;
-          // A cloud alert carries no chat: show the list, where the cloud's cards are.
-          if (parseCloudPushData(data)) return optsRef.current.handlers.current.openCloud();
+          // A cloud alert carries no chat and no words: show the list, where the cloud's cards are.
+          if (parseCloudPushData(data)) {
+            cloudPushOpened();
+            return optsRef.current.handlers.current.openCloud();
+          }
           const parsed = parsePushData(data);
           if (!parsed) return;
           pending.current = parsed.chatId;

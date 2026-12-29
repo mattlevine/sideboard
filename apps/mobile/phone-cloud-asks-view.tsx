@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { consentScopeText, consentVerificationText } from '../../packages/core/src/cloud/client/assistants';
 import { AppState, Linking, Pressable, Text, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
 import { closePhoneCloud, onPhoneCloudCleared, onPhoneCloudEnrolled, openPhoneCloudSession } from './phone-cloud';
 import { openTurnAsks } from '../../packages/core/src/cloud/client/turn-asks';
-import { PhoneAskFeed, phoneAskRows } from './phone-cloud-asks';
+import { dismissedAlertStore } from './phone-cloud-alerts';
+import { PhoneCloudAlerts } from './phone-cloud-alerts-view';
+import { PHONE_ASK_REFRESH_MS, PHONE_ASK_RETRY, PhoneAskFeed, phoneAskRows } from './phone-cloud-asks';
 import { PhoneCloudTurnAsks } from './phone-cloud-turn-asks-view';
 import { PhoneCloudUnsent } from './phone-cloud-unsent-view';
 import { styles } from './styles';
@@ -20,14 +23,19 @@ import { styles } from './styles';
 let feed: PhoneAskFeed | null = null;
 let feedKey = '';
 let appStateHooked = false;
+/** One list for every feed: a new relay or desktop list makes a new one. */
+const dismissedAlerts = dismissedAlertStore(AsyncStorage);
 /** Every change of the running feed's asks, whichever feed it is (a new relay or desktop list replaces it). */
 const counters = new Set<(count: number) => void>();
 
-/** How many cards wait on the person. One another device answered is shown, not counted. */
+/**
+ * How many cards wait on the person, or are there to read. One another device
+ * answered is shown, not counted. Used only to not read "Nothing needs you".
+ */
 function waiting(f: PhoneAskFeed | null): number {
   if (!f) return 0;
   const a = f.assistants();
-  return f.current().length + openTurnAsks(f.turns()).length + f.unsent().length + f.signIns().length + a.consents.length + a.writes.length;
+  return f.current().length + openTurnAsks(f.turns()).length + f.unsent().length + f.signIns().length + a.consents.length + a.writes.length + f.alerts().length;
 }
 
 function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
@@ -35,7 +43,7 @@ function feedFor(relayUrl: string, sessionTokens: string[]): PhoneAskFeed {
   if (!feed || key !== feedKey) {
     feed?.stop();
     feedKey = key;
-    feed = new PhoneAskFeed(() => openPhoneCloudSession(relayUrl, sessionTokens));
+    feed = new PhoneAskFeed(() => openPhoneCloudSession(relayUrl, sessionTokens), PHONE_ASK_REFRESH_MS, PHONE_ASK_RETRY, dismissedAlerts);
     feed.subscribe(() => {
       for (const count of counters) count(waiting(feed));
     });
@@ -105,7 +113,8 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens, onOpen }: { relayUrl: 
   const signIns = current?.signIns() ?? [];
   const turns = current?.turns() ?? [];
   const unsent = current?.unsent() ?? [];
-  if (asks.length === 0 && turns.length === 0 && unsent.length === 0 && signIns.length === 0 && assistants.consents.length === 0 && assistants.writes.length === 0) return null;
+  const alerts = current?.alerts() ?? [];
+  if (asks.length === 0 && turns.length === 0 && unsent.length === 0 && signIns.length === 0 && assistants.consents.length === 0 && assistants.writes.length === 0 && alerts.length === 0) return null;
   const run = (askId: string, p: Promise<{ ok: boolean; message: string }>) => {
     setBusy(askId);
     void p
@@ -221,6 +230,8 @@ export function PhoneCloudAsks({ relayUrl, sessionTokens, onOpen }: { relayUrl: 
           </View>
         </View>
       ))}
+      {/* Last: what needs an answer comes first. */}
+      <PhoneCloudAlerts alerts={alerts} onDismiss={(id) => current?.dismissAlert(id)} />
     </View>
   );
 }
