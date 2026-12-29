@@ -8,6 +8,7 @@ import {
   phoneFilePreview,
   phoneImageDataUrl,
   phoneMediaReply,
+  phoneOpenFileTarget,
   phoneWorktreeRelative,
   type PhoneImageShrink,
 } from './phone-media.js';
@@ -35,6 +36,29 @@ describe('phoneWorktreeRelative', () => {
     expect(phoneWorktreeRelative(root, 'file:///tmp/sideboard-wt/a%20b.png')).toBe('a b.png');
     expect(phoneWorktreeRelative(root, '/etc/passwd')).toBeNull();
     expect(phoneWorktreeRelative(root, '../secret.png')).toBeNull();
+  });
+});
+
+describe('phoneOpenFileTarget', () => {
+  let dir = '';
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('finds a file in the folder linked by its absolute path without the slash', () => {
+    dir = mkdtempSync(join(tmpdir(), 'sideboard-phone-open-'));
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'src', 'a.ts'), 'a');
+    expect(phoneOpenFileTarget(dir, `${dir.slice(1)}/src/a.ts`)).toBe('src/a.ts');
+    expect(phoneOpenFileTarget(dir, `${dir}/src/a.ts`)).toBe('src/a.ts');
+    expect(phoneOpenFileTarget(dir, 'src/a.ts')).toBe('src/a.ts');
+  });
+
+  it('never leaves the folder', () => {
+    dir = mkdtempSync(join(tmpdir(), 'sideboard-phone-open-'));
+    // `/etc/hosts` exists on the Mac; the phone gets the in-folder path, which does not.
+    expect(phoneOpenFileTarget(dir, 'etc/hosts')).toBe('etc/hosts');
+    expect(phoneOpenFileTarget(dir, '/etc/hosts')).toBeNull();
   });
 });
 

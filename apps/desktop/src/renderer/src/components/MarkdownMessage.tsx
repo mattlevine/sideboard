@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import {
   isKnownDirectoryPath,
+  lineRangeFromHash,
   parseFilePathLink,
   type FilePathLink,
 } from '../lib/file-path-link';
@@ -70,6 +71,24 @@ function decodeHref(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** The file a markdown link points at, or null when it is not a file link. */
+function parseHrefFileLink(
+  url: string,
+  knownFilePaths?: string[],
+  worktreePath?: string,
+): FilePathLink | null {
+  const deepLink = parseSideboardFileLink(url);
+  if (deepLink) return { ...deepLink, orAbsolute: true };
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
+  const href = decodeHref(url);
+  const link = parseFilePathLink(href, knownFilePaths, worktreePath);
+  if (link) return link;
+  // An absolute path outside the chat's folder is still a file link.
+  if (!href.startsWith('/') || href.startsWith('//')) return null;
+  const path = href.replace(/#.*$/, '').replace(/\/+$/, '');
+  return path ? { path, ...lineRangeFromHash(href) } : null;
 }
 
 function isSafeExternalUrl(href: string): boolean {
@@ -220,12 +239,7 @@ function MarkdownMessageInner({
             </a>
           );
         }
-        const sideboardFile = parseSideboardFileLink(url);
-        const fileLink =
-          sideboardFile ??
-          (!/^[a-z][a-z0-9+.-]*:/i.test(url)
-            ? parseFilePathLink(decodeHref(url), handlers.knownFilePaths, handlers.worktreePath)
-            : null);
+        const fileLink = parseHrefFileLink(url, handlers.knownFilePaths, handlers.worktreePath);
         if (fileLink && handlers.onFileReferenceClick) {
           const dirHint = isKnownDirectoryPath(fileLink.path, handlers.knownFilePaths);
           return (

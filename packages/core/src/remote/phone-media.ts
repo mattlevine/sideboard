@@ -71,6 +71,22 @@ export function phoneWorktreeRelative(worktreePath: string, raw: string): string
   return text;
 }
 
+/**
+ * The file an `open-file` request names, inside the chat's folder. A link such as
+ * `sideboard://file/Users/…` arrives without its leading slash: when nothing is at
+ * that relative path, and the absolute one is in the folder, that is the file.
+ */
+export function phoneOpenFileTarget(worktreePath: string, raw: string): string | null {
+  const relative = phoneWorktreeRelative(worktreePath, raw);
+  if (!relative || existsSync(join(worktreePath, relative))) return relative;
+  const inside = phoneWorktreeRelative(worktreePath, `/${relative}`);
+  return inside && existsSync(join(worktreePath, inside)) ? inside : relative;
+}
+
+/** The phone reads only the chat's folder; `viewerFromPhoneReply` shows this on the file's tab. */
+export const PHONE_FILE_UNAVAILABLE =
+  'That file is not in this chat’s folder. If it is elsewhere on your Mac, open it there.';
+
 export function phoneImageMime(relativePath: string): string | null {
   const ext = relativePath.split('.').pop()?.toLowerCase() ?? '';
   return IMAGE_MIME[ext] ?? null;

@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import {
   agentsRosterActivityPreview,
@@ -26,7 +33,13 @@ import { fleetEntryState, OrgChart } from './OrgChart';
 import { buildOrgTree, findOrgNode, nestOrgRoster } from '../lib/org-chart';
 import { CloudMark } from './CloudMark';
 
-interface Props {
+/** The file viewer's props, handed through to the chat's ThreadPanel. */
+type FilePaneProps = Pick<
+  ComponentProps<typeof ThreadPanel>,
+  'openFilePath' | 'openFileReveal' | 'openFiles' | 'openFileView' | 'onSelectFile' | 'onCloseFile'
+>;
+
+interface Props extends FilePaneProps {
   thread: Thread;
   childThreads: Thread[];
   /** Live + archived threads for the org chart (archived only link quota chains). */
@@ -204,6 +217,7 @@ export function OrchestratorPanel({
   onSelectPrPage,
   onClosePrPage,
   onScheduleThis,
+  ...filePaneProps
 }: Props) {
   const [orderBoard, setOrderBoard] = useState<OrderBoard | null | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
@@ -383,6 +397,7 @@ export function OrchestratorPanel({
         {/* Orca-style: main agent session stays primary; Agents roster opens a child session. */}
         <ThreadPanel
           key={thread.id}
+          {...filePaneProps}
           thread={thread}
           worktreeChats={worktreeChats}
           onRefresh={onRefresh}

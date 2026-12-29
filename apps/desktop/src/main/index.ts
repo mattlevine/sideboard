@@ -52,6 +52,7 @@ import {
 import { registerGitHostIpc } from './git-host-ipc';
 import { registerHistorySearchIpc } from './history-search-ipc';
 import { registerChatPreviewIpc } from './chat-preview-ipc';
+import { readOutsideFile, statOutsideFile } from './outside-file';
 import { registerPersonSendIpc } from './person-send-ipc';
 import { registerListenersIpc } from './listeners-ipc';
 import { registerLeadIpc, startOrchestrationFromDesktop } from './lead-ipc';
@@ -1594,6 +1595,8 @@ function registerIpc(): void {
   ipcMain.handle('readFileForUpload', (_e, ref: string, relativePath: string) =>
     orch.readFileForUpload(ref, relativePath),
   );
+  ipcMain.handle('statOutsideFile', (_e, path: string) => statOutsideFile(path));
+  ipcMain.handle('readOutsideFile', (_e, path: string) => readOutsideFile(path));
   ipcMain.handle('writeFile', (_e, ref: string, relativePath: string, content: string) =>
     orch.writeFile(ref, relativePath, content),
   );

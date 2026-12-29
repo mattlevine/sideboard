@@ -37,6 +37,17 @@ interface Props {
   onCodeReference?: (attachment: ThreadAttachment) => void;
 }
 
+/** Why a file could not be shown, without the IPC and errno wrapping. */
+function readErrorText(err: unknown, path: string): string {
+  const message = (err instanceof Error ? err.message : String(err)).replace(
+    /^Error invoking remote method '[^']*': (Error: )?/,
+    '',
+  );
+  if (message.includes('ENOENT')) return `File not found: ${path}`;
+  if (message.startsWith('Not a file')) return `${path} is a folder, not a file.`;
+  return message;
+}
+
 export function FileEditor({
   threadId,
   path,
@@ -52,6 +63,15 @@ export function FileEditor({
   onDiffComment,
   onCodeReference,
 }: Props) {
+  // An absolute path is a file outside the chat's folder: read-only, no diff or watch.
+  const outside = path.startsWith('/');
+  const read = useCallback(
+    () =>
+      outside
+        ? window.sideboard.readOutsideFile(path)
+        : window.sideboard.readFile(threadId, path),
+    [outside, path, threadId],
+  );
   const previewKind = documentPreviewKind(path);
   const isImage = previewKind === 'image';
   const [content, setContent] = useState<string | null>(null);
@@ -81,6 +101,11 @@ export function FileEditor({
   const loadPatch = useCallback(async () => {
     setDiffLoading(true);
     setPatch(null);
+    if (outside) {
+      setChangeMeta(null);
+      setDiffLoading(false);
+      return;
+    }
     try {
       const d = await window.sideboard.getDiff(threadId, {
         path,
@@ -109,7 +134,7 @@ export function FileEditor({
     } finally {
       setDiffLoading(false);
     }
-  }, [commitSha, diffBase, diffScope, path, threadId]);
+  }, [commitSha, diffBase, diffScope, outside, path, threadId]);
 
   useEffect(() => {
     void loadPatch();
@@ -120,7 +145,7 @@ export function FileEditor({
     [mode, patch, diffLoading],
   );
 
-  const dirty = content != null && content !== saved && !binary && !truncated;
+  const dirty = content != null && content !== saved && !binary && !truncated && !outside;
   const dirtyRef = useRef(dirty);
   const contentRef = useRef(content);
   dirtyRef.current = dirty;
@@ -154,18 +179,18 @@ export function FileEditor({
   const loadFromDisk = useCallback(
     async (force = false) => {
       try {
-        const r = await window.sideboard.readFile(threadId, path);
+        const r = await read();
         applyDiskRead(r, force);
       } catch (err: unknown) {
         if (!dirtyRef.current || force) {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(readErrorText(err, path));
           setContent(null);
         } else {
           setDiskNewer(true);
         }
       }
     },
-    [applyDiskRead, path, threadId],
+    [applyDiskRead, path, read],
   );
 
   useEffect(() => {
@@ -177,26 +202,26 @@ export function FileEditor({
     setEncoding('utf8');
     setTruncated(false);
     setDiskNewer(false);
-    void window.sideboard
-      .readFile(threadId, path)
+    void read()
       .then((r) => {
         if (cancelled) return;
         applyDiskRead(r, true);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+        if (!cancelled) setError(readErrorText(err, path));
       });
     return () => {
       cancelled = true;
     };
-  }, [applyDiskRead, threadId, path, mode]);
+  }, [applyDiskRead, read, path, mode]);
 
   useEffect(() => {
+    if (outside) return;
     void window.sideboard.watchOpenFile(threadId, path).catch(() => undefined);
     return () => {
       void window.sideboard.unwatchOpenFile().catch(() => undefined);
     };
-  }, [threadId, path]);
+  }, [outside, threadId, path]);
 
   useEffect(() => {
     return window.sideboard.onOpenFileChanged((payload) => {
@@ -250,7 +275,8 @@ export function FileEditor({
         <button
           type="button"
           className="file-path-pill"
-          title="Open in external editor"
+          title={outside ? 'Outside this chat’s folder — read only' : 'Open in external editor'}
+          disabled={outside}
           onClick={openExternally}
         >
           <span className="file-path-cube" aria-hidden />
@@ -288,6 +314,9 @@ export function FileEditor({
               mode={mode}
               onChange={setMode}
             />
+          )}
+          {outside && !binary && !truncated && (
+            <span className="thread-meta">Outside this chat’s folder — read only</span>
           )}
           {(binary || truncated) && (
             <span className="thread-meta">
@@ -376,14 +405,14 @@ export function FileEditor({
           <CodeView
             key={`${path}:${revealLine ?? ''}:${highlightEndLine ?? ''}`}
             path={path}
-            worktreePath={worktreePath}
+            worktreePath={outside ? undefined : worktreePath}
             value={content}
-            readOnly={binary || truncated}
+            readOnly={binary || truncated || outside}
             revealLine={revealLine}
             highlightEndLine={highlightEndLine}
             onChange={setContent}
             onAddReference={
-              onCodeReference
+              onCodeReference && !outside
                 ? (sel) => {
                     onCodeReference(
                       buildCodeRefAttachment({

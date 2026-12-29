@@ -20,14 +20,18 @@ export function parseArtifactLink(href: string): string | null {
   return ref || null;
 }
 
-/** `sideboard://file/<repo-relative-path>#L12-L40`. */
+/**
+ * `sideboard://file/<path>#L12-L40`. `<path>` is repo-relative, or absolute when
+ * it keeps its leading slash (`file//Users/…`). An absolute path written without
+ * it reads as relative; `openWorktreePathLink` sorts that out.
+ */
 export function parseSideboardFileLink(href: string): FilePathLink | null {
   const match = FILE_RE.exec(href.trim());
   if (!match) return null;
   const path = safeDecode(match[1] ?? '')
     .replace(/^\.\//, '')
     .replace(/\/+$/, '');
-  if (!path || path.startsWith('/') || path.split('/').includes('..')) return null;
+  if (!path || path.startsWith('//') || path.split('/').includes('..')) return null;
   const range = match[2] ? lineRangeFromHash(`#${match[2]}`) : {};
   return { path, ...range };
 }

@@ -8,7 +8,8 @@ const cache = new Map<string, Promise<string | null>>();
 /** Relative worktree path when `src` is a sideboard://file image link. */
 export function sideboardFileImagePath(src: string): string | null {
   const link = parseSideboardFileLink(src);
-  if (!link || !isImagePath(link.path)) return null;
+  // Images load through the workspace reader, so only workspace ones.
+  if (!link || link.path.startsWith('/') || !isImagePath(link.path)) return null;
   return link.path;
 }
 
