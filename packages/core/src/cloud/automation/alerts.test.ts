@@ -5,7 +5,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PhoneAutomationAlerts } from '../../../../../apps/mobile/phone-cloud-automations.ts';
 import { registerCloudPush } from '../../../../../apps/mobile/push-plan.ts';
 import { SCRIPT_OUTPUT_LABEL } from '../../composer/script-output.js';
@@ -18,6 +18,7 @@ import { actOnCloudAlert, getCloudAlert, listCloudAlerts } from '../client/alert
 import type { CloudClient } from '../client/cloud-client.js';
 import { addReport, alertsOf, onAutomationOutcome, onRunEnded, responderHooks, stoppedAt } from '../host/host-automation-alerts.js';
 import { automationStore } from '../host/host-automation-store.js';
+import { MirrorFiles } from '../host/host-mirror-store.js';
 import { runTestedVersion, type Attempt } from '../host/host-automation-version.js';
 import { createResponder } from '../host/host-responder.js';
 import { responderKeys, setResponderKeys } from '../host/host-responder-store.js';
@@ -433,6 +434,27 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     await settle();
     // One push for the record, however often it changed.
     expect(expo.bodies()).toEqual(['An automation has an alert', 'Your cloud has an action for you to check']);
+  });
+
+  it('pushes only once an alert is saved, however often a failed save is tried again', async () => {
+    const { expo, grant, rows } = await setup();
+    const end = { grant, occurrence: { id: grant.id, due: 11 }, result: finding('FOUND something') };
+    const write = MirrorFiles.prototype.writeJson;
+    // The words are written and the list of alerts is not. Nothing awaits here, so only these calls see it.
+    const full = vi.spyOn(MirrorFiles.prototype, 'writeJson').mockImplementation(function (this: MirrorFiles, ...args: Parameters<typeof write>) {
+      if (args[0] === 'index') throw new Error('no space left');
+      return write.apply(this, args);
+    });
+    expect(() => onRunEnded(stack.host, end)).toThrow('no space left');
+    expect(() => onRunEnded(stack.host, end)).toThrow('no space left');
+    full.mockRestore();
+    // The retry that works, and one more: a run is told at least once.
+    onRunEnded(stack.host, end);
+    onRunEnded(stack.host, end);
+    await until(() => expo.sent.length > 0, 5000, 'the push');
+    await settle();
+    expect(expo.bodies()).toEqual(['An automation has an alert']);
+    expect((await rows()).alerts).toHaveLength(1);
   });
 
   it('pushes that an alert has no response when the model gives no report', async () => {

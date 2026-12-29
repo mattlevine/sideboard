@@ -11,6 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { cutMiddle } from '../../orchestrator/command-outbox.js';
+import type { CloudHostPushKind } from '../../relay/cloud-protocol.js';
 import { computeNextRunAt, parseDurationMs, type ScheduleWhen } from '../../store/schedule-when.js';
 import type { CloudAlertKind } from '../automation/alert-wire.js';
 import { grantHash } from '../automation/grant.js';
@@ -96,6 +97,8 @@ class HostAlerts {
   readonly store: HostAlertStore;
   private checked = Number.NEGATIVE_INFINITY;
   private servingSince: number | null = null;
+  /** Pushes for the change being made. */
+  private pushes: CloudHostPushKind[] = [];
 
   constructor(private readonly host: CloudHost) {
     this.store = new HostAlertStore(host);
@@ -103,6 +106,17 @@ class HostAlerts {
 
   get times(): AlertTimes {
     return { ...ALERT_TIMES, ...this.host.opts.automations?.alertTimes };
+  }
+
+  /**
+   * Change the index, and push only once it is written. A run's end is told
+   * again after a failed write, on every tick: nothing may push for each try.
+   */
+  private update<T>(change: (index: AlertIndex) => T): T {
+    this.pushes = [];
+    const out = this.store.update(change);
+    for (const kind of this.pushes.splice(0)) pushOf(this.host).alert(kind);
+    return out;
   }
 
   /** A new alert, or the same key raised again. Returns its id. */
@@ -117,7 +131,7 @@ class HostAlerts {
       // Once per occurrence; a lasting state again after a day.
       if (input.repeatMs === undefined || now - held.at < input.repeatMs) return held.id;
       Object.assign(held, { at: now, raised: newAlertId() });
-      pushOf(this.host).alert(input.kind);
+      this.pushes.push(input.kind);
       return held.id;
     }
     const record: AlertRecord = {
@@ -139,7 +153,7 @@ class HostAlerts {
     // The words first: a row never names words that are not there.
     this.store.writeBody(record.id, { text: input.text, report: null });
     index.alerts.unshift(record);
-    pushOf(this.host).alert(input.kind);
+    this.pushes.push(input.kind);
     return record.id;
   }
 
@@ -161,7 +175,7 @@ class HostAlerts {
 
   onRunEnded({ grant, occurrence, result, reason, report }: RunEnded): string | null {
     const key = `${grant.id}:${occurrence.due}`;
-    const alertId = this.store.update((index) => {
+    const alertId = this.update((index) => {
       if (result?.counted && reason) this.stateNotKept(index, grant, reason);
       // Told again when its state turns out not to be keepable: the run is on record already.
       const before = index.runs.find((r) => r.run === key);
@@ -199,7 +213,7 @@ class HostAlerts {
     const found = automationStore(this.host)
       .watched()
       .find((w) => w.grant.id === outcome.id);
-    this.store.update((index) => {
+    this.update((index) => {
       if (outcome.outcome === 'counted') return this.counted(index, outcome.id);
       const watch = (index.watch[outcome.id] ??= { since: this.host.now() });
       if (outcome.by === 'mac') watch.problem = 'The last run on your Mac did not succeed.';
@@ -217,7 +231,7 @@ class HostAlerts {
       if (this.store.index().alerts.some((a) => a.id === alertId)) pushOf(this.host).alert('unanswered');
       return;
     }
-    const known = this.store.update((index) => {
+    const known = this.update((index) => {
       const alert = index.alerts.find((a) => a.id === alertId);
       if (!alert) return false;
       this.store.writeBody(alert.id, { ...this.store.body(alert.id), report });
@@ -232,7 +246,7 @@ class HostAlerts {
    * (an Approve or Undo). A record is pushed once, however often it is reported.
    */
   record(alertId: string | null, record: ResponderActionRecord): void {
-    this.store.update((index) => {
+    this.update((index) => {
       const alert = index.alerts.find((a) => (alertId === null ? a.actions.some((r) => r.id === record.id) : a.id === alertId));
       if (!alert) return;
       const at = alert.actions.findIndex((r) => r.id === record.id);
@@ -243,7 +257,7 @@ class HostAlerts {
       // A refusal did nothing, and planted text can cause any number of them.
       if (record.state === 'refused' || alert.actions.length >= ACTIONS_MAX) return;
       alert.actions.push({ ...record });
-      pushOf(this.host).alert('action');
+      this.pushes.push('action');
     });
   }
 
@@ -263,7 +277,7 @@ class HostAlerts {
     const times = this.times;
     const store = automationStore(this.host);
     const rows = store.watched();
-    this.store.update((index) => {
+    this.update((index) => {
       for (const id of Object.keys(index.watch)) {
         if (rows.some((r) => r.grant.id === id)) continue;
         delete index.watch[id];
