@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RELAY_FEATURE_CLOUD_PUSH, type CloudPushKind, type CloudRelayMessage } from '../../relay/cloud-protocol.js';
+import { RELAY_FEATURE_CLOUD_ALERTS, RELAY_FEATURE_CLOUD_PUSH, type CloudHostPushKind, type CloudRelayMessage } from '../../relay/cloud-protocol.js';
 import { toB64url } from '../encoding.js';
 import type { CloudHost } from './cloud-host.js';
 import { pushAllowed } from './host-admission.js';
@@ -16,6 +16,7 @@ import type { RelayLink } from './relay-link.js';
  * - A new Needs you card pushes once. It waits on disk until the relay
  *   answers, so a relay redeploy or a restart does not lose an alert, and the
  *   id stays the same so asking again alerts nobody twice.
+ * - An automation's alert pushes the same way, with no card (host-automation-alerts.ts).
  * - A host still in hold 2 minutes after start says it is waiting, and again
  *   daily. That is all it may say in hold (host-admission.ts `pushAllowed`).
  */
@@ -25,13 +26,17 @@ export const PUSH_TIMES: PushTimes = { tickMs: 1000, heldAfterMs: 2 * 60_000, he
 /** Cards waiting for the relay; past this the oldest goes. */
 const MAX_PENDING = 50;
 
-type Pending = { id: string; askId: string; kind: CloudPushKind };
+/** `askId` '' is a push about an automation alert, which has no card to resolve. */
+type Pending = { id: string; askId: string; kind: CloudHostPushKind };
+/** What a relay without `cloud-alerts` takes. */
+const OLD_KINDS: readonly CloudHostPushKind[] = ['needs_you', 'ask', 'waiting'];
 
 const newId = (): string => toB64url(randomBytes(16));
 
 class HostPush {
   private link: RelayLink | null = null;
   private relayPushes = false;
+  private relayAlerts = false;
   private started = 0;
   /** When each id may be sent (again). */
   private readonly next = new Map<string, number>();
@@ -73,9 +78,24 @@ class HostPush {
   /** A card that was not open a moment ago. Never fails the card it is about. */
   card(askId: string, cardKind: string): void {
     if (this.host.store.stopped) return;
-    const kind: CloudPushKind = cardKind === 'notice' || cardKind === 'sign-in' ? 'needs_you' : 'ask';
+    const kind: CloudHostPushKind = cardKind === 'notice' || cardKind === 'sign-in' ? 'needs_you' : 'ask';
+    this.queue((rows) => [...rows.filter((row) => row.askId !== askId), { id: newId(), askId, kind }]);
+  }
+
+  /** A push about an automation alert. Kept until the relay answers, as a card's is. */
+  alert(kind: CloudHostPushKind): void {
+    if (this.host.store.stopped) return;
+    this.queue((rows) => [...rows, { id: newId(), askId: '', kind }]);
+  }
+
+  /** Tell the relay when to expect the next check-in (relay/deadman.ts); null stops it watching. */
+  deadline(within: number | null): void {
+    if (this.relayAlerts && this.host.relayLive()) this.link?.send({ type: 'cloud_deadline', within });
+  }
+
+  private queue(add: (rows: Pending[]) => Pending[]): void {
     try {
-      const rows = [...this.pending().filter((row) => row.askId !== askId), { id: newId(), askId, kind }];
+      const rows = add(this.pending());
       // Past the cap an ask goes before a notice.
       while (rows.length > MAX_PENDING) rows.splice(Math.max(0, rows.findIndex((row) => row.kind === 'ask')), 1);
       this.save(rows);
@@ -90,6 +110,7 @@ class HostPush {
     if (msg.type === 'registered') {
       // An older relay says nothing here and would refuse the message.
       this.relayPushes = msg.features?.includes(RELAY_FEATURE_CLOUD_PUSH) === true;
+      this.relayAlerts = msg.features?.includes(RELAY_FEATURE_CLOUD_ALERTS) === true;
       this.next.clear(); // unanswered on the last socket: ask again
       return;
     }
@@ -110,7 +131,7 @@ class HostPush {
       const rows = this.pending();
       if (rows.length) {
         const open = openCards(this.host);
-        const still = rows.filter((row) => row.askId in open);
+        const still = rows.filter((row) => row.askId === '' || row.askId in open);
         if (still.length !== rows.length) this.save(still);
         for (const row of still) this.ask(row.kind, row.id);
       }
@@ -122,10 +143,12 @@ class HostPush {
     }
   }
 
-  private ask(kind: CloudPushKind, id: string): void {
+  private ask(kind: CloudHostPushKind, id: string): void {
     const now = performance.now();
     if (!pushAllowed(this.host.hostState, kind) || now < (this.next.get(id) ?? 0)) return;
-    if (this.link?.send({ type: 'cloud_push', kind, id })) this.next.set(id, now + this.times.retryMs);
+    // An older relay refuses a kind it does not know: the general sentence goes instead.
+    const sent = this.relayAlerts || OLD_KINDS.includes(kind) ? kind : 'needs_you';
+    if (this.link?.send({ type: 'cloud_push', kind: sent, id })) this.next.set(id, now + this.times.retryMs);
   }
 }
 

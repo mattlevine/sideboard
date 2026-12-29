@@ -29,9 +29,10 @@ export function registerCloudAutomationIpc(agent: () => MacCloudAgent | null, wi
   });
 }
 
-/** A notification for each key that newly expires within 14 days. */
-export function notifyExpiringKeys(agent: MacCloudAgent | null): void {
+/** A notification for each key that newly expires within 14 days, and for what the cloud raised. */
+export function notifyCloudRuns(agent: MacCloudAgent | null): void {
   if (!agent || !Notification.isSupported()) return;
+  for (const note of agent.cloudRuns.alerts.takeNotifications()) new Notification(note).show();
   for (const warning of agent.cloudRuns.newWarnings()) {
     const when = warning.days > 0 ? `expires on ${warning.expires}` : 'has expired';
     new Notification({

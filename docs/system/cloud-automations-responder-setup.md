@@ -43,7 +43,7 @@ The signed setup and its config are in the responder's sealed log, the keys in `
 ## Not here yet
 
 - The model call, and calling it after a run.
-- Approve and Undo from the phone, and pushes for action records.
+- A run's action records landing on its [alert](cloud-automations-alerts.md), with their pushes: the model call gives `responderHooks(host, alertId)` to `createResponder`. The card's Approve and Undo are built.
 - A warning on the phone for an expiring key: Needs you and a notification on the Mac say so from 14 days before.
 
 ## Not verified

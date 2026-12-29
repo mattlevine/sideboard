@@ -104,6 +104,9 @@ export function admissionKindOf(type: string): string {
     case 'workspace-page':
     // What the host holds of the Mac's automations, and their state going back.
     case 'automation-list':
+    // F17: what the host raised about the automations.
+    case 'automation-alerts':
+    case 'automation-alert':
     case 'automation-state':
       return 'resume';
     case 'op':
@@ -121,6 +124,8 @@ export function admissionKindOf(type: string): string {
     case 'automation-beat':
     case 'automation-stopped':
     case 'automation-claim':
+    // And a device's answer to an alert.
+    case 'automation-alert-act':
       return 'op';
     case 'op-status':
       return 'op-status';

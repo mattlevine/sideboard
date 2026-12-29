@@ -21,7 +21,7 @@ The host records, with its set:
 
 Before the Mac runs the automation, and when it comes back, it:
 
-1. Asks whether the cloud's alerts for it are delivered (`alertsDelivered`, injected into `macCloudRuns`). **Until something answers yes, nothing is read or written.**
+1. Asks whether the cloud's alerts for it are delivered (`alertsDelivered`, answered by the Mac's [alerts](cloud-automations-alerts.md), which first delivers what it can). **Until that answers yes, nothing is read or written.**
 2. Reads the set (`automation-state`, in parts) and asks again, so the answer covers every run that made it.
 3. Writes it, only if all of this holds:
    - the automation still names exactly the approved state files;
@@ -46,11 +46,6 @@ The bytes come from a cloud run and land in a folder a script imports from and a
 - never starting `#!`.
 
 **Accepted:** the rule limits what a file can be, not what it says. A cloud host someone has taken over could write a set that keeps the Mac quiet about something.
-
-## Not here yet
-
-- Alerting when a state was not kept. The run path puts why in the run record's `reason`.
-- Anything answering `alertsDelivered`.
 
 ## Tests
 

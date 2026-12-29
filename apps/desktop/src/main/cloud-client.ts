@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import { app, ipcMain, Notification, powerMonitor, shell, type BrowserWindow } from 'electron';
 import { cloudStackView, loadAppSettings, MacCloudAgent, remoteRelayUrl, setCloudWorkspaceCreator, setCloudLeadSend, getOrchestrator, setCloudGithubSetup, setCloudChatAdopter, setCloudChatLister, setMcpServerMacOnly, setPhoneCloudEnroller, isSignInService, openCloudChat, retryCloudSend, discardCloudSend, cancelCloudSend, signInItemId, type MacCloudStatus, type TurnAnswer } from '@sideboard-ai/core';
 import { holdRestartFor } from './app-menu';
-import { notifyExpiringKeys, registerCloudAutomationIpc } from './cloud-automation-ipc';
+import { notifyCloudRuns, registerCloudAutomationIpc } from './cloud-automation-ipc';
 
 /**
  * The desktop's client role for a self-hosted cloud host
@@ -53,7 +53,10 @@ function registerLead(): void {
     void Promise.all([agent?.mirror.lead.sleep(), agent?.automations.sleep()]);
     void agent?.cloudRuns.flush().catch(() => undefined);
   });
-  powerMonitor.on('resume', () => void Promise.all([agent?.mirror.lead.wake(), agent?.automations.wake()]));
+  powerMonitor.on('resume', () => {
+    agent?.cloudRuns.wake();
+    void Promise.all([agent?.mirror.lead.wake(), agent?.automations.wake()]);
+  });
   app.on('before-quit', (event) => {
     const left = leadBeforeQuit('quit');
     if (!left) return;
@@ -78,7 +81,7 @@ function start(getWindow: () => BrowserWindow | null): void {
     openUrl: (url: string) => shell.openExternal(url),
     onChange: (status: MacCloudStatus) => {
       getWindow()?.webContents.send('cloud:changed', status);
-      notifyExpiringKeys(agent);
+      notifyCloudRuns(agent);
       // §23: told once, even if Needs you is never opened.
       if (status.mcpShare.notice && Notification.isSupported() && agent?.mcp.claimNotification()) {
         new Notification({ title: 'Your MCP servers are shared with your cloud', body: 'See Needs you to keep any on this Mac only.' }).show();

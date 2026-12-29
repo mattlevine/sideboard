@@ -20,7 +20,7 @@ The release workflow builds and tests the CLI on every version tag. The annotate
 
 ## When
 
-After changing `site/` or `apps/relay/`. A **create a new release** request includes this deploy when those trees changed ([release skill](../../.claude/skills/release/SKILL.md)). Do not ship to Fly on a copy-edit-only turn unless they said so.
+After changing `site/`, `apps/relay/`, or the relay’s own code in `packages/core/src/relay/`. A release whose cut changed those trees includes this deploy, and the release says so and gets the person’s yes before running it ([release skill](../../.claude/skills/release/SKILL.md)). Do not ship to Fly on a copy-edit-only turn unless they said so.
 
 ## Command
 

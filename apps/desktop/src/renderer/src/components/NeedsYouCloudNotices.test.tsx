@@ -48,4 +48,15 @@ describe('Needs you → notices from your cloud', () => {
     expect(container.textContent).not.toContain('Monthly spend budget reached');
     expect(JSON.parse(window.localStorage.getItem('sideboard.cloud.dismissedNotices')!)).toEqual([reached.askId]);
   });
+
+  it('shows a notice again once it is raised again after Dismiss', () => {
+    const show = (raised: string) => act(() => root.render(createElement(NeedsYouCloudNotices, { notices: [{ ...archive, raised }] })));
+    show('first');
+    act(() => container.querySelector('button')!.click());
+    expect(container.textContent).not.toContain('Waiting for a device to keep a copy');
+    show('first');
+    expect(container.textContent).not.toContain('Waiting for a device to keep a copy');
+    show('second');
+    expect(container.textContent).toContain('Waiting for a device to keep a copy');
+  });
 });

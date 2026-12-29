@@ -1,6 +1,8 @@
 import type { AppMessage } from '../channel.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { isAlertMessage } from '../automation/alert-wire.js';
 import { admission, admissionKindOf, isHeartbeat } from './host-admission.js';
+import { handleAlertOp } from './host-alert-ops.js';
 import { handleAuditOp } from './host-audit-ops.js';
 import { handleAutomationOp } from './host-automation-wiring.js';
 import { handleCloudRunsOp, isCloudRunsOp } from './host-automation-ops.js';
@@ -45,6 +47,7 @@ export function dispatch(host: CloudHost, channel: string, row: HostSessionRow, 
     if (message.type === 'workspace-page') return handleWorkspacePage(host, channel, row, message);
     if (message.type.startsWith('lead-')) return handleLeadOp(host, channel, row, message);
     if (isCloudRunsOp(message.type)) return handleCloudRunsOp(host, channel, row, message);
+    if (isAlertMessage(message.type)) return handleAlertOp(host, channel, row, message);
     if (message.type.startsWith('automation-')) return handleAutomationOp(host, channel, row, message);
     switch (kind) {
       case 'audit':

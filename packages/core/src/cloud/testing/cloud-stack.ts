@@ -64,11 +64,11 @@ export type CloudStack = {
   close(): Promise<void>;
 };
 
-export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) => string; edge?: import('../../relay/edge-http.js').RelayEdgeConfig; fetchImpl?: typeof fetch } = {}): Promise<CloudStack> {
+export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) => string; edge?: import('../../relay/edge-http.js').RelayEdgeConfig; fetchImpl?: typeof fetch; cloudDeadman?: { sweepMs?: number; graceMs?: number } } = {}): Promise<CloudStack> {
   const dir = mkdtempSync(join(tmpdir(), 'cloud-stack-'));
   const accountsPath = join(dir, 'relay', 'accounts.sqlite');
   const relayLog: string[] = [];
-  const relay = await startRelayServer({ skipSocketMode: true, port: 0, host: '127.0.0.1', accountsPath, onLog: (line) => relayLog.push(line), ...(opts.edge ? { edge: opts.edge } : {}), ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}) });
+  const relay = await startRelayServer({ skipSocketMode: true, port: 0, host: '127.0.0.1', accountsPath, onLog: (line) => relayLog.push(line), ...(opts.edge ? { edge: opts.edge } : {}), ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}), ...(opts.cloudDeadman ? { cloudDeadman: opts.cloudDeadman } : {}) });
   const origin = `http://127.0.0.1:${relay.port}`;
   const relayUrl = `ws://127.0.0.1:${relay.port}${REMOTE_RELAY_PATH}`;
   const accounts = new RelayAccountStore(accountsPath);

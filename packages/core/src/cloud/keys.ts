@@ -90,6 +90,8 @@ export const LINE_PREFIX = {
   push: 'sideboard-cloud-push/v1',
   /** The owner Mac approving an automation's cloud runs, and each file set under it (automation/grant.ts). */
   automation: 'sideboard-cloud-automation/v1',
+  /** A device approving or undoing a responder action on an alert (automation/alert-wire.ts). */
+  alertAct: 'sideboard-cloud-alert-act/v1',
 } as const;
 export type LinePrefix = (typeof LINE_PREFIX)[keyof typeof LINE_PREFIX];
 

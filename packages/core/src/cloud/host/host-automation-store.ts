@@ -59,7 +59,10 @@ const STORE_MAX_BYTES = 256 * 1024 * 1024;
 /** Why an upload was not taken. The message goes back to the Mac: it never quotes a file or a key. */
 export class AutomationRefusal extends Error {}
 
-type GrantRecord = { approval: SignedGrant; macVersion: string; paused: boolean };
+/** `paused` is the Mac's wish; `phonePaused` a phone's stop, which only the Mac's own pause takes over. */
+type GrantRecord = { approval: SignedGrant; macVersion: string; paused: boolean; phonePaused?: true };
+/** An approved automation as the alerts watch it: ready to run or not. */
+export type WatchedAutomation = { grant: AutomationGrant; paused: boolean; phonePaused: boolean; version: string | null; macVersion: string | null };
 type SetRecord = { version: string; files: AutomationFile[] };
 type Floor = { approvedAt: number; setAt: number; removed: boolean };
 
@@ -112,6 +115,25 @@ export class HostAutomationStore {
       const grant = this.readyGrant(`a/${name}`);
       return grant ? [grant] : [];
     });
+  }
+
+  watched(): WatchedAutomation[] {
+    return this.files.list('a').flatMap((name) => {
+      const found = this.grantAt(`a/${name}`);
+      if (!found) return [];
+      const { record, grant } = found;
+      const version = this.files.json<SetRecord>(`a/${name}/set`)?.version ?? null;
+      return [{ grant, paused: record.paused === true, phonePaused: record.phonePaused === true, version, macVersion: record.macVersion ?? null }];
+    });
+  }
+
+  /** A phone's Pause. False when the host does not hold the automation. */
+  pauseFromPhone(id: string): boolean {
+    const dir = this.dir(id);
+    const record = this.files.json<GrantRecord>(`${dir}/grant`);
+    if (!record) return false;
+    this.write(`${dir}/grant`, { ...record, phonePaused: true });
+    return true;
   }
 
   /** The current set with the latest state, or null when it cannot run. No key values. */
@@ -236,8 +258,10 @@ export class HostAutomationStore {
     const found = this.grantAt(dir);
     if (!record) throw new AutomationRefusal('your cloud host does not hold this automation');
     if (command.cmd === 'pause') {
-      // Stopping works whatever else is wrong with the record.
-      this.write(`${dir}/grant`, { ...record, paused: command.paused === true });
+      // Stopping works whatever else is wrong with the record. The Mac turning it off takes over a phone's pause,
+      // so turning it on again there resumes it.
+      const { phonePaused, ...rest } = record;
+      this.write(`${dir}/grant`, { ...rest, paused: command.paused === true, ...(phonePaused && command.paused !== true ? { phonePaused } : {}) });
     } else if (!found) {
       throw new AutomationRefusal('this approval is not the owner Mac’s: approve it again');
     } else if (command.cmd === 'seen') {
@@ -298,11 +322,14 @@ export class HostAutomationStore {
     this.write(`${dir}/keys`, keys);
     this.write(`${dir}/state`, state);
     this.write(`${dir}/set`, set);
+    // A new approval does not undo a phone's pause.
+    const phonePaused = this.files.json<GrantRecord>(`${dir}/grant`)?.phonePaused;
     // Written last: until here the old approval does not match the new set, so nothing runs half of each.
     this.write(`${dir}/grant`, {
       approval: { ...command.approval, grant },
       macVersion: set.version,
       paused: command.paused === true,
+      ...(phonePaused && command.paused !== true ? { phonePaused } : {}),
     } satisfies GrantRecord);
     this.host.audit('automation-approved', { id: grant.id });
     return this.rowAt(dir);
@@ -368,7 +395,7 @@ export class HostAutomationStore {
 
   private readyGrant(dir: string): AutomationGrant | null {
     const found = this.grantAt(dir);
-    if (!found || found.record.paused || this.missing(dir, found.grant).length) return null;
+    if (!found || found.record.paused || found.record.phonePaused || this.missing(dir, found.grant).length) return null;
     return found.grant;
   }
 

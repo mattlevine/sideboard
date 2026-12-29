@@ -109,7 +109,7 @@ export function cutMiddle(text: string, max: number, keeps = 'the automation’s
 }
 
 /** Fenced so the output cannot close its own block. */
-function fenced(output: string): string {
+export function fenced(output: string): string {
   const longest = Math.max(0, ...[...output.matchAll(/`+/g)].map((m) => m[0].length));
   const fence = '`'.repeat(Math.max(3, longest + 1));
   return `${fence}\n${output.replace(/\n$/, '')}\n${fence}`;

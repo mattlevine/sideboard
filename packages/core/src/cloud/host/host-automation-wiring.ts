@@ -6,6 +6,8 @@ import type { AppMessage } from '../channel.js';
 import { automationsListed } from '../automation/sandbox.js';
 import { writeAtomic } from './audit-files.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import type { ResponderSend } from '../automation/responder-request.js';
+import { onAutomationOutcome, tickAlerts, type AlertTimes } from './host-automation-alerts.js';
 import { hostListsOf } from './host-options.js';
 import { keepRunEnd, tellRunEnds } from './host-automation-results.js';
 import { HostAutomationLead, type AutomationClaimsFile, type AutomationOutcome } from './host-automation-lead.js';
@@ -23,6 +25,9 @@ export type HostAutomations = {
   /** Each firing's end, for history and alerts. */
   ended?: (outcome: AutomationOutcome) => void;
   times?: Partial<AutomationTimes>;
+  alertTimes?: Partial<AlertTimes>;
+  /** Tests stand in a vendor for an approved or undone action. */
+  responderSend?: ResponderSend;
 };
 
 const leads = new WeakMap<CloudHost, HostAutomationLead>();
@@ -47,7 +52,13 @@ export function automationLeadOf(host: CloudHost): HostAutomationLead | null {
         if (!host.store.stopped) writeAtomic(path, `${JSON.stringify(file)}\n`);
       },
       run: (occurrence) => automations.run(occurrence),
+      // The alerts hear every end first: their watch, and a lost run that may not be repeated.
       ended: (outcome) => {
+        try {
+          onAutomationOutcome(host, outcome);
+        } catch (err) {
+          host.say(`automation alerts: ${err instanceof Error ? err.name : 'error'}`);
+        }
         keepRunEnd(host, outcome, () => automations.store.list());
         automations.ended?.(outcome);
       },
@@ -70,6 +81,7 @@ export function tickAutomations(host: CloudHost, elapsed: number): void {
     const lead = automationLeadOf(host);
     if (!lead) return;
     lead.tick(elapsed, host.hostState === 'serving', host.relayLive());
+    tickAlerts(host);
     void tellRunEnds(host).catch((err: unknown) => host.say(`automation run ends: ${err instanceof Error ? err.message : String(err)}`));
   } catch (err) {
     host.say(`automation clock: ${err instanceof Error ? err.message : String(err)}`);

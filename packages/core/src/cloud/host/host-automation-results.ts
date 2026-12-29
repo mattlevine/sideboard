@@ -1,14 +1,16 @@
 /**
  * The end of a run, and of one that never ran, on the cloud host
  * (docs/system/cloud-automations-run.md). In this order, across retries and
- * restarts: what ended is written down, encrypted; `onRunEnded` is told (that
- * is where an alert is stored); and only once it has succeeded is a cloud run's
- * state kept. State saved first would let the Mac take it as reported when no
- * alert exists. `onRunEnded` is called here and nowhere else.
+ * restarts: what ended is written down, encrypted; a cloud run's alert is
+ * stored (host-automation-alerts.ts) and `onRunEnded` is told; and only once
+ * both have succeeded is its state kept. State saved first would let the Mac
+ * take it as reported when no alert exists. `onRunEnded` is called here and
+ * nowhere else.
  */
 import type { AutomationBundle, AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import type { AutomationRunEnd } from '../automation/wire.js';
 import type { CloudHost } from './cloud-host.js';
+import { onRunEnded } from './host-automation-alerts.js';
 import type { AutomationOutcome } from './host-automation-lead.js';
 import { automationStore } from './host-automation-store.js';
 import { hashName } from './host-mirror-store.js';
@@ -135,6 +137,8 @@ async function tellOne(host: CloudHost, name: string): Promise<void> {
   let kept = store.note<Kept>(name);
   if (!kept) return;
   if (!kept.told) {
+    // The Mac alerts for its own runs; the cloud's history and alerts are of its own.
+    if (kept.ended.by === 'cloud') onRunEnded(host, kept.ended);
     await host.opts.onRunEnded?.(kept.ended);
     if (host.locked || host.store.stopped) return;
     // Read again: a newer run may have taken this one's files while it was being told.

@@ -5,6 +5,7 @@ import { LINE_PREFIX, verifyLine } from '../cloud/keys.js';
 import { cloudPushMessage, ExpoRejected, isExpoPushToken, type CloudPushMessage } from '../remote/push.js';
 import { cloudPushSigningBytes, type CloudClientMessage, type CloudPushKind, type CloudPushResult } from './cloud-protocol.js';
 import { openDatabase } from './cloud-store-db.js';
+import { DeadMan } from './deadman.js';
 import type { RelayCloudStore } from './cloud-store.js';
 
 /**
@@ -29,6 +30,26 @@ export const CLOUD_PUSH_LIMITS: Record<CloudPushKind, readonly { max: number; wi
     { max: 10, windowMs: 10 * 60_000 },
     { max: 60, windowMs: 24 * 3_600_000 },
   ],
+  alert: [
+    { max: 10, windowMs: 10 * 60_000 },
+    { max: 100, windowMs: 24 * 3_600_000 },
+  ],
+  stopped: [
+    { max: 10, windowMs: 10 * 60_000 },
+    { max: 60, windowMs: 24 * 3_600_000 },
+  ],
+  behind: [{ max: 20, windowMs: 24 * 3_600_000 }],
+  version: [{ max: 30, windowMs: 24 * 3_600_000 }],
+  action: [
+    { max: 10, windowMs: 10 * 60_000 },
+    { max: 60, windowMs: 24 * 3_600_000 },
+  ],
+  unanswered: [{ max: 20, windowMs: 24 * 3_600_000 }],
+  // A host that comes and goes is not news every time.
+  missed: [
+    { max: 1, windowMs: 15 * 60_000 },
+    { max: 6, windowMs: 24 * 3_600_000 },
+  ],
   // Short: each restart of a held host should say so. Long enough that a crash loop cannot flood.
   waiting: [{ max: 1, windowMs: 15 * 60_000 }],
 };
@@ -40,6 +61,7 @@ type Register = Extract<CloudClientMessage, { type: 'cloud_push_register' }>;
 export class CloudPush {
   private readonly db: DatabaseSync;
   private readonly sending = new Map<string, Promise<CloudPushResult>>();
+  private readonly deadman: DeadMan;
 
   constructor(
     filePath: string,
@@ -48,6 +70,8 @@ export class CloudPush {
       send: (messages: CloudPushMessage[]) => Promise<void>;
       now?: () => number;
       onLog?: (line: string) => void;
+      /** How often missed check-ins are looked for, and the grace after a start (tests). */
+      deadman?: { sweepMs?: number; graceMs?: number };
     },
   ) {
     mkdirSync(dirname(filePath), { recursive: true });
@@ -71,9 +95,26 @@ export class CloudPush {
     `);
     // Left unanswered by a relay that stopped mid-send: not known to have gone, so the host's next ask sends it.
     this.db.exec('DELETE FROM cloud_push_sent WHERE answered = 0');
+    this.deadman = new DeadMan(this.db, {
+      push: (deviceId, id) => this.send(deviceId, 'missed', id),
+      now: () => this.now(),
+      ...opts.deadman,
+      ...(opts.onLog ? { onLog: opts.onLog } : {}),
+    });
+  }
+
+  /** A host's next check-in (deadman.ts). */
+  deadline(deviceId: string, within: number | null): void {
+    this.deadman.set(deviceId, within);
+  }
+
+  /** Push for every check-in that is overdue now (the timer does this too). */
+  sweepDeadlines(): Promise<void> {
+    return this.deadman.sweep();
   }
 
   close(): void {
+    this.deadman.close();
     this.db.close();
   }
 
@@ -157,5 +198,6 @@ export class CloudPush {
   forget(deviceId: string): void {
     this.db.prepare('DELETE FROM cloud_push_tokens WHERE device_id = ?').run(deviceId);
     this.db.prepare('DELETE FROM cloud_push_sent WHERE device_id = ?').run(deviceId);
+    this.deadman.forget(deviceId);
   }
 }

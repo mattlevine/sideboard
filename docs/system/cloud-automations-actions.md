@@ -1,6 +1,6 @@
 # Responder actions on the cloud host
 
-When an automation's cloud run is not quiet, a model may read the output and ask for a few narrow things. This is what the host lets it do. **Nothing runs yet:** every entry point needs the host to list `AUTOMATIONS_FEATURE` (`CloudHostOptions.lists`), which no host sets, and the host to be serving (not held, locked, draining or stopped). The person [sets it up and approves it on the Mac](cloud-automations-responder-setup.md); the model call and the approval cards are not built.
+When an automation's cloud run is not quiet, a model may read the output and ask for a few narrow things. This is what the host lets it do. **Nothing runs yet:** every entry point needs the host to list `AUTOMATIONS_FEATURE` (`CloudHostOptions.lists`), which no host sets, and the host to be serving (not held, locked, draining or stopped). The person [sets it up and approves it on the Mac](cloud-automations-responder-setup.md); the model call is not built. Approve and Undo are on the phone's [alert card](cloud-automations-alerts.md#what-a-device-may-do).
 
 | File | What |
 |---|---|
@@ -45,7 +45,7 @@ A lookup's answer can itself carry text an outsider wrote (a profile field, say)
 
 The log is written before a request leaves, an undo's too. An action whose answer never came, or was a redirect after a write, is `failed` with "it may still have happened", and counts toward the caps. `approve` passes mode and caps, not the protected list as it stands now, and not an action that changed since it was asked. Turning the responder off refuses every action still waiting, and a run from before it sends nothing more (those refusals are not reported through `onRecord`; `records()` shows them). An action whose undo needs only the value, or looks up the rest (`undoFind`), is undoable from the moment it leaves, answered or not.
 
-`onRecord` is where the host's push for each record goes; nothing is wired to it yet. For an undoable action it fires twice, as the request leaves and with the outcome, so a host that stops in between has already said so. An action that cannot be undone that way is reported once, when its answer comes.
+`onRecord` is where the host's push for each record goes: [`responderHooks`](cloud-automations-alerts.md#the-host-raises-not-a-model) for a run, and the card's own Approve and Undo. For an undoable action it fires twice, as the request leaves and with the outcome, so a host that stops in between has already said so. An action that cannot be undone that way is reported once, when its answer comes.
 
 ## `undoFind`
 

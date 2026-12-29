@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { START_SCRIPT, STARTED, POLL_SCRIPT, RUNNING, DONE } from '../host/automation-exec.js';
+import { alertsOf } from '../host/host-automation-alerts.js';
 import type { AutomationRunEnded } from '../host/host-automation-results.js';
 import { automationStore } from '../host/host-automation-store.js';
 import { sourcesDigest } from './grant.js';
@@ -216,6 +217,10 @@ describe('F17: one firing, end to end', { timeout: 120_000 }, () => {
     // The next run starts from the state this one left.
     const state = automationStore(stack.host).bundle(onMac.id)!.files.filter((f) => f.role === 'state');
     expect(state.map((f) => JSON.parse(Buffer.from(f.bytes, 'base64url').toString()))).toEqual([{ seen: [200] }]);
+    // It printed something, so the host has one alert for it and the run in its history, stored before the state.
+    const { alerts, runs } = alertsOf(stack.host).store.index();
+    expect(runs).toMatchObject([{ automationId: onMac.id, ok: true, quiet: false, error: null }]);
+    expect(alerts.filter((a) => a.kind === 'alert').map((a) => a.id)).toEqual([runs[0]!.alertId]);
     expect(stack.relayLog.join('\n')).not.toContain(onMac.token);
   });
 });

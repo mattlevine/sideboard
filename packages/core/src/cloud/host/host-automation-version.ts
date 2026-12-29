@@ -7,7 +7,7 @@
  * the last good one running.
  */
 import { grantHash } from '../automation/grant.js';
-import type { AutomationBundle, AutomationFile, AutomationQuery, AutomationRunResult } from '../automation/types.js';
+import type { AutomationBundle, AutomationFile, AutomationGrant, AutomationQuery, AutomationRunResult } from '../automation/types.js';
 import type { HostAutomationStore } from './host-automation-store.js';
 import { hashName } from './host-mirror-store.js';
 
@@ -16,7 +16,7 @@ export const RETRY_FAILED_MS = 60 * 60_000;
 /** Real runs in a row with a refused request before the version before is taken back. */
 export const REFUSED_BEFORE_FALLBACK = 3;
 
-type Tested = { version: string; files: AutomationFile[]; queries: AutomationQuery[] };
+export type Tested = { version: string; files: AutomationFile[]; queries: AutomationQuery[] };
 
 type Versions = {
   /** The approval these were tested under: a change to it, limits included, starts again. */
@@ -30,13 +30,22 @@ type Versions = {
 /** One run in the cloud. `record` is a test: it answers with what the version asked. */
 export type Attempt = (bundle: AutomationBundle, queries: AutomationQuery[] | 'record') => Promise<{ result: AutomationRunResult; queries: AutomationQuery[] }>;
 
+const testedNote = (id: string) => `a/${hashName(id)}/tested`;
+
+/** For alerts: the version real runs use under this approval, and one that did not work and is not running. */
+export function testedVersions(store: HostAutomationStore, grant: AutomationGrant): { current?: Tested; failed?: string } {
+  const held = store.note<Versions>(testedNote(grant.id));
+  if (held?.grant !== grantHash(grant)) return {};
+  return { ...(held.current ? { current: held.current } : {}), ...(held.failed ? { failed: held.failed.version } : {}) };
+}
+
 const NO_EARLIER = 'This version did not pass its test run in your cloud, and there is no earlier one to run.';
 
 export async function runTestedVersion(input: { store: HostAutomationStore; bundle: AutomationBundle; attempt: Attempt; now: () => number }): Promise<AutomationRunResult> {
   const { store, bundle, attempt, now } = input;
   const { id } = bundle.grant;
   const approval = grantHash(bundle.grant);
-  const name = `a/${hashName(id)}/tested`;
+  const name = testedNote(id);
   const held = store.note<Versions>(name);
   let versions: Versions = held?.grant === approval ? held : { grant: approval, refused: 0 };
   // Only for the approval it was found under: one removed or replaced meanwhile keeps nothing of this run's.

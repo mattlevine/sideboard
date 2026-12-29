@@ -82,9 +82,13 @@ export function useDismissedNotices(): readonly string[] {
   return useSyncExternalStore((fn) => (dismissedListeners.add(fn), () => void dismissedListeners.delete(fn)), () => dismissed, () => dismissed);
 }
 
-/** Hide one notice on this Mac. Only ids the host still lists are kept, so the list does not grow forever. */
-export function dismissNotice(askId: string, live: readonly CloudNotice[]): void {
-  dismissed = [...dismissed.filter((id) => live.some((n) => n.askId === id)), askId];
+/** This raise of a notice: a host reuses ids, so a dismissal is of the raise. An older host does not say which. */
+const noticeKey = (n: CloudNotice): string => (n.raised ? `${n.askId}@${n.raised}` : n.askId);
+
+/** Hide one notice on this Mac. Only what the host still lists is kept, so the list does not grow forever. */
+export function dismissNotice(notice: CloudNotice, live: readonly CloudNotice[]): void {
+  const key = noticeKey(notice);
+  dismissed = [...dismissed.filter((id) => id !== key && live.some((n) => noticeKey(n) === id)), key];
   globalThis.localStorage?.setItem(DISMISSED_KEY, JSON.stringify(dismissed));
   for (const fn of dismissedListeners) fn();
 }
@@ -95,7 +99,7 @@ export function reloadDismissedNotices(): void {
 }
 
 export function visibleNotices(notices: readonly CloudNotice[], hidden: readonly string[]): CloudNotice[] {
-  return notices.filter((n) => !hidden.includes(n.askId));
+  return notices.filter((n) => !hidden.includes(noticeKey(n)));
 }
 
 /**

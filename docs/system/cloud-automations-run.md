@@ -80,7 +80,8 @@ asks, once for real. A change to the approval starts again.
 The host does three things, in this order:
 
 1. writes down what ended, encrypted;
-2. calls `CloudHostOptions.onRunEnded`, which is where an alert gets stored;
+2. stores a cloud run's [alert](cloud-automations-alerts.md) and history row,
+   then calls `CloudHostOptions.onRunEnded` if whoever started the host set one;
 3. once that has succeeded, tells the state store of a cloud run
    ([`keepRun`](cloud-automations-state.md): the source files of the version that
    ran, and a counted run's state).
@@ -106,7 +107,7 @@ It is called from one place, **at least once**: a host that stops between the
 call and writing that it succeeded calls again. A counted run whose state cannot
 be kept (a state file the run removed, among others) has a `reason` from the
 first call; one the state store finds only afterwards is told a second time
-with it. Nothing is plugged into it yet.
+with it. No shipped host sets one: alerts do not go through it.
 
 ## The Mac's side
 
@@ -141,6 +142,6 @@ and the [keys'](cloud-automations-keys.md#checked-and-not) lists:
 ## Not here yet
 
 - The person seeing a new version's queries before they are pinned.
-- A notification that a version failed its test or that the cloud copy is
-  behind. The test happens at the next firing, not when the files arrive.
-- Alerts, history and the phone's view of a run (`onRunEnded`).
+- Testing a version when its files arrive: it happens at the next firing, so
+  the [notice](cloud-automations-alerts.md#the-watch) that one did not work
+  waits for that too.
