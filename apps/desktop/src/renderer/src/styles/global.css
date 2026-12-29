@@ -7468,6 +7468,9 @@ button.chat-earlier-toggle:hover {
 
 .cloud-icon-tip {
   display: none;
+  /* It cannot be scrolled: a press opens the whole sentence. */
+  max-height: min(200px, 40vh);
+  overflow: hidden;
   pointer-events: none;
 }
 
@@ -7485,6 +7488,14 @@ button.chat-earlier-toggle:hover {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+  /* It opens upward: taller than this would leave the window with what is to be read. */
+  max-height: min(360px, 50vh);
+}
+
+.cloud-icon-popover-text {
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .cloud-icon-popover[hidden] {

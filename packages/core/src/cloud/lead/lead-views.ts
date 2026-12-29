@@ -1,6 +1,7 @@
-import { fenceKey, pausedNow, readFence } from './fence-file.js';
+import { fenceKey, maybePaused, pausedPath, readFence } from './fence-file.js';
 import type { MacHandback } from './mac-handback.js';
 import type { LeadView } from './mac-lead-types.js';
+import { readPaused } from './watchdog.js';
 import type { LeadRow } from './wire.js';
 
 /** What is not simply running here, one line per checkout, for the chat's banner and Needs you. */
@@ -89,10 +90,10 @@ export const stalledNote = (why: string) => `This was started in your cloud and 
 /** `starting`: paused checkouts the cloud leads and has not started yet. */
 export function leadViews(dir: string, takeoverAfterMs: number, notes: LeadNotes, handback?: MacHandback, starting: ReadonlySet<string> = new Set()): LeadView[] {
   const file = readFence(dir);
-  const paused = pausedNow(dir);
+  const paused = readPaused(pausedPath(dir));
   const cards = handback?.cards() ?? {};
   const views = Object.entries(file.workspaces).flatMap(([key, e]): LeadView[] => {
-    if (e.state === 'armed' && !paused[key]) return [];
+    if (e.state === 'armed' && !maybePaused(paused, key)) return [];
     const state = e.state === 'armed' ? 'paused' : e.state;
     const begun = state === 'paused' && starting.has(key);
     const at = state === 'cloud' ? (e.since ?? null) : state === 'paused' && !begun && file.answeredAt ? file.answeredAt + takeoverAfterMs : null;

@@ -16,7 +16,8 @@ export type ProcRef = { pid: number; started: string | null };
 
 export type ProcessOps = {
   list(): Proc[];
-  signal(pid: number, signal: 'SIGSTOP' | 'SIGCONT' | 'SIGKILL'): void;
+  /** False: refused, and the process is as it was. */
+  signal(pid: number, signal: 'SIGSTOP' | 'SIGCONT' | 'SIGKILL'): boolean | void;
   command(pid: number): string;
 };
 
@@ -36,8 +37,10 @@ export const systemProcessOps: ProcessOps = {
   signal: (pid, signal) => {
     try {
       process.kill(pid, signal);
-    } catch {
-      // Gone since it was listed.
+      return true;
+    } catch (err) {
+      // ESRCH: gone since it was listed. Anything else left it running or stopped.
+      return (err as NodeJS.ErrnoException).code === 'ESRCH';
     }
   },
   command: (pid) => {
@@ -113,11 +116,14 @@ export function resume(ops: ProcessOps, stopped: ProcRef[]): void {
   for (const r of stillThere(ops.list(), stopped).reverse()) ops.signal(r.pid, 'SIGCONT');
 }
 
-/** SIGKILL the trees, stopped ones included: nothing runs again between the look and the kill. */
-export function kill(ops: ProcessOps, refs: ProcRef[], protect: ReadonlySet<number> = new Set()): void {
+/**
+ * SIGKILL the trees, stopped ones included: nothing runs again between the look
+ * and the kill. Returns those that refused the signal and so are still there.
+ */
+export function kill(ops: ProcessOps, refs: ProcRef[], protect: ReadonlySet<number> = new Set()): ProcRef[] {
   const stopped = pause(ops, refs, protect);
   const all = new Map([...stopped, ...treeOf(ops.list(), [...refs, ...stopped], protect)].map((p) => [p.pid, { pid: p.pid, started: p.started }]));
-  for (const r of stillThere(ops.list(), [...all.values()])) ops.signal(r.pid, 'SIGKILL');
+  return stillThere(ops.list(), [...all.values()]).filter((r) => ops.signal(r.pid, 'SIGKILL') === false);
 }
 
 /**

@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Fence, type Paused, type Stamp } from './fence.js';
 import { systemProcessOps, type ProcessOps } from './process-tree.js';
+import { keepUnended } from './unended.js';
 import { parseLine, type FromWatchdog, type ToWatchdog } from './watchdog-wire.js';
 
 /**
@@ -12,11 +13,12 @@ import { parseLine, type FromWatchdog, type ToWatchdog } from './watchdog-wire.j
  * goes on counting, pauses what is armed, records it, and leaves.
  */
 
-export function readPaused(file: string): Record<string, Paused> {
+/** A file that is not there records nothing. Null: it cannot be read, so what it records is not known. */
+export function readPaused(file: string): Record<string, Paused> | null {
   try {
     return (JSON.parse(readFileSync(file, 'utf8')) as { paused: Record<string, Paused> }).paused ?? {};
-  } catch {
-    return {};
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? {} : null;
   }
 }
 
@@ -63,7 +65,7 @@ export function runWatchdog(io: WatchdogIo): { stop: () => void } {
     if (m.t === 'init') {
       file = m.file;
       for (const pid of m.protect) protect.add(pid);
-      fence = new Fence({ ops: io.ops ?? systemProcessOps, now, pauseAfterMs: m.pauseAfterMs, protect: () => protect, changed: (paused) => writePaused(file, paused) });
+      fence = new Fence({ ops: io.ops ?? systemProcessOps, now, pauseAfterMs: m.pauseAfterMs, protect: () => protect, changed: (paused) => writePaused(file, paused), unended: (procs) => keepUnended(dirname(file), procs) });
       return;
     }
     if (m.t === 'bye') {

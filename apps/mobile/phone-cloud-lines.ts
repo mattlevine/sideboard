@@ -26,3 +26,10 @@ export function phoneCloudLines(input: { saved: boolean; stoppedAsOf: string | n
   if (input.note) out.push(input.note);
   return out;
 }
+
+/**
+ * How tall an opened icon, and a message inside it, may be on a screen this
+ * tall: the message and the buttons under it fit the panel, the composer stays
+ * on screen, and anything longer scrolls.
+ */
+export const phonePanelHeights = (screen: number) => ({ panel: Math.round(screen * 0.32), message: Math.round(screen * 0.1) });

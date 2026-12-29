@@ -1,16 +1,17 @@
-import { rmSync } from 'node:fs';
 import { kill, type ProcessOps, type ProcRef } from './process-tree.js';
-import { pausedNow, pausedPath, readFence, updateFence } from './fence-file.js';
+import { leadDir, pausedPath, readFence, updateFence } from './fence-file.js';
+import { endUnended, keepUnended, setPausedAside } from './unended.js';
 
 /**
- * Ends what a watchdog that is gone left paused, with whatever else is named,
- * and only then its records. No later watchdog reads them, so one left behind
- * would hold and show its checkout as paused for good.
+ * Ends what a watchdog that is gone left paused, with whatever else is named.
+ * No later watchdog reads its record, so one left in place would hold and show
+ * its checkout as paused for good. What could not be ended, or read, stays
+ * recorded apart and is tried again (`unended.ts`).
  */
 export function endPaused(ops: ProcessOps, dir: string, also: ProcRef[] = []): void {
-  const refs = [...Object.values(pausedNow(dir)).flatMap((p) => p.procs), ...also];
-  if (refs.length) kill(ops, refs, new Set([process.pid]));
-  rmSync(pausedPath(dir), { force: true });
+  setPausedAside(pausedPath(dir));
+  keepUnended(leadDir(dir), also);
+  endUnended(ops, leadDir(dir));
 }
 
 /**

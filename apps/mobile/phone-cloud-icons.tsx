@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { CLOUD_GLYPHS, CLOUD_KEPT_DASH, CLOUD_PATH, type CloudGlyph } from '../../packages/core/src/cloud/cloud-glyphs';
+import { phonePanelHeights } from './phone-cloud-lines';
 import { palette, styles } from './styles';
 
 /** One icon; `body` holds what can be done about it, under its sentence. */
@@ -24,6 +25,7 @@ function Glyph({ icon, color }: { icon: CloudGlyph; color: string }) {
 export function PhoneCloudIcons({ badges }: { badges: PhoneCloudBadge[] }) {
   const [open, setOpen] = useState<string | null>(null);
   const said = badges.map((b) => b.label).join('. ');
+  const { panel } = phonePanelHeights(useWindowDimensions().height);
   // An icon that appears says nothing by itself to a screen reader.
   useEffect(() => {
     if (said) AccessibilityInfo.announceForAccessibility(said);
@@ -34,8 +36,10 @@ export function PhoneCloudIcons({ badges }: { badges: PhoneCloudBadge[] }) {
       {/* Closed ones stay mounted: a button that is busy, or has sent, must not be lost to closing. */}
       {badges.map((b) => (
         <View key={b.key} style={open === b.key ? local.panel : local.closed}>
-          {b.text ? <Text style={styles.hint}>{b.text}</Text> : null}
-          {b.body}
+          <ScrollView style={{ maxHeight: panel, flexGrow: 0 }} contentContainerStyle={local.body} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+            {b.text ? <Text style={styles.hint}>{b.text}</Text> : null}
+            {b.body}
+          </ScrollView>
         </View>
       ))}
       <View style={local.row}>
@@ -59,7 +63,8 @@ export function PhoneCloudIcons({ badges }: { badges: PhoneCloudBadge[] }) {
 
 const local = StyleSheet.create({
   row: { flexDirection: 'row', justifyContent: 'flex-end', gap: 16, paddingHorizontal: 6, paddingBottom: 6 },
-  panel: { borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 10, marginBottom: 8, gap: 8 },
+  panel: { borderWidth: 1, borderColor: palette.border, borderRadius: 10, marginBottom: 8 },
+  body: { padding: 10, gap: 8 },
   closed: { display: 'none' },
   dot: { position: 'absolute', top: 0, right: -2, width: 7, height: 7, borderRadius: 4, backgroundColor: palette.warn },
 });

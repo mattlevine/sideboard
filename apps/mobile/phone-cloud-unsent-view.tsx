@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { UNSENT_TEXT, type CloudUnsentItem } from '../../packages/core/src/cloud/client/unsent';
 import { dismissCloudUnsentMessage, sendToCloudChat } from './phone-cloud';
 import { ANSWER_WAITING } from './phone-cloud-asks';
+import { phonePanelHeights } from './phone-cloud-lines';
 import { styles } from './styles';
 
 /**
@@ -14,6 +15,7 @@ export function PhoneCloudUnsent({ item, relayUrl, sessionTokens, onDone, onOpen
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [note, setNote] = useState('');
+  const { message } = phonePanelHeights(useWindowDimensions().height);
   const act = (what: () => Promise<string>) => {
     setBusy(true);
     setNote('');
@@ -44,9 +46,16 @@ export function PhoneCloudUnsent({ item, relayUrl, sessionTokens, onDone, onOpen
           <Text style={styles.hint}>Your cloud · {item.place}</Text>
         </Pressable>
       )}
-      <Text style={styles.optionDesc} numberOfLines={inChat ? undefined : 3}>
-        {item.text}
-      </Text>
+      {inChat ? (
+        // A message can be very long: it scrolls by itself, with the buttons still under it.
+        <ScrollView style={{ maxHeight: message, flexGrow: 0 }} nestedScrollEnabled>
+          <Text style={styles.optionDesc}>{item.text}</Text>
+        </ScrollView>
+      ) : (
+        <Text style={styles.optionDesc} numberOfLines={3}>
+          {item.text}
+        </Text>
+      )}
       <Text style={styles.error}>{UNSENT_TEXT}</Text>
       {item.waiting ? <Text style={styles.hint}>{ANSWER_WAITING}</Text> : null}
       {note && !item.waiting ? <Text style={styles.hint}>{note}</Text> : null}

@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComposerCloudIcons } from './ComposerCloudIcons';
+import { PlanQuestionsPanel } from './PlanQuestionsPanel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -93,5 +96,40 @@ describe('the cloud’s icons by the composer', () => {
     expect(icons().map((i) => i.getAttribute('aria-label'))).toEqual(['Your cloud needs an upgrade, needs you', 'Cloud workspace: setup failed, needs you']);
     act(() => icons()[1]!.click());
     expect(popover()!.querySelector('button')!.textContent).toBe('Run setup again');
+  });
+
+  it('keeps keys pressed on an icon, or in what it opens, out of a question’s shortcuts', () => {
+    state.status = { view: { kind: 'none' }, lead: [{ path: '/work/app', state: 'paused', at: null, starting: true }] };
+    const onSubmit = vi.fn();
+    const pending = { signature: 's', questions: [{ question: 'Which?', options: [{ label: 'One' }, { label: 'Two' }] }] };
+    const corner = createElement(ComposerCloudIcons, { threadId: 'chat1', worktreePath: '/work/app', cloud: null, status: 'idle' });
+    act(() => root.render(createElement(PlanQuestionsPanel, { pending, onSubmit, onDismiss: () => undefined, corner })));
+    const option = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('.plan-question-option')].find((b) => b.textContent!.includes(label))!;
+    act(() => option('One').click());
+
+    const [icon] = icons();
+    press(icon!, 'Enter');
+    press(icon!, '2');
+    act(() => icon!.click());
+    press(popover()!.querySelector('button')!, 'Enter');
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(option('One').getAttribute('aria-pressed')).toBe('true');
+    expect(option('Two').getAttribute('aria-pressed')).toBe('false');
+
+    press(document.body, 'Enter');
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
+
+  it('bounds the popover to the window and scrolls its sentence, not its buttons', () => {
+    show([{ path: '/work/app', state: 'returned', at: null, note: 'held back', paths: Array.from({ length: 200 }, (_, i) => `file-${i}`), release: true }]);
+    act(() => icons()[0]!.click());
+    const text = popover()!.querySelector('.cloud-icon-popover-text')!;
+    expect(text.textContent).toContain('file-199');
+    expect(text.querySelector('button')).toBeNull();
+    const css = readFileSync(join(__dirname, '../styles/global.css'), 'utf8');
+    const rule = (selector: string) => css.split(`\n${selector} {`)[1]!.split('}')[0]!;
+    expect(rule('.cloud-icon-popover-text')).toContain('overflow-y: auto');
+    expect(rule('.cloud-icon-popover-text')).toContain('min-height: 0');
+    expect(css).toMatch(/\.cloud-icon-popover \{[^}]*max-height: min\(360px, 50vh\)/);
   });
 });

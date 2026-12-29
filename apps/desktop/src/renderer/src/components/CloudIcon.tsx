@@ -79,7 +79,10 @@ export function CloudIcon({ badge }: { badge: CloudBadge }) {
       </span>
       {opened ? (
         <div ref={popover} className="cloud-icon-popover" role="dialog" aria-label={label} tabIndex={-1} hidden={!open}>
-          <span>{text}</span>
+          {/* Scrolls by itself, so what can be done stays in view under a long list of files. */}
+          <div className="cloud-icon-popover-text" tabIndex={0}>
+            {text}
+          </div>
           {actions ? <div className="cloud-icon-actions">{actions}</div> : null}
         </div>
       ) : null}
