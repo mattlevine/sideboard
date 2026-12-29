@@ -295,12 +295,24 @@ export function registerCommandAutomationIpc(
     changed();
     return { saved };
   });
-  // Returns once the run has started. Its result arrives as a schedules:changed.
-  ipcMain.handle('runCommandAutomation', (_e, id: string) => {
+  // Returns once the run has started, or says why it did not. Its result arrives as a schedules:changed.
+  ipcMain.handle('runCommandAutomation', async (_e, id: string) => {
     const row = existing(id);
     requireReadableKey();
-    void fireCommandAutomation(row.id).catch((err: unknown) => {
-      console.error('command automation run failed:', err);
+    await new Promise<void>((resolve, reject) => {
+      let started = false;
+      fireCommandAutomation(row.id, {
+        started: () => {
+          started = true;
+          resolve();
+        },
+      }).then(
+        () => resolve(),
+        (err: unknown) => {
+          if (started) console.error('command automation run failed:', err);
+          else reject(err);
+        },
+      );
     });
     return view(existing(id));
   });

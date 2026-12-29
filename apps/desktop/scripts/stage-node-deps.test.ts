@@ -29,7 +29,8 @@ describe('stage-node-deps', () => {
     } finally {
       rmSync(dest, { recursive: true, force: true });
     }
-  });
+    // Two whole SDKs and what they depend on are copied file by file.
+  }, 120_000);
 
   it('resolves execa’s get-stream@9, not the hoisted CJS 5.2.0', () => {
     const execaPkg = resolvePkgJson('execa', corePkgJson);

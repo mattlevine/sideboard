@@ -2,16 +2,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import { hostAccessDescription, hostBundleImage, memoryBirthRecord, orgSession, SpritesHostFly } from '../sprites/host-fly.js';
 import { HOST_ENV_PATH } from '../sprites/host-sprite.js';
 import { automationLabel, automationTemplateName } from '../sprites/naming.js';
 import { parseSpritesEnv } from '../sprites/serve-sprites.js';
 import { SpritesHttp } from '../sprites/sprites-http.js';
 import { defaultStackConfig, formatStackConfig, parseStackConfig, writeStackConfig } from '../stack-config.js';
+import { readMacCloudState } from '../mac-state.js';
 import { startFakeSprites, type FakeSpritesServer } from '../testing/fake-sprites-http.js';
 import { rekeyHandler } from '../testing/sprites-guest.js';
 import { hostGuest } from '../testing/sprites-host-guest.js';
+import { automationStatus } from './automation-status.js';
 import { macVercelVersion } from './deploy-automations.js';
 import { convergeSpritesWorkspaces } from './deploy-sprites.js';
 
@@ -60,20 +61,23 @@ async function deployed(sprites: Record<string, unknown> = {}, setupFails = fals
     },
   };
   await convergeSpritesWorkspaces(deps as never, config);
+  /** What `sideboard cloud status` would say of this Mac's record. */
+  const said = () => automationStatus(config, readMacCloudState(dir).stack?.sprites as Parameters<typeof automationStatus>[1], '0.9.1');
   const env = () => JSON.parse(server.fake.get('sbsp-host').disk.get(HOST_ENV_PATH)!) as { env: Record<string, string>; secrets: Record<string, string> };
-  return { server, setups, env, out };
+  return { server, setups, env, out, config, said };
 }
 
 describe('deploy and cloud automations', () => {
-  it('builds no template and mints no token while the host does not list them', async () => {
-    const d = await deployed();
+  it('builds no template and mints no token for a release that does not list them', async () => {
+    const d = await deployed({ hostLists: () => [] });
     expect([...d.server.fake.sprites.keys()].filter((n) => n.endsWith('-auto'))).toEqual([]);
     expect(d.env().secrets.SIDEBOARD_CLOUD_SPRITES_AUTOMATION_TOKEN).toBeUndefined();
     expect(JSON.parse(d.env().secrets.SIDEBOARD_CLOUD_SPRITES ?? d.env().env.SIDEBOARD_CLOUD_SPRITES!).automations).toBeUndefined();
+    expect(d.said()).toEqual({ setUp: false, why: expect.stringContaining('this release does not run them.') });
   });
 
-  it('once listed: a template with its own label, a token of its own and the budget, which the host reads', async () => {
-    const d = await deployed({ hostLists: () => [AUTOMATIONS_FEATURE], vercelVersion: async () => '59.10.0' });
+  it('makes a template with its own label, a token of its own and the budget, which the host reads', async () => {
+    const d = await deployed({ vercelVersion: async () => '59.10.0' });
     const template = automationTemplateName('sbsp', '0.9.1');
     expect(d.setups).toEqual([template]);
     const sprite = d.server.fake.get(template);
@@ -85,10 +89,11 @@ describe('deploy and cloud automations', () => {
     expect(spec.namePrefix).toBe('sbsp-ws-a-');
     const raw = d.env().secrets.SIDEBOARD_CLOUD_SPRITES ?? d.env().env.SIDEBOARD_CLOUD_SPRITES!;
     expect(parseSpritesEnv(raw)!.automations).toEqual({ template, checkpoint: 'v1', maxMonthlyCents: 2000, maxSpriteCents: 2000 });
+    expect(d.said()).toEqual({ setUp: true, why: null });
   });
 
   it('deploys the workspaces anyway when the automation template fails, and says so', async () => {
-    const d = await deployed({ hostLists: () => [AUTOMATIONS_FEATURE], vercelVersion: async () => '59.10.0' }, true);
+    const d = await deployed({ vercelVersion: async () => '59.10.0' }, true);
     expect(d.out.join('\n')).toContain('Cloud automations were not set up, so they will not run until another deploy succeeds: the automation template setup failed: installing the Vercel CLI failed');
     const secrets = d.env().secrets;
     expect(secrets.SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN).toBeTruthy();
@@ -97,6 +102,17 @@ describe('deploy and cloud automations', () => {
     const template = d.server.fake.get(automationTemplateName('sbsp', '0.9.1'));
     expect([template.status, template.checkpoints]).toEqual(['cold', []]);
     expect(JSON.parse(secrets.SIDEBOARD_CLOUD_SPRITES ?? d.env().env.SIDEBOARD_CLOUD_SPRITES!).automations).toBeUndefined();
+    expect(d.said().why).toContain('The last deploy could not set them up: the automation template setup failed');
+  });
+
+  it('gives the other reasons a host has no automations', () => {
+    const config = defaultStackConfig({ name: 'matt', release: '1.0.0', org: 'o', spritesOrg: ORG });
+    const why = (over: Parameters<typeof automationStatus>[1], host = '1.0.0', c = config) => automationStatus(c, over, host).why;
+    expect(why({})).toContain('not deployed');
+    expect(why({ root: 'r' })).toContain('a release without them');
+    expect(why({ root: 'r', lockedAt: 1 })).toBe('This cloud is locked.');
+    expect(why({ root: 'r', automations: { release: '0.9.9' } })).toContain('set up for 0.9.9 and the cloud host runs 1.0.0');
+    expect(why({}, '1.0.0', { ...config, workspaces: { ...config.workspaces, provider: 'machines' as const } })).toContain('Fly Machines');
   });
 
   it('keeps the automation budget in stack.toml only when it is not the default', () => {

@@ -107,7 +107,6 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     const clock = { skew: 0 };
     const start = async () => {
       await stack.startHost({
-        automations: true,
         pushTimes: { tickMs: 10, retryMs: 100 },
         now: () => Date.now() + clock.skew,
         lead: {

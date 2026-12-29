@@ -1,6 +1,6 @@
 # Cloud automations: setting up the responder
 
-The responder is an AI in the person's cloud that may respond when an automation's cloud run is not quiet. This is how the person configures it on the Mac, approves it, and how the config and keys reach the cloud host. **Off:** nothing shows, calls a model or acts until a host lists `automations`, which none does ([what a cloud run needs](cloud-automations-grant.md)). What the host lets an action or lookup do is in [responder actions](cloud-automations-actions.md), and when the model is asked in [after a run](cloud-automations-responder.md#after-a-run).
+The responder is an AI in the person's cloud that may respond when an automation's cloud run is not quiet. This is how the person configures it on the Mac, approves it, and how the config and keys reach the cloud host. Nothing shows, calls a model or acts unless the host [lists `automations`](cloud-automations-run.md#one-switch) and the person approves ([what a cloud run needs](cloud-automations-grant.md)). What the host lets an action or lookup do is in [responder actions](cloud-automations-actions.md), and when the model is asked in [after a run](cloud-automations-responder.md#after-a-run).
 
 ## What the person sets
 

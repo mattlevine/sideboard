@@ -4,7 +4,8 @@
  * tables, counting who fired each occurrence.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deleteCommandAutomation } from '../../orchestrator/command-runner.js';
+import { deleteCommandAutomation, fireCommandAutomation } from '../../orchestrator/command-runner.js';
+import { GATE_WAITING_ERROR } from '../../orchestrator/schedule-gate.js';
 import { setCommandEnabled } from '../../store/command-automations.js';
 import { AutomationWorld, MIN, SLOT, type Side } from '../testing/automation-world.js';
 
@@ -394,5 +395,32 @@ describe('the claim', { timeout: 60_000 }, () => {
     expect(w.fires).toHaveLength(1);
     expect(w.fires[0]!.at - w.slotAt(1)).toBeLessThanOrEqual(1000);
     expect(w.claimsSent).toBe(0);
+  });
+});
+
+describe('a firing held for want of an answer', { timeout: 60_000 }, () => {
+  it('is said: Run now fails with why, and it reads as waiting until the cloud answers', async () => {
+    const w = start({ safeToRunTwice: false });
+    await w.until(1, MIN);
+    expect(w.beat!.waiting(w.id)).toBe(false);
+    w.macPath = false;
+    const said = expect(fireCommandAutomation(w.id)).rejects.toThrow(GATE_WAITING_ERROR);
+    await w.advance(20_000);
+    await said;
+    expect(w.fired(1, 1)).toEqual([['mac']]);
+    expect(w.beat!.waiting(w.id)).toBe(true);
+    w.macPath = true;
+    await w.advance(30_000);
+    expect(w.beat!.waiting(w.id)).toBe(false);
+  });
+
+  it('is not said of one ticked safe to run twice, which runs', async () => {
+    const w = start({ safeToRunTwice: true });
+    await w.until(1, MIN);
+    w.macPath = false;
+    const run = fireCommandAutomation(w.id);
+    await w.advance(20_000);
+    await expect(run).resolves.toMatchObject({ id: w.id });
+    expect(w.beat!.waiting(w.id)).toBe(false);
   });
 });

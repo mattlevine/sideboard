@@ -50,7 +50,8 @@ describe('an automation bundle', () => {
 
   it('runs only where the host lists the feature', () => {
     expect(automationsListed(null)).toBe(false);
-    expect(automationsListed(shippedHostLists())).toBe(false);
+    expect(automationsListed(shippedHostLists())).toBe(true);
+    expect(automationsListed([])).toBe(false);
     expect(automationsListed([AUTOMATIONS_FEATURE])).toBe(true);
   });
 

@@ -39,8 +39,8 @@ export function CloudRuns({ id }: { id: string }) {
   const patch = (next: Partial<CloudRunsFormState>) => setForm((f) => (f ? { ...f, ...next } : f));
   const supabase = view.keyNames.includes('SUPABASE_ACCESS_TOKEN');
   const vercel = view.keyNames.includes('VERCEL_TOKEN');
-  // The person has to do something about these two.
-  const wrong = view.state === 'behind' || view.state === 'not-ready';
+  // The person should look at these.
+  const wrong = view.state === 'behind' || view.state === 'not-ready' || view.state === 'failed' || view.state === 'unreached';
 
   async function act(run: () => Promise<unknown>) {
     setBusy(true);
@@ -75,6 +75,10 @@ export function CloudRuns({ id }: { id: string }) {
       <p className="settings-hint">
         Your cloud runs this while the Mac is off. It gets only the files named here and this automation’s own
         keys. This applies to the automation as saved.
+      </p>
+      <p className="settings-hint">
+        The cloud’s machine has Python, Node and the Vercel CLI, with no pip or npm packages, and its clock is UTC
+        unless the command sets TZ.
       </p>
       <div className={view.state === 'ready' ? 'automation-run-ok' : wrong ? 'settings-error' : 'settings-hint'} role="status">
         {view.status}

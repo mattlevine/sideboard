@@ -4,10 +4,10 @@ A command automation that is ready for the cloud has two places it could run:
 the owner Mac and the self-hosted cloud. This is how each firing happens once,
 on one side. It covers command automations only.
 
-**Gate.** Nothing here runs until the cloud host lists the `automations`
-feature ([one switch](cloud-automations-run.md#one-switch)), and no host lists
-it yet. The list travels in the sealed `welcome`
-message, not in the signed `ready`, so an older app ignores it. An automation
+**Gate.** Nothing here runs unless the cloud host lists the `automations`
+feature ([one switch](cloud-automations-run.md#one-switch)). The list travels in
+the sealed `welcome` message, not in the signed `ready`, so an older app ignores
+it. An automation
 that is not ready for the cloud fires as it always has: no message, no wait.
 
 ## Words
@@ -36,6 +36,8 @@ that is not ready for the cloud fires as it always has: no message, no wait.
   - No answer (a host in hold counts as none): an automation ticked "safe to
     run twice" fires. Any other fires only if the Mac *knows* the cloud never
     took over, and otherwise is held and asked for again every 30 seconds.
+  - Held is said: **Run now** answers that it did not run and why, and Cloud
+    runs reads **Waiting on this Mac too** until the cloud answers.
 - **Knows** means all of: the last answer said the Mac leads; the Mac has not
   slept, quit or restarted since; the relay reported the host gone within five
   minutes of that answer; and the occurrence was not already overdue enough

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RESULT_MARKER, type SandboxRequest } from '../automation/sandbox.js';
-import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from '../automation/types.js';
+import { type AutomationBundle, type AutomationRunResult } from '../automation/types.js';
 import { workspacePolicy } from '../sprites/egress.js';
 import { automationLabel, automationSpriteName, automationTemplateName, stackLabel, workspaceSpriteName } from '../sprites/naming.js';
 import { ensureAutomationTemplate, ensureTemplate, mintAutomationToken, mintStackTokens } from '../sprites/provision.js';
@@ -43,8 +43,8 @@ async function setup(opts: { features?: boolean; usage?: boolean; maxSpriteCents
   cleanup.push(() => stack.close());
   await approveAsOwner(stack);
   await until(() => stack.host.hostState === 'serving', 5000, 'host serving');
-  // The one switch, turned on as the last slice leaves it.
-  if (opts.features !== false) Object.assign(stack.host.opts, { lists: [AUTOMATIONS_FEATURE] });
+  // A release lists automations; this plays a host that does not.
+  if (opts.features === false) Object.assign(stack.host.opts, { lists: [] });
 
   const server: FakeSpritesServer = await startFakeSprites();
   cleanup.push(() => server.close());

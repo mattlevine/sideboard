@@ -12,6 +12,7 @@ import { hostLinkAddress } from '../sprites/naming.js';
 import { templateSetupScript, uploadBundle } from '../sprites/template-setup.js';
 import type { StackConfig } from '../stack-config.js';
 import { hostMachine, restartWithPending, type CloudCliDeps } from './deploy.js';
+import type { AutomationDeployNote } from './automation-status.js';
 import { automationHostConfig, ensureAutomationSetup, type AutomationDeployDeps } from './deploy-automations.js';
 import { mayChangeCaps } from './sprites-mac.js';
 import { idleMs } from './workspaces.js';
@@ -87,9 +88,12 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     for (const project of Object.keys(recorded).filter((p) => p && (recorded[p] ?? []).length > 0)) projectTemplates[project] = await ensureProjectTemplate(admin, { stack: config.name, release: config.release, template, project });
     const connectors = Object.fromEntries(Object.entries(recorded).map(([p, list]) => [p, list.map(({ kind, id, key }) => ({ kind, id, ...(key ? { key } : {}) }))]));
     // Cloud automations (nothing until the host lists them): their template, which the fork token names too.
-    const automationTemplate = await ensureAutomationSetup(admin, s, config, deps.out);
+    const note: AutomationDeployNote = { release: config.release };
+    const left = (why: string) => void (note.why = why);
+    const automationTemplate = await ensureAutomationSetup(admin, s, config, deps.out, left);
     const tokens = await mintStackTokens(admin, { stack: config.name, release: config.release, maxSprites: config.sprites.maxSprites, projectTemplates: [...Object.values(projectTemplates), ...(automationTemplate ? [automationTemplate] : [])].map((t) => t.name) });
-    const automations = await automationHostConfig(admin, config, automationTemplate, deps.out);
+    const automations = await automationHostConfig(admin, config, automationTemplate, deps.out, left);
+    if (!automations.tokens.length) note.why ??= 'this release does not run them';
     children = [tokens.fork.id, tokens.host.id, tokens.usage.id, ...automations.tokens.map((t) => t.id)];
     const app = hostAppName(config.name);
     await ensureLinkGrant(admin, config.name, { automations: !!automationTemplate });
@@ -119,7 +123,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     // The previous root stays pending until the host runs on the new tokens; a failed restart keeps both alive.
     const record = spritesRecord(deps);
     const pendingRevoke = [...new Set([...(record.pendingRevoke ?? []), ...(prior ? [prior] : []), ...(record.cutoverRoots ?? [])])].filter((id) => id !== rootId);
-    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), ...(version !== undefined ? { secretsVersion: Math.max(version, Number(st.stack?.secretsVersion) || 0) } : {}), sprites: { ...((st.stack?.sprites as object) ?? {}), deployedFor: { stack: config.name, org: config.sprites.org }, root: rootId, tokenIds: children, template: template.name, checkpoint: template.checkpoint, hostAddress: hostLinkAddress(config.name), pendingRevoke, cutoverRoots: [], needsDeploy: false, lockedAt: undefined } } }), deps.dir);
+    updateMacCloudState((st) => ({ ...st, stack: { ...(st.stack ?? {}), ...(version !== undefined ? { secretsVersion: Math.max(version, Number(st.stack?.secretsVersion) || 0) } : {}), sprites: { ...((st.stack?.sprites as object) ?? {}), deployedFor: { stack: config.name, org: config.sprites.org }, root: rootId, tokenIds: children, template: template.name, checkpoint: template.checkpoint, hostAddress: hostLinkAddress(config.name), pendingRevoke, cutoverRoots: [], needsDeploy: false, lockedAt: undefined, automations: note } } }), deps.dir);
     deps.onSettingsWritten?.();
     await restartWithPending(deps, config, version);
   } catch (err) {

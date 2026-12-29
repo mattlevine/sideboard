@@ -56,7 +56,7 @@ export type CloudStack = {
   host: CloudHost;
   /** What `deploy` reads through Fly exec. */
   execKey(): string;
-  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void; journalPageMs?: number; now?: () => number; features?: HostFeatures | null; mcpAskMs?: number; connector?: import('../host/connector.js').CloudConnectorOptions; github?: import('../github/proxy.js').GithubProxyOptions; auditLimits?: import('../host/audit-store.js').AuditLimits; pushTimes?: import('../host/host-push.js').PushTimes | Partial<import('../host/host-push.js').PushTimes>; lead?: Pick<import('../host/host-options.js').CloudHostOptions, 'leadTakeover' | 'leadTimes' | 'leadTickMs' | 'automations' | 'onRunEnded'>; automations?: boolean }): Promise<CloudHost>;
+  startHost(opts?: { ownerSecret?: string | null; crashAt?: CrashPoint; relayUrl?: string; onCrash?: () => void; journalPageMs?: number; now?: () => number; features?: HostFeatures | null; mcpAskMs?: number; connector?: import('../host/connector.js').CloudConnectorOptions; github?: import('../github/proxy.js').GithubProxyOptions; auditLimits?: import('../host/audit-store.js').AuditLimits; pushTimes?: import('../host/host-push.js').PushTimes | Partial<import('../host/host-push.js').PushTimes>; lead?: Pick<import('../host/host-options.js').CloudHostOptions, 'leadTakeover' | 'leadTimes' | 'leadTickMs' | 'automations' | 'onRunEnded'>; /** `[]` plays a host from before cloud automations. Unset: what a release lists. */ lists?: readonly string[] }): Promise<CloudHost>;
   stopHost(): void;
   snapshot(): string;
   restore(snapshotDir: string): void;
@@ -117,7 +117,7 @@ export async function startCloudStack(opts: { relayUrlFor?: (relayUrl: string) =
         ...(o.github ? { github: o.github } : {}),
         ...(o.pushTimes ? { pushTimes: o.pushTimes } : {}),
         ...o.lead,
-        ...(o.automations || o.lead?.automations ? { lists: ['automations'] } : {}),
+        ...(o.lists ? { lists: o.lists } : {}),
         exit: () => {
           host.stop();
           o.onCrash?.();

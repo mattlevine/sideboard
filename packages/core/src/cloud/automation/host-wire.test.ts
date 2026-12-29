@@ -31,9 +31,17 @@ afterEach(async () => {
 });
 
 describe('F17: automations over the cloud channel', { timeout: 30_000 }, () => {
-  it('lists the feature only when the host runs automations', async () => {
+  it('lists the feature, as a release does, to an app that just connected', async () => {
+    const { mac: client } = await approveAsOwner(stack);
+    expect(client.hostLists).toEqual(['automations']);
+  });
+
+  it('shows an app nothing on a host from before the feature', async () => {
+    await stack.startHost({ lists: [] });
+    await until(() => stack.host.relayMerged, 5000, 'host merged');
     const { mac: client } = await approveAsOwner(stack);
     expect(client.hostLists).toEqual([]);
+    await expect(client.request({ type: 'automation-list' }, ['automation-rows'])).rejects.toThrow(/unknown operation/);
   });
 
   it('grants the Mac a claim, records its run, and fires in the cloud once the Mac quits', async () => {

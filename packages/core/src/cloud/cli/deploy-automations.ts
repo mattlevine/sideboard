@@ -37,15 +37,18 @@ export function macVercelVersion(run: () => string = () => execFileSync('vercel'
 const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
 
 /** Automations are beside the workspaces: their setup failing never stops the workspaces' deploy. */
-const skipped = (out: (line: string) => void, err: unknown): void => out(`Cloud automations were not set up, so they will not run until another deploy succeeds: ${reason(err)}`);
+const skipped = (out: (line: string) => void, err: unknown, failed?: (why: string) => void): void => {
+  out(`Cloud automations were not set up, so they will not run until another deploy succeeds: ${reason(err)}`);
+  failed?.(reason(err));
+};
 
 /** The automations' template, or null: the feature is off, or making it failed. */
-export async function ensureAutomationSetup(admin: SpritesApi, deps: AutomationDeployDeps, config: StackConfig, out: (line: string) => void): Promise<Template | null> {
+export async function ensureAutomationSetup(admin: SpritesApi, deps: AutomationDeployDeps, config: StackConfig, out: (line: string) => void, failed?: (why: string) => void): Promise<Template | null> {
   if (!automationsListed((deps.hostLists ?? shippedHostLists)())) return null;
   try {
     return await makeTemplate(admin, deps, config, out);
   } catch (err) {
-    skipped(out, err);
+    skipped(out, err, failed);
     // Not left running on what did not finish.
     await admin.stopSprite(automationTemplateName(config.name, config.release), { cold: true }).catch(() => {});
     return null;
@@ -77,14 +80,14 @@ async function makeTemplate(admin: SpritesApi, deps: AutomationDeployDeps, confi
 }
 
 /** The host's secret and settings for automations, and the token id to record. Nothing without a template. */
-export async function automationHostConfig(admin: SpritesApi, config: StackConfig, template: Template | null, out: (line: string) => void) {
+export async function automationHostConfig(admin: SpritesApi, config: StackConfig, template: Template | null, out: (line: string) => void, failed?: (why: string) => void) {
   const none = { env: {}, secrets: {} as Record<string, string>, tokens: [] as MintedToken[] };
   if (!template) return none;
   let token: MintedToken;
   try {
     token = await mintAutomationToken(admin, config.name);
   } catch (err) {
-    skipped(out, err);
+    skipped(out, err, failed);
     return none;
   }
   return {

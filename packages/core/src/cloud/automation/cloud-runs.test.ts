@@ -12,6 +12,7 @@ import { sendInParts } from '../client/mirror-client.js';
 import { generateSigningKeyPair } from '../keys.js';
 import { automationStore } from '../host/host-automation-store.js';
 import { automationMac } from '../testing/automation-mac.js';
+import { macCloudAlerts } from './mac-alerts.js';
 import { canary, startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from '../testing/flows.js';
 import { diskBytes } from '../testing/mirror-mac.js';
@@ -39,7 +40,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
 
   async function setup(opts: { automations?: boolean } = {}) {
     stack = await startCloudStack();
-    await stack.startHost({ automations: opts.automations !== false });
+    await stack.startHost(opts.automations === false ? { lists: [] } : {});
     await until(() => stack.host.relayMerged, 5000, 'host merged');
     const { mac } = await approveAsOwner(stack);
     const env = automationMac(() => mac);
@@ -66,7 +67,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     expect(store().keyValue(env.id, 'SUPABASE_ACCESS_TOKEN')).toBe(env.token);
     expect(store().keyValue(env.id, 'OTHER')).toBeNull();
     expect(JSON.stringify(store().bundle(env.id))).not.toContain(env.token);
-    expect(env.automations.view(env.id)).toMatchObject({ state: 'ready', status: 'Ready', changes: [] });
+    expect(env.automations.view(env.id)).toMatchObject({ state: 'untried', status: 'Sent. Not yet run in your cloud.', changes: [] });
 
     // Nothing of an unnamed file leaves the Mac, as text or encoded.
     const wire = JSON.stringify(env.sent) + JSON.stringify(env.commands().map((c) => (c.files as AutomationFile[] | undefined)?.map(text)));
@@ -104,7 +105,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     expect(row().version).not.toBe(first);
     expect(isBehind(row())).toBe(false);
     expect(held()['helper.py']).toBe('VALUE = 2\n');
-    expect(env.automations.view(env.id)).toMatchObject({ state: 'ready' });
+    expect(env.automations.view(env.id)).toMatchObject({ state: 'untried' });
   });
 
   it('on a sleep notice sends a still set, and only the hash of one still changing', async () => {
@@ -174,7 +175,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     commitCommandAutomation(prepareCommandAutomation({ ...env.draft, when: { kind: 'cron', expr: '0 9 * * *' } }, env.id), env.id);
     await env.approve();
     expect(store().list()[0]!.when).toMatchObject({ kind: 'cron', tz: macZone() });
-    expect(env.automations.view(env.id)).toMatchObject({ state: 'ready', changes: [] });
+    expect(env.automations.view(env.id)).toMatchObject({ state: 'untried', changes: [] });
   });
 
   it('refuses a vendor key that was typed as a plain variable', async () => {
@@ -350,7 +351,7 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     await env.approve();
     // A restarted host: no device has attested yet.
     mac.close();
-    await stack.startHost({ automations: true });
+    await stack.startHost();
     await until(() => stack.host.relayMerged, 5000, 'host merged');
     expect(stack.host.hostState).toBe('hold');
     expect(store().keyValue(env.id, 'SUPABASE_ACCESS_TOKEN')).toBeNull();
@@ -365,6 +366,29 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     await lockCloud(back);
     await until(() => !existsSync(join(stack.dataDir, 'automations')), 5000, 'copy deleted');
     expect(existsSync(join(stack.dataDir, 'automation.key'))).toBe(false);
+  });
+
+  it('says it cannot reach the cloud while it cannot, and nothing about a cloud that was locked or removed', async () => {
+    const { mac, env } = await setup();
+    await env.approve({ ...env.cloudDraft, safeToRunTwice: false });
+    env.automations.stop();
+    mac.close();
+    expect(env.automations.view(env.id)).toMatchObject({ state: 'unreached', status: expect.stringContaining('may wait here too') });
+
+    let time = Date.now();
+    const notices = async () => {
+      const alerts = macCloudAlerts({ client: () => null, dir: () => env.cloudDir, now: () => time, everyMs: 0 });
+      const said: string[] = [];
+      for (let i = 0; i <= 16; i++, time += 60_000) {
+        await alerts.pass();
+        said.push(...alerts.takeNotifications().map((n) => n.body));
+      }
+      return said;
+    };
+    // Not ticked safe to run twice: this Mac holds it too.
+    expect(await notices()).toEqual(['Automations that also run in your cloud may be waiting on this Mac too, unless ticked safe to run twice.']);
+    env.automations.hostGone();
+    expect(await notices()).toEqual([]);
   });
 
   it('shows and sends nothing while the host does not list automations', async () => {

@@ -57,7 +57,7 @@ import {
   removeOutbox,
   removeOutboxEntries,
 } from './command-outbox.js';
-import { GATE_ENDED_ERROR, scheduleGate } from './schedule-gate.js';
+import { GATE_ENDED_ERROR, GATE_WAITING_ERROR, gatedDueTime, scheduleGate } from './schedule-gate.js';
 import { beforeCloudRun, dropReportedState, dropState, holdsState, restoreState } from './command-state.js';
 
 export const COMMAND_INTERRUPTED_ERROR = 'Sideboard quit or stalled while this command was running.';
@@ -357,22 +357,25 @@ async function holding(id: string, work: (signal: AbortSignal) => Promise<void>)
 
 /**
  * Run now, or the due timer (`dueAt`, the occurrence it is firing). Returns the
- * row unchanged when it is already running.
+ * row unchanged when it is already running. Run now throws when it is held for
+ * the cloud. `started`: the run is under way.
  */
 export async function fireCommandAutomation(
   id: string,
-  opts: { dueAt?: number } = {},
+  opts: { dueAt?: number; started?: () => void } = {},
 ): Promise<CommandAutomation> {
   const row = getCommandAutomation(id);
   if (!row) throw new Error(`Automation not found: ${id}`);
   if (!hasCommandSealKey()) throw new Error(commandSealProblem() ?? 'Command automations run only in Sideboard.app.');
   if (running.has(row.id) || (row.pendingRun && claimIsLive(row, row.pendingRun))) return row;
+  let waiting = false;
   await holding(row.id, async (signal) => {
     if (row.pendingRun) await settleInterrupted(row, row.pendingRun);
     const dueAt = opts.dueAt != null ? new Date(opts.dueAt) : null;
     // One the cloud also runs waits for its claim, then for what the cloud saw; the rest do neither.
     const gate = scheduleGate(row.id);
     const turn = gate ? await gate.claim(row.id, { manual: dueAt == null }) : null;
+    waiting = dueAt == null && turn?.waiting === true;
     if (turn?.skip) skipCommandRun(row.id, new Date(), dueAt);
     if (!turn || turn.run) await beforeCloudRun(row.id);
     if (signal.aborted || (turn && !turn.run)) return void (signal.reason === 'deleted' && turn?.run?.done(false));
@@ -382,6 +385,7 @@ export async function fireCommandAutomation(
     const claimed = claimCommandRun(row.id, startedAt, dueAt);
     const ended = turn?.run?.ended;
     if (!claimed) return void turn?.run?.done(false);
+    opts.started?.();
     let result: RunResult | null;
     try {
       result = await runAttempts(claimed, startedAt, ended ? AbortSignal.any([signal, ended]) : signal);
@@ -394,6 +398,7 @@ export async function fireCommandAutomation(
     // A quit leaves it for the next launch to report.
     if (signal.reason !== 'quit') turn?.run?.done(result?.attempts?.at(-1)?.status === 'exit0');
   });
+  if (waiting) throw new Error(GATE_WAITING_ERROR);
   return getCommandAutomation(row.id) ?? row;
 }
 
@@ -423,12 +428,6 @@ function scheduleRearm(): void {
   }, MIN_ARM_DELAY_MS);
 }
 
-/** When its timer may fire it: the host's time for one the cloud shares, else its own. NaN: not at all. */
-function dueTime(row: CommandAutomation): number {
-  const own = row.nextRunAt ? new Date(row.nextRunAt).getTime() : Number.NaN;
-  return scheduleGate(row.id)?.dueAt(row.id, own) ?? own;
-}
-
 function armOne(row: CommandAutomation): void {
   clearTimer(row.id);
   if (running.has(row.id)) return;
@@ -454,12 +453,12 @@ function armOne(row: CommandAutomation): void {
     }
   }
   if (!hasCommandSealKey() || !row.enabled) return;
-  const due = dueTime(row);
+  const due = gatedDueTime(row);
   if (Number.isNaN(due)) return;
   setTimer(row.id, due - Date.now(), () => {
     const live = getCommandAutomation(row.id);
     if (!live?.enabled) return;
-    const next = dueTime(live);
+    const next = gatedDueTime(live);
     if (Number.isNaN(next)) return;
     if (next > Date.now() + MIN_ARM_DELAY_MS || live.pendingRun || running.has(live.id)) {
       armOne(live);

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { forgetRemoteCloudHost, listRemoteCloudHosts } from '../../relay/cloud-http.js';
 import { pairingCode } from '../keys.js';
 import { macCloudDir, readMacCloudState, updateMacCloudState, type MacCloudState } from '../mac-state.js';
+import { automationStatus, type AutomationStatus } from './automation-status.js';
 import { defaultSpritesMacDeps, destroySpritesStack } from './sprites-mac.js';
 import { vaultKeyId } from '../host/host-store.js';
 import { defaultStackConfig, readStackConfig, writeStackConfig, type StackConfig } from '../stack-config.js';
@@ -101,6 +102,8 @@ export type CloudStatus = {
   keyMatches: boolean | null;
   ownerSecret: 'set' | 'consumed' | 'none';
   vaultKeyId: string | null;
+  /** Whether cloud automations were set up, and why not. */
+  automations: AutomationStatus;
   problems: string[];
 };
 
@@ -166,6 +169,7 @@ export async function status(deps: CloudCliDeps): Promise<CloudStatus> {
     keyMatches,
     ownerSecret: after.ownerSecretState ?? 'none',
     vaultKeyId: keyId,
+    automations: automationStatus(config, after.stack?.sprites as Parameters<typeof automationStatus>[1], machine?.metadata['sideboard-release'] ?? null),
     problems,
   };
 }

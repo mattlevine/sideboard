@@ -206,7 +206,8 @@ export class AutomationWorld {
   }
 
   async runNow(): Promise<void> {
-    void fireCommandAutomation(this.id);
+    // Held for the cloud, it says so by rejecting (fires-once.test.ts looks at that).
+    void fireCommandAutomation(this.id).catch(() => undefined);
     await this.advance(1000);
   }
 

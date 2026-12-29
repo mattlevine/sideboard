@@ -19,11 +19,11 @@ Canonical instructions for agents working **on this repository** (not for Sidebo
 | [cloud-automations-responder-setup.md](cloud-automations-responder-setup.md) | Cloud automations: how the person sets up and approves the responder on the Mac, and how its config and keys reach the host. Off |
 | [cloud-automations-responder.md](cloud-automations-responder.md) | Cloud automations: the model call that judges a run’s output, what the host guarantees about it, its bounds, when it is made and stopped, and when the same output is judged again. Off |
 | [cloud-automations-keys.md](cloud-automations-keys.md) | Cloud automations: the machine holds placeholders, what the host lets through to each vendor, what counts as refused, and the calls for code that runs one. Off |
-| [cloud-automations-alerts.md](cloud-automations-alerts.md) | Cloud automations: alerts, run history, a watch that stopped, a host that is gone, what a phone may do, and delivery to the chat. Not turned on |
+| [cloud-automations-alerts.md](cloud-automations-alerts.md) | Cloud automations: alerts, run history, a watch that stopped, a host that is gone, what a phone may do, and delivery to the Mac |
 | [cloud-push.md](cloud-push.md) | Phone pushes from the cloud host: what is sent, how a phone is bound to the host, delivery, hold, old and new versions |
 | [cloud-automations-claims.md](cloud-automations-claims.md) | Cloud automations: whether the Mac or the cloud fires each occurrence, claims, takeover times, the run limit, and what happens when the two cannot talk |
 | [cloud-security-review.md](cloud-security-review.md) | Local S5 cloud review, accepted risks, Docker evidence, scans and remaining live checks |
-| [cloud-automations-sandbox.md](cloud-automations-sandbox.md) | Command automations in the person’s cloud (off until the host lists the feature): one Sprite per automation, a firing, its own monthly budget |
+| [cloud-automations-sandbox.md](cloud-automations-sandbox.md) | Command automations in the person’s cloud (on for a host that lists the feature): one Sprite per automation, a firing, its own monthly budget |
 | [cloud-automations-state.md](cloud-automations-state.md) | Cloud automations: state files going to the cloud and back to the Mac, when the cloud’s set is written, and what may be a state file |
 | [slack-marketplace.md](slack-marketplace.md) | Slack collaboration scopes and Marketplace checklist. The remote is still the phone |
 

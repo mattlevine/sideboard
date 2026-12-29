@@ -28,7 +28,7 @@ describe('F17: old approvals, lost records and stops', { timeout: 60_000 }, () =
 
   async function setup() {
     stack = await startCloudStack();
-    await stack.startHost({ automations: true });
+    await stack.startHost();
     await until(() => stack.host.relayMerged, 5000, 'host merged');
     const { mac } = await approveAsOwner(stack);
     const env = automationMac(() => mac);

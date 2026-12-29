@@ -1,6 +1,6 @@
 # Cloud automations: state
 
-A [command automation](safety.md#command-automations-only-the-person-says-what-runs) remembers what it has seen in its state files. With cloud runs, whichever side runs next must start from what the other saw, or the same things are reported twice. **No host runs automations yet**, so none of this happens for anyone.
+A [command automation](safety.md#command-automations-only-the-person-says-what-runs) remembers what it has seen in its state files. With cloud runs, whichever side runs next must start from what the other saw, or the same things are reported twice. None of this happens without a host that [lists automations](cloud-automations-run.md#one-switch).
 
 The state files move together, as one set of at most 5 MB. Sideboard cannot read their meaning, so it replaces the whole set and combines nothing.
 

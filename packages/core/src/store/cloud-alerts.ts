@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import type { CloudAlertRow, CloudRunRow } from '../cloud/automation/alert-wire.js';
+import type { CloudAlertRow, CloudAutomationState, CloudRunRow } from '../cloud/automation/alert-wire.js';
 import { appDataDir } from './paths.js';
 import { writePrivateFile } from './private-file.js';
 import type { ScheduleRunRecord } from './schedules.js';
@@ -17,13 +17,15 @@ export interface CloudAlertsFile {
   /** `<id>@<raised>`, `<id>:report` or `<id>:actions:<hash>`: in Needs you, whatever the host has heard. */
   delivered: string[];
   runs: CloudRunRow[];
+  /** How each automation was doing at the last look. */
+  states: CloudAutomationState[];
   notices: CloudAlertNotice[];
   /** `<id>@<raised>` already announced by a Mac notification. */
   announced: string[];
 }
 
 const KEPT = 2000;
-const empty = (): CloudAlertsFile => ({ delivered: [], runs: [], notices: [], announced: [] });
+const empty = (): CloudAlertsFile => ({ delivered: [], runs: [], states: [], notices: [], announced: [] });
 
 export function cloudAlertsPath(): string {
   return join(appDataDir(), 'cloud-alerts.json');

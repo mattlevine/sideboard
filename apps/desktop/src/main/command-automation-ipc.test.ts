@@ -43,6 +43,14 @@ vi.mock('electron', () => ({
 }));
 vi.mock('./cg-events', () => ({ postComputerUseEvent: vi.fn() }));
 
+/** Set to have the next run refused before it starts, as one held for the cloud is. */
+const held = vi.hoisted(() => ({ why: null as Error | null }));
+vi.mock('@sideboard-ai/core', async (original) => {
+  const core = await original<typeof import('@sideboard-ai/core')>();
+  const fire: typeof core.fireCommandAutomation = (id, opts) => (held.why ? Promise.reject(held.why) : core.fireCommandAutomation(id, opts));
+  return { ...core, fireCommandAutomation: fire };
+});
+
 const call = (name: string, ...args: unknown[]) => electron.handlers.get(name)!({}, ...args) as Promise<unknown>;
 const answer = (response: number) => electron.showMessageBox.mockResolvedValueOnce({ response });
 const asked = () => electron.showMessageBox.mock.calls.at(-1)![0] as Asked;
@@ -221,6 +229,22 @@ describe('the seal key', () => {
     answer(1);
     await expect(call('saveCommandAutomation', draft())).rejects.toThrow('Keychain');
     expect(existsSync(commandAutomationsPath())).toBe(false);
+  });
+});
+
+describe('Run now', () => {
+  beforeEach(() => {
+    // Past the previous test's computer-use click.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 360_000 });
+  });
+  afterEach(() => {
+    held.why = null;
+  });
+
+  it('answers with why when the run did not start', async () => {
+    const { id } = await save();
+    held.why = new Error('Not run. This Mac cannot reach your cloud.');
+    await expect(call('runCommandAutomation', id)).rejects.toThrow('This Mac cannot reach your cloud');
   });
 });
 

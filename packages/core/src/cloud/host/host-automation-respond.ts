@@ -19,6 +19,7 @@ import { NOTIFICATION_BYTES } from '../automation/sandbox.js';
 import type { AutomationRunResult } from '../automation/types.js';
 import type { CloudHost } from './cloud-host.js';
 import { addReport, alertsOf, responderHooks } from './host-automation-alerts.js';
+import { noteModelKey } from './host-automation-status.js';
 import { automationStore } from './host-automation-store.js';
 import { hashName } from './host-mirror-store.js';
 import { asNow, capName, earlierAccount, noResponsePush, noResponseReport, type NoResponseWhy } from './host-automation-unanswered.js';
@@ -339,6 +340,7 @@ async function respond(host: CloudHost, job: Job, abort: AbortController): Promi
   }
   if (!responder) return false;
 
+  const approvedAt = responderSetups(host.store)[id]?.at ?? 0;
   const api = model ?? anthropicResponderModel(setup.apiKey);
   const timer = setInterval(go, LOOK_MS);
   timer.unref?.();
@@ -354,6 +356,9 @@ async function respond(host: CloudHost, job: Job, abort: AbortController): Promi
       now: host.now,
     });
     if (host.locked || host.store.stopped) return false;
+    // Said on the Mac beside the responder: it is not on while its model key does not work.
+    if (outcome.kind === 'report' && !outcome.repeat) noteModelKey(host, id, null);
+    else if (outcome.kind === 'no-response' && outcome.reason === 'key') noteModelKey(host, id, approvedAt);
     if (outcome.kind === 'quiet') {
       finish(host, job);
       return true;

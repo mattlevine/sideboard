@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -62,8 +62,6 @@ describe('F17: one firing, end to end', { timeout: 120_000 }, () => {
     const clock = { skew: 0 };
     const ended: AutomationRunEnded[] = [];
     await stack.startHost({ now: () => Date.now() + clock.skew, lead: { leadTickMs: 50, onRunEnded: (end) => void ended.push(end) } });
-    // The one switch, which a later change turns on.
-    Object.assign(stack.host.opts, { lists: ['automations'] });
     await until(() => stack.host.relayMerged, 5000, 'merged');
 
     const cloud = await startSpriteCloud(stack, { temp, vendors: vendors.upstream });
@@ -78,7 +76,7 @@ describe('F17: one firing, end to end', { timeout: 120_000 }, () => {
     onMac.tap(mac);
     await onMac.automations.pass();
     await onMac.approve();
-    expect(onMac.automations.view(onMac.id)).toMatchObject({ state: 'ready' });
+    expect(onMac.automations.view(onMac.id)).toMatchObject({ state: 'untried', status: 'Sent. Not yet run in your cloud.' });
 
     const beat = macAutomations(() => mac, () => onMac.cloudDir);
     closers.push(() => setScheduleGate(null));
@@ -119,5 +117,27 @@ describe('F17: one firing, end to end', { timeout: 120_000 }, () => {
     expect(runs).toMatchObject([{ automationId: onMac.id, ok: true, quiet: false, error: null }]);
     expect(alerts.filter((a) => a.kind === 'alert').map((a) => a.id)).toEqual([runs[0]!.alertId]);
     expect(stack.relayLog.join('\n')).not.toContain(onMac.token);
+
+    // The Mac hears of the run, and only now does Cloud runs say it works.
+    const look = async () => {
+      onMac.clock.skew += 20_000;
+      await onMac.automations.alerts.pass();
+      return onMac.automations.view(onMac.id);
+    };
+    expect(await look()).toMatchObject({ state: 'ready', status: expect.stringContaining('Its last cloud run worked') });
+
+    // An edit that cannot run: the cloud keeps the version before, and says so here.
+    const before = automationStore(stack.host).rows()[0]!.version;
+    // The stand-in machine shares the Mac's folder and leaves its own copy there, read only.
+    rmSync(join(onMac.folder, 'check.py'), { force: true });
+    writeFileSync(join(onMac.folder, 'check.py'), 'raise SystemExit(3)\n');
+    await onMac.automations.pass();
+    onMac.clock.skew += 11_000;
+    await onMac.automations.pass();
+    await until(() => automationStore(stack.host).rows()[0]!.version !== before, 10_000, 'the edit arriving');
+    expect(await look()).toMatchObject({ state: 'untried', status: 'Sent. These files have not run in your cloud yet.' });
+    clock.skew += 6 * 60_000;
+    await until(() => ended.length > 1, 60_000, 'the next run ending');
+    expect(await look()).toMatchObject({ state: 'failed', status: 'Last version failed its test run in your cloud, so your cloud still runs the version before.' });
   });
 });

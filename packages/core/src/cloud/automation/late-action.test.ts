@@ -33,7 +33,6 @@ describe('F17: an action with no report after it', { timeout: 60_000 }, () => {
   it('reaches Needs you, and each change to it once', async () => {
     stack = await startCloudStack();
     await stack.startHost({
-      automations: true,
       pushTimes: { tickMs: 10, retryMs: 100 },
       lead: { leadTickMs: 20, automations: { store: { list: () => [] }, run: async () => finding, alertTimes: { checkMs: 0 } } },
     });
@@ -49,7 +48,7 @@ describe('F17: an action with no report after it', { timeout: 60_000 }, () => {
     /** What waits in Needs you once the Mac has looked, oldest first. */
     const look = async () => {
       await env.automations.alerts.delivered(env.id);
-      return listCommandReports(env.id).map((r) => r.text).reverse();
+      return listCommandReports(env.id).map((r) => `${r.reason}\n${r.text}`).reverse();
     };
     expect(await look()).toHaveLength(1);
 
@@ -58,6 +57,7 @@ describe('F17: an action with no report after it', { timeout: 60_000 }, () => {
     const added = await look();
     expect(added).toHaveLength(2);
     expect(added[1]).toContain('block stand-in-address: done');
+    expect(added[1]).toContain('To undo, open Needs you on your phone.');
     // Only what is new: the output was shown already.
     expect(added[1]).not.toContain('FOUND something');
     expect(await look()).toHaveLength(2);
@@ -68,5 +68,11 @@ describe('F17: an action with no report after it', { timeout: 60_000 }, () => {
     const undone = await look();
     expect(undone).toHaveLength(3);
     expect(undone[2]).toContain('block stand-in-address: undone');
+    expect(undone[2]).not.toContain('on your phone');
+
+    // One waiting says where to answer it: this Mac has no Approve.
+    alertsOf(stack.host).record(id, { ...record, id: 'late-2', state: 'asking', canUndo: false });
+    await look();
+    expect((await look())[3]).toContain('There is no Approve on this Mac.');
   });
 });

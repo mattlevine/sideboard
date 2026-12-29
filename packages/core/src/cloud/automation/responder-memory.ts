@@ -42,6 +42,8 @@ export interface ResponderMemory {
   remember(hash: string, judged: JudgedOutput, retry?: Remembered['retry']): Promise<void>;
   /** Counts one model call against the day `at` falls on (UTC); false when `max` are used. */
   takeCall(max: number, at: number): Promise<boolean>;
+  /** Gives back a call taken at `at` that never reached a model: the API refused the key. */
+  returnCall(at: number): Promise<void>;
 }
 
 /** Plain JSON. It holds findings, so the host stores it as it stores alerts. */
@@ -90,6 +92,11 @@ export function createResponderMemory(
       // Stored before the call, so a restart cannot hand the day's calls out again.
       await save(structuredClone(state));
       return true;
+    },
+    async returnCall(at) {
+      if (state.day !== new Date(at).toISOString().slice(0, 10) || state.calls === 0) return;
+      state.calls -= 1;
+      await save(structuredClone(state));
     },
   };
 }

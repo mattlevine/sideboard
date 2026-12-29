@@ -44,6 +44,12 @@ const UNREACHED_AGAIN_MS = 24 * 3_600_000;
 const PER_ALERT_BYTES = 48 * 1024;
 const SHOWN_ONLY = 'From your cloud. It was not sent to a chat.';
 
+/** Where the person answers an action: only the phone has Approve and Undo. */
+function onPhone(actions: CloudAlert['actions']): string | null {
+  if (actions.some((a) => a.state === 'asking')) return 'To approve what is waiting, open Needs you on your phone. There is no Approve on this Mac.';
+  return actions.some((a) => a.state === 'done' && a.canUndo) ? 'To undo, open Needs you on your phone.' : null;
+}
+
 /** One alert as the person reads it. Everything a run or a model wrote is fenced. */
 function block(alert: CloudAlert, reportOnly: boolean): string {
   const parts = [`${new Date(alert.at).toLocaleString()}, in your cloud:`];
@@ -88,13 +94,21 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   /** As with the sync (mac-sync.ts): a Mac that set the host up, and the one copy of Sideboard that approved. */
   const manages = () => cloudHostApproved(deps.dir()) && readMacCloudState(deps.dir()).automationsHome === appDataDir();
   const approved = () => readCloudRuns().rows.some((r) => r.approval && !r.removed);
+  /** One this Mac asks about before it fires, and holds with no answer. */
+  const waitsHere = () => readCloudRuns().rows.some((r) => r.hostGrant && !r.removed && !r.hostGrant.safeToRunTwice);
 
   function unreached(): void {
-    if (!manages() || !approved()) return;
+    // Locked or removed, the host is forgotten here (mac-sync.ts `hostGone`): there is no cloud to reach.
+    if (!manages() || !approved() || !readCloudRuns().supportedHost) return;
     reached ??= now();
     if (now() - reached < UNREACHED_MS || now() - toldUnreached < UNREACHED_AGAIN_MS) return;
     toldUnreached = now();
-    notifications.push({ title: 'This Mac cannot reach your cloud', body: 'Automations may not run while this Mac is off.' });
+    notifications.push({
+      title: 'This Mac cannot reach your cloud',
+      body: waitsHere()
+        ? 'Automations that also run in your cloud may be waiting on this Mac too, unless ticked safe to run twice.'
+        : 'Automations may not run while this Mac is off.',
+    });
     deps.changed?.();
   }
 
@@ -152,7 +166,8 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
         saveCommandReport(automationId, {
           at: new Date(alert.at).toISOString(),
           sentTo: null,
-          reason: SHOWN_ONLY,
+          // Above the text, which is shown in a box that scrolls.
+          reason: [SHOWN_ONLY, onPhone(alert.actions)].filter(Boolean).join(' '),
           // Only the actions are new: the report has been shown.
           text: alertReport(automation.name, parts.text || parts.report ? alert : { ...alert, report: null }, !parts.text),
           cloud: true,
@@ -246,6 +261,7 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
     file.notices = await notices(client, list.alerts, file);
     const runsChanged = JSON.stringify(file.runs) !== JSON.stringify(list.runs);
     file.runs = list.runs;
+    file.states = list.states ?? [];
     if (JSON.stringify(file) !== before) {
       writeCloudAlerts(file);
       if (runsChanged) noteCommandReportsChanged();

@@ -281,6 +281,7 @@ export function registerCloudCommand(program: Command, io: CloudCliIo = defaultC
         if (s.code) io.out(`Code ${s.code}${s.keyMatches === false ? ' (does NOT match the key this Mac pinned)' : ''}`);
         if (s.relay) io.out(`Relay: ${s.relay.online ? 'online' : 'offline'}, ${s.relay.ownerBound ? 'approved' : 'waiting for approval'}`);
         io.out(`Owner secret: ${s.ownerSecret}`);
+        io.out(s.automations.setUp ? 'Cloud automations: set up.' : `Cloud automations: not available. ${s.automations.why}`);
         for (const p of s.problems) io.out(`Problem: ${p}`);
         if (s.problems.length > 0) process.exitCode = 2;
       })(),

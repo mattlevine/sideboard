@@ -49,6 +49,22 @@ export interface CloudRunRow {
   alertId: string | null;
 }
 
+/** How one approved automation is doing in the cloud, for the Mac's status lines. */
+export interface CloudAutomationState {
+  automationId: string;
+  /** The approval and the version of the files this is about. */
+  grantHash: string;
+  version: string | null;
+  /** That version's test run under this approval. */
+  test: 'passed' | 'failed' | 'none';
+  /** A version that passed before runs in its place. */
+  earlier: boolean;
+  /** The newest cloud run under this approval. */
+  last: { at: number; ok: boolean; error: string | null } | null;
+  /** The responder approval (when it was made) whose model key was refused. */
+  keyRefused?: number;
+}
+
 export interface CloudAlertList {
   alerts: CloudAlertRow[];
   runs: CloudRunRow[];
@@ -56,6 +72,7 @@ export interface CloudAlertList {
   paused: string[];
   /** Automations that run here now, so a phone can offer Pause. */
   running: string[];
+  states?: CloudAutomationState[];
 }
 
 /**
