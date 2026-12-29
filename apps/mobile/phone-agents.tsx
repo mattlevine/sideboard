@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react';
+import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
 import { Pressable, SafeAreaView, ScrollView, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -20,6 +20,7 @@ import { TagChip } from './phone-tag-chip';
 import { PhoneReviewPrRow, type PhoneReviewPr } from './phone-prompts';
 import type { PhoneDoneWhenChoice } from './phone-done-when';
 import { usePhoneCloudAskCount } from './phone-cloud-asks-view';
+import { onCloudPushOpened } from './phone-cloud-alerts';
 import { chatUnderWorktreeLabel } from './phone-display';
 import { MAC_ON_TEXT, NEEDS_MAC_TEXT } from './phone-create-away';
 import type { PhoneNewChat } from './phone-cloud-new';
@@ -164,6 +165,8 @@ export function PhoneAgentsScreen({
   const cloudOrchestration = filterPhoneOrchestration(cloud?.orchestration ?? [], query);
   const startingOrchestration = cloud?.starting ?? [];
   const cloudAskCount = usePhoneCloudAskCount();
+  const list = useRef<ScrollView>(null);
+  useEffect(() => onCloudPushOpened(() => list.current?.scrollTo({ y: 0 })), []);
   const tagsOn = filterOpen || tagFilters.length > 0;
   const shownChats = (offline ? [] : needsYou).filter((chat) =>
     matchesQuery(`${chat.title} ${chat.blockedReason ?? ''} ${chat.preview ?? ''}`, query),
@@ -197,7 +200,7 @@ export function PhoneAgentsScreen({
           <Text style={styles.link}>Desktops</Text>
         </Pressable>
       </View>
-      <ScrollView style={styles.transcript} contentContainerStyle={styles.listPad} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={list} style={styles.transcript} contentContainerStyle={styles.listPad} keyboardShouldPersistTaps="handled">
         <View style={styles.sectionRow}>
           <Text style={styles.sectionLabel}>Needs you</Text>
         </View>

@@ -20,6 +20,9 @@ import type { CloudHarnessId } from '../harnesses.js';
  * | `*    /mcp/<server>/…`      | machine token; MCP bearer (broker) | the MCP broker (S3: `host.mcp.handle`)      |
  * | `*    /inject/<host>/…`     | machine token + launch bearer      | secret injection (S4 mounts it)             |
  *
+ * For GitHub's and the vendor hosts the credential is a placeholder instead,
+ * checked by the proxy mounted for them (github/proxy.ts, host/automation-inject.ts).
+ *
  * There is no git, file or blob endpoint: a workspace has nowhere on the cloud
  * host to put data, and nothing of another workspace's to read (T9).
  *
@@ -108,6 +111,13 @@ export function isGithubHost(name: string): boolean {
   const n = hostName(name);
   return GITHUB_DOMAINS.some((d) => n === d || n.endsWith(`.${d}`));
 }
+/**
+ * The vendor hosts an automation machine's egress proxy ends TLS for, so the
+ * host can put the real key in (docs/system/cloud-automations-keys.md). Exact
+ * names; every other public name goes straight out.
+ */
+export const VENDOR_HOSTS = ['api.supabase.com', 'api.vercel.com'] as const;
+export const isVendorHost = (name: string): boolean => (VENDOR_HOSTS as readonly string[]).includes(hostName(name));
 /** What a workspace holds instead of a GitHub token: good for one launch, at the host's proxy only. */
 export const PLACEHOLDER_PREFIX = 'sbx_secret_';
 
@@ -151,6 +161,9 @@ export const WORKSPACE_PATHS = {
   lease: '/run/sideboard/lease/lease.json',
   /** Written by uid `egress` at each start: the proxy's CA bundle and a git config. Nothing secret. */
   github: '/run/sideboard/github',
+  /** An automation machine's CA bundle and extra certificate, in the same directory of uid `egress`. */
+  vendorCaBundle: '/run/sideboard/github/vendor-ca-bundle.pem',
+  vendorCaExtra: '/run/sideboard/github/vendor-extra-ca.pem',
   /** The volume. The taint marker is in a root-owned directory the agent cannot change (§7). */
   work: '/work',
   taint: '/work/.sideboard/taint',
@@ -178,6 +191,12 @@ export type WorkspaceBoot = {
   autonomy?: Autonomy;
   /** F11: it takes over from the Mac: the host sends the files and chats before anything runs. */
   handoff?: boolean;
+  /**
+   * An automation machine: the egress proxy carries {@link VENDOR_HOSTS} to the
+   * host, and GitHub is not reached at all. An image that does not know this
+   * sends a placeholder straight to the vendor, which refuses it.
+   */
+  automation?: true;
 };
 
 // ── Control channel (WebSocket on /v1/control) ──────────────────────────────

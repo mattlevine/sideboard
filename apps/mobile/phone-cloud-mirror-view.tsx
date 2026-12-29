@@ -10,9 +10,10 @@ import { CloudAskCard, QuestionPicker } from './phone-cloud-ask-card';
 import { CloudDocSheet } from './phone-cloud-doc';
 import { ANSWER_WAITING } from './phone-cloud-asks';
 import { PhoneCloudUnsent } from './phone-cloud-unsent-view';
+import { onCloudPushOpened } from './phone-cloud-alerts';
 import { answerCloudChat, dismissCloudSend, readCloudChatExtras, readCloudChatPage, refreshPhoneCloud, savedCloudChat, sendToCloudChat, stopCloudChat } from './phone-cloud';
 import type { PhoneChatExtras, PhoneChatPage, PhoneSent } from './phone-cloud-actions';
-import { phoneAnswerWaiting, phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk, type PhoneMacAsk } from './phone-cloud-chat';
+import { phoneAnswerWaiting, phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, typedInSheet, type PhoneChatRef, type PhoneCloudAsk, type PhoneMacAsk } from './phone-cloud-chat';
 import { withNewestPage, withOlderPage, type ShownChat } from './phone-cloud-mirror';
 import { phonePlan } from './phone-one-list';
 import { phoneAsOf } from './phone-cloud-view';
@@ -33,7 +34,9 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
   const [extras, setExtras] = useState<PhoneChatExtras>({ queue: [], state: { ops: [], opsDone: [] }, sends: [] });
   const [saved, setSaved] = useState(false);
   const [note, setNote] = useState('Loading…');
-  const [draft, setDraft] = useState('');
+  const [typed] = useState(() => typedInSheet(chat.chatId));
+  const [draft, setDraft] = useState(typed.kept);
+  useEffect(() => typed.opened(), [typed]);
   const [busy, setBusy] = useState(false);
   const [sendNote, setSendNote] = useState('');
   const [planPick, setPlanPick] = useState<boolean | null>(null);
@@ -161,18 +164,37 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
       void read();
     }
   };
-  const answerCloud = (ask: PhoneCloudAsk, answer: string | TurnAnswer, done?: () => void) =>
-    chat.kind === 'cloud' &&
-    void act(() => answerCloudChat(relayUrl, sessionTokens, chat.workspaceId, chat.chatId, ask.askId, answer), done, (result) =>
+  const answerCloud = async (ask: PhoneCloudAsk, answer: string | TurnAnswer, done?: () => void) => {
+    if (chat.kind !== 'cloud') return;
+    await act(() => answerCloudChat(relayUrl, sessionTokens, chat.workspaceId, chat.chatId, ask.askId, answer), done, (result) =>
       // An answer has no bubble of its own: a queued one is said here, or the tap looks dead.
       result.view === 'queued' ? 'Not sent yet. It goes when the workspace is reachable.' : notSent(result),
     );
+  };
   const send = () => {
     const text = draft.trim();
     if (!text || held || plan.held) return;
-    if (typedAsk) return void answerCloud(typedAsk, text, () => setDraft(''));
-    void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, undefined, planPick ?? undefined), () => setDraft(''));
+    void typed.send(text, async () => {
+      let sent = false;
+      const done = () => {
+        sent = true;
+        setDraft('');
+      };
+      if (typedAsk) await answerCloud(typedAsk, text, done);
+      else await act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, undefined, planPick ?? undefined), done);
+      return sent;
+    });
   };
+
+  // A tapped cloud push is about Needs you, which this sheet covers: close it, keeping what was typed for next time.
+  useEffect(
+    () =>
+      onCloudPushOpened(() => {
+        typed.closedByPush(draft);
+        onClose();
+      }),
+    [typed, draft, onClose],
+  );
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
