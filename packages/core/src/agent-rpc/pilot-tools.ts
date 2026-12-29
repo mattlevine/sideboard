@@ -1,7 +1,9 @@
 import { COMPUTER_USE_ACTIONS, COMPUTER_USE_DESCRIPTION, COMPUTER_USE_FIELDS } from '../computer-use/computer-use.js';
 import { EVIDENCE_SIDES } from '../computer-use/evidence.js';
+import { listRunningDetachedJobs } from '../mcp/wait-for-job.js';
 import { AgentRpcClient } from './client.js';
 import {
+  alreadyWaitingJobResult,
   holdElapsedJobResult,
   holdElapsedTurnResult,
   LATE,
@@ -192,6 +194,8 @@ export function createPilotRpcExecutors(
   const holdGuardMs = opts.holdGuardMs ?? AGENT_RPC_HOLD_CLIENT_GUARD_MS;
   const callGuardMs = opts.callGuardMs ?? AGENT_RPC_CALL_GUARD_MS;
   const lateDeltas = new LateJobDeltas();
+  /** Jobs a `wait_for_job` call of this turn is holding on now. */
+  const holding = new Set<string>();
 
   /** A held wait: bounded by the hold guard, and still running when late. */
   type Held = {
@@ -235,11 +239,19 @@ export function createPilotRpcExecutors(
         ...(threadId && !args.threadId ? { threadId } : {}),
       }),
     wait_for_job: async (args, context) => {
+      const id = trimmed(args.id);
+      // A batch of waits on one job overlaps (`claude-sdk-tools.ts` marks the
+      // tool read-only so Claude runs them at once): only the first holds.
+      // A finished job goes through, so it is never reported as running.
+      const first = !holding.has(id);
+      if (!first && listRunningDetachedJobs(opts.cwd).includes(id)) {
+        return jsonToolResult(alreadyWaitingJobResult(id));
+      }
+      if (first) holding.add(id);
       const prev = waitToolCallId;
       waitToolCallId =
         typeof context?.toolCallId === 'string' ? context.toolCallId : undefined;
       try {
-        const id = trimmed(args.id);
         // The calling chat: an orchestrator's wait takes its children's news (`wait-inbox.ts`).
         return await callJob('job.wait', { ...args, ...(threadId ? { threadId } : {}) }, {
           onLate: (pending) => {
@@ -250,6 +262,7 @@ export function createPilotRpcExecutors(
         });
       } finally {
         waitToolCallId = prev;
+        if (first) holding.delete(id);
       }
     },
     stop_job: (args) => callJob('job.stop', args),

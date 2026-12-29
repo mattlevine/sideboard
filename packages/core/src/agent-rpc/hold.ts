@@ -129,6 +129,23 @@ export function holdElapsedJobResult(id: string): WaitForJobResult {
   };
 }
 
+/**
+ * A second `wait_for_job` on a job while the first still holds (one batch of
+ * calls). It returns at once and reads no log lines: the holding call has them.
+ */
+export function alreadyWaitingJobResult(id: string): WaitForJobResult {
+  return {
+    stillRunning: true,
+    ok: false,
+    failed: false,
+    status: 'running',
+    id,
+    delta: '',
+    progress: 'Another wait_for_job call is already waiting on this job.',
+    hint: 'Wait once: that other call returns the result and new output. Do not batch wait_for_job; call it again only if that call returns stillRunning.',
+  };
+}
+
 export function holdElapsedTurnResult(ref: string): WaitForTurnToolResult {
   return {
     id: ref,
