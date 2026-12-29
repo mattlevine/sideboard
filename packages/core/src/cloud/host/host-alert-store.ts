@@ -44,7 +44,8 @@ export type Watch = {
 };
 
 /** `loud`: how much the run had to say. 0 no result, 1 quiet, 2 not quiet. */
-export type RunRecord = CloudRunRow & { loud: number };
+/** `approved`: the approval it ran under. */
+export type RunRecord = CloudRunRow & { loud: number; approved?: string };
 
 export type AlertIndex = {
   alerts: AlertRecord[];

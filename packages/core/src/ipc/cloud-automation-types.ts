@@ -10,9 +10,13 @@ export type { CloudKeyWarning, CloudRunsDraft } from '../cloud/automation/mac-gr
 
 export interface CloudRunsView {
   id: string;
-  /** `off`: not set up. `ready`: the cloud holds what the Mac has. */
-  state: 'off' | 'ready' | 'waiting' | 'behind' | 'paused' | 'not-ready';
-  /** "Ready", or why not. */
+  /**
+   * `off`: not set up. `ready`: its last cloud run worked. `untried`: the cloud holds what the Mac has and has not
+   * run it. `failed`: the last run, or the last version's test, did not work. `unreached`: this Mac cannot reach
+   * the cloud.
+   */
+  state: 'off' | 'ready' | 'untried' | 'failed' | 'waiting' | 'behind' | 'paused' | 'not-ready' | 'unreached';
+  /** How it stands, in words. */
   status: string;
   /** Changes to the automation the cloud does not have until approved again. */
   changes: string[];

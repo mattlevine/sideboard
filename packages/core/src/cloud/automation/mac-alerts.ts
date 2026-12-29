@@ -94,13 +94,21 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   /** As with the sync (mac-sync.ts): a Mac that set the host up, and the one copy of Sideboard that approved. */
   const manages = () => cloudHostApproved(deps.dir()) && readMacCloudState(deps.dir()).automationsHome === appDataDir();
   const approved = () => readCloudRuns().rows.some((r) => r.approval && !r.removed);
+  /** One this Mac asks about before it fires, and holds with no answer. */
+  const waitsHere = () => readCloudRuns().rows.some((r) => r.hostGrant && !r.removed && !r.hostGrant.safeToRunTwice);
 
   function unreached(): void {
-    if (!manages() || !approved()) return;
+    // Locked or removed, the host is forgotten here (mac-sync.ts `hostGone`): there is no cloud to reach.
+    if (!manages() || !approved() || !readCloudRuns().supportedHost) return;
     reached ??= now();
     if (now() - reached < UNREACHED_MS || now() - toldUnreached < UNREACHED_AGAIN_MS) return;
     toldUnreached = now();
-    notifications.push({ title: 'This Mac cannot reach your cloud', body: 'Automations may not run while this Mac is off.' });
+    notifications.push({
+      title: 'This Mac cannot reach your cloud',
+      body: waitsHere()
+        ? 'Automations that also run in your cloud may be waiting on this Mac too, unless ticked safe to run twice.'
+        : 'Automations may not run while this Mac is off.',
+    });
     deps.changed?.();
   }
 
@@ -253,6 +261,7 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
     file.notices = await notices(client, list.alerts, file);
     const runsChanged = JSON.stringify(file.runs) !== JSON.stringify(list.runs);
     file.runs = list.runs;
+    file.states = list.states ?? [];
     if (JSON.stringify(file) !== before) {
       writeCloudAlerts(file);
       if (runsChanged) noteCommandReportsChanged();

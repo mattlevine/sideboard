@@ -173,6 +173,27 @@ describe('F17: the responder behind the run path', { timeout: 60_000 }, () => {
     expect(alert.report!.summary).toContain(said);
   });
 
+  it('is not said to be on, on the Mac, after its model key was refused, until the model answers', async () => {
+    const { env, fake, pushed, ran, asked, alerts } = await setup();
+    const look = async () => {
+      env.clock.skew += 20_000;
+      await env.automations.alerts.pass();
+      return env.automations.responderView(env.id);
+    };
+    expect(await look()).toMatchObject({ state: 'ready' });
+    ran('run-1', `FOUND ${ADDRESS}`);
+    await asked(1);
+    fake.calls[0]!.answer(new Anthropic.AuthenticationError(401, undefined, 'no', new Headers()));
+    await until(() => pushed.length === 2, 5000, 'unanswered');
+    expect(await look()).toMatchObject({ state: 'not-ready', status: expect.stringContaining('The model key was refused') });
+
+    ran('run-2', 'FOUND another');
+    await asked(2);
+    fake.calls[1]!.answer(done());
+    await until(() => alerts()[0]!.hasReport, 5000, 'the report');
+    expect(await look()).toMatchObject({ state: 'ready', status: 'On. It acts within its limits.' });
+  });
+
   it('pushes a used-up cap once, and says it on each alert', async () => {
     const { phone, fake, pushed, ran, rows, alerts, asked } = await setup(1);
     ran('run-1', 'FOUND one');

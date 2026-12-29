@@ -33,7 +33,7 @@ The budget refusal is recognised by the words of `reason`: a run's end has no co
 
 A dead host cannot push, so the relay does. A serving host with a watched automation tells the relay to expect it again within 15 minutes, each minute (`cloud_deadline`, to a relay that says `cloud-alerts`). Past that the relay pushes "Your cloud missed an automation check", then daily, at most 14 times. Deadlines are in the relay database, so a redeploy loses none; after a start an overdue one waits 5 minutes for its host. A held host says nothing about deadlines, so a held host is also reported this way, beside its own `waiting` push.
 
-The Mac does not send deadlines. A Mac that is on and has not reached its cloud for 15 minutes shows its own notification, then daily. A wake starts those 15 minutes again.
+The Mac does not send deadlines. A Mac that is on and has not reached its cloud for 15 minutes shows its own notification, then daily. A wake starts those 15 minutes again. It says when automations may be [held on this Mac too](cloud-automations-claims.md), and nothing once the host is locked or removed.
 
 ## What a device may do
 

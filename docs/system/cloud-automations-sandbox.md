@@ -139,5 +139,6 @@ Sprites and their template, deleted ones included.
 
 - The command's folder must be in the home folder.
 - The time zone is UTC unless the automation's variables set `TZ`.
+- There are no pip or npm packages: Python's and Node's standard libraries, and the Vercel CLI.
 - Paths are case-sensitive.
 - A program that is missing exits 127 rather than "did not start".

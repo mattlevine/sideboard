@@ -36,6 +36,8 @@ that is not ready for the cloud fires as it always has: no message, no wait.
   - No answer (a host in hold counts as none): an automation ticked "safe to
     run twice" fires. Any other fires only if the Mac *knows* the cloud never
     took over, and otherwise is held and asked for again every 30 seconds.
+  - Held is said: **Run now** answers that it did not run and why, and Cloud
+    runs reads **Waiting on this Mac too** until the cloud answers.
 - **Knows** means all of: the last answer said the Mac leads; the Mac has not
   slept, quit or restarted since; the relay reported the host gone within five
   minutes of that answer; and the occurrence was not already overdue enough

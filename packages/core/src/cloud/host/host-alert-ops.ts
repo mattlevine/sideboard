@@ -19,6 +19,7 @@ import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { alertsOf } from './host-automation-alerts.js';
 import { responderSeams, stopResponding } from './host-automation-respond.js';
 import { automationsOf } from './host-automation-run.js';
+import { cloudStates } from './host-automation-status.js';
 import { automationStore } from './host-automation-store.js';
 import { hostListsOf } from './host-options.js';
 import { responderControls } from './host-responder.js';
@@ -36,9 +37,10 @@ function list(host: CloudHost): CloudAlertList {
   const owed = new Set([...findings.filter((a) => !a.delivered).slice(-LISTED), ...findings.filter((a) => a.hasReport && !a.reportDelivered).slice(-LISTED)]);
   return {
     alerts: index.alerts.filter((a, i) => i < LISTED || a.kind !== 'alert' || owed.has(a)).map((a) => store.row(a)),
-    runs: index.runs.slice(0, LISTED_RUNS).map(({ loud: _loud, ...run }) => run),
+    runs: index.runs.slice(0, LISTED_RUNS).map(({ loud: _loud, approved: _approved, ...run }) => run),
     paused: watched.filter((w) => w.phonePaused).map((w) => w.grant.id),
     running: watched.filter((w) => !w.paused && !w.phonePaused).map((w) => w.grant.id),
+    states: cloudStates(host, watched, index.runs),
   };
 }
 

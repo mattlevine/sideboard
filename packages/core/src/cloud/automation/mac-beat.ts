@@ -71,6 +71,8 @@ export class MacAutomationBeat implements ScheduleGate {
   /** By automation: the first message whose answer knows of its newest run. */
   private readonly startedAt = new Map<string, number>();
   private readonly held = new Map<string, number>();
+  /** Held because the cloud did not answer. Cleared by any answer. */
+  private readonly unanswered = new Set<string>();
   private readonly live = new Map<string, Live>();
   /** By automation: the run id asked for an occurrence and not yet refused or started. A retry is the same run. */
   private readonly asked = new Map<string, { due: number; run: string }>();
@@ -129,6 +131,10 @@ export class MacAutomationBeat implements ScheduleGate {
     return Number.isNaN(at) || held <= this.now().wall ? at : Math.max(at, held);
   }
 
+  waiting(id: string): boolean {
+    return this.unanswered.has(id) && this.gates(id);
+  }
+
   /** Before firing. Waits `claimWaitMs` at most, a fresh answer after a launch or a wake included. */
   async claim(id: string, { manual }: { manual: boolean }): Promise<GateAnswer> {
     // Run now is the person at this Mac: a sleep notice with no resume after it does not hold that back.
@@ -172,7 +178,9 @@ export class MacAutomationBeat implements ScheduleGate {
     const dueLocal = manual || !known ? this.now().wall : known.at;
     const fire = safe || (await this.knowsCloudDidNotTake(id, dueLocal));
     if (this.sleptSince(epoch)) return this.afterSleep(id);
-    return fire ? { run: this.begin({ run, id, due, manual }, began.wall, this.seq + 1) } : this.later(id, {});
+    if (fire) return { run: this.begin({ run, id, due, manual }, began.wall, this.seq + 1) };
+    this.unanswered.add(id);
+    return this.later(id, { waiting: true });
   }
 
   /** A gap between ticks was a sleep this process was not told of. */
@@ -214,6 +222,7 @@ export class MacAutomationBeat implements ScheduleGate {
   /** The record of a run this Mac starts, on disk and in the next beat before anything slow happens. */
   private begin(row: { run: string; id: string; due: number | null; manual: boolean }, claimedAt: number, seq: number): GateRun {
     this.ledger.start(row, this.now().wall);
+    this.unanswered.delete(row.id);
     if (this.asked.get(row.id)?.run === row.run) this.asked.delete(row.id);
     this.views.delete(row.id);
     this.held.delete(row.id);
@@ -295,6 +304,7 @@ export class MacAutomationBeat implements ScheduleGate {
 
   private take(reply: AutomationReply, seq: number, sent: number): void {
     this.answered = { wall: sent, holders: new Map(reply.automations.map((a) => [a.id, a.holder])) };
+    this.unanswered.clear();
     let moved = false;
     for (const { id } of this.grants()) {
       if (seq < (this.startedAt.get(id) ?? 0)) continue;
@@ -352,6 +362,7 @@ export class MacAutomationBeat implements ScheduleGate {
     this.ledger.setListed(false);
     this.views.clear();
     this.held.clear();
+    this.unanswered.clear();
     this.answered = null;
     if (listed) this.deps.changed();
   }

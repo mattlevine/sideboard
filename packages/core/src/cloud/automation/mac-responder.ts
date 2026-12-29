@@ -272,7 +272,7 @@ export function responderKeyWarnings(now: number): CloudKeyWarning[] {
 /** What the app shows of one automation's responder. No key values. */
 export function responderView(
   id: string,
-  at: { signer: string; host: string; hostRow: HostResponderRow | null; problem: string | undefined; now: number },
+  at: { signer: string; host: string; hostRow: HostResponderRow | null; problem: string | undefined; keyRefused?: number; now: number },
 ): CloudResponderView {
   const record = responderRecord(id);
   const setup = approvedSetup(record, at);
@@ -305,6 +305,9 @@ export function responderView(
     return { ...shown, state: 'waiting', status: 'Approved. Waiting to be sent to your cloud.' };
   }
   if (!at.hostRow.ready) return { ...shown, state: 'not-ready', status: `Not ready. Your cloud has no ${at.hostRow.missing.join(', ')}.` };
+  if (at.keyRefused === record!.approval!.at) {
+    return { ...shown, state: 'not-ready', status: 'Not working. The model key was refused the last time it was used. Type a new one and approve again.' };
+  }
   const mode = config.mode === 'act' ? 'It acts within its limits.' : 'Every action waits for your Approve.';
   return { ...shown, state: 'ready', status: `On. ${mode}` };
 }

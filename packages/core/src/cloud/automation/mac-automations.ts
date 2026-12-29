@@ -8,6 +8,7 @@ import type { CloudResponderView } from '../../ipc/cloud-responder-types.js';
 import { isCommandRunning } from '../../orchestrator/command-runner.js';
 import { macCloudAlerts } from './mac-alerts.js';
 import { cloudStateHooks, setCloudStateHooks, type CloudStateHooks } from '../../orchestrator/command-state.js';
+import { readCloudAlerts } from '../../store/cloud-alerts.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
 import { appDataDir } from '../../store/paths.js';
 import { cloudRunsRecord, putCloudRunsRecord, readCloudRuns } from '../../store/schedule-cloud.js';
@@ -28,6 +29,7 @@ import { responderRecord } from '../../store/schedule-responder.js';
 import { commitResponder, prepareResponder, responderKeyWarnings, responderView, stopResponder, turnOffQuestion, type PreparedResponder } from './mac-responder.js';
 import { MacResponderSync } from './mac-responder-sync.js';
 import { recordedCloudAutomations } from './mac-source.js';
+import { reachStatus, ranStatus } from './mac-status.js';
 import { MacAutomationSync, type MacSyncDeps } from './mac-sync.js';
 import { setCloudAutomationSource } from './mac-wiring.js';
 import type { ResponderDraft } from './responder-draft.js';
@@ -169,6 +171,13 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     if (!grant) {
       return { ...base, state: 'off', status: record?.removed ? 'Stopping cloud runs.' : 'Not set up. It runs only while this Mac is on.' };
     }
+    const client = deps.client();
+    const unreached = reachStatus(id, {
+      reachable: Boolean(client?.isOpen() && client.hostOnline),
+      sent: Boolean(record!.hostGrant),
+      safeToRunTwice: grant.safeToRunTwice,
+    });
+    if (unreached) return { ...base, ...unreached };
     const held = sync.hostRow(id);
     const problem = sync.problems.get(id);
     if (held?.paused) return { ...base, state: 'paused', status: `Paused in your cloud.${problem ? ` ${problem}` : ''}` };
@@ -179,7 +188,8 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     if (problem) return { ...base, state: 'not-ready', status: `Not ready. ${problem}` };
     if (!held) return { ...base, state: 'waiting', status: 'Approved. Waiting to be sent to your cloud.' };
     if (!held.ready) return { ...base, state: 'not-ready', status: `Not ready. Your cloud has no ${held.missing.join(', ')}.` };
-    return { ...base, state: 'ready', status: 'Ready' };
+    const told = readCloudAlerts().states.find((s) => s.automationId === id && s.grantHash === held.grantHash && s.version === held.version);
+    return { ...base, ...ranStatus(told) };
   }
 
   return {
@@ -238,7 +248,8 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
       const client = deps.client();
       const host = hostKey();
       if (!client || !host || !available() || getCommandAutomation(id)?.id !== id) return null;
-      const at = { signer: client.device.publicKey, host, hostRow: responders.hostRow(id), problem: responders.problems.get(id), now: now() };
+      const keyRefused = readCloudAlerts().states.find((s) => s.automationId === id)?.keyRefused;
+      const at = { signer: client.device.publicKey, host, hostRow: responders.hostRow(id), problem: responders.problems.get(id), keyRefused, now: now() };
       return responderView(id, at);
     },
     /** Checked, for the confirmation the person answers. */

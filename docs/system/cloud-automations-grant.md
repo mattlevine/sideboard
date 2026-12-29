@@ -42,6 +42,22 @@ A **version** is the hash of the grant and the source files' contents. The Mac l
 - The state files go with a new approval, and [after each Mac run that counted](cloud-automations-state.md). A new approval for the same file list keeps the host's set.
 - Key values are sent when they change, and once per app start. The Mac writes no hash of them.
 
+## What Cloud runs says
+
+The words under **Cloud runs** (`cloud/automation/mac-status.ts`). The host sends how each approved automation is doing with its [alert list](cloud-automations-alerts.md) (`states`), so they are at most one look old.
+
+| Says | When |
+|------|------|
+| Waiting on this Mac too | The cloud did not answer a [claim](cloud-automations-claims.md) and the firing was held here |
+| This Mac cannot reach your cloud | No session, or the host is off the relay. Then, by whether it was ever ready there and is safe to run twice: it runs here, may run on both, or may wait |
+| Paused, behind, not ready | The Mac's own view of the upload |
+| Sent, not yet run | The cloud holds what the Mac has and has not run these files |
+| Last version failed | Its test run did not pass, or its real runs were refused: with whether an earlier one still runs |
+| Its last cloud run did not succeed | The newest run under this approval did not count |
+| Ready | The files passed their test and the newest run worked |
+
+The responder reads **Not working** after its model key was refused, until the model answers or it is approved again. A host that was not given what automations need shows nothing about them on the Mac; `sideboard cloud status` says why.
+
 ## The host's copy
 
 `/data/automations/`, each record AES-256-GCM under its own key and bound to its file name. **Lock** and a wipe delete it, all but the times above. The host takes an upload only when the owner Mac signed both the grant and the set, the files are exactly the approved ones and the version matches their contents. It releases no key unless it is serving and the automation is ready.

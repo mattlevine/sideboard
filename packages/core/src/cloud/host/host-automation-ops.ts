@@ -1,7 +1,7 @@
 /**
  * The automation messages on the cloud host
  * (docs/system/cloud-automations-grant.md). Only the owner Mac sends them, and
- * only a host that lists `automations` (`CloudHostOptions.lists`) answers: no host does yet.
+ * only a host that lists `automations` (`CloudHostOptions.lists`) answers.
  */
 import type { AppMessage } from '../channel.js';
 import { automationsListed } from '../automation/sandbox.js';

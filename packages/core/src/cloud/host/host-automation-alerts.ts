@@ -206,7 +206,7 @@ class HostAlerts {
         result && !result.quiet
           ? this.raise(index, { key, kind: 'alert', grant, title: `${grant.name} has an alert`, text: runText(result), again: before !== undefined })
           : (index.alerts.find((a) => a.key === key)?.id ?? null);
-      index.runs.unshift({ run: key, automationId: grant.id, at: now, ok, quiet: result?.quiet ?? false, error: why ?? reason ?? null, alertId: id, loud });
+      index.runs.unshift({ run: key, automationId: grant.id, at: now, ok, quiet: result?.quiet ?? false, error: why ?? reason ?? null, alertId: id, loud, approved: grantHash(grant) });
       return id;
     });
     if (alertId && report) this.addReport(alertId, report);
