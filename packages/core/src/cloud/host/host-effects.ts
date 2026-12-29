@@ -6,6 +6,7 @@ import { resolveCard, resolveCards } from './host-journal-ops.js';
 import { effectiveMcpGrants, pruneMcpGrants } from './mcp-vault.js';
 import { isSignInService, signInAskId } from '../sign-in.js';
 import { codexSignIns } from './codex-sign-in.js';
+import { automationsOf } from './host-automation-run.js';
 
 /**
  * What the merged revocation log means for the host, applied at once and again
@@ -87,6 +88,8 @@ export function lockNow(host: CloudHost) {
   host.github?.endAll();
   // S2: every launch ends, every machine is told to kill its agents and is stopped through the pool.
   const machinesStopped = host.workspaceHooks?.lock() ?? 0;
+  // Automations' Sprites are not workspaces: they are stopped by their own runner (cloud automations).
+  void automationsOf(host)?.stopAll('Lock my cloud').catch(() => 0);
   // Every MCP grant, refreshed or as pushed, is collected before the wipe and revoked upstream (§2.7, §6.3).
   let grants: ReturnType<typeof effectiveMcpGrants> = [];
   try {

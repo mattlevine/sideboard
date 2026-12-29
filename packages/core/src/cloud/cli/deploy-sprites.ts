@@ -12,6 +12,7 @@ import { hostLinkAddress } from '../sprites/naming.js';
 import { templateSetupScript, uploadBundle } from '../sprites/template-setup.js';
 import type { StackConfig } from '../stack-config.js';
 import { hostMachine, restartWithPending, type CloudCliDeps } from './deploy.js';
+import { automationHostConfig, ensureAutomationSetup, type AutomationDeployDeps } from './deploy-automations.js';
 import { mayChangeCaps } from './sprites-mac.js';
 import { idleMs } from './workspaces.js';
 
@@ -50,7 +51,7 @@ export type SpritesDeployDeps = {
   bundle(release: string): Promise<Buffer>;
   /** `fly wireguard list <org>`, for the `sprites-*` peer check. */
   wireguardList?(flyOrg: string): Promise<string>;
-};
+} & Pick<AutomationDeployDeps, 'vercelVersion' | 'hostFeatures'>;
 
 const BUNDLE_PATH = '/tmp/sideboard-workspace.tgz';
 
@@ -85,8 +86,11 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
     const projectTemplates: Record<string, { name: string; checkpoint: string }> = {};
     for (const project of Object.keys(recorded).filter((p) => p && (recorded[p] ?? []).length > 0)) projectTemplates[project] = await ensureProjectTemplate(admin, { stack: config.name, release: config.release, template, project });
     const connectors = Object.fromEntries(Object.entries(recorded).map(([p, list]) => [p, list.map(({ kind, id, key }) => ({ kind, id, ...(key ? { key } : {}) }))]));
-    const tokens = await mintStackTokens(admin, { stack: config.name, release: config.release, maxSprites: config.sprites.maxSprites, projectTemplates: Object.values(projectTemplates).map((t) => t.name) });
-    children = [tokens.fork.id, tokens.host.id, tokens.usage.id];
+    // Cloud automations (nothing until the host lists them): their template, which the fork token names too.
+    const automationTemplate = await ensureAutomationSetup(admin, s, config, deps.out);
+    const tokens = await mintStackTokens(admin, { stack: config.name, release: config.release, maxSprites: config.sprites.maxSprites, projectTemplates: [...Object.values(projectTemplates), ...(automationTemplate ? [automationTemplate] : [])].map((t) => t.name) });
+    const automations = await automationHostConfig(admin, config, automationTemplate);
+    children = [tokens.fork.id, tokens.host.id, tokens.usage.id, ...automations.tokens.map((t) => t.id)];
     const app = hostAppName(config.name);
     await ensureLinkGrant(admin, config.name);
     const spritesEnv = {
@@ -97,6 +101,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
       projectTemplates,
       // stack.toml's idle_stop: the pool stops an idle workspace after it (§21.24c); the host's own default applies only when none is sent.
       idleStopMs: idleMs(config.workspaces.idleStop),
+      ...automations.env,
       limits: { maxRunning: config.limits.maxRunning, maxMachines: config.limits.maxMachines, maxMachineHours: config.limits.maxMachineHours, maxCreatesPerHour: config.limits.maxCreatesPerHour, maxMonthlyCents: config.limits.maxMonthlyCents, maxWorkspaceCents: config.sprites.spendLimitCents },
     };
     await deps.beforeHostRestart?.();
@@ -107,6 +112,7 @@ export async function convergeSpritesWorkspaces(deps: CloudCliDeps & { sprites: 
       SIDEBOARD_CLOUD_SPRITES_HOST_TOKEN: tokens.host.token,
       SIDEBOARD_CLOUD_SPRITES_FORK_TOKEN: tokens.fork.token,
       SIDEBOARD_CLOUD_SPRITES_USAGE_TOKEN: tokens.usage.token,
+      ...automations.secrets,
       SIDEBOARD_CLOUD_SPRITES: JSON.stringify(spritesEnv),
     });
     committed = true;

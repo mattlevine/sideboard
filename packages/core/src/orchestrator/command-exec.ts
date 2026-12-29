@@ -55,6 +55,9 @@ export function runCommandAttempt(opts: {
   signal?: AbortSignal;
   killGraceMs?: number;
   limitBytes?: number;
+  /** Run as this user (a cloud automation's machine, where the runner is root). */
+  uid?: number;
+  gid?: number;
 }): Promise<AttemptResult> {
   const limit = opts.limitBytes ?? OUTPUT_LIMIT_BYTES;
   return new Promise((resolve) => {
@@ -95,7 +98,7 @@ export function runCommandAttempt(opts: {
       const [program, ...args] = splitCommand(opts.command);
       const fd = openSync(opts.outFile, 'a', PRIVATE_FILE_MODE);
       try {
-        child = spawn(program!, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', fd, fd] });
+        child = spawn(program!, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['ignore', fd, fd], uid: opts.uid, gid: opts.gid });
       } finally {
         closeSync(fd);
       }

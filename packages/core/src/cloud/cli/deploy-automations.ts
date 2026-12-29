@@ -1,0 +1,72 @@
+/**
+ * Cloud automations' half of `deploy --workspaces` on Sprites
+ * (docs/system/cloud-automations-sandbox.md): their template, with this Mac's
+ * Vercel CLI version, and their token. Nothing is built until the release's
+ * host lists `AUTOMATIONS_FEATURE`.
+ */
+import { execFileSync } from 'node:child_process';
+import { refuseOtherRelease } from '../bundle-release.js';
+import { automationsListed } from '../automation/sandbox.js';
+import type { HostFeatures } from '../channel.js';
+import { shippedHostFeatures } from '../host/host-options.js';
+import { automationTemplateScript, DEFAULT_VERCEL_VERSION, isVercelVersion } from '../sprites/automation-template.js';
+import { ensureAutomationTemplate, mintAutomationToken, type Template } from '../sprites/provision.js';
+import type { MintedToken, SpritesApi } from '../sprites/sprites-api.js';
+import { uploadBundle } from '../sprites/template-setup.js';
+import type { StackConfig } from '../stack-config.js';
+
+export type AutomationDeployDeps = {
+  bundle(release: string): Promise<Buffer>;
+  /** This Mac's Vercel CLI version, or null when it has none (default: `vercel --version`). */
+  vercelVersion?: () => Promise<string | null>;
+  /** Tests: the features of the host being deployed. */
+  hostFeatures?: () => HostFeatures;
+};
+
+const BUNDLE_PATH = '/tmp/sideboard-automation.tgz';
+
+export function macVercelVersion(run: () => string = () => execFileSync('vercel', ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 })): string | null {
+  try {
+    const version = run().trim().split('\n').pop()?.replace(/^Vercel CLI\s+/i, '').trim() ?? '';
+    return isVercelVersion(version) ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The automations' template, or null while the feature is off. */
+export async function ensureAutomationSetup(admin: SpritesApi, deps: AutomationDeployDeps, config: StackConfig, out: (line: string) => void): Promise<Template | null> {
+  if (!automationsListed((deps.hostFeatures ?? shippedHostFeatures)())) return null;
+  let version = await (deps.vercelVersion ? deps.vercelVersion() : Promise.resolve(macVercelVersion()));
+  if (!version) {
+    version = DEFAULT_VERCEL_VERSION;
+    out(`No Vercel CLI on this Mac; cloud automations get ${version}.`);
+  }
+  const vercelVersion = version;
+  const template = await ensureAutomationTemplate(admin, {
+    stack: config.name,
+    release: config.release,
+    vercelVersion,
+    policy: [{ action: 'deny', domain: '*' }],
+    prepare: async (name) => {
+      const bytes = await deps.bundle(config.release);
+      refuseOtherRelease('workspace', bytes, config.release);
+      const sha256 = await uploadBundle(admin, name, bytes, BUNDLE_PATH);
+      const r = await admin.exec(name, ['sh', '-c', automationTemplateScript({ path: BUNDLE_PATH, sha256 }, { vercelVersion })], { user: 'root', timeoutMs: 600_000 });
+      if (r.exitCode !== 0 || !r.stdout.includes('automation-template-ready')) throw new Error(`the automation template setup failed: ${(r.stderr || r.stdout).slice(-300)}`);
+    },
+  });
+  out(`Automation template ${template.name} (checkpoint ${template.checkpoint}).`);
+  return template;
+}
+
+/** The host's secret and settings for automations, and the token id to record. Nothing while the feature is off. */
+export async function automationHostConfig(admin: SpritesApi, config: StackConfig, template: Template | null) {
+  if (!template) return { env: {}, secrets: {} as Record<string, string>, tokens: [] as MintedToken[] };
+  const token = await mintAutomationToken(admin, config.name);
+  return {
+    env: { automations: { template: template.name, checkpoint: template.checkpoint, maxMonthlyCents: config.limits.maxAutomationMonthlyCents, maxSpriteCents: config.sprites.spendLimitCents } },
+    secrets: { SIDEBOARD_CLOUD_SPRITES_AUTOMATION_TOKEN: token.token } as Record<string, string>,
+    tokens: [token],
+  };
+}

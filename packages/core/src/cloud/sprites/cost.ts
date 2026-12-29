@@ -1,3 +1,4 @@
+import { isAutomationResource, stackPrefix } from './naming.js';
 import type { UsageRow } from './sprites-api.js';
 
 /**
@@ -26,7 +27,17 @@ export function rowCents(r: UsageRow): number {
   return usd * 100;
 }
 
-/** This stack's spend in cents: every Sprite under its prefix (workspaces and templates), deleted ones included. */
+/** A stack's spend in cents: every Sprite under `prefix`, deleted ones included. */
 export function stackCents(rows: UsageRow[], prefix: string): number {
   return rows.filter((r) => r.sprite.startsWith(prefix)).reduce((sum, r) => sum + rowCents(r), 0);
+}
+
+/** The workspaces' budget: the stack's Sprites (workspaces and templates) and none of the automations', which have their own. */
+export function workspaceCents(rows: UsageRow[], stack: string): number {
+  return stackCents(rows.filter((r) => !isAutomationResource(stack, r.sprite)), stackPrefix(stack));
+}
+
+/** The automations' budget: their Sprites and their template. */
+export function automationCents(rows: UsageRow[], stack: string): number {
+  return rows.filter((r) => isAutomationResource(stack, r.sprite)).reduce((sum, r) => sum + rowCents(r), 0);
 }

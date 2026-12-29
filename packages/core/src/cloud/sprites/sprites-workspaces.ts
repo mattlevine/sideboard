@@ -3,10 +3,10 @@ import type { FlyMachine, FlyMachineState, FlyVolume } from '../fly/fly-api.js';
 import { LABELS, type FlySnapshot, type MachineEvent, type WorkspaceFlyApi, type WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
 import { WORKSPACE_PATHS } from '../workspace/wire.js';
 import { parseRekey, REKEY_COMMAND, SPRITE_BOOT_DIR, type BootPin } from './boot-key.js';
-import { rowCents, stackCents, USAGE_STALE_MS } from './cost.js';
+import { rowCents, USAGE_STALE_MS, workspaceCents } from './cost.js';
 import { workspacePolicy } from './egress.js';
 import { deleteCheckpointsWhileRunning } from './lock-order.js';
-import { stackPrefix, templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
+import { templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
 import { isNotFound, type Sprite, type SpritesApi } from './sprites-api.js';
 import type { SpritesMetaStore } from './sprites-meta.js';
 
@@ -222,7 +222,6 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
   async monthCents(_app: string, sinceMs: number): Promise<number> {
     if (!this.o.usage) throw new Error('no usage token');
     const rows = await this.o.usage.usage(new Date(sinceMs).toISOString());
-    const prefix = stackPrefix(this.o.stack);
     const running = (await this.o.host.listSprites()).filter((s) => this.owned(s.name) && s.status === 'running');
     for (const s of running) {
       // A Sprite started (or made) within the window has no fresh row yet (platform lag): its unrecorded spend is at
@@ -232,7 +231,7 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
       if (!row?.lastRecordedAt || this.now() - row.lastRecordedAt > USAGE_STALE_MS) throw new Error(`usage for ${s.name} is stale`);
     }
     this.spent = new Map(rows.map((r) => [r.sprite, rowCents(r)]));
-    return stackCents(rows, prefix);
+    return workspaceCents(rows, this.o.stack);
   }
 
   machineCents(id: string): number {
