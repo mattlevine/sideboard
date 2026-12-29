@@ -375,7 +375,7 @@ export async function fireCommandAutomation(
     const gate = scheduleGate(row.id);
     const turn = gate ? await gate.claim(row.id, { manual: dueAt == null }) : null;
     if (turn?.skip) skipCommandRun(row.id, new Date(), dueAt);
-    if (turn && (!turn.run || signal.aborted)) return;
+    if (turn && (!turn.run || signal.aborted)) return void (signal.reason === 'deleted' && turn.run?.done(false));
     // Paused or removed while the claim waited: nothing runs here, and the claim is closed.
     if (turn && row.enabled && !getCommandAutomation(row.id)?.enabled) return void turn.run?.done(false);
     const startedAt = new Date();
