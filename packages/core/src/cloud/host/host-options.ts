@@ -23,6 +23,11 @@ export type CloudHostOptions = {
   journalPageMs?: number;
   /** R6 features; `null` plays a host from before R6 (tests). */
   features?: HostFeatures | null;
+  /**
+   * What this host can run that `features` has no field for, e.g.
+   * `AUTOMATIONS_FEATURE` (cloud/automation/types.ts). Unset: none of it runs.
+   */
+  lists?: readonly string[];
   /** S3: how long an `mcp-write` call waits for a person (default 10 minutes; tests shorten it). */
   mcpAskMs?: number;
   /** F11: how the host continues a workspace it takes over. Without it, the Mac arms nothing. */
