@@ -20,7 +20,9 @@ import {
   type CloudRunsDraft,
   type PreparedCloudRuns,
 } from './mac-grant.js';
+import { recordedCloudAutomations } from './mac-source.js';
 import { MacAutomationSync, type MacSyncDeps } from './mac-sync.js';
+import { setCloudAutomationSource } from './mac-wiring.js';
 import { isBehind } from './upload-wire.js';
 
 /** How often the named files are looked at. */
@@ -39,6 +41,7 @@ const BLANK: CloudRunsDraft = {
 
 export function macCloudRuns(deps: MacAutomationsDeps) {
   const sync = new MacAutomationSync({ running: isCommandRunning, ...deps });
+  setCloudAutomationSource(recordedCloudAutomations);
   const now = () => deps.now?.() ?? Date.now();
   let timer: ReturnType<typeof setInterval> | null = null;
 

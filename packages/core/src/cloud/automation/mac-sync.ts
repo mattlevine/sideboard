@@ -9,7 +9,7 @@ import { listCommandAutomationsStrict, type CommandAutomation } from '../../stor
 import { cloudApprovalSealMatches, commandSealMatches } from '../../store/command-definition.js';
 import { readCommandKeys } from '../../store/command-keys.js';
 import { appDataDir } from '../../store/paths.js';
-import { dropCloudRunsRecord, readCloudRuns, setCloudRunsHost, type CloudRunsRecord } from '../../store/schedule-cloud.js';
+import { dropCloudRunsRecord, putCloudRunsRecord, readCloudRuns, setCloudRunsHost, type CloudRunsRecord } from '../../store/schedule-cloud.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { sendInParts } from '../client/mirror-client.js';
 import { readMacCloudState } from '../mac-state.js';
@@ -174,6 +174,17 @@ export class MacAutomationSync {
       if (this.problems.get(record.id) !== before) this.deps.changed?.();
     }
     await this.removeUnknown(client);
+    this.remember();
+  }
+
+  /** Writes down which grant the host can run for each, for the claims (mac-source.ts). */
+  private remember(): void {
+    for (const record of readCloudRuns().rows) {
+      const held = this.rows.get(record.id);
+      const can = held?.ready && !held.paused ? held.grantHash : null;
+      const grant = [record.approval?.grant, record.hostGrant].find((g) => g && can && grantHash(g) === can) ?? null;
+      if (JSON.stringify(grant) !== JSON.stringify(record.hostGrant ?? null)) putCloudRunsRecord({ ...record, hostGrant: grant });
+    }
   }
 
   /** Rows this Mac has no record of (the file was lost): their keys must not stay on the host. */
