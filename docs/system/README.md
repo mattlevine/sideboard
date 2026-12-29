@@ -17,6 +17,7 @@ Canonical instructions for agents working **on this repository** (not for Sidebo
 | [cloud-automations-grant.md](cloud-automations-grant.md) | Cloud runs of a command automation: the approval, what is sent, the host's copy |
 | [cloud-automations-run.md](cloud-automations-run.md) | Cloud automations: how a claim becomes a run and a record, the one switch, the machine's link to the host, stopping, versions, and `onRunEnded`. Off |
 | [cloud-automations-responder-setup.md](cloud-automations-responder-setup.md) | Cloud automations: how the person sets up and approves the responder on the Mac, and how its config and keys reach the host. Off |
+| [cloud-automations-responder.md](cloud-automations-responder.md) | Cloud automations: the model call that judges a run’s output, what the host guarantees about it, its bounds, and when the same output is judged again. Nothing calls it yet |
 | [cloud-automations-keys.md](cloud-automations-keys.md) | Cloud automations: the machine holds placeholders, what the host lets through to each vendor, what counts as refused, and the calls for code that runs one. Off |
 | [cloud-push.md](cloud-push.md) | Phone pushes from the cloud host: what is sent, how a phone is bound to the host, delivery, hold, old and new versions |
 | [cloud-automations-claims.md](cloud-automations-claims.md) | Cloud automations: whether the Mac or the cloud fires each occurrence, claims, takeover times, the run limit, and what happens when the two cannot talk |

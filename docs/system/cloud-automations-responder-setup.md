@@ -42,7 +42,7 @@ The signed setup and its config are in the responder's sealed log, the keys in `
 
 ## Not here yet
 
-- The model call, and calling it after a run.
+- Calling the [model call](cloud-automations-responder.md) after a run.
 - Approve and Undo from the phone, and pushes for action records.
 - A warning on the phone for an expiring key: Needs you and a notification on the Mac say so from 14 days before.
 
