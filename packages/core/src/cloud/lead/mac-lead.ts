@@ -4,13 +4,14 @@ import type { OrchestratorEvent, Thread } from '../../types/thread.js';
 import { chatsIn, claimOf, isMacOnlyTool, readyForAsk, servedByThisMac, type Claim } from './eligibility.js';
 import { elapsedSince, type FenceWorkspace, type Stamp } from './fence.js';
 import { fenceKey, leadHold, pausedNow, pausedPath, readFence, updateFence, type FenceEntry, type FenceFile } from './fence-file.js';
-import { kill, systemProcessOps, type ProcessOps, type ProcRef } from './process-tree.js';
+import { systemProcessOps, type ProcessOps } from './process-tree.js';
 import { LeadNotes, leadViews } from './lead-views.js';
 import { cutOffTurns, quitWhy } from './cut-off.js';
 import { liftFence } from './lift-fence.js';
 import { PausedResume } from './paused-resume.js';
 import { Reach } from './reach.js';
-import { recoverFence } from './recover.js';
+import { endPaused, recoverFence } from './recover.js';
+import { TurnRoots } from './turn-roots.js';
 import { leadCommand, type Armed, type LeadTurns, type LeadView, type MacLeadDeps } from './mac-lead-types.js';
 import type { Watchdog } from './watchdog-client.js';
 import { LEAD_TIMES, type LeadRow, type LeadStopReason, type LeadTimes } from './wire.js';
@@ -42,7 +43,7 @@ export class MacLead {
   private launching: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private seq = 0;
-  /** Answers to beats up to this one are from before a sleep or a quit: they move nothing. */
+  /** What was asked before a sleep, a quit or a new watchdog moves nothing: beats up to this one. */
   private staleThrough = 0;
   private rows = new Map<string, LeadRow>();
   /** Armed as the host last confirmed it, and as sent in beats not yet answered. */
@@ -55,7 +56,7 @@ export class MacLead {
   /** Paused checkouts the cloud leads and has not started: they stay fenced here until it does, or gives them back. */
   private readonly starting = new Set<string>();
   private readonly pausedResume = new PausedResume();
-  private readonly roots = new Map<string, ProcRef & { path: string }>();
+  private readonly roots = new TurnRoots();
   private beating = false;
   private lastBeat = 0;
   private lastSignature = '';
@@ -163,9 +164,9 @@ export class MacLead {
     for (const set of [this.acked, ...this.unanswered.values()]) for (const [key, value] of set) all.set(key, value);
     const workspaces: FenceWorkspace[] = [...all]
       .filter(([key]) => fence.workspaces[key]?.state !== 'kept')
-      .map(([key, w]) => ({ key, epoch: w.epoch, path: w.path, roots: this.rootsOf(key) }));
+      .map(([key, w]) => ({ key, epoch: w.epoch, path: w.path, roots: this.roots.of(key) }));
     const signature = JSON.stringify(workspaces);
-    if (signature === this.sentArm) return;
+    if (signature === this.sentArm && workspaces.every((w) => fence.workspaces[w.key])) return; // unless one was lifted since
     this.sentArm = signature;
     this.watchdog?.send({ t: 'arm', workspaces });
     updateFence((file) => {
@@ -179,24 +180,6 @@ export class MacLead {
     }, this.deps.dir());
   }
 
-  private rootsOf(key: string): ProcRef[] {
-    return [...this.roots.values()].filter((r) => fenceKey(r.path) === key).map(({ pid, started }) => ({ pid, started }));
-  }
-
-  private trackRoots(threads: Thread[]): void {
-    const paused = pausedNow(this.deps.dir());
-    for (const t of threads) {
-      const known = this.roots.get(t.id);
-      if (t.status === 'running' && t.agentPid && t.worktreePath) {
-        this.roots.set(t.id, { pid: t.agentPid, started: t.agentPidStartedAt ?? null, path: t.worktreePath });
-      } else if (known) {
-        // Stopped while paused: its commands in other process groups would stay frozen forever.
-        if (paused[fenceKey(known.path)]) this.watchdog?.send({ t: 'end', refs: [{ pid: known.pid, started: known.started }] });
-        this.roots.delete(t.id);
-      }
-    }
-  }
-
   /** Once a second. */
   async tick(): Promise<void> {
     if (this.stopping) return;
@@ -206,7 +189,7 @@ export class MacLead {
     if (!this.deps.host()) return this.clearFence();
     await this.ensureWatchdog()?.catch(() => undefined);
     const threads = this.deps.threads();
-    this.trackRoots(threads);
+    this.roots.track(threads, pausedNow(this.deps.dir()), (root) => this.watchdog?.send({ t: 'end', refs: [root] }));
     const fence = readFence(this.deps.dir());
     // The person kept working: the gate marked it, and the watchdog is told to let go.
     const paused = pausedNow(this.deps.dir());
@@ -230,10 +213,11 @@ export class MacLead {
     this.beating = true;
     this.lastBeat = this.now().mono;
     const sent = this.now();
+    const era = this.staleThrough;
     try {
       if (!this.deps.connected()) {
         // The relay says the host is not on it: it takes nothing over while cut off itself (§25.3).
-        if (await this.deps.hostAway()) this.answered(sent);
+        if ((await this.deps.hostAway()) && !this.overtaken(era)) this.answered(sent);
         return this.reach.failed();
       }
       const claims = this.claims(this.deps.threads());
@@ -244,7 +228,7 @@ export class MacLead {
       this.unanswered.set(seq, armed);
       this.armWatchdog(fence); // before the host can hear of it
       const reply = await this.deps.request({ type: 'lead-beat', ...leadCommand(this.boot, claims, armed, seq) });
-      if (this.stopping || seq <= this.staleThrough) return;
+      if (this.overtaken(era)) return;
       if (reply === 'held') {
         this.unanswered.delete(seq);
         this.reach.answered();
@@ -256,12 +240,23 @@ export class MacLead {
     } catch (err) {
       // A host from before F11 takes nothing over: nothing is fenced for it.
       if (err instanceof Error && err.message.includes('unknown:lead-')) {
+        if (this.overtaken(era)) return;
         this.quietUntil = this.now().mono + OLD_HOST_MS;
         this.clearFence();
       } else this.reach.failed();
     } finally {
       this.beating = false;
     }
+  }
+
+  /** What is still in flight was asked about a Mac or a watchdog that is no more. */
+  private disown(): void {
+    this.staleThrough = ++this.seq;
+  }
+
+  /** Whether what was asked in `era` may no longer be acted on. */
+  private overtaken(era: number): boolean {
+    return this.stopping || era !== this.staleThrough;
   }
 
   private answered(sent: Stamp): void {
@@ -363,7 +358,8 @@ export class MacLead {
     }
     if (!entry || entry.state === 'armed') return paused !== undefined;
     // Back from the cloud.
-    return liftFence(this.deps, key, path, () => this.rows.get(row.id)?.leader === 'mac') || paused !== undefined;
+    const era = this.staleThrough;
+    return liftFence(this.deps, key, path, () => !this.overtaken(era) && this.rows.get(row.id)?.leader === 'mac') || paused !== undefined;
   }
 
   private clearFence(): void {
@@ -389,16 +385,17 @@ export class MacLead {
     this.watchdog.stop();
     this.watchdog = null;
     this.sentArm = '';
+    this.disown(); // only a heartbeat sent from here on lifts what is held below
     const dir = this.deps.dir();
     const file = readFence(dir);
     for (const entry of Object.values(file.workspaces)) if (entry.state === 'armed') this.cutOff(entry.path, 'the watchdog that fences this Mac stopped');
-    const paused = Object.values(pausedNow(dir)).flatMap((p) => p.procs);
-    if (paused.length) kill(this.ops, paused, new Set([process.pid]));
     this.acked = new Map();
     this.unanswered.clear();
+    // The cloud may have taken one: held, as after a restart, until the host says who leads.
     updateFence((f) => {
-      for (const [key, entry] of Object.entries(f.workspaces)) if (entry.state === 'armed') delete f.workspaces[key];
+      for (const entry of Object.values(f.workspaces)) if (entry.state === 'armed') Object.assign(entry, { state: 'unconfirmed', roots: [] });
     }, dir);
+    endPaused(this.ops, dir);
     void this.ensureWatchdog()?.catch(() => undefined);
   }
 
@@ -420,7 +417,7 @@ export class MacLead {
   /** The sleep notice: pause at once, then say so. */
   async sleep(): Promise<void> {
     this.asleep = true;
-    this.staleThrough = this.seq;
+    this.disown();
     this.reach.restart();
     if (!this.fencing()) return;
     this.watchdog?.send({ t: 'sleep' });

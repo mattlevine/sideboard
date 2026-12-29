@@ -6,7 +6,7 @@
 import type { CloudRunsView } from '../../ipc/cloud-automation-types.js';
 import type { CloudResponderView } from '../../ipc/cloud-responder-types.js';
 import { isCommandRunning } from '../../orchestrator/command-runner.js';
-import { macCloudAlerts, type MacAlertsDeps } from './mac-alerts.js';
+import { macCloudAlerts } from './mac-alerts.js';
 import { cloudStateHooks, setCloudStateHooks, type CloudStateHooks } from '../../orchestrator/command-state.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
 import { appDataDir } from '../../store/paths.js';
@@ -39,7 +39,6 @@ const POLL_MS = 2000;
 
 export interface MacAutomationsDeps extends MacSyncDeps {
   pollMs?: number;
-  send?: MacAlertsDeps['send'];
 }
 
 const BLANK: CloudRunsDraft = {
@@ -53,7 +52,7 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
   const now = () => deps.now?.() ?? Date.now();
   const alerts = macCloudAlerts(deps);
   const responders = new MacResponderSync({ now, changed: deps.changed });
-  // The cloud's state is written here only once its alerts are in the chat or Needs you.
+  // The cloud's state is written here only once its alerts are in Needs you.
   const sync = new MacAutomationSync({ running: isCommandRunning, also: responders, alertsDelivered: (id) => alerts.delivered(id), ...deps });
   setCloudAutomationSource(recordedCloudAutomations);
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -187,7 +186,7 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     pass,
     flush: () => sync.flush(),
     pending: () => sync.pending(),
-    /** What the cloud raised: delivery to the chat, and whether it has happened. */
+    /** What the cloud raised: showing it in Needs you, and whether that has happened. */
     alerts,
     /** The host's cards, with the automations it says stopped or are behind among the notices. */
     withAlerts<C extends { notices: CloudNotice[] }>(cards: C): C {

@@ -2,7 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { CloudChatStatus, useCloudChat, type CloudChat } from './CloudChatStatus';
+import { cloudChatBadges, useCloudChat, type CloudChat } from './CloudChatStatus';
+import { CloudIcons } from './CloudIcon';
+
+const CloudChatStatus = ({ threadId = 'chat', cloud, status }: { threadId?: string; cloud: CloudChat; status: string }) => createElement(CloudIcons, { badges: cloudChatBadges(threadId, cloud, status) });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,6 +58,8 @@ describe('a cloud chat in the chat pane', () => {
     (window as unknown as { sideboard: unknown }).sideboard = { settleCloudSend, stopThread };
     const cloud: CloudChat = { worktree: 'ready', pending: [{ opId: 'op-1', text: 'and then this', state: 'waiting' }] };
     act(() => root.render(createElement(CloudChatStatus, { threadId: 't', cloud, status: 'running' })));
+    // The button is in the popover of the message's icon.
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Message not delivered yet"]')!.click());
     const button = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Don’t send')!;
     await act(async () => button.click());
     expect(settleCloudSend).toHaveBeenCalledWith('t', 'op-1', 'cancel');

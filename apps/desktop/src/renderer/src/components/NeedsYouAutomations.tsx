@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { scheduleFailureStreak } from '@sideboard/schedule-health';
+import { CommandReports } from './CommandReports';
 import { reloadCommandAutomations } from '../lib/command-automations-status';
 import { errorText } from '../lib/ipc-error';
 import { applySchedules, useFailingAutomations, type FailingAutomation } from '../lib/schedules-status';
@@ -10,7 +11,8 @@ export { useFailingAutomations };
 function words({ kind, row }: FailingAutomation): { title: string; hint: string } {
   if (kind === 'command' && row.waiting.count) {
     const many = row.waiting.count > 1 ? `${row.waiting.count} results, the newest below. ` : '';
-    return { title: 'has output that reached no chat', hint: `${many}${row.waiting.latest?.reason ?? ''}` };
+    const title = row.waiting.latest?.cloud ? 'has a report from your cloud' : 'has output that reached no chat';
+    return { title, hint: `${many}${row.waiting.latest?.reason ?? ''}` };
   }
   if (kind === 'command' && row.blocked) return { title: 'is not running', hint: row.blocked };
   if (kind === 'command' && row.chatGone) {
@@ -82,6 +84,7 @@ export function NeedsYouAutomations() {
               {item.kind === 'command' && item.row.waiting.latest ? (
                 <pre className="automation-report-text">{item.row.waiting.latest.text}</pre>
               ) : null}
+              {item.kind === 'command' && item.row.waiting.count > 1 ? <CommandReports id={id} lastRunAt={item.row.lastRunAt} /> : null}
               {error && error.id === id ? <div className="settings-error">{error.message}</div> : null}
             </div>
             <div className="connector-request-actions">

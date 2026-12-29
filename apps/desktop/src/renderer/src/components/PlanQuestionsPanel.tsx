@@ -136,6 +136,8 @@ export function PlanQuestionsPanel({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (busy) return;
+      // A cloud icon in the corner, and what it opens, has keys of its own: Enter there presses it.
+      if (e.target instanceof Element && e.target.closest('.cloud-icon-wrap')) return;
       // A focused link in the question opens on Enter, not submit or advance.
       if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('a[href]')) return;
       const tag = (e.target as HTMLElement | null)?.tagName;

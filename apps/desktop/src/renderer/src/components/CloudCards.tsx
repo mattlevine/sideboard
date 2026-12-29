@@ -13,7 +13,7 @@ import '../styles/connectors.css';
  * setup lines, open questions, notes for this Mac, what was presented, and what
  * another device answered (docs/system/self-hosted-cloud.md §18).
  */
-export function CloudCards({ row, chatIds, onDone }: { row: ListedCloudRow; chatIds: readonly string[]; onDone: () => void }) {
+export function CloudCards({ row, chatIds, onDone, inChat }: { row: ListedCloudRow; chatIds: readonly string[]; onDone: () => void; /** The open chat says the version and setup as icons by its composer (ComposerCloudIcons.tsx). */ inChat?: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const open = Object.values(row.asks).filter((a) => !a.resolvedBy);
@@ -29,12 +29,12 @@ export function CloudCards({ row, chatIds, onDone }: { row: ListedCloudRow; chat
   };
   return (
     <>
-      {row.upgrade ? (
+      {row.upgrade && !inChat ? (
         <div className="settings-hint">
           This workspace and your cloud host are on different versions (stack protocol mismatch; upgrade). It cannot run until they match: if your cloud host is the older one, run <code>sideboard cloud upgrade</code> in a terminal on this Mac.
         </div>
       ) : null}
-      <NeedsYouCloudSetup workspaceId={row.workspaceId} setup={row.setup} machine={row.machine} onDone={onDone} />
+      {inChat ? null : <NeedsYouCloudSetup workspaceId={row.workspaceId} setup={row.setup} machine={row.machine} onDone={onDone} />}
       {open.map((a) => (
         <NeedsYouCloudAsk key={a.askId} ask={a} busy={busy !== null} onAnswer={(choice) => answer(a.chatId, a.askId, choice)} />
       ))}
@@ -74,7 +74,7 @@ export function chatCloudRows(rows: readonly ListedCloudRow[], threadId: string)
 }
 
 /** The cloud's cards on the chat they belong to: in its chat pane and on its Needs you card. */
-export function ChatCloudCards({ threadId, fallback = null }: { threadId: string; fallback?: React.ReactNode }) {
+export function ChatCloudCards({ threadId, fallback = null, inChat }: { threadId: string; fallback?: React.ReactNode; inChat?: boolean }) {
   const status = useCloudStatus();
   const { rows, refresh } = useCloudRows(status);
   const found = status?.view.kind === 'none' ? chatCloudRows(rows, threadId) : [];
@@ -82,7 +82,7 @@ export function ChatCloudCards({ threadId, fallback = null }: { threadId: string
   return (
     <div className="chat-cloud-cards">
       {found.map(({ row, chatId }) => (
-        <CloudCards key={row.workspaceId} row={row} chatIds={[chatId]} onDone={refresh} />
+        <CloudCards key={row.workspaceId} row={row} chatIds={[chatId]} onDone={refresh} inChat={inChat} />
       ))}
     </div>
   );

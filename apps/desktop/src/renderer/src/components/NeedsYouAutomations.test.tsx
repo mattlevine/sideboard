@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { MacCloudStatus, ScheduledTask } from '@sideboard-ai/core';
 import { NeedsYouAutomations } from './NeedsYouAutomations';
+import { reloadCommandAutomations } from '../lib/command-automations-status';
 import { needsYouSettledEmpty } from '../lib/cloud-status';
 
 // An automation that keeps failing is a Needs you row, not a silent retry loop.
@@ -55,6 +56,26 @@ describe('Needs you → automations that keep failing', () => {
     expect(runSchedule).toHaveBeenCalledWith('sched-1');
     await act(async () => turnOff!.click());
     expect(updateSchedule).toHaveBeenCalledWith('sched-1', { enabled: false });
+  });
+
+  it('says a report came from the cloud, and keeps every waiting one within reach', async () => {
+    const report = { id: '2-0', at: '2026-12-17T16:00:00.000Z', sentTo: null, reason: 'From your cloud. It was not sent to a chat.', cloud: true };
+    const older = { ...report, id: '1-0', text: 'an older stand-in report' };
+    const row = { id: 'auto-1', name: 'Stand-in check', enabled: true, runs: [], lastRunAt: null, waiting: { count: 2, latest: { ...report, text: 'the newest stand-in report' } } };
+    Object.assign(window.sideboard, {
+      listCommandAutomations: async () => [row],
+      listCommandProposals: async () => [],
+      listRestorableAutomations: async () => ({}),
+      listCommandReports: async () => [row.waiting.latest, older],
+    });
+    await act(async () => root.render(createElement(NeedsYouAutomations)));
+    await act(async () => reloadCommandAutomations());
+    expect(container.textContent).toContain('has a report from your cloud');
+    expect(container.textContent).toContain('2 results, the newest below.');
+    expect(container.textContent).not.toContain('an older stand-in report');
+    const kept = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Kept output')!;
+    await act(async () => kept.click());
+    expect(container.textContent).toContain('an older stand-in report');
   });
 
   it('keeps an otherwise empty inbox from reading "Nothing needs you"', () => {

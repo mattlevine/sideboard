@@ -76,7 +76,10 @@ export function updateFence(fn: (file: FenceFile) => void, dir?: string): FenceF
   return file;
 }
 
-export const pausedNow = (dir?: string): Record<string, Paused> => readPaused(pausedPath(dir));
+export const pausedNow = (dir?: string): Record<string, Paused> => readPaused(pausedPath(dir)) ?? {};
+
+/** Whether this checkout may be paused: a record that cannot be read may name it. */
+export const maybePaused = (paused: Record<string, Paused> | null, key: string): boolean => paused === null || paused[key] !== undefined;
 
 export type LeadHold = 'cloud' | 'paused' | 'unconfirmed' | 'other-process';
 
@@ -88,7 +91,7 @@ export function leadHold(worktreePath: string, dir?: string): LeadHold | null {
   if (!entry || entry.state === 'kept') return null;
   if (entry.state === 'cloud') return 'cloud';
   if (entry.state === 'unconfirmed') return 'unconfirmed';
-  if (pausedNow(dir)[key]) return 'paused';
+  if (maybePaused(readPaused(pausedPath(dir)), key)) return 'paused';
   // Turns there are only fenced in the app that armed it.
   return file.app && file.app.pid !== process.pid ? 'other-process' : null;
 }

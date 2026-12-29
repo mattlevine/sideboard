@@ -55,6 +55,7 @@ export default defineConfig({
       '@sideboard/orchestrator-ancestor': core('orchestrator/orchestrator-ancestor.ts'),
       '@sideboard/tool-images': core('agents/tool-images.ts'),
       '@sideboard/cloud-docs': core('cloud/cloud-docs.ts'),
+      '@sideboard/cloud-glyphs': core('cloud/cloud-glyphs.ts'),
       '@sideboard/mcp-policy-widen': core('cloud/mcp-policy-widen.ts'),
     },
   },

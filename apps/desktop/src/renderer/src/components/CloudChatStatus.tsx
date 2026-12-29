@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { IpcApi } from '@sideboard-ai/core';
+import type { CloudBadge } from './CloudIcon';
 
-/** What the chat pane says about a chat the cloud runs (docs/system/self-hosted-cloud.md §26.5, C2). */
+/** What the composer says about a chat the cloud runs (docs/system/self-hosted-cloud.md §26.5, C2). */
 
 export type CloudChat = Awaited<ReturnType<IpcApi['openCloudChat']>>;
 
@@ -38,68 +39,57 @@ export function useCloudChat(threadId: string, updatedAt: string, status: string
 
 type Pending = NonNullable<NonNullable<CloudChat>['pending']>[number];
 
-/** A message typed here that the cloud does not have, with what can be done about it. */
-function PendingSend({ threadId, send }: { threadId: string; send: Pending }) {
+/** What can be done about a message typed here that the cloud does not have. */
+function PendingSendActions({ threadId, send }: { threadId: string; send: Pending }) {
   const [busy, setBusy] = useState(false);
-  const act = (what: () => Promise<unknown>) => () => {
-    setBusy(true);
-    void what().finally(() => setBusy(false));
-  };
-  const settle = (how: 'retry' | 'discard' | 'cancel') => act(() => window.sideboard.settleCloudSend(threadId, send.opId, how));
-  const short = send.text.length > 80 ? `${send.text.slice(0, 80)}…` : send.text;
-  return (
-    <div className={`cloud-chat-status send ${send.state}`} role="status">
-      <span className="cloud-chat-status-text">
-        {send.state === 'waiting' && `Not delivered yet: “${short}”. It goes when your cloud is reachable.`}
-        {send.state === 'stopping' && `Stopping: “${short}”. Waiting for your cloud to confirm.`}
-        {send.state === 'cancelling' && `Cancelling: “${short}”. Waiting for your cloud to confirm.`}
-        {send.state === 'failed' && `Not sent: “${short}”. ${send.why ?? ''}`}
-      </span>
-      {send.state === 'waiting' && (
-        <button type="button" disabled={busy} onClick={settle('cancel')}>
-          Don’t send
-        </button>
-      )}
-      {send.state === 'failed' && (
-        <>
-          <button type="button" disabled={busy} onClick={settle('retry')}>
-            Retry
-          </button>
-          <button type="button" disabled={busy} onClick={settle('discard')}>
-            Discard
-          </button>
-        </>
-      )}
-    </div>
+  const button = (how: 'retry' | 'discard' | 'cancel', label: string) => (
+    <button
+      type="button"
+      className="plan-ready-btn"
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void window.sideboard.settleCloudSend(threadId, send.opId, how).finally(() => setBusy(false));
+      }}
+    >
+      {label}
+    </button>
   );
-}
-
-export function CloudChatStatus({ threadId, cloud, status }: { threadId: string; cloud: CloudChat; status: string }) {
-  if (!cloud) return null;
   return (
     <>
-      {cloud.limit && (
-        <div className="cloud-chat-status" role="status">
-          <span className="cloud-chat-status-text">This workspace’s spend limit is not set yet: {cloud.limit}. It is tried again every few minutes.</span>
-        </div>
-      )}
-      {cloud.pending?.map((send) => <PendingSend key={send.opId} threadId={threadId} send={send} />)}
-      {status === 'running' && (
-        <div className="cloud-chat-status running" role="status">
-          <span className="cloud-chat-status-dot" aria-hidden="true" />
-          Running in your cloud
-        </div>
-      )}
-      {cloud.worktree === 'making' && (
-        <div className="cloud-chat-status" role="status">
-          Making this Mac’s copy of the workspace…
-        </div>
-      )}
-      {cloud.worktree === 'failed' && (
-        <div className="cloud-chat-status" role="status">
-          This Mac’s copy of the workspace could not be made: {cloud.why}. The chat still works; it is tried again while it is open.
-        </div>
+      {send.state === 'waiting' && button('cancel', 'Don’t send')}
+      {send.state === 'failed' && (
+        <>
+          {button('retry', 'Retry')}
+          {button('discard', 'Discard')}
+        </>
       )}
     </>
   );
+}
+
+const PENDING_LABEL = { waiting: 'Message not delivered yet', stopping: 'Stopping a message', cancelling: 'Cancelling a message', failed: 'Message not sent' };
+
+function pendingBadge(threadId: string, send: Pending): CloudBadge {
+  const short = send.text.length > 80 ? `${send.text.slice(0, 80)}…` : send.text;
+  const text = {
+    waiting: `Not delivered yet: “${short}”. It goes when your cloud is reachable.`,
+    stopping: `Stopping: “${short}”. Waiting for your cloud to confirm.`,
+    cancelling: `Cancelling: “${short}”. Waiting for your cloud to confirm.`,
+    failed: `Not sent: “${short}”. ${send.why ?? ''}`,
+  }[send.state];
+  const actions = send.state === 'waiting' || send.state === 'failed' ? <PendingSendActions threadId={threadId} send={send} /> : undefined;
+  return { key: `send-${send.opId}`, icon: 'unsent', label: PENDING_LABEL[send.state], needsYou: send.state === 'failed', text, actions };
+}
+
+/** A cloud-run chat's states, as icons. None for a chat of this Mac. */
+export function cloudChatBadges(threadId: string, cloud: CloudChat, status: string): CloudBadge[] {
+  if (!cloud) return [];
+  const out: CloudBadge[] = [];
+  if (cloud.limit) out.push({ key: 'limit', icon: 'spend', label: 'Spend limit not set yet', text: `This workspace’s spend limit is not set yet: ${cloud.limit}. It is tried again every few minutes.` });
+  for (const send of cloud.pending ?? []) out.push(pendingBadge(threadId, send));
+  if (status === 'running') out.push({ key: 'running', icon: 'cloud', label: 'Running in your cloud', text: 'Running in your cloud' });
+  if (cloud.worktree === 'making') out.push({ key: 'copy', icon: 'waiting', label: 'Making this Mac’s copy', text: 'Making this Mac’s copy of the workspace…' });
+  if (cloud.worktree === 'failed') out.push({ key: 'copy', icon: 'problem', label: 'No copy on this Mac', text: `This Mac’s copy of the workspace could not be made: ${cloud.why}. The chat still works; it is tried again while it is open.` });
+  return out;
 }
