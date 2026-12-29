@@ -1,6 +1,6 @@
 /**
  * What this Mac keeps about its cloud's alerts, `cloud-alerts.json`: which ones
- * reached a chat, the cloud's run history, and the alerts Needs you lists
+ * reached Needs you, the cloud's run history, and the alerts Needs you lists
  * (docs/system/cloud-automations-alerts.md).
  */
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -14,7 +14,7 @@ import type { ScheduleRunRecord } from './schedules.js';
 export type CloudAlertNotice = Pick<CloudAlertRow, 'id' | 'automationId' | 'name' | 'kind' | 'raised' | 'title'> & { text: string };
 
 export interface CloudAlertsFile {
-  /** `<id>`, or `<id>:report`: in a chat or Needs you, whatever the host has heard. */
+  /** `<id>@<raised>`, or `<id>:report`: in Needs you, whatever the host has heard. */
   delivered: string[];
   runs: CloudRunRow[];
   notices: CloudAlertNotice[];

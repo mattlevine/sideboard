@@ -181,6 +181,7 @@ function detailOf(grant: AutomationGrant, expiry: Record<string, string>, chat: 
     ...(variables.length ? [`Variables: ${variables.join(', ')}`] : []),
     `Runs: ${formatScheduleWhen(grant.when)}, at most ${grant.timeoutMinutes} minutes, retried once`,
     `Output goes to: ${chat}`,
+    'Except from your cloud: that is shown in Needs you. It is not sent to a chat and starts no agent turn.',
     '',
     'Files copied to your cloud host, and again whenever they change, with no further question:',
     ...grant.sourceFiles.map((path) => `• ${path}`),
