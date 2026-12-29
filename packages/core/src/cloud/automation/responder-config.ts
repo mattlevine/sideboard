@@ -47,6 +47,8 @@ const HEADERS_MAX = 20;
 const HEADER_NAME_MAX = 64;
 const HEADER_VALUE_MAX = 500;
 const BODY_LINES_MAX = 100;
+const WHERE_MAX = 10;
+const FIND_TEXT_MAX = 200;
 const BLANK_LINE = /\n[^\S\n]*\n/;
 const PADDING = /[^\S\n]{80}/;
 
@@ -162,6 +164,7 @@ function described(t: Record<string, unknown>, at: string): void {
   need(typeof t.name === 'string' && NAME.test(t.name), `${at} has no plain name`);
   need(typeof t.description === 'string' && t.description.length <= 1000, `${at} has no description`);
   need(!UNSEEN.test(t.description), `${at} description has hidden characters`);
+  need(!PADDING.test(t.description), `${at} description is padded out`);
   need(t.value === 'address' || t.value === 'account' || t.value === 'key', `${at} value type is unknown`);
   need(typeof t.keyName === 'string' && KEY_NAME.test(t.keyName), `${at} names no key`);
   need(t.keyName !== MODEL_KEY, `${at} may not use the model key`);
@@ -191,10 +194,12 @@ export function parseResponderAction(raw: unknown): ResponderHostAction {
     need(a.undo !== null, `${at} has undoFind and no undo`);
     const find = object(a.undoFind, ['request', 'list', 'where'], `${at} undoFind`);
     request(find.request, ['GET'], ['value', 'record'], `${at} undoFind`);
-    need(typeof find.list === 'string' && /^[A-Za-z0-9_.]+$/.test(find.list), `${at} undoFind has no list`);
+    need(typeof find.list === 'string' && find.list.length <= FIND_TEXT_MAX && /^[A-Za-z0-9_.]+$/.test(find.list), `${at} undoFind has no list`);
     need(isRecord(find.where) && Object.keys(find.where).length > 0, `${at} undoFind matches nothing`);
-    for (const value of Object.values(find.where)) {
+    need(Object.keys(find.where).length <= WHERE_MAX, `${at} undoFind matches on more than ${WHERE_MAX} fields`);
+    for (const [field, value] of Object.entries(find.where)) {
       need(typeof value === 'string', `${at} undoFind where is not text`);
+      for (const part of [field, value]) need(part.length <= FIND_TEXT_MAX && !PADDING.test(part), `${at} undoFind where is too long or padded out`);
       slots(value, ['value', 'record'], `${at} undoFind where`);
     }
   }

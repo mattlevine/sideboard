@@ -143,6 +143,19 @@ describe('responder setup', () => {
     expect(() => setupOf(run({ 'x-note': 'a'.repeat(500) }, 'line one\n  line two'))).not.toThrow();
   });
 
+  it('caps what the confirmation shows of the read before an Undo', () => {
+    const request = { method: 'GET' as const, url: 'https://api.example.net/held', headers: { authorization: 'Bearer {key}' }, body: null };
+    const undone = (list: string, where: Record<string, string>, description = 'Hold one key.'): Partial<ResponderDraft> => ({
+      tools: [{ ...(custom as Extract<ResponderToolDraft, { kind: 'action' }>), description, undoFind: { request, list, where } }],
+    });
+    expect(() => setupOf(undone('held.items', { ref: '{value}' }))).not.toThrow();
+    expect(() => setupOf(undone('a'.repeat(201), { ref: '{value}' }))).toThrow(/no list/);
+    expect(() => setupOf(undone('held', { ref: 'a'.repeat(201) }))).toThrow(/too long or padded/);
+    expect(() => setupOf(undone('held', { [`ref${' '.repeat(80)}`]: 'x' }))).toThrow(/too long or padded/);
+    expect(() => setupOf(undone('held', Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`f${i}`, 'x']))))).toThrow(/more than 10/);
+    expect(() => setupOf(undone('held', { ref: 'x' }, `Hold.${' '.repeat(80)}Mode: ask.`))).toThrow(/description is padded/);
+  });
+
   it('takes no key as a vendor id, and no model key as a tool’s', () => {
     const setup = setupOf({}, { ADMIN: 'adm_40517stand' });
     const good = { ADMIN: 'adm-secret-51c0de77', [MODEL_KEY]: 'mdl-secret-90ab12cd', FIREWALL: 'fw-secret-33ee01aa', SECRET: 'db-secret-7f00ba11' };

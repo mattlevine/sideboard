@@ -16,7 +16,7 @@ A **Responder** part under **Cloud runs**, once cloud runs are approved. Off unt
 
 The person types every key. The model key is kept as `ANTHROPIC_API_KEY` among the responder's keys, and no tool may name it or be given its value. These keys are not the automation's: a command never gets them, on the Mac or in the cloud. A key value found written into a request or the protected list is refused, and so is a vendor id that is or holds any of the keys, since a vendor id is kept and shown as written. The Mac and the host both check.
 
-A request has to read as what it does. A URL's host is a plain ASCII name (or bracketed IPv6 address), written as it connects: no look-alike letter, `%2e`, other kind of full stop or shortened address. URLs and descriptions hold no format or default-ignorable character. So that nothing is pushed out of sight in the confirmation, a request has at most 20 headers, a header name 64 characters and a value 500, and a body has no blank line, no run of 80 spaces and at most 100 lines.
+A request has to read as what it does. A URL's host is a plain ASCII name (or bracketed IPv6 address), written as it connects: no look-alike letter, `%2e`, other kind of full stop or shortened address. URLs and descriptions hold no format or default-ignorable character. So that nothing is pushed out of sight in the confirmation, a request has at most 20 headers, a header name 64 characters and a value 500, a body has no blank line, no run of 80 spaces and at most 100 lines, and the read before an Undo matches on at most 10 fields of 200 characters each.
 
 A form is read back out of the approved config. A tool shows as ready-made only when the template makes exactly that tool.
 
