@@ -1,17 +1,17 @@
 # Cloud automations: what a cloud run needs
 
-A [command automation](safety.md#command-automations-only-the-person-says-what-runs) can also run on the person's own cloud host. This part is the approval, the upload and the host's copy. **The host runs nothing yet.**
+A [command automation](safety.md#command-automations-only-the-person-says-what-runs) can also run on the person's own cloud host. This part is the approval, the upload and the host's copy; [running it](cloud-automations-run.md) is built and off.
 
-**Nothing shows until the host says it can.** The host lists `automations` in `features` of its `status` reply, and only when `CloudHostOptions.lists` names it, which no shipped host's does. Without it the Mac sends nothing and there is no **Cloud runs** section. The list is in `status`, not in the signed handshake features, because an older client checks that signature over the fields it knows.
+**Nothing shows until the host says it can.** The host lists `automations` in `features` of its sealed `welcome`, and only when [the switch](cloud-automations-run.md#one-switch) is on. Without it the Mac sends nothing and there is no **Cloud runs** section.
 
 ## What the person approves
 
 Cloud runs are a section on a saved command automation. The person names the files, types the limits and each key's expiry date, ticks or leaves "safe to run twice", and confirms a native dialog that lists all of it.
 
-The grant (`cloud/automation/types.ts`) is the automation as saved (name, schedule, chat, command, folder, variables, key names, time limit, state files) plus the source files and limits. It does not cover file contents: an edit to a named file is sent without asking. A cron or weekly schedule is sent with the Mac's time zone at approval ([why](cloud-automations-claims.md#time-zones)). Anything else waits for a new approval: another file, command, variable, key, vendor project or chat. A variable named after a vendor key (`SUPABASE_ACCESS_TOKEN`, `VERCEL_TOKEN`) is refused: variables are sent and shown as they are, and the host [refuses such a run](cloud-automations-keys.md).
+The grant (`cloud/automation/types.ts`) is the automation as saved (name, schedule, chat, command, folder, variables, key names, time limit, state files) plus the source files and limits. It does not cover file contents: an edit to a named file is sent without asking. A cron or weekly schedule is sent with the Mac's time zone at approval ([why](cloud-automations-claims.md#time-zones)). Anything else waits for a new approval: another file, command, variable, key, vendor project or chat. A Vercel limit names its team and each project the script may look up or filter by; a query over the whole team still covers every project in it, and the dialog says so. A variable named after a vendor key (`SUPABASE_ACCESS_TOKEN`, `VERCEL_TOKEN`) is refused: variables are sent and shown as they are, and the host [refuses such a run](cloud-automations-keys.md).
 
 - **Files** are named one by one, by full path, under the home folder. Refused: a folder, a pattern, a symlink or a path through one, a hard link, anything in a credential or autorun folder (`.ssh`, `.aws`, `.gnupg`, `.git`, `.sideboard`, keychains, launch agents), and Sideboard's data folders. Nothing is listed or searched, so a file beside a named one is never read.
-- **State files** are written back to the Mac later, so they hold data only: no code or shell startup names, no `#!`, not executable, and never also a source file. They must exist before approval.
+- **State files** are written back to the Mac later, so they hold data only: no code or shell startup names (one list, `cloud/automation/state-names.ts`, that the Mac, the host and the machine all ask), no `#!`, not executable, and never also a source file. They must exist before approval.
 - **Keys** are the automation's own, and only `SUPABASE_ACCESS_TOKEN` and `VERCEL_TOKEN`: the host has no rule for any other. Each needs its vendor's limits and an expiry date.
 - **Caps:** 50 files of each kind, 5 MB of sources, 5 MB of state, a 10 minute time limit, at most one run every 5 minutes.
 - **Expiry:** from 14 days before a key's date, Needs you and a notification say so, until the cloud is locked or removed.
@@ -55,11 +55,8 @@ Later parts read it through `automationStore(host)` in `cloud/host/host-automati
 
 ## Not here yet
 
-- Running anything on the host, and its test run of a new version before using it.
 - State going back to the Mac, and the Mac's newer state going up.
 - A pause from the phone. The host's `paused` is the Mac's wish and the Mac sets it back, so a phone pause needs its own flag.
-- Joining this to the firing claims ([cloud-automations-claims.md](cloud-automations-claims.md#what-the-rest-of-the-feature-plugs-in)): `setCloudAutomationSource` is not called, and nothing passes `automationStore(host)` as `CloudHostOptions.automations`. The Mac's list has to stay right while the host is unreachable.
-- One switch. The upload answers to `CloudHostOptions.lists`, the claims to `CloudHostOptions.automations`, the key path to `features.automations`. The slice that turns automations on sets all three or makes them one.
 
 ## Tests
 
