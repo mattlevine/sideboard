@@ -5,7 +5,8 @@
  * every time it reads it; the host repeats the checks that need no disk.
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, type Stats } from 'node:fs';
-import { basename, extname, isAbsolute, posix } from 'node:path';
+import { isAbsolute, posix } from 'node:path';
+import { isCodeName } from './state-names.js';
 import type { AutomationFileRole } from './types.js';
 
 export class NamedFileError extends Error {}
@@ -13,21 +14,6 @@ export class NamedFileError extends Error {}
 const HIDDEN_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
 /** Folders that hold credentials, Sideboard's own data, or files the Mac runs by itself. */
 const REFUSED_FOLDERS = new Set(['.ssh', '.aws', '.gnupg', '.git', '.sideboard', 'keychains', 'launchagents', 'launchdaemons']);
-
-/** A state file is data: Sideboard writes these back to the Mac, so none may be anything that runs. */
-const CODE_EXTENSIONS = new Set(
-  (
-    'app applescript awk bash bat bin c cc cjs class clj cmd command cpp csh cts dll dylib egg elf erl ex exe exs ' +
-    'fish go h jar java js jsx kt ksh lua m mjs mk mts nix node pl plist pm ps1 psm1 pth py pyc pyd pyo pyw pyz r rb ' +
-    'rs scala scpt sed sh so swift tcl tool ts tsx vbs wasm whl workflow zsh'
-  ).split(' '),
-);
-const CODE_NAMES = new Set(
-  (
-    'makefile dockerfile rakefile gemfile justfile .envrc .zshrc .zshenv .zprofile .zlogin .zlogout ' +
-    '.bashrc .bash_profile .bash_login .bash_logout .profile .kshrc .cshrc .tcshrc .login'
-  ).split(' '),
-);
 
 /** Null when the path may be named. No disk access, so the host asks the same. */
 export function namedPathProblem(path: unknown, home: string): string | null {
@@ -43,8 +29,7 @@ export function namedPathProblem(path: unknown, home: string): string | null {
 
 /** Null when the name can hold data only. */
 export function stateNameProblem(path: string): string | null {
-  const ext = extname(path).slice(1).toLowerCase();
-  if (CODE_EXTENSIONS.has(ext) || CODE_NAMES.has(basename(path).toLowerCase())) {
+  if (isCodeName(path)) {
     return `A state file holds data only, not code: ${path}`;
   }
   return null;

@@ -4,6 +4,7 @@
  * inside the machine, and which bundles may be laid out there.
  */
 import { posix } from 'node:path';
+import { isCodeName } from './state-names.js';
 import { AUTOMATIONS_FEATURE, type AutomationBundle, type AutomationRunResult } from './types.js';
 
 /** Nothing of automations runs, and `deploy` builds nothing for them, unless the host lists this (host-options.ts). */
@@ -75,29 +76,9 @@ export function checkHome(home: string): void {
 
 const under = (home: string, path: string) => path.startsWith(`${home}/`);
 
-/**
- * A state file is data: what a run writes there goes back to the Mac, so none
- * may be anything that runs. The Mac refuses these when files are named; the
- * machine does not take its word.
- */
-const CODE_EXTENSIONS = new Set(
-  (
-    'app applescript awk bash bat bin c cc cjs class clj cmd command cpp csh cts dll dylib egg elf erl ex exe exs ' +
-    'fish go h jar java js jsx kt kts ksh lua m mjs mk mm mts nix node php pl plist pm ps1 psm1 pth py pyc pyd pyo pyw pyz r rb ' +
-    'rs scala scpt sed sh so swift tcl tool ts tsx vbs wasm whl workflow zip zsh'
-  ).split(' '),
-);
-const CODE_NAMES = new Set(
-  (
-    'makefile dockerfile rakefile gemfile justfile package.json .gitconfig .envrc .zshrc .zshenv .zprofile .zlogin .zlogout ' +
-    '.bashrc .bash_profile .bash_login .bash_logout .profile .kshrc .cshrc .tcshrc .login'
-  ).split(' '),
-);
-
 /** Why this cannot be a state file; null when it can hold data only. */
 export function stateFileProblem(path: string, bytes?: Buffer): string | null {
-  const name = posix.basename(path).toLowerCase();
-  if (CODE_EXTENSIONS.has(posix.extname(name).slice(1)) || CODE_NAMES.has(name)) return `A state file holds data only, not code: ${path}`;
+  if (isCodeName(path)) return `A state file holds data only, not code: ${path}`;
   if (bytes?.subarray(0, 2).toString() === '#!') return `A state file cannot be a script: ${path}`;
   return null;
 }
