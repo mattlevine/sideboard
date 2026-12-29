@@ -2368,6 +2368,17 @@ body.resizing-panels webview {
   background: var(--bg-elevated);
 }
 
+.automation-cloud-runs {
+  /* Clears the editor's sticky buttons, which pull up by the modal's padding. */
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.automation-cloud-runs .settings-error {
+  margin: 0;
+}
+
 .automations-field-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);

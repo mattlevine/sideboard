@@ -27,10 +27,22 @@ type SendOptions = {
   check?: () => void;
 };
 
-export async function sendMirrorCommand(client: MirrorRequester, command: MirrorCommand, opts: SendOptions = {}): Promise<unknown> {
+export function sendMirrorCommand(client: MirrorRequester, command: MirrorCommand, opts: SendOptions = {}): Promise<unknown> {
+  return sendInParts(client, { type: 'mirror-part', ok: 'mirror-ok' }, mirrorParts(command), opts);
+}
+
+/**
+ * One command in parts, each answered before the next goes. Every upload on a
+ * client shares one budget, since the relay counts them together.
+ */
+export async function sendInParts(
+  client: MirrorRequester,
+  frame: { type: string; ok: string },
+  parts: string[],
+  opts: SendOptions = {},
+): Promise<unknown> {
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
-  const parts = mirrorParts(command);
   const id = nextId();
   let result: unknown;
   for (const [part, body] of parts.entries()) {
@@ -43,7 +55,7 @@ export async function sendMirrorCommand(client: MirrorRequester, command: Mirror
     window.chars += body.length;
     sent.set(client, window);
     opts.check?.();
-    const reply = await client.request({ type: 'mirror-part', id, part, last: part === parts.length - 1, text: body }, ['mirror-ok', 'held'], 30_000);
+    const reply = await client.request({ type: frame.type, id, part, last: part === parts.length - 1, text: body }, [frame.ok, 'held'], 30_000);
     if (reply.type === 'held') throw new MirrorHeld('your cloud host is waiting for one of your devices');
     // A late answer to an earlier command must not count for this one.
     if (reply.id !== id || reply.part !== part) throw new Error('an answer to another request');

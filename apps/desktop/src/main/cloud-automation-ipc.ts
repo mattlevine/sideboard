@@ -1,0 +1,40 @@
+/**
+ * Cloud runs of a command automation from the window
+ * (docs/system/cloud-automations-grant.md). Approving asks in a native dialog
+ * drawn here, which lists everything that will be copied, and no computer-use
+ * click answers it. Agents and the CLI have no path to any of this.
+ */
+import { ipcMain, Notification, type BrowserWindow } from 'electron';
+import { findThreadByRef, type CloudRunsDraft, type CommandSaveResult, type MacCloudAgent } from '@sideboard-ai/core';
+import { chatName, confirmWithPerson } from './command-automation-ipc';
+
+export function registerCloudAutomationIpc(agent: () => MacCloudAgent | null, window: () => BrowserWindow | null): void {
+  ipcMain.handle('getCloudRuns', (_e, id: unknown) => agent()?.automations.view(String(id)) ?? null);
+  ipcMain.handle('listCloudKeyWarnings', () => agent()?.automations.warnings() ?? []);
+  ipcMain.handle('stopCloudRuns', (_e, id: unknown) => agent()?.automations.stopRuns(String(id)));
+  ipcMain.handle('approveCloudRuns', async (_e, id: unknown, draft: CloudRunsDraft): Promise<CommandSaveResult> => {
+    const automations = agent()?.automations;
+    if (!automations) throw new Error('No cloud host on this Mac.');
+    const prepared = automations.prepare(String(id), draft, (chatId) => chatName(findThreadByRef(chatId) ?? { id: chatId }));
+    const approved = await confirmWithPerson({
+      window: window(),
+      message: `Let your cloud run “${prepared.grant.name}” while this Mac is off?`,
+      detail: prepared.detail,
+      action: 'Approve',
+    });
+    if (approved) automations.approve(prepared);
+    return { saved: approved };
+  });
+}
+
+/** A notification for each key that newly expires within 14 days. */
+export function notifyExpiringKeys(agent: MacCloudAgent | null): void {
+  if (!agent || !Notification.isSupported()) return;
+  for (const warning of agent.automations.newWarnings()) {
+    const when = warning.days > 0 ? `expires on ${warning.expires}` : 'has expired';
+    new Notification({
+      title: `A cloud automation’s key ${when}`,
+      body: `${warning.key} for “${warning.name}”. Add a new one and approve its cloud runs again.`,
+    }).show();
+  }
+}

@@ -142,6 +142,11 @@ export function listCommandAutomations(): CommandAutomation[] {
   }
 }
 
+/** Throws when the file cannot be read, so a caller never takes that for "all deleted". */
+export function listCommandAutomationsStrict(): CommandAutomation[] {
+  return readRows();
+}
+
 export function getCommandAutomation(id: string): CommandAutomation | null {
   const key = id.trim();
   if (!key) return null;

@@ -1,7 +1,9 @@
 import { ipcRenderer } from 'electron';
 import type { CommandAutomationApi } from '@sideboard-ai/core';
+import { cloudAutomationApi } from './cloud-automation-api';
 
 export const commandAutomationApi: CommandAutomationApi = {
+  ...cloudAutomationApi,
   listCommandAutomations: () => ipcRenderer.invoke('listCommandAutomations'),
   listCommandProposals: () => ipcRenderer.invoke('listCommandProposals'),
   saveCommandAutomation: (draft, id, proposalId) => ipcRenderer.invoke('saveCommandAutomation', draft, id, proposalId),

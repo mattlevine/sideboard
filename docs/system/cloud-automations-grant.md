@@ -1,0 +1,60 @@
+# Cloud automations: what a cloud run needs
+
+A [command automation](safety.md#command-automations-only-the-person-says-what-runs) can also run on the person's own cloud host. This part is the approval, the upload and the host's copy. **The host runs nothing yet.**
+
+**Nothing shows until the host says it can.** The host lists `automations` in `features` of its `status` reply, and only with `CloudHostOptions.automations`, which no shipped host sets. Without it the Mac sends nothing and there is no **Cloud runs** section. The list is in `status`, not in the signed handshake features, because an older client checks that signature over the fields it knows.
+
+## What the person approves
+
+Cloud runs are a section on a saved command automation. The person names the files, types the limits and each key's expiry date, ticks or leaves "safe to run twice", and confirms a native dialog that lists all of it.
+
+The grant (`cloud/automation/types.ts`) is the automation as saved (name, schedule, chat, command, folder, variables, key names, time limit, state files) plus the source files and limits. It does not cover file contents: an edit to a named file is sent without asking. Anything else waits for a new approval: another file, command, variable, key, vendor project or chat.
+
+- **Files** are named one by one, by full path, under the home folder. Refused: a folder, a pattern, a symlink or a path through one, a hard link, anything in a credential or autorun folder (`.ssh`, `.aws`, `.gnupg`, `.git`, `.sideboard`, keychains, launch agents), and Sideboard's data folders. Nothing is listed or searched, so a file beside a named one is never read.
+- **State files** are written back to the Mac later, so they hold data only: no code or shell startup names, no `#!`, not executable, and never also a source file. They must exist before approval.
+- **Keys** are the automation's own, and only `SUPABASE_ACCESS_TOKEN` and `VERCEL_TOKEN`: the host has no rule for any other. Each needs its vendor's limits and an expiry date.
+- **Caps:** 50 files of each kind, 5 MB of sources, 5 MB of state, a 10 minute time limit, at most one run every 5 minutes.
+- **Expiry:** from 14 days before a key's date, Needs you and a notification say so.
+
+## Only the app approves
+
+The approval is signed with the Mac's device key for one cloud host, and sealed with the key the desktop app alone holds. No agent tool, agent RPC method or CLI command loads that key, so none can make an approval this Mac will send. The record (`automation-cloud.json`) is checked on every pass: an edit to it sends nothing.
+
+The host can check only the device signature. A process that can read this Mac's device key could talk to the host as this Mac. That is the cloud's existing trust in a paired device ([self-hosted-cloud.md](self-hosted-cloud.md)).
+
+Stopping cloud runs needs no approval. Neither does pausing: turning the automation off pauses the cloud copy. An edit made outside Sideboard can pause it, and only a row the person saved resumes it.
+
+## Upload and new versions
+
+The Mac sends over its pinned end-to-end session with the host (`automation-part`, `automation-list`), in parts that share the mirror's relay pacing. Only the owner Mac may; a phone is refused.
+
+A **version** is the hash of the grant and the source files' contents. The Mac looks every 2 seconds.
+
+- A changed set is signed and sent once it has been unchanged for 10 seconds. A new approval also waits for a run on this Mac to end, since it reads the state files.
+- Its hash goes at once. On sleep or quit, a set that is not still yet sends only that. Either way the host knows it is **behind**: the version it holds is not the Mac's.
+- A named file that cannot be read for 10 seconds is reported as `unreadable`, so the copy shows as behind.
+- The state files go with a new approval only. Once the host holds a state set for the same file list it keeps its own.
+- Key values are sent when they change, and once per app start. The Mac writes no hash of them.
+
+## The host's copy
+
+`/data/automations/`, each record AES-256-GCM under its own key and bound to its file name. **Lock** and a wipe delete it. The host takes an upload only when the owner Mac signed both the grant and the set, the files are exactly the approved ones and the version matches their contents. It releases no key unless it is serving and the automation is ready.
+
+Later parts read it through `automationStore(host)` in `cloud/host/host-automation-store.ts`:
+
+| Call | Gives |
+|------|-------|
+| `list()` | the grants that are ready |
+| `bundle(id)` | the current version with the latest state, no key values |
+| `keyValue(id, name)` | one approved key, or null |
+| `putState(id, files)` | keeps a run's state: exactly the approved state files |
+
+## Not here yet
+
+- Running anything on the host, and its test run of a new version before using it.
+- State going back to the Mac, and the Mac's newer state going up.
+- A pause from the phone. The host's `paused` is the Mac's wish and the Mac sets it back, so a phone pause needs its own flag.
+
+## Tests
+
+`cloud/automation/cloud-runs.test.ts` runs the Mac's sync against a real relay and host with stand-in scripts and canary keys.

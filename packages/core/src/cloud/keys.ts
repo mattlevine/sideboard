@@ -88,6 +88,8 @@ export const LINE_PREFIX = {
   queued: 'sideboard-cloud-queued/v1',
   /** A phone asking the relay for its cloud host's pushes (cloud-protocol.ts). */
   push: 'sideboard-cloud-push/v1',
+  /** The owner Mac approving an automation's cloud runs, and each file set under it (automation/grant.ts). */
+  automation: 'sideboard-cloud-automation/v1',
 } as const;
 export type LinePrefix = (typeof LINE_PREFIX)[keyof typeof LINE_PREFIX];
 

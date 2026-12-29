@@ -1,0 +1,152 @@
+/**
+ * Cloud runs as the desktop uses them (docs/system/cloud-automations-grant.md):
+ * what the Cloud runs section shows, the person's approval and stop, the sync
+ * loop, and the key expiry warnings.
+ */
+import type { CloudRunsView } from '../../ipc/cloud-automation-types.js';
+import { isCommandRunning } from '../../orchestrator/command-runner.js';
+import { getCommandAutomation } from '../../store/command-automations.js';
+import { cloudRunsRecord, putCloudRunsRecord, readCloudRuns } from '../../store/schedule-cloud.js';
+import type { CloudClient } from '../client/cloud-client.js';
+import { cloudHostApproved, readMacCloudState } from '../mac-state.js';
+import {
+  commitCloudRuns,
+  grantChanges,
+  keyWarningsFor,
+  prepareCloudRuns,
+  stopCloudRuns,
+  type CloudKeyWarning,
+  type CloudRunsDraft,
+  type PreparedCloudRuns,
+} from './mac-grant.js';
+import { MacAutomationSync, type MacSyncDeps } from './mac-sync.js';
+import { isBehind } from './upload-wire.js';
+
+/** How often the named files are looked at. */
+const POLL_MS = 2000;
+
+export interface MacAutomationsDeps extends MacSyncDeps {
+  pollMs?: number;
+}
+
+const BLANK: CloudRunsDraft = {
+  sourceFiles: [],
+  limits: { maxRequestsPerRun: 20 },
+  safeToRunTwice: false,
+  keyExpiry: {},
+};
+
+export function macAutomations(deps: MacAutomationsDeps) {
+  const sync = new MacAutomationSync({ running: isCommandRunning, ...deps });
+  const now = () => deps.now?.() ?? Date.now();
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const hostKey = (): string | null => {
+    const client: CloudClient | null = deps.client();
+    return client ? (client.hostKey ?? client.state.pinnedHostKey) : null;
+  };
+
+  /** This Mac approved this host, and it said it runs automations. Nothing is shown otherwise. */
+  const available = (): boolean => {
+    const host = hostKey();
+    return host !== null && cloudHostApproved(deps.dir()) && readCloudRuns().supportedHost === host;
+  };
+
+  const pass = (): Promise<void> => {
+    if (!timer) {
+      timer = setInterval(() => void sync.pass().catch(() => undefined), deps.pollMs ?? POLL_MS);
+      timer.unref?.();
+    }
+    return sync.pass();
+  };
+
+  const warnings = (): CloudKeyWarning[] =>
+    readCloudRuns().rows.flatMap((record) =>
+      record.approval && !record.removed ? keyWarningsFor(record.id, record.approval.grant.name, record.keyExpiry, now()) : [],
+    );
+
+  /** Each warning once, for a notification; the list itself stays until the key is replaced. */
+  const newWarnings = (): CloudKeyWarning[] =>
+    warnings().filter((warning) => {
+      const record = cloudRunsRecord(warning.id);
+      const key = `${warning.key}:${warning.expires}`;
+      if (!record || record.warned.includes(key)) return false;
+      putCloudRunsRecord({ ...record, warned: [...record.warned, key] });
+      return true;
+    });
+
+  function view(id: string): CloudRunsView | null {
+    if (!available()) return null;
+    const row = getCommandAutomation(id);
+    if (!row || row.id !== id) return null;
+    const record = cloudRunsRecord(id);
+    const grant = record?.removed ? null : (record?.approval?.grant ?? null);
+    const base = {
+      id,
+      keyNames: row.keyNames,
+      stateFiles: row.stateFiles,
+      approvedAt: grant ? record!.approval!.at : null,
+      draft: grant
+        ? { sourceFiles: grant.sourceFiles, limits: grant.limits, safeToRunTwice: grant.safeToRunTwice, keyExpiry: record!.keyExpiry }
+        : BLANK,
+      changes: grant ? grantChanges(grant, row) : [],
+      warnings: grant ? keyWarningsFor(id, row.name, record!.keyExpiry, now()) : [],
+    };
+    if (!grant) {
+      return { ...base, state: 'off', status: record?.removed ? 'Stopping cloud runs.' : 'Not set up. It runs only while this Mac is on.' };
+    }
+    const held = sync.hostRow(id);
+    const problem = sync.problems.get(id);
+    if (held?.paused) return { ...base, state: 'paused', status: 'Paused in your cloud.' };
+    if (held && isBehind(held)) {
+      const why = problem ? ` ${problem}` : ' The newest files have not arrived.';
+      return { ...base, state: 'behind', status: `Behind your Mac: your cloud still has an earlier version.${why}` };
+    }
+    if (problem) return { ...base, state: 'not-ready', status: `Not ready. ${problem}` };
+    if (!held) return { ...base, state: 'waiting', status: 'Approved. Waiting to be sent to your cloud.' };
+    if (!held.ready) return { ...base, state: 'not-ready', status: `Not ready. Your cloud has no ${held.missing.join(', ')}.` };
+    return { ...base, state: 'ready', status: 'Ready' };
+  }
+
+  return {
+    pass,
+    flush: () => sync.flush(),
+    pending: () => sync.pending(),
+    /** A new session: ask the host again, and keep looking at the named files. */
+    reset: (): void => {
+      sync.reset();
+      void pass().catch(() => undefined);
+    },
+    stop: (): void => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+    available,
+    view,
+    warnings,
+    newWarnings,
+    /** Everything checked and read, for the confirmation the person answers. */
+    prepare(id: string, draft: CloudRunsDraft, chatName?: (chatId: string) => string): PreparedCloudRuns {
+      if (!available()) throw new Error('Your cloud host cannot run automations.');
+      return prepareCloudRuns(id, draft, { cloudDir: deps.dir(), now: now(), chatName });
+    },
+    /** The person confirmed: signed with this Mac's device key, then sent. */
+    approve(prepared: PreparedCloudRuns): void {
+      const client = deps.client();
+      const host = hostKey();
+      if (!client || !host || !available()) throw new Error('Your cloud host cannot run automations.');
+      // Only the Mac that approved the host owns it: the host takes an approval from no other.
+      if (!readMacCloudState(deps.dir()).ownerBound) throw new Error('Only the Mac that set up your cloud can approve.');
+      commitCloudRuns(prepared, { device: client.device, host, now: now() });
+      void pass().catch(() => undefined);
+      deps.changed?.();
+    },
+    stopRuns(id: string): void {
+      stopCloudRuns(id);
+      void pass().catch(() => undefined);
+      deps.changed?.();
+    },
+  };
+}
+
+export type MacAutomations = ReturnType<typeof macAutomations>;

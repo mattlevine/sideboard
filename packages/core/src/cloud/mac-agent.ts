@@ -7,6 +7,7 @@ import { NO_CLOUD_HOST } from './cloud-create.js';
 import { boardRows, processCloudRows, type BoardRow } from './mac-rows.js';
 import { markOnChat, readMacCopies, writeChatCloud } from './mac-chat-cloud.js';
 import { macMirror } from './mac-mirror-wiring.js';
+import { macAutomations } from './automation/mac-automations.js';
 export type { CloudMirrorChange, CloudMirrorView } from './mac-mirror-wiring.js';
 import { addClient, answerWorkspaceAsk, approveCloudHost, createCloudWorkspace, workspaceOp, lockCloud, removeClient, resumeSession, revokeSecret, type CloudWorkspaceSpec } from './client/client-flows.js';
 import { computeLogState } from './revocation-log.js';
@@ -66,6 +67,7 @@ export class MacCloudAgent {
   /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
   readonly github = macGithubApp(() => this.client, () => this.opts.openUrl);
   readonly docs = macCloudDocs(() => this.client);
+  readonly automations = macAutomations({ client: () => this.client, dir: () => this.dir, changed: () => this.changed() }); // F17: cloud runs
 
   constructor(
     private readonly opts: {
@@ -197,7 +199,7 @@ export class MacCloudAgent {
         // The host restarted (an unset secret, a rotation, an upgrade): resume on our own.
         if (event.kind === 'host-online' && event.online) void this.reconnect();
         if (event.kind === 'forgotten') this.followForgotten();
-        if (event.kind === 'session-open') this.mirror.reset();
+        if (event.kind === 'session-open') this.mirror.reset(), this.automations.reset();
         this.changed();
       },
     });
@@ -303,6 +305,7 @@ export class MacCloudAgent {
   stop(): void {
     this.asks.stop();
     this.mirror.stop();
+    this.automations.stop();
     this.pushes.stop();
     this.unwatchMcp?.();
     this.unwatchMcp = null;
