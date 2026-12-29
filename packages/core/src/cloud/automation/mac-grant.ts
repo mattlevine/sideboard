@@ -261,12 +261,13 @@ export function commitCloudRuns(
     throw new Error('The automation changed while you were reading. Nothing was approved.');
   }
   const previous = cloudRunsRecord(grant.id);
-  // Later than the approval it replaces too, which the host may not have had yet.
-  const at = Math.max(signing.now ?? Date.now(), (previous?.approval?.at ?? 0) + 1);
+  // Later than the approval before it too, stopped or not: the host may never have had that one.
+  const at = Math.max(signing.now ?? Date.now(), (previous?.signedAt ?? 0) + 1);
   const approval = signGrant(signing.device, { grant, host: signing.host, at });
   putCloudRunsRecord({
     id: grant.id,
     approval,
+    signedAt: at,
     seal: sealCloudApproval(approval.sig),
     keyExpiry: prepared.keyExpiry,
     removed: false,

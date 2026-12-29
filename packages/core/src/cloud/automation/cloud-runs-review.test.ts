@@ -109,6 +109,58 @@ describe('F17: old approvals, lost records and stops', { timeout: 60_000 }, () =
     expect(row().ready).toBe(true);
   });
 
+  /** An approval signed with the clock ahead that never reached the host, then the clock put right. */
+  async function unsentWider() {
+    const { mac, env } = await setup();
+    env.write('extra.py', 'EXTRA = 1\n');
+    env.clock.skew += 30 * 86_400_000;
+    env.fault.drop = (text) => text.includes('"cmd":"put"');
+    await env.approve({ ...env.cloudDraft, sourceFiles: ['check.py', 'helper.py', 'extra.py'] });
+    env.clock.skew = 0;
+    return { mac, env, wider: readFileSync(cloudRunsPath(), 'utf8') };
+  }
+
+  it('takes back no stopped approval that the host never had', async () => {
+    const { env, wider } = await unsentWider();
+    env.fault.drop = undefined;
+    env.automations.stopRuns(env.id);
+    await env.automations.pass();
+
+    writeFileSync(cloudRunsPath(), wider);
+    env.clock.skew += 11_000;
+    await env.automations.pass();
+    expect(store().rows()).toEqual([]);
+    expect(env.automations.view(env.id)?.status).toContain('or a stop, since this one');
+  });
+
+  it('signs the approval after a stop later than the stopped one, so the stopped one cannot replace it', async () => {
+    const { env, wider } = await unsentWider();
+    env.fault.drop = (text) => text !== '';
+    env.automations.stopRuns(env.id);
+    await env.automations.pass();
+    env.fault.drop = undefined;
+    await env.approve();
+    expect(row().ready).toBe(true);
+
+    writeFileSync(cloudRunsPath(), wider);
+    await env.automations.pass();
+    await env.automations.pass();
+    expect(Object.keys(held()).sort()).toEqual(['check.py', 'helper.py', 'seen.json']);
+  });
+
+  it('asks the host for nothing about automations from a Mac that did not set it up', async () => {
+    const { env } = await setup();
+    await env.approve();
+    updateMacCloudState((s) => ({ ...s, ownerBound: undefined }), env.cloudDir);
+    env.automations.reset();
+    env.sent.length = 0;
+    await env.automations.pass();
+    setCommandEnabled(env.id, false);
+    expect(env.automations.pending()).toBe(false);
+    await env.automations.pass();
+    expect(env.sent.map((m) => m.type).filter((type) => type.startsWith('automation-'))).toEqual([]);
+  });
+
   it('does not send a set again that the host calls old', async () => {
     const { env } = await setup();
     await env.approve();

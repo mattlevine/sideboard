@@ -12,7 +12,7 @@ import { appDataDir } from '../../store/paths.js';
 import { dropCloudRunsRecord, readCloudRuns, setCloudRunsHost, type CloudRunsRecord } from '../../store/schedule-cloud.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { sendInParts } from '../client/mirror-client.js';
-import { readMacCloudState } from '../mac-state.js';
+import { cloudHostApproved, readMacCloudState } from '../mac-state.js';
 import { MIRROR_PART_CHARS } from '../mirror-wire.js';
 import { grantHash, hashOfFile, signSet, verifyGrant, versionOf } from './grant.js';
 import { asUpload, privateDirs, readGrantFiles } from './mac-grant.js';
@@ -127,7 +127,7 @@ export class MacAutomationSync {
   /** Whether a quit has anything to tell the host first. Reads the files now. */
   pending(): boolean {
     const client = this.deps.client();
-    if (!client?.role || client.hold || !this.supported) return false;
+    if (!client?.role || client.hold || !this.supported || !this.owner()) return false;
     try {
       const records = readCloudRuns().rows;
       if (this.manages() && [...this.rows.keys()].some((id) => !records.some((record) => record.id === id))) return true;
@@ -158,6 +158,10 @@ export class MacAutomationSync {
     }
   }
 
+  private owner(): boolean {
+    return cloudHostApproved(this.deps.dir());
+  }
+
   /**
    * The one copy of Sideboard on this Mac that approved. Another, with its own
    * data (a development build), has no record of those rows and must leave them.
@@ -183,6 +187,8 @@ export class MacAutomationSync {
     if (this.supported === null) await this.ask(client);
     if (!this.supported) return;
     if (setCloudRunsHost(client.hostKey)) this.deps.changed?.(); // the record file may have gone
+    // Only the Mac that set up the cloud is answered: another would be refused, and audited, every pass.
+    if (!this.owner()) return;
     if (!this.listed) await this.list(client);
     const records = readCloudRuns().rows;
     const automations = new Map(listCommandAutomationsStrict().map((row) => [row.id, row]));
@@ -290,7 +296,8 @@ export class MacAutomationSync {
     const held = this.rows.get(id) ?? null;
     if (record.removed || !row) {
       // Sent even when the host holds nothing: an approval from before it is then refused.
-      await this.send(client, id, { cmd: 'remove', id, at: this.next() });
+      // Past the stopped approval too: the host may never have had it.
+      await this.send(client, id, { cmd: 'remove', id, at: Math.max(this.next(), record.signedAt + 1) });
       dropCloudRunsRecord(id);
       this.forget(id);
       return;
