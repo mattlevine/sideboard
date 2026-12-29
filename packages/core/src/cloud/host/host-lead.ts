@@ -12,9 +12,10 @@ import { parseLeadClaims } from '../lead/wire.js';
  * is connected, and starts again when it was not: a host that was cut off
  * takes nothing over.
  *
- * One the pool has no room for is armed all the same and waits in line, first
- * come first served: nothing else about it may be in the way, and nothing here
- * starts a machine the pool would refuse.
+ * One the pool has no room for, or may not create a machine for yet (the hourly
+ * limit), is armed all the same and waits in line, first come first served:
+ * nothing else about it may be in the way, and nothing here starts or creates a
+ * machine the pool would refuse.
  *
  * An idle workspace is taken the same way, and only when the person left a
  * message for one of its chats and the Mac had said the host's copy of it was
@@ -72,8 +73,11 @@ export type LeadTakeover = {
    * want the pool's room first; `adds`: what they add besides.
    */
   blocker(workspaceId: string, running: string[], ahead: number, adds?: Adds): string | null;
-  /** The blocker is that the pool is running all it may (`max_running`), and nothing else: it can wait its turn. */
-  onlyRoom?(workspaceId: string, running: string[], ahead: number, adds?: Adds): boolean;
+  /**
+   * The blocker passes by itself, and nothing else is in the way: it can wait its turn. The pool is running all it may
+   * (`max_running`), or with `'hourly'` it has created all it may this hour (`max_creates_per_hour`).
+   */
+  onlyRoom?(workspaceId: string, running: string[], ahead: number, adds?: Adds): boolean | 'hourly';
   /** Whether taking it creates a cloud workspace, and adds a machine to those counted. Without this, both. */
   needs?(workspaceId: string, chats: string[]): { create: boolean; machine: boolean };
   /** The cloud leads it now: continue the chats that were running. A rejection is tried again. */
@@ -220,9 +224,10 @@ export class HostLead {
     return this.opts.takeover.blocker(workspaceId, running, ...this.ahead(workspaceId, armedToo));
   }
 
-  /** Only the pool's room is in the way of these running chats. */
-  private waitsForRoom(workspaceId: string, running: string[]): boolean {
-    return running.length > 0 && Boolean(this.opts.takeover?.onlyRoom?.(workspaceId, running, ...this.ahead(workspaceId, true)));
+  /** Whether only the pool's room is in the way of these running chats, and which: `'hourly'`, the create limit. */
+  private waitsForRoom(workspaceId: string, running: string[]): boolean | 'hourly' {
+    if (running.length === 0) return false;
+    return this.opts.takeover?.onlyRoom?.(workspaceId, running, ...this.ahead(workspaceId, true)) ?? false;
   }
 
   private nextPlace(): number {
@@ -232,7 +237,7 @@ export class HostLead {
   /** A turn the Mac fences that the cloud continues once there is room. */
   queued(workspaceId: string): boolean {
     const record = this.file.workspaces[workspaceId];
-    return Boolean(record && record.leader === 'mac' && record.armed && !record.failed && this.waitsForRoom(workspaceId, record.running));
+    return Boolean(record && record.leader === 'mac' && record.armed && !record.failed && this.waitsForRoom(workspaceId, record.running) !== false);
   }
 
   /** A beat, or the word that the Mac stopped. Null: not a message this host reads. */
@@ -273,7 +278,7 @@ export class HostLead {
     for (const claim of [...claims].sort((a, b) => place(a.id) - place(b.id))) {
       const record = this.file.workspaces[claim.id]!;
       if (record.leader === 'cloud') continue;
-      record.armed = claim.armed === record.epoch && (this.blocker(claim.id, claim.running) === null || this.waitsForRoom(claim.id, claim.running));
+      record.armed = claim.armed === record.epoch && (this.blocker(claim.id, claim.running) === null || this.waitsForRoom(claim.id, claim.running) !== false);
       if (record.armed && claim.ready && claim.running.length === 0) record.ready = true;
       else delete record.ready;
       if (claim.noIdle && claim.running.length === 0) record.noIdle = true;
@@ -291,7 +296,9 @@ export class HostLead {
       if (!record) return [];
       const why = record.leader === 'mac' ? this.blocker(id, record.running) : (record.problem ?? null);
       const row: LeadRow = { id, epoch: record.epoch, leader: record.leader, armable: record.leader === 'mac' && why === null };
-      if (record.leader === 'mac' && why !== null && this.waitsForRoom(id, record.running)) row.queued = true;
+      const waits = record.leader === 'mac' && why !== null && this.waitsForRoom(id, record.running);
+      if (waits) row.queued = true;
+      if (waits === 'hourly') row.hourly = true;
       return [{ ...row, ...(why ? { why } : {}), ...(record.since ? { since: record.since } : {}), ...(record.leader === 'mac' && record.resume ? { resume: record.resume } : {}), ...(record.failed ? { failed: record.failed } : {}), ...(record.leader === 'cloud' && (record.continued !== false || record.sent) ? { started: true } : {}) }];
     });
   }
@@ -320,7 +327,7 @@ export class HostLead {
     this.deliver(elapsed);
     if (this.silence < this.limit || !this.opts.takeover) return;
     for (const { id, record, chats } of this.line()) {
-      // No room, or no sign-in: it waits in line, fenced, until there is.
+      // No room, the hour's creates spent, or no sign-in: it waits in line, fenced, until there is. Asking makes nothing.
       if (this.blocker(id, chats, false) !== null) continue;
       if (record.running.length === 0) {
         record.asked = chats;

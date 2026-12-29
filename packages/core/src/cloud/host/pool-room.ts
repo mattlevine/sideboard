@@ -7,7 +7,10 @@ import type { WorkspaceRow } from './machine-registry.js';
 /**
  * Whether the pool has room for one more (docs/system/self-hosted-cloud.md §12):
  * what an admission checks before it reserves, asked without reserving by a
- * takeover before the Mac is told the cloud could continue (§25.3, F11).
+ * takeover before the Mac is told the cloud could continue (§25.3, F11). The
+ * hourly create limit and the running limit pass by themselves, so they are
+ * asked last: a takeover refused by one of them has nothing else in its way but
+ * the other, and can wait.
  * `ahead`: others that will want the room first; `adds`: those of them that need
  * a new cloud workspace, or another machine. `cap`: null when the refusal is not
  * one of the person's limits.
@@ -43,6 +46,13 @@ function queueTitle(running: number, ahead: number): string {
   return `${count(running)} ${running === 1 ? 'is' : 'are'} running and ${ahead} more ${ahead === 1 ? 'is' : 'are'} ahead in line`;
 }
 
+/** As for the running limit: those that will create first are not said to have been created. */
+function createsTitle(recent: number, ahead: number): string {
+  const count = `${recent} cloud workspace${recent === 1 ? ' was' : 's were'} created in the last hour`;
+  if (!recent) return `${ahead} cloud workspace${ahead === 1 ? ' is' : 's are'} ahead in line`;
+  return `${count} and ${ahead} more ${ahead === 1 ? 'is' : 'are'} ahead in line`;
+}
+
 /** Starting a machine that exists. */
 export function startRefusal(pool: WorkspacePoolManager, machineId: string, ahead = 0): Refusal | null {
   const wait = held(pool);
@@ -61,9 +71,12 @@ export function createRefusal(pool: WorkspacePoolManager, size: string, key: str
   const { maxMachines, maxCreatesPerHour } = pool.limits;
   const live = pool.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed' && !spare(r)).length;
   if (live + adds.machines >= maxMachines) return cap('max_machines', `${maxMachines} cloud workspaces exist already`, { machines: live, max: maxMachines });
+  if (overBudget(pool)) return cap('max_machine_hours', 'Monthly machine-hour budget reached');
   const hourAgo = pool.now() - HOUR;
   const recent = ledgerFind(pool.host.ledger, 'machine').filter((e) => e.data.op === 'create' && e.time > hourAgo).length;
-  if (recent + adds.creates >= maxCreatesPerHour) return cap('max_creates_per_hour', `${maxCreatesPerHour} cloud workspaces were created in the last hour`, { creates: recent, max: maxCreatesPerHour });
-  if (overBudget(pool)) return cap('max_machine_hours', 'Monthly machine-hour budget reached');
+  if (recent + adds.creates >= maxCreatesPerHour) {
+    const title = adds.creates ? createsTitle(recent, adds.creates) : `${maxCreatesPerHour} cloud workspaces were created in the last hour`;
+    return cap('max_creates_per_hour', title, { creates: recent, max: maxCreatesPerHour });
+  }
   return full(pool, key, ahead);
 }

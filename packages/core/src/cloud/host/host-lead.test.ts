@@ -198,7 +198,7 @@ function pool(slots: number) {
   const state = { running: 0, budget: null as string | null, asks: {} as Record<string, string[]>, creates: 0, maxCreates: Infinity };
   const taken: string[] = [];
   const room = (_id: string, _running: string[], ahead: number) => state.running + ahead >= slots;
-  // Asked before room, as there: the hourly create limit counts those ahead that need a new workspace.
+  // Asked before room: a limit on those ahead that need a new workspace, which nothing waits in line for (as the machine limit).
   const other = (ahead: number) => state.budget ?? (state.creates + ahead >= state.maxCreates ? 'created too many this hour' : null);
   const make = () =>
     new HostLead({

@@ -65,4 +65,15 @@ describe('the cloud takeover banner', () => {
     expect(banner.text).toContain('This was queued there (3 cloud workspaces are already running)');
     expect(banner.text).toContain('You can also go on here now.');
   });
+
+  it('names the hourly limit for one queued on it, and says nothing of the cloud being full', () => {
+    const why = '6 cloud workspaces were created in the last hour';
+    const running = cloudLeadBanner(view({ state: 'uncovered', why, queued: true, hourly: true }));
+    expect(running).toMatchObject({ icon: 'queued', continueHere: false });
+    expect(running.text).toBe(`Queued for cloud takeover: ${why}. If this Mac drops, your cloud continues this once its limits allow.`);
+    const paused = cloudLeadBanner(view({ state: 'paused', why, queued: true, hourly: true }));
+    expect(paused).toMatchObject({ continueHere: true, stopCloud: false });
+    expect(paused.text).toContain(`This was queued there (${why}), so your cloud continues it once its limits allow.`);
+    expect(running.text + paused.text).not.toMatch(/full|slot|already running/);
+  });
 });

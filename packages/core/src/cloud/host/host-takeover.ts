@@ -60,7 +60,10 @@ const harnessOf = (chat: MirrorChatEntry) => (chat.agent === 'claude' || chat.ag
 export function hostTakeover(host: CloudHost): LeadTakeover {
   return {
     blocker: (workspaceId, running, ahead = 0, adds) => blocker(host, workspaceId, running, ahead, adds)?.why ?? null,
-    onlyRoom: (workspaceId, running, ahead, adds) => blocker(host, workspaceId, running, ahead, adds)?.cap === 'max_running',
+    onlyRoom: (workspaceId, running, ahead, adds) => {
+      const cap = blocker(host, workspaceId, running, ahead, adds)?.cap;
+      return cap === 'max_creates_per_hour' ? 'hourly' : cap === 'max_running';
+    },
     needs: (workspaceId, chatIds) => needs(host, workspaceId, chatIds),
     take: (workspaceId, record, progress) => continueWorkspace(host, workspaceId, record, progress),
     release: (target) => release(host, target),
@@ -77,7 +80,7 @@ export function hostTakeover(host: CloudHost): LeadTakeover {
 /** `why` is said to the person, so each names what is missing. `cap`: the limit of theirs that refused, if one did. */
 type Blocker = { why: string; cap: string | null };
 
-/** Room is asked for last, so `cap: 'max_running'` means everything before it is in order. */
+/** Room is asked for last, so a `cap` of the hourly create limit or `max_running` means everything before it is in order. */
 function blocker(host: CloudHost, workspaceId: string, running: string[], ahead: number, adds?: Adds): Blocker | null {
   const no = (why: string): Blocker => ({ why, cap: null });
   const attached = pools.get(host);

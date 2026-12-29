@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claudeProjectDirName } from '../mirror/session-files.js';
+import { resumeSession } from './client/client-flows.js';
+import { MemoryClientStore } from './client/client-state.js';
 import { mirrorState } from './host/host-mirror-ops.js';
 import { CONTINUE_PROMPT, hostTakeover } from './host/host-takeover.js';
 import type { LeadRecord } from './host/host-lead.js';
@@ -53,7 +55,7 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     vi.unstubAllEnvs();
   });
 
-  async function setup(limits: { maxRunning?: number; maxMachines?: number; maxCreatesPerHour?: number } = {}, globalConfig = PERSON) {
+  async function setup(limits: { maxRunning?: number; maxMachines?: number; maxCreatesPerHour?: number } = {}, globalConfig = PERSON, now?: () => number) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-takeover-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     writeFileSync(join(root, 'gitconfig'), globalConfig);
@@ -97,12 +99,28 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     const session = `${JSON.stringify({ type: 'user', sessionId: SESSION, message: { role: 'user', content: 'fix the thing' } })}\n`;
     writeFileSync(join(sessionDir, `${SESSION}.jsonl`), session);
 
-    const pool = await startPool(stack, { limits, gitBase: `file://${join(root, 'hub')}/`, handoffArgv: APPLY });
+    const startAgain = () => startPool(stack, { limits, gitBase: `file://${join(root, 'hub')}/`, handoffArgv: APPLY, ...(now ? { now } : {}) });
+    const pool = await startAgain();
     closers.push(() => pool.close());
     const takeover = hostTakeover(stack.host);
     const workspaceId = () => mirrorState(stack.host).mirror.directory().workspaces[0]!.id;
     const record = (): LeadRecord => ({ epoch: 2, leader: 'cloud', armed: false, running: [chat.id] });
-    return { mac, env, repo, hub, checkout, chat, session, pool, takeover, workspaceId, record };
+    /** The cloud host stops and starts again on the same data: its pool is new, its ledger and line are what was saved. */
+    const restart = async () => {
+      await closers.pop()!();
+      await stack.startHost();
+      // It runs nothing until one of the person's devices attests: the Mac, for a moment, saying nothing of the work.
+      const back = stack.client({ store: new MemoryClientStore(mac.state) });
+      await back.connect();
+      await back.openSession();
+      await resumeSession(back);
+      back.close();
+      expect(stack.host.hostState).toBe('serving');
+      const next = await startAgain();
+      closers.push(() => next.close());
+      return next;
+    };
+    return { mac, env, repo, hub, checkout, chat, session, pool, takeover, workspaceId, record, restart };
   }
 
   it('gives a new cloud workspace the unpushed commit, the files and the session, and goes on once', async () => {
@@ -280,6 +298,120 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     expect(s.lead.leaderOf(s.second)).toBe('cloud');
     await until(() => !s.lead.busy(s.second), 90_000, 'the second takeover');
     expect(s.lead.record(s.second)).toMatchObject({ continued: true });
+  });
+
+  const HOUR = 60 * 60_000;
+  const CREATED = '1 cloud workspaces were created in the last hour';
+
+  /** The host, with a pool whose clock the test moves, and the one create this hour allows already spent. */
+  async function createsSpent(limits: { maxRunning?: number } = {}) {
+    const clock = { later: 0 };
+    const t = await setup({ ...limits, maxCreatesPerHour: 1 }, PERSON, () => Date.now() + clock.later);
+    await t.env.pass();
+    const free = await busyWith(t, 'other');
+    const id = t.workspaceId();
+    let seq = 0;
+    /** The Mac's beat: its turn running, and fenced. */
+    const beat = () => leadOf(stack.host).hear({ type: 'lead-beat', boot: 'b', seq: ++seq, workspaces: [{ id, running: [t.chat.id], armed: 1 }] })![0]!;
+    return { ...t, clock, free, id, beat };
+  }
+
+  const taken = async (id: string) => {
+    await until(() => !leadOf(stack.host).busy(id), 60_000, 'the takeover');
+    expect(leadOf(stack.host).record(id)).toMatchObject({ leader: 'cloud', continued: true });
+  };
+
+  it('queues at the hourly create limit, creates nothing while it holds, and takes over once the hour has passed', async () => {
+    const t = await createsSpent();
+    await t.free();
+    expect(t.beat()).toMatchObject({ leader: 'mac', armable: false, queued: true, why: CREATED });
+    const lead = leadOf(stack.host);
+    expect(lead.queued(t.id)).toBe(true);
+    // The Mac is gone from here: nothing but the host's own clock.
+    lead.tick(LEAD_TIMES.takeoverAfterMs, true);
+    t.clock.later = HOUR - 60_000;
+    lead.tick(1000, true);
+    expect(lead.leaderOf(t.id)).toBe('mac');
+    expect(stack.host.machines.all()).toHaveLength(1);
+    // Waiting is asking, not creating: nothing was refused at admission, so no notice was raised.
+    expect(stack.host.store.audit().filter((e) => e.event === 'cap-refused')).toEqual([]);
+
+    t.clock.later = HOUR + 1000;
+    lead.tick(1000, true);
+    expect(lead.leaderOf(t.id)).toBe('cloud');
+    await taken(t.id);
+    expect(stack.host.machines.all()).toHaveLength(2);
+  });
+
+  it('keeps the line and the count of creates through a restart of the host', async () => {
+    const t = await createsSpent();
+    await t.free();
+    t.beat();
+    const place = leadOf(stack.host).record(t.id)!.place;
+    // The one create the hour allows is in the host's ledger, not in the machine: it counts after the machine is gone.
+    await t.pool.pool.destroyWorkspace(stack.host.machines.all()[0]!.workspaceId, 'done');
+
+    await t.restart();
+    const lead = leadOf(stack.host);
+    expect(lead.record(t.id)).toMatchObject({ leader: 'mac', armed: true, running: [t.chat.id], place });
+    lead.tick(LEAD_TIMES.takeoverAfterMs, true);
+    lead.tick(1000, true);
+    expect(lead.leaderOf(t.id)).toBe('mac');
+    expect(stack.host.machines.all()).toHaveLength(1);
+
+    t.clock.later = HOUR + 1000;
+    lead.tick(1000, true);
+    await taken(t.id);
+    expect(stack.host.machines.all()).toHaveLength(2);
+  });
+
+  it.each(['the running limit', 'the hourly create limit'] as const)('waits for both limits when both block, %s clearing first', async (first) => {
+    const t = await createsSpent({ maxRunning: 1 });
+    expect(t.beat()).toMatchObject({ queued: true, why: CREATED });
+    const lead = leadOf(stack.host);
+    lead.tick(LEAD_TIMES.takeoverAfterMs, true);
+
+    if (first === 'the running limit') await t.free();
+    else t.clock.later = HOUR + 1000;
+    expect(t.beat()).toMatchObject({ queued: true, why: first === 'the running limit' ? CREATED : '1 cloud workspaces are already running' });
+    lead.tick(1000, true);
+    expect(lead.leaderOf(t.id)).toBe('mac');
+    expect(stack.host.machines.all()).toHaveLength(1);
+
+    if (first === 'the running limit') t.clock.later = HOUR + 1000;
+    else await t.free();
+    // That beat was heard: the Mac has to be silent again.
+    lead.tick(LEAD_TIMES.takeoverAfterMs, true);
+    await taken(t.id);
+    expect(stack.host.machines.all()).toHaveLength(2);
+  });
+
+  it('says how many were created apart from how many are ahead in line', async () => {
+    const t = await setup({ maxCreatesPerHour: 2 });
+    await t.env.pass();
+    const why = (ahead: number) => t.takeover.blocker(t.workspaceId(), [t.chat.id], ahead);
+    expect(why(2)).toBe('2 cloud workspaces are ahead in line');
+    await busyWith(t, 'other');
+    expect(why(1)).toBe('1 cloud workspace was created in the last hour and 1 more is ahead in line');
+  });
+
+  it('does not queue at the hourly create limit while the month’s budget is spent', async () => {
+    const t = await createsSpent();
+    await t.free();
+    t.pool.pool.budgetStopped = monthStart(t.pool.pool.now());
+    const row = t.beat();
+    expect(row).toMatchObject({ armable: false, why: 'Monthly machine-hour budget reached' });
+    expect(row).not.toHaveProperty('queued');
+  });
+
+  it('does not hold at the hourly create limit a takeover that wakes a workspace it made before', async () => {
+    const t = await setup({ maxCreatesPerHour: 1 });
+    await t.env.pass();
+    // That takeover is the one create this hour allows.
+    const made = await takenBefore(t, t.workspaceId(), t.chat.id);
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBeNull();
+    await t.takeover.take(t.workspaceId(), { ...t.record(), epoch: 20 }, progress());
+    expect(stack.host.machines.all().map((r) => r.workspaceId)).toEqual([made]);
   });
 
   // The first lid-close test's second block: with usage unread no lease is renewed, so a takeover could not run.

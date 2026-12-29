@@ -14,16 +14,19 @@ const bare = (text: string) => text.replace(/\.+$/, '');
  *
  * A turn running here as usual, with nothing for the person to do, gets no
  * banner: `icon` says which small icon stands for it, and `text` is its
- * tooltip. A paused turn queued for room offers `continueHere` at once: the
- * wait has no end the Mac can see.
+ * tooltip. A paused queued turn offers `continueHere` at once: the wait has no
+ * end the Mac can see. No time is given for one held by the hourly create limit:
+ * others ahead, or the running limit, can hold it past the hour.
  */
 export function cloudLeadBanner(view: CloudLeadView): { text: string; stopCloud: boolean; continueHere: boolean; icon?: 'off' | 'queued' } {
   // Started there: there was no takeover to speak of, and nothing to press.
   if (view.born) return { text: `${bare(view.note ?? 'This was started in your cloud')}.`, stopCloud: false, continueHere: false };
   const why = view.why ? bare(view.why) : null;
+  // What ends a queued wait. A slot freeing does nothing for one the hourly create limit holds.
+  const once = view.hourly ? 'once its limits allow' : 'once a slot frees up';
   if (view.state === 'uncovered' && !view.failed) {
     const text = view.queued
-      ? `Queued for cloud takeover: ${why}. If this Mac drops, your cloud continues this once a slot frees up.`
+      ? `Queued for cloud takeover: ${why}. If this Mac drops, your cloud continues this ${once}.`
       : `No cloud takeover: ${why}.`;
     return { text, stopCloud: false, continueHere: false, icon: view.queued ? 'queued' : 'off' };
   }
@@ -37,7 +40,7 @@ export function cloudLeadBanner(view: CloudLeadView): { text: string; stopCloud:
     view.state === 'paused' && view.starting
       ? `Paused: your cloud is taking this over and hasn’t started it yet${why ? ` (${why})` : ''}. If it can’t, it goes on here.`
       : inLine
-        ? `Paused: this Mac can’t reach your cloud. This was queued there (${why}), so your cloud continues it once a slot frees up. You can also go on here now.`
+        ? `Paused: this Mac can’t reach your cloud. This was queued there (${why}), so your cloud continues it ${once}. You can also go on here now.`
       : view.state === 'paused'
         ? `Paused: this Mac can’t reach your cloud.${why ? ` Your cloud can’t continue it yet: ${why}.` : view.at ? ` From ${clock(view.at)} your cloud may continue it.` : ''}${wayOn}`
         : view.state === 'cloud'
