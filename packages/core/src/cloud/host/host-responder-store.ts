@@ -1,0 +1,92 @@
+/**
+ * What the responder keeps on the cloud host
+ * (docs/system/cloud-automations-actions.md): its own keys, and the log of
+ * what it did or asked to do. Two files sealed under the vault key and wiped
+ * by Lock. A key here is never a vault item, so no launch, machine or run can
+ * be given it.
+ */
+import type { ResponderHostAction, ResponderHostConfig } from '../automation/responder-config.js';
+import type { ResponderActionRecord } from '../automation/responder-types.js';
+import { RESPONDER_KEYS_FILE, RESPONDER_LOG_FILE, type CloudHostStore } from './host-store.js';
+
+/** A responder key. `id` is the vendor's id of it, so it is never acted on. */
+export type ResponderKey = { secret: string; id?: string };
+export type ResponderKeys = Record<string, ResponderKey>;
+
+export type ResponderEntry = {
+  record: ResponderActionRecord;
+  automationId: string;
+  /** Which alert it came from: per-alert caps count by this. */
+  alert: string;
+  /** The action as it was when asked, so approve and undo do what was shown. Null for an unknown name. */
+  action: ResponderHostAction | null;
+  /** When a request went out; caps count by it. */
+  sentAt: number | null;
+  /** The response fields the undo reads. */
+  result: Record<string, unknown> | null;
+};
+
+type LogFile = { entries: ResponderEntry[]; configs: Record<string, ResponderHostConfig> };
+
+/** Entries kept per automation, past what is waiting and what still counts toward a day's cap. */
+export const RESPONDER_LOG_KEPT = 500;
+const DAY_MS = 24 * 3_600_000;
+const AUTOMATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+const MIN_SECRET = 8;
+
+function automation(id: string): string {
+  if (!AUTOMATION_ID.test(id)) throw new Error('that is not an automation id');
+  return id;
+}
+
+export function responderKeys(store: CloudHostStore, automationId: string): ResponderKeys {
+  return store.readSealed<Record<string, ResponderKeys>>(RESPONDER_KEYS_FILE)?.[automation(automationId)] ?? {};
+}
+
+/** Replace one automation's responder keys; an empty set removes them. */
+export function setResponderKeys(store: CloudHostStore, automationId: string, keys: ResponderKeys): void {
+  for (const [name, key] of Object.entries(keys)) {
+    if (key.secret.length < MIN_SECRET || !/^[\x21-\x7e]+$/.test(key.secret)) throw new Error(`the key \`${name}\` is not a key`);
+  }
+  const all = { ...store.readSealed<Record<string, ResponderKeys>>(RESPONDER_KEYS_FILE) };
+  if (Object.keys(keys).length) all[automation(automationId)] = keys;
+  else delete all[automation(automationId)];
+  store.writeSealed(RESPONDER_KEYS_FILE, all);
+}
+
+function readLog(store: CloudHostStore): LogFile {
+  return store.readSealed<LogFile>(RESPONDER_LOG_FILE) ?? { entries: [], configs: {} };
+}
+
+export const responderEntries = (store: CloudHostStore, automationId?: string): ResponderEntry[] =>
+  readLog(store).entries.filter((e) => automationId === undefined || e.automationId === automationId);
+
+/** Refusals go first, then the oldest; never an ask, or one a day's cap still counts. */
+function trim(entries: ResponderEntry[], automationId: string, now: number): ResponderEntry[] {
+  let over = entries.filter((e) => e.automationId === automationId).length - RESPONDER_LOG_KEPT;
+  if (over <= 0) return entries;
+  const droppable = entries.filter((e) => e.automationId === automationId && e.record.state !== 'asking' && (e.sentAt === null || e.sentAt < now - DAY_MS));
+  const order = [...droppable.filter((e) => e.record.state === 'refused'), ...droppable.filter((e) => e.record.state !== 'refused')];
+  const gone = new Set(order.slice(0, over));
+  return entries.filter((e) => !gone.has(e));
+}
+
+/** Add an entry, or replace the one with its record id. */
+export function saveResponderEntry(store: CloudHostStore, entry: ResponderEntry, now: number): void {
+  const log = readLog(store);
+  const at = log.entries.findIndex((e) => e.record.id === entry.record.id);
+  if (at >= 0) log.entries[at] = entry;
+  else log.entries = trim([...log.entries, entry], entry.automationId, now);
+  store.writeSealed(RESPONDER_LOG_FILE, log);
+}
+
+/** The latest config of an automation: what an approval is checked against. */
+export const responderConfig = (store: CloudHostStore, automationId: string): ResponderHostConfig | null =>
+  readLog(store).configs[automation(automationId)] ?? null;
+
+export function saveResponderConfig(store: CloudHostStore, automationId: string, config: ResponderHostConfig): void {
+  const log = readLog(store);
+  if (JSON.stringify(log.configs[automation(automationId)]) === JSON.stringify(config)) return;
+  log.configs[automationId] = config;
+  store.writeSealed(RESPONDER_LOG_FILE, log);
+}
