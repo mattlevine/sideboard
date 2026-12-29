@@ -89,17 +89,26 @@ function keepVersion(row: CommandAutomation): void {
  */
 export function dropDuplicateAutomations(): void {
   for (const command of listCommandAutomations()) {
-    const prompt = promptAutomation(command.id);
-    if (!prompt) continue;
-    if (Date.parse(command.updatedAt) >= Date.parse(prompt.updatedAt)) {
-      savePreviousVersion(command.id, { kind: 'prompt', schedule: prompt });
-      removePromptAutomation(command.id);
-    } else {
-      keepVersion(command);
-      // With no key at all (not a desktop app) the row stays.
-      if (hasCommandSealKey() || commandSealProblem()) deleteCommandDefinition(command.id);
+    // A file that cannot be written must not stop the app from starting.
+    try {
+      dropDuplicate(command);
+    } catch (err) {
+      console.error('command automation duplicate:', err);
     }
   }
+}
+
+function dropDuplicate(command: CommandAutomation): void {
+  const prompt = promptAutomation(command.id);
+  if (!prompt) return;
+  if (Date.parse(command.updatedAt) >= Date.parse(prompt.updatedAt)) {
+    savePreviousVersion(command.id, { kind: 'prompt', schedule: prompt });
+    removePromptAutomation(command.id);
+    return;
+  }
+  keepVersion(command);
+  // With no key at all (not the desktop app) the row stays.
+  if (hasCommandSealKey() || commandSealProblem()) deleteCommandDefinition(command.id);
 }
 
 export function commitRestore(prepared: PreparedRestore): void {
