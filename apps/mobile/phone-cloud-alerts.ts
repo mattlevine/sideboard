@@ -9,8 +9,10 @@ import type { CloudNotice } from '../../packages/core/src/cloud/client/mcp-asks'
  * core's tests run it.
  */
 export type PhoneCloudAlert = {
-  /** The host's card id: what Dismiss remembers. */
+  /** The host's card id. */
   id: string;
+  /** Which raise of that id this is: Dismiss remembers both (`dismissKey`). */
+  raised?: string;
   title: string;
   text: string;
   /** Things that were done, one line each, with their own buttons (an Undo). No notice has any. */
@@ -28,6 +30,7 @@ export type PhoneAlertAction = { id: string; label: string; run: () => Promise<{
 export function phoneNoticeAlerts(notices: readonly CloudNotice[]): PhoneCloudAlert[] {
   return notices.map((n) => ({
     id: n.askId,
+    ...(n.raised ? { raised: n.raised } : {}),
     title: n.title,
     text: /^(?:spend|budget|cap)-/.test(n.askId)
       ? 'From your cloud host. On your Mac, Settings → Cloud shows the limits, set in ~/.sideboard/cloud/stack.toml.'
@@ -35,15 +38,21 @@ export function phoneNoticeAlerts(notices: readonly CloudNotice[]): PhoneCloudAl
   }));
 }
 
+/**
+ * What Dismiss remembers: this raise of the card, so the same id raised again
+ * shows, also when the app was closed all along. A host too old to say which
+ * raise it is leaves the id alone.
+ */
+export const dismissKey = (alert: Pick<PhoneCloudAlert, 'id' | 'raised'>): string => (alert.raised ? `${alert.id}@${alert.raised}` : alert.id);
+
 const KEY = 'sideboard.cloud.dismissedNotices';
 
 export type DismissedAlerts = ReturnType<typeof dismissedAlertStore>;
 
 /**
- * What this phone dismissed. The host keeps the card, so this is only what the
- * phone hides. An id the host no longer lists is forgotten: the host can raise
- * the same one again (a budget raised, then reached), and its push must lead
- * somewhere. Without storage it lasts as long as the app.
+ * What this phone dismissed (`dismissKey`s). The host keeps the card, so this
+ * is only what the phone hides. A key the host no longer lists is forgotten, so
+ * the list does not grow. Without storage it lasts as long as the app.
  */
 export function dismissedAlertStore(storage?: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> }) {
   let ids: string[] = [];

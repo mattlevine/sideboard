@@ -10,6 +10,7 @@ import { CloudAskCard, QuestionPicker } from './phone-cloud-ask-card';
 import { CloudDocSheet } from './phone-cloud-doc';
 import { ANSWER_WAITING } from './phone-cloud-asks';
 import { PhoneCloudUnsent } from './phone-cloud-unsent-view';
+import { onCloudPushOpened } from './phone-cloud-alerts';
 import { answerCloudChat, dismissCloudSend, readCloudChatExtras, readCloudChatPage, refreshPhoneCloud, savedCloudChat, sendToCloudChat, stopCloudChat } from './phone-cloud';
 import type { PhoneChatExtras, PhoneChatPage, PhoneSent } from './phone-cloud-actions';
 import { phoneAnswerWaiting, phoneCloudAsks, phoneCloudTurn, phoneMacAsk, phoneMacNote, phoneOutgoing, type PhoneChatRef, type PhoneCloudAsk, type PhoneMacAsk } from './phone-cloud-chat';
@@ -20,6 +21,9 @@ import type { PhoneCloudView } from './phone-cloud';
 import { palette, styles } from './styles';
 
 const EVERY_MS = 4000;
+
+/** What was typed in a chat that a tapped cloud push closed, by chat id, until it opens again. */
+const typedBeforePush = new Map<string, string>();
 
 /**
  * A chat opened from the one list with the Mac not in the way
@@ -33,7 +37,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
   const [extras, setExtras] = useState<PhoneChatExtras>({ queue: [], state: { ops: [], opsDone: [] }, sends: [] });
   const [saved, setSaved] = useState(false);
   const [note, setNote] = useState('Loading…');
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => typedBeforePush.get(chat.chatId) ?? '');
+  useEffect(() => void typedBeforePush.delete(chat.chatId), [chat.chatId]);
   const [busy, setBusy] = useState(false);
   const [sendNote, setSendNote] = useState('');
   const [planPick, setPlanPick] = useState<boolean | null>(null);
@@ -173,6 +178,16 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
     if (typedAsk) return void answerCloud(typedAsk, text, () => setDraft(''));
     void act(() => sendToCloudChat(relayUrl, sessionTokens, chat, text, undefined, planPick ?? undefined), () => setDraft(''));
   };
+
+  // A tapped cloud push is about Needs you, which this sheet covers: close it, keeping what was typed for next time.
+  useEffect(
+    () =>
+      onCloudPushOpened(() => {
+        if (draft) typedBeforePush.set(chat.chatId, draft);
+        onClose();
+      }),
+    [chat.chatId, draft, onClose],
+  );
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>

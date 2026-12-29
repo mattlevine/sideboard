@@ -52,12 +52,14 @@ export function openMcpAsks(client: CloudClient | null): CloudMcpAsk[] {
     }));
 }
 
-/** A host notice (docs/cloud-preview.md): the spend or machine-hour budget at 80% or reached, a cap hit, an archive waiting for a device. Information only, nothing to sign. */
-export type CloudNotice = { askId: string; title: string };
+/** A host notice (docs/cloud-preview.md): the spend or machine-hour budget at 80% or reached, a cap hit, an archive waiting for a device. Information only, nothing to sign. `raised` tells one raise of an id from the next; an older host sends none. */
+export type CloudNotice = { askId: string; title: string; raised?: string };
 
 /** Open notices of any boot: a budget warning is still true after a restart. A device may hide one it has seen (the desktop keeps that locally). */
 export function openNotices(client: CloudClient | null): CloudNotice[] {
-  return (client?.state.cards ?? []).filter((c) => c.kind === 'notice' && !c.resolvedBy).map((c) => ({ askId: c.askId, title: String(c.fields.title ?? 'A notice from your cloud host') }));
+  return (client?.state.cards ?? [])
+    .filter((c) => c.kind === 'notice' && !c.resolvedBy)
+    .map((c) => ({ askId: c.askId, title: String(c.fields.title ?? 'A notice from your cloud host'), ...(typeof c.fields.raised === 'string' ? { raised: c.fields.raised } : {}) }));
 }
 
 /** What Needs you shows from the host's cards: the asks to answer and the notices to read. */
@@ -88,7 +90,7 @@ const key = (client: CloudClient) =>
     .filter((c) => !c.resolvedBy && c.boot === client.boot && ['mcp-write', 'connector-consent', 'merge', 'archive', 'sign-in'].includes(c.kind))
     .map((c) => c.askId)
     // Notices of any boot: nothing to answer, but Needs you lists them.
-    .concat(openNotices(client).map((n) => n.askId))
+    .concat(openNotices(client).map((n) => `${n.askId}@${n.raised ?? ''}`))
     .concat(cloudTurnAsks(client).map((t) => `${t.ask.askId}:${t.ask.content ? 1 : 0}:${t.answered ?? ''}`))
     .join(',');
 

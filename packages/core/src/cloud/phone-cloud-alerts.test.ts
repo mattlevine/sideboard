@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cloudPushOpened, dismissedAlertStore, onCloudPushOpened, phoneNoticeAlerts } from '../../../../apps/mobile/phone-cloud-alerts.ts';
+import { cloudPushOpened, dismissedAlertStore, dismissKey, onCloudPushOpened, phoneNoticeAlerts } from '../../../../apps/mobile/phone-cloud-alerts.ts';
 import { PhoneAskFeed } from '../../../../apps/mobile/phone-cloud-asks.ts';
 import type { CloudClient } from './client/cloud-client.js';
 import { resumeSession } from './client/client-flows.js';
-import { raiseCard, resolveCard } from './host/host-journal-ops.js';
+import { openCards, raiseCard, resolveCard } from './host/host-journal-ops.js';
 import { addPhone, approveAsOwner } from './testing/flows.js';
 import { startCloudStack, until, type CloudStack } from './testing/cloud-stack.js';
 
@@ -65,6 +65,14 @@ describe('phone notice alerts', () => {
     fails = false;
     await store.load();
     expect(store.has('cap-a')).toBe(true);
+  });
+
+  it('dismisses one raise of an id, or the id alone when the host does not say which', () => {
+    const [stamped, old] = phoneNoticeAlerts([
+      { askId: 'spend-100-1', title: 'Monthly spend budget reached', raised: 'r1' },
+      { askId: 'spend-80-1', title: 'Spent' },
+    ]);
+    expect([dismissKey(stamped!), dismissKey(old!)]).toEqual(['spend-100-1@r1', 'spend-80-1']);
   });
 
   it('tells a list on screen that a cloud push was tapped', () => {
@@ -142,10 +150,47 @@ describe('the phone’s feed of host notices', { timeout: 40_000 }, () => {
     await again.start();
     expect(titles(again)).toEqual(['All cloud workspaces are busy']);
 
-    // The budget is raised, then reached again under the same id.
+    // Raising a card that is still open is the same raise: it stays dismissed.
+    notice('spend-100-7', 'Monthly spend budget reached');
+    await again.refreshNow();
+    expect(titles(again)).toEqual(['All cloud workspaces are busy']);
+
+    // The budget is raised, then reached again under the same id, with the app open.
     resolveCard(stack.host, 'spend-100-7', 'budget-raised');
     await until(() => !storage.items.get('sideboard.cloud.dismissedNotices')!.includes('spend-100-7'), 5000, 'forgotten');
     notice('spend-100-7', 'Monthly spend budget reached');
     await until(() => again.alerts().length === 2, 5000, 'shown again');
+  });
+
+  it('shows a budget stop raised again while the app was closed, and keeps a dismissal across a host restart', async () => {
+    const phone = await phoneOnCloud();
+    const storage = memoryStorage();
+    notice('spend-100-7', 'Monthly spend budget reached');
+    const first = feedFor(phone, storage);
+    await first.start();
+    first.dismissAlert('spend-100-7');
+    first.stop();
+
+    // A boot raises the open card again, under the same stamp.
+    const stamp = () => openCards(stack.host)['spend-100-7']!.fields.raised;
+    const stamped = stamp();
+    expect(stamped).toEqual(expect.any(String));
+    await stack.startHost();
+    await until(() => stack.host.relayMerged);
+    expect(stamp()).toBe(stamped);
+    const second = feedFor(phone, storage);
+    await second.start();
+    await until(() => second.connected, 5000, 'connected again');
+    expect(titles(second)).toEqual([]);
+    second.stop();
+
+    // Nothing is running on the phone for either of these.
+    resolveCard(stack.host, 'spend-100-7', 'budget-raised');
+    notice('spend-100-7', 'Monthly spend budget reached');
+    expect(stamp()).not.toBe(stamped);
+    const third = feedFor(phone, storage);
+    await third.start();
+    await until(() => third.alerts().length === 1, 5000, 'shown again');
+    expect(titles(third)).toEqual(['Monthly spend budget reached']);
   });
 });

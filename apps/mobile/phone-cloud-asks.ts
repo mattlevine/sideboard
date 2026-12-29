@@ -2,7 +2,7 @@ import type { CloudClient } from '../../packages/core/src/cloud/client/cloud-cli
 import { replayOutbox } from '../../packages/core/src/cloud/client/client-outbox';
 import { phoneReplayDue } from './phone-cloud-chat';
 import { answerMcpAsk, McpAskWatcher, openMcpAsks, openNotices, type CloudMcpAsk } from '../../packages/core/src/cloud/client/mcp-asks';
-import { dismissedAlertStore, phoneNoticeAlerts, type DismissedAlerts, type PhoneCloudAlert } from './phone-cloud-alerts';
+import { dismissedAlertStore, dismissKey, phoneNoticeAlerts, type DismissedAlerts, type PhoneCloudAlert } from './phone-cloud-alerts';
 import { openSignInAsks } from '../../packages/core/src/cloud/client/sign-in';
 import { answerWorkspaceAsk } from '../../packages/core/src/cloud/client/client-flows';
 import { cloudTurnAsks, type CloudTurnAsk } from '../../packages/core/src/cloud/client/turn-asks';
@@ -192,7 +192,9 @@ export class PhoneAskFeed {
 
   /** Hide one on this phone. The host keeps it. */
   dismissAlert(id: string): void {
-    this.dismissed.add(id);
+    const alert = this.alertItems.find((a) => a.id === id);
+    if (!alert) return;
+    this.dismissed.add(dismissKey(alert));
     this.alertItems = this.alertItems.filter((a) => a.id !== id);
     // A new array, so a screen holding the last one draws again.
     this.asks = [...this.asks];
@@ -251,10 +253,10 @@ export class PhoneAskFeed {
     const signIns = this.running ? openSignInAsks(this.client) : [];
     const turns = this.running ? cloudTurnAsks(this.client) : [];
     const unsent = this.running ? cloudUnsent(this.client) : [];
-    const notices = this.running ? openNotices(this.client) : [];
+    const open = phoneNoticeAlerts(this.running ? openNotices(this.client) : []);
     // Only a host this phone is caught up with can say a notice is gone.
-    if (this.running && this.client?.role && !this.client.hold) this.dismissed.keep(new Set(notices.map((n) => n.askId)));
-    const alerts = phoneNoticeAlerts(notices).filter((a) => !this.dismissed.has(a.id));
+    if (this.running && this.client?.role && !this.client.hold) this.dismissed.keep(new Set(open.map(dismissKey)));
+    const alerts = open.filter((a) => !this.dismissed.has(dismissKey(a)));
     const unsentKey = (a: CloudUnsentItem[]) => a.map((u) => `${u.opId}:${u.waiting}`).join(',');
     const turnKey = (a: CloudTurnAsk[]) => a.map((t) => `${t.ask.askId}:${t.ask.content ? 1 : 0}:${t.answered ?? ''}:${t.waiting}`).join(',');
     const ids = (a: { askId: string }[]) => a.map((x) => x.askId).join(',');
