@@ -87,6 +87,24 @@ describe('F17: a sleep since the claim began', () => {
   });
 });
 
+describe('F17: a sleep notice with no resume after it', () => {
+  it('holds back a due run, and not Run now', async () => {
+    const m = mac({ safe: false });
+    await m.claim();
+    m.claims.splice(0).forEach((c) => c.answer(m.granted));
+    await vi.advanceTimersByTimeAsync(0);
+    await beat.sleep();
+    await m.claim();
+    expect(m.claims).toEqual([]);
+    const out: { answer?: GateAnswer } = {};
+    void beat.claim(ID, { manual: true }).then((answer) => (out.answer = answer));
+    await vi.advanceTimersByTimeAsync(1000);
+    m.claims[0]!.answer(m.granted);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(out.answer!.run).toBeDefined();
+  });
+});
+
 describe('F17: one run id for one occurrence', () => {
   it('asks again under the same id until it is answered', async () => {
     const m = mac({ safe: false });

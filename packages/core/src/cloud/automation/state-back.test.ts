@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { commitCommandAutomation, fireCommandAutomation, prepareCommandAutomation, setCommandRunHooks } from '../../orchestrator/command-runner.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
 import { automationStore } from '../host/host-automation-store.js';
+import { updateMacCloudState } from '../mac-state.js';
 import { automationMac } from '../testing/automation-mac.js';
 import { startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { approveAsOwner } from '../testing/flows.js';
@@ -114,6 +115,15 @@ describe('F17: state goes back to the Mac', { timeout: 60_000 }, () => {
     expect(readdirSync(env.folder).sort()).toEqual(['check.py', 'helper.py', 'seen.json']);
     await env.automations.pass();
     expect(inCloud(env)).toBe(onMac(env));
+  });
+
+  it('writes it before a run after the data folder’s path changed, too', async () => {
+    const env = await setup();
+    env.alerts.delivered = true;
+    updateMacCloudState((state) => ({ ...state, automationsHome: '/Users/example/moved' }), env.cloudDir);
+    expect(cloudRun(env, list('cloud'))).toBeNull();
+    await macRun(env);
+    expect(onMac(env)).toBe('{"seen": ["cloud", "mac"]}');
   });
 
   it('writes it when the Mac comes back, with the cloud’s modification time', async () => {

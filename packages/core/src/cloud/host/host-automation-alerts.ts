@@ -4,8 +4,9 @@
  * alert itself, whatever a model says, and only ever pushes a kind and a random
  * id (host-push.ts).
  *
- * Whoever runs a firing calls {@link onRunEnded}; the claims report every other
- * end through {@link onAutomationOutcome}; the responder adds through
+ * A cloud run's end arrives through {@link onRunEnded} (host-automation-results.ts);
+ * the claims report every end, on either side, through
+ * {@link onAutomationOutcome}; the responder adds through
  * {@link addReport} and {@link responderHooks}.
  */
 import { createHash } from 'node:crypto';
@@ -19,7 +20,8 @@ import { isBehind } from '../automation/upload-wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { ALERT_TEXT_BYTES, HostAlertStore, newAlertId, type AlertIndex, type AlertRecord } from './host-alert-store.js';
 import type { AutomationOutcome } from './host-automation-lead.js';
-import { automationStore } from './host-automation-store.js';
+import { automationStore, type WatchedAutomation } from './host-automation-store.js';
+import { testedVersions } from './host-automation-version.js';
 import { pushOf } from './host-push.js';
 
 export type AlertTimes = {
@@ -51,6 +53,7 @@ export type RunEnded = {
   occurrence: AutomationOccurrence;
   /** Null: it never ran, and `reason` says why. */
   result: AutomationRunResult | null;
+  /** With a counted run: why its state was not kept. */
   reason?: string | null;
   report?: ResponderReport | null;
 };
@@ -159,8 +162,13 @@ class HostAlerts {
   onRunEnded({ grant, occurrence, result, reason, report }: RunEnded): string | null {
     const key = `${grant.id}:${occurrence.due}`;
     const alertId = this.store.update((index) => {
+      if (result?.counted && reason) this.stateNotKept(index, grant, reason);
+      // Told again when its state turns out not to be keepable: the run is on record already.
       const before = index.runs.find((r) => r.run === key);
-      if (before) return before.alertId;
+      if (before) {
+        if (reason) before.error = reason;
+        return before.alertId;
+      }
       const now = this.host.now();
       const ok = result !== null && result.counted && result.refused.length === 0;
       const status = result?.attempts.at(-1)?.status;
@@ -169,16 +177,22 @@ class HostAlerts {
       if (ok) this.counted(index, grant.id);
       else index.watch[grant.id]!.problem = why;
       if (!result && NEEDS_PERSON.test(why ?? '')) this.stopped(index, grant, why!, this.times.repeatMs);
-      // Not quiet: stored and pushed, before any model has read it.
+      // Not quiet: stored and pushed, before any model has read it. A lost run has its alert already.
       const id =
         result && !result.quiet
           ? this.raise(index, { key, kind: 'alert', grant, title: `${grant.name} has an alert`, text: runText(result) })
-          : null;
-      index.runs.unshift({ run: key, automationId: grant.id, at: now, ok, quiet: result?.quiet ?? false, error: why, alertId: id });
+          : (index.alerts.find((a) => a.key === key)?.id ?? null);
+      index.runs.unshift({ run: key, automationId: grant.id, at: now, ok, quiet: result?.quiet ?? false, error: why ?? reason ?? null, alertId: id });
       return id;
     });
     if (alertId && report) this.addReport(alertId, report);
     return alertId;
+  }
+
+  /** Each run repeats from the older state until one is kept: said at once, then daily. */
+  private stateNotKept(index: AlertIndex, grant: AutomationGrant, reason: string): void {
+    const text = `${reason.charAt(0).toUpperCase()}${reason.slice(1)}`;
+    this.raise(index, { key: `state:${grant.id}`, kind: 'alert', grant, title: `${grant.name} did not keep its state`, text, repeatMs: this.times.repeatMs });
   }
 
   onOutcome(outcome: AutomationOutcome): void {
@@ -273,17 +287,8 @@ class HostAlerts {
         const due = stoppedAt(grant.when, Math.max(watch.since, servingSince), watch.counted === true, times.stoppedMinMs);
         if (due !== null && now >= due) this.stopped(index, grant, watch.problem ?? 'Nothing has reported a run.', times.repeatMs);
 
-        if (isBehind(row)) {
-          watch.behindSince ??= now;
-          if (now - watch.behindSince >= times.behindAfterMs) {
-            const text = 'Your cloud is still running an earlier version of this automation’s files. Open Sideboard on your Mac to see why.';
-            this.raise(index, { key: `behind:${grant.id}`, kind: 'behind', grant, title: `${grant.name} in your cloud is behind your Mac`, text, repeatMs: times.repeatMs });
-          }
-        } else {
-          delete watch.behindSince;
-          this.clear(index, grant.id, 'behind');
-        }
-        this.version(index, grant, row.version);
+        this.behind(index, watch, row);
+        this.version(index, grant);
       }
     });
     // A dead host cannot say so: the relay does, when this stops arriving. Null when there is nothing to watch.
@@ -291,29 +296,43 @@ class HostAlerts {
     pushOf(this.host).deadline(watching ? times.deadlineMs : null);
   }
 
-  /** The cloud took new files on its own: said each time, with the names of what changed. */
-  private version(index: AlertIndex, grant: AutomationGrant, version: string | null): void {
+  /** Behind: the Mac's newest files are not here, or they are and did not work, so the version before runs. */
+  private behind(index: AlertIndex, watch: AlertIndex['watch'][string], row: WatchedAutomation): void {
+    const { grant } = row;
+    const { current, failed } = testedVersions(automationStore(this.host), grant);
+    const unworkable = current !== undefined && failed === row.version && current.version !== row.version;
+    const missing = isBehind(row);
+    if (!missing) delete watch.behindSince;
+    else watch.behindSince ??= this.host.now();
+    if (!unworkable && !missing) return this.clear(index, grant.id, 'behind');
+    // A version that failed is settled; one still on its way has a few minutes.
+    if (!unworkable && this.host.now() - watch.behindSince! < this.times.behindAfterMs) return;
+    const text = unworkable
+      ? 'The newest version of this automation’s files did not work in your cloud, so it runs the one before.'
+      : 'Your cloud is still running an earlier version of this automation’s files. Open Sideboard on your Mac to see why.';
+    this.raise(index, { key: `behind:${grant.id}`, kind: 'behind', grant, title: `${grant.name} in your cloud is behind your Mac`, text, repeatMs: this.times.repeatMs });
+  }
+
+  /** A new version passed its test and is what runs now: said each time, with the names of what changed. */
+  private version(index: AlertIndex, grant: AutomationGrant): void {
     const watch = index.watch[grant.id]!;
     const approved = grantHash(grant);
-    if (!version || (watch.version === version && watch.approved === approved)) return;
-    const bundle = automationStore(this.host).bundle(grant.id);
-    if (!bundle) return; // not ready: looked at again once it is
-    const files = Object.fromEntries(
-      bundle.files.filter((f) => f.role === 'source').map((f) => [f.path, createHash('sha256').update(f.bytes).digest('hex')]),
-    );
-    // A new approval is the person's own doing.
-    if (watch.version && watch.approved === approved) {
+    const { current, failed } = testedVersions(automationStore(this.host), grant);
+    if (!current || (watch.version === current.version && watch.approved === approved)) return;
+    const files = Object.fromEntries(current.files.map((f) => [f.path, createHash('sha256').update(f.bytes).digest('hex')]));
+    // A new approval is the person's own doing, and going back to the version before is not a new one.
+    if (watch.version && watch.approved === approved && watch.version !== failed) {
       const changed = Object.keys(files).filter((path) => watch.files?.[path] !== files[path]);
       const names = changed.map((path) => path.split('/').pop()).join(', ');
       this.raise(index, {
-        key: `version:${grant.id}:${version}`,
+        key: `version:${grant.id}:${current.version}`,
         kind: 'version',
         grant,
         title: `Your cloud is running a new version of ${grant.name}`,
         text: `Changed: ${names || 'file contents'}. The approved limits did not change.`,
       });
     }
-    Object.assign(watch, { version, approved, files });
+    Object.assign(watch, { version: current.version, approved, files });
   }
 }
 
@@ -337,6 +356,5 @@ export const responderHooks = (host: CloudHost, alertId: string) => ({
   onRecord: (record: ResponderActionRecord): void => alertsOf(host).record(alertId, record),
 });
 
-export function tickAlerts(host: CloudHost): void {
-  if (host.opts.automations) alertsOf(host).tick();
-}
+/** Called each tick of a host that runs automations. */
+export const tickAlerts = (host: CloudHost): void => alertsOf(host).tick();

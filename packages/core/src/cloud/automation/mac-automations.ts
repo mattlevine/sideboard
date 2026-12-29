@@ -22,7 +22,9 @@ import {
   type CloudRunsDraft,
   type PreparedCloudRuns,
 } from './mac-grant.js';
+import { recordedCloudAutomations } from './mac-source.js';
 import { MacAutomationSync, type MacSyncDeps } from './mac-sync.js';
+import { setCloudAutomationSource } from './mac-wiring.js';
 import { isBehind } from './upload-wire.js';
 import type { CloudNotice } from '../client/mcp-asks.js';
 
@@ -45,6 +47,7 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
   const alerts = macCloudAlerts(deps);
   // The cloud's state is written here only once its alerts are in the chat or Needs you.
   const sync = new MacAutomationSync({ running: isCommandRunning, alertsDelivered: (id) => alerts.delivered(id), ...deps });
+  setCloudAutomationSource(recordedCloudAutomations);
   const now = () => deps.now?.() ?? Date.now();
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -94,13 +97,15 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     );
 
   /** Asked before the dialog, and again once it is answered. */
-  function approver(): { client: CloudClient; host: string } {
+  function approver(): { client: CloudClient; host: string; at: number } {
     // Only the Mac that approved the host owns it: the host takes an approval from no other.
     if (!cloudHostApproved(deps.dir())) throw new Error('Only the Mac that set up your cloud can approve.');
     const client = deps.client();
     const host = hostKey();
     if (!client || !host || !available()) throw new Error('Your cloud host cannot run automations.');
-    return { client, host };
+    const at = sync.signTime();
+    if (at === null) throw new Error('Your cloud host has not answered yet. Try again in a moment.');
+    return { client, host, at };
   }
 
   /** Each warning once, for a notification; the list itself stays until the key is replaced. */
@@ -142,7 +147,7 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     }
     const held = sync.hostRow(id);
     const problem = sync.problems.get(id);
-    if (held?.paused) return { ...base, state: 'paused', status: 'Paused in your cloud.' };
+    if (held?.paused) return { ...base, state: 'paused', status: `Paused in your cloud.${problem ? ` ${problem}` : ''}` };
     if (held && isBehind(held)) {
       const why = problem ? ` ${problem}` : ' The newest files have not arrived.';
       return { ...base, state: 'behind', status: `Behind your Mac: your cloud still has an earlier version.${why}` };
@@ -188,8 +193,8 @@ export function macCloudRuns(deps: MacAutomationsDeps) {
     },
     /** The person confirmed: signed with this Mac's device key, then sent. */
     approve(prepared: PreparedCloudRuns): void {
-      const { client, host } = approver();
-      commitCloudRuns(prepared, { device: client.device, host, now: now() });
+      const { client, host, at } = approver();
+      commitCloudRuns(prepared, { device: client.device, host, now: at });
       updateMacCloudState((s) => ({ ...s, automationsHome: appDataDir() }), deps.dir());
       void pass().catch(() => undefined);
       deps.changed?.();

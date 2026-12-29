@@ -18,6 +18,7 @@ import { actOnCloudAlert, getCloudAlert, listCloudAlerts } from '../client/alert
 import type { CloudClient } from '../client/cloud-client.js';
 import { addReport, alertsOf, onAutomationOutcome, onRunEnded, responderHooks, stoppedAt } from '../host/host-automation-alerts.js';
 import { automationStore } from '../host/host-automation-store.js';
+import { runTestedVersion, type Attempt } from '../host/host-automation-version.js';
 import { createResponder } from '../host/host-responder.js';
 import { responderKeys, setResponderKeys } from '../host/host-responder-store.js';
 import { LINE_PREFIX, signLine } from '../keys.js';
@@ -144,7 +145,18 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     const rows = async (client: CloudClient = phone) => (await listCloudAlerts(client))!;
     /** The Mac looks at its cloud now. */
     const look = () => env.automations.alerts.delivered(env.id);
-    return { expo, mac, phone, env, chat, chatFault, grant, ran, rows, look, clock };
+    /**
+     * A firing's choice of version, made as the run path makes it. `test` and
+     * `real` are how the version's test run and its real run go.
+     */
+    const fire = (test: Partial<AutomationRunResult> = {}, real: Partial<AutomationRunResult> = {}) => {
+      const store = automationStore(stack.host);
+      const attempt: Attempt = async (_bundle, queries) => ({ result: result(queries === 'record' ? test : real), queries: [] });
+      return runTestedVersion({ store, bundle: store.bundle(grant.id)!, attempt, now: stack.host.now });
+    };
+    /** The watch has looked at least once since now. */
+    const looked = () => settle();
+    return { expo, mac, phone, env, chat, chatFault, grant, ran, rows, look, clock, fire, looked };
   }
 
   it('stores and pushes one alert per run that was not quiet, and sends it to the chat once', async () => {
@@ -279,7 +291,8 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
 
   it('says at once when a run was refused for the budget, and counts a refused request as a failure', async () => {
     const { expo, ran, rows } = await setup();
-    ran(null, 'the monthly spend budget is used up');
+    // The words the host's budget refuses with (host/pool-automation.ts).
+    ran(null, 'this automation reached its $5.00 spend limit for the month');
     await until(() => expo.sent.length === 1);
     expect(expo.bodies()).toEqual(['An automation stopped running']);
     ran(result({ counted: true, refused: ['GET /not-approved'] }));
@@ -430,8 +443,10 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     expect(expo.bodies()).toEqual(['An automation has an alert', 'An alert has no response']);
   });
 
-  it('says it is behind your Mac after five minutes, and names what changed when it takes a new version', async () => {
-    const { expo, env, rows, clock } = await setup();
+  it('says it is behind your Mac after five minutes, and names what changed once a new version runs', async () => {
+    const { expo, env, rows, clock, fire, looked } = await setup();
+    await fire();
+    await looked();
     env.clock.skew = 0;
     env.write('helper.py', 'VALUE = 2\n');
     await env.automations.pass();
@@ -441,14 +456,73 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     await until(() => expo.sent.length === 1, 5000, 'the behind push');
     expect(expo.bodies()).toEqual(['An automation in your cloud is behind your Mac']);
 
+    // The files arrive: nothing runs them yet.
     env.clock.skew = 11_000;
     await env.automations.pass();
+    await eventually(async () => (await rows()).alerts.length === 0, 5000, 'behind to clear');
+    expect(expo.sent).toHaveLength(1);
+
+    await fire();
     await until(() => expo.sent.length === 2, 5000, 'the version push');
     await settle();
     expect(expo.bodies()[1]).toBe('Your cloud is running a new version of an automation');
     const alerts = (await rows()).alerts;
     expect(alerts.map((a) => a.kind)).toEqual(['version']);
     expect(expo.raw.join('')).not.toContain('helper.py');
+  });
+
+  it('says it is behind when a new version does not work, and not that it runs one', async () => {
+    const { expo, env, rows, fire, looked, phone } = await setup();
+    await fire();
+    await looked();
+    const upload = async (value: number) => {
+      const held = automationStore(stack.host).bundle(automationStore(stack.host).list()[0]!.id)!.version;
+      env.write('helper.py', `VALUE = ${value}\n`);
+      // Seen on one pass, sent once it has been left alone for 10 seconds.
+      await env.automations.pass();
+      env.clock.skew += 11_000;
+      await env.automations.pass();
+      await until(() => automationStore(stack.host).bundle(automationStore(stack.host).list()[0]!.id)?.version !== held, 5000, 'the new files');
+    };
+
+    // It fails its test run: said at once, the files being here.
+    await upload(2);
+    await fire({ counted: false, quiet: false });
+    await until(() => expo.sent.length === 1, 5000, 'the behind push');
+    expect(expo.bodies()).toEqual(['An automation in your cloud is behind your Mac']);
+    const [behind] = (await rows()).alerts;
+    expect((await getCloudAlert(phone, behind!.id))!.text).toContain('did not work in your cloud');
+
+    // A version that works ends it.
+    await upload(3);
+    await fire();
+    await eventually(async () => (await rows()).alerts.map((a) => a.kind).join() === 'version', 5000, 'the new version');
+
+    // One that passes its test and is then refused every time gives way, which is not news of a new one.
+    await upload(4);
+    await fire({}, { counted: false });
+    await looked();
+    const before = expo.sent.length;
+    for (let i = 0; i < 3; i++) await fire({}, { counted: false, refused: ['GET /not-approved'] });
+    await eventually(async () => (await rows()).alerts.some((a) => a.kind === 'behind'), 5000, 'behind again');
+    await settle();
+    expect(expo.bodies().slice(before)).toEqual(['An automation in your cloud is behind your Mac']);
+  });
+
+  it('says at once when a counted run’s state could not be kept', async () => {
+    const { expo, grant, rows } = await setup();
+    const why = 'its state was not kept, so the next run starts from the one before: it is too big';
+    const end = { grant, occurrence: { id: grant.id, due: 7 }, result: result() };
+    onRunEnded(stack.host, end);
+    // Told a second time, with the reason: one run on record, one alert.
+    onRunEnded(stack.host, { ...end, reason: why });
+    onRunEnded(stack.host, { ...end, reason: why });
+    await until(() => expo.sent.length === 1, 5000, 'the push');
+    await settle();
+    expect(expo.bodies()).toEqual(['An automation has an alert']);
+    const list = await rows();
+    expect(list.alerts.map((a) => a.title)).toEqual([`${grant.name} did not keep its state`]);
+    expect(list.runs).toMatchObject([{ ok: true, quiet: true, error: why }]);
   });
 
   it('tells the relay to expect a check-in, so a killed host is noticed', async () => {

@@ -17,7 +17,7 @@ The host records, with its set:
 - **What the cloud started from:** the set the Mac last sent, or last took.
 - **Which source files** every cloud run since then used.
 
-A run path calls `keepRun(bundle, result)` for every cloud run that gave a result. It records the source files, and keeps the state of a counted run: all of the approved files or none. A run whose set the Mac replaced while it went changes nothing. `putState` with no word of the source files makes a set the Mac never writes.
+[The run path](cloud-automations-run.md#when-a-run-ends-or-never-ran) calls `keepRun(bundle, result)` for every cloud run that gave a result, after the run's end has been handled. It records the source files, and keeps the state of a counted run: all of the approved files or none. A run whose set the Mac replaced while it went changes nothing. `putState` with no word of the source files makes a set the Mac never writes.
 
 Before the Mac runs the automation, and when it comes back, it:
 
@@ -46,10 +46,6 @@ The bytes come from a cloud run and land in a folder a script imports from and a
 - never starting `#!`.
 
 **Accepted:** the rule limits what a file can be, not what it says. A cloud host someone has taken over could write a set that keeps the Mac quiet about something.
-
-## Not here yet
-
-- Anything on the host calling `keepRun`, and alerting when it returns why a state was not kept.
 
 ## Tests
 

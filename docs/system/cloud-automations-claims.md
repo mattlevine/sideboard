@@ -5,7 +5,8 @@ the owner Mac and the self-hosted cloud. This is how each firing happens once,
 on one side. It covers command automations only.
 
 **Gate.** Nothing here runs until the cloud host lists the `automations`
-feature, and no host lists it yet. The list travels in the sealed `welcome`
+feature ([one switch](cloud-automations-run.md#one-switch)), and no host lists
+it yet. The list travels in the sealed `welcome`
 message, not in the signed `ready`, so an older app ignores it. An automation
 that is not ready for the cloud fires as it always has: no message, no wait.
 
@@ -50,6 +51,11 @@ that is not ready for the cloud fires as it always has: no message, no wait.
   Occurrences missed while nothing could fire run once, not once each. Fires
   are at least five minutes apart. A failing run does not slow the schedule.
 
+- **A host that was off the relay does not guess.** If it was not yet leading
+  when it lost the relay, what fell due meanwhile may have run on a Mac it
+  could not hear. Unless the automation is ticked safe to run twice, it skips
+  that occurrence and records it as unknown, with an alert.
+
 ## Time zones
 
 A cron or weekly time means the Mac's time, and the host runs in its own zone.
@@ -88,6 +94,7 @@ They are in `packages/core/src/cloud/automation/wire.ts`.
 | Host away and the Mac knows the cloud never took over | once, Mac | once, Mac |
 | Host firing and the Mac cannot tell (host alone lost the relay after taking over, or the Mac's own path broke) | **twice** | once, cloud |
 | Host not firing and the Mac cannot tell | once, Mac | **not at all** |
+| Host alone off the relay before it led, then back with the Mac silent | once | the cloud skips it and alerts |
 | Relay down, then the Mac off before the cloud took over | not at all | not at all |
 | Cloud took over, then the relay went down with the Mac off | once, cloud | once, cloud |
 | Restarted host in hold, Mac off | not at all | not at all |
@@ -129,16 +136,14 @@ Messages are `automation-claim`, `automation-beat` and `automation-stopped`,
 accepted from the owner Mac only. Each carries the app run and a sequence
 number, and its answer's type names both.
 
-## What the rest of the feature plugs in
+## What runs a claim
 
-- The host is started with `automations: { store, run, ended }`
-  (`HostAutomations`). `store.list()` returns only what should fire: ready and
-  not paused. `run(occurrence)` runs it. `ended` reports each firing for history
-  and alerts.
-- `run` must stop its own work at the run limit: the host frees the claim and
-  records the run failed, but cannot reach into the runner.
-- The Mac is told which automations are ready with `setCloudAutomationSource`.
-  Its list must agree with the host's: the gate applies only to what it names.
+[The run path](cloud-automations-run.md). The claims see it as
+`HostAutomations`: `store.list()` returns only what should fire, ready and not
+paused; `run(occurrence)` runs it and stops its own work at the run limit;
+`ended` reports each firing. The Mac's list comes from
+`setCloudAutomationSource`, and must agree with the host's: the gate applies
+only to what it names.
 
 ## Not covered by tests
 

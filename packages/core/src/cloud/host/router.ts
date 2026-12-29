@@ -64,6 +64,8 @@ export type MachineRecord = {
    * Absent for Machines, whose second factor is the address.
    */
   bootKey?: string | null;
+  /** An automation's machine for one run: its vendors' route only (host-automation-machines.ts). */
+  automation?: boolean;
 };
 
 export type ProxiedHandler = (req: IncomingMessage, res: ServerResponse, ctx: { binding: LaunchBinding; machine: MachineRecord; path: string }) => void;
@@ -299,7 +301,7 @@ export class WorkspaceRouter {
   }
 
   /** The machine a request is bound to, after the token and the address check. */
-  private authenticate(req: IncomingMessage, scheme: 'authorization' | 'header'): MachineRecord | { status: number; reason: string } {
+  private authenticate(req: IncomingMessage, scheme: 'authorization' | 'header', vendor = false): MachineRecord | { status: number; reason: string } {
     const token = machineToken(req, scheme);
     if (!token) return { status: 401, reason: 'no machine token' };
     const machine = this.host.machineByTokenHash(machineTokenHash(token));
@@ -312,6 +314,7 @@ export class WorkspaceRouter {
       const presented = req.socket instanceof TLSSocket ? peerIdentityKey(req.socket) : null;
       if (!machine.bootKey || presented !== machine.bootKey) return { status: 401, reason: 'channel key is not this machine’s' };
     }
+    if (machine.automation && !vendor) return { status: 401, reason: 'an automation’s machine reaches its vendors only' };
     return machine;
   }
 
@@ -384,7 +387,7 @@ export class WorkspaceRouter {
 
   /** The machine checks only: the handler judges admission itself, so a held host's refusal counts against the run. */
   private onAutomation(req: IncomingMessage, res: ServerResponse, target: string): void {
-    const machine = this.authenticate(req, 'header');
+    const machine = this.authenticate(req, 'header', true);
     if ('status' in machine) {
       this.refuse(res, machine.status, machine.reason, { route: 'inject' });
       req.resume();

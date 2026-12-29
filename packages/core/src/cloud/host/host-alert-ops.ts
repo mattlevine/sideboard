@@ -12,20 +12,19 @@ import {
   type CloudAlertAct,
   type CloudAlertList,
 } from '../automation/alert-wire.js';
-import { AUTOMATIONS_FEATURE } from '../automation/types.js';
+import { automationsListed } from '../automation/sandbox.js';
 import type { AppMessage } from '../channel.js';
 import { LINE_PREFIX, verifyLine } from '../keys.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { alertsOf } from './host-automation-alerts.js';
 import { automationsOf } from './host-automation-run.js';
 import { automationStore } from './host-automation-store.js';
+import { hostListsOf } from './host-options.js';
 import { responderControls } from './host-responder.js';
 
 /** The newest alerts a device is told of, and as many again that the Mac has not had. */
 const LISTED = 100;
 const LISTED_RUNS = 200;
-
-const runsAutomations = (host: CloudHost): boolean => Boolean(host.opts.automations) || host.opts.lists?.includes(AUTOMATIONS_FEATURE) === true;
 
 function list(host: CloudHost): CloudAlertList {
   const { store } = alertsOf(host);
@@ -106,7 +105,7 @@ async function act(host: CloudHost, row: HostSessionRow, message: AppMessage): P
 export async function handleAlertOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): Promise<void> {
   const req = String(message.req ?? '').slice(0, 64);
   const type = alertReplyType(req);
-  if (!runsAutomations(host) || !row.client) return host.reply(channel, { type: 'error', op: message.type, message: 'unknown operation' });
+  if (!automationsListed(hostListsOf(host.opts)) || !row.client) return host.reply(channel, { type: 'error', op: message.type, message: 'unknown operation' });
   if (message.type === ALERT_MESSAGES.list) return host.reply(channel, { type, ...list(host) });
   if (message.type === ALERT_MESSAGES.get) return host.reply(channel, { type, alert: alertsOf(host).store.alert(String(message.id ?? '')) });
   host.reply(channel, { type, ...(await act(host, row, message)) });

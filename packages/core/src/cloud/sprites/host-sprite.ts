@@ -1,6 +1,6 @@
 import { SPRITE_CA_ENV } from '../workspace/sprites-supervisor.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
-import { hostSpriteName, HOST_LINK_SERVICE, linkGrantId, stackLabel } from './naming.js';
+import { automationLabel, automationLinkGrantId, hostSpriteName, HOST_LINK_SERVICE, linkGrantId, stackLabel } from './naming.js';
 import type { ServiceGrant, Sprite, SpritesApi } from './sprites-api.js';
 import { HARNESS_INSTALL_STEP } from '../harness-pins.js';
 import { TEMPLATE_INSTALL_STEP } from './template-setup.js';
@@ -105,12 +105,17 @@ export async function readStackOwnership(api: SpritesApi, key: StackKey, record:
 }
 
 /**
- * Delete the stack's link grant (`<stack>-link` on `link`), only if it names this stack's host Sprite; a same-id
- * grant that targets another Sprite is not this stack's and is left. For `cutLink` and `deleteApp` alike, each after
- * `stackOwnership` allowed the change. True when no grant of ours is left; false when it could not be read or deleted.
+ * Delete the stack's link grants (`<stack>-link` and the automations' on `link`), each only if it names this stack's
+ * host Sprite; a same-id grant that targets another Sprite is not this stack's and is left. For `cutLink` and
+ * `deleteApp` alike, each after `stackOwnership` allowed the change. True when no grant of ours is left; false when
+ * one could not be read or deleted.
  */
 export async function deleteLinkGrant(api: SpritesApi, stack: string): Promise<boolean> {
-  const g = linkGrant(stack);
+  const results = [await deleteGrantOfHost(api, stack, linkGrant(stack)), await deleteGrantOfHost(api, stack, automationLinkGrant(stack))];
+  return results.every(Boolean);
+}
+
+async function deleteGrantOfHost(api: SpritesApi, stack: string, g: ServiceGrant): Promise<boolean> {
   const have = await api.listGrants().then(
     (all) => all.find((x) => x.service === g.service && x.id === g.id),
     () => 'unread' as const,
@@ -404,11 +409,25 @@ export function linkGrant(stack: string): ServiceGrant {
   return { id: linkGrantId(stack), service: HOST_LINK_SERVICE, sourceLabels: [stackLabel(stack)], targetLabels: [`sprite.sprite:${hostSpriteName(stack)}`], description: `sideboard ${stack}: workspaces to the cloud host` };
 }
 
+/** Automation Sprites to the same `link`: a run that holds keys asks the host for them. */
+export function automationLinkGrant(stack: string): ServiceGrant {
+  return { ...linkGrant(stack), id: automationLinkGrantId(stack), sourceLabels: [automationLabel(stack)], description: `sideboard ${stack}: automation runs to the cloud host` };
+}
+
 const sameGrant = (a: ServiceGrant, b: ServiceGrant) => a.service === b.service && a.sourceLabels.join(',') === b.sourceLabels.join(',') && a.targetLabels.join(',') === b.targetLabels.join(',');
 
-/** Create the link grant, or replace one with the right id but other labels. Org login only. */
-export async function ensureLinkGrant(admin: SpritesApi, stack: string): Promise<'created' | 'replaced' | 'kept'> {
-  const want = linkGrant(stack);
+/**
+ * Create the link grant, or replace one with the right id but other labels. With `automations`, their grant too;
+ * without, a leftover one of theirs is removed. Returns what happened to the workspaces' grant. Org login only.
+ */
+export async function ensureLinkGrant(admin: SpritesApi, stack: string, opts: { automations?: boolean } = {}): Promise<'created' | 'replaced' | 'kept'> {
+  const workspaces = await ensureGrant(admin, linkGrant(stack));
+  if (opts.automations) await ensureGrant(admin, automationLinkGrant(stack));
+  else if (!(await deleteGrantOfHost(admin, stack, automationLinkGrant(stack)))) throw new Error(`the grant ${automationLinkGrantId(stack)} could not be read or deleted`);
+  return workspaces;
+}
+
+async function ensureGrant(admin: SpritesApi, want: ServiceGrant): Promise<'created' | 'replaced' | 'kept'> {
   // By service and id (review 11): a grant of another service may share the id, and is not ours to delete.
   const have = (await admin.listGrants()).find((g) => g.id === want.id && g.service === want.service);
   if (have && sameGrant(have, want)) return 'kept';
@@ -448,10 +467,12 @@ export async function hostPosture(admin: SpritesApi, stack: string, mine?: { bir
   const extra = (await admin.listServices(name)).filter((s) => s.name !== 'http' && s.name !== HOST_LINK_SERVICE);
   if (extra.length > 0) problems.push(`${name} runs services Sideboard did not define: ${extra.map((s) => s.name).join(', ')}.`);
   const want = linkGrant(stack);
+  const ours = [want, automationLinkGrant(stack)];
   const grants = await admin.listGrants();
   for (const g of grants) {
-    if (g.id === want.id && g.service === want.service) {
-      if (!sameGrant(g, want)) problems.push(`The link grant ${g.id} admits ${g.sourceLabels.join('+')} to ${g.targetLabels.join('+')}; deploy recreates it.`);
+    const mine = ours.find((o) => g.id === o.id && g.service === o.service);
+    if (mine) {
+      if (!sameGrant(g, mine)) problems.push(`The link grant ${g.id} admits ${g.sourceLabels.join('+')} to ${g.targetLabels.join('+')}; deploy recreates it.`);
     } else if (namesHost(g, host, stack)) problems.push(`Grant ${g.id} (${g.service}) names the cloud host; only ${want.id} may. Delete it if it is not yours (T15).`);
   }
   if (!grants.some((g) => g.id === want.id && g.service === want.service)) problems.push(`The link grant ${want.id} is missing; workspaces cannot reach the host (deploy --workspaces creates it).`);

@@ -201,6 +201,23 @@ describe('an automation’s keys stay on the cloud host', () => {
     expect(env.vendors.seen.every((s) => s.method === 'GET')).toBe(true);
   }, 30_000);
 
+  it('looks up and queries the approved Vercel projects, and the whole team where a query names none', async () => {
+    const { env, m } = await setup();
+    const run = env.open('record');
+    const token = run.env.VERCEL_TOKEN;
+    const query = (projectIds?: string[]) => m.request(VERCEL, 'POST', CUSTOM, { token, body: custom(10, 0, { scope: { ownerId: TEAM, ...(projectIds ? { projectIds } : {}) } }) });
+    expect((await query(['prj_1'])).status).toBe(200);
+    expect((await query()).status).toBe(200);
+    expect((await query(['prj_2'])).text).toContain('not an approved project');
+    expect((await query(['prj_1', 'prj_2'])).status).toBe(403);
+
+    env.vendors.answers.set('/v9/projects/billing', { body: { id: 'prj_2', name: 'billing', accountId: TEAM, env: [{ value: 'env-secret' }] } });
+    const other = await m.request(VERCEL, 'GET', `/v9/projects/billing?teamId=${TEAM}`, { token });
+    expect(other.status).toBe(502);
+    expect(other.text).not.toContain('prj_2');
+    expect(run.close().refused).toHaveLength(3);
+  }, 30_000);
+
   it('refuses a request over the cap, however the requests arrive', async () => {
     const { env, m } = await setup();
     const limits = { ...grant().limits, maxRequestsPerRun: 3 };

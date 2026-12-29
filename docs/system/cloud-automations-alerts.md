@@ -1,6 +1,6 @@
 # Cloud automations: alerts, history and a dead watch
 
-What happens after a command automation runs in the person's cloud. **Not turned on:** all of it needs a host that lists `automations`, which no host does, and nothing calls the run entry point below yet. Code: `cloud/host/host-automation-alerts.ts`, `host-alert-store.ts`, `host-alert-ops.ts`, `relay/deadman.ts`, `cloud/client/alerts-client.ts`, `cloud/automation/mac-alerts.ts`, `alert-wire.ts`, `apps/mobile/phone-cloud-automations.ts`. Who fires what: [cloud-automations-claims.md](cloud-automations-claims.md). The pushes: [cloud-push.md](cloud-push.md).
+What happens after a command automation runs in the person's cloud. **Not turned on:** all of it needs a host that lists `automations`, which no host does. Code: `cloud/host/host-automation-alerts.ts`, `host-alert-store.ts`, `host-alert-ops.ts`, `relay/deadman.ts`, `cloud/client/alerts-client.ts`, `cloud/automation/mac-alerts.ts`, `alert-wire.ts`, `apps/mobile/phone-cloud-automations.ts`. Who fires what: [cloud-automations-claims.md](cloud-automations-claims.md). The pushes: [cloud-push.md](cloud-push.md).
 
 ## The host raises, not a model
 
@@ -8,8 +8,8 @@ A run that is not quiet becomes one stored alert per occurrence, pushed once wit
 
 | Entry point | Who calls it |
 |---|---|
-| `onRunEnded(host, {grant, occurrence, result, reason, report?})` | Whoever runs a firing. `result` null: it never ran, and `reason` says why. Returns the alert's id |
-| `onAutomationOutcome(host, outcome)` | The claims (already wired): a run that counted, on either side, and a lost run that may not be repeated |
+| `onRunEnded(host, {grant, occurrence, result, reason, report?})` | The [run path](cloud-automations-run.md#when-a-run-ends-or-never-ran), for a cloud run, before its state is kept: a throw is retried. `result` null: it never ran, and `reason` says why. A second telling adds no second alert. Returns the alert's id |
+| `onAutomationOutcome(host, outcome)` | The claims: a run that counted, on either side, and a lost run that may not be repeated |
 | `responderHooks(host, alertId)` | Give to `createResponder`: each new record lands on the card and pushes once, by record id. Refusals are not listed or pushed |
 | `addReport(host, alertId, report or null)` | Whoever made the model call |
 
@@ -21,11 +21,13 @@ Looked at each minute while the host is serving. Time held or down does not coun
 |---|---|---|
 | Stopped | Nothing counted for three intervals, 15 minutes at least (a one-time job: 15 minutes past due). At once when a run is refused for a budget or spend limit | Daily, until a run counts |
 | Behind your Mac | The Mac's newest files have not arrived for 5 minutes | Daily, while behind |
-| New version | The cloud took new files under the same approval. Names the changed source files | Once per version |
+| Behind your Mac | At once when the newest files are here and did not work: they failed their test run, or were refused and gave way to the version before | Daily, while behind |
+| New version | A new version passed its test run and is what runs, under the same approval. Names the changed source files | Once per version |
+| State not kept | A run counted and its state could not be kept, so the next starts from the older one. An ordinary alert, with why | Daily, while it happens |
 
-A paused automation is not watched. A version test run before the cloud switches is not built.
+A paused automation is not watched. New files are [tested at the next firing](cloud-automations-run.md#new-versions), so a new version is news only then, and the first version under an approval is not.
 
-The budget refusal is recognised by the words of `reason`: the run entry point has no code for it.
+The budget refusal is recognised by the words of `reason`: a run's end has no code for it.
 
 ## A host that is gone
 

@@ -1,4 +1,5 @@
 import type { CloudHost } from './cloud-host.js';
+import { automationMachineByToken } from './host-automation-machines.js';
 import { learnProject } from './project-ids.js';
 import { WorkspaceRouter, type MachineRecord } from './router.js';
 
@@ -16,6 +17,8 @@ export function createHostRouter(host: CloudHost): WorkspaceRouter {
     audit: (event, data) => host.audit(event, data),
     admission: (kind) => host.admission(kind),
     machineByTokenHash: (h): MachineRecord | null => {
+      const automation = automationMachineByToken(host, h);
+      if (automation) return automation;
       const found = host.machines.byTokenHash(h);
       if (!found || !found.machineId) return null;
       const row = learnProject(host, found); // C11: a phone's create named its project by id

@@ -39,11 +39,11 @@ function host(list: () => AutomationGrant[]) {
     beat,
     claim: (due: number | null, run = 'run-1', id = ID) => lead.claim({ type: 'automation-claim', boot: 'b', seq: ++seq, run, id, due })!,
     /** The clock goes on, the Mac's beats with it unless `silent`. */
-    pass: (ms: number, opts: { silent?: boolean; runs?: AutomationRunReport[] } = {}) => {
+    pass: (ms: number, opts: { silent?: boolean; offline?: boolean; runs?: AutomationRunReport[] } = {}) => {
       for (let at = 0; at < ms; at += 15_000) {
         now += 15_000;
-        if (!opts.silent) beat(opts.runs);
-        lead.tick(15_000, true, true);
+        if (!opts.silent && !opts.offline) beat(opts.runs);
+        lead.tick(15_000, true, !opts.offline);
       }
     },
     now: () => now,
@@ -75,6 +75,54 @@ describe('F17: a clock schedule’s time zone', () => {
   });
 });
 
+describe('F17: what fell due while the host was out of touch', () => {
+  const every = (safeToRunTwice: boolean) => ({ ...grant({ kind: 'every', every: '10m' }), safeToRunTwice });
+
+  /** Heard Mac, then the host loses the relay past the due time and the Mac is never heard again. */
+  async function outage(safeToRunTwice: boolean) {
+    const h = host(() => [every(safeToRunTwice)]);
+    h.beat();
+    h.pass(MIN);
+    h.pass(15 * MIN, { offline: true });
+    h.pass(6 * MIN, { silent: true });
+    await started();
+    return h;
+  }
+
+  it('does not fire one that is not safe to run twice, since the Mac may have, and says so', async () => {
+    const h = await outage(false);
+    expect(h.fired).toEqual([]);
+    expect(h.audited).toContain('automation-skipped-unsure');
+    // The next one is the cloud's as usual.
+    h.pass(10 * MIN, { silent: true });
+    await started();
+    expect(h.fired).toHaveLength(1);
+  });
+
+  it('fires one that is safe to run twice', async () => {
+    expect((await outage(true)).fired).toHaveLength(1);
+  });
+
+  it('leaves it for the Mac to claim if the Mac comes back', async () => {
+    const h = host(() => [every(false)]);
+    h.beat();
+    h.pass(MIN);
+    h.pass(15 * MIN, { offline: true });
+    expect(h.claim(T0 + 10 * MIN).claim).toEqual({ granted: true });
+  });
+
+  it('fires when the cloud was already firing before it lost touch', async () => {
+    const h = host(() => [every(false)]);
+    h.beat();
+    h.pass(11 * MIN, { silent: true });
+    await started();
+    h.pass(15 * MIN, { offline: true });
+    await started();
+    expect(h.fired).toHaveLength(2);
+    expect(h.audited).not.toContain('automation-skipped-unsure');
+  });
+});
+
 describe('F17: a claim the host cannot read into', () => {
   it('answers without a claim while its list is unreadable, and keeps what it knew', () => {
     let readable = true;
@@ -87,6 +135,17 @@ describe('F17: a claim the host cannot read into', () => {
     readable = false;
     expect(h.claim(T0 + 5 * MIN).claim).toBeUndefined();
     expect(h.beat().automations).toEqual([expect.objectContaining({ id: ID, due: T0 + 5 * MIN })]);
+  });
+
+  it('answers a finished run as still open while its list is unreadable, so the Mac says it again', () => {
+    let readable = true;
+    const h = host(() => {
+      if (!readable) throw new Error('unreadable');
+      return [grant({ kind: 'every', every: '5m' })];
+    });
+    h.beat();
+    readable = false;
+    expect(h.beat([{ run: 'run-9', id: ID, due: T0 + 5 * MIN, ago: 0, end: 'counted' }]).runs).toEqual([{ run: 'run-9', state: 'open' }]);
   });
 
   it('grants the Mac an automation removed since, whose earlier claim ran out', () => {

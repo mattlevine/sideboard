@@ -66,6 +66,8 @@ export const hostSpriteName = (stack: string): string => `${stack}-host`;
 export const HOST_LINK_SERVICE = 'link';
 /** The one grant naming the host: every workspace of the stack (`<stack>-all`) may call `link` on exactly this Sprite. */
 export const linkGrantId = (stack: string): string => `${stack}-link`;
+/** The second grant naming the host, only where `deploy` set automations up: their Sprites carry no other label. */
+export const automationLinkGrantId = (stack: string): string => `${stack}-link-auto`;
 /** How a workspace reaches the host: the grant's internal address (measured: `<service>--<sprite>--default.sprite.internal`). */
 export const hostLinkAddress = (stack: string): string => `${HOST_LINK_SERVICE}--${hostSpriteName(stack)}--default.sprite.internal`;
 

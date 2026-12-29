@@ -16,7 +16,7 @@ import { appDataDir } from '../../store/paths.js';
 import { readCloudRuns } from '../../store/schedule-cloud.js';
 import { actOnCloudAlert, alertsAvailable, getCloudAlert, listCloudAlerts } from '../client/alerts-client.js';
 import type { CloudClient } from '../client/cloud-client.js';
-import { readMacCloudState } from '../mac-state.js';
+import { cloudHostApproved, readMacCloudState } from '../mac-state.js';
 import type { CloudAlert, CloudAlertList, CloudAlertRow } from './alert-wire.js';
 
 export interface MacAlertsDeps {
@@ -86,8 +86,8 @@ export function macCloudAlerts(deps: MacAlertsDeps) {
   let toldUnreached = Number.NEGATIVE_INFINITY;
   const notifications: CloudAlertNotification[] = [];
 
-  /** The one copy of Sideboard that approved, as with the sync (mac-sync.ts). */
-  const manages = () => readMacCloudState(deps.dir()).automationsHome === appDataDir();
+  /** As with the sync (mac-sync.ts): a Mac that set the host up, and the one copy of Sideboard that approved. */
+  const manages = () => cloudHostApproved(deps.dir()) && readMacCloudState(deps.dir()).automationsHome === appDataDir();
   const approved = () => readCloudRuns().rows.some((r) => r.approval && !r.removed);
 
   function unreached(): void {
