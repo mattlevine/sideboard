@@ -41,6 +41,7 @@ export { startEgressFromEnv, startGatewayFromEnv, startWorkspaceHostFromEnv } fr
 export { runSpritesSupervisor } from './cloud/workspace/sprites-supervisor.js';
 export { realSpritesSys } from './cloud/workspace/sprites-sys.js';
 export { rekey } from './cloud/workspace/rekey.js';
+export { automationMain } from './cloud/workspace/automation-run.js';
 export { runHandoffApply } from './cloud/workspace/handoff-apply.js';
 export { runHandbackExport } from './cloud/workspace/handback-export.js';
 export { runSupervisor, supervisorOptionsFromEnv } from './cloud/workspace/supervisor.js';

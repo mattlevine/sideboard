@@ -26,17 +26,18 @@ const AUTOMATION_QUIT_MS = 5000;
  * nothing to wait for.
  */
 function leadBeforeQuit(reason: 'quit' | 'restart'): Promise<void> | null {
-  if (leadLeft) return null;
   const lead = agent?.mirror.lead;
-  const fencing = lead?.fencing() === true;
   const automations = agent?.automations;
-  const unsent = automations?.pending() === true;
-  if (!fencing && !unsent) return null;
+  const cloudRuns = agent?.cloudRuns;
+  const fencing = lead?.fencing() === true;
+  const firing = automations?.active() === true;
+  const unsent = cloudRuns?.pending() === true;
+  if (leadLeft || (!fencing && !firing && !unsent)) return null;
   leadLeft = true;
   const sent = unsent
-    ? Promise.race([automations.flush().catch(() => undefined), new Promise((done) => setTimeout(done, AUTOMATION_QUIT_MS))])
+    ? Promise.race([cloudRuns.flush().catch(() => undefined), new Promise((done) => setTimeout(done, AUTOMATION_QUIT_MS))])
     : null;
-  return Promise.all([fencing ? lead!.quit(reason) : null, sent]).then(() => undefined);
+  return Promise.all([fencing ? lead!.quit(reason) : null, automations?.quit(reason), sent]).then(() => undefined);
 }
 
 /** F11: the person typed a message here, which on a Mac cut off from its cloud means keep working here. */
@@ -47,10 +48,10 @@ export function typedInCheckout(worktreePath: string | null | undefined): void {
 /** F11 (docs/system/self-hosted-cloud.md §25.3): sleep, wake, quit, restart, and "Continue without cloud work". */
 function registerLead(): void {
   powerMonitor.on('suspend', () => {
-    void agent?.mirror.lead.sleep();
-    void agent?.automations.flush().catch(() => undefined);
+    void Promise.all([agent?.mirror.lead.sleep(), agent?.automations.sleep()]);
+    void agent?.cloudRuns.flush().catch(() => undefined);
   });
-  powerMonitor.on('resume', () => void agent?.mirror.lead.wake());
+  powerMonitor.on('resume', () => void Promise.all([agent?.mirror.lead.wake(), agent?.automations.wake()]));
   app.on('before-quit', (event) => {
     const left = leadBeforeQuit('quit');
     if (!left) return;
@@ -113,6 +114,8 @@ function start(getWindow: () => BrowserWindow | null): void {
   // S3b (§17.3): the Lead's adopt_chat ends here too.
   setCloudChatAdopter((input) => agent!.assistants.adoptChat(input));
   setCloudChatLister(() => agent!.assistants.chats());
+  // F17: before anything is armed, so a catch-up at launch already asks the cloud.
+  agent.automations.start();
   void agent.start();
   void agent.mirror.lead.start();
 }

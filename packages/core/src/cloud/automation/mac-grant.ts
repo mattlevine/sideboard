@@ -28,6 +28,7 @@ import {
   signGrant,
 } from './grant.js';
 import { NamedFileError, readNamedFile, type NamedFile } from './named-files.js';
+import { zonedWhen } from './schedule-zone.js';
 import type { AutomationFile, AutomationFileRole, AutomationGrant, AutomationLimits } from './types.js';
 
 export const KEY_WARNING_DAYS = 14;
@@ -68,11 +69,13 @@ export function grantFor(
   row: CommandAutomation,
   choices: Pick<AutomationGrant, 'sourceFiles' | 'limits' | 'safeToRunTwice'>,
   home: string = macHome(),
+  /** A clock schedule with no zone takes this one: an approved grant keeps the zone it was approved in. */
+  zone?: string,
 ): AutomationGrant {
   const grant: AutomationGrant = {
     id: row.id,
     name: row.name,
-    when: row.when,
+    when: zonedWhen(row.when, zone),
     chatId: row.threadId,
     command: row.command,
     cwd: row.cwd,
@@ -88,6 +91,9 @@ export function grantFor(
   // Drops `undefined` members, so it signs and compares the same after a save.
   return JSON.parse(JSON.stringify(grant)) as AutomationGrant;
 }
+
+const zoneOf = (when: AutomationGrant['when']): string | undefined =>
+  when.kind === 'cron' || when.kind === 'weekly' ? when.tz : undefined;
 
 /** Each named file of one role, checked and read. Throws {@link NamedFileError}. */
 export function readGrantFiles(
@@ -251,7 +257,7 @@ export function commitCloudRuns(
 ): void {
   const { grant } = prepared;
   const row = confirmedRow(grant.id);
-  if (grantHash(grantFor(row, grant, grant.home)) !== grantHash(grant)) {
+  if (grantHash(grantFor(row, grant, grant.home, zoneOf(grant.when))) !== grantHash(grant)) {
     throw new Error('The automation changed while you were reading. Nothing was approved.');
   }
   const previous = cloudRunsRecord(grant.id);
@@ -274,7 +280,7 @@ export function stopCloudRuns(id: string): void {
 
 /** What the automation says now that the approved grant does not: it waits for the person. */
 export function grantChanges(approved: AutomationGrant, row: CommandAutomation): string[] {
-  const now = grantFor(row, approved, approved.home);
+  const now = grantFor(row, approved, approved.home, zoneOf(approved.when));
   const list = (v: readonly string[]) => v.join(', ') || 'none';
   const vars = (v: Record<string, string>) => list(Object.entries(v).map(([k, val]) => `${k}=${val}`).sort());
   const rows: Array<[string, string, string]> = [

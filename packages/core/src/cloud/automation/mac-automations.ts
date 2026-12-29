@@ -37,7 +37,7 @@ const BLANK: CloudRunsDraft = {
   keyExpiry: {},
 };
 
-export function macAutomations(deps: MacAutomationsDeps) {
+export function macCloudRuns(deps: MacAutomationsDeps) {
   const sync = new MacAutomationSync({ running: isCommandRunning, ...deps });
   const now = () => deps.now?.() ?? Date.now();
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -160,4 +160,4 @@ export function macAutomations(deps: MacAutomationsDeps) {
   };
 }
 
-export type MacAutomations = ReturnType<typeof macAutomations>;
+export type MacCloudRuns = ReturnType<typeof macCloudRuns>;

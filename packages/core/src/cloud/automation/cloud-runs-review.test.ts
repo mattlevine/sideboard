@@ -6,6 +6,7 @@ import { setCommandEnabled } from '../../store/command-automations.js';
 import { cloudRunsPath } from '../../store/schedule-cloud.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { sendInParts } from '../client/mirror-client.js';
+import { admission, admissionKindOf, isHeartbeat } from '../host/host-admission.js';
 import { automationStore } from '../host/host-automation-store.js';
 import { MacCloudAgent } from '../mac-agent.js';
 import { updateMacCloudState } from '../mac-state.js';
@@ -187,16 +188,22 @@ describe('F17: old approvals, lost records and stops', { timeout: 60_000 }, () =
     closers.push(() => agent.stop());
     const inner = agent as unknown as { client: CloudClient; followForgotten(): void };
     inner.client = mac;
-    expect(agent.automations.warnings()).toHaveLength(1);
+    expect(agent.cloudRuns.warnings()).toHaveLength(1);
     if (how === 'Lock') await agent.lockMyCloud();
     else inner.followForgotten();
-    expect(agent.automations.warnings()).toEqual([]);
-    expect(agent.automations.view(env.id)).toBeNull();
+    expect(agent.cloudRuns.warnings()).toEqual([]);
+    expect(agent.cloudRuns.view(env.id)).toBeNull();
   });
 
   it('tells a Mac that may not approve before there is anything to confirm', async () => {
     const { env } = await setup();
     updateMacCloudState((s) => ({ ...s, ownerBound: undefined }), env.cloudDir);
     expect(() => env.automations.prepare(env.id, env.cloudDraft)).toThrow(/Only the Mac that set up your cloud/);
+  });
+
+  it('takes no upload on a host that waits for a device, though the firing claims pass', () => {
+    const passes = (type: string) => admission('hold', admissionKindOf(type), { admitted: isHeartbeat(type) }).allow;
+    expect(['automation-part', 'automation-list'].map(passes)).toEqual([false, false]);
+    expect(passes('automation-claim')).toBe(true);
   });
 });

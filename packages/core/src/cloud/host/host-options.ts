@@ -1,4 +1,5 @@
 import type { HostFeatures } from '../channel.js';
+import { KNOWN_LOG_KINDS } from '../revocation-log.js';
 import type { CloudHostStore } from './host-store.js';
 
 /** How a cloud host is started (cloud-host.ts). */
@@ -38,4 +39,13 @@ export type CloudHostOptions = {
   pushTimes?: Partial<import('./host-push.js').PushTimes>;
   /** S4: where GitHub is and how long a merge waits (tests point at a fake). */
   github?: import('../github/proxy.js').GithubProxyOptions;
+  /** F17: what lets this host run automations. Only then does it list `AUTOMATIONS_FEATURE`. */
+  automations?: import('./host-automation-wiring.js').HostAutomations;
 };
+
+/**
+ * What a host of this release tells its clients it can do. Cloud automations
+ * are off until this lists `AUTOMATIONS_FEATURE`: the host then runs them, and
+ * `deploy` builds their template (docs/system/cloud-automations-sandbox.md).
+ */
+export const shippedHostFeatures = (): HostFeatures => ({ proto: 1, journal: 2, logKinds: [...KNOWN_LOG_KINDS], connector: true });

@@ -18,7 +18,7 @@ import { hostGuest } from '../testing/sprites-host-guest.js';
 import { connectProjectKey } from './connectors.js';
 import { hostAccessDescription, hostBundleImage, orgSession, SpritesHostFly } from './host-fly.js';
 import { ensureLinkGrant } from './host-sprite.js';
-import { workspaceSpriteName } from './naming.js';
+import { automationSpriteName, workspaceSpriteName } from './naming.js';
 import { ensureTemplate, mintStackTokens } from './provision.js';
 import { SpritesApiError, type SpritesApi } from './sprites-api.js';
 import { mintOrgToken, SpritesHttp } from './sprites-http.js';
@@ -196,6 +196,24 @@ describe('Lock, then destroy; Lock’s order (second review)', () => {
     expect([...server.fake.sprites.keys()]).toEqual([]); // the template, the workspace and the host are gone
     expect(server.fake.plane.grants.size).toBe(0);
     expect(readMacCloudState(dir).stack).toBeUndefined();
+  });
+
+  it('the Mac’s Lock cold-stops a running automation Sprite, and destroy removes it (docs/system/cloud-automations-sandbox.md)', async () => {
+    const server = await startFakeSprites();
+    cleanup.push(() => server.close());
+    const dir = mkdtempSync(join(tmpdir(), 'sbsp-lock-auto-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const d = await deployed(server, dir);
+    const name = automationSpriteName(STACK, 'a1');
+    const admin = new SpritesHttp(server.fake.orgToken(), server.url);
+    await admin.createSprite({ name });
+    await admin.startSprite(name);
+    expect(server.fake.get(name).status).toBe('running');
+    expect(await lockSpritesStack(dir, macDeps(server))).toMatchObject({ failed: [] });
+    expect(server.fake.get(name).status).toBe('cold');
+    const deps = { fly: d.hostFly, relay: { origin: '', relayUrl: '', accountToken: '' }, resolveImage: async () => '', dir, out: () => {}, sprites: { ...macDeps(server), bundle: async () => Buffer.from('') } };
+    await destroy(deps as never, STACK);
+    expect([...server.fake.sprites.keys()]).toEqual([]);
   });
 
   it('the Mac’s Lock revokes the stack root before it stops any workspace', async () => {

@@ -2,6 +2,7 @@ import type { AppMessage } from '../channel.js';
 import type { HandbackCommand } from '../handback-wire.js';
 import { LEAD_TIMES, type LeadCommand } from '../lead/wire.js';
 import type { CloudHost, HostSessionRow } from './cloud-host.js';
+import { tickAutomations } from './host-automation-wiring.js';
 import { handleHandback } from './host-handback.js';
 import { HostLead, type LeadFile } from './host-lead.js';
 import { hostTakeover } from './host-takeover.js';
@@ -42,6 +43,7 @@ export function startLeadClock(host: CloudHost): void {
     } catch (err) {
       host.say(`lead clock: ${err instanceof Error ? err.message : String(err)}`);
     }
+    tickAutomations(host, elapsed);
   }, every);
   timer.unref?.();
 }

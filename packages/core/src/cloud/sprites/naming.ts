@@ -155,3 +155,43 @@ export function usageTokenSpec(stack: string): TokenSpec {
 export function recoveryTokenSpec(workspaceName: string): TokenSpec {
   return { description: `sideboard recovery of ${workspaceName}`, ttl: RECOVERY_TOKEN_TTL, namePrefix: workspaceName, sprites: { [workspaceName]: ['fork'], '*': ['create'] }, maxSprites: 1 };
 }
+
+/**
+ * Cloud automations (docs/system/cloud-automations-sandbox.md): one Sprite per
+ * automation, `<stack>-ws-a-<id10>`, forked from `<stack>-ws-tpl-<release>-auto`.
+ * Outside `<stack>-ws-w-`, so the workspace pool never lists, counts or stops
+ * one; inside `<stack>-ws-`, so the fork token may create it and `destroy`
+ * removes it. The template is outside the automation token's prefix: the host
+ * can run in an automation's Sprite, never in what every one is forked from.
+ */
+export function automationPrefix(stack: string): string {
+  return `${stackPrefix(stack)}a-`;
+}
+
+export function automationSpriteName(stack: string, automationId: string): string {
+  return `${automationPrefix(stack)}${hashed('automation', automationId, 10)}`;
+}
+
+export function automationTemplateName(stack: string, release: string): string {
+  return `${templateName(stack, release)}-auto`;
+}
+
+/** The automation Sprites' own label. Never {@link stackLabel}: a stack-wide Connector requires that one. `-ws` is in no stack's name. */
+export function automationLabel(stack: string): string {
+  assertStackName(stack);
+  return `${stack}-ws-auto`;
+}
+
+/** An automation's Sprite or template: what the automations' budget pays for, and the workspaces' leaves out. */
+export function isAutomationResource(stack: string, name: string): boolean {
+  return name.startsWith(automationPrefix(stack)) || (name.startsWith(`${stackPrefix(stack)}tpl-`) && name.endsWith('-auto'));
+}
+
+/** A Sprite that runs a person's work: a workspace or an automation. Spend limits, the URL posture and Lock cover both. */
+export function isRunSprite(stack: string, name: string): boolean {
+  return name.startsWith(workspacePrefix(stack)) || name.startsWith(automationPrefix(stack));
+}
+
+export function automationTokenSpec(stack: string): TokenSpec {
+  return { description: `sideboard ${stack} automation token`, ttl: STACK_TOKEN_TTL, namePrefix: automationPrefix(stack), sprites: { '*': ['read', 'exec', 'fs', 'start', 'stop', 'destroy', 'update'] } };
+}

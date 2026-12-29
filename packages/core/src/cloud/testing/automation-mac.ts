@@ -6,7 +6,7 @@ import { commitCommandAutomation, prepareCommandAutomation, setCommandRunHooks, 
 import { setCommandSealKey, type CommandDraft } from '../../store/command-definition.js';
 import type { Thread } from '../../types/thread.js';
 import type { CloudRunsDraft } from '../automation/mac-grant.js';
-import { macAutomations } from '../automation/mac-automations.js';
+import { macCloudRuns } from '../automation/mac-automations.js';
 import type { AppMessage } from '../channel.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { updateMacCloudState } from '../mac-state.js';
@@ -56,7 +56,7 @@ export function automationMac(client: () => CloudClient | null) {
   /** Added to the real clock, so a test can let 10 seconds go by. */
   const clock = { skew: 0 };
   const now = () => Date.now() + clock.skew;
-  const automations = macAutomations({ client, dir: () => cloudDir, now, pollMs: 1_000_000_000 });
+  const automations = macCloudRuns({ client, dir: () => cloudDir, now, pollMs: 1_000_000_000 });
 
   const sent: AppMessage[] = [];
   /** Throws to lose a command before it leaves. */

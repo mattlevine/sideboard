@@ -15,6 +15,7 @@ import { automationMac } from '../testing/automation-mac.js';
 import { canary, startCloudStack, until, type CloudStack } from '../testing/cloud-stack.js';
 import { addPhone, approveAsOwner } from '../testing/flows.js';
 import { diskBytes } from '../testing/mirror-mac.js';
+import { macZone } from './schedule-zone.js';
 import { signGrant, signSet, sourceHashes, versionOf } from './grant.js';
 import { AUTOMATIONS_FEATURE, type AutomationFile } from './types.js';
 import { isBehind, type AutomationCommand } from './upload-wire.js';
@@ -166,6 +167,14 @@ describe('F17: what a cloud run needs', { timeout: 60_000 }, () => {
     expect(isBehind(row())).toBe(true);
     expect(held()['helper.py']).toBe('VALUE = 1\n');
     expect(env.automations.view(env.id)?.status).toContain('link is never followed');
+  });
+
+  it('names the time zone of a clock schedule, which the host cannot guess', async () => {
+    const { env } = await setup();
+    commitCommandAutomation(prepareCommandAutomation({ ...env.draft, when: { kind: 'cron', cron: '0 9 * * *' } }, env.id), env.id);
+    await env.approve();
+    expect(store().list()[0]!.when).toMatchObject({ kind: 'cron', tz: macZone() });
+    expect(env.automations.view(env.id)).toMatchObject({ state: 'ready', changes: [] });
   });
 
   it('refuses a vendor key that was typed as a plain variable', async () => {

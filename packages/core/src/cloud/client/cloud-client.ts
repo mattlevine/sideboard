@@ -54,6 +54,8 @@ export class CloudClient {
   resumeStep: ResumeStep = 'connect';
   /** What the host said it speaks in its signed `ready` (§19.1 R6); null for an older host. */
   features: HostFeatures | null = null;
+  /** What the host says it can do, in `welcome` rather than the signed `ready`: an older app ignores it. */
+  hostLists: string[] = [];
   readonly secrets: SecretSource;
   onTransmit?: (opId: string, phase: 'saved' | 'written') => void;
   readonly now: () => number;
@@ -344,6 +346,7 @@ export class CloudClient {
     if (message.type === 'welcome') {
       this.role = String(message.role ?? '');
       this.hold = message.hold !== false;
+      this.hostLists = Array.isArray(message.features) ? message.features.filter((f): f is string => typeof f === 'string') : [];
       if (Array.isArray(message.missing)) this.mergeLog(message.missing);
       this.acceptLedgerTail(message.ledgerTail);
       this.save();

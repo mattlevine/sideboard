@@ -4,7 +4,7 @@ import { deviceEntries } from '../workspace/device-trust.js';
 import { toB64url } from '../encoding.js';
 import { bootstrapKeyPair, type SigningKeyPair } from '../keys.js';
 import { CloudHostSession, type HostFeatures } from '../channel.js';
-import { computeLogState, KNOWN_LOG_KINDS, logHash, mergeLogs, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
+import { computeLogState, logHash, mergeLogs, parseLogEntry, type LogEntry, type LogState } from '../revocation-log.js';
 import { appendLedger, emptyLedger, ledgerApplied, ledgerFind, mergeLedgers, parseLedgerBlob, type Ledger, type LedgerKind } from '../host-ledger.js';
 import type { AuditEntry } from '../audit-log.js';
 import type { CloudRelayMessage } from '../../relay/cloud-protocol.js';
@@ -29,7 +29,7 @@ import { stubMcpBroker, type CloudMcpBroker } from './mcp-broker.js';
 import { SharedMcpBroker } from './shared-broker.js';
 import { CloudConnector } from './connector.js';
 import { GithubProxy } from '../github/proxy.js';
-import type { CloudHostOptions, CrashPoint } from './host-options.js';
+import { shippedHostFeatures, type CloudHostOptions, type CrashPoint } from './host-options.js';
 
 const AUDIT_POINTER_BURST = 2000;
 const AUDIT_POINTERS_PER_MINUTE = 60;
@@ -124,7 +124,7 @@ export class CloudHost implements HostOpContext {
     const store = opts.store;
     this.journalPageMs = opts.journalPageMs ?? 250;
     this.journal = new HostJournal(store.dir, this.now);
-    this.features = opts.features === undefined ? { proto: 1, journal: 2, logKinds: [...KNOWN_LOG_KINDS], connector: true } : opts.features;
+    this.features = opts.features === undefined ? shippedHostFeatures() : opts.features;
     this.identity = store.identity();
     this.locked = store.locked();
     this.machines = new MachineRegistry(store.dir);

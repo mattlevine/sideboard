@@ -15,7 +15,10 @@ const COMMAND_MAX_CHARS = 24 * 1024 * 1024;
 type Pending = { id: string; parts: string[]; size: number };
 const pendings = new WeakMap<HostSessionRow, Pending>();
 
-export function handleAutomationOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
+/** The upload's messages. Named one by one: the firing claims are `automation-*` too, and they pass a hold. */
+export const isCloudRunsOp = (type: string): boolean => type === 'automation-list' || type === 'automation-part';
+
+export function handleCloudRunsOp(host: CloudHost, channel: string, row: HostSessionRow, message: AppMessage): void {
   const fail = (reason: string) => {
     pendings.delete(row);
     host.reply(channel, { type: 'error', op: message.type, message: reason });

@@ -9,11 +9,11 @@ import { findThreadByRef, type CloudRunsDraft, type CommandSaveResult, type MacC
 import { chatName, confirmWithPerson } from './command-automation-ipc';
 
 export function registerCloudAutomationIpc(agent: () => MacCloudAgent | null, window: () => BrowserWindow | null): void {
-  ipcMain.handle('getCloudRuns', (_e, id: unknown) => agent()?.automations.view(String(id)) ?? null);
-  ipcMain.handle('listCloudKeyWarnings', () => agent()?.automations.warnings() ?? []);
-  ipcMain.handle('stopCloudRuns', (_e, id: unknown) => agent()?.automations.stopRuns(String(id)));
+  ipcMain.handle('getCloudRuns', (_e, id: unknown) => agent()?.cloudRuns.view(String(id)) ?? null);
+  ipcMain.handle('listCloudKeyWarnings', () => agent()?.cloudRuns.warnings() ?? []);
+  ipcMain.handle('stopCloudRuns', (_e, id: unknown) => agent()?.cloudRuns.stopRuns(String(id)));
   ipcMain.handle('approveCloudRuns', async (_e, id: unknown, draft: CloudRunsDraft): Promise<CommandSaveResult> => {
-    const automations = agent()?.automations;
+    const automations = agent()?.cloudRuns;
     if (!automations) throw new Error('No cloud host on this Mac.');
     const prepared = automations.prepare(String(id), draft, (chatId) => chatName(findThreadByRef(chatId) ?? { id: chatId }));
     const approved = await confirmWithPerson({
@@ -30,7 +30,7 @@ export function registerCloudAutomationIpc(agent: () => MacCloudAgent | null, wi
 /** A notification for each key that newly expires within 14 days. */
 export function notifyExpiringKeys(agent: MacCloudAgent | null): void {
   if (!agent || !Notification.isSupported()) return;
-  for (const warning of agent.automations.newWarnings()) {
+  for (const warning of agent.cloudRuns.newWarnings()) {
     const when = warning.days > 0 ? `expires on ${warning.expires}` : 'has expired';
     new Notification({
       title: `A cloud automation’s key ${when}`,

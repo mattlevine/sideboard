@@ -8,7 +8,7 @@ A [command automation](safety.md#command-automations-only-the-person-says-what-r
 
 Cloud runs are a section on a saved command automation. The person names the files, types the limits and each key's expiry date, ticks or leaves "safe to run twice", and confirms a native dialog that lists all of it.
 
-The grant (`cloud/automation/types.ts`) is the automation as saved (name, schedule, chat, command, folder, variables, key names, time limit, state files) plus the source files and limits. It does not cover file contents: an edit to a named file is sent without asking. Anything else waits for a new approval: another file, command, variable, key, vendor project or chat. A variable named after a vendor key (`SUPABASE_ACCESS_TOKEN`, `VERCEL_TOKEN`) is refused: variables are sent and shown as they are, and the host [refuses such a run](cloud-automations-keys.md).
+The grant (`cloud/automation/types.ts`) is the automation as saved (name, schedule, chat, command, folder, variables, key names, time limit, state files) plus the source files and limits. It does not cover file contents: an edit to a named file is sent without asking. A cron or weekly schedule is sent with the Mac's time zone at approval ([why](cloud-automations-claims.md#time-zones)). Anything else waits for a new approval: another file, command, variable, key, vendor project or chat. A variable named after a vendor key (`SUPABASE_ACCESS_TOKEN`, `VERCEL_TOKEN`) is refused: variables are sent and shown as they are, and the host [refuses such a run](cloud-automations-keys.md).
 
 - **Files** are named one by one, by full path, under the home folder. Refused: a folder, a pattern, a symlink or a path through one, a hard link, anything in a credential or autorun folder (`.ssh`, `.aws`, `.gnupg`, `.git`, `.sideboard`, keychains, launch agents), and Sideboard's data folders. Nothing is listed or searched, so a file beside a named one is never read.
 - **State files** are written back to the Mac later, so they hold data only: no code or shell startup names, no `#!`, not executable, and never also a source file. They must exist before approval.
@@ -58,6 +58,8 @@ Later parts read it through `automationStore(host)` in `cloud/host/host-automati
 - Running anything on the host, and its test run of a new version before using it.
 - State going back to the Mac, and the Mac's newer state going up.
 - A pause from the phone. The host's `paused` is the Mac's wish and the Mac sets it back, so a phone pause needs its own flag.
+- Joining this to the firing claims ([cloud-automations-claims.md](cloud-automations-claims.md#what-the-rest-of-the-feature-plugs-in)): `setCloudAutomationSource` is not called, and nothing passes `automationStore(host)` as `CloudHostOptions.automations`. The Mac's list has to stay right while the host is unreachable.
+- One switch. The upload answers to `CloudHostOptions.lists`, the claims to `CloudHostOptions.automations`, the key path to `features.automations`. The slice that turns automations on sets all three or makes them one.
 
 ## Tests
 
