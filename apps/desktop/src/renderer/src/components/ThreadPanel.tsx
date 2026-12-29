@@ -101,7 +101,7 @@ import { PlanQuestionsPanel } from './PlanQuestionsPanel';
 import { ToolPermissionBar, toolPermissionFromThread } from './ToolPermissionBar';
 import { PlanApprovalCard } from './PlanApprovalCard';
 import { PlanReadyBar } from './PlanReadyBar';
-import { CloudLeadBar, CloudLeadIcon } from './CloudLeadBar';
+import { ComposerCloudIcons } from './ComposerCloudIcons';
 import { ChatCloudCards } from './CloudCards';
 import {
   isPlanAwaitingApproval,
@@ -160,7 +160,7 @@ import {
   EMPTY_THREAD_MESSAGES,
 } from '../lib/chat-search';
 import { largePasteBufferFromEvent } from '../lib/paste-attachment';
-import { CLOUD_NO_ATTACHMENTS, CloudChatStatus, useCloudChat } from './CloudChatStatus';
+import { CLOUD_NO_ATTACHMENTS, useCloudChat } from './CloudChatStatus';
 import { isGlobalThread, isOrchestratorThread } from '../lib/global-workspace';
 import { workspaceChromeLabels } from '../lib/workspace-chrome';
 import {
@@ -2538,8 +2538,7 @@ export function ThreadPanel({
             liveHasPresentPlan={liveHasPresentPlan}
             handlersRef={chatHandlersRef}
           />
-          <CloudChatStatus threadId={thread.id} cloud={cloud} status={thread.status} />
-          <ChatCloudCards threadId={thread.id} />
+          <ChatCloudCards threadId={thread.id} inChat />
           {showPlanCard && presentedPlan && (
             <div className="msg agent plan-at-end">
               <PlanApprovalCard
@@ -2787,13 +2786,12 @@ export function ThreadPanel({
             />
           )}
           {toolPermission ? <ToolPermissionBar prompt={toolPermission} /> : null}
-          <CloudLeadBar worktreePath={thread.worktreePath} />
           {showPlanQuestions && pendingPlanQuestions ? (
             <PlanQuestionsPanel
               pending={pendingPlanQuestions}
               busy={busy}
               onDismiss={() => skipAskUser(pendingPlanQuestions.signature)}
-              corner={<CloudLeadIcon worktreePath={thread.worktreePath} />}
+              corner={<ComposerCloudIcons threadId={thread.id} worktreePath={thread.worktreePath} cloud={cloud} status={thread.status} />}
               onSubmit={(message) => {
                 void submitPlanAnswer(composerSendInput(), message);
               }}
@@ -2888,7 +2886,7 @@ export function ThreadPanel({
                 }
               }}
             />
-            <CloudLeadIcon worktreePath={thread.worktreePath} />
+            <ComposerCloudIcons threadId={thread.id} worktreePath={thread.worktreePath} cloud={cloud} status={thread.status} />
             {!composerExpanded && <span className="composer-focus-hint">⌘L to focus</span>}
             {!composerExpanded && (
               <DictationMicButton
