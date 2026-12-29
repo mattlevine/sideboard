@@ -102,6 +102,7 @@ import { ToolPermissionBar, toolPermissionFromThread } from './ToolPermissionBar
 import { PlanApprovalCard } from './PlanApprovalCard';
 import { PlanReadyBar } from './PlanReadyBar';
 import { CloudLeadBar } from './CloudLeadBar';
+import { ChatCloudCards } from './CloudCards';
 import {
   isPlanAwaitingApproval,
   latestPlanText,
@@ -2538,6 +2539,7 @@ export function ThreadPanel({
             handlersRef={chatHandlersRef}
           />
           <CloudChatStatus threadId={thread.id} cloud={cloud} status={thread.status} />
+          <ChatCloudCards threadId={thread.id} />
           {showPlanCard && presentedPlan && (
             <div className="msg agent plan-at-end">
               <PlanApprovalCard

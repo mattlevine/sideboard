@@ -110,6 +110,17 @@ Every cloud behavior hangs off this Mac having a host (`packages/core/src/cloud/
 - Mermaid runs with `securityLevel: 'strict'` on the desktop and the phone, at the same version (`apps/mobile/mermaid-view.tsx` names it). The phone diagram view refuses navigation itself.
 - Markdown documents (file and artifact previews) do not fetch remote images. Images in diagram labels still load, as do images in chat and PR descriptions.
 
+## Tests never touch the real store
+
+A test run must not read or write the person's store, settings, or anything else under their home that the app reads. A run started at the repo root once skipped test setup and wrote junk projects, workspaces, and chats into the live store (2026-12-28). Two layers:
+
+1. **Setup loads however vitest starts.** The root `vitest.config.ts` runs each project's own config, so `packages/core/src/test-setup.ts` (throwaway `HOME`, chat env dropped) loads from the root, a project folder, a folder below one, or a folder with no config. Under `--pool=threads`, where `homedir()` does not follow `HOME`, setup stops the file.
+2. **The store refuses.** Under a test runner (`VITEST`, `NODE_TEST_CONTEXT`), the app data folder, `~/sideboard`, the cloud and mirror folders, and the git auth folder resolve only inside the OS temp folder; anything else throws before it is touched (`store/test-store-guard.ts`). This covers a run that skips layer 1 (`--config`, a script of its own). The app outside a test runner is unaffected.
+
+Layer 2 covers Sideboard's own folders. Another tool's files under home (`~/.gitconfig`, `~/.config/gh`, `~/.claude`, `~/.local/share/claude`) have only layer 1, so **a test that writes or deletes under `homedir()` resolves the path through `guardStoreDir`**. Without that, a run that skipped setup deletes the person's `gh` sign-in or git config.
+
+`scripts/check-test-isolation.mjs` (CI) proves both layers against a stand-in home, runs the test files that mention `homedir()` without setup and fails if a seeded file there is removed or changed, and fails when a tracked test file is in no root project. A macOS framework that asks the account record for the home, not `HOME` (WebKit's cache in the phone shell test), is outside both.
+
 ## Secrets
 
 - Phone pairing and relay account tokens stay on this Mac. Never log or send raw tokens to the renderer, MCP tool results, or git.

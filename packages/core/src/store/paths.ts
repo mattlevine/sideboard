@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { loadRepoSettings } from '../hook/settings.js';
+import { guardStoreDir } from './test-store-guard.js';
 
 const scopedAppData = new AsyncLocalStorage<string>();
 
@@ -27,14 +28,14 @@ export function defaultAppDataDir(): string {
 
 export function appDataDir(): string {
   const override = scopedAppData.getStore() ?? process.env.SIDEBOARD_APP_DATA?.trim();
-  const base = override ? override : defaultAppDataDir();
+  const base = guardStoreDir(override ? override : defaultAppDataDir());
   mkdirSync(base, { recursive: true });
   return base;
 }
 
 /** The Mac's cloud state folder (`cloud/mac-state.ts`): `~/.sideboard/cloud`. */
 export function macCloudDir(): string {
-  return process.env.SIDEBOARD_CLOUD_DIR?.trim() || join(homedir(), '.sideboard', 'cloud');
+  return guardStoreDir(process.env.SIDEBOARD_CLOUD_DIR?.trim() || join(homedir(), '.sideboard', 'cloud'));
 }
 
 export function threadsDir(): string {
@@ -51,7 +52,7 @@ export function locksDir(): string {
 
 /** Conductor-style home root: ~/sideboard */
 export function sideboardHomeDir(): string {
-  const dir = join(homedir(), 'sideboard');
+  const dir = guardStoreDir(join(homedir(), 'sideboard'));
   mkdirSync(dir, { recursive: true });
   return dir;
 }

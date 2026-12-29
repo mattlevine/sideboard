@@ -17,6 +17,7 @@ export class RelayLink {
   private retry: NodeJS.Timeout | null = null;
   connected = false;
   private heard = 0;
+  private readonly listeners: ((msg: CloudRelayMessage) => void)[] = [];
 
   constructor(
     private readonly url: string,
@@ -31,6 +32,11 @@ export class RelayLink {
   /** The relay has answered within the last few pings: an open socket alone can be half of one. */
   live(): boolean {
     return this.connected && performance.now() - this.heard < LIVE_MS;
+  }
+
+  /** Hear what the relay says after the host's own handler has (host-push.ts). */
+  listen(listener: (msg: CloudRelayMessage) => void): void {
+    this.listeners.push(listener);
   }
 
   start(): void {
@@ -73,7 +79,9 @@ export class RelayLink {
     ws.on('message', (data) => {
       this.heard = performance.now();
       const msg = parseCloudRelayMessage(String(data));
-      if (msg) this.handlers.onMessage(msg);
+      if (!msg) return;
+      this.handlers.onMessage(msg);
+      for (const listener of this.listeners) listener(msg);
     });
     const closed = (reason: string) => {
       if (this.ws !== ws) return;

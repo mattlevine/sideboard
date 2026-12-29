@@ -1,3 +1,4 @@
+import { isDeadCopy } from '../cloud-copies.js';
 import type { CloudRow, CloudUnsent } from '../workspace-rows.js';
 import type { CloudClient } from './cloud-client.js';
 import { enqueue, QueuedError, RestrictedError, sendOp } from './client-outbox.js';
@@ -32,6 +33,7 @@ export function unsentIn(row: CloudRow, ops: CloudClient['state']['ops']): Cloud
 export function cloudUnsent(client: CloudClient | null): CloudUnsentItem[] {
   if (!client) return [];
   return Object.values(client.state.rows ?? {})
+    .filter((row) => !isDeadCopy(row))
     .flatMap((row) => unsentIn(row, client.state.ops))
     .sort((a, b) => a.at - b.at);
 }

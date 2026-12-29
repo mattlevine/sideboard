@@ -2,6 +2,8 @@ import type { CloudClient } from './client/cloud-client.js';
 import { workspaceOp } from './client/client-flows.js';
 import { NO_CLOUD_HOST } from './cloud-create.js';
 import { cloudHostApproved } from './mac-state.js';
+import { copyKey } from './cloud-copies.js';
+import { retiredCloudCopies } from './mac-chat-cloud.js';
 
 /**
  * `adopt_chat` (docs/system/self-hosted-cloud.md §17.3): the Lead takes over a
@@ -69,10 +71,13 @@ const TURN = new Set(['running', 'stopping', 'done', 'failed', 'stopped', 'kille
 
 export function cloudChatOwners(client: CloudClient | null): CloudChatOwner[] {
   const out: CloudChatOwner[] = [];
+  const retired = new Set(retiredCloudCopies());
   for (const row of Object.values(client?.state.rows ?? {})) {
     if (!/^ws_[A-Za-z0-9_-]{8,40}$/.test(row.workspaceId) || row.lifecycle === 'archived') continue;
     for (const chat of Object.values(row.chats)) {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(chat.chatId) || chat.archived) continue;
+      // A handed-back or stopped copy is not a second agent to list or take over.
+      if ((row.returned && !row.kept) || retired.has(copyKey(row.workspaceId, chat.chatId))) continue;
       const owner = chat.owner === null ? null : OWNER.test(chat.owner) ? chat.owner : 'other';
       const turn = chat.turn && TURN.has(chat.turn.state) ? chat.turn.state : chat.turn ? 'unknown' : null;
       out.push({ workspaceId: row.workspaceId, chatId: chat.chatId, owner, turn });

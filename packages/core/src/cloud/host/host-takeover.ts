@@ -136,6 +136,8 @@ async function makeRoom({ pool, workspaces }: Pool): Promise<void> {
 function release(host: CloudHost, target: string): void {
   if (!host.machines.byWorkspace(target)) return;
   host.machines.update(target, { returned: host.now() });
+  // Said in the journal too, so a device that has caught up stops listing and asking about the copy.
+  pools.get(host)?.workspaces.journalRow(target, { returned: true });
   void pools.get(host)?.pool.stop(target, 'your Mac leads this work').catch(() => false);
 }
 
@@ -229,6 +231,7 @@ async function continueWorkspace(host: CloudHost, workspaceId: string, record: L
     if (other.takenFrom !== hashName(workspaceId) || other.workspaceId === target || other.returned || other.state === 'archived') continue;
     if (other.kept) attached.workspaces.journalRow(other.workspaceId, { kept: false });
     host.machines.update(other.workspaceId, { returned: host.now(), kept: undefined });
+    attached.workspaces.journalRow(other.workspaceId, { returned: true });
   }
 
   // A workspace runs one harness, so the chats of the other stay in the mirror.

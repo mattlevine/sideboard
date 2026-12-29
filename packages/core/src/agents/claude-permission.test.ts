@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AgentRpcServer } from '../agent-rpc/server.js';
 import { claudePermissionResult } from './claude-permission.js';
 
 describe('claudePermissionResult', () => {
@@ -279,5 +280,62 @@ describe('claudePermissionResult', () => {
     });
     expect(asked).toBe(true);
     expect(result).toEqual({ behavior: 'allow', decisionClassification: 'user_temporary' });
+  });
+});
+
+describe('claudePermissionResult over Agent RPC', () => {
+  /** `closed` resolves when the server sees the ask's connection go away. */
+  async function askServer(answer: () => Promise<unknown>) {
+    let asked = () => {};
+    let gone = () => {};
+    const received = new Promise<void>((resolve) => (asked = resolve));
+    const closed = new Promise<void>((resolve) => (gone = resolve));
+    const server = new AgentRpcServer({
+      handlers: {
+        'permission.ask': async (_params, ctx) => {
+          ctx.signal?.addEventListener('abort', () => gone(), { once: true });
+          asked();
+          return answer();
+        },
+      },
+    });
+    await server.listen({ port: 0 });
+    const rpc = { url: server.url!, authToken: server.metadata!.authToken };
+    return { server, rpc, received, closed };
+  }
+
+  const ask = (rpc: { url: string; authToken: string }, signal?: AbortSignal) =>
+    claudePermissionResult({
+      permissionMode: 'acceptEdits',
+      threadId: 't1',
+      toolName: 'Edit',
+      toolInput: {},
+      options: { signal },
+      rpc,
+    });
+
+  // An open socket keeps the runner process, and so the turn, alive.
+  it('closes its connection once answered', async () => {
+    const { server, rpc, closed } = await askServer(async () => ({ behavior: 'allow' }));
+    try {
+      expect(await ask(rpc)).toMatchObject({ behavior: 'allow' });
+      await closed;
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('closes its connection when the ask is cancelled', async () => {
+    const { server, rpc, received, closed } = await askServer(() => new Promise(() => {}));
+    try {
+      const abort = new AbortController();
+      const result = ask(rpc, abort.signal);
+      await received;
+      abort.abort();
+      expect(await result).toMatchObject({ behavior: 'deny', message: 'The turn was cancelled.' });
+      await closed;
+    } finally {
+      await server.close();
+    }
   });
 });

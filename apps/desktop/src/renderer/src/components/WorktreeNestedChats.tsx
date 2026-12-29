@@ -15,6 +15,7 @@ import {
 } from '../lib/worktree-tabs';
 import { AgentKindIcon } from './AgentKindIcon';
 import { ThreadStatusIcon } from './ThreadStatusIcon';
+import { CloudMark } from './CloudMark';
 
 export function WorktreeNestedChats({
   chats,
@@ -223,6 +224,7 @@ export function WorktreeNestedChats({
               </span>
             )}
             {!renaming && renderBadge ? renderBadge(chat) : null}
+            {renaming ? null : <CloudMark state={state} />}
             {onCloseChat ? (
               <button
                 type="button"

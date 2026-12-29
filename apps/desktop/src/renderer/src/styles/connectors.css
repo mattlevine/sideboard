@@ -85,6 +85,7 @@
   max-width: 60ch;
 }
 .cloud-ask { margin-top: 6px; }
+.cloud-ask .ask-md { margin-bottom: 8px; }
 
 /* C5: a cloud workspace's setup state, with Run setup again beside it. */
 .cloud-setup {

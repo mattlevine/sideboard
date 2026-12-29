@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { WebSocketServer } from 'ws';
 import { AgentRpcClient } from './client.js';
 import { AgentRpcServer } from './server.js';
 
@@ -52,5 +55,24 @@ describe('AgentRpcClient', () => {
     await rejected;
     client.close();
     release?.();
+  });
+
+  it('drops a socket that was still connecting when closed', async () => {
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await once(wss, 'listening');
+    const gone = new Promise<void>((resolve) => wss.on('connection', (ws) => ws.on('close', () => resolve())));
+    const client = new AgentRpcClient({
+      url: `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`,
+      authToken: 'token',
+    });
+    try {
+      const rejected = expect(client.call('runtime.ping')).rejects.toThrow(/client closed/i);
+      client.close();
+      await rejected;
+      await gone;
+    } finally {
+      for (const ws of wss.clients) ws.terminate();
+      wss.close();
+    }
   });
 });

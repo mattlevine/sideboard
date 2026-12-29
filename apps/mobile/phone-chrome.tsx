@@ -37,7 +37,7 @@ export type PhoneChat = {
   status: string;
   preview: string;
   updatedAt: string;
-  agent?: string;
+  agent?: string; cloud?: string; keptCopy?: string; // the workspace with this chat's work, and one kept to finish it (phone-one-list.ts)
   acpHarness?: AcpHarness;
   prUrl?: string;
   prNumber?: string;

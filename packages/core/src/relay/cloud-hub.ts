@@ -6,6 +6,7 @@ import {
   CLOUD_NOT_ATTACHED,
   CLOUD_SIGN_IN,
   MAX_CLOUD_CHANNELS,
+  RELAY_FEATURE_CLOUD_PUSH,
   parseCloudMessage,
   type CloudClientMessage,
   type CloudHostMessage,
@@ -80,6 +81,8 @@ export class CloudRelayHub {
       now?: () => number;
       /** S3b: the last edge credential's expiry per cloud host, returned by `cloud_forget` (§17.5). */
       edgeExpiry?: import('./edge-expiry.js').EdgeExpiry;
+      /** Pushes a host asks for and the phones that want them (cloud-push.ts). */
+      push?: import('./cloud-push.js').CloudPush;
       /** Tests make these small. */
       timings?: { sweepMs?: number; windowMs?: number; costlyPerWindow?: number; hostCostlyPerWindow?: number; frameBytesPerWindow?: number; hostQueueLimit?: number };
     } = {},
@@ -133,6 +136,7 @@ export class CloudRelayHub {
       }
       if (msg.type === 'host_register') this.register(socket, msg);
       else if (this.hostBySocket.has(socket)) this.fromHost(socket, msg as CloudHostMessage);
+      else if (msg.type === 'cloud_push') send(socket, { type: 'error', message: 'only a cloud host can push' });
       else this.fromClient(socket, msg as CloudClientMessage);
     } catch (err) {
       // A store failure (SQLite busy, disk) answers this socket and leaves the relay running.
@@ -227,6 +231,7 @@ export class CloudRelayHub {
 
   /** Drop every socket for a cloud host the relay just forgot. */
   forgotten(deviceId: string, reason: string): void {
+    this.opts.push?.forget(deviceId);
     const host = this.hosts.get(deviceId);
     if (host) {
       this.hosts.delete(deviceId);
@@ -264,7 +269,8 @@ export class CloudRelayHub {
     this.hosts.set(msg.deviceId, { deviceId: msg.deviceId, accountId: decision.accountId, socket });
     this.hostBySocket.set(socket, msg.deviceId);
     this.opts.onAuthorized?.(socket);
-    send(socket, { type: 'registered', deviceId: msg.deviceId, deviceLabel: decision.deviceLabel });
+    const features = this.opts.push ? { features: [RELAY_FEATURE_CLOUD_PUSH] } : {};
+    send(socket, { type: 'registered', deviceId: msg.deviceId, deviceLabel: decision.deviceLabel, ...features });
     for (const row of this.channels.values()) {
       if (row.deviceId !== msg.deviceId) continue;
       send(row.socket, { type: 'cloud_host', online: true });
@@ -300,6 +306,13 @@ export class CloudRelayHub {
       case 'cloud_ledger_put':
         send(socket, { type: 'cloud_ledger_ack', result: this.store.putLedger(deviceId, msg.ledger) });
         return;
+      case 'cloud_push':
+        // The device is this socket's own: a host can only ever alert its own phones.
+        void this.opts.push
+          ?.send(deviceId, msg.kind, msg.id)
+          .catch((err) => (this.opts.onLog?.(`cloud relay error: ${err instanceof Error ? err.message : String(err)}`), 'retry' as const))
+          .then((result) => send(socket, { type: 'cloud_push_ack', id: msg.id, result }));
+        return;
     }
   }
 
@@ -332,6 +345,13 @@ export class CloudRelayHub {
     }
     if (msg.type === 'cloud_evidence') {
       void this.evidence.read(socket, msg).then((reply) => send(socket, reply));
+      return;
+    }
+    if (msg.type === 'cloud_push_register') {
+      const refused = this.opts.push ? this.opts.push.register(msg) : 'phone alerts refused';
+      if (refused) return send(socket, { type: 'error', message: refused });
+      if (msg.on) this.opts.onAuthorized?.(socket);
+      send(socket, { type: 'cloud_push_registered', deviceId: msg.deviceId, on: msg.on });
       return;
     }
     const attachment = this.attachments.get(socket);

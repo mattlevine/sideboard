@@ -332,7 +332,7 @@ type NeedsYouThread = Pick<
   Thread,
   'id' | 'title' | 'status' | 'sourceType' | 'repoPath' | 'parentThreadId' | 'createdAt' | 'quotaContinuationIds'
   | 'agentBlock' | 'dismissedQuestionSignature' | 'lastError' | 'updatedAt' | 'subOrchestrator'
-  | 'prUrl' | 'prState' | 'prChecksFailed' | 'worktreePath' | 'reviewRequestedBy' | 'prOwnerThreadId' | 'completionCheck'
+  | 'prUrl' | 'prState' | 'prChecksFailed' | 'worktreePath' | 'reviewRequestedBy' | 'prOwnerThreadId' | 'completionCheck' | 'cloud'
 > & {
   messages?: Thread['messages'];
 };

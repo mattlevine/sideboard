@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { assertRelayPublicOrigin, boundedSend, relayClientIp, REMOTE_MAX_PAYLOAD, startRelaySocketPing } from './server-util.js';
 import { CloudRelayHub } from './cloud-hub.js';
+import { CloudPush } from './cloud-push.js';
 import { handleRelayCloudHttp } from './cloud-http.js';
 import { CLOUD_RELAY_FEATURES, RELAY_FEATURE_CLOUD_EDGE } from './cloud-protocol.js';
 import { RelayCloudStore } from './cloud-store.js';
@@ -130,6 +131,13 @@ export async function startRelayServer(
   const accountStore = accountsPath ? new RelayAccountStore(accountsPath) : null;
   // Cloud hosts need accounts: enrollment and attaching are per account (self-hosted-cloud.md §5.1).
   const cloudStore = accountsPath && accountStore ? new RelayCloudStore(accountsPath, opts.cloudLimits ?? {}) : null;
+  const cloudPush = cloudStore
+    ? new CloudPush(accountsPath, cloudStore, {
+        send: (messages) => sendExpoPushes(messages, opts.fetchImpl ?? fetch),
+        onLog: log,
+        ...(opts.cloudClock ? { now: opts.cloudClock } : {}),
+      })
+    : null;
   const edgeExpiry = new EdgeExpiry();
   const edgeHttp = opts.edge ? relayEdgeHttp(opts.edge, accountStore, log, cloudStore, edgeExpiry) : null;
   const slackTokenKey = (opts.slackTokenKey ?? process.env.SIDEBOARD_SLACK_TOKEN_KEY ?? '').trim();
@@ -191,6 +199,7 @@ export async function startRelayServer(
         onLog: log,
         relayOrigin: publicOrigin,
         edgeExpiry,
+        ...(cloudPush ? { push: cloudPush } : {}),
         ...(opts.cloudClock ? { now: opts.cloudClock } : {}),
         ...(opts.cloudHubTimings ? { timings: opts.cloudHubTimings } : {}),
       })
@@ -468,6 +477,7 @@ export async function startRelayServer(
       slackApps?.close();
       listenGrants.close();
       cloudHub?.stop();
+      cloudPush?.close();
       cloudStore?.close();
       accountStore?.close();
     },

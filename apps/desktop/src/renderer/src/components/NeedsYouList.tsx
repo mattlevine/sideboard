@@ -8,6 +8,7 @@ import { approveNeedsYouPlan, sendNeedsYouMessage, submitNeedsYouDecision } from
 import { loadThreadDefaults } from '../lib/thread-defaults';
 import { useConnectorPending } from '../lib/connector-status';
 import { NeedsYouConnectors } from './AssistantsSettings';
+import { ChatCloudCards } from './CloudCards';
 import { NeedsYouCloud } from './NeedsYouCloud';
 import { NeedsYouCloudRows, useCloudRows } from './NeedsYouCloudRows';
 import { needsYouSettledEmpty, useCloudStatus, useDismissedNotices } from '../lib/cloud-status';
@@ -232,7 +233,7 @@ export function NeedsYouList({
                   return (
                     <NeedsYouIndexItem
                       key={row.thread.id}
-                      kind={needsYouKindLabel(row.source, row.thread.completionCheck)}
+                      kind={needsYouKindLabel(row.source, row.thread.completionCheck, row.thread.cloud?.waits)}
                       tone={row.attention}
                       // The sidebar's name for the row: an orchestrator's title (never the internal
                       // workspace id), or the workspace's label.
@@ -340,11 +341,13 @@ function NeedsYouRow({
   // One plain ask: its header and question sit outside any button, so a link in the question opens.
   const singleAsk = isPlainAsk(row) && answer?.kind === 'ask' && answer.questions.length === 1 ? answer.questions[0]! : null;
   const verdict = row.source === 'done_when' ? row.thread.completionCheck : null; // the card lists every miss
+  // A cloud question's text is in the card under it (ChatCloudCards).
+  const cloud = row.source === 'cloud';
   // A verdict's subject is the decision the row asks for; its misses are in the card under it.
-  const showSubject = Boolean(subject) && (verdict != null || singleAsk != null || (subject !== chatName && subject !== worktreeName));
+  const showSubject = !cloud && Boolean(subject) && (verdict != null || singleAsk != null || (subject !== chatName && subject !== worktreeName));
   const open = () => onOpenThread(row.thread.id);
   const previewProps = useChatPreview().trigger(row.thread.id);
-  const showReason = row.source !== 'ci' && !verdict
+  const showReason = row.source !== 'ci' && !verdict && !cloud
     && reasonWorthShowing(showSubject ? subject : chatName, row.reason)
     && row.reason.trim() !== worktreeName
     && !(answer?.kind === 'decision' && decisionReasonEchoesTitle(row.reason, answer.decision));
@@ -404,7 +407,8 @@ function NeedsYouRow({
     <article className={`board-card needs-you-card${row.attention === 'failed' ? ' is-error' : ' is-blocked'}${row.orchestrator ? ' is-orchestrator' : ''}`}>
       <div className="needs-you-kicker">
         {row.orchestrator ? <span className="needs-you-orchestrator">Orchestrator</span> : null}
-        <span className={`needs-you-kind is-${row.attention}`}>{needsYouKindLabel(row.source, row.thread.completionCheck)}</span>
+        <span className={`needs-you-kind is-${row.attention}`}>{needsYouKindLabel(row.source, row.thread.completionCheck, row.thread.cloud?.waits)}</span>
+        {row.source === 'cloud' && !row.thread.cloud?.here ? <span className="board-badge cloud-mark">Cloud</span> : null}
         <span className="needs-you-sep" aria-hidden>·</span>
         <span>{relativeAge(row.at, Date.now())}</span>
         <button type="button" className="needs-you-open" {...previewProps} onClick={open}>
@@ -448,6 +452,9 @@ function NeedsYouRow({
           {answer?.kind === 'ask' ? <InlineMarkdown text={row.reason} /> : row.reason}
         </p>
       ) : null}
+      {/* A return that keeps failing has no card of its own: the reason is the card. */}
+      {cloud && row.thread.cloud?.waits === 'return' ? <p className="needs-you-reason">{row.reason}</p> : null}
+      {cloud ? <ChatCloudCards threadId={row.thread.id} fallback={row.thread.cloud?.waits === 'return' ? null : <p className="needs-you-reason">{row.reason}</p>} /> : null}
       {verdict ? <CompletionVerdict check={verdict} now={Date.now()} /> : null}
       {verdict ? <NeedsYouDoneWhen key={verdict.at} chatId={row.thread.id} at={verdict.at} onAnswered={onRefresh} /> : null}
       {/* Keeps a command's line breaks, so one command cannot pass for part of another. */}

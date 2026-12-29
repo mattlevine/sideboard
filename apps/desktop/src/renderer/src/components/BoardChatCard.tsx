@@ -114,6 +114,7 @@ export function ChatCard({
             {[
               t.agent,
               chatMetaStateWord(state.attention, solo),
+              state.cloud ? 'Cloud' : null,
               t.queue.length ? `q${t.queue.length}` : null,
               relativeTime(t.updatedAt),
             ]

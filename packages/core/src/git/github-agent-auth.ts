@@ -10,12 +10,11 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { guardStoreDir } from '../store/test-store-guard.js';
 
 /** Override in tests. Default avoids spaces so git `credential.helper` argv stays one token. */
 export function githubAgentAuthDir(): string {
-  const override = process.env.SIDEBOARD_GIT_AUTH_DIR?.trim();
-  if (override) return override;
-  return join(homedir(), '.sideboard-git-auth');
+  return guardStoreDir(process.env.SIDEBOARD_GIT_AUTH_DIR?.trim() || join(homedir(), '.sideboard-git-auth'));
 }
 
 export function githubCredentialStorePath(): string {

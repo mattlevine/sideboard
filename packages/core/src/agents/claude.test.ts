@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { run } from '../git/run.js';
@@ -275,8 +275,8 @@ describe('claudeAdapter.buildTurn', () => {
 
   it('disables claude.ai MCP on worktree turns under pnpm dev app data', async () => {
     const prev = process.env.SIDEBOARD_APP_DATA;
-    process.env.SIDEBOARD_APP_DATA =
-      '/tmp/sporting-jax/.sideboard/dev-app-data';
+    // In the throwaway home: the store refuses a folder outside the temp dir.
+    process.env.SIDEBOARD_APP_DATA = join(homedir(), 'sporting-jax', '.sideboard', 'dev-app-data');
     try {
       expect(isLocalDevAppDataDir()).toBe(true);
       const cmd = await claudeAdapter.buildTurn(baseThread, { prompt: 'hi' });

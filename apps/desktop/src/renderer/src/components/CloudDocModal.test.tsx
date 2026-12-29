@@ -11,13 +11,21 @@ import { CloudShownList } from './NeedsYouCloudShown';
 const status = { view: { kind: 'none' } } as MacCloudStatus;
 // The row, as the journal has it: ids only.
 const chat = { chatId: 'c', docs: [{ id: rowDocId('artifact:r'), kind: 'artifact' as const }], notes: [{ id: 'n', reason: 'blocked' as const }] } as unknown as CloudRow['chats'][string];
-const row = { workspaceId: 'ws-a', title: 'Cloud work', chats: { c: chat }, asks: {}, answered: {} } as unknown as CloudRow & { answered: Record<string, string> };
+// Cloud-only work is listed while it has something to answer.
+const asks = { q: { askId: 'q', chatId: 'c', header: 'Ship it?', options: [], resolvedBy: null, answer: null, at: 1, resolvedAt: null } };
+const row = { workspaceId: 'ws-a', title: 'Cloud work', chats: { c: chat }, asks, answered: {} } as unknown as CloudRow & { answered: Record<string, string> };
 
 describe('what a cloud chat presented, on the Mac', () => {
   it('lists what the row names before its titles are read', () => {
     const html = renderToStaticMarkup(createElement(NeedsYouCloudRows, { status, rows: [row], refresh: () => {} }));
     expect(html).toContain('<button type="button" disabled="">Artifact</button>');
     expect(html).toContain('For your orchestrator: a note in the chat');
+  });
+
+  it('lists nothing once it has nothing to answer, or for a chat this Mac has', () => {
+    for (const quiet of [{ ...row, asks: {} }, { ...row, own: { c: 'thread-1' } }]) {
+      expect(renderToStaticMarkup(createElement(NeedsYouCloudRows, { status, rows: [quiet], refresh: () => {} }))).toBe('');
+    }
   });
 
   it('shows the titles and notes read from the chat', () => {

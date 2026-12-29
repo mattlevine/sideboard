@@ -26,6 +26,8 @@ export class AgentRpcClient {
   private connecting: Promise<WebSocket> | null = null;
   private readonly pending = new Map<string, Pending>();
   private nextId = 1;
+  /** Counts close() calls, so a socket still connecting is dropped when it opens. */
+  private closes = 0;
   private readonly url: string;
   private readonly authToken: string;
   private readonly notifyListeners = new Set<(msg: JsonRpcNotification) => void>();
@@ -78,6 +80,7 @@ export class AgentRpcClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
     if (this.connecting) return this.connecting;
     const ws = new WebSocket(this.socketUrl());
+    const closesAtDial = this.closes;
     ws.on('message', (data) => this.onFrame(data.toString()));
     // Persistent listener: an un-listened `ws` 'error' is an uncaught
     // exception in the runner process. Fail in-flight calls instead.
@@ -121,6 +124,11 @@ export class AgentRpcClient {
         ws.off('error', fail);
         ws.off('close', failClose);
         settled = true;
+        if (this.closes !== closesAtDial) {
+          ws.close();
+          reject(new Error('Agent RPC client closed'));
+          return;
+        }
         this.ws = ws;
         this.connecting = null;
         resolve(ws);
@@ -169,6 +177,9 @@ export class AgentRpcClient {
   close(): void {
     const ws = this.ws;
     this.ws = null;
+    this.closes += 1;
+    // A later call dials again rather than joining the attempt being dropped.
+    this.connecting = null;
     this.failAll(new Error('Agent RPC client closed'));
     if (ws) {
       try {

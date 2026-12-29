@@ -24,6 +24,7 @@ import { ownedPlanPane } from '../lib/live-waterfall';
 import { ThreadPanel } from './ThreadPanel';
 import { fleetEntryState, OrgChart } from './OrgChart';
 import { buildOrgTree, findOrgNode, nestOrgRoster } from '../lib/org-chart';
+import { CloudMark } from './CloudMark';
 
 interface Props {
   thread: Thread;
@@ -135,6 +136,7 @@ function ChildAgentChip({
         <span className="child-chip-body">
           <span className="child-chip-top">
             <span className="child-chip-title">{child.title}</span>
+            <CloudMark state={state} />
             {child.queue.length > 0 ? (
               <span className="thread-meta" title={`${child.queue.length} queued`}>
                 q{child.queue.length}

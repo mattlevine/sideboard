@@ -42,6 +42,9 @@ jobs:
         run: |
           node scripts/check-test-store.mjs -- pnpm --filter @sideboard-ai/core test
           node scripts/check-test-store.mjs -- pnpm --filter @sideboard-ai/cli test
+      # No way of starting vitest reaches a real store (docs/system/safety.md); uses a stand-in home.
+      - name: Test isolation
+        run: node scripts/check-test-isolation.mjs
       - name: CLI smoke (no Electron, no agent auth)
         run: |
           node packages/cli/dist/index.js --help

@@ -6,6 +6,8 @@ import type { CloudClient } from './client/cloud-client.js';
 import { resolveLeadAgent } from '../store/lead-agent.js';
 import { wakeCloudLeads } from './lead-wake.js';
 import type { CloudNote } from './mac-note-wire.js';
+import { macCloudCopies, type MacCloudCopies } from './mac-chat-cloud.js';
+import { copyKey, copyWorking } from './cloud-copies.js';
 import { openNotes } from './mac-repo.js';
 import { recordCloudSyncEvents } from '../store/orchestrator-sync.js';
 import { CLOUD_NOTES } from '../store/orchestrator-sync-file.js';
@@ -104,19 +106,54 @@ export async function processCloudRows(client: CloudClient, opts: { dir: string;
 
 export { visibleRows };
 
-export type BoardRow = CloudRow & { answered: Record<string, string>; waitingNotes: CloudNote[] };
+/**
+ * `own`: by chat id, the chat of this Mac that copy is; its cards belong there.
+ * `alone`: chats with none, for which the row is the only entry; `working`: those of them a turn is running in.
+ */
+export type BoardRow = CloudRow & { answered: Record<string, string>; waitingNotes: CloudNote[]; own: Record<string, string>; alone: string[]; working: string[] };
 
-/** Rows for the board (archived ones gone), with "Answered on your phone at …" for asks another device answered, and the notes still waiting here (C5). */
-export function boardRows(rows: Record<string, CloudRow>, labels: Record<string, string>, me: string, dir: string): BoardRow[] {
+/**
+ * Rows the desktop shows something of (handed-back, stopped and chatless copies
+ * are left out, with their questions, unless a note for this Mac is still open),
+ * with "Answered on your phone at …" for asks another device answered, and the
+ * notes still waiting here (C5).
+ */
+export function boardRows(
+  rows: Record<string, CloudRow>,
+  labels: Record<string, string>,
+  me: string,
+  dir: string,
+  // Left out: no chat of this Mac stands for any of them.
+  copies: MacCloudCopies = macCloudCopies({ rows, links: {}, chat: () => null, leads: () => false, notes: (r) => openNotes(dir, r) }),
+): BoardRow[] {
   const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return visibleRows(rows).map((r) => ({
-    ...r,
-    waitingNotes: openNotes(dir, r),
-    answered: Object.fromEntries(
-      Object.values(r.asks).flatMap((a) => {
-        const text = answeredText(a, labels, me, clock);
-        return text ? [[a.askId, text]] : [];
-      }),
-    ),
-  }));
+  const mine = new Map<string, Record<string, string>>();
+  for (const [threadId, c] of copies.own) mine.set(c.workspaceId, { ...mine.get(c.workspaceId), [c.chatId]: threadId });
+  // A row with none of these is only here for a note left behind: nothing else of it is shown.
+  const inUse = new Set(mine.keys());
+  for (const l of copies.left) mine.set(l.workspaceId, { [l.chatId]: l.threadId, ...mine.get(l.workspaceId) });
+  return visibleRows(rows).flatMap((r): BoardRow[] => {
+    const own = mine.get(r.workspaceId) ?? {};
+    const prefix = copyKey(r.workspaceId, '');
+    const alone = [...copies.alone].flatMap((k) => (k.startsWith(prefix) ? [k.slice(prefix.length)] : []));
+    if (alone.length === 0 && Object.keys(own).length === 0) return [];
+    const used = (chatId: string) => !copies.retired.has(copyKey(r.workspaceId, chatId));
+    const asks = Object.fromEntries(Object.entries(r.asks).filter(([, a]) => used(a.chatId)));
+    return [{
+      ...r,
+      ...(inUse.has(r.workspaceId) || alone.length ? {} : { upgrade: false, setup: null, chats: {} }),
+      asks,
+      own,
+      alone,
+      working: alone.filter((chatId) => copyWorking(r, chatId)),
+      // All of them: a request for this Mac is not lost because the chat that made it is archived or handed back.
+      waitingNotes: openNotes(dir, r),
+      answered: Object.fromEntries(
+        Object.values(asks).flatMap((a) => {
+          const text = answeredText(a, labels, me, clock);
+          return text ? [[a.askId, text]] : [];
+        }),
+      ),
+    }];
+  });
 }

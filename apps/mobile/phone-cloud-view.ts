@@ -1,3 +1,4 @@
+import { copyWorking } from '../../packages/core/src/cloud/cloud-copies';
 import { visibleRows, type CloudRow } from '../../packages/core/src/cloud/workspace-rows';
 import type { PhoneMirrorView } from './phone-cloud-mirror';
 
@@ -48,17 +49,17 @@ export type PhoneCloudWorkspace = { id: string; title: string; meta: string };
 function rowMeta(row: CloudRow): string {
   const chats = Object.values(row.chats).filter((c) => !c.archived);
   if (Object.values(row.asks).some((a) => !a.resolvedBy)) return 'Waiting on you';
-  if (chats.some((c) => c.turn?.state === 'running')) return 'Working';
+  if (chats.some((c) => copyWorking(row, c.chatId))) return 'Working';
   if (row.lifecycle === 'archiving') return 'Archiving';
   if (row.machine === 'failed' || chats.some((c) => c.turn?.state === 'failed')) return 'Failed';
-  return row.machine === 'started' ? 'Running' : 'Stopped';
+  return ''; // whether its machine is up says nothing about the work
 }
 
 /** The saved rows as the phone lists them, newest first. */
 export function phoneCloudWorkspaces(rows: Record<string, CloudRow>): PhoneCloudWorkspace[] {
   // One whose work went back to a Mac is a stopped copy: the chats are the Mac's, and it takes no message.
   return visibleRows(rows)
-    .filter((row) => !row.returned)
+    .filter((row) => !row.returned || row.kept)
     .sort((a, b) => b.updatedAt - a.updatedAt || a.workspaceId.localeCompare(b.workspaceId))
     .map((row) => ({ id: row.workspaceId, title: row.title || row.workspaceId, meta: rowMeta(row) }));
 }
@@ -75,7 +76,7 @@ export function phoneCloudPlaces(rows: Record<string, CloudRow>): Record<string,
       const open = Object.values(row.chats).filter((c) => !c.archived);
       const chats = open.map((c) => {
         const waits = Object.values(row.asks).some((a) => a.chatId === c.chatId && !a.resolvedBy);
-        const running = c.turn?.state === 'running';
+        const running = copyWorking(row, c.chatId);
         const preview = waits ? 'Waiting on you' : running ? 'Working' : c.turn?.state === 'failed' ? 'Failed' : 'Tap to open';
         return { id: c.chatId, title: c.title || row.title || 'Chat', preview, running, updatedAt: row.updatedAt };
       });

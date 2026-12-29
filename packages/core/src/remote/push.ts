@@ -1,8 +1,11 @@
+import type { CloudPushKind } from '../relay/cloud-protocol.js';
 import { BAKED_REMOTE_RELAY_URL } from './protocol.js';
 
 export const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 
 export type PushKind = 'needs_you' | 'finished' | 'failed';
+
+const EXPO_TIMEOUT_MS = 15_000;
 
 const EXPO_TOKEN = /^(?:Exponent|Expo)PushToken\[[A-Za-z0-9_-]{8,140}\]$/;
 
@@ -52,6 +55,26 @@ export function expoPushMessage(input: {
   };
 }
 
+export type CloudPushMessage = Omit<ExpoPushMessage, 'data'> & { data: { cloud: string; kind: 'needs_you' | 'waiting' } };
+
+/**
+ * A push from the person's cloud host: a fixed title and sentence, and an
+ * opaque id. No name, finding or count goes through Expo or Apple.
+ */
+export function cloudPushMessage(input: { to: string; id: string; kind: CloudPushKind }): CloudPushMessage {
+  return {
+    to: input.to,
+    title: 'Sideboard',
+    body: input.kind === 'waiting' ? 'Your cloud is waiting. Open Sideboard to resume' : 'Your cloud needs you',
+    data: { cloud: input.id, kind: input.kind === 'waiting' ? 'waiting' : 'needs_you' },
+    sound: 'default',
+    priority: 'high',
+  };
+}
+
+/** Expo took the request and turned a message down: others in it may have gone. */
+export class ExpoRejected extends Error {}
+
 export interface PushTokenStore {
   replace(token: string, deviceIds: string[]): void;
   tokens(deviceId: string): string[];
@@ -76,7 +99,7 @@ export class MemoryPushTokens implements PushTokenStore {
 }
 
 export async function sendExpoPushes(
-  messages: ExpoPushMessage[],
+  messages: (ExpoPushMessage | CloudPushMessage)[],
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
   if (messages.length === 0) return;
@@ -84,9 +107,10 @@ export async function sendExpoPushes(
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(messages),
+    signal: AbortSignal.timeout(EXPO_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`Expo push HTTP ${res.status}`);
   const body = (await res.json().catch(() => null)) as { data?: Array<{ status?: string; message?: string }> } | null;
   const failed = body?.data?.find((row) => row.status === 'error');
-  if (failed) throw new Error(failed.message || 'Expo push rejected');
+  if (failed) throw new ExpoRejected(failed.message || 'Expo push rejected');
 }
