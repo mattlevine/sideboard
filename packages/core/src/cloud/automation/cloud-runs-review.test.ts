@@ -62,8 +62,17 @@ describe('F17: old approvals, lost records and stops', { timeout: 60_000 }, () =
     expect(cmds(env).filter((c) => c === 'put')).toHaveLength(1);
     expect(Object.keys(held()).sort()).toEqual(['check.py', 'helper.py', 'seen.json']);
     expect(env.automations.view(env.id)?.status).toContain('Approve its cloud runs again');
+  });
 
-    // What is edited after the restore is still told to the host.
+  it('still shows as behind for an edit made after an older record of the same approval came back', async () => {
+    const { env } = await setup();
+    await env.approve();
+    const older = readFileSync(cloudRunsPath(), 'utf8');
+    await env.approve();
+    writeFileSync(cloudRunsPath(), older);
+    await env.automations.pass();
+    expect(row().macVersion).toBe(row().version);
+
     env.write('helper.py', 'VALUE = 2\n');
     await env.automations.pass();
     expect(row().macVersion).not.toBe(row().version);
