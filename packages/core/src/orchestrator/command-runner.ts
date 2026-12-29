@@ -58,7 +58,7 @@ import {
   removeOutboxEntries,
 } from './command-outbox.js';
 import { GATE_ENDED_ERROR, scheduleGate } from './schedule-gate.js';
-import { cloudStateHooks, dropReportedState, dropState, holdsState, restoreState } from './command-state.js';
+import { beforeCloudRun, dropReportedState, dropState, holdsState, restoreState } from './command-state.js';
 
 export const COMMAND_INTERRUPTED_ERROR = 'Sideboard quit or stalled while this command was running.';
 export const COMMAND_CHANGED_ERROR =
@@ -370,11 +370,11 @@ export async function fireCommandAutomation(
   await holding(row.id, async (signal) => {
     if (row.pendingRun) await settleInterrupted(row, row.pendingRun);
     const dueAt = opts.dueAt != null ? new Date(opts.dueAt) : null;
-    // Only one the cloud also runs waits here: for the rest there is no gate and no await.
+    // One the cloud also runs waits for its claim, then for what the cloud saw; the rest do neither.
     const gate = scheduleGate(row.id);
     const turn = gate ? await gate.claim(row.id, { manual: dueAt == null }) : null;
     if (turn?.skip) skipCommandRun(row.id, new Date(), dueAt);
-    if (!turn || turn.run) await cloudStateHooks()?.beforeRun(row.id);
+    if (!turn || turn.run) await beforeCloudRun(row.id);
     if (signal.aborted || (turn && !turn.run)) return void (signal.reason === 'deleted' && turn?.run?.done(false));
     // Paused or removed while the claim waited: nothing runs here, and the claim is closed.
     if (turn && row.enabled && !getCommandAutomation(row.id)?.enabled) return void turn.run?.done(false);

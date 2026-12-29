@@ -130,7 +130,7 @@ export function startSpritesPool(
     routerPort?: number;
     routerHost?: string;
     /** Tests: fake vendors, a temp home folder, quick polls. */
-    automations?: { vendors?: AutomationUpstream; checkHome?: (home: string) => void; pollMs?: number };
+    automations?: { vendors?: AutomationUpstream; checkHome?: (home: string) => void; pollMs?: number; responder?: import('../host/host-automation-respond.js').ResponderSeams };
   } = {},
 ): SpritesServe {
   const api = opts.api ?? ((t: string) => new SpritesHttp(t));
@@ -162,9 +162,9 @@ export function startSpritesPool(
   pool.start();
   // Beside the pool, not in it: its own token, Sprites and budget. Nothing starts unless the host lists the feature.
   if (env.automations && tokens.automation) {
-    const { vendors, ...test } = opts.automations ?? {};
+    const { vendors, responder, ...test } = opts.automations ?? {};
     const runner = startAutomations(host, { stack: env.stack, ...env.automations, ...test, api: api(tokens.automation), fork: forkApi, ...(usageApi ? { usage: usageApi } : {}) });
-    if (runner) connectAutomationRuns(host, { runner, stack: env.stack, link: { host: hostLinkAddress(env.stack), port: ROUTER_PORT }, ...(vendors ? { upstream: vendors } : {}) });
+    if (runner) connectAutomationRuns(host, { runner, stack: env.stack, link: { host: hostLinkAddress(env.stack), port: ROUTER_PORT }, ...(vendors ? { upstream: vendors } : {}), ...(responder ? { responder } : {}) });
   }
   // The `link` service's endpoint (§21.24): the grant decides who may connect; the per-boot key decides who a peer is.
   void host.router.listen({ port: opts.routerPort ?? ROUTER_PORT, host: opts.routerHost ?? '::', handshakeTimeoutMs: LINK_HANDSHAKE_TIMEOUT_MS }).then(

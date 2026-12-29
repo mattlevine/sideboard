@@ -10,7 +10,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { dropState, holdState, holdsState, restoreState } from '../../orchestrator/command-state.js';
 import { getCommandAutomation } from '../../store/command-automations.js';
 import { appDataDir } from '../../store/paths.js';
@@ -59,6 +59,8 @@ type Saved = {
   took?: number;
   /** The cloud set that will never be written here, and why. */
   left?: { seq: number; why: string };
+  /** Files being written beside the state files: what a hard stop leaves of them is removed at the next start. */
+  temps?: string[];
 };
 
 const stateBackPath = () => join(appDataDir(), 'automation-state.json');
@@ -86,6 +88,24 @@ function update(id: string, change: (row: Saved) => void): void {
 
 const saved = (id: string): Saved => readAll()[id] ?? {};
 
+const TEMP_NAME = /^\.sideboard-cloud-[0-9a-f]{16}$/;
+
+/** By the names written down, so no folder of the person's is listed. */
+function sweepTemps(): void {
+  for (const [id, row] of Object.entries(readAll())) {
+    if (!row.temps) continue;
+    for (const path of row.temps) {
+      if (typeof path !== 'string' || !TEMP_NAME.test(basename(path))) continue;
+      try {
+        rmSync(path, { force: true });
+      } catch {
+        // A folder of that name, or one that cannot be written: left where it is.
+      }
+    }
+    update(id, (saved) => void delete saved.temps);
+  }
+}
+
 type Incoming = { path: string; bytes: Uint8Array; mtimeMs: number; mode: number; stamp: string };
 
 /**
@@ -93,11 +113,12 @@ type Incoming = { path: string; bytes: Uint8Array; mtimeMs: number; mode: number
  * meanwhile, as for a run: after a crash partway, the next launch puts it back.
  */
 function replaceFiles(id: string, files: readonly Incoming[]): void {
-  const temps: Array<[string, string]> = [];
+  const temps = files.map((file): [string, string] => [join(dirname(file.path), `.sideboard-cloud-${randomBytes(8).toString('hex')}`), file.path]);
+  // Written down before the first is made.
+  update(id, (row) => void (row.temps = temps.map(([tmp]) => tmp)));
   try {
-    for (const file of files) {
-      const tmp = join(dirname(file.path), `.sideboard-cloud-${randomBytes(8).toString('hex')}`);
-      temps.push([tmp, file.path]);
+    for (const [index, file] of files.entries()) {
+      const tmp = temps[index]![0];
       writeFileSync(tmp, file.bytes, { flag: 'wx', mode: 0o600 });
       chmodSync(tmp, file.mode);
       // The age the cloud's file had goes with it.
@@ -117,6 +138,7 @@ function replaceFiles(id: string, files: readonly Incoming[]): void {
     dropState(id);
   } finally {
     for (const [tmp] of temps) rmSync(tmp, { force: true });
+    update(id, (row) => void delete row.temps);
   }
 }
 
@@ -160,7 +182,13 @@ export class MacStateFiles {
   /** When the poll may next send, or read, each automation's set. A run about to start never waits. */
   private readonly next = new Map<string, number>();
 
-  constructor(private readonly deps: MacStateDeps) {}
+  constructor(private readonly deps: MacStateDeps) {
+    try {
+      sweepTemps();
+    } catch (err) {
+      console.error('cloud state leftovers:', err instanceof Error ? err.message : err);
+    }
+  }
 
   /** A new session: try everything again at once. */
   reset(): void {

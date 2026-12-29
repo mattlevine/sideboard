@@ -13,6 +13,7 @@ import { automationSpriteName } from '../sprites/naming.js';
 import { openAutomationRun, provideAutomationKeys, type AutomationUpstream } from './automation-inject.js';
 import type { CloudHost } from './cloud-host.js';
 import { pinAutomationMachine } from './host-automation-machines.js';
+import type { ResponderSeams } from './host-automation-respond.js';
 import { ranBundle } from './host-automation-results.js';
 import { AutomationRunRefused, type AutomationSandboxes } from './host-automation-run.js';
 import { automationStore } from './host-automation-store.js';
@@ -29,6 +30,8 @@ export type AutomationPathOptions = {
   upstream?: AutomationUpstream;
   /** Tests: how long one firing has, test run included. */
   limitMs?: number;
+  /** Tests: the responder's model and the vendors of its actions. */
+  responder?: ResponderSeams;
 };
 
 /** The firing stops itself before its claim runs out, so what stopped it is what gets recorded. */
@@ -39,7 +42,9 @@ export function connectAutomationRuns(host: CloudHost, options: AutomationPathOp
   if (!automationsListed(hostListsOf(host.opts))) return;
   const store = automationStore(host);
   provideAutomationKeys(host, { keys: { keyValue: (id, name) => store.keyValue(id, name) }, ...(options.upstream ? { upstream: options.upstream } : {}) });
-  setHostAutomations(host, { store, run: (occurrence) => fire(host, options, occurrence) });
+  const { send, model } = options.responder ?? {};
+  const seams = { ...(send ? { responderSend: send } : {}), ...(model ? { responderModel: model } : {}) };
+  setHostAutomations(host, { store, run: (occurrence) => fire(host, options, occurrence), ...seams });
 }
 
 async function fire(host: CloudHost, options: AutomationPathOptions, { id }: AutomationOccurrence): Promise<AutomationRunResult> {

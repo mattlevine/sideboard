@@ -16,6 +16,7 @@ describe('state files', () => {
     const refused = [
       'page.php', 'a.zip', 'x.pyc', 'x.pkl', 'a.PY', 'notes.md', 'ci.yml', 'pyproject.toml', 'app.ini', '.gitconfig', '.zshrc', '.npmrc',
       '.last', 'package.json', 'Package.JSON', 'claude.json', 'settings.json', 'mcp.json', '.mcp.json', 'requirements.txt', 'Makefile',
+      'opencode.json', 'mcp-config.json', 'claude_desktop_config.json', 'devcontainer.json', 'firebase.json', 'Vercel.json', 'GNUmakefile',
       'config', '.claude/seen.json', '.vscode/seen.json', 'node_modules/seen.json', 'seen.json.sh', 'seen.',
     ];
     for (const name of refused) expect(stateFileProblem(at(name)), name).toMatch(/data only/);

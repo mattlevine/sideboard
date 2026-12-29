@@ -350,6 +350,24 @@ describe('F17: the responder, from the Mac to the cloud host', { timeout: 60_000
     expect(env.automations.responderView(env.id)).toMatchObject({ state: 'off', savedKeys: [] });
   });
 
+  it('takes approvals again after this Mac’s clock ran a day ahead and was put back', async () => {
+    const { env, draft } = await setup();
+    env.clock.skew += 86_400_000;
+    await approve(env, draft);
+    env.clock.skew -= 86_400_000;
+    await approve(env, protecting(draft));
+    expect(responderFor(stack.host, env.id)!.config.protected.addresses).toContain('203.0.113.0/24');
+    // Off, and on again, on the clock that is now behind what the host has seen.
+    env.automations.stopResponder(env.id);
+    await env.automations.pass();
+    expect(responderFor(stack.host, env.id)).toBeNull();
+    // As after the app starts again: nothing this copy saw is left, so only the host's list says how new it was.
+    env.automations.hostGone();
+    await env.automations.pass();
+    await approve(env, draft);
+    expect(responderFor(stack.host, env.id)).not.toBeNull();
+  });
+
   it('takes nothing this Mac’s person did not sign', async () => {
     const { mac, env, draft } = await setup();
     await approve(env, draft);

@@ -25,17 +25,29 @@ export class MacResponderSync {
   /** Signatures of approvals the host has moved past. */
   private readonly stale = new Set<string>();
   readonly problems = new Map<string, string>();
+  /** The newest time the host has for a responder, as far as this session saw: the next approval signs past it. */
+  private seen = 0;
 
   constructor(private readonly deps: { now: () => number; changed?: () => void }) {}
 
   /** What the host says it holds, from its automation list. */
   listed(rows: unknown): void {
     this.rows = new Map((Array.isArray(rows) ? (rows as HostResponderRow[]) : []).map((row) => [row.id, row]));
+    for (const row of this.rows.values()) this.saw(row.approvedAt);
+  }
+
+  newest(): number {
+    return this.seen;
+  }
+
+  private saw(at: number): void {
+    if (Number.isSafeInteger(at)) this.seen = Math.max(this.seen, at);
   }
 
   clear(): void {
     this.rows.clear();
     this.problems.clear();
+    this.seen = 0; // another host has its own
   }
 
   hostRow(id: string): HostResponderRow | null {
@@ -105,6 +117,7 @@ export class MacResponderSync {
     const row = (await sendInParts(client, { type: 'automation-part', ok: 'automation-ok' }, parts)) as HostResponderRow | null;
     if (row) this.rows.set(id, row);
     else this.rows.delete(id);
+    this.saw(row ? row.approvedAt : command.cmd === 'responder-off' ? command.at : 0);
     this.deps.changed?.();
   }
 }

@@ -1,6 +1,6 @@
 # Cloud automations: setting up the responder
 
-The responder is an AI in the person's cloud that may respond when an automation's cloud run is not quiet. This is how the person configures it on the Mac, approves it, and how the config and keys reach the cloud host. **Nothing calls a model or acts yet**, and nothing shows until a host lists `automations`, which none does ([what a cloud run needs](cloud-automations-grant.md)). What the host lets an action or lookup do is in [responder actions](cloud-automations-actions.md).
+The responder is an AI in the person's cloud that may respond when an automation's cloud run is not quiet. This is how the person configures it on the Mac, approves it, and how the config and keys reach the cloud host. **Off:** nothing shows, calls a model or acts until a host lists `automations`, which none does ([what a cloud run needs](cloud-automations-grant.md)). What the host lets an action or lookup do is in [responder actions](cloud-automations-actions.md), and when the model is asked in [after a run](cloud-automations-responder.md#after-a-run).
 
 ## What the person sets
 
@@ -42,8 +42,6 @@ The signed setup and its config are in the responder's sealed log, the keys in `
 
 ## Not here yet
 
-- The model call, and calling it after a run.
-- A run's action records landing on its [alert](cloud-automations-alerts.md), with their pushes: the model call gives `responderHooks(host, alertId)` to `createResponder`. The card's Approve and Undo are built.
 - A warning on the phone for an expiring key: Needs you and a notification on the Mac say so from 14 days before.
 
 ## Not verified

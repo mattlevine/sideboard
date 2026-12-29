@@ -60,6 +60,8 @@ export interface MacSyncDeps {
     /** `manages`: as for {@link MacAutomationSync.removeUnknown}, rows this copy has no record of are its to remove. */
     run(client: CloudClient, held: (id: string) => boolean, manages: boolean): Promise<void>;
     owes(): boolean;
+    /** The newest time the host has for one of these, which the next approval signs past. */
+    newest?(): number;
   };
 }
 
@@ -120,7 +122,7 @@ export class MacAutomationSync {
   }
 
   private next(): number {
-    return Math.max(this.now(), (this.newest ?? 0) + 1);
+    return Math.max(this.now(), (this.newest ?? 0) + 1, (this.deps.also?.newest?.() ?? 0) + 1);
   }
 
   private saw(...times: number[]): void {

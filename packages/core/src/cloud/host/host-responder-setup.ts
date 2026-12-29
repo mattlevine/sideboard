@@ -50,6 +50,9 @@ function setFloor(host: CloudHost, id: string, floor: Floor): void {
   writeAtomic(floorPath(host), JSON.stringify({ ...floors(host), [hashName(id)]: floor }));
 }
 
+/** The newest time taken for any responder approval or turn-off. The Mac signs past it. */
+export const responderNewest = (host: CloudHost): number => Math.max(0, ...Object.values(floors(host)).map((floor) => floor.approvedAt));
+
 const owner = (host: CloudHost) => ({ signer: host.state.owner ?? '', host: host.identity.publicKey });
 
 /** The held setup of one automation, when the owner Mac signed it. */

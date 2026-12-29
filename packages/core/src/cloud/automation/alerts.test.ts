@@ -17,6 +17,8 @@ import { cloudAlertsPath, withCloudRuns } from '../../store/cloud-alerts.js';
 import { actOnCloudAlert, getCloudAlert, listCloudAlerts } from '../client/alerts-client.js';
 import type { CloudClient } from '../client/cloud-client.js';
 import { addReport, alertsOf, onAutomationOutcome, onRunEnded, responderHooks, stoppedAt } from '../host/host-automation-alerts.js';
+import { HostAlertStore } from '../host/host-alert-store.js';
+import { tellOutcome } from '../host/host-automation-lost.js';
 import { automationStore, HostAutomationStore } from '../host/host-automation-store.js';
 import { MirrorFiles } from '../host/host-mirror-store.js';
 import { runTestedVersion, type Attempt } from '../host/host-automation-version.js';
@@ -320,6 +322,26 @@ describe('F17: a cloud automation’s alerts', { timeout: 60_000 }, () => {
     const list = await rows();
     expect(list.runs[0]).toMatchObject({ ok: false, error: 'Your cloud refused a request it made.' });
     expect(list.alerts).toHaveLength(1);
+  });
+
+  it('tries the word of a lost run again when it could not be saved, across a restart too', async () => {
+    const { expo, grant, seen, restart } = await setup();
+    await seen();
+    // The alert list cannot be written, for now.
+    const full = vi.spyOn(HostAlertStore.prototype, 'update').mockImplementation(() => {
+      throw new Error('disk full');
+    });
+    tellOutcome(stack.host, { id: grant.id, run: 'lost-run', due: 5, by: 'cloud', outcome: 'unknown', alert: true, missedByMac: false });
+    expect(expo.sent).toEqual([]);
+    // Ids and times only, in the clear.
+    expect(readFileSync(join(stack.host.store.dir, 'automation-lost.json'), 'utf8')).not.toContain(grant.name);
+    full.mockRestore();
+    await until(() => expo.sent.length === 1, 5000, 'the alert');
+    expect(expo.bodies()).toEqual(['An automation has an alert']);
+    expect(JSON.parse(readFileSync(join(stack.host.store.dir, 'automation-lost.json'), 'utf8'))).toEqual([]);
+    await restart();
+    await settle();
+    expect(alertsOf(stack.host).store.index().alerts).toHaveLength(1);
   });
 
   it('turns a lost run it may not repeat into an alert', async () => {

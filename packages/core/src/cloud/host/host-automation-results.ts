@@ -5,12 +5,14 @@
  * stored (host-automation-alerts.ts) and `onRunEnded` is told; and only once
  * both have succeeded is its state kept. State saved first would let the Mac
  * take it as reported when no alert exists. `onRunEnded` is called here and
- * nowhere else.
+ * nowhere else. A cloud run that was not quiet is then owed the responder's
+ * call (host-automation-respond.ts), which nothing here waits for.
  */
 import type { AutomationBundle, AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import type { AutomationRunEnd } from '../automation/wire.js';
 import type { CloudHost } from './cloud-host.js';
 import { onRunEnded } from './host-automation-alerts.js';
+import { oweResponse } from './host-automation-respond.js';
 import type { AutomationOutcome } from './host-automation-lead.js';
 import { automationStore } from './host-automation-store.js';
 import { hashName } from './host-mirror-store.js';
@@ -138,7 +140,11 @@ async function tellOne(host: CloudHost, name: string): Promise<void> {
   if (!kept) return;
   if (!kept.told) {
     // The Mac alerts for its own runs; the cloud's history and alerts are of its own.
-    if (kept.ended.by === 'cloud') onRunEnded(host, kept.ended);
+    if (kept.ended.by === 'cloud') {
+      const alertId = onRunEnded(host, kept.ended);
+      const { result, grant } = kept.ended;
+      if (alertId && result && !result.quiet) oweResponse(host, { run: kept.run, alertId, automationId: grant.id, result });
+    }
     await host.opts.onRunEnded?.(kept.ended);
     if (host.locked || host.store.stopped) return;
     // Read again: a newer run may have taken this one's files while it was being told.

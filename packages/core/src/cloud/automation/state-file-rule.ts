@@ -14,7 +14,8 @@ const REFUSED_NAMES = new Set(
   (
     'package.json package-lock.json composer.json tsconfig.json jsconfig.json deno.json config.json settings.json ' +
     'settings.local.json mcp.json hooks.json tasks.json launch.json claude.json requirements.txt constraints.txt cmakelists.txt ' +
-    'makefile dockerfile rakefile gemfile justfile procfile vagrantfile brewfile jenkinsfile podfile fastfile ' +
+    'opencode.json mcp-config.json claude_desktop_config.json devcontainer.json firebase.json vercel.json ' +
+    'gnumakefile makefile dockerfile rakefile gemfile justfile procfile vagrantfile brewfile jenkinsfile podfile fastfile ' +
     'config crontab hosts authorized_keys known_hosts'
   ).split(' '),
 );

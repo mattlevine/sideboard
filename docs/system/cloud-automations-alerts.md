@@ -9,9 +9,9 @@ A run that is not quiet becomes one stored alert per occurrence, pushed once wit
 | Entry point | Who calls it |
 |---|---|
 | `onRunEnded(host, {grant, occurrence, result, reason, report?})` | The [run path](cloud-automations-run.md#when-a-run-ends-or-never-ran), for a cloud run, before its state is kept: a throw is retried. `result` null: it never ran, and `reason` says why. The same occurrence told again is ignored unless it has more to say (a result where there was none, or one that is not quiet after a quiet one). Nothing is pushed until the alert is saved, so a failing disk does not push on every try, and words written for a list that could not be saved are removed. Returns the alert's id |
-| `onAutomationOutcome(host, outcome)` | The claims: a run that counted, on either side, and a lost run that may not be repeated |
+| `onAutomationOutcome(host, outcome)` | The claims: a run that counted, on either side, and a lost run that may not be repeated. That word of a lost run is the only one the person gets, so one the list cannot take is kept (ids and times, `automation-lost.json`) and tried at each tick |
 | `responderHooks(host, alertId)` | Give to `createResponder`: each new record lands on the card and pushes once, by record id. Refusals are not listed or pushed |
-| `addReport(host, alertId, report or null)` | Whoever made the model call |
+| `addReport(host, alertId, report or null)` | The [responder's call](cloud-automations-responder.md#after-a-run) |
 
 ## The watch
 
