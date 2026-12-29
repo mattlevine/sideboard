@@ -67,7 +67,7 @@ When Conductor started moving agent orchestration into a paid cloud, I built a l
 | Collect / edit structured data the agent needs | Spreadsheet, separate CMS, or markdown forever | `present_schema` → form/table from a schema the agent can create |
 | Files for that data + the git worktree | Two other windows | File manager tabs + far-right repo Files / Changes / CI |
 
-Where it runs: agents, worktrees, and automations run on this Mac, Sideboard.app or `sideboard serve` is the host, and a connected phone keeps it awake (the lid can close on power; battery may still sleep). The phone reaches it through a relay that carries a routing token and ciphertext.
+Where it runs: Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline. On the Mac, Sideboard.app or `sideboard serve` is the host, automations run there, and a connected phone keeps it awake (the lid can close on power; battery may still sleep). The phone reaches it through a relay that carries a routing token and ciphertext. What the cloud preview copies is under [Phone](#phone).
 
 Agents write code **and** invent data shapes (content, configs, feedback, ops rows). Sideboard is where those meet — **code in the worktree, data in schema UI** — without a CMS product.
 
@@ -405,7 +405,7 @@ Callback URL for the Sideboard Linear OAuth app: `http://127.0.0.1:19848/callbac
 
 ## Phone
 
-The Sideboard phone app is the remote surface for the **same local orchestrator**. Pair it from **Settings → Remote**. Messages go to a Global chat on this Mac. Agents, worktrees, and repos stay here.
+The Sideboard phone app is the remote surface for the **same local orchestrator**. Pair it from **Settings → Remote**. Messages go to a Global chat on this Mac. Without a cloud host, agents, worktrees, and repos stay here.
 
 ```
 ┌────────────────┐     hosted relay      ┌──────────────────┐
@@ -417,7 +417,16 @@ The Sideboard phone app is the remote surface for the **same local orchestrator*
                                           Global orchestrator → worktrees
 ```
 
-**What stays on this Mac.** Agents, worktrees, repos, and secrets. **What leaves:** a routing token so the relay can find this Mac. Message text is encrypted between the phone and this Mac; the relay forwards ciphertext. The default relay is `relay.sideboard.build`. The relay does not host worktrees. Run your own with [docs/self-hosted-relay.md](docs/self-hosted-relay.md) — that service is the relay only, not the website.
+**Without a cloud host,** agents, worktrees, repos, and secrets stay on this Mac. The phone reaches it through a relay, which holds a routing token to find this Mac. Message text is encrypted between the phone and this Mac; the relay forwards ciphertext. The default relay is `relay.sideboard.build`. The relay does not host worktrees. Run your own with [docs/self-hosted-relay.md](docs/self-hosted-relay.md) — that service is the relay only, not the website.
+
+**With the optional [cloud preview](docs/cloud-preview.md)** in your own Fly account, the phone can start and continue Claude and Codex chats while this Mac is offline. What goes there, and when:
+
+- **When you approve the cloud host:** your remote MCP servers are shared with it, except any you mark **This Mac only**. A server that signs in asks you to sign in a second time, for the cloud. Settings → Environment keys go only if you check them and mark them cloud-only.
+- **When you press Start copying:** the open chats of projects your GitHub App reaches (messages, tool output, agent session files, which can quote secrets), the changed files and unpushed commits of those workspaces, their env files with their secrets, and the git name and email you commit with. GitHub, Fly and Sprites tokens, VPN configs, and private keys are left out of the env files. A project set to **Keep on this Mac** is not copied.
+- **If your orchestrator turned copying on,** or it was on before this button covered idle workspaces, files from idle workspaces wait for one more yes. Files from a running turn do not.
+- **Sign-ins:** your Mac’s Claude and ChatGPT sign-ins are not copied. You give the cloud its own: a `claude setup-token` you paste, and a separate ChatGPT sign-in.
+
+The preview has limits, such as open web access from cloud agents. Read [what it does not protect yet](docs/cloud-preview.md#what-the-preview-does-not-protect-yet) before you set it up.
 
 The phone reaches this Mac while Sideboard.app is open, or while `sideboard serve` owns the host after you quit the window. A connected phone keeps the Mac awake (`caffeinate -dimsu`), so the lid can close on power; on battery the lid can still sleep. **Settings → Advanced → Caffeinate while the phone remote is armed** also holds that wake while the remote is running and no phone has joined. `set_caffeinate` from an orchestration chat is a separate hold, released when that chat closes.
 

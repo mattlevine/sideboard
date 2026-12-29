@@ -76,7 +76,7 @@
 | Orderly (Ruler/Manager) | State, status and next action first | Short declaratives. Headings that follow the board's states. | Bureaucratic |
 | Candid (Ruler/Manager) | Says when Sideboard is the wrong fit | "Use something else if..." Limits beside claims. | Dismissive |
 | Grounded (Caregiver/Guardian) | Stays where the work is | Named facts (a routing token and ciphertext) before any adjective | Cold |
-| Protective (Caregiver/Guardian) | Protection is a checkable fact | "Nothing is uploaded", with the boundary named | Reassuring |
+| Protective (Caregiver/Guardian) | Protection is a checkable fact | "With no cloud host, nothing is uploaded", with the boundary named | Reassuring |
 | Defiant (Outlaw/Revolutionary) | Refuses to rent out the control room, calmly | One named enemy, The Rented Control Plane | Ranting |
 
 **Mechanics**
@@ -105,7 +105,7 @@
 - **orchestration, orchestrate:** plain words now, fine on the first screen. The agents orchestrate; Sideboard gives the person oversight of that orchestration. Do not write that the person orchestrates.
 - **sub-orchestrator, org chart:** as in the app. The board and the org chart together are "the map of the orchestration".
 - **Needs you, Proof:** capitalised as in the app. Needs you is the list of decisions waiting on the person. Proof is the before and after captures of the window under test, on the desktop and the phone, with Approve and Send back.
-- **orchestration wedge:** the older name for the shape inside the category. Use it only in docs that already carry it. A file editor, a terminal, and a URL preview on the desktop, a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Each task gets its own git worktree, and several agents can share it. Agents run on this Mac (a descriptor, not a benefit). `attach` drops you back into the same agent session in your terminal.
+- **orchestration wedge:** the older name for the shape inside the category. Use it only in docs that already carry it. A file editor, a terminal, and a URL preview on the desktop, a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). Each task gets its own git worktree, and several agents can share it. Agents run on this Mac, and in the optional cloud preview while it is offline (a descriptor, not a benefit; claim 3). `attach` drops you back into the same agent session in your terminal.
 
 **Plain words first.** These terms are accurate but insider. Keep them out of the headline, the lede, page titles, and social card titles. The one exception is the category line, word for word, lower on the first screen and at the top of the README. Use the rest in comparisons, the FAQ, and docs.
 
@@ -133,15 +133,15 @@
 
 **Allowed. Carry as written and add nothing.**
 1. The positioning statement, the headline, the subhead, and the category line in section 2.
-2. "Only a routing token and ciphertext leave the machine." Carried unchanged, with no independent attestation behind it, so state the boundary beside it.
-3. Agents, repos and secrets stay on your own Mac and network. Nothing is uploaded. A where-it-runs fact: setup, privacy, Boundary, and "Where it runs" lines only (Positioning rules, rule 2).
+2. "Without a cloud host, agents, worktrees, repos, and secrets stay on the Mac, and the phone reaches it through a relay that carries a routing token and ciphertext." Never drop "Without a cloud host". No independent attestation is behind it, so state the boundary beside it. Do not write that nothing else leaves the machine: the agents call their vendors, and push alerts carry the Mac's name.
+3. Where it runs, the plain line: "Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline." A where-it-runs fact: setup, privacy, Boundary, and "Where it runs" lines only (Positioning rules, rule 2). With no cloud host, Sideboard uploads no repo or secret.
 4. Each agent gets its own git worktree.
 5. The Board runs New, Draft, Review, Approved, Merged.
 6. The CLI handles mechanical control at no token cost. The phone, MCP and Slack reach the same Mac.
 7. Sideboard is open source (Apache-2.0).
 8. Apple Silicon Macs only. State this wherever platform fit matters.
 9. What Sideboard leads with: agents orchestrate the work, and the person keeps oversight of it. A lead agent plans the work, assigns it across Claude Code, Codex, OpenCode, Grok Build, and the Copilot and Antigravity CLIs, and checks every result (a worker's diff and its claims against CI and the code), and the person sees only the decisions, with proof. Do not call it the only one.
-10. Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics: the orchestration (lead agent, sub-orchestrators, workspaces, plans, schedules) paired with the oversight (Needs you, Proof, verified review findings, the board and org chart, the phone), over a board of every agent, an orchestrator MCP, a phone app, and a CLI, with a file editor, a terminal, and a URL preview on the desktop. Agents run on this Mac (a descriptor).
+10. Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics: the orchestration (lead agent, sub-orchestrators, workspaces, plans, schedules) paired with the oversight (Needs you, Proof, verified review findings, the board and org chart, the phone), over a board of every agent, an orchestrator MCP, a phone app, and a CLI, with a file editor, a terminal, and a URL preview on the desktop. Agents run on this Mac, and in the optional cloud preview (claims 3 and 19; a descriptor).
 11. Origin: when Conductor started moving agent orchestration into a paid cloud, we built a local one. Use "started moving", not "moved": the Conductor Mac app still runs on local worktrees, and a Cloud shutdown was announced and withdrawn in November 2026. History, not the pitch: put it below the Home hero and in the README's "Why it exists", not in a headline or a lede.
 12. Sideboard uses the agent subscriptions you already pay for (bring your own subscription). Never the lead (see No-go below).
 13. Needs you shows the decisions waiting on the person across every agent, with the reason, on the desktop and the phone.
@@ -150,6 +150,7 @@
 16. Sub-orchestrators: an orchestrator can start sub-orchestrators that report to it. The org chart shows every orchestrator, its sub-orchestrators, and each workspace and agent under them.
 17. Plans: an orchestration drafts a plan with gates (a check command, CI green, an approving review, optionally from a different harness), runs it only after the person agrees, and the plan diagram stays current as gates clear and steps start.
 18. Schedules and triggers: automations, follow-ups, GitHub wakes, Slack, and repo listeners can start work while the person is away.
+19. The optional cloud preview, in the person's own Fly account, lets the phone start and continue Claude and Codex chats while the Mac is offline. Say what is copied and when, from [cloud-preview.md](../cloud-preview.md): remote MCP servers once the host is approved; open chats, changed files, unpushed commits, env files with their secrets, and the git name and email after Start copying (copying turned on by an orchestrator, or before the button covered idle workspaces, sends an idle workspace's files only after one more yes). The Mac's Claude and ChatGPT sign-ins are not copied; the person signs the cloud in separately. Call it a preview. It is a fact for setup, privacy, and Boundary pages, not a selling point.
 
 **Needs proof that does not exist yet. Leave out until it does.**
 - Who uses Sideboard, usage numbers, customer outcomes or testimonials.
@@ -158,6 +159,7 @@
 - How many agents one person can oversee before overload. Leave `TODO(person): number from real use` until a real figure exists.
 - "Safe to trust because open source."
 - Independent confirmation of "the only" or of what leaves the machine.
+- That the cloud preview takes over work that was running when the Mac went offline.
 
 **No-go**
 - Implying rivals lack an orchestrator an agent can see.
@@ -184,7 +186,7 @@ Each page carries one ABT beat, one Moral line and one next action. None repeats
 **Boundary: what stays on your machine** (Guardian). Steps 3, 5, 7 and 8.
 1. One recognising line.
 2. Lead the "But" on the upload wall and on not being able to say what leaves the machine.
-3. State the checkable facts: nothing is uploaded, and a routing token and ciphertext are all that leave.
+3. State the checkable facts: with no cloud host, nothing is uploaded and the relay carries a routing token and ciphertext (claim 2). For the cloud preview, name what is copied and when (claim 19).
 4. Close on the reader's outcome: you can tell your security lead exactly what leaves.
 5. Moral: "A boundary anyone can read is a boundary you can trust."
 
@@ -211,8 +213,8 @@ Illustrations, not approved copy. Never reuse their wording as a claim you have 
 | Home hero | Oversee more coding agents with less of your attention. | Take control of your AI chaos and supercharge your whole team! | The reader's situation first, no hype. |
 | Home hero | A lead agent plans and assigns the work, and checks each worker's "done" against CI before it reaches you. | Your code never leaves your Mac. | Every local tool can say the second. Lead with orchestration paired with oversight. |
 | Feature list | Sub-orchestrators split the goal; the board and org chart map it. | Sub-orchestrators, plans, and schedules. | Every orchestration capability comes with how the person keeps the picture. |
-| Comparison | Where it runs: Sideboard runs on the Mac. | Compute: Always this Mac | Where it runs is a plain fact line, not a selling row. |
-| Boundary | Your repos and secrets stay on your Mac. A routing token and ciphertext are the only things that leave. | Don't worry, your code is totally safe with us. | Protective, not reassuring. |
+| Comparison | Where it runs: Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline. | Compute: Always this Mac | Where it runs is a plain fact line, not a selling row. |
+| Boundary | Without a cloud host, your repos and secrets stay on your Mac. The relay carries a routing token and ciphertext. | Don't worry, your code is totally safe with us. | Protective, not reassuring. |
 | Why local | Your control room shouldn't come with a subscription and an upload wall. | Cloud agent tools are a scam and their users are being fleeced. | Defiant, not ranting. |
 | Launch note | Each agent now gets its own git worktree. Open the Board to see them. | Huge news! Sideboard just changed everything! | Candid and Grounded. |
 
