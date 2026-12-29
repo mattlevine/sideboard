@@ -10,6 +10,8 @@ import { CloudAskCard, QuestionPicker } from './phone-cloud-ask-card';
 import { CloudDocSheet } from './phone-cloud-doc';
 import { ANSWER_WAITING } from './phone-cloud-asks';
 import { PhoneCloudUnsent } from './phone-cloud-unsent-view';
+import { PhoneCloudIcons, type PhoneCloudBadge } from './phone-cloud-icons';
+import { PHONE_CHAT_NOTE, phoneCloudLines, type PhoneCloudLine } from './phone-cloud-lines';
 import { onCloudPushOpened } from './phone-cloud-alerts';
 import { answerCloudChat, dismissCloudSend, readCloudChatExtras, readCloudChatPage, refreshPhoneCloud, savedCloudChat, sendToCloudChat, stopCloudChat } from './phone-cloud';
 import type { PhoneChatExtras, PhoneChatPage, PhoneSent } from './phone-cloud-actions';
@@ -33,7 +35,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
   const [page, setPage] = useState<PhoneChatPage | null>(null);
   const [extras, setExtras] = useState<PhoneChatExtras>({ queue: [], state: { ops: [], opsDone: [] }, sends: [] });
   const [saved, setSaved] = useState(false);
-  const [note, setNote] = useState('Loading…');
+  const [loading, setLoading] = useState(true);
+  const [note, setNote] = useState<PhoneCloudLine | null>(null);
   const [typed] = useState(() => typedInSheet(chat.chatId));
   const [draft, setDraft] = useState(typed.kept);
   useEffect(() => typed.opened(), [typed]);
@@ -62,11 +65,13 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
       // A Mac chat gone from the cloud leaves nothing of it on screen.
       setShown((now) => (next ? withNewestPage(now, next) : chat.kind === 'mac' ? null : now));
       setSaved(false);
-      setNote(next ? '' : onMac ? 'This chat is on your Mac now. A message sent here goes to your Mac; connect to it to read the chat.' : chat.kind === 'mac' ? 'This chat is no longer in your cloud.' : 'No saved copy yet. It shows once a turn ends.');
+      setNote(next ? null : onMac ? PHONE_CHAT_NOTE.onMac : chat.kind === 'mac' ? PHONE_CHAT_NOTE.gone : PHONE_CHAT_NOTE.noCopy);
+      setLoading(false);
     } catch {
       if (!open.current) return;
       setSaved(true);
-      setNote('Your cloud host is not reachable.');
+      setNote(PHONE_CHAT_NOTE.unreachable);
+      setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.chatId, chat.kind, onMac, relayUrl, tokens]);
@@ -75,7 +80,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
   useEffect(() => {
     setShown(null);
     setPage(null);
-    setNote('Loading…');
+    setNote(null);
+    setLoading(true);
   }, [chat.kind]);
 
   // The page saved on this phone at once (Mac chats), then the host's; again when the chat moves on.
@@ -120,8 +126,8 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
   const start = shown?.from ?? 0;
   const loadOlder = () =>
     void readCloudChatPage(relayUrl, sessionTokens, chat, start).then(
-      (next) => (next ? setShown((now) => now && withOlderPage(now, next)) : setNote('Older messages show while the workspace is running.')),
-      () => setNote('Your cloud host is not reachable.'),
+      (next) => (next ? setShown((now) => now && withOlderPage(now, next)) : setNote(PHONE_CHAT_NOTE.older)),
+      () => setNote(PHONE_CHAT_NOTE.unreachable),
     );
   const messages = shown?.messages ?? [];
   const docs = cloudDocsIn(messages);
@@ -147,6 +153,15 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
   // Its answer is on the way: typing another would answer it twice.
   const held = typedAsk !== undefined && waits(typedAsk.askId);
   const macNote = chat.kind === 'mac' ? phoneMacNote(page?.status, macRow?.macOnline ?? false) : null;
+  // With nothing to read, what came of the read is the screen's text, not an icon beside an empty one.
+  const empty = messages.length === 0 && outgoing.length === 0;
+  const badges: PhoneCloudBadge[] = phoneCloudLines({
+    saved: saved && shown !== null,
+    stoppedAsOf: page && !page.live && page.at ? phoneAsOf(page.at) : null,
+    macNote,
+    note: empty || (unsent && !saved) ? null : note,
+  });
+  if (unsent) badges.push({ key: 'unsent', icon: 'unsent', label: 'Message not delivered', needsYou: true, body: <PhoneCloudUnsent item={unsent} relayUrl={relayUrl} sessionTokens={sessionTokens} onDone={() => void read()} inChat /> });
 
   /** `say`: what to show for a result that is not plainly done. */
   const notSent = (result: PhoneSent) => (result.view === 'refused' ? `Not sent: ${result.reason ?? 'refused'}.` : '');
@@ -213,8 +228,6 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
           ) : null}
         </View>
         <ScrollView style={styles.transcript} contentContainerStyle={styles.listPad} keyboardShouldPersistTaps="handled">
-          {saved && shown ? <Text style={styles.hint}>Saved on this phone.</Text> : null}
-          {page && !page.live && page.at ? <Text style={styles.hint}>Workspace stopped. As of {phoneAsOf(page.at)}.</Text> : null}
           {start > 0 ? (
             <Pressable accessibilityRole="button" onPress={loadOlder}>
               <Text style={styles.hint}>Older messages</Text>
@@ -251,16 +264,16 @@ export function PhoneCloudChat({ chat, relayUrl, sessionTokens, view, onClose, h
               {waits(ask.askId) ? <Text style={styles.hint}>{ANSWER_WAITING}</Text> : null}
             </View>
           ))}
-          {unsent ? <PhoneCloudUnsent item={unsent} relayUrl={relayUrl} sessionTokens={sessionTokens} onDone={() => void read()} inChat /> : null}
           {notes.map((n) => (
             <Text key={n.id} style={styles.hint}>
               {n.reason === 'input-required' ? 'Waits on you' : 'For your orchestrator'}: {n.message}
             </Text>
           ))}
-          {macNote ? <Text style={styles.hint}>{macNote}</Text> : null}
-          {note && !(unsent && !saved) ? <Text style={styles.hint}>{note}</Text> : null}
+          {loading ? <Text style={styles.hint}>Loading…</Text> : null}
+          {empty && note && !(unsent && !saved) ? <Text style={styles.hint}>{note.text}</Text> : null}
         </ScrollView>
         <View style={styles.composerShell}>
+          <PhoneCloudIcons badges={badges} />
           {plan.held ? <Text style={styles.hint}>Plan mode cannot be sent to your Mac from here. Turn Plan off to send.</Text> : null}
           {sendNote && !(sendNote.startsWith('Not sent yet') && cloudAsks.some((a) => waits(a.askId))) ? <Text style={styles.error}>{sendNote}</Text> : null}
           <View style={styles.composerBox}>

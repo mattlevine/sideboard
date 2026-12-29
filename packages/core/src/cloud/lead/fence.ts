@@ -38,6 +38,8 @@ export type FenceOptions = {
   protect: () => ReadonlySet<number>;
   /** After anything about what is paused changed. */
   changed: (paused: Record<string, Paused>) => void;
+  /** What could not be ended: recorded before it leaves what is paused. */
+  unended?: (procs: ProcRef[]) => void;
 };
 
 /** How often the armed trees are looked at, to remember a process before its parent exits. */
@@ -162,16 +164,22 @@ export class Fence {
     const held = this.paused.get(key);
     const w = this.armed.get(key);
     const path = held?.path ?? w?.path;
+    // First: if this throws, the pause stays, and so does its line in `paused.json`.
+    if (path !== undefined) this.endTrees([...(held?.procs ?? []), ...this.refs({ path, roots: w?.roots }, key)]);
     this.armed.delete(key);
     this.paused.delete(key);
-    if (path !== undefined) kill(this.opts.ops, [...(held?.procs ?? []), ...this.refs({ path, roots: w?.roots }, key)], this.opts.protect());
     this.seen.delete(key);
     this.opts.changed(this.pausedEntries);
   }
 
+  private endTrees(refs: ProcRef[]): void {
+    const left = kill(this.opts.ops, refs, this.opts.protect());
+    if (left.length) this.opts.unended?.(left);
+  }
+
   /** End particular trees, paused or not: a chat that was stopped while paused. */
   end(refs: ProcRef[]): void {
-    kill(this.opts.ops, refs, this.opts.protect());
+    this.endTrees(refs);
     const gone = new Set(refs.map((r) => r.pid));
     for (const [key, held] of this.paused) this.paused.set(key, { ...held, procs: held.procs.filter((p) => !gone.has(p.pid)) });
     for (const [key, w] of this.armed) this.armed.set(key, { ...w, roots: w.roots.filter((r) => !gone.has(r.pid)) });

@@ -58,6 +58,7 @@ export default defineConfig({
         ),
         '@sideboard/app-theme': resolve(__dirname, '../../packages/core/src/store/app-theme.ts'),
         '@sideboard/cloud-docs': resolve(__dirname, '../../packages/core/src/cloud/cloud-docs.ts'),
+        '@sideboard/cloud-glyphs': resolve(__dirname, '../../packages/core/src/cloud/cloud-glyphs.ts'),
         '@sideboard/artifact-theme': resolve(
           __dirname,
           '../../packages/core/src/util/artifact-theme.ts',

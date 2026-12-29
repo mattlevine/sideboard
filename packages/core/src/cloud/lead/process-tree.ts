@@ -16,7 +16,8 @@ export type ProcRef = { pid: number; started: string | null };
 
 export type ProcessOps = {
   list(): Proc[];
-  signal(pid: number, signal: 'SIGSTOP' | 'SIGCONT' | 'SIGKILL'): void;
+  /** False: refused, and the process is as it was. */
+  signal(pid: number, signal: 'SIGSTOP' | 'SIGCONT' | 'SIGKILL'): boolean | void;
   command(pid: number): string;
 };
 
@@ -36,8 +37,10 @@ export const systemProcessOps: ProcessOps = {
   signal: (pid, signal) => {
     try {
       process.kill(pid, signal);
-    } catch {
-      // Gone since it was listed.
+      return true;
+    } catch (err) {
+      // ESRCH: gone since it was listed. Anything else left it running or stopped.
+      return (err as NodeJS.ErrnoException).code === 'ESRCH';
     }
   },
   command: (pid) => {
@@ -54,8 +57,12 @@ export const systemProcessOps: ProcessOps = {
  * descendants, and every process in a group led by a member. A turn's root
  * leads its own group, so its group is followed even after it has exited.
  * `protect` (and anything under it only through it) is never a member.
+ *
+ * `recorded`: refs read back from a file, maybe long after. Only a process with
+ * the recorded start time counts, and the group of one that is gone is left
+ * alone, since its number may have been used again.
  */
-export function treeOf(table: Proc[], refs: ProcRef[], protect: ReadonlySet<number> = new Set()): Proc[] {
+export function treeOf(table: Proc[], refs: ProcRef[], protect: ReadonlySet<number> = new Set(), recorded = false): Proc[] {
   const byPid = new Map(table.map((p) => [p.pid, p]));
   const safe = (pid: number) => pid > 1 && !protect.has(pid);
   const members = new Set<number>();
@@ -64,6 +71,7 @@ export function treeOf(table: Proc[], refs: ProcRef[], protect: ReadonlySet<numb
     if (!safe(ref.pid)) continue;
     const live = byPid.get(ref.pid);
     if (live && ref.started !== null && live.started !== ref.started) continue; // the pid is someone else's now
+    if (recorded && (!live || ref.started === null)) continue;
     if (live) members.add(ref.pid);
     // A dead leader's group keeps its pid as its id, and nothing can take that pid while the group lives.
     if (!live || live.pgid === live.pid) groups.add(ref.pid);
@@ -89,10 +97,10 @@ const PASSES = 10;
  * what this call and `earlier` ones stopped, which is what {@link resume} may
  * continue; a process someone else had stopped stays theirs.
  */
-export function pause(ops: ProcessOps, refs: ProcRef[], protect: ReadonlySet<number> = new Set(), earlier: ProcRef[] = []): ProcRef[] {
+export function pause(ops: ProcessOps, refs: ProcRef[], protect: ReadonlySet<number> = new Set(), earlier: ProcRef[] = [], recorded = false): ProcRef[] {
   const stopped = new Map(earlier.map((r) => [r.pid, r]));
   for (let pass = 0; pass < PASSES; pass++) {
-    const tree = treeOf(ops.list(), [...refs, ...stopped.values()], protect);
+    const tree = treeOf(ops.list(), [...refs, ...stopped.values()], protect, recorded);
     const running = tree.filter((p) => !p.stat.startsWith('T'));
     for (const p of running) {
       ops.signal(p.pid, 'SIGSTOP');
@@ -113,11 +121,15 @@ export function resume(ops: ProcessOps, stopped: ProcRef[]): void {
   for (const r of stillThere(ops.list(), stopped).reverse()) ops.signal(r.pid, 'SIGCONT');
 }
 
-/** SIGKILL the trees, stopped ones included: nothing runs again between the look and the kill. */
-export function kill(ops: ProcessOps, refs: ProcRef[], protect: ReadonlySet<number> = new Set()): void {
-  const stopped = pause(ops, refs, protect);
-  const all = new Map([...stopped, ...treeOf(ops.list(), [...refs, ...stopped], protect)].map((p) => [p.pid, { pid: p.pid, started: p.started }]));
-  for (const r of stillThere(ops.list(), [...all.values()])) ops.signal(r.pid, 'SIGKILL');
+/**
+ * SIGKILL the trees, stopped ones included: nothing runs again between the look
+ * and the kill. Returns those that refused the signal and so are still there.
+ * `recorded`: as for {@link treeOf}.
+ */
+export function kill(ops: ProcessOps, refs: ProcRef[], protect: ReadonlySet<number> = new Set(), recorded = false): ProcRef[] {
+  const stopped = pause(ops, refs, protect, [], recorded);
+  const all = new Map([...stopped, ...treeOf(ops.list(), [...refs, ...stopped], protect, recorded)].map((p) => [p.pid, { pid: p.pid, started: p.started }]));
+  return stillThere(ops.list(), [...all.values()]).filter((r) => ops.signal(r.pid, 'SIGKILL') === false);
 }
 
 /**

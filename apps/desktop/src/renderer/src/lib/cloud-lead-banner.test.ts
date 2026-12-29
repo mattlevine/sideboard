@@ -3,12 +3,35 @@ import { cloudLeadBanner, type CloudLeadView } from './cloud-lead-banner';
 
 const view = (more: Partial<CloudLeadView> & Pick<CloudLeadView, 'state'>): CloudLeadView => ({ path: '/w', at: null, ...more });
 
-describe('the cloud takeover banner', () => {
+describe('the cloud takeover icon', () => {
+  it('gives each state its own glyph, and marks only work and failures as needing the person', () => {
+    const marks = (
+      [
+        { state: 'paused' },
+        { state: 'cloud' },
+        { state: 'unconfirmed' },
+        { state: 'uncovered', why: 'no room', failed: true },
+        { state: 'returned' },
+        { state: 'kept' },
+        { state: 'cloud', born: true, pending: true },
+        { state: 'cloud', stuck: true },
+        { state: 'cloud', pending: true, release: true },
+        { state: 'uncovered', why: 'no sign-in' },
+        { state: 'uncovered', why: 'full', queued: true },
+      ] as const
+    ).map((more) => cloudLeadBanner(view(more)));
+    expect(new Set(marks.map((m) => m.icon)).size).toBe(marks.length);
+    expect(marks.filter((m) => m.needsYou).map((m) => m.icon)).toEqual(['returned', 'born', 'stuck', 'held']);
+  });
+
   it('says the work comes back on its own while the cloud works, with one button', () => {
     expect(cloudLeadBanner(view({ state: 'cloud' }))).toEqual({
       text: 'Your cloud took this over. Nothing of it runs on this Mac. It comes back on its own when done.',
       stopCloud: true,
       continueHere: false,
+      icon: 'cloud',
+      label: 'Your cloud took this over',
+      needsYou: false,
     });
   });
 
@@ -17,6 +40,9 @@ describe('the cloud takeover banner', () => {
       text: 'Your cloud took this over. Nothing of it runs on this Mac. Bringing it back didn’t work: your cloud workspace did not start.',
       stopCloud: true,
       continueHere: true,
+      icon: 'stuck',
+      label: 'Bringing your cloud’s work back failed',
+      needsYou: true,
     });
   });
 
@@ -35,7 +61,7 @@ describe('the cloud takeover banner', () => {
 
   it('does not say a chat started in the cloud was taken over', () => {
     const note = 'This was started in your cloud and has not come back to this Mac yet: no space left on device';
-    expect(cloudLeadBanner(view({ state: 'cloud', pending: true, born: true, note }))).toEqual({ text: `${note}.`, stopCloud: false, continueHere: false });
+    expect(cloudLeadBanner(view({ state: 'cloud', pending: true, born: true, note }))).toEqual({ text: `${note}.`, stopCloud: false, continueHere: false, icon: 'born', label: 'Started in your cloud, not back yet', needsYou: true });
   });
 
   it('has neither once the work waits on a release, or is back', () => {
@@ -53,9 +79,9 @@ describe('the cloud takeover banner', () => {
     expect(queued.text).toBe(`Queued for cloud takeover: ${full}. If this Mac drops, your cloud continues this once a slot frees up.`);
   });
 
-  it('keeps the banner for a takeover that failed', () => {
+  it('shows a takeover that failed as a problem, with nothing to press', () => {
     const failed = cloudLeadBanner(view({ state: 'uncovered', why: 'your cloud workspace did not start', failed: true }));
-    expect(failed.icon).toBeUndefined();
+    expect(failed).toMatchObject({ icon: 'problem', needsYou: false, stopCloud: false, continueHere: false });
     expect(failed.text).toBe('Your cloud couldn’t continue this: your cloud workspace did not start. It is still with this Mac.');
   });
 

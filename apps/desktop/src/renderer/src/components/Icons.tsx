@@ -4,6 +4,7 @@
  * CSS-drawn glyphs for new chrome.
  */
 import type { ReactNode } from 'react';
+import { CLOUD_GLYPHS, CLOUD_KEPT_DASH, CLOUD_PATH, type CloudGlyph } from '@sideboard/cloud-glyphs';
 
 function StrokeIcon({ size = 14, children }: { size?: number; children: ReactNode }) {
   return (
@@ -52,24 +53,11 @@ export function PlusIcon({ size }: { size?: number }) {
   );
 }
 
-const CLOUD = 'M4.6 12.5h6.8a2.8 2.8 0 0 0 .5-5.55 4 4 0 0 0-7.8 0A2.8 2.8 0 0 0 4.6 12.5z';
-
-/** A cloud struck through: the cloud will not take this turn over. */
-export function CloudOffIcon({ size }: { size?: number }) {
+export function CloudGlyphIcon({ glyph, size }: { glyph: CloudGlyph; size?: number }) {
   return (
     <StrokeIcon size={size}>
-      <path d={CLOUD} />
-      <path d="M2.5 2.5l11 11" />
-    </StrokeIcon>
-  );
-}
-
-/** A cloud with clock hands: queued for cloud takeover. */
-export function CloudQueuedIcon({ size }: { size?: number }) {
-  return (
-    <StrokeIcon size={size}>
-      <path d={CLOUD} />
-      <path d="M8 6.6v2.8h2" />
+      <path d={CLOUD_PATH} fill={glyph === 'cloud' ? 'currentColor' : undefined} strokeDasharray={glyph === 'kept' ? CLOUD_KEPT_DASH : undefined} />
+      {CLOUD_GLYPHS[glyph] ? <path d={CLOUD_GLYPHS[glyph]} /> : null}
     </StrokeIcon>
   );
 }

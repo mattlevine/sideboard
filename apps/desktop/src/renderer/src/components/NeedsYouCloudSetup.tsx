@@ -10,7 +10,7 @@ export function setupLabel(setup: string | null): string | null {
 }
 
 /** A cloud workspace's repo setup, and **Run setup again** (docs/system/self-hosted-cloud.md §25.4, C5). */
-export function NeedsYouCloudSetup({ workspaceId, setup, machine, onDone }: { workspaceId: string; setup: string | null; machine: string | null; onDone: () => void }) {
+export function NeedsYouCloudSetup({ workspaceId, setup, machine, onDone, bare }: { workspaceId: string; setup: string | null; machine: string | null; onDone: () => void; /** The state is said by whatever holds this: the button and what it answers only. */ bare?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const label = setupLabel(setup);
@@ -29,7 +29,7 @@ export function NeedsYouCloudSetup({ workspaceId, setup, machine, onDone }: { wo
   };
   return (
     <div className="cloud-setup settings-hint">
-      <span>{label}</span>
+      {bare ? null : <span>{label}</span>}
       {/* A machine that stopped while setting up can still be told to start over. */}
       {setup === 'setup-running' && machine === 'started' ? null : (
         <button type="button" className="cloud-setup-again" disabled={busy} onClick={run}>

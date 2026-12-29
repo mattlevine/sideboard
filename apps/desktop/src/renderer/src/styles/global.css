@@ -4501,37 +4501,6 @@ mark.chat-search-hit.chat-search-current {
   object-fit: contain;
 }
 
-/* A chat the cloud runs: where its turn is, and this Mac's copy of the workspace. */
-.cloud-chat-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-
-.cloud-chat-status.send.failed {
-  color: var(--text-secondary);
-}
-
-.cloud-chat-status-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.cloud-chat-status.running {
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-
-.cloud-chat-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: activity-breathe 1.6s ease-in-out infinite;
-}
-
 /* Last agent error: a tinted note in normal text, not a block of red. */
 .chat-error {
   display: flex;
@@ -7474,64 +7443,122 @@ button.chat-earlier-toggle:hover {
   overflow: auto;
 }
 
-.cloud-lead-bar {
-  display: flex;
-  align-items: center;
-  /* Two buttons that wrap stay together, rather than drifting to opposite ends. */
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 12px 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--wash-1);
-  font-size: var(--text-sm);
-}
-
-.cloud-lead-bar > span {
-  flex: 1 1 24em;
-}
-
-.cloud-lead-icon {
+/* What the cloud says about a chat: icons by its composer (ComposerCloudIcons.tsx). */
+.cloud-icon-wrap {
   position: relative;
   flex: 0 0 auto;
+  display: inline-flex;
+}
+
+.cloud-icon {
+  position: relative;
   display: inline-flex;
   padding: 3px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
+  cursor: pointer;
 }
 
-.cloud-lead-icon:hover,
-.cloud-lead-icon:focus-visible {
+.cloud-icon:hover,
+.cloud-icon:focus-visible,
+.cloud-icon-wrap.open .cloud-icon {
   color: var(--text);
 }
 
-.cloud-lead-tip {
-  display: none;
+/* Something for the person to do or look at: color, and a dot for those who do not see it. */
+.cloud-icon.needs-you,
+.cloud-icon.needs-you:hover,
+.cloud-icon.needs-you:focus-visible,
+.cloud-icon-wrap.open .cloud-icon.needs-you {
+  color: var(--blocked);
+}
+
+.cloud-icon.needs-you::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blocked);
+  box-shadow: 0 0 0 1.5px var(--bg-elevated);
+}
+
+.cloud-icon-tip,
+.cloud-icon-popover {
   position: absolute;
   bottom: calc(100% + 8px);
   right: -4px;
   width: max-content;
-  max-width: min(300px, 60vw);
+  max-width: min(320px, 60vw);
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
   color: var(--text);
   font-size: var(--text-sm);
+  font-weight: 400;
   line-height: 1.45;
   text-align: left;
   white-space: normal;
+  overflow-wrap: anywhere;
   z-index: 20;
   box-shadow: var(--shadow-sm);
 }
 
-.cloud-lead-icon:hover .cloud-lead-tip,
-.cloud-lead-icon:focus-visible .cloud-lead-tip {
+.cloud-icon-tip {
+  display: none;
+  /* It cannot be scrolled: a press opens the whole sentence. */
+  max-height: min(200px, 40vh);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cloud-icon:hover + .cloud-icon-tip,
+.cloud-icon:focus-visible + .cloud-icon-tip {
   display: block;
+}
+
+.cloud-icon-wrap.open .cloud-icon-tip {
+  display: none;
+}
+
+.cloud-icon-popover {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  /* It opens upward: taller than this would leave the window with what is to be read. */
+  max-height: min(360px, 50vh);
+}
+
+.cloud-icon-popover-text {
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.cloud-icon-popover[hidden] {
+  display: none;
+}
+
+.cloud-icon-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cloud-icons-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .plan-ready-bar {
