@@ -40,7 +40,7 @@ describe('F17: automations over the cloud channel', { timeout: 30_000 }, () => {
     const runs: AutomationOccurrence[] = [];
     const ended: AutomationOutcome[] = [];
     const once = (id: string) => ({ id, when: { kind: 'once', at: new Date().toISOString() }, safeToRunTwice: false }) as AutomationGrant;
-    const grant = once('watch');
+    const grant = once('automation');
     const grants = [grant, once('left')];
     await stack.startHost({
       lead: {
@@ -69,7 +69,7 @@ describe('F17: automations over the cloud channel', { timeout: 30_000 }, () => {
     expect(answer.run).toBeDefined();
     answer.run!.done(true);
     await until(() => ended.length === 1, 5000, 'the Mac run reported');
-    expect(ended[0]).toMatchObject({ id: 'watch', by: 'mac', outcome: 'counted' });
+    expect(ended[0]).toMatchObject({ id: 'automation', by: 'mac', outcome: 'counted' });
     // The Mac is heard: the one it has not claimed is its to fire.
     expect(runs).toEqual([]);
 

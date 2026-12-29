@@ -24,6 +24,14 @@ that is not ready for the cloud fires as it always has: no message, no wait.
   Run now included, and waits at most 15 seconds, at launch and after a wake
   too.
   - Granted: it fires. Already claimed: it does not.
+  - **One run id per occurrence.** Asking again after a lost answer is the same
+    run, so a run the Mac starts later is the one the host already holds. A Mac
+    still asking two minutes after the grant has lost it to the cloud.
+  - A sleep since the claim began, told or not, starts nothing: the Mac asks
+    again after it wakes.
+  - A pause or delete during the wait starts nothing, and the Mac closes the
+    claim (the host records that firing as failed), so the cloud does not run
+    it instead.
   - No answer (a host in hold counts as none): an automation ticked "safe to
     run twice" fires. Any other fires only if the Mac *knows* the cloud never
     took over, and otherwise is held and asked for again every 30 seconds.
@@ -34,12 +42,27 @@ that is not ready for the cloud fires as it always has: no message, no wait.
 - **The host claims at the due time once the Mac is silent**, and keeps doing
   so, relay or no relay, until the Mac is heard again. Silence is counted only
   while the host is connected to the relay.
-- **A heard Mac that claims nothing** for two minutes past due, counted while
-  connected, loses that occurrence: the host fires it and records that the Mac
-  missed it.
+- **A heard Mac that claims nothing** for two minutes, counted while connected,
+  loses that occurrence: the host fires it and records that the Mac missed it.
+  The two minutes run from the due time, or from when the previous claim ended
+  if that was later, so a long run does not cost the Mac the next one.
 - **No overlap, one catch-up, no back-off.** One live claim per automation.
   Occurrences missed while nothing could fire run once, not once each. Fires
   are at least five minutes apart. A failing run does not slow the schedule.
+
+## Time zones
+
+A cron or weekly time means the Mac's time, and the host runs in its own zone.
+**Every clock schedule in a grant names its IANA zone** (`when.tz`). The host
+never computes one without it, or with a zone it does not know: it fires nothing
+for that grant, audits `automation-no-time-zone`, and answers the Mac's claims
+as for an automation it does not have.
+
+`AutomationGrant` is the shared contract and does not change, so **whoever
+approves a grant fills the zone**: pass it through `zonedGrant` (exported from
+core) before it is hashed, and send the same grant to the host and to
+`setCloudAutomationSource`. The zone is the Mac's at approval; a Mac that moves
+keeps the approved one until the grant is approved again.
 
 ## Times
 
@@ -49,7 +72,7 @@ that is not ready for the cloud fires as it always has: no message, no wait.
 | After a sleep or restart notice | 2 min |
 | After a quit notice | at once |
 | Heard Mac has not claimed a due occurrence | 2 min |
-| A granted claim no beat lists is dropped | 1 min |
+| A granted claim no beat lists is dropped, after the Mac last asked | 1 min |
 | Run limit, either side | 25 min |
 | Automation beat | 15 s |
 | Wait for a claim's answer | 15 s |
@@ -92,6 +115,7 @@ A claim ends with a result, or without one:
 | Frozen types shared with the other slices | `cloud/automation/types.ts` |
 | Messages and times | `cloud/automation/wire.ts` |
 | Mac: beat, claims, what it knows | `cloud/automation/mac-beat.ts`, `mac-wiring.ts` |
+| The zone of a clock schedule | `cloud/automation/schedule-zone.ts` |
 | Mac: runs not yet acknowledged, `automation-runs.json` | `cloud/automation/mac-ledger.ts` |
 | Host: due times and claims, `automation-claims.json` | `cloud/host/host-automation-lead.ts`, `host-automation-wiring.ts` |
 | The gate the command runner asks | `orchestrator/schedule-gate.ts` |

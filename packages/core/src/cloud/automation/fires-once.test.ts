@@ -4,6 +4,7 @@
  * tables, counting who fired each occurrence.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setCommandEnabled } from '../../store/command-automations.js';
 import { AutomationWorld, MIN, SLOT, type Side } from '../testing/automation-world.js';
 
 let world: AutomationWorld;
@@ -305,7 +306,7 @@ describe('the claim', { timeout: 60_000 }, () => {
     expect(w.fired(1, 3)).toEqual(each(3, ['mac']));
   });
 
-  it('does not back off a failing watch, on either side', async () => {
+  it('does not back off a failing automation, on either side', async () => {
     const w = start();
     w.runsFail = true;
     await w.until(6, MIN);
@@ -314,6 +315,61 @@ describe('the claim', { timeout: 60_000 }, () => {
     await w.quitMac();
     await w.until(12, MIN);
     expect(w.fired(7, 12)).toEqual(each(6, ['cloud']));
+  });
+
+  it('fires once when the claim’s reply is lost and the host drops before the relay notices', async () => {
+    const w = start({ safeToRunTwice: false });
+    await w.until(1, MIN);
+    w.loseReplies = 1;
+    await w.until(2, 1000);
+    w.unnoticed = true;
+    w.hostOnRelay = false;
+    await w.until(2, 20_000);
+    w.unnoticed = false;
+    await w.until(2, 2 * MIN);
+    // The Mac knows by now, and fires under the run id it first asked with.
+    expect(w.fired(2, 2)).toEqual([['mac']]);
+    w.hostOnRelay = true;
+    await w.until(3, MIN);
+    expect(w.fired(2, 3)).toEqual([['mac'], ['mac']]);
+  });
+
+  it('does not take for missed what fell due during the Mac’s own long run', async () => {
+    const w = start({ safeToRunTwice: false });
+    w.macRunMs = 8 * MIN;
+    await w.until(1, MIN);
+    await w.until(2, 4 * MIN);
+    // The second fell due three minutes before the first ended: still the Mac's.
+    expect(w.fired(1, 2)).toEqual([['mac'], ['mac']]);
+    expect(w.fires.filter((f) => f.side === 'cloud')).toEqual([]);
+    expect(w.outcomes.filter((o) => o.missedByMac)).toEqual([]);
+  });
+
+  it('does not start a run that was paused while its claim waited', async () => {
+    const w = start({ safeToRunTwice: false });
+    await w.until(1, MIN);
+    w.claimDelayMs = 5000;
+    await w.until(2, 2000);
+    setCommandEnabled(w.id, false);
+    await w.until(2, 30_000);
+    expect(w.fired(2, 2)).toEqual([[]]);
+    // The claim is closed, so the cloud does not fire it in the Mac's place.
+    await w.until(2, 3 * MIN);
+    expect(w.fired(2, 2)).toEqual([[]]);
+  });
+
+  it('leaves a clock schedule with no time zone to the Mac, which fires it as before', async () => {
+    const w = start({ safeToRunTwice: false });
+    w.noZone = true;
+    w.killMac();
+    w.restartHost();
+    w.hostFile = null;
+    w.startMac();
+    await w.until(3, MIN);
+    expect(w.fired(1, 3)).toEqual(each(3, ['mac']));
+    await w.quitMac();
+    await w.until(5, MIN);
+    expect(w.fired(4, 5)).toEqual(each(2, []));
   });
 
   it('adds no wait, and sends no claim, for one that is not ready for the cloud', async () => {

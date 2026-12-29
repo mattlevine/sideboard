@@ -72,6 +72,10 @@ export class MacAutomationBeat implements ScheduleGate {
   private readonly startedAt = new Map<string, number>();
   private readonly held = new Map<string, number>();
   private readonly live = new Map<string, Live>();
+  /** By automation: the run id asked for an occurrence and not yet refused or started. A retry is the same run. */
+  private readonly asked = new Map<string, { due: number; run: string }>();
+  /** How many sleeps this process has seen. */
+  private sleeps = 0;
   /** The last answer since this app started or woke, and who held each automation then. */
   private answered: { wall: number; holders: Map<string, 'mac' | 'cloud' | null> } | null = null;
   private goneAt: number | null = null;
@@ -127,12 +131,13 @@ export class MacAutomationBeat implements ScheduleGate {
 
   /** Before firing. Waits `claimWaitMs` at most, a fresh answer after a launch or a wake included. */
   async claim(id: string, { manual }: { manual: boolean }): Promise<GateAnswer> {
+    const epoch = this.noticeSleep();
     const safe = this.grant(id)?.safeToRunTwice === true;
     const began = this.now();
     const deadline = began.mono + this.times.claimWaitMs;
-    const run = randomBytes(12).toString('hex');
     if (!manual) await this.fresh(id, deadline);
     if (this.stopping) return {};
+    if (this.sleptSince(epoch)) return this.afterSleep(id);
     const view = this.views.get(id);
     const known = view && view !== 'absent' ? view : null;
     if (!manual && known) {
@@ -141,24 +146,49 @@ export class MacAutomationBeat implements ScheduleGate {
       if (known.at > this.now().wall + NOW_SLACK_MS) return {};
     }
     const due = manual ? null : (known?.due ?? null);
+    const before = this.asked.get(id);
+    const run = before && before.due === due ? before.run : randomBytes(12).toString('hex');
     // Without the host's time there is no occurrence to name, only for Run now.
     if ((manual || view) && this.deps.session()?.listed) {
       const sent = this.now().wall;
+      if (due !== null) this.asked.set(id, { due, run });
       const { reply, seq } = await this.ask({ type: 'automation-claim', run, id, due }, deadline - this.now().mono);
       if (this.stopping) return {};
+      // A grant not started is dropped by the host: it is the cloud's to fire.
+      if (this.sleptSince(epoch)) return this.afterSleep(id);
       if (reply?.claim?.granted) {
         const granted = this.begin({ run, id, due, manual }, began.wall, seq);
         this.take(reply, seq, sent);
         return { run: granted };
       }
       if (reply?.claim) {
+        if (this.asked.get(id)?.run === run) this.asked.delete(id);
         this.take(reply, seq, sent);
         return this.later(id, reply.claim.why === 'taken' ? { skip: true } : {});
       }
     }
     const dueLocal = manual || !known ? this.now().wall : known.at;
-    if (safe || (await this.knowsCloudDidNotTake(id, dueLocal))) return { run: this.begin({ run, id, due, manual }, began.wall, this.seq + 1) };
-    return this.later(id, {});
+    const fire = safe || (await this.knowsCloudDidNotTake(id, dueLocal));
+    if (this.sleptSince(epoch)) return this.afterSleep(id);
+    return fire ? { run: this.begin({ run, id, due, manual }, began.wall, this.seq + 1) } : this.later(id, {});
+  }
+
+  /** A gap between ticks was a sleep this process was not told of. */
+  private noticeSleep(): number {
+    const now = this.now().wall;
+    const gap = now - this.ticked;
+    this.ticked = now;
+    if (gap >= SLEPT_GAP_MS) this.forget();
+    return this.sleeps;
+  }
+
+  private sleptSince(epoch: number): boolean {
+    return this.noticeSleep() !== epoch || this.asleep;
+  }
+
+  /** Nothing starts: asked again at once after the wake, and later while still going to sleep. */
+  private afterSleep(id: string): GateAnswer {
+    return this.asleep ? this.later(id, {}) : {};
   }
 
   private later(id: string, answer: GateAnswer): GateAnswer {
@@ -182,6 +212,7 @@ export class MacAutomationBeat implements ScheduleGate {
   /** The record of a run this Mac starts, on disk and in the next beat before anything slow happens. */
   private begin(row: { run: string; id: string; due: number | null; manual: boolean }, claimedAt: number, seq: number): GateRun {
     this.ledger.start(row, this.now().wall);
+    if (this.asked.get(row.id)?.run === row.run) this.asked.delete(row.id);
     this.views.delete(row.id);
     this.held.delete(row.id);
     this.startedAt.set(row.id, seq);
@@ -284,9 +315,8 @@ export class MacAutomationBeat implements ScheduleGate {
   /** Once a second. */
   async tick(): Promise<void> {
     if (this.stopping) return;
+    this.noticeSleep();
     const now = this.now();
-    if (now.wall - this.ticked >= SLEPT_GAP_MS) this.forget();
-    this.ticked = now.wall;
     this.watchHost();
     this.endOverdue();
     const session = this.deps.session();
@@ -308,17 +338,20 @@ export class MacAutomationBeat implements ScheduleGate {
     this.held.clear();
     this.answered = null;
     this.goneAt = null;
+    this.sleeps += 1;
     for (const live of this.live.values()) live.slept = true;
-    this.deps.changed();
+    // With no feature listed there is no gate, and the runner's timers are left as they are.
+    if (this.ledger.listed) this.deps.changed();
   }
 
   /** The host took the automation feature away, or forgot this Mac: nothing asks first any more. */
   forgot(): void {
+    const listed = this.ledger.listed;
     this.ledger.setListed(false);
     this.views.clear();
     this.held.clear();
     this.answered = null;
-    this.deps.changed();
+    if (listed) this.deps.changed();
   }
 
   /** Whether a quit or a sleep has something to say first. */
@@ -333,6 +366,7 @@ export class MacAutomationBeat implements ScheduleGate {
 
   async sleep(): Promise<void> {
     this.asleep = true;
+    this.sleeps += 1;
     this.staleThrough = this.seq;
     this.answered = null;
     for (const live of this.live.values()) live.slept = true;

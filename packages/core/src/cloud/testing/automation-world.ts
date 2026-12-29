@@ -25,6 +25,7 @@ import { claimDesktopHost, releaseDesktopHost } from '../../store/desktop-host.j
 import type { ScheduleWhen } from '../../store/schedule-when.js';
 import type { Thread } from '../../types/thread.js';
 import { MacAutomationBeat } from '../automation/mac-beat.js';
+import { zonedWhen } from '../automation/schedule-zone.js';
 import type { AutomationGrant, AutomationRunResult } from '../automation/types.js';
 import { parseAutomationReply } from '../automation/wire.js';
 import { HostAutomationLead, type AutomationOutcome } from '../host/host-automation-lead.js';
@@ -51,6 +52,12 @@ export class AutomationWorld {
   /** Claim messages that never arrive, and replies to them that never come back. */
   loseClaims = 0;
   loseReplies = 0;
+  /** How long a claim's answer takes to come back. */
+  claimDelayMs = 0;
+  /** The relay has not yet noticed that the host is off it. */
+  unnoticed = false;
+  /** The grant is sent without the Mac's time zone on its clock schedule. */
+  noZone = false;
   /** How long a command takes; `null`: it never ends by itself. */
   macRunMs: number | null = 2000;
   cloudRunMs: number | null = 0;
@@ -114,7 +121,8 @@ export class AutomationWorld {
   };
 
   grant(): AutomationGrant {
-    return { id: this.id, when: this.when, safeToRunTwice: this.safeToRunTwice } as AutomationGrant;
+    const when = this.noZone ? this.when : zonedWhen(this.when);
+    return { id: this.id, when, safeToRunTwice: this.safeToRunTwice } as AutomationGrant;
   }
 
   restartHost(): void {
@@ -143,7 +151,7 @@ export class AutomationWorld {
   }
 
   private hostGone(): boolean {
-    return this.macOnRelay && !(this.hostOnRelay && this.hostAlive);
+    return this.macOnRelay && !this.unnoticed && !(this.hostOnRelay && this.hostAlive);
   }
 
   /** The app starts (again): a new beat, and the timers set as at launch. */
@@ -163,6 +171,7 @@ export class AutomationWorld {
           if (!this.hostServing) return 'held';
           const reply = message.type === 'automation-claim' ? this.host.claim(wire(message)) : this.host.hear(wire(message));
           if (message.type === 'automation-claim' && this.loseReplies > 0 && this.loseReplies--) return never();
+          if (message.type === 'automation-claim' && this.claimDelayMs) await new Promise((resolve) => setTimeout(resolve, this.claimDelayMs));
           return parseAutomationReply(wire(reply));
         },
         hostGone: () => this.hostGone(),

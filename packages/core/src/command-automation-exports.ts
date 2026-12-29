@@ -66,3 +66,4 @@ export type {
   CommandSaveResult,
 } from './ipc/command-types.js';
 export { setCloudAutomationSource, type CloudAutomationSource } from './cloud/automation/mac-wiring.js';
+export { macZone, zonedGrant, zonedWhen } from './cloud/automation/schedule-zone.js';

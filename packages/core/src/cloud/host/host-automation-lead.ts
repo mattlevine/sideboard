@@ -9,6 +9,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { computeNextRunAt, parseDurationMs, type ScheduleWhen } from '../../store/schedule-when.js';
+import { hasZone } from '../automation/schedule-zone.js';
 import type { AutomationGrant, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import {
   AUTOMATION_TIMES,
@@ -32,6 +33,8 @@ type Claim = {
   boot?: string;
   seq?: number;
   listed?: boolean;
+  /** Mac: when it last asked for this claim, where that was after it was granted. */
+  askedAt?: number;
   /** The Mac was heard and did not claim it. */
   missed?: true;
 };
@@ -44,6 +47,8 @@ type Tracked = {
   claim?: Claim;
   /** An occurrence the Mac was granted and never started: the host fires it now. */
   owed?: number;
+  /** When the last claim ended. */
+  freed?: number;
 };
 
 export type AutomationClaimsFile = {
@@ -87,6 +92,9 @@ const ONCE_GRACE_MS = 2 * 60_000;
 export class HostAutomationLead {
   private readonly times: AutomationTimes;
   private file: AutomationClaimsFile;
+  private unreadable = false;
+  /** Automations already audited for a clock schedule with no time zone. */
+  private readonly noZone = new Set<string>();
   /** Cloud runs going in this process: a claim on disk with none was lost to a restart. */
   private readonly running = new Set<string>();
   private silence = 0;
@@ -112,24 +120,36 @@ export class HostAutomationLead {
       this.opts.save(this.file);
       return { ...this.view(grants, []), claim: { granted, ...(why ? { why } : {}) } };
     };
+    // It cannot say: the Mac decides as it does with no answer.
+    if (this.unreadable) return { automations: [], runs: [] };
     const tracked = this.file.automations[command.id];
     // Not one this host would fire: nothing to take, and nothing to hold the Mac back for.
     if (!tracked) return answer(true);
     this.expire(command.id, tracked, grants);
     const held = tracked.claim;
-    if (held?.run === command.run) return answer(true);
-    // The same occurrence asked for again by the app run that never started it: its answer was lost.
-    if (held && held.by === 'mac' && held.boot === command.boot && !held.listed && command.due !== null && held.due === command.due) {
-      Object.assign(held, { run: command.run, seq: command.seq });
+    const now = this.opts.now();
+    // Asked for again by the app run that has not started it: the answer was lost.
+    const again = held?.by === 'mac' && !held.listed && held.boot === command.boot && (held.run === command.run || (command.due !== null && held.due === command.due));
+    if (held && again) {
+      // A Mac that asks and never starts has no longer than one that never asks.
+      if (held.due !== null && now - held.at >= this.times.missedAfterMs) {
+        delete tracked.claim;
+        tracked.owed = held.due;
+        return answer(false, 'taken');
+      }
+      Object.assign(held, { run: command.run, seq: command.seq, askedAt: now, until: now + this.times.runLimitMs });
       return answer(true);
     }
+    if (held?.run === command.run) return answer(true);
     if (held) return answer(false, 'running');
+    const grant = grants.get(command.id);
+    // Removed since: this host will not fire it.
+    if (!grant) return answer(true);
     if (command.due !== null && (tracked.due === null || command.due < tracked.due)) return answer(false, 'taken');
-    const now = this.opts.now();
     tracked.claim = { run: command.run, by: 'mac', due: command.due, at: now, until: now + this.times.runLimitMs, boot: command.boot, seq: command.seq, listed: false };
     // A newer occurrence covers one still owed: what was missed fires once.
     if (command.due !== null) delete tracked.owed;
-    this.advance(tracked, grants.get(command.id)!, command.due, now);
+    this.advance(tracked, grant, command.due, now);
     return answer(true);
   }
 
@@ -150,7 +170,7 @@ export class HostAutomationLead {
       if (claim?.by !== 'mac') continue;
       // The app restarted and did not name it: whether it ran is not known.
       if (claim.boot !== command.boot) this.end(id, tracked, 'unknown', grants);
-      else if (!claim.listed && command.seq > claim.seq! && now - claim.at >= this.times.notTakenMs) {
+      else if (!claim.listed && command.seq > claim.seq! && now - (claim.askedAt ?? claim.at) >= this.times.notTakenMs) {
         delete tracked.claim;
         if (claim.due !== null) tracked.owed = claim.due;
       }
@@ -188,7 +208,8 @@ export class HostAutomationLead {
       } else if (tracked.due !== null && now >= tracked.due) {
         if (this.leading) fire.push([id, tracked.due, false, false]);
         // Counted while connected: after an outage the Mac has this long to say what it ran.
-        else if (live && this.connected >= this.times.missedAfterMs && now - tracked.due >= this.times.missedAfterMs) fire.push([id, tracked.due, true, false]);
+        // From the due time, or from when an earlier run let go of it if that was later.
+        else if (live && this.connected >= this.times.missedAfterMs && now - Math.max(tracked.due, tracked.freed ?? 0) >= this.times.missedAfterMs) fire.push([id, tracked.due, true, false]);
       }
     }
     if (fire.length === 0) {
@@ -249,6 +270,7 @@ export class HostAutomationLead {
   private end(id: string, tracked: Tracked, outcome: AutomationRunEnd, grants: Map<string, AutomationGrant>, result?: AutomationRunResult): void {
     const claim = tracked.claim!;
     delete tracked.claim;
+    tracked.freed = this.opts.now();
     const grant = grants.get(id);
     const lost = outcome === 'unknown';
     const alert = lost && !grant?.safeToRunTwice;
@@ -350,10 +372,12 @@ export class HostAutomationLead {
     let list: AutomationGrant[];
     try {
       list = this.opts.grants();
+      this.unreadable = false;
     } catch {
+      this.unreadable = true;
       return new Map(); // unreadable: fire nothing, forget nothing
     }
-    const grants = new Map(list.map((g) => [g.id, g]));
+    const grants = new Map(list.filter((g) => this.zoned(g)).map((g) => [g.id, g]));
     for (const [id, tracked] of Object.entries(this.file.automations)) if (!grants.has(id) && !tracked.claim) delete this.file.automations[id];
     for (const grant of grants.values()) {
       const when = JSON.stringify(grant.when);
@@ -367,10 +391,18 @@ export class HostAutomationLead {
     return grants;
   }
 
+  /** A clock time means the Mac's zone: one that names none is never computed here. */
+  private zoned(grant: AutomationGrant): boolean {
+    if (hasZone(grant.when)) return true;
+    if (!this.noZone.has(grant.id)) this.opts.audit('automation-no-time-zone', { automation: grant.id });
+    this.noZone.add(grant.id);
+    return false;
+  }
+
   private view(grants: Map<string, AutomationGrant>, reports: readonly AutomationRunReport[]): AutomationReply {
     const now = this.opts.now();
     const automations = Object.entries(this.file.automations).flatMap(([id, t]) =>
-      grants.has(id) ? [{ id, due: t.due, in: t.due === null ? null : t.due - now, holder: t.claim?.by ?? null }] : [],
+      grants.has(id) || this.unreadable ? [{ id, due: t.due, in: t.due === null ? null : t.due - now, holder: t.claim?.by ?? null }] : [],
     );
     const runs = reports.map((r): AutomationRunState => {
       if (this.file.automations[r.id]?.claim?.run === r.run) return { run: r.run, state: 'held' };
