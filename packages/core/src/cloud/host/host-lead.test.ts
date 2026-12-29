@@ -195,16 +195,18 @@ const THIRD = 'c'.repeat(32);
 /** Several workspaces and a pool of `slots`, counted the way `pool-room.ts` counts: running, and those ahead. */
 function pool(slots: number) {
   let saved: LeadFile | null = null;
-  const state = { running: 0, budget: null as string | null, asks: {} as Record<string, string[]> };
+  const state = { running: 0, budget: null as string | null, asks: {} as Record<string, string[]>, creates: 0, maxCreates: Infinity };
   const taken: string[] = [];
   const room = (_id: string, _running: string[], ahead: number) => state.running + ahead >= slots;
+  // Asked before room, as there: the hourly create limit counts those ahead that need a new workspace.
+  const other = (ahead: number) => state.budget ?? (state.creates + ahead >= state.maxCreates ? 'created too many this hour' : null);
   const make = () =>
     new HostLead({
       load: () => (saved ? structuredClone(saved) : null),
       save: (file) => void (saved = structuredClone(file)),
       takeover: {
-        blocker: (id, running, ahead) => state.budget ?? (running.length && room(id, running, ahead) ? FULL : null),
-        onlyRoom: (id, running, ahead) => !state.budget && room(id, running, ahead),
+        blocker: (id, running, ahead, creates = ahead) => (running.length ? (other(creates) ?? (room(id, running, ahead) ? FULL : null)) : state.budget),
+        onlyRoom: (id, running, ahead, creates = ahead) => !other(creates) && room(id, running, ahead),
         // Never settles: the slot it takes is the pool's from here on.
         take: (id) => (taken.push(id), new Promise<void>(() => {})),
         asks: { chats: (id) => state.asks[id] ?? [], claim: () => {}, release: () => {}, claimed: () => [], deliver: async () => true },
@@ -286,6 +288,22 @@ describe('F11: a workspace the pool has no room for', () => {
     t.beat({ [WS]: {}, [OTHER]: {}, [THIRD]: {} });
     const rows = t.beat({ [WS]: { armed: 1 }, [OTHER]: { armed: 1 }, [THIRD]: { armed: 1 } });
     expect(rows.map((r) => [r.armable, r.queued ?? false])).toEqual([[true, false], [false, true], [false, true]]);
+    t.tick(5 * MIN);
+    expect(t.taken).toEqual([WS]);
+  });
+
+  it('arms on what the whole heartbeat says, so the answer and what is kept agree', () => {
+    const t = pool(1);
+    t.state.running = 1;
+    t.state.creates = 5;
+    t.state.maxCreates = 6;
+    t.beat({ [OTHER]: {}, [WS]: {} });
+    // Behind one that needs a new workspace, the create limit is in the way too.
+    expect(t.beat({ [OTHER]: { armed: 1 }, [WS]: { armed: 1 } })[1]).not.toHaveProperty('queued');
+    // The earlier turn ended, said after the later one in the same beat.
+    const [row] = t.beat({ [WS]: { armed: 1 }, [OTHER]: { running: [], armed: 1 } });
+    expect(row).toMatchObject({ id: WS, queued: true });
+    t.state.running = 0;
     t.tick(5 * MIN);
     expect(t.taken).toEqual([WS]);
   });

@@ -53,7 +53,7 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     vi.unstubAllEnvs();
   });
 
-  async function setup(limits: { maxRunning?: number; maxMachines?: number } = {}, globalConfig = PERSON) {
+  async function setup(limits: { maxRunning?: number; maxMachines?: number; maxCreatesPerHour?: number } = {}, globalConfig = PERSON) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'lead-takeover-')));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     writeFileSync(join(root, 'gitconfig'), globalConfig);
@@ -154,7 +154,7 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     const t = await setup({ maxRunning: 1 });
     await t.env.pass();
     // Others that will want the room first count against it.
-    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 1)).toBe('1 cloud workspaces are already running');
+    expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 1)).toBe('1 cloud workspace is ahead in line');
     const other = await t.pool.pool.create('other', { project: '/p/other', repo: 'owner/repo', branch: 'main', title: 'Other', harness: 'claude' });
     expect(other.state).toBe('applied');
     expect(t.takeover.blocker(t.workspaceId(), [t.chat.id], 0)).toBe('1 cloud workspaces are already running');
@@ -187,6 +187,50 @@ describe('F11: a takeover', { timeout: 120_000 }, () => {
     await until(() => !lead.busy(id), 60_000, 'the takeover');
     expect(lead.record(id)).toMatchObject({ continued: true });
     expect(t.pool.pool.runningIds().size).toBe(1);
+  });
+
+  it('counts a restart ahead in line against the running limit, not the hourly create limit', async () => {
+    const t = await setup({ maxRunning: 2, maxCreatesPerHour: 4 });
+    // A second workspace with a turn going, which no cloud workspace was ever made for.
+    const checkout = join(t.env.dir, 'worktrees', 'second');
+    git(t.repo, 'worktree', 'add', '-q', '-b', 'second', checkout);
+    const session = '1f8fad5b-d9cb-469f-a165-70867728950e';
+    const chat = t.env.chat(t.repo, { title: 'Second', worktreePath: checkout, branchName: 'second', status: 'running', sessionId: session });
+    t.env.say(chat, userMessage('and this'), agentMessage('On it.'));
+    const sessionDir = join(t.env.dir, 'claude', 'projects', claudeProjectDirName(realpathSync(checkout)));
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(join(sessionDir, `${session}.jsonl`), `${JSON.stringify({ type: 'user', sessionId: session, message: { role: 'user', content: 'and this' } })}\n`);
+    await t.env.pass();
+    const idOf = (chatId: string) => mirrorState(stack.host).mirror.directory().workspaces.find((w) => w.chats.some((c) => c.chatId === chatId))!.id;
+    const [first, second] = [idOf(t.chat.id), idOf(chat.id)];
+
+    // The first was taken before and given back: its cloud workspace is stopped, to be started again.
+    let made = '';
+    await t.takeover.take(first, t.record(), progress((id) => (made = id)));
+    await until(() => t.pool.hostFor(made)!.store.chat(t.chat.id)?.turns.some((turn) => turn.state === 'done') === true, 20_000, 'the cloud turn');
+    t.takeover.release!(made);
+    await until(() => stack.host.store.audit().some((e) => e.event === 'machine-stopped' && e.data.workspace === made), 10_000, 'stopped');
+    const others: string[] = [];
+    for (const name of ['one', 'two']) {
+      const other = await t.pool.pool.create(name, { project: `/p/${name}`, repo: 'owner/repo', branch: 'main', title: name, harness: 'claude' });
+      expect(other.state).toBe('applied');
+      others.push(String(other.outcome.workspaceId));
+    }
+
+    const lead = leadOf(stack.host);
+    const rows = lead.hear({ type: 'lead-beat', boot: 'b', seq: 1, workspaces: [{ id: first, running: [t.chat.id], armed: 1 }, { id: second, running: [chat.id], armed: 1 }] })!;
+    expect(rows).toMatchObject([
+      { id: first, queued: true, why: '2 cloud workspaces are already running' },
+      { id: second, queued: true, why: '2 cloud workspaces are running and 1 more is ahead in line' },
+    ]);
+
+    for (const id of others) await t.pool.pool.stop(id, 'its turn ended');
+    lead.tick(LEAD_TIMES.takeoverAfterMs, true);
+    expect([lead.leaderOf(first), lead.leaderOf(second)]).toEqual(['cloud', 'cloud']);
+    await until(() => !lead.busy(first) && !lead.busy(second), 90_000, 'the takeovers');
+    expect([lead.record(first)!.continued, lead.record(second)!.continued]).toEqual([true, true]);
+    expect(lead.record(first)!.target).toBe(made);
+    expect(t.pool.pool.runningIds().size).toBe(2);
   });
 
   // The first lid-close test's second block: with usage unread no lease is renewed, so a takeover could not run.

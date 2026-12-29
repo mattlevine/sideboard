@@ -66,11 +66,14 @@ export type LeadTakeover = {
   /**
    * Null when this host could continue the workspace now, with these chats
    * running; else why not, for the person. `ahead`: other workspaces that will
-   * want the pool's room first.
+   * want the pool's room first; `aheadCreates`: those of them that need a new
+   * cloud workspace.
    */
-  blocker(workspaceId: string, running: string[], ahead: number): string | null;
+  blocker(workspaceId: string, running: string[], ahead: number, aheadCreates?: number): string | null;
   /** The blocker is that the pool is running all it may (`max_running`), and nothing else: it can wait its turn. */
-  onlyRoom?(workspaceId: string, running: string[], ahead: number): boolean;
+  onlyRoom?(workspaceId: string, running: string[], ahead: number, aheadCreates?: number): boolean;
+  /** Taking it would create a cloud workspace, not start one made before. Without this, it counts as one that would. */
+  creates?(workspaceId: string, chats: string[]): boolean;
   /** The cloud leads it now: continue the chats that were running. A rejection is tried again. */
   take(workspaceId: string, record: LeadRecord, progress: TakeoverProgress): Promise<void> | void;
   /** Given back to the Mac: the cloud workspace made for it takes nothing until another takeover. */
@@ -188,24 +191,30 @@ export class HostLead {
     return true;
   }
 
-  /** `armedToo`: count those the Mac fences now that are in line before this one, not only those the cloud is already starting. */
-  private ahead(workspaceId: string, armedToo: boolean): number {
+  /**
+   * Who wants the pool's room first, and how many of those need a new cloud
+   * workspace. `armedToo`: count those the Mac fences now that are in line
+   * before this one, not only those the cloud is already starting.
+   */
+  private ahead(workspaceId: string, armedToo: boolean): [starts: number, creates: number] {
     const mine = this.file.workspaces[workspaceId]?.place ?? Infinity;
-    return Object.entries(this.file.workspaces).filter(([id, r]) => {
+    const first = Object.entries(this.file.workspaces).filter(([id, r]) => {
       if (id === workspaceId) return false;
       if (r.leader === 'cloud') return r.continued === false && !r.target && (r.running.length > 0 || Boolean(r.asked?.length));
       return armedToo && r.armed && r.running.length > 0 && (r.place ?? 0) < mine;
-    }).length;
+    });
+    const creates = first.filter(([id, r]) => this.opts.takeover?.creates?.(id, r.running.length ? r.running : (r.asked ?? [])) ?? true);
+    return [first.length, creates.length];
   }
 
   private blocker(workspaceId: string, running: string[], armedToo = true): string | null {
     if (!this.opts.takeover) return 'your cloud host cannot continue a workspace yet';
-    return this.opts.takeover.blocker(workspaceId, running, this.ahead(workspaceId, armedToo));
+    return this.opts.takeover.blocker(workspaceId, running, ...this.ahead(workspaceId, armedToo));
   }
 
   /** Only the pool's room is in the way of these running chats. */
   private waitsForRoom(workspaceId: string, running: string[]): boolean {
-    return running.length > 0 && Boolean(this.opts.takeover?.onlyRoom?.(workspaceId, running, this.ahead(workspaceId, true)));
+    return running.length > 0 && Boolean(this.opts.takeover?.onlyRoom?.(workspaceId, running, ...this.ahead(workspaceId, true)));
   }
 
   private nextPlace(): number {
@@ -244,17 +253,23 @@ export class HostLead {
       record.running = claim.running;
       if (claim.running.length) record.place ??= this.nextPlace();
       else delete record.place;
-      record.armed = claim.armed === record.epoch && (this.blocker(claim.id, claim.running) === null || this.waitsForRoom(claim.id, claim.running));
-      if (record.armed && claim.ready && claim.running.length === 0) record.ready = true;
-      else delete record.ready;
-      if (claim.noIdle && claim.running.length === 0) record.noIdle = true;
-      else delete record.noIdle;
     }
     // An empty list says nothing about any one workspace: it disarms none.
     for (const [id, record] of claims.length ? Object.entries(this.file.workspaces) : []) {
       if (claimed.has(id) || record.leader !== 'mac') continue;
       if (record.epoch > 1) (this.file.numbers ??= {})[id] = record.epoch;
       delete this.file.workspaces[id];
+    }
+    // Only now, with every claim in, and in line order: what is ahead of one is settled before it is asked about.
+    const place = (id: string) => this.file.workspaces[id]!.place ?? Number.MAX_SAFE_INTEGER;
+    for (const claim of [...claims].sort((a, b) => place(a.id) - place(b.id))) {
+      const record = this.file.workspaces[claim.id]!;
+      if (record.leader === 'cloud') continue;
+      record.armed = claim.armed === record.epoch && (this.blocker(claim.id, claim.running) === null || this.waitsForRoom(claim.id, claim.running));
+      if (record.armed && claim.ready && claim.running.length === 0) record.ready = true;
+      else delete record.ready;
+      if (claim.noIdle && claim.running.length === 0) record.noIdle = true;
+      else delete record.noIdle;
     }
     this.opts.save(this.file);
     return this.rows(claims.map((c) => c.id));
