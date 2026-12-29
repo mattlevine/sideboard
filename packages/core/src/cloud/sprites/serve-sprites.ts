@@ -4,6 +4,7 @@ import { WorkspacePoolManager, type PoolConfig, type PoolLimits } from '../host/
 import type { HostWorkspaces } from '../host/host-workspaces.js';
 import { connectAutomationRuns } from '../host/host-automation-path.js';
 import { startAutomations } from '../host/host-automation-run.js';
+import type { AutomationUpstream } from '../host/automation-inject.js';
 import { DEFAULT_AUTOMATION_MONTHLY_CENTS } from '../host/pool-automation.js';
 import { DEFAULT_MAX_RUNNING, MAX_RUNNING_CEILING } from '../pool-limits.js';
 import { ROUTER_PORT } from '../workspace/wire.js';
@@ -124,7 +125,13 @@ export function startSpritesPool(
   env: SpritesEnv,
   tokens: { host: string; fork: string; usage?: string; automation?: string },
   log: (line: string) => void,
-  opts: { api?: (token: string) => SpritesApi; routerPort?: number; routerHost?: string } = {},
+  opts: {
+    api?: (token: string) => SpritesApi;
+    routerPort?: number;
+    routerHost?: string;
+    /** Tests: fake vendors, a temp home folder, quick polls. */
+    automations?: { vendors?: AutomationUpstream; checkHome?: (home: string) => void; pollMs?: number };
+  } = {},
 ): SpritesServe {
   const api = opts.api ?? ((t: string) => new SpritesHttp(t));
   const hooks = pinHooks({ machines: host.machines, router: host.router, audit: (event, data) => host.audit(event, data) });
@@ -155,8 +162,9 @@ export function startSpritesPool(
   pool.start();
   // Beside the pool, not in it: its own token, Sprites and budget. Nothing starts unless the host lists the feature.
   if (env.automations && tokens.automation) {
-    const runner = startAutomations(host, { stack: env.stack, ...env.automations, api: api(tokens.automation), fork: forkApi, ...(usageApi ? { usage: usageApi } : {}) });
-    if (runner) connectAutomationRuns(host, { runner, stack: env.stack, link: { host: hostLinkAddress(env.stack), port: ROUTER_PORT } });
+    const { vendors, ...test } = opts.automations ?? {};
+    const runner = startAutomations(host, { stack: env.stack, ...env.automations, ...test, api: api(tokens.automation), fork: forkApi, ...(usageApi ? { usage: usageApi } : {}) });
+    if (runner) connectAutomationRuns(host, { runner, stack: env.stack, link: { host: hostLinkAddress(env.stack), port: ROUTER_PORT }, ...(vendors ? { upstream: vendors } : {}) });
   }
   // The `link` service's endpoint (§21.24): the grant decides who may connect; the per-boot key decides who a peer is.
   void host.router.listen({ port: opts.routerPort ?? ROUTER_PORT, host: opts.routerHost ?? '::', handshakeTimeoutMs: LINK_HANDSHAKE_TIMEOUT_MS }).then(

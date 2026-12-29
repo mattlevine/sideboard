@@ -45,6 +45,8 @@ export type AutomationSandboxOptions = {
   tickMs?: number;
   /** The longest wait between two looks at a run that is going. */
   pollMs?: number;
+  /** Tests: a home folder the machine could not make (a temp one). */
+  checkHome?: (home: string) => void;
 };
 
 export type RunOptions = {
@@ -146,7 +148,7 @@ export class AutomationSandboxes {
    */
   async run(bundle: AutomationBundle, env: Record<string, string>, opts: RunOptions = {}): Promise<AutomationRunResult> {
     try {
-      checkBundle(bundle);
+      checkBundle(bundle, this.o.checkHome ? { home: this.o.checkHome } : {});
     } catch (err) {
       throw new AutomationRunRefused('bundle', (err as Error).message);
     }

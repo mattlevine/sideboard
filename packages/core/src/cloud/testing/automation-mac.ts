@@ -18,7 +18,7 @@ import { canary } from './cloud-stack.js';
  * Every message it sends is kept for canary searches. Set `SIDEBOARD_APP_DATA`
  * to a throwaway folder first.
  */
-export function automationMac(client: () => CloudClient | null) {
+export function automationMac(client: () => CloudClient | null, opts: { command?: string; script?: string } = {}) {
   const appData = mkdtempSync(join(tmpdir(), 'automation-mac-'));
   const previous = process.env.SIDEBOARD_APP_DATA;
   process.env.SIDEBOARD_APP_DATA = join(appData, 'app');
@@ -31,7 +31,7 @@ export function automationMac(client: () => CloudClient | null) {
     writeFileSync(path, content);
     return path;
   };
-  write('check.py', 'import helper\nprint("OK")\n');
+  write('check.py', opts.script ?? 'import helper\nprint("OK")\n');
   write('helper.py', 'VALUE = 1\n');
   write('seen.json', '{"seen":[]}\n');
 
@@ -44,7 +44,7 @@ export function automationMac(client: () => CloudClient | null) {
   const token = canary();
   const draft: CommandDraft = {
     name: 'Stand-in check',
-    command: 'python3 -u -I -B check.py',
+    command: opts.command ?? 'python3 -u -I -B check.py',
     cwd: folder,
     threadId: chat.id,
     when: { kind: 'every', every: '5m' },

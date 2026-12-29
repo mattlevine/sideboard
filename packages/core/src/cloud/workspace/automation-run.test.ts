@@ -106,6 +106,8 @@ describe('a cloud automation run', () => {
     expect(result.state).toHaveLength(1);
     expect(result.state![0]!.path).toBe(join(s.home, 'watch/state/seen.json'));
     expect(JSON.parse(read(result.state![0]!))).toEqual(['first', 'item']);
+    // Whole milliseconds: the host's store takes no others.
+    expect(Number.isSafeInteger(result.state![0]!.mtimeMs)).toBe(true);
     expect(result.state![0]!.mtimeMs).toBeGreaterThan(MADE);
     expect(s.ended).toHaveBeenCalledTimes(1);
   });

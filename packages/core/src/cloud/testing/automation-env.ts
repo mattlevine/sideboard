@@ -56,7 +56,7 @@ export type Seen = { vendor: 'supabase' | 'vercel'; method: string; url: string;
 type Answer = { status?: number; body: unknown; headers?: Record<string, string> };
 
 /** Both vendors on one server: what arrives is kept, and `answers` overrides by path. */
-async function fakeVendors() {
+export async function fakeVendors() {
   const seen: Seen[] = [];
   const answers = new Map<string, Answer>();
   /** Paths that are never answered. */

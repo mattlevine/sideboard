@@ -90,7 +90,8 @@ function readStateFile(grant: AutomationGrant, path: string, user: RunUser, room
     const bytes = readFileSync(fd);
     const problem = stateFileProblem(path, bytes);
     if (problem) throw new Error(problem);
-    return { path, role: 'state', mtimeMs: Math.max(0, stat.mtimeMs), bytes: bytes.toString('base64url') };
+    // Whole milliseconds, as the host's store takes them; the disk keeps finer.
+    return { path, role: 'state', mtimeMs: Math.max(0, Math.round(stat.mtimeMs)), bytes: bytes.toString('base64url') };
   } finally {
     closeSync(fd);
   }
