@@ -709,25 +709,3 @@ describe('classifyTurnFailure', () => {
     expect(classifyTurnFailure('inactivity in the worker pool')).toBe('other');
   });
 });
-
-describe('clipping a held job wait', () => {
-  const held = (delta: string) =>
-    JSON.parse(
-      clipToolResultForStore(
-        JSON.stringify({ stillRunning: true, status: 'running', id: 'pack', delta, progress: delta, fromLine: 3, toLine: 9 }),
-      )!,
-    ) as { fromLine?: number; toLine?: number; delta: string };
-
-  it('keeps every line of colored output by dropping the color codes, not the lines', () => {
-    const lines = Array.from({ length: 80 }, (_, i) => `ok ${i + 1}`);
-    const color = (line: string) => `${'\u001b[1m'.repeat(8)}${line}\u001b[0m`;
-    expect(held(lines.map(color).join('\n')).delta).toBe(lines.join('\n'));
-  });
-
-  it('keeps the line range when escaping pushes the result over the limit', () => {
-    const delta = '"\\'.repeat(2_000);
-    const stored = held(delta);
-    expect(stored.delta.length).toBeLessThan(delta.length);
-    expect([stored.fromLine, stored.toLine]).toEqual([3, 9]);
-  });
-});

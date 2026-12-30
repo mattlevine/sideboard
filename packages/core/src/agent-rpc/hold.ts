@@ -4,7 +4,7 @@
  * ignores its slice, an event loop that stalled, or a reply that never
  * arrives. Light on imports — the Claude runner and Cursor hook load this.
  */
-import { collectHeldJobResult, type WaitForJobResult } from '../mcp/wait-for-job.js';
+import { capJobLogDelta, jobLinesRead, type WaitForJobResult } from '../mcp/wait-for-job.js';
 import type { WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 
 /** What `withDeadline` resolves to when `pending` missed the deadline. */
@@ -34,8 +34,6 @@ export async function withDeadline<T>(pending: Promise<T>, ms: number): Promise<
  * Each slice gets at most the remaining time, and the loop stops waiting for a
  * slice at the deadline. A slice still running then is handed to `onLate`.
  * Returns the last result, or undefined when no slice finished in time.
- * `collect` folds each result into the ones before it, for work that reports
- * only what is new: progress and the return then cover the whole hold.
  */
 export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
   holdMs: number;
@@ -43,7 +41,6 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
   slice: (timeoutMs: number) => Promise<T>;
   onProgress: (result: T) => void;
   onLate?: (pending: Promise<T>) => void;
-  collect?: (soFar: T | undefined, next: T) => T;
   /** Also end the hold after a slice once this holds (the caller has news: `wait-inbox.ts`). */
   done?: () => boolean;
 }): Promise<T | undefined> {
@@ -58,16 +55,33 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
       opts.onLate?.(pending);
       return last;
     }
-    last = opts.collect ? opts.collect(last, result) : result;
+    last = result;
     if (!last.stillRunning || opts.done?.()) return last;
     opts.onProgress(last);
   }
 }
 
-function jobRead(result: unknown): WaitForJobResult | undefined {
+/**
+ * `earlier`: what a hold's slices read before the reply's own, capped like any
+ * job delta. Each slice moves the log cursor, so no later read returns them.
+ * `delta` and `progress` stay the last slice's: the log pane reads those.
+ */
+export function withEarlierLines(slices: WaitForJobResult[], reply: WaitForJobResult): WaitForJobResult {
+  const lines = slices
+    .filter((slice) => slice !== reply)
+    .flatMap((slice) => jobLinesRead.get(slice) ?? (slice.delta ? slice.delta.split('\n') : []));
+  return lines.length ? { ...reply, earlier: capJobLogDelta(lines.join('\n')) } : reply;
+}
+
+function textOf(result: unknown, key: 'delta' | 'earlier'): string | undefined {
   if (!result || typeof result !== 'object') return undefined;
-  const read = result as WaitForJobResult;
-  return typeof read.delta === 'string' ? read : undefined;
+  const text = (result as Record<string, unknown>)[key];
+  return typeof text === 'string' ? text : undefined;
+}
+
+/** Two runs of job lines, oldest first, capped like any job delta. */
+function joinDeltas(older: string | undefined, newer: string | undefined): string {
+  return older && newer ? capJobLogDelta(`${older}\n${newer}`) : older || newer || '';
 }
 
 /**
@@ -76,23 +90,27 @@ function jobRead(result: unknown): WaitForJobResult | undefined {
  * never reach the model. The next wait for the same job returns them first.
  */
 export class LateJobDeltas {
-  private readonly carried = new Map<string, WaitForJobResult>();
+  private readonly carried = new Map<string, { delta: string; earlier: string }>();
 
   /**
    * An agent can abandon a job and never wait on it again, so the oldest
-   * entry is dropped past `maxJobs`.
+   * entry is dropped past `maxJobs`. Each entry is two capped deltas (≤4k each).
    */
   constructor(private readonly maxJobs = 32) {}
 
   keep(key: string, pending: Promise<unknown>): void {
     pending.then(
       (result) => {
-        const read = jobRead(result);
-        if (!read || !(read.delta || (read.toLine ?? 0) > (read.fromLine ?? 0))) return;
+        const delta = textOf(result, 'delta');
+        const earlier = textOf(result, 'earlier');
+        if (!delta && !earlier) return;
         const prev = this.carried.get(key);
         // Re-insert so the map's order is least recently carried first.
         this.carried.delete(key);
-        this.carried.set(key, collectHeldJobResult(prev, read));
+        this.carried.set(key, {
+          delta: joinDeltas(prev?.delta, delta),
+          earlier: joinDeltas(prev?.earlier, earlier),
+        });
         for (const oldest of this.carried.keys()) {
           if (this.carried.size <= this.maxJobs) break;
           this.carried.delete(oldest);
@@ -103,19 +121,20 @@ export class LateJobDeltas {
   }
 
   /**
-   * Prepend carried lines to `result.delta` (capped like any job delta) and
-   * forget them. A result without a string delta passes through.
+   * Prepend carried lines to `result.delta` and `result.earlier` (capped like
+   * any job delta) and forget them. A result without a string delta passes through.
    */
   get size(): number {
     return this.carried.size;
   }
 
   merge<T>(key: string, result: T): T {
-    const read = jobRead(result);
+    const delta = textOf(result, 'delta');
     const carried = this.carried.get(key);
-    if (!read || !carried) return result;
+    if (delta === undefined || !carried) return result;
     this.carried.delete(key);
-    return collectHeldJobResult(carried, read) as T;
+    const earlier = joinDeltas(carried.earlier, textOf(result, 'earlier'));
+    return { ...result, delta: joinDeltas(carried.delta, delta), ...(earlier ? { earlier } : {}) };
   }
 }
 

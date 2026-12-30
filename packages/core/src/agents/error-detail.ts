@@ -1,4 +1,4 @@
-import { clipJobWaitResultJson } from './clip-job-wait.js';
+import { clipJobWaitResultJson, splitJobEarlier } from './job-wait-result.js';
 import { looksLikeCursorStreamFailure } from './cursor-stream-cutoff.js';
 import { isNodeStderrNoise } from './node-stderr-noise.js';
 
@@ -148,6 +148,7 @@ export function clipToolResultForStore(
   content: string | undefined | null,
 ): string | undefined {
   if (content == null) return undefined;
+  content = splitJobEarlier(content).bare;
   if (looksLikeCursorSdkSourceDump(content) || looksLikeMinifiedJsDump(content)) {
     return `${HUGE_TOOL_RESULT_SUMMARY} (${content.length} chars omitted)`;
   }

@@ -78,26 +78,14 @@ every `runtime.progress` slice also bumps that guard via
 so the log pane updates during the hold. MCP `wait_for_job` / `wait_for_turn`
 stay 45s for unmigrated harnesses.
 
-Each waiter slice moves the job's log cursor, so a held `job.wait` collects
-them (`mcp/job-delta.ts`): the reply's `delta`, and each progress result's,
-covers every new line of the hold so far, capped once.
-
-Every job read, held or not, MCP or `detached-job.cjs wait`, reports where its
-lines sit in the log: `fromLine` up to `toLine` (kept when a stored result is
-clipped). Both readers share one cursor (`present.cursor`), counted in log
-lines, and a job's log is appended to across restarts, so reads never overlap.
-The desktop log pane places job output by that position and never by its text:
-
-- `lib/artifact-log.ts` builds one chunk per tool call. A call's later result
-  from the same first line replaces its chunk; any other read appends.
-- `lib/job-log-follow.ts` adds the log file's lines after the last `toLine` the
-  pane has, so it can neither repeat nor skip around a note.
-- Text with no position (`present_artifact`, a diagnostic such as a missing
-  job) is skipped when the pane already ends with it, which is how a delta the
-  agent forwards through `present_artifact` shows once. It is the one match by
-  text: that call carries no position.
-- A wait with no new lines carries the log's tail, which a pane that already
-  has a placed read leaves out.
+Each slice of a held `job.wait` moves the job's log cursor, so the reply carries
+all of it: `delta` and `progress` are the last slice's, and `earlier` is what the
+slices before it read, capped like any job delta (omitted lines are counted over
+the whole hold). The log pane does not read `earlier`, and the stored transcript
+drops it (`splitJobEarlier`), so what the pane reads is unchanged. A Cursor
+agent's reply goes through the same clipper as the transcript and keeps it: the
+rest is clipped as if the field were not there. A late slice's lines go at the
+head of the next reply's `delta`, so they are older than that reply's `earlier`.
 
 A model often puts several `wait_for_job` calls for one job in one reply.
 Claude runs tools one at a time unless they are read-only, so the Claude SDK

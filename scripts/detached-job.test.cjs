@@ -391,25 +391,6 @@ describe('stream ui', () => {
     assert.doesNotMatch(html, /<hi>/);
   });
 
-  it('a wait reports where its lines sit in the log, noise included', () => {
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-job-range-'));
-    const cli = (...args) =>
-      spawnSync(process.execPath, [path.join(__dirname, 'detached-job.cjs'), ...args], {
-        cwd,
-        encoding: 'utf8',
-      }).stdout;
-    cli('start', 'r', '--', process.execPath, '-e', "console.log('ESM dist/x.js 1 KB\\na\\nb')");
-    const first = JSON.parse(cli('wait', 'r', '--until-done'));
-    assert.deepEqual([first.delta, first.fromLine, first.toLine], ['a\nb', 0, 3]);
-    const again = JSON.parse(cli('wait', 'r'));
-    assert.deepEqual([again.delta, again.fromLine, again.toLine], ['', 3, 3]);
-    // The log is appended to on a restart, so the next read starts past the last run.
-    assert.equal(fs.readFileSync(path.join(jobPaths(cwd, 'r').dir, 'present.cursor'), 'utf8'), '3\n');
-    cli('start', 'r', '--', process.execPath, '-e', "console.log('c')");
-    const restarted = JSON.parse(cli('wait', 'r', '--until-done'));
-    assert.deepEqual([restarted.delta, restarted.fromLine, restarted.toLine], ['c', 3, 4]);
-  });
-
   it('takeDelta returns only lines after the cursor', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-job-'));
     const cursorFile = path.join(dir, 'cursor');

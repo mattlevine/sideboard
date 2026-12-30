@@ -1,10 +1,7 @@
 /**
- * Shrink a job wait's JSON for the transcript without breaking its parse: the
- * log pane rebuilds from it. No Node imports, the renderer bundles this.
+ * A job wait's JSON reply as a tool result: how it is shrunk for the transcript
+ * (the log pane parses it), and the `earlier` field that only the agent gets.
  */
-
-// eslint-disable-next-line no-control-regex
-const ANSI_CODES = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
 /** True for wait_for_job / stop_job / detached-job JSON — not wait_for_turn. */
 function looksLikeJobWaitResult(rec: Record<string, unknown>): boolean {
@@ -28,14 +25,6 @@ export function clipJobWaitResultJson(content: string, maxChars: number): string
   try {
     const rec = JSON.parse(trimmed) as Record<string, unknown>;
     if (!looksLikeJobWaitResult(rec)) return undefined;
-    // Color codes take six characters each once escaped, and the log pane shows
-    // plain text. Over the limit, they go before any line does.
-    if (content.length > maxChars) {
-      for (const key of ['delta', 'progress']) {
-        const text = rec[key];
-        if (typeof text === 'string') rec[key] = text.replace(ANSI_CODES, '');
-      }
-    }
     if (typeof rec.delta === 'string' && rec.delta.length > 3_500) {
       rec.delta = `…(truncated ${rec.delta.length} chars)\n${rec.delta.slice(-3_500)}`;
     }
@@ -53,13 +42,39 @@ export function clipJobWaitResultJson(content: string, maxChars: number): string
       failed: rec.failed,
       status: rec.status,
       id: rec.id,
-      pid: rec.pid,
-      fromLine: rec.fromLine,
-      toLine: rec.toLine,
       phase: rec.phase,
       delta: typeof rec.delta === 'string' ? rec.delta.slice(-2_500) : '',
     });
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * A held job wait's `earlier` lines are for the agent. `bare` is the reply as it
+ * was before the field: what gets clipped, stored, and read by the log pane.
+ */
+export function splitJobEarlier(content: string): { bare: string; earlier?: string } {
+  if (!content.includes('"earlier":')) return { bare: content };
+  // A Cursor reply can carry a "Full output:" note after the JSON.
+  const end = content.lastIndexOf('}') + 1;
+  try {
+    const rec = JSON.parse(content.slice(0, end)) as Record<string, unknown>;
+    const { earlier } = rec;
+    if (typeof earlier !== 'string' || !looksLikeJobWaitResult(rec)) return { bare: content };
+    delete rec.earlier;
+    return { bare: `${JSON.stringify(rec)}${content.slice(end)}`, earlier };
+  } catch {
+    return { bare: content };
+  }
+}
+
+/** Put `earlier` back on a clipped reply for the agent; a summary that is not JSON stays. */
+export function withJobEarlier(clipped: string, earlier: string | undefined): string {
+  if (earlier === undefined) return clipped;
+  try {
+    return JSON.stringify({ ...(JSON.parse(clipped) as Record<string, unknown>), earlier });
+  } catch {
+    return clipped;
   }
 }

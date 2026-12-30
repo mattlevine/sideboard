@@ -20,6 +20,15 @@ describe('LateJobDeltas', () => {
     expect(deltas.size).toBe(0);
   });
 
+  it('carries a late reply’s `earlier` lines too, into the next reply’s `earlier`', async () => {
+    const deltas = new LateJobDeltas();
+    deltas.keep('a', Promise.resolve({ earlier: 'e1', delta: 'd1' }));
+    deltas.keep('b', Promise.resolve({ earlier: 'e1', delta: '' }));
+    await flush();
+    expect(deltas.merge('a', { earlier: 'e2', delta: 'd2' })).toEqual({ earlier: 'e1\ne2', delta: 'd1\nd2' });
+    expect(deltas.merge('b', { delta: 'd2' })).toEqual({ earlier: 'e1', delta: 'd2' });
+  });
+
   it('never holds more than the default cap for abandoned jobs', async () => {
     const deltas = new LateJobDeltas();
     for (let i = 0; i < 100; i += 1) deltas.keep(`job-${i}`, Promise.resolve({ delta: `line ${i}` }));
@@ -27,16 +36,5 @@ describe('LateJobDeltas', () => {
     expect(deltas.size).toBe(32);
     expect(deltas.merge('job-0', { delta: 'x' }).delta).toBe('x');
     expect(deltas.merge('job-99', { delta: 'x' }).delta).toBe('line 99\nx');
-  });
-
-  it('carries a late read of one blank line, with its place in the log', async () => {
-    const deltas = new LateJobDeltas();
-    deltas.keep('a', Promise.resolve({ delta: '', fromLine: 4, toLine: 5 }));
-    await flush();
-    expect(deltas.merge('a', { delta: 'next', fromLine: 5, toLine: 6 })).toMatchObject({
-      delta: '\nnext',
-      fromLine: 4,
-      toLine: 6,
-    });
   });
 });

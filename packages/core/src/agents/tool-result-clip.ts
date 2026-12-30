@@ -14,6 +14,7 @@ import {
   looksLikeHugeToolResultDump,
   TOOL_RESULT_STORE_MAX_CHARS,
 } from './error-detail.js';
+import { splitJobEarlier, withJobEarlier } from './job-wait-result.js';
 
 export { clipToolResultForStore, TOOL_RESULT_STORE_MAX_CHARS };
 
@@ -60,13 +61,16 @@ export function spillAndClipToolResult(
   content: string,
   opts?: { cwd?: string; prefix?: string },
 ): string {
-  const clipped = clipToolResultForStore(content);
+  // A held job wait's `earlier` is capped where it is read: clip the rest, then put it back.
+  const { bare, earlier } = splitJobEarlier(content);
+  const clipped = clipToolResultForStore(bare);
   if (clipped == null) return content;
-  if (clipped === content) return content;
-  if (looksLikeHugeToolResultDump(content)) return clipped;
+  if (clipped === bare) return content;
+  if (looksLikeHugeToolResultDump(bare)) return clipped;
+  const reply = withJobEarlier(clipped, earlier);
   const spilled = spillToolResultToCli(content, opts);
-  if (!spilled) return clipped;
-  return `${clipped}\n\nFull output: ${spilled} (${content.length} chars). Read that file with offset/limit — do not dump it whole.`;
+  if (!spilled) return reply;
+  return `${reply}\n\nFull output: ${spilled} (${content.length} chars). Read that file with offset/limit — do not dump it whole.`;
 }
 
 export function clipMcpToolResult(
@@ -94,7 +98,8 @@ export function clipAgentEventForEmit(event: unknown, cwd?: string): unknown {
   if (rec.type === 'tool_result' && typeof rec.content === 'string') {
     return {
       ...rec,
-      content: spillAndClipToolResult(rec.content, { cwd, prefix: 'cursor-tool' }),
+      // The transcript, not the agent's reply: `earlier` stays out of it.
+      content: spillAndClipToolResult(splitJobEarlier(rec.content).bare, { cwd, prefix: 'cursor-tool' }),
     };
   }
   if (

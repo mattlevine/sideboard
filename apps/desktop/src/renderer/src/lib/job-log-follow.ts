@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { logChunkText } from './artifact-log';
 import type { ChatArtifact } from './artifacts';
 
 const JOB_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -19,35 +18,50 @@ export function jobLogPaths(jobId: string): { log: string; exit: string } {
   return { log: `${base}/log`, exit: `${base}/exit` };
 }
 
-type JobSnapshot = { log: string | null; exitCode: number | null };
-
-/** A log's lines, split as a wait splits them, so their positions agree. */
-function logLines(text: string | null | undefined): string[] {
-  const lines = (text ?? '').split('\n');
-  if (lines[lines.length - 1] === '') lines.pop();
-  return lines;
+export function tailLog(text: string, maxLines = LOG_TAIL_LINES): string {
+  const trimmed = text.replace(/\s+$/, '');
+  if (!trimmed) return '';
+  const lines = trimmed.split('\n');
+  if (lines.length <= maxLines) return trimmed;
+  return lines.slice(-maxLines).join('\n');
 }
 
 /**
- * The pane, with the lines of the job's log it does not have yet. Its waits say
- * which lines they read, so this goes by position and never by matching text.
+ * File tail wins when the pane is empty or only holds a fragment of that tail.
+ * A sliding window shares a suffix with the pane: append only the new lines.
+ * When the window jumps past the pane, the file tail is the live end.
  */
-export function followLogContent(
-  pane: Pick<ChatArtifact, 'content' | 'chunks'>,
-  logText: string | null | undefined,
-): string {
-  const chunks = pane.chunks ?? (pane.content ? [{ text: pane.content }] : []);
-  const lines = logLines(logText);
-  // A job's log is one file, appended to even when the job is started again.
-  const covered = chunks.reduce((max, c) => Math.max(max, c.to ?? 0), 0);
-  const fresh = lines.slice(covered);
-  if (!fresh.length) return pane.content;
-  const tail = fresh.slice(-LOG_TAIL_LINES).join('\n');
-  // Text of its own (a note, a diagnostic) is never given up for the tail.
-  const own = pane.chunks?.some((c) => c.to === undefined);
-  // The log ran past the pane, or the pane has nothing placed in it: show the tail.
-  if (!own && (!covered || fresh.length >= LOG_TAIL_LINES)) return tail;
-  return logChunkText([...chunks, { text: tail, from: covered, to: lines.length }]);
+export function followLogContent(current: string, logText: string | null | undefined): string {
+  const tailed = tailLog(logText ?? '');
+  if (!tailed) return current;
+  const cur = current.trim();
+  if (!cur) return tailed;
+  if (tailed.includes(cur)) return tailed;
+  if (current.includes(tailed)) return current;
+  const extra = linesAfterOverlap(cur, tailed);
+  if (extra == null) return tailed;
+  if (!extra) return current;
+  const head = current.endsWith('\n') ? current : `${current}\n`;
+  return `${head}${extra}`;
+}
+
+/** New lines after the longest suffix/prefix overlap, or null when the windows share none. */
+function linesAfterOverlap(current: string, next: string): string | null {
+  const curLines = current.split('\n');
+  const nextLines = next.split('\n');
+  const max = Math.min(curLines.length, nextLines.length);
+  for (let k = max; k >= 1; k--) {
+    let match = true;
+    for (let i = 0; i < k; i++) {
+      if (curLines[curLines.length - k + i] !== nextLines[i]) {
+        match = false;
+        break;
+      }
+    }
+    if (!match) continue;
+    return nextLines.slice(k).join('\n');
+  }
+  return null;
 }
 
 export function parseExitCode(text: string | null | undefined): number | null {
@@ -58,9 +72,9 @@ export function parseExitCode(text: string | null | undefined): number | null {
 
 export function applyDetachedJobSnapshot(
   artifact: ChatArtifact,
-  snap: JobSnapshot,
+  snap: { log: string | null; exitCode: number | null },
 ): ChatArtifact {
-  const content = followLogContent(artifact, snap.log);
+  const content = followLogContent(artifact.content, snap.log);
   let status = artifact.status;
   if (status !== 'ok' && status !== 'failed' && snap.exitCode != null) {
     status = snap.exitCode === 0 ? 'ok' : 'failed';
@@ -103,7 +117,7 @@ export function useDetachedJobLog(
   readFile: ReadFile = defaultReadFile,
 ): ChatArtifact {
   const jobId = detachedJobId(artifact);
-  const [snap, setSnap] = useState<JobSnapshot | null>(null);
+  const [snap, setSnap] = useState<{ log: string | null; exitCode: number | null } | null>(null);
 
   useEffect(() => {
     setSnap(null);

@@ -6,7 +6,6 @@ import { isAbsolute } from 'node:path';
 import {
   stopDetachedJob,
   waitForDetachedJob,
-  collectHeldJobResult,
   type WaitForJobResult,
 } from '../mcp/wait-for-job.js';
 import { turnReports, waitForTurnUntilNews, withWaitEvents, type WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
@@ -25,6 +24,7 @@ import {
   holdElapsedTurnResult,
   holdUntilDone,
   LateJobDeltas,
+  withEarlierLines,
 } from './hold.js';
 import {
   AGENT_RPC_JOB_HOLD_MAX_MS,
@@ -220,16 +220,20 @@ export async function handleJobWait(
   const caller = waitCaller(rec, ctx);
   // News for a listening caller ends the hold; so does a caller that stopped listening.
   const stop = () => waitInboxReady(caller) || !callerListening(caller, ctx);
+  const slices: WaitForJobResult[] = [];
   const last = await holdUntilDone({
     holdMs: opts.holdMs ?? AGENT_RPC_JOB_HOLD_MAX_MS,
     sliceMs: AGENT_RPC_JOB_SLICE_MS,
     slice: (timeoutMs) => waitFn(cwd, id, { timeoutMs, until: stop }),
-    onProgress: (result) => ctx.notify('runtime.progress', result),
+    onProgress: (result) => {
+      slices.push(result);
+      ctx.notify('runtime.progress', result);
+    },
     onLate: (pending) => lateJobDeltas.keep(key, pending),
-    collect: collectHeldJobResult,
     done: stop,
   });
-  return withCallerEvents(caller, ctx, lateJobDeltas.merge(key, last ?? holdElapsedJobResult(id)));
+  const reply = withEarlierLines(slices, last ?? holdElapsedJobResult(id));
+  return withCallerEvents(caller, ctx, lateJobDeltas.merge(key, reply));
 }
 
 export async function handleJobStop(

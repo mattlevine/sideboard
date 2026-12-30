@@ -8,12 +8,7 @@ import {
   unwrapToolResultPayload,
   type ArtifactLogStatus,
 } from './artifact-record';
-import { isRead, type LogChunk } from './artifact-log';
 import type { ChatArtifact } from './artifacts';
-
-function num(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-}
 
 function isJobWaitTool(shortName: string): boolean {
   return /^(wait_for_job|stop_job)$/i.test(shortName);
@@ -88,7 +83,6 @@ function jobLogArtifact(opts: {
   content: string;
   status: ArtifactLogStatus;
   phase?: string;
-  chunk: Omit<LogChunk, 'text'>;
 }): ChatArtifact {
   return {
     id: `tool-${opts.id}`,
@@ -100,10 +94,6 @@ function jobLogArtifact(opts: {
     status: opts.status,
     phase: opts.phase,
     mode: 'append',
-    // A read of one blank line has no text and is still a line.
-    ...(opts.content || isRead(opts.chunk)
-      ? { chunks: [{ ...opts.chunk, text: opts.content }] }
-      : {}),
   };
 }
 
@@ -155,11 +145,8 @@ export function extractJobLogArtifact(
       : typeof payload?.content === 'string'
         ? payload.content
         : '';
-  const [from, to] = [num(payload?.fromLine), num(payload?.toLine)];
-  // The log tail ends in a newline, which would hide that the pane already has it.
-  const progress = str(payload?.progress)?.replace(/\n+$/, '');
-  const tail = !isRead({ from, to }) && progress && progress !== '(no log yet)' ? progress : '';
-  const content = delta || tail;
+  const progress = str(payload?.progress);
+  const content = delta || (progress && progress !== '(no log yet)' ? progress : '');
 
   return jobLogArtifact({
     id,
@@ -167,6 +154,5 @@ export function extractJobLogArtifact(
     content,
     status,
     phase: str(payload?.phase),
-    chunk: { call: part.id, from, to },
   });
 }

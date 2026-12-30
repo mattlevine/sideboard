@@ -75,8 +75,7 @@ function jobPathsAt(root, id, kind = 'modern') {
     exit: path.join(dir, 'exit'),
     meta: path.join(dir, 'meta.json'),
     ui: path.join(dir, 'ui.html'),
-    // Shared with MCP wait_for_job, so no two reads of a job return the same lines.
-    cursor: path.join(dir, 'present.cursor'),
+    cursor: path.join(dir, 'cursor'),
   };
 }
 
@@ -181,27 +180,26 @@ function isNoiseLine(line) {
 
 function collectStream(logFile, maxLines = 160) {
   const all = readLogLines(logFile);
-  const usefulAt = [];
-  const useful = all.filter((line, i) => !isNoiseLine(line) && usefulAt.push(i));
+  const useful = all.filter((line) => !isNoiseLine(line));
   const source = useful.length > 0 && useful.length < all.length ? useful : all;
   const lines = source.slice(-maxLines);
   return {
     lineCount: all.length,
     lines,
     useful,
-    usefulAt,
     commands: all.filter((l) => l.startsWith('$ ')).map((l) => l.slice(2)),
     lastLine: (all[all.length - 1] || '').trim(),
     phase: inferPhase(all),
   };
 }
 
-/** New lines past the cursor, which counts file lines; `at` places each of `useful` in the file. */
-function takeDelta(useful, cursorFile, at = useful.map((_, i) => i), total = useful.length) {
-  const cursor = Math.min(Math.max(0, (cursorFile && readIntFile(cursorFile)) || 0), total);
-  const fresh = useful.filter((_, i) => at[i] >= cursor);
-  // A read of nothing but noise covers no lines the reader was given.
-  return { delta: fresh.join('\n'), fromLine: fresh.length ? cursor : total, nextCursor: total };
+function takeDelta(useful, cursorFile) {
+  const cursor = cursorFile ? readIntFile(cursorFile) ?? 0 : 0;
+  const start = Math.min(Math.max(0, cursor), useful.length);
+  return {
+    delta: useful.slice(start).join('\n'),
+    nextCursor: useful.length,
+  };
 }
 
 function writeCursor(cursorFile, n) {
@@ -372,8 +370,10 @@ function snapshotJob(root, id) {
 
 function printWaitResult(snap) {
   const useful = Array.isArray(snap.stream?.useful) ? snap.stream.useful : [];
-  const cursorFile = snap.cursorFile || (snap.log && path.join(path.dirname(snap.log), 'present.cursor'));
-  const { delta, fromLine, nextCursor } = takeDelta(useful, cursorFile, snap.stream?.usefulAt, snap.stream?.lineCount);
+  const cursorFile =
+    snap.cursorFile ||
+    (snap.log ? path.join(path.dirname(snap.log), 'present.cursor') : null);
+  const { delta, nextCursor } = takeDelta(useful, cursorFile);
   writeCursor(cursorFile, nextCursor);
   const status = snap.ok
     ? 'ok'
@@ -395,7 +395,6 @@ function printWaitResult(snap) {
     log: snap.log,
     ui: snap.ui,
     delta,
-    ...(snap.log && fs.existsSync(snap.log) ? { fromLine, toLine: nextCursor } : {}),
     progress: snap.progress,
     hint: snap.stillRunning ? WAIT_STILL_RUNNING_HINT : undefined,
   };
@@ -592,6 +591,7 @@ function startJob(root, id, command, opts = {}) {
     p.meta,
     `${JSON.stringify({ id, command, cwd, startedAt: new Date().toISOString() }, null, 2)}\n`,
   );
+  writeCursor(p.cursor, 0);
   const snap = snapshotJob(root, id);
   writeJobUi(snap, { id, title: opts.title || id, out: p.ui });
   return {

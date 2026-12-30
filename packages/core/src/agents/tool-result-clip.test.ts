@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { TOOL_RESULT_STORE_MAX_CHARS } from './error-detail.js';
+import { clipToolResultForStore, TOOL_RESULT_STORE_MAX_CHARS } from './error-detail.js';
 import {
   clipAgentEventForEmit,
   clipMcpToolResult,
@@ -94,5 +94,45 @@ describe('spill directory', () => {
     });
     expect(out).toMatch(/\.context\/cli\//);
     writeFileSync(join(cwd, 'src', 'ok.txt'), 'ok');
+  });
+});
+
+/** A held job wait's `earlier` lines are for the agent. The log pane reads the stored copy. */
+describe('a job wait reply with `earlier`', () => {
+  const block = (prefix: string, n: number) =>
+    Array.from({ length: n }, (_, i) => `${prefix}${i} ${'x'.repeat(40)}`).join('\n');
+  const base = { stillRunning: true, ok: false, failed: false, status: 'running', id: 'demo', pid: 7 };
+  const small = { ...base, delta: 'c', progress: 'a\nb\nc\n' };
+  /** Full-size blocks and a long progress tail: the store trims it, and `earlier` alone is over half. */
+  const big = { ...base, delta: block('d', 80), progress: block('p', 30) };
+  const reply = (rec: object) => JSON.stringify({ ...rec, earlier: block('e', 80) });
+
+  it('is stored exactly as the reply without it', () => {
+    for (const rec of [small, big]) {
+      expect(clipToolResultForStore(reply(rec))).toBe(clipToolResultForStore(JSON.stringify(rec)));
+    }
+  });
+
+  it('reaches a Cursor agent whole, untouched when nothing is trimmed', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'sb-clip-earlier-'));
+    expect(spillAndClipToolResult(reply(small), { cwd })).toBe(reply(small));
+    const out = spillAndClipToolResult(reply(big), { cwd });
+    const [json] = out.split('\n\nFull output: ');
+    const sent = JSON.parse(json!) as { earlier: string; delta: string };
+    const stored = JSON.parse(clipToolResultForStore(JSON.stringify(big))!) as { delta: string };
+    expect(sent.earlier).toBe(block('e', 80));
+    expect(sent.delta).toBe(stored.delta);
+  });
+
+  it('is left out of the Cursor transcript event, after the spill note too', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'sb-clip-earlier-emit-'));
+    for (const rec of [small, big]) {
+      const content = spillAndClipToolResult(reply(rec), { cwd });
+      const event = clipAgentEventForEmit({ type: 'tool_result', content }, cwd) as { content: string };
+      const stored = clipToolResultForStore(event.content)!;
+      expect(stored).not.toContain('"earlier"');
+      const kept = clipToolResultForStore(JSON.stringify(rec))!;
+      expect(stored.split('\n\nFull output: ')[0]).toBe(kept);
+    }
   });
 });

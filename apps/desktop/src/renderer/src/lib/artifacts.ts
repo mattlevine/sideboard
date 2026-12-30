@@ -10,9 +10,6 @@ import {
   type ArtifactLogStatus,
 } from './artifact-record';
 import { extractJobLogArtifact, lastCompletedJobPayload } from './artifact-jobs';
-import { logChunkText, mergeLogChunks, type LogChunk } from './artifact-log';
-
-export { joinLogChunks, type LogChunk } from './artifact-log';
 
 export type { ArtifactLogStatus };
 export { inferJobLogStatus, parseLogStatus, unwrapToolResultPayload };
@@ -37,8 +34,6 @@ export interface ChatArtifact {
   presentedBy?: string;
   /** Fences: the turn and fence index, stable while the fence streams in and after it is stored. */
   anchor?: string;
-  /** Tool log artifacts: `content`, in the pieces it was built from. */
-  chunks?: LogChunk[];
 }
 
 const FENCE_RE = /```([a-zA-Z0-9_+-]*)[^\n]*\n([\s\S]*?)(?:```|$)/g;
@@ -140,8 +135,14 @@ export function settleLogStatusAfterStream(
   return { ...artifact, status: 'ok' };
 }
 
-function logChunks(art: ChatArtifact): LogChunk[] {
-  return art.chunks ?? (art.content ? [{ text: art.content }] : []);
+export function joinLogChunks(prev: string, next: string): string {
+  if (!next) return prev;
+  if (!prev) return next;
+  const trimmed = next.replace(/^\n+/, '');
+  if (!trimmed) return prev;
+  if (prev.endsWith(trimmed) || prev.endsWith(next)) return prev;
+  const head = prev.endsWith('\n') ? prev : `${prev}\n`;
+  return `${head}${trimmed}`;
 }
 
 /** Same-id log tools: append (default) or replace. Other kinds pass through. */
@@ -177,7 +178,7 @@ export function mergeAppendableArtifact(prev: ChatArtifact, next: ChatArtifact):
   if (prev.kind !== 'log' || next.kind !== 'log' || prev.id !== next.id) return next;
   if (next.mode === 'replace') return next;
   const title = mergeLogTitle(prev, next);
-  if (!next.content && !next.chunks?.length) {
+  if (!next.content) {
     return {
       ...prev,
       title,
@@ -185,14 +186,20 @@ export function mergeAppendableArtifact(prev: ChatArtifact, next: ChatArtifact):
       phase: next.phase ?? prev.phase,
     };
   }
-  const chunks = mergeLogChunks(logChunks(prev), logChunks(next));
+  if (next.content === prev.content || next.content.startsWith(prev.content)) {
+    return {
+      ...prev,
+      ...next,
+      title,
+      content: next.content,
+    };
+  }
   return {
     ...prev,
     title,
     status: next.status ?? prev.status,
     phase: next.phase ?? prev.phase,
-    chunks,
-    content: logChunkText(chunks),
+    content: joinLogChunks(prev.content, next.content),
   };
 }
 
@@ -347,7 +354,7 @@ export function flattenToolInput(
 }
 
 export function toolShortName(name: string, input?: Record<string, unknown>): string {
-  const fromName = name.replace(/^mcp__[^_]+(?:_[^_]+)*?__/, '').replace(/^mcp__/, '');
+  const fromName = name.replace(/^mcp__[^_]+__/, '').replace(/^mcp__/, '');
   if (fromName && fromName !== 'mcp' && fromName !== 'tool') return fromName;
   if (typeof input?.toolName === 'string' && input.toolName.trim()) return input.toolName.trim();
   return fromName;
@@ -493,7 +500,6 @@ export function extractToolArtifacts(
         phase: str(record.phase) ?? str(input?.phase),
         mode,
         presentedBy: part.id,
-        ...(kind === 'log' && content ? { chunks: [{ call: part.id, text: content }] } : {}),
       });
     }
   }
