@@ -78,6 +78,16 @@ every `runtime.progress` slice also bumps that guard via
 so the log pane updates during the hold. MCP `wait_for_job` / `wait_for_turn`
 stay 45s for unmigrated harnesses.
 
+A model often puts several `wait_for_job` calls for one job in one reply.
+Claude runs tools one at a time unless they are read-only, so the Claude SDK
+`wait_for_job` sets `readOnlyHint` (MCP `wait_for_job` and `wait_for_turn`
+already do): the batch runs at once. The executors hold for the first call and
+answer each other call on that running job right away, reading no log lines, so
+the turn is held once. Those replies carry `duplicate: true`: they are not a
+reading of the job, so a reader picking its status (the log pane) skips them.
+A harness that sends a batch one call at a time still
+holds once per call.
+
 Follow-up: the Lead's settings tools (`get_settings`, `set_setting`,
 `get_setup_guide`; [safety.md](safety.md) "Settings the Lead changes") are
 orchestration MCP only. They move here once a call carries a verified

@@ -51,7 +51,7 @@ export function lastCompletedJobPayload(
     if (!part || part.type !== 'tool') continue;
     if (part.status === 'running') continue;
     const payload = jobPayloadFromResult(part.result);
-    if (payload) return payload;
+    if (payload && payload.duplicate !== true) return payload;
   }
   return undefined;
 }
@@ -118,6 +118,9 @@ export function extractJobLogArtifact(
   if (!waitStop && !fromShell) return undefined;
 
   const payload = jobPayloadFromResult(result);
+  // A batched repeat answered while another call held: not a reading of the job.
+  // Its "running" would override the holding call, which comes before it.
+  if (payload?.duplicate === true) return undefined;
   const id =
     str(payload?.id) ??
     str(payload?.artifact_id) ??

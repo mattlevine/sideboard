@@ -63,6 +63,11 @@ export type WaitForJobResult = {
   hint?: string;
   stopped?: boolean;
   stopReason?: string;
+  /**
+   * A batched repeat answered while another call held. Not a reading of the
+   * job: a reader picking the job's status must skip it.
+   */
+  duplicate?: boolean;
 };
 
 export type StopJobResult = WaitForJobResult & {
@@ -128,6 +133,17 @@ export function listRunningDetachedJobs(worktreePath: string): string[] {
     if (jobTreeAlive(pid)) running.push(id);
   }
   return running.sort();
+}
+
+/** Whether this one job is alive. Reads no other job; false when it cannot be read. */
+export function isDetachedJobRunning(worktreePath: string, id: string): boolean {
+  const root = worktreePath.trim();
+  if (!root || !JOB_ID_RE.test(id)) return false;
+  try {
+    return jobTreeAlive(readIntFile(join(resolveJobDir(root, id), 'pid')));
+  } catch {
+    return false;
+  }
 }
 
 /** Host-queued keep-alive — not something the human typed. */

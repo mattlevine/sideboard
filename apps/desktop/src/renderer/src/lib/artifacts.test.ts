@@ -738,3 +738,40 @@ describe('extractArtifacts / latestArtifact', () => {
   });
 });
 
+describe('duplicate wait_for_job replies', () => {
+  const part = (id: string, name: string, result: Record<string, unknown>, input: Record<string, unknown> = { id: 'pack' }): MessagePart => ({
+    type: 'tool',
+    id,
+    name,
+    status: 'done',
+    input,
+    result: JSON.stringify({ id: 'pack', ...result }),
+  });
+  const start = part('start', 'Bash', { started: true }, { command: 'node detached-job.cjs start pack -- pnpm test' });
+  // What the executor answers each repeat in a batch; stored after the holding call.
+  const repeat = (id: string, name: string) =>
+    part(id, name, { stillRunning: true, ok: false, failed: false, status: 'running', duplicate: true, delta: '', progress: 'Another wait_for_job call is already waiting on this job.' });
+
+  // MCP waits build the pane themselves; Claude's `sideboard_rpc` ones only settle it.
+  it.each(['mcp__sideboard__wait_for_job', 'mcp__sideboard_rpc__wait_for_job'])(
+    'keeps a failure from the holding %s',
+    (name) => {
+      const parts = [
+        start,
+        part('held', name, { stillRunning: false, ok: false, failed: true, status: 'failed', delta: 'boom' }),
+        repeat('dup-1', name),
+        repeat('dup-2', name),
+      ];
+      const arts = extractArtifacts('', parts);
+      expect(arts).toHaveLength(1);
+      expect(arts[0]!.status).toBe('failed');
+    },
+  );
+
+  it('leaves the pane running while the holding call has not returned', () => {
+    const held: MessagePart = { type: 'tool', id: 'held', name: 'wait_for_job', status: 'running', input: { id: 'pack' } };
+    const arts = extractArtifacts('', [held, repeat('dup-1', 'wait_for_job')]);
+    expect(arts).toHaveLength(1);
+    expect(arts[0]).toMatchObject({ status: 'running', content: '' });
+  });
+});

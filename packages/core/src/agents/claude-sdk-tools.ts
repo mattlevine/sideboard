@@ -19,6 +19,7 @@ type ToolFn = (
     args: Record<string, unknown>,
     extra: unknown,
   ) => Promise<{ content: Array<{ type: 'text'; text: string }> }>,
+  extras?: { annotations?: { readOnlyHint?: boolean } },
 ) => unknown;
 
 type CreateSdkMcpServerFn = (opts: {
@@ -64,6 +65,9 @@ export function createClaudePilotSdkServer(
         PILOT_TOOL_DESCRIPTIONS.wait_for_job,
         { id: z.string() },
         async (args) => textResult(await exec.wait_for_job(args as Record<string, unknown>)),
+        // Without this Claude runs a batch of calls one at a time, one hold each.
+        // At once, the executor holds for the first and answers the rest.
+        { annotations: { readOnlyHint: true } },
       ),
       tool(
         'stop_job',
