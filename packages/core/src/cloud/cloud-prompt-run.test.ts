@@ -53,6 +53,14 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     const secret = (project: string, name: string, confirmed: boolean) => ({ id: `env:${project || 'all'}:${name}`, project, name, kind: 'env' as const, version: 1, value: `made-up-${name}`, cloudOnly: confirmed, cloudOnlyConfirmed: confirmed });
     await pushSecrets(mac, [secret('/a', 'WIDGET_TOKEN', true), secret('/a', 'UNCONFIRMED_TOKEN', false), secret('/b', 'OTHER_PROJECT_TOKEN', true), secret('', 'SHARED_TOKEN', true), secret('/a', 'VERCEL_TOKEN', true), secret('', 'SUPABASE_ACCESS_TOKEN', true)]);
     ws = await startWorkspaces(stack);
+    // How each turn ended, as the workspace sends it: what the host then journals of it is the host's business.
+    const ends = new Map<string, Record<string, unknown>>();
+    const intake = ws.workspaces as unknown as { journalEvents(conn: unknown, events: { kind: string; body: Record<string, unknown> }[]): void };
+    const journalEvents = intake.journalEvents.bind(intake);
+    intake.journalEvents = (conn, events) => {
+      for (const e of events) if (e.kind === 'turn' && e.body.state !== 'running') ends.set(String(e.body.turnId), e.body);
+      journalEvents(conn, events);
+    };
     const agents = spawners();
     const m = await ws.machine({
       project: '/a',
@@ -90,10 +98,10 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
       await until(() => agents.turns.length === n, 30_000, `turn ${n}`);
       return agents.turns[n - 1]!;
     };
-    const events = () => stack!.host.journal.all().filter((e) => e.kind === 'turn' && e.body.workspace === m.workspaceId && e.body.state !== 'running');
+    const events = () => [...ends.values()];
     const ended = async (n: number) => {
       await until(() => events().length === n, 30_000, `end ${n}`);
-      return events()[n - 1]!.body;
+      return events()[n - 1]!;
     };
     const released = () => stack!.host.store.audit().filter((e) => e.event === 'launch-released').map((e) => (e.data.names as string[]).filter((name) => name.endsWith('TOKEN')));
     return { mac, m, checkout, origin, agents, fire, turn, ended, events, released, connect };
