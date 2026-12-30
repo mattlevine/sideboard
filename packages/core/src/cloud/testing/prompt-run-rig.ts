@@ -7,7 +7,8 @@
 import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import { PROMPT_AUTOMATIONS_FEATURE } from '../automation/prompt-types.js';
 import { automationReplyType } from '../automation/wire.js';
-import { signPromptSpec } from '../automation/prompt-spec.js';
+import { signSet } from '../automation/grant.js';
+import { promptVersionOf, signPromptSpec } from '../automation/prompt-spec.js';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import { resumeSession } from '../client/client-flows.js';
 import type { WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
@@ -24,6 +25,7 @@ import { STACK_PROTOCOL, WORKSPACE_PATHS, type HostToWorkspace, type WorkspaceBo
 import { startCloudStack, until } from './cloud-stack.js';
 import { approveAsOwner } from './flows.js';
 import { startPool } from './pool-stack.js';
+import { USES_NOTHING } from './run-uses-fixture.js';
 
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
@@ -242,6 +244,8 @@ export async function promptRig(opts: RigOptions = {}) {
   };
 
   const spec = (over: Partial<PromptAutomationSpec> = {}): PromptAutomationSpec => ({
+    v: 2,
+    uses: USES_NOTHING,
     id: 'morning-notes',
     name: 'Morning notes',
     when: { kind: 'every', every: '2h' },
@@ -268,9 +272,16 @@ export async function promptRig(opts: RigOptions = {}) {
   };
   let signedAt = 0;
   const approval = (made: PromptAutomationSpec) => signPromptSpec(mac.device, { spec: made, host: stack.host.identity.publicKey, at: (signedAt = Math.max(signedAt + 1, now())) });
+  /** The command that switches one on, for a spec that reads no files. */
+  const putCommand = (made: PromptAutomationSpec, paused = false) => {
+    const host = stack.host.identity.publicKey;
+    const signed = approval(made);
+    const set = signSet(mac.device, { id: made.id, version: promptVersionOf(made, []), host, at: signed.at });
+    return { cmd: 'prompt-put', approval: signed, set, files: [], keys: {}, paused };
+  };
   /** Switched on and sent; the claims have it from the next tick. */
   const put = async (made: PromptAutomationSpec = spec(), paused = false) => {
-    const reply = await send({ cmd: 'prompt-put', approval: approval(made), paused });
+    const reply = await send(putCommand(made, paused));
     tick();
     return reply;
   };
@@ -298,6 +309,7 @@ export async function promptRig(opts: RigOptions = {}) {
     spec,
     send,
     approval,
+    putCommand,
     put,
     rows,
     runsOf,

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { hasNoCheckout, type WorkspaceKind } from '../workspace/wire.js';
+import { hasNoRepo, type WorkspaceKind } from '../workspace/wire.js';
 import { acceptEnvFiles } from '../env-files/accept.js';
 import type { EnvDelivery, LeftOut } from '../env-files/wire.js';
 import { gitIdentity } from '../git-identity.js';
@@ -139,7 +139,7 @@ export class HostMirror {
 
   /** For the clone alone (clone-checkout.ts), not for setup run again. In no audit line. */
   launchIdentity(row: { project: string; repo: string; kind?: WorkspaceKind }, req: { harness: string; clone?: unknown }): { gitIdentity?: GitIdentity } {
-    return req.harness === 'setup' && req.clone === true && !hasNoCheckout(row.kind) ? { gitIdentity: this.identityFor(row) } : {};
+    return req.harness === 'setup' && req.clone === true && !hasNoRepo(row) ? { gitIdentity: this.identityFor(row) } : {};
   }
 
   /** Delete every chat, workspace and project not named: its files, and its row in the list held. */

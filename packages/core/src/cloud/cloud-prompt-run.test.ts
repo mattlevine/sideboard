@@ -68,7 +68,7 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
       spawner: agents.spawner,
       ...(kind === 'none' ? {} : { kind }),
       ...(repo ? { repo: 'owner/repo', clone: true } : {}),
-      ...(opts.automation === false ? {} : { promptAutomation: { id: 'p1', macPath: kind === 'automation' ? MAC_PATH : null } }),
+      ...(opts.automation === false ? {} : { promptAutomation: { id: 'p1', macPath: kind === 'automation' ? MAC_PATH : null, sealed: false } }),
     });
     const checkout = join(m.dir, 'checkout');
     const origin = join(m.dir, 'origin.git');
@@ -88,7 +88,7 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     await connect();
 
     const fire = async (over: Partial<PromptRunPayload> = {}, sent: { opId?: string; createdAt?: number } = {}) => {
-      const payload: PromptRunPayload = { run: 'r1', chatId: 'run-1', title: 'Morning notes', text: RUN_TEXT, attachments: [], model: null, effort: null, fast: null, planMode: false, reset: true, ...over };
+      const payload: PromptRunPayload = { run: 'r1', chatId: 'run-1', title: 'Morning notes', text: RUN_TEXT, attachments: [], bundle: null, model: null, effort: null, fast: null, planMode: false, reset: true, ...over };
       const opId = sent.opId ?? newOpId();
       const target = `workspace:${m.workspaceId}`;
       const fp = opFingerprint({ kind: PROMPT_RUN_OP, target, principal: PROMPT_RUN_PRINCIPAL, payload });
@@ -299,6 +299,12 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(existsSync(join(t.checkout, '.git'))).toBe(false);
     stand.finish();
     expect((await t.ended(1)).promptRun).toEqual({ run: 'r1' });
+  });
+
+  it('takes no run that names files, which nothing lays out yet', async () => {
+    const t = await setup();
+    expect(await t.fire({ bundle: 'b'.repeat(43) })).toMatchObject({ state: 'refused', outcome: { reason: expect.stringContaining('cannot take a run’s files') } });
+    expect(t.agents.turns).toHaveLength(0);
   });
 
   it('never resets a workspace of the person’s own, and offers the tool there only on a run’s turn', async () => {

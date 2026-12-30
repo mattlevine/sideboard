@@ -97,7 +97,7 @@ describe('a host restart during a prompt run', () => {
   it('stops one whose approval changed, and sends nothing under the new one', async () => {
     const { r } = await sent();
     await r.restart();
-    await r.send({ cmd: 'prompt-put', approval: r.approval(r.spec({ prompt: 'Something else, made up.' })), paused: false });
+    await r.send(r.putCommand(r.spec({ prompt: 'Something else, made up.' })));
     r.tick();
     await recorded(r);
     expect(r.runsOf()[0]).toMatchObject({ ok: false, error: 'its approval changed' });

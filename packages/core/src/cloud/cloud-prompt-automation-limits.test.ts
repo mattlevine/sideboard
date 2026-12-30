@@ -18,7 +18,7 @@ afterEach(async () => {
   await closeEnv();
 });
 
-const promptAutomation = { id: 'morning-notes', macPath: null };
+const promptAutomation = { id: 'morning-notes', macPath: null, sealed: false };
 
 describe('a prompt automation’s workspace', () => {
   it('pushes a branch and opens a pull request, but neither merges nor comments', async () => {

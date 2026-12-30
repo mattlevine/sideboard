@@ -1,6 +1,8 @@
 /** F17: the shared contract of prompt automations in the cloud (docs/system/cloud-automations-prompts.md). */
 import { describe, expect, it, vi } from 'vitest';
+import { GLOBAL_WORKSPACE_ID } from '../../store/orchestrator-thread.js';
 import { cloudRunsRecord, putCloudRunsRecord } from '../../store/schedule-cloud.js';
+import type { ScheduleWhen } from '../../store/schedule-when.js';
 import { canonicalJson, utf8 } from '../encoding.js';
 import { generateSigningKeyPair, LINE_PREFIX, signLine } from '../keys.js';
 import { HostAutomationLead, type AutomationOutcome } from '../host/host-automation-lead.js';
@@ -9,12 +11,13 @@ import { takeoverLimits, type WorkspaceRow } from '../host/machine-registry.js';
 import { createAsked, MachineKinds } from '../host/orchestration.js';
 import type { WorkspacePoolManager } from '../host/host-pool.js';
 import type { VaultItem } from '../host/host-store.js';
-import { hasNoCheckout } from '../workspace/wire.js';
+import { USES_NOTHING } from '../testing/run-uses-fixture.js';
+import { hasNoCheckout, hasNoRepo } from '../workspace/wire.js';
 import { PROMPT_RUN_OP, PROMPT_RUN_PRINCIPAL, promptRunEndOf, type PromptRunPayload } from '../workspace/prompt-run-wire.js';
 import { isCloudSwitchOn } from './cloud-switch.js';
-import { signGrant } from './grant.js';
-import { claimedPrompt, isPromptCommand, parsePromptCommand, parsePromptSpec, promptContentBytes, signPromptSpec, verifyPromptSpec } from './prompt-spec.js';
-import { PROMPT_CONTENT_BYTES_MAX, PROMPT_RUN_LIMIT_MS, type PromptAutomationSpec } from './prompt-types.js';
+import { signGrant, signSet } from './grant.js';
+import { claimedPrompt, isPromptCommand, parsePromptCommand, parsePromptSpec, promptContentBytes, promptRunLimitMs, promptVersionOf, signPromptSpec, verifyPromptSpec } from './prompt-spec.js';
+import { PROMPT_CONTENT_BYTES_MAX, PROMPT_RUN_LIMIT_MS, PROMPT_SHORT_RUN_LIMIT_MS, type PromptAutomationSpec } from './prompt-types.js';
 import type { AutomationGrant } from './types.js';
 
 const MIN = 60_000;
@@ -22,6 +25,8 @@ const MIN = 60_000;
 const T0 = Date.UTC(2027, 0, 4, 12, 0, 0);
 
 const spec: PromptAutomationSpec = {
+  v: 2,
+  uses: USES_NOTHING,
   id: 'morning-notes',
   name: 'Morning notes',
   when: { kind: 'weekly', days: [1], time: '09:00', tz: 'Europe/Paris' },
@@ -42,14 +47,17 @@ const spec: PromptAutomationSpec = {
 describe('a prompt automation’s spec', () => {
   it('is taken whole, with or without a project', () => {
     expect(parsePromptSpec(spec)).toEqual(spec);
-    const global: PromptAutomationSpec = { ...spec, project: null, agent: 'claude', chatId: 'chat-1' };
+    // With no project the run still has a shell, so any agent the cloud knows may run it.
+    const global: PromptAutomationSpec = { ...spec, project: null, chatId: 'chat-1' };
     expect(parsePromptSpec(global)).toEqual(global);
   });
 
   it.each([
     ['an extra field', { safeToRunTwice: true }],
     ['no prompt', { prompt: '' }],
-    ['no project and an agent whose shell cannot be taken away', { project: null }],
+    ['the version before it', { v: 1 }],
+    ['a project’s keys without the project', { project: null, uses: { ...USES_NOTHING, network: { mode: 'sealed', hosts: [] }, projectKeys: ['WIDGET_TOKEN'] } }],
+    ['nothing said of what it uses', { uses: undefined }],
     ['a project path outside the home folder', { project: { ...spec.project!, path: '/etc/widgets' } }],
     ['a repository that is not one', { project: { ...spec.project!, repo: 'widgets' } }],
     ['an effort by another name', { effort: 'normal' }],
@@ -91,14 +99,28 @@ describe('a prompt automation’s spec', () => {
     const room = PROMPT_CONTENT_BYTES_MAX - promptContentBytes(spec.prompt, [{ id: 'a', name: 'n', kind: 'file', content: '' }]);
     const full: PromptAutomationSpec = { ...spec, attachments: [{ id: 'a', name: 'n', kind: 'file', content: '\n'.repeat(Math.floor(room / 2)) }] };
     expect(parsePromptSpec(full)).toEqual(full);
-    const payload: PromptRunPayload = { run: 'cloud-000000000000000000000000', chatId: 'c'.repeat(64), title: '€'.repeat(200), text: `[Scheduled: ${'€'.repeat(200)}]\n${full.prompt}`, attachments: full.attachments, model: null, effort: 'high', fast: null, planMode: false, reset: true };
+    const payload: PromptRunPayload = { run: 'cloud-000000000000000000000000', chatId: 'c'.repeat(64), title: '€'.repeat(200), text: `[Scheduled: ${'€'.repeat(200)}]\n${full.prompt}`, attachments: full.attachments, model: null, effort: 'high', fast: null, planMode: false, reset: true, bundle: 'b'.repeat(43) };
     const frame = JSON.stringify({ type: 'op', op: { opId: 'o'.repeat(128), kind: PROMPT_RUN_OP, target: `workspace:ws_${'w'.repeat(40)}`, principal: PROMPT_RUN_PRINCIPAL, payload, fp: 'f'.repeat(64), createdAt: T0 } });
     expect(Buffer.byteLength(frame)).toBeLessThan(1024 * 1024);
   });
 
   it('crosses as its own commands', () => {
-    const approval = signPromptSpec(generateSigningKeyPair(), { spec, host: 'host-1', at: T0 });
-    expect(parsePromptCommand({ cmd: 'prompt-put', approval, paused: false })).toEqual({ cmd: 'prompt-put', approval, paused: false });
+    const device = generateSigningKeyPair();
+    const approval = signPromptSpec(device, { spec, host: 'host-1', at: T0 });
+    const set = signSet(device, { id: spec.id, version: promptVersionOf(spec, []), host: 'host-1', at: T0 });
+    const put = { cmd: 'prompt-put', approval, set, files: [], keys: { VERCEL_TOKEN: 'made-up' }, paused: false };
+    expect(parsePromptCommand(put)).toEqual(put);
+    expect(parsePromptCommand({ ...put, keys: { WIDGET_TOKEN: 'made-up' } })).toBeNull();
+    expect(parsePromptCommand({ cmd: 'prompt-put', approval, paused: false })).toBeNull();
+    for (const command of [
+      { cmd: 'prompt-version', id: spec.id, set, files: [] },
+      { cmd: 'prompt-keys', id: spec.id, keys: {} },
+      { cmd: 'prompt-seen', id: spec.id, version: set.version },
+      { cmd: 'prompt-state', id: spec.id, files: [], ago: 1000 },
+      { cmd: 'prompt-took', id: spec.id, seq: 2 },
+    ]) {
+      expect(parsePromptCommand(command)).toEqual(command);
+    }
     expect(parsePromptCommand({ cmd: 'prompt-pause', id: spec.id, paused: true })).not.toBeNull();
     expect(parsePromptCommand({ cmd: 'prompt-remove', id: spec.id, at: T0 })).not.toBeNull();
     expect(parsePromptCommand({ cmd: 'prompt-remove', id: '../x', at: T0 })).toBeNull();
@@ -157,6 +179,23 @@ describe('the claim both kinds share', () => {
   });
 });
 
+describe('how long a run keeps its claim', () => {
+  it.each<[string, ScheduleWhen, boolean]>([
+    ['every 5 minutes', { kind: 'every', every: '5m' }, true],
+    ['every 59 minutes', { kind: 'every', every: '59m' }, true],
+    ['every hour', { kind: 'every', every: '1h' }, false],
+    ['a cron every 10 minutes of one hour', { kind: 'cron', expr: '*/10 9 * * *', tz: 'Europe/Paris' }, true],
+    ['a cron twice in half an hour, once a week', { kind: 'cron', expr: '0,30 9 * * 1' }, true],
+    ['an hourly cron', { kind: 'cron', expr: '0 * * * *' }, false],
+    ['a daily cron', { kind: 'cron', expr: '0 9 * * *' }, false],
+    ['a weekly time', { kind: 'weekly', days: [1], time: '09:00' }, false],
+    ['one time', { kind: 'once', at: '2027-01-04T09:00:00.000Z' }, false],
+    ['an assigned ticket', { kind: 'ticket-assigned' }, false],
+  ])('%s', (_what, when, short) => {
+    expect(promptRunLimitMs(when)).toBe(short ? PROMPT_SHORT_RUN_LIMIT_MS : PROMPT_RUN_LIMIT_MS);
+  });
+});
+
 describe('the automation workspace kind', () => {
   const row = (over: Partial<WorkspaceRow>) => ({ project: 'proj_1', repo: 'example/widgets', ...over }) as WorkspaceRow;
   const key = { id: 'k1', version: 1, project: 'proj_1', kind: 'env', name: 'WIDGET_TOKEN', value: 'made-up', cloudOnly: true, cloudOnlyConfirmed: true } as unknown as VaultItem;
@@ -169,6 +208,15 @@ describe('the automation workspace kind', () => {
     expect(env('orchestration')).toEqual({});
   });
 
+  it('gets no project’s keys, nor the shared ones, without a project', () => {
+    expect(hasNoRepo({ kind: 'automation', repo: '' })).toBe(true);
+    expect(hasNoRepo({ kind: 'automation', repo: 'example/widgets' })).toBe(false);
+    // A repository's workspace never lacks one, and a row made before this has none written.
+    expect(hasNoRepo({ repo: '' })).toBe(false);
+    const global = { ...key, project: '' } as VaultItem;
+    expect(releasableItems([global], row({ kind: 'automation', repo: '', project: GLOBAL_WORKSPACE_ID }), null, new Set(), true).env).toEqual({});
+  });
+
   it('starts only on an image that says it knows it, and then runs setup', () => {
     const kinds = new MachineKinds();
     kinds.hello('old', ['orchestration']);
@@ -179,8 +227,8 @@ describe('the automation workspace kind', () => {
   });
 
   it('is held to the takeover limits wherever a prompt automation runs', () => {
-    expect(takeoverLimits(row({ promptAutomation: { id: 'p1', macPath: null } }))).toBe(true);
-    expect(takeoverLimits(row({ kind: 'orchestration', promptAutomation: { id: 'p1', macPath: null } }))).toBe(true);
+    expect(takeoverLimits(row({ promptAutomation: { id: 'p1', macPath: null, sealed: false } }))).toBe(true);
+    expect(takeoverLimits(row({ kind: 'orchestration', promptAutomation: { id: 'p1', macPath: null, sealed: false } }))).toBe(true);
     expect(takeoverLimits(row({}))).toBe(false);
   });
 
@@ -188,7 +236,7 @@ describe('the automation workspace kind', () => {
     const create = vi.fn(async () => ({ state: 'applied' as const, outcome: {} }));
     const pool = { create, host: { state: { owner: 'mac' } } } as unknown as WorkspacePoolManager;
     const asked = { project: 'proj_1', repo: 'example/widgets', branch: 'main', title: 't', harness: 'claude' as const };
-    await createAsked(pool, 'op-1', { ...asked, promptAutomation: { id: 'p1', macPath: null } });
+    await createAsked(pool, 'op-1', { ...asked, promptAutomation: { id: 'p1', macPath: null, sealed: false } });
     expect(create).toHaveBeenCalledWith('op-1', asked);
     expect((await createAsked(pool, 'op-2', { ...asked, kind: 'automation' })).state).toBe('refused');
   });

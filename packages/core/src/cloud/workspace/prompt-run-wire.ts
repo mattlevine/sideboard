@@ -24,6 +24,8 @@ export type PromptRunPayload = {
   /** With its `[Scheduled: name]` line. */
   text: string;
   attachments: PromptAttachment[];
+  /** `runDigest` of the bundle sent for this run (run-folder-wire.ts); null: none was. */
+  bundle: string | null;
   model: string | null;
   effort: ThinkingEffort | null;
   fast: boolean | null;

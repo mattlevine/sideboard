@@ -9,6 +9,7 @@ import { setCloudRunsHost } from '../../store/schedule-cloud.js';
 import { promptCloudPath, putPromptCloudRecord, readPromptCloudRecords } from '../../store/schedule-prompt-cloud.js';
 import { createSchedule, deleteSchedule, updateSchedule } from '../../store/schedules.js';
 import type { CloudClient } from '../client/cloud-client.js';
+import { USES_NOTHING } from '../testing/run-uses-fixture.js';
 import { updateMacCloudState } from '../mac-state.js';
 import { macCloudRuns } from './mac-automations.js';
 import { macAutomationsPath } from './mac-ledger.js';
@@ -30,6 +31,8 @@ const newSchedule = (): string => {
 };
 
 const specFor = (id: string): PromptAutomationSpec => ({
+  v: 2,
+  uses: USES_NOTHING,
   id,
   name: 'Morning notes',
   when: { kind: 'every', every: '2h' },
@@ -57,6 +60,9 @@ const rowFor = (spec: PromptAutomationSpec, over: Partial<HostPromptRow> = {}): 
   paused: false,
   ready: true,
   missing: [],
+  setAt: 0,
+  version: null,
+  macVersion: null,
   ...over,
 });
 

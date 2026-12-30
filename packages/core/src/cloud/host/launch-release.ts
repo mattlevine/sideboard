@@ -1,3 +1,4 @@
+import { GLOBAL_WORKSPACE_ID } from '../../store/orchestrator-thread.js';
 import { CLOUD_KEY_FOR } from '../automation/grant.js';
 import { isWithheldFromCloud } from '../github/credentials.js';
 import { CLAUDE_TOKEN_ENV, CODEX_AUTH_ENV, isSignInService, SIGN_IN_ENV } from '../sign-in.js';
@@ -33,8 +34,8 @@ export function slotOwnerOf(row: WorkspaceRow, req: LaunchEnvRequest): { owner: 
  * under its name: a key of that name from anywhere else reaches no launch.
  */
 export function releasableItems(items: VaultItem[], row: WorkspaceRow, owner: string | null, revoked: ReadonlySet<string>, preview: boolean, asked?: string): { env: Record<string, string>; withheld: string[] } {
-  // An orchestration chat gets its sign-in and nothing else: no project's keys, and not the shared ones (§26.6).
-  const own = hasNoCheckout(row.kind) ? [] : items.filter((i) => i.project === row.project || i.project === '');
+  // An orchestration chat (§26.6), and a prompt automation with no project, get the sign-in and nothing else: no project's keys, and not the shared ones.
+  const own = hasNoCheckout(row.kind) || row.project === GLOBAL_WORKSPACE_ID ? [] : items.filter((i) => i.project === row.project || i.project === '');
   const candidates = own.filter((i) => (i.kind === 'env' || i.kind === 'cli' || (i.kind === 'harness' && i.harness !== undefined && i.harness === owner)) && !revoked.has(`${i.id}@${i.version}`));
   const confirmedOnly = preview || Boolean(row.promptAutomation);
   const proxied: string[] = row.promptAutomation ? Object.values(CLOUD_KEY_FOR) : [];

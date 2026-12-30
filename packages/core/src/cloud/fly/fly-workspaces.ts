@@ -106,4 +106,6 @@ export const LABELS = {
   kind: 'sideboard-kind',
   /** The id of the prompt automation that runs there: a recovered host keeps its limits. */
   promptAutomation: 'sideboard-prompt-automation',
+  /** Only on an `open` run's machine: one without it is taken for sealed. */
+  openRun: 'sideboard-open-run',
 } as const;
