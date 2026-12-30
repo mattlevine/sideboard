@@ -6,6 +6,7 @@ import { AssistantsSettings } from './AssistantsSettings';
 import { CursorMark, EntireMark, GitHubMark } from './GitHostMarks';
 import { PairingQr } from './PairingQr';
 import { errorText } from '../lib/ipc-error';
+import { SiteLink } from './SiteLink';
 
 const TESTFLIGHT_URL = 'https://testflight.apple.com/join/6z5pHbqc';
 
@@ -245,10 +246,8 @@ export function RemoteSettings({
       <div className="settings-section settings-section-card">
         <div className="settings-section-title">Relay</div>
         <p className="settings-hint">
-          Leave this blank to use Sideboard’s relay for the phone. Slack sign-in and Listen stay
-          on Sideboard’s Slack relay. To run your own phone relay, deploy the relay service (not
-          the website) and paste the same address here and in the phone app. Push messages are
-          not supported on a custom relay. Saving a different relay signs this Mac out.
+          Leave blank to use Sideboard’s relay. Your own relay gets no push messages, and saving a different one signs
+          this Mac out. <SiteLink page="relay">Run your own relay</SiteLink>
         </p>
         <div className="settings-key-row" style={{ marginTop: 12 }}>
           <input

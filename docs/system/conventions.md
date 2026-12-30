@@ -35,6 +35,7 @@ A change to a screen a person sees is judged for visual design as well as behavi
 
 Desktop chrome rules (`apps/desktop/src/renderer/src/styles/global.css`):
 
+- **Text in the app is a few short lines** (2026-12-30): a card, sheet, settings pane, setup step or tooltip says what a person needs to decide or act, and the rest goes on a `site/` page behind a link (`components/SiteLink.tsx`). Past about 200 characters in one block, or three or four short lines on a card, it is too long. Text that asks for consent still says in plain words what leaves the Mac, including that secrets in env files and chats go with it, who can read it, and how to stop it; a link never replaces that. A link goes to a page the site already serves (a new section on it is fine), so it cannot 404 before the deploy; a new page is deployed before a release links to it. `SiteLink.test.ts` checks every link against `site/`.
 - Type, corner radius, and weight come from the `:root` tokens: `--text-2xs`…`--text-xl` (10 / 11 / 12 / 13 / 15 / 18px), `--radius-xs`…`--radius-pill`, and weights 400 / 500 / 600. Do not add a new px size or radius. Chat text keeps `--font-size-chat`.
 - Colors come from the tokens in `styles/theme.css`, the one file that defines colors (see "Colors and themes" below).
 - Idle is the default, so it draws nothing: no ring in the sidebar status slot, no dot or "idle" word on a Board chat row. Marks are for running, blocked, error, uncommitted changes, and unread (a solid accent dot).

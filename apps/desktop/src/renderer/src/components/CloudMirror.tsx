@@ -1,25 +1,29 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CloudMirrorView } from '@sideboard-ai/core';
 import { useCloudStatus } from '../lib/cloud-status';
+import { SiteLink } from './SiteLink';
 import '../styles/cloud-assistants.css';
 
-/** What goes up, said before anything does (docs/system/self-hosted-cloud.md §25.7, T14). */
+/** Why someone would copy, in one line. */
+export const MIRROR_PURPOSE = 'Copy your chats to your cloud, so your phone can read them and work goes on while this Mac sleeps.';
+
+/**
+ * What leaves the Mac, said before anything does (docs/system/self-hosted-cloud.md §25.7, T14).
+ * Short on purpose: the full list is on the website (SITE_DOCS.cloudCopy). Keep what goes,
+ * the secrets and who can read it here; a link does not replace them.
+ */
 export const MIRROR_NOTICE =
-  'Your open chats are copied to your cloud host, so your phone can read them while this Mac is off and your cloud can continue a turn when this Mac sleeps: messages, tool output and agent session files. ' +
-  'While a turn runs, that workspace’s changed files and unpushed commits are copied too. ' +
-  'They can quote your code and anything a command printed, including secrets; only GitHub, Fly and Sprites tokens are starred out. ' +
-  'The env files of those workspaces are copied too (.env files and what the workspace copies), with their secrets; GitHub, Fly and Sprites tokens, VPN configs and private keys are left out. ' +
-  'For every copied project, even one with no chats, the git name and email you commit with there are copied, so commits made in your cloud are yours. ' +
-  'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +
-  'Archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
+  'Leaves this Mac: open chats, tool output, changed files, unpushed commits, env files and your git name and email. ' +
+  'Secrets in chats and env files go too. Whoever controls your Fly account or the host can read it all.';
 
 /** With a host that takes connected tokens, those are starred and left out as well (§28). */
 export const CONNECTIONS_NOT_COPIED = 'Connected Vercel and Supabase tokens are also starred out of chats and left out of env files.';
 
 /** Said before anything of an idle workspace's changes goes: nothing does until a yes (§25.3, T14). */
 export const idleNotice = (copying: boolean): string =>
-  'So that a message from your phone can also start an idle chat in your cloud, the changed files and unpushed commits of your open Claude and Codex workspaces are copied even when nothing is running in them. ' +
-  (copying ? 'Their env files already are, with their secrets.' : 'Their env files go too, with their secrets.');
+  copying
+    ? 'Changed files and unpushed commits of open Claude and Codex workspaces are copied even when nothing runs there, so your phone can start a chat in your cloud. Their env files already are, with their secrets.'
+    : 'Changes in idle Claude and Codex workspaces go too, so your phone can start a chat there.';
 
 export function mirrorStatusText(view: Pick<CloudMirrorView, 'stopping' | 'chats' | 'syncedAt' | 'error'>): string {
   if (view.stopping) return 'Stopping: the copy is deleted when your cloud host is next reachable';
@@ -35,7 +39,7 @@ export function mirrorStatusText(view: Pick<CloudMirrorView, 'stopping' | 'chats
 export function mirrorProjectsText(view: Pick<CloudMirrorView, 'on' | 'projects'>): string {
   const names = view.projects.filter((p) => !p.kept && (view.on ? p.reached : p.github)).map((p) => p.name);
   if (view.on) return names.length ? `Copied to your cloud: ${names.join(', ')}.` : 'No project is being copied yet.';
-  return names.length ? `Start copying sends the open chats of these projects, if your GitHub App reaches them: ${names.join(', ')}.` : 'No project would be copied: none left has a GitHub remote.';
+  return names.length ? `Projects, if your GitHub App reaches them: ${names.join(', ')}.` : 'No project would be copied: none left has a GitHub remote.';
 }
 
 /**
@@ -58,9 +62,12 @@ export function CloudMirror() {
   return (
     <div className="settings-section settings-section-card">
       <div className="settings-section-title">Your chats in your cloud</div>
+      <p className="settings-hint">{MIRROR_PURPOSE}</p>
       <p className="settings-hint">{MIRROR_NOTICE}</p>
       {status?.connections?.listed ? <p className="settings-hint">{CONNECTIONS_NOT_COPIED}</p> : null}
-      <p className="settings-hint">{idleNotice(view.on)}</p>
+      <p className="settings-hint">
+        {idleNotice(view.on)} <SiteLink page="cloudCopy">What is copied, in full</SiteLink>
+      </p>
       {view.on && !view.idle ? (
         <div className="settings-mac-row">
           <span className="settings-hint">Not copied yet: a message to an idle chat waits for this Mac.</span>
@@ -69,7 +76,7 @@ export function CloudMirror() {
           </button>
         </div>
       ) : null}
-      <p className="settings-hint">Only projects your GitHub App reaches are copied. Keep on this Mac leaves a project out.</p>
+      <p className="settings-hint">Only projects your GitHub App reaches are copied. Keep on this Mac leaves a project out, and Stop deletes the copy.</p>
       {view.stopping ? null : <p className="settings-hint">{mirrorProjectsText(view)}</p>}
       {view.envFiles.length ? (
         <>

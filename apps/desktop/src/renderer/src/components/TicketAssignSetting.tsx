@@ -1,4 +1,5 @@
 import type { PublicAppSettings, ScheduledTask } from '@sideboard-ai/core';
+import { SiteLink } from './SiteLink';
 
 export function TicketAssignSetting(props: {
   on: boolean;
@@ -53,13 +54,8 @@ export function TicketAssignSetting(props: {
             When a ticket is assigned to me, open a workspace
           </div>
           <p className="settings-hint">
-            Polls Linear and GitHub for issues newly assigned to you. The first check after you
-            turn this on, and the first check after Sideboard launches, only records what is
-            already assigned. Turning it off and back on records again, including tickets assigned
-            while it was off. A new assignment opens a workspace the same way as choosing that
-            issue and leaving the prompt empty. The first turn is “Resolve this issue.” It does
-            not merge. Sideboard must be running. Type a prompt under Automations to send that
-            instead.
+            A newly assigned Linear or GitHub issue opens a workspace and starts a turn, “Resolve this issue.” It does
+            not merge. Sideboard must be running. <SiteLink page="assignedTickets">What counts as new</SiteLink>
           </p>
         </div>
         <button

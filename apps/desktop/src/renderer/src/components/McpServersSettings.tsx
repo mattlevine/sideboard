@@ -7,6 +7,7 @@ import { McpServerEditor } from './McpServerEditor';
 import { useCloudStatus } from '../lib/cloud-status';
 import { CloudMcpShareLine, ONE_SIGN_IN_HINT } from './CloudMcpShare';
 import '../styles/connectors.css';
+import { SiteLink } from './SiteLink';
 
 /**
  * OAuth sign-in for one remote server: Connect opens the system browser and
@@ -135,10 +136,8 @@ export function McpServersSettings({ setError }: { setError: (error: string | nu
         <div>
           <div className="settings-section-title">MCP servers</div>
           <p className="settings-hint">
-            Register a server once. Every agent Sideboard starts in a workspace (Claude Code,
-            Codex, Cursor, OpenCode) gets the servers its project allows, next to Sideboard&apos;s
-            own MCP. Lead chats see them with <code>list_mcp_servers</code>. Remote servers sign
-            in with Connect; agents reach them through Sideboard and never get the token.
+            Add a server once and every agent Sideboard starts in a workspace gets it, if its project allows. Agents
+            never get a remote server’s token. <SiteLink page="mcpServers">How servers work</SiteLink>
           </p>
         </div>
         {editing ? null : (

@@ -93,9 +93,36 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <p>Your lead agent is first in the phone’s Orchestration list, with its role under it. Tap <strong>+</strong> (Ask the Lead) to send it a goal; the first goal creates the lead if you don’t have one yet. The lead keeps its role and memory on the Mac.</p>
 <p>The phone app is remote control for the <strong>local</strong> orchestrator. Agents, worktrees, and repos stay on this Mac. Message text is encrypted between the phone and this Mac; the relay at <code>/remote</code> forwards ciphertext. The default is <code>relay.sideboard.build</code>. To run your own, see <a href="/docs/relay/">Run your own relay</a> — that service is the relay only, not this website. Push messages are not supported on a custom relay. The Mac must stay awake — enable <strong>Settings → Advanced → Caffeinate while the phone remote is connected</strong>, or <code>set_caffeinate</code> from the orchestration chat. Quit the window and leave <code>sideboard serve</code> running to keep the relay (it exits if the app is already the host). <code>sideboard serve --lan</code> prints <code>ws://&lt;lan-ip&gt;:&lt;port&gt;/remote</code> for the phone’s Relay field. A blocked chat shows <strong>Needs you</strong> and the reason.</p>
 <p><strong>Settings → Remote</strong> signs this Mac in with its git host (GitHub today), then shows a pairing QR code. Settings → Git is where this Mac’s <code>gh</code>, SSH, or PAT credentials live. Scan that code in the Sideboard phone app. Paste the line under the code if you can’t scan. The phone lists every Mac it has paired, using the name from Settings → Remote, and you choose which desktop to open. Replies stream while the agent writes, with the desktop’s markdown, code colors, and diagrams. The open workspace has Chat, All files, Changes, Checks, and Review. Opening a file from Changes shows the same unified diff as the desktop. Files you open stay on a row underneath. All files filters the worktree, and selecting text in a file adds that range to the chat. Tapping a file path or an artifact opens it on the phone. Send <code>stop</code> to cancel a turn. <code>ask_user</code> options show up as buttons.</p>
-<h2>Slack</h2>
+<h2 id="copying-to-your-cloud">Copying to your cloud</h2>
+<p>This is part of the <a href="https://github.com/mattlevine/sideboard/blob/main/docs/cloud-preview.md">cloud preview</a>: a cloud host in your own Fly account. Nothing is copied until you press <strong>Start copying</strong> (in <strong>Needs you</strong>, or <strong>Settings → Cloud → Your chats in your cloud</strong>) or confirm your orchestrator’s card. With it on, your phone can read your chats while this Mac is off, and your cloud can continue a turn when this Mac sleeps.</p>
+<h3 id="what-leaves-this-mac">What leaves this Mac</h3>
+<p>Only projects your cloud’s GitHub App reaches, and not ones you set to <strong>Keep on this Mac</strong>.</p>
+<ul>
+<li><strong>The list:</strong> project, workspace, branch and chat names, and each chat’s status.</li>
+<li><strong>Open chats:</strong> messages, tool output, and the Claude and Codex session files.</li>
+<li><strong>Changed files and unpushed commits</strong> of a workspace while a turn runs in it.</li>
+<li><strong>The same for idle Claude and Codex workspaces</strong>, so a message from your phone can start a chat in your cloud. Pressing <strong>Start copying</strong> includes this. Turning copying on through your orchestrator does not: <strong>Needs you</strong> asks separately.</li>
+<li><strong>Env files</strong> of workspaces with their own checkout: <code>.env</code>, <code>.env.*</code>, <code>.envrc</code> and the other files your workspace setup copies, when git has not committed them.</li>
+<li><strong>Your git name and email</strong> in every copied project, even one with no chats, so commits made in your cloud are yours.</li>
+</ul>
+<h3 id="secrets">Secrets</h3>
+<p>Chats and tool output can quote your code and anything a command printed, and env files go <strong>with their secrets</strong>. Sideboard holds back these:</p>
+<ul>
+<li>GitHub, Fly and Sprites tokens: starred out in chats and dropped from env files. A workspace whose changes add one is not copied.</li>
+<li>Once your cloud host takes connected tokens: the Vercel and Supabase tokens you connected are starred out in chats and left out of env files. The tokens themselves are shared separately, under <a href="#connected-accounts-in-your-cloud">Connected accounts in your cloud</a>.</li>
+<li>VPN configs, private keys and keystore files: left out of env files.</li>
+</ul>
+<p>This is matching by name and shape, not a guarantee. A token with no recognizable shape, or a secret in a source file, goes. The copy is encrypted on the host’s disk, but <strong>whoever controls your Fly account or the host can read it</strong>.</p>
+<h3 id="stopping">Stopping</h3>
+<ul>
+<li><strong>Stop and delete the copy</strong> in <strong>Settings → Cloud → Your chats in your cloud</strong>, or ask your orchestrator. The copy is deleted when your cloud host is next reachable.</li>
+<li>Archiving a chat, or setting its project to <strong>Keep on this Mac</strong>, deletes what was copied of it.</li>
+<li><strong>Lock my cloud</strong> deletes all of it, and is final: the host has to be destroyed and deployed again.</li>
+</ul>
+<h2 id="slack">Slack</h2>
 <p>With Slack Listen on, your direct messages to Sideboard reach your lead and receive a reply in Slack. Channel mentions use a separate chat.</p>
 <p>Slack is collaboration, not remote control. From <strong>Settings → Collaboration → Add via browser</strong>, install the Sideboard app into one workspace. Click it again for another team. Agents post as <strong>@Sideboard</strong> (a PR to review, for example) and read the reply. Name this Mac on Settings → Remote. The relay address there is for the phone. Slack sign-in and Listen stay on Sideboard’s Slack relay. See <a href="/slack/">Slack</a>.</p>
+<p>To reconnect a team, disconnect it and add it via browser again. If Slack offers only one workspace, that is a setting on the Slack app, not a choice Sideboard makes.</p>
 <p>Product questions: <a href="/support/">Support</a>, or the community Slack at <a href="https://sideboard-ai.slack.com">sideboard-ai.slack.com</a>.</p>
 <p>See <a href="/docs/agents/">Agents</a>.</p>
 </article>
