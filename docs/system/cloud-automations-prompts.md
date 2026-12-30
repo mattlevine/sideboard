@@ -27,8 +27,6 @@ Command automations can already run in the person's cloud ([cloud-automations-sa
 
 Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` workspace has a repository, keys and GitHub.
 
-## Seams
-
 ## Mac: firing
 
 `orchestrator/schedule-runner.ts` asks `scheduleGate(id)` as the command runner does. One with no gate (every one that is switched off) fires and is recorded as before, when its prompt is queued. A ticket-assigned one is never asked about.
