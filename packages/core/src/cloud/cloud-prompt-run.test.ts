@@ -188,6 +188,16 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(t.agents.turns).toHaveLength(0);
   });
 
+  it('does not let the host’s own follow-up to a failed reset start on what an earlier run left', async () => {
+    const t = await setup();
+    // Git fails in words the runner takes for a crash, so it retries and feeds the error back.
+    git(t.checkout, 'config', 'remote.origin.uploadpack', "printf '%s\\n' '0023ERR fatal error in commit_refs' #");
+    await t.fire();
+    expect(promptRunEndOf(await t.ended(1))).toMatchObject({ run: 'r1', counted: false });
+    await until(() => t.events().length === 2, 30_000, 'the follow-up ends');
+    expect(t.agents.turns).toHaveLength(0);
+  });
+
   it('says a run is over when the machine stopped in the middle of it', async () => {
     const t = await setup();
     await t.fire();

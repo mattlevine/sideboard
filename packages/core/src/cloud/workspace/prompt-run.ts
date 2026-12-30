@@ -143,13 +143,22 @@ export class PromptRunTurns {
   /**
    * Before the run's harness starts: its reset, once. Resolves with what to tell
    * the agent. A reset that fails ends the run with the reason, so it never works
-   * on what an earlier run left.
+   * on what an earlier run left: the host's own follow-up to that turn, which
+   * answers no message, still owes the reset.
    */
   async prepare(chatId: string, reset: () => Promise<string | null>): Promise<string | null> {
-    if (!running(this.store.chat(chatId))?.run?.reset) return null;
+    const chat = this.store.chat(chatId);
+    const turn = running(chat);
+    const run = turn?.run ?? (turn && !turn.sendOpId ? [...chat!.turns].reverse().find((t) => t.run)?.run : undefined);
+    if (!run?.reset) return null;
     try {
       const note = await reset();
-      this.update(chatId, ({ reset: _done, ...run }) => run);
+      this.store.commit(() => {
+        const chat = this.store.chat(chatId)!;
+        for (const t of chat.turns) if (t.run?.id === run.id) delete t.run.reset;
+        this.store.upsertChat(chat);
+        return { events: [] };
+      });
       return note;
     } catch (err) {
       this.cannot(chatId, `the checkout could not be put back on the default branch: ${(err as Error).message}`);

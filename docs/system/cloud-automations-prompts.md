@@ -50,7 +50,7 @@ Built (`cloud/workspace/`): the image says it runs the `automation` kind, and ta
 
 - **One run is one turn.** A follow-up in the same chat is no run. If the runner continues a crashed turn by itself, the run has already failed: a crashed turn does not count.
 - **A run id runs once**, whatever operation carries it. A repeat answers `applied` with `already`.
-- **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started.
+- **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started. The host's own follow-up to that turn (the runner's retry or crash-continue, which answers no message) resets first too, so it cannot start on an earlier run's files. A message the person sends afterwards is theirs and runs on the files as they are.
 - **Nothing is thrown away.** Uncommitted and untracked files are stashed, a commit that only that checkout holds gets a `sideboard/kept-…` branch, and ignored files stay.
 - **Only an automation's own workspace is reset**, and only when asked. A `prompt-run` into a person's workspace runs on the files as they are.
 - **Refused while another chat there is working**, when it would reset: the files would move under it.
