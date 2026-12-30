@@ -2,7 +2,7 @@ import { isCloudHarnessId, type CloudHarnessId } from '../harnesses.js';
 import type { WorkspaceKind } from '../workspace/wire.js';
 import type { Autonomy } from '../../types/thread.js';
 import { LABELS } from '../fly/fly-workspaces.js';
-import { isWorkspaceId } from '../workspace/wire.js';
+import { hasNoCheckout, isWorkspaceId, isWorkspaceKind } from '../workspace/wire.js';
 import type { WorkspacePoolManager } from './host-pool.js';
 
 /**
@@ -58,7 +58,7 @@ export function parseAdoptEnv(raw: string | undefined): AdoptList | null {
     if (!machineId || !workspaceId || !isWorkspaceId(workspaceId) || !tokenHash || !by) throw new Error(`${ADOPT_ENV}: a machine entry is malformed`);
     // An automatic adoption needs a verified chain (§18.5): anything else is by hand.
     if (by === 'inventory' && result !== 'verified') throw new Error(`${ADOPT_ENV}: only a verified recovery adopts from the inventory`);
-    machines.push({ machineId, workspaceId, project: str(m.project) ?? '', repo: str(m.repo) ?? '', branch: str(m.branch) ?? '', ...(m.autonomy === 'full' || m.autonomy === 'default' ? { autonomy: m.autonomy } : {}), ...(isCloudHarnessId(m.harness) ? { harness: m.harness } : {}), ...(m.kind === 'orchestration' ? { kind: m.kind } : {}), volumeId: str(m.volumeId, 64), opId: str(m.opId, 128), tokenHash, by });
+    machines.push({ machineId, workspaceId, project: str(m.project) ?? '', repo: str(m.repo) ?? '', branch: str(m.branch) ?? '', ...(m.autonomy === 'full' || m.autonomy === 'default' ? { autonomy: m.autonomy } : {}), ...(isCloudHarnessId(m.harness) ? { harness: m.harness } : {}), ...(isWorkspaceKind(m.kind) ? { kind: m.kind } : {}), volumeId: str(m.volumeId, 64), opId: str(m.opId, 128), tokenHash, by });
   }
   return { result, bundleHash: v.bundleHash!, machines, ...(v.pending === true ? { pending: true } : {}) };
 }
@@ -88,6 +88,8 @@ export async function adoptMachines(pool: WorkspacePoolManager, list: AdoptList 
       host.audit('adopt-refused', { machine: a.machineId, workspace: a.workspaceId, result: list.result, reason: m ? 'labels differ' : 'no such machine' });
       continue;
     }
+    const labelled = m.metadata[LABELS.kind];
+    const kind = isWorkspaceKind(labelled) ? labelled : a.kind;
     host.machines.upsert({
       machineId: m.id,
       workspaceId: a.workspaceId,
@@ -99,8 +101,10 @@ export async function adoptMachines(pool: WorkspacePoolManager, list: AdoptList 
       ...(a.autonomy ? { autonomy: a.autonomy } : {}),
       // The label is the host's own write at create; trusted only as far as the checked labels above.
       ...(isCloudHarnessId(m.metadata[LABELS.harness]) ? { harness: m.metadata[LABELS.harness] as CloudHarnessId } : a.harness ? { harness: a.harness } : {}),
-      ...(m.metadata[LABELS.kind] === 'orchestration' || a.kind ? { kind: 'orchestration' as const } : {}),
-      title: (a.repo || (a.kind || m.metadata[LABELS.kind] === 'orchestration' ? 'Orchestration' : 'Cloud workspace')).slice(0, 200),
+      ...(kind ? { kind } : {}),
+      // Its limits come back with it; the Mac path is only needed at boot, which it has had.
+      ...(m.metadata[LABELS.promptAutomation] ? { promptAutomation: { id: m.metadata[LABELS.promptAutomation]!, macPath: null } } : {}),
+      title: (a.repo || (hasNoCheckout(kind) ? 'Orchestration' : 'Cloud workspace')).slice(0, 200),
       volumeId: a.volumeId,
       createdAt: pool.now(),
       createOpId: a.opId,

@@ -9,6 +9,7 @@ import { hasMergeQueue, isAncestor, readPull, unmetNeed, type PullRequest, type 
 import { graphqlVerdict } from './graphql-policy.js';
 import { json, MAX_API_BODY, MAX_GRAPHQL_BODY, onlyRepo, openUpstream, otherCredential, outgoingHeaders, presented, readBody, Refused, responseHeaders } from './http.js';
 import { isGithubHost } from '../workspace/wire.js';
+import { takeoverLimits } from '../host/machine-registry.js';
 import { MergeGate } from './merge-gate.js';
 import { gitRequest, pathSegments, REPO_RE, restWriteVerdict, sameRepo, type GitRequest, type MergeCall, type Need } from './policy.js';
 import { readPush } from './push.js';
@@ -194,7 +195,7 @@ export class GithubProxy {
 
   /** Read from the row each time: it can change while a request is open. */
   private takenOver(ctx: Ctx): boolean {
-    return this.cloud.machines.byWorkspace(ctx.machine.workspaceId)?.takenOver === true;
+    return takeoverLimits(this.cloud.machines.byWorkspace(ctx.machine.workspaceId));
   }
 
   private track(launchId: string, abort: AbortController, res: ServerResponse): void {

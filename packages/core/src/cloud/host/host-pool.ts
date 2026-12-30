@@ -7,7 +7,7 @@ import { FLY_EVENTS_LIMIT, LABELS, type MachineEvent, type WorkspaceFlyApi, type
 import type { CloudHost } from './cloud-host.js';
 import { attachTakeover } from './host-takeover.js';
 import { createAsked } from './orchestration.js';
-import type { WorkspaceKind } from '../workspace/wire.js';
+import type { PromptAutomationRef, WorkspaceKind } from '../workspace/wire.js';
 import { createOnce, UNKNOWN_PROJECT, type CreateResult, type KeptMode } from './pool-create.js';
 import { createRefusal, startRefusal } from './pool-room.js';
 import { noteFlyState, wakeOf } from './pool-start.js';
@@ -61,7 +61,7 @@ export type PoolConfig = {
   connectors?: Record<string, string[]>; // Sprites (§21.6): per project, the gateway pairs `sbgw` may forward
 };
 
-export type CreateSpec = { kind?: WorkspaceKind; project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; /** F11: the cloud took it from a silent Mac. */ takenOver?: boolean; takenFrom?: string; /** §25.3: made while the owner Mac was away. */ forMac?: boolean; /** F11: the Lead a Lead's workspace reports to. */ lead?: string };
+export type CreateSpec = { kind?: WorkspaceKind; /** Only the host sets it (orchestration.ts drops a device's). */ promptAutomation?: PromptAutomationRef; project: string; projectId?: string; repo: string; branch: string; title: string; harness: CloudHarnessId | 'command'; size?: string; pr?: number; autonomy?: Autonomy; askedBy?: AskedBy; /** F11: the cloud took it from a silent Mac. */ takenOver?: boolean; takenFrom?: string; /** §25.3: made while the owner Mac was away. */ forMac?: boolean; /** F11: the Lead a Lead's workspace reports to. */ lead?: string };
 
 /** `key` is the machine id for a start, `create:<opId>` for a create (no machine yet). */
 type Reservation = PersistedReservation;

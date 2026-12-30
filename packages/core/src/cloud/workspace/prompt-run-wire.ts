@@ -1,0 +1,53 @@
+/**
+ * One firing of a prompt automation between the cloud host and the workspace it
+ * runs in (docs/system/cloud-automations-prompts.md). The host forwards a
+ * {@link PROMPT_RUN_OP} operation; the workspace says how that turn ended on the
+ * turn's own journaled event.
+ */
+import type { ThinkingEffort } from '../../types/thinking-effort.js';
+import type { PromptAttachment } from '../automation/prompt-types.js';
+
+/** The operation's kind. Target `workspace:<id>`, receipt and retries as any other. */
+export const PROMPT_RUN_OP = 'prompt-run';
+/**
+ * The operation's principal. No device can send it: the host takes a device's
+ * operation only under that device's own id.
+ */
+export const PROMPT_RUN_PRINCIPAL = 'host:prompt-automation';
+
+export type PromptRunPayload = {
+  /** The claim's run id: one firing, however often the operation is sent. */
+  run: string;
+  /** A new chat of the host's choosing, or the one the automation continues. */
+  chatId: string;
+  title: string;
+  /** With its `[Scheduled: name]` line. */
+  text: string;
+  attachments: PromptAttachment[];
+  model: string | null;
+  effort: ThinkingEffort | null;
+  fast: boolean | null;
+  planMode: boolean | null;
+  /** Stash what is there and go back to the default branch first. Never for a chat it continues. */
+  reset: boolean;
+};
+
+/** Added to the body of the `turn` event that ends a run's turn. */
+export type PromptRunEnd = {
+  run: string;
+  /** `automation_cannot_run`: why the run could not do its work. It does not count. */
+  cannot?: string;
+};
+
+export const CANNOT_RUN_MAX_CHARS = 500;
+
+/** How a run ended, from its turn's event. Null: not the end of a run's turn. */
+export function promptRunEndOf(body: Record<string, unknown>): { run: string; counted: boolean; reason: string | null } | null {
+  const run = (body.promptRun as PromptRunEnd | undefined)?.run;
+  const state = body.state;
+  if (typeof run !== 'string' || !run || typeof state !== 'string' || state === 'running' || state === 'stopping') return null;
+  const said = (body.promptRun as PromptRunEnd).cannot;
+  const cannot = typeof said === 'string' && said ? said.slice(0, CANNOT_RUN_MAX_CHARS) : null;
+  const counted = state === 'done' && !cannot;
+  return { run, counted, reason: counted ? null : (cannot ?? `the turn ended ${state.slice(0, 40)}`) };
+}

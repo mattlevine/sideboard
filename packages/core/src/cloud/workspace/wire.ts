@@ -88,12 +88,23 @@ export const STACK_PROTOCOL = 9;
 /** The first release that speaks it: `cloud upgrade` warns that older workspaces are turned away. Change both together. */
 export const STACK_PROTOCOL_SINCE = '0.1.400';
 /**
- * What a workspace is when it is not a repository's: an orchestration chat (§26.6), with no
- * checkout, no shell and no file tools. A workspace host says in `hello` that it knows this kind,
- * and the cloud host releases nothing to one that does not: an older image would run it as a
- * workspace. Not a protocol bump, so running workspaces are not turned away.
+ * What a workspace is when it is not one the person made for a repository. `orchestration`: an
+ * orchestration chat (§26.6), with no checkout, no shell and no file tools. `automation`: a prompt
+ * automation's workspace on its project's repository (cloud-automations-prompts.md). A workspace
+ * host says in `hello` which it knows, and the cloud host releases nothing to one that does not:
+ * an older image would run it as a plain workspace. Not a protocol bump, so running workspaces
+ * are not turned away.
  */
-export type WorkspaceKind = 'orchestration';
+export type WorkspaceKind = 'orchestration' | 'automation';
+export const isWorkspaceKind = (value: unknown): value is WorkspaceKind => value === 'orchestration' || value === 'automation';
+/** No repository, so no checkout, shell, file tools, GitHub or project keys. Ask this, not whether there is a kind. */
+export const hasNoCheckout = (kind: WorkspaceKind | undefined): boolean => kind === 'orchestration';
+/** A workspace or orchestration chat that a prompt automation runs in. */
+export type PromptAutomationRef = {
+  id: string;
+  /** The Mac's checkout path, to link to this checkout; null: none. */
+  macPath: string | null;
+};
 /** What this image says it speaks, in its `hello`. */
 export const WORKSPACE_SPEAKS: { stackProtocol: number; features: WorkspaceKind[] } = { stackProtocol: STACK_PROTOCOL, features: ['orchestration'] };
 /** The two names a launch's placeholder does something on: git, and the API (§2.5). */
@@ -184,6 +195,8 @@ export type WorkspaceBoot = {
   gateway?: string[];
   /** Absent: a repository's workspace. */
   kind?: WorkspaceKind;
+  /** A prompt automation runs here: `automation`, or `orchestration` when it has no project. */
+  promptAutomation?: PromptAutomationRef;
   stackProtocol: number;
   /** `command`: the image's test hook, which runs as Claude. */
   harness: CloudHarnessId | 'command';

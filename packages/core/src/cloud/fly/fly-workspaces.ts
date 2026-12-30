@@ -104,4 +104,6 @@ export const LABELS = {
   autonomy: 'sideboard-autonomy',
   harness: 'sideboard-harness',
   kind: 'sideboard-kind',
+  /** The id of the prompt automation that runs there: a recovered host keeps its limits. */
+  promptAutomation: 'sideboard-prompt-automation',
 } as const;

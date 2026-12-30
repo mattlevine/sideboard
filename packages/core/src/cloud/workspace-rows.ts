@@ -1,4 +1,5 @@
 import { readAskedBy, type AskedBy } from './asked-by.js';
+import { isWorkspaceKind, type WorkspaceKind } from './workspace/wire.js';
 import type { CloudDocKind, CloudRowDoc, CloudRowNote } from './cloud-docs.js';
 import { keepNotes, parseNote, type CloudNote } from './mac-note-wire.js';
 import type { JournalEntry } from './op-envelope.js';
@@ -35,7 +36,9 @@ export type CloudRow = {
   branch?: string;
   harness?: string;
   /** §26.6: an orchestration chat, with no repository. Absent: a repository's workspace. */
-  kind?: 'orchestration';
+  kind?: WorkspaceKind;
+  /** The prompt automation that runs there. */
+  promptAutomation?: string;
   /** Who asked for the workspace (§26.3). */
   startedBy?: AskedBy;
   machine: string | null;
@@ -166,7 +169,8 @@ export function applyWorkspaceEntry(rows: Record<string, CloudRow>, e: JournalEn
       if (typeof b.repo === 'string' && b.repo) row.repo = str(b.repo);
       if (typeof b.branch === 'string' && b.branch) row.branch = str(b.branch);
       if (typeof b.harness === 'string' && b.harness) row.harness = str(b.harness, 40);
-      if (b.kind === 'orchestration') row.kind = 'orchestration';
+      if (isWorkspaceKind(b.kind)) row.kind = b.kind;
+      if (typeof b.promptAutomation === 'string') row.promptAutomation = b.promptAutomation.slice(0, 64);
       if (typeof b.askedBy === 'string') row.startedBy ??= readAskedBy(b.askedBy);
       // Set once, by the chat's first message (§26.3): nothing later changes who started it.
       if (chatId && typeof b.startedBy === 'string') chatFor(row, chatId).startedBy ??= readAskedBy(b.startedBy);

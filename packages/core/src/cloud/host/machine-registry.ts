@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { Autonomy } from '../../types/thread.js';
 import { join } from 'node:path';
 import type { MachineRecord } from './router.js';
-import { isWorkspaceId, type WorkspaceKind } from '../workspace/wire.js';
+import { isWorkspaceId, type PromptAutomationRef, type WorkspaceKind } from '../workspace/wire.js';
 import type { CloudHarnessId } from '../harnesses.js';
 
 /**
@@ -30,6 +30,8 @@ export type WorkspaceRow = MachineRecord & {
   harness?: CloudHarnessId;
   /** Absent: a repository's workspace. */
   kind?: WorkspaceKind;
+  /** A prompt automation runs here (cloud-automations-prompts.md). It is held to {@link takeoverLimits}. */
+  promptAutomation?: PromptAutomationRef;
   /** Who asked for the workspace (§26.3); absent on one from before it was kept. */
   askedBy?: AskedBy;
   /** F11: for a Lead's workspace, `mac:<device>/<Lead chat>`: its chats report there. */
@@ -61,6 +63,14 @@ export type WorkspaceRow = MachineRecord & {
   /** S2d: archive requested; the hash of the chat record last served to a device (pool-archive.ts). */
   archiving?: { at: number; servedHash: string | null };
 };
+
+/**
+ * GitHub and MCP take only the short list the person allowed: a workspace taken
+ * over from a silent Mac (F11), and every prompt automation's run, which nobody
+ * is watching either.
+ */
+export const takeoverLimits = (row: Pick<WorkspaceRow, 'takenOver' | 'promptAutomation'> | null | undefined): boolean =>
+  row?.takenOver === true || Boolean(row?.promptAutomation);
 
 export class MachineRegistry {
   private rows: WorkspaceRow[];

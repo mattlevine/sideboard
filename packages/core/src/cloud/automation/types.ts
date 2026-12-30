@@ -33,6 +33,26 @@ export interface AutomationQuery {
   text: string;
 }
 
+/**
+ * The claim shape: all that who-fires-what needs of an automation, a command's
+ * or a prompt's (host-automation-lead.ts, mac-beat.ts). An
+ * {@link AutomationGrant} is one as it stands; a prompt automation becomes one
+ * with `claimedPrompt` (prompt-spec.ts).
+ */
+export type ClaimedAutomation = {
+  id: string;
+  when: ScheduleWhen;
+  /** Used only when the two sides cannot talk. */
+  safeToRunTwice: boolean;
+  /** How long one run keeps its claim. Unset: `AUTOMATION_TIMES.runLimitMs`, a command's. */
+  runLimitMs?: number;
+  /**
+   * The cloud leaves it alone unless the Mac says it claims these (`prompts` on
+   * its messages): an older app runs it without asking.
+   */
+  needsMacClaim?: true;
+};
+
 /** What the person approves on the Mac. It covers the limits, not the file contents. */
 export interface AutomationGrant {
   id: string;

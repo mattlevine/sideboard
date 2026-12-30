@@ -12,13 +12,15 @@ import type { GateAnswer, GateRun, ScheduleGate } from '../../orchestrator/sched
 import type { Stamp } from '../lead/fence.js';
 import type { LeadStopReason } from '../lead/wire.js';
 import { MacRunLedger } from './mac-ledger.js';
-import type { AutomationGrant } from './types.js';
+import type { ClaimedAutomation } from './types.js';
 import { AUTOMATION_TIMES, automationReplyType, type AutomationReply, type AutomationTimes } from './wire.js';
 
 export type MacBeatDeps = {
   dir: () => string;
   /** The automations that are ready to run in the cloud. */
-  grants: () => AutomationGrant[];
+  grants: () => ClaimedAutomation[];
+  /** Whether this app claims prompt automations before it fires them; said on every message. */
+  prompts?: () => boolean;
   /** The approved cloud host, or null. */
   host: () => string | null;
   /** The owner session, while open: whether the host lists `AUTOMATIONS_FEATURE`. */
@@ -108,7 +110,7 @@ export class MacAutomationBeat implements ScheduleGate {
     this.timer.unref?.();
   }
 
-  private grants(): AutomationGrant[] {
+  private grants(): ClaimedAutomation[] {
     try {
       return this.deps.grants();
     } catch {
@@ -116,7 +118,7 @@ export class MacAutomationBeat implements ScheduleGate {
     }
   }
 
-  private grant(id: string): AutomationGrant | undefined {
+  private grant(id: string): ClaimedAutomation | undefined {
     return this.grants().find((g) => g.id === id);
   }
 
@@ -228,7 +230,7 @@ export class MacAutomationBeat implements ScheduleGate {
     this.held.delete(row.id);
     this.startedAt.set(row.id, seq);
     const cut = new AbortController();
-    this.live.set(row.run, { cut, until: claimedAt + this.times.runLimitMs, slept: false });
+    this.live.set(row.run, { cut, until: claimedAt + (this.grant(row.id)?.runLimitMs ?? this.times.runLimitMs), slept: false });
     void this.beat();
     return {
       ended: cut.signal,
@@ -267,7 +269,8 @@ export class MacAutomationBeat implements ScheduleGate {
     const seq = ++this.seq;
     const boot = this.ledger.boot;
     if (waitMs <= 0) return { reply: null, seq };
-    const reply = await within(this.deps.request({ ...message, boot, seq }, [automationReplyType(boot, seq), 'held'], waitMs), waitMs);
+    const said = this.deps.prompts?.() ? { ...message, prompts: true } : message;
+    const reply = await within(this.deps.request({ ...said, boot, seq }, [automationReplyType(boot, seq), 'held'], waitMs), waitMs);
     // A held host fires nothing and answers nothing: that is no answer.
     return { reply: reply === 'held' ? null : reply, seq };
   }

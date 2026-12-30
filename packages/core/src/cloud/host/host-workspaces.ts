@@ -20,7 +20,7 @@ import { codexSignIns } from './codex-sign-in.js';
 import type { WorkspaceHooks } from './workspace-hooks.js';
 import { lostFirstMessages, sendFirstMessage, sweepFirstMessages } from './first-message.js';
 import type { CodexCli } from '../codex-cli.js';
-import { EVENT_KINDS, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
+import { EVENT_KINDS, hasNoCheckout, isWorkspaceId, LEASE_MS, LEASE_RENEW_MS, MAX_ASK_EVENT_BODY, STACK_PROTOCOL, type LaunchEnvRequest, type WorkspaceEvent, type WorkspaceToHost } from '../workspace/wire.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import { OwedKills, type KillDeps } from './owed-kill.js';
 import { MachineKinds } from './orchestration.js';
@@ -101,7 +101,7 @@ export class HostWorkspaces {
       archive: (id, offset) => (this.deps.serveArchive ? this.deps.serveArchive(id, offset) : Promise.resolve({ error: 'this host has no workspace pool' })),
     };
     host.machines.onChange = (row, patch) =>
-      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state, machineId: row.machineId, repo: row.repo, branch: row.branch, harness: row.harness, askedBy: row.askedBy, lead: row.lead, kind: row.kind, forMac: row.forMac } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
+      this.journalRow(row.workspaceId, { ...(patch.state !== undefined ? { machine: row.state, machineId: row.machineId, repo: row.repo, branch: row.branch, harness: row.harness, askedBy: row.askedBy, lead: row.lead, kind: row.kind, promptAutomation: row.promptAutomation?.id, forMac: row.forMac } : {}), ...(patch.title !== undefined ? { title: row.title } : {}) });
     host.workspaceHooks = {
       revoked: (items) => this.onRevoked(items),
       lock: () => this.onLock(),
@@ -159,7 +159,7 @@ export class HostWorkspaces {
     const epoch = this.revokeEpoch;
     const planned = this.releasable(row, slotOwner, req.harness);
     // C4: the env files are raw credentials too (§25.5), and go only once the taint is written.
-    const files = () => (row.kind ? null : mirrorState(host).mirror.envFor(row));
+    const files = () => (hasNoCheckout(row.kind) ? null : mirrorState(host).mirror.envFor(row));
     const plannedFiles = files()?.files.length ?? 0;
     if (Object.keys(planned.env).length > 0 || plannedFiles > 0) {
       // §7 write before deliver: root's marker (reported at this boot), the Fly metadata, and the ledger, all before the first raw value.
@@ -194,7 +194,7 @@ export class HostWorkspaces {
     const now = this.releasable(row, slotOwner, req.harness);
     const env: Record<string, string> = {};
     for (const name of Object.keys(planned.env)) if (name in now.env) env[name] = now.env[name]!;
-    const names = row.kind ? Object.keys(env) : addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
+    const names = hasNoCheckout(row.kind) ? Object.keys(env) : addGithubPlaceholder(env, now.withheld, host.router.bearers.issuePlaceholder(launchId));
     // Read again after the awaits; a file that was not there when the taint was decided waits for the next launch.
     const current = files();
     const envFiles = current && (current.files.length === 0 || plannedFiles > 0) ? current : undefined;

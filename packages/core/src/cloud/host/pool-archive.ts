@@ -109,7 +109,7 @@ export async function recreateWorkspaceOf(pool: WorkspacePoolManager, workspaceI
   pool.host.machines.remove(workspaceId);
   sealAsks(pool.workspaces, workspaceId, 'archived', {}); // the replacement cannot be answered for the old one's questions
   pool.host.audit('workspace-recreating', { workspace: workspaceId, oldMachine: row.machineId, oldVolume: row.volumeId });
-  const done = await pool.create(`re_${toB64url(randomBytes(16))}`.slice(0, 22), { ...(row.kind ? { kind: row.kind } : {}), project: row.project, repo: row.repo, branch: row.branch, title: row.title, harness: row.harness }, {
+  const done = await pool.create(`re_${toB64url(randomBytes(16))}`.slice(0, 22), { ...(row.kind ? { kind: row.kind } : {}), ...(row.promptAutomation ? { promptAutomation: row.promptAutomation } : {}), project: row.project, repo: row.repo, branch: row.branch, title: row.title, harness: row.harness }, {
     // The mode it ran with (a row from before modes were stored ran with the default), not one chosen again.
     autonomy: row.autonomy ?? 'default',
   });
