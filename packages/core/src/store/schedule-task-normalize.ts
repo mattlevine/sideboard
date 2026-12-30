@@ -1,5 +1,5 @@
 import type { Autonomy, ThreadAttachment } from '../types/thread.js';
-import type { ScheduleRunClaim, ScheduleRunRecord } from './schedules.js';
+import type { ScheduleRunClaim, ScheduleRunOpen, ScheduleRunRecord } from './schedule-types.js';
 
 const ATTACHMENT_KINDS = new Set<ThreadAttachment['kind']>([
   'transcript',
@@ -40,7 +40,7 @@ export function normalizeRunList(raw: unknown, limit: number): ScheduleRunRecord
   const out: ScheduleRunRecord[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const row = item as { at?: unknown; threadId?: unknown; error?: unknown };
+    const row = item as { at?: unknown; threadId?: unknown; error?: unknown; running?: unknown };
     if (typeof row.at !== 'string' || !row.at.trim()) continue;
     const next: ScheduleRunRecord = {
       at: row.at,
@@ -48,10 +48,18 @@ export function normalizeRunList(raw: unknown, limit: number): ScheduleRunRecord
         typeof row.threadId === 'string' && row.threadId.trim() ? row.threadId.trim() : null,
     };
     if (typeof row.error === 'string' && row.error.trim()) next.error = row.error;
+    const running = normalizeOpenRun(row.running);
+    if (running) next.running = running;
     out.push(next);
     if (out.length >= limit) break;
   }
   return out;
+}
+
+function normalizeOpenRun(raw: unknown): ScheduleRunOpen | null {
+  const row = raw as Partial<ScheduleRunOpen> | null | undefined;
+  if (!row || typeof row.pid !== 'number' || typeof row.sent !== 'string') return null;
+  return { pid: row.pid, sent: row.sent, ...(typeof row.since === 'string' ? { since: row.since } : {}) };
 }
 
 export function normalizeOptionalBool(raw: unknown): boolean | null {

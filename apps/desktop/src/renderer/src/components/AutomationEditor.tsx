@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Thread } from '@sideboard-ai/core';
 import { threadDisplayLabel } from '@sideboard/worktree-labels';
 import type { ComposerDraftOptions } from './ComposerOptionsToolbar';
+import { AutomationProject } from './AutomationProject';
 import { AutomationPrompt } from './AutomationPrompt';
 import { CadenceFields } from './CadenceFields';
 import { DictationPermissionDialog } from './DictationPermissionDialog';
@@ -174,6 +175,7 @@ export function AutomationEditor({
         </select>
       </label>
       )}
+      <AutomationProject form={form} setForm={setForm} threads={threads} editingId={editingId} />
       <label className="settings-check-row">
         <input
           type="checkbox"

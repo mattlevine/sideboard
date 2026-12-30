@@ -756,6 +756,7 @@ async function main(): Promise<void> {
       'existing chat (orchestration or worktree, or self). Omit to create a new Global chat each run',
     )
     .option('--agent <agent>', 'claude|cursor|codex|opencode (new chats only)')
+    .option('--project <path-or-name>', 'project your cloud checks out if it runs this too (not with --thread)')
     .action((opts) => {
       const when = whenFromOptions(opts);
       if (!when) throw new Error('Pass exactly one of --at, --every, --time, or --cron');
@@ -777,6 +778,7 @@ async function main(): Promise<void> {
         when,
         threadId,
         agent,
+        projectPath: opts.project ? String(opts.project) : undefined,
         archiveChat: opts.archive === false ? false : true,
         createdBy: 'cli',
       });

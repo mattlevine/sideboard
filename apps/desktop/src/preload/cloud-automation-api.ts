@@ -3,6 +3,7 @@ import type { CloudAutomationApi } from '@sideboard-ai/core';
 
 export const cloudAutomationApi: CloudAutomationApi = {
   getCloudRuns: (id) => ipcRenderer.invoke('getCloudRuns', id),
+  listAutomationProjects: () => ipcRenderer.invoke('listAutomationProjects'),
   approveCloudRuns: (id, draft) => ipcRenderer.invoke('approveCloudRuns', id, draft),
   stopCloudRuns: (id) => ipcRenderer.invoke('stopCloudRuns', id),
   listCloudKeyWarnings: () => ipcRenderer.invoke('listCloudKeyWarnings'),

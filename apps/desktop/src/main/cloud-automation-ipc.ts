@@ -5,13 +5,16 @@
  * click answers it. Agents and the CLI have no path to any of this.
  */
 import { ipcMain, Notification, type BrowserWindow } from 'electron';
-import { findThreadByRef, type CloudRunsDraft, type CommandSaveResult, type MacCloudAgent } from '@sideboard-ai/core';
+import { findThreadByRef, listWorkspaces, type CloudRunsDraft, type CommandSaveResult, type MacCloudAgent } from '@sideboard-ai/core';
 import { confirmResponderOff, registerCloudResponderIpc } from './cloud-responder-ipc';
 import { chatName, confirmWithPerson } from './command-automation-ipc';
 
 export function registerCloudAutomationIpc(agent: () => MacCloudAgent | null, window: () => BrowserWindow | null): void {
   registerCloudResponderIpc(agent, window);
   ipcMain.handle('getCloudRuns', (_e, id: unknown) => agent()?.cloudRuns.view(String(id)) ?? null);
+  ipcMain.handle('listAutomationProjects', () =>
+    agent()?.cloudRuns.promptsAvailable() ? listWorkspaces().map(({ path, name }) => ({ path, name })) : null,
+  );
   ipcMain.handle('listCloudKeyWarnings', () => agent()?.cloudRuns.warnings() ?? []);
   ipcMain.handle('stopCloudRuns', async (_e, id: unknown) => {
     const automations = agent()?.cloudRuns;

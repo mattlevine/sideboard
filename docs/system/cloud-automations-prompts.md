@@ -1,6 +1,6 @@
 # Prompt automations in the person's cloud
 
-**Contract only. Nothing is switched on:** no host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch.
+**Nothing is switched on:** no host lists `prompt-automations` (`PROMPT_AUTOMATIONS_FEATURE`), so no Mac sends anything about a prompt automation and no screen shows the switch. The Mac can fire and record one that is switched on (below); nothing can switch one on yet.
 
 Command automations can already run in the person's cloud ([cloud-automations-sandbox.md](cloud-automations-sandbox.md)). This is the same choice for prompt automations: the switch **Continue in cloud when the Mac is closed** (`cloud/automation/cloud-switch.ts`), off by default, on both kinds. The cloud is the backup: the Mac runs an automation while it can.
 
@@ -42,17 +42,25 @@ A command's run ends with the host process, so its claim ends as not counted. A 
 
 Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` workspace has a repository, keys and GitHub.
 
+## Mac: firing
+
+`orchestrator/schedule-runner.ts` asks `scheduleGate(id)` as the command runner does. One with no gate (every one that is switched off) fires and is recorded as before, when its prompt is queued. A ticket-assigned one is never asked about.
+
+- **Timer:** `dueAt`, with **no back-off** after failures, as a command automation has none. Held back on the Mac, the cloud would take the occurrence for one the Mac missed. Three failures in a row still show in Needs you.
+- **Before firing:** `claim`. `run`: fire. `skip`: the next time moves past the occurrence, with no run row (`skipScheduleRun`). `waiting`: nothing fires, and Run now says why. Turned off or deleted while it asked: the claim closes and nothing runs.
+- **Sent to wait** behind a turn already open in its chat (`followUp: 'queue'`), never joined onto its message: the run is found by its own message, and a joined one keeps the earlier time.
+- **Recorded when the turn ends** (`orchestrator/schedule-outcome.ts`). Until then the run row has `running` (on disk) and History says **Running**. `done(true)` only for a turn that ended normally: a failed, stopped or removed one is a failed run with its reason. A crash continue, a job continue, a session-limit retry or a move to another account or agent keeps the same run open. A message the person sends into the turn takes it over, which counts. Archiving the chat mid-turn stops it; a one-off that archives itself for finishing is read first. A Stop on an earlier turn only parks a queued run, which stays open.
+- **A turn end this process did not see** (a restart, a queued prompt the person removed) is settled by a sweep every minute. A restart closes the claim through the gate's own ledger (`unknown`), so only the Mac's run row is left to settle. A run another live process holds is left to it for an hour (a run's limit), in case its process id was reused.
+- A chat the cloud already runs, or an outside agent's inbox, has no turn on this Mac: recorded when queued.
+- `run.ended` is ignored: a turn is never stopped for it.
+- A claim that moves a firing time calls `changed` (`cloud/automation/mac-wiring.ts`), which arms both kinds.
+- **What is claimed** (`cloud/automation/mac-prompt-source.ts`): an enabled schedule whose `PromptCloudRecord` (`store/schedule-prompt-cloud.ts`, `automation-prompt-cloud.json`) has a `hostSpec`. The sync writes `hostSpec` from the host's rows, only for one that is `ready`, not paused, and matches the spec's hash. `recordedCloudAutomations` sets `claimsPrompts`, so the host fires only for a Mac that asks. Nothing writes an approval yet; whoever does calls `rememberPromptRows` with the host's rows after a command too.
+
+**Project:** `ScheduledTask.projectPath`, a registered project's path, or null (`store/schedule-project.ts`). `scheduleProjectPath` gives what a cloud run would check out: the chat's project for a chat target. The app's field (`AutomationProject.tsx`) shows only when the host lists `prompt-automations`; MCP `create_schedule` / `update_schedule` take `project`, and the CLI `schedule add --project`. It does not change the run on the Mac.
+
+A claim on the Mac exists only in the desktop app. `run_schedule` from an agent's MCP process, `sideboard schedule run` and the timers of `sideboard serve` fire with no gate, so whoever adds the approval must hold or route those for a switched-on one. `sideboard serve` runs command automations with no gate too.
+
 ## Seams
-
-### Mac: firing
-
-- Ask `scheduleGate(id)` (`orchestrator/schedule-gate.ts`) as the command runner does: the timer uses `dueAt`; before firing, `claim(id, { manual })`. `run`: fire. `skip`: move past the occurrence, it was the cloud's. Neither: not now, ask again. `waiting`: the cloud did not answer.
-- Call `run.done(counted)` when the **turn** ends, not when the prompt is queued.
-- Do **not** stop a Mac turn on `run.ended`. It ends the claim, and a turn is never killed for it.
-- Set `claimsPrompts: true` on the composed claim source (`CloudAutomationSource`) once prompt schedules ask the gate, and not before. Without it the host fires none.
-- A claim that moves a firing time calls `changed` in `cloud/automation/mac-wiring.ts`, which arms command automations only. It must arm prompt timers too.
-- Store the project as `ScheduledTask.projectPath: string | null`, a registered repository's path. The upload turns it into `PromptProject`.
-- A switched-off automation has no gate and fires as before.
 
 ### Workspace side
 
@@ -76,5 +84,5 @@ Ask `hasNoCheckout(kind)`, never whether there is a kind: an `automation` worksp
 
 ### Later
 
-- **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac. The Mac's claim source (`setCloudAutomationSource`) lists prompt automations only while the host lists `prompt-automations`.
+- **Approval and the way home** (Mac): `PromptCloudRecord` in a file of its own, the upload, and what the Mac does with a row that has `promptAutomation`. Until then, such a row is a cloud workspace like any other to the Mac. A host without `prompt-automations` lists no rows, so the Mac claims none. The upload turns `scheduleProjectPath` into `PromptProject`.
 - **A run already going on the Mac** continuing in the cloud, chat-bound automations, data files, orchestration tools and the ticket trigger.
