@@ -6,20 +6,24 @@
  * Sprites side (sprites/serve-sprites.ts), only where the host lists
  * `AUTOMATIONS_FEATURE`.
  */
-import { automationsListed, withRefusals } from '../automation/sandbox.js';
+import { automationsListed, promptAutomationsListed, withRefusals } from '../automation/sandbox.js';
 import type { AutomationBundle, AutomationOccurrence, AutomationRunResult } from '../automation/types.js';
 import { AUTOMATION_TIMES } from '../automation/wire.js';
 import { automationSpriteName } from '../sprites/naming.js';
+import { onPromptRunEnded } from './host-automation-alerts.js';
 import { openAutomationRun, provideAutomationKeys, type AutomationUpstream } from './automation-inject.js';
 import type { CloudHost } from './cloud-host.js';
+import { tellOutcome } from './host-automation-lost.js';
 import { pinAutomationMachine } from './host-automation-machines.js';
 import type { ResponderSeams } from './host-automation-respond.js';
 import { ranBundle } from './host-automation-results.js';
 import { AutomationRunRefused, type AutomationSandboxes } from './host-automation-run.js';
 import { automationStore } from './host-automation-store.js';
 import { runTestedVersion, type Attempt } from './host-automation-version.js';
-import { setHostAutomations } from './host-automation-wiring.js';
+import { setHostAutomations, type HostPromptAutomations } from './host-automation-wiring.js';
 import { hostListsOf } from './host-options.js';
+import { startPromptRuns } from './host-prompt-automation-run.js';
+import { promptStore } from './host-prompt-automation-store.js';
 
 export type AutomationPathOptions = {
   runner: AutomationSandboxes;
@@ -32,6 +36,8 @@ export type AutomationPathOptions = {
   limitMs?: number;
   /** Tests: the responder's model and the vendors of its actions. */
   responder?: ResponderSeams;
+  /** Tests: a prompt run's time limit and retry wait. */
+  prompts?: { limitMs?: number; retryMs?: number };
 };
 
 /** The firing stops itself before its claim runs out, so what stopped it is what gets recorded. */
@@ -44,7 +50,31 @@ export function connectAutomationRuns(host: CloudHost, options: AutomationPathOp
   provideAutomationKeys(host, { keys: { keyValue: (id, name) => store.keyValue(id, name) }, ...(options.upstream ? { upstream: options.upstream } : {}) });
   const { send, model } = options.responder ?? {};
   const seams = { ...(send ? { responderSend: send } : {}), ...(model ? { responderModel: model } : {}) };
-  setHostAutomations(host, { store, run: (occurrence) => fire(host, options, occurrence), ...seams });
+  const prompts = promptAutomationsListed(hostListsOf(host.opts)) ? promptSeam(host, options) : null;
+  setHostAutomations(host, { store, run: (occurrence) => fire(host, options, occurrence), ...(prompts ? { prompts } : {}), ...seams });
+}
+
+/** Prompt automations share the claims, the places and the budget; the rest is their own. */
+function promptSeam(host: CloudHost, options: AutomationPathOptions): HostPromptAutomations {
+  const store = promptStore(host);
+  const runs = startPromptRuns(host, options.runner, options.prompts);
+  return {
+    holds: (id) => runs.holds(id),
+    list: () => store.list(),
+    run: (occurrence, run) => runs.run(occurrence, run),
+    resume: (occurrence, run) => runs.resume(occurrence, run),
+    finished: (occurrence, run) => runs.finished(occurrence, run),
+    ended: (outcome) => {
+      // Asked first: the run is forgotten with its end.
+      const said = runs.saidByModel(outcome.run);
+      runs.ended(outcome);
+      // A lost run is told again until the alerts take it.
+      tellOutcome(host, outcome);
+      const spec = store.spec(outcome.id);
+      if (spec) onPromptRunEnded(host, spec, outcome, said);
+    },
+    tick: () => runs.tick(),
+  };
 }
 
 async function fire(host: CloudHost, options: AutomationPathOptions, { id }: AutomationOccurrence): Promise<AutomationRunResult> {

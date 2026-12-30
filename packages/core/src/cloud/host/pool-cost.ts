@@ -3,6 +3,7 @@ import { toB64url } from '../encoding.js';
 import type { CloudHost } from './cloud-host.js';
 import { openCards, raiseCard, resolveCard } from './host-journal-ops.js';
 import type { WorkspacePoolManager } from './host-pool.js';
+import { isRunRow, placesTaken } from './pool-runs.js';
 
 /**
  * The budget in dollars (docs/system/self-hosted-cloud.md §21.9), next to the
@@ -33,8 +34,8 @@ export async function meterCost(pool: WorkspacePoolManager, since: number): Prom
   if (cents >= max && pool.budgetStopped !== since) {
     pool.budgetStopped = since;
     pool.persist();
-    const before = [...pool.runningIds()];
-    const stopped = await pool.stopAll('Monthly spend budget reached');
+    const before = [...placesTaken(pool)];
+    const stopped = await pool.stopAll('Monthly spend budget reached', true);
     pool.host.audit('spend-stop', { cents: Math.round(cents), max, machines: before, stopped });
     raiseCard(pool.host, { askId: `spend-100-${since}`, kind: 'notice', fields: { title: 'Monthly spend budget reached', machines: before } });
   }
@@ -57,7 +58,7 @@ async function stopOverLimit(pool: WorkspacePoolManager, since: number): Promise
   overLimit.set(pool, { since, machines });
   for (const row of pool.host.machines.all()) {
     const id = row.machineId;
-    if (!id || row.state === 'archived') continue;
+    if (!id || row.state === 'archived' || isRunRow(row)) continue;
     const cents = pool.fly.machineCents(id);
     // A raised limit lets it start again.
     if (cents < max) {

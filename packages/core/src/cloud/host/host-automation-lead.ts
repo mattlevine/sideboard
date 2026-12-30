@@ -94,6 +94,8 @@ export type HostAutomationOptions = {
    * process. Throws: cannot say now, so the claim stays and it is asked again.
    */
   resume?: (occurrence: AutomationOccurrence, run: string) => Promise<AutomationRunResult> | null;
+  /** How a cloud claim with no run going here ended, where that is known. It is told as it went, however late. */
+  finished?: (occurrence: AutomationOccurrence, run: string) => { counted: boolean; reason: string | null } | null;
   /** True after `grants` left out ones it could not read: nothing is forgotten meanwhile. */
   partial?: () => boolean;
   /** An owner Mac is connected and has not said it claims prompt automations. */
@@ -336,11 +338,13 @@ export class HostAutomationLead {
    * are moved past, so an app that does claim them does not run them again.
    */
   private leaveToMac(id: string, tracked: Tracked, grant: ClaimedAutomation, now: number): void {
+    // Not known yet (a Mac may only just have connected): what is owed stays owed.
+    if (this.file.prompts !== false && this.unprovenFor < this.times.missedAfterMs) return;
+    const owed = tracked.owed !== undefined;
     delete tracked.owed;
-    const older = this.file.prompts === false || this.unprovenFor >= this.times.missedAfterMs;
-    if (!older || tracked.due === null || tracked.unsure === tracked.due || now - tracked.due < this.times.missedAfterMs) return;
-    advance(this.times, tracked, grant.when, tracked.due, now);
-    this.opts.audit('automation-left-to-mac', { automation: id });
+    const late = tracked.due !== null && tracked.unsure !== tracked.due && now - tracked.due >= this.times.missedAfterMs;
+    if (late) advance(this.times, tracked, grant.when, tracked.due!, now);
+    if (owed || late) this.opts.audit('automation-left-to-mac', { automation: id });
   }
 
   private settle(id: string, run: string, outcome: AutomationRunEnd, result?: AutomationRunResult, reason?: string): void {
@@ -363,6 +367,10 @@ export class HostAutomationLead {
 
   /** The run limit: recorded failed, and the next occurrence is free. */
   private expire(id: string, tracked: Tracked, grants: Map<string, ClaimedAutomation>): void {
+    const claim = tracked.claim;
+    // Read before the limit is counted: after a restart it may have ended long ago.
+    const went = claim?.by === 'cloud' && !this.running.has(claim.run) ? this.opts.finished?.({ id, due: claim.due! }, claim.run) : null;
+    if (went) return this.end(id, tracked, went.counted ? 'counted' : 'failed', grants, undefined, went.reason ?? undefined);
     if (tracked.claim && this.opts.now() >= tracked.claim.until) {
       this.opts.audit('automation-run-limit', { automation: id });
       this.end(id, tracked, 'failed', grants, undefined, 'it was not done within its time limit');

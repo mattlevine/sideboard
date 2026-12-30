@@ -113,6 +113,19 @@ export function workspaceSpriteName(stack: string, project: string, opId: string
   return `${projectPrefix(stack, project)}${opSlug(opId)}`;
 }
 
+/**
+ * A prompt automation's workspace (docs/system/cloud-automations-prompts.md): under
+ * `<stack>-ws-w-`, so the host token and the pool reach it like any workspace, with
+ * `autoruns` where the project's eight letters go, so its cost is the automations'.
+ */
+export function automationWorkspaceName(stack: string, opId: string): string {
+  return `${automationWorkspacePrefix(stack)}${opSlug(opId)}`;
+}
+
+function automationWorkspacePrefix(stack: string): string {
+  return `${workspacePrefix(stack)}autoruns-`;
+}
+
 /** `<stack>-ws-w-<proj8>-<id10>`, optionally followed by recovery suffixes `-rNN`. */
 export function parseWorkspaceSpriteName(stack: string, name: string): { proj8: string; id10: string; recoveries: number } | null {
   const m = new RegExp(`^${workspacePrefix(stack).replace(/-/g, '\\-')}([a-z2-7]{8})-([a-z2-7]{10})((?:-r\\d{2})*)$`).exec(name);
@@ -184,9 +197,9 @@ export function automationLabel(stack: string): string {
   return `${stack}-ws-auto`;
 }
 
-/** An automation's Sprite or template: what the automations' budget pays for, and the workspaces' leaves out. */
+/** An automation's Sprite, template or prompt-run workspace: what the automations' budget pays for, and the workspaces' leaves out. */
 export function isAutomationResource(stack: string, name: string): boolean {
-  return name.startsWith(automationPrefix(stack)) || (name.startsWith(`${stackPrefix(stack)}tpl-`) && name.endsWith('-auto'));
+  return name.startsWith(automationPrefix(stack)) || name.startsWith(automationWorkspacePrefix(stack)) || (name.startsWith(`${stackPrefix(stack)}tpl-`) && name.endsWith('-auto'));
 }
 
 /** A Sprite that runs a person's work: a workspace or an automation. Spend limits, the URL posture and Lock cover both. */

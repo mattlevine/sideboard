@@ -58,6 +58,8 @@ const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 export class AutomationBudget {
   cents = 0;
+  /** The last reading; null before one, and after one that could not be trusted. */
+  private rows: UsageRow[] | null = null;
 
   constructor(
     private readonly host: CloudHost,
@@ -88,8 +90,10 @@ export class AutomationBudget {
       }
     } catch (err) {
       this.host.audit('automation-usage-read-failed', { error: String((err as Error).message ?? err).slice(0, 160) });
+      this.rows = null;
       return null;
     }
+    this.rows = rows;
     this.cents = automationCents(rows, this.o.stack);
     await this.apply(since);
     return rows;
@@ -121,6 +125,15 @@ export class AutomationBudget {
       resolveCard(this.host, `automation-spend-100-${since}`, 'budget-raised');
       this.host.audit('automation-spend-lifted', { cents: Math.round(this.cents), max });
     }
+  }
+
+  /** {@link refusal} from the last reading, for a step that cannot wait for one (a prompt run's machine). */
+  refusalNow(sprite: string): BudgetRefusal | null {
+    if (!this.rows) return { code: 'usage-unknown', reason: 'your cloud host cannot read its usage, so it starts no automation' };
+    if (this.stopped) return { code: 'budget', reason: `automations reached their ${dollars(this.o.maxMonthlyCents)} monthly budget` };
+    const max = this.o.maxSpriteCents;
+    const row = this.rows.find((r) => r.sprite === sprite);
+    return max && row && rowCents(row) >= max ? { code: 'sprite-limit', reason: `this automation reached its ${dollars(max)} spend limit for the month` } : null;
   }
 
   /** Why this automation's Sprite may not start now; null when it may. */

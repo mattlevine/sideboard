@@ -9,6 +9,7 @@ import { mirrorState } from './host-mirror-ops.js';
 import { hashName } from './host-mirror-store.js';
 import type { WorkspacePoolManager } from './host-pool.js';
 import { createRefusal, startRefusal } from './pool-room.js';
+import { isRunRow } from './pool-runs.js';
 import type { WorkspaceRow } from './machine-registry.js';
 import { usableSignIn } from './host-sign-in.js';
 import type { HostWorkspaces } from './host-workspaces.js';
@@ -141,7 +142,7 @@ function noRoom(attached: Pool, workspaceId: string, harness: string, ahead: num
 
 /** Workspaces whose work went back to the Mac are kept until their place is wanted. */
 async function makeRoom({ pool, workspaces }: Pool): Promise<void> {
-  const live = () => pool.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed');
+  const live = () => pool.host.machines.all().filter((r) => r.state !== 'archived' && r.state !== 'failed' && !isRunRow(r));
   for (const row of live().filter((r) => r.returned)) {
     if (live().length < pool.limits.maxMachines) return;
     try {

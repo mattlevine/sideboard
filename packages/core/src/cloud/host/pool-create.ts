@@ -96,7 +96,7 @@ export async function createOnce(pool: WorkspacePoolManager, opId: string, spec:
   }
   const size = spec.size ?? pool.config.size;
   const key = `create:${opId}`;
-  const admitted = pool.admitCreate(size, key, opId, existing?.workspaceId ?? null);
+  const admitted = pool.admitCreate(size, key, opId, existing?.workspaceId ?? null, Boolean(spec.promptAutomation));
   if (!admitted.ok) return { state: 'refused', outcome: { reason: admitted.reason } };
   const tokens = tokensOf(pool);
   let token = tokens.get(opId);

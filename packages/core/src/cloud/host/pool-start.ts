@@ -2,6 +2,7 @@ import { FlyHttpError } from '../fly/fly-http.js';
 import type { FlyMachineState } from '../fly/fly-api.js';
 import { monthStart, type WorkspacePoolManager } from './host-pool.js';
 import { overWorkspaceLimit } from './pool-cost.js';
+import { isRunRow, runRefusal } from './pool-runs.js';
 import type { WorkspaceRow } from './machine-registry.js';
 
 /** A wake that may no longer start its machine (Lock, hold, the budget stop, a revoke, `stopAll`). */
@@ -21,10 +22,16 @@ export function wakeGate(pool: WorkspacePoolManager, row: WorkspaceRow): () => s
   return () => {
     if (pool.host.locked) return 'locked';
     if (pool.host.hostState !== 'serving') return 'the cloud host is in hold';
-    if (pool.budgetStopped === monthStart(pool.now())) return 'the monthly machine-hour budget is reached';
-    const spent = row.machineId ? overWorkspaceLimit(pool, row.machineId, monthStart(pool.now())) : null;
-    if (spent) return spent;
-    if (pool.stopEpoch !== epoch) return 'every machine was stopped while this wake waited';
+    if (isRunRow(row)) {
+      // The automations' money; the workspaces' budgets and their stops pass it by.
+      const why = runRefusal(pool, row.machineId);
+      if (why) return why;
+    } else {
+      if (pool.budgetStopped === monthStart(pool.now())) return 'the monthly machine-hour budget is reached';
+      const spent = row.machineId ? overWorkspaceLimit(pool, row.machineId, monthStart(pool.now())) : null;
+      if (spent) return spent;
+      if (pool.stopEpoch !== epoch) return 'every machine was stopped while this wake waited';
+    }
     if (revokes() !== revoked) return 'a key this project uses was revoked while this wake waited';
     return null;
   };
