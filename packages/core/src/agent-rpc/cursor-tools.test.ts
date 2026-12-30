@@ -114,7 +114,7 @@ describe('sideboardCursorRpcTools', () => {
     const parsed = JSON.parse(raw) as { ok: boolean; stillRunning: boolean; delta: string };
     expect(parsed.ok).toBe(true);
     expect(parsed.stillRunning).toBe(false);
-    expect(parsed.delta).toBe('done');
+    expect(parsed.delta).toBe('a\ndone');
     expect(seenWaits.every((w) => w.cwd === '/tmp/wt')).toBe(true);
     expect(seenWaits.length).toBe(2);
     expect(progress).toHaveLength(1);

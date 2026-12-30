@@ -68,6 +68,11 @@ export type WaitForJobResult = {
    * job: a reader picking the job's status must skip it.
    */
   duplicate?: boolean;
+  /**
+   * Set on a held wait. Its progress results and reply share it, and each
+   * one's `delta` covers the hold so far, so a later one replaces an earlier.
+   */
+  holdId?: string;
 };
 
 export type StopJobResult = WaitForJobResult & {
@@ -278,11 +283,32 @@ function readLogLines(file: string): string[] {
   return lines;
 }
 
-function takeDelta(logFile: string, cursorFile: string): { delta: string; nextCursor: number } {
+function takeNewLines(logFile: string, cursorFile: string): { text: string; nextCursor: number } {
   const lines = readLogLines(logFile);
   const cursor = readIntFile(cursorFile) ?? 0;
   const start = Math.min(Math.max(0, cursor), lines.length);
-  return { delta: capJobLogDelta(lines.slice(start).join('\n')), nextCursor: lines.length };
+  return { text: lines.slice(start).join('\n'), nextCursor: lines.length };
+}
+
+/** A result's new lines before capping, so a held wait caps its whole hold once. */
+const uncappedDeltas = new WeakMap<WaitForJobResult, string>();
+
+/**
+ * One slice of a held wait: `next`, with every new line the hold has read so
+ * far. Each read moves the job's cursor, so a slice alone has only its own.
+ */
+export function collectHeldJobResult(
+  soFar: WaitForJobResult | undefined,
+  next: WaitForJobResult,
+  holdId: string,
+): WaitForJobResult {
+  const text = [soFar, next]
+    .map((r) => (r ? (uncappedDeltas.get(r) ?? r.delta) : ''))
+    .filter(Boolean)
+    .join('\n');
+  const result = { ...next, delta: capJobLogDelta(text), holdId };
+  uncappedDeltas.set(result, text);
+  return result;
 }
 
 function snapshotJob(dir: string): {
@@ -315,7 +341,7 @@ function toResult(
     (!snap.running && snap.exitCode != null && snap.exitCode !== 0);
   const ok = !snap.running && snap.exitCode === 0;
   const stillRunning = snap.running && !ok;
-  const { delta, nextCursor } = takeDelta(snap.log, snap.cursor);
+  const { text, nextCursor } = takeNewLines(snap.log, snap.cursor);
   try {
     mkdirSync(dirname(snap.cursor), { recursive: true });
     writeFileSync(snap.cursor, `${nextCursor}\n`);
@@ -324,7 +350,7 @@ function toResult(
   }
   const status = ok ? 'ok' : failed && !stillRunning ? 'failed' : stillRunning ? 'running' : 'idle';
   const progress = extra?.progress ?? snap.progress;
-  return {
+  const result: WaitForJobResult = {
     stillRunning,
     ok,
     failed: Boolean(failed && !stillRunning && !ok),
@@ -333,10 +359,12 @@ function toResult(
     pid: snap.pid,
     exitCode: snap.exitCode ?? undefined,
     phase: lastProgressLine(progress),
-    delta,
+    delta: capJobLogDelta(text),
     progress,
     hint: stillRunning ? MCP_WAIT_JOB_STILL_RUNNING_HINT : undefined,
   };
+  uncappedDeltas.set(result, text);
+  return result;
 }
 
 async function sleepMs(ms: number): Promise<void> {

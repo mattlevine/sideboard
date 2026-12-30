@@ -1,4 +1,8 @@
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DETACHED_JOBS_DIR } from '../paths/workspace-scratch.js';
 import {
   handleJobStop,
   handleJobWait,
@@ -18,6 +22,7 @@ import { CURSOR_STREAM_IDLE_MS } from '../agents/cursor-session.js';
 import {
   MAX_JOB_DELTA_CHARS,
   MAX_JOB_DELTA_LINES,
+  waitForDetachedJob,
   type WaitForJobResult,
 } from '../mcp/wait-for-job.js';
 import type { WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
@@ -344,6 +349,59 @@ describe('held waits return within the hold', () => {
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(settled).toBe(true);
+  });
+});
+
+describe('a held job.wait returns the whole hold’s log', () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A real job folder; each slice writes its lines, then the real waiter reads them. */
+  async function holdOver(slices: string[][]) {
+    const cwd = mkdtempSync(join(tmpdir(), 'held-job-'));
+    dirs.push(cwd);
+    const job = join(cwd, DETACHED_JOBS_DIR, 'slices');
+    mkdirSync(job, { recursive: true });
+    writeFileSync(join(job, 'pid'), `${process.pid}\n`);
+    writeFileSync(join(job, 'log'), '');
+    const progress: WaitForJobResult[] = [];
+    const left = [...slices];
+    const slice = (c: string, id: string) => {
+      appendFileSync(join(job, 'log'), left.shift()!.map((line) => `${line}\n`).join(''));
+      if (!left.length) {
+        writeFileSync(join(job, 'exit'), '0\n');
+        writeFileSync(join(job, 'pid'), '');
+      }
+      return waitForDetachedJob(c, id, { until: () => true });
+    };
+    const ctx = { cwd: '/', notify: (_m: string, p?: unknown) => progress.push(p as WaitForJobResult) };
+    const result = await handleJobWait({ id: 'slices', cwd }, ctx, slice);
+    const next = await handleJobWait({ id: 'slices', cwd }, ctx, waitForDetachedJob);
+    return { result, progress, next };
+  }
+
+  it('includes the lines earlier slices read, and reads none of them again', async () => {
+    const { result, progress, next } = await holdOver([['one'], ['two'], ['three']]);
+    expect(result.ok).toBe(true);
+    expect(result.delta).toBe('one\ntwo\nthree');
+    // Progress grows the same way, so the log pane can replace what it has.
+    expect(progress.map((p) => p.delta)).toEqual(['one', 'one\ntwo']);
+    // One hold id across progress and reply names them as versions of one chunk.
+    expect(new Set([...progress, result].map((p) => p.holdId)).size).toBe(1);
+    expect(result.holdId).toBeTruthy();
+    expect(next.delta).toBe('');
+  });
+
+  it('caps the whole hold once, counting every omitted line', async () => {
+    const batch = (from: number) => Array.from({ length: 50 }, (_, i) => `line ${from + i}`);
+    const { result } = await holdOver([batch(0), batch(50), batch(100)]);
+    const lines = result.delta.split('\n');
+    expect(lines[0]).toBe(`…(${150 - MAX_JOB_DELTA_LINES} earlier lines omitted)`);
+    expect(lines).toHaveLength(MAX_JOB_DELTA_LINES + 1);
+    expect(lines.at(-1)).toBe('line 149');
   });
 });
 

@@ -83,6 +83,7 @@ function jobLogArtifact(opts: {
   content: string;
   status: ArtifactLogStatus;
   phase?: string;
+  holdId?: string;
 }): ChatArtifact {
   return {
     id: `tool-${opts.id}`,
@@ -94,6 +95,9 @@ function jobLogArtifact(opts: {
     status: opts.status,
     phase: opts.phase,
     mode: 'append',
+    ...(opts.holdId && opts.content
+      ? { chunks: [{ hold: opts.holdId, text: opts.content }] }
+      : {}),
   };
 }
 
@@ -145,7 +149,8 @@ export function extractJobLogArtifact(
       : typeof payload?.content === 'string'
         ? payload.content
         : '';
-  const progress = str(payload?.progress);
+  // The log tail ends in a newline, which would hide that the pane already has it.
+  const progress = str(payload?.progress)?.replace(/\n+$/, '');
   const content = delta || (progress && progress !== '(no log yet)' ? progress : '');
 
   return jobLogArtifact({
@@ -154,5 +159,6 @@ export function extractJobLogArtifact(
     content,
     status,
     phase: str(payload?.phase),
+    holdId: str(payload?.holdId),
   });
 }

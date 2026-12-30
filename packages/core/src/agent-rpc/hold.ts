@@ -34,6 +34,8 @@ export async function withDeadline<T>(pending: Promise<T>, ms: number): Promise<
  * Each slice gets at most the remaining time, and the loop stops waiting for a
  * slice at the deadline. A slice still running then is handed to `onLate`.
  * Returns the last result, or undefined when no slice finished in time.
+ * `collect` folds each result into the ones before it, for work that reports
+ * only what is new: progress and the return then cover the whole hold.
  */
 export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
   holdMs: number;
@@ -41,6 +43,7 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
   slice: (timeoutMs: number) => Promise<T>;
   onProgress: (result: T) => void;
   onLate?: (pending: Promise<T>) => void;
+  collect?: (soFar: T | undefined, next: T) => T;
   /** Also end the hold after a slice once this holds (the caller has news: `wait-inbox.ts`). */
   done?: () => boolean;
 }): Promise<T | undefined> {
@@ -55,7 +58,7 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
       opts.onLate?.(pending);
       return last;
     }
-    last = result;
+    last = opts.collect ? opts.collect(last, result) : result;
     if (!last.stillRunning || opts.done?.()) return last;
     opts.onProgress(last);
   }
