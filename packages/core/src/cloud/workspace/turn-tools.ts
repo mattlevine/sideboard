@@ -46,6 +46,8 @@ export type TurnToolsDeps = {
   desk: AskDesk;
   /** §26.6: these turns are an orchestration chat's. */
   orchestration?: boolean | undefined;
+  /** This workspace has a repository's checkout. */
+  checkout?: boolean | undefined;
   /** A prompt automation runs in this workspace (`boot.promptAutomation`). */
   automation?: PromptAutomationRef | undefined;
   /** The run a chat's turn carries. */
@@ -151,7 +153,7 @@ export class CloudTurnTools implements TurnTools {
     ctx.automationWorkspace = Boolean(automation);
     this.launches.set(bearer, ctx);
     const base = orchestration ? ORCHESTRATION_DIRECTIVE : [cloudDirective(thread.agent), await this.deps.briefing({ notes: !automation })].filter(Boolean).join('\n');
-    const directive = scheduled ? `${base}\n${runDirective({ checkout: Boolean(automation) && !orchestration, macPath: automation?.macPath ?? null })}` : base;
+    const directive = scheduled ? `${base}\n${runDirective({ checkout: Boolean(automation && this.deps.checkout), macPath: automation?.macPath ?? null })}` : base;
     const shared = { directive, close: () => void this.launches.delete(bearer) };
     if (codex) {
       const at = 'mcp_servers.sideboard';

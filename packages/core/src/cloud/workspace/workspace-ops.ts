@@ -20,7 +20,7 @@ const askedByOf = (principal: unknown, said: unknown): AskedBy => (String(princi
 
 export type OpContext = {
   workspaceId: string;
-  boot: Pick<WorkspaceBoot, 'kind' | 'promptAutomation'>;
+  boot: Pick<WorkspaceBoot, 'kind' | 'promptAutomation' | 'repo'>;
   store: WorkspaceStore;
   chats: CloudChats;
   asks: AskDesk;

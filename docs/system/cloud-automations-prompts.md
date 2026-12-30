@@ -64,15 +64,17 @@ Built (`cloud/workspace/`): the image says it runs the `automation` kind, and ta
 | `reset-checkout.ts` | Back to the default branch before a run |
 | `mac-path.ts` | The link from the Mac's checkout path, made by root at boot (both supervisors) |
 
-- **One run is one turn.** A follow-up in the same chat is no run. If the runner continues a crashed turn by itself, the run has already failed: a crashed turn does not count.
-- **A run id runs once**, whatever operation carries it. A repeat answers `applied` with `already`.
+- **One run is one turn.** A follow-up in the same chat is no run. If the runner continues a crashed turn by itself, the run has already failed: a crashed turn does not count. That follow-up is still unwatched, so what holds for the run's environment and checkout holds for it.
+- **A run id runs once**, whatever operation carries it. The same operation id sent again, also after either side restarts, is answered from its receipt on the volume (a refusal included); another operation id for a run already taken answers `applied` with `already`.
 - **The reset happens inside the run's turn**, in setup's queue, not while the operation is handled: a first run waits for the clone and setup, and Stop still works. A reset that fails ends the run with the reason, and the agent is not started. The host's own follow-up to that turn (the runner's retry or crash-continue, which answers no message) resets first too, so it cannot start on an earlier run's files. A message the person sends afterwards is theirs and runs on the files as they are.
 - **Nothing is thrown away.** Uncommitted and untracked files are stashed, a commit that only that checkout holds gets a `sideboard/kept-…` branch, and ignored files stay.
-- **Only an automation's own workspace is reset**, and only when asked. A `prompt-run` into a person's workspace runs on the files as they are.
+- **Only an automation's own workspace is reset**, only when asked, and only when it has a repository. A `prompt-run` into a person's workspace runs on the files as they are.
+- **A workspace need not have a repository.** Every automation is to have a shell, with or without a project. An `automation` workspace with no `repo` clones nothing, resets nothing and tells the agent of no checkout.
 - **Refused while another chat there is working**, when it would reset: the files would move under it.
 - **A new run chat is `startedBy: person`**: they signed its words. An existing chat keeps its settings.
 - **A machine that stops mid-run** says so when it starts again (`workspace-store.ts`), with the run's end.
-- **A run gets only keys confirmed cloud-only**, on any host (`launch-release.ts`), and none of the account's claude.ai connectors. `leave_note_for_mac` refuses in an automation workspace.
+- **A run gets only keys confirmed cloud-only**, in an automation's own workspace on any host (`launch-release.ts`), and none of the account's claude.ai connectors. `leave_note_for_mac` refuses in an automation workspace.
+- **No Vercel or Supabase token in a run's environment.** `VERCEL_TOKEN` and `SUPABASE_ACCESS_TOKEN` are to reach a run through the host's proxy (not built). The host releases neither to an automation's workspace; for a run sent into a person's workspace, which gets that workspace's keys, the workspace takes them out (`cloud-spawn.ts`).
 
 ### Cloud host
 

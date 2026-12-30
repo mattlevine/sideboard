@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Readable } from 'node:stream';
+import { CLOUD_KEY_FOR } from '../automation/grant.js';
 import { getAdapter } from '../../agents/index.js';
 import { applyPromptCacheTtlEnv } from '../../agents/spawn.js';
 import { collectAgentTurn, type AgentTurnOutcome, type SpawnTurnHandle } from '../../agents/stream-turn.js';
@@ -47,6 +48,8 @@ export type CloudSpawnDeps = {
   placeEnvFiles?: PlaceEnvFiles | undefined;
   /** A prompt run's reset, before setup: resolves with what to tell the agent; throws when the run cannot start. */
   prepare?: ((chatId: string) => Promise<string | null>) | undefined;
+  /** This turn is a prompt run's (or the host's follow-up to one): nobody is watching it. */
+  unattended?: ((chatId: string) => boolean) | undefined;
   /** C5: waits for the repo's setup; resolves with a failure this chat has not been shown (setup.ts). */
   setup?: ((chatId: string, stopped: () => boolean) => Promise<SetupRun | null>) | undefined;
   launchEnded(launchId: string): void;
@@ -102,6 +105,9 @@ export async function spawnCloudTurn(
     if (stopped()) return nothing(null);
     if (failed) card = setupCard(failed, onEvent);
     const launch = await deps.launchEnv(thread.id);
+    // These reach a run through the host's proxy. The host holds them back from an automation's own workspace;
+    // a run sent into one of the person's gets that workspace's keys, so they are taken out here.
+    if (deps.unattended?.(thread.id)) for (const name of Object.values(CLOUD_KEY_FOR)) delete launch.env[name];
     launchId = launch.launchId;
     deps.launched(thread.id, launch.launchId);
     const trust = await deps.githubTrust();

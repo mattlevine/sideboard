@@ -10,9 +10,10 @@ import type { WorkspaceRow } from '../host/machine-registry.js';
 import { attachmentBlock } from '../../composer/attachment-block.js';
 import { DirectSpawner } from './agent-spawner.js';
 import { linkMacPath, macPathScript, macPathSegments } from './mac-path.js';
-import { parsePromptRun, resetsCheckout } from './prompt-run.js';
+import { parsePromptRun, PromptRunTurns, resetsCheckout } from './prompt-run.js';
 import { resetCheckout, resetNote } from './reset-checkout.js';
 import { WORKSPACE_SPEAKS } from './wire.js';
+import type { WorkspaceStore } from './workspace-store.js';
 
 const dirs: string[] = [];
 const temp = () => {
@@ -145,10 +146,32 @@ describe('the reset before a run', () => {
 describe('who a reset and keys are for', () => {
   it('resets only an automation’s own checkout', () => {
     const automation = { id: 'p1', macPath: null };
-    expect(resetsCheckout({ kind: 'automation', promptAutomation: automation }, true)).toBe(true);
-    expect(resetsCheckout({ kind: 'automation', promptAutomation: automation }, false)).toBe(false);
-    expect(resetsCheckout({ kind: 'orchestration', promptAutomation: automation }, true)).toBe(false);
-    expect(resetsCheckout({}, true)).toBe(false);
+    const repo = 'example/widgets';
+    expect(resetsCheckout({ kind: 'automation', promptAutomation: automation, repo }, true)).toBe(true);
+    expect(resetsCheckout({ kind: 'automation', promptAutomation: automation, repo }, false)).toBe(false);
+    expect(resetsCheckout({ kind: 'orchestration', promptAutomation: automation, repo: '' }, true)).toBe(false);
+    expect(resetsCheckout({ repo }, true)).toBe(false);
+    expect(resetsCheckout({ kind: 'automation', promptAutomation: automation, repo: '' }, true)).toBe(false);
+  });
+
+  it('takes the host’s follow-up as the run’s only when the last message there was the run', () => {
+    const run = { id: 'r1' };
+    const of = (...turns: { sendOpId?: string; run?: typeof run; state?: string }[]) =>
+      new PromptRunTurns({ chat: () => ({ turns: turns.map((t, i) => ({ state: i === turns.length - 1 ? 'running' : 'done', ...t })) }) } as unknown as WorkspaceStore).runOf('c1');
+    expect(of({ sendOpId: 'a', run })).toEqual(run);
+    expect(of({ sendOpId: 'a', run }, {})).toEqual(run);
+    expect(of({ sendOpId: 'a', run }, {}, {})).toEqual(run);
+    // The person wrote after it: their turn, and what follows it, are theirs.
+    expect(of({ sendOpId: 'a', run }, { sendOpId: 'b' })).toBeUndefined();
+    expect(of({ sendOpId: 'a', run }, { sendOpId: 'b' }, {})).toBeUndefined();
+  });
+
+  it('keeps the Vercel and Supabase tokens from an automation’s workspace, and only from there', () => {
+    const key = (name: string) => ({ id: name, version: 1, project: 'proj_1', kind: 'cli', name, value: 'made-up', cloudOnly: true, cloudOnlyConfirmed: true }) as unknown as VaultItem;
+    const items = [key('VERCEL_TOKEN'), key('SUPABASE_ACCESS_TOKEN'), key('WIDGET_TOKEN')];
+    const names = (over: Partial<WorkspaceRow>) => Object.keys(releasableItems(items, { project: 'proj_1', ...over } as WorkspaceRow, null, new Set(), false).env).sort();
+    expect(names({ kind: 'automation', promptAutomation: { id: 'p1', macPath: null } })).toEqual(['WIDGET_TOKEN']);
+    expect(names({})).toEqual(['SUPABASE_ACCESS_TOKEN', 'VERCEL_TOKEN', 'WIDGET_TOKEN']);
   });
 
   it('gives a run only keys confirmed for the cloud, of its project or shared, even on a host outside preview', () => {

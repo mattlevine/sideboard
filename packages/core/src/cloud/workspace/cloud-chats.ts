@@ -73,6 +73,7 @@ export class CloudChats {
       desk: opts.desk,
       orchestration: opts.spawn.boot.kind === 'orchestration',
       automation: opts.spawn.boot.promptAutomation,
+      checkout: Boolean(opts.spawn.boot.repo),
       runs: opts.runs,
       thread: (chatId) => this.scope(() => readThread(chatId)),
       leavePlanMode: (chatId) => this.setPlanMode(chatId, false),

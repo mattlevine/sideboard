@@ -44,12 +44,14 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     stack = undefined;
   });
 
-  async function setup(opts: { kind?: 'automation' | 'orchestration' | 'none'; automation?: boolean } = {}) {
+  /** `repo: false`: an automation workspace with no repository, as every automation may have one day. */
+  async function setup(opts: { kind?: 'automation' | 'orchestration' | 'none'; automation?: boolean; repo?: boolean } = {}) {
     const kind = opts.kind ?? 'automation';
+    const repo = opts.repo ?? kind !== 'orchestration';
     stack = await startCloudStack();
     const { mac } = await approveAsOwner(stack);
     const secret = (project: string, name: string, confirmed: boolean) => ({ id: `env:${project || 'all'}:${name}`, project, name, kind: 'env' as const, version: 1, value: `made-up-${name}`, cloudOnly: confirmed, cloudOnlyConfirmed: confirmed });
-    await pushSecrets(mac, [secret('/a', 'WIDGET_TOKEN', true), secret('/a', 'UNCONFIRMED_TOKEN', false), secret('/b', 'OTHER_PROJECT_TOKEN', true), secret('', 'SHARED_TOKEN', true)]);
+    await pushSecrets(mac, [secret('/a', 'WIDGET_TOKEN', true), secret('/a', 'UNCONFIRMED_TOKEN', false), secret('/b', 'OTHER_PROJECT_TOKEN', true), secret('', 'SHARED_TOKEN', true), secret('/a', 'VERCEL_TOKEN', true), secret('', 'SUPABASE_ACCESS_TOKEN', true)]);
     ws = await startWorkspaces(stack);
     const agents = spawners();
     const m = await ws.machine({
@@ -57,11 +59,12 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
       agent: 'claude',
       spawner: agents.spawner,
       ...(kind === 'none' ? {} : { kind }),
+      ...(repo ? { repo: 'owner/repo', clone: true } : {}),
       ...(opts.automation === false ? {} : { promptAutomation: { id: 'p1', macPath: kind === 'automation' ? MAC_PATH : null } }),
     });
     const checkout = join(m.dir, 'checkout');
     const origin = join(m.dir, 'origin.git');
-    if (kind !== 'orchestration') {
+    if (repo) {
       git(m.dir, 'init', '-q', '--bare', '-b', 'main', origin);
       git(m.dir, 'clone', '-q', origin, checkout);
       writeFileSync(join(checkout, 'readme.txt'), 'one\n');
@@ -76,12 +79,12 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     };
     await connect();
 
-    const fire = async (over: Partial<PromptRunPayload> = {}) => {
+    const fire = async (over: Partial<PromptRunPayload> = {}, sent: { opId?: string; createdAt?: number } = {}) => {
       const payload: PromptRunPayload = { run: 'r1', chatId: 'run-1', title: 'Morning notes', text: RUN_TEXT, attachments: [], model: null, effort: null, fast: null, planMode: false, reset: true, ...over };
-      const opId = newOpId();
+      const opId = sent.opId ?? newOpId();
       const target = `workspace:${m.workspaceId}`;
       const fp = opFingerprint({ kind: PROMPT_RUN_OP, target, principal: PROMPT_RUN_PRINCIPAL, payload });
-      return ws!.workspaces.forward(m.workspaceId, { opId, kind: PROMPT_RUN_OP, target, principal: PROMPT_RUN_PRINCIPAL, payload, fp }, { wake: false }) as Promise<{ state: string; outcome?: Record<string, unknown> }>;
+      return ws!.workspaces.forward(m.workspaceId, { opId, kind: PROMPT_RUN_OP, target, principal: PROMPT_RUN_PRINCIPAL, payload, fp, ...(sent.createdAt ? { createdAt: sent.createdAt } : {}) }, { wake: false }) as Promise<{ state: string; outcome?: Record<string, unknown> }>;
     };
     const turn = async (n: number) => {
       await until(() => agents.turns.length === n, 30_000, `turn ${n}`);
@@ -136,7 +139,10 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect(await stand.tools()).toContain('automation_cannot_run');
     expect((await stand.tool('leave_note_for_mac', { script: 'test', note: 'check it' })).isError).toBe(true);
     // The reset's launch and the turn's: the project's and shared confirmed keys, never another's or an unconfirmed one.
-    for (const names of t.released()) expect(names.sort()).toEqual(expect.not.arrayContaining(['OTHER_PROJECT_TOKEN', 'UNCONFIRMED_TOKEN']));
+    // Nor the Vercel or Supabase token, confirmed or not: those come through the host's proxy.
+    for (const names of t.released()) for (const held of ['OTHER_PROJECT_TOKEN', 'UNCONFIRMED_TOKEN', 'VERCEL_TOKEN', 'SUPABASE_ACCESS_TOKEN']) expect(names).not.toContain(held);
+    expect(stand.spec.env.VERCEL_TOKEN).toBeUndefined();
+    expect(stand.spec.env.SUPABASE_ACCESS_TOKEN).toBeUndefined();
     expect(t.released().at(-1)).toEqual(expect.arrayContaining(['WIDGET_TOKEN', 'SHARED_TOKEN']));
 
     stand.finish();
@@ -220,17 +226,56 @@ describe('a prompt automation’s run in its workspace', { timeout: 90_000 }, ()
     expect((await t.ended(1)).promptRun).toEqual({ run: 'r1' });
   });
 
+  it('runs once however often the host sends the same operation, also after either restarts', async () => {
+    const t = await setup();
+    const sent = (createdAt: number) => t.fire({}, { opId: 'pr-r1', createdAt });
+    expect(await sent(1_000)).toMatchObject({ state: 'applied' });
+    await t.turn(1);
+    // The host asks again, as after a restart of its own: the same id and fingerprint, a later time.
+    expect(await sent(2_000)).toMatchObject({ state: 'applied' });
+    // And the workspace restarts in the middle of it: the receipt is on its volume.
+    await t.m.stop();
+    await t.connect();
+    expect(await sent(3_000)).toMatchObject({ state: 'applied' });
+    expect(promptRunEndOf(await t.ended(1))).toMatchObject({ run: 'r1' });
+    expect(await sent(4_000)).toMatchObject({ state: 'applied' });
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(t.agents.turns).toHaveLength(1);
+    expect(t.events()).toHaveLength(1);
+  });
+
+  it('runs in an automation workspace that has no repository, with no reset and no word of a checkout', async () => {
+    const t = await setup({ repo: false });
+    await t.fire();
+    const stand = await t.turn(1);
+    const argv = stand.spec.argv.join('\n');
+    expect(argv).toContain('scheduled automation');
+    expect(argv).not.toContain('default branch');
+    expect(await stand.tools()).toContain('automation_cannot_run');
+    // The kind is still an automation's, so the cloud host released to it: it heard `automation` in `hello`.
+    expect(stand.spec.env.WIDGET_TOKEN).toBe('made-up-WIDGET_TOKEN');
+    expect(stand.spec.env.VERCEL_TOKEN).toBeUndefined();
+    expect(existsSync(join(t.checkout, '.git'))).toBe(false);
+    stand.finish();
+    expect((await t.ended(1)).promptRun).toEqual({ run: 'r1' });
+  });
+
   it('never resets a workspace of the person’s own, and offers the tool there only on a run’s turn', async () => {
     const t = await setup({ kind: 'none', automation: false });
     writeFileSync(join(t.checkout, 'readme.txt'), 'the person’s own\n');
     expect((await workspaceOp(t.mac, t.m.workspaceId, 'send', { chatId: 'c1', text: 'hello' })).view).toBe('applied');
     const mine = await t.turn(1);
     expect(await mine.tools()).not.toContain('automation_cannot_run');
+    expect(mine.spec.env.VERCEL_TOKEN).toBe('made-up-VERCEL_TOKEN');
     mine.finish();
     await t.ended(1);
     await t.fire({ chatId: 'c1' });
     const run = await t.turn(2);
     expect(await run.tools()).toContain('automation_cannot_run');
+    // The same chat of theirs, but nobody is watching this turn.
+    expect(run.spec.env.VERCEL_TOKEN).toBeUndefined();
+    expect(run.spec.env.SUPABASE_ACCESS_TOKEN).toBeUndefined();
+    expect(run.spec.env.WIDGET_TOKEN).toBe('made-up-WIDGET_TOKEN');
     expect(readFileSync(join(t.checkout, 'readme.txt'), 'utf8')).toBe('the person’s own\n');
     run.finish();
     expect((await t.ended(2)).promptRun).toEqual({ run: 'r1' });

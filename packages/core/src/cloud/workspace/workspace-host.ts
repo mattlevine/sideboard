@@ -108,6 +108,7 @@ export class WorkspaceHost {
       writeSignInFile: (auth) => this.signInFile(auth),
       dead: () => this.stopped,
       prepare: (chatId) => this.runs.prepare(chatId, () => this.repo.reset(opts.gitBase)),
+      unattended: (chatId) => Boolean(this.runs.runOf(chatId)),
       setup: (chatId, stopped) => this.repo.setup.forTurn(chatId, stopped),
     };
     this.repo = new WorkspaceRepo({

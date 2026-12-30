@@ -53,9 +53,12 @@ export function parsePromptRun(raw: Record<string, unknown>): PromptRunPayload |
   };
 }
 
-/** Whether a run's checkout goes back to the default branch: only an automation's own, never a person's workspace. */
-export const resetsCheckout = (boot: Pick<WorkspaceBoot, 'kind' | 'promptAutomation'>, asked: boolean): boolean =>
-  asked && Boolean(boot.promptAutomation) && !hasNoCheckout(boot.kind);
+/**
+ * Whether a run's checkout goes back to the default branch: only an automation's
+ * own, never a person's workspace, and only where there is a repository.
+ */
+export const resetsCheckout = (boot: Pick<WorkspaceBoot, 'kind' | 'promptAutomation' | 'repo'>, asked: boolean): boolean =>
+  asked && Boolean(boot.promptAutomation) && !hasNoCheckout(boot.kind) && Boolean(boot.repo);
 
 const hasRun = (chat: Chat, run: string) => chat.turns.some((t) => t.run?.id === run) || chat.queue.some((q) => q.run?.id === run);
 
@@ -138,15 +141,24 @@ export class PromptRunTurns {
   }
 
   /**
-   * Before the run's harness starts: its reset, once. Resolves with what to tell
-   * the agent. A reset that fails ends the run with the reason, so it never works
-   * on what an earlier run left: the host's own follow-up to that turn, which
-   * answers no message, still owes the reset.
+   * The run the running turn works for: its own, or, for the host's own follow-up
+   * (a retry or crash-continue, which answers no message), that of the last turn
+   * that answered one. Nobody is watching either.
    */
-  async prepare(chatId: string, reset: () => Promise<string | null>): Promise<string | null> {
+  runOf(chatId: string): TurnRun | undefined {
     const chat = this.store.chat(chatId);
     const turn = running(chat);
-    const run = turn?.run ?? (turn && !turn.sendOpId ? [...chat!.turns].reverse().find((t) => t.run)?.run : undefined);
+    if (!turn) return undefined;
+    return turn.sendOpId ? turn.run : [...chat!.turns].reverse().find((t) => t.sendOpId)?.run;
+  }
+
+  /**
+   * Before the run's harness starts: its reset, once. Resolves with what to tell
+   * the agent. A reset that fails ends the run with the reason, so it never works
+   * on what an earlier run left: the host's own follow-up still owes it.
+   */
+  async prepare(chatId: string, reset: () => Promise<string | null>): Promise<string | null> {
+    const run = this.runOf(chatId);
     if (!run?.reset) return null;
     try {
       const note = await reset();
