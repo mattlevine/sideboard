@@ -22,7 +22,7 @@ Sideboard is an ADE (agent development environment) built for orchestration and 
 
 Sideboard began as a local port when Conductor started moving agent orchestration into a paid cloud. That is history, not the pitch.
 
-Where it runs: Sideboard's agents run on this Mac (Sideboard.app or `sideboard serve` is the host). The phone reaches it through a relay that carries a routing token and ciphertext.
+Where it runs: Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline. On the Mac, Sideboard.app or `sideboard serve` is the host. The phone reaches it through a relay that carries a routing token and ciphertext.
 
 ## vs Conductor (Melty)
 
@@ -43,7 +43,7 @@ The iOS app is not only the cloud product. [Remote control](https://www.conducto
 | Work on `main` in the project folder | Always a sidecar worktree | Opt-in cowboy (Settings → Advanced; off by default) |
 | Lock-in | Sessions live in the app | `attach` / `adopt` — move in and out of native CLIs |
 
-Where it runs: Conductor runs local workspaces on the Mac and Conductor Cloud. Sideboard runs on the Mac.
+Where it runs: Conductor runs local workspaces on the Mac and Conductor Cloud. Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline.
 
 Use Conductor when you want its board and a Conductor chat running your agents inside one app and account. Use Sideboard when you want a lead agent that checks each worker's result against CI and the code, and brings you the decisions with Proof, on the desktop and the phone.
 
@@ -68,7 +68,7 @@ Orca having that CLI means "Sideboard has an orchestrator and Orca does not" is 
 | Other systems | `orca` CLI against a running Orca app; mobile companion | `sideboard` CLI, stdio MCP, phone paired to this Mac |
 | Desktop OS | macOS, Windows, Linux | macOS (Apple Silicon) |
 
-Where it runs: Orca is local by default. It can also run agents on an SSH host or a remote Orca server, and, in an experimental Cloud VM (`Settings → Experimental`), in a disposable environment per workspace on your own cloud account: Vercel Sandbox, Fly, Modal, an SSH host, or local Docker. An `orca.yaml` recipe and its lifecycle scripts define it. Orca does not host any of it. Sideboard runs on the Mac.
+Where it runs: Orca is local by default. It can also run agents on an SSH host or a remote Orca server, and, in an experimental Cloud VM (`Settings → Experimental`), in a disposable environment per workspace on your own cloud account: Vercel Sandbox, Fly, Modal, an SSH host, or local Docker. An `orca.yaml` recipe and its lifecycle scripts define it. Orca does not host any of it. Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline.
 
 Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when a lead agent should orchestrate every harness and the limit is your attention.
 
@@ -84,7 +84,7 @@ That MCP is not a local stdio server. OAuth 2.1 scopes the token to the active o
 | Orchestration | You start and review each task | A lead agent plans, assigns, and checks each worker. The board and org chart map it |
 | MCP | Hosted at `api.superset.sh`. Org OAuth, or an org API key | Stdio. No account |
 
-Where it runs: Paradev runs on a registered host or a Paradev-managed cloud workspace. Sideboard runs on the Mac.
+Where it runs: Paradev runs on a registered host or a Paradev-managed cloud workspace. Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline.
 
 ## vs Claude Code desktop
 
@@ -105,7 +105,7 @@ With Projects, "Sideboard orchestrates and Claude does not" is not the split. Th
 | Checkout | Your project folder, or a worktree per session | A worktree per workspace, which several chats can share |
 | Who orchestrates | You, with Claude messaging your other sessions, or a Project where Claude starts and tracks threads | A lead agent plans, assigns, opens sub-orchestrators, and checks each result against the diff, CI, and the code |
 | What reaches you | Session notifications, and in a Project an Overview of its threads | Needs you: the decisions, each with its reason, and Proof for UI changes |
-| Where agents run | Your computer, Anthropic's cloud, or an SSH host | This Mac |
+| Where agents run | Your computer, Anthropic's cloud, or an SSH host | This Mac. Optional cloud preview in your own Fly account (Claude and Codex) |
 | Phone | Claude app or claude.ai/code with your Claude account | Phone app paired to this Mac, one client for every harness |
 | Desktop OS | macOS, Windows, Linux (beta) | macOS (Apple Silicon) |
 

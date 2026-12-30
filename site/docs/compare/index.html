@@ -88,7 +88,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <p>It does this across Claude Code, Codex, OpenCode, Grok Build, and the Copilot and Antigravity CLIs. The README section Who it&#x27;s for is the ICP cut.</p>
 <p>Sideboard is an ADE (agent development environment) built for orchestration and designed for cognitive ergonomics. Its desktop has a file editor, a terminal, and a URL preview beside a board of the fleet, an orchestrator MCP, and remotes (phone, CLI, MCP). The checkout is the unit, and <code>attach</code> returns to the harness session.</p>
 <p>Sideboard began as a local port when Conductor started moving agent orchestration into a paid cloud. That is history, not the pitch.</p>
-<p>Where it runs: Sideboard&#x27;s agents run on this Mac (Sideboard.app or <code>sideboard serve</code> is the host). The phone reaches it through a relay that carries a routing token and ciphertext.</p>
+<p>Where it runs: Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline. On the Mac, Sideboard.app or <code>sideboard serve</code> is the host. The phone reaches it through a relay that carries a routing token and ciphertext.</p>
 <h2 id="vs-conductor-melty">vs Conductor (Melty)</h2>
 <p>Conductor is joining Meta. The founder&#x27;s announcement is <a href="https://www.conductor.build/announcement">Conductor is joining Meta</a> (November 4, 2026). <a href="https://techcrunch.com/2026/11/04/meta-acquires-ai-coding-startup-conductor/">TechCrunch</a> reported the acquisition the same day.</p>
 <p>The Mac app is a board around local worktrees. Since <a href="https://www.conductor.build/changelog/0.107.0-introducing-conductors">0.107.0</a> (December 18, 2026) it also has Conductors. A Conductor is a long-running chat that runs your other agents: it starts workspaces and chats for the work, keeps track of them, and, when it needs a decision, asks in its chat and flags itself in the sidebar. Conductor Cloud is the sandbox product. A Cloud shutdown was announced with the acquisition and withdrawn on November 13, 2026 (<a href="https://www.conductor.build/changelog/0.94.2-conductor-is-back">changelog 0.94.2</a>, &quot;Conductor is back&quot;). The announcement page still contains both the earlier Cloud wind-down and the later &quot;plans have changed.&quot;</p>
@@ -139,7 +139,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td><code>attach</code> / <code>adopt</code> — move in and out of native CLIs</td>
 </tr>
 </tbody></table>
-<p>Where it runs: Conductor runs local workspaces on the Mac and Conductor Cloud. Sideboard runs on the Mac.</p>
+<p>Where it runs: Conductor runs local workspaces on the Mac and Conductor Cloud. Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline.</p>
 <p>Use Conductor when you want its board and a Conductor chat running your agents inside one app and account. Use Sideboard when you want a lead agent that checks each worker&#x27;s result against CI and the code, and brings you the decisions with Proof, on the desktop and the phone.</p>
 <h2 id="vs-orca">vs Orca</h2>
 <p><a href="https://www.onorca.dev/">Orca</a> is an <strong>agent development environment</strong>: parallel worktrees, terminals, an embedded browser, design mode, a mobile companion, and Windows and Linux, with many CLI harnesses. It also has an <a href="https://orca.dev/docs/cli/orchestration">orchestration CLI</a>: a Run, tasks, supervised workers, and decision gates. The CLI talks to a running Orca app. The docs mark orchestration experimental (<code>Settings → Experimental</code>). A worker can be Claude, Codex, Cursor, OpenCode, or another harness Orca launches, often in its own worktree.</p>
@@ -191,7 +191,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td>macOS (Apple Silicon)</td>
 </tr>
 </tbody></table>
-<p>Where it runs: Orca is local by default. It can also run agents on an SSH host or a remote Orca server, and, in an experimental Cloud VM (<code>Settings → Experimental</code>), in a disposable environment per workspace on your own cloud account: Vercel Sandbox, Fly, Modal, an SSH host, or local Docker. An <code>orca.yaml</code> recipe and its lifecycle scripts define it. Orca does not host any of it. Sideboard runs on the Mac.</p>
+<p>Where it runs: Orca is local by default. It can also run agents on an SSH host or a remote Orca server, and, in an experimental Cloud VM (<code>Settings → Experimental</code>), in a disposable environment per workspace on your own cloud account: Vercel Sandbox, Fly, Modal, an SSH host, or local Docker. An <code>orca.yaml</code> recipe and its lifecycle scripts define it. Orca does not host any of it. Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline.</p>
 <p>Use Orca when you want an ADE with a terminal, an embedded browser, and design mode, and you are happy driving it from that app. Use Sideboard when a lead agent should orchestrate every harness and the limit is your attention.</p>
 <h2 id="vs-superset">vs Paradev (formerly Superset)</h2>
 <p><a href="https://paradev.com">Paradev</a> is the product formerly called Superset (<a href="https://github.com/superset-sh/superset">superset-sh/superset</a>). It is the same shape as Sideboard: a task gets its own git worktree, and many CLI harnesses run there. The hosted MCP is still <code>https://api.superset.sh/mcp</code> (<a href="https://docs.paradev.com/mcp-server">Paradev MCP server</a>).</p>
@@ -217,7 +217,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <td>Stdio. No account</td>
 </tr>
 </tbody></table>
-<p>Where it runs: Paradev runs on a registered host or a Paradev-managed cloud workspace. Sideboard runs on the Mac.</p>
+<p>Where it runs: Paradev runs on a registered host or a Paradev-managed cloud workspace. Sideboard runs on your Mac. An optional cloud preview in your own Fly account can run Claude and Codex chats while the Mac is offline.</p>
 <h2 id="vs-claude-code-desktop">vs Claude Code desktop</h2>
 <p>Claude Code desktop is the <strong>Code</strong> tab in Anthropic&#x27;s <a href="https://code.claude.com/docs/en/desktop">Claude desktop app</a>, on macOS, Windows, and Linux (beta). It is a strong single app for Claude&#x27;s own work:</p>
 <ul>
@@ -257,7 +257,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
 <tr>
 <td>Where agents run</td>
 <td>Your computer, Anthropic&#x27;s cloud, or an SSH host</td>
-<td>This Mac</td>
+<td>This Mac. Optional cloud preview in your own Fly account (Claude and Codex)</td>
 </tr>
 <tr>
 <td>Phone</td>
