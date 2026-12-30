@@ -343,6 +343,8 @@ describe('held waits return within the hold', () => {
   it('job.wait gives what earlier slices read as `earlier`, and leaves delta to the last', async () => {
     const result = await handleJobWait({ id: 'whole', cwd: '/work' }, ctx, slices('whole', 'a', 'b', 'c'));
     expect(result).toMatchObject({ earlier: 'a\nb', delta: 'c', progress: 'building' });
+    // In print order, so the reply reads that way without being told to.
+    expect(Object.keys(result).indexOf('earlier')).toBe(Object.keys(result).indexOf('delta') - 1);
     const one = await handleJobWait({ id: 'one', cwd: '/work' }, ctx, slices('one', 'a'));
     expect(one).not.toHaveProperty('earlier');
   });
@@ -380,25 +382,56 @@ describe('held waits return within the hold', () => {
     expect(await pending).toMatchObject({ earlier: 'l1', delta: 'l2' });
   });
 
-  it('a late slice reaches the next held reply, along with that hold’s earlier lines', async () => {
+  /** A first hold that reads `a`; the slice reading `b` misses it, and lands when `land` runs. */
+  const holdWithLateSlice = async (id: string) => {
     let call = 0;
     let lateResolve: ((r: WaitForJobResult) => void) | undefined;
     const first = await handleJobWait(
-      { id: 'late-held', cwd: '/work' },
+      { id, cwd: '/work' },
       ctx,
       () =>
         call++ === 0
-          ? Promise.resolve(running('late-held', 'a'))
+          ? Promise.resolve(running(id, 'a'))
           : new Promise<WaitForJobResult>((resolve) => {
               lateResolve = resolve;
             }),
       { holdMs: 50 },
     );
     expect(first.delta).toBe('a');
-    lateResolve?.(running('late-held', 'b'));
-    await Promise.resolve();
-    const second = await handleJobWait({ id: 'late-held', cwd: '/work' }, ctx, slices('late-held', 'c', 'd'));
-    expect(second).toMatchObject({ earlier: 'c', delta: 'b\nd' });
+    return async () => {
+      lateResolve?.(running(id, 'b'));
+      await Promise.resolve();
+    };
+  };
+
+  it('a late slice leaves the next replies in the order the job printed', async () => {
+    const land = await holdWithLateSlice('late-held');
+    await land();
+    const next = slices('late-held', 'c', 'd');
+    const second = await handleJobWait({ id: 'late-held', cwd: '/work' }, ctx, next, { holdMs: 50 });
+    const third = await handleJobWait({ id: 'late-held', cwd: '/work' }, ctx, next, { holdMs: 50 });
+    const read = [second, third].flatMap((r) => [r.earlier, r.delta]).filter(Boolean).join('\n');
+    expect(read).toBe('b\nc\nd');
+    // A reply that leads with late lines reads one slice, so `delta` is composed as on `main`.
+    expect(second).toMatchObject({ delta: 'b\nc' });
+    expect(second).not.toHaveProperty('earlier');
+  });
+
+  it('a hold that starts with a slice still out reads one slice, so its lines can follow', async () => {
+    const land = await holdWithLateSlice('late-out');
+    const next = slices('late-out', 'c', 'd');
+    const second = await handleJobWait({ id: 'late-out', cwd: '/work' }, ctx, next, { holdMs: 50 });
+    expect(second).toMatchObject({ delta: 'c' });
+    expect(second).not.toHaveProperty('earlier');
+    await land();
+    const third = await handleJobWait({ id: 'late-out', cwd: '/work' }, ctx, next, { holdMs: 50 });
+    expect(third).toMatchObject({ delta: 'b\nd' });
+  });
+
+  it('job.wait reads one slice for a caller that is catching up on a late reply', async () => {
+    const result = await handleJobWait({ id: 'catch-up', cwd: '/work', catchUp: true }, ctx, slices('catch-up', 'a', 'b'));
+    expect(result).toMatchObject({ delta: 'a' });
+    expect(result).not.toHaveProperty('earlier');
   });
 
   it('turn.wait returns at the hold when the waiter never answers', async () => {

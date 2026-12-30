@@ -4,6 +4,7 @@
  * ignores its slice, an event loop that stalled, or a reply that never
  * arrives. Light on imports — the Claude runner and Cursor hook load this.
  */
+import { withEarlierFirst } from '../agents/job-wait-result.js';
 import { capJobLogDelta, jobLinesRead, type WaitForJobResult } from '../mcp/wait-for-job.js';
 import type { WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 
@@ -70,7 +71,7 @@ export function withEarlierLines(slices: WaitForJobResult[], reply: WaitForJobRe
   const lines = slices
     .filter((slice) => slice !== reply)
     .flatMap((slice) => jobLinesRead.get(slice) ?? (slice.delta ? slice.delta.split('\n') : []));
-  return lines.length ? { ...reply, earlier: capJobLogDelta(lines.join('\n')) } : reply;
+  return lines.length ? withEarlierFirst(reply, capJobLogDelta(lines.join('\n'))) : reply;
 }
 
 function textOf(result: unknown, key: 'delta' | 'earlier'): string | undefined {
@@ -91,6 +92,8 @@ function joinDeltas(older: string | undefined, newer: string | undefined): strin
  */
 export class LateJobDeltas {
   private readonly carried = new Map<string, { delta: string; earlier: string }>();
+  /** Late replies not landed yet, per job. */
+  private readonly awaited = new Map<string, number>();
 
   /**
    * An agent can abandon a job and never wait on it again, so the oldest
@@ -99,8 +102,15 @@ export class LateJobDeltas {
   constructor(private readonly maxJobs = 32) {}
 
   keep(key: string, pending: Promise<unknown>): void {
+    this.awaited.set(key, (this.awaited.get(key) ?? 0) + 1);
+    const landed = () => {
+      const left = (this.awaited.get(key) ?? 1) - 1;
+      if (left) this.awaited.set(key, left);
+      else this.awaited.delete(key);
+    };
     pending.then(
       (result) => {
+        landed();
         const delta = textOf(result, 'delta');
         const earlier = textOf(result, 'earlier');
         if (!delta && !earlier) return;
@@ -116,8 +126,13 @@ export class LateJobDeltas {
           this.carried.delete(oldest);
         }
       },
-      () => undefined,
+      landed,
     );
+  }
+
+  /** Lines for the job are carried, or a late reply that may hold some is still out. */
+  owes(key: string): boolean {
+    return this.carried.has(key) || this.awaited.has(key);
   }
 
   /**
@@ -134,7 +149,8 @@ export class LateJobDeltas {
     if (delta === undefined || !carried) return result;
     this.carried.delete(key);
     const earlier = joinDeltas(carried.earlier, textOf(result, 'earlier'));
-    return { ...result, delta: joinDeltas(carried.delta, delta), ...(earlier ? { earlier } : {}) };
+    const merged = { ...result, delta: joinDeltas(carried.delta, delta) };
+    return earlier ? withEarlierFirst(merged as T & object, earlier) : merged;
   }
 }
 

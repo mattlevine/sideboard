@@ -135,4 +135,39 @@ describe('a job wait reply with `earlier`', () => {
       expect(stored.split('\n\nFull output: ')[0]).toBe(kept);
     }
   });
+
+  it('is put back in print order, before `delta`', () => {
+    const out = spillAndClipToolResult(reply(big), { cwd: mkdtempSync(join(tmpdir(), 'sb-clip-order-')) });
+    const keys = Object.keys(JSON.parse(out.split('\n\nFull output: ')[0]!) as object);
+    expect(keys.indexOf('earlier')).toBe(keys.indexOf('delta') - 1);
+  });
+
+  it('stays bounded in the agent’s result, whatever it holds', () => {
+    const huge = 'e'.repeat(60_000);
+    for (const rec of [small, big]) {
+      const out = spillAndClipToolResult(JSON.stringify({ ...rec, earlier: huge }), {
+        cwd: mkdtempSync(join(tmpdir(), 'sb-clip-bound-')),
+      });
+      expect(out.length).toBeLessThan(TOOL_RESULT_STORE_MAX_CHARS + 5_000);
+      const sent = JSON.parse(out.split('\n\nFull output: ')[0]!) as { earlier: string };
+      expect(sent.earlier).toContain('truncated 60000 chars');
+    }
+  });
+
+  it('is only an exception on a job wait reply: other JSON keeps the field', () => {
+    const others = [
+      { started: true, earlier: 'kept' },
+      { stopped: true, id: 'x', earlier: 'kept' },
+      { delta: 'd', status: 'ok', earlier: 'kept' },
+      { reason: 'already-running', earlier: 'kept' },
+    ];
+    for (const other of others) {
+      const content = JSON.stringify(other);
+      expect(clipToolResultForStore(content)).toBe(content);
+      const event = clipAgentEventForEmit({ type: 'tool_result', content }) as { content: string };
+      expect(event.content).toBe(content);
+    }
+    const huge = JSON.stringify({ started: true, earlier: 'e'.repeat(60_000) });
+    expect(spillAndClipToolResult(huge).length).toBeLessThan(TOOL_RESULT_STORE_MAX_CHARS + 500);
+  });
 });

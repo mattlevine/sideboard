@@ -50,6 +50,31 @@ export function clipJobWaitResultJson(content: string, maxChars: number): string
   }
 }
 
+/** A held wait's own reply carries the job's whole state. Only that may carry `earlier`. */
+function isHeldWaitReply(rec: Record<string, unknown>): boolean {
+  return (
+    ['stillRunning', 'ok', 'failed'].every((key) => typeof rec[key] === 'boolean') &&
+    ['status', 'id', 'delta'].every((key) => typeof rec[key] === 'string')
+  );
+}
+
+/** A capped job delta stays under this with its headers; a longer `earlier` is cut. */
+const EARLIER_MAX_CHARS = 4_100;
+
+export function boundJobEarlier(earlier: string): string {
+  return earlier.length > EARLIER_MAX_CHARS
+    ? `…(truncated ${earlier.length} chars)\n${earlier.slice(-4_000)}`
+    : earlier;
+}
+
+/** `earlier` goes right before `delta`, so a reply reads in the order the job printed. */
+export function withEarlierFirst<T extends object>(reply: T, earlier: string): T & { earlier: string } {
+  const entries: [string, unknown][] = Object.entries(reply).filter(([key]) => key !== 'earlier');
+  const at = entries.findIndex(([key]) => key === 'delta');
+  entries.splice(at < 0 ? entries.length : at, 0, ['earlier', earlier]);
+  return Object.fromEntries(entries) as T & { earlier: string };
+}
+
 /**
  * A held job wait's `earlier` lines are for the agent. `bare` is the reply as it
  * was before the field: what gets clipped, stored, and read by the log pane.
@@ -61,7 +86,7 @@ export function splitJobEarlier(content: string): { bare: string; earlier?: stri
   try {
     const rec = JSON.parse(content.slice(0, end)) as Record<string, unknown>;
     const { earlier } = rec;
-    if (typeof earlier !== 'string' || !looksLikeJobWaitResult(rec)) return { bare: content };
+    if (typeof earlier !== 'string' || !isHeldWaitReply(rec)) return { bare: content };
     delete rec.earlier;
     return { bare: `${JSON.stringify(rec)}${content.slice(end)}`, earlier };
   } catch {
@@ -69,11 +94,11 @@ export function splitJobEarlier(content: string): { bare: string; earlier?: stri
   }
 }
 
-/** Put `earlier` back on a clipped reply for the agent; a summary that is not JSON stays. */
+/** Put `earlier` back on a clipped reply for the agent, bounded; a summary that is not JSON stays. */
 export function withJobEarlier(clipped: string, earlier: string | undefined): string {
   if (earlier === undefined) return clipped;
   try {
-    return JSON.stringify({ ...(JSON.parse(clipped) as Record<string, unknown>), earlier });
+    return JSON.stringify(withEarlierFirst(JSON.parse(clipped) as object, boundJobEarlier(earlier)));
   } catch {
     return clipped;
   }

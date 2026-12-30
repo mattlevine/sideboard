@@ -230,7 +230,9 @@ export async function handleJobWait(
       ctx.notify('runtime.progress', result);
     },
     onLate: (pending) => lateJobDeltas.keep(key, pending),
-    done: stop,
+    // Lines owed from a late slice or reply lead the next `delta`. One slice then:
+    // an `earlier` beside them would be read first, ahead of older lines.
+    done: () => stop() || rec.catchUp === true || lateJobDeltas.owes(key),
   });
   const reply = withEarlierLines(slices, last ?? holdElapsedJobResult(id));
   return withCallerEvents(caller, ctx, lateJobDeltas.merge(key, reply));

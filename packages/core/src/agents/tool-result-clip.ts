@@ -14,7 +14,7 @@ import {
   looksLikeHugeToolResultDump,
   TOOL_RESULT_STORE_MAX_CHARS,
 } from './error-detail.js';
-import { splitJobEarlier, withJobEarlier } from './job-wait-result.js';
+import { boundJobEarlier, splitJobEarlier, withJobEarlier } from './job-wait-result.js';
 
 export { clipToolResultForStore, TOOL_RESULT_STORE_MAX_CHARS };
 
@@ -61,11 +61,11 @@ export function spillAndClipToolResult(
   content: string,
   opts?: { cwd?: string; prefix?: string },
 ): string {
-  // A held job wait's `earlier` is capped where it is read: clip the rest, then put it back.
+  // A held job wait's `earlier` has its own bound: clip the rest, then put it back.
   const { bare, earlier } = splitJobEarlier(content);
   const clipped = clipToolResultForStore(bare);
   if (clipped == null) return content;
-  if (clipped === bare) return content;
+  if (clipped === bare && (earlier === undefined || boundJobEarlier(earlier) === earlier)) return content;
   if (looksLikeHugeToolResultDump(bare)) return clipped;
   const reply = withJobEarlier(clipped, earlier);
   const spilled = spillToolResultToCli(content, opts);

@@ -40,7 +40,7 @@ export const PILOT_TOOL_DESCRIPTIONS: Record<PilotToolName, string> = {
   present_artifact:
     'Show a document or a live log in Sideboard’s side column instead of pasting it in chat. react is one default-export component importing only react and react-dom. log appends to the pane with the same artifact_id. html, svg, and react follow the app’s light/dark theme (root data-theme).',
   wait_for_job:
-    'Wait up to about 45s (2 minutes on Agent RPC) for a detached-job.cjs job. New output: earlier, then delta. While stillRunning, call again, or stop_job if it is hung. When false, ok or failed is the result.',
+    'Wait up to about 45s (2 minutes on Agent RPC) for a detached-job.cjs job. Returns new output as delta. While stillRunning, call again, or stop_job if it is hung. When false, ok or failed is the result.',
   stop_job:
     'Stop a detached job that is hung or doing the wrong thing. It ends as failed.',
   computer_use: COMPUTER_USE_DESCRIPTION,
@@ -253,7 +253,13 @@ export function createPilotRpcExecutors(
         typeof context?.toolCallId === 'string' ? context.toolCallId : undefined;
       try {
         // The calling chat: an orchestrator's wait takes its children's news (`wait-inbox.ts`).
-        return await callJob('job.wait', { ...args, ...(threadId ? { threadId } : {}) }, {
+        const params = {
+          ...args,
+          ...(threadId ? { threadId } : {}),
+          // A late reply's lines are still owed: the desktop reads one slice, to keep them in order.
+          ...(lateDeltas.owes(id) ? { catchUp: true } : {}),
+        };
+        return await callJob('job.wait', params, {
           onLate: (pending) => {
             lateDeltas.keep(id, pending);
             return holdElapsedJobResult(id);
