@@ -28,4 +28,15 @@ describe('LateJobDeltas', () => {
     expect(deltas.merge('job-0', { delta: 'x' }).delta).toBe('x');
     expect(deltas.merge('job-99', { delta: 'x' }).delta).toBe('line 99\nx');
   });
+
+  it('carries a late read of one blank line, with its place in the log', async () => {
+    const deltas = new LateJobDeltas();
+    deltas.keep('a', Promise.resolve({ delta: '', fromLine: 4, toLine: 5 }));
+    await flush();
+    expect(deltas.merge('a', { delta: 'next', fromLine: 5, toLine: 6 })).toMatchObject({
+      delta: '\nnext',
+      fromLine: 4,
+      toLine: 6,
+    });
+  });
 });

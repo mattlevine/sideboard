@@ -36,30 +36,37 @@ export function capJobLogDelta(text: string): string {
   return out;
 }
 
-const uncappedDeltas = new WeakMap<WaitForJobResult, string>();
+const uncappedDeltas = new WeakMap<object, string[]>();
 
-/** A wait result whose `delta` is `text`, its new log lines, capped. */
+/** A wait result whose `delta` is `lines`, its new log lines, capped. */
 export function jobResultWithDelta(
   result: Omit<WaitForJobResult, 'delta'>,
-  text: string,
+  lines: string[],
 ): WaitForJobResult {
-  const full = { ...result, delta: capJobLogDelta(text) };
-  uncappedDeltas.set(full, text);
+  const full = { ...result, delta: capJobLogDelta(lines.join('\n')) };
+  uncappedDeltas.set(full, lines);
   return full;
 }
 
+/** Every line a result read. An empty `delta` is still a line when its range says so. */
+function linesOf(result: WaitForJobResult): string[] {
+  const read = (result.toLine ?? 0) > (result.fromLine ?? 0);
+  return uncappedDeltas.get(result) ?? (result.delta || read ? result.delta.split('\n') : []);
+}
+
 /**
- * One slice of a held wait: `next`, with every new line the hold has read so
- * far. Each read moves the job's cursor, so a slice alone has only its own.
+ * `next`, with every new line read since `soFar` began. Each read moves the
+ * job's cursor, so a slice of a held wait alone has only its own.
  */
 export function collectHeldJobResult(
   soFar: WaitForJobResult | undefined,
   next: WaitForJobResult,
-  holdId: string,
 ): WaitForJobResult {
-  const text = [soFar, next]
-    .map((r) => (r ? (uncappedDeltas.get(r) ?? r.delta) : ''))
-    .filter(Boolean)
-    .join('\n');
-  return jobResultWithDelta({ ...next, holdId }, text);
+  if (!soFar) return next;
+  const fromLine = soFar.fromLine ?? next.fromLine;
+  const toLine = next.toLine ?? soFar.toLine;
+  return jobResultWithDelta(
+    { ...next, ...(fromLine === undefined ? {} : { fromLine, toLine }) },
+    [...linesOf(soFar), ...linesOf(next)],
+  );
 }

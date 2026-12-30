@@ -177,7 +177,7 @@ export function mergeAppendableArtifact(prev: ChatArtifact, next: ChatArtifact):
   if (prev.kind !== 'log' || next.kind !== 'log' || prev.id !== next.id) return next;
   if (next.mode === 'replace') return next;
   const title = mergeLogTitle(prev, next);
-  if (!next.content) {
+  if (!next.content && !next.chunks?.length) {
     return {
       ...prev,
       title,

@@ -80,12 +80,24 @@ stay 45s for unmigrated harnesses.
 
 Each waiter slice moves the job's log cursor, so a held `job.wait` collects
 them (`mcp/job-delta.ts`): the reply's `delta`, and each progress result's,
-covers every new line of the hold so far, capped once. They share a `holdId`,
-which stays on the stored result even when it is clipped. The desktop log pane
-(`lib/artifact-log.ts`) is built from one chunk per tool call: a newer version
-of a hold replaces its chunk, and anything else from a job appends, even when
-the text repeats. A wait with no new lines carries the log's tail, which the
-pane shows only when it has nothing for that job.
+covers every new line of the hold so far, capped once.
+
+Every job read, held or not, MCP or `detached-job.cjs wait`, reports where its
+lines sit in the log: `fromLine` up to `toLine` (kept when a stored result is
+clipped). Both readers share one cursor (`present.cursor`), counted in log
+lines, and a job's log is appended to across restarts, so reads never overlap.
+The desktop log pane places job output by that position and never by its text:
+
+- `lib/artifact-log.ts` builds one chunk per tool call. A call's later result
+  from the same first line replaces its chunk; any other read appends.
+- `lib/job-log-follow.ts` adds the log file's lines after the last `toLine` the
+  pane has, so it can neither repeat nor skip around a note.
+- Text with no position (`present_artifact`, a diagnostic such as a missing
+  job) is skipped when the pane already ends with it, which is how a delta the
+  agent forwards through `present_artifact` shows once. It is the one match by
+  text: that call carries no position.
+- A wait with no new lines carries the log's tail, which a pane that already
+  has a placed read leaves out.
 
 A model often puts several `wait_for_job` calls for one job in one reply.
 Claude runs tools one at a time unless they are read-only, so the Claude SDK

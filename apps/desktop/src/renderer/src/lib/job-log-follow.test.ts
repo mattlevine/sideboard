@@ -49,79 +49,72 @@ describe('detached job log follow', () => {
     expect(again.status).toBe('failed');
   });
 
-  it('leaves a longer on-screen log in place when the file tail is already inside it', () => {
-    expect(followLogContent('older\nline 1\nline 2', 'line 1\nline 2')).toBe(
-      'older\nline 1\nline 2',
-    );
+  /** A pane one wait built: `text` is the log's lines up to `to`. */
+  const read = (text: string, to: number) => ({
+    content: text,
+    chunks: [{ from: 0, to, text }],
+  });
+  const log = (lines: string[]) => `${lines.join('\n')}\n`;
+  const numbered = (count: number) => Array.from({ length: count }, (_, i) => `L${i}`);
+
+  it('leaves a longer on-screen log in place when it already has the file', () => {
+    const shown = read('older\nline 1\nline 2', 3);
+    expect(followLogContent(shown, log(['older', 'line 1', 'line 2']))).toBe(shown.content);
   });
 
   it('appends only the new lines when a tail window slides', () => {
-    expect(followLogContent('a\nb\nc\nd', 'b\nc\nd\ne')).toBe('a\nb\nc\nd\ne');
-    const first = Array.from({ length: 80 }, (_, i) => `L${i}`).join('\n');
-    const next = Array.from({ length: 80 }, (_, i) => `L${i + 5}`).join('\n');
-    const merged = followLogContent(first, next);
-    expect(merged.split('\n')).toHaveLength(85);
-    expect(merged.split('\n').filter((line) => line === 'L10')).toHaveLength(1);
-    expect(merged.endsWith('L84')).toBe(true);
+    expect(followLogContent(read('a\nb\nc\nd', 4), log([...'abcde']))).toBe('a\nb\nc\nd\ne');
+    const merged = followLogContent(read(numbered(80).join('\n'), 80), log(numbered(85)));
+    expect(merged).toBe(numbered(85).join('\n'));
   });
 
   it('replaces the pane when the next tail shares no lines', () => {
-    expect(followLogContent('old 1\nold 2', 'new 1\nnew 2')).toBe('new 1\nnew 2');
+    // No wait placed these lines in the log.
+    expect(followLogContent({ content: 'old 1\nold 2' }, 'new 1\nnew 2')).toBe('new 1\nnew 2');
+    // The log ran past the pane.
+    const later = followLogContent(read('L0\nL1', 2), log(numbered(100)));
+    expect(later).toBe(numbered(100).slice(-80).join('\n'));
     expect(parseExitCode('0\n')).toBe(0);
     expect(parseExitCode('still going')).toBeNull();
   });
 });
 
 describe('following a log in a pane that holds a note', () => {
-  const follow = (content: string, log: string[]) =>
+  const lines = (...all: string[]) => `${all.join('\n')}\n`;
+  /** A pane: what one wait read, then a `present_artifact` note. */
+  const follow = (read: string[], log: string) =>
     applyDetachedJobSnapshot(
       {
         ...running,
-        content,
+        content: [...read, 'status note'].join('\n'),
         chunks: [
-          { call: 'w1', output: true, tail: false, text: 'a 1\nok' },
+          ...(read.length ? [{ from: 0, to: read.length, text: read.join('\n') }] : []),
           { call: 'p1', text: 'status note' },
         ],
       },
-      { log: `${log.join('\n')}\n`, exitCode: null },
+      { log, exitCode: null },
     ).content;
 
-  it('keeps the note and adds only the lines the pane lacks', () => {
-    expect(follow('a 1\nok\nstatus note', ['a 1', 'ok', 'c 1', 'c 2'])).toBe(
-      'a 1\nok\nstatus note\nc 1\nc 2',
+  it('adds every line after the ones the pane read, however often they repeat', () => {
+    expect(follow(['start'], lines('start', 'error', 'start', 'end'))).toBe(
+      'start\nstatus note\nerror\nstart\nend',
     );
-    const all = 'a 1\nok\nstatus note\nc 1\nok';
-    expect(follow(all, ['a 1', 'ok', 'c 1', 'ok'])).toBe(all);
   });
 
   it('keeps a note that came before any output', () => {
-    expect(follow('status note', ['a 1', 'ok'])).toBe('status note\na 1\nok');
+    expect(follow([], lines('a 1', 'ok'))).toBe('status note\na 1\nok');
   });
 
   it('keeps the pane when the tail has moved past it', () => {
     const later = Array.from({ length: 100 }, (_, i) => `c ${i}`);
-    expect(follow('a 1\nok\nstatus note', ['a 1', 'ok', ...later])).toBe(
-      ['a 1', 'ok', 'status note', ...later.slice(-80)].join('\n'),
+    expect(follow(['a 1'], lines('a 1', ...later))).toBe(
+      ['a 1', 'status note', ...later.slice(-80)].join('\n'),
     );
   });
 
-  it('adds nothing when the pane is ahead of the file it last read', () => {
-    const shown = 'a 1\nok\nstatus note\nc 1\nc 2';
-    expect(follow(shown, ['a 1', 'ok', 'c 1'])).toBe(shown);
-    // The last line also appeared earlier, so it alone must not place the pane.
-    expect(follow(`${shown}\nok`, ['a 1', 'ok', 'c 1'])).toBe(`${shown}\nok`);
-  });
-
-  it('places the pane after lines a capped wait left out', () => {
-    const shown = 'a 1\nok\nstatus note\n…(2 earlier lines omitted)\nc 3';
-    expect(follow(shown, ['a 1', 'ok', 'c 1', 'c 2', 'c 3', 'c 4'])).toBe(`${shown}\nc 4`);
-  });
-});
-
-describe('following a colored log', () => {
-  it('matches the pane’s lines whether or not either side has color codes', () => {
-    const log = '\u001b[32mtwo\u001b[0m\nthree\n';
-    expect(followLogContent('one\ntwo', log)).toBe('one\ntwo\nthree');
-    expect(followLogContent('one\n\u001b[32mtwo\u001b[0m', 'two\nthree\n')).toBe('one\ntwo\nthree');
+  it('adds nothing when the file it last read is older than the pane', () => {
+    expect(follow(['a 1', 'ok', 'c 1', 'ok'], lines('a 1', 'ok', 'c 1'))).toBe(
+      'a 1\nok\nc 1\nok\nstatus note',
+    );
   });
 });

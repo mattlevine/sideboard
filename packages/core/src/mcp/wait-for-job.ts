@@ -71,10 +71,11 @@ export type WaitForJobResult = {
    */
   duplicate?: boolean;
   /**
-   * Set on a held wait. Its progress results and reply share it, and each
-   * one's `delta` covers the hold so far, so a later one replaces an earlier.
+   * The log lines this read covers, `fromLine` up to `toLine`; unset without a
+   * log. A held wait's progress and reply share `fromLine` as `delta` grows.
    */
-  holdId?: string;
+  fromLine?: number;
+  toLine?: number;
 };
 
 export type StopJobResult = WaitForJobResult & {
@@ -259,11 +260,11 @@ function readLogLines(file: string): string[] {
   return lines;
 }
 
-function takeNewLines(logFile: string, cursorFile: string): { text: string; nextCursor: number } {
-  const lines = readLogLines(logFile);
+function takeNewLines(logFile: string, cursorFile: string): { lines: string[]; from: number; to: number } {
+  const all = readLogLines(logFile);
   const cursor = readIntFile(cursorFile) ?? 0;
-  const start = Math.min(Math.max(0, cursor), lines.length);
-  return { text: lines.slice(start).join('\n'), nextCursor: lines.length };
+  const from = Math.min(Math.max(0, cursor), all.length);
+  return { lines: all.slice(from), from, to: all.length };
 }
 
 function snapshotJob(dir: string): {
@@ -296,10 +297,10 @@ function toResult(
     (!snap.running && snap.exitCode != null && snap.exitCode !== 0);
   const ok = !snap.running && snap.exitCode === 0;
   const stillRunning = snap.running && !ok;
-  const { text, nextCursor } = takeNewLines(snap.log, snap.cursor);
+  const { lines, from, to } = takeNewLines(snap.log, snap.cursor);
   try {
     mkdirSync(dirname(snap.cursor), { recursive: true });
-    writeFileSync(snap.cursor, `${nextCursor}\n`);
+    writeFileSync(snap.cursor, `${to}\n`);
   } catch {
     /* best-effort cursor */
   }
@@ -316,8 +317,9 @@ function toResult(
     phase: lastProgressLine(progress),
     progress,
     hint: stillRunning ? MCP_WAIT_JOB_STILL_RUNNING_HINT : undefined,
+    ...(existsSync(snap.log) ? { fromLine: from, toLine: to } : {}),
   };
-  return jobResultWithDelta(result, text);
+  return jobResultWithDelta(result, lines);
 }
 
 async function sleepMs(ms: number): Promise<void> {

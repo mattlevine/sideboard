@@ -53,7 +53,9 @@ export function clipJobWaitResultJson(content: string, maxChars: number): string
       failed: rec.failed,
       status: rec.status,
       id: rec.id,
-      holdId: rec.holdId,
+      pid: rec.pid,
+      fromLine: rec.fromLine,
+      toLine: rec.toLine,
       phase: rec.phase,
       delta: typeof rec.delta === 'string' ? rec.delta.slice(-2_500) : '',
     });

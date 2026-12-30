@@ -1,18 +1,20 @@
 /**
- * A log pane is built from chunks, one per tool call. The pane sees a turn
- * again on every update, so chunks are matched by the call that made them,
- * not by their text: two runs can print the same lines.
+ * A log pane is built from chunks, one per tool call. A job wait says which
+ * lines of the job's log it read, so its chunk is placed by position, never by
+ * its text: the same line can be printed many times.
  */
 export interface LogChunk {
   text: string;
   /** The tool call that produced it. */
   call?: string;
-  /** A held job wait: a later chunk with the same id is its newer, fuller version. */
-  hold?: string;
-  /** New lines read off a job's log: never a repeat of what the pane has. */
-  output?: boolean;
-  /** A wait with no new lines shows the log's tail, which the pane may already have. */
-  tail?: boolean;
+  /** The log lines a job wait read, `from` up to `to`; unset for other text. */
+  from?: number;
+  to?: number;
+}
+
+/** Lines read off a job's log: never a repeat of what the pane has. */
+export function isRead(chunk: Pick<LogChunk, 'from' | 'to'>): boolean {
+  return (chunk.to ?? 0) > (chunk.from ?? 0);
 }
 
 export function joinLogChunks(prev: string, next: string): string {
@@ -21,16 +23,14 @@ export function joinLogChunks(prev: string, next: string): string {
   const trimmed = next.replace(/^\n+/, '');
   if (!trimmed) return prev;
   if (prev.endsWith(trimmed) || prev.endsWith(next)) return prev;
-  return appendLines(prev, trimmed);
+  return `${prev.endsWith('\n') ? prev : `${prev}\n`}${trimmed}`;
 }
 
-function appendLines(prev: string, next: string): string {
-  return prev.endsWith('\n') ? `${prev}${next}` : `${prev}\n${next}`;
-}
-
-/** Whether `next` is `prev` again: the same hold, or the same call with the same or grown text. */
+/** Whether `next` is `prev` again: the same call, and for reads from the same line. */
 function sameChunk(prev: LogChunk, next: LogChunk): boolean {
-  if (prev.hold || next.hold) return prev.hold === next.hold;
+  if (isRead(prev) || isRead(next)) {
+    return isRead(prev) && isRead(next) && prev.call === next.call && prev.from === next.from;
+  }
   if (prev.call !== next.call) return false;
   return next.call ? next.text.startsWith(prev.text) : next.text === prev.text;
 }
@@ -39,29 +39,32 @@ export function mergeLogChunks(prev: LogChunk[], next: LogChunk[]): LogChunk[] {
   const out = [...prev];
   for (const chunk of next) {
     const at = out.findIndex((c) => sameChunk(c, chunk));
-    if (at >= 0) out[at] = chunk;
-    else if (!chunk.tail || out.length === 0) out.push(chunk);
+    if (at >= 0) {
+      // A held wait's later version reaches further; an older one never shortens it.
+      if ((chunk.to ?? 0) >= (out[at]!.to ?? 0)) out[at] = chunk;
+      continue;
+    }
+    // A wait that read nothing shows the log's tail, which a placed pane has.
+    const tail = chunk.to !== undefined && !isRead(chunk);
+    if (!tail || !out.some((c) => c.to !== undefined)) out.push(chunk);
   }
   return out;
 }
 
 /**
- * The pane's text. Job output always appends. A `present_artifact` log may
- * instead restate the whole buffer, which replaces it.
+ * The pane's text. A read appends. Other text (`present_artifact`, a
+ * diagnostic) may restate the whole buffer, or what the pane already ends with.
  */
 export function logChunkText(chunks: LogChunk[]): string {
-  let text = '';
-  let hasOutput = false;
+  let text: string | undefined;
+  let afterRead = false;
   for (const chunk of chunks) {
-    if (!text) text = chunk.text;
-    else if (chunk.output) text = appendLines(text, chunk.text);
-    else if (!hasOutput) {
-      text = chunk.text.startsWith(text) ? chunk.text : joinLogChunks(text, chunk.text);
-    } else {
-      const restated = chunk.text === text || chunk.text.startsWith(`${text}\n`);
-      text = restated ? chunk.text : appendLines(text, chunk.text);
-    }
-    hasOutput ||= Boolean(chunk.output);
+    const read = isRead(chunk);
+    if (text === undefined) text = chunk.text;
+    // A read's lines carry no final newline, so one that ends in one has a blank last line.
+    else if (read) text = `${text}${afterRead || !text.endsWith('\n') ? '\n' : ''}${chunk.text}`;
+    else text = chunk.text.startsWith(text) ? chunk.text : joinLogChunks(text, chunk.text);
+    afterRead = read;
   }
-  return text;
+  return text ?? '';
 }

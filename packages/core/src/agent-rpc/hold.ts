@@ -4,7 +4,7 @@
  * ignores its slice, an event loop that stalled, or a reply that never
  * arrives. Light on imports — the Claude runner and Cursor hook load this.
  */
-import { capJobLogDelta, type WaitForJobResult } from '../mcp/wait-for-job.js';
+import { collectHeldJobResult, type WaitForJobResult } from '../mcp/wait-for-job.js';
 import type { WaitForTurnToolResult } from '../mcp/wait-for-turn.js';
 
 /** What `withDeadline` resolves to when `pending` missed the deadline. */
@@ -64,10 +64,10 @@ export async function holdUntilDone<T extends { stillRunning: boolean }>(opts: {
   }
 }
 
-function deltaOf(result: unknown): string | undefined {
+function jobRead(result: unknown): WaitForJobResult | undefined {
   if (!result || typeof result !== 'object') return undefined;
-  const delta = (result as { delta?: unknown }).delta;
-  return typeof delta === 'string' ? delta : undefined;
+  const read = result as WaitForJobResult;
+  return typeof read.delta === 'string' ? read : undefined;
 }
 
 /**
@@ -76,23 +76,23 @@ function deltaOf(result: unknown): string | undefined {
  * never reach the model. The next wait for the same job returns them first.
  */
 export class LateJobDeltas {
-  private readonly carried = new Map<string, string>();
+  private readonly carried = new Map<string, WaitForJobResult>();
 
   /**
    * An agent can abandon a job and never wait on it again, so the oldest
-   * entry is dropped past `maxJobs`. Each entry is one capped delta (≤4k).
+   * entry is dropped past `maxJobs`.
    */
   constructor(private readonly maxJobs = 32) {}
 
   keep(key: string, pending: Promise<unknown>): void {
     pending.then(
       (result) => {
-        const delta = deltaOf(result);
-        if (!delta) return;
+        const read = jobRead(result);
+        if (!read || !(read.delta || (read.toLine ?? 0) > (read.fromLine ?? 0))) return;
         const prev = this.carried.get(key);
         // Re-insert so the map's order is least recently carried first.
         this.carried.delete(key);
-        this.carried.set(key, prev ? capJobLogDelta(`${prev}\n${delta}`) : delta);
+        this.carried.set(key, collectHeldJobResult(prev, read));
         for (const oldest of this.carried.keys()) {
           if (this.carried.size <= this.maxJobs) break;
           this.carried.delete(oldest);
@@ -111,11 +111,11 @@ export class LateJobDeltas {
   }
 
   merge<T>(key: string, result: T): T {
-    const delta = deltaOf(result);
+    const read = jobRead(result);
     const carried = this.carried.get(key);
-    if (delta === undefined || !carried) return result;
+    if (!read || !carried) return result;
     this.carried.delete(key);
-    return { ...result, delta: delta ? capJobLogDelta(`${carried}\n${delta}`) : carried };
+    return collectHeldJobResult(carried, read) as T;
   }
 }
 

@@ -220,14 +220,13 @@ export async function handleJobWait(
   const caller = waitCaller(rec, ctx);
   // News for a listening caller ends the hold; so does a caller that stopped listening.
   const stop = () => waitInboxReady(caller) || !callerListening(caller, ctx);
-  const holdId = randomUUID();
   const last = await holdUntilDone({
     holdMs: opts.holdMs ?? AGENT_RPC_JOB_HOLD_MAX_MS,
     sliceMs: AGENT_RPC_JOB_SLICE_MS,
     slice: (timeoutMs) => waitFn(cwd, id, { timeoutMs, until: stop }),
     onProgress: (result) => ctx.notify('runtime.progress', result),
     onLate: (pending) => lateJobDeltas.keep(key, pending),
-    collect: (soFar, next) => collectHeldJobResult(soFar, next, holdId),
+    collect: collectHeldJobResult,
     done: stop,
   });
   return withCallerEvents(caller, ctx, lateJobDeltas.merge(key, last ?? holdElapsedJobResult(id)));

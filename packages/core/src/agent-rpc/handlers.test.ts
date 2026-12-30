@@ -389,10 +389,20 @@ describe('a held job.wait returns the whole hold’s log', () => {
     expect(result.delta).toBe('one\ntwo\nthree');
     // Progress grows the same way, so the log pane can replace what it has.
     expect(progress.map((p) => p.delta)).toEqual(['one', 'one\ntwo']);
-    // One hold id across progress and reply names them as versions of one chunk.
-    expect(new Set([...progress, result].map((p) => p.holdId)).size).toBe(1);
-    expect(result.holdId).toBeTruthy();
+    // One first line across progress and reply names them as versions of one chunk.
+    expect([...progress, result].map((p) => [p.fromLine, p.toLine])).toEqual([[0, 1], [0, 2], [0, 3]]);
     expect(next.delta).toBe('');
+  });
+
+  it('keeps a slice that is one blank line', async () => {
+    const { result } = await holdOver([['a'], [''], ['b']]);
+    expect(result.delta).toBe('a\n\nb');
+  });
+
+  it('counts a blank slice among the omitted lines', async () => {
+    const full = Array.from({ length: MAX_JOB_DELTA_LINES }, (_, i) => `line ${i}`);
+    const { result } = await holdOver([full, [''], ['last']]);
+    expect(result.delta.split('\n')[0]).toBe('…(2 earlier lines omitted)');
   });
 
   it('caps the whole hold once, counting every omitted line', async () => {

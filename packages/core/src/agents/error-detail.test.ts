@@ -714,9 +714,9 @@ describe('clipping a held job wait', () => {
   const held = (delta: string) =>
     JSON.parse(
       clipToolResultForStore(
-        JSON.stringify({ stillRunning: true, status: 'running', id: 'pack', delta, progress: delta, holdId: 'h1' }),
+        JSON.stringify({ stillRunning: true, status: 'running', id: 'pack', delta, progress: delta, fromLine: 3, toLine: 9 }),
       )!,
-    ) as { holdId?: string; delta: string };
+    ) as { fromLine?: number; toLine?: number; delta: string };
 
   it('keeps every line of colored output by dropping the color codes, not the lines', () => {
     const lines = Array.from({ length: 80 }, (_, i) => `ok ${i + 1}`);
@@ -724,10 +724,10 @@ describe('clipping a held job wait', () => {
     expect(held(lines.map(color).join('\n')).delta).toBe(lines.join('\n'));
   });
 
-  it('keeps the hold id when escaping pushes the result over the limit', () => {
+  it('keeps the line range when escaping pushes the result over the limit', () => {
     const delta = '"\\'.repeat(2_000);
     const stored = held(delta);
     expect(stored.delta.length).toBeLessThan(delta.length);
-    expect(stored.holdId).toBe('h1');
+    expect([stored.fromLine, stored.toLine]).toEqual([3, 9]);
   });
 });
