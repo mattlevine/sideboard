@@ -402,7 +402,7 @@ describe('a prompt automation the cloud also runs', () => {
     endTurn(threads, target.id);
     outcome.noteScheduleTurnEnd(target.id);
     await settled();
-    expect(store.getSchedule(schedule.id)!.runs).toEqual([{ at: fired.lastRunAt, threadId: target.id }]);
+    expect(store.getSchedule(schedule.id)!.runs).toEqual([{ at: fired.lastRunAt, threadId: target.id, promptSent: true }]);
     expect(stub.closed).toEqual([]);
   });
 

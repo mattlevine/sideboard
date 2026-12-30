@@ -35,12 +35,18 @@ export function normalizeAttachments(raw: unknown): ThreadAttachment[] {
   return out;
 }
 
+/** The newest `limit` finished runs. One still running is always kept, or its result would be lost. */
+export function capRuns(runs: ScheduleRunRecord[], limit: number): ScheduleRunRecord[] {
+  let finished = 0;
+  return runs.filter((run) => run.running || ++finished <= limit);
+}
+
 export function normalizeRunList(raw: unknown, limit: number): ScheduleRunRecord[] {
   if (!Array.isArray(raw)) return [];
   const out: ScheduleRunRecord[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const row = item as { at?: unknown; threadId?: unknown; error?: unknown; running?: unknown };
+    const row = item as { at?: unknown; threadId?: unknown; error?: unknown; promptSent?: unknown; running?: unknown };
     if (typeof row.at !== 'string' || !row.at.trim()) continue;
     const next: ScheduleRunRecord = {
       at: row.at,
@@ -48,12 +54,12 @@ export function normalizeRunList(raw: unknown, limit: number): ScheduleRunRecord
         typeof row.threadId === 'string' && row.threadId.trim() ? row.threadId.trim() : null,
     };
     if (typeof row.error === 'string' && row.error.trim()) next.error = row.error;
+    if (row.promptSent === true) next.promptSent = true;
     const running = normalizeOpenRun(row.running);
     if (running) next.running = running;
     out.push(next);
-    if (out.length >= limit) break;
   }
-  return out;
+  return capRuns(out, limit);
 }
 
 function normalizeOpenRun(raw: unknown): ScheduleRunOpen | null {
@@ -65,6 +71,7 @@ function normalizeOpenRun(raw: unknown): ScheduleRunOpen | null {
     ...(typeof row.since === 'string' ? { since: row.since } : {}),
     ...(typeof row.from === 'string' ? { from: row.from } : {}),
     ...(row.selfArchived === true ? { selfArchived: true } : {}),
+    ...(row.edited === true ? { edited: true } : {}),
   };
 }
 

@@ -21,6 +21,7 @@ import {
 } from './app-settings.js';
 import {
   normalizeAttachments,
+  capRuns,
   normalizeAutonomy,
   normalizeClaim,
   normalizeOptionalBool,
@@ -416,7 +417,7 @@ export function recordScheduleRun(
     lastThreadId:
       result.lastThreadId !== undefined ? result.lastThreadId : prev.lastThreadId,
     lastError: result.lastError ?? null,
-    runs: [entry, ...prev.runs].slice(0, SCHEDULE_RUN_HISTORY_LIMIT),
+    runs: capRuns([entry, ...prev.runs], SCHEDULE_RUN_HISTORY_LIMIT),
     pendingRun: null,
     updatedAt: at,
   };

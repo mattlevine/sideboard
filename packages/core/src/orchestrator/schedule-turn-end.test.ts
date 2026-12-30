@@ -173,8 +173,9 @@ describe('a prompt automation not switched on for the cloud', { timeout: 40_000 
     }
     expect(s.health.scheduleNeedsAttention(s.row())).toBe(true);
     expect(s.row().lastError).toContain('Invalid API key');
-    // It now backs off, as any automation that keeps failing does.
-    expect(s.health.scheduleAutoFireAt(s.row())!).toBeGreaterThan(Date.parse(s.runs()[0]!.at));
+    // A turn that failed never slows the schedule.
+    expect(s.runs().every((r) => r.promptSent)).toBe(true);
+    expect(s.health.scheduleAutoFireAt(s.row())).toBe(Date.parse(s.row().nextRunAt));
 
     // A retry still going leaves it in Needs you, with why the last finished one failed.
     await s.fire();
@@ -264,6 +265,149 @@ describe('a prompt automation not switched on for the cloud', { timeout: 40_000 
     await archiveEphemeralAutomationIfReady(made.id, async (id) => threads.updateThread(id, { status: 'archived', lastError: null }));
     outcome.sweepScheduleRuns();
     expect(store.getSchedule(schedule.id)!.runs[0]!.error).toBe('exit 1: sign in again');
+  });
+});
+
+describe('the timer', { timeout: 40_000 }, () => {
+  /** Three fires whose prompt could not be sent. */
+  function failToStart(s: Awaited<ReturnType<typeof setUp>>) {
+    for (let i = 0; i < 3; i += 1) s.store.recordScheduleRun(s.schedule.id, { lastError: 'cannot queue' });
+  }
+
+  it('waits longer after fires that could not start, until a prompt goes in', async () => {
+    const s = await setUp();
+    const late = () => s.health.scheduleAutoFireAt(s.row())! > Date.parse(s.row().nextRunAt);
+    // Longer than the wait, so it is the streak that decides.
+    s.store.updateSchedule(s.schedule.id, { when: { kind: 'every', every: '5m' } });
+    failToStart(s);
+    expect(late()).toBe(true);
+
+    await s.fire();
+    // Its prompt is in: a run still going ends that streak, though Needs you keeps the job.
+    expect(s.runs()[0]!.running).toBeDefined();
+    expect(late()).toBe(false);
+    expect(s.health.scheduleNeedsAttention(s.row())).toBe(true);
+    await s.turns.started(1);
+    s.turns.list[0]!.finish('Invalid API key. Please run /login', 1);
+    await eventually(() => expect(s.runs()[0]!.running).toBeUndefined());
+    expect(late()).toBe(false);
+    expect(s.health.scheduleFailureStreak(s.row())).toBe(4);
+  });
+
+  it('keeps every open run, without pushing finished ones out of the history', async () => {
+    const s = await setUp();
+    const id = s.schedule.id;
+    s.store.recordScheduleRun(id, { lastError: 'cannot queue', firedAt: new Date('2026-12-01T00:00:00.000Z') });
+    for (let i = 0; i < 12; i += 1) {
+      s.store.recordScheduleRun(id, {
+        firedAt: new Date(Date.UTC(2026, 11, 1, 1, i)),
+        running: { pid: process.pid, sent: `prompt ${i}` },
+      });
+    }
+    expect(s.runs()).toHaveLength(13);
+    expect(s.runs().at(-1)!.error).toBe('cannot queue');
+    expect(s.runs().at(-2)!.running!.sent).toBe('prompt 0');
+    for (let i = 0; i < 11; i += 1) s.store.recordScheduleRun(id, { firedAt: new Date(Date.UTC(2026, 11, 2, 0, i)) });
+    // The limit is on finished ones.
+    expect(s.runs().filter((r) => r.running)).toHaveLength(12);
+    expect(s.runs().filter((r) => !r.running)).toHaveLength(10);
+  });
+});
+
+describe('a prompt the person rewrites while it waits', { timeout: 40_000 }, () => {
+  it.each([
+    ['ends well', 0],
+    ['fails', 1],
+  ])('is judged by the turn that runs the new words, when it %s', async (_name, exitCode) => {
+    const s = await bound('queue');
+    await s.orch.send(s.target.id, 'Look at the inbox');
+    await s.turns.started(1);
+    await s.fire();
+    await s.orch.editQueuedMessage(s.target.id, 0, 'Tidy only the inbox notes');
+    s.outcome.sweepScheduleRuns();
+    s.outcome.sweepScheduleRuns();
+    s.turns.list[0]!.finish('Looked.');
+    await s.turns.started(2);
+    await judged();
+    expect(s.runs()[0]!.running).toBeDefined();
+    s.turns.list[1]!.finish(exitCode ? 'Invalid API key. Please run /login' : 'Done.', exitCode);
+    await eventually(() => expect(s.runs()[0]!.running).toBeUndefined());
+    expect(s.runs()[0]!.error ?? '').toContain(exitCode ? 'Invalid API key' : '');
+    expect(Boolean(s.runs()[0]!.error)).toBe(exitCode === 1);
+  });
+
+  it('follows the one that was rewritten when two wait in line', async () => {
+    const s = await bound('queue');
+    await s.orch.send(s.target.id, 'Look at the inbox');
+    await s.turns.started(1);
+    await s.fire();
+    await s.fire();
+    await s.orch.editQueuedMessage(s.target.id, 1, 'Tidy only the inbox notes');
+    expect(s.runs().map((r) => r.running!.sent)).toEqual(['Tidy only the inbox notes', SENT]);
+    s.turns.list[0]!.finish('Looked.');
+    await s.turns.started(2);
+    s.turns.list[1]!.finish();
+    await eventually(() => expect(s.runs()[1]!.running).toBeUndefined());
+    expect(s.runs()[0]!.running).toBeDefined();
+    await s.turns.started(3);
+    s.turns.list[2]!.finish('Invalid API key. Please run /login', 1);
+    await eventually(() => expect(s.runs()[0]!.running).toBeUndefined());
+    expect(s.runs()[0]!.error).toContain('Invalid API key');
+    expect(s.runs()[1]!.error).toBeUndefined();
+  });
+
+  it('follows two firings joined into the rewritten message', async () => {
+    const s = await bound('queue');
+    await s.orch.send(s.target.id, 'Look at the inbox');
+    await s.turns.started(1);
+    await s.fire();
+    await s.fire();
+    // As a join leaves them: one queued message holding both.
+    s.threads.updateThread(s.target.id, { queue: [`${SENT}\n${SENT}`] });
+    await s.orch.editQueuedMessage(s.target.id, 0, 'Tidy only the inbox notes');
+    s.outcome.sweepScheduleRuns();
+    s.outcome.sweepScheduleRuns();
+    expect(s.runs().filter((r) => r.running)).toHaveLength(2);
+    s.turns.list[0]!.finish('Looked.');
+    await s.turns.started(2);
+    s.turns.list[1]!.finish();
+    await eventually(() => expect(s.runs().filter((r) => r.running)).toEqual([]));
+    expect(s.runs().map((r) => r.error)).toEqual([undefined, undefined]);
+  });
+});
+
+describe('an archived chat no turn end will settle', { timeout: 40_000 }, () => {
+  it('records one waiting out a session limit as stopped', async () => {
+    const { updateAdvancedSettings } = await import('../store/app-settings.js');
+    updateAdvancedSettings({ usageOnLimit: 'wait_reset' });
+    const s = await setUp({ archiveChat: false });
+    await s.fire();
+    await s.turns.started(1);
+    const id = s.runs()[0]!.threadId!;
+    s.turns.list[0]!.finish("You've hit your session limit · resets 5pm (Europe/Paris)", 1);
+    await eventually(() => expect(s.threads.readThread(id)!.quotaResumeAt).toBeTruthy());
+    await judged();
+    expect(s.runs()[0]!.running).toBeDefined();
+    await s.orch.archive(id);
+    s.outcome.sweepScheduleRuns();
+    expect(s.runs()[0]!.running).toBeUndefined();
+    expect(s.runs()[0]!.error).toBe(s.outcome.RUN_STOPPED_ERROR);
+  });
+
+  it('does not say a run ran when a sweep finds its chat archived', async () => {
+    const s = await setUp({ archiveChat: false });
+    await s.fire();
+    await s.turns.started(1);
+    const id = s.runs()[0]!.threadId!;
+    // Quit mid-turn, then the chat is archived with nothing listening.
+    s.runner.clearScheduleTimers();
+    vi.resetModules();
+    const next = await load();
+    next.threads.updateThread(id, { status: 'archived' });
+    next.outcome.sweepScheduleRuns();
+    const run = next.store.getSchedule(s.schedule.id)!.runs[0]!;
+    expect(run.running).toBeUndefined();
+    expect(run.error).toBe(next.outcome.RUN_ARCHIVED_UNSEEN_ERROR);
   });
 });
 

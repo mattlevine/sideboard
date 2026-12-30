@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { scheduleFailureStreak } from '@sideboard/schedule-health';
+import { scheduleBackoffMs, scheduleFailureStreak, scheduleStartFailureStreak } from '@sideboard/schedule-health';
 import { CommandReports } from './CommandReports';
 import { reloadCommandAutomations } from '../lib/command-automations-status';
 import { errorText } from '../lib/ipc-error';
@@ -21,8 +21,9 @@ function words({ kind, row }: FailingAutomation): { title: string; hint: string 
       hint: 'Its chat is archived or gone. It keeps running and its output waits here. Edit it to pick another.',
     };
   }
-  const after =
-    kind === 'command' ? 'It keeps running on its schedule.' : 'It now waits longer between tries until a run succeeds.';
+  // A command never waits. A prompt does only when it could not be sent or started.
+  const waits = kind === 'prompt' && scheduleBackoffMs(scheduleStartFailureStreak(row)) > 0;
+  const after = waits ? 'It now waits longer between tries until one starts.' : 'It keeps running on its schedule.';
   // A retry still running has cleared `lastError`: the last finished run still says why.
   const why = row.lastError ?? (kind === 'prompt' ? row.runs.find((run) => !run.running)?.error : null);
   return {

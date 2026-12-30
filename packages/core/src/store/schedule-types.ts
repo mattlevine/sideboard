@@ -11,6 +11,8 @@ export interface ScheduleRunRecord {
   at: string;
   threadId: string | null;
   error?: string;
+  /** Its prompt went in and was judged by its turn: an error does not slow the timer. */
+  promptSent?: boolean;
   /** The turn has not ended yet (schedule-outcome.ts). */
   running?: ScheduleRunOpen;
 }
@@ -27,6 +29,8 @@ export interface ScheduleRunOpen {
   from?: string;
   /** The run's chat archived itself from its own turn. */
   selfArchived?: boolean;
+  /** The person rewrote the queued prompt: `sent` is now their words. */
+  edited?: boolean;
 }
 
 /**
@@ -78,7 +82,7 @@ export interface ScheduledTask {
   lastRunAt: string | null;
   lastThreadId: string | null;
   lastError: string | null;
-  /** Newest first. Capped at {@link SCHEDULE_RUN_HISTORY_LIMIT}. */
+  /** Newest first. {@link SCHEDULE_RUN_HISTORY_LIMIT} finished ones, plus every one still running. */
   runs: ScheduleRunRecord[];
   /** Set while a fire is starting. Absent on older files. */
   pendingRun?: ScheduleRunClaim | null;

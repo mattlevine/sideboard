@@ -52,6 +52,8 @@ describe('Needs you → automations that keep failing', () => {
     expect(text).toContain('Brightsy daily AI cost review');
     expect(text).toContain('failed 3 runs in a row');
     expect(text).toContain('Sideboard quit or stalled');
+    // These never started, so the timer is waiting.
+    expect(text).toContain('It now waits longer between tries until one starts.');
     const [turnOff, runNow] = [...container.querySelectorAll('button')];
     await act(async () => runNow!.click());
     expect(runSchedule).toHaveBeenCalledWith('sched-1');
@@ -121,5 +123,13 @@ describe('Needs you → automations that keep failing', () => {
     await act(async () => applySchedules([retrying as unknown as ScheduledTask]));
     expect(container.textContent).toContain('failed 3 runs in a row');
     expect(container.textContent).toContain('Invalid API key');
+  });
+
+  it('says it keeps its schedule when the turns failed, as they never slow it', async () => {
+    const failed = { ...failing, runs: failing.runs.map((run) => ({ ...run, promptSent: true })) };
+    await act(async () => root.render(createElement(NeedsYouAutomations)));
+    await act(async () => applySchedules([failed as unknown as ScheduledTask]));
+    expect(container.textContent).toContain('It keeps running on its schedule.');
+    expect(container.textContent).not.toContain('waits longer');
   });
 });
