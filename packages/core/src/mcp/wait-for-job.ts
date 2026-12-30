@@ -19,6 +19,7 @@ import {
 } from '../paths/workspace-scratch.js';
 import { jobTreeAlive, processGroupAlive } from './job-process.js';
 import { mcpWaitForTurnTimeoutMs } from './wait-for-turn.js';
+import { jobResultWithDelta } from './job-delta.js';
 import {
   formatOrchestratorDeferredContinuePrompt,
   looksLikeDeferredDonePromise,
@@ -26,6 +27,13 @@ import {
 } from '../orchestrator/deferred-report.js';
 
 export { jobTreeAlive, processGroupAlive };
+export {
+  MAX_JOB_DELTA_CHARS,
+  MAX_JOB_DELTA_LINES,
+  capJobLogDelta,
+  collapseGhRunWatchLog,
+  collectHeldJobResult,
+} from './job-delta.js';
 export {
   DEFERRED_DONE_MAX_CHARS,
   formatOrchestratorDeferredContinuePrompt,
@@ -35,12 +43,6 @@ export {
 
 export const MCP_WAIT_FOR_JOB_MAX_MS = 45_000;
 export const MAX_JOB_CONTINUES = 8;
-/** Keep wait JSON under the 8k tool-result store cap so the log pane can parse `delta`. */
-export const MAX_JOB_DELTA_LINES = 80;
-export const MAX_JOB_DELTA_CHARS = 4_000;
-
-const GH_WATCH_REFRESH = 'Refreshing run status every 3 seconds.';
-
 export const MCP_WAIT_JOB_STILL_RUNNING_HINT =
   'Job is still running. The type=log pane already appended this delta. Call wait_for_job again. If it is hanging, producing no useful output, or doing the wrong thing, call stop_job (same id) instead of looping forever. Do not end the turn or tell the user you will let them know later.';
 export const MCP_STOP_JOB_HINT =
@@ -161,32 +163,6 @@ export function isJobContinuePrompt(text: string): boolean {
   );
 }
 
-/** Drop repeated `gh run watch` TTY frames; keep the latest checklist. */
-export function collapseGhRunWatchLog(text: string): string {
-  if (!text.includes(GH_WATCH_REFRESH)) return text;
-  const frames = text.split(/(?=Refreshing run status every 3 seconds\.)/);
-  const watchFrames = frames.filter((f) => f.includes(GH_WATCH_REFRESH));
-  if (watchFrames.length <= 1) return text;
-  const prefix = frames[0]?.includes(GH_WATCH_REFRESH) ? '' : (frames[0] ?? '');
-  const last = watchFrames[watchFrames.length - 1] ?? '';
-  const omitted = watchFrames.length - 1;
-  const note = `(${omitted} identical gh run watch refresh${omitted === 1 ? '' : 'es'} omitted)\n`;
-  return [prefix.trimEnd(), note, last.trimStart()].filter(Boolean).join('\n');
-}
-
-export function capJobLogDelta(text: string): string {
-  const collapsed = collapseGhRunWatchLog(text);
-  const lines = collapsed.split('\n');
-  let out =
-    lines.length > MAX_JOB_DELTA_LINES
-      ? `…(${lines.length - MAX_JOB_DELTA_LINES} earlier lines omitted)\n${lines.slice(-MAX_JOB_DELTA_LINES).join('\n')}`
-      : collapsed;
-  if (out.length > MAX_JOB_DELTA_CHARS) {
-    out = `…(truncated ${out.length} chars)\n${out.slice(-MAX_JOB_DELTA_CHARS)}`;
-  }
-  return out;
-}
-
 export function formatJobStillRunningContinuePrompt(jobIds: string[]): string {
   const ids = jobIds.join(', ');
   return [
@@ -290,27 +266,6 @@ function takeNewLines(logFile: string, cursorFile: string): { text: string; next
   return { text: lines.slice(start).join('\n'), nextCursor: lines.length };
 }
 
-/** A result's new lines before capping, so a held wait caps its whole hold once. */
-const uncappedDeltas = new WeakMap<WaitForJobResult, string>();
-
-/**
- * One slice of a held wait: `next`, with every new line the hold has read so
- * far. Each read moves the job's cursor, so a slice alone has only its own.
- */
-export function collectHeldJobResult(
-  soFar: WaitForJobResult | undefined,
-  next: WaitForJobResult,
-  holdId: string,
-): WaitForJobResult {
-  const text = [soFar, next]
-    .map((r) => (r ? (uncappedDeltas.get(r) ?? r.delta) : ''))
-    .filter(Boolean)
-    .join('\n');
-  const result = { ...next, delta: capJobLogDelta(text), holdId };
-  uncappedDeltas.set(result, text);
-  return result;
-}
-
 function snapshotJob(dir: string): {
   pid: number | null;
   running: boolean;
@@ -350,7 +305,7 @@ function toResult(
   }
   const status = ok ? 'ok' : failed && !stillRunning ? 'failed' : stillRunning ? 'running' : 'idle';
   const progress = extra?.progress ?? snap.progress;
-  const result: WaitForJobResult = {
+  const result: Omit<WaitForJobResult, 'delta'> = {
     stillRunning,
     ok,
     failed: Boolean(failed && !stillRunning && !ok),
@@ -359,12 +314,10 @@ function toResult(
     pid: snap.pid,
     exitCode: snap.exitCode ?? undefined,
     phase: lastProgressLine(progress),
-    delta: capJobLogDelta(text),
     progress,
     hint: stillRunning ? MCP_WAIT_JOB_STILL_RUNNING_HINT : undefined,
   };
-  uncappedDeltas.set(result, text);
-  return result;
+  return jobResultWithDelta(result, text);
 }
 
 async function sleepMs(ms: number): Promise<void> {

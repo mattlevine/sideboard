@@ -8,6 +8,7 @@ import {
   unwrapToolResultPayload,
   type ArtifactLogStatus,
 } from './artifact-record';
+import type { LogChunk } from './artifact-log';
 import type { ChatArtifact } from './artifacts';
 
 function isJobWaitTool(shortName: string): boolean {
@@ -83,7 +84,7 @@ function jobLogArtifact(opts: {
   content: string;
   status: ArtifactLogStatus;
   phase?: string;
-  holdId?: string;
+  chunk: Omit<LogChunk, 'text'>;
 }): ChatArtifact {
   return {
     id: `tool-${opts.id}`,
@@ -95,9 +96,7 @@ function jobLogArtifact(opts: {
     status: opts.status,
     phase: opts.phase,
     mode: 'append',
-    ...(opts.holdId && opts.content
-      ? { chunks: [{ hold: opts.holdId, text: opts.content }] }
-      : {}),
+    ...(opts.content ? { chunks: [{ ...opts.chunk, text: opts.content }] } : {}),
   };
 }
 
@@ -159,6 +158,11 @@ export function extractJobLogArtifact(
     content,
     status,
     phase: str(payload?.phase),
-    holdId: str(payload?.holdId),
+    chunk: {
+      call: part.id,
+      hold: str(payload?.holdId),
+      output: waitStop && Boolean(delta),
+      tail: !delta,
+    },
   });
 }

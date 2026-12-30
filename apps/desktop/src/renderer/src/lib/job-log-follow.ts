@@ -32,17 +32,24 @@ export function tailLog(text: string, maxLines = LOG_TAIL_LINES): string {
  * When the window jumps past the pane, the file tail is the live end.
  */
 export function followLogContent(current: string, logText: string | null | undefined): string {
-  const tailed = tailLog(logText ?? '');
+  const tailed = stripAnsi(tailLog(logText ?? ''));
   if (!tailed) return current;
-  const cur = current.trim();
+  // A stored wait result may have lost its color codes, so compare without them.
+  const shown = stripAnsi(current);
+  const cur = shown.trim();
   if (!cur) return tailed;
   if (tailed.includes(cur)) return tailed;
-  if (current.includes(tailed)) return current;
+  if (shown.includes(tailed)) return current;
   const extra = linesAfterOverlap(cur, tailed);
   if (extra == null) return tailed;
   if (!extra) return current;
-  const head = current.endsWith('\n') ? current : `${current}\n`;
+  const head = shown.endsWith('\n') ? shown : `${shown}\n`;
   return `${head}${extra}`;
+}
+
+function stripAnsi(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '');
 }
 
 /** New lines after the longest suffix/prefix overlap, or null when the windows share none. */

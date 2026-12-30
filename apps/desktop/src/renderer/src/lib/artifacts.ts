@@ -10,6 +10,9 @@ import {
   type ArtifactLogStatus,
 } from './artifact-record';
 import { extractJobLogArtifact, lastCompletedJobPayload } from './artifact-jobs';
+import { logChunkText, mergeLogChunks, type LogChunk } from './artifact-log';
+
+export { joinLogChunks, type LogChunk } from './artifact-log';
 
 export type { ArtifactLogStatus };
 export { inferJobLogStatus, parseLogStatus, unwrapToolResultPayload };
@@ -34,14 +37,8 @@ export interface ChatArtifact {
   presentedBy?: string;
   /** Fences: the turn and fence index, stable while the fence streams in and after it is stored. */
   anchor?: string;
-  /** Log artifacts that hold a held job wait: `content`, in the pieces it was built from. */
+  /** Tool log artifacts: `content`, in the pieces it was built from. */
   chunks?: LogChunk[];
-}
-
-export interface LogChunk {
-  text: string;
-  /** A held wait: a later chunk with the same id is a newer version of this one. */
-  hold?: string;
 }
 
 const FENCE_RE = /```([a-zA-Z0-9_+-]*)[^\n]*\n([\s\S]*?)(?:```|$)/g;
@@ -143,42 +140,8 @@ export function settleLogStatusAfterStream(
   return { ...artifact, status: 'ok' };
 }
 
-export function joinLogChunks(prev: string, next: string): string {
-  if (!next) return prev;
-  if (!prev) return next;
-  const trimmed = next.replace(/^\n+/, '');
-  if (!trimmed) return prev;
-  if (prev.endsWith(trimmed) || prev.endsWith(next)) return prev;
-  const head = prev.endsWith('\n') ? prev : `${prev}\n`;
-  return `${head}${trimmed}`;
-}
-
 function logChunks(art: ChatArtifact): LogChunk[] {
   return art.chunks ?? (art.content ? [{ text: art.content }] : []);
-}
-
-/**
- * The pane sees a turn again on every update, so a chunk it already has must
- * not be added twice.
- */
-function mergeLogChunks(prev: LogChunk[], next: LogChunk[]): LogChunk[] {
-  const out = [...prev];
-  for (const chunk of next) {
-    const at = chunk.hold ? out.findIndex((c) => c.hold === chunk.hold) : -1;
-    if (at >= 0) out[at] = chunk;
-    else if (chunk.hold || !out.some((c) => `\n${c.text}\n`.includes(`\n${chunk.text}\n`))) {
-      out.push(chunk);
-    }
-  }
-  return out;
-}
-
-/** A chunk that restates everything before it replaces it; anything else appends. */
-function joinChunkText(chunks: LogChunk[]): string {
-  return chunks.reduce(
-    (text, c) => (c.text.startsWith(text) ? c.text : joinLogChunks(text, c.text)),
-    '',
-  );
 }
 
 /** Same-id log tools: append (default) or replace. Other kinds pass through. */
@@ -222,31 +185,14 @@ export function mergeAppendableArtifact(prev: ChatArtifact, next: ChatArtifact):
       phase: next.phase ?? prev.phase,
     };
   }
-  if (prev.chunks || next.chunks) {
-    const chunks = mergeLogChunks(logChunks(prev), logChunks(next));
-    return {
-      ...prev,
-      title,
-      status: next.status ?? prev.status,
-      phase: next.phase ?? prev.phase,
-      chunks,
-      content: joinChunkText(chunks),
-    };
-  }
-  if (next.content === prev.content || next.content.startsWith(prev.content)) {
-    return {
-      ...prev,
-      ...next,
-      title,
-      content: next.content,
-    };
-  }
+  const chunks = mergeLogChunks(logChunks(prev), logChunks(next));
   return {
     ...prev,
     title,
     status: next.status ?? prev.status,
     phase: next.phase ?? prev.phase,
-    content: joinLogChunks(prev.content, next.content),
+    chunks,
+    content: logChunkText(chunks),
   };
 }
 
@@ -547,6 +493,7 @@ export function extractToolArtifacts(
         phase: str(record.phase) ?? str(input?.phase),
         mode,
         presentedBy: part.id,
+        ...(kind === 'log' && content ? { chunks: [{ call: part.id, text: content }] } : {}),
       });
     }
   }

@@ -71,3 +71,11 @@ describe('detached job log follow', () => {
     expect(parseExitCode('still going')).toBeNull();
   });
 });
+
+describe('following a colored log', () => {
+  it('matches the pane’s lines whether or not either side has color codes', () => {
+    const log = '\u001b[32mtwo\u001b[0m\nthree\n';
+    expect(followLogContent('one\ntwo', log)).toBe('one\ntwo\nthree');
+    expect(followLogContent('one\n\u001b[32mtwo\u001b[0m', 'two\nthree\n')).toBe('one\ntwo\nthree');
+  });
+});

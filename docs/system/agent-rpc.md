@@ -78,6 +78,15 @@ every `runtime.progress` slice also bumps that guard via
 so the log pane updates during the hold. MCP `wait_for_job` / `wait_for_turn`
 stay 45s for unmigrated harnesses.
 
+Each waiter slice moves the job's log cursor, so a held `job.wait` collects
+them (`mcp/job-delta.ts`): the reply's `delta`, and each progress result's,
+covers every new line of the hold so far, capped once. They share a `holdId`,
+which stays on the stored result even when it is clipped. The desktop log pane
+(`lib/artifact-log.ts`) is built from one chunk per tool call: a newer version
+of a hold replaces its chunk, and anything else from a job appends, even when
+the text repeats. A wait with no new lines carries the log's tail, which the
+pane shows only when it has nothing for that job.
+
 A model often puts several `wait_for_job` calls for one job in one reply.
 Claude runs tools one at a time unless they are read-only, so the Claude SDK
 `wait_for_job` sets `readOnlyHint` (MCP `wait_for_job` and `wait_for_turn`
