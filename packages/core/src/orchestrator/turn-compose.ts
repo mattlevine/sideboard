@@ -388,7 +388,7 @@ export function composeIsolatedTurn(deps: ComposeDeps, turn: TurnRequest): Compo
       const draft = deps.openSteerPrompt.get(turn.threadId);
       if (draft) draft.spawned = true;
       // A prompt automation's run brings its files; a device's send to the cloud carries none.
-      const files = attachmentBlock(turn.turnAttachments);
+      const files = attachmentBlock(turn.turnAttachments ?? []);
       return [missed, draft?.text ?? turn.promptText, files || null].filter((part) => part !== null).join('\n\n');
     },
     retryPrefix: seed,
