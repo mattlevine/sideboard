@@ -11,7 +11,7 @@ export interface ScheduleRunRecord {
   at: string;
   threadId: string | null;
   error?: string;
-  /** The turn has not ended yet: only a run of an automation the cloud also runs (schedule-outcome.ts). */
+  /** The turn has not ended yet (schedule-outcome.ts). */
   running?: ScheduleRunOpen;
 }
 
@@ -23,6 +23,10 @@ export interface ScheduleRunOpen {
   sent: string;
   /** Carried on after a session limit: any turn of `threadId` from then on is this run's. */
   since?: string;
+  /** The prompt was joined onto a message made before the run fired: that message's time. */
+  from?: string;
+  /** The run's chat archived itself from its own turn. */
+  selfArchived?: boolean;
 }
 
 /**

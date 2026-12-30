@@ -59,7 +59,13 @@ export function normalizeRunList(raw: unknown, limit: number): ScheduleRunRecord
 function normalizeOpenRun(raw: unknown): ScheduleRunOpen | null {
   const row = raw as Partial<ScheduleRunOpen> | null | undefined;
   if (!row || typeof row.pid !== 'number' || typeof row.sent !== 'string') return null;
-  return { pid: row.pid, sent: row.sent, ...(typeof row.since === 'string' ? { since: row.since } : {}) };
+  return {
+    pid: row.pid,
+    sent: row.sent,
+    ...(typeof row.since === 'string' ? { since: row.since } : {}),
+    ...(typeof row.from === 'string' ? { from: row.from } : {}),
+    ...(row.selfArchived === true ? { selfArchived: true } : {}),
+  };
 }
 
 export function normalizeOptionalBool(raw: unknown): boolean | null {

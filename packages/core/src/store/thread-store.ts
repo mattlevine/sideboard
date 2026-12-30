@@ -20,7 +20,7 @@ import {
   sanitizeIssueBlockedBy,
 } from './thread-field-normalizers.js';
 import { threadFilePath, threadLockPath, threadsDir } from './paths.js';
-import { deleteSchedulesForThread } from './schedules.js';
+import { deleteSchedulesForThread, scheduleChatArchived } from './schedules.js';
 import { forgetSyncChat } from './orchestrator-sync-file.js';
 import { normalizeChatFollowUps } from '../threads/chat-follow-ups.js';
 import { assertNoParentCycle } from '../threads/parent-cycle.js';
@@ -434,7 +434,7 @@ export function updateThread(
   }
   if (!next.ephemeralAutomationId?.trim()) delete next.ephemeralAutomationId;
   writeThread(next);
-  if (patch.status === 'archived' && current.status !== 'archived') deleteSchedulesForThread(current.id);
+  if (patch.status === 'archived' && current.status !== 'archived') scheduleChatArchived(current.id);
   return next;
 }
 

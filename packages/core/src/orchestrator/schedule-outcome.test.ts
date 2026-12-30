@@ -388,8 +388,8 @@ describe('a prompt automation the cloud also runs', () => {
     expect(sends).toHaveLength(1);
   });
 
-  it('a switched-off one is not asked about and is recorded as before, when queued', async () => {
-    const { store, threads, runner, gates } = await load();
+  it('a switched-off one is not asked about, and is recorded when its turn ends', async () => {
+    const { store, threads, runner, outcome, gates } = await load();
     const target = chat(threads);
     const schedule = hourly(store, { threadId: target.id });
     const stub = stubGate({ gates: () => false });
@@ -397,8 +397,13 @@ describe('a prompt automation the cloud also runs', () => {
     queueingHooks(runner, threads);
     const fired = await runner.fireSchedule(schedule.id);
     expect(stub.asked).toEqual([]);
-    expect(fired.runs).toEqual([{ at: fired.lastRunAt, threadId: target.id }]);
-    expect(fired.lastError).toBeNull();
+    expect(fired.runs[0]).toMatchObject({ threadId: target.id, running: { pid: process.pid } });
+
+    endTurn(threads, target.id);
+    outcome.noteScheduleTurnEnd(target.id);
+    await settled();
+    expect(store.getSchedule(schedule.id)!.runs).toEqual([{ at: fired.lastRunAt, threadId: target.id }]);
+    expect(stub.closed).toEqual([]);
   });
 
   it('the ticket trigger is never asked about', async () => {

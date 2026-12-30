@@ -23,9 +23,11 @@ function words({ kind, row }: FailingAutomation): { title: string; hint: string 
   }
   const after =
     kind === 'command' ? 'It keeps running on its schedule.' : 'It now waits longer between tries until a run succeeds.';
+  // A retry still running has cleared `lastError`: the last finished run still says why.
+  const why = row.lastError ?? (kind === 'prompt' ? row.runs.find((run) => !run.running)?.error : null);
   return {
     title: `failed ${scheduleFailureStreak(row)} runs in a row`,
-    hint: `${row.lastError ? `${row.lastError} ` : ''}${after}`,
+    hint: `${why ? `${why} ` : ''}${after}`,
   };
 }
 
