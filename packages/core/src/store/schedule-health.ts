@@ -12,12 +12,15 @@ const BACKOFF_MAX_MS = 6 * 60 * 60_000;
 interface RunLike {
   at: string;
   error?: string;
+  /** Still going: it says nothing about the streak either way. */
+  running?: object;
 }
 
 /** Newest-first runs that failed, up to the first success. */
 export function scheduleFailureStreak(task: { runs?: readonly RunLike[] }): number {
   let streak = 0;
   for (const run of task.runs ?? []) {
+    if (run.running) continue;
     if (!run.error?.trim()) break;
     streak += 1;
   }

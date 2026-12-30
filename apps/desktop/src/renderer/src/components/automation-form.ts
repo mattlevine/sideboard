@@ -40,6 +40,8 @@ export interface FormState {
   time: string;
   tz: string;
   threadId: string;
+  /** The project the person's cloud checks out; '' for none. */
+  projectPath: string;
   /** Archive a new chat when the run finishes. */
   archiveChat: boolean;
   agent: OrchestratorAgent;
@@ -96,6 +98,7 @@ export function emptyForm(defaults: ThreadDefaults = FALLBACK_DEFAULTS): FormSta
     time: '08:00',
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     threadId: '',
+    projectPath: '',
     archiveChat: true,
     enabled: true,
     ...composerFrom(defaults),
@@ -140,6 +143,7 @@ export function formFromTask(row: ScheduledTask, defaults: ThreadDefaults): Form
         ? row.when.tz
         : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     threadId: row.threadId ?? '',
+    projectPath: row.projectPath ?? '',
     archiveChat: row.archiveChat !== false,
     enabled: row.enabled,
     ...composerFrom(defaults, row),

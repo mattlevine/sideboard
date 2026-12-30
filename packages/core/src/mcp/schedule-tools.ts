@@ -160,7 +160,7 @@ export function registerScheduleTools(server: McpServer): void {
 
   server.tool(
     'create_schedule',
-    'Create a local automation: when due, it sends prompt to chatId, or to a new Global orchestration chat (archived after the run unless archiveChat=false). Pass one of at, every, time, or cron. Fires only while Sideboard.app runs; a future job keeps the Mac awake. With command and cwd it only proposes a no-model command automation, which the person confirms in Sideboard.',
+    'Create a local automation: when due, it sends prompt to chatId, or to a new Global orchestration chat (archived after the run unless archiveChat=false). Pass one of at, every, time, or cron. Fires only while Sideboard.app runs; a future job keeps the Mac awake. With command and cwd it only proposes a no-model command automation, which the person confirms.',
     {
       prompt: z.string().optional(),
       ...commandToolFields,
@@ -194,6 +194,7 @@ export function registerScheduleTools(server: McpServer): void {
         .enum(['claude', 'cursor', 'codex', 'opencode'])
         .optional(),
       model: z.string().optional(),
+      project: z.string().optional().describe('Cloud checkout only.'),
     },
     async (args) => {
       try {
@@ -230,6 +231,7 @@ export function registerScheduleTools(server: McpServer): void {
           threadId,
           agent: args.agent,
           model: args.model,
+          projectPath: args.project,
           archiveChat: args.archiveChat,
           createdBy: 'mcp',
         });
@@ -273,6 +275,7 @@ export function registerScheduleTools(server: McpServer): void {
       agent: z.enum(['claude', 'cursor', 'codex', 'opencode']).optional(),
       model: z.string().optional(),
       enabled: z.boolean().optional(),
+      project: z.string().optional(),
     },
     async (args) => {
       try {
@@ -298,6 +301,7 @@ export function registerScheduleTools(server: McpServer): void {
           agent: args.agent,
           enabled: args.enabled,
           model: args.model,
+          projectPath: args.project,
           archiveChat: args.archiveChat,
         });
         return text({ schedule });

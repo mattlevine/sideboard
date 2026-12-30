@@ -31,6 +31,19 @@ export function claimScheduleRun(
 }
 
 /**
+ * Move past an occurrence the person's cloud ran (schedule-gate.ts): no run
+ * here, so no run row. A one-shot turns off.
+ */
+export function skipScheduleRun(id: string, at: Date = new Date(), dueAt: Date | null = null): void {
+  editScheduleRow(id, (prev) => ({
+    ...prev,
+    enabled: prev.when.kind === 'once' ? false : prev.enabled,
+    nextRunAt: claimedNextRunAt(prev, at, dueAt),
+    updatedAt: at.toISOString(),
+  }));
+}
+
+/**
  * The next run a claim writes. A clock job (cron, weekly) never moves back
  * before its stored next run: when an early due fire already moved past today's
  * occurrence, a Run now a moment later must not bring it back to fire again.
