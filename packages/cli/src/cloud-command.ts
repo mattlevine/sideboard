@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { createInterface } from 'node:readline';
@@ -61,15 +62,88 @@ function defaultFlyToken(): string {
 }
 
 /**
- * Sprites (§21.3, §21.24): the workspace bundle comes from SIDEBOARD_SPRITES_BUNDLE
- * and the host's from SIDEBOARD_SPRITES_HOST_BUNDLE (`pnpm deploy --prod` of
- * apps/workspace and apps/cloud-host, as .tgz) until the release workflow
- * publishes them. The host is a Sprite; it has no route to expose.
+ * Sprites (§21.3, §21.24): the two bundles (`pnpm deploy --prod` of apps/workspace and apps/cloud-host, as .tgz).
+ * The release workflow attaches them to the GitHub Release and records each one's sha256 as a label of the same
+ * app's image on GHCR (.github/workflows/release.yml). A bundle runs on a host that holds keys, so a downloaded one is used only when it
+ * matches that label: the digest comes from the registry, never from the download. SIDEBOARD_SPRITES_BUNDLE and
+ * SIDEBOARD_SPRITES_HOST_BUNDLE name a bundle built from source instead, and win.
  */
-function bundleAt(env: string): Buffer {
-  const path = process.env[env]?.trim();
-  if (!path) throw new Error(`Set ${env} to the bundle (.tgz) for this release.`);
-  return readFileSync(path);
+const BUNDLES = {
+  workspace: { what: 'workspace', asset: 'sideboard-workspace-bundle.tgz', repo: 'mattlevine/sideboard-workspace', env: 'SIDEBOARD_SPRITES_BUNDLE' },
+  host: { what: 'cloud host', asset: 'sideboard-cloud-host-bundle.tgz', repo: 'mattlevine/sideboard-cloud-host', env: 'SIDEBOARD_SPRITES_HOST_BUNDLE' },
+};
+/** The image label the release workflow writes. */
+export const BUNDLE_DIGEST_LABEL = 'build.sideboard.bundle-sha256';
+
+export type BundleSources = { releases: string; registry: string };
+const BUNDLE_SOURCES: BundleSources = { releases: 'https://github.com/mattlevine/sideboard/releases/download', registry: 'https://ghcr.io' };
+
+const MANIFEST_TYPES = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json';
+
+type Manifest = { manifests?: { digest: string; platform?: { os?: string; architecture?: string } }[]; config?: { digest?: string } };
+
+async function get(url: string, timeoutMs: number, headers: Record<string, string> = {}): Promise<{ status: number; bytes: Buffer }> {
+  try {
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
+  } catch (err) {
+    const cause = err instanceof Error && err.cause instanceof Error ? err.cause.message : err instanceof Error ? err.message : String(err);
+    throw new Error(`Could not reach ${new URL(url).host} (${cause}).`);
+  }
+}
+
+/** The bundle's sha256 as the release's image records it, or why there is none. */
+async function publishedDigest(repo: string, what: string, release: string, registry: string): Promise<string> {
+  const json = async <T>(url: string, headers?: Record<string, string>): Promise<T> => {
+    const r = await get(url, 30_000, headers);
+    if (r.status === 404) throw new Error(`There is no ${what} image for release ${release} on ${repo}.`);
+    if (r.status !== 200) throw new Error(`The image registry answered HTTP ${r.status} for ${repo}.`);
+    return JSON.parse(r.bytes.toString('utf8')) as T;
+  };
+  const { token } = await json<{ token?: string }>(`${registry}/token?scope=repository:${repo}:pull`);
+  const auth = { Authorization: `Bearer ${token ?? ''}` };
+  const manifest = (ref: string) => json<Manifest>(`${registry}/v2/${repo}/manifests/${ref}`, { ...auth, Accept: MANIFEST_TYPES });
+  let found = await manifest(release);
+  // A build with provenance pushes an index; the bundles are amd64.
+  const amd64 = found.manifests?.find((m) => m.platform?.os === 'linux' && m.platform.architecture === 'amd64');
+  if (amd64) found = await manifest(amd64.digest);
+  const config = found.config?.digest;
+  const labels = config ? (await json<{ config?: { Labels?: Record<string, string> } }>(`${registry}/v2/${repo}/blobs/${config}`, auth)).config?.Labels : undefined;
+  const digest = labels?.[BUNDLE_DIGEST_LABEL];
+  if (!digest || !/^[0-9a-f]{64}$/.test(digest)) throw new Error(`Release ${release} records no ${what} bundle. Releases started carrying the bundles after 0.1.403.`);
+  return digest;
+}
+
+/** A release's own bundle, downloaded and matched against the digest its image records. Refused otherwise. */
+export async function fetchReleaseBundle(kind: keyof typeof BUNDLES, release: string, from: BundleSources = BUNDLE_SOURCES): Promise<Buffer> {
+  const b = BUNDLES[kind];
+  if (!/^\d+\.\d+\.\d+$/.test(release)) throw new Error(`Not a release version: ${release}`);
+  try {
+    const expected = await publishedDigest(b.repo, b.what, release, from.registry);
+    const r = await get(`${from.releases}/v${release}/${b.asset}`, 15 * 60_000);
+    if (r.status === 404) throw new Error(`Release v${release} has no ${b.asset}. It is attached after the app is published: try again, or see the release on GitHub.`);
+    if (r.status !== 200) throw new Error(`GitHub answered HTTP ${r.status} for ${b.asset} of v${release}.`);
+    const got = createHash('sha256').update(r.bytes).digest('hex');
+    if (got !== expected) throw new Error(`The downloaded ${b.asset} of v${release} does not match the digest its image records, so it was not used. Expected sha256 ${expected}, got ${got}.`);
+    return r.bytes;
+  } catch (err) {
+    throw new Error(`${err instanceof Error ? err.message : String(err)}\nOr build it from source at v${release} and set ${b.env} (docs/cloud-preview.md, Deploy).`);
+  }
+}
+
+/** The bundle the environment names, else the release's own, downloaded once per command. */
+function bundleSource(kind: keyof typeof BUNDLES, from: BundleSources): (release: string) => Promise<Buffer> {
+  const fetched = new Map<string, Promise<Buffer>>();
+  return async (release) => {
+    const path = process.env[BUNDLES[kind].env]?.trim();
+    if (path) return readFileSync(path);
+    let bytes = fetched.get(release);
+    if (!bytes) {
+      console.log(`Downloading the ${BUNDLES[kind].what} bundle of release ${release}…`);
+      fetched.set(release, (bytes = fetchReleaseBundle(kind, release, from)));
+    }
+    return bytes;
+  };
 }
 
 /**
@@ -87,8 +161,8 @@ export type CloudCliIo = {
   /** Fly (a Machines stack's host); the real Machines API by default. */
   fly?(token: string): CloudCliDeps['fly'];
   tokens?: CloudCliDeps['tokens'];
-  hostBundle(): Buffer;
-  workspaceBundle(): Buffer;
+  hostBundle(release: string): Buffer | Promise<Buffer>;
+  workspaceBundle(release: string): Buffer | Promise<Buffer>;
   wireguardList(org: string): Promise<string>;
   isTTY(): boolean;
   ask(question: string): Promise<string>;
@@ -101,7 +175,7 @@ export type CloudCliIo = {
 
 const INTERRUPTS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
-export function defaultCloudCliIo(): CloudCliIo {
+export function defaultCloudCliIo(bundles: BundleSources = BUNDLE_SOURCES): CloudCliIo {
   return {
     dir: macCloudDir(),
     flyToken: defaultFlyToken,
@@ -110,8 +184,8 @@ export function defaultCloudCliIo(): CloudCliIo {
       const relayUrl = remoteRelayUrl(integrations.remoteRelayUrl);
       return { origin: remoteAccountHttpOrigin(relayUrl), relayUrl, accountToken: integrations.remoteAccountToken?.trim() ?? '' };
     },
-    hostBundle: () => bundleAt('SIDEBOARD_SPRITES_HOST_BUNDLE'),
-    workspaceBundle: () => bundleAt('SIDEBOARD_SPRITES_BUNDLE'),
+    hostBundle: bundleSource('host', bundles),
+    workspaceBundle: bundleSource('workspace', bundles),
     wireguardList: async (org) => execFileSync('fly', ['wireguard', 'list', org], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }),
     isTTY: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),
     ask: (question) => {
@@ -137,7 +211,7 @@ function spritesDeps(io: CloudCliIo): NonNullable<CloudCliDeps['sprites']> {
     flyLoginToken: async () => io.flyToken(),
     mintOrgToken: (fly, org, description) => mintOrgToken(fly, org, description, io.spritesApi),
     api: (token) => new SpritesHttp(token, io.spritesApi),
-    bundle: async () => io.workspaceBundle(),
+    bundle: async (release) => io.workspaceBundle(release),
     wireguardList: (org) => io.wireguardList(org),
   };
 }
@@ -158,14 +232,14 @@ function cliDeps(io: CloudCliIo, openHosts: SpritesHostFly[], opts: StackConfigR
         birth: macBirthRecord(io.dir),
         spritesOrg: onSprites.sprites.org,
         admin: () => orgSession((description) => mintOrgToken(io.flyToken(), onSprites.sprites.org, description, io.spritesApi), (t) => new SpritesHttp(t, io.spritesApi), hostAccessDescription(onSprites.name)),
-        hostBundle: async () => io.hostBundle(),
+        hostBundle: async (release) => io.hostBundle(release),
       })
     : null;
   if (host) openHosts.push(host);
   return {
     fly: host ?? (io.fly ? io.fly(io.flyToken()) : new FlyHttp(io.flyToken())),
     relay: io.relay(),
-    resolveImage: host ? async () => hostBundleImage(io.hostBundle()) : (release) => resolveCloudHostImage(release),
+    resolveImage: host ? async (release) => hostBundleImage(await io.hostBundle(release)) : (release) => resolveCloudHostImage(release),
     tokens: io.tokens ?? new FlyctlTokens(),
     resolveWorkspaceImage: (release) => resolveWorkspaceImage(release),
     sprites: spritesDeps(io),

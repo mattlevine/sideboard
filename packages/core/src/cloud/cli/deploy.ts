@@ -202,11 +202,16 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
   const network = stackNetworkName(config.name);
 
   const existing = await deps.fly.getApp(app);
+  if (existing && (existing.network !== network || existing.org !== config.fly.org)) {
+    throw new Error(`${app} exists in org "${existing.org}" on network "${existing.network}", not this stack's. Pick another stack name.`);
+  }
+  // Before anything is created or enrolled: on Sprites this downloads the host bundle, which can take longer than
+  // the relay's 10-minute enrollment token lasts.
+  const image = await deps.resolveImage(config.release);
+  if (!/@sha256:[0-9a-f]{64}$/.test(image)) throw new Error(`The image for ${config.release} is not pinned by digest.`);
   if (!existing) {
     deps.out(`Creating ${app} on its own private network ${network}.`);
     await deps.fly.createApp({ name: app, org: config.fly.org, network });
-  } else if (existing.network !== network || existing.org !== config.fly.org) {
-    throw new Error(`${app} exists in org "${existing.org}" on network "${existing.network}", not this stack's. Pick another stack name.`);
   }
   // Only after the ownership check above: a host this stack created whose setup an interrupted create left incomplete.
   else await deps.fly.prepareApp?.(app);
@@ -275,8 +280,6 @@ export async function deploy(deps: CloudCliDeps, opts: { rePair?: boolean; waitF
     await deps.fly.createVolume(app, { name: VOLUME, region: config.fly.region, sizeGb: 1 });
   }
 
-  const image = await deps.resolveImage(config.release);
-  if (!/@sha256:[0-9a-f]{64}$/.test(image)) throw new Error(`The image for ${config.release} is not pinned by digest.`);
   const env = { SIDEBOARD_CLOUD_RELAY_URL: state.relay!.relayUrl, SIDEBOARD_CLOUD_DEVICE_ID: state.relay!.deviceId };
   if (!machine) {
     const size = HOST_SIZES[config.host.size];
