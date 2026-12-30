@@ -92,6 +92,10 @@ Review the combination of both outputs: the first shows all committed changes on
 
 No need to mention in your report whether or not you used one of the fallback strategies; it's usually irrelevant.
 
+## Seeing a changed screen
+
+When the change alters a screen a person sees, look at it in the running app as well as in the diff. Reuse a run that \`list_run_scripts\` shows active, else start this worktree's Dev app with \`run_dev_script\`. With \`preview=url\`, open the returned URL. With \`preview=window\`, the app's own window is the app: look with \`computer_use\` when Settings → Advanced has it on. Do not launch the app out of \`node_modules\` or build a private render harness. If the app cannot start, or you cannot look at it, say the visual pass was not seen.
+
 ## Output format
 
 **1. Recommendation first** (required), then **2. Findings** (may be empty).
