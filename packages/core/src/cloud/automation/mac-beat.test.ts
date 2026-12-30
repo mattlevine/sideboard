@@ -24,19 +24,22 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function mac(opts: { safe?: boolean; listed?: boolean } = {}) {
+function mac(opts: { safe?: boolean; listed?: boolean; runLimitMs?: number; prompts?: boolean } = {}) {
+  const sent: Array<Record<string, unknown>> = [];
   const claims: Array<{ run: string; answer: (reply: AutomationReply) => void }> = [];
   const changed = vi.fn();
   const session = { listed: opts.listed ?? true };
-  const grant = { id: ID, when: { kind: 'every', every: '5m' }, safeToRunTwice: opts.safe ?? true } as AutomationGrant;
+  const grant = { id: ID, when: { kind: 'every', every: '5m' }, safeToRunTwice: opts.safe ?? true, ...(opts.runLimitMs ? { runLimitMs: opts.runLimitMs } : {}) } as AutomationGrant & { runLimitMs?: number };
   const due = Date.now();
   const granted: AutomationReply = { automations: [{ id: ID, due: due + 300_000, in: 300_000, holder: 'mac' }], runs: [], claim: { granted: true } };
   beat = new MacAutomationBeat({
     dir: () => dir,
     grants: () => [grant],
+    prompts: () => opts.prompts === true,
     host: () => 'entry',
     session: () => session,
     request: (message) => {
+      sent.push(message);
       if (message.type !== 'automation-claim') return Promise.resolve({ automations: [{ id: ID, due, in: due - Date.now(), holder: null }], runs: [] });
       return new Promise((answer) => claims.push({ run: String(message.run), answer }));
     },
@@ -53,8 +56,38 @@ function mac(opts: { safe?: boolean; listed?: boolean } = {}) {
     await vi.advanceTimersByTimeAsync(1000);
     return out;
   };
-  return { claim, claims, granted, changed, session };
+  return { claim, claims, granted, changed, session, sent, beat };
 }
+
+describe('F17: how long a run keeps its claim on this Mac', () => {
+  it('is 25 minutes for a command, and what the automation says for a prompt', async () => {
+    const short = mac();
+    const long = mac({ runLimitMs: 60 * 60_000 });
+    for (const [m, at] of [[short, 26], [long, 26]] as const) {
+      beat = m.beat;
+      const out = await m.claim();
+      m.claims[0]!.answer(m.granted);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(at * 60_000);
+      expect(out.answer!.run!.ended.aborted).toBe(m === short);
+      if (m === long) {
+        await vi.advanceTimersByTimeAsync(35 * 60_000);
+        expect(out.answer!.run!.ended.aborted).toBe(true);
+      }
+      m.beat.stop();
+    }
+  });
+});
+
+describe('F17: an app that claims prompt automations', () => {
+  it.each([true, false])('says so on its messages only when it does (%s)', async (prompts) => {
+    const m = mac({ prompts });
+    await m.claim();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(m.sent.length).toBeGreaterThan(1);
+    expect(m.sent.every((message) => (message.prompts === true) === prompts)).toBe(true);
+  });
+});
 
 describe('F17: a sleep since the claim began', () => {
   it('starts nothing when the Mac said it would sleep, though the host grants', async () => {

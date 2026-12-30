@@ -12,8 +12,8 @@ import { normalizeThinkingEffort } from '../../types/thinking-effort.js';
 import { AUTOMATION_ID } from './grant.js';
 import { namedPathProblem } from './named-files.js';
 import {
-  PROMPT_ATTACHMENT_CHARS_MAX,
   PROMPT_ATTACHMENTS_MAX,
+  PROMPT_CONTENT_BYTES_MAX,
   PROMPT_MAX_CHARS,
   PROMPT_NAME_MAX_CHARS,
   PROMPT_RUN_LIMIT_MS,
@@ -43,15 +43,17 @@ function projectOf(raw: unknown, home: string): PromptProject | null {
 function attachmentsOf(raw: unknown): PromptAttachment[] | null {
   if (!Array.isArray(raw) || raw.length > PROMPT_ATTACHMENTS_MAX) return null;
   const out: PromptAttachment[] = [];
-  let total = 0;
   for (const a of raw as Array<PromptAttachment | null>) {
     if (!a || !text(a.id, 200) || !text(a.name, 500) || !KINDS.has(a.kind) || typeof a.content !== 'string') return null;
     if (a.path !== undefined && !text(a.path, 1024)) return null;
-    total += a.content.length;
     out.push({ id: a.id, name: a.name, kind: a.kind, content: a.content, ...(a.path !== undefined ? { path: a.path } : {}) });
   }
-  return total <= PROMPT_ATTACHMENT_CHARS_MAX ? out : null;
+  return out;
 }
+
+/** What the prompt and attachments take in the frame that carries a run, escaping and all. */
+export const promptContentBytes = (prompt: string, attachments: readonly PromptAttachment[]): number =>
+  utf8(JSON.stringify([prompt, attachments])).length;
 
 /** A spec as it arrives: every field checked, nothing extra. Null when it is not one. */
 export function parsePromptSpec(raw: unknown): PromptAutomationSpec | null {
@@ -65,6 +67,7 @@ export function parsePromptSpec(raw: unknown): PromptAutomationSpec | null {
   const attachments = attachmentsOf(s.attachments);
   const project = s.project === null ? null : projectOf(s.project, s.home);
   if (!attachments || (s.project !== null && !project)) return null;
+  if (promptContentBytes(s.prompt, attachments) > PROMPT_CONTENT_BYTES_MAX) return null;
   if (!orNull(s.chatId, (v): v is string => typeof v === 'string' && ID.test(v))) return null;
   if (!isCloudHarnessId(s.agent) || (!project && s.agent !== 'claude')) return null;
   if (!orNull(s.model, (v): v is string => text(v, 200))) return null;
@@ -125,6 +128,7 @@ export const claimedPrompt = (spec: Pick<PromptAutomationSpec, 'id' | 'when'>): 
   when: spec.when,
   safeToRunTwice: false,
   runLimitMs: PROMPT_RUN_LIMIT_MS,
+  needsMacClaim: true,
 });
 
 /** Told apart from a command automation's and a responder's in the same upload. */

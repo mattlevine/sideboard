@@ -22,8 +22,12 @@ export const PROMPT_RUN_LIMIT_MS = 60 * 60_000;
 export const PROMPT_MAX_CHARS = 90_000;
 export const PROMPT_NAME_MAX_CHARS = 200;
 export const PROMPT_ATTACHMENTS_MAX = 20;
-/** All attachments' contents together. */
-export const PROMPT_ATTACHMENT_CHARS_MAX = 1_000_000;
+/**
+ * The prompt and attachments together, as JSON in UTF-8 (`promptContentBytes`,
+ * prompt-spec.ts). One `prompt-run` frame carries both, and a workspace drops a
+ * frame over 1 MiB (host-link.ts); the rest is room for the frame around them.
+ */
+export const PROMPT_CONTENT_BYTES_MAX = 768 * 1024;
 
 /** A staged file, issue or link, without its thumbnail. */
 export type PromptAttachment = Pick<ThreadAttachment, 'id' | 'name' | 'kind' | 'content' | 'path'>;
@@ -111,7 +115,12 @@ export interface HostPromptRecord {
   phonePaused?: true;
 }
 
-/** This Mac's, one per switched-on prompt automation, in a file of its own beside `automation-cloud.json`. */
+/**
+ * This Mac's, one per switched-on prompt automation, in a file of its own beside
+ * `automation-cloud.json`. The file is only a record: nothing is sent unless the
+ * app's seal matches the approval (`cloudApprovalSealMatches`) and the signature
+ * verifies, so an edit to the file sends nothing more.
+ */
 export interface PromptCloudRecord {
   id: string;
   approval: SignedPromptSpec | null;

@@ -27,6 +27,9 @@ type Floor = { at: number; removed: boolean };
 /** An approved prompt automation as the alerts watch it. */
 export type WatchedPrompt = { spec: PromptAutomationSpec; paused: boolean; phonePaused: boolean };
 
+/** What a firing needs to be followed after a restart. `workspaceId`: where it was sent, or was being sent. */
+export type PromptRunNote = { run: string; deadline: number; workspaceId: string | null };
+
 type Held = { record: HostPromptRecord; spec: PromptAutomationSpec | null };
 
 export class HostPromptStore {
@@ -34,6 +37,24 @@ export class HostPromptStore {
 
   private noteName(id: string): string {
     return `${FOLDER}/${hashName(id)}`;
+  }
+
+  private runName(id: string): string {
+    return `pr/${hashName(id)}`;
+  }
+
+  runNote(id: string): PromptRunNote | null {
+    return this.host.locked ? null : automationStore(this.host).note<PromptRunNote>(this.runName(id));
+  }
+
+  setRunNote(id: string, note: PromptRunNote): void {
+    automationStore(this.host).setNote(this.runName(id), note);
+  }
+
+  /** Turned off, from the Mac or a phone. */
+  paused(id: string): boolean {
+    const record = this.at(id)?.record;
+    return Boolean(record?.paused || record?.phonePaused);
   }
 
   // A locked host reads nothing: asking for the key would make a new one.
@@ -136,6 +157,7 @@ export class HostPromptStore {
       const floor = this.floor(command.id);
       this.setFloor(command.id, { at: Math.max(floor?.at ?? 0, command.at), removed: true });
       automationStore(this.host).setNote(this.noteName(command.id), null);
+      automationStore(this.host).setNote(this.runName(command.id), null);
       this.host.audit('automation-removed', { id: command.id });
       return null;
     }

@@ -6,6 +6,7 @@
  */
 import type { PromptAutomationSpec } from '../automation/prompt-types.js';
 import { PROMPT_AUTOMATIONS_FEATURE } from '../automation/prompt-types.js';
+import { automationReplyType } from '../automation/wire.js';
 import { signPromptSpec } from '../automation/prompt-spec.js';
 import { AUTOMATIONS_FEATURE } from '../automation/types.js';
 import type { WorkspaceMachineSpec } from '../fly/fly-workspaces.js';
@@ -168,6 +169,8 @@ export async function promptRig(opts: RigOptions = {}) {
     now,
   })!;
   connectAutomationRuns(stack.host, { runner, stack: STACK, link: { host: '127.0.0.1', port: 1 }, prompts: { retryMs: 30, ...(opts.limitMs ? { limitMs: opts.limitMs } : {}) } });
+  // The host fires for a Mac only once it has said it claims prompt automations; then it goes quiet.
+  await mac.request({ type: 'automation-beat', boot: 'rig', seq: 1, runs: [], prompts: true }, [automationReplyType('rig', 1)], 5000);
 
   const pushed: string[] = [];
   const push = pushOf(stack.host);

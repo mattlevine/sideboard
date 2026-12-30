@@ -60,8 +60,11 @@ export function sealAsks(w: HostWorkspaces, workspaceId: string, kind: string, b
   if (kind === 'archived') filesOf(w).remove(chatId ? fileOf(workspaceId, chatId) : dirOf(workspaceId));
   if (kind === 'note') return sealNote(w, workspaceId, body);
   if (kind === 'row') return sealTitle(w, workspaceId, body);
-  // Why a prompt run could not be made is a model's words; which run it was is all the journal needs.
-  if (kind === 'turn' && body.promptRun) return { ...body, promptRun: { run: (body.promptRun as { run?: unknown }).run } };
+  // Why a prompt run could not be made is a model's words: the journal keeps which run it was, and that it could not.
+  if (kind === 'turn' && body.promptRun) {
+    const { run, cannot } = body.promptRun as { run?: unknown; cannot?: unknown };
+    return { ...body, promptRun: { run, ...(cannot ? { cannot: 'it could not do its work' } : {}) } };
+  }
   if (kind !== 'ask' && kind !== 'ask-resolved') return body;
   const askId = str(body.askId, 64);
   const file = fileOf(workspaceId, chatId);

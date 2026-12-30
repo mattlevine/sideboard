@@ -20,7 +20,7 @@ import { ranBundle } from './host-automation-results.js';
 import { AutomationRunRefused, type AutomationSandboxes } from './host-automation-run.js';
 import { automationStore } from './host-automation-store.js';
 import { runTestedVersion, type Attempt } from './host-automation-version.js';
-import { automationLeadOf, setHostAutomations, type HostPromptAutomations } from './host-automation-wiring.js';
+import { setHostAutomations, type HostPromptAutomations } from './host-automation-wiring.js';
 import { hostListsOf } from './host-options.js';
 import { startPromptRuns } from './host-prompt-automation-run.js';
 import { promptStore } from './host-prompt-automation-store.js';
@@ -57,11 +57,12 @@ export function connectAutomationRuns(host: CloudHost, options: AutomationPathOp
 /** Prompt automations share the claims, the places and the budget; the rest is their own. */
 function promptSeam(host: CloudHost, options: AutomationPathOptions): HostPromptAutomations {
   const store = promptStore(host);
-  const runs = startPromptRuns(host, options.runner, { claimedRun: (id) => automationLeadOf(host)?.cloudRun(id) ?? null, ...options.prompts });
+  const runs = startPromptRuns(host, options.runner, options.prompts);
   return {
     holds: (id) => runs.holds(id),
     list: () => store.list(),
-    run: (occurrence) => runs.run(occurrence),
+    run: (occurrence, run) => runs.run(occurrence, run),
+    resume: (occurrence, run) => runs.resume(occurrence, run),
     ended: (outcome) => {
       // A lost run is told again until the alerts take it.
       tellOutcome(host, outcome);
