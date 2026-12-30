@@ -6,7 +6,7 @@ import { parseRekey, REKEY_COMMAND, SPRITE_BOOT_DIR, type BootPin } from './boot
 import { rowCents, USAGE_STALE_MS, workspaceCents } from './cost.js';
 import { workspacePolicy } from './egress.js';
 import { deleteCheckpointsWhileRunning } from './lock-order.js';
-import { templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
+import { automationWorkspaceName, templateName, workspacePrefix, workspaceSpriteName } from './naming.js';
 import { isNotFound, type Sprite, type SpritesApi } from './sprites-api.js';
 import type { SpritesMetaStore } from './sprites-meta.js';
 
@@ -136,7 +136,7 @@ export class SpritesWorkspaceApi implements WorkspaceFlyApi {
     const project = spec.metadata[LABELS.project];
     const op = spec.metadata[LABELS.op];
     if (!project || !op) throw new Error('a Sprite workspace needs its project and create op');
-    const name = workspaceSpriteName(this.o.stack, project, op);
+    const name = spec.metadata[LABELS.promptAutomation] ? automationWorkspaceName(this.o.stack, op) : workspaceSpriteName(this.o.stack, project, op);
     const existing = await this.o.host.getSprite(name);
     const tpl = this.o.projectTemplates?.[project];
     if (!existing) await this.o.fork.forkSprite(tpl?.name ?? this.template, tpl?.checkpoint ?? this.o.templateCheckpoint, name);

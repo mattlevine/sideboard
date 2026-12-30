@@ -19,9 +19,11 @@ import type { CloudHost, HostSessionRow } from './cloud-host.js';
 import { alertsOf } from './host-automation-alerts.js';
 import { responderSeams, stopResponding } from './host-automation-respond.js';
 import { automationsOf } from './host-automation-run.js';
-import { cloudStates } from './host-automation-status.js';
+import { cloudStates, promptStates } from './host-automation-status.js';
 import { automationStore } from './host-automation-store.js';
 import { hostListsOf } from './host-options.js';
+import { promptRunsOf } from './host-prompt-automation-run.js';
+import { promptStore } from './host-prompt-automation-store.js';
 import { responderControls } from './host-responder.js';
 
 /** The newest alerts a device is told of, and as many again that the Mac has not had. */
@@ -32,15 +34,21 @@ function list(host: CloudHost): CloudAlertList {
   const { store } = alertsOf(host);
   const index = store.index();
   const watched = automationStore(host).watched();
+  const all = [
+    ...watched.map((w) => ({ id: w.grant.id, paused: w.paused, phonePaused: w.phonePaused })),
+    ...promptStore(host)
+      .watched()
+      .map((w) => ({ id: w.spec.id, paused: w.paused, phonePaused: w.phonePaused })),
+  ];
   // What the Mac has not had is listed however old: it asks this before it takes the cloud's state.
   const findings = index.alerts.filter((a) => a.kind === 'alert');
   const owed = new Set([...findings.filter((a) => !a.delivered).slice(-LISTED), ...findings.filter((a) => a.hasReport && !a.reportDelivered).slice(-LISTED)]);
   return {
     alerts: index.alerts.filter((a, i) => i < LISTED || a.kind !== 'alert' || owed.has(a)).map((a) => store.row(a)),
     runs: index.runs.slice(0, LISTED_RUNS).map(({ loud: _loud, approved: _approved, ...run }) => run),
-    paused: watched.filter((w) => w.phonePaused).map((w) => w.grant.id),
-    running: watched.filter((w) => !w.paused && !w.phonePaused).map((w) => w.grant.id),
-    states: cloudStates(host, watched, index.runs),
+    paused: all.filter((w) => w.phonePaused).map((w) => w.id),
+    running: all.filter((w) => !w.paused && !w.phonePaused).map((w) => w.id),
+    states: [...cloudStates(host, watched, index.runs), ...promptStates(host, index.runs)],
   };
 }
 
@@ -65,10 +73,11 @@ async function act(host: CloudHost, row: HostSessionRow, message: AppMessage): P
     return { ok: true, message: '' };
   }
   if (kind === 'pause') {
-    if (!automationStore(host).pauseFromPhone(alert.automationId)) return { ok: false, message: 'Your cloud no longer holds that automation.' };
+    if (!automationStore(host).pauseFromPhone(alert.automationId) && !promptStore(host).pauseFromPhone(alert.automationId)) return { ok: false, message: 'Your cloud no longer holds that automation.' };
     host.audit('automation-paused-by-device', { client, id: alert.automationId });
     stopResponding(host, alert.automationId);
     await automationsOf(host)?.stop(alert.automationId, 'paused');
+    await promptRunsOf(host)?.stop(alert.automationId, 'paused');
     return { ok: true, message: 'Paused. Turn it on again from your Mac.' };
   }
   if (kind === 'delivered') {

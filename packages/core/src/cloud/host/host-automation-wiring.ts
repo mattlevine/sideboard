@@ -28,7 +28,10 @@ import { HostAutomationLead, type AutomationClaimsFile, type AutomationOutcome }
  * nothing else of a command's run, history or alerts.
  */
 export type HostPromptAutomations = {
-  /** Whether this one is a prompt automation the host holds, ready or not. */
+  /**
+   * Whether this one is a prompt automation the host holds, ready or not. True
+   * too for one switched off during a run, until `ended` has been told.
+   */
   holds: (id: string) => boolean;
   /** The ones ready to run here, as `claimedPrompt` gives them. */
   list: () => ClaimedAutomation[];
@@ -42,13 +45,22 @@ export type HostPromptAutomations = {
    * A claim this process did not start: the host restarted, and the turn may
    * still be going in its workspace. Settles as `run` does, when that run ends.
    * A run id it never got as far as starting is its to start, or to reject.
+   * While it cannot tell yet it must throw, not return a rejected promise: a
+   * throw keeps the claim and it is asked again, a rejection ends the run.
    */
   resume: (occurrence: AutomationOccurrence, run: string) => Promise<void>;
+  /**
+   * How a claim an earlier process made ended, where that is already written
+   * down. Asked before the claim is timed out. Null: not known to be over.
+   */
+  finished?: (occurrence: AutomationOccurrence, run: string) => { counted: boolean; reason: string | null } | null;
   /**
    * Each firing's end, on either side, for history and alerts. One that ended at
    * the run limit may still have its turn going: stop it before the next firing.
    */
   ended?: (outcome: AutomationOutcome) => void;
+  /** Each tick of the automations' clock. */
+  tick?: () => void;
 };
 
 /** The sessions whose Mac has said it claims prompt automations. */
@@ -119,6 +131,7 @@ export function automationLeadOf(host: CloudHost): HostAutomationLead | null {
         if (!host.store.stopped) writeAtomic(path, `${JSON.stringify(file)}\n`);
       },
       run: (occurrence, run) => (prompts?.holds(occurrence.id) ? prompts.run(occurrence, run).then(() => PROMPT_COUNTED) : automations.run(occurrence)),
+      ...(prompts?.finished ? { finished: (occurrence, run) => prompts.finished!(occurrence, run) } : {}),
       // A command's run ends with the host process; a prompt's turn goes on in its workspace.
       resume: (occurrence, run) => (prompts?.holds(occurrence.id) ? prompts.resume(occurrence, run).then(() => PROMPT_COUNTED) : null),
       // The alerts hear every end first: their watch, and a lost run that may not be repeated.
@@ -148,6 +161,7 @@ export function tickAutomations(host: CloudHost, elapsed: number): void {
   try {
     const lead = automationLeadOf(host);
     if (!lead) return;
+    if (promptAutomationsListed(hostListsOf(host.opts))) (provided.get(host) ?? host.opts.automations)?.prompts?.tick?.();
     lead.tick(elapsed, host.hostState === 'serving', host.relayLive());
     tickAlerts(host);
     retryLostRuns(host);
