@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { saveEnvironmentPatch } from '../store/env-vars.js';
 import { openJsonWithKey } from '../store/secure-file.js';
+import { loadSecretVault, saveSecretVault } from '../store/secret-vault.js';
 import { deploy, ENROLL_TOKEN_ENV, OWNER_SECRET_ENV, VAULT_KEY_ENV } from './cli/deploy.js';
 import { destroy, plan, rotateVaultKey, status, vaultKeyName } from './cli/manage.js';
 import { MemoryClientStore } from './client/client-state.js';
@@ -213,7 +214,10 @@ describe('sideboard cloud on Fly (S1c), against a fake Machines API', () => {
     stack = await startCliStack();
     await deployAndApprove(stack);
     await expect(destroy(stack.deps, 'nope')).rejects.toThrow('Type the stack name');
+    saveSecretVault({ ...loadSecretVault(), retiredConnectionTokens: ['made-up-replaced-token'] });
     await destroy(stack.deps, 'matt');
+    // With the host gone, no old connected token is kept for it (§28).
+    expect(loadSecretVault().retiredConnectionTokens).toBeUndefined();
     expect(stack.fly.apps.has('matt-host')).toBe(false);
     const rows = await fetch(`${stack.origin}/remote/cloud`, { headers: { Authorization: `Bearer ${stack.macToken}` } }).then((r) => r.json());
     expect((rows as { hosts: unknown[] }).hosts).toEqual([]);

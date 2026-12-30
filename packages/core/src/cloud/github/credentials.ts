@@ -62,6 +62,11 @@ export function maskTokens(text: string): string {
   return text.replace(GITHUB_ALL, stars).replace(FLY_ALL, stars);
 }
 
+/** As `maskTokens`, and every one of `tokens` too: connected tokens have no shape of their own to look for (§28). */
+export function maskSecrets(text: string, tokens: readonly string[]): string {
+  return tokens.reduce((out, token) => (token ? out.split(token).join('*'.repeat(token.length)) : out), maskTokens(text));
+}
+
 export function isFlyCredential(name: string, value: string): boolean {
   return FLY_NAME.test(name.toUpperCase()) || namesProviderToken(name, ['FLY', 'SPRITE', 'SPRITES'], ['TOKEN']) || carriesFlyToken(value);
 }

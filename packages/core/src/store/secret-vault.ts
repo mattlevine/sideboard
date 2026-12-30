@@ -21,6 +21,8 @@ export interface SettingsSecretVault {
   abletimeRefreshToken?: string;
   vercelToken?: string;
   supabaseAccessToken?: string;
+  /** With a cloud host: Vercel and Supabase tokens since replaced or disconnected, which a copied chat still stars. */
+  retiredConnectionTokens?: string[];
   environment?: Record<string, string>;
 }
 
@@ -69,6 +71,16 @@ export function saveSecretVault(vault: SettingsSecretVault): void {
   writeSecureJson(secretVaultPath(), normalizeVault(vault));
 }
 
+/** The cloud host is gone: no old connected token is kept for it. */
+export function forgetRetiredConnectionTokens(): void {
+  try {
+    const { retiredConnectionTokens, ...vault } = loadSecretVault();
+    if (retiredConnectionTokens) saveSecretVault(vault);
+  } catch {
+    // Unreadable: the next settings save with no host drops them.
+  }
+}
+
 function normalizeVault(raw: SettingsSecretVault): SettingsSecretVault {
   const out: SettingsSecretVault = {};
   if (typeof raw.linearApiKey === 'string' && raw.linearApiKey.trim()) {
@@ -115,6 +127,10 @@ function normalizeVault(raw: SettingsSecretVault): SettingsSecretVault {
   }
   if (typeof raw.supabaseAccessToken === 'string' && raw.supabaseAccessToken.trim()) {
     out.supabaseAccessToken = raw.supabaseAccessToken.trim();
+  }
+  if (Array.isArray(raw.retiredConnectionTokens)) {
+    const retired = [...new Set(raw.retiredConnectionTokens.filter((t): t is string => typeof t === 'string' && Boolean(t.trim())))];
+    if (retired.length) out.retiredConnectionTokens = retired;
   }
   if (raw.environment && typeof raw.environment === 'object') {
     const environment: Record<string, string> = {};

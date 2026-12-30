@@ -5,6 +5,7 @@ import { macCloudDir, readMacCloudState, updateMacCloudState, type MacCloudState
 import { automationStatus, type AutomationStatus } from './automation-status.js';
 import { defaultSpritesMacDeps, destroySpritesStack } from './sprites-mac.js';
 import { vaultKeyId } from '../host/host-store.js';
+import { forgetRetiredConnectionTokens } from '../../store/secret-vault.js';
 import { defaultStackConfig, readStackConfig, writeStackConfig, type StackConfig } from '../stack-config.js';
 import { hostAppName, stackNetworkName, STACK_LABEL } from '../fly/fly-api.js';
 import { detectSpritesOrg, resolveFlyOrg, type FlyIdentity } from './init-orgs.js';
@@ -223,6 +224,7 @@ export async function destroy(deps: CloudCliDeps, confirm: string): Promise<void
     }
   }
   updateMacCloudState((s): MacCloudState => ({ v: 1, client: { ...s.client, pinnedHostKey: null, outbox: [] } }), deps.dir);
+  forgetRetiredConnectionTokens();
   deps.out(`Destroyed ${app}. The relay forgot the cloud device. Fly keeps the volume's snapshots only until their retention ends (§7).`);
 }
 

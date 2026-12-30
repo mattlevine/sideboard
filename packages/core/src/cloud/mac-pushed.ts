@@ -9,10 +9,14 @@ import type { SecretSource } from './client/client-outbox.js';
 import type { SecretRef } from './client/client-state.js';
 import type { CloudClient } from './client/cloud-client.js';
 import type { CloudCandidate } from './mac-agent.js';
+import { isConnectionItem, connectionEnvName, connectionServiceOf } from './connection-item.js';
+import { withheldConnectionTokens } from './connection-tokens.js';
+import { connectionRef, noteConnectionRemovals, resolveConnectionRef, sharedConnectionIds, unshareStaleConnections } from './mac-connectors.js';
+import { optionalServiceSpec } from '../integrations/optional-services.js';
 import { cloudMcpRef, checkCloudMcpAddresses, cloudMcpConfirmed, cloudMcpServers, cloudMcpStaysHere, forgetCloudMcpGrant, resolveCloudMcpRef, staysHereNote, steadyMcpRevision, watchCloudMcpServers } from './mac-mcp.js';
 import { cloudHostApproved, updateMacCloudState } from './mac-state.js';
 import { mcpItemId } from './mcp-item.js';
-import { noteRemovals, unshareMcp, unshareStaleMcp } from './mac-mcp-unshare.js';
+import { noteRemovals, unsharePushed, unshareStaleMcp } from './mac-mcp-unshare.js';
 import { mcpUrlMark, readHostMcp, readPushed, readWaiting, revokedPushes, setHostMcp, setWaiting, uploadHeld, type Pushed, type PushedEntry, type UnshareReason } from './mac-pushed-state.js';
 import { SerialSync, settlePushes, syncUntilSettled } from './serial-sync.js';
 
@@ -54,6 +58,8 @@ export function recordPushed(refs: SecretRef[], stored: string[], dir: string, o
 export function pushedItemName(id: string): { key: string; project: string } {
   const server = id.startsWith('mcp:') ? listMcpServers().find((s) => mcpItemId(s.id) === id) : undefined;
   if (server) return { key: server.name, project: server.scope.kind === 'project' ? server.scope.repo : '' };
+  const service = connectionServiceOf(id);
+  if (service) return { key: `${optionalServiceSpec(service).label} connection (${connectionEnvName(service)})`, project: '' };
   if (!id.startsWith('env:')) return { key: id, project: '' };
   const rest = id.slice(4);
   const at = rest.lastIndexOf(':');
@@ -96,7 +102,13 @@ export class MacPushes {
   /** References to the marked items whose local revision changed since their last push. */
   refs(ids: string[], pushed: Pushed): SecretRef[] {
     const env = loadAppSettings().environment;
+    const checkable = withheldConnectionTokens(this.ctx.dir()) !== null; // §28
     const out: SecretRef[] = [];
+    for (const id of ids.filter(isConnectionItem)) {
+      // One this Mac unshared is new to the host again, whatever its revision.
+      const ref = connectionRef(id, this.ctx.dir(), pushed[id]?.unshared ? undefined : pushed[id]?.revision);
+      if (ref) out.push(ref);
+    }
     for (const c of this.ctx.candidates()) {
       if (!ids.includes(c.id)) continue;
       if (c.kind === 'mcp') {
@@ -110,7 +122,7 @@ export class MacPushes {
         else if (ref) out.push(ref);
         continue;
       }
-      if (!env[c.key] || c.leftOut) continue; // a GitHub, Fly or Sprites token is never sent
+      if (!checkable || !env[c.key] || c.leftOut) continue; // a GitHub, Fly or Sprites token is never sent, nor a shared connection's
       if (!envRevision(c.key)) stampEnvRevisions([c.key]);
       const revision = envRevision(c.key)!;
       if (pushed[c.id]?.revision === revision) continue;
@@ -206,7 +218,7 @@ export class MacPushes {
   unshare = (id: string, reason: UnshareReason) =>
     this.serial.run(async () => {
       const client = this.ctx.client();
-      if (client) await unshareMcp(client, this.ctx.dir(), id, reason);
+      if (client) await unsharePushed(client, this.ctx.dir(), id, reason);
     });
 
   /**
@@ -216,7 +228,8 @@ export class MacPushes {
    */
   removals = async (): Promise<void> => {
     const client = this.ctx.client();
-    if (!client || listMcpServers().length === 0) return;
+    // Nothing that can be removed elsewhere: no MCP server registered, and no connection shared.
+    if (!client || (listMcpServers().length === 0 && !Object.keys(this.pushed()).some(isConnectionItem) && sharedConnectionIds(this.ctx.dir()).length === 0)) return;
     if (client.isOpen() && client.sendRelay({ type: 'cloud_log_fetch' })) {
       const reply = await client.waitRelay('cloud_log', 3000);
       if (Array.isArray(reply?.entries)) {
@@ -224,27 +237,30 @@ export class MacPushes {
         client.save();
       }
     }
-    noteRemovals(client, this.ctx.dir());
+    this.noteRemovals();
   };
 
   /** As a queued push is about to go: the reconnect synced the log on the way here. */
   noteRemovals = () => {
     const client = this.ctx.client();
-    if (client) noteRemovals(client, this.ctx.dir());
+    if (!client) return;
+    noteRemovals(client, this.ctx.dir());
+    noteConnectionRemovals(client, this.ctx.dir());
   };
 
   private async once(): Promise<string[]> {
     const client = this.ctx.client();
     // First, and even while the host is away: the relay takes the revoke.
     await unshareStaleMcp(client, this.ctx.dir()).catch(() => this.serial.retryLater(this.resync));
+    await unshareStaleConnections(client, this.ctx.dir()).catch(() => this.serial.retryLater(this.resync));
     if (!client?.role || client.hold) return [];
     const pushed = this.pushed();
     const revoked = revokedPushes(client, pushed);
     if (readWaiting(this.ctx.dir()).some((id) => revoked.has(id))) setWaiting(this.ctx.dir(), (ids) => ids.filter((id) => !revoked.has(id)));
     // §23.1: MCP servers are shared with an approved host without being chosen. A disconnected one waits for Connect.
     const shared = cloudHostApproved(this.ctx.dir()) ? cloudMcpServers(this.ctx.dir()).filter((s) => s.oauth || pushed[mcpItemId(s.id)]?.unshared !== 'disconnected').map((s) => mcpItemId(s.id)) : [];
-    const env = Object.keys(pushed).filter((id) => !id.startsWith('mcp:'));
-    const ids = [...new Set([...env, ...shared, ...readWaiting(this.ctx.dir())])].filter((id) => !revoked.has(id));
+    const env = Object.keys(pushed).filter((id) => !id.startsWith('mcp:') && !isConnectionItem(id));
+    const ids = [...new Set([...env, ...shared, ...sharedConnectionIds(this.ctx.dir()), ...readWaiting(this.ctx.dir())])].filter((id) => !revoked.has(id));
     return (await this.pushRefs(() => this.refs(ids, this.pushed()))).stored;
   }
 
@@ -257,7 +273,7 @@ export class MacPushes {
     await checkCloudMcpAddresses(undefined, this.ctx.dir()); // M1: a server that is private here is never referred to
     const pending = client.state.ops.find((o) => o.op.kind === 'push')?.op.opId;
     const refs = settled ? read() : [];
-    const record = { ...(opts.force ? { forced: true } : {}), cloudOnly: refs.map((r) => r.itemId).filter((id) => !id.startsWith('mcp:') && this.isCloudOnly(id)) };
+    const record = { ...(opts.force ? { forced: true } : {}), cloudOnly: refs.map((r) => r.itemId).filter((id) => !id.startsWith('mcp:') && !isConnectionItem(id) && this.isCloudOnly(id)) };
     // Recorded from the operation's finish event (`recordOp`), whichever path finishes it.
     const done = refs.length ? await pushSecrets(client, { refs }, { ...(timeoutMs ? { timeoutMs } : {}), record }) : null;
     // A waiting server that is still registered is looked up again, with the same backoff as an unknown push.
@@ -276,16 +292,26 @@ export class MacPushes {
 export class MacSecretSource implements SecretSource {
   constructor(private readonly pushes: MacPushes, private readonly ctx: { dir: () => string; candidates: () => CloudCandidate[] }) {}
   async withheld(ref: SecretRef): Promise<boolean> {
+    // Marked This Mac only, disconnected or removed since it was queued: it stays here.
+    if (isConnectionItem(ref.itemId)) {
+      this.pushes.noteRemovals();
+      return !resolveConnectionRef(ref, 1, this.ctx.dir());
+    }
     if (ref.itemId.startsWith('mcp:')) this.pushes.noteRemovals();
     const held = ref.itemId.startsWith('mcp:') && (await cloudMcpStaysHere(ref.itemId));
     if (held === 'address') this.pushes.hold(ref.itemId); // looked up again later
     return Boolean(held);
   }
   resolve(ref: SecretRef): PushItem | null {
-    if (ref.itemId.startsWith('mcp:')) return resolveCloudMcpRef(ref, (this.pushes.pushed()[ref.itemId]?.version ?? 0) + 1, this.ctx.dir());
+    const next = (this.pushes.pushed()[ref.itemId]?.version ?? 0) + 1;
+    if (ref.itemId.startsWith('mcp:')) return resolveCloudMcpRef(ref, next, this.ctx.dir());
+    if (isConnectionItem(ref.itemId)) return resolveConnectionRef(ref, next, this.ctx.dir());
     const c = this.ctx.candidates().find((x) => x.id === ref.itemId);
     const value = c ? loadAppSettings().environment[c.key] : undefined;
     if (!c || !value || envRevision(c.key) !== ref.localRevision || isWithheldFromCloud(c.key, value)) return null;
+    // Queued before the host took connections, or before this token was one: it goes as its connection or not at all.
+    const tokens = withheldConnectionTokens(this.ctx.dir());
+    if (!tokens || tokens.some((token) => value.includes(token))) return null;
     const prior = this.pushes.pushed()[c.id];
     // Shared with this Mac unless the person marked it cloud-only (S1 marked every key cloud-only; S2 asks).
     const cloudOnly = this.pushes.isCloudOnly(c.id);

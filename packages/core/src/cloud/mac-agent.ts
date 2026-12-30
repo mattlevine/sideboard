@@ -1,4 +1,5 @@
-import { leftOutNote, WITHHELD_CREDENTIAL_REASON } from './github/credentials.js';
+import { isConnectionItem } from './connection-item.js';
+import { connectionIdsAtApproval, MacConnectionShare } from './mac-connectors.js';
 import { githubGapNote } from './mac-github.js';
 import { macGithubApp } from './mac-github-setup.js';
 import { macAssistantsApi } from './mac-assistants.js';
@@ -22,7 +23,7 @@ export { cloudStackView, type CloudStackView } from './mac-stack-view.js';
 import { changeCloudMcpPolicy, checkCloudMcpAddresses, cloudMcpServers, mcpLeftOutReason } from './mac-mcp.js';
 import { ackMcpNotice, MacMcpShare } from './mac-mcp-share.js';
 import { mcpItemId, type CloudMcpPolicyChange } from './mcp-item.js';
-import { cloudCandidates, type CloudCandidate } from './mac-candidates.js';
+import { cloudCandidates, splitLeftOut, type CloudCandidate } from './mac-candidates.js';
 import type { PolicyConfirmation } from './mcp-policy-widen.js';
 import { MacPushes, MacSecretSource, pushedItemName, type Pushed } from './mac-pushed.js';
 import { answerMcpAsk, McpAskWatcher, openCloudCards } from './client/mcp-asks.js';
@@ -64,6 +65,8 @@ export class MacCloudAgent {
   readonly mirror = macMirror(() => this.client, () => this.dir, () => this.changed(), () => this.mac);
   /** §23: MCP servers are shared with the cloud by default. */
   readonly mcp = new MacMcpShare({ client: () => this.client, dir: () => this.dir, pushes: this.pushes, signIn: () => this.opts.openUrl && { openUrl: this.opts.openUrl, ...this.opts.mcpSignIn }, changed: () => this.changed() });
+  /** §28: connected Vercel and Supabase tokens are shared with the cloud by default. */
+  readonly connections = new MacConnectionShare({ client: () => this.client, dir: () => this.dir, pushes: this.pushes, changed: () => this.changed(), recopy: () => this.mirror.changedElsewhere() });
   readonly signIn = macSignIns(() => this.client, () => this.changed());
   readonly automations = macAutomations(() => this.client, () => this.dir);
   /** S4: the GitHub App steps, for Settings → Cloud and the Lead. */
@@ -109,7 +112,7 @@ export class MacCloudAgent {
       lock: this.lock,
       ...this.cloudRuns.withAlerts(openCloudCards(c)),
       queued: this.mirror.queue.held(), lead: markOnChat(this.mirror.leadViews(), this.mirror.lead.stalled()), askToCopy: this.mirror.ask(), copyingNotice: this.mirror.notice(),
-      mcpShare: this.mcp.view(),
+      mcpShare: this.mcp.view(), connections: this.connections.view(),
       ...this.assistants.status(c), // S3b: assistants' consent, merge and archive cards, shown here and answered on the phone
     };
   }
@@ -201,12 +204,13 @@ export class MacCloudAgent {
         // The host restarted (an unset secret, a rotation, an upgrade): resume on our own.
         if (event.kind === 'host-online' && event.online) void this.reconnect();
         if (event.kind === 'forgotten') this.followForgotten();
-        if (event.kind === 'session-open') this.mirror.reset(), this.cloudRuns.reset();
+        if (event.kind === 'session-open') this.connections.hostSaid(this.client?.hostLists ?? []), this.mirror.reset(), this.cloudRuns.reset();
         this.changed();
       },
     });
     this.asks.start();
     this.unwatchMcp ??= this.pushes.watch(this.opts.rowsPollMs, () => this.changed()); // rows say what is shared
+    this.connections.watch();
     try {
       await this.client.connect();
       if (owner) {
@@ -310,6 +314,7 @@ export class MacCloudAgent {
     this.pushes.stop();
     this.unwatchMcp?.();
     this.unwatchMcp = null;
+    this.connections.stop();
     if (this.watch) clearInterval(this.watch);
     this.watch = null;
     if (this.rowsTimer) clearInterval(this.rowsTimer);
@@ -322,21 +327,11 @@ export class MacCloudAgent {
     return cloudCandidates(this.dir);
   }
 
-  /**
-   * A GitHub, Fly or Sprites token is never sent (§2.5, S4): split the chosen ids into those that can go and
-   * those left out, each left out by name only with its reason.
-   */
-  private leftOut(ids: string[]): { rest: string[]; refused: { id: string; reason: string }[]; names: string[] } {
-    const all = this.candidates();
-    const out = all.filter((c) => ids.includes(c.id) && c.leftOut);
-    return { rest: ids.filter((id) => !out.some((c) => c.id === id)), refused: out.map((c) => ({ id: c.id, reason: WITHHELD_CREDENTIAL_REASON })), names: out.map((c) => c.key) };
-  }
-
   /** "Also in my cloud" after approval: sign in for the cloud where needed, then push. */
   async addToCloud(ids: string[]): Promise<{ stored: string[]; refused: { id: string; reason: string }[]; queued?: string }> {
     if (!this.client?.role) throw new Error('Your cloud host is not connected.');
     await checkCloudMcpAddresses(undefined, this.dir);
-    const left = this.leftOut(ids);
+    const left = splitLeftOut(this.candidates(), ids);
     const { pushIds } = await routeConnectorKeys(this.dir, this.mac, this.candidates(), left.rest); // connector keys go to Sprites
     await this.mcp.prepare(pushIds);
     const result = await this.pushes.add(pushIds);
@@ -352,7 +347,8 @@ export class MacCloudAgent {
     if (view.kind !== 'approve' || !this.client) return { ok: false, message: 'Approve is off: the cloud host key did not match, or the session is not open.' };
     const state = readMacCloudState(this.dir);
     // §23: MCP servers go with the approval unless marked This Mac only.
-    const left = this.leftOut([...new Set([...ids, ...cloudMcpServers(this.dir).filter((s) => !mcpLeftOutReason(s)).map((s) => mcpItemId(s.id))])]);
+    // §28: and so do the connected tokens, before `sharedConnectionIds` would list them for an approved host.
+    const left = splitLeftOut(this.candidates(), [...new Set([...ids, ...cloudMcpServers(this.dir).filter((s) => !mcpLeftOutReason(s)).map((s) => mcpItemId(s.id)), ...connectionIdsAtApproval(this.dir)])]);
     let [pushIds, connectorNote, local] = [left.rest, '', [] as string[]]; // on Sprites an Anthropic or OpenAI key goes to a Connector, never the vault (§21.23)
     try {
       local = await checkCloudMcpAddresses(undefined, this.dir); // M1: a server private to this Mac is no candidate
@@ -365,7 +361,7 @@ export class MacCloudAgent {
     const result = await approveCloudHost(this.client, {
       ownerSecret: state.ownerSecret!,
       items: { refs },
-      onCommitted: (entry) => (recordOwnerCommit(entry, Date.now(), this.dir), ackMcpNotice(this.dir)), // the sheet said servers are shared: no notice after it
+      onCommitted: (entry) => (recordOwnerCommit(entry, Date.now(), this.dir), ackMcpNotice(this.dir), this.connections.approved()), // the sheet said what is shared: no notice after it
     });
     if (!result.ok) {
       this.error = result.message;
@@ -377,7 +373,7 @@ export class MacCloudAgent {
     this.changed(); // approved: `deploy` goes on now, not after the sign-ins
     const signedIn = await this.mcp.signInAll(pushIds); // one browser round trip after another; each can be skipped
     const sent = result.stored.length + signedIn;
-    return { ok: true, message: `Approved. ${sent} item${sent === 1 ? '' : 's'} sent to your cloud host.${connectorNote}${leftOutNote(left.names)}${this.pushes.note(local)}` };
+    return { ok: true, message: `Approved. ${sent} item${sent === 1 ? '' : 's'} sent to your cloud host.${connectorNote}${left.note}${this.pushes.note(local)}` };
   }
 
   /** Where: Cloud (§9.4). The cloud host owns the create; a lost answer is retried by the outbox under the same opId. */
@@ -404,7 +400,7 @@ export class MacCloudAgent {
    */
   async confirmCloudOnly(ids: string[]): Promise<string[]> {
     if (!this.client?.role || this.client.hold) return [];
-    const chosen = ids.filter((id) => id in this.pushedState() && !id.startsWith('mcp:'));
+    const chosen = ids.filter((id) => id in this.pushedState() && !id.startsWith('mcp:') && !isConnectionItem(id));
     if (chosen.length === 0) return [];
     this.pushes.mark(chosen, true);
     return this.pushes.confirm(chosen);
@@ -466,6 +462,7 @@ export class MacCloudAgent {
     if (!this.client) throw new Error('No cloud host on this Mac.');
     if (!this.client.attached) await this.client.reattach().catch(() => undefined);
     this.mcp.removedByPerson(secret); // marked first, so no push goes in between
+    this.connections.removedByPerson(secret);
     const result = await revokeSecret(this.client, secret, version, { hostTimeoutMs: 3000 });
     const connection = connectionOfItem(secret); // a connector key: the host withholds it now; its connection goes here (§21.23)
     if (connection) await deleteConnectorKey(this.dir, this.mac, connection);

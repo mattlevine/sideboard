@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { envPathProblem, filterEnvFile } from '../env-files/filter.js';
+import { knownConnectionTokens } from '../connection-tokens.js';
+import { envPathProblem, filterEnvFile, type WentWithout } from '../env-files/filter.js';
 import { writeReturnedEnvFile } from '../env-files/returned.js';
+import { sentWithout } from '../mac-mirror-env.js';
 import type { ReturnedEnvFile } from '../handoff-wire.js';
 import { leadDir } from './fence-file.js';
 
@@ -12,8 +14,11 @@ import { leadDir } from './fence-file.js';
  * own folder, outside every checkout, until then.
  */
 
-/** The cloud's file, and a hash of this Mac's copy when it came back (null: there was none). */
-type Entry = { data: string; mine: string | null };
+/**
+ * The cloud's file, a hash of this Mac's copy when it came back (null: there was
+ * none), and what a connected token had kept out of it when it went (§28).
+ */
+type Entry = { data: string; mine: string | null; went?: WentWithout };
 type Staged = Record<string, Entry>;
 
 /** Why a file could not be written, for the card. */
@@ -68,8 +73,9 @@ export function stageEnv(dir: string, checkout: string, workspaceId: string, fil
     // One made there (by a setup script, say) never takes the place of one of this Mac's.
     if (mine && created) continue;
     // What went up was this file without the lines that stay here: still that, so nothing changed.
-    if (mine && filterEnvFile(path, mine).content?.equals(Buffer.from(data, 'base64'))) delete staged[path];
-    else staged[path] = { data, mine: hash(mine) };
+    const went = sentWithout(dir, workspaceId, path);
+    if (mine && filterEnvFile(path, mine, path, knownConnectionTokens(), went).content?.equals(Buffer.from(data, 'base64'))) delete staged[path];
+    else staged[path] = { data, mine: hash(mine), ...(went.length ? { went } : {}) };
   }
   keep(dir, workspaceId, staged);
   return Object.keys(staged);
@@ -92,7 +98,7 @@ export async function releaseEnv(dir: string, checkout: string, workspaceId: str
       mkdirSync(dirname(aside), { recursive: true, mode: 0o700 });
       writeFileSync(aside, mine, { mode: 0o600 });
     }
-    const wrote = await writeReturnedEnvFile(checkout, path, Buffer.from(entry.data, 'base64')).catch(() => ({ ok: false as const, why: 'unwritable' }));
+    const wrote = await writeReturnedEnvFile(checkout, path, Buffer.from(entry.data, 'base64'), knownConnectionTokens(), entry.went).catch(() => ({ ok: false as const, why: 'unwritable' }));
     if (wrote.ok) delete staged[path];
     else out.refused.push({ path, why: WHY[wrote.why] ?? wrote.why });
   }

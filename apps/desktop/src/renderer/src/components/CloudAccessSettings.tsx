@@ -19,6 +19,8 @@ export function secretRowView(s: Secret): { hint: string; markable: boolean } {
   const mcp = s.id.startsWith('mcp:');
   if (s.revoke) return { hint: ` · ${REVOKE_TEXT[s.revoke]}`, markable: false };
   if (mcp) return { hint: ` · MCP server in your cloud (v${s.version})`, markable: false };
+  // §28: held on the cloud host, and never marked: a workspace is not given it.
+  if (s.id.startsWith('connector:')) return { hint: ` · connection in your cloud (v${s.version})`, markable: false };
   if (s.cloudOnly) return { hint: ` · in your cloud (v${s.version})`, markable: false };
   return { hint: ' · shared with this Mac: cloud workspaces do not get it', markable: true };
 }

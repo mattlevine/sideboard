@@ -1,7 +1,7 @@
 import { isScrubName } from '../../mirror/env-scrub.js';
 import { foldName, safeRel, unsafeTreePath } from '../../mirror/safe-write.js';
 import { holdsPrivateKey, joinLines, PEM_BEGIN, PEM_END, splitLines, TAILSCALE_KEY, vpnName, WIREGUARD_KEY } from './shapes.js';
-import { assignments, carriesFlyToken, carriesGithubToken, envEntries, isWithheldFromCloud, maskTokens, type EnvEntry } from '../github/credentials.js';
+import { assignments, carriesFlyToken, carriesGithubToken, envEntries, isWithheldFromCloud, maskSecrets, maskTokens, type EnvEntry } from '../github/credentials.js';
 import type { LeftOut, LeftOutWhy } from './wire.js';
 
 /**
@@ -9,11 +9,15 @@ import type { LeftOut, LeftOutWhy } from './wire.js';
  * §25.5, §25.9): no GitHub, Fly or Sprites token, no VPN config or VPN
  * credential, no private key. The Mac filters with this before sending; the
  * host runs it again on what arrives, and refuses a file it would change.
+ * The Mac also names the shared connections' tokens (§28), which only it knows.
  *
  * Files are read as latin1, so every byte that stays is the byte that was there.
  */
 
 export type Dropped = { key: string; text: string };
+
+/** What a connected token kept out of one file when it last went: key names, or the whole `file`. */
+export type WentWithout = string[] | 'file';
 
 export type Filtered = {
   /** What may be sent, or null when none of the file may. */
@@ -45,7 +49,7 @@ function isVpnConfig(name: string, text: string): boolean {
 }
 
 /** Why an entry stays behind, and the names to say it under: the entry's own and the one that did it. Never a value. */
-function entryReason(entry: EnvEntry, entryLines: string[]): { why: LeftOutWhy; names: string[] } | null {
+function entryReason(entry: EnvEntry, entryLines: string[], connected: (name: string | null, text: string) => boolean): { why: LeftOutWhy; names: string[] } | null {
   const lines = entryLines.map((l) => l.replace(/[\r\0]/g, ''));
   const text = lines.join('\n');
   // Every line, and every assignment on it: `declare -x`, `A=1 B=2`, a line inside a quoted value.
@@ -56,7 +60,8 @@ function entryReason(entry: EnvEntry, entryLines: string[]): { why: LeftOutWhy; 
   if (vpn || WIREGUARD_KEY.test(text) || TAILSCALE_KEY.test(text)) return hit('vpn', vpn?.name);
   const named = all.find((a) => isWithheldFromCloud(a.name, a.value));
   const token = entry.name !== null ? isWithheldFromCloud(entry.name, entry.value) : carriesGithubToken(entry.bare) || carriesFlyToken(entry.bare);
-  return named || token || carriesGithubToken(text) || carriesFlyToken(text) ? hit('token', named?.name) : null;
+  if (named || token || carriesGithubToken(text) || carriesFlyToken(text)) return hit('token', named?.name);
+  return connected(entry.name, text) ? hit('connection') : null;
 }
 
 /** The line ranges of private keys pasted over several lines; null when one has no end. */
@@ -100,12 +105,27 @@ function lineBased(path: string, target: string, text: string): boolean {
   return !/^(?:\u00ef\u00bb\u00bf)?\s*(?:\{|<|\[\s*[{["\d\]])/.test(text);
 }
 
-/** `target` is where `path` leads when it is a link: the bytes are that file's, so its name is judged too. */
-export function filterEnvFile(path: string, bytes: Buffer, target: string = path): Filtered {
+/**
+ * `target` is where `path` leads when it is a link: the bytes are that file's, so its name is judged too.
+ * `shared`: connected tokens, which no copy carries (§28). `went`: the file is
+ * coming back, and only what was left out when it last went stays here: the
+ * entries under those names, or the whole `file`. A token it did not leave out
+ * then (no host took connections yet) is the file's like any other value.
+ */
+export function filterEnvFile(path: string, bytes: Buffer, target: string = path, shared: readonly string[] = [], went?: WentWithout): Filtered {
+  const hasToken = (text: string) => shared.some((token) => text.includes(token));
+  const holdsShared = (text: string) => !went && hasToken(text);
+  const connected = (name: string | null, text: string): boolean => {
+    if (!went) return hasToken(text);
+    if (went === 'file') return false;
+    // A line with no name was noted by its number, which may have moved since.
+    return name === null ? went.some((key) => /^line \d+$/.test(key)) && hasToken(text) : went.includes(maskSecrets(name, shared));
+  };
   const problem = envPathProblem(path);
   if (problem) return whole(path, problem);
   // A token in the name itself would travel with the file.
   if (carriesGithubToken(path) || carriesFlyToken(path)) return whole(maskTokens(path), 'token');
+  if (went === 'file' || holdsShared(path)) return whole(maskSecrets(path, shared), 'connection');
   const name = foldName(path.split('/').pop()!);
   const raw = bytes.toString('latin1');
   // UTF-16 puts a NUL between the letters: the shapes are looked for without them.
@@ -120,12 +140,13 @@ export function filterEnvFile(path: string, bytes: Buffer, target: string = path
   if (raw.includes('\0')) {
     // No line can be cut from it as it is: with anything to leave out, the whole file stays.
     if (lineByLine) {
-      const read = filterEnvFile(path, Buffer.from(probe.replace(/^(?:\u00ff\u00fe|\u00fe\u00ff)/, ''), 'latin1'), target);
+      const read = filterEnvFile(path, Buffer.from(probe.replace(/^(?:\u00ff\u00fe|\u00fe\u00ff)/, ''), 'latin1'), target, shared, went);
       return read.content && !read.left.length ? { content: bytes, left: [], dropped: [] } : whole(path, read.left[0]?.why ?? 'token');
     }
     if (holdsPrivateKey(probe)) return whole(path, 'private-key');
     if (TAILSCALE_KEY.test(probe) || WIREGUARD_KEY.test(probe)) return whole(path, 'vpn');
-    return carriesGithubToken(probe) || carriesFlyToken(probe) ? whole(path, 'token') : { content: bytes, left: [], dropped: [] };
+    if (carriesGithubToken(probe) || carriesFlyToken(probe)) return whole(path, 'token');
+    return holdsShared(probe) ? whole(path, 'connection') : { content: bytes, left: [], dropped: [] };
   }
   const { lines, before } = splitLines(raw);
   const blocks = pemBlocks(lines);
@@ -141,13 +162,13 @@ export function filterEnvFile(path: string, bytes: Buffer, target: string = path
     const block = blocks.find(([a, b]) => a <= end && b >= start);
     if (block) end = Math.max(end, block[1]);
     const range = Array.from({ length: end - start + 1 }, (_, i) => start + i);
-    const found = block ? { why: 'private-key' as const, names: entry.name ? [entry.name] : [] } : entryReason(entry, range.map((i) => lines[i]!));
+    const found = block ? { why: 'private-key' as const, names: entry.name ? [entry.name] : [] } : entryReason(entry, range.map((i) => lines[i]!), connected);
     if (!found) {
       kept.push(...range);
       continue;
     }
     // The names are shown to the person: a token used as a name is starred out.
-    const key = maskTokens(found.names.join(', ') || `line ${entry.start + 1}`);
+    const key = maskSecrets(found.names.join(', ') || `line ${entry.start + 1}`, shared);
     left.push({ file: path, key, why: found.why });
     dropped.push({ key: maskTokens(entry.name ?? key), text: joinLines(lines, before, range) });
     skipTo = end;
@@ -156,6 +177,7 @@ export function filterEnvFile(path: string, bytes: Buffer, target: string = path
   const content = joinLines(lines, before, kept);
   // What a token or key slipped past the entries (a name that is one, say) takes the whole file.
   if (carriesGithubToken(content) || carriesFlyToken(content)) return whole(path, 'token');
+  if (holdsShared(content)) return whole(path, 'connection');
   if (holdsPrivateKey(content)) return whole(path, 'private-key');
   return { content: left.length ? Buffer.from(content, 'latin1') : bytes, left, dropped };
 }

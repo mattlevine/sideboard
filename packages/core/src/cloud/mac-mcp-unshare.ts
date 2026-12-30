@@ -13,7 +13,8 @@ import { mcpItemId } from './mcp-item.js';
  * Taking an MCP server back out of the cloud (docs/system/self-hosted-cloud.md
  * §23.1): it leaves this Mac's outbox, and the host's copy is revoked with a
  * signed `revoke-secret` entry, which reaches the host through the relay even
- * while the host is off and ends the host's sign-in.
+ * while the host is off and ends the host's sign-in. A connected token leaves
+ * the same way ({@link unsharePushed}, mac-connectors.ts).
  */
 
 /** Why what the host holds (`entry`) must go, going by the server as it is now; null when it may stay. */
@@ -70,8 +71,8 @@ function serversReadable(): boolean {
 
 const refsOf = (payload: Record<string, unknown>) => (payload.refs ?? []) as SecretRef[];
 
-/** Take one server out of the outbox and the host. Safe to repeat. */
-export async function unshareMcp(client: CloudClient, dir: string, id: string, reason: UnshareReason): Promise<void> {
+/** Take one server, or connected token, out of the outbox and the host. Safe to repeat. */
+export async function unsharePushed(client: CloudClient, dir: string, id: string, reason: UnshareReason): Promise<void> {
   let inFlight = false;
   for (const item of [...client.state.ops]) {
     if (item.op.kind !== 'push' || !refsOf(item.op.payload).some((r) => r.itemId === id)) continue;
@@ -115,7 +116,7 @@ export async function unshareStaleMcp(client: CloudClient | null, dir: string): 
     const entry = pushed[id];
     const theirs = record && removed.has(record.id) ? 'removed-by-person' : null;
     const reason = theirs ?? unshareReason(record, entry) ?? (entry?.revoking ? entry.unshared : null);
-    if (reason) await unshareMcp(client, dir, id, reason);
+    if (reason) await unsharePushed(client, dir, id, reason);
     // Recorded before §23: a server that signs in was pushed with a sign-in, so a later Disconnect is seen.
     else if (entry && !entry.unshared && entry.signedIn === undefined && record?.oauth) setPushed(id, { ...entry, signedIn: mcpUrlMark(record.url!) }, dir);
   }

@@ -13,6 +13,9 @@ export const MIRROR_NOTICE =
   'The copy is encrypted on the host’s disk, but whoever controls your Fly account or the host can read it. ' +
   'Archiving a chat, keeping its project on this Mac, or Lock my cloud deletes it.';
 
+/** With a host that takes connected tokens, those are starred and left out as well (§28). */
+export const CONNECTIONS_NOT_COPIED = 'Connected Vercel and Supabase tokens are also starred out of chats and left out of env files.';
+
 /** Said before anything of an idle workspace's changes goes: nothing does until a yes (§25.3, T14). */
 export const idleNotice = (copying: boolean): string =>
   'So that a message from your phone can also start an idle chat in your cloud, the changed files and unpushed commits of your open Claude and Codex workspaces are copied even when nothing is running in them. ' +
@@ -56,6 +59,7 @@ export function CloudMirror() {
     <div className="settings-section settings-section-card">
       <div className="settings-section-title">Your chats in your cloud</div>
       <p className="settings-hint">{MIRROR_NOTICE}</p>
+      {status?.connections?.listed ? <p className="settings-hint">{CONNECTIONS_NOT_COPIED}</p> : null}
       <p className="settings-hint">{idleNotice(view.on)}</p>
       {view.on && !view.idle ? (
         <div className="settings-mac-row">

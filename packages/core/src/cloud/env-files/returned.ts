@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { isScrubName } from '../../mirror/env-scrub.js';
 import { safeWrite } from '../../mirror/safe-write.js';
 import { envEntries, maskTokens } from '../github/credentials.js';
-import { envPathProblem, filterEnvFile, type Dropped } from './filter.js';
+import { envPathProblem, filterEnvFile, type Dropped, type WentWithout } from './filter.js';
 import { listedEnvFiles } from './listed.js';
 import { joinLines, splitLines } from './shapes.js';
 import { MAX_ENV_FILE_BYTES, type LeftOutWhy } from './wire.js';
@@ -31,7 +31,8 @@ export function withMacLines(cloud: string, dropped: Dropped[]): string {
 
 export type ReturnedResult = { ok: true } | { ok: false; why: LeftOutWhy | 'kept-yours' | 'not-an-env-file' };
 
-export async function writeReturnedEnvFile(checkout: string, path: string, cloud: Buffer): Promise<ReturnedResult> {
+/** `shared`, `went`: what a connected token kept out of this file when it went up (§28): it never left, so it stays. */
+export async function writeReturnedEnvFile(checkout: string, path: string, cloud: Buffer, shared: readonly string[] = [], went: WentWithout = []): Promise<ReturnedResult> {
   const problem = envPathProblem(path);
   if (problem) return { ok: false, why: problem };
   if (!isScrubName(path) && !listedEnvFiles(checkout).includes(path)) return { ok: false, why: 'not-an-env-file' };
@@ -43,7 +44,7 @@ export async function writeReturnedEnvFile(checkout: string, path: string, cloud
   let content = cloud;
   if (stat) {
     if (stat.size > MAX_ENV_FILE_BYTES) return { ok: false, why: 'kept-yours' };
-    const mine = filterEnvFile(path, await readFile(target));
+    const mine = filterEnvFile(path, await readFile(target), path, shared, went);
     // A file that never went up (a VPN config, a key) is not the cloud's to replace.
     if (!mine.content) return { ok: false, why: 'kept-yours' };
     content = Buffer.from(withMacLines(cloud.toString('latin1'), mine.dropped), 'latin1');

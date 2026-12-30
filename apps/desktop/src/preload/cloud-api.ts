@@ -9,7 +9,7 @@ function listen<T>(channel: string, listener: (value: T) => void): () => void {
   return () => void ipcRenderer.removeListener(channel, handler);
 }
 
-type CloudKeys = 'openCloudChat' | 'settleCloudSend' | 'listRemoteCloudHosts' | 'readCloudShown' | 'getCloudStatus' | 'onCloudChanged' | 'listCloudCandidates' | 'approveCloudHost' | 'confirmCloudOnly' | 'answerCloudMcpAsk' | 'getCloudMcpPolicy' | 'setCloudMcpPolicy' | 'shareCloudMcp' | 'skipCloudMcpSignIn' | 'ackCloudMcpNotice' | 'listCloudRows' | 'answerCloudAsk' | 'decideCloudQueued' | 'previewCloudNote' | 'decideCloudNote' | 'runCloudSetup' | 'lockMyCloud' | 'listCloudClients' | 'removeCloudClient' | 'listCloudSecrets' | 'revokeCloudSecret' | 'getCloudRevokeNote' | 'getCloudStack' | 'getCloudAssistants' | 'setCloudAssistants' | 'revokeCloudAssistant' | 'getCloudGithubApp' | 'createCloudGithubApp' | 'removeCloudGithubApp' | 'getCloudMirror' | 'setCloudMirror' | 'getCloudSignIns' | 'addCloudClaudeSignIn' | 'addCloudCodexSignIn' | 'cancelCloudCodexSignIn' | 'addCloudCodexDeviceCode' | 'revokeCloudSignIn' | 'keepWorkingHere' | 'moveHereNow' | 'releaseReturned' | 'dismissReturned';
+type CloudKeys = 'openCloudChat' | 'settleCloudSend' | 'listRemoteCloudHosts' | 'readCloudShown' | 'getCloudStatus' | 'onCloudChanged' | 'listCloudCandidates' | 'approveCloudHost' | 'confirmCloudOnly' | 'answerCloudMcpAsk' | 'getCloudMcpPolicy' | 'setCloudMcpPolicy' | 'shareCloudMcp' | 'skipCloudMcpSignIn' | 'ackCloudMcpNotice' | 'setCloudConnectionMacOnly' | 'shareCloudConnection' | 'ackCloudConnectionsNotice' | 'listCloudRows' | 'answerCloudAsk' | 'decideCloudQueued' | 'previewCloudNote' | 'decideCloudNote' | 'runCloudSetup' | 'lockMyCloud' | 'listCloudClients' | 'removeCloudClient' | 'listCloudSecrets' | 'revokeCloudSecret' | 'getCloudRevokeNote' | 'getCloudStack' | 'getCloudAssistants' | 'setCloudAssistants' | 'revokeCloudAssistant' | 'getCloudGithubApp' | 'createCloudGithubApp' | 'removeCloudGithubApp' | 'getCloudMirror' | 'setCloudMirror' | 'getCloudSignIns' | 'addCloudClaudeSignIn' | 'addCloudCodexSignIn' | 'cancelCloudCodexSignIn' | 'addCloudCodexDeviceCode' | 'revokeCloudSignIn' | 'keepWorkingHere' | 'moveHereNow' | 'releaseReturned' | 'dismissReturned';
 
 export const cloudApi: Pick<IpcApi, CloudKeys> = {
   listRemoteCloudHosts: () => ipcRenderer.invoke('listRemoteCloudHosts'),
@@ -34,6 +34,9 @@ export const cloudApi: Pick<IpcApi, CloudKeys> = {
   shareCloudMcp: (serverId) => ipcRenderer.invoke('shareCloudMcp', serverId),
   skipCloudMcpSignIn: (serverId) => ipcRenderer.invoke('skipCloudMcpSignIn', serverId),
   ackCloudMcpNotice: () => ipcRenderer.invoke('ackCloudMcpNotice'),
+  setCloudConnectionMacOnly: (service, macOnly) => ipcRenderer.invoke('setCloudConnectionMacOnly', service, macOnly),
+  shareCloudConnection: (service) => ipcRenderer.invoke('shareCloudConnection', service),
+  ackCloudConnectionsNotice: () => ipcRenderer.invoke('ackCloudConnectionsNotice'),
   setCloudMcpPolicy: (change, confirmed) => ipcRenderer.invoke('setCloudMcpPolicy', change, confirmed),
   listCloudRows: () => ipcRenderer.invoke('listCloudRows'),
   answerCloudAsk: (workspaceId, chatId, askId, answer) => ipcRenderer.invoke('answerCloudAsk', workspaceId, chatId, askId, answer),

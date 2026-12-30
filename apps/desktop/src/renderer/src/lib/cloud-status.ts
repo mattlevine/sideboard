@@ -109,7 +109,7 @@ export function visibleNotices(notices: readonly CloudNotice[], hidden: readonly
  */
 export function cloudHasRows(status: MacCloudStatus | null, hidden: readonly string[] = []): boolean {
   const mcp = status?.mcpShare;
-  const sharing = Boolean(mcp?.notice) || Object.values(mcp?.servers ?? {}).some((s) => s.state === 'signing-in');
+  const sharing = Boolean(mcp?.notice) || Boolean(status?.connections?.notice) || Object.values(mcp?.servers ?? {}).some((s) => s.state === 'signing-in');
   return cloudNeedsYou(status) || sharing || visibleNotices(status?.notices ?? [], hidden).length > 0;
 }
 

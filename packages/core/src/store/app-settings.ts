@@ -24,6 +24,7 @@ import {
 import { normalizeRemoteRelayUrl, remoteRelayUrl } from '../remote/protocol.js';
 import { mergeSlackClientIds } from '../slack/client-ids.js';
 import { appDataDir } from './paths.js';
+import { cloudHostDeployed } from '../cloud/mac-state.js';
 import { normalizeEnvOwners, type EnvKeyOwner } from './env-owners.js';
 
 export type { EnvKeyOwner };
@@ -1204,6 +1205,15 @@ function mergeVault(disk: AppSettings, vault: SettingsSecretVault | null): AppSe
 const LOADED_WITHOUT_VAULT = Symbol('loadedWithoutVault');
 type MaybeVaultless = AppSettings & { [LOADED_WITHOUT_VAULT]?: true };
 
+/** Only for a Mac with a cloud host is an old connected token kept; one whose cloud state cannot be read keeps it. */
+function mayHaveCloudHost(): boolean {
+  try {
+    return cloudHostDeployed();
+  } catch {
+    return true;
+  }
+}
+
 function persistSplit(settings: AppSettings, loadedWithoutVault = false): void {
   const integrations: IntegrationsSettings = { ...settings.integrations };
   const vault: SettingsSecretVault = { environment: settings.environment };
@@ -1228,6 +1238,12 @@ function persistSplit(settings: AppSettings, loadedWithoutVault = false): void {
   }
   if (previous.remoteHostPrivateKey) vault.remoteHostPrivateKey = previous.remoteHostPrivateKey;
   if (previous.remotePhoneToken) vault.remotePhoneToken = previous.remotePhoneToken;
+  // Every path that replaces or drops a connected token comes through here (cloud/connection-tokens.ts).
+  if (mayHaveCloudHost()) {
+    const replaced = [previous.vercelToken, previous.supabaseAccessToken].filter((old): old is string => Boolean(old) && old !== vault.vercelToken && old !== vault.supabaseAccessToken);
+    const retired = [...(previous.retiredConnectionTokens ?? []), ...replaced];
+    if (retired.length) vault.retiredConnectionTokens = retired;
+  }
   writePrivateFile(appSettingsPath(), `${JSON.stringify({ ...settings, environment: {}, integrations }, null, 2)}\n`);
   saveSecretVault(vault);
 }
