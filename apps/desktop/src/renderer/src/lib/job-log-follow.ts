@@ -47,6 +47,49 @@ export function followLogContent(current: string, logText: string | null | undef
   return `${head}${extra}`;
 }
 
+/**
+ * A pane with a `present_artifact` note never lines up with the file's tail,
+ * which would take its place. Keep its lines, and add only the file's lines
+ * after the last one it has.
+ */
+function followAroundNotes(current: string, logText: string | null | undefined): string {
+  const log = stripAnsi(logText ?? '').replace(/\s+$/, '');
+  if (!log) return current;
+  const all = log.split('\n');
+  const known = new Set(all);
+  const shown = stripAnsi(current).replace(/\s+$/, '');
+  const job = shown.split('\n').filter((line) => known.has(line));
+  // A job line the file cannot account for means this read is older than the pane.
+  if (!holdsInOrder(all, job)) return current;
+  const extra = all.slice(endInLog(job, all)).slice(-LOG_TAIL_LINES);
+  if (!extra.length) return current;
+  return [...(shown ? [shown] : []), ...extra].join('\n');
+}
+
+/** Whether every line of `job` appears in `all`, in order, with or without gaps. */
+function holdsInOrder(all: string[], job: string[]): boolean {
+  let next = 0;
+  for (const line of all) {
+    if (next < job.length && line === job[next]) next++;
+  }
+  return next === job.length;
+}
+
+/** The index in `all` just past where the longest run ending `job` last appears. */
+function endInLog(job: string[], all: string[]): number {
+  let end = 0;
+  let best = 0;
+  for (let i = all.length; i > best; i--) {
+    let n = 0;
+    while (n < job.length && n < i && all[i - 1 - n] === job[job.length - 1 - n]) n++;
+    if (n > best) {
+      best = n;
+      end = i;
+    }
+  }
+  return end;
+}
+
 function stripAnsi(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '');
@@ -81,7 +124,10 @@ export function applyDetachedJobSnapshot(
   artifact: ChatArtifact,
   snap: { log: string | null; exitCode: number | null },
 ): ChatArtifact {
-  const content = followLogContent(artifact.content, snap.log);
+  // Only a job's own chunks say whether they are a tail; a note's does not.
+  const noted = artifact.chunks?.some((chunk) => chunk.tail === undefined);
+  const follow = noted ? followAroundNotes : followLogContent;
+  const content = follow(artifact.content, snap.log);
   let status = artifact.status;
   if (status !== 'ok' && status !== 'failed' && snap.exitCode != null) {
     status = snap.exitCode === 0 ? 'ok' : 'failed';
