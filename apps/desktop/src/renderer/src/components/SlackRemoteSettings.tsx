@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { SlackListenStatus, SlackWorkspaceInfo } from '@sideboard-ai/core';
 import { errorText } from '../lib/ipc-error';
+import { SiteLink } from './SiteLink';
 
 
 function isOauthCancelled(err: unknown): boolean {
@@ -53,11 +54,8 @@ export function SlackRemoteSettings({
     <div className="settings-section settings-section-card">
       <div className="settings-section-title">Slack</div>
       <p className="settings-hint">
-        Click <strong>Add via browser</strong> to install the Sideboard Slack app into a workspace.
-        Each click adds one team and leaves the others connected. To reconnect a team, Disconnect
-        it and Add via browser again. Listening starts automatically.
-        Until the Slack app has <strong>Public Distribution</strong> on, Slack only offers the home
-        workspace (Brightsy) — that is a Slack app setting, not a Sideboard picker.
+        <strong>Add via browser</strong> installs the Sideboard Slack app, one team per click, and starts listening.{' '}
+        <SiteLink page="slack">Slack setup</SiteLink>
       </p>
       {slackWorkspaces.length > 0 ? (
         <div className="settings-check-list" style={{ marginTop: 10 }}>
